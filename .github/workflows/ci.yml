@@ -33,11 +33,11 @@ jobs:
       - name: TypeScript typecheck
         run: npm run typecheck
 
-      - name: SDK / Docs / Tooling sync check
-        run: npm run check:sync
-
       - name: Build packages & Web UI
         run: npm run build
+
+      - name: SDK / Docs / Tooling sync check
+        run: npm run check:sync
 
       - name: Run core & server tests
         run: npm run test

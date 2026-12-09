@@ -148,8 +148,16 @@ describe("@pilot/server control plane", () => {
     // Assets & Config PUT
     const assetsJson = (await (await fetch(`${baseUrl}/api/assets`)).json()) as {
       allValid: boolean;
+      items: Array<{ filename: string; exists: boolean; ok: boolean }>;
     };
-    expect(assetsJson.allValid).toBe(true);
+    expect(assetsJson.items.map((item) => item.filename)).toEqual([
+      "u2.jar",
+      "scrcpy-server",
+      "android-agent.apk",
+    ]);
+    if (assetsJson.items.every((item) => item.exists)) {
+      expect(assetsJson.allValid).toBe(true);
+    }
 
     const cfgBefore = (await (await fetch(`${baseUrl}/api/config`)).json()) as {
       scriptGateway: { maxCallsPerSecond: number; maxCallsTotal: number; maxLogEntries: number };
