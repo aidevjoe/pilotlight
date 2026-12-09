@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
@@ -214,11 +214,16 @@ describe("@pilot/server control plane", () => {
     });
 
     // Status & Patrols
+    const expectedVersion = (
+      JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
+        version: string;
+      }
+    ).version;
     const statusJson = (await (await fetch(`${baseUrl}/api/status`)).json()) as {
       version: string;
       scripts: { count: number };
     };
-    expect(statusJson.version).toBe("0.1.0");
+    expect(statusJson.version).toBe(expectedVersion);
     expect(statusJson.scripts.count).toBe(0);
     expect((await fetch(`${baseUrl}/api/patrols`)).status).toBe(200);
 
