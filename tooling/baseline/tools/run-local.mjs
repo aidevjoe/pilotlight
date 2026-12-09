@@ -73,6 +73,7 @@ try {
     format: "esm",
     platform: "node",
     target: "node22",
+    charset: "utf8",
     plugins: [
       {
         name: "pilot-sdk-mock-shim",
