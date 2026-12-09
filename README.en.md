@@ -1,24 +1,31 @@
-# Pilotlight
-
-[简体中文](README.md) | **English**
+<div align="center">
+  <img src="apps/web/public/logo.svg" alt="Pilotlight Logo" width="124" height="124" />
+  <h1>Pilotlight</h1>
+  <p>
+    <a href="README.md">简体中文</a> | <strong>English</strong>
+  </p>
+  <p>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License" /></a>
+    <a href=".nvmrc"><img src="https://img.shields.io/badge/node-%3E%3D24.0.0-brightgreen.svg" alt="Node.js" /></a>
+    <a href="tsconfig.base.json"><img src="https://img.shields.io/badge/TypeScript-5.8-3178C6.svg" alt="TypeScript" /></a>
+    <a href="https://github.com/aidevjoe/pilotlight/actions/workflows/ci.yml"><img src="https://github.com/aidevjoe/pilotlight/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  </p>
+</div>
 
 **Pilotlight** is a self-hosted, multi-device (**Android + iOS**) automation console and script orchestration platform. Manage multiple real devices from your browser, control screens in real time, orchestrate task queues and schedules, and run cross-platform TypeScript/JavaScript automation scripts inside a built-in sandbox.
 
 Whether you are automating daily multi-device workflows, running mobile UI regression checks, or remotely supervising real phones, Pilotlight brings everything together in a single lightweight web console.
 
-<p>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License" /></a>
-  <a href=".nvmrc"><img src="https://img.shields.io/badge/node-%3E%3D24.0.0-brightgreen.svg" alt="Node.js" /></a>
-  <a href="tsconfig.base.json"><img src="https://img.shields.io/badge/TypeScript-5.8-3178C6.svg" alt="TypeScript" /></a>
-  <a href="https://github.com/aidevjoe/pilotlight/actions/workflows/ci.yml"><img src="https://github.com/aidevjoe/pilotlight/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-</p>
-
 
 ## Screenshots
 
 <p align="center">
-  <img src="apps/web/docs/screenshots/desktop-dark.png" alt="Pilotlight Desktop Dark" width="48%" />
-  <img src="apps/web/docs/screenshots/desktop-light.png" alt="Pilotlight Desktop Light" width="48%" />
+  <img src="apps/web/docs/screenshots/desktop-dark.png" alt="Pilotlight Overview Dark" width="48%" />
+  <img src="apps/web/docs/screenshots/desktop-light.png" alt="Pilotlight Overview Light" width="48%" />
+</p>
+<p align="center">
+  <img src="apps/web/docs/screenshots/workbench-dark.png" alt="Pilotlight Device Workbench Dark" width="48%" />
+  <img src="apps/web/docs/screenshots/workbench-light.png" alt="Pilotlight Device Workbench Light" width="48%" />
 </p>
 
 ## What You Can Do

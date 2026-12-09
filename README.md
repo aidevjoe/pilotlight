@@ -1,24 +1,31 @@
-# Pilotlight
-
-**简体中文** | [English](README.en.md)
+<div align="center">
+  <img src="apps/web/public/logo.svg" alt="Pilotlight Logo" width="124" height="124" />
+  <h1>Pilotlight</h1>
+  <p>
+    <strong>简体中文</strong> | <a href="README.en.md">English</a>
+  </p>
+  <p>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License" /></a>
+    <a href=".nvmrc"><img src="https://img.shields.io/badge/node-%3E%3D24.0.0-brightgreen.svg" alt="Node.js" /></a>
+    <a href="tsconfig.base.json"><img src="https://img.shields.io/badge/TypeScript-5.8-3178C6.svg" alt="TypeScript" /></a>
+    <a href="https://github.com/aidevjoe/pilotlight/actions/workflows/ci.yml"><img src="https://github.com/aidevjoe/pilotlight/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  </p>
+</div>
 
 **Pilotlight** 是一个自托管的多设备（**Android + iOS**）自动化控制台与脚本编排平台。打开浏览器即可统一管理多台真机、实时投屏控机、编排自动化任务队列与定时计划，并通过内置沙箱安全运行跨平台 TypeScript/JavaScript 脚本。
 
 无论是多台手机的日常自动化、App 流程回归测试，还是远程真机看护与批量巡检，Pilotlight 都能让你用一个轻量 Web 指挥台搞定。
 
-<p>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License" /></a>
-  <a href=".nvmrc"><img src="https://img.shields.io/badge/node-%3E%3D24.0.0-brightgreen.svg" alt="Node.js" /></a>
-  <a href="tsconfig.base.json"><img src="https://img.shields.io/badge/TypeScript-5.8-3178C6.svg" alt="TypeScript" /></a>
-  <a href="https://github.com/aidevjoe/pilotlight/actions/workflows/ci.yml"><img src="https://github.com/aidevjoe/pilotlight/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-</p>
-
 
 ## 界面预览
 
 <p align="center">
-  <img src="apps/web/docs/screenshots/desktop-dark.png" alt="Pilotlight Desktop Dark" width="48%" />
-  <img src="apps/web/docs/screenshots/desktop-light.png" alt="Pilotlight Desktop Light" width="48%" />
+  <img src="apps/web/docs/screenshots/desktop-dark.png" alt="Pilotlight Overview Dark" width="48%" />
+  <img src="apps/web/docs/screenshots/desktop-light.png" alt="Pilotlight Overview Light" width="48%" />
+</p>
+<p align="center">
+  <img src="apps/web/docs/screenshots/workbench-dark.png" alt="Pilotlight Device Workbench Dark" width="48%" />
+  <img src="apps/web/docs/screenshots/workbench-light.png" alt="Pilotlight Device Workbench Light" width="48%" />
 </p>
 
 ## 主要功能
