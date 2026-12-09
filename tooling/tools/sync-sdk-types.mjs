@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { loadLocalEnv } from "./load-env.mjs";
+
+loadLocalEnv(process.cwd());
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = path.resolve(packageRoot, "..");
@@ -12,12 +15,13 @@ const readArg = (flag) => {
   const idx = args.indexOf(flag);
   return idx !== -1 && idx + 1 < args.length ? args[idx + 1] : undefined;
 };
-const urlArg = readArg("--url");
+const urlArg =
+  readArg("--url") ?? (!fs.existsSync(localBuiltPath) ? process.env.PILOT_URL : undefined);
 
 let dts;
 if (urlArg) {
   const baseUrl = urlArg.replace(/\/+$/, "");
-  const token = readArg("--token") ?? process.env.PILOT_API_TOKEN;
+  const token = readArg("--token") ?? process.env.PILOT_TOKEN ?? process.env.PILOT_API_TOKEN;
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
   const endpoint = `${baseUrl}/api/scripts/sdk.d.ts`;
   console.log(`正在从 ${endpoint} 同步最新 @pilot/script-sdk 类型声明...`);

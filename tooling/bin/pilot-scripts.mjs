@@ -1,8 +1,11 @@
 #!/usr/bin/env node
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawnSync } from "node:child_process";
+import { loadLocalEnv } from "../tools/load-env.mjs";
+
+loadLocalEnv(process.cwd());
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const [command, ...args] = process.argv.slice(2);
@@ -72,6 +75,7 @@ const commands = {
   "dev:run": () => run("tools/run-local.mjs"),
   "dev:inspect": () => run(".agents/skills/pilotlight-script-dev/scripts/pilot-dev.mjs", ["inspect", ...args]),
   "dev:push": () => run(".agents/skills/pilotlight-script-dev/scripts/pilot-dev.mjs", ["push", ...args]),
+  release: () => run("tools/release-script.mjs"),
   "sync-sdk": () => run("tools/sync-sdk-types.mjs"),
   "skill:install": installSkill,
   adopt: () => run("tools/adopt-repo.mjs"),
@@ -89,6 +93,7 @@ if (!command || command === "--help" || command === "-h" || !commands[command]) 
   dev:run         零真机本地模拟试跑
   dev:inspect     真机读屏取样
   dev:push        推送到设备并运行
+  release         升级脚本版本号、校验打包并打标签（支持 --check、--push）
   sync-sdk        从运行中的平台同步 SDK 类型声明
   skill:install   把脚本开发 Skill 安装到当前仓库
   adopt           接入工具链包（默认只检查，--apply 才写）

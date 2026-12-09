@@ -44,6 +44,7 @@ npx @pilotlight-dev/script-toolchain adopt --apply
 | `pilot-scripts dev:run` | 零真机本地模拟试跑（注入 Mock 屏幕文本与设备信息） |
 | `pilot-scripts dev:inspect` | 从运行中的 Pilotlight 抓取真机控件树与 OCR 合并节点 |
 | `pilot-scripts dev:push` | 编译、推送并在真机上演练执行，自动拉取决策日志 |
+| `pilot-scripts release` | 升级脚本 `manifest.json` 版本号、校验打包并打标签发布（支持 `--check`、`--push`） |
 | `pilot-scripts sync-sdk` | 从运行中的 Pilotlight 同步最新 `@pilot/script-sdk` 类型声明 |
 | `pilot-scripts skill:install` | 安装或刷新内置 AI Agent 开发 Skill（`.agents/skills/pilotlight-script-dev`） |
 | `pilot-scripts adopt` | 将已有脚本仓库迁移到 `@pilotlight-dev/script-toolchain` |
@@ -94,11 +95,13 @@ npm run sync:sdk -- --url http://127.0.0.1:8765
 
 ## 环境变量
 
+所有 CLI 命令均会自动加载脚本仓库根目录的 `.env` 与 `.env.local`（终端已导出的环境变量优先级更高）：
+
 | 变量名 | 默认值 | 说明 |
 | --- | --- | --- |
-| `PILOT_URL` | `http://127.0.0.1:8765` | `dev:inspect` 与 `dev:push` 连接的 Pilotlight 服务地址 |
-| `PILOT_TOKEN` | 空 | `dev:inspect` 与 `dev:push` 在开启鉴权时使用的 Bearer API Token |
-| `PILOT_API_TOKEN` | 空 | `sync-sdk --url` 从开启鉴权的服务端同步类型声明时使用的 Bearer API Token |
+| `PILOT_URL` | `http://127.0.0.1:8765` | `dev:inspect`、`dev:push` 与 `sync-sdk` 连接的 Pilotlight 服务地址 |
+| `PILOT_TOKEN` | 空 | 统一的 Bearer API Token，供 `dev:inspect`、`dev:push` 与 `sync-sdk` 在开启鉴权时使用 |
+| `PILOT_API_TOKEN` | 空 | `PILOT_TOKEN` 的向后兼容别名 |
 
 ## 进阶文档
 

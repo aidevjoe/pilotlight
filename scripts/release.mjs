@@ -49,9 +49,6 @@ if (existingTag) {
   process.exit(1);
 }
 
-console.log("[release] Running full verification gate (npm run check)...");
-run("npm run check");
-
 const pkgFiles = [
   "package.json",
   "apps/cli/package.json",
@@ -142,6 +139,12 @@ if (changedFiles.length > 0) {
   if (biomeTargets.length > 0) {
     run(`npx biome format --write ${biomeTargets.join(" ")}`);
   }
+}
+
+console.log("[release] Running full verification gate (npm run check) after version bump...");
+run("npm run check");
+
+if (changedFiles.length > 0) {
   run(`git add ${changedFiles.join(" ")}`);
   run(`git commit -m "chore(release): ${tag}"`);
 }

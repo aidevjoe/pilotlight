@@ -39,6 +39,7 @@ All commands are exposed via the `pilot-scripts` binary and wired into the gener
 | `pilot-scripts dev:run` | Run a script locally with mocked device/screen OCR nodes (no phone required) |
 | `pilot-scripts dev:inspect` | Capture live UI hierarchy and OCR nodes from a device connected to Pilotlight |
 | `pilot-scripts dev:push` | Bundle, push, and dry-run a script on a connected device via Pilotlight |
+| `pilot-scripts release` | Bump a script's `manifest.json` version, run checks/flat-build, and tag/push for GitHub Releases (`--check`, `--push`) |
 | `pilot-scripts sync-sdk` | Pull the latest `@pilot/script-sdk` type declarations from a running Pilotlight server |
 | `pilot-scripts skill:install` | Install or refresh the bundled AI Agent Skill (`.agents/skills/pilotlight-script-dev`) |
 | `pilot-scripts adopt` | Migrate an existing script repository onto `@pilotlight-dev/script-toolchain` |
@@ -89,11 +90,13 @@ npm run sync:sdk -- --url http://127.0.0.1:8765
 
 ## Environment Variables
 
+All CLI commands automatically load `.env` and `.env.local` from your script repository root (shell environment variables take precedence):
+
 | Variable | Default | Description |
 | --- | --- | --- |
-| `PILOT_URL` | `http://127.0.0.1:8765` | Target Pilotlight server URL for `dev:inspect` and `dev:push` |
-| `PILOT_TOKEN` | Empty | Bearer API token used by `dev:inspect` and `dev:push` when authentication is enabled |
-| `PILOT_API_TOKEN` | Empty | Bearer API token used by `sync-sdk --url` when syncing types from an authenticated server |
+| `PILOT_URL` | `http://127.0.0.1:8765` | Target Pilotlight server URL for `dev:inspect`, `dev:push`, and `sync-sdk` |
+| `PILOT_TOKEN` | Empty | Unified Bearer API token for `dev:inspect`, `dev:push`, and `sync-sdk` when authentication is enabled |
+| `PILOT_API_TOKEN` | Empty | Legacy alias for `PILOT_TOKEN` (kept for backward compatibility) |
 
 ## Documentation
 
