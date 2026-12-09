@@ -38,6 +38,26 @@ import {
 import { removeDeviceFromAllScriptTargets } from "../scripts/script-entries.js";
 import { toScreenNode } from "../scripts/session-device-handle.js";
 
+const MAX_SWIPT_STREAMS = 16;
+const MAX_LOGCAT_STREAMS = 8;
+
+let activeSwiptStreamCount = 0;
+const activeDeviceStreamCleanups = new Set<() => void>();
+const activeLogcatCleanups = new Set<() => void>();
+
+/** 服务优雅退出时强制回收全部活跃的 Swipt / Logcat 长连接与子进程。 */
+export function disposeActiveDeviceStreams(): void {
+  for (const cleanup of Array.from(activeDeviceStreamCleanups)) {
+    try {
+      cleanup();
+    } catch {
+      // ignore
+    }
+  }
+  activeDeviceStreamCleanups.clear();
+  activeLogcatCleanups.clear();
+}
+
 /** 平台字段只接受 android / ios，避免非法值一路写进 DB 后在适配器侧才炸。 */
 function assertDevicePlatform(value: unknown, fallback: DevicePlatform): DevicePlatform {
   if (value === undefined || value === null) {
@@ -787,27 +807,51 @@ export async function routeDeviceRequests(
     }
 
     if (method === "GET" && action === "stream") {
-      const releaseCast = ctx.beginDeviceCastStream(requestedId);
-      if (ctx.configRepo.getConfig().iosCast.autoUnlock !== false && !iosDevice.isManualLocked()) {
-        await iosDevice.ensureUnlocked().catch(() => undefined);
+      if (activeSwiptStreamCount >= MAX_SWIPT_STREAMS) {
+        sendJson(res, 429, {
+          error: "TOO_MANY_STREAMS",
+          message: `iOS 投屏实时流并发已达上限 (${MAX_SWIPT_STREAMS})，请关闭其他页面后重试`,
+        });
+        return true;
       }
-      const boundary = "pilotlight-swipt-frame";
-      res.statusCode = 200;
-      applySecurityHeaders(res);
-      res.setHeader("Content-Type", `multipart/x-mixed-replace; boundary=${boundary}`);
-      res.setHeader("Cache-Control", "no-store");
-      res.setHeader("X-Accel-Buffering", "no");
+      activeSwiptStreamCount += 1;
+      let released = false;
+      const releaseCast = ctx.beginDeviceCastStream(requestedId);
       let closed = false;
       const closeStream = () => {
         closed = true;
-        releaseCast();
+        if (!released) {
+          released = true;
+          activeSwiptStreamCount = Math.max(0, activeSwiptStreamCount - 1);
+          activeDeviceStreamCleanups.delete(closeStream);
+          releaseCast();
+        }
+        if (!res.writableEnded && !res.destroyed) {
+          res.end();
+        }
       };
+      activeDeviceStreamCleanups.add(closeStream);
       req.on("close", closeStream);
       res.on("close", closeStream);
-      const intervalRaw = Number(url.searchParams.get("intervalMs") ?? 250) || 250;
-      const intervalMs = Math.max(80, Math.min(5000, intervalRaw));
       try {
-        while (!closed && !res.writableEnded) {
+        if (
+          ctx.configRepo.getConfig().iosCast.autoUnlock !== false &&
+          !iosDevice.isManualLocked()
+        ) {
+          await iosDevice.ensureUnlocked().catch(() => undefined);
+        }
+        if (closed || res.destroyed || res.writableEnded) {
+          return true;
+        }
+        const boundary = "pilotlight-swipt-frame";
+        res.statusCode = 200;
+        applySecurityHeaders(res);
+        res.setHeader("Content-Type", `multipart/x-mixed-replace; boundary=${boundary}`);
+        res.setHeader("Cache-Control", "no-store");
+        res.setHeader("X-Accel-Buffering", "no");
+        const intervalRaw = Number(url.searchParams.get("intervalMs") ?? 250) || 250;
+        const intervalMs = Math.max(80, Math.min(5000, intervalRaw));
+        while (!closed && !res.destroyed && !res.writableEnded) {
           try {
             ctx.markDeviceCastActivity(requestedId);
             const autoUnlock =
@@ -831,28 +875,38 @@ export async function routeDeviceRequests(
                 throw frameErr;
               }
             }
-            if (closed || res.writableEnded) {
+            if (closed || res.destroyed || res.writableEnded) {
               break;
             }
             const isJpeg = frame[0] === 0xff && frame[1] === 0xd8;
             const mime = isJpeg ? "image/jpeg" : "image/png";
             ctx.reportDeviceConnectionOk(requestedId);
-            res.write(
-              `--${boundary}\r\nContent-Type: ${mime}\r\nContent-Length: ${frame.byteLength}\r\n\r\n`,
-            );
-            res.write(Buffer.from(frame));
-            res.write("\r\n");
+            const header = `--${boundary}\r\nContent-Type: ${mime}\r\nContent-Length: ${frame.byteLength}\r\n\r\n`;
+            const ok1 = res.write(header);
+            const ok2 = res.write(Buffer.from(frame));
+            const ok3 = res.write("\r\n");
+            if (!ok1 || !ok2 || !ok3) {
+              await new Promise<void>((resolve) => {
+                const onDone = () => {
+                  res.off("drain", onDone);
+                  res.off("close", onDone);
+                  resolve();
+                };
+                res.once("drain", onDone);
+                res.once("close", onDone);
+              });
+            }
           } catch (streamErr) {
             ctx.reportDeviceConnectionError(requestedId, streamErr);
+            break;
+          }
+          if (closed || res.destroyed || res.writableEnded) {
             break;
           }
           await new Promise((r) => setTimeout(r, intervalMs));
         }
       } finally {
-        releaseCast();
-        if (!res.writableEnded) {
-          res.end();
-        }
+        closeStream();
       }
       return true;
     }
@@ -1398,6 +1452,14 @@ export async function routeDeviceRequests(
       pid = await adbGetPidOfPackage(rec.transportAddr, packageName).catch(() => undefined);
     }
 
+    if (activeLogcatCleanups.size >= MAX_LOGCAT_STREAMS) {
+      sendJson(res, 429, {
+        error: "TOO_MANY_STREAMS",
+        message: `实时 Logcat 流并发已达上限 (${MAX_LOGCAT_STREAMS})，请关闭其他 Logcat 面板后重试`,
+      });
+      return true;
+    }
+
     res.statusCode = 200;
     applySecurityHeaders(res);
     res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
@@ -1406,7 +1468,7 @@ export async function routeDeviceRequests(
     res.setHeader("X-Accel-Buffering", "no");
 
     const sendEvent = (event: string, data: unknown) => {
-      if (res.writableEnded) return;
+      if (res.writableEnded || res.destroyed) return;
       res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     };
 
@@ -1422,15 +1484,25 @@ export async function routeDeviceRequests(
     let remainder = "";
     const decoder = new TextDecoder();
     const heartbeat = setInterval(() => {
-      if (!res.writableEnded) res.write(": ping\n\n");
+      if (!res.writableEnded && !res.destroyed) res.write(": ping\n\n");
     }, 15_000);
 
+    let cleaned = false;
     const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      activeLogcatCleanups.delete(cleanup);
+      activeDeviceStreamCleanups.delete(cleanup);
       clearInterval(heartbeat);
       if (!child.killed) {
         child.kill("SIGTERM");
       }
+      if (!res.writableEnded && !res.destroyed) {
+        res.end();
+      }
     };
+    activeLogcatCleanups.add(cleanup);
+    activeDeviceStreamCleanups.add(cleanup);
 
     child.stdout?.on("data", (chunk: Uint8Array) => {
       remainder += decoder.decode(chunk, { stream: true });
@@ -1451,19 +1523,17 @@ export async function routeDeviceRequests(
     });
 
     child.once("close", (code) => {
-      clearInterval(heartbeat);
-      if (!res.writableEnded) {
+      if (!res.writableEnded && !res.destroyed) {
         sendEvent("status", { state: "closed", code: code ?? 0 });
-        res.end();
       }
+      cleanup();
     });
 
     child.once("error", (err) => {
-      clearInterval(heartbeat);
-      if (!res.writableEnded) {
+      if (!res.writableEnded && !res.destroyed) {
         sendEvent("status", { state: "error", message: err.message });
-        res.end();
       }
+      cleanup();
     });
 
     req.on("close", cleanup);

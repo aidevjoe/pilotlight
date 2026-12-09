@@ -16,6 +16,7 @@ import { PayloadTooLargeError, resolveWebDistDir, sendJson } from "./http-utils.
 import type { ScrcpyClientFactory } from "./realtime/ws-scrcpy.js";
 import { routeHttpRequest } from "./routes.js";
 import { checkRequestAuth } from "./routes/auth.js";
+import { disposeActiveDeviceStreams } from "./routes/devices.js";
 
 export * from "./context.js";
 export * from "./execution/run-manager.js";
@@ -203,6 +204,7 @@ export async function startControlPlane(
       context.schedulerDaemon.stop();
       await context.runManager.stopAll();
       context.disposeAllPolicies();
+      disposeActiveDeviceStreams();
       context.sseHub.closeAll();
       await context.scrcpyHub.close();
       await context.gateway.disposeAll();
@@ -259,14 +261,10 @@ const isEntrypoint =
   process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
 
 if (isEntrypoint) {
-  // 兜底：后台任务、推送渠道等「即发即忘」的 Promise 若有漏网异常，只记录不退出，
-  // 避免单条任务把整个控制面带走（各运行体已在 RunManager 内部单独兜底终态）。
+  // 兜底：后台任务、推送渠道等「即发即忘」的 Promise 若有漏网异常，记录但不立即杀进程
   process.on("unhandledRejection", (reason) => {
     const detail = reason instanceof Error ? (reason.stack ?? reason.message) : String(reason);
-    console.error(`[pilotlight] 未处理的 Promise 拒绝（已忽略，不影响进程）: ${detail}`);
-  });
-  process.on("uncaughtException", (error) => {
-    console.error(`[pilotlight] 未捕获异常（进程继续运行，请检查运行态）: ${error.stack}`);
+    console.error(`[pilotlight] 未处理的 Promise 拒绝: ${detail}`);
   });
 
   // 直接启动服务时默认开启鉴权（首次访问将引导初始化管理员密码），
@@ -282,11 +280,26 @@ if (isEntrypoint) {
     console.log(line);
   }
 
-  const shutdown = async (signal: string) => {
+  let shuttingDown = false;
+  const shutdown = async (signal: string, exitCode = 0) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     console.log(`[pilotlight] 收到 ${signal}，正在优雅退出...`);
-    await instance.close();
-    process.exit(0);
+    const forceExit = setTimeout(() => {
+      console.error("[pilotlight] 优雅退出超时，强制终止进程");
+      process.exit(exitCode || 1);
+    }, 10_000);
+    forceExit.unref();
+    try {
+      await instance.close();
+    } finally {
+      process.exit(exitCode);
+    }
   };
-  process.once("SIGINT", () => void shutdown("SIGINT"));
-  process.once("SIGTERM", () => void shutdown("SIGTERM"));
+  process.once("SIGINT", () => void shutdown("SIGINT", 0));
+  process.once("SIGTERM", () => void shutdown("SIGTERM", 0));
+  process.once("uncaughtException", (error) => {
+    console.error(`[pilotlight] 未捕获致命异常，触发优雅退出: ${error.stack ?? error.message}`);
+    void shutdown("uncaughtException", 1);
+  });
 }

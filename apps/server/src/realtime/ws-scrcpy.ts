@@ -16,6 +16,9 @@ const CTRL_BIN_TOUCH = 0x01;
 const CTRL_BIN_SCROLL = 0x02;
 const CODEC_H265 = 0x68323635;
 
+const MAX_WS_PAYLOAD_BYTES = 1024 * 1024;
+const MAX_SUBSCRIBERS_PER_DEVICE = 16;
+const MAX_TOTAL_SUBSCRIBERS = 64;
 const MAX_SUBSCRIBER_BUFFERED_BYTES = 512 * 1024;
 const MAX_GOP_CACHE_BYTES = 1_536 * 1024;
 const MAX_GOP_CACHE_FRAMES = 120;
@@ -1026,7 +1029,11 @@ export class DeviceStreamChannel {
 }
 
 export class ScrcpyStreamHub {
-  private readonly wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
+  private readonly wss = new WebSocketServer({
+    noServer: true,
+    perMessageDeflate: false,
+    maxPayload: MAX_WS_PAYLOAD_BYTES,
+  });
   private readonly channels = new Map<string, DeviceStreamChannel>();
   private readonly pingTimer: NodeJS.Timeout;
 
@@ -1040,8 +1047,11 @@ export class ScrcpyStreamHub {
     private readonly guardOptions: ScrcpyGuardOptions = {},
   ) {
     this.pingTimer = setInterval(() => {
-      for (const ch of this.channels.values()) {
+      for (const [id, ch] of this.channels.entries()) {
         ch.heartbeat();
+        if (ch.viewerCount === 0 && !ch.isRunning) {
+          this.channels.delete(id);
+        }
       }
     }, PING_INTERVAL_MS);
   }
@@ -1166,6 +1176,19 @@ export class ScrcpyStreamHub {
     }
     if (!deviceId) {
       rejectUpgrade(socket, 400, "Bad Request");
+      return true;
+    }
+
+    let totalSubscribers = 0;
+    for (const ch of this.channels.values()) {
+      totalSubscribers += ch.viewerCount;
+    }
+    const existingChannel = this.channels.get(deviceId);
+    if (
+      totalSubscribers >= MAX_TOTAL_SUBSCRIBERS ||
+      (existingChannel && existingChannel.viewerCount >= MAX_SUBSCRIBERS_PER_DEVICE)
+    ) {
+      rejectUpgrade(socket, 429, "Too Many Requests");
       return true;
     }
 

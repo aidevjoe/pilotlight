@@ -189,6 +189,8 @@ function buildBasePayload(
   };
 }
 
+const ERROR_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes for transient offline/error states
+
 export async function checkForUpdates(opts?: { force?: boolean }): Promise<UpdateCheckPayload> {
   const force = opts?.force === true;
   const now = Date.now();
@@ -199,7 +201,8 @@ export async function checkForUpdates(opts?: { force?: boolean }): Promise<Updat
       cachedResult.status === "up_to_date" ||
       cachedResult.status === "update_available" ||
       cachedResult.status === "no_release";
-    if (!force && age < CACHE_TTL_MS) {
+    const ttl = isOkState ? CACHE_TTL_MS : ERROR_CACHE_TTL_MS;
+    if (!force && age < ttl) {
       return { ...cachedResult, cached: true };
     }
     const cooldown = isOkState ? FORCE_COOLDOWN_OK_MS : FORCE_COOLDOWN_ERR_MS;

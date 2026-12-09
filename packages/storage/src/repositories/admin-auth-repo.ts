@@ -60,8 +60,8 @@ function validateCredentials(
   if (!/^[a-zA-Z0-9._-]+$/.test(cleanUser)) {
     throw new Error("用户名仅支持字母、数字、点、下划线和连字符");
   }
-  if (password.length < 6 || password.length > 128) {
-    throw new Error("密码长度需在 6~128 个字符之间");
+  if (password.length < 8 || password.length > 128) {
+    throw new Error("密码长度需在 8~128 个字符之间");
   }
   return { username: cleanUser, password };
 }

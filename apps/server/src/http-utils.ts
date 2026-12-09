@@ -151,6 +151,50 @@ const MIME_TYPES: Readonly<Record<string, string>> = {
   ".ico": "image/x-icon",
 };
 
+const METADATA_HOSTS = new Set([
+  "169.254.169.254",
+  "169.254.170.2",
+  "metadata.google.internal",
+  "metadata.goog",
+  "fd00:ec2::254",
+  "[fd00:ec2::254]",
+]);
+
+/**
+ * 校验管理端外发 HTTP 目标地址：允许自托管局域网/本机服务，但阻止非 HTTP(S) 协议与云元数据地址。
+ */
+export function assertSafeOutboundHttpUrl(rawUrl: string, field = "url"): string {
+  const trimmed = rawUrl.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new ValidationError(`字段 ${field} 不是合法的 URL`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new ValidationError(`字段 ${field} 仅支持 http:// 或 https:// 协议`);
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (METADATA_HOSTS.has(host) || host.startsWith("169.254.")) {
+    throw new ValidationError(`字段 ${field} 不允许指向链路本地或云元数据地址 (${host})`);
+  }
+  return trimmed;
+}
+
+const DEFAULT_CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "connect-src 'self' ws: wss:",
+  "media-src 'self' blob:",
+  "worker-src 'self' blob:",
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+].join("; ");
+
 export function applySecurityHeaders(res: ServerResponse): void {
   if (!res.hasHeader("X-Content-Type-Options")) {
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -160,6 +204,12 @@ export function applySecurityHeaders(res: ServerResponse): void {
   }
   if (!res.hasHeader("Referrer-Policy")) {
     res.setHeader("Referrer-Policy", "no-referrer");
+  }
+  if (!res.hasHeader("Permissions-Policy")) {
+    res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  }
+  if (!res.hasHeader("Content-Security-Policy")) {
+    res.setHeader("Content-Security-Policy", DEFAULT_CSP);
   }
 }
 

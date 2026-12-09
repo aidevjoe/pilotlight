@@ -4,6 +4,7 @@ import type { ControlPlaneContext } from "../context.js";
 import {
   assertOptionalBooleanField,
   assertOptionalPlainObject,
+  assertSafeOutboundHttpUrl,
   assertStringField,
   readJsonBody,
   safeDecodeURIComponent,
@@ -75,12 +76,19 @@ export async function routeNotificationRequests(
     const channelId = assertStringField(body.channelId, "channelId", 128);
     const prev = ctx.notificationRepo.listChannels().find((c) => c.channelId === channelId);
     const incomingConfig = assertOptionalPlainObject(body.config, "config") ?? {};
+    const mergedConfig = mergePreservedSecrets(incomingConfig, prev?.config);
+    for (const urlField of ["webhookUrl", "url", "serverUrl", "apiBaseUrl"]) {
+      const raw = mergedConfig[urlField];
+      if (typeof raw === "string" && raw.trim()) {
+        mergedConfig[urlField] = assertSafeOutboundHttpUrl(raw, `config.${urlField}`);
+      }
+    }
     const saved = ctx.notificationRepo.upsertChannel({
       channelId,
       type: type.trim() as NotificationChannelConfig["type"],
       name: assertStringField(body.name, "name", 128),
       enabled: assertOptionalBooleanField(body.enabled, "enabled") ?? true,
-      config: mergePreservedSecrets(incomingConfig, prev?.config),
+      config: mergedConfig,
     });
     sendJson(res, 200, { item: toChannelPublicView(saved) });
     return true;

@@ -258,6 +258,7 @@ export class L2SubprocessDriver implements IsolationDriver {
 
       startTimer();
 
+      const MAX_STDOUT_LINE_BUF_CHARS = 256 * 1024;
       child.stdout?.on("data", (chunk: Buffer) => {
         stdoutLineBuf += chunk.toString("utf8");
         let nl = stdoutLineBuf.indexOf("\n");
@@ -268,6 +269,17 @@ export class L2SubprocessDriver implements IsolationDriver {
             input.gateway.emitLog({ level: "info", message: line, meta: { source: "stdout" } });
           }
           nl = stdoutLineBuf.indexOf("\n");
+        }
+        if (stdoutLineBuf.length > MAX_STDOUT_LINE_BUF_CHARS) {
+          const truncated = stdoutLineBuf.slice(0, MAX_STDOUT_LINE_BUF_CHARS).trim();
+          stdoutLineBuf = "";
+          if (truncated) {
+            input.gateway.emitLog({
+              level: "warn",
+              message: `${truncated} [stdout line truncated]`,
+              meta: { source: "stdout", truncated: true },
+            });
+          }
         }
       });
 

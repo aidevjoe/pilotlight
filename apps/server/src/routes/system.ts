@@ -6,6 +6,26 @@ import type { ControlPlaneContext } from "../context.js";
 import { readJsonBody, sendJson } from "../http-utils.js";
 import { checkForUpdates, readCurrentAppVersion } from "../update-checker.js";
 
+const ASSET_VERIFY_CACHE_TTL_MS = 30_000;
+const assetVerifyCache = new Map<
+  string,
+  { expiresAt: number; report: Awaited<ReturnType<typeof verifyAssets>> }
+>();
+
+async function getCachedAssetReport(
+  assetsDir: string,
+  force = false,
+): Promise<Awaited<ReturnType<typeof verifyAssets>>> {
+  const now = Date.now();
+  const hit = assetVerifyCache.get(assetsDir);
+  if (!force && hit && hit.expiresAt > now) {
+    return hit.report;
+  }
+  const report = await verifyAssets(assetsDir);
+  assetVerifyCache.set(assetsDir, { expiresAt: now + ASSET_VERIFY_CACHE_TTL_MS, report });
+  return report;
+}
+
 export async function routeSystemRequests(
   req: IncomingMessage,
   res: ServerResponse,
@@ -21,7 +41,7 @@ export async function routeSystemRequests(
   }
 
   if (method === "GET" && pathname === "/api/status") {
-    const assets = await verifyAssets(ctx.assetsDir);
+    const assets = await getCachedAssetReport(ctx.assetsDir);
     const activeRuns = ctx.runManager.listActiveRuns();
     const queuedRuns = ctx.runManager.listQueuedRuns();
     const activeInterventions = ctx.runManager.listActiveInterventions();
@@ -56,7 +76,7 @@ export async function routeSystemRequests(
   }
 
   if (method === "GET" && pathname === "/api/assets") {
-    const report = await verifyAssets(ctx.assetsDir);
+    const report = await getCachedAssetReport(ctx.assetsDir, true);
     sendJson(res, 200, report);
     return true;
   }

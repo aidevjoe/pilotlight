@@ -10,6 +10,7 @@ import type { ControlPlaneContext } from "../context.js";
 import {
   assertOptionalPlainObject,
   assertOptionalStringField,
+  assertSafeOutboundHttpUrl,
   readJsonBody,
   sendJson,
 } from "../http-utils.js";
@@ -90,12 +91,13 @@ export async function routeOcrRequests(
     return false;
   }
 
-  const body = await readJsonBody<OcrTestBody>(req).catch(() => ({}) as OcrTestBody);
+  const body = await readJsonBody<OcrTestBody>(req);
   const cfg = ctx.configRepo.getConfig();
-  const endpoint = assertOptionalStringField(body.url, "url", 2_048) ?? cfg.ocr.api.url.trim();
-  if (!endpoint) {
+  const rawEndpoint = assertOptionalStringField(body.url, "url", 2_048) ?? cfg.ocr.api.url.trim();
+  if (!rawEndpoint) {
     throw new ValidationError("请先填写 OCR 服务地址，再测试连接");
   }
+  const endpoint = assertSafeOutboundHttpUrl(rawEndpoint, "url");
   const provider = assertProvider(body.provider) ?? cfg.ocr.provider;
   const headers = assertHeaders(body.headers) ?? cfg.ocr.api.headers;
   const timeoutMs = assertTimeout(body.timeoutMs) ?? cfg.ocr.api.timeoutMs;

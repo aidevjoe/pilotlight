@@ -13,6 +13,8 @@ import {
 } from "../http-utils.js";
 
 const TERMINAL_RUN_STATUSES = new Set(["success", "failed", "stopped"]);
+const MAX_WEBHOOK_WAITERS = 32;
+let activeWebhookWaiters = 0;
 
 async function waitForRunCompletion(
   req: IncomingMessage,
@@ -21,18 +23,43 @@ async function waitForRunCompletion(
   runId: string,
   waitMs: number,
 ): Promise<ReturnType<ControlPlaneContext["runRepo"]["getRun"]>> {
-  const deadline = Date.now() + waitMs;
-  while (Date.now() < deadline) {
-    if (req.destroyed || res.destroyed || res.writableEnded) {
-      return ctx.runRepo.getRun(runId);
-    }
-    const rec = ctx.runRepo.getRun(runId);
-    if (rec && TERMINAL_RUN_STATUSES.has(rec.status)) {
-      return rec;
-    }
-    await new Promise((r) => setTimeout(r, 350));
+  const initial = ctx.runRepo.getRun(runId);
+  if (initial && TERMINAL_RUN_STATUSES.has(initial.status)) {
+    return initial;
   }
-  return ctx.runRepo.getRun(runId);
+  if (activeWebhookWaiters >= MAX_WEBHOOK_WAITERS) {
+    return initial;
+  }
+  activeWebhookWaiters += 1;
+  try {
+    return await new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        off();
+        req.off("close", done);
+        res.off("close", done);
+        resolve(ctx.runRepo.getRun(runId));
+      };
+      const off = ctx.eventBus.on("run:updated", (evt) => {
+        if (evt.runId === runId && TERMINAL_RUN_STATUSES.has(evt.status)) {
+          done();
+        }
+      });
+      const timer = setTimeout(done, waitMs);
+      timer.unref?.();
+      req.once("close", done);
+      res.once("close", done);
+      const check = ctx.runRepo.getRun(runId);
+      if (check && TERMINAL_RUN_STATUSES.has(check.status)) {
+        done();
+      }
+    });
+  } finally {
+    activeWebhookWaiters = Math.max(0, activeWebhookWaiters - 1);
+  }
 }
 
 /**
@@ -68,7 +95,7 @@ export async function routePublicWebhookTrigger(
 
   let body: Record<string, unknown> = {};
   if (method === "POST") {
-    body = await readJsonBody<Record<string, unknown>>(req).catch(() => ({}));
+    body = await readJsonBody<Record<string, unknown>>(req);
   }
 
   const deviceId =

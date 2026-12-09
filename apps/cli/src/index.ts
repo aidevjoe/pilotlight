@@ -135,7 +135,7 @@ async function cmdAssetsVerify(args: string[]): Promise<number> {
 function cmdResetPassword(args: string[]): number {
   const newPassword = readFlag(args, "--password");
   if (!newPassword) {
-    console.error("缺少必填参数 --password <newPass>（长度 6~128 位）");
+    console.error("缺少必填参数 --password <newPass>（长度 8~128 位）");
     return 2;
   }
   const username = readFlag(args, "--username");

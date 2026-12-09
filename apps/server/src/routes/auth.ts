@@ -22,15 +22,24 @@ export function parseSessionCookie(req: IncomingMessage): string {
     if (eq <= 0) continue;
     const key = part.slice(0, eq).trim();
     if (key === SESSION_COOKIE_NAME) {
-      return decodeURIComponent(part.slice(eq + 1).trim());
+      try {
+        return decodeURIComponent(part.slice(eq + 1).trim());
+      } catch {
+        return "";
+      }
     }
   }
   return "";
 }
 
 function isSecureRequest(req: IncomingMessage): boolean {
-  const proto = String(req.headers["x-forwarded-proto"] ?? "").toLowerCase();
-  if (proto === "https") return true;
+  if (shouldTrustProxy()) {
+    const proto = String(req.headers["x-forwarded-proto"] ?? "")
+      .split(",")[0]
+      ?.trim()
+      .toLowerCase();
+    if (proto === "https") return true;
+  }
   return Boolean((req.socket as { encrypted?: boolean } | undefined)?.encrypted);
 }
 
