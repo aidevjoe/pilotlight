@@ -1,0 +1,103 @@
+# @pilotlight-dev/script-toolchain
+
+[English](https://github.com/aidevjoe/pilotlight/blob/main/tooling/README.md) | **简体中文**
+
+[Pilotlight](https://github.com/aidevjoe/pilotlight) 官方脚本开发工具链，提供脚手架初始化、Manifest 校验、零真机模拟试跑、真机热推送、市场 ZIP 打包、`@pilot/script-sdk` 类型声明以及 AI Agent 开发 Skill。
+
+> 环境要求：**Node.js >= 22**。
+
+## 快速开始
+
+一条命令创建独立脚本仓库（自动复制模板、安装依赖并安装 Agent Skill）：
+
+```bash
+npx @pilotlight-dev/script-toolchain init my-scripts
+cd my-scripts
+```
+
+生成单个脚本或多入口 App 套件：
+
+```bash
+# 单文件脚本
+npm run new -- alice.daily-sign
+
+# 多入口套件（同 App 多任务共用公共代码）
+npm run new -- alice.myshop-suite --suite --platforms android,ios
+```
+
+已有脚本仓库接入工具链：
+
+```bash
+npx @pilotlight-dev/script-toolchain adopt --check
+npx @pilotlight-dev/script-toolchain adopt --apply
+```
+
+## CLI 命令一览
+
+| 命令 | 说明 |
+| --- | --- |
+| `pilot-scripts init <name>` | 新建脚本仓库、安装依赖并安装 Agent Skill |
+| `pilot-scripts new <id>` | 生成单脚本或 `--suite` 多入口套件骨架 |
+| `pilot-scripts validate` | 校验所有 `scripts/*/manifest.json` 字段与权限声明 |
+| `pilot-scripts build` | 用 `esbuild` 打包单文件 `index.mjs`、生成 ZIP、计算 SHA-256 并输出 `dist/index.json` |
+| `pilot-scripts build --flat` | 扁平输出 `dist/index.json` 与 `dist/*.zip`，用于 GitHub Release 附件 |
+| `pilot-scripts dev:run` | 零真机本地模拟试跑（注入 Mock 屏幕文本与设备信息） |
+| `pilot-scripts dev:inspect` | 从运行中的 Pilotlight 抓取真机控件树与 OCR 合并节点 |
+| `pilot-scripts dev:push` | 编译、推送并在真机上演练执行，自动拉取决策日志 |
+| `pilot-scripts sync-sdk` | 从运行中的 Pilotlight 同步最新 `@pilot/script-sdk` 类型声明 |
+| `pilot-scripts skill:install` | 安装或刷新内置 AI Agent 开发 Skill（`.agents/skills/pilotlight-script-dev`） |
+| `pilot-scripts adopt` | 将已有脚本仓库迁移到 `@pilotlight-dev/script-toolchain` |
+| `pilot-scripts doctor` | 检查仓库目录结构与内置 SDK 类型声明 |
+
+## 本地调试与校验
+
+```bash
+# 零真机 Mock 试跑
+npm run dev:run -- scripts/daily-sign --texts "每日签到,确定" --params '{"dryRun":true}'
+
+# 真机采样与一键热推演练（需 Pilotlight 服务运行中）
+npm run dev:inspect -- android:m20 --ocr auto
+npm run dev:push -- scripts/daily-sign --device android:m20 --dry-run
+
+# 全量校验 + TypeScript 类型检查 + 打包
+npm run check
+```
+
+## 通过 GitHub Release 分发脚本
+
+由 `init` 创建的仓库已内置 `.github/workflows/release.yml`，推送 `v*` 标签后会自动执行 `pilot-scripts build --flat` 并把 `dist/index.json` 与 `dist/*.zip` 发布为 Release 附件：
+
+1. 更新 `manifest.json` 中的 `version`。
+2. 推送对应版本的 Git Tag：
+   ```bash
+   git tag -a v1.0.0 -m "Release v1.0.0"
+   git push origin v1.0.0
+   ```
+3. 用户在 Pilotlight 控制台进入 **自动化 → 脚本市场 → 添加市场源**，直接粘贴仓库地址：
+   ```text
+   [https://github.com/](https://github.com/)<owner>/<repo>
+   ```
+   Pilotlight 会自动探测 `releases/latest/download/index.json`、校验 SHA-256 并支持后续一键升级。
+
+## 更新工具链与 SDK 类型
+
+```bash
+npm update @pilotlight-dev/script-toolchain
+npm run skill:install
+```
+
+`@pilot/script-sdk` 类型声明随本工具链包一同发布，安装后自动通过 `tsconfig.base.json` 生效。如需抢先同步本地 Pilotlight 刚新增的接口：
+
+```bash
+npm run sync:sdk -- --url [http://127.0.0.1:8765](http://127.0.0.1:8765)
+```
+
+## 进阶文档
+
+- [`manifest.json` 字段与权限规范](https://github.com/aidevjoe/pilotlight/blob/main/tooling/docs/MANIFEST.md)
+- [`@pilot/script-sdk` 开发指南](https://github.com/aidevjoe/pilotlight/blob/main/tooling/docs/SDK_GUIDE.md)
+- [Pilotlight 脚本开发总览](https://github.com/aidevjoe/pilotlight/blob/main/docs/script-development.md)
+
+## 开源协议
+
+[Apache-2.0](https://github.com/aidevjoe/pilotlight/blob/main/LICENSE)

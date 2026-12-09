@@ -1,6 +1,6 @@
 {
-  "name": "@pilot/script-toolchain",
-  "version": "1.0.0",
+  "name": "@pilotlight-dev/script-toolchain",
+  "version": "0.2.1",
   "private": false,
   "type": "module",
   "description": "Pilotlight script toolchain: manifest validation, local runner, marketplace packaging, SDK type sync and the script-dev Agent Skill.",
@@ -19,7 +19,8 @@
     "baseline",
     "sdk-types",
     "tsconfig.base.json",
-    "tsconfig.legacy.json"
+    "tsconfig.legacy.json",
+    "README.zh-CN.md"
   ],
   "scripts": {
     "new": "node tools/new-script.mjs",
@@ -39,5 +40,26 @@
     "typescript": "^5.8.0"
   },
   "devDependencies": {},
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/aidevjoe/pilotlight.git",
+    "directory": "tooling"
+  },
+  "homepage": "https://github.com/aidevjoe/pilotlight/tree/main/tooling#readme",
+  "bugs": {
+    "url": "https://github.com/aidevjoe/pilotlight/issues"
+  },
+  "keywords": [
+    "pilotlight",
+    "android",
+    "ios",
+    "automation",
+    "script",
+    "toolchain",
+    "cli"
+  ],
   "license": "Apache-2.0"
 }

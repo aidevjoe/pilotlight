@@ -21,7 +21,7 @@
     "check": "npm run validate && npm run typecheck && npm run build"
   },
   "devDependencies": {
-    "@pilot/script-toolchain": "^1.0.0",
+    "@pilotlight-dev/script-toolchain": "^0.2.0",
     "@types/node": "^24.0.0",
     "esbuild": "^0.25.0",
     "typescript": "^5.8.0"

@@ -65,7 +65,7 @@ for (const group of groups) {
 const legacyTsconfig = fs.readFileSync(path.join(packageRoot, "tsconfig.legacy.json"), "utf8");
 const localTsconfigPath = path.join(repoRoot, "tsconfig.json");
 const newTsconfig = `{
-  "extends": "./node_modules/@pilot/script-toolchain/tsconfig.base.json",
+  "extends": "./node_modules/@pilotlight-dev/script-toolchain/tsconfig.base.json",
   "include": ["scripts/**/*.ts"]
 }
 `;
@@ -100,7 +100,7 @@ const desiredScripts = {
 const scriptChanges = Object.entries(desiredScripts).filter(
   ([key, value]) => repoPkg.scripts?.[key] !== value,
 );
-const currentSpec = repoPkg.devDependencies?.["@pilot/script-toolchain"];
+const currentSpec = repoPkg.devDependencies?.["@pilotlight-dev/script-toolchain"];
 const specChange = currentSpec !== spec;
 if (scriptChanges.length > 0 || specChange) {
   plan.push({ kind: "merge", target: "package.json" });
@@ -137,7 +137,7 @@ if (plan.some((item) => item.kind === "merge")) {
   repoPkg.scripts = { ...(repoPkg.scripts ?? {}) };
   for (const [key, value] of scriptChanges) repoPkg.scripts[key] = value;
   repoPkg.devDependencies = { ...(repoPkg.devDependencies ?? {}) };
-  if (specChange) repoPkg.devDependencies["@pilot/script-toolchain"] = spec;
+  if (specChange) repoPkg.devDependencies["@pilotlight-dev/script-toolchain"] = spec;
   fs.writeFileSync(repoPkgPath, `${JSON.stringify(repoPkg, null, 2)}\n`, "utf8");
 }
 fs.writeFileSync(
