@@ -75,7 +75,7 @@ npm run check
    ```
 3. 用户在 Pilotlight 控制台进入 **自动化 → 脚本市场 → 添加市场源**，直接粘贴仓库地址：
    ```text
-   [https://github.com/](https://github.com/)<owner>/<repo>
+   https://github.com/<owner>/<repo>
    ```
    Pilotlight 会自动探测 `releases/latest/download/index.json`、校验 SHA-256 并支持后续一键升级。
 
@@ -89,8 +89,16 @@ npm run skill:install
 `@pilot/script-sdk` 类型声明随本工具链包一同发布，安装后自动通过 `tsconfig.base.json` 生效。如需抢先同步本地 Pilotlight 刚新增的接口：
 
 ```bash
-npm run sync:sdk -- --url [http://127.0.0.1:8765](http://127.0.0.1:8765)
+npm run sync:sdk -- --url http://127.0.0.1:8765
 ```
+
+## 环境变量
+
+| 变量名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `PILOT_URL` | `http://127.0.0.1:8765` | `dev:inspect` 与 `dev:push` 连接的 Pilotlight 服务地址 |
+| `PILOT_TOKEN` | 空 | `dev:inspect` 与 `dev:push` 在开启鉴权时使用的 Bearer API Token |
+| `PILOT_API_TOKEN` | 空 | `sync-sdk --url` 从开启鉴权的服务端同步类型声明时使用的 Bearer API Token |
 
 ## 进阶文档
 

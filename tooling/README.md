@@ -70,7 +70,7 @@ Repositories created with `init` include `.github/workflows/release.yml`, which 
    ```
 3. In Pilotlight Console (**Automation → Script Market → Add Source**), paste the repository URL:
    ```text
-   [https://github.com/](https://github.com/)<owner>/<repo>
+   https://github.com/<owner>/<repo>
    ```
    Pilotlight automatically discovers `releases/latest/download/index.json`, verifies SHA-256 digests, and supports one-click upgrades.
 
@@ -84,8 +84,16 @@ npm run skill:install
 Type declarations for `@pilot/script-sdk` ship inside this package and are automatically mapped via `tsconfig.base.json`. To preview unreleased APIs from a local Pilotlight server:
 
 ```bash
-npm run sync:sdk -- --url [http://127.0.0.1:8765](http://127.0.0.1:8765)
+npm run sync:sdk -- --url http://127.0.0.1:8765
 ```
+
+## Environment Variables
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `PILOT_URL` | `http://127.0.0.1:8765` | Target Pilotlight server URL for `dev:inspect` and `dev:push` |
+| `PILOT_TOKEN` | Empty | Bearer API token used by `dev:inspect` and `dev:push` when authentication is enabled |
+| `PILOT_API_TOKEN` | Empty | Bearer API token used by `sync-sdk --url` when syncing types from an authenticated server |
 
 ## Documentation
 

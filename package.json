@@ -26,7 +26,8 @@
     "setup": "npm install && npm run assets:fetch && npm run build",
     "check": "npm run build && npm run typecheck && npm run lint && npm run check:sync && npm run test && npm run test --workspace=@pilot/web",
     "agent:build": "bash services/android-agent/build-apk.sh",
-    "release": "node scripts/release.mjs"
+    "release": "node scripts/release.mjs",
+    "release:tooling": "node scripts/release-tooling.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",

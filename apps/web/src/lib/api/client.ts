@@ -741,7 +741,10 @@ export const api = {
     }),
 
   // Market
-  listMarketSources: () => request<{ items: MarketSourceItem[] }>("/api/market/sources"),
+  listMarketSources: (opts?: { refresh?: boolean }) =>
+    request<{ items: MarketSourceItem[] }>(
+      `/api/market/sources${opts?.refresh ? "?refresh=1" : ""}`,
+    ),
   saveMarketSource: (src: {
     id: string;
     name: string;
@@ -765,13 +768,16 @@ export const api = {
     sourceId?: string;
     permission?: string;
     maxRisk?: string;
+    refresh?: boolean;
   }) => {
     const q = new URLSearchParams();
     if (opts?.q) q.set("q", opts.q);
     if (opts?.sourceId) q.set("sourceId", opts.sourceId);
     if (opts?.permission) q.set("permission", opts.permission);
     if (opts?.maxRisk) q.set("maxRisk", opts.maxRisk);
-    return request<{ items: MarketSearchHitItem[] }>(`/api/market/search?${q.toString()}`);
+    if (opts?.refresh) q.set("refresh", "1");
+    const qs = q.toString();
+    return request<{ items: MarketSearchHitItem[] }>(`/api/market/search${qs ? `?${qs}` : ""}`);
   },
   installMarketPackage: (input: {
     packageId: string;

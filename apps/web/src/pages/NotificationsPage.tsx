@@ -102,6 +102,9 @@ export function NotificationsPage() {
   const [devices, setDevices] = useState<FleetDeviceItem[]>([]);
   const [logs, setLogs] = useState<NotificationDeliveryLog[]>([]);
   const [loading, setLoading] = useState(true);
+  const [savingChannel, setSavingChannel] = useState(false);
+  const [savingRule, setSavingRule] = useState(false);
+  const [testingChannelId, setTestingChannelId] = useState<string | null>(null);
 
   // 推送渠道弹窗状态
   const [chModal, setChModal] = useState(false);
@@ -312,6 +315,8 @@ export function NotificationsPage() {
   };
 
   const saveChannel = async () => {
+    if (savingChannel) return;
+    setSavingChannel(true);
     try {
       if (!chId.trim()) throw new Error(t("notify.errChannelIdEmpty"));
       const config = buildChannelConfig();
@@ -332,6 +337,8 @@ export function NotificationsPage() {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
+    } finally {
+      setSavingChannel(false);
     }
   };
 
@@ -375,6 +382,8 @@ export function NotificationsPage() {
   };
 
   const saveRule = async () => {
+    if (savingRule) return;
+    setSavingRule(true);
     try {
       if (!ruleId.trim()) throw new Error(t("notify.errRuleIdEmpty"));
       await api.saveNotifyRule({
@@ -400,6 +409,8 @@ export function NotificationsPage() {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
+    } finally {
+      setSavingRule(false);
     }
   };
 
@@ -518,7 +529,10 @@ export function NotificationsPage() {
                         </Button>
                         <Button
                           size="sm"
-                          onClick={() =>
+                          disabled={testingChannelId === c.channelId}
+                          onClick={() => {
+                            if (testingChannelId) return;
+                            setTestingChannelId(c.channelId);
                             void api
                               .testChannel(c.channelId, t("notify.testMessageTitle"))
                               .then((res) =>
@@ -538,9 +552,13 @@ export function NotificationsPage() {
                                   detail: err instanceof Error ? err.message : String(err),
                                 }),
                               )
-                          }
+                              .finally(() => setTestingChannelId(null));
+                          }}
                         >
-                          <Send size={12} /> {t("notify.testBtn")}
+                          <Send size={12} />{" "}
+                          {testingChannelId === c.channelId
+                            ? t("notify.testingBtn")
+                            : t("notify.testBtn")}
                         </Button>
                         <Button
                           size="sm"
@@ -686,12 +704,16 @@ export function NotificationsPage() {
       <Modal
         open={chModal}
         title={editingChannel ? t("notify.channelModalEdit") : t("notify.channelModalAdd")}
-        onClose={() => setChModal(false)}
+        onClose={() => {
+          if (!savingChannel) setChModal(false);
+        }}
         footer={
           <>
-            <Button onClick={() => setChModal(false)}>{t("common.cancel")}</Button>
-            <Button variant="primary" onClick={() => void saveChannel()}>
-              {t("common.save")}
+            <Button disabled={savingChannel} onClick={() => setChModal(false)}>
+              {t("common.cancel")}
+            </Button>
+            <Button variant="primary" disabled={savingChannel} onClick={() => void saveChannel()}>
+              {savingChannel ? t("common.saving") : t("common.save")}
             </Button>
           </>
         }
@@ -893,12 +915,16 @@ export function NotificationsPage() {
       <Modal
         open={ruleModal}
         title={editingRule ? t("notify.ruleModalEdit") : t("notify.ruleModalAdd")}
-        onClose={() => setRuleModal(false)}
+        onClose={() => {
+          if (!savingRule) setRuleModal(false);
+        }}
         footer={
           <>
-            <Button onClick={() => setRuleModal(false)}>{t("common.cancel")}</Button>
-            <Button variant="primary" onClick={() => void saveRule()}>
-              {t("common.save")}
+            <Button disabled={savingRule} onClick={() => setRuleModal(false)}>
+              {t("common.cancel")}
+            </Button>
+            <Button variant="primary" disabled={savingRule} onClick={() => void saveRule()}>
+              {savingRule ? t("common.saving") : t("common.save")}
             </Button>
           </>
         }

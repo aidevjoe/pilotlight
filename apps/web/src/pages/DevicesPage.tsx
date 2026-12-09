@@ -164,6 +164,10 @@ export function DevicesPage() {
   const [platform, setPlatform] = useState<DevicePlatform>("android");
   const [transportAddr, setTransportAddr] = useState("");
   const [editing, setEditing] = useState(false);
+  const [savingDevice, setSavingDevice] = useState(false);
+  const [diagBusy, setDiagBusy] = useState<"health" | "ocrTest" | "ensureOcr" | "updateOcr" | null>(
+    null,
+  );
   const [confirmDelete, setConfirmDelete] = useState<FleetDeviceItem | null>(null);
   const [probing, setProbing] = useState(false);
   const [probeResult, setProbeResult] = useState<DeviceProbePayload | null>(null);
@@ -506,6 +510,8 @@ export function DevicesPage() {
   };
 
   const submitForm = async () => {
+    if (savingDevice) return;
+    setSavingDevice(true);
     try {
       if (editing) {
         await api.updateDevice(deviceId, { name, platform, transportAddr });
@@ -523,10 +529,14 @@ export function DevicesPage() {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
+    } finally {
+      setSavingDevice(false);
     }
   };
 
   const checkHealth = async (id: string) => {
+    if (diagBusy) return;
+    setDiagBusy("health");
     try {
       const h = await api.getDeviceHealth(id);
       setHealthMap((prev) => ({ ...prev, [id]: h }));
@@ -548,10 +558,14 @@ export function DevicesPage() {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
+    } finally {
+      setDiagBusy(null);
     }
   };
 
   const runOcrTest = async (id: string) => {
+    if (diagBusy) return;
+    setDiagBusy("ocrTest");
     try {
       const res = await api.testDeviceOcr(id);
       setDiagOpen(true);
@@ -586,6 +600,8 @@ export function DevicesPage() {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
+    } finally {
+      setDiagBusy(null);
     }
   };
 
@@ -1342,17 +1358,34 @@ export function DevicesPage() {
                         )}
                       </div>
                       <div className="pl-row" style={{ flexWrap: "wrap" }}>
-                        <Button size="sm" onClick={() => void checkHealth(selectedDev.deviceId)}>
-                          <HeartPulse size={12} /> {t("devices.diag.checkConn")}
+                        <Button
+                          size="sm"
+                          disabled={diagBusy !== null}
+                          onClick={() => void checkHealth(selectedDev.deviceId)}
+                        >
+                          <HeartPulse size={12} />{" "}
+                          {diagBusy === "health"
+                            ? t("common.processing")
+                            : t("devices.diag.checkConn")}
                         </Button>
-                        <Button size="sm" onClick={() => void runOcrTest(selectedDev.deviceId)}>
-                          <Search size={12} /> {t("devices.diag.testOcr")}
+                        <Button
+                          size="sm"
+                          disabled={diagBusy !== null}
+                          onClick={() => void runOcrTest(selectedDev.deviceId)}
+                        >
+                          <Search size={12} />{" "}
+                          {diagBusy === "ocrTest"
+                            ? t("common.processing")
+                            : t("devices.diag.testOcr")}
                         </Button>
                         {selectedDev.platform === "android" && (
                           <>
                             <Button
                               size="sm"
-                              onClick={() =>
+                              disabled={diagBusy !== null}
+                              onClick={() => {
+                                if (diagBusy) return;
+                                setDiagBusy("ensureOcr");
                                 void api
                                   .ensureDeviceOcr(selectedDev.deviceId, false)
                                   .then(() =>
@@ -1364,13 +1397,20 @@ export function DevicesPage() {
                                       detail: String(e),
                                     }),
                                   )
-                              }
+                                  .finally(() => setDiagBusy(null));
+                              }}
                             >
-                              <Sparkles size={12} /> {t("devices.diag.ensureOcr")}
+                              <Sparkles size={12} />{" "}
+                              {diagBusy === "ensureOcr"
+                                ? t("common.processing")
+                                : t("devices.diag.ensureOcr")}
                             </Button>
                             <Button
                               size="sm"
-                              onClick={() =>
+                              disabled={diagBusy !== null}
+                              onClick={() => {
+                                if (diagBusy) return;
+                                setDiagBusy("updateOcr");
                                 void api
                                   .ensureDeviceOcr(selectedDev.deviceId, true)
                                   .then((res) =>
@@ -1385,9 +1425,13 @@ export function DevicesPage() {
                                       detail: String(e),
                                     }),
                                   )
-                              }
+                                  .finally(() => setDiagBusy(null));
+                              }}
                             >
-                              <RefreshCw size={12} /> {t("devices.diag.updateOcr")}
+                              <RefreshCw size={12} />{" "}
+                              {diagBusy === "updateOcr"
+                                ? t("common.processing")
+                                : t("devices.diag.updateOcr")}
                             </Button>
                           </>
                         )}
@@ -1534,7 +1578,8 @@ export function DevicesPage() {
                             .finally(() => setStoppingRun(false));
                         }}
                       >
-                        <Square size={12} /> {t("devices.logs.stopBtn")}
+                        <Square size={12} />{" "}
+                        {stoppingRun ? t("common.stopping") : t("devices.logs.stopBtn")}
                       </Button>
                     )}
                     <Button
@@ -1691,6 +1736,7 @@ export function DevicesPage() {
         open={formOpen}
         title={editing ? t("devices.form.editTitle") : t("devices.form.addTitle")}
         onClose={() => {
+          if (savingDevice) return;
           setFormOpen(false);
           resetFormProbeState();
         }}
@@ -1699,6 +1745,7 @@ export function DevicesPage() {
             {editing && (
               <Button
                 variant="danger"
+                disabled={savingDevice}
                 style={{ marginRight: "auto" }}
                 onClick={() => {
                   const target = devices.find((d) => d.deviceId === deviceId);
@@ -1713,6 +1760,7 @@ export function DevicesPage() {
               </Button>
             )}
             <Button
+              disabled={savingDevice}
               onClick={() => {
                 setFormOpen(false);
                 resetFormProbeState();
@@ -1720,8 +1768,8 @@ export function DevicesPage() {
             >
               {t("common.cancel")}
             </Button>
-            <Button variant="primary" onClick={() => void submitForm()}>
-              {t("common.save")}
+            <Button variant="primary" disabled={savingDevice} onClick={() => void submitForm()}>
+              {savingDevice ? t("common.saving") : t("common.save")}
             </Button>
           </>
         }

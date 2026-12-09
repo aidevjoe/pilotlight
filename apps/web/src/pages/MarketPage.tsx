@@ -78,16 +78,32 @@ function normalizeClientLocation(kind: "local" | "http", raw: string): string {
   }
 }
 
+const RISK_ORDER: Record<string, number> = {
+  low: 0,
+  medium: 1,
+  high: 2,
+};
+
+let marketPageCache: {
+  sources: MarketSourceItem[];
+  hits: MarketSearchHitItem[];
+  installedScripts: ScriptListItem[];
+} | null = null;
+
 export function MarketPage() {
   const { t } = useI18n();
   const { pushToast, navigate } = useAppStore();
-  const [sources, setSources] = useState<MarketSourceItem[]>([]);
-  const [hits, setHits] = useState<MarketSearchHitItem[]>([]);
-  const [installedScripts, setInstalledScripts] = useState<ScriptListItem[]>([]);
+  const [sources, setSources] = useState<MarketSourceItem[]>(() => marketPageCache?.sources ?? []);
+  const [hits, setHits] = useState<MarketSearchHitItem[]>(() => marketPageCache?.hits ?? []);
+  const [installedScripts, setInstalledScripts] = useState<ScriptListItem[]>(
+    () => marketPageCache?.installedScripts ?? [],
+  );
   const [query, setQuery] = useState("");
-  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [maxRisk, setMaxRisk] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => marketPageCache === null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [installingKey, setInstallingKey] = useState<string | null>(null);
+  const [busySourceId, setBusySourceId] = useState<string | null>(null);
 
   const [srcModal, setSrcModal] = useState(false);
   const [editingSource, setEditingSource] = useState(false);
@@ -96,36 +112,63 @@ export function MarketPage() {
   const [srcKind, setSrcKind] = useState<"local" | "http">("http");
   const [srcLoc, setSrcLoc] = useState("");
   const [srcEnabled, setSrcEnabled] = useState(true);
+  const [savingSource, setSavingSource] = useState(false);
   const [confirmOverwriteHit, setConfirmOverwriteHit] = useState<MarketSearchHitItem | null>(null);
   const [confirmSensitiveHit, setConfirmSensitiveHit] = useState<MarketSearchHitItem | null>(null);
   const [confirmDeleteSource, setConfirmDeleteSource] = useState<MarketSourceItem | null>(null);
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedQuery(query), 250);
-    return () => window.clearTimeout(timer);
-  }, [query]);
-
-  const load = useCallback(async () => {
-    try {
-      const [sRes, hRes, scRes] = await Promise.all([
-        api.listMarketSources(),
-        api.searchMarket({ q: debouncedQuery || undefined, maxRisk: maxRisk || undefined }),
-        api.listScripts(),
-      ]);
-      setSources(sRes.items);
-      setHits(hRes.items);
-      setInstalledScripts(scRes.items);
-    } catch (err) {
-      pushToast(t("market.loadFailed"), { tone: "danger", detail: String(err) });
-    } finally {
-      setLoading(false);
-    }
-  }, [debouncedQuery, maxRisk, pushToast, t]);
+  const load = useCallback(
+    async (opts?: { forceRefresh?: boolean }) => {
+      const forceRefresh = opts?.forceRefresh === true;
+      if (forceRefresh) {
+        setRefreshing(true);
+      }
+      try {
+        const [sRes, hRes, scRes] = await Promise.all([
+          api.listMarketSources({ refresh: forceRefresh }),
+          api.searchMarket({ refresh: forceRefresh }),
+          api.listScripts(),
+        ]);
+        marketPageCache = {
+          sources: sRes.items,
+          hits: hRes.items,
+          installedScripts: scRes.items,
+        };
+        setSources(sRes.items);
+        setHits(hRes.items);
+        setInstalledScripts(scRes.items);
+      } catch (err) {
+        pushToast(t("market.loadFailed"), { tone: "danger", detail: String(err) });
+      } finally {
+        setLoading(false);
+        if (forceRefresh) {
+          setRefreshing(false);
+        }
+      }
+    },
+    [pushToast, t],
+  );
 
   const installedMap = useMemo(
     () => new Map(installedScripts.map((s) => [s.scriptId, s])),
     [installedScripts],
   );
+
+  const filteredHits = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const maxRiskRank = maxRisk ? (RISK_ORDER[maxRisk] ?? 99) : 99;
+    return hits.filter((hit) => {
+      if (needle) {
+        const hay =
+          `${hit.entry.id} ${hit.entry.name} ${hit.entry.description} ${hit.entry.author} ${(hit.entry.tags ?? []).join(" ")}`.toLowerCase();
+        if (!hay.includes(needle)) return false;
+      }
+      if (maxRisk && (RISK_ORDER[hit.audit.riskLevel] ?? 99) > maxRiskRank) {
+        return false;
+      }
+      return true;
+    });
+  }, [hits, maxRisk, query]);
 
   useEffect(() => {
     void load();
@@ -152,6 +195,7 @@ export function MarketPage() {
   };
 
   const saveSource = async () => {
+    if (savingSource) return;
     const cleanId = srcId.trim();
     const cleanLoc = srcLoc.trim();
     if (!cleanId || !cleanLoc) {
@@ -175,6 +219,7 @@ export function MarketPage() {
       });
       return;
     }
+    setSavingSource(true);
     try {
       const res = await api.saveMarketSource({
         id: cleanId,
@@ -199,10 +244,14 @@ export function MarketPage() {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
+    } finally {
+      setSavingSource(false);
     }
   };
 
   const toggleSourceEnabled = async (s: MarketSourceItem, next: boolean) => {
+    if (busySourceId) return;
+    setBusySourceId(s.id);
     try {
       await api.saveMarketSource({ ...s, enabled: next });
       pushToast(
@@ -214,10 +263,15 @@ export function MarketPage() {
       await load();
     } catch (err) {
       pushToast(t("market.toggleSourceFailed"), { tone: "danger", detail: String(err) });
+    } finally {
+      setBusySourceId(null);
     }
   };
 
   const installPkg = async (hit: MarketSearchHitItem, confirmUnsafe = false) => {
+    const key = `${hit.sourceId}:${hit.entry.id}:${hit.entry.version}`;
+    if (installingKey) return;
+    setInstallingKey(key);
     try {
       const res = await api.installMarketPackage({
         packageId: hit.entry.id,
@@ -236,6 +290,8 @@ export function MarketPage() {
       navigate("automation", "installed");
     } catch (err) {
       pushToast(t("market.installFailed"), { tone: "danger", detail: String(err) });
+    } finally {
+      setInstallingKey(null);
     }
   };
 
@@ -301,6 +357,7 @@ export function MarketPage() {
                 <div className="pl-row" style={{ flexShrink: 0 }}>
                   <ToggleSwitch
                     checked={s.enabled}
+                    disabled={busySourceId === s.id}
                     ariaLabel={
                       s.enabled
                         ? t("market.disableSourceAria", { name: s.name })
@@ -308,12 +365,17 @@ export function MarketPage() {
                     }
                     onChange={(next) => void toggleSourceEnabled(s, next)}
                   />
-                  <Button size="sm" onClick={() => openEditSource(s)}>
+                  <Button
+                    size="sm"
+                    disabled={busySourceId === s.id}
+                    onClick={() => openEditSource(s)}
+                  >
                     <Edit3 size={12} /> {t("common.edit")}
                   </Button>
                   <Button
                     size="sm"
                     variant="danger"
+                    disabled={busySourceId === s.id}
                     aria-label={t("market.deleteSourceAria", { name: s.name })}
                     onClick={() => setConfirmDeleteSource(s)}
                   >
@@ -372,25 +434,28 @@ export function MarketPage() {
               <option value="medium">{t("market.riskLowMedium")}</option>
             </select>
             <Button
-              onClick={() => void load()}
+              disabled={refreshing}
+              onClick={() => void load({ forceRefresh: true })}
               style={{ height: 34, minHeight: 34, padding: "0 12px" }}
             >
-              <RefreshCw size={13} /> {t("common.refresh")}
+              <RefreshCw size={13} /> {refreshing ? t("common.refreshing") : t("common.refresh")}
             </Button>
           </div>
         }
       >
         {loading ? (
           <Skeleton rows={4} />
-        ) : hits.length === 0 ? (
+        ) : filteredHits.length === 0 ? (
           <EmptyState title={t("market.hitsEmptyTitle")} detail={t("market.hitsEmptyDetail")} />
         ) : (
           <div className="pl-grid pl-grid-2">
-            {hits.map((hit) => {
+            {filteredHits.map((hit) => {
               const installed = installedMap.get(hit.entry.id);
               const isUpgrade =
                 installed !== undefined && compareSemver(hit.entry.version, installed.version) > 0;
               const riskKey = RISK_LABEL_KEYS[hit.audit.riskLevel];
+              const hitKey = `${hit.sourceId}:${hit.entry.id}:${hit.entry.version}`;
+              const isInstallingThis = installingKey === hitKey;
               return (
                 <div
                   key={`${hit.sourceId}-${hit.entry.id}-${hit.entry.version}`}
@@ -507,6 +572,7 @@ export function MarketPage() {
                     <Button
                       size="sm"
                       variant={installed && !isUpgrade ? "default" : "primary"}
+                      disabled={Boolean(installingKey)}
                       onClick={() => {
                         if (installed) {
                           setConfirmOverwriteHit(hit);
@@ -518,17 +584,23 @@ export function MarketPage() {
                       }}
                     >
                       <Download size={12} />{" "}
-                      {hit.audit.requiresConfirmation
+                      {isInstallingThis
                         ? isUpgrade
-                          ? t("market.btnAuthorizeUpgrade")
+                          ? t("market.btnUpgrading")
                           : installed
-                            ? t("market.btnAuthorizeReinstall")
-                            : t("market.btnAuthorizeInstall")
-                        : isUpgrade
-                          ? t("market.btnUpgrade")
-                          : installed
-                            ? t("market.btnReinstall")
-                            : t("market.btnInstall")}
+                            ? t("market.btnReinstalling")
+                            : t("market.btnInstalling")
+                        : hit.audit.requiresConfirmation
+                          ? isUpgrade
+                            ? t("market.btnAuthorizeUpgrade")
+                            : installed
+                              ? t("market.btnAuthorizeReinstall")
+                              : t("market.btnAuthorizeInstall")
+                          : isUpgrade
+                            ? t("market.btnUpgrade")
+                            : installed
+                              ? t("market.btnReinstall")
+                              : t("market.btnInstall")}
                     </Button>
                     {installed && !isUpgrade && (
                       <Badge tone="success">
@@ -546,12 +618,16 @@ export function MarketPage() {
       <Modal
         open={srcModal}
         title={editingSource ? t("market.modalEditTitle") : t("market.modalAddTitle")}
-        onClose={() => setSrcModal(false)}
+        onClose={() => {
+          if (!savingSource) setSrcModal(false);
+        }}
         footer={
           <>
-            <Button onClick={() => setSrcModal(false)}>{t("common.cancel")}</Button>
-            <Button variant="primary" onClick={() => void saveSource()}>
-              {t("common.save")}
+            <Button disabled={savingSource} onClick={() => setSrcModal(false)}>
+              {t("common.cancel")}
+            </Button>
+            <Button variant="primary" disabled={savingSource} onClick={() => void saveSource()}>
+              {savingSource ? t("common.saving") : t("common.save")}
             </Button>
           </>
         }

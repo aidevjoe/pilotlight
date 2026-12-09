@@ -170,7 +170,9 @@ export function createControlPlaneContext(options: {
   const iconDetector = new OnnxIconDetector({
     modelManager: visionModelManager,
   });
-  const marketClient = new MarketClient();
+  const marketClient = new MarketClient({
+    allowPrivateNetworks: process.env.PILOT_MARKET_ALLOW_PRIVATE_NETWORKS === "1",
+  });
   for (const src of marketSourceRepo.list({ enabledOnly: true })) {
     marketClient.addSource(
       src.kind === "local"

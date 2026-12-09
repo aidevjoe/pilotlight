@@ -1,6 +1,6 @@
-# 系统架构与安全设计
+# Architecture & Security Design
 
-## 总体架构
+## High-Level Architecture
 
 ```mermaid
 flowchart LR
@@ -15,24 +15,24 @@ flowchart LR
   Gateway --> iOS["iOS (Swipt gRPC-Web + Native OCR)"]
 ```
 
-## Monorepo 模块说明
+## Monorepo Modules
 
-| 包 / 应用 | 职责说明 |
+| Package / App | Responsibility |
 | --- | --- |
-| `packages/contracts` | 零运行时依赖的共享领域契约（设备、任务、屏幕、配置、日志、通知） |
-| `packages/storage` | 基于 Node 24 内置 `node:sqlite`（WAL + `IMMEDIATE` 事务）的统一持久化层 |
-| `packages/u2-client` | `u2.jar` JSON-RPC 2.0 客户端与 Android 控件选择 / XPath 引擎 |
-| `packages/device-gateway` | `CompositePlatformAdapter` 双平台并发（Android ADB/Scrcpy/u2 + iOS Swipt + OCR 抽象 + 资产 SHA-256 校验） |
-| `packages/core` | `AutomationSession`、`ScreenReader`、`HumanLike`、`QueueScheduler`、`NotificationService` |
-| `packages/script-sdk` | 用户脚本开发 SDK（`defineScript`、`SDK_DTS` 类型声明） |
-| `packages/script-runner` | 安全解压、`esbuild` 打包、多版本回滚、`L2SubprocessDriver` 与 `CapabilityGateway` |
-| `packages/script-market` | 本地目录、远程 HTTPS `index.json` 与 GitHub 源检索、SSRF 防护、SHA-256 校验与风险审计 |
-| `apps/server` | 统一控制面（WS 实时投屏、SSE 决策流、REST CRUD、Session + Token 双轨鉴权、静态 PWA 托管） |
-| `apps/web` | 桌面 + 移动端自适应 PWA 控制台（暗黑/日间双主题、`⌘K` 快速跳转） |
-| `apps/cli` | 运维命令行（`doctor` / `assets:verify` / `auth:reset-password` / `devices:scan` / `run` / `status`） |
+| `packages/contracts` | Zero-dependency shared domain types (devices, runs, screens, config, logs, notifications) |
+| `packages/storage` | Unified persistence layer built on Node 24's built-in `node:sqlite` (WAL + `IMMEDIATE` transactions) |
+| `packages/u2-client` | `u2.jar` JSON-RPC 2.0 client and Android UI selector / XPath engine |
+| `packages/device-gateway` | `CompositePlatformAdapter` dual-platform concurrency (Android ADB/Scrcpy/u2 + iOS Swipt + OCR abstraction + asset SHA-256 verification) |
+| `packages/core` | `AutomationSession`, `ScreenReader`, `HumanLike`, `QueueScheduler`, `NotificationService` |
+| `packages/script-sdk` | User script SDK (`defineScript` and generated `SDK_DTS` type definitions) |
+| `packages/script-runner` | Safe archive extraction, `esbuild` bundling, multi-version rollback, `L2SubprocessDriver`, and `CapabilityGateway` |
+| `packages/script-market` | Local folder, remote HTTPS `index.json`, and GitHub source resolution with SSRF protection, SHA-256 verification, and risk auditing |
+| `apps/server` | Control plane (WS live casting, SSE decision/log streams, REST CRUD, Session + Token dual auth, static PWA hosting) |
+| `apps/web` | Responsive desktop + mobile PWA console (dark/light themes, `⌘K` command palette) |
+| `apps/cli` | Operations CLI (`doctor`, `assets:verify`, `auth:reset-password`, `devices:scan`, `run`, `status`) |
 
-## 安全边界设计
+## Security Boundaries
 
-1. **L2 进程级脚本沙箱**：脚本运行于独立 Node.js 子进程，启用 `--permission` 只读限制、超时 `SIGKILL` 强杀，并通过 `CapabilityGateway` 按 `manifest.json` 校验权限与调用频率。
-2. **出站网络防护**：脚本 `ctx.http.fetch` 与远程脚本市场拉取均默认启用 DNS 固定 + 私网/回环/链路本地网段拦截 + 响应体大小上限预检。
-3. **控制面鉴权与 CSRF**：Web 端使用 `HttpOnly; SameSite=Lax` Session Cookie，并对写请求执行 `Origin === Host` 同源校验；自动化调用支持独立 `Bearer Token`，登录接口具备单 IP 防爆破限流。
+1. **L2 Subprocess Script Sandbox**: Scripts execute in isolated Node.js child processes with `--permission` read-only restrictions, hard `SIGKILL` timeouts, and per-call capability & rate-limit enforcement via `CapabilityGateway` against `manifest.json`.
+2. **Outbound Network Guard**: Both `ctx.http.fetch` (requiring `http.outbound` permission) and remote marketplace fetches enforce DNS pinning, private/loopback/link-local CIDR blocking, and response size caps by default. Public domains resolving to `198.18.0.0/15` (proxy TUN Fake-IP space) are permitted by default and can be strictly blocked via `PILOT_BLOCK_PROXY_FAKE_IP=1`.
+3. **Control Plane Auth & CSRF**: Browser sessions use `HttpOnly; SameSite=Lax` cookies with `Origin === Host` same-origin checks on state-changing requests; programmatic access uses dedicated `Bearer` tokens, and login endpoints enforce per-IP brute-force rate limiting.

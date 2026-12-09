@@ -40,22 +40,28 @@ export function HistoryPage() {
   const [activeRun, setActiveRun] = useState<RunSummaryItem | null>(null);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("overview");
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [retrying, setRetrying] = useState(false);
 
   const activeRunId = activeRun?.runId ?? null;
 
   const deviceNameMap = useMemo(() => new Map(devices.map((d) => [d.deviceId, d.name])), [devices]);
 
-  const loadRuns = useCallback(async () => {
-    try {
-      const res = await api.listRuns(80, deviceFilter || undefined);
-      setRuns(res.items);
-    } catch (err) {
-      pushToast(t("history.loadFailed"), { tone: "danger", detail: String(err) });
-    } finally {
-      setLoading(false);
-    }
-  }, [deviceFilter, pushToast, t]);
+  const loadRuns = useCallback(
+    async (manual = false) => {
+      if (manual) setRefreshing(true);
+      try {
+        const res = await api.listRuns(80, deviceFilter || undefined);
+        setRuns(res.items);
+      } catch (err) {
+        pushToast(t("history.loadFailed"), { tone: "danger", detail: String(err) });
+      } finally {
+        setLoading(false);
+        if (manual) setRefreshing(false);
+      }
+    },
+    [deviceFilter, pushToast, t],
+  );
 
   const loadLogs = useCallback(
     async (runId?: string) => {
@@ -208,8 +214,8 @@ export function HistoryPage() {
         subtitle={t("history.subtitle")}
         actions={
           <>
-            <Button onClick={() => void loadRuns()}>
-              <RefreshCw size={14} /> {t("common.refresh")}
+            <Button disabled={refreshing} onClick={() => void loadRuns(true)}>
+              <RefreshCw size={14} /> {refreshing ? t("common.refreshing") : t("common.refresh")}
             </Button>
             <Button variant="danger" onClick={() => setConfirmClearOpen(true)}>
               <Trash2 size={14} /> {t("history.clearBtn")}

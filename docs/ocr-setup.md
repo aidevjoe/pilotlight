@@ -1,73 +1,73 @@
-# OCR 文字识别配置指南
+# OCR Setup Guide
 
-Pilotlight 支持为 **Android** 与 **iOS** 分别配置 OCR 后端，可在 **端侧识别** 与 **HTTP OCR API** 之间自由切换（配置入口：**「设置 → 文字识别 (OCR)」**）。
+Pilotlight lets you configure OCR backends independently for **Android** and **iOS**, switching between **on-device OCR** and **HTTP OCR APIs** under **Settings → Text Recognition (OCR)**.
 
-## 1. 后端方案对比
+## 1. Backend Comparison
 
-| 平台 | 端侧识别（默认推荐） | HTTP OCR API |
+| Platform | On-Device OCR (Default & Recommended) | HTTP OCR API |
 | --- | --- | --- |
-| **Android** | 设备内常驻助手 `android-agent.apk`（`io.pilotlight.agent`，内置 **ONNX Runtime Android + PP-OCRv6 tiny** 离线 OCR 与无线 ADB 自动开启，零 Google ML Kit / GMS 依赖） | 任意自建或开源 HTTP OCR 服务（含 macOS Apple Vision OCR） |
-| **iOS** | Swipt 设备侧原生 Apple Vision（`img.recognizeText`） | 任意自建或开源 HTTP OCR 服务 |
+| **Android** | Device-side resident agent `android-agent.apk` (`io.pilotlight.agent`, built-in **ONNX Runtime Android + PP-OCRv6 tiny** offline OCR + wireless ADB auto-enable; zero Google ML Kit / GMS dependency) | Any self-hosted or open-source HTTP OCR service (including macOS Apple Vision OCR) |
+| **iOS** | Swipt on-device native Apple Vision (`img.recognizeText`) | Any self-hosted or open-source HTTP OCR service |
 
-## 2. Android 端侧助手与离线 OCR（PP-OCRv6 tiny）
+## 2. Android On-Device Agent & Offline OCR (PP-OCRv6 tiny)
 
-`assets/android-agent.apk`（包名 `io.pilotlight.agent`）是 Pilotlight 的 Android 设备端常驻助手，提供离线 OCR 识别与无线 ADB 自动开启等能力：
+`assets/android-agent.apk` (package `io.pilotlight.agent`) is Pilotlight's Android device agent providing offline OCR and wireless ADB helpers:
 
-- **推理引擎**：`com.microsoft.onnxruntime:onnxruntime-android:1.21.1`（MIT）
-- **识别模型**：PaddleOCR `PP-OCRv6 tiny`（Apache-2.0），针对移动端中英文界面与数字识别做了体积与延迟优化
-- **零外部依赖**：不依赖 Google Play Services / ML Kit，国内无 GMS 机型开箱即用
+- **Inference engine**: `com.microsoft.onnxruntime:onnxruntime-android:1.21.1` (MIT)
+- **Recognition model**: PaddleOCR `PP-OCRv6 tiny` (Apache-2.0), tuned for mobile Chinese/English UI text and numerals with low latency
+- **Zero external dependencies**: No Google Play Services or ML Kit required
 
-### 获取方式
+### How to Obtain
 
-1. **自动拉取（推荐）**：在项目根目录执行 `npm run assets:fetch`，会自动下载并通过 SHA-256 校验 `assets/android-agent.apk`。
-2. **自行从源码编译**：源码位于 `services/android-agent/`，安装 Android SDK 与 JDK 17 后执行：
+1. **Automatic download (Recommended)**: Run `npm run assets:fetch` in the repository root to download and SHA-256 verify `assets/android-agent.apk`.
+2. **Build from source**: Source lives in `services/android-agent/`. With Android SDK and JDK 17 installed:
 
 ```bash
 cd services/android-agent
 ./gradlew assembleRelease
 ```
 
-编译产物复制为 `assets/android-agent.apk` 即可使用（若替换自定义版本，请同步更新 `assets/manifest.json` 中的 `size` 与 `sha256`）。
+Copy the output APK to `assets/android-agent.apk` (or run `npm run agent:build` from the root to build and automatically update `assets/manifest.json` `size` and `sha256`).
 
-## 3. macOS 本机 Apple Vision OCR（开箱可用）
+## 3. Local macOS Apple Vision OCR (Out of the Box)
 
-如果你在 macOS 10.15+ 上运行 Pilotlight，可以直接启用内置的 Swift Apple Vision OCR 服务，无需账号与第三方模型：
+On macOS 10.15+, you can run the bundled single-file Swift Apple Vision OCR server with zero accounts or third-party models:
 
 ```bash
-# 首次运行自动编译 Swift 可执行文件并监听 localhost:8766
+# Compiles the Swift binary on first run and listens on localhost:8766
 npm run ocr:vision
 
-# 健康检查
+# Health check
 curl -s http://localhost:8766/healthz
 ```
 
-随后在控制台 **「设置 → 文字识别 (OCR)」** 中：
+Then in **Settings → Text Recognition (OCR)**:
 
-1. 将对应平台的 OCR 后端切换为 **「OCR API 服务」**。
-2. 服务类型选择 **「nodes 协议」**。
-3. 服务地址填写 `http://localhost:8766/ocr`，点击 **「测试连接」** 验证坐标返回正常后保存。
+1. Switch the target platform's OCR backend to **OCR API Service**.
+2. Select the **nodes protocol** provider.
+3. Set the endpoint URL to `http://localhost:8766/ocr`, click **Test Connection** to verify bounding boxes are returned, and save.
 
-> 注意：该服务依赖 macOS `Vision.framework`，仅监听回环地址、无鉴权，不适用于 Linux / Docker / Windows 环境。详见 [`services/vision-ocr/README.md`](../services/vision-ocr/README.md)。
+> Note: This server depends on macOS `Vision.framework`, binds loopback only with no auth, and is not supported on Linux / Docker / Windows. See [`services/vision-ocr/README.md`](../services/vision-ocr/README.md).
 
-## 4. 自建与开源 HTTP OCR API
+## 4. Self-Hosted & Open-Source HTTP OCR APIs
 
-若需在 Linux 服务器、NAS 或 GPU 节点集中部署 OCR，可将后端切换为 **「OCR API 服务」**。服务只需实现 `POST <url>`，接收图片原始字节（`Content-Type: image/jpeg`）并返回 JSON。
+For centralized OCR on Linux servers, NAS devices, or GPU nodes, switch the backend to **OCR API Service**. The endpoint only needs to accept `POST <url>` with raw JPEG bytes (`Content-Type: image/jpeg`) and return JSON.
 
-Pilotlight 适配层自动兼容以下常见协议格式，无需修改服务端代码：
+Pilotlight's adapter automatically recognizes these common response schemas without server-side changes:
 
-| 来源 / 协议 | 自动识别的响应结构 |
+| Source / Protocol | Recognized Response Structure |
 | --- | --- |
-| **本项目 nodes 协议** | `{ nodes: [{ text, bounds: [l, t, r, b], score }] }` |
+| **Pilotlight nodes protocol** | `{ nodes: [{ text, bounds: [l, t, r, b], score }] }` |
 | **PaddleOCR Hub Serving** | `{ results: [[{ text, confidence, text_region }]] }` |
 | **PaddleX / PP-Structure** | `{ result: { rec_texts, rec_scores, rec_polys } }` |
 | **RapidOCR** | `{ result: [[box, "text", 0.98]] }` |
 | **Umi-OCR** | `{ code: 100, data: [{ text, box, score }] }` |
 | **EasyOCR** | `{ result: [{ text, confidence, bbox }] }` |
-| **通用结构** | `{ nodes \| lines \| items \| words_result: [{ text, bounds \| bbox \| location, score }] }` |
+| **Generic list** | `{ nodes \| lines \| items \| words_result: [{ text, bounds \| bbox \| location, score }] }` |
 
-### 坐标兼容与降级行为
+### Coordinate Normalization & Graceful Degradation
 
-- **坐标自动归一**：支持 `[l, t, r, b]`、`[x, y, w, h]`、四点多边形及 `{ left, top, width, height }` 自动互转；0–1 归一化坐标会自动按截图分辨率还原；置信度 0–100 自动归一为 0–1。
-- **无坐标降级（`NO_COORDINATES`）**：当接口仅返回纯文本而不带坐标框时，识别结果会进入 `unpositionedText`，`nodes` 为空，并附带 `NO_COORDINATES` 告警。脚本可做文案断言，但无法基于 OCR 坐标点击。
-- **免设备测试**：设置页的 **「测试连接」** 会使用内置测试样图（`apps/web/public/ocr-sample.png`）真实请求你填写的接口，立即反馈识别文本与坐标是否完整。
-- **凭据安全**：`API Key` / `AppCode` / `Secret Key` 只写不回显，`GET /api/config` 仅返回 `hasApiKey` 等布尔标记；自定义请求头可直接以 JSON 编辑。
+- **Automatic normalization**: Converts `[l, t, r, b]`, `[x, y, w, h]`, 4-point polygons, and `{ left, top, width, height }`; scales `0–1` normalized coordinates to image pixels and `0–100` confidence scores to `0–1`.
+- **No-coordinates fallback (`NO_COORDINATES`)**: If an API returns plain text without bounding boxes, text goes into `unpositionedText`, `nodes` is empty, and a `NO_COORDINATES` warning is attached. Scripts can assert text presence, but cannot click by OCR coordinates.
+- **Device-free testing**: **Test Connection** sends the bundled sample image (`apps/web/public/ocr-sample.png`) to your configured endpoint and immediately reports recognized text and coordinate completeness.
+- **Credential security**: `API Key`, `AppCode`, and `Secret Key` are write-only (`GET /api/config` returns boolean flags such as `hasApiKey`); custom headers are editable as JSON.

@@ -210,6 +210,11 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
   const [selectedOrder, setSelectedOrder] = useState<string[]>([]);
   const [batchOrderMode, setBatchOrderMode] = useState<"fixed" | "random">("fixed");
   const [batchRunning, setBatchRunning] = useState(false);
+  const [patrolling, setPatrolling] = useState(false);
+  const [uploadingZip, setUploadingZip] = useState(false);
+  const [installingTemplateId, setInstallingTemplateId] = useState<string | null>(null);
+  const [rollingBackKey, setRollingBackKey] = useState<string | null>(null);
+  const [exportingScriptId, setExportingScriptId] = useState<string | null>(null);
 
   // 详情抽屉 & 删除确认
   const [detailScriptId, setDetailScriptId] = useState<string | null>(null);
@@ -807,6 +812,8 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
   };
 
   const exportScriptProject = async (sc: ScriptListItem) => {
+    if (exportingScriptId) return;
+    setExportingScriptId(sc.scriptId);
     try {
       const { blob, filename } = await api.exportScriptZip(sc.scriptId);
       const url = URL.createObjectURL(blob);
@@ -824,6 +831,8 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
+    } finally {
+      setExportingScriptId(null);
     }
   };
 
@@ -1093,10 +1102,12 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
   };
 
   const launchPatrol = async () => {
+    if (patrolling) return;
     if (effectiveDevices.length === 0) {
       pushToast(t("scripts.toast.selectOneDevice"), { tone: "danger" });
       return;
     }
+    setPatrolling(true);
     try {
       const results = await Promise.allSettled(
         effectiveDevices.map((dev) =>
@@ -1147,11 +1158,14 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
+    } finally {
+      setPatrolling(false);
     }
   };
 
   const handleZipUpload = async (file: File | undefined) => {
-    if (!file) return;
+    if (!file || uploadingZip) return;
+    setUploadingZip(true);
     try {
       const buf = new Uint8Array(await file.arrayBuffer());
       let bin = "";
@@ -1175,6 +1189,8 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
       await load();
     } catch (err) {
       pushToast(t("scripts.toast.zipInstallFailed"), { tone: "danger", detail: String(err) });
+    } finally {
+      setUploadingZip(false);
     }
   };
 
@@ -1205,18 +1221,27 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
           section === "installed" ? (
             <>
               {hasPatrolScripts && (
-                <Button onClick={() => void launchPatrol()}>
-                  <Compass size={14} /> {t("scripts.page.patrolNow")}
+                <Button disabled={patrolling} onClick={() => void launchPatrol()}>
+                  <Compass size={14} />{" "}
+                  {patrolling ? t("scripts.batch.starting") : t("scripts.page.patrolNow")}
                 </Button>
               )}
               <Button onClick={() => navigate("automation", "market")}>
                 <Store size={14} /> {t("scripts.page.market")}
               </Button>
-              <label className="pl-btn" style={{ cursor: "pointer" }}>
-                <Upload size={14} /> {t("scripts.page.uploadZip")}
+              <label
+                className="pl-btn"
+                style={{
+                  cursor: uploadingZip ? "not-allowed" : "pointer",
+                  opacity: uploadingZip ? 0.6 : 1,
+                }}
+              >
+                <Upload size={14} />{" "}
+                {uploadingZip ? t("market.btnInstalling") : t("scripts.page.uploadZip")}
                 <input
                   type="file"
                   accept=".zip"
+                  disabled={uploadingZip}
                   style={{ display: "none" }}
                   onChange={(e) => {
                     void handleZipUpload(e.target.files?.[0]);
@@ -1878,7 +1903,10 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                       </div>
                       <Button
                         size="sm"
-                        onClick={() =>
+                        disabled={installingTemplateId !== null}
+                        onClick={() => {
+                          if (installingTemplateId) return;
+                          setInstallingTemplateId(tpl.id);
                           void api
                             .installTemplate(tpl.id)
                             .then(() => {
@@ -1894,9 +1922,13 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                                 detail: String(e),
                               }),
                             )
-                        }
+                            .finally(() => setInstallingTemplateId(null));
+                        }}
                       >
-                        <Download size={12} /> {t("scripts.dev.installTemplate")}
+                        <Download size={12} />{" "}
+                        {installingTemplateId === tpl.id
+                          ? t("market.btnInstalling")
+                          : t("scripts.dev.installTemplate")}
                       </Button>
                     </div>
                   </div>
@@ -2090,7 +2122,11 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                         <div className="pl-row" style={{ gap: 6 }}>
                           <Button
                             size="sm"
-                            onClick={() =>
+                            disabled={rollingBackKey !== null}
+                            onClick={() => {
+                              const rbKey = `${detailScript.scriptId}:${v.version}`;
+                              if (rollingBackKey) return;
+                              setRollingBackKey(rbKey);
                               void api
                                 .rollbackScript(detailScript.scriptId, v.version)
                                 .then(() => {
@@ -2105,9 +2141,13 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                                     detail: String(e),
                                   }),
                                 )
-                            }
+                                .finally(() => setRollingBackKey(null));
+                            }}
                           >
-                            <RotateCcw size={12} /> {t("scripts.detail.switchVersion")}
+                            <RotateCcw size={12} />{" "}
+                            {rollingBackKey === `${detailScript.scriptId}:${v.version}`
+                              ? t("common.processing")
+                              : t("scripts.detail.switchVersion")}
                           </Button>
                           <Button
                             size="sm"
@@ -2156,8 +2196,15 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                 >
                   <FileCode2 size={12} /> {t("scripts.detail.editSource")}
                 </Button>
-                <Button size="sm" onClick={() => void exportScriptProject(detailScript)}>
-                  <Download size={12} /> {t("scripts.detail.exportZip")}
+                <Button
+                  size="sm"
+                  disabled={exportingScriptId === detailScript.scriptId}
+                  onClick={() => void exportScriptProject(detailScript)}
+                >
+                  <Download size={12} />{" "}
+                  {exportingScriptId === detailScript.scriptId
+                    ? t("common.processing")
+                    : t("scripts.detail.exportZip")}
                 </Button>
               </div>
               <Button size="sm" variant="danger" onClick={() => setConfirmDelete(detailScript)}>

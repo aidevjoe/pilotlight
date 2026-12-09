@@ -30,6 +30,7 @@ export function DashboardPage() {
   const [scheduleCount, setScheduleCount] = useState<number>(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [stoppingRunId, setStoppingRunId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -54,6 +55,8 @@ export function DashboardPage() {
   }, [load]);
 
   const handleStop = async (runId: string) => {
+    if (stoppingRunId === runId) return;
+    setStoppingRunId(runId);
     try {
       await api.stopRun(runId);
       pushToast(t("dashboard.stopSent"), { tone: "info" });
@@ -63,6 +66,8 @@ export function DashboardPage() {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
+    } finally {
+      setStoppingRunId(null);
     }
   };
 
@@ -278,8 +283,14 @@ export function DashboardPage() {
                   <Button size="sm" variant="primary" onClick={() => openMonitor(run.runId)}>
                     <Activity size={12} /> {t("dashboard.kpiLiveMonitor")}
                   </Button>
-                  <Button variant="danger" size="sm" onClick={() => void handleStop(run.runId)}>
-                    <Square size={12} /> {t("common.stop")}
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    disabled={stoppingRunId === run.runId}
+                    onClick={() => void handleStop(run.runId)}
+                  >
+                    <Square size={12} />{" "}
+                    {stoppingRunId === run.runId ? t("common.stopping") : t("common.stop")}
                   </Button>
                 </div>
               </div>

@@ -1,0 +1,68 @@
+name: Publish Script Toolchain
+
+on:
+  push:
+    tags:
+      - "tooling-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Verify tag matches tooling/package.json version
+        id: version
+        run: |
+          PKG_VERSION="$(node -p "require('./tooling/package.json').version")"
+          echo "version=${PKG_VERSION}" >> "$GITHUB_OUTPUT"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG_VERSION="${GITHUB_REF_NAME#tooling-v}"
+            if [[ "${TAG_VERSION}" != "${PKG_VERSION}" ]]; then
+              echo "::error::Tag ${GITHUB_REF_NAME} does not match tooling/package.json version (${PKG_VERSION})"
+              exit 1
+            fi
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build, sync check, and lint
+        run: |
+          npm run build
+          npm run check:sync
+          npm run lint
+
+      - name: Configure npm token fallback (if NPM_TOKEN secret is set)
+        if: ${{ env.NPM_TOKEN != '' }}
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" > ~/.npmrc
+
+      - name: Publish @pilotlight-dev/script-toolchain to npm
+        working-directory: tooling
+        run: |
+          npm pack --dry-run
+          npm publish --provenance --access public
+
+      - name: Create GitHub Release
+        if: ${{ github.ref_type == 'tag' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            --title "@pilotlight-dev/script-toolchain v${{ steps.version.outputs.version }}" \
+            --generate-notes

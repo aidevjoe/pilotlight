@@ -1,32 +1,37 @@
-# 常见问题排查（FAQ）
+# Frequently Asked Questions (FAQ)
 
-## 1. 启动报错 `Cannot find module 'node:sqlite'`
-Pilotlight 依赖 Node.js 24 内置的 `node:sqlite` 与 `--permission` 沙箱，请升级至 **Node.js >= 24.0.0**（可用 `nvm use` 读取根目录 `.nvmrc`）。
+## 1. Startup fails with `Cannot find module 'node:sqlite'`
+Pilotlight requires Node.js 24's built-in `node:sqlite` and `--permission` sandbox. Upgrade to **Node.js >= 24.0.0** (run `nvm use` in the repo root to pick up `.nvmrc`).
 
-## 2. 克隆仓库后提示缺少 `u2.jar` / `scrcpy-server` / `android-agent.apk`
-为保持 Git 仓库轻量，设备端二进制资产不直接入库，请执行：
+## 2. Missing `u2.jar` / `scrcpy-server` / `android-agent.apk` after cloning
+Device binary assets are excluded from Git to keep the repository lightweight. Run:
+
 ```bash
 npm run assets:fetch
 ```
-脚本会自动从 Release 下载并按 `assets/manifest.json` 校验 SHA-256。离线环境可手动将文件放入 `assets/` 后执行 `npm run verify:assets`。
 
-## 3. Android 无线调试无法连接或频繁离线
-- 确认手机与宿主机在同一局域网，且已执行 `adb tcpip 5555` 或开启无线调试。
-- 若使用 Docker 部署在 Linux 宿主机，建议开启 `network_mode: host` 避免桥接网络阻断设备连接。
-- 可先在宿主机运行 `adb devices` 验证底层连通性，再在控制台点击「重连」。
+This downloads and SHA-256 verifies all assets listed in `assets/manifest.json`. In offline environments, place the files in `assets/` manually and run `npm run verify:assets`.
 
-## 4. iOS 设备提示 Swipt API 不可达
-- 确认 iPhone 上已安装并运行 [Swipt](https://github.com/swipt-automation/swipt) 且已开启局域网服务。
-- 优先使用固定局域网 IP（如 `192.168.1.105:45605`）代替 `.local` 域名，避免部分路由器或容器环境 mDNS 解析失败。
+## 3. Android wireless debugging fails to connect or drops frequently
+- Ensure the phone and host are on the same LAN and `adb tcpip 5555` (or Wireless Debugging) is enabled.
+- When deploying with Docker on Linux, use `network_mode: host` so bridged container networking does not block device connections.
+- Verify `adb devices` on the host first, then reconnect in the console.
 
-## 5. 为什么我添加了脚本市场源，但列表为空？
-- 本地目录源会扫描目录下的 `index.json` 或合法的脚本 `.zip` 包。如果你指向的是源码根目录而非编译输出目录（例如 `dist/`），控制台会提示「目录中未发现脚本包」，请改填构建产物目录。
+## 4. iOS device reports Swipt API unreachable
+- Ensure [Swipt](https://github.com/swipt-automation/swipt) is installed, running, and serving on the LAN.
+- Prefer a static LAN IP (e.g., `192.168.1.100:45605`) over `.local` hostnames if your router or container environment does not resolve mDNS reliably.
 
-## 6. 忘记管理员登录密码怎么办？
-在宿主机或容器内执行密码重置命令，所有旧登录会话会立即失效：
+## 5. Script Marketplace source is empty or reports `index.json` not found
+- **Local directory source**: Scans for `index.json` or valid script `.zip` packages. Point it at the build output folder (e.g., `dist/`) rather than the script source root.
+- **GitHub repository source**: Pilotlight probes the latest GitHub Release `index.json`, GitHub Pages, and `main/dist/index.json` in order. Pushing a Git tag alone does not create a Release—make sure a GitHub Release exists with `index.json` and `.zip` assets attached.
+- **Local proxy / TUN mode**: Public domains resolving to `198.18.0.0/15` Fake-IPs are allowed by default. If you subscribe to a self-hosted private/LAN registry, start Pilotlight with `PILOT_MARKET_ALLOW_PRIVATE_NETWORKS=1`.
+
+## 6. Forgot the admin password
+Reset it from the host or inside the container (all existing sessions are immediately invalidated):
+
 ```bash
-npm run cli -- auth:reset-password --password 新密码
+npm run cli -- auth:reset-password --password NewPassword123
 ```
 
-## 7. 局域网用 HTTP IP 访问后台时，安卓投屏为什么降级为「截图轮询模式」？
-Android Scrcpy 实时投屏依赖浏览器 **WebCodecs (`VideoDecoder`)**，该 API 按规范仅在 `https://` 或 `http://localhost` / `127.0.0.1` 等安全上下文下可用。通过 `http://<局域网IP>:8765` 访问时会自动降级为截图轮询模式。如需在局域网手机或电脑上使用完整低延迟投屏，请参考 [部署与安全运维指南 — 局域网 HTTPS 与反向代理](deployment.md#3-局域网-https-与反向代理webcodecs--websocket--sse)（推荐使用 Tailscale Serve 或 Caddy 自动 HTTPS）。
+## 7. Why does Android casting fall back to Screenshot Polling over LAN HTTP?
+Android Scrcpy streaming uses browser **WebCodecs (`VideoDecoder`)**, which browsers restrict to secure contexts (`https://` or `http://localhost` / `127.0.0.1`). Accessing via `http://<LAN-IP>:8765` automatically falls back to polling. For full low-latency casting on LAN devices, configure HTTPS as described in [Deployment & Security — LAN HTTPS & Reverse Proxy](deployment.md#3-lan-https--reverse-proxy-webcodecs--websocket--sse) (Tailscale Serve or Caddy Auto-HTTPS recommended).

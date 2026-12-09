@@ -38,6 +38,8 @@ export const coreZhCN = {
   "common.selectAll": "全选",
   "common.clear": "清空",
   "common.stop": "停止",
+  "common.stopping": "停止中...",
+  "common.processing": "处理中...",
   "common.run": "立即运行",
   "common.details": "详情",
   "common.instantEffect": "即时生效",

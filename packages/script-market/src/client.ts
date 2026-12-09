@@ -17,6 +17,7 @@ export interface MarketSearchQuery {
   permission?: ScriptPermission;
   sourceId?: string;
   maxRisk?: PermissionRiskLevel;
+  forceRefresh?: boolean;
 }
 
 export interface MarketInstallOptions {
@@ -33,9 +34,12 @@ export interface MarketClientOptions {
   maxPackageBytes?: number;
   /** 是否允许远程市场源访问回环/私网地址（默认 false，防止恶意 index.json 探测内网）。 */
   allowPrivateNetworks?: boolean;
+  /** 远程 HTTP 索引的内存缓存 TTL（毫秒，默认 5 分钟；传 0 禁用缓存）。 */
+  indexCacheTtlMs?: number;
 }
 
 const DEFAULT_MAX_PACKAGE_BYTES = 16 * 1024 * 1024;
+const DEFAULT_INDEX_CACHE_TTL_MS = 5 * 60 * 1000;
 
 /**
  * 带上限地读取响应体。
@@ -89,11 +93,19 @@ const RISK_ORDER: Record<PermissionRiskLevel, number> = {
   high: 2,
 };
 
+interface CachedIndexEntry {
+  index: MarketIndex;
+  expiresAt: number;
+}
+
 export class MarketClient {
   private readonly sources = new Map<string, MarketSource>();
   private readonly customFetchImpl?: typeof fetch;
   private readonly maxPackageBytes: number;
   private readonly allowPrivateNetworks: boolean;
+  private readonly indexCacheTtlMs: number;
+  private readonly indexCache = new Map<string, CachedIndexEntry>();
+  private readonly inflightIndexes = new Map<string, Promise<MarketIndex>>();
 
   constructor(options: MarketClientOptions = {}) {
     this.customFetchImpl = options.fetchImpl;
@@ -102,17 +114,43 @@ export class MarketClient {
       1024,
       Math.floor(options.maxPackageBytes ?? DEFAULT_MAX_PACKAGE_BYTES),
     );
+    this.indexCacheTtlMs = Math.max(
+      0,
+      Math.floor(options.indexCacheTtlMs ?? DEFAULT_INDEX_CACHE_TTL_MS),
+    );
     for (const source of options.sources ?? []) {
       this.addSource(source);
     }
   }
 
   addSource(source: MarketSource): void {
+    const prev = this.sources.get(source.id);
+    if (prev && this.sourceCacheKey(prev) !== this.sourceCacheKey(source)) {
+      const oldKey = this.sourceCacheKey(prev);
+      if (oldKey) this.indexCache.delete(oldKey);
+    }
     this.sources.set(source.id, { ...source });
   }
 
   removeSource(sourceId: string): boolean {
+    const prev = this.sources.get(sourceId);
+    if (prev) {
+      const key = this.sourceCacheKey(prev);
+      if (key) this.indexCache.delete(key);
+    }
     return this.sources.delete(sourceId);
+  }
+
+  invalidateCache(sourceId?: string): void {
+    if (!sourceId) {
+      this.indexCache.clear();
+      return;
+    }
+    const source = this.sources.get(sourceId);
+    if (source) {
+      const key = this.sourceCacheKey(source);
+      if (key) this.indexCache.delete(key);
+    }
   }
 
   getSource(sourceId: string): MarketSource | undefined {
@@ -123,7 +161,26 @@ export class MarketClient {
     return [...this.sources.values()];
   }
 
-  async fetchIndex(sourceId?: string): Promise<MarketSearchHit[]> {
+  async inspectSource(
+    sourceId: string,
+    opts?: { forceRefresh?: boolean },
+  ): Promise<{ ok: true; packageCount: number } | { ok: false; error: string }> {
+    const source = this.requireSource(sourceId);
+    try {
+      const index = await this.loadSourceIndex(source, opts);
+      if (!index || typeof index !== "object" || !Array.isArray(index.packages)) {
+        return { ok: false, error: "索引 JSON 缺少有效的 packages 数组" };
+      }
+      return { ok: true, packageCount: index.packages.length };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  async fetchIndex(
+    sourceId?: string,
+    opts?: { forceRefresh?: boolean },
+  ): Promise<MarketSearchHit[]> {
     const targets = sourceId
       ? [this.requireSource(sourceId)]
       : [...this.sources.values()].filter((s) => s.enabled !== false);
@@ -134,7 +191,7 @@ export class MarketClient {
 
     const results = await Promise.allSettled(
       targets.map(async (source) => {
-        const index = await this.loadSourceIndex(source);
+        const index = await this.loadSourceIndex(source, opts);
         return index.packages.map((entry) => ({
           sourceId: source.id,
           sourceName: source.name,
@@ -164,7 +221,7 @@ export class MarketClient {
   }
 
   async search(query: MarketSearchQuery = {}): Promise<MarketSearchHit[]> {
-    const all = await this.fetchIndex(query.sourceId);
+    const all = await this.fetchIndex(query.sourceId, { forceRefresh: query.forceRefresh });
     const needle = query.text?.trim().toLowerCase();
 
     return all.filter((hit) => {
@@ -264,20 +321,63 @@ export class MarketClient {
     return res.body;
   }
 
-  private async loadSourceIndex(source: MarketSource): Promise<MarketIndex> {
+  private sourceCacheKey(source: MarketSource): string | null {
+    return source.kind === "http" ? `http:${source.indexUrl}` : null;
+  }
+
+  private async loadSourceIndex(
+    source: MarketSource,
+    opts?: { forceRefresh?: boolean },
+  ): Promise<MarketIndex> {
     if (source.kind === "local") {
       const indexPath = path.resolve(source.dirPath, "index.json");
       const raw = fs.readFileSync(indexPath, "utf8");
       return JSON.parse(raw) as MarketIndex;
     }
 
-    const bytes = await this.fetchRemoteBytes(
-      source.indexUrl,
-      source.headers,
-      15_000,
-      "HTTP market index",
-    );
-    return JSON.parse(new TextDecoder().decode(bytes)) as MarketIndex;
+    const cacheKey = this.sourceCacheKey(source);
+    const now = Date.now();
+    if (!opts?.forceRefresh && cacheKey && this.indexCacheTtlMs > 0) {
+      const cached = this.indexCache.get(cacheKey);
+      if (cached && cached.expiresAt > now) {
+        return cached.index;
+      }
+    }
+
+    if (!opts?.forceRefresh && cacheKey) {
+      const inflight = this.inflightIndexes.get(cacheKey);
+      if (inflight) {
+        return await inflight;
+      }
+    }
+
+    const task = (async () => {
+      const bytes = await this.fetchRemoteBytes(
+        source.indexUrl,
+        source.headers,
+        15_000,
+        "HTTP market index",
+      );
+      const parsed = JSON.parse(new TextDecoder().decode(bytes)) as MarketIndex;
+      if (cacheKey && this.indexCacheTtlMs > 0) {
+        this.indexCache.set(cacheKey, {
+          index: parsed,
+          expiresAt: Date.now() + this.indexCacheTtlMs,
+        });
+      }
+      return parsed;
+    })();
+
+    if (cacheKey) {
+      this.inflightIndexes.set(cacheKey, task);
+    }
+    try {
+      return await task;
+    } finally {
+      if (cacheKey && this.inflightIndexes.get(cacheKey) === task) {
+        this.inflightIndexes.delete(cacheKey);
+      }
+    }
   }
 
   private async downloadPackage(

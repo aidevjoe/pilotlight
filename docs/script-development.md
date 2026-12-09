@@ -1,16 +1,16 @@
-# 脚本开发与分发指南
+# Script Development & Distribution
 
-Pilotlight 平台本身保持纯粹、通用且无特定业务硬编码；所有具体业务自动化都通过 `@pilot/script-sdk` 编写，并在 **L2 隔离沙箱**中运行。
+Pilotlight stays generic and business-agnostic; all task-specific automations are authored with `@pilot/script-sdk` and executed inside an **L2 isolated subprocess sandbox**.
 
-## 三种开发工作流
+## Three Development Workflows
 
-| 方式 | 适用场景 | 核心步骤 |
+| Workflow | Best For | Key Steps |
 | --- | --- | --- |
-| **1. 控制台在线编辑器** | 快速编写单个脚本、原型验证 | 「自动化 → 我的脚本 → 编写新脚本」→ 选模板 → 保存并演练 → 可随时导出 ZIP |
-| **2. 独立脚本仓库（`tooling/`）** | 多入口复杂脚本套件、团队协作、Git 版本管理 | `pilot-scripts init` 创建独立仓库 → `npm run build` 生成 `dist/index.json` + `.zip` → 在控制台「脚本市场」添加本地目录源热调试 |
-| **3. 公开/私有脚本市场源** | 向他人分发或跨机器同步脚本 | 推送 `v*` Tag 触发 `pilot-scripts build --flat` 发布到 GitHub Release → 控制台直接粘贴 GitHub 仓库链接自动订阅、一键升级与 SHA-256 校验 |
+| **1. In-Browser Code Editor** | Quick single-file scripts and prototyping | **Automation → My Scripts → New Script** → pick a template → Save & Dry-Run → export ZIP anytime |
+| **2. Standalone Script Repo (`@pilotlight-dev/script-toolchain`)** | Multi-entry suites, Git version control, team workflows | `npx @pilotlight-dev/script-toolchain init my-scripts` → `npm run build` (`dist/index.json` + `.zip`) → add local folder source in Marketplace |
+| **3. Public / Private Marketplace Source** | Sharing or syncing scripts across hosts | Push a `v*` tag to run `pilot-scripts build --flat` and attach to GitHub Release → paste the GitHub repo URL in Marketplace for one-click install/upgrade with SHA-256 verification |
 
-## 最小脚本示例
+## Minimal Script Example
 
 ```ts
 import { defineScript } from "@pilot/script-sdk";
@@ -19,34 +19,34 @@ export default defineScript({
   async run(ctx) {
     const size = await ctx.device.size();
     const app = await ctx.device.currentApp();
-    ctx.log.info("当前设备信息", { size, app });
+    ctx.log.info("Current device info", { size, app });
 
-    // OCR 读屏并点击包含目标文本的节点
-    const screen = await ctx.screen.read();
-    const hit = screen.nodes.find((n) => n.text.includes("设置"));
+    // Locate a UI/OCR node containing target text and tap it
+    const hit = await ctx.screen.find({ textContains: "Settings" });
     if (hit) {
-      await ctx.device.tapCenter(hit.bounds);
+      await ctx.device.click(hit.center.x, hit.center.y);
+      return { status: "done", summary: `Tapped Settings (${app} ${size.width}x${size.height})` };
     }
 
-    return { ok: true, size, app };
+    return { status: "skipped", summary: "Settings entry not found" };
   },
 });
 ```
 
-## 权限模型（最小权限原则）
+## Permission Model (Least Privilege)
 
-脚本必须在 `manifest.json` 中显式声明所需权限，未声明的 API 调用会被 `CapabilityGateway` 拦截：
+Every script must declare required capabilities in `manifest.json`. Undeclared calls are rejected by `CapabilityGateway` (see [`tooling/docs/MANIFEST.md`](../tooling/docs/MANIFEST.md) for the authoritative spec and risk tiers):
 
-- `device.read`：读取屏幕尺寸、前台应用、截图、控件树
-- `device.input`：点击、滑动、按键、文本输入
-- `device.app`：启动、停止应用
-- `ocr.read`：调用 OCR 引擎识别文字与坐标
-- `store.rw`：读写脚本专属持久化 KV 存储（演练模式下自动隔离不落盘）
-- `notify.send`：发送告警/结果通知（受通知规则与免打扰时段约束）
-- `http.fetch`：发起受限出站 HTTP 请求（默认开启 DNS 固定与 SSRF 内网拦截）
+- `device.read`: Read screen dimensions, foreground app, screenshots, and UI tree
+- `device.input`: Tap, swipe, press keys, input text, and start/stop apps
+- `device.shell`: Execute controlled device shell commands (high risk)
+- `ocr.read`: Run OCR text and coordinate recognition
+- `kv.rw`: Read/write script-scoped persistent KV storage (automatically isolated in memory during dry-run)
+- `notify.send`: Send alerts/summaries through configured notification channels and quiet-hour rules
+- `http.outbound`: Make controlled outbound HTTP requests with DNS pinning and SSRF blocking (high risk)
 
-## 关于 `tooling/` 目录
+## About the `tooling/` Directory
 
-主仓库中的 `tooling/` 目录提供了独立脚本仓库的工程脚手架（`tooling/template`）、类型定义（`tooling/sdk-types`）和打包工具。将其保留在主仓库内是为了通过 `npm run check:sync` 门禁确保每次 SDK 更新时，类型声明、文档和脚手架严格保持同步，避免版本漂移。
+The `tooling/` directory in this repository is published to npm as [`@pilotlight-dev/script-toolchain`](../tooling/README.md). It provides the project scaffold (`tooling/template`), bundled SDK types (`tooling/sdk-types`), local runner, and marketplace packager. Keeping it in the main repository allows `npm run check:sync` to enforce strict alignment between SDK types, docs, and templates on every change.
 
-详细工程化脚手架用法请参阅 [`tooling/README.md`](../tooling/README.md)。
+For CLI usage, see [`tooling/README.md`](../tooling/README.md) ([简体中文](../tooling/README.zh-CN.md)). For the complete SDK reference, see [`tooling/docs/SDK_GUIDE.md`](../tooling/docs/SDK_GUIDE.md).

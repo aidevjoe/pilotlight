@@ -182,6 +182,40 @@ function isBlockedIpv6(ip: string): boolean {
   return false;
 }
 
+const INTERNAL_HOST_SUFFIXES = [".local", ".localhost", ".internal", ".lan", ".home", ".arpa"];
+
+/**
+ * 判断 IP 是否属于代理工具（Clash / Mihomo / Surge / Sing-box）TUN Fake-IP 常用的 198.18.0.0/15 网段。
+ */
+export function isProxyFakeIp(ip: string): boolean {
+  const version = net.isIP(ip);
+  if (version === 4) {
+    const value = ipv4ToInt(ip);
+    const base = ipv4ToInt("198.18.0.0");
+    if (value === null || base === null) return false;
+    const mask = (0xffffffff << (32 - 15)) >>> 0;
+    return (value & mask) >>> 0 === (base & mask) >>> 0;
+  }
+  if (version === 6) {
+    const groups = expandIpv6(ip);
+    if (!groups || groups.length !== 8) return false;
+    const [g0 = 0, g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0, g6 = 0, g7 = 0] = groups;
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff) {
+      const v4 = `${(g6 >> 8) & 0xff}.${g6 & 0xff}.${(g7 >> 8) & 0xff}.${g7 & 0xff}`;
+      return isProxyFakeIp(v4);
+    }
+  }
+  return false;
+}
+
+function isPublicDomainHostname(host: string): boolean {
+  const lower = host.toLowerCase().replace(/\.+$/, "");
+  if (!lower || !lower.includes(".") || net.isIP(lower) !== 0) {
+    return false;
+  }
+  return !INTERNAL_HOST_SUFFIXES.some((suffix) => lower.endsWith(suffix));
+}
+
 /** 判断字面量 IP 是否属于禁止出站的地址段。 */
 export function isBlockedAddress(ip: string): boolean {
   const version = net.isIP(ip);
@@ -202,6 +236,8 @@ export interface ResolvedHost {
 /**
  * 解析主机名并校验所有解析结果。
  * 只要任意一条 A/AAAA 记录落在禁止网段就整体拒绝，避免多记录绕过。
+ * 例外：当公网域名经本机 DNS 解析落入 198.18.0.0/15（本地代理 TUN Fake-IP）时放行，
+ * 但字面量 IP 请求 198.18.x.x 及所有私网/回环/云元数据网段仍严格拦截。
  */
 export async function resolveAndAssertAllowedHost(
   hostname: string,
@@ -229,8 +265,13 @@ export async function resolveAndAssertAllowedHost(
   }
 
   if (!allowPrivateNetworks) {
+    const allowFakeIp =
+      process.env.PILOT_BLOCK_PROXY_FAKE_IP !== "1" && isPublicDomainHostname(host);
     for (const record of records) {
       if (isBlockedAddress(record.address)) {
+        if (allowFakeIp && isProxyFakeIp(record.address)) {
+          continue;
+        }
         throw new BlockedAddressError(
           `Blocked address for ctx.http.fetch: ${host} -> ${record.address}`,
         );

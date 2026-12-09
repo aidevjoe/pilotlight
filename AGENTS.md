@@ -13,12 +13,11 @@
 
 ## 2. 新增或修改对外能力时的强制同步义务
 
-任何涉及 `@pilot/script-sdk`、沙箱权限、`manifest.json` 结构或控制面调试接口的改动，结束前必须完成同步：
-1. 更新 `packages/script-sdk/src/dts.ts` 与 `apps/web/src/components/scripts/ScriptApiDocs.tsx`；
-2. 在仓库内的 `tooling/` 目录：
-   - 重新构建后在 `tooling/` 运行 `npm run sync:sdk`，更新包内 `sdk-types/index.d.ts`；
-   - 同步更新 `tooling/docs/`、`tools/validate-manifests.mjs` 及相关模板/脚手架文件；
-3. 确保 `npm run check:sync` 通过。
+任何涉及 `@pilot/script-sdk`、沙箱权限、`manifest.json` 结构、环境变量、鉴权/密码规则、市场源/网络策略或控制台导航入口的改动，结束前必须完成同步：
+1. **SDK / 权限 / 契约变更**：更新 `packages/script-sdk/src/dts.ts`、`apps/web/src/components/scripts/ScriptApiDocs.tsx`，并在 `tooling/` 运行 `npm run sync:sdk`，同步 `tooling/docs/`、`tools/validate-manifests.mjs` 及模板文件；
+2. **环境变量 / 鉴权 / 部署变更**：同步更新 `docs/deployment.md` 与 `docs/getting-started.md`；
+3. **脚本市场 / 网络策略 / 常见问题变更**：同步更新 `docs/faq.md` 与 `docs/script-development.md`；
+4. 确保 `npm run check:sync` 通过（已自动校验权限、SDK Context、废弃词、环境变量、Node 版本与文档内 TS 示例类型）。
 
 ## 3. Android 端侧助手（`services/android-agent/`）变更流程
 

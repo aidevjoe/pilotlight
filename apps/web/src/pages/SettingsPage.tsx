@@ -193,6 +193,7 @@ function WebhookSettingsCard() {
   const [devices, setDevices] = useState<FleetDeviceItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
+  const [rotatingWebhookId, setRotatingWebhookId] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [name, setName] = useState("");
   const [targetType, setTargetType] = useState<"script" | "schedule">("script");
@@ -447,9 +448,12 @@ function WebhookSettingsCard() {
                     <Button
                       size="sm"
                       variant="ghost"
+                      disabled={rotatingWebhookId === wh.webhookId}
                       title={t("settings.webhook.rotateTitle")}
                       aria-label={t("settings.webhook.rotateAria", { name: wh.name })}
                       onClick={() => {
+                        if (rotatingWebhookId) return;
+                        setRotatingWebhookId(wh.webhookId);
                         void api
                           .rotateWebhookSecret(wh.webhookId)
                           .then(() => {
@@ -463,7 +467,8 @@ function WebhookSettingsCard() {
                               tone: "danger",
                               detail: err instanceof Error ? err.message : String(err),
                             }),
-                          );
+                          )
+                          .finally(() => setRotatingWebhookId(null));
                       }}
                     >
                       <RefreshCw size={12} />
@@ -588,6 +593,8 @@ export function SettingsPage({
   const [authRequired, setAuthRequired] = useState(false);
 
   const [newTokenName, setNewTokenName] = useState("");
+  const [creatingToken, setCreatingToken] = useState(false);
+  const [pruningHistory, setPruningHistory] = useState(false);
   const [createdRawToken, setCreatedRawToken] = useState("");
   const [confirmDeleteToken, setConfirmDeleteToken] = useState<AuthTokenItem | null>(null);
   const [setupUsername, setSetupUsername] = useState("admin");
@@ -791,7 +798,8 @@ export function SettingsPage({
   };
 
   const createToken = async () => {
-    if (!newTokenName.trim()) return;
+    if (!newTokenName.trim() || creatingToken) return;
+    setCreatingToken(true);
     try {
       const res = await api.createToken(newTokenName.trim(), "admin");
       setCreatedRawToken(res.token);
@@ -800,6 +808,8 @@ export function SettingsPage({
       await load();
     } catch (err) {
       pushToast(t("settings.security.tokenCreateFailed"), { tone: "danger", detail: String(err) });
+    } finally {
+      setCreatingToken(false);
     }
   };
 
@@ -1828,7 +1838,10 @@ export function SettingsPage({
                   action={
                     <Button
                       size="sm"
+                      disabled={pruningHistory}
                       onClick={() => {
+                        if (pruningHistory) return;
+                        setPruningHistory(true);
                         void api
                           .pruneHistory({
                             keepDays: config.retention?.keepDays ?? 14,
@@ -1848,10 +1861,12 @@ export function SettingsPage({
                               tone: "danger",
                               detail: err instanceof Error ? err.message : String(err),
                             }),
-                          );
+                          )
+                          .finally(() => setPruningHistory(false));
                       }}
                     >
-                      <Trash2 size={12} /> {t("settings.runtime.pruneNow")}
+                      <Trash2 size={12} />{" "}
+                      {pruningHistory ? t("common.processing") : t("settings.runtime.pruneNow")}
                     </Button>
                   }
                 >
@@ -2214,8 +2229,14 @@ export function SettingsPage({
                       value={newTokenName}
                       onChange={(e) => setNewTokenName(e.target.value)}
                     />
-                    <Button size="sm" variant="primary" onClick={() => void createToken()}>
-                      <Plus size={13} /> {t("settings.security.generate")}
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={creatingToken || !newTokenName.trim()}
+                      onClick={() => void createToken()}
+                    >
+                      <Plus size={13} />{" "}
+                      {creatingToken ? t("common.creating") : t("settings.security.generate")}
                     </Button>
                   </div>
                   {createdRawToken && (

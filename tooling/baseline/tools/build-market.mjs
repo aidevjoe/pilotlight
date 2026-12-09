@@ -4,10 +4,25 @@ import path from "node:path";
 import zlib from "node:zlib";
 import * as esbuild from "esbuild";
 
+const cliArgs = process.argv.slice(2);
+let flatOutput = process.env.PILOTLIGHT_MARKET_FLAT === "1";
+let baseUrl = process.env.PILOTLIGHT_MARKET_BASE_URL?.trim() || "";
+for (let i = 0; i < cliArgs.length; i++) {
+  const arg = cliArgs[i];
+  if (arg === "--flat") {
+    flatOutput = true;
+  } else if (arg === "--base-url" && cliArgs[i + 1]) {
+    baseUrl = cliArgs[++i].trim();
+  } else if (arg?.startsWith("--base-url=")) {
+    baseUrl = arg.slice("--base-url=".length).trim();
+  }
+}
+const normalizedBaseUrl = baseUrl ? baseUrl.replace(/\/+$/, "") : "";
+
 const repoRoot = path.resolve(process.env.PILOTLIGHT_SCRIPTS_ROOT?.trim() || process.cwd());
 const scriptsRoot = path.join(repoRoot, "scripts");
 const outDir = path.resolve(process.env.PILOTLIGHT_MARKET_OUT?.trim() || path.join(repoRoot, "dist"));
-const packagesOutDir = path.join(outDir, "packages");
+const packagesOutDir = flatOutput ? outDir : path.join(outDir, "packages");
 
 const LFH_SIGNATURE = 0x04034b50;
 const CD_SIGNATURE = 0x02014b50;
@@ -129,13 +144,36 @@ for (const dir of scriptDirs) {
     entry: "index.mjs",
   };
 
-  const zipFileName = `${manifest.id}-${manifest.version}.zip`;
-  const zipBuf = createZipBuffer([
+  const zipEntries = [
     { name: "manifest.json", content: JSON.stringify(packagedManifest, null, 2) },
     { name: "index.mjs", content: bundledJs },
-  ]);
+  ];
+
+  // 自动打包脚本包内的 assets/ 静态资源（如模板匹配图标 PNG）
+  const assetsDir = path.join(dir, "assets");
+  if (fs.existsSync(assetsDir) && fs.statSync(assetsDir).isDirectory()) {
+    const walkAssets = (currentDir) => {
+      for (const item of fs.readdirSync(currentDir, { withFileTypes: true })) {
+        if (item.name.startsWith(".")) continue;
+        const full = path.join(currentDir, item.name);
+        if (item.isDirectory()) {
+          walkAssets(full);
+        } else if (item.isFile()) {
+          const rel = path.relative(dir, full).split(path.sep).join("/");
+          zipEntries.push({ name: rel, content: fs.readFileSync(full) });
+        }
+      }
+    };
+    walkAssets(assetsDir);
+  }
+
+  const zipFileName = `${manifest.id}-${manifest.version}.zip`;
+  const zipBuf = createZipBuffer(zipEntries);
 
   fs.writeFileSync(path.join(packagesOutDir, zipFileName), zipBuf);
+
+  const relativeDownloadUrl = flatOutput ? zipFileName : `packages/${zipFileName}`;
+  const downloadUrl = normalizedBaseUrl ? `${normalizedBaseUrl}/${relativeDownloadUrl}` : relativeDownloadUrl;
 
   const sha256 = computeSha256(zipBuf);
   indexPackages.push({
@@ -145,7 +183,7 @@ for (const dir of scriptDirs) {
     description: manifest.description ?? "",
     author: manifest.author ?? "community",
     sha256,
-    downloadUrl: `packages/${zipFileName}`,
+    downloadUrl,
     permissions: manifest.permissions ?? [],
     updatedAt: nowIso,
     tags: manifest.tags,

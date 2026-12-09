@@ -112,6 +112,8 @@ export function SchedulesPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingWindow, setEditingWindow] = useState(false);
   const [draft, setDraft] = useState<ScheduleWindow | null>(null);
+  const [savingWindow, setSavingWindow] = useState(false);
+  const [busyActionKey, setBusyActionKey] = useState<string | null>(null);
   const [confirmDeleteWindow, setConfirmDeleteWindow] = useState<ScheduleWindow | null>(null);
   const [confirmResetTarget, setConfirmResetTarget] = useState<{
     deviceId: string;
@@ -280,7 +282,7 @@ export function SchedulesPage() {
   };
 
   const saveWindow = async () => {
-    if (!draft) return;
+    if (!draft || savingWindow) return;
     if (devices.length > 0 && draft.devices.length === 0) {
       pushToast(t("schedules.errNoDevice"), { tone: "danger" });
       return;
@@ -294,6 +296,7 @@ export function SchedulesPage() {
       pushToast(t("schedules.errTimeFormat"), { tone: "danger" });
       return;
     }
+    setSavingWindow(true);
     try {
       const win: ScheduleWindow = {
         ...draft,
@@ -307,6 +310,8 @@ export function SchedulesPage() {
       await load();
     } catch (err) {
       pushToast(t("schedules.saveFailed"), { tone: "danger", detail: String(err) });
+    } finally {
+      setSavingWindow(false);
     }
   };
 
@@ -392,55 +397,66 @@ export function SchedulesPage() {
                         <Button size="sm" onClick={() => openEdit(w)}>
                           <Edit3 size={12} /> {t("common.edit")}
                         </Button>
-                        <Button
-                          size="sm"
-                          onClick={() =>
-                            void api
-                              .triggerSchedule(w.id)
-                              .then((res) => {
-                                const payload = res as {
-                                  item?: { runId?: string };
-                                  items?: Array<{ runId?: string }>;
-                                  errors?: Array<{ deviceId: string; error: string }>;
-                                } | null;
-                                const count = payload?.items?.length ?? (payload?.item ? 1 : 0);
-                                if (count > 1) {
-                                  pushToast(
-                                    t("schedules.triggeredMultiToast", {
-                                      count,
-                                      label: w.label,
+                        {(() => {
+                          const triggerKey = `trigger:${w.id}`;
+                          const isTriggering = busyActionKey === triggerKey;
+                          return (
+                            <Button
+                              size="sm"
+                              disabled={isTriggering}
+                              onClick={() => {
+                                if (busyActionKey) return;
+                                setBusyActionKey(triggerKey);
+                                void api
+                                  .triggerSchedule(w.id)
+                                  .then((res) => {
+                                    const payload = res as {
+                                      item?: { runId?: string };
+                                      items?: Array<{ runId?: string }>;
+                                      errors?: Array<{ deviceId: string; error: string }>;
+                                    } | null;
+                                    const count = payload?.items?.length ?? (payload?.item ? 1 : 0);
+                                    if (count > 1) {
+                                      pushToast(
+                                        t("schedules.triggeredMultiToast", {
+                                          count,
+                                          label: w.label,
+                                        }),
+                                        {
+                                          tone: "success",
+                                          detail:
+                                            payload?.errors && payload.errors.length > 0
+                                              ? t("schedules.triggeredSkippedDetail", {
+                                                  count: payload.errors.length,
+                                                  devices: payload.errors
+                                                    .map((e) => e.deviceId)
+                                                    .join(", "),
+                                                })
+                                              : undefined,
+                                        },
+                                      );
+                                    } else {
+                                      notifyRunStarted(
+                                        t("schedules.triggeredNowToast", { label: w.label }),
+                                        payload?.item?.runId,
+                                      );
+                                    }
+                                    return refreshStatus();
+                                  })
+                                  .catch((e) =>
+                                    pushToast(t("schedules.triggerFailed"), {
+                                      tone: "danger",
+                                      detail: String(e),
                                     }),
-                                    {
-                                      tone: "success",
-                                      detail:
-                                        payload?.errors && payload.errors.length > 0
-                                          ? t("schedules.triggeredSkippedDetail", {
-                                              count: payload.errors.length,
-                                              devices: payload.errors
-                                                .map((e) => e.deviceId)
-                                                .join(", "),
-                                            })
-                                          : undefined,
-                                    },
-                                  );
-                                } else {
-                                  notifyRunStarted(
-                                    t("schedules.triggeredNowToast", { label: w.label }),
-                                    payload?.item?.runId,
-                                  );
-                                }
-                                return refreshStatus();
-                              })
-                              .catch((e) =>
-                                pushToast(t("schedules.triggerFailed"), {
-                                  tone: "danger",
-                                  detail: String(e),
-                                }),
-                              )
-                          }
-                        >
-                          <Play size={12} /> {t("schedules.runNow")}
-                        </Button>
+                                  )
+                                  .finally(() => setBusyActionKey(null));
+                              }}
+                            >
+                              <Play size={12} />{" "}
+                              {isTriggering ? t("common.processing") : t("schedules.runNow")}
+                            </Button>
+                          );
+                        })()}
                         <Button
                           size="sm"
                           variant="danger"
@@ -558,58 +574,80 @@ export function SchedulesPage() {
                         {formatRemaining(p.nextRunAt, formatTime, t)}
                       </td>
                       <td>
-                        <div className="pl-row">
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            onClick={() =>
-                              void api
-                                .startPatrol({ deviceId: p.deviceId, activityIds: [p.activityId] })
-                                .then((res) => {
-                                  notifyRunStarted(
-                                    t("schedules.rerunTriggeredToast", {
-                                      label: displayName ?? p.activityId,
-                                    }),
-                                    res.item?.runId,
-                                    deviceNameMap.get(p.deviceId) ?? p.deviceId,
-                                  );
-                                  return refreshStatus();
-                                })
-                                .catch((e) =>
-                                  pushToast(t("schedules.rerunFailed"), {
-                                    tone: "danger",
-                                    detail: String(e),
-                                  }),
-                                )
-                            }
-                          >
-                            <RefreshCw size={12} /> {t("schedules.runNow")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            onClick={() =>
-                              void api
-                                .resetPatrols(p.deviceId, p.activityId)
-                                .then(() => {
-                                  pushToast(
-                                    t("schedules.patrolResetToast", {
-                                      label: displayName ?? p.activityId,
-                                    }),
-                                    { tone: "info" },
-                                  );
-                                  return load();
-                                })
-                                .catch((e) =>
-                                  pushToast(t("schedules.patrolResetFailed"), {
-                                    tone: "danger",
-                                    detail: String(e),
-                                  }),
-                                )
-                            }
-                          >
-                            {t("schedules.resetBtn")}
-                          </Button>
-                        </div>
+                        {(() => {
+                          const runKey = `patrol:${p.deviceId}:${p.activityId}`;
+                          const resetKey = `reset:${p.deviceId}:${p.activityId}`;
+                          return (
+                            <div className="pl-row">
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                disabled={busyActionKey === runKey}
+                                onClick={() => {
+                                  if (busyActionKey) return;
+                                  setBusyActionKey(runKey);
+                                  void api
+                                    .startPatrol({
+                                      deviceId: p.deviceId,
+                                      activityIds: [p.activityId],
+                                    })
+                                    .then((res) => {
+                                      notifyRunStarted(
+                                        t("schedules.rerunTriggeredToast", {
+                                          label: displayName ?? p.activityId,
+                                        }),
+                                        res.item?.runId,
+                                        deviceNameMap.get(p.deviceId) ?? p.deviceId,
+                                      );
+                                      return refreshStatus();
+                                    })
+                                    .catch((e) =>
+                                      pushToast(t("schedules.rerunFailed"), {
+                                        tone: "danger",
+                                        detail: String(e),
+                                      }),
+                                    )
+                                    .finally(() => setBusyActionKey(null));
+                                }}
+                              >
+                                <RefreshCw size={12} />{" "}
+                                {busyActionKey === runKey
+                                  ? t("common.processing")
+                                  : t("schedules.runNow")}
+                              </Button>
+                              <Button
+                                size="sm"
+                                disabled={busyActionKey === resetKey}
+                                onClick={() => {
+                                  if (busyActionKey) return;
+                                  setBusyActionKey(resetKey);
+                                  void api
+                                    .resetPatrols(p.deviceId, p.activityId)
+                                    .then(() => {
+                                      pushToast(
+                                        t("schedules.patrolResetToast", {
+                                          label: displayName ?? p.activityId,
+                                        }),
+                                        { tone: "info" },
+                                      );
+                                      return load();
+                                    })
+                                    .catch((e) =>
+                                      pushToast(t("schedules.patrolResetFailed"), {
+                                        tone: "danger",
+                                        detail: String(e),
+                                      }),
+                                    )
+                                    .finally(() => setBusyActionKey(null));
+                                }}
+                              >
+                                {busyActionKey === resetKey
+                                  ? t("common.processing")
+                                  : t("schedules.resetBtn")}
+                              </Button>
+                            </div>
+                          );
+                        })()}
                       </td>
                     </tr>
                   );
@@ -627,12 +665,16 @@ export function SchedulesPage() {
             ? t("schedules.modalEditTitle", { label: draft?.label ?? "" })
             : t("schedules.modalNewTitle")
         }
-        onClose={() => setModalOpen(false)}
+        onClose={() => {
+          if (!savingWindow) setModalOpen(false);
+        }}
         footer={
           <>
-            <Button onClick={() => setModalOpen(false)}>{t("common.cancel")}</Button>
-            <Button variant="primary" onClick={() => void saveWindow()}>
-              {t("schedules.savePlanBtn")}
+            <Button disabled={savingWindow} onClick={() => setModalOpen(false)}>
+              {t("common.cancel")}
+            </Button>
+            <Button variant="primary" disabled={savingWindow} onClick={() => void saveWindow()}>
+              {savingWindow ? t("common.saving") : t("schedules.savePlanBtn")}
             </Button>
           </>
         }

@@ -271,7 +271,9 @@ async function enrichMarketSourceStatus<
     enabled: boolean;
   },
 >(
+  ctx: ControlPlaneContext,
   src: T,
+  opts?: { forceRefresh?: boolean },
 ): Promise<T & { status: "ok" | "error" | "disabled"; packageCount?: number; error?: string }> {
   if (src.kind === "local") {
     const probe = probeLocalMarketDir(src.location);
@@ -282,7 +284,8 @@ async function enrichMarketSourceStatus<
   if (!src.enabled) {
     return { ...src, status: "disabled" };
   }
-  const probe = await probeHttpMarketIndex(src.location, 3000);
+  ctx.marketClient.addSource(toMarketSource(src));
+  const probe = await ctx.marketClient.inspectSource(src.id, opts);
   return probe.ok
     ? { ...src, status: "ok", packageCount: probe.packageCount }
     : { ...src, status: "error", packageCount: 0, error: probe.error };
@@ -1153,8 +1156,11 @@ export async function routeScriptPlatformRequests(
   // ---------- 脚本市场 ----------
 
   if (method === "GET" && pathname === "/api/market/sources") {
+    const forceRefresh = url.searchParams.get("refresh") === "1";
     const rawItems = ctx.marketSourceRepo.list();
-    const items = await Promise.all(rawItems.map((src) => enrichMarketSourceStatus(src)));
+    const items = await Promise.all(
+      rawItems.map((src) => enrichMarketSourceStatus(ctx, src, { forceRefresh })),
+    );
     sendJson(res, 200, { items });
     return true;
   }
@@ -1270,7 +1276,8 @@ export async function routeScriptPlatformRequests(
       enabled,
     });
     ctx.marketClient.addSource(toMarketSource(saved));
-    const enriched = await enrichMarketSourceStatus(saved);
+    ctx.marketClient.invalidateCache(saved.id);
+    const enriched = await enrichMarketSourceStatus(ctx, saved);
     sendJson(res, 200, { item: enriched, autoResolvedDist, autoResolvedUrl });
     return true;
   }
@@ -1292,11 +1299,18 @@ export async function routeScriptPlatformRequests(
       | "medium"
       | "high"
       | undefined;
+    const forceRefresh = url.searchParams.get("refresh") === "1";
 
     for (const src of ctx.marketSourceRepo.list({ enabledOnly: true })) {
       ctx.marketClient.addSource(toMarketSource(src));
     }
-    const hits = await ctx.marketClient.search({ text, sourceId, permission, maxRisk });
+    const hits = await ctx.marketClient.search({
+      text,
+      sourceId,
+      permission,
+      maxRisk,
+      forceRefresh,
+    });
     sendJson(res, 200, { items: hits });
     return true;
   }

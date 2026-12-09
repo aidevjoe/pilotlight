@@ -67,7 +67,7 @@ const spec = specOverride ?? (isInstalled ? `^${toolPkg.version}` : `file:${pack
 const pkgPath = path.join(targetDir, "package.json");
 const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
 pkg.name = name;
-pkg.devDependencies["@pilot/script-toolchain"] = spec;
+pkg.devDependencies["@pilotlight-dev/script-toolchain"] = spec;
 fs.writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
 
 console.log(`[init] 已创建 ${targetDir}`);

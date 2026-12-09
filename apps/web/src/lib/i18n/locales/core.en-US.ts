@@ -40,6 +40,8 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
   "common.selectAll": "Select all",
   "common.clear": "Clear",
   "common.stop": "Stop",
+  "common.stopping": "Stopping...",
+  "common.processing": "Processing...",
   "common.run": "Run now",
   "common.details": "Details",
   "common.instantEffect": "Instant",
