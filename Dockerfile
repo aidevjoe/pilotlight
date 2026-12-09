@@ -1,4 +1,4 @@
-FROM node:24-slim AS builder
+FROM node:24-trixie-slim AS builder
 
 ARG NPM_REGISTRY=https://registry.npmjs.org
 
@@ -12,7 +12,7 @@ RUN npm config set registry "${NPM_REGISTRY}" \
     && npm run build \
     && npm prune --omit=dev
 
-FROM node:24-slim
+FROM node:24-trixie-slim
 
 LABEL org.opencontainers.image.title="Pilotlight" \
       org.opencontainers.image.description="Multi-device (Android + iOS) automation and sandboxed script platform" \
@@ -20,7 +20,7 @@ LABEL org.opencontainers.image.title="Pilotlight" \
       org.opencontainers.image.licenses="Apache-2.0"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      android-tools-adb \
+      adb \
       ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /data/runtime/models

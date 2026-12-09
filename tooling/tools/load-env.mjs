@@ -28,6 +28,7 @@ export function loadLocalEnv(cwd = process.cwd()) {
       ) {
         val = val.slice(1, -1);
       }
+      if (!val) continue;
       fileValues.set(key, val);
     }
   }

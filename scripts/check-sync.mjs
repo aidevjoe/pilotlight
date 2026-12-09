@@ -114,6 +114,7 @@ function checkEnglishDocLinks(issues) {
   const englishDocCandidates = [
     path.join(pilotRoot, "README.md"),
     path.join(scriptsRepoRoot, "README.md"),
+    path.join(scriptsRepoRoot, "template/README.md"),
     ...walkFiles(path.join(pilotRoot, "docs"), (_, name) => name.endsWith(".md")),
     ...walkFiles(path.join(scriptsRepoRoot, "docs"), (_, name) => name.endsWith(".md")),
   ].filter((p) => fs.existsSync(p));

@@ -45,6 +45,16 @@ Every script must declare required capabilities in `manifest.json`. Undeclared c
 - `notify.send`: Send alerts/summaries through configured notification channels and quiet-hour rules
 - `http.outbound`: Make controlled outbound HTTP requests with DNS pinning and SSRF blocking (high risk)
 
+## Live Device Debugging & Releasing
+
+Script repositories created with `npx @pilotlight-dev/script-toolchain init` work completely offline for mock runs (`npm run dev:run`) and packaging (`npm run check`). When connecting to a running Pilotlight server for live device inspection (`npm run dev:inspect`), hot-push dry runs (`npm run dev:push`), or SDK type sync (`npm run sync:sdk`):
+
+- Copy `.env.example` to `.env.local` (ignored by Git) in your script repository root and configure:
+  - `PILOT_URL`: Pilotlight control plane URL (defaults to `http://127.0.0.1:8765` if unset)
+  - `PILOT_TOKEN`: Bearer API token created under **Settings → Security → API Access Tokens** (optional when auth is disabled)
+- CLI flags (`--url`, `--token`) and exported shell variables always take precedence over `.env.local`.
+- To publish a new version to GitHub Releases, run `npm run release -- scripts/<id> patch --push` (or `npm run release -- --check` to verify changed scripts bumped their `manifest.json` version).
+
 ## About the `tooling/` Directory
 
 The `tooling/` directory in this repository is published to npm as [`@pilotlight-dev/script-toolchain`](../tooling/README.md). It provides the project scaffold (`tooling/template`), bundled SDK types (`tooling/sdk-types`), local runner, and marketplace packager. Keeping it in the main repository allows `npm run check:sync` to enforce strict alignment between SDK types, docs, and templates on every change.
