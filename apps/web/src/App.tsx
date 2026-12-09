@@ -70,6 +70,7 @@ function SettingsWorkspace() {
     "notifications",
     "runtime",
     "security",
+    "about",
   ] as const;
   const active = validSections.includes(subTab as (typeof validSections)[number])
     ? (subTab as (typeof validSections)[number])

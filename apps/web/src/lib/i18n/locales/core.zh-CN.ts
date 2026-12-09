@@ -94,6 +94,10 @@ export const coreZhCN = {
   "quickJump.settingsNotifications": "设置 · 消息通知",
   "quickJump.settingsRuntime": "设置 · 运行与数据",
   "quickJump.settingsSecurity": "设置 · 安全与组件",
+  "quickJump.settingsAbout": "设置 · 关于与更新",
+  "nav.sidebarVersionTitle": "查看项目信息与版本更新",
+  "nav.sidebarUpdateAvailableTitle": "发现新版本 v{version}，点击查看更新详情",
+  "nav.sidebarGithubTitle": "在 GitHub 打开 Pilotlight 仓库",
 
   // 自动化工作区子标签
   "automation.tabInstalled": "我的脚本",

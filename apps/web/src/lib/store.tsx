@@ -9,7 +9,13 @@ import {
   useState,
 } from "react";
 import { api, getStoredToken, setStoredToken } from "./api/client.js";
-import type { ActiveRunItem, FleetDeviceItem, QueuedRunItem, StatusPayload } from "./api/types.js";
+import type {
+  ActiveRunItem,
+  FleetDeviceItem,
+  QueuedRunItem,
+  StatusPayload,
+  UpdateCheckPayload,
+} from "./api/types.js";
 import { translate } from "./i18n/index.js";
 import { useSseLogStream } from "./sse.js";
 
@@ -215,6 +221,14 @@ interface AppStoreValue {
   setAutoOpenMonitor: (next: boolean) => void;
   showScriptOverlay: boolean;
   setShowScriptOverlay: (next: boolean) => void;
+  autoCheckUpdates: boolean;
+  setAutoCheckUpdates: (next: boolean) => void;
+  ignoredUpdateVersion: string;
+  setIgnoredUpdateVersion: (version: string) => void;
+  updateInfo: UpdateCheckPayload | null;
+  updateChecking: boolean;
+  hasVisibleUpdate: boolean;
+  checkForUpdates: (force?: boolean) => Promise<UpdateCheckPayload | null>;
 }
 
 const AppStoreContext = createContext<AppStoreValue | null>(null);
@@ -222,6 +236,8 @@ const AppStoreContext = createContext<AppStoreValue | null>(null);
 const FLOATING_MONITOR_KEY = "pilot.floatingMonitor";
 const AUTO_OPEN_MONITOR_KEY = "pilot.autoOpenMonitor";
 const SHOW_SCRIPT_OVERLAY_KEY = "pilot.showScriptOverlay";
+const AUTO_CHECK_UPDATES_KEY = "pilot.autoCheckUpdates";
+const IGNORED_UPDATE_VERSION_KEY = "pilot.ignoredUpdateVersion";
 const ACTIVE_DEVICE_KEY = "pilot.activeDeviceId";
 
 function resolveBoolPreference(key: string, fallback: boolean): boolean {
@@ -356,6 +372,19 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [showScriptOverlay, setShowScriptOverlayState] = useState<boolean>(() =>
     resolveBoolPreference(SHOW_SCRIPT_OVERLAY_KEY, true),
   );
+  const [autoCheckUpdates, setAutoCheckUpdatesState] = useState<boolean>(() =>
+    resolveBoolPreference(AUTO_CHECK_UPDATES_KEY, true),
+  );
+  const [ignoredUpdateVersion, setIgnoredUpdateVersionState] = useState<string>(() => {
+    try {
+      return localStorage.getItem(IGNORED_UPDATE_VERSION_KEY) ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckPayload | null>(null);
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const autoUpdateCheckedRef = useRef(false);
 
   const navigate = useCallback((nextTab: NavTab, nextSubTab?: string | null) => {
     const cleanSub = nextSubTab ?? null;
@@ -499,6 +528,42 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const setAutoCheckUpdates = useCallback((next: boolean) => {
+    setAutoCheckUpdatesState(next);
+    try {
+      localStorage.setItem(AUTO_CHECK_UPDATES_KEY, next ? "true" : "false");
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const setIgnoredUpdateVersion = useCallback((version: string) => {
+    const clean = version.trim();
+    setIgnoredUpdateVersionState(clean);
+    try {
+      if (clean) {
+        localStorage.setItem(IGNORED_UPDATE_VERSION_KEY, clean);
+      } else {
+        localStorage.removeItem(IGNORED_UPDATE_VERSION_KEY);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const checkForUpdates = useCallback(async (force = false) => {
+    setUpdateChecking(true);
+    try {
+      const res = await api.checkForUpdates(force);
+      setUpdateInfo(res);
+      return res;
+    } catch {
+      return null;
+    } finally {
+      setUpdateChecking(false);
+    }
+  }, []);
+
   const openMonitor = useCallback((runId?: string) => {
     if (runId) setMonitorRunId(runId);
     setMonitorOpen(true);
@@ -579,6 +644,15 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     if (!canFetchProtected) return;
     void refreshDevices();
   }, [canFetchProtected, refreshDevices]);
+
+  useEffect(() => {
+    if (!canFetchProtected || !autoCheckUpdates || autoUpdateCheckedRef.current) return;
+    const timer = window.setTimeout(() => {
+      autoUpdateCheckedRef.current = true;
+      void checkForUpdates(false);
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [canFetchProtected, autoCheckUpdates, checkForUpdates]);
 
   const lastRunSignatureRef = useRef<string>("");
   const sseRefreshTimerRef = useRef<number | null>(null);
@@ -841,6 +915,18 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         setAutoOpenMonitor,
         showScriptOverlay,
         setShowScriptOverlay,
+        autoCheckUpdates,
+        setAutoCheckUpdates,
+        ignoredUpdateVersion,
+        setIgnoredUpdateVersion,
+        updateInfo,
+        updateChecking,
+        hasVisibleUpdate: Boolean(
+          updateInfo?.hasUpdate &&
+            updateInfo.latestVersion &&
+            updateInfo.latestVersion !== ignoredUpdateVersion,
+        ),
+        checkForUpdates,
       }}
     >
       {children}

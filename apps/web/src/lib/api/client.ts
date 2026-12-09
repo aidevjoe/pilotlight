@@ -39,6 +39,7 @@ import type {
   ScrcpyScreenSummary,
   ScriptAssetItem,
   StatusPayload,
+  UpdateCheckPayload,
   WebhookItem,
 } from "./types.js";
 
@@ -862,6 +863,8 @@ export const api = {
         body: JSON.stringify(opts ?? {}),
       },
     ),
+  checkForUpdates: (force = false) =>
+    request<UpdateCheckPayload>(`/api/system/update-check${force ? "?force=1" : ""}`),
   getAuthState: () =>
     request<{
       authRequired: boolean;

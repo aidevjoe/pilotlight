@@ -96,6 +96,10 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
   "quickJump.settingsNotifications": "Settings · Notifications",
   "quickJump.settingsRuntime": "Settings · Runtime & Data",
   "quickJump.settingsSecurity": "Settings · Security & Assets",
+  "quickJump.settingsAbout": "Settings · About & Updates",
+  "nav.sidebarVersionTitle": "View project info and updates",
+  "nav.sidebarUpdateAvailableTitle": "New version v{version} available — click for details",
+  "nav.sidebarGithubTitle": "Open Pilotlight repository on GitHub",
 
   // Automation workspace sub-tabs
   "automation.tabInstalled": "My Scripts",

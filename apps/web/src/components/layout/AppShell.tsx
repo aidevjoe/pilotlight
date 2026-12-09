@@ -1,6 +1,7 @@
 import {
   CalendarClock,
   Code2,
+  ExternalLink,
   History,
   LayoutDashboard,
   LogOut,
@@ -157,6 +158,13 @@ const QUICK_JUMP_ITEMS: QuickJumpItem[] = [
     tab: "settings",
     subTab: "security",
   },
+  {
+    id: "settings.about",
+    labelKey: "quickJump.settingsAbout",
+    hint: "about / version / github / update",
+    tab: "settings",
+    subTab: "about",
+  },
 ];
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -178,6 +186,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     setAuthPromptOpen,
     saveAuthToken,
     openMonitor,
+    updateInfo,
+    hasVisibleUpdate,
   } = useAppStore();
   const [cmdOpen, setCmdOpen] = useState(false);
   const [tokenInput, setTokenInput] = useState("");
@@ -273,9 +283,38 @@ export function AppShell({ children }: { children: ReactNode }) {
             >
               {item.icon}
               <span>{t(item.labelKey)}</span>
+              {item.id === "settings" && hasVisibleUpdate && (
+                <span className="pl-update-dot" style={{ marginLeft: "auto" }} aria-hidden="true" />
+              )}
             </button>
           ))}
         </nav>
+
+        <footer className="pl-sidebar-footer">
+          <button
+            type="button"
+            className="pl-sidebar-footer-btn mono"
+            onClick={() => navigate("settings", "about")}
+            title={
+              hasVisibleUpdate && updateInfo?.latestVersion
+                ? t("nav.sidebarUpdateAvailableTitle", { version: updateInfo.latestVersion })
+                : t("nav.sidebarVersionTitle")
+            }
+          >
+            <span>v{status?.version ?? updateInfo?.currentVersion ?? "0.1.0"}</span>
+            {hasVisibleUpdate && <span className="pl-update-dot" aria-hidden="true" />}
+          </button>
+          <a
+            className="pl-sidebar-footer-link"
+            href={updateInfo?.repoUrl ?? "https://github.com/aidevjoe/pilotlight"}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={t("nav.sidebarGithubTitle")}
+          >
+            <span>GitHub</span>
+            <ExternalLink size={11} />
+          </a>
+        </footer>
       </aside>
 
       <div className="pl-main-wrap">
@@ -369,7 +408,12 @@ export function AppShell({ children }: { children: ReactNode }) {
             data-active={tab === item.id}
             onClick={() => setTab(item.id)}
           >
-            {item.icon}
+            <span className="pl-bottom-icon-wrap">
+              {item.icon}
+              {item.id === "settings" && hasVisibleUpdate && (
+                <span className="pl-update-dot pl-bottom-update-dot" aria-hidden="true" />
+              )}
+            </span>
             <span>{t(item.shortLabelKey)}</span>
           </button>
         ))}

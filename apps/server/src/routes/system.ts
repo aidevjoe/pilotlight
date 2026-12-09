@@ -4,6 +4,7 @@ import type { DeepPartialAppConfig } from "@pilot/storage";
 import { toConfigView } from "../config-view.js";
 import type { ControlPlaneContext } from "../context.js";
 import { readJsonBody, sendJson } from "../http-utils.js";
+import { checkForUpdates, readCurrentAppVersion } from "../update-checker.js";
 
 export async function routeSystemRequests(
   req: IncomingMessage,
@@ -25,7 +26,7 @@ export async function routeSystemRequests(
     const queuedRuns = ctx.runManager.listQueuedRuns();
     const activeInterventions = ctx.runManager.listActiveInterventions();
     sendJson(res, 200, {
-      version: "0.1.0",
+      version: readCurrentAppVersion(),
       node: process.version,
       dbPath: ctx.db.path,
       sseSubscribers: ctx.sseHub.subscriberCount,
@@ -84,6 +85,13 @@ export async function routeSystemRequests(
       maxRuns: body.maxRuns ?? retention?.maxRuns ?? 500,
     });
     sendJson(res, 200, { ok: true, ...resData });
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/system/update-check") {
+    const force = url.searchParams.get("force") === "1" || url.searchParams.get("force") === "true";
+    const result = await checkForUpdates({ force });
+    sendJson(res, 200, result);
     return true;
   }
 

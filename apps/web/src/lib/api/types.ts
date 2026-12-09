@@ -449,3 +449,23 @@ export interface DeviceEvalSnippetPayload {
   durationMs: number;
   logs: DeviceEvalSnippetLogItem[];
 }
+
+export interface UpdateCheckPayload {
+  currentVersion: string;
+  latestVersion: string | null;
+  hasUpdate: boolean;
+  status: "up_to_date" | "update_available" | "no_release" | "offline" | "error";
+  releaseUrl: string;
+  releaseName: string | null;
+  releaseNotes: string | null;
+  publishedAt: string | null;
+  checkedAt: number;
+  cached: boolean;
+  deployMode: "docker" | "source";
+  upgradeCommand: string;
+  repoUrl: string;
+  releasesUrl: string;
+  issuesUrl: string;
+  license: string;
+  error?: string;
+}
