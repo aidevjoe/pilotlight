@@ -1,0 +1,297 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { ValidationError } from "@pilot/contracts";
+import type { WebhookTargetType } from "@pilot/storage";
+import type { ControlPlaneContext } from "../context.js";
+import {
+  assertOptionalBooleanField,
+  assertOptionalPlainObject,
+  assertOptionalStringField,
+  assertStringField,
+  readJsonBody,
+  safeDecodeURIComponent,
+  sendJson,
+} from "../http-utils.js";
+
+const TERMINAL_RUN_STATUSES = new Set(["success", "failed", "stopped"]);
+
+async function waitForRunCompletion(
+  req: IncomingMessage,
+  res: ServerResponse,
+  ctx: ControlPlaneContext,
+  runId: string,
+  waitMs: number,
+): Promise<ReturnType<ControlPlaneContext["runRepo"]["getRun"]>> {
+  const deadline = Date.now() + waitMs;
+  while (Date.now() < deadline) {
+    if (req.destroyed || res.destroyed || res.writableEnded) {
+      return ctx.runRepo.getRun(runId);
+    }
+    const rec = ctx.runRepo.getRun(runId);
+    if (rec && TERMINAL_RUN_STATUSES.has(rec.status)) {
+      return rec;
+    }
+    await new Promise((r) => setTimeout(r, 350));
+  }
+  return ctx.runRepo.getRun(runId);
+}
+
+/**
+ * 公开 Webhook 触发入口（位于统一鉴权拦截之前，通过高熵随机 secret 鉴权）。
+ * 支持 POST /api/webhooks/trigger/:secret 与 GET /api/webhooks/trigger/:secret
+ */
+export async function routePublicWebhookTrigger(
+  req: IncomingMessage,
+  res: ServerResponse,
+  ctx: ControlPlaneContext,
+  method: string,
+  url: URL,
+): Promise<boolean> {
+  if (method !== "POST" && method !== "GET") return false;
+  const match = /^\/api\/webhooks\/trigger\/([^/]+)$/.exec(url.pathname);
+  if (!match?.[1]) return false;
+
+  const secret = safeDecodeURIComponent(match[1]).trim();
+  if (!secret) {
+    sendJson(res, 404, { error: "WEBHOOK_NOT_FOUND", message: "无效的 Webhook 令牌" });
+    return true;
+  }
+
+  const webhook = ctx.webhookRepo.getBySecret(secret);
+  if (!webhook) {
+    sendJson(res, 404, { error: "WEBHOOK_NOT_FOUND", message: "未找到对应的 Webhook" });
+    return true;
+  }
+  if (!webhook.enabled) {
+    sendJson(res, 403, { error: "WEBHOOK_DISABLED", message: `Webhook「${webhook.name}」已停用` });
+    return true;
+  }
+
+  let body: Record<string, unknown> = {};
+  if (method === "POST") {
+    body = await readJsonBody<Record<string, unknown>>(req).catch(() => ({}));
+  }
+
+  const deviceId =
+    assertOptionalStringField(body.deviceId, "deviceId", 128)?.trim() ||
+    url.searchParams.get("deviceId")?.trim() ||
+    webhook.deviceId;
+
+  const deviceRec = ctx.deviceRepo.getById(deviceId);
+  if (!deviceRec) {
+    sendJson(res, 404, { error: "DEVICE_NOT_FOUND", message: `目标设备不存在: ${deviceId}` });
+    return true;
+  }
+
+  let queryParamsObj: Record<string, unknown> = {};
+  const rawQueryParams = url.searchParams.get("params")?.trim();
+  if (rawQueryParams) {
+    try {
+      const parsed = JSON.parse(rawQueryParams) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        queryParamsObj = parsed as Record<string, unknown>;
+      } else {
+        throw new ValidationError("查询参数 params 必须是 JSON 对象");
+      }
+    } catch (err) {
+      if (err instanceof ValidationError) throw err;
+      throw new ValidationError("查询参数 params 不是合法的 JSON 对象");
+    }
+  }
+  const bodyParams = assertOptionalPlainObject(body.params, "params") ?? {};
+  const mergedParams = { ...webhook.defaultParams, ...queryParamsObj, ...bodyParams };
+  const waitSecRaw = Number(body.waitSec ?? url.searchParams.get("waitSec") ?? 0);
+  const waitSec = Number.isFinite(waitSecRaw) ? Math.max(0, Math.min(60, waitSecRaw)) : 0;
+
+  let runId: string;
+  let initialStatus = "queued";
+
+  if (webhook.targetType === "schedule") {
+    if (!webhook.scheduleWindowId) {
+      throw new ValidationError("该 Webhook 未绑定定时队列窗口");
+    }
+    const win = ctx.scheduleRepo.listWindows().find((w) => w.id === webhook.scheduleWindowId);
+    if (!win) {
+      sendJson(res, 404, {
+        error: "SCHEDULE_NOT_FOUND",
+        message: `未找到定时队列窗口: ${webhook.scheduleWindowId}`,
+      });
+      return true;
+    }
+    const steps = win.steps.map((activityId) => ({ activityId }));
+    const started = await ctx.runManager.startQueueRun({
+      deviceId,
+      label: `Webhook: ${webhook.name} (${win.label})`,
+      steps,
+      busyPolicy: "queue",
+    });
+    runId = started.runId;
+    initialStatus = started.status ?? "running";
+  } else {
+    if (!webhook.scriptId) {
+      throw new ValidationError("该 Webhook 未绑定脚本");
+    }
+    const scriptRec = ctx.scriptRepo.getById(webhook.scriptId);
+    if (!scriptRec) {
+      sendJson(res, 404, {
+        error: "SCRIPT_NOT_FOUND",
+        message: `未找到目标脚本: ${webhook.scriptId}`,
+      });
+      return true;
+    }
+    const started = await ctx.runManager.startScriptRun({
+      deviceId,
+      scriptId: webhook.scriptId,
+      entryId: webhook.entryId,
+      params: Object.keys(mergedParams).length > 0 ? mergedParams : undefined,
+      busyPolicy: "queue",
+    });
+    runId = started.runId;
+    initialStatus = started.status ?? "running";
+  }
+
+  ctx.webhookRepo.markTriggered(webhook.webhookId, runId);
+
+  if (waitSec > 0) {
+    const finalRun = await waitForRunCompletion(req, res, ctx, runId, waitSec * 1000);
+    if (finalRun && TERMINAL_RUN_STATUSES.has(finalRun.status)) {
+      sendJson(res, 200, {
+        ok: finalRun.status === "success",
+        webhookId: webhook.webhookId,
+        runId,
+        deviceId,
+        status: finalRun.status,
+        startedAt: finalRun.startedAt,
+        finishedAt: finalRun.finishedAt,
+        durationMs: finalRun.finishedAt
+          ? Math.max(0, finalRun.finishedAt - finalRun.startedAt)
+          : undefined,
+        summary: finalRun.summary,
+      });
+      return true;
+    }
+  }
+
+  sendJson(res, 202, {
+    ok: true,
+    webhookId: webhook.webhookId,
+    runId,
+    deviceId,
+    status: initialStatus,
+  });
+  return true;
+}
+
+/**
+ * 受保护的 Webhook 管理接口（CRUD + 轮换密钥）。
+ */
+export async function routeWebhookManagementRequests(
+  req: IncomingMessage,
+  res: ServerResponse,
+  ctx: ControlPlaneContext,
+  method: string,
+  url: URL,
+): Promise<boolean> {
+  const pathname = url.pathname;
+
+  if (method === "GET" && pathname === "/api/webhooks") {
+    sendJson(res, 200, { items: ctx.webhookRepo.list() });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/webhooks") {
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    const name = assertStringField(body.name, "name", 128).trim();
+    const targetTypeRaw = assertOptionalStringField(body.targetType, "targetType", 16) ?? "script";
+    if (targetTypeRaw !== "script" && targetTypeRaw !== "schedule") {
+      throw new ValidationError('targetType 必须是 "script" 或 "schedule"');
+    }
+    const targetType = targetTypeRaw as WebhookTargetType;
+    const deviceId = assertStringField(body.deviceId, "deviceId", 128).trim();
+    if (!ctx.deviceRepo.getById(deviceId)) {
+      throw new ValidationError(`未登记设备: ${deviceId}`);
+    }
+
+    const scriptId = assertOptionalStringField(body.scriptId, "scriptId", 128)?.trim();
+    const entryId = assertOptionalStringField(body.entryId, "entryId", 128)?.trim();
+    const scheduleWindowId = assertOptionalStringField(
+      body.scheduleWindowId,
+      "scheduleWindowId",
+      128,
+    )?.trim();
+
+    if (targetType === "script" && !scriptId) {
+      throw new ValidationError("触发脚本类型的 Webhook 必须指定 scriptId");
+    }
+    if (targetType === "schedule" && !scheduleWindowId) {
+      throw new ValidationError("触发定时队列类型的 Webhook 必须指定 scheduleWindowId");
+    }
+
+    const defaultParams = assertOptionalPlainObject(body.defaultParams, "defaultParams") ?? {};
+    const enabled = assertOptionalBooleanField(body.enabled, "enabled") ?? true;
+
+    const item = ctx.webhookRepo.create({
+      name,
+      targetType,
+      scriptId: targetType === "script" ? scriptId : undefined,
+      entryId: targetType === "script" ? entryId : undefined,
+      scheduleWindowId: targetType === "schedule" ? scheduleWindowId : undefined,
+      deviceId,
+      defaultParams,
+      enabled,
+    });
+    sendJson(res, 200, { item });
+    return true;
+  }
+
+  const rotateMatch = /^\/api\/webhooks\/([^/]+)\/rotate$/.exec(pathname);
+  if (method === "POST" && rotateMatch?.[1]) {
+    const webhookId = safeDecodeURIComponent(rotateMatch[1]).trim();
+    const item = ctx.webhookRepo.rotateSecret(webhookId);
+    if (!item) {
+      sendJson(res, 404, { error: "WEBHOOK_NOT_FOUND", webhookId });
+      return true;
+    }
+    sendJson(res, 200, { item });
+    return true;
+  }
+
+  const singleMatch = /^\/api\/webhooks\/([^/]+)$/.exec(pathname);
+  if (singleMatch?.[1]) {
+    const webhookId = safeDecodeURIComponent(singleMatch[1]).trim();
+    if (method === "PATCH") {
+      const body = await readJsonBody<Record<string, unknown>>(req);
+      const patch: Parameters<ControlPlaneContext["webhookRepo"]["update"]>[1] = {};
+      if (body.name !== undefined) {
+        patch.name = assertStringField(body.name, "name", 128).trim();
+      }
+      if (body.enabled !== undefined) {
+        patch.enabled = assertOptionalBooleanField(body.enabled, "enabled");
+      }
+      if (body.deviceId !== undefined) {
+        const devId = assertStringField(body.deviceId, "deviceId", 128).trim();
+        if (!ctx.deviceRepo.getById(devId)) {
+          throw new ValidationError(`未登记设备: ${devId}`);
+        }
+        patch.deviceId = devId;
+      }
+      if (body.defaultParams !== undefined) {
+        patch.defaultParams = assertOptionalPlainObject(body.defaultParams, "defaultParams") ?? {};
+      }
+      const item = ctx.webhookRepo.update(webhookId, patch);
+      if (!item) {
+        sendJson(res, 404, { error: "WEBHOOK_NOT_FOUND", webhookId });
+        return true;
+      }
+      sendJson(res, 200, { item });
+      return true;
+    }
+
+    if (method === "DELETE") {
+      const deleted = ctx.webhookRepo.delete(webhookId);
+      sendJson(res, 200, { deleted, webhookId });
+      return true;
+    }
+  }
+
+  return false;
+}

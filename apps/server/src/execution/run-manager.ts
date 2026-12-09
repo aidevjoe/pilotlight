@@ -1,4 +1,8 @@
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import {
   type DeviceActionEvent,
   type DeviceAdapter,
@@ -38,15 +42,18 @@ import {
   type OnnxIconDetector,
   type RunMode,
   type ScriptInstaller,
+  compileSnippetBundle,
   createZipBuffer,
   parseManifest,
   resolveScriptEntry,
 } from "@pilot/script-runner";
-import type {
-  HumanInterventionOptions,
-  HumanInterventionResult,
-  ScriptManifest,
-  ScriptPlatform,
+import {
+  ALL_SCRIPT_PERMISSIONS,
+  type HumanInterventionOptions,
+  type HumanInterventionResult,
+  type ScriptManifest,
+  type ScriptPermission,
+  type ScriptPlatform,
 } from "@pilot/script-sdk";
 import type {
   ConfigRepository,
@@ -2533,5 +2540,248 @@ export class RunManager {
         return handle;
       },
     });
+  }
+
+  /**
+   * IDE 分屏联调：在 L2 沙箱中即时编译并试跑一段选中代码片段，
+   * 复用设备会话、租约锁、实时手势轨迹广播（device:action），但不污染任务历史表。
+   */
+  async runSnippetEval(input: {
+    deviceId: string;
+    code: string;
+    language?: "ts" | "js";
+    scriptId?: string;
+    permissions?: ScriptPermission[];
+    timeoutMs?: number;
+    dryRun?: boolean;
+    params?: Record<string, unknown>;
+  }): Promise<{
+    ok: boolean;
+    output?: unknown;
+    error?: string;
+    errorCode?: string;
+    durationMs: number;
+    logs: Array<{
+      ts: number;
+      level: string;
+      message: string;
+      reason?: string;
+      meta?: Record<string, unknown>;
+    }>;
+  }> {
+    const deviceRec = this.getDeviceOrThrow(input.deviceId);
+    if (!this.opts.scriptDriver) {
+      throw new ValidationError("L2 脚本沙箱驱动未初始化，无法试跑片段");
+    }
+    const busyState = this.isDeviceBusy(input.deviceId);
+    if (busyState.busy) {
+      throw new ValidationError(
+        `设备 ${deviceRec.name} 正被占用（${busyState.ownerLabel ?? "运行中"}），请稍后再试跑片段`,
+      );
+    }
+
+    const timeoutMs = Math.max(
+      1_000,
+      Math.min(60_000, Math.floor(input.timeoutMs ?? 20_000) || 20_000),
+    );
+    const allowedPermSet = new Set<string>(ALL_SCRIPT_PERMISSIONS);
+    let permissions: ScriptPermission[] = (input.permissions ?? []).filter((p) =>
+      allowedPermSet.has(p),
+    );
+    const scriptRecord = input.scriptId ? this.opts.scriptRepo.getById(input.scriptId) : undefined;
+    if (permissions.length === 0) {
+      permissions = scriptRecord?.manifest.permissions
+        ? (scriptRecord.manifest.permissions.filter((p) =>
+            allowedPermSet.has(p),
+          ) as ScriptPermission[])
+        : ["device.read", "ocr.read", "device.input"];
+    }
+
+    const lease = this.opts.leaseRepo.tryAcquire({
+      deviceId: input.deviceId,
+      ownerLabel: "IDE 片段试跑",
+      ttlMs: Math.min(LEASE_TTL_MS, timeoutMs + 15_000),
+    });
+    if (!lease.acquired || !lease.lease) {
+      throw new ValidationError("获取设备租约失败，请稍后重试");
+    }
+
+    const logs: Array<{
+      ts: number;
+      level: string;
+      message: string;
+      reason?: string;
+      meta?: Record<string, unknown>;
+    }> = [];
+    const pushLog = (
+      level: string,
+      message: string,
+      meta?: Record<string, unknown>,
+      reason?: string,
+    ) => {
+      if (logs.length >= 200) return;
+      logs.push({
+        ts: Date.now(),
+        level,
+        message,
+        ...(reason ? { reason } : {}),
+        ...(meta ? { meta } : {}),
+      });
+    };
+
+    const memTrace: TraceLoggerContract = {
+      note: (msg, meta) => pushLog("info", msg, meta),
+      act: (msg, reason, meta) => pushLog("act", msg, meta, reason),
+      decide: (msg, reason, meta) => pushLog("decide", msg, meta, reason),
+      block: (_phase, title, next, detail) => pushLog("block", title, detail, next),
+      warn: (msg, meta) => pushLog("warn", msg, meta),
+      error: (msg, meta) => pushLog("error", msg, meta),
+    };
+
+    const evalDir = await fsp.mkdtemp(path.join(os.tmpdir(), "pilot-eval-"));
+    const evalRunId = `eval-${Date.now()}-${randomUUID().slice(0, 6)}`;
+    const control = new RunControl();
+
+    try {
+      // 如果关联了已安装脚本，把图片等静态资产复制到临时沙箱目录以支持 findImage()
+      if (input.scriptId && this.opts.scriptVersionRepo) {
+        const activeVer = this.opts.scriptVersionRepo.getActive(input.scriptId);
+        if (activeVer) {
+          let assetDir = activeVer.installDir;
+          try {
+            const onDisk = await this.opts.scriptInstaller?.getVersion(
+              input.scriptId,
+              activeVer.version,
+            );
+            if (onDisk?.installDir) assetDir = onDisk.installDir;
+          } catch {
+            // ignore
+          }
+          if (fs.existsSync(assetDir)) {
+            const skipNames = new Set([
+              "bundle.mjs",
+              "manifest.json",
+              ".pilot-install.json",
+              "node_modules",
+              "__eval_entry.ts",
+              "__eval_entry.js",
+            ]);
+            const copyAssets = async (srcDir: string, dstDir: string) => {
+              const entries = await fsp.readdir(srcDir, { withFileTypes: true });
+              for (const entry of entries) {
+                if (skipNames.has(entry.name) || entry.isSymbolicLink()) continue;
+                const srcPath = path.join(srcDir, entry.name);
+                const dstPath = path.join(dstDir, entry.name);
+                if (entry.isDirectory()) {
+                  await fsp.mkdir(dstPath, { recursive: true });
+                  await copyAssets(srcPath, dstPath);
+                } else if (entry.isFile()) {
+                  await fsp.copyFile(srcPath, dstPath);
+                }
+              }
+            };
+            await copyAssets(assetDir, evalDir).catch(() => undefined);
+          }
+        }
+      }
+
+      const { bundlePath } = await compileSnippetBundle({
+        code: input.code,
+        language: input.language,
+        workDir: evalDir,
+        permissions,
+      });
+
+      const dryRun = Boolean(input.dryRun);
+      const needsOcr = permissions.includes("ocr.read");
+      const session = await this.resolveDeviceSession({
+        deviceId: input.deviceId,
+        runId: evalRunId,
+        activityId: "__eval_snippet",
+        dryRun,
+        skipOcrEnsure: !needsOcr,
+        trace: memTrace,
+        control,
+      });
+
+      if (this.opts.textInput && isTextInputCapable(session.device)) {
+        const textInputFn = this.opts.textInput;
+        session.device.setTextInput((text) => textInputFn(session.device.deviceId, text));
+      }
+
+      const appCfg = this.opts.configRepo.getConfig();
+      const gatewayLimits = appCfg.scriptGateway;
+      const runMode: RunMode = dryRun ? "dryRun" : "live";
+      const manifest: ScriptManifest = {
+        id: input.scriptId || "__eval_snippet",
+        name: "即时试跑片段",
+        version: "1.0.0",
+        entry: input.language === "js" ? "__eval_entry.js" : "__eval_entry.ts",
+        permissions,
+        timeoutMs,
+      };
+
+      const gateway = new CapabilityGateway({
+        manifest,
+        device: new SessionDeviceHandle(
+          session,
+          session.device,
+          session.screen,
+          deviceRec.name,
+          async () =>
+            this.ensureDeviceUnlocked(deviceRec, session.device, memTrace, {
+              context: "片段试跑期间检测到锁屏，自动解锁",
+            }),
+          undefined,
+          undefined,
+          (evt) => {
+            this.opts.eventBus.emit("device:action", evt);
+          },
+        ),
+        store:
+          input.scriptId && this.opts.kvRepo
+            ? new KvStoreHandle(this.opts.kvRepo, input.scriptId, runMode)
+            : undefined,
+        notify: new SessionNotifyHandle(session, runMode),
+        logger: {
+          log: (level, message, meta, reason) => pushLog(level, message, meta, reason),
+        },
+        signal: control.signal,
+        rateLimit: {
+          maxCallsPerSecond: gatewayLimits.maxCallsPerSecond,
+          maxCallsTotal: gatewayLimits.maxCallsTotal,
+        },
+        maxLogEntries: Math.min(200, gatewayLimits.maxLogEntries),
+        scriptDir: evalDir,
+        iconDetector: this.opts.iconDetector,
+      });
+
+      const res = await this.opts.scriptDriver.run({
+        manifest,
+        scriptDir: evalDir,
+        bundlePath,
+        params: input.params,
+        timeoutMs,
+        signal: control.signal,
+        gateway,
+        runInfo: {
+          runId: evalRunId,
+          dryRun,
+          startedAt: Date.now(),
+        },
+      });
+
+      return {
+        ok: res.ok,
+        output: res.output,
+        error: res.error,
+        errorCode: res.errorCode,
+        durationMs: res.durationMs,
+        logs,
+      };
+    } finally {
+      this.opts.leaseRepo.release(input.deviceId, lease.lease.leaseToken);
+      await fsp.rm(evalDir, { recursive: true, force: true }).catch(() => undefined);
+    }
   }
 }

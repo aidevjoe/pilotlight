@@ -5,9 +5,15 @@ import { Compartment, EditorState } from "@codemirror/state";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { EditorView, keymap } from "@codemirror/view";
 import { basicSetup } from "codemirror";
-import { useEffect, useRef } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 
 export type CodeEditorLanguage = "ts" | "js" | "json";
+
+export interface CodeEditorHandle {
+  getSelectionOrLine: () => { text: string; isSelection: boolean; lineNumber: number };
+  insertAtCursor: (snippet: string) => void;
+  focus: () => void;
+}
 
 function detectDarkTheme(): boolean {
   if (typeof document === "undefined") return false;
@@ -62,24 +68,76 @@ export interface CodeEditorProps {
   minHeight?: number;
   fillHeight?: boolean;
   ariaLabel?: string;
+  onRunSnippetShortcut?: () => void;
+  onSelectionChange?: (hasSelection: boolean) => void;
 }
 
-export default function CodeEditor({
-  value,
-  onChange,
-  language,
-  minHeight = 280,
-  fillHeight = false,
-  ariaLabel = "脚本源码编辑器",
-}: CodeEditorProps) {
+const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEditor(
+  {
+    value,
+    onChange,
+    language,
+    minHeight = 280,
+    fillHeight = false,
+    ariaLabel = "脚本源码编辑器",
+    onRunSnippetShortcut,
+    onSelectionChange,
+  },
+  ref,
+) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const langCompartmentRef = useRef(new Compartment());
   const themeCompartmentRef = useRef(new Compartment());
   const onChangeRef = useRef(onChange);
+  const onRunShortcutRef = useRef(onRunSnippetShortcut);
+  const onSelectionChangeRef = useRef(onSelectionChange);
   const lastValueRef = useRef(value);
   const initialLanguageRef = useRef(language);
   onChangeRef.current = onChange;
+  onRunShortcutRef.current = onRunSnippetShortcut;
+  onSelectionChangeRef.current = onSelectionChange;
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      getSelectionOrLine: () => {
+        const view = viewRef.current;
+        if (!view) {
+          return { text: "", isSelection: false, lineNumber: 1 };
+        }
+        const sel = view.state.selection.main;
+        if (!sel.empty) {
+          return {
+            text: view.state.sliceDoc(sel.from, sel.to),
+            isSelection: true,
+            lineNumber: view.state.doc.lineAt(sel.from).number,
+          };
+        }
+        const line = view.state.doc.lineAt(sel.head);
+        return {
+          text: line.text,
+          isSelection: false,
+          lineNumber: line.number,
+        };
+      },
+      insertAtCursor: (snippet: string) => {
+        const view = viewRef.current;
+        if (!view) return;
+        const sel = view.state.selection.main;
+        view.dispatch({
+          changes: { from: sel.from, to: sel.to, insert: snippet },
+          selection: { anchor: sel.from + snippet.length },
+          scrollIntoView: true,
+        });
+        view.focus();
+      },
+      focus: () => {
+        viewRef.current?.focus();
+      },
+    }),
+    [],
+  );
 
   useEffect(() => {
     const host = hostRef.current;
@@ -91,7 +149,17 @@ export default function CodeEditor({
       doc: lastValueRef.current,
       extensions: [
         basicSetup,
-        keymap.of([indentWithTab]),
+        keymap.of([
+          {
+            key: "Mod-Enter",
+            run: () => {
+              if (!onRunShortcutRef.current) return false;
+              onRunShortcutRef.current();
+              return true;
+            },
+          },
+          indentWithTab,
+        ]),
         langCompartmentRef.current.of(langExt),
         themeCompartmentRef.current.of(dark ? oneDark : []),
         buildBaseTheme(minHeight, fillHeight),
@@ -101,6 +169,9 @@ export default function CodeEditor({
             const nextDoc = update.state.doc.toString();
             lastValueRef.current = nextDoc;
             onChangeRef.current(nextDoc);
+          }
+          if (update.selectionSet) {
+            onSelectionChangeRef.current?.(!update.state.selection.main.empty);
           }
         }),
       ],
@@ -165,4 +236,6 @@ export default function CodeEditor({
       }
     />
   );
-}
+});
+
+export default CodeEditor;

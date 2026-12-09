@@ -216,5 +216,24 @@ export function initSchema(db: DatabaseSync): void {
     );
     CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires_at
       ON auth_sessions (expires_at);
+
+    CREATE TABLE IF NOT EXISTS webhooks (
+      webhook_id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      secret TEXT NOT NULL UNIQUE,
+      target_type TEXT NOT NULL DEFAULT 'script',
+      script_id TEXT,
+      entry_id TEXT,
+      schedule_window_id TEXT,
+      device_id TEXT NOT NULL,
+      default_params_json TEXT NOT NULL DEFAULT '{}',
+      enabled INTEGER NOT NULL DEFAULT 1,
+      trigger_count INTEGER NOT NULL DEFAULT 0,
+      last_triggered_at INTEGER,
+      last_run_id TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_webhooks_secret ON webhooks (secret);
   `);
 }

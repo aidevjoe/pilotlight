@@ -1,4 +1,13 @@
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import {
@@ -812,6 +821,127 @@ export async function routeScriptPlatformRequests(
       item: buildScriptResponseItem(ctx, existing),
     });
     return true;
+  }
+
+  const scriptAssetsMatch = /^\/api\/scripts\/([^/]+)\/assets$/.exec(pathname);
+  if (scriptAssetsMatch?.[1]) {
+    const scriptId = safeDecodeURIComponent(scriptAssetsMatch[1]).trim();
+    const item = ctx.scriptRepo.getById(scriptId);
+    if (!item) {
+      sendJson(res, 404, { error: "SCRIPT_NOT_FOUND", scriptId });
+      return true;
+    }
+    const activeVer = ctx.scriptVersionRepo.getActive(scriptId);
+    if (!activeVer) {
+      throw new ValidationError(`脚本 ${scriptId} 尚无激活版本目录，请先保存脚本`);
+    }
+    let installDir = activeVer.installDir;
+    try {
+      const onDisk = await ctx.scriptInstaller.getVersion(scriptId, activeVer.version);
+      if (onDisk?.installDir) installDir = onDisk.installDir;
+    } catch {
+      // 回退使用 DB 中记录的路径
+    }
+    const rootReal = realpathSync(installDir);
+
+    const resolveSafeAssetTarget = (rawPath: string) => {
+      const rel = normalizeEditorFilePath(rawPath);
+      if (!/\.(?:png|jpe?g|webp)$/i.test(rel)) {
+        throw new ValidationError("图片资产仅支持 .png / .jpg / .jpeg / .webp 格式");
+      }
+      const full = path.resolve(rootReal, rel);
+      if (full !== rootReal && !full.startsWith(`${rootReal}${path.sep}`)) {
+        throw new ValidationError(`资产路径不允许越出脚本目录: ${rawPath}`);
+      }
+      return { rel, full };
+    };
+
+    if (method === "GET") {
+      const rawAssetPath = url.searchParams.get("path")?.trim() ?? "";
+      if (!rawAssetPath) {
+        const assets = collectExportFiles(rootReal)
+          .filter((f) => f.name !== "manifest.json" && !isEditableScriptTextFile(f.name))
+          .map((f) => ({ path: f.name, sizeBytes: f.content.byteLength }))
+          .sort((a, b) => a.path.localeCompare(b.path));
+        sendJson(res, 200, { scriptId, version: activeVer.version, assets });
+        return true;
+      }
+      const { rel, full } = resolveSafeAssetTarget(rawAssetPath);
+      if (!existsSync(full)) {
+        sendJson(res, 404, { error: "ASSET_NOT_FOUND", path: rel });
+        return true;
+      }
+      const realTarget = realpathSync(full);
+      if (realTarget !== rootReal && !realTarget.startsWith(`${rootReal}${path.sep}`)) {
+        throw new ValidationError(`资产符号链接越出脚本目录: ${rel}`);
+      }
+      const buf = readFileSync(realTarget);
+      const ext = path.extname(rel).toLowerCase();
+      const mime =
+        ext === ".jpg" || ext === ".jpeg"
+          ? "image/jpeg"
+          : ext === ".webp"
+            ? "image/webp"
+            : "image/png";
+      res.statusCode = 200;
+      applySecurityHeaders(res);
+      res.setHeader("Content-Type", mime);
+      res.setHeader("Cache-Control", "no-store");
+      res.end(buf);
+      return true;
+    }
+
+    if (method === "POST") {
+      const body = await readJsonBody<{ assetPath?: string; imageBase64?: string }>(
+        req,
+        8 * 1024 * 1024,
+      );
+      const rawAssetPath = assertStringField(body.assetPath, "assetPath", 200).trim();
+      const rawB64 = assertStringField(body.imageBase64, "imageBase64", 10 * 1024 * 1024).trim();
+      const { rel, full } = resolveSafeAssetTarget(rawAssetPath);
+      const cleanedB64 = rawB64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
+      const bytes = Buffer.from(cleanedB64, "base64");
+      if (bytes.byteLength < 16 || bytes.byteLength > 6 * 1024 * 1024) {
+        throw new ValidationError("图片资产大小不合法（需在 16B ~ 6MB 之间）");
+      }
+      mkdirSync(path.dirname(full), { recursive: true });
+      writeFileSync(full, bytes);
+      const assets = collectExportFiles(rootReal)
+        .filter((f) => f.name !== "manifest.json" && !isEditableScriptTextFile(f.name))
+        .map((f) => ({ path: f.name, sizeBytes: f.content.byteLength }))
+        .sort((a, b) => a.path.localeCompare(b.path));
+      sendJson(res, 200, {
+        ok: true,
+        scriptId,
+        path: rel,
+        sizeBytes: bytes.byteLength,
+        assets,
+      });
+      return true;
+    }
+
+    if (method === "DELETE") {
+      const rawAssetPath = url.searchParams.get("path")?.trim() ?? "";
+      if (!rawAssetPath) {
+        throw new ValidationError("缺少要删除的资产路径 path");
+      }
+      const { rel, full } = resolveSafeAssetTarget(rawAssetPath);
+      let deleted = false;
+      if (existsSync(full)) {
+        const realTarget = realpathSync(full);
+        if (realTarget !== rootReal && !realTarget.startsWith(`${rootReal}${path.sep}`)) {
+          throw new ValidationError(`资产符号链接越出脚本目录: ${rel}`);
+        }
+        unlinkSync(realTarget);
+        deleted = true;
+      }
+      const assets = collectExportFiles(rootReal)
+        .filter((f) => f.name !== "manifest.json" && !isEditableScriptTextFile(f.name))
+        .map((f) => ({ path: f.name, sizeBytes: f.content.byteLength }))
+        .sort((a, b) => a.path.localeCompare(b.path));
+      sendJson(res, 200, { ok: true, deleted, scriptId, path: rel, assets });
+      return true;
+    }
   }
 
   const scriptFilesMatch = /^\/api\/scripts\/([^/]+)\/files$/.exec(pathname);

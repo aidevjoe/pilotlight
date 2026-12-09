@@ -8,6 +8,7 @@ import {
   CircleDot,
   Compass,
   Copy,
+  Crop,
   Crosshair,
   Expand,
   ExternalLink,
@@ -25,6 +26,7 @@ import {
   ScanSearch,
   ShieldAlert,
   Sun,
+  Terminal,
   Undo2,
   Unlock,
   Upload,
@@ -45,12 +47,14 @@ import { api } from "../../lib/api/client.js";
 import type {
   DeviceForegroundPayload,
   DeviceInspectPayload,
+  DeviceTemplateMatchPayload,
   IosSwiptStatePayload,
   RecordedUserGesture,
   ScrcpyScreenSummary,
 } from "../../lib/api/types.js";
 import { useAppStore } from "../../lib/store.js";
 import { Badge, Button, EmptyState } from "../ui/index.js";
+import { DeviceLogcatPanel } from "./DeviceLogcatPanel.js";
 import {
   DeviceScreenPlayer,
   type DeviceScreenPlayerHandle,
@@ -58,6 +62,7 @@ import {
 } from "./DeviceScreenPlayer.js";
 import { ScreenToolsModal } from "./ScreenToolsModal.js";
 import { type RecordedStep, ScriptRecorderPanel } from "./ScriptRecorderPanel.js";
+import { type TemplateCropCapture, TemplatePickerPanel } from "./TemplatePickerPanel.js";
 
 export interface DeviceScreenConsoleHandle {
   openTools: () => void;
@@ -86,6 +91,8 @@ export interface DeviceScreenConsoleProps {
   onOpenSettings?: () => void;
   onUserGesture?: (gesture: RecordedUserGesture) => void;
   onScriptCreated?: (scriptId: string) => void;
+  defaultScriptId?: string;
+  onInsertCode?: (snippet: string, label?: string) => void;
   onNotify?: (
     title: string,
     opts?: { tone?: "info" | "success" | "danger"; detail?: string },
@@ -163,6 +170,8 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       onOpenSettings,
       onUserGesture,
       onScriptCreated,
+      defaultScriptId,
+      onInsertCode,
       onNotify,
     },
     ref,
@@ -230,6 +239,11 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
     const [foregroundInfo, setForegroundInfo] = useState<DeviceForegroundPayload | null>(null);
     const [deepLinkUrl, setDeepLinkUrl] = useState("");
     const [openingUrl, setOpeningUrl] = useState(false);
+    const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
+    const [cropCapture, setCropCapture] = useState<TemplateCropCapture | null>(null);
+    const [templateMatchResult, setTemplateMatchResult] =
+      useState<DeviceTemplateMatchPayload | null>(null);
+    const [logcatOpen, setLogcatOpen] = useState(false);
 
     const onStatusChangeRef = useRef(onStatusChange);
     const onScreenSummaryChangeRef = useRef(onScreenSummaryChange);
@@ -298,6 +312,10 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       setXrayData(null);
       setForegroundInfo(null);
       setProbeOpen(false);
+      setTemplatePickerOpen(false);
+      setCropCapture(null);
+      setTemplateMatchResult(null);
+      setLogcatOpen(false);
       setRecording(false);
       setRecordedSteps([]);
       lastRecordedTsRef.current = 0;
@@ -350,12 +368,13 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
     const handleXrayPick = useCallback(
       (info: { label: string; snippet: string }) => {
         void navigator.clipboard?.writeText(info.snippet);
+        onInsertCode?.(info.snippet, info.label);
         onNotify?.(`已复制「${info.label}」代码`, {
           tone: "success",
           detail: info.snippet,
         });
       },
-      [onNotify],
+      [onInsertCode, onNotify],
     );
 
     // 统一处理用户在投屏画面的真实操作：驱动手操录制（功能 2）与一控多群控广播（功能 4）
@@ -1071,7 +1090,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
               deviceId={deviceId}
               platform={platform}
               active={active}
-              interactive={interactiveEnabled && !xrayData}
+              interactive={interactiveEnabled && !xrayData && !templatePickerOpen}
               holdScrcpy={holdScrcpy}
               clipboardSync={clipboardSyncEnabled}
               iosStreamMode={iosStreamMode}
@@ -1079,6 +1098,12 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
               stageClassName={stageClassName}
               maxHeight={fullscreen ? undefined : maxHeight}
               inspectOverlay={xrayData}
+              cropMode={templatePickerOpen && !fullscreen}
+              onCropCapture={(cap) => {
+                setCropCapture(cap);
+                setTemplateMatchResult(null);
+              }}
+              templateMatchOverlay={templateMatchResult}
               onInspectPick={handleXrayPick}
               onUserGesture={handleUserGesture}
               onStatusChange={handleStreamStatus}
@@ -1439,6 +1464,35 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                   >
                     <ScanSearch size={13} />
                   </button>
+                  <button
+                    type="button"
+                    className="pl-console-mini-icon"
+                    data-active={templatePickerOpen ? "true" : undefined}
+                    title="框选截图标找图 & 脚本图片资产管理"
+                    aria-label="框选截图标找图"
+                    onClick={() => {
+                      setTemplatePickerOpen((v) => {
+                        const next = !v;
+                        if (next) setXrayData(null);
+                        else setTemplateMatchResult(null);
+                        return next;
+                      });
+                    }}
+                  >
+                    <Crop size={13} />
+                  </button>
+                  {platform === "android" && (
+                    <button
+                      type="button"
+                      className="pl-console-mini-icon"
+                      data-active={logcatOpen ? "true" : undefined}
+                      title="Android 实时 Logcat 过滤面板"
+                      aria-label="实时 Logcat"
+                      onClick={() => setLogcatOpen((v) => !v)}
+                    >
+                      <Terminal size={13} />
+                    </button>
+                  )}
                 </>
               )}
               <button
@@ -1503,6 +1557,36 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
             </div>
           </div>
         </div>
+
+        {/* 可视化框选截图标找图 & 脚本图片资产面板 */}
+        {templatePickerOpen && !fullscreen && (
+          <TemplatePickerPanel
+            deviceId={deviceId}
+            defaultScriptId={defaultScriptId}
+            cropCapture={cropCapture}
+            matchResult={templateMatchResult}
+            onMatchResult={setTemplateMatchResult}
+            onClearCrop={() => {
+              setCropCapture(null);
+              setTemplateMatchResult(null);
+            }}
+            onClose={() => {
+              setTemplatePickerOpen(false);
+              setTemplateMatchResult(null);
+            }}
+            onInsertCode={onInsertCode}
+            onNotify={onNotify}
+          />
+        )}
+
+        {/* Android 实时 Logcat 过滤面板 */}
+        {logcatOpen && platform === "android" && !fullscreen && (
+          <DeviceLogcatPanel
+            deviceId={deviceId}
+            onClose={() => setLogcatOpen(false)}
+            onNotify={onNotify}
+          />
+        )}
 
         {/* 功能 6：前台页面探针 & DeepLink 启动面板 */}
         {probeOpen && !fullscreen && (

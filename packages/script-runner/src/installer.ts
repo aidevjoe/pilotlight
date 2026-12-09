@@ -394,6 +394,7 @@ export class ScriptInstaller {
           format: "esm",
           platform: "node",
           target: "node24",
+          charset: "utf8",
           outfile: bundleOutPath,
           plugins: [VIRTUAL_SDK_PLUGIN, DIRECT_NETWORK_DENIAL_PLUGIN],
           external: ["node:*"],
@@ -657,4 +658,71 @@ export class ScriptInstaller {
     fs.rmSync(baseDir, { recursive: true, force: true });
     return { removedVersions: versions.map((v) => v.version) };
   }
+}
+
+export interface CompileSnippetInput {
+  code: string;
+  language?: "ts" | "js";
+  workDir: string;
+  permissions?: readonly ScriptPermission[];
+}
+
+export async function compileSnippetBundle(input: CompileSnippetInput): Promise<{
+  entryPath: string;
+  bundlePath: string;
+}> {
+  const ext = input.language === "js" ? "js" : "ts";
+  const entryName = `__eval_entry.${ext}`;
+  const entryPath = path.join(input.workDir, entryName);
+  const bundlePath = path.join(input.workDir, "bundle.mjs");
+  const permissions = input.permissions ? [...input.permissions] : [];
+
+  // 若选中片段包含顶层单行 import 语句，自动提升到模块顶部，避免函数体内 import 语法报错
+  const hoistedImports: string[] = [];
+  const bodyLines: string[] = [];
+  for (const line of input.code.split(/\r?\n/)) {
+    if (/^\s*import\s+(?:type\s+)?(?:[\w*{},\s]+\s+from\s+)?["'][^"']+["']\s*;?\s*$/.test(line)) {
+      hoistedImports.push(line.trim());
+    } else {
+      bodyLines.push(line);
+    }
+  }
+
+  const wrappedSource = `import { defineScript } from "@pilot/script-sdk";
+${hoistedImports.length > 0 ? `${hoistedImports.join("\n")}\n` : ""}
+export default defineScript({
+  id: "__eval_snippet",
+  name: "即时试跑片段",
+  version: "1.0.0",
+  permissions: ${JSON.stringify(permissions)},
+  async run(ctx) {
+${bodyLines.join("\n")}
+  },
+});
+`;
+
+  fs.mkdirSync(input.workDir, { recursive: true });
+  fs.writeFileSync(entryPath, wrappedSource, "utf8");
+
+  try {
+    await esbuild.build({
+      entryPoints: [entryPath],
+      bundle: true,
+      format: "esm",
+      platform: "node",
+      target: "node24",
+      charset: "utf8",
+      outfile: bundlePath,
+      plugins: [VIRTUAL_SDK_PLUGIN, DIRECT_NETWORK_DENIAL_PLUGIN],
+      external: ["node:*"],
+      logLevel: "silent",
+    });
+  } catch (err) {
+    throw new ScriptInstallError(
+      "BUNDLE_FAILED",
+      `片段编译失败: ${describeBundleError(err, entryName)}`,
+    );
+  }
+
+  return { entryPath, bundlePath };
 }

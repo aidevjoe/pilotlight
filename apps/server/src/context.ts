@@ -33,6 +33,7 @@ import {
   ScriptRepository,
   ScriptVersionRepository,
   type SqliteDatabase,
+  WebhookRepository,
 } from "@pilot/storage";
 import { RunManager, type SessionFactory } from "./execution/run-manager.js";
 import { SchedulerDaemon } from "./execution/scheduler-daemon.js";
@@ -70,6 +71,7 @@ export interface ControlPlaneContext {
   notificationRuleRepo: NotificationRuleRepository;
   authTokenRepo: AuthTokenRepository;
   adminAuthRepo: AdminAuthRepository;
+  webhookRepo: WebhookRepository;
   authPolicy: { required: boolean; disabled: boolean };
   notificationService: NotificationService;
   scriptInstaller: ScriptInstaller;
@@ -131,6 +133,7 @@ export function createControlPlaneContext(options: {
   const notificationRuleRepo = new NotificationRuleRepository(db);
   const authTokenRepo = new AuthTokenRepository(db);
   const adminAuthRepo = new AdminAuthRepository(db);
+  const webhookRepo = new WebhookRepository(db);
   const authPolicy = {
     required: Boolean(options.authPolicy?.required),
     disabled: Boolean(options.authPolicy?.disabled),
@@ -496,6 +499,7 @@ export function createControlPlaneContext(options: {
     notificationRuleRepo,
     authTokenRepo,
     adminAuthRepo,
+    webhookRepo,
     authPolicy,
     notificationService,
     scriptInstaller,

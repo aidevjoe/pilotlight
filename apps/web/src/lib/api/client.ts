@@ -16,6 +16,7 @@ import type { ScriptParamsSchema } from "../../components/scripts/ScriptParamsFo
 import type {
   AssetCheckReport,
   BroadcastGesturePayload,
+  DeviceEvalSnippetPayload,
   DeviceFileUploadPayload,
   DeviceForegroundPayload,
   DeviceHealthPayload,
@@ -23,6 +24,7 @@ import type {
   DevicePairPayload,
   DeviceProbePayload,
   DeviceScreenStatePayload,
+  DeviceTemplateMatchPayload,
   EnsureOcrPayload,
   FleetDeviceItem,
   HumanInterventionEvent,
@@ -34,7 +36,9 @@ import type {
   RunSummaryItem,
   ScannedDeviceItem,
   ScrcpyScreenSummary,
+  ScriptAssetItem,
   StatusPayload,
+  WebhookItem,
 } from "./types.js";
 
 const TOKEN_STORAGE_KEY = "pilot.token";
@@ -889,5 +893,121 @@ export const api = {
   deleteToken: (tokenId: string) =>
     request<{ deleted: boolean }>(`/api/auth/tokens/${encodeURIComponent(tokenId)}`, {
       method: "DELETE",
+    }),
+
+  // Script Image Assets & Template Match
+  listScriptAssets: (scriptId: string) =>
+    request<{ scriptId: string; version: string; assets: ScriptAssetItem[] }>(
+      `/api/scripts/${encodeURIComponent(scriptId)}/assets`,
+    ),
+  getScriptAssetUrl: (scriptId: string, assetPath: string) =>
+    `/api/scripts/${encodeURIComponent(scriptId)}/assets?path=${encodeURIComponent(assetPath)}`,
+  uploadScriptAsset: (scriptId: string, input: { assetPath: string; imageBase64: string }) =>
+    request<{
+      ok: boolean;
+      scriptId: string;
+      path: string;
+      sizeBytes: number;
+      assets: ScriptAssetItem[];
+    }>(`/api/scripts/${encodeURIComponent(scriptId)}/assets`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  deleteScriptAsset: (scriptId: string, assetPath: string) =>
+    request<{ ok: boolean; deleted: boolean; assets: ScriptAssetItem[] }>(
+      `/api/scripts/${encodeURIComponent(scriptId)}/assets?path=${encodeURIComponent(assetPath)}`,
+      { method: "DELETE" },
+    ),
+  matchDeviceTemplate: (
+    deviceId: string,
+    input: {
+      imageBase64?: string;
+      scriptId?: string;
+      assetPath?: string;
+      threshold?: number;
+      mode?: "auto" | "pixel" | "edge" | "mask";
+      region?: [number, number, number, number];
+      grayscale?: boolean;
+    },
+  ) =>
+    request<DeviceTemplateMatchPayload>(
+      `/api/devices/${encodeURIComponent(deviceId)}/match-template`,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    ),
+
+  // Android Logcat
+  getDeviceLogcatStreamUrl: (
+    deviceId: string,
+    opts?: { level?: string; tail?: number; packageName?: string; pid?: string },
+  ) => {
+    const q = new URLSearchParams();
+    if (opts?.level) q.set("level", opts.level);
+    if (opts?.tail) q.set("tail", String(opts.tail));
+    if (opts?.packageName) q.set("packageName", opts.packageName);
+    if (opts?.pid) q.set("pid", opts.pid);
+    const token = getStoredToken();
+    if (token) q.set("token", token);
+    return `/api/devices/${encodeURIComponent(deviceId)}/logcat/stream?${q.toString()}`;
+  },
+  clearDeviceLogcat: (deviceId: string) =>
+    request<{ ok: boolean }>(`/api/devices/${encodeURIComponent(deviceId)}/logcat/clear`, {
+      method: "POST",
+    }),
+
+  // Webhooks
+  listWebhooks: () => request<{ items: WebhookItem[] }>("/api/webhooks"),
+  createWebhook: (input: {
+    name: string;
+    targetType: "script" | "schedule";
+    scriptId?: string;
+    entryId?: string;
+    scheduleWindowId?: string;
+    deviceId: string;
+    defaultParams?: Record<string, unknown>;
+    enabled?: boolean;
+  }) =>
+    request<{ item: WebhookItem }>("/api/webhooks", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  updateWebhook: (
+    webhookId: string,
+    patch: Partial<{
+      name: string;
+      enabled: boolean;
+      deviceId: string;
+      defaultParams: Record<string, unknown>;
+    }>,
+  ) =>
+    request<{ item: WebhookItem }>(`/api/webhooks/${encodeURIComponent(webhookId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  rotateWebhookSecret: (webhookId: string) =>
+    request<{ item: WebhookItem }>(`/api/webhooks/${encodeURIComponent(webhookId)}/rotate`, {
+      method: "POST",
+    }),
+  deleteWebhook: (webhookId: string) =>
+    request<{ deleted: boolean }>(`/api/webhooks/${encodeURIComponent(webhookId)}`, {
+      method: "DELETE",
+    }),
+  evalDeviceSnippet: (
+    deviceId: string,
+    body: {
+      code: string;
+      language?: "ts" | "js";
+      scriptId?: string;
+      permissions?: string[];
+      timeoutMs?: number;
+      dryRun?: boolean;
+      params?: Record<string, unknown>;
+    },
+  ) =>
+    request<DeviceEvalSnippetPayload>(`/api/devices/${encodeURIComponent(deviceId)}/eval-snippet`, {
+      method: "POST",
+      body: JSON.stringify(body),
     }),
 };

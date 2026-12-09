@@ -1,4 +1,4 @@
-import type { AppConfigView, IosCastMode } from "@pilot/contracts";
+import type { AppConfigView, IosCastMode, ScheduleWindow } from "@pilot/contracts";
 import {
   Bell,
   Copy,
@@ -8,6 +8,7 @@ import {
   LogOut,
   Monitor,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
   ScanText,
@@ -15,6 +16,7 @@ import {
   SlidersHorizontal,
   Smartphone,
   Trash2,
+  Webhook,
 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -31,8 +33,13 @@ import {
   ConfirmDialog,
   Skeleton,
 } from "../components/ui/index.js";
-import { type AuthTokenItem, api } from "../lib/api/client.js";
-import type { AssetCheckReport, OcrTestResult } from "../lib/api/types.js";
+import { type AuthTokenItem, type ScriptListItem, api } from "../lib/api/client.js";
+import type {
+  AssetCheckReport,
+  FleetDeviceItem,
+  OcrTestResult,
+  WebhookItem,
+} from "../lib/api/types.js";
 import { type ThemePreference, useAppStore } from "../lib/store.js";
 
 export type SettingsSection =
@@ -152,9 +159,358 @@ const SECTION_META: Record<SettingsSection, { title: string; subtitle: string }>
   },
   security: {
     title: "安全与组件",
-    subtitle: "管理管理员登录密码、API 访问令牌及端侧核心组件完整性校验",
+    subtitle: "管理管理员登录密码、API 访问令牌、Webhook 外部触发及端侧核心组件校验",
   },
 };
+
+function WebhookSettingsCard() {
+  const { pushToast } = useAppStore();
+  const [items, setItems] = useState<WebhookItem[]>([]);
+  const [scripts, setScripts] = useState<ScriptListItem[]>([]);
+  const [schedules, setSchedules] = useState<ScheduleWindow[]>([]);
+  const [devices, setDevices] = useState<FleetDeviceItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
+  const [showForm, setShowForm] = useState(false);
+  const [name, setName] = useState("");
+  const [targetType, setTargetType] = useState<"script" | "schedule">("script");
+  const [targetId, setTargetId] = useState("");
+  const [deviceId, setDeviceId] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState<WebhookItem | null>(null);
+
+  const loadAll = useCallback(async () => {
+    try {
+      const [whRes, scRes, schRes, devRes] = await Promise.all([
+        api.listWebhooks(),
+        api.listScripts(),
+        api.listSchedules(),
+        api.listDevices(),
+      ]);
+      setItems(whRes.items);
+      setScripts(scRes.items);
+      setSchedules(schRes.items);
+      setDevices(devRes.items);
+    } catch (err) {
+      pushToast("加载 Webhook 列表失败", {
+        tone: "danger",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, [pushToast]);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  const targetOptions = useMemo(
+    () =>
+      targetType === "script"
+        ? scripts.map((s) => ({ id: s.scriptId, label: `${s.name} (${s.scriptId})` }))
+        : schedules.map((s) => ({ id: s.id, label: `${s.label} (${s.id})` })),
+    [targetType, scripts, schedules],
+  );
+
+  useEffect(() => {
+    if (targetOptions.length > 0 && !targetOptions.some((o) => o.id === targetId)) {
+      setTargetId(targetOptions[0]?.id ?? "");
+    }
+  }, [targetOptions, targetId]);
+
+  useEffect(() => {
+    if (devices.length > 0 && !devices.some((d) => d.deviceId === deviceId)) {
+      setDeviceId(devices[0]?.deviceId ?? "");
+    }
+  }, [devices, deviceId]);
+
+  const buildTriggerUrl = (secret: string) =>
+    `${window.location.origin}/api/webhooks/trigger/${encodeURIComponent(secret)}`;
+
+  const handleCreate = async () => {
+    if (!name.trim() || !targetId || !deviceId) {
+      pushToast("请填写名称并选择触发目标与执行设备", { tone: "warn" });
+      return;
+    }
+    setCreating(true);
+    try {
+      await api.createWebhook({
+        name: name.trim(),
+        targetType,
+        scriptId: targetType === "script" ? targetId : undefined,
+        scheduleWindowId: targetType === "schedule" ? targetId : undefined,
+        deviceId,
+      });
+      setName("");
+      setShowForm(false);
+      pushToast("Webhook 触发器已创建", { tone: "success" });
+      await loadAll();
+    } catch (err) {
+      pushToast("创建 Webhook 失败", {
+        tone: "danger",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const copyText = (text: string, label: string) => {
+    void navigator.clipboard
+      ?.writeText(text)
+      .then(() => pushToast(`已复制 ${label}`, { tone: "success" }))
+      .catch(() => pushToast("复制失败，请手动复制", { tone: "warn" }));
+  };
+
+  return (
+    <Card
+      title={
+        <span className="pl-row">
+          <Webhook size={16} /> Webhook 外部触发
+          <Badge tone="neutral">{items.length}</Badge>
+        </span>
+      }
+      action={
+        <Button size="sm" variant="primary" onClick={() => setShowForm((v) => !v)}>
+          <Plus size={13} /> {showForm ? "收起" : "新建 Webhook"}
+        </Button>
+      }
+    >
+      <p className="pl-help-text">
+        供 iOS 快捷指令、Home Assistant、n8n 或 Cron 远程一键触发指定脚本或定时队列。支持 POST/GET
+        调用，可在请求体或查询参数传入 <code className="mono">deviceId</code>、
+        <code className="mono">params</code> 与 <code className="mono">waitSec</code>
+        （同步等待结果，最多 60 秒）。
+      </p>
+
+      {showForm && (
+        <div
+          style={{
+            padding: 12,
+            borderRadius: 10,
+            background: "var(--bg-elevated)",
+            border: "1px solid var(--border-subtle)",
+            display: "flex",
+            flexDirection: "column",
+            gap: 10,
+          }}
+        >
+          <div className="pl-grid pl-grid-2">
+            <label className="pl-field">
+              <span className="pl-label">名称</span>
+              <input
+                className="pl-input"
+                placeholder="例如：快捷指令触发签到"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </label>
+            <label className="pl-field">
+              <span className="pl-label">触发类型</span>
+              <select
+                className="pl-select"
+                value={targetType}
+                onChange={(e) => setTargetType(e.target.value as "script" | "schedule")}
+              >
+                <option value="script">运行指定脚本</option>
+                <option value="schedule">触发定时队列</option>
+              </select>
+            </label>
+            <label className="pl-field">
+              <span className="pl-label">
+                {targetType === "script" ? "目标脚本" : "目标定时队列"}
+              </span>
+              <select
+                className="pl-select"
+                value={targetId}
+                onChange={(e) => setTargetId(e.target.value)}
+              >
+                {targetOptions.length === 0 ? (
+                  <option value="">暂无可用目标</option>
+                ) : (
+                  targetOptions.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.label}
+                    </option>
+                  ))
+                )}
+              </select>
+            </label>
+            <label className="pl-field">
+              <span className="pl-label">默认执行设备（调用时可通过 deviceId 覆盖）</span>
+              <select
+                className="pl-select"
+                value={deviceId}
+                onChange={(e) => setDeviceId(e.target.value)}
+              >
+                {devices.length === 0 ? (
+                  <option value="">暂无已登记设备</option>
+                ) : (
+                  devices.map((d) => (
+                    <option key={d.deviceId} value={d.deviceId}>
+                      {d.name} ({d.platform})
+                    </option>
+                  ))
+                )}
+              </select>
+            </label>
+          </div>
+          <div className="pl-row" style={{ justifyContent: "flex-end" }}>
+            <Button size="sm" onClick={() => setShowForm(false)}>
+              取消
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={creating || !name.trim() || !targetId || !deviceId}
+              onClick={() => void handleCreate()}
+            >
+              {creating ? "创建中…" : "确认创建"}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {loading ? (
+        <Skeleton rows={2} />
+      ) : items.length === 0 ? (
+        <div className="muted" style={{ fontSize: 12.5 }}>
+          尚未创建 Webhook 触发器
+        </div>
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {items.map((wh) => {
+            const url = buildTriggerUrl(wh.secret);
+            const curlCmd = `curl -X POST ${JSON.stringify(url)} -H "Content-Type: application/json" -d '{"waitSec":0}'`;
+            const targetLabel =
+              wh.targetType === "script"
+                ? (scripts.find((s) => s.scriptId === wh.scriptId)?.name ?? wh.scriptId ?? "-")
+                : (schedules.find((s) => s.id === wh.scheduleWindowId)?.label ??
+                  wh.scheduleWindowId ??
+                  "-");
+            const devLabel = devices.find((d) => d.deviceId === wh.deviceId)?.name ?? wh.deviceId;
+            return (
+              <div key={wh.webhookId} className="pl-webhook-row">
+                <div className="pl-between" style={{ gap: 8 }}>
+                  <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
+                    <strong>{wh.name}</strong>
+                    <Badge tone={wh.enabled ? "success" : "neutral"}>
+                      {wh.enabled ? "启用" : "已停用"}
+                    </Badge>
+                    <Badge tone="info">
+                      {wh.targetType === "script" ? "脚本" : "队列"} · {targetLabel}
+                    </Badge>
+                    <Badge tone="neutral">{devLabel}</Badge>
+                  </div>
+                  <div className="pl-row" style={{ gap: 6, flexShrink: 0 }}>
+                    <ToggleSwitch
+                      ariaLabel={`启用或停用 Webhook ${wh.name}`}
+                      checked={wh.enabled}
+                      onChange={(checked) => {
+                        void api
+                          .updateWebhook(wh.webhookId, { enabled: checked })
+                          .then(() => loadAll())
+                          .catch((err) =>
+                            pushToast("更新状态失败", {
+                              tone: "danger",
+                              detail: err instanceof Error ? err.message : String(err),
+                            }),
+                          );
+                      }}
+                    />
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      title="轮换触发密钥（旧 URL 将立即失效）"
+                      aria-label={`轮换密钥 ${wh.name}`}
+                      onClick={() => {
+                        void api
+                          .rotateWebhookSecret(wh.webhookId)
+                          .then(() => {
+                            pushToast(`已轮换「${wh.name}」的触发密钥`, { tone: "success" });
+                            return loadAll();
+                          })
+                          .catch((err) =>
+                            pushToast("轮换密钥失败", {
+                              tone: "danger",
+                              detail: err instanceof Error ? err.message : String(err),
+                            }),
+                          );
+                      }}
+                    >
+                      <RefreshCw size={12} />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      aria-label={`删除 Webhook ${wh.name}`}
+                      onClick={() => setConfirmDelete(wh)}
+                    >
+                      <Trash2 size={12} />
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="pl-webhook-url">
+                  <code
+                    className="mono"
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {url}
+                  </code>
+                  <Button size="sm" onClick={() => copyText(url, "触发 URL")}>
+                    <Copy size={11} /> URL
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => copyText(curlCmd, "curl 命令")}>
+                    curl
+                  </Button>
+                </div>
+
+                <div className="muted tabular" style={{ fontSize: 11.5 }}>
+                  已触发 {wh.triggerCount} 次
+                  {wh.lastTriggeredAt
+                    ? ` · 最近触发 ${new Date(wh.lastTriggeredAt).toLocaleString("zh-CN", { hour12: false })}`
+                    : " · 尚未触发"}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={Boolean(confirmDelete)}
+        title={`删除 Webhook「${confirmDelete?.name ?? ""}」？`}
+        message="删除后，外部快捷指令或系统调用该 URL 将返回 404，此操作不可撤销。"
+        danger
+        confirmLabel="确认删除"
+        onConfirm={() => {
+          const target = confirmDelete;
+          if (!target) return;
+          void api
+            .deleteWebhook(target.webhookId)
+            .then(() => {
+              pushToast(`已删除 Webhook「${target.name}」`, { tone: "info" });
+              return loadAll();
+            })
+            .catch((err) =>
+              pushToast("删除失败", {
+                tone: "danger",
+                detail: err instanceof Error ? err.message : String(err),
+              }),
+            );
+        }}
+        onClose={() => setConfirmDelete(null)}
+      />
+    </Card>
+  );
+}
 
 export function SettingsPage({
   section = "general",
@@ -1788,6 +2144,8 @@ export function SettingsPage({
                     )}
                   </div>
                 </Card>
+
+                <WebhookSettingsCard />
 
                 <Card
                   title={

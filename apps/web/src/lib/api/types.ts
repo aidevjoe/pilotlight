@@ -383,3 +383,69 @@ export interface NotifyRule {
   channelIds: string[];
   quietHours?: { start: string; end: string };
 }
+
+export interface TemplateMatchHitItem {
+  bounds: [number, number, number, number];
+  center: { x: number; y: number };
+  score: number;
+  scale: number;
+  mode: "pixel" | "edge" | "mask";
+}
+
+export interface DeviceTemplateMatchPayload {
+  ok: boolean;
+  deviceId: string;
+  width: number;
+  height: number;
+  elapsedMs: number;
+  hits: TemplateMatchHitItem[];
+}
+
+export interface ScriptAssetItem {
+  path: string;
+  sizeBytes: number;
+}
+
+export interface LogcatEntryItem {
+  ts: string;
+  level: "V" | "D" | "I" | "W" | "E" | "F";
+  tag: string;
+  pid: string;
+  message: string;
+  raw: string;
+}
+
+export interface WebhookItem {
+  webhookId: string;
+  name: string;
+  secret: string;
+  targetType: "script" | "schedule";
+  scriptId?: string;
+  entryId?: string;
+  scheduleWindowId?: string;
+  deviceId: string;
+  defaultParams: Record<string, unknown>;
+  enabled: boolean;
+  triggerCount: number;
+  lastTriggeredAt?: number;
+  lastRunId?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface DeviceEvalSnippetLogItem {
+  ts: number;
+  level: string;
+  message: string;
+  reason?: string;
+  meta?: Record<string, unknown>;
+}
+
+export interface DeviceEvalSnippetPayload {
+  ok: boolean;
+  output?: unknown;
+  error?: string;
+  errorCode?: string;
+  durationMs: number;
+  logs: DeviceEvalSnippetLogItem[];
+}

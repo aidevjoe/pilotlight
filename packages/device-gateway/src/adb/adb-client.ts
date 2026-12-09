@@ -339,3 +339,85 @@ export async function adbGetForegroundInfo(
   const actRes = await executor.run(actArgs, 8_000);
   return parseAndroidForegroundOutput(actRes.stdout);
 }
+
+export type AdbLogcatLevel = "V" | "D" | "I" | "W" | "E" | "F";
+
+export interface ParsedLogcatLine {
+  ts: string;
+  level: AdbLogcatLevel;
+  tag: string;
+  pid: string;
+  message: string;
+  raw: string;
+}
+
+/** 解析 `adb logcat -v time` 单行输出（兼容部分非标准系统行）。 */
+export function parseLogcatLine(raw: string): ParsedLogcatLine {
+  const clean = raw.replace(/\r$/, "");
+  const m =
+    /^(\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3})\s+([VDIWEF])\/([^(\r\n]+?)\(\s*(\d+)\):\s?(.*)$/.exec(
+      clean,
+    );
+  if (m) {
+    return {
+      ts: m[1] ?? "",
+      level: (m[2] as AdbLogcatLevel) ?? "I",
+      tag: (m[3] ?? "").trim(),
+      pid: m[4] ?? "",
+      message: m[5] ?? "",
+      raw: clean,
+    };
+  }
+  return {
+    ts: "",
+    level: "I",
+    tag: "logcat",
+    pid: "",
+    message: clean,
+    raw: clean,
+  };
+}
+
+export async function adbGetPidOfPackage(
+  serial: string,
+  packageName: string,
+  executor: AdbExecutor = new AdbCliRunner(),
+): Promise<string | undefined> {
+  const pkg = packageName.trim();
+  if (!pkg || !/^[a-zA-Z0-9_.-]+$/.test(pkg)) return undefined;
+  const args = serial ? ["-s", serial, "shell", `pidof ${pkg}`] : ["shell", `pidof ${pkg}`];
+  const res = await executor.run(args, 5_000);
+  const first = res.stdout.trim().split(/\s+/)[0];
+  return first && /^\d+$/.test(first) ? first : undefined;
+}
+
+export async function adbClearLogcat(
+  serial: string,
+  executor: AdbExecutor = new AdbCliRunner(),
+): Promise<void> {
+  const args = serial ? ["-s", serial, "logcat", "-c"] : ["logcat", "-c"];
+  const res = await executor.run(args, 8_000);
+  if (res.exitCode !== 0) {
+    throw new Error(`清空 Logcat 失败: ${res.combined || `exitCode=${res.exitCode}`}`);
+  }
+}
+
+export function spawnAdbLogcat(
+  serial: string,
+  options: { tail?: number; pid?: string; level?: AdbLogcatLevel } = {},
+) {
+  const tail = Math.max(10, Math.min(500, Math.floor(options.tail ?? 120)));
+  const level = options.level ?? "V";
+  const args: string[] = [];
+  if (serial) {
+    args.push("-s", serial);
+  }
+  args.push("logcat", "-v", "time", "-T", String(tail));
+  if (options.pid && /^\d+$/.test(options.pid)) {
+    args.push(`--pid=${options.pid}`);
+  }
+  args.push(`*:${level}`);
+  return spawn(resolveAdbBinary(), args, {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}

@@ -13,6 +13,7 @@ import { routeRunRequests } from "./routes/runs.js";
 import { routeScheduleRequests } from "./routes/schedules.js";
 import { routeSystemRequests } from "./routes/system.js";
 import { routeVisionRequests } from "./routes/vision.js";
+import { routePublicWebhookTrigger, routeWebhookManagementRequests } from "./routes/webhooks.js";
 import { routeScriptPlatformRequests } from "./scripts/routes.js";
 
 export async function routeHttpRequest(
@@ -37,6 +38,11 @@ export async function routeHttpRequest(
     return;
   }
 
+  // 公开 Webhook 触发入口（通过高熵随机 secret 鉴权）
+  if (await routePublicWebhookTrigger(req, res, ctx, method, url)) {
+    return;
+  }
+
   // 统一鉴权拦截（支持 HttpOnly Session Cookie 与 API Bearer Token 双轨）
   if (pathname.startsWith("/api/")) {
     const auth = checkRequestAuth(req, url, ctx);
@@ -53,6 +59,7 @@ export async function routeHttpRequest(
 
   const handlers = [
     routeProtectedAuthRequests,
+    routeWebhookManagementRequests,
     routeScriptPlatformRequests,
     routeSystemRequests,
     routeVisionRequests,

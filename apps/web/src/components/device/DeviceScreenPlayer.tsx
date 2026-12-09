@@ -14,6 +14,7 @@ import {
 import { api, getStoredToken } from "../../lib/api/client.js";
 import type {
   DeviceInspectPayload,
+  DeviceTemplateMatchPayload,
   RecordedUserGesture,
   ScrcpyScreenSummary,
 } from "../../lib/api/types.js";
@@ -22,6 +23,7 @@ import { useShowScriptOverlay } from "../../lib/store.js";
 import { type SwiptViewerHandle, startSwiptViewer } from "../../lib/swipt-player.js";
 import { Button } from "../ui/index.js";
 import { buildMatcherSnippet, buildVisionSnippet } from "./ScreenToolsModal.js";
+import type { TemplateCropCapture } from "./TemplatePickerPanel.js";
 
 export const HAS_WEBCODECS = typeof VideoDecoder !== "undefined";
 
@@ -154,6 +156,9 @@ export interface DeviceScreenPlayerProps {
   maxHeight?: number | string;
   compactToolbar?: boolean;
   inspectOverlay?: DeviceInspectPayload | null;
+  cropMode?: boolean;
+  onCropCapture?: (capture: TemplateCropCapture) => void;
+  templateMatchOverlay?: DeviceTemplateMatchPayload | null;
   onInspectPick?: (info: { label: string; snippet: string }) => void;
   onUserGesture?: (gesture: RecordedUserGesture) => void;
   onStatusChange?: (status: string) => void;
@@ -183,6 +188,9 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
       maxHeight,
       compactToolbar = false,
       inspectOverlay = null,
+      cropMode = false,
+      onCropCapture,
+      templateMatchOverlay = null,
       onInspectPick,
       onUserGesture,
       onStatusChange,
@@ -239,6 +247,84 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
       x2: number;
       y2: number;
     } | null>(null);
+    const cropOverlayRef = useRef<HTMLDivElement | null>(null);
+    const cropDragRef = useRef<{
+      startX: number;
+      startY: number;
+      curX: number;
+      curY: number;
+    } | null>(null);
+    const [cropRect, setCropRect] = useState<{
+      left: number;
+      top: number;
+      width: number;
+      height: number;
+    } | null>(null);
+
+    const captureCropRegion = useCallback(
+      (
+        rect: { left: number; top: number; width: number; height: number },
+        boxW: number,
+        boxH: number,
+      ) => {
+        if (!onCropCapture || boxW <= 0 || boxH <= 0) return;
+        const rx1 = Math.max(0, Math.min(1, rect.left / boxW));
+        const ry1 = Math.max(0, Math.min(1, rect.top / boxH));
+        const rx2 = Math.max(rx1, Math.min(1, (rect.left + rect.width) / boxW));
+        const ry2 = Math.max(ry1, Math.min(1, (rect.top + rect.height) / boxH));
+
+        const srcCanvas = canvasRef.current;
+        const srcImg = imgRef.current;
+        let srcEl: HTMLCanvasElement | HTMLImageElement | null = null;
+        let srcW = 0;
+        let srcH = 0;
+        if (srcCanvas && srcCanvas.width > 0 && srcCanvas.height > 0) {
+          srcEl = srcCanvas;
+          srcW = srcCanvas.width;
+          srcH = srcCanvas.height;
+        } else if (srcImg && srcImg.naturalWidth > 0 && srcImg.naturalHeight > 0) {
+          srcEl = srcImg;
+          srcW = srcImg.naturalWidth;
+          srcH = srcImg.naturalHeight;
+        }
+        if (!srcEl || srcW <= 0 || srcH <= 0) {
+          onNotify?.("当前画面尚未就绪，请稍后再框选", { tone: "info" });
+          return;
+        }
+
+        const sx = Math.min(Math.max(0, srcW - 1), Math.max(0, Math.floor(rx1 * srcW)));
+        const sy = Math.min(Math.max(0, srcH - 1), Math.max(0, Math.floor(ry1 * srcH)));
+        const sw = Math.max(1, Math.min(srcW - sx, Math.ceil((rx2 - rx1) * srcW)));
+        const sh = Math.max(1, Math.min(srcH - sy, Math.ceil((ry2 - ry1) * srcH)));
+
+        const out = document.createElement("canvas");
+        out.width = sw;
+        out.height = sh;
+        const ctx2d = out.getContext("2d");
+        if (!ctx2d) return;
+        ctx2d.drawImage(srcEl, sx, sy, sw, sh, 0, 0, sw, sh);
+        const dataUrl = out.toDataURL("image/png");
+        onCropCapture({
+          dataUrl,
+          width: sw,
+          height: sh,
+          region: [
+            Number(rx1.toFixed(4)),
+            Number(ry1.toFixed(4)),
+            Number(rx2.toFixed(4)),
+            Number(ry2.toFixed(4)),
+          ],
+        });
+      },
+      [onCropCapture, onNotify],
+    );
+
+    useEffect(() => {
+      if (!cropMode) {
+        cropDragRef.current = null;
+        setCropRect(null);
+      }
+    }, [cropMode]);
 
     const sortedXrayNodes = useMemo(() => {
       if (!inspectOverlay) return [];
@@ -1358,6 +1444,157 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
                 </div>
               )}
             </>
+          )}
+          {templateMatchOverlay && overlayBox && templateMatchOverlay.hits.length > 0 && (
+            <svg
+              className="pl-template-match-overlay"
+              style={{
+                left: overlayBox.left,
+                top: overlayBox.top,
+                width: overlayBox.width,
+                height: overlayBox.height,
+              }}
+              viewBox={`0 0 ${templateMatchOverlay.width} ${templateMatchOverlay.height}`}
+              aria-hidden="true"
+            >
+              {templateMatchOverlay.hits.map((hit, idx) => {
+                const [l, t, r, b] = hit.bounds;
+                const w = Math.max(4, r - l);
+                const h = Math.max(4, b - t);
+                const unit = Math.max(1, templateMatchOverlay.width / 360);
+                const labelText = `#${idx + 1} ${(hit.score * 100).toFixed(1)}%`;
+                const badgeH = 16 * unit;
+                const badgeW = Math.max(54 * unit, labelText.length * 7.2 * unit);
+                const badgeY = t > badgeH + 4 * unit ? t - badgeH - 2 * unit : b + 2 * unit;
+                return (
+                  <g key={`${l}-${t}-${r}-${b}-${hit.score.toFixed(4)}`}>
+                    <rect
+                      x={l}
+                      y={t}
+                      width={w}
+                      height={h}
+                      fill="rgba(16, 185, 129, 0.16)"
+                      stroke="#10b981"
+                      strokeWidth={2.4 * unit}
+                      strokeDasharray={`${5 * unit} ${3 * unit}`}
+                    />
+                    <circle
+                      cx={hit.center.x}
+                      cy={hit.center.y}
+                      r={3.5 * unit}
+                      fill="#10b981"
+                      stroke="#ffffff"
+                      strokeWidth={1.2 * unit}
+                    />
+                    <rect
+                      x={l}
+                      y={badgeY}
+                      width={badgeW}
+                      height={badgeH}
+                      rx={3 * unit}
+                      fill="rgba(15, 23, 42, 0.88)"
+                      stroke="#10b981"
+                      strokeWidth={1 * unit}
+                    />
+                    <text
+                      x={l + 5 * unit}
+                      y={badgeY + badgeH * 0.72}
+                      fill="#34d399"
+                      fontSize={10 * unit}
+                      fontWeight={700}
+                      fontFamily="monospace"
+                    >
+                      {labelText}
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
+          )}
+          {cropMode && overlayBox && (
+            <div
+              ref={cropOverlayRef}
+              className="pl-crop-overlay"
+              style={{
+                left: overlayBox.left,
+                top: overlayBox.top,
+                width: overlayBox.width,
+                height: overlayBox.height,
+              }}
+              aria-label="框选截图标区域"
+              onPointerDown={(e) => {
+                if (e.pointerType === "mouse" && e.button !== 0) return;
+                e.preventDefault();
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // ignore
+                }
+                const rect = e.currentTarget.getBoundingClientRect();
+                const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+                const y = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+                cropDragRef.current = { startX: x, startY: y, curX: x, curY: y };
+                setCropRect({ left: x, top: y, width: 0, height: 0 });
+              }}
+              onPointerMove={(e) => {
+                const drag = cropDragRef.current;
+                if (!drag) return;
+                const rect = e.currentTarget.getBoundingClientRect();
+                const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+                const y = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+                drag.curX = x;
+                drag.curY = y;
+                setCropRect({
+                  left: Math.min(drag.startX, x),
+                  top: Math.min(drag.startY, y),
+                  width: Math.abs(x - drag.startX),
+                  height: Math.abs(y - drag.startY),
+                });
+              }}
+              onPointerUp={(e) => {
+                const drag = cropDragRef.current;
+                cropDragRef.current = null;
+                if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                  try {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  } catch {
+                    // ignore
+                  }
+                }
+                if (!drag) return;
+                const rect = e.currentTarget.getBoundingClientRect();
+                const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+                const y = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+                const finalRect = {
+                  left: Math.min(drag.startX, x),
+                  top: Math.min(drag.startY, y),
+                  width: Math.abs(x - drag.startX),
+                  height: Math.abs(y - drag.startY),
+                };
+                if (finalRect.width >= 8 && finalRect.height >= 8) {
+                  setCropRect(finalRect);
+                  captureCropRegion(finalRect, rect.width, rect.height);
+                } else {
+                  setCropRect(null);
+                }
+              }}
+              onPointerCancel={() => {
+                cropDragRef.current = null;
+                setCropRect(null);
+              }}
+            >
+              {cropRect && cropRect.width > 2 && cropRect.height > 2 && (
+                <div
+                  className="pl-crop-selection"
+                  style={{
+                    left: cropRect.left,
+                    top: cropRect.top,
+                    width: cropRect.width,
+                    height: cropRect.height,
+                  }}
+                />
+              )}
+            </div>
           )}
         </div>
 
