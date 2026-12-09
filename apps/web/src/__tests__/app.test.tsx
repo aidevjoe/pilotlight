@@ -37,6 +37,7 @@ describe("@pilot/web console app", () => {
 
   beforeEach(() => {
     localStorage.clear();
+    localStorage.setItem("pilotlight:locale", "zh-CN");
     window.location.hash = "";
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -269,7 +270,7 @@ describe("@pilot/web console app", () => {
       devTabBtn?.click();
       await new Promise((r) => setTimeout(r, 20));
     });
-    expect(container.textContent).toContain("Hello Device");
+    expect(container.textContent).toContain("设备与屏幕体检示例");
 
     // Navigate to Settings workspace -> verify left-nav sections (general, casting, recognition, security, notifications)
     const settingsBtn = Array.from(

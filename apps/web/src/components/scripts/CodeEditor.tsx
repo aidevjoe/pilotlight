@@ -6,6 +6,7 @@ import { oneDark } from "@codemirror/theme-one-dark";
 import { EditorView, keymap } from "@codemirror/view";
 import { basicSetup } from "codemirror";
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import { useI18n } from "../../lib/i18n/index.js";
 
 export type CodeEditorLanguage = "ts" | "js" | "json";
 
@@ -79,12 +80,14 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
     language,
     minHeight = 280,
     fillHeight = false,
-    ariaLabel = "脚本源码编辑器",
+    ariaLabel,
     onRunSnippetShortcut,
     onSelectionChange,
   },
   ref,
 ) {
+  const { t } = useI18n();
+  const resolvedAriaLabel = ariaLabel ?? t("scripts.codeEditor.ariaLabel");
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const langCompartmentRef = useRef(new Compartment());
@@ -163,7 +166,7 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
         langCompartmentRef.current.of(langExt),
         themeCompartmentRef.current.of(dark ? oneDark : []),
         buildBaseTheme(minHeight, fillHeight),
-        EditorView.contentAttributes.of({ "aria-label": ariaLabel }),
+        EditorView.contentAttributes.of({ "aria-label": resolvedAriaLabel }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
             const nextDoc = update.state.doc.toString();
@@ -199,7 +202,7 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
       view.destroy();
       viewRef.current = null;
     };
-  }, [ariaLabel, fillHeight, minHeight]);
+  }, [resolvedAriaLabel, fillHeight, minHeight]);
 
   // 动态切换 TS / JS / JSON 语法高亮
   useEffect(() => {

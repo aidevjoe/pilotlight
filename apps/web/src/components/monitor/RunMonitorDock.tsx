@@ -18,6 +18,7 @@ import type {
   RunSummaryItem,
   ScrcpyScreenSummary,
 } from "../../lib/api/types.js";
+import { type TranslateFn, useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
 import { DeviceScreenConsole } from "../device/DeviceScreenConsole.js";
 import {
@@ -36,62 +37,71 @@ function formatElapsed(startedAt: number, nowMs: number): string {
   return min > 0 ? `${min}m ${rem}s` : `${rem}s`;
 }
 
-function stepStatusMeta(status: ActiveRunStepItem["status"]): {
+function stepStatusMeta(
+  status: ActiveRunStepItem["status"],
+  t: TranslateFn,
+): {
   label: string;
   tone: "neutral" | "success" | "warn" | "danger" | "info" | "amber";
 } {
   switch (status) {
     case "running":
-      return { label: "运行中", tone: "amber" };
+      return { label: t("monitor.stepStatus.running"), tone: "amber" };
     case "success":
-      return { label: "已完成", tone: "success" };
+      return { label: t("monitor.stepStatus.success"), tone: "success" };
     case "failed":
-      return { label: "失败", tone: "danger" };
+      return { label: t("monitor.stepStatus.failed"), tone: "danger" };
     case "stopped":
-      return { label: "已停止", tone: "warn" };
+      return { label: t("monitor.stepStatus.stopped"), tone: "warn" };
     case "skipped":
-      return { label: "已跳过", tone: "neutral" };
+      return { label: t("monitor.stepStatus.skipped"), tone: "neutral" };
     default:
-      return { label: "排队中", tone: "neutral" };
+      return { label: t("monitor.stepStatus.queued"), tone: "neutral" };
   }
 }
 
-function runOutcomeMeta(status: RunSummaryItem["status"]): {
+function runOutcomeMeta(
+  status: RunSummaryItem["status"],
+  t: TranslateFn,
+): {
   label: string;
   tone: "neutral" | "success" | "warn" | "danger" | "info" | "amber";
 } {
   switch (status) {
     case "queued":
-      return { label: "排队中", tone: "info" };
+      return { label: t("labels.runStatus.queued"), tone: "info" };
     case "success":
-      return { label: "已完成", tone: "success" };
+      return { label: t("labels.runStatus.success"), tone: "success" };
     case "failed":
-      return { label: "执行失败", tone: "danger" };
+      return { label: t("labels.runStatus.failed"), tone: "danger" };
     case "stopped":
-      return { label: "已停止", tone: "warn" };
+      return { label: t("labels.runStatus.stopped"), tone: "warn" };
     default:
-      return { label: "运行中", tone: "amber" };
+      return { label: t("labels.runStatus.running"), tone: "amber" };
   }
 }
 
-function formatRunKind(kind: RunSummaryItem["runKind"]): string {
+function formatRunKind(kind: RunSummaryItem["runKind"], t: TranslateFn): string {
   switch (kind) {
     case "script":
-      return "脚本";
+      return t("monitor.runKind.script");
     case "queue":
-      return "队列";
+      return t("monitor.runKind.queue");
     case "patrol":
-      return "巡检";
+      return t("monitor.runKind.patrol");
     default:
       return kind;
   }
 }
 
-function summarizeRunStep(run: {
-  label: string;
-  currentStepIndex?: number;
-  steps?: Array<Pick<ActiveRunStepItem, "status" | "label">>;
-}): string {
+function summarizeRunStep(
+  run: {
+    label: string;
+    currentStepIndex?: number;
+    steps?: Array<Pick<ActiveRunStepItem, "status" | "label">>;
+  },
+  t: TranslateFn,
+): string {
   if (run.steps && run.steps.length > 0) {
     const idx =
       run.currentStepIndex !== undefined && run.currentStepIndex >= 0
@@ -102,12 +112,17 @@ function summarizeRunStep(run: {
       (s) => s.status === "success" || s.status === "failed" || s.status === "skipped",
     ).length;
     const stepPos = idx >= 0 ? idx + 1 : Math.min(run.steps.length, doneCount || run.steps.length);
-    return `第 ${stepPos}/${run.steps.length} 步 · ${activeStep?.label ?? run.label}`;
+    return t("monitor.stepProgress", {
+      pos: stepPos,
+      total: run.steps.length,
+      label: activeStep?.label ?? run.label,
+    });
   }
   return run.label;
 }
 
 export function RunMonitorDock() {
+  const { t } = useI18n();
   const {
     status,
     queuedRuns,
@@ -133,7 +148,7 @@ export function RunMonitorDock() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [onlyCurrentRunLogs, setOnlyCurrentRunLogs] = useState(true);
   const [logLevelFilter, setLogLevelFilter] = useState<LogLevelFilter>("standard");
-  const [streamStatus, setStreamStatus] = useState("待连接");
+  const [streamStatus, setStreamStatus] = useState<string | null>(null);
   const [screenSummary, setScreenSummary] = useState<ScrcpyScreenSummary | null>(null);
   const [iosPowerState, setIosPowerState] = useState<IosSwiptStatePayload | null>(null);
   const [stoppingRunId, setStoppingRunId] = useState<string | null>(null);
@@ -260,7 +275,7 @@ export function RunMonitorDock() {
     setScreenSummary(null);
     setIosPowerState(null);
     if (!activeDeviceId) {
-      setStreamStatus("待连接");
+      setStreamStatus(null);
     }
   }, [activeDeviceId]);
   const iosCastMode =
@@ -336,10 +351,10 @@ export function RunMonitorDock() {
       setStoppingRunId(runId);
       try {
         await api.stopRun(runId);
-        pushToast("已发送停止信号", { tone: "info" });
+        pushToast(t("monitor.stopSent"), { tone: "info" });
         await refreshStatus();
       } catch (err) {
-        pushToast("停止失败", {
+        pushToast(t("monitor.stopFailed"), {
           tone: "danger",
           detail: err instanceof Error ? err.message : String(err),
         });
@@ -347,7 +362,7 @@ export function RunMonitorDock() {
         setStoppingRunId(null);
       }
     },
-    [pushToast, refreshStatus],
+    [pushToast, refreshStatus, t],
   );
 
   const handleCopyDiagnosticLogs = useCallback(async () => {
@@ -358,17 +373,21 @@ export function RunMonitorDock() {
         evidence: true,
         limit: 120,
       });
-      const stepSummary = summarizeRunStep(displayRun);
+      const stepSummary = summarizeRunStep(displayRun, t);
       const header = `# Pilotlight Run Diagnostic\nrunId: ${displayRun.runId}\ndeviceId: ${displayRun.deviceId}\nlabel: ${displayRun.label}\nstatus: ${displayRun.status}\nstep: ${stepSummary}\n\n`;
       await navigator.clipboard.writeText(header + text);
-      pushToast("已复制带现场证据的日志", { tone: "success" });
+      pushToast(t("monitor.diagCopied"), { tone: "success" });
     } catch (err) {
-      pushToast("复制失败", {
+      pushToast(t("monitor.copyFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
     }
-  }, [displayRun, pushToast]);
+  }, [displayRun, pushToast, t]);
+
+  const resolvedStreamStatus = streamStatus ?? t("monitor.statusConnecting");
+  const isStreamConnected =
+    resolvedStreamStatus === t("monitor.statusConnected") || resolvedStreamStatus === "已连接";
 
   return (
     <>
@@ -377,26 +396,28 @@ export function RunMonitorDock() {
         <aside
           className="pl-floating-monitor"
           data-collapsed={floatingCollapsed ? "true" : undefined}
-          aria-label="实时运行悬浮监视器"
+          aria-label={t("monitor.floatingAria")}
         >
           {floatingCollapsed ? (
             <>
               <Activity size={14} className="text-amber" />
               <strong style={{ fontSize: 12.5 }}>
-                运行中 {activeRuns.length}
-                {queuedRuns.length > 0 ? ` · 排队 ${queuedRuns.length}` : ""}
+                {t("monitor.runningShort", { count: activeRuns.length })}
+                {queuedRuns.length > 0
+                  ? ` · ${t("monitor.queuedShort", { count: queuedRuns.length })}`
+                  : ""}
               </strong>
               <Button size="sm" variant="primary" onClick={() => openMonitor(activeRuns[0]?.runId)}>
-                <Maximize2 size={12} /> 实时监视
+                <Maximize2 size={12} /> {t("monitor.liveMonitor")}
               </Button>
               <Button
                 size="sm"
                 variant="ghost"
-                aria-label="展开悬浮监视器"
-                title="展开悬浮监视器"
+                aria-label={t("monitor.expandFloatingAria")}
+                title={t("monitor.expandFloatingAria")}
                 onClick={() => setFloatingCollapsed(false)}
               >
-                展开
+                {t("common.expand")}
               </Button>
             </>
           ) : (
@@ -405,16 +426,18 @@ export function RunMonitorDock() {
                 <div className="pl-row">
                   <Activity size={15} className="text-amber" />
                   <strong style={{ fontSize: 13 }}>
-                    运行中 ({activeRuns.length})
-                    {queuedRuns.length > 0 ? ` · 排队 ${queuedRuns.length}` : ""}
+                    {t("monitor.runningHeader", { count: activeRuns.length })}
+                    {queuedRuns.length > 0
+                      ? ` · ${t("monitor.queuedShort", { count: queuedRuns.length })}`
+                      : ""}
                   </strong>
                 </div>
                 <div className="pl-row" style={{ gap: 4 }}>
                   <Button
                     size="sm"
                     variant="ghost"
-                    aria-label="收起悬浮监视器"
-                    title="收起为胶囊"
+                    aria-label={t("monitor.collapseFloatingAria")}
+                    title={t("monitor.collapseFloatingTitle")}
                     onClick={() => setFloatingCollapsed(true)}
                   >
                     <Minimize2 size={13} />
@@ -424,7 +447,7 @@ export function RunMonitorDock() {
                     variant="primary"
                     onClick={() => openMonitor(activeRuns[0]?.runId)}
                   >
-                    <Maximize2 size={13} /> 实时监视
+                    <Maximize2 size={13} /> {t("monitor.liveMonitor")}
                   </Button>
                 </div>
               </div>
@@ -455,12 +478,12 @@ export function RunMonitorDock() {
                             whiteSpace: "nowrap",
                           }}
                         >
-                          {summarizeRunStep(run)}
+                          {summarizeRunStep(run, t)}
                         </span>
                       </div>
                       <div className="text-muted" style={{ fontSize: 11 }}>
                         {devName} · {formatElapsed(run.startedAt, nowMs)}
-                        {run.dryRun ? " · 演练" : ""}
+                        {run.dryRun ? ` · ${t("monitor.dryRunTag")}` : ""}
                       </div>
                     </div>
                     <Button
@@ -468,7 +491,7 @@ export function RunMonitorDock() {
                       variant="danger"
                       disabled={stoppingRunId === run.runId}
                       onClick={() => void handleStopRun(run.runId)}
-                      aria-label={`停止 ${run.label}`}
+                      aria-label={t("monitor.stopRunAria", { label: run.label })}
                     >
                       <Square size={11} />
                     </Button>
@@ -485,30 +508,32 @@ export function RunMonitorDock() {
         <div className="pl-backdrop">
           <button
             type="button"
-            aria-label="关闭实时监视遮罩"
+            aria-label={t("monitor.closeBackdropAria")}
             onClick={closeMonitor}
             style={{ position: "absolute", inset: 0, background: "transparent", border: 0 }}
           />
           <dialog
             open
             className="pl-modal pl-monitor-modal"
-            aria-label="实时监视"
+            aria-label={t("monitor.liveMonitor")}
             style={{ position: "relative", margin: 0, color: "inherit" }}
           >
             <header className="pl-monitor-header">
               <div className="pl-row" style={{ gap: 8 }}>
                 <Activity size={17} className={activeRuns.length > 0 ? "text-amber" : undefined} />
-                <h3 className="pl-card-title">实时监视</h3>
+                <h3 className="pl-card-title">{t("monitor.liveMonitor")}</h3>
                 <Badge
                   tone={activeRuns.length > 0 ? "amber" : "neutral"}
                   dot
                   pulse={activeRuns.length > 0}
                 >
-                  {activeRuns.length > 0 ? `运行中 ${activeRuns.length}` : "最近记录"}
+                  {activeRuns.length > 0
+                    ? t("monitor.runningShort", { count: activeRuns.length })
+                    : t("monitor.recentRecord")}
                 </Badge>
                 {queuedRuns.length > 0 && (
                   <Badge tone="info" dot>
-                    排队 {queuedRuns.length}
+                    {t("monitor.queuedShort", { count: queuedRuns.length })}
                   </Badge>
                 )}
               </div>
@@ -521,7 +546,7 @@ export function RunMonitorDock() {
                       disabled={stoppingRunId === displayRun.runId}
                       onClick={() => void handleStopRun(displayRun.runId)}
                     >
-                      <Square size={12} /> 停止运行
+                      <Square size={12} /> {t("monitor.stopRunBtn")}
                     </Button>
                   ) : (
                     <Button
@@ -531,7 +556,7 @@ export function RunMonitorDock() {
                         navigate("history");
                       }}
                     >
-                      <History size={12} /> 查看完整记录
+                      <History size={12} /> {t("monitor.viewFullHistory")}
                     </Button>
                   ))}
                 {activeDeviceId && (
@@ -543,20 +568,22 @@ export function RunMonitorDock() {
                       navigate("devices", activeDeviceId);
                     }}
                   >
-                    <Smartphone size={12} /> 打开工作台
+                    <Smartphone size={12} /> {t("monitor.openWorkbench")}
                   </Button>
                 )}
-                <Button variant="ghost" size="sm" onClick={closeMonitor} aria-label="关闭实时监视">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={closeMonitor}
+                  aria-label={t("monitor.closeAria")}
+                >
                   <X size={16} />
                 </Button>
               </div>
             </header>
 
             {!displayRun ? (
-              <EmptyState
-                title="暂无运行记录"
-                detail="从「设备工作台」或「自动化」触发任务后，可在此查看步骤时间线、决策日志与实时设备画面。"
-              />
+              <EmptyState title={t("monitor.emptyTitle")} detail={t("monitor.emptyDetail")} />
             ) : (
               <>
                 {activeRuns.length > 1 && (
@@ -577,11 +604,11 @@ export function RunMonitorDock() {
 
                 <div className="pl-monitor-runbar">
                   <div className="pl-monitor-runbar-main">
-                    <Badge tone={runOutcomeMeta(displayRun.status).tone}>
-                      {runOutcomeMeta(displayRun.status).label}
+                    <Badge tone={runOutcomeMeta(displayRun.status, t).tone}>
+                      {runOutcomeMeta(displayRun.status, t).label}
                     </Badge>
-                    <Badge tone="info">{formatRunKind(displayRun.runKind)}</Badge>
-                    {displayRun.dryRun && <Badge tone="warn">演练</Badge>}
+                    <Badge tone="info">{formatRunKind(displayRun.runKind, t)}</Badge>
+                    {displayRun.dryRun && <Badge tone="warn">{t("monitor.dryRunTag")}</Badge>}
                     <strong className="pl-monitor-runbar-label" title={displayRun.label}>
                       {displayRun.label}
                     </strong>
@@ -591,28 +618,37 @@ export function RunMonitorDock() {
                     <span>·</span>
                     <span className="tabular">
                       {displayRun.kind === "active"
-                        ? `已运行 ${formatElapsed(displayRun.startedAt, nowMs)}`
-                        : `耗时 ${formatElapsed(displayRun.startedAt, displayRun.finishedAt ?? displayRun.startedAt)}`}
+                        ? t("monitor.elapsedRunning", {
+                            time: formatElapsed(displayRun.startedAt, nowMs),
+                          })
+                        : t("monitor.elapsedFinished", {
+                            time: formatElapsed(
+                              displayRun.startedAt,
+                              displayRun.finishedAt ?? displayRun.startedAt,
+                            ),
+                          })}
                     </span>
                   </div>
                 </div>
 
                 <div className="pl-monitor-grid">
                   {/* 左栏：步骤进度（多步才展开时间线）+ 等高自适应决策日志 */}
-                  <section className="pl-monitor-left" aria-label="任务步骤与日志">
+                  <section className="pl-monitor-left" aria-label={t("monitor.leftPaneAria")}>
                     {displayRun.steps && displayRun.steps.length > 1 ? (
                       <div>
                         <div className="pl-between" style={{ marginBottom: 6 }}>
                           <strong style={{ fontSize: 13 }}>
-                            {displayRun.kind === "active" ? "实时步骤进度" : "任务步骤结果"}
+                            {displayRun.kind === "active"
+                              ? t("monitor.liveStepsTitle")
+                              : t("monitor.finishedStepsTitle")}
                           </strong>
                           <span className="text-muted" style={{ fontSize: 12 }}>
-                            {summarizeRunStep(displayRun)}
+                            {summarizeRunStep(displayRun, t)}
                           </span>
                         </div>
                         <div className="pl-step-timeline">
                           {displayRun.steps.map((step) => {
-                            const meta = stepStatusMeta(step.status);
+                            const meta = stepStatusMeta(step.status, t);
                             return (
                               <div
                                 key={`${step.index}:${step.activityId}`}
@@ -653,8 +689,8 @@ export function RunMonitorDock() {
                           <span className="text-muted" style={{ minWidth: 0, flex: 1 }}>
                             {displayRun.steps[0].error ?? displayRun.steps[0].reason}
                           </span>
-                          <Badge tone={stepStatusMeta(displayRun.steps[0].status).tone}>
-                            {stepStatusMeta(displayRun.steps[0].status).label}
+                          <Badge tone={stepStatusMeta(displayRun.steps[0].status, t).tone}>
+                            {stepStatusMeta(displayRun.steps[0].status, t).label}
                           </Badge>
                         </div>
                       )
@@ -672,17 +708,19 @@ export function RunMonitorDock() {
                       <div className="pl-monitor-log-bar">
                         <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
                           <strong style={{ fontSize: 13 }}>
-                            {displayRun.kind === "active" ? "实时决策日志" : "本次任务日志"}
+                            {displayRun.kind === "active"
+                              ? t("monitor.liveLogsTitle")
+                              : t("monitor.runLogsTitle")}
                           </strong>
                           <FilterChip
                             active={onlyCurrentRunLogs}
                             onClick={() => setOnlyCurrentRunLogs((v) => !v)}
                           >
-                            仅看本任务
+                            {t("monitor.onlyCurrentRun")}
                           </FilterChip>
                           <select
                             className="pl-select"
-                            aria-label="日志级别筛选"
+                            aria-label={t("monitor.logFilterAria")}
                             value={logLevelFilter}
                             onChange={(e) => setLogLevelFilter(e.target.value as LogLevelFilter)}
                             style={{
@@ -696,13 +734,13 @@ export function RunMonitorDock() {
                           >
                             {LOG_LEVEL_FILTER_OPTIONS.map((opt) => (
                               <option key={opt.value} value={opt.value}>
-                                {opt.label}
+                                {t(opt.labelKey)}
                               </option>
                             ))}
                           </select>
                         </div>
                         <Button size="sm" onClick={() => void handleCopyDiagnosticLogs()}>
-                          <ClipboardCopy size={13} /> 复制诊断日志
+                          <ClipboardCopy size={13} /> {t("history.copyDiagLogs")}
                         </Button>
                       </div>
                       <LiveLogViewer
@@ -712,34 +750,36 @@ export function RunMonitorDock() {
                         fillHeight
                         minHeight={280}
                         maxHeight="58dvh"
-                        ariaLabel="监视舱实时日志"
+                        ariaLabel={t("monitor.dockLogsAria")}
                         emptyText={
                           displayRun.kind === "active"
-                            ? "等待新日志流入…"
-                            : "本次运行暂无可展示的决策日志"
+                            ? t("monitor.waitingLogs")
+                            : t("monitor.noRunLogs")
                         }
                       />
                     </div>
                   </section>
 
                   {/* 右栏：设备实时投屏与共享操控台（与工作台保持一致的卡片头部与画面容器） */}
-                  <section className="pl-monitor-stage-card" aria-label="设备实时画面">
+                  <section className="pl-monitor-stage-card" aria-label={t("monitor.stageAria")}>
                     <header className="pl-stage-header">
                       <div className="pl-stage-identity">
                         <strong className="pl-stage-title">
-                          {selectedDevice?.name ?? activeDeviceId ?? "设备实时画面"}
+                          {selectedDevice?.name ?? activeDeviceId ?? t("monitor.stageAria")}
                         </strong>
-                        <Badge tone={streamStatus === "已连接" ? "success" : "amber"}>
+                        <Badge tone={isStreamConnected ? "success" : "amber"}>
                           {activePlatform === "ios" && iosCastMode === "off"
-                            ? "iOS 投屏已关闭"
-                            : streamStatus}
+                            ? t("monitor.iosCastOff")
+                            : resolvedStreamStatus}
                         </Badge>
                         {activePlatform === "android" &&
                           screenSummary &&
                           screenSummary.screenOn !== null && (
                             <Badge tone={screenSummary.screenOn === false ? "success" : "neutral"}>
-                              {screenSummary.screenOn === false ? "物理屏已熄" : "物理屏点亮"}
-                              {screenSummary.guardEnabled ? " · 看护中" : ""}
+                              {screenSummary.screenOn === false
+                                ? t("monitor.physicalScreenOff")
+                                : t("monitor.physicalScreenOn")}
+                              {screenSummary.guardEnabled ? ` · ${t("monitor.guarding")}` : ""}
                             </Badge>
                           )}
                         {activePlatform === "ios" && iosPowerState && (
@@ -756,9 +796,9 @@ export function RunMonitorDock() {
                             iosPowerState.locked ||
                             iosPowerState.manualLocked
                               ? iosPowerState.manualLocked
-                                ? "已手动锁屏"
-                                : "已锁屏"
-                              : "已解锁"}
+                                ? t("monitor.iosManualLocked")
+                                : t("monitor.iosLocked")
+                              : t("monitor.iosUnlocked")}
                           </Badge>
                         )}
                       </div>

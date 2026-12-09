@@ -3,6 +3,7 @@ import { AuthScreen } from "./components/auth/AuthScreen.js";
 import { AppShell } from "./components/layout/AppShell.js";
 import { ErrorBoundary } from "./components/ui/ErrorBoundary.js";
 import { Card, Skeleton, Tabs } from "./components/ui/index.js";
+import { I18nProvider, useI18n } from "./lib/i18n/index.js";
 import { AppStoreProvider, useAppStore } from "./lib/store.js";
 import { DashboardPage } from "./pages/DashboardPage.js";
 
@@ -38,6 +39,7 @@ function PageFallback() {
 
 function AutomationWorkspace() {
   const { subTab, navigate } = useAppStore();
+  const { t } = useI18n();
   const active = subTab === "market" || subTab === "dev" ? subTab : "installed";
   return (
     <>
@@ -45,9 +47,9 @@ function AutomationWorkspace() {
         value={active}
         onChange={(next) => navigate("automation", next)}
         items={[
-          { id: "installed", label: "我的脚本" },
-          { id: "market", label: "脚本市场" },
-          { id: "dev", label: "开发工具" },
+          { id: "installed", label: t("automation.tabInstalled") },
+          { id: "market", label: t("automation.tabMarket") },
+          { id: "dev", label: t("automation.tabDev") },
         ]}
       />
       <ErrorBoundary resetKey={`automation:${active}`}>
@@ -136,8 +138,10 @@ function AuthGate() {
 
 export function App() {
   return (
-    <AppStoreProvider>
-      <AuthGate />
-    </AppStoreProvider>
+    <I18nProvider>
+      <AppStoreProvider>
+        <AuthGate />
+      </AppStoreProvider>
+    </I18nProvider>
   );
 }

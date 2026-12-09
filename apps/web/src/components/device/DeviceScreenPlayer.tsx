@@ -18,6 +18,7 @@ import type {
   RecordedUserGesture,
   ScrcpyScreenSummary,
 } from "../../lib/api/types.js";
+import { type TranslateFn, useI18n } from "../../lib/i18n/index.js";
 import { ScrcpyWebCodecsPlayer } from "../../lib/scrcpy-player.js";
 import { useShowScriptOverlay } from "../../lib/store.js";
 import { type SwiptViewerHandle, startSwiptViewer } from "../../lib/swipt-player.js";
@@ -89,23 +90,23 @@ function buildChevronPath(x1: number, y1: number, x2: number, y2: number, size =
   return `M ${p1x.toFixed(1)} ${p1y.toFixed(1)} L ${x2.toFixed(1)} ${y2.toFixed(1)} L ${p2x.toFixed(1)} ${p2y.toFixed(1)}`;
 }
 
-function formatScriptPillLabel(evt: DeviceActionEvent): string {
+function formatScriptPillLabel(evt: DeviceActionEvent, t: TranslateFn): string {
   if (evt.label?.trim()) {
     return evt.label.trim();
   }
   switch (evt.kind) {
     case "back":
-      return "返回";
+      return t("devices.player.pillBack");
     case "home":
-      return "主页";
+      return t("devices.player.pillHome");
     case "key":
-      return "按键";
+      return t("devices.player.pillKey");
     case "input_text":
-      return "输入文本";
+      return t("devices.player.pillInputText");
     case "start_app":
-      return "启动应用";
+      return t("devices.player.pillStartApp");
     default:
-      return "脚本操作";
+      return t("devices.player.pillDefault");
   }
 }
 
@@ -202,6 +203,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
     },
     ref,
   ) {
+    const { t } = useI18n();
     const stageRef = useRef<HTMLDivElement | null>(null);
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const imgRef = useRef<HTMLImageElement | null>(null);
@@ -288,7 +290,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
           srcH = srcImg.naturalHeight;
         }
         if (!srcEl || srcW <= 0 || srcH <= 0) {
-          onNotify?.("当前画面尚未就绪，请稍后再框选", { tone: "info" });
+          onNotify?.(t("devices.player.notReadyToast"), { tone: "info" });
           return;
         }
 
@@ -316,7 +318,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
           ],
         });
       },
-      [onCropCapture, onNotify],
+      [onCropCapture, onNotify, t],
     );
 
     useEffect(() => {
@@ -452,11 +454,39 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
       return () => ro.disconnect();
     }, [active, deviceId, platform, screenSize.width, screenSize.height]);
 
+    // 将可变回调与选项保存在 ref 中，避免切换「操控中/防误触」或父组件重渲染时断开重连视频流
+    const latestRef = useRef({
+      t,
+      interactive,
+      clipboardSync,
+      onUserGesture,
+      onStatusChange,
+      onFpsChange,
+      onClipboardReceive,
+      onNotify,
+      triggerRipple,
+      updateSize,
+      updateSummary,
+    });
+    latestRef.current = {
+      t,
+      interactive,
+      clipboardSync,
+      onUserGesture,
+      onStatusChange,
+      onFpsChange,
+      onClipboardReceive,
+      onNotify,
+      triggerRipple,
+      updateSize,
+      updateSummary,
+    };
+
     // 监听脚本操作事件（经由 SSE -> window CustomEvent 派发，不触发全局 Store 重渲染）
     useEffect(() => {
       const clearAll = () => {
-        for (const t of scriptTimersRef.current) {
-          window.clearTimeout(t);
+        for (const timerId of scriptTimersRef.current) {
+          window.clearTimeout(timerId);
         }
         scriptTimersRef.current.clear();
         setScriptGestures([]);
@@ -496,7 +526,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
           return;
         }
 
-        const text = formatScriptPillLabel(evt);
+        const text = formatScriptPillLabel(evt, latestRef.current.t);
         setScriptPill({ id, text });
         scheduleTimer(() => {
           setScriptPill((prev) => (prev?.id === id ? null : prev));
@@ -509,32 +539,6 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
         clearAll();
       };
     }, [active, deviceId, showScriptOverlay, refreshOverlayBox]);
-
-    // 将可变回调与选项保存在 ref 中，避免切换「操控中/防误触」或父组件重渲染时断开重连视频流
-    const latestRef = useRef({
-      interactive,
-      clipboardSync,
-      onUserGesture,
-      onStatusChange,
-      onFpsChange,
-      onClipboardReceive,
-      onNotify,
-      triggerRipple,
-      updateSize,
-      updateSummary,
-    });
-    latestRef.current = {
-      interactive,
-      clipboardSync,
-      onUserGesture,
-      onStatusChange,
-      onFpsChange,
-      onClipboardReceive,
-      onNotify,
-      triggerRipple,
-      updateSize,
-      updateSummary,
-    };
 
     useEffect(() => {
       if (!active || !deviceId) {
@@ -550,7 +554,9 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
       if (platform === "ios") {
         setActivePlayer(null);
         latestRef.current.onStatusChange?.(
-          iosStreamMode === "realtime" ? "MJPEG 实时流中" : "轮询投屏中",
+          iosStreamMode === "realtime"
+            ? latestRef.current.t("devices.player.iosRealtime")
+            : latestRef.current.t("devices.player.iosPoll"),
         );
         const img = imgRef.current;
         if (!img) {
@@ -566,7 +572,10 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
               latestRef.current.onStatusChange?.(`${w}×${h}`);
             }
           },
-          onError: (msg) => latestRef.current.onStatusChange?.(`异常: ${msg}`),
+          onError: (msg) =>
+            latestRef.current.onStatusChange?.(
+              latestRef.current.t("devices.player.errorPrefix", { msg }),
+            ),
         });
         swiptRef.current = handle;
         return () => {
@@ -598,14 +607,17 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
       if (!HAS_WEBCODECS) {
         setActivePlayer(null);
         // WebCodecs 仅在安全上下文（https / localhost）可用；经 http://局域网IP 访问时降级为截图轮询
-        latestRef.current.onStatusChange?.("截图轮询模式（非 HTTPS，无 WebCodecs）");
+        latestRef.current.onStatusChange?.(latestRef.current.t("devices.player.noWebCodecs"));
         const img = imgRef.current;
         if (!img) return;
         const handle = startSwiptViewer(deviceId, img, {
           mode: "screenshot",
           intervalMs: iosPollIntervalMs,
           onFrame: (w, h) => latestRef.current.updateSize(w, h),
-          onError: (msg) => latestRef.current.onStatusChange?.(`异常: ${msg}`),
+          onError: (msg) =>
+            latestRef.current.onStatusChange?.(
+              latestRef.current.t("devices.player.errorPrefix", { msg }),
+            ),
         });
         swiptRef.current = handle;
         fetchInitialScreenState();
@@ -620,7 +632,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
       if (holdScrcpy) {
         void api.holdScrcpy(deviceId, 300).catch(() => {});
       }
-      latestRef.current.onStatusChange?.("连接 Android 实时流…");
+      latestRef.current.onStatusChange?.(latestRef.current.t("devices.player.connectingAndroid"));
       const player = new ScrcpyWebCodecsPlayer(deviceId, canvas, {
         onStatus: (st, detail) =>
           latestRef.current.onStatusChange?.(detail ? `${st}: ${detail}` : st),
@@ -632,16 +644,21 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
             void navigator.clipboard
               .writeText(text)
               .then(() =>
-                latestRef.current.onNotify?.("已同步手机剪贴板", {
-                  tone: "info",
-                  detail: text.slice(0, 40),
-                }),
+                latestRef.current.onNotify?.(
+                  latestRef.current.t("devices.player.clipboardSynced"),
+                  {
+                    tone: "info",
+                    detail: text.slice(0, 40),
+                  },
+                ),
               )
               .catch(() => {});
           }
         },
         onClipboardAck: () => {
-          latestRef.current.onNotify?.("已粘贴到手机剪贴板", { tone: "success" });
+          latestRef.current.onNotify?.(latestRef.current.t("devices.player.clipboardPasted"), {
+            tone: "success",
+          });
         },
         onScreenState: (st) => latestRef.current.updateSummary(st),
         onTouchFeedback: (nx, ny) => latestRef.current.triggerRipple(nx, ny),
@@ -696,18 +713,18 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
         try {
           const next = await api.setScrcpyScreenPower(deviceId, on);
           updateSummary(next);
-          onNotify?.(on ? "物理屏已临时点亮" : "物理屏已熄灭（投屏继续）", {
+          onNotify?.(on ? t("devices.player.screenOnToast") : t("devices.player.screenOffToast"), {
             tone: "success",
             detail: next.note || undefined,
           });
         } catch (err) {
-          onNotify?.("切换物理屏失败", {
+          onNotify?.(t("devices.player.screenToggleFailed"), {
             tone: "danger",
             detail: err instanceof Error ? err.message : String(err),
           });
         }
       },
-      [deviceId, onNotify, updateSummary],
+      [deviceId, onNotify, t, updateSummary],
     );
 
     const captureScreenshot = useCallback(async () => {
@@ -728,19 +745,19 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
         ) {
           const pngBlob = await blobToPngBlob(rawBlob);
           await navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob })]);
-          onNotify?.("已抓拍原图并写入系统剪贴板", { tone: "success" });
+          onNotify?.(t("devices.player.captureCopied"), { tone: "success" });
           return;
         }
         const objUrl = URL.createObjectURL(rawBlob);
         window.open(objUrl, "_blank", "noopener,noreferrer");
-        onNotify?.("已打开原图（当前环境不支持自动写入图片剪贴板）", { tone: "info" });
+        onNotify?.(t("devices.player.captureOpened"), { tone: "info" });
       } catch (err) {
-        onNotify?.("抓拍失败", {
+        onNotify?.(t("devices.player.captureFailed"), {
           tone: "danger",
           detail: err instanceof Error ? err.message : String(err),
         });
       }
-    }, [deviceId, onNotify]);
+    }, [deviceId, onNotify, t]);
 
     useImperativeHandle(
       ref,
@@ -851,7 +868,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
           {platform === "ios" || !HAS_WEBCODECS ? (
             <img
               ref={imgRef}
-              alt="设备实时屏幕"
+              alt={t("devices.player.screenAlt")}
               className="pl-screen-img"
               draggable={false}
               onContextMenu={(e) => e.preventDefault()}
@@ -925,7 +942,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
               width={360}
               height={760}
               tabIndex={interactive ? 0 : -1}
-              aria-label="设备实时屏幕"
+              aria-label={t("devices.player.screenAlt")}
             />
           )}
           {ripples.map((r) => (
@@ -1178,7 +1195,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
                   touchAction: "none",
                 }}
                 viewBox={`0 0 ${inspectOverlay.width} ${inspectOverlay.height}`}
-                aria-label="实时画面元素透视层"
+                aria-label={t("devices.player.xrayAria")}
                 onMouseLeave={() => setHoveredXray(null)}
                 onPointerDown={(e) => {
                   if (e.pointerType === "mouse" && e.button !== 0) return;
@@ -1224,7 +1241,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
                     suppressXrayClickRef.current = false;
                   }, 0);
                   onInspectPick?.({
-                    label: "滑动路径",
+                    label: t("devices.player.swipePathLabel"),
                     snippet: `await ctx.device.swipe(${drag.startX}, ${drag.startY}, ${pt.x}, ${pt.y}, 0.4);`,
                   });
                 }}
@@ -1233,12 +1250,12 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
                   setXrayDragLine(null);
                 }}
               >
-                <title>实时画面元素透视层</title>
+                <title>{t("devices.player.xrayAria")}</title>
                 {sortedXrayNodes.map((n, idx) => {
                   const key = `n-${idx}`;
-                  const [l, t, r, b] = n.bounds;
+                  const [l, top, r, b] = n.bounds;
                   const w = Math.max(4, r - l);
-                  const h = Math.max(4, b - t);
+                  const h = Math.max(4, b - top);
                   const isHovered = hoveredXray?.key === key;
                   const strokeColor = n.source === "ocr" ? "#f59e0b" : "#3b82f6";
                   const fillColor =
@@ -1249,7 +1266,12 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
                       : isHovered
                         ? "rgba(59, 130, 246, 0.26)"
                         : "rgba(59, 130, 246, 0.06)";
-                  const label = n.text || n.contentDesc || n.resourceId || n.className || "节点";
+                  const label =
+                    n.text ||
+                    n.contentDesc ||
+                    n.resourceId ||
+                    n.className ||
+                    t("devices.player.nodeFallback");
                   const strokeW = Math.max(
                     1.5,
                     (inspectOverlay.width / 360) * (isHovered ? 2.4 : 1.3),
@@ -1268,7 +1290,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
                     <rect
                       key={key}
                       x={l}
-                      y={t}
+                      y={top}
                       width={w}
                       height={h}
                       fill={fillColor}
@@ -1308,11 +1330,12 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
                 })}
                 {(inspectOverlay.visionIcons ?? []).map((v, idx) => {
                   const key = `v-${idx}`;
-                  const [l, t, r, b] = v.bounds;
+                  const [l, top, r, b] = v.bounds;
                   const w = Math.max(4, r - l);
-                  const h = Math.max(4, b - t);
+                  const h = Math.max(4, b - top);
                   const isHovered = hoveredXray?.key === key;
-                  const label = v.label || `视觉图标 #${idx + 1}`;
+                  const label =
+                    v.label || t("devices.player.visionIconFallback", { index: idx + 1 });
                   const strokeW = Math.max(
                     1.8,
                     (inspectOverlay.width / 360) * (isHovered ? 2.6 : 1.5),
@@ -1326,7 +1349,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
                     <rect
                       key={key}
                       x={l}
-                      y={t}
+                      y={top}
                       width={w}
                       height={h}
                       fill={isHovered ? "rgba(168, 85, 247, 0.3)" : "rgba(168, 85, 247, 0.1)"}
@@ -1422,7 +1445,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
                   <div className="pl-xray-tooltip">
                     <span className="pl-xray-tag" data-source={hoveredXray.source}>
                       {hoveredXray.source === "vision"
-                        ? "视觉"
+                        ? t("devices.player.tagVision")
                         : hoveredXray.source === "ocr"
                           ? "OCR"
                           : "UI"}
@@ -1458,19 +1481,19 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
               aria-hidden="true"
             >
               {templateMatchOverlay.hits.map((hit, idx) => {
-                const [l, t, r, b] = hit.bounds;
+                const [l, top, r, b] = hit.bounds;
                 const w = Math.max(4, r - l);
-                const h = Math.max(4, b - t);
+                const h = Math.max(4, b - top);
                 const unit = Math.max(1, templateMatchOverlay.width / 360);
                 const labelText = `#${idx + 1} ${(hit.score * 100).toFixed(1)}%`;
                 const badgeH = 16 * unit;
                 const badgeW = Math.max(54 * unit, labelText.length * 7.2 * unit);
-                const badgeY = t > badgeH + 4 * unit ? t - badgeH - 2 * unit : b + 2 * unit;
+                const badgeY = top > badgeH + 4 * unit ? top - badgeH - 2 * unit : b + 2 * unit;
                 return (
-                  <g key={`${l}-${t}-${r}-${b}-${hit.score.toFixed(4)}`}>
+                  <g key={`${l}-${top}-${r}-${b}-${hit.score.toFixed(4)}`}>
                     <rect
                       x={l}
-                      y={t}
+                      y={top}
                       width={w}
                       height={h}
                       fill="rgba(16, 185, 129, 0.16)"
@@ -1521,7 +1544,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
                 width: overlayBox.width,
                 height: overlayBox.height,
               }}
-              aria-label="框选截图标区域"
+              aria-label={t("devices.player.cropOverlayAria")}
               onPointerDown={(e) => {
                 if (e.pointerType === "mouse" && e.button !== 0) return;
                 e.preventDefault();
@@ -1603,21 +1626,21 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
             {isAndroid && HAS_WEBCODECS && (
               <>
                 <Button size="sm" onClick={() => scrcpyRef.current?.pressBack()}>
-                  返回
+                  {t("devices.player.btnBack")}
                 </Button>
                 <Button size="sm" onClick={() => scrcpyRef.current?.pressHome()}>
-                  主页
+                  {t("devices.player.btnHome")}
                 </Button>
               </>
             )}
             {isAndroid && (
               <Button size="sm" onClick={() => void togglePhysicalScreen(isScreenOff)}>
                 {isScreenOff ? <Sun size={13} /> : <Moon size={13} />}
-                {isScreenOff ? "点亮物理屏" : "熄灭物理屏"}
+                {isScreenOff ? t("devices.player.btnScreenOn") : t("devices.player.btnScreenOff")}
               </Button>
             )}
             <Button size="sm" onClick={() => void captureScreenshot()}>
-              <Camera size={13} /> 抓拍原图
+              <Camera size={13} /> {t("devices.player.btnCapture")}
             </Button>
           </div>
         )}

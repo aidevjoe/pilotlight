@@ -11,15 +11,16 @@ import {
   Smartphone,
   Sun,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type StaticMessageKey, useI18n } from "../../lib/i18n/index.js";
 import { type NavTab, useAppStore } from "../../lib/store.js";
 import { RunMonitorDock } from "../monitor/RunMonitorDock.js";
 import { Button, CommandPalette, Modal, ToastHost } from "../ui/index.js";
 
 interface NavItemDef {
   id: NavTab;
-  label: string;
-  shortLabel: string;
+  labelKey: StaticMessageKey;
+  shortLabelKey: StaticMessageKey;
   icon: ReactNode;
   mobilePrimary?: boolean;
   pinnedBottom?: boolean;
@@ -28,42 +29,42 @@ interface NavItemDef {
 const NAV_ITEMS: NavItemDef[] = [
   {
     id: "dashboard",
-    label: "概览",
-    shortLabel: "概览",
+    labelKey: "nav.dashboard",
+    shortLabelKey: "nav.dashboardShort",
     icon: <LayoutDashboard size={18} />,
     mobilePrimary: true,
   },
   {
     id: "devices",
-    label: "设备工作台",
-    shortLabel: "设备",
+    labelKey: "nav.devices",
+    shortLabelKey: "nav.devicesShort",
     icon: <Smartphone size={18} />,
     mobilePrimary: true,
   },
   {
     id: "automation",
-    label: "自动化",
-    shortLabel: "自动化",
+    labelKey: "nav.automation",
+    shortLabelKey: "nav.automationShort",
     icon: <Code2 size={18} />,
     mobilePrimary: true,
   },
   {
     id: "schedules",
-    label: "定时计划",
-    shortLabel: "定时",
+    labelKey: "nav.schedules",
+    shortLabelKey: "nav.schedulesShort",
     icon: <CalendarClock size={18} />,
     mobilePrimary: true,
   },
   {
     id: "history",
-    label: "运行记录",
-    shortLabel: "记录",
+    labelKey: "nav.history",
+    shortLabelKey: "nav.historyShort",
     icon: <History size={18} />,
   },
   {
     id: "settings",
-    label: "设置",
-    shortLabel: "设置",
+    labelKey: "nav.settings",
+    shortLabelKey: "nav.settingsShort",
     icon: <Settings size={18} />,
     mobilePrimary: true,
     pinnedBottom: true,
@@ -72,81 +73,86 @@ const NAV_ITEMS: NavItemDef[] = [
 
 interface QuickJumpItem {
   id: string;
-  label: string;
+  labelKey: StaticMessageKey;
   hint: string;
   tab: NavTab;
   subTab?: string | null;
 }
 
 const QUICK_JUMP_ITEMS: QuickJumpItem[] = [
-  { id: "dashboard", label: "概览", hint: "dashboard / overview", tab: "dashboard" },
-  { id: "devices", label: "设备工作台", hint: "devices / screen", tab: "devices" },
+  {
+    id: "dashboard",
+    labelKey: "quickJump.dashboard",
+    hint: "dashboard / overview",
+    tab: "dashboard",
+  },
+  { id: "devices", labelKey: "quickJump.devices", hint: "devices / screen", tab: "devices" },
   {
     id: "automation.installed",
-    label: "自动化 · 我的脚本",
+    labelKey: "quickJump.automationInstalled",
     hint: "scripts / run / queue",
     tab: "automation",
     subTab: "installed",
   },
   {
     id: "automation.market",
-    label: "自动化 · 脚本市场",
+    labelKey: "quickJump.automationMarket",
     hint: "market",
     tab: "automation",
     subTab: "market",
   },
   {
     id: "automation.dev",
-    label: "自动化 · 开发工具",
+    labelKey: "quickJump.automationDev",
     hint: "templates / sdk docs",
     tab: "automation",
     subTab: "dev",
   },
   {
     id: "schedules",
-    label: "定时计划与冷却任务",
+    labelKey: "quickJump.schedules",
     hint: "schedules / cooldown",
     tab: "schedules",
   },
-  { id: "history", label: "运行记录", hint: "history / logs", tab: "history" },
+  { id: "history", labelKey: "quickJump.history", hint: "history / logs", tab: "history" },
   {
     id: "settings.general",
-    label: "设置 · 外观与体验",
-    hint: "settings / theme / patrol",
+    labelKey: "quickJump.settingsGeneral",
+    hint: "settings / language / theme / patrol",
     tab: "settings",
     subTab: "general",
   },
   {
     id: "settings.casting",
-    label: "设置 · 设备投屏",
+    labelKey: "quickJump.settingsCasting",
     hint: "scrcpy / ios / swipt",
     tab: "settings",
     subTab: "casting",
   },
   {
     id: "settings.recognition",
-    label: "设置 · 识别与模型",
+    labelKey: "quickJump.settingsRecognition",
     hint: "ocr / onnx / vision",
     tab: "settings",
     subTab: "recognition",
   },
   {
     id: "settings.notifications",
-    label: "设置 · 消息通知",
+    labelKey: "quickJump.settingsNotifications",
     hint: "notifications / bark / webhook",
     tab: "settings",
     subTab: "notifications",
   },
   {
     id: "settings.runtime",
-    label: "设置 · 运行与数据",
+    labelKey: "quickJump.settingsRuntime",
     hint: "retention / watchdog / gateway",
     tab: "settings",
     subTab: "runtime",
   },
   {
     id: "settings.security",
-    label: "设置 · 安全与组件",
+    labelKey: "quickJump.settingsSecurity",
     hint: "password / tokens / assets",
     tab: "settings",
     subTab: "security",
@@ -154,6 +160,7 @@ const QUICK_JUMP_ITEMS: QuickJumpItem[] = [
 ];
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const { t } = useI18n();
   const {
     tab,
     setTab,
@@ -202,32 +209,43 @@ export function AppShell({ children }: { children: ReactNode }) {
   const runPillLabel =
     activeRunCount > 0
       ? queuedRunCount > 0
-        ? `运行中 ${activeRunCount} · 排队 ${queuedRunCount}`
-        : `运行中 ${activeRunCount} · 实时监视`
+        ? t("nav.runPillRunningQueued", { running: activeRunCount, queued: queuedRunCount })
+        : t("nav.runPillRunning", { running: activeRunCount })
       : queuedRunCount > 0
-        ? `排队 ${queuedRunCount}`
-        : "空闲";
+        ? t("nav.runPillQueued", { queued: queuedRunCount })
+        : t("nav.runPillIdle");
+
+  const quickJumpItems = useMemo(
+    () =>
+      QUICK_JUMP_ITEMS.map((item) => ({
+        id: item.id,
+        label: t(item.labelKey),
+        hint: item.hint,
+        onSelect: () => navigate(item.tab, item.subTab),
+      })),
+    [t, navigate],
+  );
 
   return (
     <div className="pl-shell">
-      <aside className="pl-sidebar" aria-label="主导航">
+      <aside className="pl-sidebar" aria-label={t("nav.mainAria")}>
         <div className="pl-between" style={{ padding: "4px 8px" }}>
           <div className="pl-brand-inline">
             <img src="/logo.svg" alt="Pilotlight Logo" />
             <div>
               <div style={{ fontSize: 15 }}>Pilotlight</div>
               <div className="muted" style={{ fontSize: 11, fontWeight: 400 }}>
-                设备自动化控制台
+                {t("app.subtitle")}
               </div>
             </div>
           </div>
           <span
             className="pl-row muted"
             style={{ fontSize: 11.5, gap: 5 }}
-            title={sseConnected ? "实时事件流已连接" : "实时事件流重连中"}
+            title={sseConnected ? t("nav.sseConnectedTitle") : t("nav.sseReconnectingTitle")}
           >
             <span className="pl-status-dot" data-state={sseConnected ? "online" : "offline"} />
-            {sseConnected ? "已连接" : "重连中"}
+            {sseConnected ? t("nav.sseConnected") : t("nav.sseReconnecting")}
           </span>
         </div>
 
@@ -241,7 +259,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               onClick={() => setTab(item.id)}
             >
               {item.icon}
-              <span>{item.label}</span>
+              <span>{t(item.labelKey)}</span>
             </button>
           ))}
           <div className="pl-nav-divider" />
@@ -254,7 +272,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               onClick={() => setTab(item.id)}
             >
               {item.icon}
-              <span>{item.label}</span>
+              <span>{t(item.labelKey)}</span>
             </button>
           ))}
         </nav>
@@ -268,7 +286,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <span>Pilotlight</span>
             </div>
             <span className="secondary pl-desktop-only" style={{ fontWeight: 600 }}>
-              {currentItem?.label}
+              {currentItem ? t(currentItem.labelKey) : ""}
             </span>
           </div>
 
@@ -277,10 +295,10 @@ export function AppShell({ children }: { children: ReactNode }) {
               type="button"
               className="pl-topbar-search pl-desktop-only"
               onClick={() => setCmdOpen(true)}
-              title="快速搜索 (⌘K)"
+              title={t("nav.quickSearchTitle")}
             >
               <Search size={13} />
-              <span>快速搜索</span>
+              <span>{t("nav.quickSearch")}</span>
               <kbd className="pl-kbd">⌘K</kbd>
             </button>
 
@@ -290,7 +308,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 className="pl-run-pill"
                 data-active={activeRunCount > 0 || queuedRunCount > 0}
                 onClick={() => openMonitor()}
-                title="打开实时监视"
+                title={t("nav.openMonitorTitle")}
               >
                 <span
                   className="pl-status-dot"
@@ -305,8 +323,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                 size="sm"
                 variant="ghost"
                 className="pl-topbar-icon-btn"
-                title="刷新页面"
-                aria-label="刷新页面"
+                title={t("nav.refreshPage")}
+                aria-label={t("nav.refreshPage")}
                 onClick={() => window.location.reload()}
               >
                 <RefreshCw size={15} />
@@ -317,8 +335,8 @@ export function AppShell({ children }: { children: ReactNode }) {
               size="sm"
               variant="ghost"
               className="pl-topbar-icon-btn"
-              aria-label="切换明暗主题"
-              title={theme === "dark" ? "切换到日间主题" : "切换到暗黑主题"}
+              aria-label={t("nav.toggleThemeAria")}
+              title={theme === "dark" ? t("nav.switchToLight") : t("nav.switchToDark")}
               onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
             >
               {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
@@ -329,8 +347,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                 size="sm"
                 variant="ghost"
                 className="pl-topbar-icon-btn"
-                aria-label="退出登录"
-                title={`退出登录 (${authState.username ?? "admin"})`}
+                aria-label={t("nav.logout")}
+                title={t("nav.logoutWithUser", { username: authState.username ?? "admin" })}
                 onClick={() => void logout()}
               >
                 <LogOut size={15} />
@@ -342,7 +360,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <main className="pl-content">{children}</main>
       </div>
 
-      <nav className="pl-bottom-nav" aria-label="底部导航">
+      <nav className="pl-bottom-nav" aria-label={t("nav.bottomAria")}>
         {mobilePrimary.map((item) => (
           <button
             key={item.id}
@@ -352,37 +370,28 @@ export function AppShell({ children }: { children: ReactNode }) {
             onClick={() => setTab(item.id)}
           >
             {item.icon}
-            <span>{item.shortLabel}</span>
+            <span>{t(item.shortLabelKey)}</span>
           </button>
         ))}
       </nav>
 
-      <CommandPalette
-        open={cmdOpen}
-        onClose={() => setCmdOpen(false)}
-        items={QUICK_JUMP_ITEMS.map((item) => ({
-          id: item.id,
-          label: item.label,
-          hint: item.hint,
-          onSelect: () => navigate(item.tab, item.subTab),
-        }))}
-      />
+      <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} items={quickJumpItems} />
 
       <Modal
         open={authPromptOpen}
-        title="需要 API 访问令牌"
+        title={t("tokenModal.title")}
         onClose={() => setAuthPromptOpen(false)}
         footer={
           <>
-            <Button onClick={() => setAuthPromptOpen(false)}>取消</Button>
+            <Button onClick={() => setAuthPromptOpen(false)}>{t("common.cancel")}</Button>
             <Button variant="primary" onClick={() => void saveAuthToken(tokenInput)}>
-              保存并重连
+              {t("tokenModal.saveAndReconnect")}
             </Button>
           </>
         }
       >
         <p className="secondary" style={{ margin: 0 }}>
-          服务端已启用 API Token 鉴权（HTTP 401）。请输入有效 Bearer Token：
+          {t("tokenModal.desc")}
         </p>
         <input
           className="pl-input mono"

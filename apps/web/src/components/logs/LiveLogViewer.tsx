@@ -1,19 +1,20 @@
 import type { LogEvent, ScreenEvidenceSnapshot } from "@pilot/contracts";
 import { ArrowDown, ChevronDown, ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type StaticMessageKey, type TranslateFn, useI18n } from "../../lib/i18n/index.js";
 import { type BadgeTone, formatTimeShort } from "../../lib/labels.js";
 import { Badge, Button } from "../ui/index.js";
 
-function formatScreenSource(src: string): string {
+function formatScreenSource(src: string, t: TranslateFn): string {
   switch (src) {
     case "ocr":
       return "OCR";
     case "ui":
-      return "控件树";
+      return t("logs.source.ui");
     case "mixed":
-      return "OCR + 控件树";
+      return t("logs.source.mixed");
     default:
-      return src || "未知来源";
+      return src || t("logs.source.unknown");
   }
 }
 
@@ -44,40 +45,44 @@ function parseScreenEvidence(
 function logLevelBadge(
   level: LogEvent["level"],
   phase: LogEvent["phase"],
+  t: TranslateFn,
 ): {
   label: string;
   tone: BadgeTone;
 } {
   if (phase === "decide" || level === "decide") {
-    return { label: "决策", tone: "info" };
+    return { label: t("logs.level.decide"), tone: "info" };
   }
   switch (level) {
     case "progress":
     case "task":
-      return { label: "动作", tone: "amber" };
+      return { label: t("logs.level.action"), tone: "amber" };
     case "success":
-      return { label: "完成", tone: "success" };
+      return { label: t("logs.level.success"), tone: "success" };
     case "skip":
-      return { label: "跳过", tone: "neutral" };
+      return { label: t("logs.level.skip"), tone: "neutral" };
     case "warn":
-      return { label: "告警", tone: "warn" };
+      return { label: t("logs.level.warn"), tone: "warn" };
     case "error":
     case "interrupt":
-      return { label: "错误", tone: "danger" };
+      return { label: t("logs.level.error"), tone: "danger" };
     case "debug":
-      return { label: "调试", tone: "neutral" };
+      return { label: t("logs.level.debug"), tone: "neutral" };
     default:
-      return { label: "信息", tone: "neutral" };
+      return { label: t("logs.level.info"), tone: "neutral" };
   }
 }
 
 export type LogLevelFilter = "standard" | "debug" | "actions" | "errors";
 
-export const LOG_LEVEL_FILTER_OPTIONS: ReadonlyArray<{ value: LogLevelFilter; label: string }> = [
-  { value: "standard", label: "标准日志" },
-  { value: "debug", label: "调试（含快照）" },
-  { value: "actions", label: "决策与动作" },
-  { value: "errors", label: "仅告警/错误" },
+export const LOG_LEVEL_FILTER_OPTIONS: ReadonlyArray<{
+  value: LogLevelFilter;
+  labelKey: StaticMessageKey;
+}> = [
+  { value: "standard", labelKey: "logs.filter.standard" },
+  { value: "debug", labelKey: "logs.filter.debug" },
+  { value: "actions", labelKey: "logs.filter.actions" },
+  { value: "errors", labelKey: "logs.filter.errors" },
 ];
 
 export function matchesLogLevelFilter(evt: LogEvent, filter: LogLevelFilter): boolean {
@@ -125,7 +130,7 @@ export function LiveLogViewer({
   fillHeight = false,
   showDetails = false,
   hideRedundantScriptTag = false,
-  ariaLabel = "实时决策日志",
+  ariaLabel,
 }: {
   logs: LogEvent[];
   emptyText: string;
@@ -137,6 +142,7 @@ export function LiveLogViewer({
   hideRedundantScriptTag?: boolean;
   ariaLabel?: string;
 }) {
+  const { t } = useI18n();
   const boxRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const pinnedRef = useRef(true);
@@ -332,7 +338,7 @@ export function LiveLogViewer({
           ...(minHeight !== undefined ? { minHeight } : {}),
           ...(fillHeight ? { flex: 1 } : {}),
         }}
-        aria-label={ariaLabel}
+        aria-label={ariaLabel ?? t("logs.defaultAria")}
         onScroll={handleScroll}
         onWheel={markUserInteracting}
         onTouchStart={markUserInteracting}
@@ -351,7 +357,7 @@ export function LiveLogViewer({
                 fontSize: 11.5,
               }}
             >
-              <span className="text-muted">脚本来源</span>
+              <span className="text-muted">{t("logs.scriptSource")}</span>
               <Badge tone="info">{singleScriptTag}</Badge>
             </div>
           )}
@@ -360,7 +366,7 @@ export function LiveLogViewer({
           ) : (
             logs.map((evt, idx) => {
               const key = eventKey(evt, idx);
-              const lvlMeta = logLevelBadge(evt.level, evt.phase);
+              const lvlMeta = logLevelBadge(evt.level, evt.phase, t);
               const detail = evt.detail;
               const scriptTag =
                 typeof detail?.scriptId === "string"
@@ -419,13 +425,13 @@ export function LiveLogViewer({
                           onClick={() => toggleExpand(key)}
                         >
                           {isExpanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-                          决策依据
+                          {t("logs.decisionContext")}
                         </button>
                       )}
                     </div>
                     {isExpanded && hasExtra && (
                       <div className="text-muted mono" style={{ fontSize: 11, marginTop: 3 }}>
-                        参数/详情: {JSON.stringify(extraDetail)}
+                        {t("logs.detailPrefix")} {JSON.stringify(extraDetail)}
                       </div>
                     )}
                     {isExpanded && screenEvidence && (
@@ -443,18 +449,23 @@ export function LiveLogViewer({
                       >
                         <div className="pl-between" style={{ gap: 8, flexWrap: "wrap" }}>
                           <span className="mono" style={{ fontSize: 11.5, fontWeight: 600 }}>
-                            页面快照 · {screenEvidence.packageName || "未知应用"}
+                            {t("logs.snapshotTitle", {
+                              pkg: screenEvidence.packageName || t("logs.unknownApp"),
+                            })}
                           </span>
                           <span className="text-muted mono" style={{ fontSize: 11 }}>
-                            {formatScreenSource(screenEvidence.source)} ·{" "}
-                            {screenEvidence.screenSize} · {screenEvidence.nodeCount} 节点
-                            {screenEvidence.frameSeq > 0 ? ` · 帧#${screenEvidence.frameSeq}` : ""}
+                            {formatScreenSource(screenEvidence.source, t)} ·{" "}
+                            {screenEvidence.screenSize} ·{" "}
+                            {t("logs.nodeCount", { count: screenEvidence.nodeCount })}
+                            {screenEvidence.frameSeq > 0
+                              ? ` · ${t("logs.frameSeq", { seq: screenEvidence.frameSeq })}`
+                              : ""}
                           </span>
                         </div>
                         {screenEvidence.nodes.length === 0 &&
                         !screenEvidence.unpositionedText?.length ? (
                           <div className="text-muted" style={{ fontSize: 11 }}>
-                            当前帧未提取到文本节点
+                            {t("logs.noTextNodes")}
                           </div>
                         ) : (
                           <div
@@ -491,7 +502,7 @@ export function LiveLogViewer({
                             {screenEvidence.unpositionedText &&
                               screenEvidence.unpositionedText.length > 0 && (
                                 <div className="text-muted" style={{ fontSize: 11, marginTop: 4 }}>
-                                  仅文本（无坐标）
+                                  {t("logs.unpositionedOnly")}
                                 </div>
                               )}
                             {screenEvidence.unpositionedText?.map((text, uIdx) => (
@@ -500,7 +511,7 @@ export function LiveLogViewer({
                                 className="pl-row"
                                 style={{ gap: 6, fontSize: 11, alignItems: "baseline" }}
                               >
-                                <Badge tone="amber">纯文本</Badge>
+                                <Badge tone="amber">{t("logs.plainTextBadge")}</Badge>
                                 <span style={{ fontWeight: 500 }}>{text}</span>
                               </div>
                             ))}
@@ -520,7 +531,7 @@ export function LiveLogViewer({
                           whiteSpace: "pre-wrap",
                         }}
                       >
-                        结构数据: {JSON.stringify(otherMachine, null, 2)}
+                        {t("logs.structuredData")} {JSON.stringify(otherMachine, null, 2)}
                       </pre>
                     )}
                   </div>
@@ -541,7 +552,7 @@ export function LiveLogViewer({
           }}
         >
           <Button size="sm" variant="primary" onClick={() => scrollToBottom(true)}>
-            <ArrowDown size={12} /> 回到底部最新
+            <ArrowDown size={12} /> {t("logs.scrollToLatest")}
             {unreadCount > 0 ? ` (+${unreadCount})` : ""}
           </Button>
         </div>

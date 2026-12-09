@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useI18n } from "../../lib/i18n/index.js";
 import type { ToastItem } from "../../lib/store.js";
 export { SortableChips, type SortableChipItem, type SortableChipsProps } from "./SortableChips.js";
 
@@ -259,6 +260,7 @@ export function Modal({
   children: ReactNode;
   footer?: ReactNode;
 }) {
+  const { t } = useI18n();
   useEffect(() => {
     if (!open) return;
     const prevOverflow = document.body.style.overflow;
@@ -278,7 +280,7 @@ export function Modal({
     <div className="pl-backdrop">
       <button
         type="button"
-        aria-label="关闭弹窗遮罩"
+        aria-label={t("ui.closeModalBackdrop")}
         onClick={onClose}
         style={{ position: "absolute", inset: 0, background: "transparent", border: 0 }}
       />
@@ -290,7 +292,7 @@ export function Modal({
       >
         <div className="pl-between">
           <h3 className="pl-card-title">{title}</h3>
-          <Button variant="ghost" size="sm" onClick={onClose} aria-label="关闭弹窗">
+          <Button variant="ghost" size="sm" onClick={onClose} aria-label={t("ui.closeModal")}>
             <X size={16} />
           </Button>
         </div>
@@ -316,6 +318,7 @@ export function Drawer({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const { t } = useI18n();
   useEffect(() => {
     if (!open) return;
     const prevOverflow = document.body.style.overflow;
@@ -335,7 +338,7 @@ export function Drawer({
     <div className="pl-drawer-backdrop">
       <button
         type="button"
-        aria-label="关闭抽屉遮罩"
+        aria-label={t("ui.closeDrawerBackdrop")}
         onClick={onClose}
         style={{ position: "absolute", inset: 0, background: "transparent", border: 0 }}
       />
@@ -347,7 +350,7 @@ export function Drawer({
       >
         <div className="pl-between">
           <h3 className="pl-card-title">{title}</h3>
-          <Button variant="ghost" size="sm" onClick={onClose} aria-label="关闭抽屉">
+          <Button variant="ghost" size="sm" onClick={onClose} aria-label={t("ui.closeDrawer")}>
             <X size={16} />
           </Button>
         </div>
@@ -361,7 +364,7 @@ export function ConfirmDialog({
   open,
   title,
   message,
-  confirmLabel = "确认执行",
+  confirmLabel,
   danger = false,
   onConfirm,
   onClose,
@@ -374,6 +377,7 @@ export function ConfirmDialog({
   onConfirm: () => void;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <Modal
       open={open}
@@ -381,7 +385,7 @@ export function ConfirmDialog({
       onClose={onClose}
       footer={
         <>
-          <Button onClick={onClose}>取消</Button>
+          <Button onClick={onClose}>{t("common.cancel")}</Button>
           <Button
             variant={danger ? "danger" : "primary"}
             onClick={() => {
@@ -389,7 +393,7 @@ export function ConfirmDialog({
               onClose();
             }}
           >
-            {confirmLabel}
+            {confirmLabel ?? t("common.confirmAction")}
           </Button>
         </>
       }
@@ -437,6 +441,7 @@ export function ToastHost({
   toasts: ToastItem[];
   onDismiss: (id: string) => void;
 }) {
+  const { t: tr } = useI18n();
   if (toasts.length === 0) return null;
   const renderIcon = (tone: ToastItem["tone"]) => {
     switch (tone) {
@@ -481,7 +486,7 @@ export function ToastHost({
               type="button"
               className="pl-toast-close"
               onClick={() => onDismiss(t.id)}
-              aria-label="关闭通知"
+              aria-label={tr("ui.closeToast")}
             >
               <X size={14} />
             </button>
@@ -541,6 +546,7 @@ export function CommandPalette({
   onClose: () => void;
   items: ReadonlyArray<{ id: string; label: string; hint?: string; onSelect: () => void }>;
 }) {
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -568,11 +574,11 @@ export function CommandPalette({
   };
 
   return (
-    <Modal open={open} title="快速跳转面板" onClose={onClose}>
+    <Modal open={open} title={t("ui.commandPaletteTitle")} onClose={onClose}>
       <input
         ref={inputRef}
         className="pl-input"
-        placeholder="输入页面名称或关键字（↑↓ 选择，Enter 跳转，Esc 关闭）..."
+        placeholder={t("ui.commandPalettePlaceholder")}
         value={query}
         onChange={(e) => {
           setQuery(e.target.value);
@@ -605,7 +611,7 @@ export function CommandPalette({
       >
         {filtered.length === 0 ? (
           <div className="muted" style={{ padding: "10px 8px", fontSize: 13 }}>
-            没有匹配的页面
+            {t("ui.commandPaletteEmpty")}
           </div>
         ) : (
           filtered.map((item, idx) => (

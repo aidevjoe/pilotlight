@@ -10,6 +10,7 @@ import {
 import { useState } from "react";
 import { api } from "../../lib/api/client.js";
 import type { QueuedRunItem } from "../../lib/api/types.js";
+import { useI18n } from "../../lib/i18n/index.js";
 import { formatRunKind } from "../../lib/labels.js";
 import { useAppStore } from "../../lib/store.js";
 import { Badge, Button, ConfirmDialog } from "../ui/index.js";
@@ -30,6 +31,7 @@ export function DeviceQueuePanel({
   collapsible = false,
 }: DeviceQueuePanelProps) {
   const { queuedRuns, pushToast, refreshStatus } = useAppStore();
+  const { t, locale } = useI18n();
   const [expanded, setExpanded] = useState(!collapsible);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
@@ -42,6 +44,12 @@ export function DeviceQueuePanel({
     return null;
   }
 
+  const deviceQualifier = deviceName
+    ? locale === "en-US"
+      ? ` for "${deviceName}"`
+      : `「${deviceName}」`
+    : "";
+
   const draggingIndex = draggingId ? items.findIndex((x) => x.runId === draggingId) : -1;
 
   const handleReorder = async (runId: string, targetIndex: number) => {
@@ -50,7 +58,7 @@ export function DeviceQueuePanel({
       await api.reorderQueuedRun(runId, targetIndex);
       await refreshStatus();
     } catch (err) {
-      pushToast("调整队列顺序失败", {
+      pushToast(t("queue.reorderFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -62,11 +70,11 @@ export function DeviceQueuePanel({
   const handleRemove = async (run: QueuedRunItem) => {
     setBusyId(run.runId);
     try {
-      await api.stopRun(run.runId, "从待执行队列移出");
-      pushToast(`已移出队列「${run.label}」`, { tone: "info" });
+      await api.stopRun(run.runId, t("queue.removeReason"));
+      pushToast(t("queue.removedToast", { label: run.label }), { tone: "info" });
       await refreshStatus();
     } catch (err) {
-      pushToast("移出队列失败", {
+      pushToast(t("queue.removeFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -79,12 +87,12 @@ export function DeviceQueuePanel({
     setClearing(true);
     try {
       const res = await api.clearRunQueue(deviceId);
-      pushToast(`已清空${deviceName ? `「${deviceName}」` : ""}待执行队列 (${res.cleared} 项)`, {
+      pushToast(t("queue.clearedToast", { device: deviceQualifier, count: res.cleared }), {
         tone: "info",
       });
       await refreshStatus();
     } catch (err) {
-      pushToast("清空队列失败", {
+      pushToast(t("queue.clearFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -97,7 +105,7 @@ export function DeviceQueuePanel({
     const nextItem = items[0];
     return (
       <section
-        aria-label="设备待执行任务队列"
+        aria-label={t("queue.sectionAria")}
         className="pl-between"
         style={{
           padding: "5px 10px",
@@ -113,7 +121,9 @@ export function DeviceQueuePanel({
           style={{ gap: 6, minWidth: 0, flex: 1, flexWrap: "nowrap", overflow: "hidden" }}
         >
           <ListOrdered size={13} className="text-amber" style={{ flexShrink: 0 }} />
-          <strong style={{ fontSize: 12, flexShrink: 0 }}>待执行队列 ({items.length})</strong>
+          <strong style={{ fontSize: 12, flexShrink: 0 }}>
+            {t("queue.title", { count: items.length })}
+          </strong>
           {nextItem && (
             <>
               <span className="muted" style={{ fontSize: 12, flexShrink: 0 }}>
@@ -124,7 +134,7 @@ export function DeviceQueuePanel({
                 style={{ fontSize: 12, minWidth: 0 }}
                 title={nextItem.label}
               >
-                下一项：{nextItem.label}
+                {t("queue.nextItem", { label: nextItem.label })}
               </span>
             </>
           )}
@@ -133,10 +143,10 @@ export function DeviceQueuePanel({
           size="sm"
           variant="ghost"
           onClick={() => setExpanded(true)}
-          aria-label="展开待执行队列管理"
+          aria-label={t("queue.expandAria")}
           style={{ minHeight: 24, padding: "2px 8px", fontSize: 12, flexShrink: 0 }}
         >
-          展开管理 <ChevronDown size={12} />
+          {t("queue.expandBtn")} <ChevronDown size={12} />
         </Button>
       </section>
     );
@@ -144,7 +154,7 @@ export function DeviceQueuePanel({
 
   return (
     <section
-      aria-label="设备待执行任务队列"
+      aria-label={t("queue.sectionAria")}
       style={{
         padding: compact ? 8 : 10,
         borderRadius: 10,
@@ -158,10 +168,10 @@ export function DeviceQueuePanel({
       <div className="pl-between" style={{ gap: 8 }}>
         <div className="pl-row" style={{ gap: 6 }}>
           <ListOrdered size={14} className="text-amber" />
-          <strong style={{ fontSize: 12.5 }}>待执行队列 ({items.length})</strong>
+          <strong style={{ fontSize: 12.5 }}>{t("queue.title", { count: items.length })}</strong>
           {items.length > 1 && (
             <span className="muted" style={{ fontSize: 11 }}>
-              拖拽调整顺序
+              {t("queue.dragHint")}
             </span>
           )}
         </div>
@@ -171,18 +181,18 @@ export function DeviceQueuePanel({
             variant="ghost"
             disabled={clearing}
             onClick={() => setConfirmClearOpen(true)}
-            aria-label="清空待执行队列"
+            aria-label={t("queue.clearAria")}
           >
-            <Trash2 size={11} /> 清空队列
+            <Trash2 size={11} /> {t("queue.clearBtn")}
           </Button>
           {collapsible && (
             <Button
               size="sm"
               variant="ghost"
               onClick={() => setExpanded(false)}
-              aria-label="收起待执行队列"
+              aria-label={t("queue.collapseAria")}
             >
-              收起 <ChevronUp size={12} />
+              {t("common.collapse")} <ChevronUp size={12} />
             </Button>
           )}
         </div>
@@ -203,7 +213,7 @@ export function DeviceQueuePanel({
               draggable={!isBusy && items.length > 1}
               data-dragging={isDragging || undefined}
               data-drop={isDropBefore ? "before" : isDropAfter ? "after" : undefined}
-              title={items.length > 1 ? "拖拽调整执行顺序" : item.label}
+              title={items.length > 1 ? t("queue.dragTitle") : item.label}
               onDragStart={(e) => {
                 setDraggingId(item.runId);
                 e.dataTransfer.effectAllowed = "move";
@@ -253,7 +263,7 @@ export function DeviceQueuePanel({
                   {item.label}
                 </span>
                 <Badge tone="neutral">{formatRunKind(item.runKind)}</Badge>
-                {item.dryRun && <Badge tone="warn">演练</Badge>}
+                {item.dryRun && <Badge tone="warn">{t("monitor.dryRunTag")}</Badge>}
               </div>
 
               <div className="pl-row" style={{ gap: 2, flexShrink: 0 }}>
@@ -262,8 +272,8 @@ export function DeviceQueuePanel({
                     size="sm"
                     variant="ghost"
                     disabled={isBusy}
-                    title="置顶（下一个执行）"
-                    aria-label={`置顶 ${item.label}`}
+                    title={t("queue.pinTopTitle")}
+                    aria-label={t("queue.pinTopAria", { label: item.label })}
                     onClick={() => void handleReorder(item.runId, 0)}
                   >
                     <ArrowUpToLine size={11} />
@@ -273,8 +283,8 @@ export function DeviceQueuePanel({
                   size="sm"
                   variant="ghost"
                   disabled={isBusy}
-                  title="移出队列"
-                  aria-label={`移出队列 ${item.label}`}
+                  title={t("queue.removeTitle")}
+                  aria-label={t("queue.removeAria", { label: item.label })}
                   onClick={() => void handleRemove(item)}
                 >
                   <X size={12} />
@@ -287,10 +297,10 @@ export function DeviceQueuePanel({
 
       <ConfirmDialog
         open={confirmClearOpen}
-        title={`清空${deviceName ? `「${deviceName}」` : ""}待执行队列？`}
-        message={`将取消队列中全部 ${items.length} 个待执行任务，正在运行中的任务不受影响。`}
+        title={t("queue.confirmClearTitle", { device: deviceQualifier })}
+        message={t("queue.confirmClearMsg", { count: items.length })}
         danger
-        confirmLabel="确认清空"
+        confirmLabel={t("queue.confirmClearBtn")}
         onConfirm={() => void handleClear()}
         onClose={() => setConfirmClearOpen(false)}
       />

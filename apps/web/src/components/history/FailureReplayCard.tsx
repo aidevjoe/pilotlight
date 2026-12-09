@@ -3,6 +3,7 @@ import { AlertCircle, Camera, Download, Eye, EyeOff, Layers } from "lucide-react
 import { useEffect, useId, useMemo, useState } from "react";
 import { ApiError, api, getStoredToken } from "../../lib/api/client.js";
 import type { RunFailureSnapshotPayload } from "../../lib/api/types.js";
+import { translate, useI18n } from "../../lib/i18n/index.js";
 import { Badge, Button, EmptyState, Skeleton } from "../ui/index.js";
 
 export interface FailureReplayCardProps {
@@ -16,21 +17,21 @@ export interface FailureReplayCardProps {
 function formatActionKind(kind: DeviceActionEvent["kind"]): string {
   switch (kind) {
     case "click":
-      return "点击";
+      return translate("replay.kind.click");
     case "swipe":
-      return "滑动";
+      return translate("replay.kind.swipe");
     case "swipe_points":
-      return "轨迹滑动";
+      return translate("replay.kind.swipe_points");
     case "back":
-      return "返回";
+      return translate("replay.kind.back");
     case "home":
-      return "主页";
+      return translate("replay.kind.home");
     case "key":
-      return "按键";
+      return translate("replay.kind.key");
     case "input_text":
-      return "输入文本";
+      return translate("replay.kind.input_text");
     case "start_app":
-      return "启动应用";
+      return translate("replay.kind.start_app");
     default:
       return kind;
   }
@@ -48,7 +49,10 @@ function formatActionSummary(
     const py = Math.round(evt.ny * height);
     return {
       title,
-      detail: `(${px}, ${py}) · 归一化 (${evt.nx.toFixed(3)}, ${evt.ny.toFixed(3)})`,
+      detail: `(${px}, ${py}) · ${translate("replay.normalized", {
+        nx: evt.nx.toFixed(3),
+        ny: evt.ny.toFixed(3),
+      })}`,
     };
   }
   if (
@@ -72,10 +76,10 @@ function formatActionSummary(
     const dur = evt.durationMs ? ` · ${evt.durationMs}ms` : "";
     return {
       title,
-      detail: `${evt.points.length} 个路径点${dur}`,
+      detail: `${translate("replay.pathPoints", { count: evt.points.length })}${dur}`,
     };
   }
-  return { title, detail: evt.label?.trim() || "无坐标操作" };
+  return { title, detail: evt.label?.trim() || translate("replay.noCoordAction") };
 }
 
 function buildArrowHead(x1: number, y1: number, x2: number, y2: number, size: number): string {
@@ -89,6 +93,7 @@ function buildArrowHead(x1: number, y1: number, x2: number, y2: number, size: nu
 }
 
 export function FailureReplayCard({ runId, onNotify }: FailureReplayCardProps) {
+  const { t, formatTime } = useI18n();
   const [snapshot, setSnapshot] = useState<RunFailureSnapshotPayload | null>(null);
   const [imageObjectUrl, setImageObjectUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -120,7 +125,7 @@ export function FailureReplayCard({ runId, onNotify }: FailureReplayCardProps) {
         if (token) headers.Authorization = `Bearer ${token}`;
         const res = await fetch(meta.imageUrl, { credentials: "same-origin", headers });
         if (!res.ok) {
-          throw new Error(`加载失败现场截图失败 (HTTP ${res.status})`);
+          throw new Error(translate("replay.imgLoadFailed", { status: res.status }));
         }
         const blob = await res.blob();
         if (cancelled) return;
@@ -155,7 +160,7 @@ export function FailureReplayCard({ runId, onNotify }: FailureReplayCardProps) {
     a.href = imageObjectUrl;
     a.download = `failure-${snapshot.runId}.${ext}`;
     a.click();
-    onNotify?.("已下载失败现场截图", { tone: "success", detail: a.download });
+    onNotify?.(t("replay.downloaded"), { tone: "success", detail: a.download });
   };
 
   const scaleUnit = useMemo(() => {
@@ -168,16 +173,11 @@ export function FailureReplayCard({ runId, onNotify }: FailureReplayCardProps) {
   }
 
   if (notFound) {
-    return (
-      <EmptyState
-        title="未采集到失败现场快照"
-        detail="演练模式（dry-run）、手动停止、历史早期任务或失败时设备已断连均不会生成现场截图。"
-      />
-    );
+    return <EmptyState title={t("replay.notFoundTitle")} detail={t("replay.notFoundDetail")} />;
   }
 
   if (error || !snapshot) {
-    return <EmptyState title="加载失败现场异常" detail={error ?? "无法读取该次运行的现场快照"} />;
+    return <EmptyState title={t("replay.errorTitle")} detail={error ?? t("replay.errorDefault")} />;
   }
 
   const selectedAction =
@@ -189,7 +189,7 @@ export function FailureReplayCard({ runId, onNotify }: FailureReplayCardProps) {
         <div className="pl-failure-error-banner">
           <AlertCircle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
           <div style={{ minWidth: 0, wordBreak: "break-word" }}>
-            <div style={{ fontWeight: 600, marginBottom: 2 }}>失败原因</div>
+            <div style={{ fontWeight: 600, marginBottom: 2 }}>{t("replay.failureReason")}</div>
             <div className="mono" style={{ fontSize: 12, opacity: 0.92 }}>
               {snapshot.errorMessage}
             </div>
@@ -203,21 +203,21 @@ export function FailureReplayCard({ runId, onNotify }: FailureReplayCardProps) {
             <Camera size={11} /> {snapshot.width}×{snapshot.height}
           </Badge>
           <Badge tone={actions.length > 0 ? "amber" : "neutral"}>
-            <Layers size={11} /> 失败前 {actions.length} 步操作
+            <Layers size={11} /> {t("replay.stepsBeforeFailure", { count: actions.length })}
           </Badge>
           <span className="muted tabular" style={{ fontSize: 12 }}>
-            采集于 {new Date(snapshot.capturedAt).toLocaleTimeString("zh-CN", { hour12: false })}
+            {t("replay.capturedAt", { time: formatTime(snapshot.capturedAt) })}
           </span>
         </div>
         <div className="pl-row" style={{ gap: 6 }}>
           {actions.length > 0 && (
             <Button size="sm" onClick={() => setShowOverlay((v) => !v)}>
               {showOverlay ? <EyeOff size={12} /> : <Eye size={12} />}
-              {showOverlay ? "隐藏轨迹" : "显示轨迹"}
+              {showOverlay ? t("replay.hideOverlay") : t("replay.showOverlay")}
             </Button>
           )}
           <Button size="sm" disabled={!imageObjectUrl} onClick={handleDownload}>
-            <Download size={12} /> 下载原图
+            <Download size={12} /> {t("replay.downloadOriginal")}
           </Button>
         </div>
       </div>
@@ -228,7 +228,7 @@ export function FailureReplayCard({ runId, onNotify }: FailureReplayCardProps) {
           <div className="pl-failure-media-wrap">
             <img
               src={imageObjectUrl}
-              alt="失败现场截图"
+              alt={t("replay.imgAlt")}
               className="pl-failure-img"
               draggable={false}
             />
@@ -236,9 +236,9 @@ export function FailureReplayCard({ runId, onNotify }: FailureReplayCardProps) {
               <svg
                 className="pl-failure-svg"
                 viewBox={`0 0 ${snapshot.width} ${snapshot.height}`}
-                aria-label="失败前操作轨迹叠加"
+                aria-label={t("replay.svgAria")}
               >
-                <title>失败前操作轨迹叠加</title>
+                <title>{t("replay.svgAria")}</title>
                 <defs>
                   <filter id={`${svgPrefix}-shadow`} x="-30%" y="-30%" width="160%" height="160%">
                     <feDropShadow
@@ -453,7 +453,7 @@ export function FailureReplayCard({ runId, onNotify }: FailureReplayCardProps) {
           </div>
         ) : (
           <div className="muted" style={{ padding: "48px 0", fontSize: 13 }}>
-            截图加载失败
+            {t("replay.imgFailedFallback")}
           </div>
         )}
       </div>
@@ -462,10 +462,10 @@ export function FailureReplayCard({ runId, onNotify }: FailureReplayCardProps) {
       {actions.length > 0 && (
         <div className="pl-failure-timeline">
           <div className="pl-between" style={{ marginBottom: 6 }}>
-            <strong style={{ fontSize: 12.5 }}>失败前动作序列（点击单步高亮）</strong>
+            <strong style={{ fontSize: 12.5 }}>{t("replay.timelineTitle")}</strong>
             {selectedStep !== null && (
               <Button size="sm" variant="ghost" onClick={() => setSelectedStep(null)}>
-                显示全部
+                {t("replay.showAll")}
               </Button>
             )}
           </div>
@@ -500,7 +500,7 @@ export function FailureReplayCard({ runId, onNotify }: FailureReplayCardProps) {
           </div>
           {selectedAction && (
             <div className="muted" style={{ fontSize: 11.5, marginTop: 6 }}>
-              提示：再次点击当前步骤或点「显示全部」恢复完整轨迹叠加。
+              {t("replay.selectedHint")}
             </div>
           )}
         </div>

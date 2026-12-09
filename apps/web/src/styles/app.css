@@ -3434,8 +3434,14 @@ button {
   position: relative;
   display: flex;
   flex-direction: column;
+  justify-content: center;
   flex: 1;
   min-height: 0;
+}
+
+.pl-device-stage-col > .pl-card > .pl-empty,
+.pl-monitor-stage-card > .pl-empty {
+  margin: auto 0;
 }
 
 .pl-drop-overlay {

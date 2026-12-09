@@ -57,6 +57,7 @@ import {
   api,
 } from "../lib/api/client.js";
 import type { FleetDeviceItem } from "../lib/api/types.js";
+import { type Locale, type TranslateFn, useI18n } from "../lib/i18n/index.js";
 import { formatPlatform, formatTriggerMode } from "../lib/labels.js";
 import {
   type RunScope,
@@ -71,29 +72,20 @@ import {
 type WorkbenchSection = "installed" | "dev";
 type ModeFilter = "all" | "queue" | "cooldown";
 
-const DEFAULT_SCRIPT_TEMPLATE = `import { defineScript } from "@pilot/script-sdk";
+function buildDefaultScriptTemplate(t: TranslateFn): string {
+  const logMsg = JSON.stringify(t("scripts.editor.defaultTemplateLog"));
+  return `import { defineScript } from "@pilot/script-sdk";
 
 export default defineScript({
   async run(ctx) {
     const size = await ctx.device.size();
     const app = await ctx.device.currentApp();
-    ctx.log.info("设备探测完成", { size, app });
+    ctx.log.info(${logMsg}, { size, app });
     return { status: "done", summary: \`\${app} (\${size.width}x\${size.height})\` };
   },
 });
 `;
-
-const DEFAULT_SCRIPT_TEMPLATE_JS = `import { defineScript } from "@pilot/script-sdk";
-
-export default defineScript({
-  async run(ctx) {
-    const size = await ctx.device.size();
-    const app = await ctx.device.currentApp();
-    ctx.log.info("设备探测完成", { size, app });
-    return { status: "done", summary: \`\${app} (\${size.width}x\${size.height})\` };
-  },
-});
-`;
+}
 
 function supportsDevicePlatform(
   platforms: ScriptPlatformItem[] | undefined,
@@ -103,16 +95,16 @@ function supportsDevicePlatform(
   return platforms.includes(device.platform);
 }
 
-function summarizePlatforms(platforms?: ScriptPlatformItem[]): string {
-  if (!platforms || platforms.length === 0) return "全平台";
+function summarizePlatforms(platforms: ScriptPlatformItem[] | undefined, allLabel: string): string {
+  if (!platforms || platforms.length === 0) return allLabel;
   return platforms.map((p) => formatPlatform(p)).join(" / ");
 }
 
-function formatInstalledAt(raw?: string | number): string | null {
+function formatInstalledAt(raw: string | number | undefined, locale: Locale): string | null {
   if (raw === undefined || raw === null || raw === "") return null;
   const date = new Date(raw);
   if (Number.isNaN(date.getTime())) return null;
-  return date.toLocaleString("zh-CN", { hour12: false });
+  return date.toLocaleString(locale, { hour12: false });
 }
 
 function safeExternalUrl(raw?: string): string | null {
@@ -128,65 +120,63 @@ function safeExternalUrl(raw?: string): string | null {
   return null;
 }
 
-const PERMISSION_OPTIONS: ReadonlyArray<{
-  id: string;
-  label: string;
-  desc: string;
-  riskLabel: string;
-  riskTone: "success" | "info" | "warn";
-}> = [
-  {
-    id: "device.read",
-    label: "读取设备与画面",
-    desc: "读取屏幕尺寸、前台应用、截图与控件树",
-    riskLabel: "常规",
-    riskTone: "success",
-  },
-  {
-    id: "ocr.read",
-    label: "文字与图标识别",
-    desc: "调用 OCR 与模板/视觉图标识别能力",
-    riskLabel: "常规",
-    riskTone: "success",
-  },
-  {
-    id: "device.input",
-    label: "模拟触控与输入",
-    desc: "执行点击、滑动、按键与文本输入操作",
-    riskLabel: "操作",
-    riskTone: "info",
-  },
-  {
-    id: "kv.rw",
-    label: "脚本私有存储",
-    desc: "读写该脚本隔离命名空间下的 KV 数据",
-    riskLabel: "常规",
-    riskTone: "success",
-  },
-  {
-    id: "notify.send",
-    label: "发送告警通知",
-    desc: "通过已配置的通知渠道推送消息",
-    riskLabel: "常规",
-    riskTone: "success",
-  },
-  {
-    id: "device.shell",
-    label: "设备 Shell 命令",
-    desc: "在设备上执行自定义 Shell 命令",
-    riskLabel: "敏感高风险",
-    riskTone: "warn",
-  },
-  {
-    id: "http.outbound",
-    label: "发起外部网络请求",
-    desc: "通过 ctx.http.fetch 访问外部 HTTP 服务",
-    riskLabel: "敏感高风险",
-    riskTone: "warn",
-  },
-];
-
 export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSection } = {}) {
+  const { t, locale } = useI18n();
+  const permissionOptions = useMemo(
+    () =>
+      [
+        {
+          id: "device.read",
+          label: t("scripts.perm.deviceRead.label"),
+          desc: t("scripts.perm.deviceRead.desc"),
+          riskLabel: t("scripts.perm.riskNormal"),
+          riskTone: "success" as const,
+        },
+        {
+          id: "ocr.read",
+          label: t("scripts.perm.ocrRead.label"),
+          desc: t("scripts.perm.ocrRead.desc"),
+          riskLabel: t("scripts.perm.riskNormal"),
+          riskTone: "success" as const,
+        },
+        {
+          id: "device.input",
+          label: t("scripts.perm.deviceInput.label"),
+          desc: t("scripts.perm.deviceInput.desc"),
+          riskLabel: t("scripts.perm.riskAction"),
+          riskTone: "info" as const,
+        },
+        {
+          id: "kv.rw",
+          label: t("scripts.perm.kvRw.label"),
+          desc: t("scripts.perm.kvRw.desc"),
+          riskLabel: t("scripts.perm.riskNormal"),
+          riskTone: "success" as const,
+        },
+        {
+          id: "notify.send",
+          label: t("scripts.perm.notifySend.label"),
+          desc: t("scripts.perm.notifySend.desc"),
+          riskLabel: t("scripts.perm.riskNormal"),
+          riskTone: "success" as const,
+        },
+        {
+          id: "device.shell",
+          label: t("scripts.perm.deviceShell.label"),
+          desc: t("scripts.perm.deviceShell.desc"),
+          riskLabel: t("scripts.perm.riskHigh"),
+          riskTone: "warn" as const,
+        },
+        {
+          id: "http.outbound",
+          label: t("scripts.perm.httpOutbound.label"),
+          desc: t("scripts.perm.httpOutbound.desc"),
+          riskLabel: t("scripts.perm.riskHigh"),
+          riskTone: "warn" as const,
+        },
+      ] as const,
+    [t],
+  );
   const {
     devices,
     activeDeviceId,
@@ -252,8 +242,8 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
   const [platforms, setPlatforms] = useState<ScriptPlatformItem[]>(["android"]);
   const [permissions, setPermissions] = useState<string[]>(["device.read", "ocr.read"]);
   const [entryPath, setEntryPath] = useState("index.ts");
-  const [editorFiles, setEditorFiles] = useState<ScriptEditorFile[]>([
-    { path: "index.ts", content: DEFAULT_SCRIPT_TEMPLATE },
+  const [editorFiles, setEditorFiles] = useState<ScriptEditorFile[]>(() => [
+    { path: "index.ts", content: buildDefaultScriptTemplate(t) },
   ]);
   const [activeFilePath, setActiveFilePath] = useState("index.ts");
   const [editorAssets, setEditorAssets] = useState<ScriptEditorAsset[]>([]);
@@ -276,7 +266,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
 
   // 按钮文案与禁用态：按 (脚本, 入口, 目标设备) 作用域查询真实运行态与排队态
   const runState = useCallback(
-    (scope: RunScope, baseLabel = "立即运行") => {
+    (scope: RunScope, baseLabel?: string) => {
       // 运行/排队实例按「脚本 + 入口」跨所有设备汇总：启动时的设备可能与当前 UI 选中不一致，
       // 停止/取消排队必须覆盖该入口的全部实例。
       const scopeRuns = findAllScriptRuns(activeRuns, scope.scriptId, scope.entryId);
@@ -296,13 +286,13 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
           runningCount,
           pending,
           deviceCount: Math.max(scope.deviceIds.length, runningCount),
-          baseLabel,
+          baseLabel: baseLabel ?? t("common.run"),
         }),
         stopLabel: stopButtonLabel(runningCount),
         cancelQueueLabel: cancelQueueButtonLabel({ queuedCount }),
       };
     },
-    [activeRuns, queuedRuns, isRunPending],
+    [activeRuns, queuedRuns, isRunPending, t],
   );
 
   const [stoppingKey, setStoppingKey] = useState<string | null>(null);
@@ -313,23 +303,35 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
       try {
         const { stopped, failed } = await stopScopeRuns(
           runIds,
-          isQueued ? "从待执行队列移出" : "用户取消脚本执行",
+          isQueued ? t("scripts.toast.stopReasonQueued") : t("scripts.toast.stopReasonUser"),
         );
         if (failed > 0) {
-          pushToast(isQueued ? "取消排队未全部成功" : "停止未全部成功", {
-            tone: "warn",
-            detail: `已处理 ${stopped} 个，失败 ${failed} 个：${displayName}`,
-          });
+          pushToast(
+            isQueued ? t("scripts.toast.cancelQueuePartial") : t("scripts.toast.stopPartial"),
+            {
+              tone: "warn",
+              detail: t("scripts.toast.stopPartialDetail", {
+                stopped,
+                failed,
+                name: displayName,
+              }),
+            },
+          );
         } else {
-          pushToast(isQueued ? `已取消排队「${displayName}」` : `已停止「${displayName}」`, {
-            tone: "info",
-          });
+          pushToast(
+            isQueued
+              ? t("scripts.toast.cancelledQueue", { name: displayName })
+              : t("scripts.toast.stopped", { name: displayName }),
+            {
+              tone: "info",
+            },
+          );
         }
       } finally {
         setStoppingKey(null);
       }
     },
-    [pushToast, stopScopeRuns],
+    [pushToast, stopScopeRuns, t],
   );
 
   const load = useCallback(async () => {
@@ -347,11 +349,11 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
         return next;
       });
     } catch (err) {
-      pushToast("加载脚本列表失败", { tone: "danger", detail: String(err) });
+      pushToast(t("scripts.toast.loadFailed"), { tone: "danger", detail: String(err) });
     } finally {
       setLoading(false);
     }
-  }, [pushToast]);
+  }, [pushToast, t]);
 
   useEffect(() => {
     void load();
@@ -473,7 +475,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
     const map = new Map<string, { groupName: string; pkg?: string; items: ScriptListItem[] }>();
     for (const sc of filteredScripts) {
       const key = sc.targetApp?.id ?? "_general";
-      const groupName = sc.targetApp?.name ?? "通用脚本";
+      const groupName = sc.targetApp?.name ?? t("scripts.page.generalGroup");
       const existing = map.get(key);
       if (existing) {
         existing.items.push(sc);
@@ -486,7 +488,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
       }
     }
     return Array.from(map.entries());
-  }, [filteredScripts]);
+  }, [filteredScripts, t]);
 
   const selectedSet = useMemo(() => new Set(selectedOrder), [selectedOrder]);
 
@@ -495,7 +497,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
       effectiveDevices.length === 0 ||
       effectiveDevices.some((dev) => supportsDevicePlatform(plats, dev));
     if (!selectedSet.has(targetId) && !hasCompatible) {
-      pushToast(`「${label}」不支持当前已选设备平台`, {
+      pushToast(t("scripts.toast.unsupportedPlatform", { label }), {
         tone: "danger",
       });
       return;
@@ -537,8 +539,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
     if (existing) {
       const resolvedEntry = existing.manifest.entry || "index.ts";
       const isJs = /\.(?:js|mjs)$/i.test(resolvedEntry);
-      const fallbackContent =
-        existing.sourceCode || (isJs ? DEFAULT_SCRIPT_TEMPLATE_JS : DEFAULT_SCRIPT_TEMPLATE);
+      const fallbackContent = existing.sourceCode || buildDefaultScriptTemplate(t);
       setEditingExisting(true);
       setScriptId(existing.scriptId);
       setScriptName(existing.name);
@@ -590,11 +591,11 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
       setEditingExisting(false);
       setLoadingEditorFiles(false);
       setScriptId(`custom.script_${Date.now().toString(36)}`);
-      setScriptName("自定义自动化脚本");
+      setScriptName(t("scripts.toast.newScriptDefaultName"));
       setVersion("1.0.0");
       setScriptLang("ts");
       setEntryPath("index.ts");
-      setEditorFiles([{ path: "index.ts", content: DEFAULT_SCRIPT_TEMPLATE }]);
+      setEditorFiles([{ path: "index.ts", content: buildDefaultScriptTemplate(t) }]);
       setActiveFilePath("index.ts");
       setEditorAssets([]);
       setDescription("");
@@ -625,13 +626,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
     setEditorFiles((prev) =>
       prev.map((f) => {
         if (f.path !== oldEntry) return f;
-        const nextContent =
-          f.content === DEFAULT_SCRIPT_TEMPLATE || f.content === DEFAULT_SCRIPT_TEMPLATE_JS
-            ? nextLang === "js"
-              ? DEFAULT_SCRIPT_TEMPLATE_JS
-              : DEFAULT_SCRIPT_TEMPLATE
-            : f.content;
-        return { path: finalEntry, content: nextContent };
+        return { path: finalEntry, content: f.content };
       }),
     );
     if (activeFilePath === oldEntry) {
@@ -645,22 +640,22 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
 
   const handleAddEditorFile = (rawPath: string): string | null => {
     const clean = rawPath.trim().replace(/\\/g, "/");
-    if (!clean) return "请输入文件名，例如 utils.ts";
+    if (!clean) return t("scripts.toast.errEmptyFile");
     if (
       clean.startsWith("/") ||
       clean.endsWith("/") ||
       clean.split("/").some((p) => !p || p === "." || p === "..")
     ) {
-      return "文件路径不合法，请使用相对路径";
+      return t("scripts.toast.errInvalidPath");
     }
     if (clean === "manifest.json" || clean === "bundle.mjs" || clean === ".pilot-install.json") {
-      return "该文件名为系统保留名称";
+      return t("scripts.toast.errReservedFile");
     }
     if (!/\.(?:ts|mts|cts|js|mjs|cjs|json|md|txt|ya?ml)$/i.test(clean)) {
-      return "仅支持 .ts / .js / .json / .md 等文本源码文件";
+      return t("scripts.toast.errUnsupportedExt");
     }
     if (editorFiles.some((f) => f.path === clean)) {
-      return `文件 ${clean} 已存在`;
+      return t("scripts.toast.errFileExists", { path: clean });
     }
     const defaultBody = /\.json$/i.test(clean) ? "{\n  \n}\n" : `// ${clean}\n`;
     setEditorFiles((prev) => [...prev, { path: clean, content: defaultBody }]);
@@ -688,7 +683,9 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
       setEditorError(null);
     } catch (err) {
       setEditorError(
-        `参数 Schema JSON 格式化失败：${err instanceof Error ? err.message : String(err)}`,
+        t("scripts.toast.errFormatParams", {
+          detail: err instanceof Error ? err.message : String(err),
+        }),
       );
     }
   };
@@ -697,7 +694,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
     setEditorError(null);
     const parsedTimeout = Number(timeoutMs.trim());
     if (!Number.isFinite(parsedTimeout) || parsedTimeout < 1000 || parsedTimeout > 3_600_000) {
-      setEditorError("超时时间必须是 1000 ~ 3600000 之间的毫秒数");
+      setEditorError(t("scripts.toast.errTimeoutRange"));
       return;
     }
 
@@ -707,13 +704,15 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
       try {
         const obj = JSON.parse(rawParams) as unknown;
         if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
-          setEditorError("运行参数 Schema 必须是 JSON 对象（例如包含 type 与 properties）");
+          setEditorError(t("scripts.toast.errParamsObject"));
           return;
         }
         parsedParams = obj as ScriptParamsSchema;
       } catch (err) {
         setEditorError(
-          `运行参数 Schema JSON 格式无效：${err instanceof Error ? err.message : String(err)}`,
+          t("scripts.toast.errParamsInvalid", {
+            detail: err instanceof Error ? err.message : String(err),
+          }),
         );
         return;
       }
@@ -769,7 +768,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
           effectiveDevices.find((d) => supportsDevicePlatform(platforms, d)) ??
           devices.find((d) => supportsDevicePlatform(platforms, d));
         if (!compatibleDevice) {
-          pushToast("脚本已保存，但当前没有兼容平台的设备可供演练", { tone: "warn" });
+          pushToast(t("scripts.toast.savedNoDryRunDevice"), { tone: "warn" });
           setEditorOpen(false);
           navigate("automation", "installed");
           await load();
@@ -781,7 +780,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
           dryRun: true,
           ...(dryParams ? { params: dryParams } : {}),
         });
-        pushToast(`已保存并启动演练「${cleanName}」`, {
+        pushToast(t("scripts.toast.savedAndDryRun", { name: cleanName }), {
           tone: "success",
           detail: compatibleDevice.name,
         });
@@ -794,14 +793,14 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
         return;
       }
 
-      pushToast("脚本已编译并保存", { tone: "success" });
+      pushToast(t("scripts.toast.saved"), { tone: "success" });
       setEditorOpen(false);
       navigate("automation", "installed");
       await load();
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       setEditorError(detail);
-      pushToast("脚本编译保存失败", { tone: "danger", detail });
+      pushToast(t("scripts.toast.saveFailed"), { tone: "danger", detail });
     } finally {
       setSavingEditor(false);
     }
@@ -816,12 +815,12 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
       a.download = filename;
       a.click();
       URL.revokeObjectURL(url);
-      pushToast(`已导出「${filename}」`, {
+      pushToast(t("scripts.toast.exportedZip", { filename }), {
         tone: "success",
-        detail: "已附带 manifest.json、源码与 pilot-script-sdk.d.ts",
+        detail: t("scripts.toast.exportedZipDetail"),
       });
     } catch (err) {
-      pushToast("导出 ZIP 工程失败", {
+      pushToast(t("scripts.toast.exportZipFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -875,14 +874,19 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
         }
       }
       if (succeeded.length === 0) {
-        pushToast("启动失败", { tone: "danger", detail: failed[0] ?? "无可用设备" });
+        pushToast(t("scripts.toast.startFailed"), {
+          tone: "danger",
+          detail: failed[0] ?? t("scripts.toast.noAvailableDevice"),
+        });
         return;
       }
       if (succeeded.length === 1 && targetDevices.length === 1) {
         const first = succeeded[0];
         const isQueued = first?.status === "queued";
         notifyRunStarted(
-          isQueued ? `已加入队列「${displayName}」` : `已启动「${displayName}」`,
+          isQueued
+            ? t("scripts.toast.queuedOne", { name: displayName })
+            : t("scripts.toast.startedOne", { name: displayName }),
           first?.runId,
           first?.dev.name,
           { status: first?.status, queuePosition: first?.queuePosition },
@@ -892,16 +896,20 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
         const startedCount = succeeded.length - queuedCount;
         const summaryTitle =
           queuedCount === 0
-            ? `已在 ${startedCount} 台设备启动「${displayName}」`
+            ? t("scripts.toast.startedMulti", { count: startedCount, name: displayName })
             : startedCount === 0
-              ? `已在 ${queuedCount} 台设备加入队列「${displayName}」`
-              : `「${displayName}」：${startedCount} 台已启动，${queuedCount} 台已加入队列`;
+              ? t("scripts.toast.queuedMulti", { count: queuedCount, name: displayName })
+              : t("scripts.toast.mixedMulti", {
+                  name: displayName,
+                  started: startedCount,
+                  queued: queuedCount,
+                });
         pushToast(summaryTitle, {
           tone: startedCount > 0 ? "success" : "info",
           detail:
             failed.length > 0
-              ? `跳过/失败: ${failed.join("；")}`
-              : succeeded.map((s) => s.dev.name).join("、"),
+              ? t("scripts.toast.skippedFailed", { detail: failed.join("; ") })
+              : succeeded.map((s) => s.dev.name).join(", "),
         });
       }
       await refreshStatus();
@@ -922,7 +930,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
       supportsDevicePlatform(targetPlats, dev),
     );
     if (effectiveDevices.length > 0 && compatibleDevices.length === 0) {
-      pushToast(`「${displayName}」不支持当前已选设备平台`, {
+      pushToast(t("scripts.toast.unsupportedPlatform", { label: displayName }), {
         tone: "danger",
       });
       return;
@@ -954,7 +962,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
       return;
     }
     if (compatibleDevices.length === 0) {
-      pushToast("请先添加并选择目标设备", { tone: "danger" });
+      pushToast(t("scripts.toast.selectTargetDevice"), { tone: "danger" });
       return;
     }
     void executeScriptOnDevices(compatibleDevices, sc.scriptId, displayName, {
@@ -986,7 +994,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
 
   const launchBatchQueue = async () => {
     if (effectiveDevices.length === 0) {
-      pushToast("请先选择至少一台目标设备", { tone: "danger" });
+      pushToast(t("scripts.toast.selectOneDevice"), { tone: "danger" });
       return;
     }
     if (selectedOrder.length === 0) return;
@@ -999,7 +1007,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
         }),
       );
       if (eligibleDevices.length === 0) {
-        pushToast("已选任务与当前目标设备平台均不兼容", { tone: "danger" });
+        pushToast(t("scripts.toast.batchIncompatible"), { tone: "danger" });
         return;
       }
       const results = await Promise.allSettled(
@@ -1010,7 +1018,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
               steps: selectedOrder.map((activityId) => ({ activityId })),
               dryRun: false,
               orderMode: batchOrderMode,
-              label: `批量队列 (${selectedOrder.length} 项)`,
+              label: t("scripts.batch.queueLabel", { count: selectedOrder.length }),
             })
             .then((res) => ({
               dev,
@@ -1033,7 +1041,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
       }
       if (okItems.length === 0) {
         const firstErr = results.find((r) => r.status === "rejected");
-        pushToast("启动批量队列失败", {
+        pushToast(t("scripts.toast.batchStartFailed"), {
           tone: "danger",
           detail: firstErr && firstErr.status === "rejected" ? String(firstErr.reason) : undefined,
         });
@@ -1044,8 +1052,8 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
         const isQueued = firstOk?.status === "queued";
         notifyRunStarted(
           isQueued
-            ? `批量队列 (${selectedOrder.length} 项) 已加入队列`
-            : `已开始批量执行 (${selectedOrder.length} 项)`,
+            ? t("scripts.toast.batchQueuedOne", { count: selectedOrder.length })
+            : t("scripts.toast.batchStartedOne", { count: selectedOrder.length }),
           firstOk?.runId,
           eligibleDevices[0]?.name,
           { status: firstOk?.status, queuePosition: firstOk?.queuePosition },
@@ -1055,18 +1063,27 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
         const startedCount = okItems.length - queuedCount;
         const title =
           queuedCount === 0
-            ? `已在 ${startedCount} 台设备启动批量队列 (${selectedOrder.length} 项)`
+            ? t("scripts.toast.batchStartedMulti", {
+                devices: startedCount,
+                tasks: selectedOrder.length,
+              })
             : startedCount === 0
-              ? `已在 ${queuedCount} 台设备加入批量队列 (${selectedOrder.length} 项)`
-              : `批量队列：${startedCount} 台已启动，${queuedCount} 台已加入队列`;
+              ? t("scripts.toast.batchQueuedMulti", {
+                  devices: queuedCount,
+                  tasks: selectedOrder.length,
+                })
+              : t("scripts.toast.batchMixedMulti", {
+                  started: startedCount,
+                  queued: queuedCount,
+                });
         pushToast(title, {
           tone: startedCount > 0 ? "success" : "info",
-          detail: eligibleDevices.map((d) => d.name).join("、"),
+          detail: eligibleDevices.map((d) => d.name).join(", "),
         });
       }
       await refreshStatus();
     } catch (err) {
-      pushToast("启动批量队列失败", {
+      pushToast(t("scripts.toast.batchStartFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -1077,7 +1094,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
 
   const launchPatrol = async () => {
     if (effectiveDevices.length === 0) {
-      pushToast("请先选择至少一台目标设备", { tone: "danger" });
+      pushToast(t("scripts.toast.selectOneDevice"), { tone: "danger" });
       return;
     }
     try {
@@ -1094,13 +1111,15 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
       const ok = results.filter((r) => r.status === "fulfilled");
       if (ok.length === 0) {
         const err = results[0];
-        throw new Error(err?.status === "rejected" ? String(err.reason) : "没有可执行巡检脚本");
+        throw new Error(
+          err?.status === "rejected" ? String(err.reason) : t("scripts.toast.noPatrolScript"),
+        );
       }
       if (ok.length === 1 && effectiveDevices.length === 1 && ok[0]?.status === "fulfilled") {
         const first = ok[0].value;
         const isQueued = first.status === "queued";
         notifyRunStarted(
-          isQueued ? "冷却任务巡检已加入队列" : "已启动冷却任务巡检",
+          isQueued ? t("scripts.toast.patrolQueuedOne") : t("scripts.toast.patrolStartedOne"),
           first.runId,
           first.dev.name,
           { status: first.status, queuePosition: first.queuePosition },
@@ -1112,16 +1131,19 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
         const startedCount = ok.length - queuedCount;
         pushToast(
           queuedCount === 0
-            ? `已在 ${startedCount} 台设备启动冷却任务巡检`
+            ? t("scripts.toast.patrolStartedMulti", { count: startedCount })
             : startedCount === 0
-              ? `已在 ${queuedCount} 台设备加入冷却巡检队列`
-              : `冷却巡检：${startedCount} 台已启动，${queuedCount} 台已加入队列`,
+              ? t("scripts.toast.patrolQueuedMulti", { count: queuedCount })
+              : t("scripts.toast.patrolMixedMulti", {
+                  started: startedCount,
+                  queued: queuedCount,
+                }),
           { tone: startedCount > 0 ? "success" : "info" },
         );
       }
       await refreshStatus();
     } catch (err) {
-      pushToast("触发巡检失败", {
+      pushToast(t("scripts.toast.patrolFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -1138,18 +1160,21 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
       const res = await api.installScriptZip(base64);
       pushToast(
         res.upgraded && res.previousVersion
-          ? `ZIP 升级成功：v${res.previousVersion} → v${res.item.version}`
-          : `已安装「${file.name}」`,
+          ? t("scripts.toast.zipUpgraded", {
+              prev: res.previousVersion,
+              next: res.item.version,
+            })
+          : t("scripts.toast.zipInstalled", { name: file.name }),
         {
           tone: "success",
           detail:
-            res.upgraded && res.previousVersion ? "已覆盖同 ID 脚本并保留开关状态" : undefined,
+            res.upgraded && res.previousVersion ? t("scripts.toast.zipUpgradedDetail") : undefined,
         },
       );
       navigate("automation", "installed");
       await load();
     } catch (err) {
-      pushToast("ZIP 安装失败", { tone: "danger", detail: String(err) });
+      pushToast(t("scripts.toast.zipInstallFailed"), { tone: "danger", detail: String(err) });
     }
   };
 
@@ -1163,34 +1188,32 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
       a.download = "pilot-script-sdk.d.ts";
       a.click();
       URL.revokeObjectURL(url);
-      pushToast("已下载 pilot-script-sdk.d.ts 类型声明", { tone: "success" });
+      pushToast(t("scripts.toast.dtsDownloaded"), { tone: "success" });
     } catch (err) {
-      pushToast("下载类型文件失败", { tone: "danger", detail: String(err) });
+      pushToast(t("scripts.toast.dtsDownloadFailed"), { tone: "danger", detail: String(err) });
     }
   };
 
   return (
     <>
       <PageHeader
-        title={section === "dev" ? "脚本开发与模板工具" : "自动化脚本库"}
+        title={section === "dev" ? t("scripts.page.titleDev") : t("scripts.page.titleInstalled")}
         subtitle={
-          section === "dev"
-            ? "安装官方示例模板、在线调试脚本并查阅 SDK 接口文档"
-            : "按应用管理自动化任务，支持单步运行、批量编排与定时保存"
+          section === "dev" ? t("scripts.page.subtitleDev") : t("scripts.page.subtitleInstalled")
         }
         actions={
           section === "installed" ? (
             <>
               {hasPatrolScripts && (
                 <Button onClick={() => void launchPatrol()}>
-                  <Compass size={14} /> 立即巡检
+                  <Compass size={14} /> {t("scripts.page.patrolNow")}
                 </Button>
               )}
               <Button onClick={() => navigate("automation", "market")}>
-                <Store size={14} /> 脚本市场
+                <Store size={14} /> {t("scripts.page.market")}
               </Button>
               <label className="pl-btn" style={{ cursor: "pointer" }}>
-                <Upload size={14} /> 上传 ZIP
+                <Upload size={14} /> {t("scripts.page.uploadZip")}
                 <input
                   type="file"
                   accept=".zip"
@@ -1202,12 +1225,12 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                 />
               </label>
               <Button variant="primary" onClick={() => openEditor()}>
-                <Plus size={14} /> 编写新脚本
+                <Plus size={14} /> {t("scripts.page.newScript")}
               </Button>
             </>
           ) : (
             <Button onClick={() => void downloadDts()}>
-              <FileCode2 size={14} /> 下载 SDK 类型
+              <FileCode2 size={14} /> {t("scripts.page.downloadDts")}
             </Button>
           )
         }
@@ -1222,29 +1245,32 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                   type="search"
                   className="pl-input"
                   style={{ maxWidth: 260, minWidth: 180 }}
-                  placeholder="搜索脚本名称、应用或关键词..."
+                  placeholder={t("scripts.page.searchPlaceholder")}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                 />
                 <SegmentedControl<ModeFilter>
-                  ariaLabel="脚本模式筛选"
+                  ariaLabel={t("scripts.page.modeFilterAria")}
                   value={modeFilter}
                   onChange={setModeFilter}
                   options={[
-                    { value: "all", label: `全部 (${scripts.length})` },
-                    { value: "queue", label: "队列/手动" },
-                    { value: "cooldown", label: "自动冷却" },
+                    { value: "all", label: t("scripts.page.filterAll", { count: scripts.length }) },
+                    { value: "queue", label: t("scripts.page.filterQueue") },
+                    { value: "cooldown", label: t("scripts.page.filterCooldown") },
                   ]}
                 />
               </div>
 
               <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
                 <span className="muted" style={{ fontSize: 12.5 }}>
-                  执行目标设备 ({effectiveDevices.length}/{devices.length}):
+                  {t("scripts.page.targetDevicesLabel", {
+                    selected: effectiveDevices.length,
+                    total: devices.length,
+                  })}
                 </span>
                 {devices.length === 0 ? (
                   <span className="muted" style={{ fontSize: 12.5 }}>
-                    暂无已登记设备
+                    {t("scripts.page.noRegisteredDevices")}
                   </span>
                 ) : (
                   <>
@@ -1259,7 +1285,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                     ))}
                     {devices.length > 1 && effectiveDeviceIds.length < devices.length && (
                       <FilterChip active={false} onClick={selectAllDevices}>
-                        全选
+                        {t("scripts.page.selectAll")}
                       </FilterChip>
                     )}
                   </>
@@ -1275,18 +1301,24 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
           ) : groupedScripts.length === 0 ? (
             <Card>
               <EmptyState
-                title={scripts.length === 0 ? "尚未安装任何脚本" : "没有匹配的脚本"}
+                title={
+                  scripts.length === 0
+                    ? t("scripts.page.emptyTitle")
+                    : t("scripts.page.emptyFilteredTitle")
+                }
                 detail={
                   scripts.length === 0
-                    ? "你可以从「脚本市场」订阅安装、上传脚本包 ZIP，或在「开发工具」安装官方示例模板。"
-                    : "尝试清空搜索词或切换任务模式筛选。"
+                    ? t("scripts.page.emptyDetail")
+                    : t("scripts.page.emptyFilteredDetail")
                 }
                 action={
                   scripts.length === 0 ? (
                     <div className="pl-row">
-                      <Button onClick={() => navigate("automation", "dev")}>浏览示例模板</Button>
+                      <Button onClick={() => navigate("automation", "dev")}>
+                        {t("scripts.page.browseTemplates")}
+                      </Button>
                       <Button variant="primary" onClick={() => navigate("automation", "market")}>
-                        前往脚本市场
+                        {t("scripts.page.goToMarket")}
                       </Button>
                     </div>
                   ) : undefined
@@ -1347,7 +1379,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                               {!isSuite && (
                                 <input
                                   type="checkbox"
-                                  aria-label={`选择 ${sc.name}`}
+                                  aria-label={t("scripts.card.selectAria", { name: sc.name })}
                                   checked={selectedSet.has(targetId)}
                                   disabled={
                                     !sc.enabled || (!compatible && !selectedSet.has(targetId))
@@ -1359,13 +1391,15 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                               )}
                               <strong style={{ fontSize: 15 }}>{sc.name}</strong>
                               <Badge tone="amber">v{sc.version}</Badge>
-                              <Badge tone="neutral">{summarizePlatforms(sc.platforms)}</Badge>
+                              <Badge tone="neutral">
+                                {summarizePlatforms(sc.platforms, t("scripts.page.allPlatforms"))}
+                              </Badge>
                               <Badge tone={modeMeta.tone}>{modeMeta.label}</Badge>
                               {boundCount > 0 ? (
                                 <button
                                   type="button"
                                   onClick={() => setDetailScriptId(sc.scriptId)}
-                                  title="点击调整后台自动巡检设备"
+                                  title={t("scripts.card.autoPatrolTitle")}
                                   style={{
                                     background: "none",
                                     border: "none",
@@ -1374,18 +1408,18 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                                   }}
                                 >
                                   <Badge tone="info">
-                                    自动巡检：
+                                    {t("scripts.card.autoPatrolPrefix")}
                                     {boundCount === 1
                                       ? (devices.find((d) => d.deviceId === sc.targetDevices?.[0])
                                           ?.name ?? sc.targetDevices?.[0])
-                                      : `${boundCount} 台设备`}
+                                      : t("scripts.card.deviceCount", { count: boundCount })}
                                   </Badge>
                                 </button>
                               ) : hasCooldownMode ? (
                                 <button
                                   type="button"
                                   onClick={() => setDetailScriptId(sc.scriptId)}
-                                  title="未勾选设备时不会自动巡检，点击去勾选"
+                                  title={t("scripts.card.autoPatrolDisabledTitle")}
                                   style={{
                                     background: "none",
                                     border: "none",
@@ -1393,7 +1427,9 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                                     cursor: "pointer",
                                   }}
                                 >
-                                  <Badge tone="neutral">未启用自动巡检</Badge>
+                                  <Badge tone="neutral">
+                                    {t("scripts.card.autoPatrolDisabled")}
+                                  </Badge>
                                 </button>
                               ) : null}
                               {!isSuite &&
@@ -1406,12 +1442,16 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                                   return (
                                     <Badge tone="info">
                                       {q.queuedCount > 1
-                                        ? `排队 ${q.queuedCount} 台`
-                                        : `队列 #${q.queuePosition ?? 1}`}
+                                        ? t("scripts.card.queuedMulti", { count: q.queuedCount })
+                                        : t("scripts.card.queuedPos", {
+                                            pos: q.queuePosition ?? 1,
+                                          })}
                                     </Badge>
                                   );
                                 })()}
-                              {!sc.enabled && <Badge tone="warn">已停用</Badge>}
+                              {!sc.enabled && (
+                                <Badge tone="warn">{t("scripts.card.disabled")}</Badge>
+                              )}
                             </div>
 
                             <div className="pl-row" style={{ flexWrap: "wrap" }}>
@@ -1439,7 +1479,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                                       return (
                                         <Button
                                           size="sm"
-                                          title="点击移出队列"
+                                          title={t("scripts.card.removeFromQueueTitle")}
                                           disabled={stoppingKey === key}
                                           onClick={() =>
                                             void stopRuns(key, st.queuedRunIds, sc.name, true)
@@ -1470,11 +1510,13 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                                     <Button
                                       size="sm"
                                       disabled={!sc.enabled || !compatible}
-                                      title="调整运行参数"
-                                      aria-label={`调整 ${sc.name} 参数`}
+                                      title={t("scripts.card.adjustParamsTitle")}
+                                      aria-label={t("scripts.card.adjustParamsAria", {
+                                        name: sc.name,
+                                      })}
                                       onClick={() => triggerScriptRun(sc, undefined, true)}
                                     >
-                                      <SlidersHorizontal size={12} /> 参数
+                                      <SlidersHorizontal size={12} /> {t("scripts.card.paramsBtn")}
                                     </Button>
                                   )}
                                 </>
@@ -1495,12 +1537,12 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                                     <ChevronRight size={13} />
                                   )}
                                   {expanded
-                                    ? `收起子任务 (${entries.length})`
-                                    : `子任务 (${entries.length})`}
+                                    ? t("scripts.card.collapseEntries", { count: entries.length })
+                                    : t("scripts.card.expandEntries", { count: entries.length })}
                                 </Button>
                               )}
                               <Button size="sm" onClick={() => setDetailScriptId(sc.scriptId)}>
-                                <Info size={12} /> 详情
+                                <Info size={12} /> {t("scripts.card.details")}
                               </Button>
                               <Button
                                 size="sm"
@@ -1509,20 +1551,20 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                                     .toggleScript(sc.scriptId, !sc.enabled)
                                     .then(() => load())
                                     .catch((err) =>
-                                      pushToast("切换脚本状态失败", {
+                                      pushToast(t("scripts.toast.toggleScriptFailed"), {
                                         tone: "danger",
                                         detail: err instanceof Error ? err.message : String(err),
                                       }),
                                     )
                                 }
                               >
-                                {sc.enabled ? "停用" : "启用"}
+                                {sc.enabled ? t("scripts.card.disable") : t("scripts.card.enable")}
                               </Button>
                               <Button
                                 size="sm"
                                 variant="danger"
-                                title="卸载脚本"
-                                aria-label={`卸载 ${sc.name}`}
+                                title={t("scripts.card.uninstallTitle")}
+                                aria-label={t("scripts.card.uninstallAria", { name: sc.name })}
                                 onClick={() => setConfirmDelete(sc)}
                               >
                                 <Trash2 size={12} />
@@ -1569,7 +1611,9 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                                       <label className="pl-entry-card-title">
                                         <input
                                           type="checkbox"
-                                          aria-label={`选择 ${entry.name}`}
+                                          aria-label={t("scripts.card.selectAria", {
+                                            name: entry.name,
+                                          })}
                                           checked={selectedSet.has(entryTargetId)}
                                           disabled={
                                             !sc.enabled ||
@@ -1591,8 +1635,12 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                                           <Badge tone="info" dot>
                                             <span className="tabular">
                                               {st.queuedCount > 1
-                                                ? `排队 ${st.queuedCount} 台`
-                                                : `队列 #${st.queuePosition ?? 1}`}
+                                                ? t("scripts.card.queuedMulti", {
+                                                    count: st.queuedCount,
+                                                  })
+                                                : t("scripts.card.queuedPos", {
+                                                    pos: st.queuePosition ?? 1,
+                                                  })}
                                             </span>
                                           </Badge>
                                         )}
@@ -1605,7 +1653,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                                       className="pl-entry-card-desc"
                                       title={entry.description || undefined}
                                     >
-                                      {entry.description || "暂无描述"}
+                                      {entry.description || t("scripts.card.noDescription")}
                                     </div>
                                     <div className="pl-entry-card-foot">
                                       <div className="pl-row" style={{ fontSize: 12, gap: 6 }}>
@@ -1613,15 +1661,19 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                                           checked={entry.enabled}
                                           ariaLabel={
                                             entry.enabled
-                                              ? `关闭 ${entry.name}`
-                                              : `开启 ${entry.name}`
+                                              ? t("scripts.card.disableEntryAria", {
+                                                  name: entry.name,
+                                                })
+                                              : t("scripts.card.enableEntryAria", {
+                                                  name: entry.name,
+                                                })
                                           }
                                           onChange={(next) =>
                                             void api
                                               .toggleScriptEntry(sc.scriptId, entry.id, next)
                                               .then(() => load())
                                               .catch((err) =>
-                                                pushToast("切换状态失败", {
+                                                pushToast(t("scripts.toast.toggleEntryFailed"), {
                                                   tone: "danger",
                                                   detail: String(err),
                                                 }),
@@ -1629,7 +1681,9 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                                           }
                                         />
                                         <span className="muted">
-                                          {entry.enabled ? "已开启" : "已关闭"}
+                                          {entry.enabled
+                                            ? t("scripts.card.entryEnabled")
+                                            : t("scripts.card.entryDisabled")}
                                         </span>
                                       </div>
                                       <div
@@ -1650,7 +1704,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                                         ) : st.queuedCount > 0 ? (
                                           <Button
                                             size="sm"
-                                            title="点击移出队列"
+                                            title={t("scripts.card.removeFromQueueTitle")}
                                             disabled={stoppingKey === key}
                                             onClick={() =>
                                               void stopRuns(key, st.queuedRunIds, displayName, true)
@@ -1681,11 +1735,14 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                                             disabled={
                                               !sc.enabled || !entry.enabled || !entryCompatible
                                             }
-                                            title="调整运行参数"
-                                            aria-label={`调整 ${entry.name} 参数`}
+                                            title={t("scripts.card.adjustParamsTitle")}
+                                            aria-label={t("scripts.card.adjustParamsAria", {
+                                              name: entry.name,
+                                            })}
                                             onClick={() => triggerScriptRun(sc, entry, true)}
                                           >
-                                            <SlidersHorizontal size={11} /> 参数
+                                            <SlidersHorizontal size={11} />{" "}
+                                            {t("scripts.card.paramsBtn")}
                                           </Button>
                                         )}
                                       </div>
@@ -1705,24 +1762,26 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
           )}
 
           {selectedOrder.length > 0 && (
-            <aside className="pl-batch-bar" aria-label="批量编排动作栏">
+            <aside className="pl-batch-bar" aria-label={t("scripts.batch.aria")}>
               <div className="pl-between" style={{ flexWrap: "wrap", gap: 8 }}>
                 <div className="pl-row" style={{ flexWrap: "wrap" }}>
-                  <strong>已选 {selectedOrder.length} 项任务</strong>
+                  <strong>
+                    {t("scripts.batch.selectedCount", { count: selectedOrder.length })}
+                  </strong>
                   <select
                     className="pl-select"
                     style={{ width: "auto", minHeight: 34, padding: "4px 8px", fontSize: 12.5 }}
                     value={batchOrderMode}
                     onChange={(e) => setBatchOrderMode(e.target.value as "fixed" | "random")}
                   >
-                    <option value="fixed">按顺序执行</option>
-                    <option value="random">随机打乱执行</option>
+                    <option value="fixed">{t("scripts.batch.orderFixed")}</option>
+                    <option value="random">{t("scripts.batch.orderRandom")}</option>
                   </select>
                 </div>
 
                 <div className="pl-row" style={{ flexWrap: "wrap" }}>
                   <Button size="sm" onClick={() => setSelectedOrder([])}>
-                    清空选择
+                    {t("scripts.batch.clearSelection")}
                   </Button>
                   <Button
                     size="sm"
@@ -1733,7 +1792,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                       )
                     }
                   >
-                    <CalendarPlus size={13} /> 存为定时计划
+                    <CalendarPlus size={13} /> {t("scripts.batch.saveAsSchedule")}
                   </Button>
                   <Button
                     size="sm"
@@ -1741,7 +1800,8 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                     disabled={effectiveDevices.length === 0 || batchRunning}
                     onClick={() => void launchBatchQueue()}
                   >
-                    <Play size={13} /> {batchRunning ? "启动中..." : "立即批量执行"}
+                    <Play size={13} />{" "}
+                    {batchRunning ? t("scripts.batch.starting") : t("scripts.batch.runNow")}
                   </Button>
                 </div>
               </div>
@@ -1761,60 +1821,87 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
 
       {section === "dev" && (
         <>
-          <Card title="入门示例模板（一键安装到脚本库）">
+          <Card title={t("scripts.dev.templatesCardTitle")}>
             <div className="pl-grid pl-grid-2" style={{ alignItems: "stretch" }}>
-              {templates.map((tpl) => (
-                <div
-                  key={tpl.id}
-                  style={{
-                    padding: 12,
-                    borderRadius: 10,
-                    background: "var(--bg-elevated)",
-                    border: "1px solid var(--border-subtle)",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 8,
-                    height: "100%",
-                  }}
-                >
-                  <div className="pl-between">
-                    <strong>{tpl.manifest.name}</strong>
-                    <Badge tone="amber">v{tpl.manifest.version}</Badge>
-                  </div>
-                  <div className="secondary" style={{ fontSize: 12.5, flex: 1 }}>
-                    {tpl.manifest.description ?? tpl.id}
-                  </div>
+              {templates.map((tpl) => {
+                const tplName =
+                  tpl.id === "hello-device"
+                    ? t("scripts.dev.tpl.helloDevice.name")
+                    : tpl.id === "ocr-find-and-tap"
+                      ? t("scripts.dev.tpl.ocrFindAndTap.name")
+                      : tpl.id === "feed-browse-loop"
+                        ? t("scripts.dev.tpl.feedBrowseLoop.name")
+                        : tpl.id === "scheduled-notify-check"
+                          ? t("scripts.dev.tpl.scheduledNotifyCheck.name")
+                          : tpl.manifest.name;
+                const tplDesc =
+                  tpl.id === "hello-device"
+                    ? t("scripts.dev.tpl.helloDevice.desc")
+                    : tpl.id === "ocr-find-and-tap"
+                      ? t("scripts.dev.tpl.ocrFindAndTap.desc")
+                      : tpl.id === "feed-browse-loop"
+                        ? t("scripts.dev.tpl.feedBrowseLoop.desc")
+                        : tpl.id === "scheduled-notify-check"
+                          ? t("scripts.dev.tpl.scheduledNotifyCheck.desc")
+                          : (tpl.manifest.description ?? tpl.id);
+                return (
                   <div
-                    className="pl-between"
-                    style={{ marginTop: "auto", gap: 8, flexWrap: "wrap", alignItems: "center" }}
+                    key={tpl.id}
+                    style={{
+                      padding: 12,
+                      borderRadius: 10,
+                      background: "var(--bg-elevated)",
+                      border: "1px solid var(--border-subtle)",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 8,
+                      height: "100%",
+                    }}
                   >
-                    <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
-                      {tpl.manifest.permissions.map((p) => (
-                        <Badge key={p} tone="neutral">
-                          {p}
-                        </Badge>
-                      ))}
+                    <div className="pl-between">
+                      <strong>{tplName}</strong>
+                      <Badge tone="amber">v{tpl.manifest.version}</Badge>
                     </div>
-                    <Button
-                      size="sm"
-                      onClick={() =>
-                        void api
-                          .installTemplate(tpl.id)
-                          .then(() => {
-                            pushToast(`已安装模板「${tpl.manifest.name}」`, { tone: "success" });
-                            navigate("automation", "installed");
-                            return load();
-                          })
-                          .catch((e) =>
-                            pushToast("模板安装失败", { tone: "danger", detail: String(e) }),
-                          )
-                      }
+                    <div className="secondary" style={{ fontSize: 12.5, flex: 1 }}>
+                      {tplDesc}
+                    </div>
+                    <div
+                      className="pl-between"
+                      style={{ marginTop: "auto", gap: 8, flexWrap: "wrap", alignItems: "center" }}
                     >
-                      <Download size={12} /> 安装模板
-                    </Button>
+                      <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
+                        {tpl.manifest.permissions.map((p) => (
+                          <Badge key={p} tone="neutral">
+                            {p}
+                          </Badge>
+                        ))}
+                      </div>
+                      <Button
+                        size="sm"
+                        onClick={() =>
+                          void api
+                            .installTemplate(tpl.id)
+                            .then(() => {
+                              pushToast(t("scripts.dev.templateInstalled", { name: tplName }), {
+                                tone: "success",
+                              });
+                              navigate("automation", "installed");
+                              return load();
+                            })
+                            .catch((e) =>
+                              pushToast(t("scripts.dev.templateInstallFailed"), {
+                                tone: "danger",
+                                detail: String(e),
+                              }),
+                            )
+                        }
+                      >
+                        <Download size={12} /> {t("scripts.dev.installTemplate")}
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </Card>
 
@@ -1828,7 +1915,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
       {/* 脚本详情与版本管理抽屉 */}
       <Drawer
         open={Boolean(detailScript)}
-        title={`脚本详情 · ${detailScript?.name ?? ""}`}
+        title={t("scripts.detail.title", { name: detailScript?.name ?? "" })}
         onClose={() => setDetailScriptId(null)}
       >
         {detailScript && (
@@ -1836,7 +1923,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
             <div className="pl-grid pl-grid-2">
               <div style={{ padding: 10, borderRadius: 8, background: "var(--bg-elevated)" }}>
                 <div className="muted" style={{ fontSize: 12 }}>
-                  脚本 ID
+                  {t("scripts.detail.scriptId")}
                 </div>
                 <div className="mono" style={{ fontSize: 12.5, wordBreak: "break-all" }}>
                   {detailScript.scriptId}
@@ -1844,7 +1931,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
               </div>
               <div style={{ padding: 10, borderRadius: 8, background: "var(--bg-elevated)" }}>
                 <div className="muted" style={{ fontSize: 12 }}>
-                  版本与作者
+                  {t("scripts.detail.versionAndAuthor")}
                 </div>
                 <div className="pl-row" style={{ fontSize: 12.5, gap: 6, flexWrap: "wrap" }}>
                   <span>v{detailScript.version}</span>
@@ -1887,7 +1974,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                           gap: 3,
                         }}
                       >
-                        查看源码
+                        {t("scripts.detail.viewSource")}
                         <ExternalLink size={11} aria-hidden="true" />
                       </a>
                     </>
@@ -1904,7 +1991,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
 
             <div>
               <div className="pl-label" style={{ marginBottom: 6 }}>
-                所需设备权限
+                {t("scripts.detail.permissions")}
               </div>
               <div className="pl-row" style={{ flexWrap: "wrap" }}>
                 {(detailScript.permissions ?? detailScript.manifest.permissions).map((p) => (
@@ -1915,7 +2002,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
 
             <div>
               <div className="pl-label" style={{ marginBottom: 6 }}>
-                后台自动巡检设备
+                {t("scripts.detail.patrolDevices")}
               </div>
               <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
                 {devices
@@ -1936,14 +2023,17 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                             .then(() => {
                               pushToast(
                                 next.length > 0
-                                  ? `已开启自动巡检 (${next.length} 台设备)`
-                                  : "已关闭后台自动巡检（未勾选任何设备）",
+                                  ? t("scripts.toast.patrolBound", { count: next.length })
+                                  : t("scripts.toast.patrolUnbound"),
                                 { tone: "info" },
                               );
                               return load();
                             })
                             .catch((e) =>
-                              pushToast("保存绑定失败", { tone: "danger", detail: String(e) }),
+                              pushToast(t("scripts.toast.saveBindingFailed"), {
+                                tone: "danger",
+                                detail: String(e),
+                              }),
                             );
                         }}
                       >
@@ -1953,7 +2043,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                   })}
               </div>
               <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>
-                仅对勾选的设备自动触发后台冷却巡检；全部不选时不会后台自动执行（仅支持手动运行）。
+                {t("scripts.detail.patrolHint")}
               </div>
             </div>
 
@@ -1961,8 +2051,10 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
               <div className="pl-between" style={{ marginBottom: 6 }}>
                 <span className="pl-label">
                   <span className="pl-row">
-                    <History size={13} /> 安装版本与回滚 ({detailScript.versions?.length ?? 1}
-                    ，自动保留最近 3 个)
+                    <History size={13} />{" "}
+                    {t("scripts.detail.versionsHeader", {
+                      count: detailScript.versions?.length ?? 1,
+                    })}
                   </span>
                 </span>
                 {(detailScript.versions?.filter((v) => !v.isActive).length ?? 0) > 0 && (
@@ -1971,7 +2063,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                     variant="ghost"
                     onClick={() => setConfirmPruneVersions(detailScript)}
                   >
-                    <Trash2 size={12} /> 清理全部旧版本
+                    <Trash2 size={12} /> {t("scripts.detail.pruneOldVersions")}
                   </Button>
                 )}
               </div>
@@ -1985,10 +2077,12 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                     >
                       <div>
                         <strong className="mono">v{v.version}</strong>{" "}
-                        {v.isActive && <Badge tone="success">当前激活</Badge>}
+                        {v.isActive && (
+                          <Badge tone="success">{t("scripts.detail.activeVersion")}</Badge>
+                        )}
                         <div className="muted mono" style={{ fontSize: 11 }}>
-                          {formatInstalledAt(v.installedAt)
-                            ? `${formatInstalledAt(v.installedAt)} · ${v.packageSha256.slice(0, 16)}…`
+                          {formatInstalledAt(v.installedAt, locale)
+                            ? `${formatInstalledAt(v.installedAt, locale)} · ${v.packageSha256.slice(0, 16)}…`
                             : `${v.packageSha256.slice(0, 16)}…`}
                         </div>
                       </div>
@@ -2000,20 +2094,27 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                               void api
                                 .rollbackScript(detailScript.scriptId, v.version)
                                 .then(() => {
-                                  pushToast(`已回滚至 v${v.version}`, { tone: "success" });
+                                  pushToast(t("scripts.toast.rolledBack", { version: v.version }), {
+                                    tone: "success",
+                                  });
                                   return load();
                                 })
                                 .catch((e) =>
-                                  pushToast("回滚失败", { tone: "danger", detail: String(e) }),
+                                  pushToast(t("scripts.toast.rollbackFailed"), {
+                                    tone: "danger",
+                                    detail: String(e),
+                                  }),
                                 )
                             }
                           >
-                            <RotateCcw size={12} /> 切换到此版本
+                            <RotateCcw size={12} /> {t("scripts.detail.switchVersion")}
                           </Button>
                           <Button
                             size="sm"
                             variant="danger"
-                            aria-label={`删除历史版本 v${v.version}`}
+                            aria-label={t("scripts.detail.deleteVersionAria", {
+                              version: v.version,
+                            })}
                             onClick={() =>
                               setConfirmDeleteVersion({
                                 scriptId: detailScript.scriptId,
@@ -2031,7 +2132,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                 </div>
               ) : (
                 <div className="muted" style={{ fontSize: 12.5 }}>
-                  暂无历史版本记录
+                  {t("scripts.detail.noVersionHistory")}
                 </div>
               )}
             </div>
@@ -2053,14 +2154,14 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                     openEditor(target);
                   }}
                 >
-                  <FileCode2 size={12} /> 编辑源码
+                  <FileCode2 size={12} /> {t("scripts.detail.editSource")}
                 </Button>
                 <Button size="sm" onClick={() => void exportScriptProject(detailScript)}>
-                  <Download size={12} /> 导出 ZIP 工程
+                  <Download size={12} /> {t("scripts.detail.exportZip")}
                 </Button>
               </div>
               <Button size="sm" variant="danger" onClick={() => setConfirmDelete(detailScript)}>
-                <Trash2 size={12} /> 卸载脚本
+                <Trash2 size={12} /> {t("scripts.detail.uninstall")}
               </Button>
             </div>
           </div>
@@ -2069,60 +2170,84 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
 
       <ConfirmDialog
         open={Boolean(confirmDelete)}
-        title="确认卸载脚本？"
-        message={`将删除脚本「${confirmDelete?.name ?? ""}」及其已安装版本。`}
+        title={t("scripts.confirm.deleteTitle")}
+        message={t("scripts.confirm.deleteMessage", { name: confirmDelete?.name ?? "" })}
         danger
-        confirmLabel="卸载"
+        confirmLabel={t("scripts.confirm.deleteConfirm")}
         onConfirm={() => {
           if (!confirmDelete) return;
           void api
             .deleteScript(confirmDelete.scriptId)
             .then(() => {
-              pushToast("已卸载脚本", { tone: "info" });
+              pushToast(t("scripts.toast.uninstalled"), { tone: "info" });
               setDetailScriptId(null);
               return load();
             })
-            .catch((e) => pushToast("卸载失败", { tone: "danger", detail: String(e) }));
+            .catch((e) =>
+              pushToast(t("scripts.toast.uninstallFailed"), {
+                tone: "danger",
+                detail: String(e),
+              }),
+            );
         }}
         onClose={() => setConfirmDelete(null)}
       />
 
       <ConfirmDialog
         open={Boolean(confirmDeleteVersion)}
-        title={`删除历史版本 v${confirmDeleteVersion?.version ?? ""}？`}
-        message={`将从磁盘与数据库中移除「${confirmDeleteVersion?.scriptName ?? ""}」的历史版本 v${confirmDeleteVersion?.version ?? ""}，当前激活版本不受影响。`}
+        title={t("scripts.confirm.deleteVersionTitle", {
+          version: confirmDeleteVersion?.version ?? "",
+        })}
+        message={t("scripts.confirm.deleteVersionMessage", {
+          name: confirmDeleteVersion?.scriptName ?? "",
+          version: confirmDeleteVersion?.version ?? "",
+        })}
         danger
-        confirmLabel="确认删除"
+        confirmLabel={t("scripts.confirm.deleteVersionConfirm")}
         onConfirm={() => {
           const target = confirmDeleteVersion;
           if (!target) return;
           void api
             .deleteScriptVersion(target.scriptId, target.version)
             .then(() => {
-              pushToast(`已删除历史版本 v${target.version}`, { tone: "info" });
+              pushToast(t("scripts.toast.deletedVersion", { version: target.version }), {
+                tone: "info",
+              });
               return load();
             })
-            .catch((e) => pushToast("删除旧版本失败", { tone: "danger", detail: String(e) }));
+            .catch((e) =>
+              pushToast(t("scripts.toast.deleteVersionFailed"), {
+                tone: "danger",
+                detail: String(e),
+              }),
+            );
         }}
         onClose={() => setConfirmDeleteVersion(null)}
       />
 
       <ConfirmDialog
         open={Boolean(confirmPruneVersions)}
-        title={`清理「${confirmPruneVersions?.name ?? ""}」全部旧版本？`}
-        message="仅保留当前激活版本，其余历史版本将被移除且无法回滚。"
+        title={t("scripts.confirm.pruneTitle", { name: confirmPruneVersions?.name ?? "" })}
+        message={t("scripts.confirm.pruneMessage")}
         danger
-        confirmLabel="确认清理"
+        confirmLabel={t("scripts.confirm.pruneConfirm")}
         onConfirm={() => {
           const target = confirmPruneVersions;
           if (!target) return;
           void api
             .pruneScriptVersions(target.scriptId)
             .then((res) => {
-              pushToast(`已清理 ${res.removedVersions.length} 个历史版本`, { tone: "info" });
+              pushToast(t("scripts.toast.prunedVersions", { count: res.removedVersions.length }), {
+                tone: "info",
+              });
               return load();
             })
-            .catch((e) => pushToast("清理旧版本失败", { tone: "danger", detail: String(e) }));
+            .catch((e) =>
+              pushToast(t("scripts.toast.pruneVersionsFailed"), {
+                tone: "danger",
+                detail: String(e),
+              }),
+            );
         }}
         onClose={() => setConfirmPruneVersions(null)}
       />
@@ -2174,7 +2299,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
         onPlatformsChange={setPlatforms}
         permissions={permissions}
         onPermissionsChange={setPermissions}
-        permissionOptions={PERMISSION_OPTIONS}
+        permissionOptions={permissionOptions}
         paramsJson={paramsJson}
         onParamsJsonChange={setParamsJson}
         onFormatParamsJson={handleFormatParamsJson}
@@ -2183,7 +2308,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
 
       <Modal
         open={Boolean(paramRunModal)}
-        title={`配置参数并运行 · ${paramRunModal?.displayName ?? ""}`}
+        title={t("scripts.paramModal.title", { name: paramRunModal?.displayName ?? "" })}
         onClose={() => setParamRunModal(null)}
         footer={
           <>
@@ -2192,20 +2317,20 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                 <Button
                   onClick={() => setParamRunValues(buildDefaultScriptParams(paramRunModal.schema))}
                 >
-                  恢复默认
+                  {t("scripts.paramModal.resetDefault")}
                 </Button>
                 <Button
                   onClick={() => {
                     saveScriptParams(paramRunModal.storageKey, paramRunValues);
-                    pushToast("运行参数已保存", { tone: "success" });
+                    pushToast(t("scripts.paramModal.savedToast"), { tone: "success" });
                     setParamRunModal(null);
                   }}
                 >
-                  仅保存参数
+                  {t("scripts.paramModal.saveOnly")}
                 </Button>
               </>
             )}
-            <Button onClick={() => setParamRunModal(null)}>取消</Button>
+            <Button onClick={() => setParamRunModal(null)}>{t("common.cancel")}</Button>
             {(() => {
               const st = runState(
                 {
@@ -2214,8 +2339,8 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                   deviceIds: paramRunDeviceIds,
                 },
                 paramRunDeviceIds.length > 1
-                  ? `立即运行 (${paramRunDeviceIds.length} 台)`
-                  : "立即运行",
+                  ? t("scripts.paramModal.runMultiLabel", { count: paramRunDeviceIds.length })
+                  : undefined,
               );
               const key = `modal:${paramRunModal?.scriptId ?? ""}:${paramRunModal?.entryId ?? ""}`;
               if (st.runningCount > 0 && paramRunModal) {
@@ -2232,13 +2357,13 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
               if (st.queuedCount > 0 && paramRunModal) {
                 return (
                   <Button
-                    title="点击移出队列"
+                    title={t("scripts.card.removeFromQueueTitle")}
                     disabled={stoppingKey === key}
                     onClick={() =>
                       void stopRuns(key, st.queuedRunIds, paramRunModal.displayName, true)
                     }
                   >
-                    <X size={13} /> 取消排队
+                    <X size={13} /> {t("scripts.paramModal.cancelQueue")}
                   </Button>
                 );
               }
@@ -2248,7 +2373,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                   disabled={paramRunDeviceIds.length === 0 || paramRunning || st.busy}
                   onClick={() => void confirmParameterizedRun()}
                 >
-                  <Play size={13} /> {paramRunning ? "启动中..." : st.label}
+                  <Play size={13} /> {paramRunning ? t("scripts.batch.starting") : st.label}
                 </Button>
               );
             })()}
@@ -2258,7 +2383,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
         {paramRunModal && (
           <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
             <div className="pl-field">
-              <span className="pl-label">执行目标设备（可多选，仅本次手动运行生效）</span>
+              <span className="pl-label">{t("scripts.paramModal.targetDevicesLabel")}</span>
               {(() => {
                 const eligible = devices.filter((d) =>
                   supportsDevicePlatform(paramRunModal.platforms, d),
@@ -2266,7 +2391,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                 if (eligible.length === 0) {
                   return (
                     <span className="muted" style={{ fontSize: 12.5 }}>
-                      暂无兼容该脚本平台的已登记设备
+                      {t("scripts.paramModal.noCompatibleDevices")}
                     </span>
                   );
                 }
@@ -2295,7 +2420,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                         active={false}
                         onClick={() => setParamRunDeviceIds(eligible.map((d) => d.deviceId))}
                       >
-                        全选
+                        {t("scripts.page.selectAll")}
                       </FilterChip>
                     )}
                   </div>

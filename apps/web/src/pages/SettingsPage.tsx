@@ -40,6 +40,12 @@ import type {
   OcrTestResult,
   WebhookItem,
 } from "../lib/api/types.js";
+import {
+  type LocalePreference,
+  type StaticMessageKey,
+  translate,
+  useI18n,
+} from "../lib/i18n/index.js";
 import { type ThemePreference, useAppStore } from "../lib/store.js";
 
 export type SettingsSection =
@@ -66,7 +72,7 @@ let ocrTestSampleBase64: string | null = null;
 async function loadOcrTestSample(): Promise<string> {
   if (ocrTestSampleBase64) return ocrTestSampleBase64;
   const res = await fetch(OCR_TEST_SAMPLE_URL);
-  if (!res.ok) throw new Error(`内置测试图不可用（HTTP ${res.status}）`);
+  if (!res.ok) throw new Error(translate("settings.ocrSampleUnavailable", { status: res.status }));
   const bytes = new Uint8Array(await res.arrayBuffer());
   let binary = "";
   const chunk = 0x8000;
@@ -112,59 +118,67 @@ function serializeServerConfig(
 }
 
 const SETTINGS_NAV_GROUPS: ReadonlyArray<{
-  label: string;
-  items: ReadonlyArray<{ id: SettingsSection; label: string; icon: typeof SlidersHorizontal }>;
+  labelKey: StaticMessageKey;
+  items: ReadonlyArray<{
+    id: SettingsSection;
+    labelKey: StaticMessageKey;
+    icon: typeof SlidersHorizontal;
+  }>;
 }> = [
   {
-    label: "常规",
-    items: [{ id: "general", label: "外观与体验", icon: SlidersHorizontal }],
+    labelKey: "settings.group.general",
+    items: [{ id: "general", labelKey: "settings.section.general.label", icon: SlidersHorizontal }],
   },
   {
-    label: "设备与能力",
+    labelKey: "settings.group.capabilities",
     items: [
-      { id: "casting", label: "设备投屏", icon: Monitor },
-      { id: "recognition", label: "识别与模型", icon: ScanText },
-      { id: "notifications", label: "消息通知", icon: Bell },
+      { id: "casting", labelKey: "settings.section.casting.label", icon: Monitor },
+      { id: "recognition", labelKey: "settings.section.recognition.label", icon: ScanText },
+      { id: "notifications", labelKey: "settings.section.notifications.label", icon: Bell },
     ],
   },
   {
-    label: "系统与运维",
+    labelKey: "settings.group.system",
     items: [
-      { id: "runtime", label: "运行与数据", icon: Cpu },
-      { id: "security", label: "安全与组件", icon: ShieldCheck },
+      { id: "runtime", labelKey: "settings.section.runtime.label", icon: Cpu },
+      { id: "security", labelKey: "settings.section.security.label", icon: ShieldCheck },
     ],
   },
 ];
 
-const SECTION_META: Record<SettingsSection, { title: string; subtitle: string }> = {
+const SECTION_META: Record<
+  SettingsSection,
+  { titleKey: StaticMessageKey; subtitleKey: StaticMessageKey }
+> = {
   general: {
-    title: "外观与体验",
-    subtitle: "配置控制台主题、实时监视交互与后台冷却自动调度",
+    titleKey: "settings.section.general.title",
+    subtitleKey: "settings.section.general.subtitle",
   },
   casting: {
-    title: "设备投屏",
-    subtitle: "管理 Android Scrcpy 实时流、物理屏看护与 iOS Swipt 投屏解锁策略",
+    titleKey: "settings.section.casting.title",
+    subtitleKey: "settings.section.casting.subtitle",
   },
   recognition: {
-    title: "识别与模型",
-    subtitle: "配置跨平台文字识别 (OCR) 后端与本地端侧视觉图标模型 (ONNX)",
+    titleKey: "settings.section.recognition.title",
+    subtitleKey: "settings.section.recognition.subtitle",
   },
   notifications: {
-    title: "消息通知",
-    subtitle: "管理告警推送渠道、事件路由规则与投递历史",
+    titleKey: "settings.section.notifications.title",
+    subtitleKey: "settings.section.notifications.subtitle",
   },
   runtime: {
-    title: "运行与数据",
-    subtitle: "设置历史日志自动清理、画面停滞看门狗与脚本调用安全配额",
+    titleKey: "settings.section.runtime.title",
+    subtitleKey: "settings.section.runtime.subtitle",
   },
   security: {
-    title: "安全与组件",
-    subtitle: "管理管理员登录密码、API 访问令牌、Webhook 外部触发及端侧核心组件校验",
+    titleKey: "settings.section.security.title",
+    subtitleKey: "settings.section.security.subtitle",
   },
 };
 
 function WebhookSettingsCard() {
   const { pushToast } = useAppStore();
+  const { t, formatDateTime } = useI18n();
   const [items, setItems] = useState<WebhookItem[]>([]);
   const [scripts, setScripts] = useState<ScriptListItem[]>([]);
   const [schedules, setSchedules] = useState<ScheduleWindow[]>([]);
@@ -191,14 +205,14 @@ function WebhookSettingsCard() {
       setSchedules(schRes.items);
       setDevices(devRes.items);
     } catch (err) {
-      pushToast("加载 Webhook 列表失败", {
+      pushToast(t("settings.webhook.loadFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
     } finally {
       setLoading(false);
     }
-  }, [pushToast]);
+  }, [pushToast, t]);
 
   useEffect(() => {
     void loadAll();
@@ -229,7 +243,7 @@ function WebhookSettingsCard() {
 
   const handleCreate = async () => {
     if (!name.trim() || !targetId || !deviceId) {
-      pushToast("请填写名称并选择触发目标与执行设备", { tone: "warn" });
+      pushToast(t("settings.webhook.requiredWarn"), { tone: "warn" });
       return;
     }
     setCreating(true);
@@ -243,10 +257,10 @@ function WebhookSettingsCard() {
       });
       setName("");
       setShowForm(false);
-      pushToast("Webhook 触发器已创建", { tone: "success" });
+      pushToast(t("settings.webhook.created"), { tone: "success" });
       await loadAll();
     } catch (err) {
-      pushToast("创建 Webhook 失败", {
+      pushToast(t("settings.webhook.createFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -258,29 +272,28 @@ function WebhookSettingsCard() {
   const copyText = (text: string, label: string) => {
     void navigator.clipboard
       ?.writeText(text)
-      .then(() => pushToast(`已复制 ${label}`, { tone: "success" }))
-      .catch(() => pushToast("复制失败，请手动复制", { tone: "warn" }));
+      .then(() => pushToast(t("settings.webhook.copied", { label }), { tone: "success" }))
+      .catch(() => pushToast(t("common.copyFailed"), { tone: "warn" }));
   };
 
   return (
     <Card
       title={
         <span className="pl-row">
-          <Webhook size={16} /> Webhook 外部触发
+          <Webhook size={16} /> {t("settings.webhook.cardTitle")}
           <Badge tone="neutral">{items.length}</Badge>
         </span>
       }
       action={
         <Button size="sm" variant="primary" onClick={() => setShowForm((v) => !v)}>
-          <Plus size={13} /> {showForm ? "收起" : "新建 Webhook"}
+          <Plus size={13} /> {showForm ? t("common.collapse") : t("settings.webhook.newBtn")}
         </Button>
       }
     >
       <p className="pl-help-text">
-        供 iOS 快捷指令、Home Assistant、n8n 或 Cron 远程一键触发指定脚本或定时队列。支持 POST/GET
-        调用，可在请求体或查询参数传入 <code className="mono">deviceId</code>、
-        <code className="mono">params</code> 与 <code className="mono">waitSec</code>
-        （同步等待结果，最多 60 秒）。
+        {t("settings.webhook.descBefore")} <code className="mono">deviceId</code>,{" "}
+        <code className="mono">params</code> {t("settings.webhook.descAnd")}{" "}
+        <code className="mono">waitSec</code> {t("settings.webhook.descAfter")}
       </p>
 
       {showForm && (
@@ -297,28 +310,30 @@ function WebhookSettingsCard() {
         >
           <div className="pl-grid pl-grid-2">
             <label className="pl-field">
-              <span className="pl-label">名称</span>
+              <span className="pl-label">{t("settings.webhook.name")}</span>
               <input
                 className="pl-input"
-                placeholder="例如：快捷指令触发签到"
+                placeholder={t("settings.webhook.namePlaceholder")}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
             </label>
             <label className="pl-field">
-              <span className="pl-label">触发类型</span>
+              <span className="pl-label">{t("settings.webhook.targetType")}</span>
               <select
                 className="pl-select"
                 value={targetType}
                 onChange={(e) => setTargetType(e.target.value as "script" | "schedule")}
               >
-                <option value="script">运行指定脚本</option>
-                <option value="schedule">触发定时队列</option>
+                <option value="script">{t("settings.webhook.typeScript")}</option>
+                <option value="schedule">{t("settings.webhook.typeSchedule")}</option>
               </select>
             </label>
             <label className="pl-field">
               <span className="pl-label">
-                {targetType === "script" ? "目标脚本" : "目标定时队列"}
+                {targetType === "script"
+                  ? t("settings.webhook.targetScript")
+                  : t("settings.webhook.targetSchedule")}
               </span>
               <select
                 className="pl-select"
@@ -326,7 +341,7 @@ function WebhookSettingsCard() {
                 onChange={(e) => setTargetId(e.target.value)}
               >
                 {targetOptions.length === 0 ? (
-                  <option value="">暂无可用目标</option>
+                  <option value="">{t("settings.webhook.noTargets")}</option>
                 ) : (
                   targetOptions.map((o) => (
                     <option key={o.id} value={o.id}>
@@ -337,14 +352,14 @@ function WebhookSettingsCard() {
               </select>
             </label>
             <label className="pl-field">
-              <span className="pl-label">默认执行设备（调用时可通过 deviceId 覆盖）</span>
+              <span className="pl-label">{t("settings.webhook.defaultDevice")}</span>
               <select
                 className="pl-select"
                 value={deviceId}
                 onChange={(e) => setDeviceId(e.target.value)}
               >
                 {devices.length === 0 ? (
-                  <option value="">暂无已登记设备</option>
+                  <option value="">{t("settings.webhook.noDevices")}</option>
                 ) : (
                   devices.map((d) => (
                     <option key={d.deviceId} value={d.deviceId}>
@@ -357,7 +372,7 @@ function WebhookSettingsCard() {
           </div>
           <div className="pl-row" style={{ justifyContent: "flex-end" }}>
             <Button size="sm" onClick={() => setShowForm(false)}>
-              取消
+              {t("common.cancel")}
             </Button>
             <Button
               size="sm"
@@ -365,7 +380,7 @@ function WebhookSettingsCard() {
               disabled={creating || !name.trim() || !targetId || !deviceId}
               onClick={() => void handleCreate()}
             >
-              {creating ? "创建中…" : "确认创建"}
+              {creating ? t("common.creating") : t("common.confirmCreate")}
             </Button>
           </div>
         </div>
@@ -375,7 +390,7 @@ function WebhookSettingsCard() {
         <Skeleton rows={2} />
       ) : items.length === 0 ? (
         <div className="muted" style={{ fontSize: 12.5 }}>
-          尚未创建 Webhook 触发器
+          {t("settings.webhook.empty")}
         </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -395,23 +410,26 @@ function WebhookSettingsCard() {
                   <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
                     <strong>{wh.name}</strong>
                     <Badge tone={wh.enabled ? "success" : "neutral"}>
-                      {wh.enabled ? "启用" : "已停用"}
+                      {wh.enabled ? t("common.enable") : t("common.disabled")}
                     </Badge>
                     <Badge tone="info">
-                      {wh.targetType === "script" ? "脚本" : "队列"} · {targetLabel}
+                      {wh.targetType === "script"
+                        ? t("settings.webhook.badgeScript")
+                        : t("settings.webhook.badgeSchedule")}{" "}
+                      · {targetLabel}
                     </Badge>
                     <Badge tone="neutral">{devLabel}</Badge>
                   </div>
                   <div className="pl-row" style={{ gap: 6, flexShrink: 0 }}>
                     <ToggleSwitch
-                      ariaLabel={`启用或停用 Webhook ${wh.name}`}
+                      ariaLabel={t("settings.webhook.toggleAria", { name: wh.name })}
                       checked={wh.enabled}
                       onChange={(checked) => {
                         void api
                           .updateWebhook(wh.webhookId, { enabled: checked })
                           .then(() => loadAll())
                           .catch((err) =>
-                            pushToast("更新状态失败", {
+                            pushToast(t("settings.webhook.statusFailed"), {
                               tone: "danger",
                               detail: err instanceof Error ? err.message : String(err),
                             }),
@@ -421,17 +439,19 @@ function WebhookSettingsCard() {
                     <Button
                       size="sm"
                       variant="ghost"
-                      title="轮换触发密钥（旧 URL 将立即失效）"
-                      aria-label={`轮换密钥 ${wh.name}`}
+                      title={t("settings.webhook.rotateTitle")}
+                      aria-label={t("settings.webhook.rotateAria", { name: wh.name })}
                       onClick={() => {
                         void api
                           .rotateWebhookSecret(wh.webhookId)
                           .then(() => {
-                            pushToast(`已轮换「${wh.name}」的触发密钥`, { tone: "success" });
+                            pushToast(t("settings.webhook.rotated", { name: wh.name }), {
+                              tone: "success",
+                            });
                             return loadAll();
                           })
                           .catch((err) =>
-                            pushToast("轮换密钥失败", {
+                            pushToast(t("settings.webhook.rotateFailed"), {
                               tone: "danger",
                               detail: err instanceof Error ? err.message : String(err),
                             }),
@@ -443,7 +463,7 @@ function WebhookSettingsCard() {
                     <Button
                       size="sm"
                       variant="danger"
-                      aria-label={`删除 Webhook ${wh.name}`}
+                      aria-label={t("settings.webhook.deleteAria", { name: wh.name })}
                       onClick={() => setConfirmDelete(wh)}
                     >
                       <Trash2 size={12} />
@@ -464,19 +484,26 @@ function WebhookSettingsCard() {
                   >
                     {url}
                   </code>
-                  <Button size="sm" onClick={() => copyText(url, "触发 URL")}>
+                  <Button size="sm" onClick={() => copyText(url, t("settings.webhook.urlLabel"))}>
                     <Copy size={11} /> URL
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => copyText(curlCmd, "curl 命令")}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => copyText(curlCmd, t("settings.webhook.curlLabel"))}
+                  >
                     curl
                   </Button>
                 </div>
 
                 <div className="muted tabular" style={{ fontSize: 11.5 }}>
-                  已触发 {wh.triggerCount} 次
+                  {t("settings.webhook.triggerCount", { count: wh.triggerCount })}
+                  {" · "}
                   {wh.lastTriggeredAt
-                    ? ` · 最近触发 ${new Date(wh.lastTriggeredAt).toLocaleString("zh-CN", { hour12: false })}`
-                    : " · 尚未触发"}
+                    ? t("settings.webhook.lastTriggered", {
+                        time: formatDateTime(wh.lastTriggeredAt),
+                      })
+                    : t("settings.webhook.neverTriggered")}
                 </div>
               </div>
             );
@@ -486,21 +513,21 @@ function WebhookSettingsCard() {
 
       <ConfirmDialog
         open={Boolean(confirmDelete)}
-        title={`删除 Webhook「${confirmDelete?.name ?? ""}」？`}
-        message="删除后，外部快捷指令或系统调用该 URL 将返回 404，此操作不可撤销。"
+        title={t("settings.webhook.confirmDeleteTitle", { name: confirmDelete?.name ?? "" })}
+        message={t("settings.webhook.confirmDeleteMsg")}
         danger
-        confirmLabel="确认删除"
+        confirmLabel={t("common.confirmDelete")}
         onConfirm={() => {
           const target = confirmDelete;
           if (!target) return;
           void api
             .deleteWebhook(target.webhookId)
             .then(() => {
-              pushToast(`已删除 Webhook「${target.name}」`, { tone: "info" });
+              pushToast(t("settings.webhook.deleted", { name: target.name }), { tone: "info" });
               return loadAll();
             })
             .catch((err) =>
-              pushToast("删除失败", {
+              pushToast(t("settings.webhook.deleteFailed"), {
                 tone: "danger",
                 detail: err instanceof Error ? err.message : String(err),
               }),
@@ -533,6 +560,7 @@ export function SettingsPage({
     refreshAuthState,
     logout,
   } = useAppStore();
+  const { preference, setPreference, t, formatDateTime } = useI18n();
 
   const [config, setConfig] = useState<AppConfigView | null>(null);
   const [savedConfig, setSavedConfig] = useState<AppConfigView | null>(null);
@@ -582,11 +610,11 @@ export function SettingsPage({
       setTokens(tok.items);
       setAuthRequired(tok.authRequired);
     } catch (err) {
-      pushToast("加载系统设置失败", { tone: "danger", detail: String(err) });
+      pushToast(t("settings.loadFailed"), { tone: "danger", detail: String(err) });
     } finally {
       setLoading(false);
     }
-  }, [pushToast]);
+  }, [pushToast, t]);
 
   useEffect(() => {
     void load();
@@ -610,25 +638,25 @@ export function SettingsPage({
     setOcrHeadersText(savedHeadersText);
     setOcrSecrets({ apiKey: "", appCode: "", secretKey: "" });
     setFloatingMonitorEnabled(savedConfig.console?.floatingMonitorEnabled ?? true);
-    pushToast("已还原未保存的更改", { tone: "info" });
+    pushToast(t("settings.discarded"), { tone: "info" });
   };
 
   const parseOcrHeaders = (): Record<string, string> | null => {
     try {
       const parsed = JSON.parse(ocrHeadersText.trim() || "{}") as unknown;
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new Error("必须是 JSON 对象");
+        throw new Error(t("settings.ocrHeadersNotObj"));
       }
       const headers: Record<string, string> = {};
       for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
         if (typeof value !== "string") {
-          throw new Error(`${key} 的值必须是字符串`);
+          throw new Error(t("settings.ocrHeadersNotStr", { key }));
         }
         headers[key] = value;
       }
       return headers;
     } catch (err) {
-      pushToast("OCR 请求头不是合法的 JSON 对象", {
+      pushToast(t("settings.ocrHeadersInvalid"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -645,9 +673,9 @@ export function SettingsPage({
       config.ocr.platform.android === "api" ||
       config.ocr.platform.ios === "api";
     if (usesApi && !config.ocr.api.url.trim()) {
-      pushToast("已选择 OCR API 后端，请先填写服务地址", {
+      pushToast(t("settings.ocrApiUrlRequired"), {
         tone: "warn",
-        detail: "填写后可点「测试连接」确认能返回坐标，再保存生效",
+        detail: t("settings.ocrApiUrlRequiredDetail"),
       });
       return;
     }
@@ -682,9 +710,9 @@ export function SettingsPage({
       setSavedHeadersText(headersStr);
       setOcrSecrets({ apiKey: "", appCode: "", secretKey: "" });
       setFloatingMonitorEnabled(saved.console?.floatingMonitorEnabled ?? true);
-      pushToast("设置已保存并生效", { tone: "success" });
+      pushToast(t("settings.saved"), { tone: "success" });
     } catch (err) {
-      pushToast("保存配置失败", { tone: "danger", detail: String(err) });
+      pushToast(t("settings.saveFailed"), { tone: "danger", detail: String(err) });
     } finally {
       setSaving(false);
     }
@@ -706,14 +734,14 @@ export function SettingsPage({
       });
       setOcrTestResult(res);
       if (!res.ok) {
-        pushToast("OCR 服务连接失败", { tone: "danger", detail: res.error?.message });
+        pushToast(t("settings.ocrTestConnFailed"), { tone: "danger", detail: res.error?.message });
       } else if (res.hasCoordinates) {
-        pushToast(`连接成功，返回 ${res.nodeCount} 条带坐标文本`, { tone: "success" });
+        pushToast(t("settings.ocrTestSuccess", { count: res.nodeCount ?? 0 }), { tone: "success" });
       } else {
-        pushToast("连接成功，但服务未返回坐标（只能做文本识别）", { tone: "warn" });
+        pushToast(t("settings.ocrTestNoCoords"), { tone: "warn" });
       }
     } catch (err) {
-      pushToast("OCR 连接测试失败", {
+      pushToast(t("settings.ocrTestFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -728,25 +756,25 @@ export function SettingsPage({
       const res = await api.createToken(newTokenName.trim(), "admin");
       setCreatedRawToken(res.token);
       setNewTokenName("");
-      pushToast("API 访问令牌已生成，请立即复制保存", { tone: "success" });
+      pushToast(t("settings.security.tokenCreatedToast"), { tone: "success" });
       await load();
     } catch (err) {
-      pushToast("生成令牌失败", { tone: "danger", detail: String(err) });
+      pushToast(t("settings.security.tokenCreateFailed"), { tone: "danger", detail: String(err) });
     }
   };
 
   const handleSetupAdmin = async () => {
     const cleanUser = setupUsername.trim();
     if (cleanUser.length < 2) {
-      pushToast("用户名至少需要 2 个字符", { tone: "warn" });
+      pushToast(t("auth.errUsernameMin"), { tone: "warn" });
       return;
     }
     if (setupPassword.length < 6) {
-      pushToast("密码至少需要 6 个字符", { tone: "warn" });
+      pushToast(t("auth.errPasswordMin"), { tone: "warn" });
       return;
     }
     if (setupPassword !== setupConfirm) {
-      pushToast("两次输入的密码不一致", { tone: "warn" });
+      pushToast(t("auth.errPasswordMismatch"), { tone: "warn" });
       return;
     }
     setSetupBusy(true);
@@ -755,9 +783,9 @@ export function SettingsPage({
       setSetupPassword("");
       setSetupConfirm("");
       await Promise.all([refreshAuthState(), load()]);
-      pushToast("管理员登录保护已启用", { tone: "success" });
+      pushToast(t("settings.security.adminEnabledToast"), { tone: "success" });
     } catch (err) {
-      pushToast("启用管理员登录失败", {
+      pushToast(t("settings.security.enableAdminFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -768,11 +796,11 @@ export function SettingsPage({
 
   const handleChangePassword = async () => {
     if (!currentPassword || newPassword.length < 6) {
-      pushToast("请填写当前密码，且新密码不少于 6 位", { tone: "warn" });
+      pushToast(t("settings.security.passwordRequiredWarn"), { tone: "warn" });
       return;
     }
     if (newPassword !== confirmNewPassword) {
-      pushToast("两次输入的新密码不一致", { tone: "warn" });
+      pushToast(t("settings.security.newPasswordMismatch"), { tone: "warn" });
       return;
     }
     setPasswordBusy(true);
@@ -782,9 +810,9 @@ export function SettingsPage({
       setNewPassword("");
       setConfirmNewPassword("");
       await refreshAuthState();
-      pushToast("管理员密码已更新，其他设备会话已自动失效", { tone: "success" });
+      pushToast(t("settings.security.passwordUpdated"), { tone: "success" });
     } catch (err) {
-      pushToast("修改密码失败", {
+      pushToast(t("settings.security.passwordFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -806,10 +834,10 @@ export function SettingsPage({
   return (
     <div className="pl-settings-shell">
       {/* 左侧分组目录（窄屏自动折叠为横向胶囊栏） */}
-      <nav className="pl-settings-nav" role="tablist" aria-label="设置分组导航">
+      <nav className="pl-settings-nav" role="tablist" aria-label={t("settings.navAria")}>
         {SETTINGS_NAV_GROUPS.map((group) => (
-          <div key={group.label} className="pl-settings-nav-group">
-            <div className="pl-settings-nav-group-label">{group.label}</div>
+          <div key={group.labelKey} className="pl-settings-nav-group">
+            <div className="pl-settings-nav-group-label">{t(group.labelKey)}</div>
             {group.items.map((item) => {
               const Icon = item.icon;
               const active = section === item.id;
@@ -824,7 +852,7 @@ export function SettingsPage({
                   onClick={() => navigate("settings", item.id)}
                 >
                   <Icon size={15} />
-                  <span>{item.label}</span>
+                  <span>{t(item.labelKey)}</span>
                 </button>
               );
             })}
@@ -840,8 +868,8 @@ export function SettingsPage({
           <>
             <header className="pl-page-head" style={{ minHeight: 0 }}>
               <div className="pl-page-head-text">
-                <h1 className="pl-page-title">{meta.title}</h1>
-                <p className="pl-page-sub">{meta.subtitle}</p>
+                <h1 className="pl-page-title">{t(meta.titleKey)}</h1>
+                <p className="pl-page-sub">{t(meta.subtitleKey)}</p>
               </div>
             </header>
 
@@ -851,45 +879,63 @@ export function SettingsPage({
               </Card>
             ) : section === "general" ? (
               <>
-                <Card title="界面与执行体验">
+                <Card title={t("settings.general.cardTitle")}>
                   <div className="pl-setting-list">
                     <SettingRow
-                      title="外观主题"
-                      description="切换控制台配色方案，支持跟随操作系统明暗模式实时切换"
-                      badge={<Badge tone="neutral">即时生效</Badge>}
+                      title={t("settings.general.languageTitle")}
+                      description={t("settings.general.languageDesc")}
+                      badge={<Badge tone="neutral">{t("common.instantEffect")}</Badge>}
                       stackOnMobile
                       control={
-                        <SegmentedControl<ThemePreference>
-                          ariaLabel="外观主题"
-                          value={theme}
-                          onChange={setTheme}
+                        <SegmentedControl<LocalePreference>
+                          ariaLabel={t("settings.general.languageTitle")}
+                          value={preference}
+                          onChange={setPreference}
                           options={[
-                            { value: "light", label: "浅色" },
-                            { value: "dark", label: "深色" },
-                            { value: "system", label: "跟随系统" },
+                            { value: "zh-CN", label: t("settings.general.languageZh") },
+                            { value: "en-US", label: t("settings.general.languageEn") },
+                            { value: "auto", label: t("settings.general.languageAuto") },
                           ]}
                         />
                       }
                     />
                     <SettingRow
-                      title="启动脚本后自动弹出实时监视舱"
-                      description="触发运行后立即打开同屏日志与画面监视舱"
-                      badge={<Badge tone="neutral">即时生效</Badge>}
+                      title={t("settings.general.themeTitle")}
+                      description={t("settings.general.themeDesc")}
+                      badge={<Badge tone="neutral">{t("common.instantEffect")}</Badge>}
+                      stackOnMobile
+                      control={
+                        <SegmentedControl<ThemePreference>
+                          ariaLabel={t("settings.general.themeTitle")}
+                          value={theme}
+                          onChange={setTheme}
+                          options={[
+                            { value: "light", label: t("settings.general.themeLight") },
+                            { value: "dark", label: t("settings.general.themeDark") },
+                            { value: "system", label: t("settings.general.themeSystem") },
+                          ]}
+                        />
+                      }
+                    />
+                    <SettingRow
+                      title={t("settings.general.autoMonitorTitle")}
+                      description={t("settings.general.autoMonitorDesc")}
+                      badge={<Badge tone="neutral">{t("common.instantEffect")}</Badge>}
                       control={
                         <ToggleSwitch
-                          ariaLabel="启动脚本后自动弹出实时监视舱"
+                          ariaLabel={t("settings.general.autoMonitorTitle")}
                           checked={autoOpenMonitor}
                           onChange={setAutoOpenMonitor}
                         />
                       }
                     />
                     <SettingRow
-                      title="投屏画面显示脚本手势轨迹"
-                      description="脚本运行期间在投屏画面上实时叠加点击波纹、滑动轨迹与按键提示，与人工操作视觉区分"
-                      badge={<Badge tone="neutral">即时生效</Badge>}
+                      title={t("settings.general.scriptOverlayTitle")}
+                      description={t("settings.general.scriptOverlayDesc")}
+                      badge={<Badge tone="neutral">{t("common.instantEffect")}</Badge>}
                       control={
                         <ToggleSwitch
-                          ariaLabel="投屏画面显示脚本手势轨迹"
+                          ariaLabel={t("settings.general.scriptOverlayTitle")}
                           checked={showScriptOverlay}
                           onChange={setShowScriptOverlay}
                         />
@@ -897,11 +943,11 @@ export function SettingsPage({
                     />
                     {config && (
                       <SettingRow
-                        title="右下角迷你进度浮窗"
-                        description="在非设备工作台页面运行时，于右下角展示紧凑任务进度条"
+                        title={t("settings.general.floatingMonitorTitle")}
+                        description={t("settings.general.floatingMonitorDesc")}
                         control={
                           <ToggleSwitch
-                            ariaLabel="任务运行时在右下角显示迷你进度浮窗"
+                            ariaLabel={t("settings.general.floatingMonitorAria")}
                             checked={config.console?.floatingMonitorEnabled ?? true}
                             onChange={(checked) => {
                               setFloatingMonitorEnabled(checked);
@@ -918,14 +964,14 @@ export function SettingsPage({
                 </Card>
 
                 {config && (
-                  <Card title="后台调度">
+                  <Card title={t("settings.general.patrolCardTitle")}>
                     <div className="pl-setting-list">
                       <SettingRow
-                        title="启用后台自动冷却复跑调度"
-                        description="按冷却模式脚本返回的下次执行时间自动唤醒设备执行，无需人工值守"
+                        title={t("settings.general.patrolTitle")}
+                        description={t("settings.general.patrolDesc")}
                         control={
                           <ToggleSwitch
-                            ariaLabel="启用后台自动冷却复跑调度"
+                            ariaLabel={t("settings.general.patrolTitle")}
                             checked={config.patrol.enabled}
                             onChange={(checked) =>
                               setConfig({
@@ -945,18 +991,18 @@ export function SettingsPage({
                 <Card
                   title={
                     <span className="pl-row">
-                      <Monitor size={15} /> Android 投屏与物理屏控制 (Scrcpy)
+                      <Monitor size={15} /> {t("settings.casting.androidCard")}
                     </span>
                   }
                 >
                   <div className="pl-setting-list">
                     <SettingRow
-                      title="连接策略"
-                      description="按需连接在看屏或执行任务时自动建立，常驻模式保持 24 小时连接"
+                      title={t("settings.casting.connectPolicy")}
+                      description={t("settings.casting.connectPolicyDesc")}
                       stackOnMobile
                       control={
                         <select
-                          aria-label="Android 连接策略"
+                          aria-label={t("settings.casting.connectPolicyAria")}
                           className="pl-select pl-setting-control-select"
                           value={config.scrcpy.mode}
                           onChange={(e) =>
@@ -969,19 +1015,19 @@ export function SettingsPage({
                             })
                           }
                         >
-                          <option value="on_demand">按需连接（推荐）</option>
-                          <option value="resident">常驻连接（24h）</option>
-                          <option value="off">不投屏</option>
+                          <option value="on_demand">{t("settings.casting.modeOnDemand")}</option>
+                          <option value="resident">{t("settings.casting.modeResident")}</option>
+                          <option value="off">{t("settings.casting.modeOff")}</option>
                         </select>
                       }
                     />
                     <SettingRow
-                      title="画质预设"
-                      description="控制投屏分辨率、帧率与码率；选择「自定义参数」可直接微调具体数值"
+                      title={t("settings.casting.qualityPreset")}
+                      description={t("settings.casting.qualityPresetDesc")}
                       stackOnMobile
                       control={
                         <select
-                          aria-label="Android 画质预设"
+                          aria-label={t("settings.casting.qualityPresetAria")}
                           className="pl-select pl-setting-control-select"
                           value={qualityPreset}
                           onChange={(e) => {
@@ -997,21 +1043,21 @@ export function SettingsPage({
                             });
                           }}
                         >
-                          <option value="smooth">流畅省电 (720p · 15fps)</option>
-                          <option value="balanced">均衡推荐 (960p · 24fps)</option>
-                          <option value="sharp">高清优先 (1280p · 30fps)</option>
-                          <option value="ultra">高刷丝滑 (1080p · 60fps)</option>
-                          <option value="custom">自定义参数</option>
+                          <option value="smooth">{t("settings.casting.qualitySmooth")}</option>
+                          <option value="balanced">{t("settings.casting.qualityBalanced")}</option>
+                          <option value="sharp">{t("settings.casting.qualitySharp")}</option>
+                          <option value="ultra">{t("settings.casting.qualityUltra")}</option>
+                          <option value="custom">{t("settings.casting.qualityCustom")}</option>
                         </select>
                       }
                     />
                     <SettingRow
-                      title="视频编码"
-                      description="自动模式会优先使用 H.265 (HEVC) 省带宽提画质，浏览器或手机不支持时自动无缝回退 H.264"
+                      title={t("settings.casting.videoCodec")}
+                      description={t("settings.casting.videoCodecDesc")}
                       stackOnMobile
                       control={
                         <SegmentedControl<"auto" | "h264" | "h265">
-                          ariaLabel="Android 视频编码"
+                          ariaLabel={t("settings.casting.videoCodecAria")}
                           value={config.scrcpy.videoCodec ?? "auto"}
                           onChange={(videoCodec) =>
                             setConfig({
@@ -1020,7 +1066,7 @@ export function SettingsPage({
                             })
                           }
                           options={[
-                            { value: "auto", label: "自动（推荐）" },
+                            { value: "auto", label: t("settings.casting.codecAuto") },
                             { value: "h264", label: "H.264" },
                             { value: "h265", label: "H.265" },
                           ]}
@@ -1039,7 +1085,7 @@ export function SettingsPage({
                       >
                         <div className="pl-grid pl-grid-2">
                           <label className="pl-field">
-                            <span className="pl-label">分辨率上限 (px)</span>
+                            <span className="pl-label">{t("settings.casting.maxSize")}</span>
                             <input
                               type="number"
                               min={320}
@@ -1059,7 +1105,7 @@ export function SettingsPage({
                             />
                           </label>
                           <label className="pl-field">
-                            <span className="pl-label">帧率上限 (FPS)</span>
+                            <span className="pl-label">{t("settings.casting.maxFps")}</span>
                             <input
                               type="number"
                               min={1}
@@ -1078,7 +1124,7 @@ export function SettingsPage({
                             />
                           </label>
                           <label className="pl-field">
-                            <span className="pl-label">视频码率 (Mbps)</span>
+                            <span className="pl-label">{t("settings.casting.bitRate")}</span>
                             <input
                               type="number"
                               min={0.2}
@@ -1099,7 +1145,7 @@ export function SettingsPage({
                             />
                           </label>
                           <label className="pl-field">
-                            <span className="pl-label">关键帧间隔 (秒)</span>
+                            <span className="pl-label">{t("settings.casting.iFrameInterval")}</span>
                             <input
                               type="number"
                               min={1}
@@ -1121,11 +1167,11 @@ export function SettingsPage({
                       </div>
                     )}
                     <SettingRow
-                      title="连接及运行前自动上滑解锁"
-                      description="适用于无密码锁屏的 Android 设备"
+                      title={t("settings.casting.autoUnlock")}
+                      description={t("settings.casting.autoUnlockDesc")}
                       control={
                         <ToggleSwitch
-                          ariaLabel="连接及运行前自动上滑解锁"
+                          ariaLabel={t("settings.casting.autoUnlock")}
                           checked={config.scrcpy.autoUnlock}
                           onChange={(checked) =>
                             setConfig({
@@ -1137,11 +1183,11 @@ export function SettingsPage({
                       }
                     />
                     <SettingRow
-                      title="投屏时自动熄灭手机物理屏"
-                      description="仅熄灭物理 OLED 屏幕省电，Scrcpy 已启用 stay_awake 保持后台唤醒"
+                      title={t("settings.casting.turnScreenOff")}
+                      description={t("settings.casting.turnScreenOffDesc")}
                       control={
                         <ToggleSwitch
-                          ariaLabel="投屏时自动熄灭手机物理屏"
+                          ariaLabel={t("settings.casting.turnScreenOff")}
                           checked={config.scrcpy.turnScreenOffOnConnect ?? true}
                           onChange={(checked) =>
                             setConfig({
@@ -1153,11 +1199,11 @@ export function SettingsPage({
                       }
                     />
                     <SettingRow
-                      title="断开投屏后自动锁灭物理屏"
-                      description="关闭画面后自动熄屏，避免设备长时间亮屏发热"
+                      title={t("settings.casting.powerOffOnClose")}
+                      description={t("settings.casting.powerOffOnCloseDesc")}
                       control={
                         <ToggleSwitch
-                          ariaLabel="断开投屏后自动锁灭物理屏"
+                          ariaLabel={t("settings.casting.powerOffOnClose")}
                           checked={config.scrcpy.powerOffOnClose ?? true}
                           onChange={(checked) =>
                             setConfig({
@@ -1169,11 +1215,11 @@ export function SettingsPage({
                       }
                     />
                     <SettingRow
-                      title="后台熄屏看护（防误触亮屏）"
-                      description="检测到设备被通知或误触点亮后自动重新熄灭物理屏"
+                      title={t("settings.casting.screenGuard")}
+                      description={t("settings.casting.screenGuardDesc")}
                       control={
                         <ToggleSwitch
-                          ariaLabel="启用后台熄屏看护"
+                          ariaLabel={t("settings.casting.screenGuardAria")}
                           checked={config.scrcpy.screenGuard}
                           onChange={(checked) =>
                             setConfig({
@@ -1185,11 +1231,11 @@ export function SettingsPage({
                       }
                     />
                     <SettingRow
-                      title="网页与手机剪贴板双向同步"
-                      description="在控制台操作投屏画面时自动同步复制粘贴内容"
+                      title={t("settings.casting.clipboardSync")}
+                      description={t("settings.casting.clipboardSyncDesc")}
                       control={
                         <ToggleSwitch
-                          ariaLabel="开启网页与手机剪贴板双向同步"
+                          ariaLabel={t("settings.casting.clipboardSyncAria")}
                           checked={config.scrcpy.clipboardSync !== false}
                           onChange={(checked) =>
                             setConfig({
@@ -1203,13 +1249,13 @@ export function SettingsPage({
                   </div>
 
                   <CollapsibleSection
-                    title="高级连接与看护参数"
-                    subtitle="提前建连、空闲释放与熄屏看护间隔"
+                    title={t("settings.casting.advancedTitle")}
+                    subtitle={t("settings.casting.advancedSubtitle")}
                     defaultOpen={false}
                   >
                     <div className="pl-grid pl-grid-2">
                       <label className="pl-field">
-                        <span className="pl-label">排期提前建连 (秒)</span>
+                        <span className="pl-label">{t("settings.casting.preconnectLead")}</span>
                         <input
                           type="number"
                           min={0}
@@ -1228,7 +1274,7 @@ export function SettingsPage({
                         />
                       </label>
                       <label className="pl-field">
-                        <span className="pl-label">空闲后释放 (秒)</span>
+                        <span className="pl-label">{t("settings.casting.idleRelease")}</span>
                         <input
                           type="number"
                           min={0}
@@ -1247,7 +1293,7 @@ export function SettingsPage({
                         />
                       </label>
                       <label className="pl-field">
-                        <span className="pl-label">手动点亮熄回 (秒)</span>
+                        <span className="pl-label">{t("settings.casting.guardHold")}</span>
                         <input
                           type="number"
                           min={0}
@@ -1266,7 +1312,7 @@ export function SettingsPage({
                         />
                       </label>
                       <label className="pl-field">
-                        <span className="pl-label">看护检查间隔 (秒)</span>
+                        <span className="pl-label">{t("settings.casting.guardInterval")}</span>
                         <input
                           type="number"
                           min={1}
@@ -1291,18 +1337,18 @@ export function SettingsPage({
                 <Card
                   title={
                     <span className="pl-row">
-                      <Smartphone size={15} /> iOS 投屏与解锁 (Swipt)
+                      <Smartphone size={15} /> {t("settings.casting.iosCard")}
                     </span>
                   }
                 >
                   <div className="pl-setting-list">
                     <SettingRow
-                      title="iOS 投屏模式"
-                      description="截图轮询资源占用最低，MJPEG 适合实时交互看屏"
+                      title={t("settings.casting.iosMode")}
+                      description={t("settings.casting.iosModeDesc")}
                       stackOnMobile
                       control={
                         <SegmentedControl<IosCastMode>
-                          ariaLabel="iOS 投屏模式"
+                          ariaLabel={t("settings.casting.iosMode")}
                           value={config.iosCast?.mode ?? "poll"}
                           onChange={(mode) =>
                             setConfig({
@@ -1316,19 +1362,19 @@ export function SettingsPage({
                             })
                           }
                           options={[
-                            { value: "poll", label: "截图轮询" },
-                            { value: "realtime", label: "实时流" },
-                            { value: "off", label: "关闭" },
+                            { value: "poll", label: t("settings.casting.iosModePoll") },
+                            { value: "realtime", label: t("settings.casting.iosModeRealtime") },
+                            { value: "off", label: t("settings.casting.iosModeOff") },
                           ]}
                         />
                       }
                     />
                     <SettingRow
-                      title="投屏连接及执行任务前自动解锁 iPhone"
-                      description="需先在 iPhone 端 Swipt App 设置中开启「自动解锁」功能"
+                      title={t("settings.casting.iosAutoUnlock")}
+                      description={t("settings.casting.iosAutoUnlockDesc")}
                       control={
                         <ToggleSwitch
-                          ariaLabel="投屏连接及执行任务前自动解锁 iPhone"
+                          ariaLabel={t("settings.casting.iosAutoUnlock")}
                           checked={config.iosCast?.autoUnlock ?? true}
                           onChange={(checked) =>
                             setConfig({
@@ -1345,11 +1391,11 @@ export function SettingsPage({
                       }
                     />
                     <SettingRow
-                      title="任务执行结束后自动锁屏息屏"
-                      description="队列空闲且未处于人工投屏看护时自动锁定 iPhone"
+                      title={t("settings.casting.iosAutoLock")}
+                      description={t("settings.casting.iosAutoLockDesc")}
                       control={
                         <ToggleSwitch
-                          ariaLabel="任务执行结束后自动锁屏息屏"
+                          ariaLabel={t("settings.casting.iosAutoLock")}
                           checked={config.iosCast?.autoLockAfterRun ?? true}
                           onChange={(checked) =>
                             setConfig({
@@ -1366,18 +1412,15 @@ export function SettingsPage({
                       }
                     />
                   </div>
-                  <p className="pl-help-text">
-                    防息屏建议：iOS 无 ADB 常亮锁，跑长视频或长时间看屏建议在 iPhone「设置 →
-                    显示与亮度 → 自动锁定」中调长锁屏时间；若自动息屏，平台也会自动检测并唤醒解锁。
-                  </p>
+                  <p className="pl-help-text">{t("settings.casting.iosTip")}</p>
                 </Card>
               </>
             ) : section === "recognition" && config ? (
               <>
-                <Card title="文字识别 (OCR)">
+                <Card title={t("settings.ocr.cardTitle")}>
                   <div className="pl-grid pl-grid-3">
                     <label className="pl-field">
-                      <span className="pl-label">默认后端</span>
+                      <span className="pl-label">{t("settings.ocr.defaultBackend")}</span>
                       <select
                         className="pl-select"
                         value={config.ocr.mode}
@@ -1391,8 +1434,8 @@ export function SettingsPage({
                           })
                         }
                       >
-                        <option value="device">端侧内置 OCR</option>
-                        <option value="api">OCR API 服务</option>
+                        <option value="device">{t("settings.ocr.backendDevice")}</option>
+                        <option value="api">{t("settings.ocr.backendApi")}</option>
                       </select>
                     </label>
                     <label className="pl-field">
@@ -1414,8 +1457,8 @@ export function SettingsPage({
                           })
                         }
                       >
-                        <option value="inherit">跟随默认</option>
-                        <option value="device">端侧 OCR Service</option>
+                        <option value="inherit">{t("settings.ocr.inherit")}</option>
+                        <option value="device">{t("settings.ocr.androidDevice")}</option>
                         <option value="api">OCR API</option>
                       </select>
                     </label>
@@ -1437,16 +1480,13 @@ export function SettingsPage({
                           })
                         }
                       >
-                        <option value="inherit">跟随默认</option>
-                        <option value="device">端侧 Swipt OCR</option>
+                        <option value="inherit">{t("settings.ocr.inherit")}</option>
+                        <option value="device">{t("settings.ocr.iosDevice")}</option>
                         <option value="api">OCR API</option>
                       </select>
                     </label>
                   </div>
-                  <p className="pl-help-text">
-                    端侧：Android 走设备内 OCR Service，iOS 走 Swipt 设备侧
-                    Vision。平台选「跟随默认」即沿用左侧设置。
-                  </p>
+                  <p className="pl-help-text">{t("settings.ocr.helpText")}</p>
 
                   {ocrUsesApi ? (
                     <div
@@ -1459,15 +1499,15 @@ export function SettingsPage({
                       }}
                     >
                       <div className="pl-between">
-                        <span style={{ fontSize: 13, fontWeight: 600 }}>OCR API 接入</span>
-                        <span className="pl-help-text">
-                          兼容 PaddleOCR / RapidOCR / Umi-OCR / easyocr 及自建服务
+                        <span style={{ fontSize: 13, fontWeight: 600 }}>
+                          {t("settings.ocr.apiSection")}
                         </span>
+                        <span className="pl-help-text">{t("settings.ocr.apiCompat")}</span>
                       </div>
 
                       <div className="pl-grid pl-grid-2">
                         <label className="pl-field">
-                          <span className="pl-label">服务地址（POST 图片，返回 JSON）</span>
+                          <span className="pl-label">{t("settings.ocr.apiUrl")}</span>
                           <input
                             type="url"
                             className="pl-input mono"
@@ -1485,7 +1525,7 @@ export function SettingsPage({
                           />
                         </label>
                         <label className="pl-field">
-                          <span className="pl-label">服务类型</span>
+                          <span className="pl-label">{t("settings.ocr.provider")}</span>
                           <select
                             className="pl-select"
                             value={config.ocr.provider}
@@ -1499,26 +1539,26 @@ export function SettingsPage({
                               })
                             }
                           >
-                            <option value="custom">自建/开源服务（自动识别结构）</option>
-                            <option value="native">nodes 协议（Apple Vision 等）</option>
+                            <option value="custom">{t("settings.ocr.providerCustom")}</option>
+                            <option value="native">{t("settings.ocr.providerNative")}</option>
                             <option value="baidu" disabled>
-                              百度 OCR（暂未接入）
+                              {t("settings.ocr.providerBaidu")}
                             </option>
                             <option value="aliyun" disabled>
-                              阿里云 OCR（暂未接入）
+                              {t("settings.ocr.providerAliyun")}
                             </option>
                           </select>
                         </label>
                       </div>
                       {!config.ocr.api.url.trim() ? (
                         <p className="pl-help-text" style={{ color: "var(--status-warn)" }}>
-                          服务地址为空将无法保存：先填地址，再测试连接。
+                          {t("settings.ocr.urlEmptyWarn")}
                         </p>
                       ) : null}
 
                       <div className="pl-grid pl-grid-2">
                         <label className="pl-field">
-                          <span className="pl-label">超时 (ms)</span>
+                          <span className="pl-label">{t("settings.ocr.timeout")}</span>
                           <input
                             type="number"
                             min={500}
@@ -1540,7 +1580,7 @@ export function SettingsPage({
                           />
                         </label>
                         <label className="pl-field">
-                          <span className="pl-label">返回坐标空间</span>
+                          <span className="pl-label">{t("settings.ocr.coordSpace")}</span>
                           <select
                             className="pl-select"
                             value={config.ocr.api.coordSpace}
@@ -1558,15 +1598,15 @@ export function SettingsPage({
                               })
                             }
                           >
-                            <option value="auto">自动判断</option>
-                            <option value="pixel">截图像素</option>
-                            <option value="normalized">归一化 (0–1)</option>
+                            <option value="auto">{t("settings.ocr.coordAuto")}</option>
+                            <option value="pixel">{t("settings.ocr.coordPixel")}</option>
+                            <option value="normalized">{t("settings.ocr.coordNormalized")}</option>
                           </select>
                         </label>
                       </div>
 
                       <label className="pl-field">
-                        <span className="pl-label">自定义请求头（JSON，可选）</span>
+                        <span className="pl-label">{t("settings.ocr.customHeaders")}</span>
                         <textarea
                           className="pl-input mono"
                           rows={3}
@@ -1581,12 +1621,18 @@ export function SettingsPage({
                         <label className="pl-field">
                           <span className="pl-label">
                             API Key{" "}
-                            {config.ocr.api.hasApiKey ? <Badge tone="success">已配置</Badge> : null}
+                            {config.ocr.api.hasApiKey ? (
+                              <Badge tone="success">{t("settings.ocr.configured")}</Badge>
+                            ) : null}
                           </span>
                           <input
                             type="password"
                             className="pl-input mono"
-                            placeholder={config.ocr.api.hasApiKey ? "如需更换请输入新值" : "可选"}
+                            placeholder={
+                              config.ocr.api.hasApiKey
+                                ? t("settings.ocr.replaceSecretPlaceholder")
+                                : t("common.optional")
+                            }
                             value={ocrSecrets.apiKey}
                             onChange={(e) =>
                               setOcrSecrets({ ...ocrSecrets, apiKey: e.target.value })
@@ -1597,13 +1643,17 @@ export function SettingsPage({
                           <span className="pl-label">
                             AppCode{" "}
                             {config.ocr.api.hasAppCode ? (
-                              <Badge tone="success">已配置</Badge>
+                              <Badge tone="success">{t("settings.ocr.configured")}</Badge>
                             ) : null}
                           </span>
                           <input
                             type="password"
                             className="pl-input mono"
-                            placeholder={config.ocr.api.hasAppCode ? "如需更换请输入新值" : "可选"}
+                            placeholder={
+                              config.ocr.api.hasAppCode
+                                ? t("settings.ocr.replaceSecretPlaceholder")
+                                : t("common.optional")
+                            }
                             value={ocrSecrets.appCode}
                             onChange={(e) =>
                               setOcrSecrets({ ...ocrSecrets, appCode: e.target.value })
@@ -1611,9 +1661,7 @@ export function SettingsPage({
                           />
                         </label>
                       </div>
-                      <p className="pl-help-text">
-                        凭据只写不回显，保存后仅显示「已配置」；留空表示不修改当前值。
-                      </p>
+                      <p className="pl-help-text">{t("settings.ocr.secretHint")}</p>
 
                       <div className="pl-row" style={{ gap: 12 }}>
                         <Button
@@ -1621,11 +1669,9 @@ export function SettingsPage({
                           onClick={() => void runOcrConnectionTest()}
                           disabled={ocrTesting || !config.ocr.api.url.trim()}
                         >
-                          {ocrTesting ? "测试中…" : "测试连接"}
+                          {ocrTesting ? t("settings.ocr.testing") : t("settings.ocr.testConn")}
                         </Button>
-                        <span className="pl-help-text">
-                          用内置测试图真实调用一次，确认服务能返回坐标。
-                        </span>
+                        <span className="pl-help-text">{t("settings.ocr.testHint")}</span>
                       </div>
 
                       {ocrTestResult ? (
@@ -1635,15 +1681,19 @@ export function SettingsPage({
                               <div className="pl-row">
                                 <Badge tone={ocrTestResult.hasCoordinates ? "success" : "warn"}>
                                   {ocrTestResult.hasCoordinates
-                                    ? `返回 ${ocrTestResult.nodeCount} 条带坐标文本`
-                                    : "服务未返回坐标"}
+                                    ? t("settings.ocr.testBadgeCoords", {
+                                        count: ocrTestResult.nodeCount ?? 0,
+                                      })
+                                    : t("settings.ocr.testBadgeNoCoords")}
                                 </Badge>
                                 <span className="pl-help-text">
-                                  {ocrTestResult.engine?.name ?? "未知引擎"} ·{" "}
+                                  {ocrTestResult.engine?.name ?? t("settings.ocr.unknownEngine")} ·{" "}
                                   {ocrTestResult.latencyMs}ms
                                   {typeof ocrTestResult.unpositionedCount === "number" &&
                                   ocrTestResult.unpositionedCount > 0
-                                    ? ` · 无坐标 ${ocrTestResult.unpositionedCount} 条`
+                                    ? ` · ${t("settings.ocr.unpositionedCount", {
+                                        count: ocrTestResult.unpositionedCount,
+                                      })}`
                                     : ""}
                                 </span>
                               </div>
@@ -1651,8 +1701,10 @@ export function SettingsPage({
                                 <ul className="pl-help-text" style={{ paddingLeft: 18 }}>
                                   {ocrTestResult.warnings.map((w) => (
                                     <li key={w.code}>
-                                      <code>{w.code}</code>：{w.message}
-                                      {typeof w.count === "number" ? `（${w.count} 条）` : ""}
+                                      <code>{w.code}</code>: {w.message}
+                                      {typeof w.count === "number"
+                                        ? t("settings.ocr.warningCount", { count: w.count })
+                                        : ""}
                                     </li>
                                   ))}
                                 </ul>
@@ -1674,7 +1726,11 @@ export function SettingsPage({
                             </>
                           ) : (
                             <>
-                              <Badge tone="danger">连接失败 · {ocrTestResult.error?.code}</Badge>
+                              <Badge tone="danger">
+                                {t("settings.ocr.connFailed", {
+                                  code: ocrTestResult.error?.code ?? "",
+                                })}
+                              </Badge>
                               <p className="pl-help-text">{ocrTestResult.error?.message}</p>
                             </>
                           )}
@@ -1689,7 +1745,7 @@ export function SettingsPage({
             ) : section === "runtime" && config ? (
               <>
                 <Card
-                  title="历史数据保留"
+                  title={t("settings.runtime.retentionCard")}
                   action={
                     <Button
                       size="sm"
@@ -1701,29 +1757,32 @@ export function SettingsPage({
                           })
                           .then((res) =>
                             pushToast(
-                              `已清理 ${res.deletedRuns} 条历史记录与 ${res.deletedEvents} 条日志`,
+                              t("settings.runtime.pruneDone", {
+                                runs: res.deletedRuns,
+                                events: res.deletedEvents,
+                              }),
                               { tone: "success" },
                             ),
                           )
                           .catch((err) =>
-                            pushToast("清理失败", {
+                            pushToast(t("settings.runtime.pruneFailed"), {
                               tone: "danger",
                               detail: err instanceof Error ? err.message : String(err),
                             }),
                           );
                       }}
                     >
-                      <Trash2 size={12} /> 立即清理过期记录
+                      <Trash2 size={12} /> {t("settings.runtime.pruneNow")}
                     </Button>
                   }
                 >
                   <div className="pl-setting-list">
                     <SettingRow
-                      title="启用 SQLite 运行历史与日志自动定时清理"
-                      description="定期按保留天数与最大条数裁剪旧记录，防止本地数据库无限膨胀"
+                      title={t("settings.runtime.retentionToggle")}
+                      description={t("settings.runtime.retentionToggleDesc")}
                       control={
                         <ToggleSwitch
-                          ariaLabel="启用 SQLite 运行历史与日志自动定时清理"
+                          ariaLabel={t("settings.runtime.retentionToggle")}
                           checked={config.retention?.enabled ?? true}
                           onChange={(checked) =>
                             setConfig({
@@ -1741,7 +1800,7 @@ export function SettingsPage({
                   </div>
                   <div className="pl-grid pl-grid-2">
                     <label className="pl-field">
-                      <span className="pl-label">保留天数</span>
+                      <span className="pl-label">{t("settings.runtime.keepDays")}</span>
                       <input
                         type="number"
                         min={1}
@@ -1761,7 +1820,7 @@ export function SettingsPage({
                       />
                     </label>
                     <label className="pl-field">
-                      <span className="pl-label">最多保留条数</span>
+                      <span className="pl-label">{t("settings.runtime.maxRuns")}</span>
                       <input
                         type="number"
                         min={10}
@@ -1783,14 +1842,14 @@ export function SettingsPage({
                   </div>
                 </Card>
 
-                <Card title="画面停滞看门狗">
+                <Card title={t("settings.runtime.watchdogCard")}>
                   <div className="pl-setting-list">
                     <SettingRow
-                      title="启用画面停滞看门狗"
-                      description="连续检测到设备画面无变化超过阈值时自动告警或中止卡死任务"
+                      title={t("settings.runtime.watchdogToggle")}
+                      description={t("settings.runtime.watchdogToggleDesc")}
                       control={
                         <ToggleSwitch
-                          ariaLabel="启用画面停滞看门狗"
+                          ariaLabel={t("settings.runtime.watchdogToggle")}
                           checked={config.watchdog?.enabled ?? true}
                           onChange={(checked) =>
                             setConfig({
@@ -1809,7 +1868,7 @@ export function SettingsPage({
                   </div>
                   <div className="pl-grid pl-grid-2">
                     <label className="pl-field">
-                      <span className="pl-label">停滞超时（秒）</span>
+                      <span className="pl-label">{t("settings.runtime.staleTimeout")}</span>
                       <input
                         type="number"
                         min={15}
@@ -1829,7 +1888,7 @@ export function SettingsPage({
                       />
                     </label>
                     <label className="pl-field">
-                      <span className="pl-label">触发动作</span>
+                      <span className="pl-label">{t("settings.runtime.watchdogAction")}</span>
                       <select
                         className="pl-select"
                         value={config.watchdog?.action ?? "warn"}
@@ -1844,20 +1903,18 @@ export function SettingsPage({
                           })
                         }
                       >
-                        <option value="warn">仅发送告警通知</option>
-                        <option value="stop">告警并自动中止任务</option>
+                        <option value="warn">{t("settings.runtime.actionWarn")}</option>
+                        <option value="stop">{t("settings.runtime.actionStop")}</option>
                       </select>
                     </label>
                   </div>
                 </Card>
 
-                <Card title="脚本能力网关限制">
-                  <p className="pl-help-text">
-                    限制单次脚本运行的设备调用频率与日志保留上限；达到日志上限后会写入一条截断提示，后续日志仍会实时推送但不入库。
-                  </p>
+                <Card title={t("settings.runtime.gatewayCard")}>
+                  <p className="pl-help-text">{t("settings.runtime.gatewayDesc")}</p>
                   <div className="pl-grid pl-grid-3">
                     <label className="pl-field">
-                      <span className="pl-label">每秒最大调用</span>
+                      <span className="pl-label">{t("settings.runtime.maxCallsPerSec")}</span>
                       <input
                         type="number"
                         min={1}
@@ -1876,7 +1933,7 @@ export function SettingsPage({
                       />
                     </label>
                     <label className="pl-field">
-                      <span className="pl-label">单次运行总调用上限</span>
+                      <span className="pl-label">{t("settings.runtime.maxCallsTotal")}</span>
                       <input
                         type="number"
                         min={1}
@@ -1895,7 +1952,7 @@ export function SettingsPage({
                       />
                     </label>
                     <label className="pl-field">
-                      <span className="pl-label">单次运行保留日志条数</span>
+                      <span className="pl-label">{t("settings.runtime.maxLogEntries")}</span>
                       <input
                         type="number"
                         min={1}
@@ -1921,20 +1978,24 @@ export function SettingsPage({
                 <Card
                   title={
                     <span className="pl-row">
-                      <Lock size={16} /> 管理员登录安全
+                      <Lock size={16} /> {t("settings.security.adminCard")}
                       {authState.authDisabled ? (
-                        <Badge tone="warn">已由环境变量关闭</Badge>
+                        <Badge tone="warn">{t("settings.security.envDisabled")}</Badge>
                       ) : authState.hasAdmin ? (
-                        <Badge tone="success">已启用 · {authState.username ?? "admin"}</Badge>
+                        <Badge tone="success">
+                          {t("settings.security.adminEnabled", {
+                            username: authState.username ?? "admin",
+                          })}
+                        </Badge>
                       ) : (
-                        <Badge>未启用登录保护</Badge>
+                        <Badge>{t("settings.security.adminNotEnabled")}</Badge>
                       )}
                     </span>
                   }
                   action={
                     authState.hasAdmin && authState.authenticated ? (
                       <Button size="sm" onClick={() => void logout()}>
-                        <LogOut size={13} /> 退出登录
+                        <LogOut size={13} /> {t("nav.logout")}
                       </Button>
                     ) : undefined
                   }
@@ -1947,13 +2008,10 @@ export function SettingsPage({
                       }}
                       style={{ display: "flex", flexDirection: "column", gap: 12 }}
                     >
-                      <p className="pl-help-text">
-                        创建单管理员账号后，浏览器控制台将自动启用 HttpOnly Session
-                        登录保护；外部脚本与 CLI 仍可使用下方的 API 访问令牌。
-                      </p>
+                      <p className="pl-help-text">{t("settings.security.setupDesc")}</p>
                       <div className="pl-grid pl-grid-3">
                         <label className="pl-field">
-                          <span className="pl-label">管理员用户名</span>
+                          <span className="pl-label">{t("auth.usernameLabel")}</span>
                           <input
                             className="pl-input"
                             autoComplete="username"
@@ -1963,31 +2021,34 @@ export function SettingsPage({
                           />
                         </label>
                         <label className="pl-field">
-                          <span className="pl-label">设置密码（至少 6 位）</span>
+                          <span className="pl-label">{t("auth.setupPasswordLabel")}</span>
                           <input
                             type="password"
                             className="pl-input"
                             autoComplete="new-password"
                             value={setupPassword}
                             onChange={(e) => setSetupPassword(e.target.value)}
-                            placeholder="请输入密码"
+                            placeholder={t("auth.passwordPlaceholder")}
                           />
                         </label>
                         <label className="pl-field">
-                          <span className="pl-label">确认密码</span>
+                          <span className="pl-label">{t("auth.confirmPasswordLabel")}</span>
                           <input
                             type="password"
                             className="pl-input"
                             autoComplete="new-password"
                             value={setupConfirm}
                             onChange={(e) => setSetupConfirm(e.target.value)}
-                            placeholder="再次输入密码"
+                            placeholder={t("auth.confirmPasswordPlaceholder")}
                           />
                         </label>
                       </div>
                       <div>
                         <Button type="submit" size="sm" variant="primary" disabled={setupBusy}>
-                          <ShieldCheck size={14} /> {setupBusy ? "启用中…" : "启用管理员登录"}
+                          <ShieldCheck size={14} />{" "}
+                          {setupBusy
+                            ? t("settings.security.enabling")
+                            : t("settings.security.enableAdmin")}
                         </Button>
                       </div>
                     </form>
@@ -2001,47 +2062,52 @@ export function SettingsPage({
                     >
                       <div className="pl-grid pl-grid-3">
                         <label className="pl-field">
-                          <span className="pl-label">当前密码</span>
+                          <span className="pl-label">{t("settings.security.currentPassword")}</span>
                           <input
                             type="password"
                             className="pl-input"
                             autoComplete="current-password"
                             value={currentPassword}
                             onChange={(e) => setCurrentPassword(e.target.value)}
-                            placeholder="输入当前密码"
+                            placeholder={t("settings.security.currentPasswordPlaceholder")}
                           />
                         </label>
                         <label className="pl-field">
-                          <span className="pl-label">新密码（至少 6 位）</span>
+                          <span className="pl-label">{t("settings.security.newPassword")}</span>
                           <input
                             type="password"
                             className="pl-input"
                             autoComplete="new-password"
                             value={newPassword}
                             onChange={(e) => setNewPassword(e.target.value)}
-                            placeholder="输入新密码"
+                            placeholder={t("settings.security.newPasswordPlaceholder")}
                           />
                         </label>
                         <label className="pl-field">
-                          <span className="pl-label">确认新密码</span>
+                          <span className="pl-label">
+                            {t("settings.security.confirmNewPassword")}
+                          </span>
                           <input
                             type="password"
                             className="pl-input"
                             autoComplete="new-password"
                             value={confirmNewPassword}
                             onChange={(e) => setConfirmNewPassword(e.target.value)}
-                            placeholder="再次输入新密码"
+                            placeholder={t("settings.security.confirmNewPasswordPlaceholder")}
                           />
                         </label>
                       </div>
                       <div className="pl-between" style={{ flexWrap: "wrap" }}>
                         <Button type="submit" size="sm" variant="primary" disabled={passwordBusy}>
-                          <Save size={13} /> {passwordBusy ? "更新中…" : "修改密码"}
+                          <Save size={13} />{" "}
+                          {passwordBusy
+                            ? t("settings.security.updating")
+                            : t("settings.security.changePassword")}
                         </Button>
                         <span className="pl-help-text" style={{ overflowWrap: "anywhere" }}>
-                          忘记密码可在宿主机执行{" "}
+                          {t("auth.forgotHintPrefix")}{" "}
                           <code className="mono">
-                            node apps/cli/dist/index.js auth:reset-password --password 新密码
+                            node apps/cli/dist/index.js auth:reset-password --password &lt;new&gt;
                           </code>
                         </span>
                       </div>
@@ -2052,8 +2118,12 @@ export function SettingsPage({
                 <Card
                   title={
                     <span className="pl-row">
-                      <KeyRound size={16} /> API 访问令牌 (
-                      {authRequired ? "已启用鉴权" : "未开启鉴权"})
+                      <KeyRound size={16} />{" "}
+                      {t("settings.security.tokenCard", {
+                        status: authRequired
+                          ? t("settings.security.authEnabled")
+                          : t("settings.security.authDisabled"),
+                      })}
                     </span>
                   }
                 >
@@ -2061,12 +2131,12 @@ export function SettingsPage({
                     <input
                       className="pl-input"
                       style={{ flex: 1 }}
-                      placeholder="新令牌备注名（如 macbook-cli）"
+                      placeholder={t("settings.security.tokenNamePlaceholder")}
                       value={newTokenName}
                       onChange={(e) => setNewTokenName(e.target.value)}
                     />
                     <Button size="sm" variant="primary" onClick={() => void createToken()}>
-                      <Plus size={13} /> 生成
+                      <Plus size={13} /> {t("settings.security.generate")}
                     </Button>
                   </div>
                   {createdRawToken && (
@@ -2083,18 +2153,20 @@ export function SettingsPage({
                     >
                       <div className="pl-between">
                         <div style={{ fontSize: 12, fontWeight: 600 }}>
-                          明文令牌（仅显示一次）：
+                          {t("settings.security.plainTokenLabel")}
                         </div>
                         <Button
                           size="sm"
                           onClick={() =>
                             void navigator.clipboard
                               ?.writeText(createdRawToken)
-                              .then(() => pushToast("已复制访问令牌", { tone: "success" }))
-                              .catch(() => pushToast("复制失败，请手动复制", { tone: "warn" }))
+                              .then(() =>
+                                pushToast(t("settings.security.tokenCopied"), { tone: "success" }),
+                              )
+                              .catch(() => pushToast(t("common.copyFailed"), { tone: "warn" }))
                           }
                         >
-                          <Copy size={12} /> 复制令牌
+                          <Copy size={12} /> {t("settings.security.copyToken")}
                         </Button>
                       </div>
                       <div className="mono" style={{ fontSize: 12, wordBreak: "break-all" }}>
@@ -2105,12 +2177,12 @@ export function SettingsPage({
                   <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                     {tokens.length === 0 ? (
                       <div className="muted" style={{ fontSize: 12.5 }}>
-                        尚未生成外部访问令牌
+                        {t("settings.security.noTokens")}
                       </div>
                     ) : (
-                      tokens.map((t) => (
+                      tokens.map((tok) => (
                         <div
-                          key={t.tokenId}
+                          key={tok.tokenId}
                           className="pl-between"
                           style={{
                             padding: "8px 10px",
@@ -2121,21 +2193,25 @@ export function SettingsPage({
                         >
                           <div>
                             <div className="pl-row" style={{ gap: 6 }}>
-                              <strong>{t.name}</strong> <Badge>{t.role}</Badge>
+                              <strong>{tok.name}</strong> <Badge>{tok.role}</Badge>
                             </div>
                             <div className="muted tabular" style={{ fontSize: 11.5, marginTop: 2 }}>
-                              创建于{" "}
-                              {new Date(t.createdAt).toLocaleString("zh-CN", { hour12: false })}
-                              {t.lastUsedAt
-                                ? ` · 最近使用 ${new Date(t.lastUsedAt).toLocaleString("zh-CN", { hour12: false })}`
-                                : " · 尚未使用"}
+                              {t("settings.security.createdAt", {
+                                time: formatDateTime(tok.createdAt),
+                              })}
+                              {" · "}
+                              {tok.lastUsedAt
+                                ? t("settings.security.lastUsedAt", {
+                                    time: formatDateTime(tok.lastUsedAt),
+                                  })
+                                : t("settings.security.neverUsed")}
                             </div>
                           </div>
                           <Button
                             size="sm"
                             variant="danger"
-                            aria-label={`删除令牌 ${t.name}`}
-                            onClick={() => setConfirmDeleteToken(t)}
+                            aria-label={t("settings.security.deleteTokenAria", { name: tok.name })}
+                            onClick={() => setConfirmDeleteToken(tok)}
                           >
                             <Trash2 size={12} />
                           </Button>
@@ -2150,7 +2226,7 @@ export function SettingsPage({
                 <Card
                   title={
                     <span className="pl-row">
-                      <ShieldCheck size={16} /> 端侧核心组件校验 (SHA-256)
+                      <ShieldCheck size={16} /> {t("settings.security.assetsCard")}
                     </span>
                   }
                 >
@@ -2172,13 +2248,15 @@ export function SettingsPage({
                             </span>
                           </div>
                           <Badge tone={a.ok ? "success" : "danger"}>
-                            {a.ok ? "校验通过" : (a.reason ?? "缺失")}
+                            {a.ok
+                              ? t("settings.security.assetOk")
+                              : (a.reason ?? t("settings.security.assetMissing"))}
                           </Badge>
                         </div>
                       ))}
                     </div>
                   ) : (
-                    <div className="muted">无法获取组件报告</div>
+                    <div className="muted">{t("settings.security.assetReportFailed")}</div>
                   )}
                 </Card>
               </>
@@ -2189,13 +2267,13 @@ export function SettingsPage({
 
       {/* 仅在服务端配置存在未保存改动时浮现的底部居中操作条 */}
       {isDirty && (
-        <aside className="pl-dirty-bar" aria-label="未保存设置提示" aria-live="polite">
+        <aside className="pl-dirty-bar" aria-label={t("settings.dirtyBarAria")} aria-live="polite">
           <span style={{ fontSize: 13, fontWeight: 500, whiteSpace: "nowrap" }}>
-            有未保存的设置更改
+            {t("common.unsavedChanges")}
           </span>
           <div className="pl-row" style={{ gap: 6, flexWrap: "nowrap" }}>
             <Button size="sm" variant="ghost" disabled={saving} onClick={discardChanges}>
-              <RotateCcw size={13} /> 放弃
+              <RotateCcw size={13} /> {t("common.discard")}
             </Button>
             <Button
               size="sm"
@@ -2203,7 +2281,7 @@ export function SettingsPage({
               disabled={saving}
               onClick={() => void saveAllConfig()}
             >
-              <Save size={13} /> {saving ? "保存中..." : "保存更改"}
+              <Save size={13} /> {saving ? t("common.saving") : t("common.saveChanges")}
             </Button>
           </div>
         </aside>
@@ -2211,21 +2289,25 @@ export function SettingsPage({
 
       <ConfirmDialog
         open={Boolean(confirmDeleteToken)}
-        title={`删除访问令牌「${confirmDeleteToken?.name ?? ""}」？`}
-        message="删除后，使用该 Bearer Token 的外部脚本或 CLI 将立即失去访问权限，此操作不可撤销。"
+        title={t("settings.security.confirmDeleteTokenTitle", {
+          name: confirmDeleteToken?.name ?? "",
+        })}
+        message={t("settings.security.confirmDeleteTokenMsg")}
         danger
-        confirmLabel="确认删除"
+        confirmLabel={t("common.confirmDelete")}
         onConfirm={() => {
           const target = confirmDeleteToken;
           if (!target) return;
           void api
             .deleteToken(target.tokenId)
             .then(() => {
-              pushToast(`已删除令牌「${target.name}」`, { tone: "info" });
+              pushToast(t("settings.security.tokenDeleted", { name: target.name }), {
+                tone: "info",
+              });
               return load();
             })
             .catch((err) =>
-              pushToast("删除令牌失败", {
+              pushToast(t("settings.security.tokenDeleteFailed"), {
                 tone: "danger",
                 detail: err instanceof Error ? err.message : String(err),
               }),

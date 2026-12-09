@@ -1,6 +1,7 @@
 import { Download, HardDrive, RefreshCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../lib/api/client.js";
+import { useI18n } from "../../lib/i18n/index.js";
 import { Badge, Button, Card, ConfirmDialog } from "../ui/index.js";
 
 type VisionModelItem = Awaited<ReturnType<typeof api.listVisionModels>>["models"][number];
@@ -19,6 +20,7 @@ export function VisionModelsCard({
     opts?: { tone?: "info" | "success" | "danger"; detail?: string },
   ) => void;
 }) {
+  const { t } = useI18n();
   const [models, setModels] = useState<VisionModelItem[]>([]);
   const [modelsDir, setModelsDir] = useState("");
   const [mirror, setMirror] = useState<"hf-mirror" | "huggingface">("hf-mirror");
@@ -33,14 +35,14 @@ export function VisionModelsCard({
       setModels(Array.isArray(res?.models) ? res.models : []);
       setModelsDir(typeof res?.modelsDir === "string" ? res.modelsDir : "");
     } catch (err) {
-      onNotify?.("加载视觉模型列表失败", {
+      onNotify?.(t("vision.loadFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
     } finally {
       setLoading(false);
     }
-  }, [onNotify]);
+  }, [onNotify, t]);
 
   useEffect(() => {
     void loadModels();
@@ -60,10 +62,10 @@ export function VisionModelsCard({
     try {
       await api.downloadVisionModel({ id, mirror });
       await loadModels();
-      onNotify?.("视觉模型下载完成", { tone: "success", detail: id });
+      onNotify?.(t("vision.downloadDone"), { tone: "success", detail: id });
     } catch (err) {
       await loadModels();
-      onNotify?.("视觉模型下载失败", {
+      onNotify?.(t("vision.downloadFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -77,9 +79,9 @@ export function VisionModelsCard({
     try {
       await api.deleteVisionModel(id);
       await loadModels();
-      onNotify?.("已删除本地模型文件", { tone: "info", detail: id });
+      onNotify?.(t("vision.deleteDone"), { tone: "info", detail: id });
     } catch (err) {
-      onNotify?.("删除模型失败", {
+      onNotify?.(t("vision.deleteFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -88,23 +90,35 @@ export function VisionModelsCard({
     }
   };
 
+  const getModelName = (m: VisionModelItem) => {
+    if (m.id === "icon-detect") return t("vision.model.iconDetect.name");
+    if (m.id === "icon-embed") return t("vision.model.iconEmbed.name");
+    return m.name;
+  };
+
+  const getModelDesc = (m: VisionModelItem) => {
+    if (m.id === "icon-detect") return t("vision.model.iconDetect.desc");
+    if (m.id === "icon-embed") return t("vision.model.iconEmbed.desc");
+    return m.description;
+  };
+
   return (
     <Card
-      title="端侧视觉图标模型（ONNX）"
+      title={t("vision.cardTitle")}
       className="pl-span-all"
       action={
         <div className="pl-row" style={{ gap: 8 }}>
           <select
             className="pl-select"
-            style={{ width: 170 }}
+            style={{ width: "auto", minWidth: 195 }}
             value={mirror}
             onChange={(e) => setMirror(e.target.value as "hf-mirror" | "huggingface")}
           >
-            <option value="hf-mirror">下载源：HF-Mirror（国内）</option>
-            <option value="huggingface">下载源：HuggingFace 官方</option>
+            <option value="hf-mirror">{t("vision.mirrorHfMirror")}</option>
+            <option value="huggingface">{t("vision.mirrorHuggingFace")}</option>
           </select>
           <Button size="sm" onClick={() => void loadModels()} disabled={loading}>
-            <RefreshCw size={12} /> 刷新
+            <RefreshCw size={12} /> {t("common.refresh")}
           </Button>
         </div>
       }
@@ -112,13 +126,13 @@ export function VisionModelsCard({
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <div className="pl-row muted" style={{ fontSize: 12.5, lineHeight: 1.55, gap: 8 }}>
           <span>
-            供脚本 <code className="mono">ctx.screen.findIcon()</code> 在宿主机本地离线运行（macOS /
-            Linux Docker 通用，懒加载且空闲 5 分钟自动释放内存）。
+            {t("vision.descPrefix")} <code className="mono">ctx.screen.findIcon()</code>{" "}
+            {t("vision.descSuffix")}
           </span>
           {modelsDir && (
-            <span title={`本地持久化目录：${modelsDir}`}>
+            <span title={t("vision.localDirTitle", { dir: modelsDir })}>
               <Badge tone="neutral">
-                <HardDrive size={11} /> 本地持久化
+                <HardDrive size={11} /> {t("vision.localPersistent")}
               </Badge>
             </span>
           )}
@@ -143,21 +157,27 @@ export function VisionModelsCard({
               >
                 <div style={{ minWidth: 0, flex: 1 }}>
                   <div className="pl-row" style={{ gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
-                    <strong style={{ fontSize: 13.5 }}>{m.name}</strong>
+                    <strong style={{ fontSize: 13.5 }}>{getModelName(m)}</strong>
                     {m.downloading ? (
-                      <Badge tone="amber">下载中 {m.progress}%</Badge>
+                      <Badge tone="amber">
+                        {t("vision.downloading", { progress: m.progress })}
+                      </Badge>
                     ) : m.installed ? (
-                      <Badge tone="success">已就绪 · {formatBytes(m.sizeBytes)}</Badge>
+                      <Badge tone="success">
+                        {t("vision.ready", { size: formatBytes(m.sizeBytes) })}
+                      </Badge>
                     ) : (
-                      <Badge tone="neutral">未安装（约 {m.approxSizeMb} MB）</Badge>
+                      <Badge tone="neutral">
+                        {t("vision.notInstalled", { mb: m.approxSizeMb })}
+                      </Badge>
                     )}
                   </div>
                   <div className="muted" style={{ fontSize: 12.5, lineHeight: 1.45 }}>
-                    {m.description}
+                    {getModelDesc(m)}
                   </div>
                   {m.error && (
                     <div style={{ color: "var(--status-danger)", fontSize: 12, marginTop: 4 }}>
-                      上次下载错误：{m.error}
+                      {t("vision.lastError", { error: m.error })}
                     </div>
                   )}
                 </div>
@@ -170,12 +190,15 @@ export function VisionModelsCard({
                       disabled={isBusy}
                       onClick={() => void handleDownload(m.id)}
                     >
-                      <Download size={12} /> {isBusy ? `下载中 ${m.progress}%` : "一键下载"}
+                      <Download size={12} />{" "}
+                      {isBusy
+                        ? t("vision.downloading", { progress: m.progress })
+                        : t("vision.downloadBtn")}
                     </Button>
                   ) : (
                     <>
                       <Button size="sm" disabled={isBusy} onClick={() => void handleDownload(m.id)}>
-                        <RefreshCw size={12} /> 重新下载
+                        <RefreshCw size={12} /> {t("vision.redownloadBtn")}
                       </Button>
                       {m.source === "runtime" && (
                         <Button
@@ -184,7 +207,7 @@ export function VisionModelsCard({
                           disabled={isBusy}
                           onClick={() => setConfirmDeleteModel(m)}
                         >
-                          <Trash2 size={12} /> 删除
+                          <Trash2 size={12} /> {t("common.delete")}
                         </Button>
                       )}
                     </>
@@ -198,10 +221,14 @@ export function VisionModelsCard({
 
       <ConfirmDialog
         open={Boolean(confirmDeleteModel)}
-        title={`删除模型「${confirmDeleteModel?.name ?? ""}」？`}
-        message={`将从本地目录删除 ${confirmDeleteModel?.filename ?? "模型文件"}，后续脚本调用 findIcon() 需重新下载。`}
+        title={t("vision.confirmDeleteTitle", {
+          name: confirmDeleteModel ? getModelName(confirmDeleteModel) : "",
+        })}
+        message={t("vision.confirmDeleteMsg", {
+          filename: confirmDeleteModel?.filename ?? t("vision.defaultFilename"),
+        })}
         danger
-        confirmLabel="确认删除"
+        confirmLabel={t("common.confirmDelete")}
         onConfirm={() => {
           const target = confirmDeleteModel;
           if (!target) return;

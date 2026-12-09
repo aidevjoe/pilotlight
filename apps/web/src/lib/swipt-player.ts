@@ -1,4 +1,5 @@
 import { api, getStoredToken } from "./api/client.js";
+import { translate } from "./i18n/index.js";
 
 export interface SwiptViewerHandle {
   stop: () => void;
@@ -44,7 +45,7 @@ export function startSwiptViewer(
     };
     img.onerror = () => {
       if (!disposed) {
-        options.onError?.("MJPEG 实时流连接异常");
+        options.onError?.(translate("devices.player.mjpegError"));
       }
     };
     img.src = `/api/devices/${encodeURIComponent(deviceId)}/swipt/stream?${q.toString()}`;

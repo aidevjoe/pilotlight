@@ -1,4 +1,5 @@
 import type { RecordedUserGesture, ScrcpyScreenSummary } from "./api/types.js";
+import { translate } from "./i18n/index.js";
 import {
   FALLBACK_AVC_CODEC,
   FALLBACK_HEVC_CODEC,
@@ -96,11 +97,50 @@ export const SCRCPY_ACTION_UP = 1;
 export const SCRCPY_ACTION_MOVE = 2;
 export const SCRCPY_ACTION_CANCEL = 3;
 
+type WorkerStatusDetailCode =
+  | "unsupported_worker_webcodecs"
+  | "reconnecting_attempt"
+  | "ws_error"
+  | "reconnect_in_sec"
+  | "stream_ready"
+  | "stream_stopped"
+  | "hevc_fallback_decode"
+  | "hevc_fallback_config";
+
+function formatWorkerStatusDetail(
+  detailCode?: WorkerStatusDetailCode,
+  detailValue?: number,
+  detail?: string,
+): string | undefined {
+  switch (detailCode) {
+    case "unsupported_worker_webcodecs":
+      return translate("devices.player.unsupportedWorkerWebCodecs");
+    case "reconnecting_attempt":
+      return translate("devices.player.reconnectingAttempt", { count: detailValue ?? 1 });
+    case "ws_error":
+      return translate("devices.player.wsError");
+    case "reconnect_in_sec":
+      return translate("devices.player.reconnectInSec", { sec: detailValue ?? 1 });
+    case "stream_ready":
+      return translate("devices.player.streamReady");
+    case "stream_stopped":
+      return translate("devices.player.streamStopped");
+    case "hevc_fallback_decode":
+      return translate("devices.player.hevcFallbackDecode");
+    case "hevc_fallback_config":
+      return translate("devices.player.hevcFallbackConfig");
+    default:
+      return detail;
+  }
+}
+
 type WorkerOutMessage =
   | {
       type: "status";
       status: "connecting" | "connected" | "disconnected" | "unsupported" | "error";
       detail?: string;
+      detailCode?: WorkerStatusDetailCode;
+      detailValue?: number;
     }
   | { type: "size"; width: number; height: number }
   | { type: "fps"; fps: number }
@@ -168,7 +208,10 @@ export class ScrcpyWebCodecsPlayer {
         }
         const msg = event.data;
         if (msg.type === "status") {
-          this.callbacks.onStatus(msg.status, msg.detail);
+          this.callbacks.onStatus(
+            msg.status,
+            formatWorkerStatusDetail(msg.detailCode, msg.detailValue, msg.detail),
+          );
         } else if (msg.type === "size") {
           this.width = msg.width;
           this.height = msg.height;
@@ -185,7 +228,7 @@ export class ScrcpyWebCodecsPlayer {
       };
       worker.onerror = (err) => {
         if (!this.disposed) {
-          this.callbacks.onStatus("error", err.message || "渲染 Worker 异常");
+          this.callbacks.onStatus("error", err.message || translate("devices.player.workerError"));
         }
       };
       worker.postMessage({ type: "init", wsUrl: this.buildWsUrl(), canvas: offscreen }, [
@@ -200,7 +243,7 @@ export class ScrcpyWebCodecsPlayer {
 
   start(): void {
     if (typeof VideoDecoder === "undefined") {
-      this.callbacks.onStatus("unsupported", "当前浏览器不支持 WebCodecs VideoDecoder");
+      this.callbacks.onStatus("unsupported", translate("devices.player.unsupportedWebCodecs"));
       return;
     }
     this.disposed = false;
@@ -269,7 +312,9 @@ export class ScrcpyWebCodecsPlayer {
 
     this.callbacks.onStatus(
       "connecting",
-      this.reconnectAttempts > 0 ? `第 ${this.reconnectAttempts} 次重连中...` : undefined,
+      this.reconnectAttempts > 0
+        ? translate("devices.player.reconnectingAttempt", { count: this.reconnectAttempts })
+        : undefined,
     );
     const ws = new WebSocket(this.buildWsUrl());
     ws.binaryType = "arraybuffer";
@@ -298,7 +343,7 @@ export class ScrcpyWebCodecsPlayer {
     };
 
     ws.onerror = () => {
-      this.callbacks.onStatus("error", "WebSocket 连接异常");
+      this.callbacks.onStatus("error", translate("devices.player.wsError"));
     };
 
     ws.onclose = () => {
@@ -317,7 +362,10 @@ export class ScrcpyWebCodecsPlayer {
     }
     this.reconnectAttempts += 1;
     const delayMs = Math.min(8000, 1000 * 2 ** (this.reconnectAttempts - 1));
-    this.callbacks.onStatus("disconnected", `${Math.round(delayMs / 1000)}s 后自动重连`);
+    this.callbacks.onStatus(
+      "disconnected",
+      translate("devices.player.reconnectInSec", { sec: Math.round(delayMs / 1000) }),
+    );
     this.reconnectTimer = window.setTimeout(() => {
       this.reconnectTimer = undefined;
       this.resetDecoder();
@@ -802,9 +850,9 @@ export class ScrcpyWebCodecsPlayer {
         this.canvas.height = msg.height;
         this.callbacks.onSize(msg.width, msg.height);
       } else if (msg.type === "stream_ready") {
-        this.callbacks.onStatus("connected", "视频流已就绪");
+        this.callbacks.onStatus("connected", translate("devices.player.streamReady"));
       } else if (msg.type === "stream_stopped") {
-        this.callbacks.onStatus("disconnected", "视频流已停止");
+        this.callbacks.onStatus("disconnected", translate("devices.player.streamStopped"));
       } else if (msg.type === "clipboard" && msg.text !== undefined) {
         this.callbacks.onClipboard(msg.text);
       } else if (msg.type === "ack_clipboard" || msg.type === "clipboard_sent") {
@@ -899,7 +947,7 @@ export class ScrcpyWebCodecsPlayer {
         ) {
           this.hevcFallbackRequested = true;
           this.sendCommand({ type: "fallback_h264" });
-          this.callbacks.onStatus("connecting", "H.265 解码不兼容，自动回退 H.264…");
+          this.callbacks.onStatus("connecting", translate("devices.player.hevcFallbackDecode"));
           return;
         }
         this.resetVideo();
@@ -934,7 +982,7 @@ export class ScrcpyWebCodecsPlayer {
             this.hevcFallbackRequested = true;
             decoder.close();
             this.sendCommand({ type: "fallback_h264" });
-            this.callbacks.onStatus("connecting", "H.265 解码器配置失败，自动回退 H.264…");
+            this.callbacks.onStatus("connecting", translate("devices.player.hevcFallbackConfig"));
             return;
           }
           throw cfgErr;

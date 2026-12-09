@@ -15,43 +15,47 @@ import {
 } from "../components/ui/index.js";
 import { type NotificationRuleItem, api } from "../lib/api/client.js";
 import type { FleetDeviceItem } from "../lib/api/types.js";
+import { type StaticMessageKey, type TranslateFn, useI18n } from "../lib/i18n/index.js";
 import { useAppStore } from "../lib/store.js";
 
-const COMMON_RULE_EVENTS = [
-  { id: "run.failed", label: "任务失败" },
-  { id: "run.finished", label: "任务完成" },
-  { id: "patrol.blocked", label: "巡检受阻" },
-  { id: "device.offline", label: "设备离线" },
-  { id: "script.notify", label: "脚本主动推送" },
-  { id: "asset.invalid", label: "资产异常" },
-] as const;
+const COMMON_RULE_EVENTS: ReadonlyArray<{ id: string; labelKey: StaticMessageKey }> = [
+  { id: "run.failed", labelKey: "notify.event.runFailed" },
+  { id: "run.finished", labelKey: "notify.event.runFinished" },
+  { id: "patrol.blocked", labelKey: "notify.event.patrolBlocked" },
+  { id: "device.offline", labelKey: "notify.event.deviceOffline" },
+  { id: "script.notify", labelKey: "notify.event.scriptNotify" },
+  { id: "asset.invalid", labelKey: "notify.event.assetInvalid" },
+];
 
-const CHANNEL_TYPE_LABELS: Record<NotificationChannelConfig["type"], string> = {
-  bark: "Bark",
-  feishu: "飞书",
-  dingtalk: "钉钉",
-  wecom: "企业微信",
-  telegram: "Telegram",
-  webhook: "通用 Webhook",
+const CHANNEL_TYPE_LABEL_KEYS: Record<NotificationChannelConfig["type"], StaticMessageKey> = {
+  bark: "notify.channelType.bark",
+  feishu: "notify.channelType.feishu",
+  dingtalk: "notify.channelType.dingtalk",
+  wecom: "notify.channelType.wecom",
+  telegram: "notify.channelType.telegram",
+  webhook: "notify.channelType.webhook",
 };
 
 const SEVERITY_META: Record<
   string,
-  { label: string; tone: "neutral" | "info" | "warn" | "danger" }
+  { labelKey: StaticMessageKey; tone: "neutral" | "info" | "warn" | "danger" }
 > = {
-  info: { label: "普通", tone: "info" },
-  warn: { label: "警告", tone: "warn" },
-  error: { label: "错误", tone: "danger" },
-  critical: { label: "严重", tone: "danger" },
+  info: { labelKey: "notify.severity.info", tone: "info" },
+  warn: { labelKey: "notify.severity.warn", tone: "warn" },
+  error: { labelKey: "notify.severity.error", tone: "danger" },
+  critical: { labelKey: "notify.severity.critical", tone: "danger" },
 };
 
-function formatDeliveryStatus(status: string): {
+function formatDeliveryStatus(
+  status: string,
+  t: TranslateFn,
+): {
   label: string;
   tone: "success" | "danger" | "neutral";
 } {
-  if (status === "sent") return { label: "已送达", tone: "success" };
-  if (status === "failed") return { label: "失败", tone: "danger" };
-  if (status === "skipped") return { label: "已跳过", tone: "neutral" };
+  if (status === "sent") return { label: t("notify.delivery.sent"), tone: "success" };
+  if (status === "failed") return { label: t("notify.delivery.failed"), tone: "danger" };
+  if (status === "skipped") return { label: t("notify.delivery.skipped"), tone: "neutral" };
   return { label: status, tone: "neutral" };
 }
 
@@ -60,7 +64,7 @@ function strVal(cfg: Record<string, unknown>, key: string): string {
   return typeof v === "string" ? v : "";
 }
 
-function summarizeChannelTarget(ch: NotificationChannelConfig): string {
+function summarizeChannelTarget(ch: NotificationChannelConfig, t: TranslateFn): string {
   const cfg = ch.config ?? {};
   switch (ch.type) {
     case "bark": {
@@ -68,24 +72,30 @@ function summarizeChannelTarget(ch: NotificationChannelConfig): string {
       if (endpoint) return endpoint;
       const serverUrl = strVal(cfg, "serverUrl");
       const hasKey = Boolean(cfg.hasDeviceKey) || Boolean(strVal(cfg, "deviceKey"));
-      if (serverUrl && hasKey) return `${serverUrl.replace(/\/+$/, "")} (Key 已配置)`;
-      return serverUrl || (hasKey ? "Device Key 已配置" : "未配置地址");
+      if (serverUrl && hasKey) {
+        return t("notify.target.barkKeyConfigured", { url: serverUrl.replace(/\/+$/, "") });
+      }
+      return (
+        serverUrl ||
+        (hasKey ? t("notify.target.barkDeviceKeyConfigured") : t("notify.target.unconfiguredAddr"))
+      );
     }
     case "feishu":
     case "dingtalk":
     case "wecom":
-      return strVal(cfg, "webhookUrl") || "未配置 Webhook URL";
+      return strVal(cfg, "webhookUrl") || t("notify.target.unconfiguredWebhook");
     case "telegram": {
       const chatId = strVal(cfg, "chatId");
       const apiBase = strVal(cfg, "apiBase") || "https://api.telegram.org";
-      return chatId ? `Chat ID: ${chatId} · ${apiBase}` : "未配置 Chat ID";
+      return chatId ? `Chat ID: ${chatId} · ${apiBase}` : t("notify.target.unconfiguredChatId");
     }
     case "webhook":
-      return strVal(cfg, "url") || "未配置 URL";
+      return strVal(cfg, "url") || t("notify.target.unconfiguredUrl");
   }
 }
 
 export function NotificationsPage() {
+  const { t, formatTime } = useI18n();
   const { pushToast } = useAppStore();
   const [channels, setChannels] = useState<NotificationChannelConfig[]>([]);
   const [rules, setRules] = useState<NotificationRuleItem[]>([]);
@@ -155,11 +165,11 @@ export function NotificationsPage() {
       setLogs(lRes.items);
       setDevices(dRes.items);
     } catch (err) {
-      pushToast("加载通知配置失败", { tone: "danger", detail: String(err) });
+      pushToast(t("notify.loadFailed"), { tone: "danger", detail: String(err) });
     } finally {
       setLoading(false);
     }
-  }, [pushToast]);
+  }, [pushToast, t]);
 
   useEffect(() => {
     void load();
@@ -184,7 +194,7 @@ export function NotificationsPage() {
     setEditingSecretFlags({ hasSecret: false, hasBotToken: false, hasDeviceKey: false });
     setChId(`ch-${Date.now().toString(36)}`);
     setChType("bark");
-    setChName("Bark 主设备");
+    setChName(t("notify.defaultBarkName"));
     setChEnabled(true);
     resetChannelFields();
     setChModal(true);
@@ -254,16 +264,14 @@ export function NotificationsPage() {
         }
       }
       if (!hasPathKey) {
-        throw new Error(
-          "请填写包含 Device Key 的完整 Bark 推送地址（如 https://api.day.app/YOUR_KEY），或填写独立的 Device Key",
-        );
+        throw new Error(t("notify.errBarkUrlOrKey"));
       }
       return { endpoint: rawUrl, ...extra };
     }
 
     if (chType === "feishu" || chType === "dingtalk") {
       const webhookUrl = botWebhookUrl.trim();
-      if (!webhookUrl) throw new Error("请填写机器人 Webhook 地址");
+      if (!webhookUrl) throw new Error(t("notify.errBotWebhook"));
       const out: Record<string, unknown> = { webhookUrl };
       if (botSecret.trim()) out.secret = botSecret.trim();
       return out;
@@ -271,7 +279,7 @@ export function NotificationsPage() {
 
     if (chType === "wecom") {
       const webhookUrl = botWebhookUrl.trim();
-      if (!webhookUrl) throw new Error("请填写企业微信机器人 Webhook 地址");
+      if (!webhookUrl) throw new Error(t("notify.errWecomWebhook"));
       return { webhookUrl };
     }
 
@@ -279,24 +287,24 @@ export function NotificationsPage() {
       const botToken = tgBotToken.trim();
       const chatId = tgChatId.trim();
       const hasToken = Boolean(botToken) || (editingChannel && editingSecretFlags.hasBotToken);
-      if (!hasToken || !chatId) throw new Error("请填写 Telegram Bot Token 与 Chat ID");
+      if (!hasToken || !chatId) throw new Error(t("notify.errTelegramFields"));
       const out: Record<string, unknown> = { chatId, ...(botToken ? { botToken } : {}) };
       if (tgApiBase.trim()) out.apiBase = tgApiBase.trim();
       return out;
     }
 
     const url = genericUrl.trim();
-    if (!url) throw new Error("请填写 Webhook 回调 URL");
+    if (!url) throw new Error(t("notify.errWebhookUrl"));
     const out: Record<string, unknown> = { url };
     if (genericHeadersJson.trim()) {
       let parsed: unknown;
       try {
         parsed = JSON.parse(genericHeadersJson.trim());
       } catch {
-        throw new Error("自定义请求头必须为合法 JSON 对象");
+        throw new Error(t("notify.errHeadersJson"));
       }
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new Error("自定义请求头 JSON 必须为键值对对象");
+        throw new Error(t("notify.errHeadersObj"));
       }
       out.headers = parsed;
     }
@@ -305,7 +313,7 @@ export function NotificationsPage() {
 
   const saveChannel = async () => {
     try {
-      if (!chId.trim()) throw new Error("渠道 ID 不能为空");
+      if (!chId.trim()) throw new Error(t("notify.errChannelIdEmpty"));
       const config = buildChannelConfig();
       await api.saveChannel({
         channelId: chId.trim(),
@@ -314,11 +322,13 @@ export function NotificationsPage() {
         enabled: chEnabled,
         config,
       });
-      pushToast(editingChannel ? "推送渠道已更新" : "推送渠道已保存", { tone: "success" });
+      pushToast(editingChannel ? t("notify.channelUpdated") : t("notify.channelSaved"), {
+        tone: "success",
+      });
       setChModal(false);
       await load();
     } catch (err) {
-      pushToast("保存渠道失败", {
+      pushToast(t("notify.channelSaveFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -328,7 +338,7 @@ export function NotificationsPage() {
   const openCreateRule = () => {
     setEditingRule(false);
     setRuleId(`rule-${Date.now().toString(36)}`);
-    setRuleName("故障即时告警");
+    setRuleName(t("notify.defaultRuleName"));
     setRuleEnabled(true);
     setRuleEvents("run.failed,patrol.blocked,script.notify");
     setMinSeverity("warn");
@@ -366,7 +376,7 @@ export function NotificationsPage() {
 
   const saveRule = async () => {
     try {
-      if (!ruleId.trim()) throw new Error("规则 ID 不能为空");
+      if (!ruleId.trim()) throw new Error(t("notify.errRuleIdEmpty"));
       await api.saveNotifyRule({
         ruleId: ruleId.trim(),
         name: ruleName.trim() || ruleId.trim(),
@@ -382,11 +392,11 @@ export function NotificationsPage() {
         quietStart: quietStart.trim() || undefined,
         quietEnd: quietEnd.trim() || undefined,
       });
-      pushToast(editingRule ? "告警规则已更新" : "告警规则已保存", { tone: "success" });
+      pushToast(editingRule ? t("notify.ruleUpdated") : t("notify.ruleSaved"), { tone: "success" });
       setRuleModal(false);
       await load();
     } catch (err) {
-      pushToast("保存规则失败", {
+      pushToast(t("notify.ruleSaveFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -402,10 +412,15 @@ export function NotificationsPage() {
         enabled: next,
         config: c.config ?? {},
       });
-      pushToast(next ? `已启用渠道「${c.name}」` : `已停用渠道「${c.name}」`, { tone: "info" });
+      pushToast(
+        next
+          ? t("notify.channelEnabled", { name: c.name })
+          : t("notify.channelDisabled", { name: c.name }),
+        { tone: "info" },
+      );
       await load();
     } catch (err) {
-      pushToast("更新渠道状态失败", {
+      pushToast(t("notify.channelToggleFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -415,10 +430,15 @@ export function NotificationsPage() {
   const toggleRuleEnabled = async (r: NotificationRuleItem, next: boolean) => {
     try {
       await api.saveNotifyRule({ ...r, enabled: next });
-      pushToast(next ? `已启用规则「${r.name}」` : `已停用规则「${r.name}」`, { tone: "info" });
+      pushToast(
+        next
+          ? t("notify.ruleEnabled", { name: r.name })
+          : t("notify.ruleDisabled", { name: r.name }),
+        { tone: "info" },
+      );
       await load();
     } catch (err) {
-      pushToast("更新规则状态失败", {
+      pushToast(t("notify.ruleToggleFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -435,15 +455,15 @@ export function NotificationsPage() {
   return (
     <>
       <PageHeader
-        title="消息推送"
-        subtitle="配置多渠道告警通知、冷却节流与免打扰时段"
+        title={t("notify.title")}
+        subtitle={t("notify.subtitle")}
         actions={
           <>
             <Button onClick={openCreateRule}>
-              <Plus size={14} /> 新建规则
+              <Plus size={14} /> {t("notify.newRuleBtn")}
             </Button>
             <Button variant="primary" onClick={openCreateChannel}>
-              <Plus size={14} /> 添加渠道
+              <Plus size={14} /> {t("notify.addChannelBtn")}
             </Button>
           </>
         }
@@ -455,87 +475,101 @@ export function NotificationsPage() {
         </Card>
       ) : (
         <>
-          <Card title={`已配置推送渠道 (${channels.length})`}>
+          <Card title={t("notify.channelsCardTitle", { count: channels.length })}>
             {channels.length === 0 ? (
-              <EmptyState title="暂无推送渠道" />
+              <EmptyState title={t("notify.channelsEmpty")} />
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                {channels.map((c) => (
-                  <div
-                    key={c.channelId}
-                    className="pl-between"
-                    style={{
-                      padding: "10px 12px",
-                      borderRadius: 8,
-                      background: "var(--bg-elevated)",
-                      border: "1px solid var(--border-subtle)",
-                      gap: 10,
-                    }}
-                  >
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div className="pl-row" style={{ flexWrap: "wrap" }}>
-                        <strong>{c.name}</strong>
-                        <Badge tone="amber">{CHANNEL_TYPE_LABELS[c.type] ?? c.type}</Badge>
+                {channels.map((c) => {
+                  const typeKey = CHANNEL_TYPE_LABEL_KEYS[c.type];
+                  return (
+                    <div
+                      key={c.channelId}
+                      className="pl-between"
+                      style={{
+                        padding: "10px 12px",
+                        borderRadius: 8,
+                        background: "var(--bg-elevated)",
+                        border: "1px solid var(--border-subtle)",
+                        gap: 10,
+                      }}
+                    >
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div className="pl-row" style={{ flexWrap: "wrap" }}>
+                          <strong>{c.name}</strong>
+                          <Badge tone="amber">{typeKey ? t(typeKey) : c.type}</Badge>
+                        </div>
+                        <div className="muted mono truncate" style={{ fontSize: 12, marginTop: 2 }}>
+                          {summarizeChannelTarget(c, t)}
+                        </div>
                       </div>
-                      <div className="muted mono truncate" style={{ fontSize: 12, marginTop: 2 }}>
-                        {summarizeChannelTarget(c)}
+                      <div className="pl-row" style={{ flexShrink: 0 }}>
+                        <ToggleSwitch
+                          checked={c.enabled}
+                          ariaLabel={
+                            c.enabled
+                              ? t("notify.disableChannelAria", { name: c.name })
+                              : t("notify.enableChannelAria", { name: c.name })
+                          }
+                          onChange={(next) => void toggleChannelEnabled(c, next)}
+                        />
+                        <Button size="sm" onClick={() => openEditChannel(c)}>
+                          <Edit3 size={12} /> {t("common.edit")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            void api
+                              .testChannel(c.channelId, t("notify.testMessageTitle"))
+                              .then((res) =>
+                                pushToast(
+                                  res.result.ok
+                                    ? t("notify.testDelivered")
+                                    : t("notify.testDeliveryFailed"),
+                                  {
+                                    tone: res.result.ok ? "success" : "danger",
+                                    detail: res.result.error,
+                                  },
+                                ),
+                              )
+                              .catch((err) =>
+                                pushToast(t("notify.testSendFailed"), {
+                                  tone: "danger",
+                                  detail: err instanceof Error ? err.message : String(err),
+                                }),
+                              )
+                          }
+                        >
+                          <Send size={12} /> {t("notify.testBtn")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          aria-label={t("notify.deleteChannelAria", { name: c.name })}
+                          onClick={() => setConfirmDeleteChannel(c)}
+                        >
+                          <Trash2 size={12} />
+                        </Button>
                       </div>
                     </div>
-                    <div className="pl-row" style={{ flexShrink: 0 }}>
-                      <ToggleSwitch
-                        checked={c.enabled}
-                        ariaLabel={c.enabled ? `停用渠道 ${c.name}` : `启用渠道 ${c.name}`}
-                        onChange={(next) => void toggleChannelEnabled(c, next)}
-                      />
-                      <Button size="sm" onClick={() => openEditChannel(c)}>
-                        <Edit3 size={12} /> 编辑
-                      </Button>
-                      <Button
-                        size="sm"
-                        onClick={() =>
-                          void api
-                            .testChannel(c.channelId, "Pilotlight 测试通知")
-                            .then((res) =>
-                              pushToast(res.result.ok ? "测试消息已投递" : "投递失败", {
-                                tone: res.result.ok ? "success" : "danger",
-                                detail: res.result.error,
-                              }),
-                            )
-                            .catch((err) =>
-                              pushToast("测试消息发送失败", {
-                                tone: "danger",
-                                detail: err instanceof Error ? err.message : String(err),
-                              }),
-                            )
-                        }
-                      >
-                        <Send size={12} /> 测试
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        aria-label={`删除渠道 ${c.name}`}
-                        onClick={() => setConfirmDeleteChannel(c)}
-                      >
-                        <Trash2 size={12} />
-                      </Button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </Card>
 
-          <Card title={`触发过滤与免打扰规则 (${rules.length})`}>
+          <Card title={t("notify.rulesCardTitle", { count: rules.length })}>
             {rules.length === 0 ? (
-              <EmptyState title="暂无自定义过滤规则" detail="未配置规则时默认广播全部告警通知。" />
+              <EmptyState
+                title={t("notify.rulesEmptyTitle")}
+                detail={t("notify.rulesEmptyDetail")}
+              />
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                 {rules.map((r) => {
-                  const sev = SEVERITY_META[r.minSeverity] ?? {
-                    label: r.minSeverity,
-                    tone: "info" as const,
-                  };
+                  const sevMeta = SEVERITY_META[r.minSeverity];
+                  const sevLabel = sevMeta ? t(sevMeta.labelKey) : r.minSeverity;
+                  const sevTone = sevMeta ? sevMeta.tone : ("info" as const);
                   return (
                     <div
                       key={r.ruleId}
@@ -551,32 +585,49 @@ export function NotificationsPage() {
                       <div style={{ minWidth: 0, flex: 1 }}>
                         <div className="pl-row" style={{ flexWrap: "wrap" }}>
                           <strong>{r.name}</strong>
-                          <Badge tone={sev.tone}>最低 {sev.label}</Badge>
+                          <Badge tone={sevTone}>
+                            {t("notify.minSeverityBadge", { level: sevLabel })}
+                          </Badge>
                           {r.quietStart && r.quietEnd && (
                             <Badge tone="neutral">
-                              静音 {r.quietStart}–{r.quietEnd}
+                              {t("notify.quietBadge", {
+                                start: r.quietStart,
+                                end: r.quietEnd,
+                              })}
                             </Badge>
                           )}
                         </div>
                         <div className="muted mono" style={{ fontSize: 12, marginTop: 2 }}>
-                          事件: {r.events.join(", ") || "全部"} · 冷却 {r.cooldownSeconds}s
-                          {r.channelIds.length > 0 ? ` · 指定 ${r.channelIds.length} 渠道` : ""}
-                          {r.deviceIds.length > 0 ? ` · 指定 ${r.deviceIds.length} 设备` : ""}
+                          {t("notify.ruleSummaryEvents", {
+                            events: r.events.join(", ") || t("notify.allEvents"),
+                          })}
+                          {" · "}
+                          {t("notify.ruleSummaryCooldown", { seconds: r.cooldownSeconds })}
+                          {r.channelIds.length > 0
+                            ? ` · ${t("notify.ruleSummaryChannels", { count: r.channelIds.length })}`
+                            : ""}
+                          {r.deviceIds.length > 0
+                            ? ` · ${t("notify.ruleSummaryDevices", { count: r.deviceIds.length })}`
+                            : ""}
                         </div>
                       </div>
                       <div className="pl-row" style={{ flexShrink: 0 }}>
                         <ToggleSwitch
                           checked={r.enabled}
-                          ariaLabel={r.enabled ? `停用规则 ${r.name}` : `启用规则 ${r.name}`}
+                          ariaLabel={
+                            r.enabled
+                              ? t("notify.disableRuleAria", { name: r.name })
+                              : t("notify.enableRuleAria", { name: r.name })
+                          }
                           onChange={(next) => void toggleRuleEnabled(r, next)}
                         />
                         <Button size="sm" onClick={() => openEditRule(r)}>
-                          <Edit3 size={12} /> 编辑
+                          <Edit3 size={12} /> {t("common.edit")}
                         </Button>
                         <Button
                           size="sm"
                           variant="danger"
-                          aria-label={`删除规则 ${r.name}`}
+                          aria-label={t("notify.deleteRuleAria", { name: r.name })}
                           onClick={() => setConfirmDeleteRule(r)}
                         >
                           <Trash2 size={12} />
@@ -591,41 +642,38 @@ export function NotificationsPage() {
         </>
       )}
 
-      <Card title="最近投递记录">
+      <Card title={t("notify.logsCardTitle")}>
         {logs.length === 0 ? (
-          <EmptyState title="暂无推送投递记录" />
+          <EmptyState title={t("notify.logsEmpty")} />
         ) : (
           <div className="pl-table-wrap">
             <table className="pl-table">
               <thead>
                 <tr>
-                  <th>标题</th>
-                  <th>渠道</th>
-                  <th>级别</th>
-                  <th>状态</th>
-                  <th>时间</th>
+                  <th>{t("notify.colTitle")}</th>
+                  <th>{t("notify.colChannel")}</th>
+                  <th>{t("notify.colSeverity")}</th>
+                  <th>{t("notify.colStatus")}</th>
+                  <th>{t("notify.colTime")}</th>
                 </tr>
               </thead>
               <tbody>
                 {logs.map((l) => {
-                  const sev = SEVERITY_META[l.severity] ?? {
-                    label: l.severity,
-                    tone: "neutral" as const,
-                  };
-                  const st = formatDeliveryStatus(l.status);
+                  const sevMeta = SEVERITY_META[l.severity];
+                  const sevLabel = sevMeta ? t(sevMeta.labelKey) : l.severity;
+                  const sevTone = sevMeta ? sevMeta.tone : ("neutral" as const);
+                  const st = formatDeliveryStatus(l.status, t);
                   return (
                     <tr key={l.id}>
                       <td>{l.title}</td>
                       <td className="mono">{l.channelId}</td>
                       <td>
-                        <Badge tone={sev.tone}>{sev.label}</Badge>
+                        <Badge tone={sevTone}>{sevLabel}</Badge>
                       </td>
                       <td>
                         <Badge tone={st.tone}>{st.label}</Badge>
                       </td>
-                      <td className="tabular muted">
-                        {new Date(l.createdAt).toLocaleTimeString("zh-CN", { hour12: false })}
-                      </td>
+                      <td className="tabular muted">{formatTime(l.createdAt)}</td>
                     </tr>
                   );
                 })}
@@ -637,20 +685,20 @@ export function NotificationsPage() {
 
       <Modal
         open={chModal}
-        title={editingChannel ? "编辑消息推送渠道" : "配置消息推送渠道"}
+        title={editingChannel ? t("notify.channelModalEdit") : t("notify.channelModalAdd")}
         onClose={() => setChModal(false)}
         footer={
           <>
-            <Button onClick={() => setChModal(false)}>取消</Button>
+            <Button onClick={() => setChModal(false)}>{t("common.cancel")}</Button>
             <Button variant="primary" onClick={() => void saveChannel()}>
-              保存
+              {t("common.save")}
             </Button>
           </>
         }
       >
         <div className="pl-grid pl-grid-2">
           <label className="pl-field">
-            <span className="pl-label">渠道 ID</span>
+            <span className="pl-label">{t("notify.fieldChannelId")}</span>
             <input
               className="pl-input mono"
               value={chId}
@@ -659,53 +707,59 @@ export function NotificationsPage() {
             />
           </label>
           <label className="pl-field">
-            <span className="pl-label">渠道类型</span>
+            <span className="pl-label">{t("notify.fieldChannelType")}</span>
             <select
               className="pl-select"
               value={chType}
               onChange={(e) => setChType(e.target.value as NotificationChannelConfig["type"])}
             >
               <option value="bark">Bark</option>
-              <option value="feishu">飞书机器人</option>
-              <option value="dingtalk">钉钉机器人</option>
-              <option value="wecom">企业微信</option>
-              <option value="telegram">Telegram Bot</option>
-              <option value="webhook">通用 Webhook</option>
+              <option value="feishu">{t("notify.channelOption.feishu")}</option>
+              <option value="dingtalk">{t("notify.channelOption.dingtalk")}</option>
+              <option value="wecom">{t("notify.channelOption.wecom")}</option>
+              <option value="telegram">{t("notify.channelOption.telegram")}</option>
+              <option value="webhook">{t("notify.channelType.webhook")}</option>
             </select>
           </label>
         </div>
         <label className="pl-field">
-          <span className="pl-label">显示名称</span>
+          <span className="pl-label">{t("notify.fieldDisplayName")}</span>
           <input className="pl-input" value={chName} onChange={(e) => setChName(e.target.value)} />
         </label>
         <div className="pl-between">
-          <span style={{ fontSize: 13.5, fontWeight: 500 }}>启用此推送渠道</span>
-          <ToggleSwitch checked={chEnabled} ariaLabel="启用此推送渠道" onChange={setChEnabled} />
+          <span style={{ fontSize: 13.5, fontWeight: 500 }}>{t("notify.fieldEnableChannel")}</span>
+          <ToggleSwitch
+            checked={chEnabled}
+            ariaLabel={t("notify.fieldEnableChannel")}
+            onChange={setChEnabled}
+          />
         </div>
 
         {chType === "bark" && (
           <>
             <label className="pl-field">
-              <span className="pl-label">Bark 推送地址 / 服务器地址</span>
+              <span className="pl-label">{t("notify.fieldBarkUrl")}</span>
               <input
                 className="pl-input mono"
-                placeholder="https://api.day.app/YOUR_KEY 或 https://bark.example.com"
+                placeholder={t("notify.fieldBarkUrlPlaceholder")}
                 value={barkUrlInput}
                 onChange={(e) => setBarkUrlInput(e.target.value)}
               />
             </label>
             <label className="pl-field">
               <span className="pl-label">
-                Device Key（若上方地址已含 Key 可留空）{" "}
-                {editingSecretFlags.hasDeviceKey && <Badge tone="success">已配置</Badge>}
+                {t("notify.fieldBarkKey")}{" "}
+                {editingSecretFlags.hasDeviceKey && (
+                  <Badge tone="success">{t("settings.ocr.configured")}</Badge>
+                )}
               </span>
               <input
                 type="password"
                 className="pl-input mono"
                 placeholder={
                   editingSecretFlags.hasDeviceKey
-                    ? "如需更换请输入新值（留空保留原值）"
-                    : "例如: t4LX5TNBTiNzyG6XPFCVHH"
+                    ? t("notify.secretReplacePlaceholder")
+                    : t("notify.fieldBarkKeyPlaceholder")
                 }
                 value={barkDeviceKey}
                 onChange={(e) => setBarkDeviceKey(e.target.value)}
@@ -713,7 +767,7 @@ export function NotificationsPage() {
             </label>
             <div className="pl-grid pl-grid-2">
               <label className="pl-field">
-                <span className="pl-label">通知分组 Group（可选）</span>
+                <span className="pl-label">{t("notify.fieldBarkGroup")}</span>
                 <input
                   className="pl-input"
                   placeholder="Pilotlight"
@@ -722,10 +776,10 @@ export function NotificationsPage() {
                 />
               </label>
               <label className="pl-field">
-                <span className="pl-label">提示铃声 Sound（可选）</span>
+                <span className="pl-label">{t("notify.fieldBarkSound")}</span>
                 <input
                   className="pl-input mono"
-                  placeholder="例如: bell / minuet"
+                  placeholder={t("notify.fieldBarkSoundPlaceholder")}
                   value={barkSound}
                   onChange={(e) => setBarkSound(e.target.value)}
                 />
@@ -737,7 +791,7 @@ export function NotificationsPage() {
         {(chType === "feishu" || chType === "dingtalk" || chType === "wecom") && (
           <>
             <label className="pl-field">
-              <span className="pl-label">机器人 Webhook 地址</span>
+              <span className="pl-label">{t("notify.fieldBotWebhook")}</span>
               <input
                 className="pl-input mono"
                 placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."
@@ -748,14 +802,16 @@ export function NotificationsPage() {
             {chType !== "wecom" && (
               <label className="pl-field">
                 <span className="pl-label">
-                  签名密钥 Secret（若机器人开启加签则填写）{" "}
-                  {editingSecretFlags.hasSecret && <Badge tone="success">已配置</Badge>}
+                  {t("notify.fieldBotSecret")}{" "}
+                  {editingSecretFlags.hasSecret && (
+                    <Badge tone="success">{t("settings.ocr.configured")}</Badge>
+                  )}
                 </span>
                 <input
                   type="password"
                   className="pl-input mono"
                   placeholder={
-                    editingSecretFlags.hasSecret ? "如需更换请输入新值（留空保留原值）" : "SEC..."
+                    editingSecretFlags.hasSecret ? t("notify.secretReplacePlaceholder") : "SEC..."
                   }
                   value={botSecret}
                   onChange={(e) => setBotSecret(e.target.value)}
@@ -770,14 +826,17 @@ export function NotificationsPage() {
             <div className="pl-grid pl-grid-2">
               <label className="pl-field">
                 <span className="pl-label">
-                  Bot Token {editingSecretFlags.hasBotToken && <Badge tone="success">已配置</Badge>}
+                  Bot Token{" "}
+                  {editingSecretFlags.hasBotToken && (
+                    <Badge tone="success">{t("settings.ocr.configured")}</Badge>
+                  )}
                 </span>
                 <input
                   type="password"
                   className="pl-input mono"
                   placeholder={
                     editingSecretFlags.hasBotToken
-                      ? "如需更换请输入新值（留空保留原值）"
+                      ? t("notify.secretReplacePlaceholder")
                       : "123456:ABC-DEF..."
                   }
                   value={tgBotToken}
@@ -795,7 +854,7 @@ export function NotificationsPage() {
               </label>
             </div>
             <label className="pl-field">
-              <span className="pl-label">API Base URL（可选，默认官方 API）</span>
+              <span className="pl-label">{t("notify.fieldTgApiBase")}</span>
               <input
                 className="pl-input mono"
                 placeholder="https://api.telegram.org"
@@ -809,7 +868,7 @@ export function NotificationsPage() {
         {chType === "webhook" && (
           <>
             <label className="pl-field">
-              <span className="pl-label">回调 URL</span>
+              <span className="pl-label">{t("notify.fieldCallbackUrl")}</span>
               <input
                 className="pl-input mono"
                 placeholder="https://example.com/webhook"
@@ -818,7 +877,7 @@ export function NotificationsPage() {
               />
             </label>
             <label className="pl-field">
-              <span className="pl-label">自定义请求头 JSON（可选）</span>
+              <span className="pl-label">{t("notify.fieldCustomHeaders")}</span>
               <textarea
                 className="pl-textarea mono"
                 style={{ minHeight: 80 }}
@@ -833,20 +892,20 @@ export function NotificationsPage() {
 
       <Modal
         open={ruleModal}
-        title={editingRule ? "编辑通知过滤规则" : "配置通知过滤规则"}
+        title={editingRule ? t("notify.ruleModalEdit") : t("notify.ruleModalAdd")}
         onClose={() => setRuleModal(false)}
         footer={
           <>
-            <Button onClick={() => setRuleModal(false)}>取消</Button>
+            <Button onClick={() => setRuleModal(false)}>{t("common.cancel")}</Button>
             <Button variant="primary" onClick={() => void saveRule()}>
-              保存
+              {t("common.save")}
             </Button>
           </>
         }
       >
         <div className="pl-grid pl-grid-2">
           <label className="pl-field">
-            <span className="pl-label">规则 ID</span>
+            <span className="pl-label">{t("notify.fieldRuleId")}</span>
             <input
               className="pl-input mono"
               value={ruleId}
@@ -855,7 +914,7 @@ export function NotificationsPage() {
             />
           </label>
           <label className="pl-field">
-            <span className="pl-label">规则名称</span>
+            <span className="pl-label">{t("notify.fieldRuleName")}</span>
             <input
               className="pl-input"
               value={ruleName}
@@ -864,15 +923,15 @@ export function NotificationsPage() {
           </label>
         </div>
         <div className="pl-between">
-          <span style={{ fontSize: 13.5, fontWeight: 500 }}>启用此通知过滤规则</span>
+          <span style={{ fontSize: 13.5, fontWeight: 500 }}>{t("notify.fieldEnableRule")}</span>
           <ToggleSwitch
             checked={ruleEnabled}
-            ariaLabel="启用此通知过滤规则"
+            ariaLabel={t("notify.fieldEnableRule")}
             onChange={setRuleEnabled}
           />
         </div>
         <div className="pl-field">
-          <span className="pl-label">常用事件点选（全不选 = 匹配全部事件）</span>
+          <span className="pl-label">{t("notify.fieldCommonEvents")}</span>
           <div className="pl-row" style={{ flexWrap: "wrap" }}>
             {COMMON_RULE_EVENTS.map((ev) => (
               <FilterChip
@@ -880,13 +939,13 @@ export function NotificationsPage() {
                 active={selectedEventSet.has(ev.id)}
                 onClick={() => toggleRuleEventChip(ev.id)}
               >
-                {ev.label}
+                {t(ev.labelKey)}
               </FilterChip>
             ))}
           </div>
         </div>
         <label className="pl-field">
-          <span className="pl-label">匹配事件（逗号分隔，支持自定义通配符）</span>
+          <span className="pl-label">{t("notify.fieldMatchEvents")}</span>
           <input
             className="pl-input mono"
             value={ruleEvents}
@@ -895,7 +954,7 @@ export function NotificationsPage() {
         </label>
         <div className="pl-grid pl-grid-2">
           <label className="pl-field">
-            <span className="pl-label">最低级别</span>
+            <span className="pl-label">{t("notify.fieldMinSeverity")}</span>
             <select
               className="pl-select"
               value={minSeverity}
@@ -903,14 +962,14 @@ export function NotificationsPage() {
                 setMinSeverity(e.target.value as NotificationRuleItem["minSeverity"])
               }
             >
-              <option value="info">普通 (info)</option>
-              <option value="warn">警告 (warn)</option>
-              <option value="error">错误 (error)</option>
-              <option value="critical">严重 (critical)</option>
+              <option value="info">{t("notify.severityOption.info")}</option>
+              <option value="warn">{t("notify.severityOption.warn")}</option>
+              <option value="error">{t("notify.severityOption.error")}</option>
+              <option value="critical">{t("notify.severityOption.critical")}</option>
             </select>
           </label>
           <label className="pl-field">
-            <span className="pl-label">去重冷却秒数</span>
+            <span className="pl-label">{t("notify.fieldCooldown")}</span>
             <input
               type="number"
               className="pl-input"
@@ -921,7 +980,7 @@ export function NotificationsPage() {
         </div>
         <div className="pl-grid pl-grid-2">
           <label className="pl-field">
-            <span className="pl-label">静音开始</span>
+            <span className="pl-label">{t("notify.fieldQuietStart")}</span>
             <input
               type="time"
               className="pl-input mono"
@@ -930,7 +989,7 @@ export function NotificationsPage() {
             />
           </label>
           <label className="pl-field">
-            <span className="pl-label">静音结束</span>
+            <span className="pl-label">{t("notify.fieldQuietEnd")}</span>
             <input
               type="time"
               className="pl-input mono"
@@ -941,29 +1000,32 @@ export function NotificationsPage() {
         </div>
         {channels.length > 0 && (
           <div className="pl-field">
-            <span className="pl-label">限定投递渠道（全不选 = 全部启用渠道）</span>
+            <span className="pl-label">{t("notify.fieldLimitChannels")}</span>
             <div className="pl-row" style={{ flexWrap: "wrap" }}>
-              {channels.map((ch) => (
-                <FilterChip
-                  key={ch.channelId}
-                  active={ruleChannelIds.includes(ch.channelId)}
-                  onClick={() =>
-                    setRuleChannelIds((prev) =>
-                      prev.includes(ch.channelId)
-                        ? prev.filter((id) => id !== ch.channelId)
-                        : [...prev, ch.channelId],
-                    )
-                  }
-                >
-                  {ch.name} ({CHANNEL_TYPE_LABELS[ch.type] ?? ch.type})
-                </FilterChip>
-              ))}
+              {channels.map((ch) => {
+                const typeKey = CHANNEL_TYPE_LABEL_KEYS[ch.type];
+                return (
+                  <FilterChip
+                    key={ch.channelId}
+                    active={ruleChannelIds.includes(ch.channelId)}
+                    onClick={() =>
+                      setRuleChannelIds((prev) =>
+                        prev.includes(ch.channelId)
+                          ? prev.filter((id) => id !== ch.channelId)
+                          : [...prev, ch.channelId],
+                      )
+                    }
+                  >
+                    {ch.name} ({typeKey ? t(typeKey) : ch.type})
+                  </FilterChip>
+                );
+              })}
             </div>
           </div>
         )}
         {devices.length > 0 && (
           <div className="pl-field">
-            <span className="pl-label">限定目标设备（全不选 = 全部设备）</span>
+            <span className="pl-label">{t("notify.fieldLimitDevices")}</span>
             <div className="pl-row" style={{ flexWrap: "wrap" }}>
               {devices.map((dev) => (
                 <FilterChip
@@ -987,21 +1049,23 @@ export function NotificationsPage() {
 
       <ConfirmDialog
         open={Boolean(confirmDeleteChannel)}
-        title={`删除推送渠道「${confirmDeleteChannel?.name ?? ""}」？`}
-        message="删除后该渠道将停止接收告警通知，此操作不可撤销。"
+        title={t("notify.confirmDeleteChannelTitle", {
+          name: confirmDeleteChannel?.name ?? "",
+        })}
+        message={t("notify.confirmDeleteChannelMsg")}
         danger
-        confirmLabel="确认删除"
+        confirmLabel={t("common.confirmDelete")}
         onConfirm={() => {
           const target = confirmDeleteChannel;
           if (!target) return;
           void api
             .deleteChannel(target.channelId)
             .then(() => {
-              pushToast(`已删除渠道「${target.name}」`, { tone: "info" });
+              pushToast(t("notify.channelDeleted", { name: target.name }), { tone: "info" });
               return load();
             })
             .catch((err) =>
-              pushToast("删除推送渠道失败", {
+              pushToast(t("notify.channelDeleteFailed"), {
                 tone: "danger",
                 detail: err instanceof Error ? err.message : String(err),
               }),
@@ -1012,21 +1076,21 @@ export function NotificationsPage() {
 
       <ConfirmDialog
         open={Boolean(confirmDeleteRule)}
-        title={`删除过滤规则「${confirmDeleteRule?.name ?? ""}」？`}
-        message="删除后该告警过滤与静音规则将失效。"
+        title={t("notify.confirmDeleteRuleTitle", { name: confirmDeleteRule?.name ?? "" })}
+        message={t("notify.confirmDeleteRuleMsg")}
         danger
-        confirmLabel="确认删除"
+        confirmLabel={t("common.confirmDelete")}
         onConfirm={() => {
           const target = confirmDeleteRule;
           if (!target) return;
           void api
             .deleteNotifyRule(target.ruleId)
             .then(() => {
-              pushToast(`已删除规则「${target.name}」`, { tone: "info" });
+              pushToast(t("notify.ruleDeleted", { name: target.name }), { tone: "info" });
               return load();
             })
             .catch((err) =>
-              pushToast("删除过滤规则失败", {
+              pushToast(t("notify.ruleDeleteFailed"), {
                 tone: "danger",
                 detail: err instanceof Error ? err.message : String(err),
               }),

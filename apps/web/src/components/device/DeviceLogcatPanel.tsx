@@ -2,6 +2,7 @@ import { Copy, Pause, Play, RefreshCw, Terminal, Trash2, X } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api/client.js";
 import type { LogcatEntryItem } from "../../lib/api/types.js";
+import { useI18n } from "../../lib/i18n/index.js";
 import { Badge, Button } from "../ui/index.js";
 
 const LEVELS = ["V", "D", "I", "W", "E"] as const;
@@ -17,6 +18,7 @@ export interface DeviceLogcatPanelProps {
 }
 
 export function DeviceLogcatPanel({ deviceId, onClose, onNotify }: DeviceLogcatPanelProps) {
+  const { t } = useI18n();
   const [level, setLevel] = useState<(typeof LEVELS)[number]>("I");
   const [foregroundOnly, setForegroundOnly] = useState(false);
   const [foregroundPkg, setForegroundPkg] = useState<string>("");
@@ -84,14 +86,14 @@ export function DeviceLogcatPanel({ deviceId, onClose, onNotify }: DeviceLogcatP
             data.packageName
               ? data.pid
                 ? `${data.packageName} (PID ${data.pid})`
-                : `${data.packageName} (未查到 PID，显示全部)`
-              : "全部进程",
+                : t("devices.logcat.noPidShowAll", { pkg: data.packageName })
+              : t("devices.logcat.allProcesses"),
           );
         } else if (data.state === "closed") {
           setStatus("closed");
         } else if (data.state === "error") {
           setStatus("error");
-          setStatusNote(data.message || "流连接异常");
+          setStatusNote(data.message || t("devices.logcat.streamError"));
         } else if (data.message) {
           setStatusNote(data.message);
         }
@@ -121,7 +123,7 @@ export function DeviceLogcatPanel({ deviceId, onClose, onNotify }: DeviceLogcatP
     return () => {
       es.close();
     };
-  }, [deviceId, level, foregroundOnly, foregroundPkg, foregroundReady, reconnectKey]);
+  }, [deviceId, level, foregroundOnly, foregroundPkg, foregroundReady, reconnectKey, t]);
 
   const filtered = useMemo(() => {
     const q = keyword.trim().toLowerCase();
@@ -145,9 +147,9 @@ export function DeviceLogcatPanel({ deviceId, onClose, onNotify }: DeviceLogcatP
     try {
       await api.clearDeviceLogcat(deviceId);
       setEntries([]);
-      onNotify?.("已清空设备 Logcat 缓冲区", { tone: "info" });
+      onNotify?.(t("devices.logcat.clearedToast"), { tone: "info" });
     } catch (err) {
-      onNotify?.("清空设备日志失败", {
+      onNotify?.(t("devices.logcat.clearFailedToast"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -159,34 +161,38 @@ export function DeviceLogcatPanel({ deviceId, onClose, onNotify }: DeviceLogcatP
     if (!text) return;
     void navigator.clipboard
       ?.writeText(text)
-      .then(() => onNotify?.(`已复制 ${filtered.length} 行 Logcat`, { tone: "success" }))
-      .catch(() => onNotify?.("复制失败，请手动复制", { tone: "info" }));
+      .then(() =>
+        onNotify?.(t("devices.logcat.copiedToast", { count: filtered.length }), {
+          tone: "success",
+        }),
+      )
+      .catch(() => onNotify?.(t("devices.logcat.copyFailedToast"), { tone: "info" }));
   };
 
   return (
-    <div className="pl-logcat-panel" aria-label="Android 实时 Logcat 过滤面板">
+    <div className="pl-logcat-panel" aria-label={t("devices.logcat.panelAria")}>
       <div className="pl-between" style={{ gap: 6 }}>
         <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
           <Terminal size={13} style={{ color: "var(--accent-primary)", flexShrink: 0 }} />
-          <strong style={{ fontSize: 12.5 }}>实时 Logcat</strong>
+          <strong style={{ fontSize: 12.5 }}>{t("devices.logcat.title")}</strong>
           <Badge
             tone={status === "connected" ? "success" : status === "error" ? "danger" : "neutral"}
             dot
           >
             {status === "connected"
-              ? statusNote || "已连接"
+              ? statusNote || t("devices.logcat.statusConnected")
               : status === "connecting"
-                ? "连接中"
+                ? t("devices.logcat.statusConnecting")
                 : status === "error"
-                  ? "断开"
-                  : "已结束"}
+                  ? t("devices.logcat.statusError")
+                  : t("devices.logcat.statusClosed")}
           </Badge>
         </div>
         <div className="pl-row" style={{ gap: 4 }}>
           <Button
             size="sm"
             variant="ghost"
-            title={paused ? "恢复滚动接收" : "暂停接收"}
+            title={paused ? t("devices.logcat.resumeTitle") : t("devices.logcat.pauseTitle")}
             onClick={() => setPaused((p) => !p)}
           >
             {paused ? <Play size={11} /> : <Pause size={11} />}
@@ -194,7 +200,7 @@ export function DeviceLogcatPanel({ deviceId, onClose, onNotify }: DeviceLogcatP
           <Button
             size="sm"
             variant="ghost"
-            title="重连 Logcat"
+            title={t("devices.logcat.reconnectTitle")}
             onClick={() => {
               if (foregroundOnly) void refreshForegroundPkg();
               setReconnectKey((k) => k + 1);
@@ -202,13 +208,18 @@ export function DeviceLogcatPanel({ deviceId, onClose, onNotify }: DeviceLogcatP
           >
             <RefreshCw size={11} />
           </Button>
-          <Button size="sm" variant="ghost" title="复制当前过滤日志" onClick={handleCopy}>
+          <Button
+            size="sm"
+            variant="ghost"
+            title={t("devices.logcat.copyTitle")}
+            onClick={handleCopy}
+          >
             <Copy size={11} />
           </Button>
           <Button
             size="sm"
             variant="ghost"
-            title="清空屏幕并执行 adb logcat -c"
+            title={t("devices.logcat.clearTitle")}
             onClick={() => void handleClearDevice()}
           >
             <Trash2 size={11} />
@@ -220,7 +231,7 @@ export function DeviceLogcatPanel({ deviceId, onClose, onNotify }: DeviceLogcatP
       </div>
 
       <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
-        <div className="pl-logcat-levels" aria-label="日志级别">
+        <div className="pl-logcat-levels" aria-label={t("devices.logcat.levelsAria")}>
           {LEVELS.map((lv) => (
             <button
               key={lv}
@@ -247,7 +258,7 @@ export function DeviceLogcatPanel({ deviceId, onClose, onNotify }: DeviceLogcatP
               setForegroundOnly(e.target.checked);
             }}
           />
-          <span>仅前台 App</span>
+          <span>{t("devices.logcat.foregroundOnly")}</span>
         </label>
 
         <input
@@ -255,15 +266,17 @@ export function DeviceLogcatPanel({ deviceId, onClose, onNotify }: DeviceLogcatP
           style={{ flex: "1 1 130px", height: 26, fontSize: 11.5 }}
           value={keyword}
           onChange={(e) => setKeyword(e.target.value)}
-          placeholder="过滤 Tag / 关键词 / PID…"
-          aria-label="Logcat 过滤关键词"
+          placeholder={t("devices.logcat.keywordPlaceholder")}
+          aria-label={t("devices.logcat.keywordAria")}
         />
       </div>
 
       <div ref={listRef} className="pl-logcat-stream mono">
         {filtered.length === 0 ? (
           <div className="muted" style={{ padding: 10, fontSize: 11.5 }}>
-            {status === "connecting" ? "正在连接 adb logcat…" : "暂无匹配的日志输出"}
+            {status === "connecting"
+              ? t("devices.logcat.connectingMsg")
+              : t("devices.logcat.emptyMsg")}
           </div>
         ) : (
           filtered.map((item) => (

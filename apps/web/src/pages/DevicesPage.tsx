@@ -71,6 +71,7 @@ import type {
   ScannedDeviceItem,
   ScrcpyScreenSummary,
 } from "../lib/api/types.js";
+import { type TranslateFn, useI18n } from "../lib/i18n/index.js";
 import { formatPlatform } from "../lib/labels.js";
 import {
   type RunScope,
@@ -89,25 +90,29 @@ function formatRunElapsed(startedAt: number, endAt: number): string {
   return min > 0 ? `${min}m ${rem}s` : `${rem}s`;
 }
 
-function runStatusMeta(status: RunSummaryItem["status"]): {
+function runStatusMeta(
+  status: RunSummaryItem["status"],
+  t: TranslateFn,
+): {
   label: string;
   tone: "neutral" | "success" | "warn" | "danger" | "info" | "amber";
 } {
   switch (status) {
     case "queued":
-      return { label: "排队中", tone: "info" };
+      return { label: t("devices.runStatus.queued"), tone: "info" };
     case "success":
-      return { label: "已完成", tone: "success" };
+      return { label: t("devices.runStatus.success"), tone: "success" };
     case "failed":
-      return { label: "执行失败", tone: "danger" };
+      return { label: t("devices.runStatus.failed"), tone: "danger" };
     case "stopped":
-      return { label: "已停止", tone: "warn" };
+      return { label: t("devices.runStatus.stopped"), tone: "warn" };
     default:
-      return { label: "运行中", tone: "amber" };
+      return { label: t("devices.runStatus.running"), tone: "amber" };
   }
 }
 
 export function DevicesPage() {
+  const { t, locale } = useI18n();
   const {
     devices,
     devicesLoading,
@@ -169,7 +174,7 @@ export function DevicesPage() {
   const [pairing, setPairing] = useState(false);
   const [pairResult, setPairResult] = useState<DevicePairPayload | null>(null);
 
-  const [streamStatus, setStreamStatus] = useState("未连接");
+  const [streamStatus, setStreamStatus] = useState("");
   const [ocrResult, setOcrResult] = useState("");
   const [screenSummary, setScreenSummary] = useState<ScrcpyScreenSummary | null>(null);
   const [iosPowerState, setIosPowerState] = useState<IosSwiptStatePayload | null>(null);
@@ -247,9 +252,9 @@ export function DevicesPage() {
     setOcrResult("");
     setLogClearedAt(0);
     if (iosCastDisabled) {
-      setStreamStatus("iOS 投屏已关闭");
+      setStreamStatus(t("devices.console.iosCastOff"));
     }
-  }, [selectedDev?.deviceId, iosCastDisabled]);
+  }, [selectedDev?.deviceId, iosCastDisabled, t]);
 
   // 当 Android 设备处于待手机授权状态时，每 2 秒静默轮询一次（最长 30 秒），用户点完「允许」自动变绿
   useEffect(() => {
@@ -285,7 +290,10 @@ export function DevicesPage() {
               if (res.suggestedName) {
                 setName((prev) => (prev.trim() ? prev : (res.suggestedName ?? prev)));
               }
-              pushToast("手机已完成授权，连接成功", { tone: "success", detail: res.resolvedAddr });
+              pushToast(t("devices.form.authSuccessToast"), {
+                tone: "success",
+                detail: res.resolvedAddr,
+              });
             }
           }
         })
@@ -298,7 +306,7 @@ export function DevicesPage() {
       window.clearInterval(timer);
       setAuthPolling(false);
     };
-  }, [formOpen, platform, probeResult?.state, transportAddr, pushToast]);
+  }, [formOpen, platform, probeResult?.state, transportAddr, pushToast, t]);
 
   // 选中设备或设备刚结束一次运行时，拉取最近一次任务与持久化日志，避免运行一结束日志消失
   const activeRunIdForDevice = deviceActiveRun?.runId ?? null;
@@ -372,9 +380,9 @@ export function DevicesPage() {
       const res = await api.scanDevices();
       setScanned(res.items);
       setScanModalOpen(true);
-      pushToast(`扫描发现 ${res.items.length} 台设备`, { tone: "info" });
+      pushToast(t("devices.scan.foundToast", { count: res.items.length }), { tone: "info" });
     } catch (err) {
-      pushToast("扫描设备失败", {
+      pushToast(t("devices.scan.failedToast"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -396,7 +404,7 @@ export function DevicesPage() {
     const targetPlatform = override?.platform ?? platform;
     const addr = (override?.transportAddr ?? transportAddr).trim();
     if (!addr) {
-      pushToast("请先填写连接地址", { tone: "warn" });
+      pushToast(t("devices.form.enterAddrToast"), { tone: "warn" });
       return;
     }
     setProbing(true);
@@ -416,17 +424,20 @@ export function DevicesPage() {
             return prev;
           });
         }
-        pushToast("连接测试成功", {
+        pushToast(t("devices.form.probeSuccessToast"), {
           tone: "success",
           detail: `${res.resolvedAddr} · ${res.latencyMs}ms`,
         });
       } else if (res.state === "unauthorized") {
-        pushToast("请在手机屏幕上点击「允许」", { tone: "warn", detail: res.message });
+        pushToast(t("devices.form.probeUnauthorizedToast"), {
+          tone: "warn",
+          detail: res.message,
+        });
       } else {
-        pushToast("连接测试失败", { tone: "danger", detail: res.message });
+        pushToast(t("devices.form.probeFailedToast"), { tone: "danger", detail: res.message });
       }
     } catch (err) {
-      pushToast("测试连接请求失败", {
+      pushToast(t("devices.form.probeErrToast"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -439,7 +450,7 @@ export function DevicesPage() {
     const addr = pairAddr.trim();
     const code = pairingCode.trim();
     if (!addr || !code) {
-      pushToast("请填写配对地址与 6 位配对码", { tone: "warn" });
+      pushToast(t("devices.form.pairInputWarn"), { tone: "warn" });
       return;
     }
     setPairing(true);
@@ -448,15 +459,15 @@ export function DevicesPage() {
       const res = await api.pairDevice({ pairAddr: addr, pairingCode: code });
       setPairResult(res);
       if (res.ok) {
-        pushToast("无线调试配对成功", {
+        pushToast(t("devices.form.pairSuccessToast"), {
           tone: "success",
-          detail: "请在上方填写设备「IP 地址和端口」并点击测试连接",
+          detail: t("devices.form.pairSuccessDetail"),
         });
       } else {
-        pushToast("配对失败", { tone: "danger", detail: res.message });
+        pushToast(t("devices.form.pairFailedToast"), { tone: "danger", detail: res.message });
       }
     } catch (err) {
-      pushToast("配对请求失败", {
+      pushToast(t("devices.form.pairErrToast"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -498,17 +509,17 @@ export function DevicesPage() {
     try {
       if (editing) {
         await api.updateDevice(deviceId, { name, platform, transportAddr });
-        pushToast("设备配置已更新", { tone: "success" });
+        pushToast(t("devices.form.updatedToast"), { tone: "success" });
       } else {
         await api.createDevice({ deviceId, name, platform, transportAddr });
-        pushToast("设备已添加", { tone: "success" });
+        pushToast(t("devices.form.addedToast"), { tone: "success" });
         setSelectedId(deviceId);
       }
       setFormOpen(false);
       resetFormProbeState();
       await refreshDevices();
     } catch (err) {
-      pushToast("保存设备失败", {
+      pushToast(t("devices.form.saveFailedToast"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -521,14 +532,19 @@ export function DevicesPage() {
       setHealthMap((prev) => ({ ...prev, [id]: h }));
       void refreshDevices();
       if (h.adbState === "unauthorized") {
-        pushToast("设备待授权：请在手机屏幕上点击「允许」USB / 无线调试", { tone: "warn" });
+        pushToast(t("devices.diag.healthUnauthorized"), { tone: "warn" });
       } else {
-        pushToast(`连接状态：${h.adbState === "online" ? "在线" : h.adbState}`, {
-          tone: h.adbState === "online" ? "success" : "danger",
-        });
+        pushToast(
+          t("devices.diag.healthStatus", {
+            state: h.adbState === "online" ? t("devices.diag.online") : h.adbState,
+          }),
+          {
+            tone: h.adbState === "online" ? "success" : "danger",
+          },
+        );
       }
     } catch (err) {
-      pushToast("探活检查失败", {
+      pushToast(t("devices.diag.healthFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -542,23 +558,31 @@ export function DevicesPage() {
       const degraded = res.warnings?.find((w) => w.code === "NO_COORDINATES");
       const engine = res.engine ? `${res.engine.provider}/${res.engine.name}` : res.backend;
       const header = degraded
-        ? `识别引擎: ${engine} · 耗时 ${res.latencyMs}ms · 服务未返回坐标，仅 ${res.unpositionedText?.length ?? 0} 行纯文本`
-        : `识别引擎: ${engine} · 耗时 ${res.latencyMs}ms · 识别 ${res.nodeCount} 条文本`;
+        ? t("devices.diag.ocrNoCoordsHeader", {
+            engine,
+            ms: res.latencyMs,
+            count: res.unpositionedText?.length ?? 0,
+          })
+        : t("devices.diag.ocrHeader", {
+            engine,
+            ms: res.latencyMs,
+            count: res.nodeCount,
+          });
       setOcrResult(
         `${header}\n${res.nodes
           .slice(0, 12)
           .map((n) => n.text)
           .join(
             " | ",
-          )}${res.unpositionedText?.length ? `\n仅文本: ${res.unpositionedText.slice(0, 12).join(" | ")}` : ""}`,
+          )}${res.unpositionedText?.length ? `\n${t("devices.diag.ocrTextOnlyPrefix")}${res.unpositionedText.slice(0, 12).join(" | ")}` : ""}`,
       );
       if (degraded) {
-        pushToast("识别成功，但当前 OCR 服务不返回坐标（无法点击定位）", { tone: "warn" });
+        pushToast(t("devices.diag.ocrNoCoordsToast"), { tone: "warn" });
       } else {
-        pushToast(`画面文字识别成功 (${res.nodeCount} 条)`, { tone: "success" });
+        pushToast(t("devices.diag.ocrSuccessToast", { count: res.nodeCount }), { tone: "success" });
       }
     } catch (err) {
-      pushToast("文字识别失败", {
+      pushToast(t("devices.diag.ocrFailedToast"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -639,18 +663,19 @@ export function DevicesPage() {
 
   // 单设备作用域：按钮文案区分「运行 / 排队中 #N / 停止 / 启动中...」
   const quickRunState = useCallback(
-    (item: Pick<(typeof quickRunItems)[number], "scriptId" | "entryId">, baseLabel = "运行") => {
+    (item: Pick<(typeof quickRunItems)[number], "scriptId" | "entryId">, baseLabel?: string) => {
+      const resolvedBase = baseLabel ?? t("devices.quickRun.runBtn");
       if (!selectedDev) {
         return {
           busy: false,
-          label: baseLabel,
+          label: resolvedBase,
           runIds: [] as string[],
           runningCount: 0,
           queuedRunIds: [] as string[],
           queuedCount: 0,
           queuePosition: undefined as number | undefined,
-          stopLabel: baseLabel,
-          cancelQueueLabel: "取消",
+          stopLabel: resolvedBase,
+          cancelQueueLabel: t("devices.quickRun.cancelShort"),
         };
       }
       const scope: RunScope = {
@@ -670,7 +695,12 @@ export function DevicesPage() {
         queuedCount,
         queuedRunIds: scopeQueued.map((r) => r.runId),
         queuePosition: scopeQueued[0]?.queuePosition,
-        label: runButtonLabel({ runningCount, pending, deviceCount: 1, baseLabel }),
+        label: runButtonLabel({
+          runningCount,
+          pending,
+          deviceCount: 1,
+          baseLabel: resolvedBase,
+        }),
         stopLabel: stopButtonLabel(runningCount),
         cancelQueueLabel: cancelQueueButtonLabel({
           queuedCount,
@@ -678,7 +708,7 @@ export function DevicesPage() {
         }),
       };
     },
-    [activeRuns, queuedRuns, isRunPending, selectedDev],
+    [activeRuns, queuedRuns, isRunPending, selectedDev, t],
   );
 
   const [stoppingKey, setStoppingKey] = useState<string | null>(null);
@@ -689,21 +719,29 @@ export function DevicesPage() {
       try {
         const { stopped, failed } = await stopScopeRuns(
           runIds,
-          isQueued ? "从待执行队列移出" : "用户取消脚本执行",
+          isQueued ? t("devices.quickRun.stopReasonQueued") : t("devices.quickRun.stopReasonUser"),
         );
         if (failed > 0) {
-          pushToast(isQueued ? "取消排队未全部成功" : "停止未全部成功", {
-            tone: "warn",
-            detail: `已处理 ${stopped} 个，失败 ${failed} 个：${name}`,
-          });
+          pushToast(
+            isQueued ? t("devices.quickRun.cancelQueuePartial") : t("devices.quickRun.stopPartial"),
+            {
+              tone: "warn",
+              detail: t("devices.quickRun.stopPartialDetail", { stopped, failed, name }),
+            },
+          );
         } else {
-          pushToast(isQueued ? `已取消排队「${name}」` : `已停止「${name}」`, { tone: "info" });
+          pushToast(
+            isQueued
+              ? t("devices.quickRun.cancelledQueue", { name })
+              : t("devices.quickRun.stopped", { name }),
+            { tone: "info" },
+          );
         }
       } finally {
         setStoppingKey(null);
       }
     },
-    [pushToast, stopScopeRuns],
+    [pushToast, stopScopeRuns, t],
   );
 
   const launchQuickRun = async (
@@ -724,17 +762,22 @@ export function DevicesPage() {
         ...(params ? { params } : {}),
       });
       if (res.item?.status === "queued") {
-        const pos = res.item.queuePosition ? `排第 ${res.item.queuePosition} 位` : "已进入队列";
-        pushToast(`已加入队列「${item.name}」`, {
+        const pos = res.item.queuePosition
+          ? t("devices.quickRun.queuedPosDetail", { pos: res.item.queuePosition })
+          : t("devices.quickRun.queuedDetail");
+        pushToast(t("devices.quickRun.queuedToast", { name: item.name }), {
           tone: "info",
           detail: `${selectedDev.name} · ${pos}`,
         });
       } else {
-        pushToast(`已启动「${item.name}」`, { tone: "success", detail: selectedDev.name });
+        pushToast(t("devices.quickRun.startedToast", { name: item.name }), {
+          tone: "success",
+          detail: selectedDev.name,
+        });
       }
       await refreshStatus();
     } catch (err) {
-      pushToast("启动失败", { tone: "danger", detail: String(err) });
+      pushToast(t("devices.quickRun.startFailed"), { tone: "danger", detail: String(err) });
     } finally {
       clearRunsPending(scope);
     }
@@ -782,15 +825,24 @@ export function DevicesPage() {
 
   const clipboardSyncEnabled = appConfig?.scrcpy?.clipboardSync !== false;
   const selectedHealth = selectedDev ? healthMap[selectedDev.deviceId] : undefined;
+  const resolvedStreamStatus = streamStatus || t("devices.stream.notConnected");
+  const isStreamConnected = resolvedStreamStatus === t("monitor.statusConnected");
+  const isStreamOffline =
+    resolvedStreamStatus === t("devices.stream.error") ||
+    resolvedStreamStatus === t("devices.stream.disconnected");
 
   return (
     <>
       <PageHeader
-        title="设备工作台"
-        subtitle="多端设备管理、实时投屏操控、群控同步与监控墙"
+        title={t("devices.page.title")}
+        subtitle={t("devices.page.subtitle")}
         actions={
           devices.length > 0 ? (
-            <div className="pl-segmented" role="tablist" aria-label="设备视图切换">
+            <div
+              className="pl-segmented"
+              role="tablist"
+              aria-label={t("devices.page.viewSwitchAria")}
+            >
               <button
                 type="button"
                 role="tab"
@@ -800,7 +852,7 @@ export function DevicesPage() {
                 onClick={() => setViewMode("workbench")}
               >
                 <span className="pl-row" style={{ gap: 5 }}>
-                  <Monitor size={13} /> 单机工作台
+                  <Monitor size={13} /> {t("devices.page.viewWorkbench")}
                 </span>
               </button>
               <button
@@ -812,7 +864,7 @@ export function DevicesPage() {
                 onClick={() => setViewMode("wall")}
               >
                 <span className="pl-row" style={{ gap: 5 }}>
-                  <LayoutGrid size={13} /> 监控墙 ({devices.length})
+                  <LayoutGrid size={13} /> {t("devices.page.viewWall", { count: devices.length })}
                 </span>
               </button>
             </div>
@@ -827,15 +879,16 @@ export function DevicesPage() {
       ) : devices.length === 0 ? (
         <Card>
           <EmptyState
-            title="暂无已连接设备"
-            detail="点击下方「扫描设备」自动发现局域网 ADB 设备，或手动填写 Android / iOS 设备地址。"
+            title={t("devices.page.emptyTitle")}
+            detail={t("devices.page.emptyDetail")}
             action={
               <div className="pl-row">
                 <Button onClick={() => void handleScan()} disabled={scanning}>
-                  <Scan size={14} /> {scanning ? "扫描中..." : "扫描设备"}
+                  <Scan size={14} />{" "}
+                  {scanning ? t("devices.page.scanning") : t("devices.page.scanDevices")}
                 </Button>
                 <Button variant="primary" onClick={() => openCreate()}>
-                  <Plus size={14} /> 手动添加
+                  <Plus size={14} /> {t("devices.page.addManual")}
                 </Button>
               </div>
             }
@@ -859,24 +912,30 @@ export function DevicesPage() {
           <div className="pl-workbench-rail">
             <Card
               className="pl-device-list-card"
-              title={`设备 (${devices.length})`}
+              title={t("devices.list.title", { count: devices.length })}
               action={
                 <div className="pl-row" style={{ gap: 4 }}>
                   <Button
                     size="sm"
-                    title="扫描在线设备"
+                    title={t("devices.list.scanTitle")}
                     disabled={scanning}
                     onClick={() => void handleScan()}
                   >
-                    <Scan size={12} /> {scanning ? "扫描中" : "扫描"}
+                    <Scan size={12} />{" "}
+                    {scanning ? t("devices.list.scanningShort") : t("devices.list.scanShort")}
                   </Button>
-                  <Button size="sm" variant="primary" title="添加设备" onClick={() => openCreate()}>
-                    <Plus size={12} /> 添加
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    title={t("devices.list.addTitle")}
+                    onClick={() => openCreate()}
+                  >
+                    <Plus size={12} /> {t("devices.list.addShort")}
                   </Button>
                 </div>
               }
             >
-              <div className="pl-device-list-col" aria-label="设备列表">
+              <div className="pl-device-list-col" aria-label={t("devices.list.aria")}>
                 {devices.map((dev) => {
                   const isSelected = selectedDev?.deviceId === dev.deviceId;
                   const devActiveRun = activeRuns.find((r) => r.deviceId === dev.deviceId);
@@ -933,7 +992,7 @@ export function DevicesPage() {
                         <div className="pl-row" style={{ gap: 4 }}>
                           {devIntervention ? (
                             <Badge tone="warn" dot pulse>
-                              待人工处理
+                              {t("devices.wall.pendingHuman")}
                             </Badge>
                           ) : (
                             <Badge
@@ -941,12 +1000,16 @@ export function DevicesPage() {
                               dot
                               pulse={isRunning}
                             >
-                              {isRunning ? "运行中" : hasConnError ? "连接异常" : "空闲"}
+                              {isRunning
+                                ? t("devices.runStatus.running")
+                                : hasConnError
+                                  ? t("devices.wall.connError")
+                                  : t("devices.wall.idle")}
                             </Badge>
                           )}
                           {devQueuedCount > 0 && (
                             <Badge tone="info" dot>
-                              排队 {devQueuedCount}
+                              {t("devices.list.queuedBadge", { count: devQueuedCount })}
                             </Badge>
                           )}
                         </div>
@@ -954,8 +1017,8 @@ export function DevicesPage() {
                           <Button
                             size="sm"
                             variant="ghost"
-                            title={`编辑 ${dev.name}`}
-                            aria-label={`编辑 ${dev.name}`}
+                            title={t("devices.list.editAria", { name: dev.name })}
+                            aria-label={t("devices.list.editAria", { name: dev.name })}
                             style={{ padding: "2px 6px", minHeight: 24 }}
                             onClick={() => openEdit(dev)}
                           >
@@ -964,8 +1027,8 @@ export function DevicesPage() {
                           <Button
                             size="sm"
                             variant="ghost"
-                            title={`删除 ${dev.name}`}
-                            aria-label={`删除 ${dev.name}`}
+                            title={t("devices.list.deleteAria", { name: dev.name })}
+                            aria-label={t("devices.list.deleteAria", { name: dev.name })}
                             style={{
                               padding: "2px 6px",
                               minHeight: 24,
@@ -986,7 +1049,12 @@ export function DevicesPage() {
                           className="pl-device-error-bar"
                           title={
                             dev.nextRetryAt
-                              ? `${dev.lastError}（将于 ${new Date(dev.nextRetryAt).toLocaleTimeString("zh-CN", { hour12: false })} 自动静默重试探测）`
+                              ? t("devices.list.retryHint", {
+                                  error: dev.lastError,
+                                  time: new Date(dev.nextRetryAt).toLocaleTimeString(locale, {
+                                    hour12: false,
+                                  }),
+                                })
                               : dev.lastError
                           }
                         >
@@ -1002,7 +1070,7 @@ export function DevicesPage() {
             {selectedDev && (
               <Card
                 className="pl-quickrun-card"
-                title={`快捷运行 (${selectedDev.name})`}
+                title={t("devices.quickRun.title", { name: selectedDev.name })}
                 action={
                   <Button
                     size="sm"
@@ -1011,21 +1079,21 @@ export function DevicesPage() {
                       navigate("automation", "installed");
                     }}
                   >
-                    去自动化库
+                    {t("devices.quickRun.goAutomation")}
                   </Button>
                 }
               >
                 {quickRunGroups.length === 0 ? (
                   <EmptyState
-                    title="暂无匹配该设备的启用脚本"
-                    detail="前往「自动化」安装脚本或启用适配当前平台的任务。"
+                    title={t("devices.quickRun.emptyTitle")}
+                    detail={t("devices.quickRun.emptyDetail")}
                     action={
                       <Button
                         size="sm"
                         variant="primary"
                         onClick={() => navigate("automation", "installed")}
                       >
-                        前往自动化
+                        {t("devices.quickRun.goAutomationBtn")}
                       </Button>
                     }
                   />
@@ -1058,7 +1126,9 @@ export function DevicesPage() {
                                     {st.queuedCount > 0 && (
                                       <Badge tone="info" dot>
                                         <span className="tabular">
-                                          队列 #{st.queuePosition ?? 1}
+                                          {t("devices.quickRun.queuePos", {
+                                            pos: st.queuePosition ?? 1,
+                                          })}
                                         </span>
                                       </Badge>
                                     )}
@@ -1080,7 +1150,7 @@ export function DevicesPage() {
                                   <Button
                                     size="sm"
                                     className="pl-quickrun-action-btn"
-                                    title="点击移出队列"
+                                    title={t("devices.quickRun.removeFromQueueTitle")}
                                     disabled={stoppingKey === key}
                                     onClick={() =>
                                       void stopQuickRuns(key, st.queuedRunIds, item.name, true)
@@ -1102,8 +1172,10 @@ export function DevicesPage() {
                                 {hasScriptParams(item.schema) && (
                                   <Button
                                     size="sm"
-                                    title="调整运行参数"
-                                    aria-label={`调整 ${item.name} 参数`}
+                                    title={t("devices.quickRun.adjustParamsTitle")}
+                                    aria-label={t("devices.quickRun.adjustParamsAria", {
+                                      name: item.name,
+                                    })}
                                     onClick={() => handleQuickRun(item, true)}
                                   >
                                     <SlidersHorizontal size={12} />
@@ -1130,25 +1202,23 @@ export function DevicesPage() {
                     <span
                       className="pl-status-dot"
                       data-state={
-                        streamStatus === "已连接"
-                          ? "online"
-                          : streamStatus === "连接异常" || streamStatus === "已断开"
-                            ? "offline"
-                            : undefined
+                        isStreamConnected ? "online" : isStreamOffline ? "offline" : undefined
                       }
-                      title={`画面状态：${streamStatus}`}
-                      aria-label={`画面状态：${streamStatus}`}
+                      title={t("devices.stage.statusAria", { status: resolvedStreamStatus })}
+                      aria-label={t("devices.stage.statusAria", { status: resolvedStreamStatus })}
                     />
                     <h2 className="pl-stage-title" title={selectedDev.name}>
                       {selectedDev.name}
                     </h2>
-                    {streamStatus !== "已连接" && <Badge tone="amber">{streamStatus}</Badge>}
+                    {!isStreamConnected && <Badge tone="amber">{resolvedStreamStatus}</Badge>}
                     {selectedDev.platform === "android" &&
                       screenSummary &&
                       screenSummary.screenOn !== null && (
                         <Badge tone={screenSummary.screenOn === false ? "success" : "neutral"} dot>
-                          {screenSummary.screenOn === false ? "物理屏已熄" : "物理屏点亮"}
-                          {screenSummary.guardEnabled ? " · 看护中" : ""}
+                          {screenSummary.screenOn === false
+                            ? t("devices.stage.screenOff")
+                            : t("devices.stage.screenOn")}
+                          {screenSummary.guardEnabled ? t("devices.stage.guarding") : ""}
                         </Badge>
                       )}
                     {selectedDev.platform === "ios" && iosPowerState && (
@@ -1166,19 +1236,19 @@ export function DevicesPage() {
                         iosPowerState.locked ||
                         iosPowerState.manualLocked
                           ? iosPowerState.manualLocked
-                            ? "已手动锁屏"
-                            : "已锁屏"
-                          : "已解锁"}
+                            ? t("devices.stage.iosManualLocked")
+                            : t("devices.stage.iosLocked")
+                          : t("devices.stage.iosUnlocked")}
                       </Badge>
                     )}
-                    {streamStatus === "已连接" &&
+                    {isStreamConnected &&
                       !(
                         selectedDev.platform === "android" &&
                         screenSummary &&
                         screenSummary.screenOn !== null
                       ) &&
                       !(selectedDev.platform === "ios" && iosPowerState) && (
-                        <Badge tone="success">{streamStatus}</Badge>
+                        <Badge tone="success">{resolvedStreamStatus}</Badge>
                       )}
                   </div>
                   <div className="pl-stage-actions">
@@ -1186,8 +1256,8 @@ export function DevicesPage() {
                       <button
                         type="button"
                         className="pl-stage-icon-btn"
-                        title="画面工具：元素拾取（UI + OCR）、图标切图与保存原图"
-                        aria-label="画面工具"
+                        title={t("devices.stage.toolsTitle")}
+                        aria-label={t("devices.console.toolsAria")}
                         onClick={() => screenConsoleRef.current?.openTools()}
                       >
                         <Crosshair size={14} />
@@ -1195,8 +1265,8 @@ export function DevicesPage() {
                       <button
                         type="button"
                         className="pl-stage-icon-btn"
-                        title="全屏投屏并锁定本机手势"
-                        aria-label="全屏投屏"
+                        title={t("devices.stage.fullscreenTitle")}
+                        aria-label={t("devices.console.fullscreenTitle")}
                         onClick={() => screenConsoleRef.current?.enterFullscreen()}
                       >
                         <Maximize2 size={14} />
@@ -1205,12 +1275,22 @@ export function DevicesPage() {
                         type="button"
                         className="pl-stage-icon-btn"
                         data-active={diagOpen ? "true" : undefined}
-                        title={diagOpen ? "收起诊断" : "设备连接与文字识别诊断"}
-                        aria-label={diagOpen ? "收起诊断" : "诊断"}
+                        title={
+                          diagOpen
+                            ? t("devices.stage.diagCollapse")
+                            : t("devices.stage.diagExpandTitle")
+                        }
+                        aria-label={
+                          diagOpen ? t("devices.stage.diagCollapse") : t("devices.stage.diagLabel")
+                        }
                         onClick={() => setDiagOpen((v) => !v)}
                       >
                         <HeartPulse size={14} />
-                        <span className="pl-sr-only">{diagOpen ? "收起诊断" : "诊断"}</span>
+                        <span className="pl-sr-only">
+                          {diagOpen
+                            ? t("devices.stage.diagCollapse")
+                            : t("devices.stage.diagLabel")}
+                        </span>
                       </button>
                     </div>
                   </div>
@@ -1243,28 +1323,30 @@ export function DevicesPage() {
                                     : "danger"
                               }
                             >
-                              连接：
+                              {t("devices.diag.connLabel")}
                               {selectedHealth.adbState === "online"
-                                ? "在线"
+                                ? t("devices.diag.online")
                                 : selectedHealth.adbState === "unauthorized"
-                                  ? "待手机授权"
+                                  ? t("devices.diag.unauthorized")
                                   : selectedHealth.adbState === "offline"
-                                    ? "离线"
+                                    ? t("devices.diag.offline")
                                     : selectedHealth.adbState}
                             </Badge>
                             <Badge tone={selectedHealth.ocrOk ? "success" : "danger"}>
-                              文字识别：
-                              {selectedHealth.ocrOk ? `${selectedHealth.ocrLatencyMs}ms` : "离线"}
+                              {t("devices.diag.ocrLabel")}
+                              {selectedHealth.ocrOk
+                                ? `${selectedHealth.ocrLatencyMs}ms`
+                                : t("devices.diag.offline")}
                             </Badge>
                           </>
                         )}
                       </div>
                       <div className="pl-row" style={{ flexWrap: "wrap" }}>
                         <Button size="sm" onClick={() => void checkHealth(selectedDev.deviceId)}>
-                          <HeartPulse size={12} /> 连接检测
+                          <HeartPulse size={12} /> {t("devices.diag.checkConn")}
                         </Button>
                         <Button size="sm" onClick={() => void runOcrTest(selectedDev.deviceId)}>
-                          <Search size={12} /> 文字识别测试
+                          <Search size={12} /> {t("devices.diag.testOcr")}
                         </Button>
                         {selectedDev.platform === "android" && (
                           <>
@@ -1273,16 +1355,18 @@ export function DevicesPage() {
                               onClick={() =>
                                 void api
                                   .ensureDeviceOcr(selectedDev.deviceId, false)
-                                  .then(() => pushToast("端侧 OCR 服务已就绪", { tone: "success" }))
+                                  .then(() =>
+                                    pushToast(t("devices.diag.ocrReady"), { tone: "success" }),
+                                  )
                                   .catch((e) =>
-                                    pushToast("拉起 OCR 失败", {
+                                    pushToast(t("devices.diag.ocrStartFailed"), {
                                       tone: "danger",
                                       detail: String(e),
                                     }),
                                   )
                               }
                             >
-                              <Sparkles size={12} /> 拉起 OCR
+                              <Sparkles size={12} /> {t("devices.diag.ensureOcr")}
                             </Button>
                             <Button
                               size="sm"
@@ -1290,20 +1374,20 @@ export function DevicesPage() {
                                 void api
                                   .ensureDeviceOcr(selectedDev.deviceId, true)
                                   .then((res) =>
-                                    pushToast("已重装/重启端侧 OCR", {
+                                    pushToast(t("devices.diag.ocrUpdated"), {
                                       tone: "success",
                                       detail: res.host,
                                     }),
                                   )
                                   .catch((e) =>
-                                    pushToast("重启 OCR 失败", {
+                                    pushToast(t("devices.diag.ocrRestartFailed"), {
                                       tone: "danger",
                                       detail: String(e),
                                     }),
                                   )
                               }
                             >
-                              <RefreshCw size={12} /> 更新 OCR
+                              <RefreshCw size={12} /> {t("devices.diag.updateOcr")}
                             </Button>
                           </>
                         )}
@@ -1319,16 +1403,15 @@ export function DevicesPage() {
 
                 {selectedDev.platform === "android" && !HAS_WEBCODECS && (
                   <p className="muted" style={{ margin: 0, fontSize: 12 }}>
-                    当前为非 HTTPS 环境，画面已降级为截图轮询；通过 localhost 或 HTTPS
-                    访问可恢复流畅实时流。
+                    {t("devices.stage.noWebCodecsNotice")}
                   </p>
                 )}
 
                 {devices.length > 1 && (
-                  <div className="pl-sync-bar" aria-label="一控多群控同步目标">
+                  <div className="pl-sync-bar" aria-label={t("devices.stage.syncAria")}>
                     <span className="pl-row" style={{ gap: 4, color: "var(--text-secondary)" }}>
                       <Radio size={12} />
-                      <span>同步到:</span>
+                      <span>{t("devices.stage.syncTo")}</span>
                     </span>
                     {devices
                       .filter((d) => d.deviceId !== selectedDev.deviceId)
@@ -1353,7 +1436,7 @@ export function DevicesPage() {
                         style={{ height: 24, minHeight: 24, padding: "0 6px" }}
                         onClick={() => setSyncTargetIds([])}
                       >
-                        清空
+                        {t("devices.stage.clearSync")}
                       </Button>
                     )}
                   </div>
@@ -1392,15 +1475,15 @@ export function DevicesPage() {
                 title={
                   <span className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
                     <Activity size={15} />
-                    <span>实时运行日志</span>
+                    <span>{t("devices.logs.title")}</span>
                     {deviceActiveRun ? (
-                      <Badge tone="amber">运行中</Badge>
+                      <Badge tone="amber">{t("devices.runStatus.running")}</Badge>
                     ) : lastDeviceRun ? (
-                      <Badge tone={runStatusMeta(lastDeviceRun.status).tone}>
-                        {runStatusMeta(lastDeviceRun.status).label}
+                      <Badge tone={runStatusMeta(lastDeviceRun.status, t).tone}>
+                        {runStatusMeta(lastDeviceRun.status, t).label}
                       </Badge>
                     ) : (
-                      <Badge tone="neutral">待机</Badge>
+                      <Badge tone="neutral">{t("devices.logs.standby")}</Badge>
                     )}
                   </span>
                 }
@@ -1411,7 +1494,7 @@ export function DevicesPage() {
                   >
                     <select
                       className="pl-select"
-                      aria-label="日志级别筛选"
+                      aria-label={t("devices.logs.levelFilterAria")}
                       value={logLevelFilter}
                       onChange={(e) => setLogLevelFilter(e.target.value as LogLevelFilter)}
                       style={{
@@ -1425,7 +1508,7 @@ export function DevicesPage() {
                     >
                       {LOG_LEVEL_FILTER_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>
-                          {opt.label}
+                          {t(opt.labelKey)}
                         </option>
                       ))}
                     </select>
@@ -1439,16 +1522,19 @@ export function DevicesPage() {
                           void api
                             .stopRun(deviceActiveRun.runId)
                             .then(() => {
-                              pushToast("已发送停止信号", { tone: "info" });
+                              pushToast(t("devices.logs.stopSent"), { tone: "info" });
                               return refreshStatus();
                             })
                             .catch((err) =>
-                              pushToast("停止失败", { tone: "danger", detail: String(err) }),
+                              pushToast(t("devices.logs.stopFailed"), {
+                                tone: "danger",
+                                detail: String(err),
+                              }),
                             )
                             .finally(() => setStoppingRun(false));
                         }}
                       >
-                        <Square size={12} /> 停止
+                        <Square size={12} /> {t("devices.logs.stopBtn")}
                       </Button>
                     )}
                     <Button
@@ -1457,23 +1543,23 @@ export function DevicesPage() {
                         const text = deviceLogRows
                           .map(
                             (evt) =>
-                              `[${new Date(evt.ts).toLocaleTimeString("zh-CN", { hour12: false })}] ${evt.line}`,
+                              `[${new Date(evt.ts).toLocaleTimeString(locale, { hour12: false })}] ${evt.line}`,
                           )
                           .join("\n");
                         if (!text) return;
                         void navigator.clipboard
                           ?.writeText(text)
-                          .then(() => pushToast("已复制当前日志", { tone: "success" }))
+                          .then(() => pushToast(t("devices.logs.copiedToast"), { tone: "success" }))
                           .catch(() => {});
                       }}
                     >
-                      <ClipboardCopy size={12} /> 复制
+                      <ClipboardCopy size={12} /> {t("devices.logs.copyBtn")}
                     </Button>
                     <Button size="sm" onClick={() => setLogClearedAt(Date.now())}>
-                      <Eraser size={12} /> 清空
+                      <Eraser size={12} /> {t("devices.logs.clearBtn")}
                     </Button>
                     <Button size="sm" onClick={() => navigate("history")}>
-                      <History size={12} /> 历史
+                      <History size={12} /> {t("devices.logs.historyBtn")}
                     </Button>
                   </div>
                 }
@@ -1487,7 +1573,12 @@ export function DevicesPage() {
                       ? `${deviceActiveRun.label} · ${formatRunElapsed(deviceActiveRun.startedAt, nowMs)}`
                       : `${lastDeviceRun?.label ?? ""}${
                           lastDeviceRun?.finishedAt
-                            ? ` · 耗时 ${formatRunElapsed(lastDeviceRun.startedAt, lastDeviceRun.finishedAt)}`
+                            ? t("devices.logs.elapsedPrefix", {
+                                time: formatRunElapsed(
+                                  lastDeviceRun.startedAt,
+                                  lastDeviceRun.finishedAt,
+                                ),
+                              })
                             : ""
                         }`}
                   </div>
@@ -1505,11 +1596,9 @@ export function DevicesPage() {
                   fillHeight
                   minHeight={360}
                   maxHeight="58dvh"
-                  ariaLabel="设备实时日志"
+                  ariaLabel={t("devices.logs.viewerAria")}
                   emptyText={
-                    deviceActiveRun
-                      ? "任务正在执行，等待日志输出…"
-                      : "点击左侧「运行」，即可在此同步查看执行日志（任务结束后也会保留结果）。"
+                    deviceActiveRun ? t("devices.logs.emptyRunning") : t("devices.logs.emptyIdle")
                   }
                 />
               </Card>
@@ -1521,24 +1610,22 @@ export function DevicesPage() {
       {/* 扫描结果弹窗 */}
       <Modal
         open={scanModalOpen}
-        title={`在线设备扫描结果 (${scanned.length})`}
+        title={t("devices.scan.modalTitle", { count: scanned.length })}
         onClose={() => setScanModalOpen(false)}
         footer={
           <>
             <Button onClick={() => void handleScan()} disabled={scanning}>
-              <RefreshCw size={13} /> {scanning ? "扫描中..." : "重新扫描"}
+              <RefreshCw size={13} />{" "}
+              {scanning ? t("devices.page.scanning") : t("devices.scan.rescan")}
             </Button>
             <Button variant="primary" onClick={() => setScanModalOpen(false)}>
-              关闭
+              {t("common.close")}
             </Button>
           </>
         }
       >
         {scanned.length === 0 ? (
-          <EmptyState
-            title="未扫描到新的在线设备"
-            detail="请确认手机已开启无线调试 / Swipt 服务并与主机在同一局域网，也可尝试手动添加。"
-          />
+          <EmptyState title={t("devices.scan.emptyTitle")} detail={t("devices.scan.emptyDetail")} />
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             {scanned.map((s) => (
@@ -1568,9 +1655,9 @@ export function DevicesPage() {
                       }
                     >
                       {s.state === "online"
-                        ? "在线"
+                        ? t("devices.diag.online")
                         : s.state === "unauthorized"
-                          ? "待手机授权"
+                          ? t("devices.diag.unauthorized")
                           : s.state}
                     </Badge>
                   </div>
@@ -1585,12 +1672,14 @@ export function DevicesPage() {
                         marginTop: 4,
                       }}
                     >
-                      请在手机弹窗点击「允许」USB / 无线调试，再点击「重新扫描」或添加后测试连接。
+                      {t("devices.scan.unauthorizedHint")}
                     </div>
                   )}
                 </div>
                 <Button size="sm" variant="primary" onClick={() => openCreate(s)}>
-                  {s.resolvedDeviceId ? "更新配置" : "添加设备"}
+                  {s.resolvedDeviceId
+                    ? t("devices.scan.updateConfig")
+                    : t("devices.scan.addDevice")}
                 </Button>
               </div>
             ))}
@@ -1600,7 +1689,7 @@ export function DevicesPage() {
 
       <Modal
         open={formOpen}
-        title={editing ? "编辑设备" : "添加新设备"}
+        title={editing ? t("devices.form.editTitle") : t("devices.form.addTitle")}
         onClose={() => {
           setFormOpen(false);
           resetFormProbeState();
@@ -1620,7 +1709,7 @@ export function DevicesPage() {
                   }
                 }}
               >
-                <Trash2 size={13} /> 删除设备
+                <Trash2 size={13} /> {t("devices.form.deleteBtn")}
               </Button>
             )}
             <Button
@@ -1629,35 +1718,35 @@ export function DevicesPage() {
                 resetFormProbeState();
               }}
             >
-              取消
+              {t("common.cancel")}
             </Button>
             <Button variant="primary" onClick={() => void submitForm()}>
-              保存
+              {t("common.save")}
             </Button>
           </>
         }
       >
         <label className="pl-field">
-          <span className="pl-label">设备唯一 ID</span>
+          <span className="pl-label">{t("devices.form.deviceIdLabel")}</span>
           <input
             className="pl-input mono"
             value={deviceId}
             disabled={editing}
             onChange={(e) => setDeviceId(e.target.value)}
-            placeholder="android:m20 或 ios:my-iphone"
+            placeholder={t("devices.form.deviceIdPlaceholder")}
           />
         </label>
         <label className="pl-field">
-          <span className="pl-label">显示名称</span>
+          <span className="pl-label">{t("devices.form.nameLabel")}</span>
           <input
             className="pl-input"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="留空可在测试连接时自动识别型号"
+            placeholder={t("devices.form.namePlaceholder")}
           />
         </label>
         <label className="pl-field">
-          <span className="pl-label">平台</span>
+          <span className="pl-label">{t("devices.form.platformLabel")}</span>
           <select
             className="pl-select"
             value={platform}
@@ -1671,7 +1760,7 @@ export function DevicesPage() {
           </select>
         </label>
         <div className="pl-field">
-          <span className="pl-label">连接地址</span>
+          <span className="pl-label">{t("devices.form.addrLabel")}</span>
           <div className="pl-row" style={{ gap: 8 }}>
             <input
               className="pl-input mono"
@@ -1682,7 +1771,9 @@ export function DevicesPage() {
                 setProbeResult(null);
               }}
               placeholder={
-                platform === "android" ? "192.168.1.100:5555 或 USB 序列号" : "Swipt 地址或设备名"
+                platform === "android"
+                  ? t("devices.form.addrPlaceholderAndroid")
+                  : t("devices.form.addrPlaceholderIos")
               }
             />
             <Button
@@ -1690,7 +1781,8 @@ export function DevicesPage() {
               disabled={probing || !transportAddr.trim()}
               onClick={() => void runProbe()}
             >
-              <PlugZap size={13} /> {probing ? "测试中..." : "测试连接"}
+              <PlugZap size={13} />{" "}
+              {probing ? t("devices.form.probing") : t("devices.form.testConn")}
             </Button>
           </div>
         </div>
@@ -1724,15 +1816,15 @@ export function DevicesPage() {
                 )}
                 <strong>
                   {probeResult.state === "online"
-                    ? `连接成功 (${probeResult.latencyMs}ms)`
+                    ? t("devices.form.probeOnlineTitle", { ms: probeResult.latencyMs })
                     : probeResult.state === "unauthorized"
-                      ? "等待手机端点击「允许」"
-                      : "连接失败"}
+                      ? t("devices.form.probeUnauthTitle")
+                      : t("devices.form.probeFailTitle")}
                 </strong>
               </div>
               {probeResult.state === "unauthorized" && authPolling && (
                 <Badge tone="warn" dot pulse>
-                  自动检测中...
+                  {t("devices.form.authPolling")}
                 </Badge>
               )}
             </div>
@@ -1740,10 +1832,11 @@ export function DevicesPage() {
             {probeResult.state === "unauthorized" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 2 }}>
                 <div style={{ lineHeight: 1.5 }}>
-                  1. 点亮手机屏幕，在弹出的「允许 USB 调试 /
-                  允许无线调试」窗口中勾选「一律允许」并点击 <strong>允许</strong>。
+                  {t("devices.form.authStep1Prefix")}
+                  <strong>{t("devices.form.authStep1Allow")}</strong>
+                  {t("devices.form.authStep1Suffix")}
                   <br />
-                  2. 点击允许后页面将自动识别通过，也可以点击下方按钮立即重试。
+                  {t("devices.form.authStep2")}
                 </div>
                 <div className="pl-row">
                   <Button
@@ -1753,7 +1846,7 @@ export function DevicesPage() {
                     disabled={probing}
                     onClick={() => void runProbe()}
                   >
-                    <RefreshCw size={12} /> 我已点允许，重新检测
+                    <RefreshCw size={12} /> {t("devices.form.recheckAuth")}
                   </Button>
                 </div>
               </div>
@@ -1762,8 +1855,7 @@ export function DevicesPage() {
               probeResult.state !== "unauthorized" &&
               platform === "android" && (
                 <div className="muted" style={{ fontSize: 12 }}>
-                  提示：确认手机与主机在同一局域网且已开启无线调试；Android 11+
-                  首次无线连接请先展开下方「无线调试配对」完成配对。
+                  {t("devices.form.probeHint")}
                 </div>
               )}
           </div>
@@ -1773,7 +1865,7 @@ export function DevicesPage() {
           <div style={{ marginTop: 4 }}>
             <Button type="button" size="sm" variant="ghost" onClick={() => setPairOpen((v) => !v)}>
               <Link2 size={13} />{" "}
-              {pairOpen ? "收起 Android 11+ 无线调试配对" : "首次无线连接？Android 11+ 配对码配对"}
+              {pairOpen ? t("devices.form.pairCollapse") : t("devices.form.pairExpand")}
             </Button>
             {pairOpen && (
               <div
@@ -1789,9 +1881,7 @@ export function DevicesPage() {
                 }}
               >
                 <div className="muted" style={{ fontSize: 12 }}>
-                  在手机打开「设置 → 开发者选项 → 无线调试 →
-                  使用配对码配对设备」，填入下方配对端口与 6
-                  位配对码（配对成功后，再用无线调试主页的 IP:端口 进行上方测试连接）。
+                  {t("devices.form.pairGuide")}
                 </div>
                 <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
                   <input
@@ -1799,14 +1889,14 @@ export function DevicesPage() {
                     style={{ flex: 2, minWidth: 160 }}
                     value={pairAddr}
                     onChange={(e) => setPairAddr(e.target.value)}
-                    placeholder="配对地址 192.168.1.100:37123"
+                    placeholder={t("devices.form.pairAddrPlaceholder")}
                   />
                   <input
                     className="pl-input mono"
                     style={{ flex: 1, minWidth: 100 }}
                     value={pairingCode}
                     onChange={(e) => setPairingCode(e.target.value)}
-                    placeholder="6 位配对码"
+                    placeholder={t("devices.form.pairCodePlaceholder")}
                   />
                   <Button
                     type="button"
@@ -1815,7 +1905,7 @@ export function DevicesPage() {
                     disabled={pairing || !pairAddr.trim() || !pairingCode.trim()}
                     onClick={() => void runPair()}
                   >
-                    {pairing ? "配对中..." : "执行配对"}
+                    {pairing ? t("devices.form.pairing") : t("devices.form.pairBtn")}
                   </Button>
                 </div>
                 {pairResult && (
@@ -1836,7 +1926,7 @@ export function DevicesPage() {
 
       <Modal
         open={Boolean(paramRunModal)}
-        title={`配置参数并运行 · ${paramRunModal?.displayName ?? ""}`}
+        title={t("devices.paramModal.title", { name: paramRunModal?.displayName ?? "" })}
         onClose={() => setParamRunModal(null)}
         footer={
           <>
@@ -1844,10 +1934,10 @@ export function DevicesPage() {
               <Button
                 onClick={() => setParamRunValues(buildDefaultScriptParams(paramRunModal.schema))}
               >
-                恢复默认
+                {t("devices.paramModal.resetDefault")}
               </Button>
             )}
-            <Button onClick={() => setParamRunModal(null)}>取消</Button>
+            <Button onClick={() => setParamRunModal(null)}>{t("common.cancel")}</Button>
             {(() => {
               const modalItem = paramRunModal
                 ? {
@@ -1858,7 +1948,9 @@ export function DevicesPage() {
                     schema: paramRunModal.schema,
                   }
                 : null;
-              const st = modalItem ? quickRunState(modalItem, "立即运行") : null;
+              const st = modalItem
+                ? quickRunState(modalItem, t("devices.paramModal.runNow"))
+                : null;
               const key = `modal:${paramRunModal?.storageKey ?? ""}`;
               if (st && st.runningCount > 0 && modalItem) {
                 return (
@@ -1874,11 +1966,11 @@ export function DevicesPage() {
               if (st && st.queuedCount > 0 && modalItem) {
                 return (
                   <Button
-                    title="点击移出队列"
+                    title={t("devices.quickRun.removeFromQueueTitle")}
                     disabled={stoppingKey === key}
                     onClick={() => void stopQuickRuns(key, st.queuedRunIds, modalItem.name, true)}
                   >
-                    <X size={13} /> 取消排队
+                    <X size={13} /> {t("devices.paramModal.cancelQueue")}
                   </Button>
                 );
               }
@@ -1888,7 +1980,10 @@ export function DevicesPage() {
                   disabled={paramRunning || Boolean(st?.busy)}
                   onClick={() => void confirmParameterizedRun()}
                 >
-                  <Play size={13} /> {paramRunning ? "启动中..." : (st?.label ?? "立即运行")}
+                  <Play size={13} />{" "}
+                  {paramRunning
+                    ? t("devices.paramModal.starting")
+                    : (st?.label ?? t("devices.paramModal.runNow"))}
                 </Button>
               );
             })()}
@@ -1906,19 +2001,27 @@ export function DevicesPage() {
 
       <ConfirmDialog
         open={Boolean(confirmDelete)}
-        title="确认移除设备？"
-        message={`将从控制台中移除设备「${confirmDelete?.name ?? ""}」(${confirmDelete?.deviceId ?? ""})。`}
+        title={t("devices.confirm.deleteTitle")}
+        message={t("devices.confirm.deleteMessage", {
+          name: confirmDelete?.name ?? "",
+          id: confirmDelete?.deviceId ?? "",
+        })}
         danger
-        confirmLabel="确认移除"
+        confirmLabel={t("devices.confirm.deleteConfirm")}
         onConfirm={() => {
           if (!confirmDelete) return;
           void api
             .deleteDevice(confirmDelete.deviceId)
             .then(() => {
-              pushToast("设备已移除", { tone: "info" });
+              pushToast(t("devices.confirm.deletedToast"), { tone: "info" });
               return refreshDevices();
             })
-            .catch((err) => pushToast("移除失败", { tone: "danger", detail: String(err) }));
+            .catch((err) =>
+              pushToast(t("devices.confirm.deleteFailedToast"), {
+                tone: "danger",
+                detail: String(err),
+              }),
+            );
         }}
         onClose={() => setConfirmDelete(null)}
       />

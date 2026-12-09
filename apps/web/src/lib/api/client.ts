@@ -13,6 +13,7 @@ import type {
   ScriptRecord,
 } from "@pilot/contracts";
 import type { ScriptParamsSchema } from "../../components/scripts/ScriptParamsForm.js";
+import { translate } from "../i18n/index.js";
 import type {
   AssetCheckReport,
   BroadcastGesturePayload,
@@ -513,7 +514,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(input),
     }),
-  stopRun: (runId: string, reason = "控制台请求停止") =>
+  stopRun: (runId: string, reason = translate("common.stopFromConsole")) =>
     request(`/api/runs/${encodeURIComponent(runId)}/stop`, {
       method: "POST",
       body: JSON.stringify({ reason }),

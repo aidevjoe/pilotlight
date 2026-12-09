@@ -17,6 +17,7 @@ import type {
   InspectNodeItem,
   InspectVisionIconItem,
 } from "../../lib/api/types.js";
+import { useI18n } from "../../lib/i18n/index.js";
 import { Badge, Button, FilterChip } from "../ui/index.js";
 
 export interface ScreenToolsModalProps {
@@ -119,6 +120,7 @@ export function ScreenToolsModal({
   onClose,
   onNotify,
 }: ScreenToolsModalProps) {
+  const { t } = useI18n();
   const [tab, setTab] = useState<"inspect" | "crop">(initialTab);
   const [inspectMode, setInspectMode] = useState<InspectSubMode>("elements");
   const [source, setSource] = useState<"auto" | "full" | "ocr" | "tree">("full");
@@ -366,10 +368,10 @@ if (hit) {
 }`;
   }, [filename, maskEnabled, paddedRegion, naturalSize.width]);
 
-  const copyText = (key: string, text: string, label = "已复制到剪贴板") => {
+  const copyText = (key: string, text: string, label?: string) => {
     void navigator.clipboard?.writeText(text);
     setCopiedKey(key);
-    onNotify?.(label, { tone: "success" });
+    onNotify?.(label ?? t("devices.tools.copiedDefault"), { tone: "success" });
     window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1400);
   };
 
@@ -382,7 +384,7 @@ if (hit) {
     a.href = imgSrc;
     a.download = `pilotlight-${safeId}-${stamp}.${ext}`;
     a.click();
-    onNotify?.("已保存原始截图", { tone: "success", detail: a.download });
+    onNotify?.(t("devices.tools.savedFullToast"), { tone: "success", detail: a.download });
   };
 
   const handleDownloadCropPng = () => {
@@ -398,7 +400,7 @@ if (hit) {
         : `${filename.trim() || "icon"}.png`;
       a.click();
       URL.revokeObjectURL(url);
-      onNotify?.("已下载图标模板 PNG", { tone: "success", detail: a.download });
+      onNotify?.(t("devices.tools.savedCropToast"), { tone: "success", detail: a.download });
     }, "image/png");
   };
 
@@ -427,7 +429,7 @@ if (hit) {
   return (
     <dialog
       open
-      aria-label="画面工具"
+      aria-label={t("devices.tools.dialogAria")}
       style={{
         position: "fixed",
         inset: 0,
@@ -485,7 +487,7 @@ if (hit) {
                 }}
                 onClick={() => setTab("inspect")}
               >
-                <Crosshair size={13} /> 元素拾取
+                <Crosshair size={13} /> {t("devices.tools.tabInspect")}
               </button>
               <button
                 type="button"
@@ -501,14 +503,18 @@ if (hit) {
                 }}
                 onClick={() => setTab("crop")}
               >
-                <Crop size={13} /> 图标切图
+                <Crop size={13} /> {t("devices.tools.tabCrop")}
               </button>
             </div>
             {data && (
               <Badge tone="info">
-                {data.width}×{data.height} · {data.nodeCount} 节点
+                {t("devices.tools.statsBadge", {
+                  width: data.width,
+                  height: data.height,
+                  nodes: data.nodeCount,
+                })}
                 {data.visionIcons && data.visionIcons.length > 0
-                  ? ` · ${data.visionIcons.length} 图标`
+                  ? t("devices.tools.statsIcons", { count: data.visionIcons.length })
                   : ""}{" "}
                 · {data.latencyMs}ms
               </Badge>
@@ -518,12 +524,12 @@ if (hit) {
                 type="button"
                 className="pl-chip mono"
                 style={{ fontSize: 11.5, padding: "3px 8px", cursor: "pointer" }}
-                title="点击复制 startApp 代码"
+                title={t("devices.tools.copyStartAppTitle")}
                 onClick={() =>
                   copyText(
                     "pkg",
                     `await ctx.device.app.start(${JSON.stringify(data.packageName)});`,
-                    "已复制 startApp 代码",
+                    t("devices.tools.copiedStartApp"),
                   )
                 }
               >
@@ -549,24 +555,30 @@ if (hit) {
                 value={source}
                 onChange={(e) => setSource(e.target.value as "auto" | "full" | "ocr" | "tree")}
               >
-                <option value="full">来源：full（最全）</option>
-                <option value="auto">来源：auto（自动）</option>
-                <option value="ocr">来源：ocr（纯识别）</option>
-                <option value="tree">来源：tree（控件树）</option>
+                <option value="full">{t("devices.tools.sourceFull")}</option>
+                <option value="auto">{t("devices.tools.sourceAuto")}</option>
+                <option value="ocr">{t("devices.tools.sourceOcr")}</option>
+                <option value="tree">{t("devices.tools.sourceTree")}</option>
               </select>
             )}
             <Button
               size="sm"
               disabled={!imgSrc || loading}
-              title="下载当前采集的完整原始截图"
+              title={t("devices.tools.saveFullTitle")}
               onClick={handleDownloadFullScreenshot}
             >
-              <Download size={12} /> 保存原图
+              <Download size={12} /> {t("devices.tools.saveFullBtn")}
             </Button>
             <Button size="sm" onClick={() => void runCapture(source)} disabled={loading}>
-              <RefreshCw size={12} /> {loading ? "采集中…" : "重新采集"}
+              <RefreshCw size={12} />{" "}
+              {loading ? t("devices.tools.capturing") : t("devices.tools.recapture")}
             </Button>
-            <Button size="sm" variant="ghost" onClick={onClose} aria-label="关闭画面工具">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={onClose}
+              aria-label={t("devices.tools.closeAria")}
+            >
               <X size={14} />
             </Button>
           </div>
@@ -606,47 +618,47 @@ if (hit) {
                     variant={inspectMode === "elements" ? "primary" : "default"}
                     onClick={() => setInspectMode("elements")}
                   >
-                    <Crosshair size={12} /> 控件 / 视觉拾取
+                    <Crosshair size={12} /> {t("devices.tools.modeElements")}
                   </Button>
                   <Button
                     size="sm"
                     variant={inspectMode === "coords" ? "primary" : "default"}
                     onClick={() => setInspectMode("coords")}
                   >
-                    <MousePointerClick size={12} /> 坐标 / 滑动取点
+                    <MousePointerClick size={12} /> {t("devices.tools.modeCoords")}
                   </Button>
                 </div>
                 {inspectMode === "elements" ? (
                   <span className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
                     <FilterChip active={showUiLayer} onClick={() => setShowUiLayer((v) => !v)}>
-                      蓝: UI
+                      {t("devices.tools.layerUi")}
                     </FilterChip>
                     <FilterChip active={showOcrLayer} onClick={() => setShowOcrLayer((v) => !v)}>
-                      橙: OCR
+                      {t("devices.tools.layerOcr")}
                     </FilterChip>
                     {(data?.visionIcons?.length ?? 0) > 0 && (
                       <FilterChip
                         active={showVisionLayer}
                         onClick={() => setShowVisionLayer((v) => !v)}
                       >
-                        紫: 图标 ({data?.visionIcons?.length})
+                        {t("devices.tools.layerVision", { count: data?.visionIcons?.length ?? 0 })}
                       </FilterChip>
                     )}
                   </span>
                 ) : (
-                  <span className="muted">单击取点，按住拖拽生成滑动向量</span>
+                  <span className="muted">{t("devices.tools.coordsHint")}</span>
                 )}
               </div>
 
               {loading ? (
                 <div className="muted" style={{ padding: "100px 0", fontSize: 13 }}>
-                  正在采集设备画面、控件节点与视觉图标…
+                  {t("devices.tools.loadingInspect")}
                 </div>
               ) : imgSrc && data ? (
                 <div style={{ position: "relative", display: "inline-block", maxHeight: "68vh" }}>
                   <img
                     src={imgSrc}
-                    alt="设备拾取画面"
+                    alt={t("devices.tools.screenAlt")}
                     style={{
                       display: "block",
                       maxHeight: "68vh",
@@ -706,13 +718,13 @@ if (hit) {
                       }
                     }}
                   >
-                    <title>屏幕元素与坐标拾取层</title>
+                    <title>{t("devices.tools.svgTitle")}</title>
                     {inspectMode === "elements" && (
                       <>
                         {filteredNodes.map(({ node, index }) => {
-                          const [l, t, r, b] = node.bounds;
+                          const [l, top, r, b] = node.bounds;
                           const w = Math.max(2, r - l);
-                          const h = Math.max(2, b - t);
+                          const h = Math.max(2, b - top);
                           const key = `node-${index}`;
                           const isSelected =
                             pickedTarget?.kind === "node" && pickedTarget.index === index;
@@ -724,9 +736,9 @@ if (hit) {
                               : "#3b82f6";
                           return (
                             <rect
-                              key={`${key}-${l}-${t}`}
+                              key={`${key}-${l}-${top}`}
                               x={l}
-                              y={t}
+                              y={top}
                               width={w}
                               height={h}
                               fill={
@@ -755,18 +767,18 @@ if (hit) {
                           );
                         })}
                         {filteredVisionIcons.map(({ icon, index }) => {
-                          const [l, t, r, b] = icon.bounds;
+                          const [l, top, r, b] = icon.bounds;
                           const w = Math.max(2, r - l);
-                          const h = Math.max(2, b - t);
+                          const h = Math.max(2, b - top);
                           const key = `vision-${index}`;
                           const isSelected =
                             pickedTarget?.kind === "vision" && pickedTarget.index === index;
                           const isHovered = hoveredKey === key;
                           return (
                             <rect
-                              key={`${key}-${l}-${t}`}
+                              key={`${key}-${l}-${top}`}
                               x={l}
-                              y={t}
+                              y={top}
                               width={w}
                               height={h}
                               fill={
@@ -897,7 +909,7 @@ if (hit) {
                 </div>
               ) : (
                 <div className="muted" style={{ padding: "80px 0", fontSize: 13 }}>
-                  暂无画面数据
+                  {t("devices.tools.noFrame")}
                 </div>
               )}
             </div>
@@ -918,23 +930,28 @@ if (hit) {
                   }}
                 >
                   <div className="pl-between">
-                    <strong>坐标 / 滑动代码拾取器</strong>
+                    <strong>{t("devices.tools.coordsPanelTitle")}</strong>
                     <Badge tone="info">
                       {data.width}×{data.height}
                     </Badge>
                   </div>
                   {!coordPick ? (
                     <div className="muted" style={{ lineHeight: 1.55 }}>
-                      在左侧截图上<strong>单击</strong>拾取精确点击坐标，或<strong>按住拖拽</strong>
-                      绘制滑动路径，自动生成可直接粘贴到脚本的代码。
+                      {t("devices.tools.coordsEmptyPrefix")}
+                      <strong>{t("devices.tools.coordsEmptyClick")}</strong>
+                      {t("devices.tools.coordsEmptyMid")}
+                      <strong>{t("devices.tools.coordsEmptyDrag")}</strong>
+                      {t("devices.tools.coordsEmptySuffix")}
                     </div>
                   ) : coordPick.kind === "tap" ? (
                     <>
                       <div className="mono" style={{ fontSize: 12 }}>
-                        像素坐标：({coordPick.x}, {coordPick.y})
+                        {t("devices.tools.pixelCoords", { x: coordPick.x, y: coordPick.y })}
                         <br />
-                        归一化比例：({(coordPick.x / Math.max(1, data.width)).toFixed(3)},{" "}
-                        {(coordPick.y / Math.max(1, data.height)).toFixed(3)})
+                        {t("devices.tools.normCoords", {
+                          nx: (coordPick.x / Math.max(1, data.width)).toFixed(3),
+                          ny: (coordPick.y / Math.max(1, data.height)).toFixed(3),
+                        })}
                       </div>
                       <pre
                         className="pl-log-box mono"
@@ -950,12 +967,12 @@ if (hit) {
                             copyText(
                               "coord-click",
                               `await ctx.device.click(${coordPick.x}, ${coordPick.y});`,
-                              "已复制点击坐标代码",
+                              t("devices.tools.copiedClick"),
                             )
                           }
                         >
                           {copiedKey === "coord-click" ? <Check size={12} /> : <Copy size={12} />}{" "}
-                          复制 click 代码
+                          {t("devices.tools.copyClickBtn")}
                         </Button>
                         <Button
                           size="sm"
@@ -963,26 +980,30 @@ if (hit) {
                             copyText(
                               "coord-ratio",
                               `const { width, height } = await ctx.device.size();\nawait ctx.device.click(Math.round(width * ${(coordPick.x / Math.max(1, data.width)).toFixed(3)}), Math.round(height * ${(coordPick.y / Math.max(1, data.height)).toFixed(3)}));`,
-                              "已复制自适应分辨率点击代码",
+                              t("devices.tools.copiedRatioClick"),
                             )
                           }
                         >
                           {copiedKey === "coord-ratio" ? <Check size={12} /> : <Copy size={12} />}{" "}
-                          复制比例适配代码
+                          {t("devices.tools.copyRatioBtn")}
                         </Button>
                       </div>
                     </>
                   ) : (
                     <>
                       <div className="mono" style={{ fontSize: 12 }}>
-                        起点：({coordPick.x1}, {coordPick.y1}) → 终点：({coordPick.x2},{" "}
-                        {coordPick.y2})
+                        {t("devices.tools.swipeEndpoints", {
+                          x1: coordPick.x1,
+                          y1: coordPick.y1,
+                          x2: coordPick.x2,
+                          y2: coordPick.y2,
+                        })}
                         <br />
-                        位移距离：
-                        {Math.round(
-                          Math.hypot(coordPick.x2 - coordPick.x1, coordPick.y2 - coordPick.y1),
-                        )}
-                        px
+                        {t("devices.tools.swipeDistance", {
+                          dist: Math.round(
+                            Math.hypot(coordPick.x2 - coordPick.x1, coordPick.y2 - coordPick.y1),
+                          ),
+                        })}
                       </div>
                       <pre
                         className="pl-log-box mono"
@@ -998,12 +1019,12 @@ if (hit) {
                             copyText(
                               "coord-swipe",
                               `await ctx.device.swipe(${coordPick.x1}, ${coordPick.y1}, ${coordPick.x2}, ${coordPick.y2}, 0.4);`,
-                              "已复制滑动代码",
+                              t("devices.tools.copiedSwipe"),
                             )
                           }
                         >
                           {copiedKey === "coord-swipe" ? <Check size={12} /> : <Copy size={12} />}{" "}
-                          复制 swipe 代码
+                          {t("devices.tools.copySwipeBtn")}
                         </Button>
                         <Button
                           size="sm"
@@ -1011,7 +1032,7 @@ if (hit) {
                             copyText(
                               "coord-swipe-ratio",
                               `const { width, height } = await ctx.device.size();\nawait ctx.device.swipe(Math.round(width * ${(coordPick.x1 / Math.max(1, data.width)).toFixed(3)}), Math.round(height * ${(coordPick.y1 / Math.max(1, data.height)).toFixed(3)}), Math.round(width * ${(coordPick.x2 / Math.max(1, data.width)).toFixed(3)}), Math.round(height * ${(coordPick.y2 / Math.max(1, data.height)).toFixed(3)}), 0.4);`,
-                              "已复制比例适配滑动代码",
+                              t("devices.tools.copiedRatioSwipe"),
                             )
                           }
                         >
@@ -1020,7 +1041,7 @@ if (hit) {
                           ) : (
                             <Copy size={12} />
                           )}{" "}
-                          复制比例适配代码
+                          {t("devices.tools.copyRatioSwipeBtn")}
                         </Button>
                       </div>
                     </>
@@ -1043,7 +1064,7 @@ if (hit) {
                     <input
                       className="pl-input"
                       style={{ paddingLeft: 32 }}
-                      placeholder="筛选文本、resourceId、contentDesc 或图标…"
+                      placeholder={t("devices.tools.filterPlaceholder")}
                       value={filterText}
                       onChange={(e) => setFilterText(e.target.value)}
                     />
@@ -1064,7 +1085,9 @@ if (hit) {
                         }}
                       >
                         <div className="pl-between">
-                          <strong>已选中元素 #{pickedTarget.index}</strong>
+                          <strong>
+                            {t("devices.tools.selectedNode", { index: pickedTarget.index })}
+                          </strong>
                           <Badge tone={pickedTarget.node.source === "ocr" ? "amber" : "info"}>
                             {pickedTarget.node.source}
                             {pickedTarget.node.score !== undefined
@@ -1073,8 +1096,10 @@ if (hit) {
                           </Badge>
                         </div>
                         <div>
-                          <span className="muted">文本：</span>
-                          <span className="mono">{pickedTarget.node.text || "（空）"}</span>
+                          <span className="muted">{t("devices.tools.textLabel")}</span>
+                          <span className="mono">
+                            {pickedTarget.node.text || t("devices.tools.emptyText")}
+                          </span>
                         </div>
                         <div className="mono" style={{ fontSize: 11.5 }}>
                           center: ({pickedTarget.node.center.x}, {pickedTarget.node.center.y}) ·
@@ -1106,8 +1131,8 @@ if (hit) {
                               )
                             }
                           >
-                            {copiedKey === "click" ? <Check size={12} /> : <Copy size={12} />} 复制
-                            click
+                            {copiedKey === "click" ? <Check size={12} /> : <Copy size={12} />}{" "}
+                            {t("devices.tools.copyClick")}
                           </Button>
                           <Button
                             size="sm"
@@ -1123,8 +1148,8 @@ if (hit) {
                               )
                             }
                           >
-                            {copiedKey === "find" ? <Check size={12} /> : <Copy size={12} />} 复制
-                            find
+                            {copiedKey === "find" ? <Check size={12} /> : <Copy size={12} />}{" "}
+                            {t("devices.tools.copyFind")}
                           </Button>
                           <Button
                             size="sm"
@@ -1135,7 +1160,8 @@ if (hit) {
                               )
                             }
                           >
-                            {copiedKey === "xy" ? <Check size={12} /> : <Copy size={12} />} 复制坐标
+                            {copiedKey === "xy" ? <Check size={12} /> : <Copy size={12} />}{" "}
+                            {t("devices.tools.copyXY")}
                           </Button>
                         </div>
                       </div>
@@ -1153,11 +1179,13 @@ if (hit) {
                         }}
                       >
                         <div className="pl-between">
-                          <strong>已选中视觉图标 #{pickedTarget.index}</strong>
+                          <strong>
+                            {t("devices.tools.selectedVision", { index: pickedTarget.index })}
+                          </strong>
                           <Badge tone="info">ONNX · {pickedTarget.icon.score.toFixed(2)}</Badge>
                         </div>
                         <div>
-                          <span className="muted">类别：</span>
+                          <span className="muted">{t("devices.tools.categoryLabel")}</span>
                           <span className="mono">{pickedTarget.icon.label}</span>
                         </div>
                         <div className="mono" style={{ fontSize: 11.5 }}>
@@ -1172,12 +1200,12 @@ if (hit) {
                               copyText(
                                 "vision-find",
                                 buildVisionSnippet(pickedTarget.icon, data.width, data.height),
-                                "已复制 findIcon 代码",
+                                t("devices.tools.copiedFindIcon"),
                               )
                             }
                           >
                             {copiedKey === "vision-find" ? <Check size={12} /> : <Copy size={12} />}{" "}
-                            复制 findIcon
+                            {t("devices.tools.copyFindIcon")}
                           </Button>
                           <Button
                             size="sm"
@@ -1185,12 +1213,12 @@ if (hit) {
                               copyText(
                                 "vision-xy",
                                 `await ctx.device.click(${pickedTarget.icon.center.x}, ${pickedTarget.icon.center.y});`,
-                                "已复制图标中心坐标代码",
+                                t("devices.tools.copiedIconXY"),
                               )
                             }
                           >
                             {copiedKey === "vision-xy" ? <Check size={12} /> : <Copy size={12} />}{" "}
-                            复制坐标点击
+                            {t("devices.tools.copyIconXY")}
                           </Button>
                         </div>
                       </div>
@@ -1205,7 +1233,7 @@ if (hit) {
                         fontSize: 12.5,
                       }}
                     >
-                      点击左侧画面框或下方节点条目即可查看详情并复制选择器代码。
+                      {t("devices.tools.pickHint")}
                     </div>
                   )}
 
@@ -1254,7 +1282,7 @@ if (hit) {
                               whiteSpace: "nowrap",
                             }}
                           >
-                            [图标] {icon.label} ({icon.score.toFixed(2)})
+                            {t("devices.tools.iconBadge")} {icon.label} ({icon.score.toFixed(2)})
                           </span>
                           <span className="muted mono" style={{ fontSize: 11, flexShrink: 0 }}>
                             ({icon.center.x},{icon.center.y})
@@ -1298,7 +1326,10 @@ if (hit) {
                               whiteSpace: "nowrap",
                             }}
                           >
-                            {node.text || node.contentDesc || node.resourceId || "(无文本控件)"}
+                            {node.text ||
+                              node.contentDesc ||
+                              node.resourceId ||
+                              t("devices.tools.noTextNode")}
                           </span>
                           <span className="muted mono" style={{ fontSize: 11, flexShrink: 0 }}>
                             ({node.center.x},{node.center.y})
@@ -1334,11 +1365,11 @@ if (hit) {
               }}
             >
               <div className="muted" style={{ fontSize: 12, alignSelf: "flex-start" }}>
-                在截图中按住鼠标拖拽框选目标图标（建议紧贴图标边缘）
+                {t("devices.tools.cropGuide")}
               </div>
               {loading ? (
                 <div className="muted" style={{ padding: "100px 0", fontSize: 13 }}>
-                  正在采集设备原图…
+                  {t("devices.tools.loadingCrop")}
                 </div>
               ) : imgEl ? (
                 <canvas
@@ -1371,7 +1402,7 @@ if (hit) {
                 />
               ) : (
                 <div className="muted" style={{ padding: "80px 0", fontSize: 13 }}>
-                  暂无画面数据，请点击「重新采集」
+                  {t("devices.tools.noCropFrame")}
                 </div>
               )}
             </div>
@@ -1389,7 +1420,7 @@ if (hit) {
                 }}
               >
                 <div className="pl-between">
-                  <strong style={{ fontSize: 13 }}>裁剪结果预览</strong>
+                  <strong style={{ fontSize: 13 }}>{t("devices.tools.cropPreviewTitle")}</strong>
                   {normalizedSelection && (
                     <span className="muted mono" style={{ fontSize: 11.5 }}>
                       {normalizedSelection.w}×{normalizedSelection.h}px
@@ -1423,7 +1454,7 @@ if (hit) {
                     />
                   ) : (
                     <span className="muted" style={{ fontSize: 12 }}>
-                      请先在左侧截图上框选图标
+                      {t("devices.tools.cropEmptyHint")}
                     </span>
                   )}
                 </div>
@@ -1444,7 +1475,7 @@ if (hit) {
                     onChange={(e) => setMaskEnabled(e.target.checked)}
                   />
                   <Sparkles size={13} />
-                  一键抠前景生成透明 Mask（推荐用于半透明关闭 ×）
+                  {t("devices.tools.maskToggle")}
                 </label>
 
                 {maskEnabled && (
@@ -1455,21 +1486,21 @@ if (hit) {
                         variant={maskPolarity === "bright" ? "primary" : "default"}
                         onClick={() => setMaskPolarity("bright")}
                       >
-                        保留亮色（白色 ×）
+                        {t("devices.tools.maskBright")}
                       </Button>
                       <Button
                         size="sm"
                         variant={maskPolarity === "dark" ? "primary" : "default"}
                         onClick={() => setMaskPolarity("dark")}
                       >
-                        保留暗色（深色图标）
+                        {t("devices.tools.maskDark")}
                       </Button>
                     </div>
                     <label
                       style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}
                     >
                       <div className="pl-between">
-                        <span className="muted">前景提取阈值</span>
+                        <span className="muted">{t("devices.tools.maskThreshold")}</span>
                         <span className="mono">{maskThreshold}</span>
                       </div>
                       <input
@@ -1484,7 +1515,7 @@ if (hit) {
                 )}
 
                 <label className="pl-field" style={{ margin: 0 }}>
-                  <span className="pl-label">模板文件名（放入脚本 ZIP 的 assets/ 目录）</span>
+                  <span className="pl-label">{t("devices.tools.templateFilenameLabel")}</span>
                   <input
                     className="pl-input mono"
                     value={filename}
@@ -1501,23 +1532,27 @@ if (hit) {
                     onClick={handleDownloadCropPng}
                     style={{ flex: 1 }}
                   >
-                    <Download size={13} /> 下载 PNG 模板
+                    <Download size={13} /> {t("devices.tools.downloadPng")}
                   </Button>
                   <Button
                     size="sm"
                     disabled={!normalizedSelection}
-                    onClick={() => copyText("crop", cropCodeSnippet, "已复制模板匹配代码片段")}
+                    onClick={() =>
+                      copyText("crop", cropCodeSnippet, t("devices.tools.copiedCropCode"))
+                    }
                     style={{ flex: 1 }}
                   >
                     {copiedKey === "crop" ? <Check size={13} /> : <Copy size={13} />}
-                    {copiedKey === "crop" ? "已复制" : "复制匹配代码"}
+                    {copiedKey === "crop"
+                      ? t("devices.tools.copied")
+                      : t("devices.tools.copyMatchCode")}
                   </Button>
                 </div>
               </div>
 
               <div>
                 <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
-                  脚本调用代码（已自动附带 region 与基准分辨率）
+                  {t("devices.tools.cropSnippetHeader")}
                 </div>
                 <pre
                   className="pl-log-box mono"

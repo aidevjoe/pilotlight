@@ -12,6 +12,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { type ScriptListItem, api } from "../../lib/api/client.js";
 import type { DeviceTemplateMatchPayload, ScriptAssetItem } from "../../lib/api/types.js";
+import { useI18n } from "../../lib/i18n/index.js";
 import { Badge, Button } from "../ui/index.js";
 
 export interface TemplateCropCapture {
@@ -64,6 +65,7 @@ export function TemplatePickerPanel({
   onInsertCode,
   onNotify,
 }: TemplatePickerPanelProps) {
+  const { t } = useI18n();
   const [scripts, setScripts] = useState<ScriptListItem[]>([]);
   const [selectedScriptId, setSelectedScriptId] = useState(defaultScriptId || "");
   const [assets, setAssets] = useState<ScriptAssetItem[]>([]);
@@ -142,12 +144,16 @@ export function TemplatePickerPanel({
       const topScore = res.hits[0]?.score ?? 0;
       onNotify?.(
         res.hits.length > 0
-          ? `找图命中 ${res.hits.length} 处（最高 ${(topScore * 100).toFixed(1)}%，${res.elapsedMs}ms）`
-          : `未找到匹配目标（${res.elapsedMs}ms），可适当降低阈值`,
+          ? t("devices.template.testHit", {
+              count: res.hits.length,
+              score: (topScore * 100).toFixed(1),
+              ms: res.elapsedMs,
+            })
+          : t("devices.template.testMiss", { ms: res.elapsedMs }),
         { tone: res.hits.length > 0 ? "success" : "info" },
       );
     } catch (err) {
-      onNotify?.("实测找图失败", {
+      onNotify?.(t("devices.template.testFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -170,12 +176,17 @@ export function TemplatePickerPanel({
       const topScore = res.hits[0]?.score ?? 0;
       onNotify?.(
         res.hits.length > 0
-          ? `「${assetPath}」命中 ${res.hits.length} 处（最高 ${(topScore * 100).toFixed(1)}%，${res.elapsedMs}ms）`
-          : `「${assetPath}」未在当前画面命中（${res.elapsedMs}ms）`,
+          ? t("devices.template.assetHit", {
+              path: assetPath,
+              count: res.hits.length,
+              score: (topScore * 100).toFixed(1),
+              ms: res.elapsedMs,
+            })
+          : t("devices.template.assetMiss", { path: assetPath, ms: res.elapsedMs }),
         { tone: res.hits.length > 0 ? "success" : "info" },
       );
     } catch (err) {
-      onNotify?.("测试脚本资产找图失败", {
+      onNotify?.(t("devices.template.assetTestFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -197,12 +208,12 @@ export function TemplatePickerPanel({
       const snippet = buildSnippet(res.path, { region: activeRegion });
       void navigator.clipboard?.writeText(snippet);
       onInsertCode?.(snippet, res.path);
-      onNotify?.(`已保存到 ${res.path} 并复制找图代码`, {
+      onNotify?.(t("devices.template.savedToast", { path: res.path }), {
         tone: "success",
         detail: snippet,
       });
     } catch (err) {
-      onNotify?.("保存图片资产失败", {
+      onNotify?.(t("devices.template.saveFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -216,9 +227,9 @@ export function TemplatePickerPanel({
     try {
       const res = await api.deleteScriptAsset(selectedScriptId, assetPath);
       setAssets(res.assets);
-      onNotify?.(`已删除图片资产 ${assetPath}`, { tone: "info" });
+      onNotify?.(t("devices.template.deletedToast", { path: assetPath }), { tone: "info" });
     } catch (err) {
-      onNotify?.("删除资产失败", {
+      onNotify?.(t("devices.template.deleteFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -226,21 +237,24 @@ export function TemplatePickerPanel({
   };
 
   return (
-    <div className="pl-template-panel" aria-label="框选截图标找图与脚本图片资产">
+    <div className="pl-template-panel" aria-label={t("devices.template.panelAria")}>
       <div className="pl-between" style={{ gap: 6 }}>
         <div className="pl-row" style={{ gap: 6 }}>
           <Crop size={13} style={{ color: "var(--accent-primary)" }} />
-          <strong style={{ fontSize: 12.5 }}>框选截图标找图 &amp; 脚本图片资产</strong>
+          <strong style={{ fontSize: 12.5 }}>{t("devices.template.title")}</strong>
           {matchResult && (
             <Badge tone={matchResult.hits.length > 0 ? "success" : "neutral"}>
-              命中 {matchResult.hits.length} · {matchResult.elapsedMs}ms
+              {t("devices.template.matchBadge", {
+                count: matchResult.hits.length,
+                ms: matchResult.elapsedMs,
+              })}
             </Badge>
           )}
         </div>
         <div className="pl-row" style={{ gap: 4 }}>
           {matchResult && (
             <Button size="sm" variant="ghost" onClick={() => onMatchResult(null)}>
-              清除标注
+              {t("devices.template.clearOverlay")}
             </Button>
           )}
           <Button size="sm" variant="ghost" onClick={onClose}>
@@ -253,7 +267,7 @@ export function TemplatePickerPanel({
       <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
         <label className="pl-row" style={{ gap: 5, fontSize: 12, flex: "1 1 180px" }}>
           <span className="muted" style={{ flexShrink: 0 }}>
-            目标脚本
+            {t("devices.template.targetScript")}
           </span>
           <select
             className="pl-select"
@@ -262,7 +276,7 @@ export function TemplatePickerPanel({
             onChange={(e) => setSelectedScriptId(e.target.value)}
           >
             {scripts.length === 0 ? (
-              <option value="">暂无已安装脚本</option>
+              <option value="">{t("devices.template.noScripts")}</option>
             ) : (
               scripts.map((s) => (
                 <option key={s.scriptId} value={s.scriptId}>
@@ -274,7 +288,7 @@ export function TemplatePickerPanel({
         </label>
 
         <label className="pl-row" style={{ gap: 5, fontSize: 12 }}>
-          <span className="muted">阈值</span>
+          <span className="muted">{t("devices.template.threshold")}</span>
           <input
             type="range"
             min={0.5}
@@ -294,12 +308,12 @@ export function TemplatePickerPanel({
           style={{ height: 28, fontSize: 12, width: 92 }}
           value={mode}
           onChange={(e) => setMode(e.target.value as "auto" | "pixel" | "edge" | "mask")}
-          title="匹配模式"
+          title={t("devices.template.modeTitle")}
         >
-          <option value="auto">自动模式</option>
-          <option value="pixel">像素精确</option>
-          <option value="edge">边缘轮廓</option>
-          <option value="mask">透明遮罩</option>
+          <option value="auto">{t("devices.template.modeAuto")}</option>
+          <option value="pixel">{t("devices.template.modePixel")}</option>
+          <option value="edge">{t("devices.template.modeEdge")}</option>
+          <option value="mask">{t("devices.template.modeMask")}</option>
         </select>
       </div>
 
@@ -307,7 +321,7 @@ export function TemplatePickerPanel({
       {cropCapture ? (
         <div className="pl-template-crop-card">
           <div className="pl-template-thumb-box">
-            <img src={cropCapture.dataUrl} alt="已框选模板预览" />
+            <img src={cropCapture.dataUrl} alt={t("devices.template.cropPreviewAlt")} />
           </div>
           <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 6 }}>
             <div className="pl-between" style={{ gap: 6 }}>
@@ -316,7 +330,7 @@ export function TemplatePickerPanel({
                 {activeRegion && <span className="muted"> · ROI [{activeRegion.join(", ")}]</span>}
               </span>
               <Button size="sm" variant="ghost" onClick={onClearCrop}>
-                重选
+                {t("devices.template.reselect")}
               </Button>
             </div>
             <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
@@ -325,8 +339,8 @@ export function TemplatePickerPanel({
                 style={{ flex: "1 1 130px", height: 28, fontSize: 12 }}
                 value={assetName}
                 onChange={(e) => setAssetName(e.target.value)}
-                placeholder="例如: close_ad.png"
-                aria-label="模板图片文件名"
+                placeholder={t("devices.template.filenamePlaceholder")}
+                aria-label={t("devices.template.filenameAria")}
               />
               <label className="pl-row" style={{ gap: 4, fontSize: 11.5, cursor: "pointer" }}>
                 <input
@@ -334,12 +348,13 @@ export function TemplatePickerPanel({
                   checked={useRoi}
                   onChange={(e) => setUseRoi(e.target.checked)}
                 />
-                <span>限定周边 ROI</span>
+                <span>{t("devices.template.useRoi")}</span>
               </label>
             </div>
             <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
               <Button size="sm" disabled={testing} onClick={() => void handleTestCrop()}>
-                <Search size={12} /> {testing ? "匹配中…" : "一键实测找图"}
+                <Search size={12} />{" "}
+                {testing ? t("devices.template.matching") : t("devices.template.testMatch")}
               </Button>
               <Button
                 size="sm"
@@ -347,15 +362,16 @@ export function TemplatePickerPanel({
                 disabled={saving || !selectedScriptId}
                 onClick={() => void handleSaveAsset()}
               >
-                <Save size={12} /> {saving ? "保存中…" : `保存为 ${normalizedAssetPath}`}
+                <Save size={12} />{" "}
+                {saving
+                  ? t("devices.template.saving")
+                  : t("devices.template.saveAs", { path: normalizedAssetPath })}
               </Button>
             </div>
           </div>
         </div>
       ) : (
-        <div className="pl-template-hint">
-          直接在上方手机画面上按住拖拽框选任意图标或按钮区域，即可截取模板并一键实测或保存到脚本资产。
-        </div>
+        <div className="pl-template-hint">{t("devices.template.cropHint")}</div>
       )}
 
       {/* 已有脚本图片资产列表 */}
@@ -363,7 +379,7 @@ export function TemplatePickerPanel({
         <div className="pl-template-assets">
           <div className="pl-between" style={{ gap: 6 }}>
             <span className="muted" style={{ fontSize: 11.5 }}>
-              脚本图片资产（{assets.length}）
+              {t("devices.template.assetsHeader", { count: assets.length })}
             </span>
             <Button
               size="sm"
@@ -379,7 +395,7 @@ export function TemplatePickerPanel({
           </div>
           {assets.length === 0 ? (
             <div className="muted" style={{ fontSize: 11.5, padding: "4px 2px" }}>
-              当前脚本暂无图片资产，框选上方画面后点击保存即可添加。
+              {t("devices.template.noAssets")}
             </div>
           ) : (
             <div className="pl-template-asset-grid">
@@ -408,8 +424,8 @@ export function TemplatePickerPanel({
                         <button
                           type="button"
                           className="pl-console-mini-icon"
-                          title="在当前设备上实测此模板"
-                          aria-label={`实测模板 ${asset.path}`}
+                          title={t("devices.template.testAssetTitle")}
+                          aria-label={t("devices.template.testAssetAria", { path: asset.path })}
                           disabled={testing}
                           onClick={() => void handleTestAsset(asset.path)}
                         >
@@ -419,13 +435,13 @@ export function TemplatePickerPanel({
                       <button
                         type="button"
                         className="pl-console-mini-icon"
-                        title="复制 findImage 调用代码"
-                        aria-label={`复制找图代码 ${asset.path}`}
+                        title={t("devices.template.copyCodeTitle")}
+                        aria-label={t("devices.template.copyCodeAria", { path: asset.path })}
                         onClick={() => {
                           const code = buildSnippet(asset.path);
                           void navigator.clipboard?.writeText(code);
                           onInsertCode?.(code, asset.path);
-                          onNotify?.(`已复制 ${asset.path} 找图代码`, {
+                          onNotify?.(t("devices.template.copiedCodeToast", { path: asset.path }), {
                             tone: "success",
                             detail: code,
                           });
@@ -436,8 +452,8 @@ export function TemplatePickerPanel({
                       <button
                         type="button"
                         className="pl-console-mini-icon"
-                        title="删除此图片资产"
-                        aria-label={`删除图片资产 ${asset.path}`}
+                        title={t("devices.template.deleteAssetTitle")}
+                        aria-label={t("devices.template.deleteAssetAria", { path: asset.path })}
                         onClick={() => void handleDeleteAsset(asset.path)}
                       >
                         <Trash2 size={13} />

@@ -54,7 +54,7 @@ class ScrcpyWorkerEngine {
       self.postMessage({
         type: "status",
         status: "unsupported",
-        detail: "当前浏览器 Worker 不支持 WebCodecs VideoDecoder",
+        detailCode: "unsupported_worker_webcodecs",
       });
       return;
     }
@@ -129,7 +129,9 @@ class ScrcpyWorkerEngine {
     self.postMessage({
       type: "status",
       status: "connecting",
-      detail: this.reconnectAttempts > 0 ? `第 ${this.reconnectAttempts} 次重连中...` : undefined,
+      ...(this.reconnectAttempts > 0
+        ? { detailCode: "reconnecting_attempt", detailValue: this.reconnectAttempts }
+        : {}),
     });
     const ws = new WebSocket(this.wsUrl);
     ws.binaryType = "arraybuffer";
@@ -158,7 +160,7 @@ class ScrcpyWorkerEngine {
     };
 
     ws.onerror = () => {
-      self.postMessage({ type: "status", status: "error", detail: "WebSocket 连接异常" });
+      self.postMessage({ type: "status", status: "error", detailCode: "ws_error" });
     };
 
     ws.onclose = () => {
@@ -180,7 +182,8 @@ class ScrcpyWorkerEngine {
     self.postMessage({
       type: "status",
       status: "disconnected",
-      detail: `${Math.round(delayMs / 1000)}s 后自动重连`,
+      detailCode: "reconnect_in_sec",
+      detailValue: Math.round(delayMs / 1000),
     });
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = undefined;
@@ -294,7 +297,7 @@ class ScrcpyWorkerEngine {
           self.postMessage({
             type: "status",
             status: "connecting",
-            detail: "H.265 解码不兼容，自动回退 H.264…",
+            detailCode: "hevc_fallback_decode",
           });
           return;
         }
@@ -333,7 +336,7 @@ class ScrcpyWorkerEngine {
             self.postMessage({
               type: "status",
               status: "connecting",
-              detail: "H.265 解码器配置失败，自动回退 H.264…",
+              detailCode: "hevc_fallback_config",
             });
             return;
           }
@@ -369,9 +372,9 @@ class ScrcpyWorkerEngine {
         this.canvas.height = msg.height;
         self.postMessage({ type: "size", width: msg.width, height: msg.height });
       } else if (msg.type === "stream_ready") {
-        self.postMessage({ type: "status", status: "connected", detail: "视频流已就绪" });
+        self.postMessage({ type: "status", status: "connected", detailCode: "stream_ready" });
       } else if (msg.type === "stream_stopped") {
-        self.postMessage({ type: "status", status: "disconnected", detail: "视频流已停止" });
+        self.postMessage({ type: "status", status: "disconnected", detailCode: "stream_stopped" });
       } else if (msg.type === "clipboard" && msg.text !== undefined) {
         self.postMessage({ type: "clipboard", text: msg.text });
       } else if (msg.type === "ack_clipboard" || msg.type === "clipboard_sent") {

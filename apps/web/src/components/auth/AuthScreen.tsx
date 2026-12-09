@@ -1,28 +1,34 @@
 import { Eye, EyeOff, KeyRound, ShieldCheck } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { ApiError, api } from "../../lib/api/client.js";
+import { type TranslateFn, useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
 import { Button } from "../ui/index.js";
 
-function formatLockoutText(resetAt: number, nowMs: number): string {
-  const resetClock = new Date(resetAt).toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  });
+function formatLockoutText(
+  resetAt: number,
+  nowMs: number,
+  formatTime: (value?: string | number | Date | null) => string,
+  t: TranslateFn,
+): string {
+  const clock = formatTime(resetAt);
   const sec = Math.max(1, Math.ceil((resetAt - nowMs) / 1000));
   const mins = Math.floor(sec / 60);
   const remSec = sec % 60;
-  const waitText =
-    mins > 0 && remSec > 0 ? `${mins} 分 ${remSec} 秒` : mins > 0 ? `${mins} 分钟` : `${remSec} 秒`;
-  return `登录尝试次数已用完，将于 ${resetClock}（${waitText}后）重置`;
+  const wait =
+    mins > 0 && remSec > 0
+      ? t("auth.lockoutMinSec", { mins, secs: remSec })
+      : mins > 0
+        ? t("auth.lockoutMin", { mins })
+        : t("auth.lockoutSec", { secs: remSec });
+  return t("auth.lockoutMsg", { clock, wait });
 }
 
 /**
  * 控制台登录与首次管理员初始化界面（支持浏览器与 1Password 等密码管理器自动填充）。
  */
 export function AuthScreen() {
+  const { t, formatTime } = useI18n();
   const { authState, refreshAuthState, refreshStatus, refreshDevices, pushToast } = useAppStore();
   const isSetup = authState.needsSetup || !authState.hasAdmin;
 
@@ -62,19 +68,19 @@ export function AuthScreen() {
     const cleanUser = username.trim();
     if (isSetup) {
       if (cleanUser.length < 2) {
-        setError("用户名至少需要 2 个字符");
+        setError(t("auth.errUsernameMin"));
         return;
       }
       if (password.length < 6) {
-        setError("密码至少需要 6 个字符");
+        setError(t("auth.errPasswordMin"));
         return;
       }
       if (password !== confirmPassword) {
-        setError("两次输入的密码不一致");
+        setError(t("auth.errPasswordMismatch"));
         return;
       }
     } else if (!cleanUser || !password) {
-      setError("请输入用户名和密码");
+      setError(t("auth.errRequired"));
       return;
     }
 
@@ -82,10 +88,10 @@ export function AuthScreen() {
     try {
       if (isSetup) {
         await api.setupAdmin(cleanUser, password);
-        pushToast("管理员账号初始化完成", { tone: "success" });
+        pushToast(t("auth.toastSetupDone"), { tone: "success" });
       } else {
         await api.login(cleanUser, password);
-        pushToast("登录成功", { tone: "success" });
+        pushToast(t("auth.toastLoginDone"), { tone: "success" });
       }
       setLockedUntil(null);
       await refreshAuthState();
@@ -112,7 +118,8 @@ export function AuthScreen() {
     }
   };
 
-  const displayError = isLocked && lockedUntil ? formatLockoutText(lockedUntil, nowMs) : error;
+  const displayError =
+    isLocked && lockedUntil ? formatLockoutText(lockedUntil, nowMs, formatTime, t) : error;
 
   return (
     <div
@@ -142,12 +149,10 @@ export function AuthScreen() {
           />
           <div style={{ textAlign: "center" }}>
             <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>
-              {isSetup ? "初始化 Pilotlight 管理员" : "登录 Pilotlight 控制台"}
+              {isSetup ? t("auth.setupTitle") : t("auth.loginTitle")}
             </h1>
             <p className="muted" style={{ margin: "6px 0 0", fontSize: 13 }}>
-              {isSetup
-                ? "首次部署请先设置管理员账号密码，以保护你的真机操控与自动化脚本。"
-                : "输入管理员账号密码以继续访问控制台。"}
+              {isSetup ? t("auth.setupSubtitle") : t("auth.loginSubtitle")}
             </p>
           </div>
         </div>
@@ -157,7 +162,7 @@ export function AuthScreen() {
           style={{ display: "flex", flexDirection: "column", gap: 12 }}
         >
           <label className="pl-field">
-            <span className="pl-label">管理员用户名</span>
+            <span className="pl-label">{t("auth.usernameLabel")}</span>
             <input
               className="pl-input"
               name="username"
@@ -170,7 +175,9 @@ export function AuthScreen() {
           </label>
 
           <label className="pl-field">
-            <span className="pl-label">{isSetup ? "设置密码（至少 6 位）" : "密码"}</span>
+            <span className="pl-label">
+              {isSetup ? t("auth.setupPasswordLabel") : t("auth.passwordLabel")}
+            </span>
             <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
               <input
                 className="pl-input"
@@ -180,13 +187,13 @@ export function AuthScreen() {
                 autoComplete={isSetup ? "new-password" : "current-password"}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="请输入密码"
+                placeholder={t("auth.passwordPlaceholder")}
                 required
               />
               <button
                 type="button"
-                aria-label={showPassword ? "隐藏密码" : "显示密码"}
-                title={showPassword ? "隐藏密码" : "显示密码"}
+                aria-label={showPassword ? t("auth.hidePassword") : t("auth.showPassword")}
+                title={showPassword ? t("auth.hidePassword") : t("auth.showPassword")}
                 onClick={() => setShowPassword((v) => !v)}
                 style={{
                   position: "absolute",
@@ -209,7 +216,7 @@ export function AuthScreen() {
 
           {isSetup && (
             <label className="pl-field">
-              <span className="pl-label">确认密码</span>
+              <span className="pl-label">{t("auth.confirmPasswordLabel")}</span>
               <input
                 className="pl-input"
                 type={showPassword ? "text" : "password"}
@@ -217,7 +224,7 @@ export function AuthScreen() {
                 autoComplete="new-password"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="再次输入密码"
+                placeholder={t("auth.confirmPasswordPlaceholder")}
                 required
               />
             </label>
@@ -246,20 +253,20 @@ export function AuthScreen() {
           >
             {isSetup ? <ShieldCheck size={15} /> : <KeyRound size={15} />}
             {submitting
-              ? "提交中…"
+              ? t("auth.submitting")
               : isLocked
-                ? "暂时锁定中…"
+                ? t("auth.locked")
                 : isSetup
-                  ? "创建管理员并进入"
-                  : "登录"}
+                  ? t("auth.submitSetup")
+                  : t("auth.submitLogin")}
           </Button>
         </form>
 
         {!isSetup && (
           <p className="muted" style={{ margin: 0, fontSize: 11.5, textAlign: "center" }}>
-            忘记密码可在宿主机执行{" "}
+            {t("auth.forgotHintPrefix")}{" "}
             <code className="mono">
-              node apps/cli/dist/index.js auth:reset-password --password 新密码
+              node apps/cli/dist/index.js auth:reset-password --password &lt;new-password&gt;
             </code>
           </p>
         )}

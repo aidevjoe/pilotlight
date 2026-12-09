@@ -52,6 +52,7 @@ import type {
   RecordedUserGesture,
   ScrcpyScreenSummary,
 } from "../../lib/api/types.js";
+import { type TranslateFn, useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
 import { Badge, Button, EmptyState } from "../ui/index.js";
 import { DeviceLogcatPanel } from "./DeviceLogcatPanel.js";
@@ -99,29 +100,39 @@ export interface DeviceScreenConsoleProps {
   ) => void;
 }
 
-function parseStreamStatus(raw: string): { label: string; errorDetail: string | null } {
+function parseStreamStatus(
+  raw: string,
+  t: TranslateFn,
+): { label: string; errorDetail: string | null } {
   const clean = raw.trim();
-  if (!clean) return { label: "未连接", errorDetail: null };
+  if (!clean) return { label: t("devices.stream.notConnected"), errorDetail: null };
   const lower = clean.toLowerCase();
-  if (lower.startsWith("connected")) return { label: "已连接", errorDetail: null };
-  if (lower.startsWith("connecting")) return { label: "连接中", errorDetail: null };
-  if (lower.startsWith("disconnected")) return { label: "已断开", errorDetail: null };
+  if (lower.startsWith("connected")) {
+    return { label: t("monitor.statusConnected"), errorDetail: null };
+  }
+  if (lower.startsWith("connecting")) {
+    return { label: t("devices.stream.connecting"), errorDetail: null };
+  }
+  if (lower.startsWith("disconnected")) {
+    return { label: t("devices.stream.disconnected"), errorDetail: null };
+  }
   if (lower.startsWith("unsupported")) {
     return {
-      label: "浏览器不支持",
+      label: t("devices.stream.unsupported"),
       errorDetail: clean.replace(/^unsupported\s*[:：]?\s*/i, "").trim() || null,
     };
   }
   if (lower.startsWith("error")) {
     return {
-      label: "连接异常",
-      errorDetail: clean.replace(/^error\s*[:：]?\s*/i, "").trim() || "无法连接到设备画面",
+      label: t("devices.stream.error"),
+      errorDetail:
+        clean.replace(/^error\s*[:：]?\s*/i, "").trim() || t("devices.stream.errorFallback"),
     };
   }
   if (clean.startsWith("异常:") || clean.startsWith("异常：")) {
     return {
-      label: "连接异常",
-      errorDetail: clean.replace(/^异常[:：]\s*/, "").trim() || "无法连接到设备画面",
+      label: t("devices.stream.error"),
+      errorDetail: clean.replace(/^异常[:：]\s*/, "").trim() || t("devices.stream.errorFallback"),
     };
   }
   return { label: clean, errorDetail: null };
@@ -176,6 +187,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
     },
     ref,
   ) {
+    const { t } = useI18n();
     const { activeInterventions, refreshStatus } = useAppStore();
     const playerRef = useRef<DeviceScreenPlayerHandle | null>(null);
     const consoleRef = useRef<HTMLDivElement | null>(null);
@@ -278,12 +290,17 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
         setInterventionBusy(true);
         try {
           await api.resumeHumanIntervention(deviceIntervention.runId, action);
-          onNotify?.(action === "continue" ? "已恢复脚本继续执行" : "已中止当前脚本任务", {
-            tone: action === "continue" ? "success" : "info",
-          });
+          onNotify?.(
+            action === "continue"
+              ? t("devices.console.interventionResumed")
+              : t("devices.console.interventionAborted"),
+            {
+              tone: action === "continue" ? "success" : "info",
+            },
+          );
           await refreshStatus();
         } catch (err) {
-          onNotify?.("操作失败", {
+          onNotify?.(t("devices.console.actionFailed"), {
             tone: "danger",
             detail: err instanceof Error ? err.message : String(err),
           });
@@ -291,7 +308,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
           setInterventionBusy(false);
         }
       },
-      [deviceIntervention, interventionBusy, onNotify, refreshStatus],
+      [deviceIntervention, interventionBusy, onNotify, refreshStatus, t],
     );
 
     useEffect(() => {
@@ -327,9 +344,9 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       onScreenSummaryChangeRef.current?.(null);
       onIosPowerChangeRef.current?.(null);
       if (iosCastDisabled) {
-        onStatusChangeRef.current?.("iOS 投屏已关闭");
+        onStatusChangeRef.current?.(t("devices.console.iosCastOff"));
       }
-    }, [deviceId, iosCastDisabled]);
+    }, [deviceId, iosCastDisabled, t]);
 
     useEffect(() => {
       if (paused || fullscreen) {
@@ -348,14 +365,14 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
         });
         setXrayData(res);
       } catch (err) {
-        onNotify?.("实时透视采集失败", {
+        onNotify?.(t("devices.console.xrayFailed"), {
           tone: "danger",
           detail: err instanceof Error ? err.message : String(err),
         });
       } finally {
         setXrayLoading(false);
       }
-    }, [deviceId, onNotify]);
+    }, [deviceId, onNotify, t]);
 
     const handleToggleXray = useCallback(() => {
       if (xrayData) {
@@ -369,12 +386,12 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       (info: { label: string; snippet: string }) => {
         void navigator.clipboard?.writeText(info.snippet);
         onInsertCode?.(info.snippet, info.label);
-        onNotify?.(`已复制「${info.label}」代码`, {
+        onNotify?.(t("devices.console.xrayCopied", { label: info.label }), {
           tone: "success",
           detail: info.snippet,
         });
       },
-      [onInsertCode, onNotify],
+      [onInsertCode, onNotify, t],
     );
 
     // 统一处理用户在投屏画面的真实操作：驱动手操录制（功能 2）与一控多群控广播（功能 4）
@@ -424,10 +441,10 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
         for (const node of res.nodes) {
           const text = (node.text || node.contentDesc || "").trim();
           if (!text || text.length > 32) continue;
-          const [l, t, r, b] = node.bounds;
+          const [l, top, r, b] = node.bounds;
           const pad = 16;
-          if (px >= l - pad && px <= r + pad && py >= t - pad && py <= b + pad) {
-            const area = Math.max(1, (r - l) * (b - t));
+          if (px >= l - pad && px <= r + pad && py >= top - pad && py <= b + pad) {
+            const area = Math.max(1, (r - l) * (b - top));
             if (area < bestArea) {
               bestArea = area;
               bestText = text;
@@ -557,17 +574,17 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
         setInteractiveEnabled(true);
         setXrayData(null);
         lastRecordedTsRef.current = 0;
-        onNotify?.("开始录制手操步骤", {
+        onNotify?.(t("devices.console.recStarted"), {
           tone: "info",
-          detail: "直接在投屏画面上操作即可自动生成脚本骨架",
+          detail: t("devices.console.recStartedDetail"),
         });
       } else if (recording) {
         setRecording(false);
-        onNotify?.("已停止录制", { tone: "info" });
+        onNotify?.(t("devices.console.recStopped"), { tone: "info" });
       } else {
         setRecorderOpen(false);
       }
-    }, [recorderOpen, recording, onNotify]);
+    }, [recorderOpen, recording, onNotify, t]);
 
     // 功能 6：前台页面探针与 DeepLink 启动
     const fetchForeground = useCallback(async () => {
@@ -577,14 +594,14 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
         const info = await api.getDeviceForeground(deviceId);
         setForegroundInfo(info);
       } catch (err) {
-        onNotify?.("获取前台页面失败", {
+        onNotify?.(t("devices.console.probeFailed"), {
           tone: "danger",
           detail: err instanceof Error ? err.message : String(err),
         });
       } finally {
         setProbeLoading(false);
       }
-    }, [deviceId, onNotify]);
+    }, [deviceId, onNotify, t]);
 
     const handleToggleProbe = useCallback(() => {
       setProbeOpen((prev) => {
@@ -605,16 +622,16 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
           url: target,
           packageName: foregroundInfo?.packageName || undefined,
         });
-        onNotify?.("已发送 DeepLink / URL 打开指令", { tone: "success", detail: target });
+        onNotify?.(t("devices.console.deepLinkSent"), { tone: "success", detail: target });
       } catch (err) {
-        onNotify?.("打开链接失败", {
+        onNotify?.(t("devices.console.deepLinkFailed"), {
           tone: "danger",
           detail: err instanceof Error ? err.message : String(err),
         });
       } finally {
         setOpeningUrl(false);
       }
-    }, [deepLinkUrl, deviceId, foregroundInfo?.packageName, onNotify, openingUrl]);
+    }, [deepLinkUrl, deviceId, foregroundInfo?.packageName, onNotify, openingUrl, t]);
 
     // 功能 6：拖拽直装 APK / 推送文件
     const handleDragEnter = useCallback(
@@ -661,12 +678,17 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
           setUploadingFileName(file.name);
           try {
             const res = await api.uploadDeviceFile(deviceId, file);
-            onNotify?.(res.action === "install_apk" ? "APK 安装成功" : "文件已推送到手机", {
-              tone: "success",
-              detail: res.message,
-            });
+            onNotify?.(
+              res.action === "install_apk"
+                ? t("devices.console.apkInstalled")
+                : t("devices.console.filePushed"),
+              {
+                tone: "success",
+                detail: res.message,
+              },
+            );
           } catch (err) {
-            onNotify?.(`处理「${file.name}」失败`, {
+            onNotify?.(t("devices.console.fileFailed", { name: file.name }), {
               tone: "danger",
               detail: err instanceof Error ? err.message : String(err),
             });
@@ -675,14 +697,17 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
           }
         }
       },
-      [deviceId, onNotify, platform],
+      [deviceId, onNotify, platform, t],
     );
 
-    const handleStreamStatus = useCallback((rawStatus: string) => {
-      const parsed = parseStreamStatus(rawStatus);
-      setStreamError(parsed.errorDetail);
-      onStatusChangeRef.current?.(parsed.label);
-    }, []);
+    const handleStreamStatus = useCallback(
+      (rawStatus: string) => {
+        const parsed = parseStreamStatus(rawStatus, t);
+        setStreamError(parsed.errorDetail);
+        onStatusChangeRef.current?.(parsed.label);
+      },
+      [t],
+    );
 
     const handleReconnect = useCallback(() => {
       setStreamError(null);
@@ -742,12 +767,14 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
           setIosPower(next);
           onIosPowerChangeRef.current?.(next);
           onNotify?.(
-            res.unlocked ? (res.wasLocked ? "已解锁 iPhone" : "当前已解锁") : "解锁未成功",
+            res.unlocked
+              ? res.wasLocked
+                ? t("devices.console.iosUnlocked")
+                : t("devices.console.iosAlreadyUnlocked")
+              : t("devices.console.iosUnlockFailed"),
             {
               tone: res.unlocked ? "success" : "info",
-              detail:
-                res.error ??
-                (!res.unlocked ? "请确认已在 Swipt App 中开启「自动解锁」" : undefined),
+              detail: res.error ?? (!res.unlocked ? t("devices.console.iosUnlockHint") : undefined),
             },
           );
         } else {
@@ -763,16 +790,22 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
           };
           setIosPower(lockedState);
           onIosPowerChangeRef.current?.(lockedState);
-          onNotify?.(res.locked ? "已锁屏 iPhone（空闲期间不再自动唤醒）" : "当前已处于锁屏状态", {
-            tone: "info",
-          });
+          onNotify?.(
+            res.locked ? t("devices.console.iosLocked") : t("devices.console.iosAlreadyLocked"),
+            {
+              tone: "info",
+            },
+          );
         }
         await refreshIosPower(true);
       } catch (err) {
-        onNotify?.(isIosLocked ? "解锁失败" : "锁屏失败", {
-          tone: "danger",
-          detail: err instanceof Error ? err.message : String(err),
-        });
+        onNotify?.(
+          isIosLocked ? t("devices.console.iosUnlockErr") : t("devices.console.iosLockErr"),
+          {
+            tone: "danger",
+            detail: err instanceof Error ? err.message : String(err),
+          },
+        );
       } finally {
         setPowerPending(false);
       }
@@ -786,10 +819,12 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
         } catch {
           // Ignore storage errors
         }
-        onNotify?.(next ? "已开启全屏自动拉伸铺满" : "已恢复全屏原始比例", { tone: "info" });
+        onNotify?.(next ? t("devices.console.fsStretchOn") : t("devices.console.fsStretchOff"), {
+          tone: "info",
+        });
         return next;
       });
-    }, [onNotify]);
+    }, [onNotify, t]);
 
     const clampToolbarPos = useCallback(
       (
@@ -1005,16 +1040,16 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
     if (iosCastDisabled) {
       return (
         <EmptyState
-          title="iOS 投屏已关闭"
+          title={t("devices.console.iosCastOff")}
           detail={
             variant === "dock"
-              ? "可在设置中开启 iOS 投屏；左侧日志仍会实时更新。"
-              : "你当前在设置中关闭了 iOS 投屏显示（不影响自动化脚本运行）。"
+              ? t("devices.console.iosCastOffDockDetail")
+              : t("devices.console.iosCastOffWorkbenchDetail")
           }
           action={
             onOpenSettings ? (
               <Button variant="primary" onClick={onOpenSettings}>
-                前往设置开启
+                {t("devices.console.openSettings")}
               </Button>
             ) : undefined
           }
@@ -1040,13 +1075,17 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
             <div className="pl-human-banner-head">
               <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
                 <Hand size={15} style={{ color: "#f59e0b", flexShrink: 0 }} />
-                <strong>{deviceIntervention.title || "人工处理中"}</strong>
+                <strong>
+                  {deviceIntervention.title || t("devices.console.humanTitleFallback")}
+                </strong>
                 <Badge tone="warn" dot pulse>
-                  剩余 {formatCountdown(deviceIntervention.expiresAt - nowMs)}
+                  {t("devices.console.humanRemaining", {
+                    time: formatCountdown(deviceIntervention.expiresAt - nowMs),
+                  })}
                 </Badge>
               </div>
               <span className="muted" style={{ fontSize: 11 }}>
-                已自动解锁画面操控
+                {t("devices.console.humanUnlocked")}
               </span>
             </div>
             <div className="pl-human-banner-msg">{deviceIntervention.message}</div>
@@ -1057,7 +1096,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                 disabled={interventionBusy}
                 onClick={() => void handleResolveIntervention("continue")}
               >
-                <CheckCircle2 size={13} /> 已完成，继续执行
+                <CheckCircle2 size={13} /> {t("devices.console.humanContinue")}
               </Button>
               <Button
                 size="sm"
@@ -1065,7 +1104,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                 disabled={interventionBusy}
                 onClick={() => void handleResolveIntervention("abort")}
               >
-                <XCircle size={13} /> 中止任务
+                <XCircle size={13} /> {t("devices.console.humanAbort")}
               </Button>
             </div>
           </div>
@@ -1076,8 +1115,8 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
           <div className="pl-sync-active-pill">
             <Radio size={12} />
             <span>
-              群控同步中：当前画面手势将按比例同步至 <strong>{activeSyncTargets.length}</strong>{" "}
-              台设备
+              {t("devices.console.syncBannerBefore")} <strong>{activeSyncTargets.length}</strong>{" "}
+              {t("devices.console.syncBannerAfter")}
             </span>
           </div>
         )}
@@ -1114,11 +1153,11 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
             />
           ) : (
             <EmptyState
-              title="画面已暂停"
-              detail="点击下方恢复连接即可继续查看并操作手机屏幕。"
+              title={t("devices.console.pausedTitle")}
+              detail={t("devices.console.pausedDetail")}
               action={
                 <Button variant="primary" onClick={() => setPaused(false)}>
-                  <Play size={13} /> 恢复画面
+                  <Play size={13} /> {t("devices.console.resumeScreen")}
                 </Button>
               }
             />
@@ -1130,13 +1169,13 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
               <Upload size={26} />
               <strong>
                 {uploadingFileName
-                  ? `正在处理 ${uploadingFileName}…`
-                  : "松开即可直装 APK 或推送文件"}
+                  ? t("devices.console.uploadingFile", { name: uploadingFileName })
+                  : t("devices.console.dropTitle")}
               </strong>
               <span className="muted" style={{ fontSize: 12 }}>
                 {uploadingFileName
-                  ? "APK 将自动执行安装，其它文件将推送至 /sdcard/Download/"
-                  : ".apk 自动安装 · 图片/压缩包等推送到手机下载目录"}
+                  ? t("devices.console.uploadingHint")
+                  : t("devices.console.dropHint")}
               </span>
             </div>
           )}
@@ -1147,28 +1186,30 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
             <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
               <ScanSearch size={13} style={{ color: "var(--accent-primary)", flexShrink: 0 }} />
               {xrayLoading ? (
-                <span>正在采集元素透视层…</span>
+                <span>{t("devices.console.xrayLoading")}</span>
               ) : (
                 <span
                   style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                 >
-                  <strong>实时透视</strong>
+                  <strong>{t("devices.console.xrayTitle")}</strong>
                   <span className="muted" style={{ marginLeft: 6 }}>
-                    {xrayData?.nodes.length ?? 0} 节点
+                    {t("devices.console.xrayStats", { nodes: xrayData?.nodes.length ?? 0 })}
                     {xrayData?.visionIcons?.length
-                      ? ` · ${xrayData.visionIcons.length} 视觉图标`
+                      ? t("devices.console.xrayVisionCount", {
+                          count: xrayData.visionIcons.length,
+                        })
                       : ""}
-                    {" · 点击框体复制代码 · 拖拽生成 swipe"}
+                    {t("devices.console.xrayTip")}
                   </span>
                 </span>
               )}
             </div>
             <div className="pl-row" style={{ gap: 4, flexShrink: 0 }}>
               <Button size="sm" disabled={xrayLoading} onClick={() => void refreshXray()}>
-                <RefreshCw size={11} /> 刷新
+                <RefreshCw size={11} /> {t("devices.console.refresh")}
               </Button>
               <Button size="sm" variant="ghost" onClick={() => setXrayData(null)}>
-                <X size={12} /> 关闭
+                <X size={12} /> {t("devices.console.close")}
               </Button>
             </div>
           </output>
@@ -1179,7 +1220,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
             ref={fsToolbarRef}
             className="pl-fs-toolbar"
             role="toolbar"
-            aria-label="全屏投屏控制栏"
+            aria-label={t("devices.console.fsToolbarAria")}
             style={
               fsToolbarPos
                 ? fsToolbarPos.anchor === "right"
@@ -1211,8 +1252,12 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
             <button
               type="button"
               className="pl-fs-btn pl-fs-btn-icon"
-              title={fsToolbarCollapsed ? "展开控制栏" : "收起控制栏"}
-              aria-label={fsToolbarCollapsed ? "展开控制栏" : "收起控制栏"}
+              title={
+                fsToolbarCollapsed ? t("devices.console.fsExpand") : t("devices.console.fsCollapse")
+              }
+              aria-label={
+                fsToolbarCollapsed ? t("devices.console.fsExpand") : t("devices.console.fsCollapse")
+              }
               onClick={toggleFsToolbarCollapsed}
             >
               {fsToolbarCollapsed ? <ChevronLeft size={15} /> : <ChevronRight size={15} />}
@@ -1222,8 +1267,8 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                 <button
                   type="button"
                   className="pl-fs-btn pl-fs-btn-icon"
-                  title="远端返回"
-                  aria-label="远端返回"
+                  title={t("devices.console.fsBack")}
+                  aria-label={t("devices.console.fsBack")}
                   onClick={() => playerRef.current?.pressBack()}
                 >
                   <Undo2 size={15} />
@@ -1233,8 +1278,8 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                     <button
                       type="button"
                       className="pl-fs-btn pl-fs-btn-icon"
-                      title="远端 Home"
-                      aria-label="远端 Home"
+                      title={t("devices.console.fsHome")}
+                      aria-label={t("devices.console.fsHome")}
                       onClick={() => playerRef.current?.pressHome()}
                     >
                       <Home size={15} />
@@ -1242,8 +1287,8 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                     <button
                       type="button"
                       className="pl-fs-btn pl-fs-btn-icon"
-                      title="最近任务"
-                      aria-label="最近任务"
+                      title={t("devices.console.fsRecent")}
+                      aria-label={t("devices.console.fsRecent")}
                       onClick={() => playerRef.current?.pressAppSwitch()}
                     >
                       <Layers size={15} />
@@ -1251,8 +1296,8 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                     <button
                       type="button"
                       className="pl-fs-btn pl-fs-btn-icon"
-                      title="下拉通知栏"
-                      aria-label="下拉通知栏"
+                      title={t("devices.console.fsNotify")}
+                      aria-label={t("devices.console.fsNotify")}
                       onClick={() => playerRef.current?.expandNotifications()}
                     >
                       <Bell size={15} />
@@ -1263,8 +1308,16 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                   <button
                     type="button"
                     className="pl-fs-btn pl-fs-btn-icon"
-                    title={isAndroidScreenOff ? "点亮物理屏" : "熄灭物理屏"}
-                    aria-label={isAndroidScreenOff ? "点亮物理屏" : "熄灭物理屏"}
+                    title={
+                      isAndroidScreenOff
+                        ? t("devices.console.fsScreenOn")
+                        : t("devices.console.fsScreenOff")
+                    }
+                    aria-label={
+                      isAndroidScreenOff
+                        ? t("devices.console.fsScreenOn")
+                        : t("devices.console.fsScreenOff")
+                    }
                     onClick={() => void playerRef.current?.togglePhysicalScreen(isAndroidScreenOff)}
                   >
                     {isAndroidScreenOff ? <Sun size={15} /> : <Moon size={15} />}
@@ -1275,8 +1328,16 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                     type="button"
                     className="pl-fs-btn pl-fs-btn-icon"
                     disabled={powerPending}
-                    title={isIosLocked ? "解锁 iPhone" : "锁屏 iPhone"}
-                    aria-label={isIosLocked ? "解锁 iPhone" : "锁屏 iPhone"}
+                    title={
+                      isIosLocked
+                        ? t("devices.console.fsUnlockIos")
+                        : t("devices.console.fsLockIos")
+                    }
+                    aria-label={
+                      isIosLocked
+                        ? t("devices.console.fsUnlockIos")
+                        : t("devices.console.fsLockIos")
+                    }
                     onClick={() => void handleToggleIosPower()}
                   >
                     {isIosLocked ? <Unlock size={15} /> : <Lock size={15} />}
@@ -1287,9 +1348,15 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                   className="pl-fs-btn pl-fs-btn-icon"
                   data-active={fsStretch ? "true" : undefined}
                   title={
-                    fsStretch ? "自动拉伸铺满（点击恢复原始比例）" : "原始比例（点击自动拉伸铺满）"
+                    fsStretch
+                      ? t("devices.console.fsStretchOnTitle")
+                      : t("devices.console.fsStretchOffTitle")
                   }
-                  aria-label={fsStretch ? "关闭自动拉伸铺满" : "开启自动拉伸铺满"}
+                  aria-label={
+                    fsStretch
+                      ? t("devices.console.fsStretchDisableAria")
+                      : t("devices.console.fsStretchEnableAria")
+                  }
                   onClick={toggleFsStretch}
                 >
                   <Expand size={15} />
@@ -1298,8 +1365,16 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                   type="button"
                   className="pl-fs-btn pl-fs-btn-icon"
                   data-active={!interactiveEnabled ? "true" : undefined}
-                  title={interactiveEnabled ? "操控中（点击切换防误触）" : "防误触（点击恢复操控）"}
-                  aria-label={interactiveEnabled ? "切换为防误触" : "恢复触控操控"}
+                  title={
+                    interactiveEnabled
+                      ? t("devices.console.fsTouchOnTitle")
+                      : t("devices.console.fsTouchOffTitle")
+                  }
+                  aria-label={
+                    interactiveEnabled
+                      ? t("devices.console.fsTouchDisableAria")
+                      : t("devices.console.fsTouchEnableAria")
+                  }
                   onClick={() => setInteractiveEnabled((v) => !v)}
                 >
                   {interactiveEnabled ? <Hand size={15} /> : <ShieldAlert size={15} />}
@@ -1309,8 +1384,8 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
             <button
               type="button"
               className="pl-fs-btn pl-fs-btn-icon"
-              title="退出全屏"
-              aria-label="退出全屏"
+              title={t("devices.console.fsExit")}
+              aria-label={t("devices.console.fsExit")}
               onClick={() => void exitFullscreen()}
             >
               <Minimize2 size={15} />
@@ -1341,14 +1416,16 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                 style={{ color: "var(--status-danger)", flexShrink: 0, marginTop: 2 }}
               />
               <div style={{ minWidth: 0, wordBreak: "break-word" }}>
-                <div style={{ fontWeight: 600, marginBottom: 2 }}>画面连接异常</div>
+                <div style={{ fontWeight: 600, marginBottom: 2 }}>
+                  {t("devices.console.streamErrorTitle")}
+                </div>
                 <div className="muted" style={{ lineHeight: 1.45 }}>
                   {streamError}
                 </div>
               </div>
             </div>
             <Button size="sm" onClick={handleReconnect} style={{ flexShrink: 0 }}>
-              <RefreshCw size={12} /> 重试
+              <RefreshCw size={12} /> {t("devices.console.retry")}
             </Button>
           </div>
         )}
@@ -1359,17 +1436,17 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
             <button
               type="button"
               className="pl-console-seg-btn"
-              title="返回上一页"
+              title={t("devices.console.backTitle")}
               onClick={() => playerRef.current?.pressBack()}
             >
               <Undo2 size={13} />
-              <span>返回</span>
+              <span>{t("devices.console.back")}</span>
             </button>
             {platform === "android" && HAS_WEBCODECS && (
               <button
                 type="button"
                 className="pl-console-seg-btn"
-                title="返回桌面"
+                title={t("devices.console.homeTitle")}
                 onClick={() => playerRef.current?.pressHome()}
               >
                 <Home size={13} />
@@ -1380,11 +1457,19 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
               <button
                 type="button"
                 className="pl-console-seg-btn"
-                title={isAndroidScreenOff ? "临时点亮物理屏" : "熄灭物理屏（投屏保持）"}
+                title={
+                  isAndroidScreenOff
+                    ? t("devices.console.screenOnTitle")
+                    : t("devices.console.screenOffTitle")
+                }
                 onClick={() => void playerRef.current?.togglePhysicalScreen(isAndroidScreenOff)}
               >
                 {isAndroidScreenOff ? <Sun size={13} /> : <Moon size={13} />}
-                <span>{isAndroidScreenOff ? "亮屏" : "熄屏"}</span>
+                <span>
+                  {isAndroidScreenOff
+                    ? t("devices.console.screenOn")
+                    : t("devices.console.screenOff")}
+                </span>
               </button>
             )}
             {platform === "ios" && (
@@ -1396,7 +1481,9 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                   onClick={() => void handleToggleIosPower()}
                 >
                   {isIosLocked ? <Unlock size={13} /> : <Lock size={13} />}
-                  <span>{isIosLocked ? "解锁" : "锁屏"}</span>
+                  <span>
+                    {isIosLocked ? t("devices.console.iosUnlock") : t("devices.console.iosLock")}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -1405,7 +1492,11 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                     setIosStreamMode((prev) => (prev === "poll" ? "realtime" : "poll"))
                   }
                 >
-                  <span>{iosStreamMode === "poll" ? "轮询" : "实时流"}</span>
+                  <span>
+                    {iosStreamMode === "poll"
+                      ? t("devices.console.iosModePoll")
+                      : t("devices.console.iosModeRealtime")}
+                  </span>
                 </button>
               </>
             )}
@@ -1430,8 +1521,16 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                     type="button"
                     className="pl-console-mini-icon"
                     data-active={recording || recorderOpen ? "true" : undefined}
-                    title={recording ? "停止录制手操脚本" : "开始手操录制（自动生成脚本骨架）"}
-                    aria-label={recording ? "停止录制" : "手操录制"}
+                    title={
+                      recording
+                        ? t("devices.console.recStopTitle")
+                        : t("devices.console.recStartTitle")
+                    }
+                    aria-label={
+                      recording
+                        ? t("devices.console.recStopAria")
+                        : t("devices.console.recStartAria")
+                    }
                     onClick={handleToggleRecorder}
                   >
                     <CircleDot
@@ -1443,8 +1542,8 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                     type="button"
                     className="pl-console-mini-icon"
                     data-active={probeOpen ? "true" : undefined}
-                    title="前台页面探针（查看包名/Activity 并快捷打开 DeepLink）"
-                    aria-label="前台页面探针"
+                    title={t("devices.console.probeTitle")}
+                    aria-label={t("devices.console.probeAria")}
                     onClick={handleToggleProbe}
                   >
                     <Compass size={13} />
@@ -1456,10 +1555,12 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                     disabled={xrayLoading}
                     title={
                       xrayData
-                        ? "关闭实时元素透视层"
-                        : "开启实时元素透视（叠加 UI/OCR/视觉框体，点击即复制定位代码）"
+                        ? t("devices.console.xrayOffTitle")
+                        : t("devices.console.xrayOnTitle")
                     }
-                    aria-label={xrayData ? "关闭实时透视" : "开启实时透视"}
+                    aria-label={
+                      xrayData ? t("devices.console.xrayOffAria") : t("devices.console.xrayOnAria")
+                    }
                     onClick={handleToggleXray}
                   >
                     <ScanSearch size={13} />
@@ -1468,8 +1569,8 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                     type="button"
                     className="pl-console-mini-icon"
                     data-active={templatePickerOpen ? "true" : undefined}
-                    title="框选截图标找图 & 脚本图片资产管理"
-                    aria-label="框选截图标找图"
+                    title={t("devices.console.templateTitle")}
+                    aria-label={t("devices.console.templateAria")}
                     onClick={() => {
                       setTemplatePickerOpen((v) => {
                         const next = !v;
@@ -1486,8 +1587,8 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                       type="button"
                       className="pl-console-mini-icon"
                       data-active={logcatOpen ? "true" : undefined}
-                      title="Android 实时 Logcat 过滤面板"
-                      aria-label="实时 Logcat"
+                      title={t("devices.console.logcatTitle")}
+                      aria-label={t("devices.console.logcatAria")}
                       onClick={() => setLogcatOpen((v) => !v)}
                     >
                       <Terminal size={13} />
@@ -1503,21 +1604,25 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                 }
                 title={
                   interactiveEnabled
-                    ? "当前允许直接点击/滑动手机画面，点击可切换为仅观察模式"
-                    : "当前已锁定画面防误触，点击可恢复直接操控"
+                    ? t("devices.console.touchOnTitle")
+                    : t("devices.console.touchOffTitle")
                 }
                 onClick={() => setInteractiveEnabled((v) => !v)}
               >
                 <span className="pl-console-mini-dot" aria-hidden="true" />
-                <span>{interactiveEnabled ? "操控中" : "防误触"}</span>
+                <span>
+                  {interactiveEnabled
+                    ? t("devices.console.touchOn")
+                    : t("devices.console.touchOff")}
+                </span>
               </button>
               {variant === "dock" && (
                 <>
                   <button
                     type="button"
                     className="pl-console-mini-icon"
-                    title="打开画面工具：元素拾取、图标切图与保存原图"
-                    aria-label="画面工具"
+                    title={t("devices.console.toolsTitle")}
+                    aria-label={t("devices.console.toolsAria")}
                     onClick={() => setToolsOpen(true)}
                   >
                     <Crosshair size={13} />
@@ -1526,8 +1631,8 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                     <button
                       type="button"
                       className="pl-console-mini-icon"
-                      title="全屏投屏"
-                      aria-label="全屏投屏"
+                      title={t("devices.console.fullscreenTitle")}
+                      aria-label={t("devices.console.fullscreenTitle")}
                       onClick={() => void enterFullscreen()}
                     >
                       <Maximize2 size={13} />
@@ -1539,17 +1644,21 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                 <button
                   type="button"
                   className="pl-console-pause"
-                  title={paused ? "恢复投屏画面" : "暂停投屏画面"}
-                  aria-label={paused ? "连接画面" : "暂停画面"}
+                  title={
+                    paused ? t("devices.console.resumeTitle") : t("devices.console.pauseTitle")
+                  }
+                  aria-label={
+                    paused ? t("devices.console.connectAria") : t("devices.console.pauseAria")
+                  }
                   onClick={() => setPaused((v) => !v)}
                 >
                   {paused ? (
                     <>
-                      <Play size={12} /> 恢复
+                      <Play size={12} /> {t("devices.console.resumeBtn")}
                     </>
                   ) : (
                     <>
-                      <Pause size={12} /> 暂停
+                      <Pause size={12} /> {t("devices.console.pauseBtn")}
                     </>
                   )}
                 </button>
@@ -1590,15 +1699,15 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
 
         {/* 功能 6：前台页面探针 & DeepLink 启动面板 */}
         {probeOpen && !fullscreen && (
-          <div className="pl-probe-panel" aria-label="前台页面探针">
+          <div className="pl-probe-panel" aria-label={t("devices.console.probeAria")}>
             <div className="pl-between" style={{ gap: 6 }}>
               <div className="pl-row" style={{ gap: 6 }}>
                 <Compass size={13} style={{ color: "var(--accent-primary)" }} />
-                <strong style={{ fontSize: 12.5 }}>前台页面探针 &amp; DeepLink</strong>
+                <strong style={{ fontSize: 12.5 }}>{t("devices.console.probeHeading")}</strong>
               </div>
               <div className="pl-row" style={{ gap: 4 }}>
                 <Button size="sm" disabled={probeLoading} onClick={() => void fetchForeground()}>
-                  <RefreshCw size={11} /> 刷新
+                  <RefreshCw size={11} /> {t("devices.console.refresh")}
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => setProbeOpen(false)}>
                   <X size={12} />
@@ -1608,23 +1717,25 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
 
             {probeLoading && !foregroundInfo ? (
               <div className="muted" style={{ fontSize: 12 }}>
-                正在读取当前前台应用信息…
+                {t("devices.console.probeLoading")}
               </div>
             ) : foregroundInfo ? (
               <div className="pl-probe-fields">
                 <div className="pl-probe-row">
                   <span className="muted" style={{ fontSize: 11.5, width: 64, flexShrink: 0 }}>
-                    包名
+                    {t("devices.console.probePackage")}
                   </span>
-                  <code className="mono pl-probe-val">{foregroundInfo.packageName || "未知"}</code>
+                  <code className="mono pl-probe-val">
+                    {foregroundInfo.packageName || t("devices.console.probeUnknown")}
+                  </code>
                   {foregroundInfo.packageName && (
                     <Button
                       size="sm"
                       variant="ghost"
-                      title="复制包名"
+                      title={t("devices.console.copyPkgTitle")}
                       onClick={() => {
                         void navigator.clipboard?.writeText(foregroundInfo.packageName);
-                        onNotify?.("已复制前台包名", {
+                        onNotify?.(t("devices.console.copiedPkgToast"), {
                           tone: "success",
                           detail: foregroundInfo.packageName,
                         });
@@ -1643,11 +1754,14 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                     <Button
                       size="sm"
                       variant="ghost"
-                      title="复制 Component"
+                      title={t("devices.console.copyComponentTitle")}
                       onClick={() => {
                         const text = foregroundInfo.component || foregroundInfo.activity;
                         void navigator.clipboard?.writeText(text);
-                        onNotify?.("已复制 Activity", { tone: "success", detail: text });
+                        onNotify?.(t("devices.console.copiedActivityToast"), {
+                          tone: "success",
+                          detail: text,
+                        });
                       }}
                     >
                       <Copy size={11} />
@@ -1661,10 +1775,13 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                       onClick={() => {
                         const code = `await ctx.device.app.start(${JSON.stringify(foregroundInfo.packageName)});`;
                         void navigator.clipboard?.writeText(code);
-                        onNotify?.("已复制启动应用代码", { tone: "success", detail: code });
+                        onNotify?.(t("devices.console.copiedStartAppToast"), {
+                          tone: "success",
+                          detail: code,
+                        });
                       }}
                     >
-                      <Copy size={11} /> 复制 startApp 代码
+                      <Copy size={11} /> {t("devices.console.copyStartAppBtn")}
                     </Button>
                   </div>
                 )}
@@ -1680,8 +1797,8 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                 onKeyDown={(e) => {
                   if (e.key === "Enter") void handleOpenDeepLink();
                 }}
-                placeholder="输入 DeepLink 或 URL（如 taobao://... 或 https://...）"
-                aria-label="DeepLink 或 URL"
+                placeholder={t("devices.console.deepLinkPlaceholder")}
+                aria-label={t("devices.console.deepLinkAria")}
               />
               <Button
                 size="sm"
@@ -1689,7 +1806,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                 disabled={openingUrl || !deepLinkUrl.trim()}
                 onClick={() => void handleOpenDeepLink()}
               >
-                <ExternalLink size={12} /> 打开
+                <ExternalLink size={12} /> {t("devices.console.openUrlBtn")}
               </Button>
             </div>
           </div>

@@ -1,22 +1,24 @@
 import { Check, Copy, FileCode2, Search, ShieldAlert } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { type StaticMessageKey, useI18n } from "../../lib/i18n/index.js";
 import { Badge, Button, Card, FilterChip } from "../ui/index.js";
 
-interface ParamRow {
+export interface ParamRow {
   name: string;
   type: string;
   required: string;
+  requiredFlag?: boolean;
   defaultVal?: string;
   desc: string;
 }
 
-interface ReturnRow {
+export interface ReturnRow {
   field: string;
   type: string;
   desc: string;
 }
 
-interface ApiMethodDoc {
+export interface ApiMethodDoc {
   id: string;
   category: "lifecycle" | "device" | "screen" | "runtime";
   title: string;
@@ -30,12 +32,15 @@ interface ApiMethodDoc {
   example: string;
 }
 
-const API_CATEGORIES: Array<{ id: string; label: string }> = [
-  { id: "all", label: "全部 API" },
-  { id: "lifecycle", label: "入口与生命周期" },
-  { id: "device", label: "设备操控 ctx.device" },
-  { id: "screen", label: "读屏与 OCR ctx.screen" },
-  { id: "runtime", label: "日志 / 存储 / 通知 / 工具" },
+type EnDocsModule = typeof import("./scriptApiDocs.en-US.js");
+let cachedEnDocs: EnDocsModule | null = null;
+
+const API_CATEGORIES: Array<{ id: string; labelKey: StaticMessageKey }> = [
+  { id: "all", labelKey: "scripts.docs.catAll" },
+  { id: "lifecycle", labelKey: "scripts.docs.catLifecycle" },
+  { id: "device", labelKey: "scripts.docs.catDevice" },
+  { id: "screen", labelKey: "scripts.docs.catScreen" },
+  { id: "runtime", labelKey: "scripts.docs.catRuntime" },
 ];
 
 const API_DOCS: ApiMethodDoc[] = [
@@ -982,25 +987,47 @@ export function ScriptApiDocs({
   onDownloadDts?: () => void;
   onCopySuccess: (msg: string) => void;
 }) {
+  const { t, locale } = useI18n();
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [enDocs, setEnDocs] = useState<EnDocsModule | null>(cachedEnDocs);
+
+  useEffect(() => {
+    if (locale !== "en-US" || cachedEnDocs) return;
+    let active = true;
+    void import("./scriptApiDocs.en-US.js").then((mod) => {
+      cachedEnDocs = mod;
+      if (active) setEnDocs(mod);
+    });
+    return () => {
+      active = false;
+    };
+  }, [locale]);
+
+  const activeDocs = locale === "en-US" && enDocs ? enDocs.API_DOCS_EN : API_DOCS;
+  const activeCooldownExample =
+    locale === "en-US" && enDocs ? enDocs.COOLDOWN_EXAMPLE_EN : COOLDOWN_EXAMPLE;
+  const activeMultiManifest =
+    locale === "en-US" && enDocs ? enDocs.MULTI_ENTRY_MANIFEST_EN : MULTI_ENTRY_MANIFEST;
+  const activeMultiCode =
+    locale === "en-US" && enDocs ? enDocs.MULTI_ENTRY_CODE_EN : MULTI_ENTRY_CODE;
 
   const filteredDocs = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return API_DOCS.filter((doc) => {
+    return activeDocs.filter((doc) => {
       if (category !== "all" && doc.category !== category) return false;
       if (!q) return true;
       const hay =
         `${doc.title} ${doc.signature} ${doc.summary} ${doc.permission ?? ""} ${doc.params.map((p) => p.name + p.desc).join(" ")}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [category, search]);
+  }, [activeDocs, category, search]);
 
   const copyText = (id: string, text: string) => {
     void navigator.clipboard?.writeText(text);
     setCopiedId(id);
-    onCopySuccess("代码已复制到剪贴板");
+    onCopySuccess(t("scripts.docs.copied"));
     window.setTimeout(() => {
       setCopiedId((cur) => (cur === id ? null : cur));
     }, 1500);
@@ -1008,11 +1035,11 @@ export function ScriptApiDocs({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <Card title="API 检索与开发准备">
+      <Card title={t("scripts.docs.searchCardTitle")}>
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <div className="pl-grid pl-grid-2" style={{ alignItems: "start" }}>
             <label className="pl-field">
-              <span className="pl-label">搜索 API 名称、参数或权限</span>
+              <span className="pl-label">{t("scripts.docs.searchLabel")}</span>
               <div style={{ position: "relative" }}>
                 <Search
                   size={15}
@@ -1028,14 +1055,14 @@ export function ScriptApiDocs({
                 <input
                   className="pl-input"
                   style={{ paddingLeft: 34 }}
-                  placeholder="例如：waitFor、screen.read、store、nextRunAfterSec..."
+                  placeholder={t("scripts.docs.searchPlaceholder")}
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                 />
               </div>
             </label>
             <div className="pl-field">
-              <span className="pl-label">按模块筛选</span>
+              <span className="pl-label">{t("scripts.docs.categoryLabel")}</span>
               <div
                 className="pl-row"
                 style={{ flexWrap: "wrap", gap: 6, minHeight: 38, alignItems: "center" }}
@@ -1046,7 +1073,7 @@ export function ScriptApiDocs({
                     active={category === cat.id}
                     onClick={() => setCategory(cat.id)}
                   >
-                    {cat.label}
+                    {t(cat.labelKey)}
                   </FilterChip>
                 ))}
               </div>
@@ -1062,12 +1089,12 @@ export function ScriptApiDocs({
               fontSize: 13,
             }}
           >
-            <strong>沙箱执行机制说明：</strong> 所有脚本运行在独立的 Node.js 24{" "}
-            <code className="mono">--permission</code> L2
-            子进程沙箱中（仅允许读自身解压目录，禁止直接写磁盘、启子进程或直连外网）。与设备交互必须通过{" "}
-            <code className="mono">ctx</code> 能力网关完成；每个敏感操作都需在{" "}
-            <code className="mono">manifest.json</code> 的 <code className="mono">permissions</code>{" "}
-            中声明，未声明的调用会抛出 <code className="mono">PERMISSION_DENIED</code>。
+            <strong>{t("scripts.docs.sandboxTitle")}</strong> {t("scripts.docs.sandboxBody1")}{" "}
+            <code className="mono">--permission</code> {t("scripts.docs.sandboxBody2")}{" "}
+            <code className="mono">ctx</code> {t("scripts.docs.sandboxBody3")}{" "}
+            <code className="mono">manifest.json</code> {t("scripts.docs.sandboxBody4")}{" "}
+            <code className="mono">permissions</code> {t("scripts.docs.sandboxBody5")}{" "}
+            <code className="mono">PERMISSION_DENIED</code>.
           </div>
         </div>
       </Card>
@@ -1084,10 +1111,11 @@ export function ScriptApiDocs({
           action={
             doc.permission ? (
               <Badge tone={doc.sensitive ? "danger" : "info"}>
-                {doc.sensitive && <ShieldAlert size={11} />} 权限: {doc.permission}
+                {doc.sensitive && <ShieldAlert size={11} />}{" "}
+                {t("scripts.docs.permissionBadge", { permission: doc.permission })}
               </Badge>
             ) : (
-              <Badge tone="success">无需特殊权限</Badge>
+              <Badge tone="success">{t("scripts.docs.noPermissionBadge")}</Badge>
             )
           }
         >
@@ -1111,16 +1139,18 @@ export function ScriptApiDocs({
 
             {doc.params.length > 0 && (
               <div>
-                <div style={{ fontWeight: 600, marginBottom: 6, fontSize: 13 }}>入参明细</div>
+                <div style={{ fontWeight: 600, marginBottom: 6, fontSize: 13 }}>
+                  {t("scripts.docs.paramsHeading")}
+                </div>
                 <div className="pl-table-wrap">
                   <table className="pl-table">
                     <thead>
                       <tr>
-                        <th>参数名</th>
-                        <th>类型</th>
-                        <th>必填</th>
-                        <th>默认值</th>
-                        <th>说明</th>
+                        <th>{t("scripts.docs.colParam")}</th>
+                        <th>{t("scripts.docs.colType")}</th>
+                        <th>{t("scripts.docs.colRequired")}</th>
+                        <th>{t("scripts.docs.colDefault")}</th>
+                        <th>{t("scripts.docs.colDesc")}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1133,7 +1163,15 @@ export function ScriptApiDocs({
                             {p.type}
                           </td>
                           <td>
-                            <Badge tone={p.required.startsWith("必填") ? "amber" : "neutral"}>
+                            <Badge
+                              tone={
+                                p.requiredFlag ||
+                                p.required.startsWith("必填") ||
+                                p.required.startsWith("Required")
+                                  ? "amber"
+                                  : "neutral"
+                              }
+                            >
                               {p.required}
                             </Badge>
                           </td>
@@ -1148,14 +1186,16 @@ export function ScriptApiDocs({
             )}
 
             <div>
-              <div style={{ fontWeight: 600, marginBottom: 6, fontSize: 13 }}>返回值结构</div>
+              <div style={{ fontWeight: 600, marginBottom: 6, fontSize: 13 }}>
+                {t("scripts.docs.returnsHeading")}
+              </div>
               <div className="pl-table-wrap">
                 <table className="pl-table">
                   <thead>
                     <tr>
-                      <th>字段 / 返回</th>
-                      <th>类型</th>
-                      <th>说明</th>
+                      <th>{t("scripts.docs.colReturn")}</th>
+                      <th>{t("scripts.docs.colType")}</th>
+                      <th>{t("scripts.docs.colDesc")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1177,10 +1217,14 @@ export function ScriptApiDocs({
 
             <div>
               <div className="pl-between" style={{ marginBottom: 6 }}>
-                <span style={{ fontWeight: 600, fontSize: 13 }}>可运行示例</span>
+                <span style={{ fontWeight: 600, fontSize: 13 }}>
+                  {t("scripts.docs.exampleHeading")}
+                </span>
                 <Button size="sm" onClick={() => copyText(doc.id, doc.example)}>
                   {copiedId === doc.id ? <Check size={12} /> : <Copy size={12} />}{" "}
-                  {copiedId === doc.id ? "已复制" : "复制代码"}
+                  {copiedId === doc.id
+                    ? t("scripts.docs.copiedBtn")
+                    : t("scripts.docs.copyCodeBtn")}
                 </Button>
               </div>
               <pre
@@ -1194,46 +1238,43 @@ export function ScriptApiDocs({
         </Card>
       ))}
 
-      <Card title="动态冷却巡检返回协议（ScriptRunOutcome）">
+      <Card title={t("scripts.docs.cooldownCardTitle")}>
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <p className="secondary" style={{ margin: 0, fontSize: 13.5 }}>
-            不同于固定每天几点触发的「定时队列」，巡检类任务需要按照活动界面上的倒计时动态决定下次什么时候再来（例如“15分钟后再领”“今日已领完明天再来”）。任意脚本或子任务只需在{" "}
-            <code className="mono">run(ctx)</code> 结束时返回{" "}
-            <code className="mono">nextRunAfterSec</code> 或 <code className="mono">nextRunAt</code>
-            ，系统就会自动写入「定时调度 → 动态冷却循环」并由后台守护到点自动复跑：
+            {t("scripts.docs.cooldownIntro1")} <code className="mono">run(ctx)</code>{" "}
+            {t("scripts.docs.cooldownIntro2")} <code className="mono">nextRunAfterSec</code>{" "}
+            {t("scripts.docs.cooldownIntro3")} <code className="mono">nextRunAt</code>{" "}
+            {t("scripts.docs.cooldownIntro4")}
           </p>
           <div className="pl-table-wrap">
             <table className="pl-table">
               <thead>
                 <tr>
-                  <th>字段</th>
-                  <th>类型</th>
-                  <th>说明</th>
+                  <th>{t("scripts.docs.colField")}</th>
+                  <th>{t("scripts.docs.colType")}</th>
+                  <th>{t("scripts.docs.colDesc")}</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
                   <td className="mono">status</td>
                   <td className="mono">'done' | 'waiting' | 'claimed' | 'blocked' | 'skipped'</td>
-                  <td>
-                    执行结论。claimed 表示本轮成功领取，waiting 表示进入冷却，blocked
-                    表示受阻（累计失败计数）。
-                  </td>
+                  <td>{t("scripts.docs.cooldownStatusDesc")}</td>
                 </tr>
                 <tr>
                   <td className="mono">nextRunAfterSec</td>
                   <td className="mono">number</td>
-                  <td>多少秒后再次自动巡检（平台自动换算为 nextRunAt = now + sec * 1000）。</td>
+                  <td>{t("scripts.docs.cooldownAfterSecDesc")}</td>
                 </tr>
                 <tr>
                   <td className="mono">nextRunAt</td>
                   <td className="mono">number</td>
-                  <td>精确毫秒级 Unix 时间戳；与 nextRunAfterSec 二选一。</td>
+                  <td>{t("scripts.docs.cooldownAtDesc")}</td>
                 </tr>
                 <tr>
                   <td className="mono">reason / summary</td>
                   <td className="mono">string</td>
-                  <td>人类可读的判定理由，直接展示在「定时调度」与「历史日志」界面中。</td>
+                  <td>{t("scripts.docs.cooldownReasonDesc")}</td>
                 </tr>
               </tbody>
             </table>
@@ -1242,50 +1283,50 @@ export function ScriptApiDocs({
             className="pl-log-box mono"
             style={{ whiteSpace: "pre-wrap", maxHeight: "none", margin: 0 }}
           >
-            {COOLDOWN_EXAMPLE}
+            {activeCooldownExample}
           </pre>
         </div>
       </Card>
 
-      <Card title="多任务套件打包指南（1 个 ZIP 暴露多个 entries[] + 按 App 分组）">
+      <Card title={t("scripts.docs.multiEntryCardTitle")}>
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <p className="secondary" style={{ margin: 0, fontSize: 13.5 }}>
-            当同一个
-            App（例如某电商或社交应用）包含多个子任务且共用底层登录/弹窗处理代码时，推荐使用{" "}
-            <strong>多入口 ZIP 套件</strong>：所有共用逻辑只需打包 1 份，在{" "}
-            <code className="mono">manifest.json</code> 里声明{" "}
-            <code className="mono">targetApp</code>{" "}
-            （用于「已安装脚本」与「任务与巡检」按应用归组）以及{" "}
-            <code className="mono">entries[]</code>
-            （每个子任务独立开关、独立运行、独立进入队列或冷却巡检）。
+            {t("scripts.docs.multiEntryIntro1")}
+            <strong>{t("scripts.docs.multiEntryIntroStrong")}</strong>
+            {t("scripts.docs.multiEntryIntro2")} <code className="mono">manifest.json</code>{" "}
+            {t("scripts.docs.multiEntryIntro3")} <code className="mono">targetApp</code>{" "}
+            {t("scripts.docs.multiEntryIntro4")} <code className="mono">entries[]</code>
+            {t("scripts.docs.multiEntryIntro5")}
           </p>
           <div className="pl-grid pl-grid-2">
             <div>
               <div className="pl-between" style={{ marginBottom: 6 }}>
                 <strong>manifest.json</strong>
-                <Button size="sm" onClick={() => copyText("manifest", MULTI_ENTRY_MANIFEST)}>
-                  {copiedId === "manifest" ? <Check size={12} /> : <Copy size={12} />} 复制
+                <Button size="sm" onClick={() => copyText("manifest", activeMultiManifest)}>
+                  {copiedId === "manifest" ? <Check size={12} /> : <Copy size={12} />}{" "}
+                  {t("scripts.docs.copyBtn")}
                 </Button>
               </div>
               <pre
                 className="pl-log-box mono"
                 style={{ whiteSpace: "pre-wrap", maxHeight: "none", margin: 0 }}
               >
-                {MULTI_ENTRY_MANIFEST}
+                {activeMultiManifest}
               </pre>
             </div>
             <div>
               <div className="pl-between" style={{ marginBottom: 6 }}>
                 <strong>index.ts</strong>
-                <Button size="sm" onClick={() => copyText("multicode", MULTI_ENTRY_CODE)}>
-                  {copiedId === "multicode" ? <Check size={12} /> : <Copy size={12} />} 复制
+                <Button size="sm" onClick={() => copyText("multicode", activeMultiCode)}>
+                  {copiedId === "multicode" ? <Check size={12} /> : <Copy size={12} />}{" "}
+                  {t("scripts.docs.copyBtn")}
                 </Button>
               </div>
               <pre
                 className="pl-log-box mono"
                 style={{ whiteSpace: "pre-wrap", maxHeight: "none", margin: 0 }}
               >
-                {MULTI_ENTRY_CODE}
+                {activeMultiCode}
               </pre>
             </div>
           </div>
@@ -1298,21 +1339,22 @@ export function ScriptApiDocs({
               fontSize: 13,
             }}
           >
-            <strong>清单新增字段说明（平台约束、子任务筛选与覆盖更新）</strong>
+            <strong>{t("scripts.docs.manifestNotesTitle")}</strong>
             <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
               <li>
                 <code className="mono">platforms?: (&quot;android&quot; | &quot;ios&quot;)[]</code>
-                ：声明脚本支持的设备平台。顶层声明后所有子入口默认继承，子入口亦可单独覆盖；任务派发与后端执行前都会校验设备平台，避免误跑到不兼容设备上。
+                {t("scripts.docs.manifestNotePlatforms")}
               </li>
               <li>
                 <code className="mono">
                   taskKinds?: Array&lt;&#123; id: string; label: string &#125;&gt;
                 </code>
-                ：由脚本自行声明支持的细粒度子任务筛选标签，替代平台硬编码；「定时调度」会根据当前窗口选中的步骤动态聚合这些筛选按钮。
+                {t("scripts.docs.manifestNoteTaskKinds")}
               </li>
               <li>
-                <strong>覆盖升级与版本回滚：</strong> 同 <code className="mono">id</code> 的 ZIP
-                或市场包再次安装会直接覆盖当前激活版本，自动保留主脚本与各子入口的启用开关状态，不会产生重复任务，并可在「版本历史」中一键回滚。
+                <strong>{t("scripts.docs.manifestNoteUpgradeStrong")}</strong>
+                {t("scripts.docs.manifestNoteUpgrade1")} <code className="mono">id</code>{" "}
+                {t("scripts.docs.manifestNoteUpgrade2")}
               </li>
             </ul>
           </div>
@@ -1325,18 +1367,18 @@ export function ScriptApiDocs({
               fontSize: 13,
             }}
           >
-            <strong>如何外部导入脚本包？</strong>
+            <strong>{t("scripts.docs.importGuideTitle")}</strong>
             <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
               <li>
-                <strong>本地 ZIP 直传：</strong> 在「脚本工作台 → 上传 ZIP 包」选择打包好的{" "}
-                <code className="mono">.zip</code>（根目录必须直接包含{" "}
-                <code className="mono">manifest.json</code> 和入口文件），服务端自动校验并交由
-                esbuild 打包。
+                <strong>{t("scripts.docs.importZipStrong")}</strong>
+                {t("scripts.docs.importZip1")} <code className="mono">.zip</code>
+                {t("scripts.docs.importZip2")} <code className="mono">manifest.json</code>{" "}
+                {t("scripts.docs.importZip3")}
               </li>
               <li>
-                <strong>市场源订阅（权限审计与 SHA-256 校验）：</strong> 在「脚本市场 →
-                添加市场源」填写本地目录或 HTTPS <code className="mono">index.json</code>{" "}
-                地址即可浏览、查看敏感权限提示并一键安装更新（无需配置公钥签名）。
+                <strong>{t("scripts.docs.importMarketStrong")}</strong>
+                {t("scripts.docs.importMarket1")} <code className="mono">index.json</code>{" "}
+                {t("scripts.docs.importMarket2")}
               </li>
             </ul>
           </div>

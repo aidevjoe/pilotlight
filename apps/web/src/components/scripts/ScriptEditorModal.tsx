@@ -18,6 +18,7 @@ import {
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type ScriptPlatformItem, type ScriptTriggerModeItem, api } from "../../lib/api/client.js";
 import type { DeviceEvalSnippetLogItem } from "../../lib/api/types.js";
+import { useI18n } from "../../lib/i18n/index.js";
 import { formatPlatform } from "../../lib/labels.js";
 import { useAppStore } from "../../lib/store.js";
 import { DeviceScreenConsole } from "../device/DeviceScreenConsole.js";
@@ -192,6 +193,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
     onSave,
   } = props;
 
+  const { t } = useI18n();
   const { devices, activeDeviceId, pushToast } = useAppStore();
   const [appConfig, setAppConfig] = useState<AppConfigView | null>(null);
   const [activeTab, setActiveTab] = useState<EditorTab>("code");
@@ -385,26 +387,31 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
     (snippet: string, label?: string) => {
       if (activeTab === "code" && codeEditorRef.current) {
         codeEditorRef.current.insertAtCursor(snippet);
-        pushToast(label ? `已插入「${label}」代码到编辑器` : "已插入代码片段到编辑器", {
-          tone: "success",
-        });
+        pushToast(
+          label
+            ? t("scripts.editor.insertedSnippetNamed", { label })
+            : t("scripts.editor.insertedSnippet"),
+          {
+            tone: "success",
+          },
+        );
       }
     },
-    [activeTab, pushToast],
+    [activeTab, pushToast, t],
   );
 
   const handleRunSnippet = useCallback(async () => {
     if (evalRunning) return;
     if (!debugDevice) {
-      pushToast("暂无可用的调试设备", {
+      pushToast(t("scripts.editor.noDebugDevice"), {
         tone: "warn",
-        detail: "请先连接一台设备后再试跑代码片段",
+        detail: t("scripts.editor.noDebugDeviceDetail"),
       });
       return;
     }
     const snippet = codeEditorRef.current?.getSelectionOrLine()?.text.trim() ?? "";
     if (!snippet) {
-      pushToast("请先选中代码片段或将光标放在要试跑的代码行上", { tone: "info" });
+      pushToast(t("scripts.editor.emptySnippet"), { tone: "info" });
       return;
     }
     const parsedParams = extractDefaultParamsFromSchema(paramsJson);
@@ -429,9 +436,11 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
         snippetPreview: snippet.split("\n")[0]?.slice(0, 60) ?? "",
       });
       if (res.ok) {
-        pushToast(`片段试跑完成（${res.durationMs}ms）`, { tone: "success" });
+        pushToast(t("scripts.editor.evalDoneToast", { durationMs: res.durationMs }), {
+          tone: "success",
+        });
       } else {
-        pushToast("片段试跑失败", { tone: "danger", detail: res.error });
+        pushToast(t("scripts.editor.evalFailToast"), { tone: "danger", detail: res.error });
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -442,7 +451,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
         logs: [],
         snippetPreview: snippet.split("\n")[0]?.slice(0, 60) ?? "",
       });
-      pushToast("片段试跑请求失败", { tone: "danger", detail: message });
+      pushToast(t("scripts.editor.evalRequestFailToast"), { tone: "danger", detail: message });
     } finally {
       setEvalRunning(false);
     }
@@ -456,6 +465,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
     permissions,
     pushToast,
     scriptId,
+    t,
     timeoutMs,
   ]);
 
@@ -476,7 +486,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
     <div className="pl-backdrop">
       <button
         type="button"
-        aria-label="关闭脚本编辑器遮罩"
+        aria-label={t("scripts.editor.backdropAria")}
         onClick={requestClose}
         style={{ position: "absolute", inset: 0, background: "transparent", border: 0 }}
       />
@@ -484,7 +494,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
         open
         className="pl-modal pl-editor-modal"
         data-fullscreen={fullscreen || undefined}
-        aria-label="在线脚本编辑器"
+        aria-label={t("scripts.editor.dialogAria")}
         style={{ position: "relative", margin: 0, color: "inherit" }}
       >
         {/* 顶部栏：标题、版本快速递增、工作区标签、全屏与关闭 */}
@@ -492,14 +502,16 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
           <div className="pl-row" style={{ gap: 8, minWidth: 0 }}>
             <FileCode2 size={17} />
             <h3 className="pl-card-title" style={{ margin: 0 }}>
-              {editingExisting ? `编辑脚本 · ${scriptName || scriptId}` : "编写新脚本"}
+              {editingExisting
+                ? t("scripts.editor.titleEdit", { name: scriptName || scriptId })
+                : t("scripts.editor.titleNew")}
             </h3>
             <Badge tone="amber">v{version || "1.0.0"}</Badge>
-            {isDirty && <Badge tone="warn">未保存</Badge>}
+            {isDirty && <Badge tone="warn">{t("scripts.editor.unsaved")}</Badge>}
             <Button
               size="sm"
               variant="ghost"
-              title="递增补丁版本号，保留旧版本可回滚"
+              title={t("scripts.editor.bumpVersionTitle")}
               onClick={onBumpVersion}
             >
               +0.0.1
@@ -508,7 +520,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
           </div>
 
           <div className="pl-row" style={{ gap: 8 }}>
-            <div className="pl-tabs" role="tablist" aria-label="编辑器视图切换">
+            <div className="pl-tabs" role="tablist" aria-label={t("scripts.editor.tabsAria")}>
               <button
                 type="button"
                 role="tab"
@@ -517,7 +529,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                 aria-selected={activeTab === "code"}
                 onClick={() => setActiveTab("code")}
               >
-                代码编辑 ({files.length})
+                {t("scripts.editor.tabCode", { count: files.length })}
               </button>
               <button
                 type="button"
@@ -527,7 +539,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                 aria-selected={activeTab === "meta"}
                 onClick={() => setActiveTab("meta")}
               >
-                基础信息与权限
+                {t("scripts.editor.tabMeta")}
               </button>
               <button
                 type="button"
@@ -537,28 +549,44 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                 aria-selected={activeTab === "params"}
                 onClick={() => setActiveTab("params")}
               >
-                运行参数
-                {paramsJson.trim() ? " · 已配" : ""}
+                {t("scripts.editor.tabParams")}
+                {paramsJson.trim() ? t("scripts.editor.tabParamsConfigured") : ""}
               </button>
             </div>
             <Button
               size="sm"
               variant={splitDebug ? "primary" : "ghost"}
-              title={splitDebug ? "关闭分屏联调投屏" : "开启「代码 + 投屏」分屏联调 IDE"}
+              title={
+                splitDebug
+                  ? t("scripts.editor.splitDebugOnTitle")
+                  : t("scripts.editor.splitDebugOffTitle")
+              }
               onClick={handleToggleSplitDebug}
             >
-              <Columns2 size={14} /> {splitDebug ? "退出联调" : "分屏联调"}
+              <Columns2 size={14} />{" "}
+              {splitDebug
+                ? t("scripts.editor.exitSplitDebug")
+                : t("scripts.editor.enterSplitDebug")}
             </Button>
             <Button
               size="sm"
               variant="ghost"
-              title={fullscreen ? "还原窗口大小" : "全屏编辑"}
-              aria-label={fullscreen ? "还原窗口大小" : "全屏编辑"}
+              title={
+                fullscreen ? t("scripts.editor.restoreWindow") : t("scripts.editor.fullscreenEdit")
+              }
+              aria-label={
+                fullscreen ? t("scripts.editor.restoreWindow") : t("scripts.editor.fullscreenEdit")
+              }
               onClick={() => setFullscreen((f) => !f)}
             >
               {fullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
             </Button>
-            <Button size="sm" variant="ghost" onClick={requestClose} aria-label="关闭脚本编辑器">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={requestClose}
+              aria-label={t("scripts.editor.closeAria")}
+            >
               <X size={16} />
             </Button>
           </div>
@@ -581,7 +609,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                 flexShrink: 0,
               }}
             >
-              <strong>编译 / 校验失败：</strong>
+              <strong>{t("scripts.editor.compileErrorPrefix")}</strong>
               <span className="mono">{editorError}</span>
             </div>
           )}
@@ -590,19 +618,24 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
             <div className={splitDebug ? "pl-editor-split-layout" : "pl-editor-left-col"}>
               <div className="pl-editor-left-col">
                 <div className="pl-editor-code-layout">
-                  <aside className="pl-editor-sidebar" aria-label="脚本文件列表">
+                  <aside
+                    className="pl-editor-sidebar"
+                    aria-label={t("scripts.editor.fileListAria")}
+                  >
                     <div className="pl-between">
-                      <span className="pl-label">脚本文件 ({files.length})</span>
+                      <span className="pl-label">
+                        {t("scripts.editor.scriptFilesCount", { count: files.length })}
+                      </span>
                       <Button
                         size="sm"
                         variant="ghost"
-                        title="新建辅助模块文件"
+                        title={t("scripts.editor.newFileTitle")}
                         onClick={() => {
                           setAddingFile((v) => !v);
                           setFileError(null);
                         }}
                       >
-                        <FolderPlus size={13} /> 新建
+                        <FolderPlus size={13} /> {t("scripts.editor.newFile")}
                       </Button>
                     </div>
 
@@ -611,7 +644,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                         <input
                           className="pl-input mono"
                           style={{ minHeight: 30, padding: "4px 8px", fontSize: 12 }}
-                          placeholder={`例如: utils.${scriptLang}`}
+                          placeholder={t("scripts.editor.newFilePlaceholder", { lang: scriptLang })}
                           value={newFileName}
                           onChange={(e) => setNewFileName(e.target.value)}
                           onKeyDown={(e) => {
@@ -628,7 +661,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                         )}
                         <div className="pl-row" style={{ gap: 6 }}>
                           <Button size="sm" variant="primary" onClick={submitNewFile}>
-                            <Plus size={12} /> 添加
+                            <Plus size={12} /> {t("scripts.editor.addFile")}
                           </Button>
                           <Button
                             size="sm"
@@ -638,7 +671,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                               setFileError(null);
                             }}
                           >
-                            取消
+                            {t("common.cancel")}
                           </Button>
                         </div>
                       </div>
@@ -647,7 +680,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                       {loadingFiles ? (
                         <div className="muted" style={{ fontSize: 12, padding: 6 }}>
-                          加载脚本文件中...
+                          {t("scripts.editor.loadingFiles")}
                         </div>
                       ) : (
                         files.map((file) => {
@@ -687,13 +720,17 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                                 >
                                   {file.path}
                                 </span>
-                                {isEntry && <Badge tone="amber">入口</Badge>}
+                                {isEntry && (
+                                  <Badge tone="amber">{t("scripts.editor.entryBadge")}</Badge>
+                                )}
                               </button>
                               {!isEntry && (
                                 <button
                                   type="button"
-                                  aria-label={`删除文件 ${file.path}`}
-                                  title={`删除 ${file.path}`}
+                                  aria-label={t("scripts.editor.deleteFileAria", {
+                                    path: file.path,
+                                  })}
+                                  title={t("scripts.editor.deleteFileTitle", { path: file.path })}
                                   onClick={() => onDeleteFile(file.path)}
                                   style={{
                                     border: 0,
@@ -725,7 +762,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                         }}
                       >
                         <span className="pl-label">
-                          图片与静态资源 ({visibleAssets.length}，保存时自动保留)
+                          {t("scripts.editor.assetsHeader", { count: visibleAssets.length })}
                         </span>
                         {visibleAssets.map((asset) => {
                           const isImage = /\.(png|jpe?g|webp)$/i.test(asset.path);
@@ -765,19 +802,28 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                                 <button
                                   type="button"
                                   className="pl-console-mini-icon"
-                                  title="复制找图代码片段"
-                                  aria-label={`复制找图代码 ${asset.path}`}
+                                  title={t("scripts.editor.copyFindImageTitle")}
+                                  aria-label={t("scripts.editor.copyFindImageAria", {
+                                    path: asset.path,
+                                  })}
                                   onClick={() => {
                                     const snippet = `const hit = await ctx.screen.findImage(${JSON.stringify(asset.path)}, { threshold: 0.85 });\nif (hit) await ctx.device.click(hit.center.x, hit.center.y);`;
                                     void navigator.clipboard
                                       ?.writeText(snippet)
                                       .then(() => {
                                         codeEditorRef.current?.insertAtCursor(snippet);
-                                        pushToast(`已复制并插入 ${asset.path} 找图代码`, {
-                                          tone: "success",
-                                        });
+                                        pushToast(
+                                          t("scripts.editor.copiedAndInsertedImage", {
+                                            path: asset.path,
+                                          }),
+                                          {
+                                            tone: "success",
+                                          },
+                                        );
                                       })
-                                      .catch(() => pushToast("复制失败", { tone: "warn" }));
+                                      .catch(() =>
+                                        pushToast(t("scripts.editor.copyFailed"), { tone: "warn" }),
+                                      );
                                   }}
                                 >
                                   <Copy size={11} />
@@ -787,8 +833,10 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                                 <button
                                   type="button"
                                   className="pl-console-mini-icon"
-                                  title={`删除资源 ${asset.path}`}
-                                  aria-label={`删除资源 ${asset.path}`}
+                                  title={t("scripts.editor.deleteAssetTitle", { path: asset.path })}
+                                  aria-label={t("scripts.editor.deleteAssetTitle", {
+                                    path: asset.path,
+                                  })}
                                   disabled={deletingAsset === asset.path}
                                   onClick={() => {
                                     setDeletingAsset(asset.path);
@@ -796,10 +844,13 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                                       .deleteScriptAsset(scriptId, asset.path)
                                       .then(() => {
                                         setDeletedAssets((prev) => [...prev, asset.path]);
-                                        pushToast(`已删除资源 ${asset.path}`, { tone: "info" });
+                                        pushToast(
+                                          t("scripts.editor.deletedAsset", { path: asset.path }),
+                                          { tone: "info" },
+                                        );
                                       })
                                       .catch((err) =>
-                                        pushToast("删除资源失败", {
+                                        pushToast(t("scripts.editor.deleteAssetFailed"), {
                                           tone: "danger",
                                           detail: err instanceof Error ? err.message : String(err),
                                         }),
@@ -817,13 +868,18 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                     )}
                   </aside>
 
-                  <section className="pl-editor-code-pane" aria-label="代码编辑区">
+                  <section
+                    className="pl-editor-code-pane"
+                    aria-label={t("scripts.editor.codePaneAria")}
+                  >
                     <div className="pl-between" style={{ gap: 8 }}>
                       <div className="pl-row" style={{ gap: 8 }}>
                         <strong className="mono" style={{ fontSize: 13 }}>
                           {activeFile?.path ?? entryPath}
                         </strong>
-                        {activeFile?.path === entryPath && <Badge tone="info">主入口</Badge>}
+                        {activeFile?.path === entryPath && (
+                          <Badge tone="info">{t("scripts.editor.mainEntryBadge")}</Badge>
+                        )}
                       </div>
                       <div className="pl-row" style={{ gap: 6 }}>
                         {activeFileLang !== "json" && (
@@ -831,28 +887,28 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                             <label
                               className="pl-row"
                               style={{ gap: 4, fontSize: 11.5, cursor: "pointer" }}
-                              title="仅记录意图而不实际点击设备"
+                              title={t("scripts.editor.dryRunTitle")}
                             >
                               <input
                                 type="checkbox"
                                 checked={evalDryRun}
                                 onChange={(e) => setEvalDryRun(e.target.checked)}
                               />
-                              <span className="muted">演练</span>
+                              <span className="muted">{t("scripts.editor.dryRunLabel")}</span>
                             </label>
                             <Button
                               size="sm"
                               variant="primary"
                               disabled={evalRunning || !debugDevice}
-                              title="试跑当前选中的代码片段（无选区则试跑光标所在行），快捷键 Cmd/Ctrl+Enter"
+                              title={t("scripts.editor.runSnippetTitle")}
                               onClick={() => void handleRunSnippet()}
                             >
                               <Zap size={12} />
                               {evalRunning
-                                ? "试跑中…"
+                                ? t("scripts.editor.evalRunning")
                                 : hasSelection
-                                  ? "试跑选中片段 (⌘↵)"
-                                  : "试跑当前行 (⌘↵)"}
+                                  ? t("scripts.editor.evalSelection")
+                                  : t("scripts.editor.evalCurrentLine")}
                             </Button>
                             {evalResult && (
                               <Button
@@ -860,14 +916,17 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                                 variant="ghost"
                                 onClick={() => setConsoleOpen((v) => !v)}
                               >
-                                <Terminal size={12} /> {consoleOpen ? "收起输出" : "查看输出"}
+                                <Terminal size={12} />{" "}
+                                {consoleOpen
+                                  ? t("scripts.editor.hideOutput")
+                                  : t("scripts.editor.showOutput")}
                               </Button>
                             )}
                           </>
                         )}
                         {!splitDebug && (
                           <span className="muted" style={{ fontSize: 11.5 }}>
-                            支持语法高亮、行号、折叠、Tab 缩进与 Ctrl/Cmd+F 查找
+                            {t("scripts.editor.editorHint")}
                           </span>
                         )}
                       </div>
@@ -889,7 +948,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                           onChange={(next) => onUpdateFileContent(activeFile.path, next)}
                           language={activeFileLang}
                           fillHeight
-                          ariaLabel={`脚本源码 (${activeFile.path})`}
+                          ariaLabel={t("scripts.editor.sourceAria", { path: activeFile.path })}
                           onRunSnippetShortcut={() => void handleRunSnippet()}
                           onSelectionChange={setHasSelection}
                         />
@@ -899,13 +958,18 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                 </div>
 
                 {consoleOpen && evalResult && (
-                  <div className="pl-editor-snippet-console" aria-label="代码片段试跑输出">
+                  <div
+                    className="pl-editor-snippet-console"
+                    aria-label={t("scripts.editor.consoleAria")}
+                  >
                     <div className="pl-between" style={{ gap: 8 }}>
                       <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
                         <Terminal size={13} />
-                        <strong style={{ fontSize: 12 }}>片段试跑输出</strong>
+                        <strong style={{ fontSize: 12 }}>{t("scripts.editor.consoleTitle")}</strong>
                         <Badge tone={evalResult.ok ? "success" : "danger"}>
-                          {evalResult.ok ? "成功" : "失败"}
+                          {evalResult.ok
+                            ? t("scripts.editor.evalSuccess")
+                            : t("scripts.editor.evalFail")}
                         </Badge>
                         <span className="muted mono" style={{ fontSize: 11.5 }}>
                           {evalResult.durationMs}ms
@@ -968,24 +1032,32 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
               </div>
 
               {splitDebug && (
-                <aside className="pl-editor-device-pane" aria-label="分屏真机投屏联调">
+                <aside
+                  className="pl-editor-device-pane"
+                  aria-label={t("scripts.editor.devicePaneAria")}
+                >
                   <div className="pl-between" style={{ gap: 8 }}>
                     <div className="pl-row" style={{ gap: 6, minWidth: 0, flex: 1 }}>
-                      <strong style={{ fontSize: 12.5, flexShrink: 0 }}>联调设备</strong>
+                      <strong style={{ fontSize: 12.5, flexShrink: 0 }}>
+                        {t("scripts.editor.debugDevice")}
+                      </strong>
                       <select
                         className="pl-select"
                         style={{ height: 28, fontSize: 12, flex: 1, minWidth: 120 }}
                         value={debugDevice?.deviceId ?? ""}
                         onChange={(e) => setDebugDeviceId(e.target.value)}
-                        aria-label="选择联调设备"
+                        aria-label={t("scripts.editor.selectDebugDeviceAria")}
                       >
                         {devices.length === 0 ? (
-                          <option value="">暂无已连接设备</option>
+                          <option value="">{t("scripts.editor.noConnectedDevice")}</option>
                         ) : (
                           devices.map((d) => (
                             <option key={d.deviceId} value={d.deviceId}>
                               {d.name} ({d.platform} ·{" "}
-                              {d.connectionStatus === "online" ? "在线" : "离线"})
+                              {d.connectionStatus === "online"
+                                ? t("scripts.editor.deviceOnline")
+                                : t("scripts.editor.deviceOffline")}
+                              )
                             </option>
                           ))
                         )}
@@ -1010,7 +1082,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                       className="muted"
                       style={{ fontSize: 12, padding: 16, textAlign: "center" }}
                     >
-                      暂无可用设备，请先在「设备工作台」连接 Android 或 iOS 设备。
+                      {t("scripts.editor.noDevicePlaceholder")}
                     </div>
                   )}
                 </aside>
@@ -1023,7 +1095,8 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
               <div className="pl-grid pl-grid-2">
                 <label className="pl-field">
                   <span className="pl-label">
-                    脚本 ID{editingExisting ? "（编辑时锁定，避免误拆为新脚本）" : ""}
+                    {t("scripts.editor.fieldScriptId")}
+                    {editingExisting ? t("scripts.editor.fieldScriptIdLocked") : ""}
                   </span>
                   <input
                     className="pl-input mono"
@@ -1036,7 +1109,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                   />
                 </label>
                 <label className="pl-field">
-                  <span className="pl-label">显示名称</span>
+                  <span className="pl-label">{t("scripts.editor.fieldDisplayName")}</span>
                   <input
                     className="pl-input"
                     value={scriptName}
@@ -1044,7 +1117,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                   />
                 </label>
                 <label className="pl-field">
-                  <span className="pl-label">脚本语言（主入口后缀）</span>
+                  <span className="pl-label">{t("scripts.editor.fieldLanguage")}</span>
                   <select
                     className="pl-select"
                     value={scriptLang}
@@ -1055,7 +1128,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                   </select>
                 </label>
                 <label className="pl-field">
-                  <span className="pl-label">版本号</span>
+                  <span className="pl-label">{t("scripts.editor.fieldVersion")}</span>
                   <div className="pl-row" style={{ gap: 6, flexWrap: "nowrap" }}>
                     <input
                       className="pl-input mono"
@@ -1065,7 +1138,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                     />
                     <Button
                       size="sm"
-                      title="递增补丁版本号，保留旧版本可回滚"
+                      title={t("scripts.editor.bumpVersionTitle")}
                       onClick={onBumpVersion}
                     >
                       +0.0.1
@@ -1073,7 +1146,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                   </div>
                 </label>
                 <label className="pl-field">
-                  <span className="pl-label">超时时间 (ms)</span>
+                  <span className="pl-label">{t("scripts.editor.fieldTimeout")}</span>
                   <input
                     type="number"
                     min={1000}
@@ -1085,29 +1158,29 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                   />
                 </label>
                 <label className="pl-field">
-                  <span className="pl-label">执行模式</span>
+                  <span className="pl-label">{t("scripts.editor.fieldTriggerMode")}</span>
                   <select
                     className="pl-select"
                     value={triggerMode}
                     onChange={(e) => onTriggerModeChange(e.target.value as ScriptTriggerModeItem)}
                   >
-                    <option value="manual">仅手动执行</option>
-                    <option value="queue">每日定时队列</option>
-                    <option value="cooldown">自动冷却巡检</option>
-                    <option value="hybrid">队列 + 自动冷却</option>
+                    <option value="manual">{t("scripts.editor.triggerManual")}</option>
+                    <option value="queue">{t("scripts.editor.triggerQueue")}</option>
+                    <option value="cooldown">{t("scripts.editor.triggerCooldown")}</option>
+                    <option value="hybrid">{t("scripts.editor.triggerHybrid")}</option>
                   </select>
                 </label>
                 <label className="pl-field">
-                  <span className="pl-label">作者标识</span>
+                  <span className="pl-label">{t("scripts.editor.fieldAuthor")}</span>
                   <input
                     className="pl-input mono"
-                    placeholder="例如: alice"
+                    placeholder={t("scripts.editor.placeholderAuthor")}
                     value={author}
                     onChange={(e) => onAuthorChange(e.target.value)}
                   />
                 </label>
                 <label className="pl-field">
-                  <span className="pl-label">作者主页链接（可选）</span>
+                  <span className="pl-label">{t("scripts.editor.fieldAuthorUrl")}</span>
                   <input
                     type="url"
                     className="pl-input mono"
@@ -1117,7 +1190,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                   />
                 </label>
                 <label className="pl-field">
-                  <span className="pl-label">源码 / 项目链接（可选）</span>
+                  <span className="pl-label">{t("scripts.editor.fieldRepository")}</span>
                   <input
                     type="url"
                     className="pl-input mono"
@@ -1127,28 +1200,28 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                   />
                 </label>
                 <label className="pl-field">
-                  <span className="pl-label">所属 App（可选分组名）</span>
+                  <span className="pl-label">{t("scripts.editor.fieldTargetApp")}</span>
                   <input
                     className="pl-input"
-                    placeholder="例如: 示例应用"
+                    placeholder={t("scripts.editor.placeholderTargetApp")}
                     value={targetAppName}
                     onChange={(e) => onTargetAppNameChange(e.target.value)}
                   />
                 </label>
                 <label className="pl-field">
-                  <span className="pl-label">Android 包名（可选）</span>
+                  <span className="pl-label">{t("scripts.editor.fieldAndroidPkg")}</span>
                   <input
                     className="pl-input mono"
-                    placeholder="例如: com.example.app"
+                    placeholder={t("scripts.editor.placeholderAndroidPkg")}
                     value={targetAppPkg}
                     onChange={(e) => onTargetAppPkgChange(e.target.value)}
                   />
                 </label>
                 <label className="pl-field">
-                  <span className="pl-label">iOS Bundle ID（可选）</span>
+                  <span className="pl-label">{t("scripts.editor.fieldIosBundleId")}</span>
                   <input
                     className="pl-input mono"
-                    placeholder="例如: com.example.ios"
+                    placeholder={t("scripts.editor.placeholderIosBundleId")}
                     value={targetAppIosBundleId}
                     onChange={(e) => onTargetAppIosBundleIdChange(e.target.value)}
                   />
@@ -1156,17 +1229,17 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
               </div>
 
               <label className="pl-field">
-                <span className="pl-label">脚本描述（可选）</span>
+                <span className="pl-label">{t("scripts.editor.fieldDescription")}</span>
                 <input
                   className="pl-input"
-                  placeholder="简述脚本用途与注意事项"
+                  placeholder={t("scripts.editor.placeholderDescription")}
                   value={description}
                   onChange={(e) => onDescriptionChange(e.target.value)}
                 />
               </label>
 
               <div className="pl-field">
-                <span className="pl-label">支持运行平台（全不选 = 不限平台）</span>
+                <span className="pl-label">{t("scripts.editor.fieldPlatforms")}</span>
                 <div className="pl-row">
                   {(["android", "ios"] as const).map((plat) => (
                     <label key={plat} className="pl-row" style={{ cursor: "pointer" }}>
@@ -1189,14 +1262,16 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
 
               <div className="pl-field">
                 <div className="pl-between">
-                  <span className="pl-label">权限白名单（已选 {permissions.length} 项）</span>
+                  <span className="pl-label">
+                    {t("scripts.editor.fieldPermissions", { count: permissions.length })}
+                  </span>
                   <div className="pl-row" style={{ gap: 6 }}>
                     <Button
                       size="sm"
                       variant="ghost"
                       onClick={() => onPermissionsChange(["device.read", "ocr.read"])}
                     >
-                      最小只读
+                      {t("scripts.editor.presetReadonly")}
                     </Button>
                     <Button
                       size="sm"
@@ -1205,7 +1280,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                         onPermissionsChange(["device.read", "ocr.read", "device.input", "kv.rw"])
                       }
                     >
-                      常规自动化
+                      {t("scripts.editor.presetStandard")}
                     </Button>
                   </div>
                 </div>
@@ -1261,21 +1336,21 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
           )}
 
           {activeTab === "params" && (
-            <section className="pl-editor-code-pane" aria-label="运行参数 Schema 编辑器">
+            <section className="pl-editor-code-pane" aria-label={t("scripts.editor.paramsAria")}>
               <div className="pl-between">
                 <div>
-                  <strong style={{ fontSize: 13 }}>运行参数 Schema (JSON Schema)</strong>
+                  <strong style={{ fontSize: 13 }}>{t("scripts.editor.paramsTitle")}</strong>
                   <div className="muted" style={{ fontSize: 12 }}>
-                    留空表示无参数；配置后运行脚本时将自动渲染参数表单并支持记住上次填写值。
+                    {t("scripts.editor.paramsHint")}
                   </div>
                 </div>
                 <div className="pl-row" style={{ gap: 6 }}>
                   <Button size="sm" onClick={onFormatParamsJson}>
-                    <Sparkles size={13} /> 格式化 JSON
+                    <Sparkles size={13} /> {t("scripts.editor.formatJson")}
                   </Button>
                   {paramsJson.trim() && (
                     <Button size="sm" variant="ghost" onClick={() => onParamsJsonChange("")}>
-                      清空
+                      {t("scripts.editor.clearParams")}
                     </Button>
                   )}
                 </div>
@@ -1295,7 +1370,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                   onChange={onParamsJsonChange}
                   language="json"
                   fillHeight
-                  ariaLabel="运行参数 Schema (JSON)"
+                  ariaLabel={t("scripts.editor.paramsCodeAria")}
                 />
               </Suspense>
             </section>
@@ -1305,23 +1380,30 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
         {/* 底部固定操作栏 */}
         <footer className="pl-editor-footer">
           <span className="muted" style={{ fontSize: 12 }}>
-            共 {files.length} 个源码文件
-            {visibleAssets.length > 0 ? ` · ${visibleAssets.length} 个静态资源` : ""}
-            {` · 已选 ${permissions.length} 项权限`}
+            {t("scripts.editor.footerFiles", { count: files.length })}
+            {visibleAssets.length > 0
+              ? t("scripts.editor.footerAssets", { count: visibleAssets.length })
+              : ""}
+            {t("scripts.editor.footerPermissions", { count: permissions.length })}
           </span>
           <div className="pl-row" style={{ gap: 8 }}>
             <Button disabled={saving} onClick={requestClose}>
-              取消
+              {t("common.cancel")}
             </Button>
             <Button
               disabled={saving || !canDryRun}
-              title={!canDryRun ? "请先添加至少一台设备" : "保存并在兼容设备上执行演练"}
+              title={
+                !canDryRun
+                  ? t("scripts.editor.dryRunNoDeviceTitle")
+                  : t("scripts.editor.saveAndDryRunTitle")
+              }
               onClick={() => onSave({ dryRun: true })}
             >
-              <Play size={13} /> {saving ? "处理中..." : "保存并演练"}
+              <Play size={13} />{" "}
+              {saving ? t("scripts.editor.processing") : t("scripts.editor.saveAndDryRun")}
             </Button>
             <Button variant="primary" disabled={saving} onClick={() => onSave()}>
-              {saving ? "编译中..." : "编译并保存"}
+              {saving ? t("scripts.editor.compiling") : t("scripts.editor.compileAndSave")}
             </Button>
           </div>
         </footer>
@@ -1329,10 +1411,10 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
 
       <ConfirmDialog
         open={confirmDiscardOpen}
-        title="放弃未保存的修改？"
-        message="当前脚本存在尚未保存的更改，关闭后这些修改将会丢失。"
+        title={t("scripts.editor.discardTitle")}
+        message={t("scripts.editor.discardMessage")}
         danger
-        confirmLabel="确认放弃"
+        confirmLabel={t("scripts.editor.discardConfirm")}
         onConfirm={() => {
           setConfirmDiscardOpen(false);
           onClose();

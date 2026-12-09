@@ -1,5 +1,6 @@
 import { GripVertical, X } from "lucide-react";
 import { useState } from "react";
+import { useI18n } from "../../lib/i18n/index.js";
 
 export interface SortableChipItem {
   id: string;
@@ -16,14 +17,11 @@ export interface SortableChipsProps {
 /**
  * 支持直接拖拽（及方向键微调）的步骤顺序标签组，替代繁琐的上下箭头按钮。
  */
-export function SortableChips({
-  items,
-  onReorder,
-  onRemove,
-  hint = "拖拽标签可调整执行顺序",
-}: SortableChipsProps) {
+export function SortableChips({ items, onReorder, onRemove, hint }: SortableChipsProps) {
+  const { t } = useI18n();
   const [draggingIdx, setDraggingIdx] = useState<number | null>(null);
   const [overIdx, setOverIdx] = useState<number | null>(null);
+  const resolvedHint = hint === undefined ? t("ui.sortableHint") : hint;
 
   if (items.length === 0) return null;
 
@@ -42,7 +40,7 @@ export function SortableChips({
               className="pl-sortable-chip"
               data-dragging={isDragging || undefined}
               data-drop={isDropBefore ? "before" : isDropAfter ? "after" : undefined}
-              title={items.length > 1 ? "拖拽调整顺序，或按左右方向键移动" : item.label}
+              title={items.length > 1 ? t("ui.sortableTitle") : item.label}
               onKeyDown={(e) => {
                 if (e.key === "ArrowLeft" && idx > 0) {
                   e.preventDefault();
@@ -94,7 +92,7 @@ export function SortableChips({
                     e.stopPropagation();
                     onRemove(item.id);
                   }}
-                  aria-label={`移除 ${item.label}`}
+                  aria-label={t("ui.sortableRemove", { label: item.label })}
                 >
                   <X size={11} />
                 </button>
@@ -103,9 +101,9 @@ export function SortableChips({
           );
         })}
       </div>
-      {items.length > 1 && hint && (
+      {items.length > 1 && resolvedHint && (
         <span className="muted" style={{ fontSize: 11.5 }}>
-          {hint}
+          {resolvedHint}
         </span>
       )}
     </div>

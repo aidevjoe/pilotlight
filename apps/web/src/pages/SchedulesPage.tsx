@@ -23,6 +23,7 @@ import {
   api,
 } from "../lib/api/client.js";
 import type { FleetDeviceItem } from "../lib/api/types.js";
+import { type TranslateFn, useI18n } from "../lib/i18n/index.js";
 import { formatPatrolState, formatPlatform } from "../lib/labels.js";
 import { useAppStore } from "../lib/store.js";
 
@@ -34,6 +35,7 @@ function formatPlatformTag(platforms?: ScriptPlatformItem[]): string {
 function makeDefaultDraft(
   devices: FleetDeviceItem[],
   availableTargetOptions: Array<{ id: string; label: string }>,
+  defaultLabel: string,
   preset?: { steps?: string[]; deviceId?: string; deviceIds?: string[] },
 ): ScheduleWindow {
   const defaultDevices =
@@ -44,7 +46,7 @@ function makeDefaultDraft(
         : devices.filter((d) => d.enabled).map((d) => d.deviceId);
   return {
     id: `win-${Date.now().toString(36)}`,
-    label: "每日自动任务",
+    label: defaultLabel,
     enabled: true,
     time: "09:00",
     jitter: {
@@ -73,19 +75,24 @@ function makeDefaultDraft(
   };
 }
 
-function formatRemaining(nextRunAt?: number): string {
-  if (!nextRunAt || nextRunAt <= 0) return "已就绪";
+function formatRemaining(
+  nextRunAt: number | undefined,
+  formatTime: (value?: string | number | Date | null) => string,
+  t: TranslateFn,
+): string {
+  if (!nextRunAt || nextRunAt <= 0) return t("schedules.remaining.ready");
   const diffSec = Math.round((nextRunAt - Date.now()) / 1000);
-  if (diffSec <= 0) return "已到期（待巡检）";
-  const timeStr = new Date(nextRunAt).toLocaleTimeString("zh-CN", { hour12: false });
-  if (diffSec < 60) return `还剩 ${diffSec}s (${timeStr})`;
+  if (diffSec <= 0) return t("schedules.remaining.due");
+  const timeStr = formatTime(nextRunAt);
+  if (diffSec < 60) return t("schedules.remaining.sec", { sec: diffSec, time: timeStr });
   const mins = Math.round(diffSec / 60);
-  if (mins < 60) return `还剩 ${mins} 分钟 (${timeStr})`;
+  if (mins < 60) return t("schedules.remaining.min", { mins, time: timeStr });
   const hours = (mins / 60).toFixed(1);
-  return `还剩 ${hours} 小时 (${timeStr})`;
+  return t("schedules.remaining.hour", { hours, time: timeStr });
 }
 
 export function SchedulesPage() {
+  const { t, formatDateTime, formatTime } = useI18n();
   const {
     devices,
     activeDeviceId,
@@ -124,11 +131,11 @@ export function SchedulesPage() {
       setPatrols(patRes.items);
       setScripts(sRes.items);
     } catch (err) {
-      pushToast("加载定时计划失败", { tone: "danger", detail: String(err) });
+      pushToast(t("schedules.loadFailed"), { tone: "danger", detail: String(err) });
     } finally {
       setLoading(false);
     }
-  }, [pushToast]);
+  }, [pushToast, t]);
 
   useEffect(() => {
     void load();
@@ -171,12 +178,17 @@ export function SchedulesPage() {
   // 接收来自「自动化」页批量勾选栏传入的「存为定时计划」草稿
   useEffect(() => {
     if (!scheduleDraftSteps || loading) return;
-    const next = makeDefaultDraft(devices, availableTargetOptions, scheduleDraftSteps);
+    const next = makeDefaultDraft(
+      devices,
+      availableTargetOptions,
+      t("schedules.defaultLabel"),
+      scheduleDraftSteps,
+    );
     setEditingWindow(false);
     setDraft(next);
     setModalOpen(true);
     clearScheduleDraftSteps();
-  }, [scheduleDraftSteps, loading, devices, availableTargetOptions, clearScheduleDraftSteps]);
+  }, [scheduleDraftSteps, loading, devices, availableTargetOptions, clearScheduleDraftSteps, t]);
 
   const targetOptionMap = useMemo(
     () => new Map(availableTargetOptions.map((opt) => [opt.id, opt])),
@@ -208,7 +220,7 @@ export function SchedulesPage() {
   }, [draft?.steps, draft?.taskKinds, targetOptionMap]);
 
   const openNew = () => {
-    const next = makeDefaultDraft(devices, availableTargetOptions, {
+    const next = makeDefaultDraft(devices, availableTargetOptions, t("schedules.defaultLabel"), {
       deviceId: activeDeviceId || undefined,
     });
     setEditingWindow(false);
@@ -270,16 +282,16 @@ export function SchedulesPage() {
   const saveWindow = async () => {
     if (!draft) return;
     if (devices.length > 0 && draft.devices.length === 0) {
-      pushToast("请至少选择一台执行设备", { tone: "danger" });
+      pushToast(t("schedules.errNoDevice"), { tone: "danger" });
       return;
     }
     if (draft.steps.length === 0) {
-      pushToast("请至少选择一个执行脚本", { tone: "danger" });
+      pushToast(t("schedules.errNoSteps"), { tone: "danger" });
       return;
     }
     const cleanTime = draft.time.trim();
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(cleanTime)) {
-      pushToast("执行时间格式需为 HH:MM（如 09:00）", { tone: "danger" });
+      pushToast(t("schedules.errTimeFormat"), { tone: "danger" });
       return;
     }
     try {
@@ -290,11 +302,11 @@ export function SchedulesPage() {
         time: cleanTime,
       };
       await api.saveSchedule(win);
-      pushToast("定时计划已保存", { tone: "success" });
+      pushToast(t("schedules.savedToast"), { tone: "success" });
       setModalOpen(false);
       await load();
     } catch (err) {
-      pushToast("保存失败", { tone: "danger", detail: String(err) });
+      pushToast(t("schedules.saveFailed"), { tone: "danger", detail: String(err) });
     }
   };
 
@@ -306,10 +318,15 @@ export function SchedulesPage() {
   const toggleWindowEnabled = async (w: ScheduleWindow, next: boolean) => {
     try {
       await api.saveSchedule({ ...w, enabled: next });
-      pushToast(next ? `已启用计划「${w.label}」` : `已停用计划「${w.label}」`, { tone: "info" });
+      pushToast(
+        next
+          ? t("schedules.enabledToast", { label: w.label })
+          : t("schedules.disabledToast", { label: w.label }),
+        { tone: "info" },
+      );
       await load();
     } catch (err) {
-      pushToast("更新计划状态失败", { tone: "danger", detail: String(err) });
+      pushToast(t("schedules.toggleFailed"), { tone: "danger", detail: String(err) });
     }
   };
 
@@ -318,11 +335,11 @@ export function SchedulesPage() {
   return (
     <>
       <PageHeader
-        title="定时计划与冷却任务"
-        subtitle="配置每日定时队列，追踪自动冷却脚本的下次执行时间"
+        title={t("schedules.title")}
+        subtitle={t("schedules.subtitle")}
         actions={
           <Button variant="primary" onClick={openNew}>
-            <Plus size={14} /> 新建定时计划
+            <Plus size={14} /> {t("schedules.newBtn")}
           </Button>
         }
       />
@@ -335,15 +352,12 @@ export function SchedulesPage() {
         <Card
           title={
             <span className="pl-row">
-              <CalendarClock size={16} /> 每日定时计划 ({windows.length})
+              <CalendarClock size={16} /> {t("schedules.dailyCardTitle", { count: windows.length })}
             </span>
           }
         >
           {windows.length === 0 ? (
-            <EmptyState
-              title="暂无定时计划"
-              detail="点击右上角「新建定时计划」，或在「自动化」页勾选脚本后点击「存为定时计划」。"
-            />
+            <EmptyState title={t("schedules.emptyTitle")} detail={t("schedules.emptyDetail")} />
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               {windows.map((w) => {
@@ -363,18 +377,20 @@ export function SchedulesPage() {
                       <div className="pl-row" style={{ flexWrap: "wrap" }}>
                         <strong>{w.label}</strong>
                         <Badge tone="amber">{w.time}</Badge>
-                        {!w.enabled && <Badge tone="warn">已停用</Badge>}
+                        {!w.enabled && <Badge tone="warn">{t("schedules.disabledBadge")}</Badge>}
                       </div>
                       <div className="pl-row">
                         <ToggleSwitch
                           checked={w.enabled}
                           ariaLabel={
-                            w.enabled ? `停用定时计划 ${w.label}` : `启用定时计划 ${w.label}`
+                            w.enabled
+                              ? t("schedules.disableAria", { label: w.label })
+                              : t("schedules.enableAria", { label: w.label })
                           }
                           onChange={(next) => void toggleWindowEnabled(w, next)}
                         />
                         <Button size="sm" onClick={() => openEdit(w)}>
-                          <Edit3 size={12} /> 编辑
+                          <Edit3 size={12} /> {t("common.edit")}
                         </Button>
                         <Button
                           size="sm"
@@ -389,32 +405,46 @@ export function SchedulesPage() {
                                 } | null;
                                 const count = payload?.items?.length ?? (payload?.item ? 1 : 0);
                                 if (count > 1) {
-                                  pushToast(`已同时在 ${count} 台设备触发「${w.label}」`, {
-                                    tone: "success",
-                                    detail:
-                                      payload?.errors && payload.errors.length > 0
-                                        ? `${payload.errors.length} 台跳过: ${payload.errors.map((e) => e.deviceId).join("、")}`
-                                        : undefined,
-                                  });
+                                  pushToast(
+                                    t("schedules.triggeredMultiToast", {
+                                      count,
+                                      label: w.label,
+                                    }),
+                                    {
+                                      tone: "success",
+                                      detail:
+                                        payload?.errors && payload.errors.length > 0
+                                          ? t("schedules.triggeredSkippedDetail", {
+                                              count: payload.errors.length,
+                                              devices: payload.errors
+                                                .map((e) => e.deviceId)
+                                                .join(", "),
+                                            })
+                                          : undefined,
+                                    },
+                                  );
                                 } else {
                                   notifyRunStarted(
-                                    `已立即执行「${w.label}」`,
+                                    t("schedules.triggeredNowToast", { label: w.label }),
                                     payload?.item?.runId,
                                   );
                                 }
                                 return refreshStatus();
                               })
                               .catch((e) =>
-                                pushToast("触发失败", { tone: "danger", detail: String(e) }),
+                                pushToast(t("schedules.triggerFailed"), {
+                                  tone: "danger",
+                                  detail: String(e),
+                                }),
                               )
                           }
                         >
-                          <Play size={12} /> 立即执行
+                          <Play size={12} /> {t("schedules.runNow")}
                         </Button>
                         <Button
                           size="sm"
                           variant="danger"
-                          aria-label="删除定时计划"
+                          aria-label={t("schedules.deleteAria")}
                           onClick={() => setConfirmDeleteWindow(w)}
                         >
                           <Trash2 size={12} />
@@ -422,30 +452,37 @@ export function SchedulesPage() {
                       </div>
                     </div>
                     <div className="muted" style={{ fontSize: 12.5, marginTop: 6 }}>
-                      任务：{w.steps.map((s) => targetLabelMap.get(s) ?? s).join(" → ") || "无"}
+                      {t("schedules.tasksPrefix")}
+                      {w.steps.map((s) => targetLabelMap.get(s) ?? s).join(" → ") ||
+                        t("common.none")}
                     </div>
                     <div
                       className="pl-between muted"
                       style={{ fontSize: 11.5, marginTop: 4, gap: 8 }}
                     >
                       <span>
-                        设备：
+                        {t("schedules.devicesPrefix")}
                         {w.devices.length > 0
-                          ? w.devices.map((id) => deviceNameMap.get(id) ?? id).join("、")
-                          : "全部启用设备"}
-                        {w.jitter.enabled ? " · 防撞随机抖动" : " · 固定准点触发"}
+                          ? w.devices.map((id) => deviceNameMap.get(id) ?? id).join(", ")
+                          : t("schedules.allEnabledDevices")}
+                        {" · "}
+                        {w.jitter.enabled
+                          ? t("schedules.jitterEnabledTag")
+                          : t("schedules.jitterOffTag")}
                       </span>
                       {w.enabled && perDev.length > 0 && (
                         <span className="tabular">
-                          下次触发：
+                          {t("schedules.nextFirePrefix")}
                           {perDev
                             .slice(0, 2)
                             .map(
                               (pd) =>
-                                `${perDev.length > 1 ? `${deviceNameMap.get(pd.deviceId) ?? pd.deviceId} ` : ""}${new Date(pd.nextFireAt).toLocaleString("zh-CN", { hour12: false })}`,
+                                `${perDev.length > 1 ? `${deviceNameMap.get(pd.deviceId) ?? pd.deviceId} ` : ""}${formatDateTime(pd.nextFireAt)}`,
                             )
                             .join(" / ")}
-                          {perDev.length > 2 ? ` 等 ${perDev.length} 台` : ""}
+                          {perDev.length > 2
+                            ? t("schedules.moreDevicesSuffix", { count: perDev.length })
+                            : ""}
                         </span>
                       )}
                     </div>
@@ -458,7 +495,7 @@ export function SchedulesPage() {
       )}
 
       <Card
-        title="自动冷却与周期复跑任务"
+        title={t("schedules.patrolCardTitle")}
         action={
           devices[0] ? (
             <Button
@@ -470,28 +507,32 @@ export function SchedulesPage() {
                 setConfirmResetTarget({ deviceId: targetId, label: devLabel });
               }}
             >
-              <RotateCcw size={13} /> 重置「
-              {deviceNameMap.get(activeDeviceId || devices[0]?.deviceId || "") ?? "设备"}」冷却
+              <RotateCcw size={13} />{" "}
+              {t("schedules.resetDeviceCooldown", {
+                device:
+                  deviceNameMap.get(activeDeviceId || devices[0]?.deviceId || "") ??
+                  t("schedules.defaultDeviceLabel"),
+              })}
             </Button>
           ) : undefined
         }
       >
         {visiblePatrols.length === 0 ? (
           <EmptyState
-            title="暂无冷却中的任务"
-            detail="支持动态冷却的脚本运行完成后，会自动记录倒计时并按点唤醒复跑。"
+            title={t("schedules.patrolEmptyTitle")}
+            detail={t("schedules.patrolEmptyDetail")}
           />
         ) : (
           <div className="pl-table-wrap">
             <table className="pl-table">
               <thead>
                 <tr>
-                  <th>设备</th>
-                  <th>任务名称</th>
-                  <th>状态</th>
-                  <th>状态说明</th>
-                  <th>下次执行</th>
-                  <th>操作</th>
+                  <th>{t("schedules.colDevice")}</th>
+                  <th>{t("schedules.colTaskName")}</th>
+                  <th>{t("schedules.colStatus")}</th>
+                  <th>{t("schedules.colStatusNote")}</th>
+                  <th>{t("schedules.colNextRun")}</th>
+                  <th>{t("schedules.colActions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -513,7 +554,9 @@ export function SchedulesPage() {
                         <Badge tone={st.tone}>{st.label}</Badge>
                       </td>
                       <td>{p.reason}</td>
-                      <td className="tabular muted">{formatRemaining(p.nextRunAt)}</td>
+                      <td className="tabular muted">
+                        {formatRemaining(p.nextRunAt, formatTime, t)}
+                      </td>
                       <td>
                         <div className="pl-row">
                           <Button
@@ -524,18 +567,23 @@ export function SchedulesPage() {
                                 .startPatrol({ deviceId: p.deviceId, activityIds: [p.activityId] })
                                 .then((res) => {
                                   notifyRunStarted(
-                                    `已触发复跑 ${displayName ?? p.activityId}`,
+                                    t("schedules.rerunTriggeredToast", {
+                                      label: displayName ?? p.activityId,
+                                    }),
                                     res.item?.runId,
                                     deviceNameMap.get(p.deviceId) ?? p.deviceId,
                                   );
                                   return refreshStatus();
                                 })
                                 .catch((e) =>
-                                  pushToast("复跑失败", { tone: "danger", detail: String(e) }),
+                                  pushToast(t("schedules.rerunFailed"), {
+                                    tone: "danger",
+                                    detail: String(e),
+                                  }),
                                 )
                             }
                           >
-                            <RefreshCw size={12} /> 立即执行
+                            <RefreshCw size={12} /> {t("schedules.runNow")}
                           </Button>
                           <Button
                             size="sm"
@@ -543,17 +591,23 @@ export function SchedulesPage() {
                               void api
                                 .resetPatrols(p.deviceId, p.activityId)
                                 .then(() => {
-                                  pushToast(`已重置「${displayName ?? p.activityId}」冷却状态`, {
-                                    tone: "info",
-                                  });
+                                  pushToast(
+                                    t("schedules.patrolResetToast", {
+                                      label: displayName ?? p.activityId,
+                                    }),
+                                    { tone: "info" },
+                                  );
                                   return load();
                                 })
                                 .catch((e) =>
-                                  pushToast("重置冷却失败", { tone: "danger", detail: String(e) }),
+                                  pushToast(t("schedules.patrolResetFailed"), {
+                                    tone: "danger",
+                                    detail: String(e),
+                                  }),
                                 )
                             }
                           >
-                            重置
+                            {t("schedules.resetBtn")}
                           </Button>
                         </div>
                       </td>
@@ -568,13 +622,17 @@ export function SchedulesPage() {
 
       <Modal
         open={modalOpen}
-        title={editingWindow ? `编辑定时计划 · ${draft?.label ?? ""}` : "新建定时计划"}
+        title={
+          editingWindow
+            ? t("schedules.modalEditTitle", { label: draft?.label ?? "" })
+            : t("schedules.modalNewTitle")
+        }
         onClose={() => setModalOpen(false)}
         footer={
           <>
-            <Button onClick={() => setModalOpen(false)}>取消</Button>
+            <Button onClick={() => setModalOpen(false)}>{t("common.cancel")}</Button>
             <Button variant="primary" onClick={() => void saveWindow()}>
-              保存计划
+              {t("schedules.savePlanBtn")}
             </Button>
           </>
         }
@@ -583,16 +641,16 @@ export function SchedulesPage() {
           <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
             <div className="pl-grid pl-grid-2">
               <label className="pl-field">
-                <span className="pl-label">计划名称</span>
+                <span className="pl-label">{t("schedules.fieldName")}</span>
                 <input
                   className="pl-input"
                   value={draft.label}
                   onChange={(e) => setDraft({ ...draft, label: e.target.value })}
-                  placeholder="例如：早间签到"
+                  placeholder={t("schedules.fieldNamePlaceholder")}
                 />
               </label>
               <label className="pl-field">
-                <span className="pl-label">每天执行时间 (HH:MM)</span>
+                <span className="pl-label">{t("schedules.fieldTime")}</span>
                 <input
                   type="time"
                   className="pl-input mono"
@@ -603,17 +661,17 @@ export function SchedulesPage() {
             </div>
 
             <div className="pl-between">
-              <span style={{ fontSize: 13.5, fontWeight: 500 }}>启用此定时计划</span>
+              <span style={{ fontSize: 13.5, fontWeight: 500 }}>{t("schedules.fieldEnable")}</span>
               <ToggleSwitch
                 checked={draft.enabled}
-                ariaLabel="启用此定时计划"
+                ariaLabel={t("schedules.fieldEnable")}
                 onChange={(next) => setDraft({ ...draft, enabled: next })}
               />
             </div>
 
             {devices.length > 0 && (
               <div className="pl-field">
-                <span className="pl-label">执行设备（必选，可多选）</span>
+                <span className="pl-label">{t("schedules.fieldDevices")}</span>
                 <div className="pl-row" style={{ flexWrap: "wrap" }}>
                   {devices.map((dev) => (
                     <FilterChip
@@ -629,10 +687,12 @@ export function SchedulesPage() {
             )}
 
             <div className="pl-field">
-              <span className="pl-label">选择执行的脚本任务 ({draft.steps.length})</span>
+              <span className="pl-label">
+                {t("schedules.fieldSteps", { count: draft.steps.length })}
+              </span>
               {availableTargetOptions.length === 0 ? (
                 <div className="muted" style={{ fontSize: 12.5 }}>
-                  尚未安装可用脚本，请先在「自动化」中安装脚本。
+                  {t("schedules.noInstalledScripts")}
                 </div>
               ) : (
                 <div className="pl-row" style={{ flexWrap: "wrap" }}>
@@ -664,12 +724,12 @@ export function SchedulesPage() {
             </div>
 
             <CollapsibleSection
-              title="高级调度策略"
-              subtitle="随机防撞抖动、多设备错峰、失败重试与超时"
+              title={t("schedules.advancedTitle")}
+              subtitle={t("schedules.advancedSubtitle")}
               defaultOpen={false}
             >
               <label className="pl-field">
-                <span className="pl-label">计划标识 ID</span>
+                <span className="pl-label">{t("schedules.fieldId")}</span>
                 <input
                   className="pl-input mono"
                   disabled={editingWindow}
@@ -680,7 +740,7 @@ export function SchedulesPage() {
 
               <div className="pl-grid pl-grid-3">
                 <label className="pl-field">
-                  <span className="pl-label">随机时间抖动</span>
+                  <span className="pl-label">{t("schedules.fieldJitter")}</span>
                   <select
                     className="pl-select"
                     value={draft.jitter.enabled ? draft.jitter.mode : "off"}
@@ -703,15 +763,15 @@ export function SchedulesPage() {
                       }
                     }}
                   >
-                    <option value="offset">按偏移秒数随机</option>
-                    <option value="window">按时间段随机</option>
-                    <option value="off">准点触发不随机</option>
+                    <option value="offset">{t("schedules.jitterOffset")}</option>
+                    <option value="window">{t("schedules.jitterWindow")}</option>
+                    <option value="off">{t("schedules.jitterOff")}</option>
                   </select>
                 </label>
                 {draft.jitter.enabled && draft.jitter.mode === "offset" && (
                   <>
                     <label className="pl-field">
-                      <span className="pl-label">最小偏移 (秒)</span>
+                      <span className="pl-label">{t("schedules.fieldOffsetMin")}</span>
                       <input
                         type="number"
                         className="pl-input mono"
@@ -725,7 +785,7 @@ export function SchedulesPage() {
                       />
                     </label>
                     <label className="pl-field">
-                      <span className="pl-label">最大偏移 (秒)</span>
+                      <span className="pl-label">{t("schedules.fieldOffsetMax")}</span>
                       <input
                         type="number"
                         className="pl-input mono"
@@ -743,7 +803,7 @@ export function SchedulesPage() {
                 {draft.jitter.enabled && draft.jitter.mode === "window" && (
                   <>
                     <label className="pl-field">
-                      <span className="pl-label">时间段起点</span>
+                      <span className="pl-label">{t("schedules.fieldWindowStart")}</span>
                       <input
                         type="time"
                         className="pl-input mono"
@@ -757,7 +817,7 @@ export function SchedulesPage() {
                       />
                     </label>
                     <label className="pl-field">
-                      <span className="pl-label">时间段终点</span>
+                      <span className="pl-label">{t("schedules.fieldWindowEnd")}</span>
                       <input
                         type="time"
                         className="pl-input mono"
@@ -773,7 +833,7 @@ export function SchedulesPage() {
                   </>
                 )}
                 <label className="pl-field">
-                  <span className="pl-label">多设备错峰 (秒)</span>
+                  <span className="pl-label">{t("schedules.fieldStagger")}</span>
                   <input
                     type="number"
                     className="pl-input mono"
@@ -792,7 +852,7 @@ export function SchedulesPage() {
                   />
                 </label>
                 <label className="pl-field">
-                  <span className="pl-label">设备忙碌时处理</span>
+                  <span className="pl-label">{t("schedules.fieldOverlap")}</span>
                   <select
                     className="pl-select"
                     value={draft.overlap}
@@ -803,12 +863,12 @@ export function SchedulesPage() {
                       })
                     }
                   >
-                    <option value="skip">跳过本次</option>
-                    <option value="queue">等待空闲后排队</option>
+                    <option value="skip">{t("schedules.overlapSkip")}</option>
+                    <option value="queue">{t("schedules.overlapQueue")}</option>
                   </select>
                 </label>
                 <label className="pl-field">
-                  <span className="pl-label">超时上限 (秒，0=自动)</span>
+                  <span className="pl-label">{t("schedules.fieldTimeout")}</span>
                   <input
                     type="number"
                     className="pl-input mono"
@@ -822,7 +882,7 @@ export function SchedulesPage() {
                   />
                 </label>
                 <label className="pl-field">
-                  <span className="pl-label">失败重试次数</span>
+                  <span className="pl-label">{t("schedules.fieldRetryLimit")}</span>
                   <input
                     type="number"
                     className="pl-input mono"
@@ -841,18 +901,18 @@ export function SchedulesPage() {
 
               <div className="pl-between">
                 <span style={{ fontSize: 13 }}>
-                  允许开机补跑（错过触发点后 {draft.catchupWindowSeconds} 秒内自动补发）
+                  {t("schedules.fieldCatchup", { seconds: draft.catchupWindowSeconds })}
                 </span>
                 <ToggleSwitch
                   checked={draft.catchup}
-                  ariaLabel="允许开机补跑"
+                  ariaLabel={t("schedules.fieldCatchupAria")}
                   onChange={(next) => setDraft({ ...draft, catchup: next })}
                 />
               </div>
 
               {availableTaskKinds.length > 0 && (
                 <div className="pl-field">
-                  <span className="pl-label">仅执行指定子任务类型（全不选 = 全部执行）</span>
+                  <span className="pl-label">{t("schedules.fieldTaskKinds")}</span>
                   <div className="pl-row" style={{ flexWrap: "wrap" }}>
                     {availableTaskKinds.map((tk) => (
                       <FilterChip
@@ -873,21 +933,21 @@ export function SchedulesPage() {
 
       <ConfirmDialog
         open={Boolean(confirmDeleteWindow)}
-        title={`删除定时计划「${confirmDeleteWindow?.label ?? ""}」？`}
-        message="删除后该计划将不再自动触发，此操作不可撤销。"
+        title={t("schedules.confirmDeleteTitle", { label: confirmDeleteWindow?.label ?? "" })}
+        message={t("schedules.confirmDeleteMsg")}
         danger
-        confirmLabel="确认删除"
+        confirmLabel={t("common.confirmDelete")}
         onConfirm={() => {
           const target = confirmDeleteWindow;
           if (!target) return;
           void api
             .deleteSchedule(target.id)
             .then(() => {
-              pushToast(`已删除定时计划「${target.label}」`, { tone: "info" });
+              pushToast(t("schedules.deletedToast", { label: target.label }), { tone: "info" });
               return load();
             })
             .catch((err) =>
-              pushToast("删除定时计划失败", {
+              pushToast(t("schedules.deleteFailed"), {
                 tone: "danger",
                 detail: err instanceof Error ? err.message : String(err),
               }),
@@ -898,20 +958,20 @@ export function SchedulesPage() {
 
       <ConfirmDialog
         open={Boolean(confirmResetTarget)}
-        title={`重置「${confirmResetTarget?.label ?? ""}」全部冷却任务？`}
-        message="重置后该设备上所有等待中的冷却脚本将立刻进入可调度状态。"
-        confirmLabel="确认重置"
+        title={t("schedules.confirmResetTitle", { device: confirmResetTarget?.label ?? "" })}
+        message={t("schedules.confirmResetMsg")}
+        confirmLabel={t("schedules.confirmResetBtn")}
         onConfirm={() => {
           const target = confirmResetTarget;
           if (!target) return;
           void api
             .resetPatrols(target.deviceId)
             .then(() => {
-              pushToast(`已重置「${target.label}」的冷却状态`, { tone: "info" });
+              pushToast(t("schedules.resetAllToast", { device: target.label }), { tone: "info" });
               return load();
             })
             .catch((err) =>
-              pushToast("重置冷却状态失败", {
+              pushToast(t("schedules.resetAllFailed"), {
                 tone: "danger",
                 detail: err instanceof Error ? err.message : String(err),
               }),

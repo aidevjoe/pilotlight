@@ -3,6 +3,7 @@ import { Check, Circle, Code2, Copy, Save, Sparkles, Square, Trash2, X } from "l
 import { useMemo, useState } from "react";
 import { api } from "../../lib/api/client.js";
 import type { RecordedUserGesture } from "../../lib/api/types.js";
+import { type TranslateFn, translate, useI18n } from "../../lib/i18n/index.js";
 import { Badge, Button } from "../ui/index.js";
 
 export interface RecordedStep {
@@ -42,30 +43,44 @@ function escapeJsString(s: string): string {
   return JSON.stringify(s);
 }
 
-function describeStep(step: RecordedStep): string {
+function describeStep(step: RecordedStep, t: TranslateFn): string {
   const g = step.gesture;
   switch (g.kind) {
     case "tap":
       if (step.matchedText) {
-        return `点击「${step.matchedText}」(${Math.round((g.nx ?? 0) * 100)}%, ${Math.round((g.ny ?? 0) * 100)}%)`;
+        return t("devices.recorder.stepTapMatched", {
+          text: step.matchedText,
+          x: Math.round((g.nx ?? 0) * 100),
+          y: Math.round((g.ny ?? 0) * 100),
+        });
       }
-      return `点击 (${Math.round((g.nx ?? 0) * 100)}%, ${Math.round((g.ny ?? 0) * 100)}%)`;
+      return t("devices.recorder.stepTap", {
+        x: Math.round((g.nx ?? 0) * 100),
+        y: Math.round((g.ny ?? 0) * 100),
+      });
     case "swipe":
-      return `滑动 (${Math.round((g.nx ?? 0) * 100)}%,${Math.round((g.ny ?? 0) * 100)}%) → (${Math.round((g.nx2 ?? 0) * 100)}%,${Math.round((g.ny2 ?? 0) * 100)}%) · ${g.durationMs ?? 350}ms`;
+      return t("devices.recorder.stepSwipe", {
+        x1: Math.round((g.nx ?? 0) * 100),
+        y1: Math.round((g.ny ?? 0) * 100),
+        x2: Math.round((g.nx2 ?? 0) * 100),
+        y2: Math.round((g.ny2 ?? 0) * 100),
+        ms: g.durationMs ?? 350,
+      });
     case "back":
-      return "返回上一页";
+      return t("devices.recorder.stepBack");
     case "home":
-      return "返回桌面 (Home)";
+      return t("devices.recorder.stepHome");
     case "input_text":
-      return `输入文本「${(g.text ?? "").slice(0, 24)}」`;
+      return t("devices.recorder.stepInputText", { text: (g.text ?? "").slice(0, 24) });
     default:
-      return "操作";
+      return t("devices.recorder.stepDefault");
   }
 }
 
 export function generateRecordedScriptCode(
   steps: RecordedStep[],
   opts: { scriptId: string; name: string; platform: DevicePlatform },
+  t: TranslateFn = translate,
 ): string {
   const hasCoordStep = steps.some((s) => s.gesture.kind === "tap" || s.gesture.kind === "swipe");
   const lines: string[] = [
@@ -76,7 +91,7 @@ export function generateRecordedScriptCode(
     `    id: ${escapeJsString(opts.scriptId)},`,
     `    name: ${escapeJsString(opts.name)},`,
     `    version: "0.1.0",`,
-    `    description: "通过投屏手操录制自动生成的脚本骨架，可按需补充条件判断与异常处理。",`,
+    `    description: ${escapeJsString(t("devices.recorder.codeDesc"))},`,
     `    platforms: [${escapeJsString(opts.platform)}],`,
     `    permissions: ["device.read", "device.input", "ocr.read"],`,
     "  },",
@@ -91,7 +106,7 @@ export function generateRecordedScriptCode(
   }
 
   if (steps.length === 0) {
-    lines.push("    // 在投屏画面上点击、滑动或按键后，这里会自动生成对应步骤代码");
+    lines.push(`    // ${t("devices.recorder.codeEmptyComment")}`);
   } else {
     for (let i = 0; i < steps.length; i++) {
       const step = steps[i];
@@ -104,7 +119,7 @@ export function generateRecordedScriptCode(
       if (g.kind === "tap" && g.nx !== undefined && g.ny !== undefined) {
         if (step.matchedText) {
           lines.push(
-            `    // 步骤 ${i + 1}: 优先按文本点击「${step.matchedText}」，未命中则回退坐标`,
+            `    // ${t("devices.recorder.codeStepTapMatched", { index: i + 1, text: step.matchedText })}`,
           );
           lines.push(
             `    if (!(await ctx.screen.click({ text: ${escapeJsString(step.matchedText)} }))) {`,
@@ -112,7 +127,7 @@ export function generateRecordedScriptCode(
           lines.push(`      await ctx.device.click(px(${fmtNorm(g.nx)}), py(${fmtNorm(g.ny)}));`);
           lines.push("    }");
         } else {
-          lines.push(`    // 步骤 ${i + 1}: 点击`);
+          lines.push(`    // ${t("devices.recorder.codeStepTap", { index: i + 1 })}`);
           lines.push(`    await ctx.device.click(px(${fmtNorm(g.nx)}), py(${fmtNorm(g.ny)}));`);
         }
       } else if (
@@ -123,25 +138,27 @@ export function generateRecordedScriptCode(
         g.ny2 !== undefined
       ) {
         const durSec = Math.max(0.15, Math.min(2.5, (g.durationMs ?? 350) / 1000));
-        lines.push(`    // 步骤 ${i + 1}: 滑动`);
+        lines.push(`    // ${t("devices.recorder.codeStepSwipe", { index: i + 1 })}`);
         lines.push(
           `    await ctx.device.swipe(px(${fmtNorm(g.nx)}), py(${fmtNorm(g.ny)}), px(${fmtNorm(g.nx2)}), py(${fmtNorm(g.ny2)}), ${durSec.toFixed(2)});`,
         );
       } else if (g.kind === "back") {
-        lines.push(`    // 步骤 ${i + 1}: 返回`);
+        lines.push(`    // ${t("devices.recorder.codeStepBack", { index: i + 1 })}`);
         lines.push("    await ctx.device.back();");
       } else if (g.kind === "home") {
-        lines.push(`    // 步骤 ${i + 1}: 返回桌面`);
+        lines.push(`    // ${t("devices.recorder.codeStepHome", { index: i + 1 })}`);
         lines.push("    await ctx.device.home();");
       } else if (g.kind === "input_text" && g.text) {
-        lines.push(`    // 步骤 ${i + 1}: 输入文本`);
+        lines.push(`    // ${t("devices.recorder.codeStepInput", { index: i + 1 })}`);
         lines.push(`    await ctx.device.inputText(${escapeJsString(g.text)});`);
       }
     }
   }
 
   lines.push("");
-  lines.push(`    return { status: "done", summary: "录制流程执行完成" };`);
+  lines.push(
+    `    return { status: "done", summary: ${escapeJsString(t("devices.recorder.codeSummary"))} };`,
+  );
   lines.push("  },");
   lines.push("});");
   lines.push("");
@@ -161,7 +178,8 @@ export function ScriptRecorderPanel({
   onScriptSaved,
   onNotify,
 }: ScriptRecorderPanelProps) {
-  const [scriptName, setScriptName] = useState("录制脚本");
+  const { t } = useI18n();
+  const [scriptName, setScriptName] = useState(() => t("devices.recorder.defaultScriptName"));
   const [showCode, setShowCode] = useState(false);
   const [copied, setCopied] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -177,22 +195,26 @@ export function ScriptRecorderPanel({
 
   const code = useMemo(
     () =>
-      generateRecordedScriptCode(steps, {
-        scriptId: generatedId,
-        name: scriptName.trim() || "录制脚本",
-        platform,
-      }),
-    [steps, generatedId, scriptName, platform],
+      generateRecordedScriptCode(
+        steps,
+        {
+          scriptId: generatedId,
+          name: scriptName.trim() || t("devices.recorder.defaultScriptName"),
+          platform,
+        },
+        t,
+      ),
+    [steps, generatedId, scriptName, platform, t],
   );
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(code);
       setCopied(true);
-      onNotify?.("已复制脚本骨架代码", { tone: "success" });
+      onNotify?.(t("devices.recorder.copiedToast"), { tone: "success" });
       window.setTimeout(() => setCopied(false), 1600);
     } catch {
-      onNotify?.("复制失败，请手动展开代码复制", { tone: "danger" });
+      onNotify?.(t("devices.recorder.copyFailedToast"), { tone: "danger" });
     }
   };
 
@@ -200,25 +222,25 @@ export function ScriptRecorderPanel({
     if (steps.length === 0 || saving) return;
     setSaving(true);
     try {
-      const cleanName = scriptName.trim() || "录制脚本";
+      const cleanName = scriptName.trim() || t("devices.recorder.defaultScriptName");
       const res = await api.saveScript({
         scriptId: generatedId,
         name: cleanName,
         version: "0.1.0",
-        description: `由投屏手操录制生成（共 ${steps.length} 步）`,
+        description: t("devices.recorder.savedDesc", { count: steps.length }),
         sourceCode: code,
         permissions: ["device.read", "device.input", "ocr.read"],
         platforms: [platform],
         triggerMode: "manual",
         enabled: true,
       });
-      onNotify?.(`已保存脚本「${res.item.name}」`, {
+      onNotify?.(t("devices.recorder.savedToast", { name: res.item.name }), {
         tone: "success",
-        detail: "可在自动化库中继续编辑条件判断与定时任务",
+        detail: t("devices.recorder.savedDetail"),
       });
       onScriptSaved?.(res.item.scriptId);
     } catch (err) {
-      onNotify?.("保存脚本失败", {
+      onNotify?.(t("devices.recorder.saveFailedToast"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -228,34 +250,46 @@ export function ScriptRecorderPanel({
   };
 
   return (
-    <div className="pl-recorder-panel" aria-label="手操录制面板">
+    <div className="pl-recorder-panel" aria-label={t("devices.recorder.panelAria")}>
       <div className="pl-recorder-head">
         <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
           <span className="pl-recorder-dot" data-active={recording ? "true" : undefined} />
-          <strong style={{ fontSize: 12.5 }}>{recording ? "正在录制手操步骤" : "手操录制"}</strong>
-          <Badge tone={recording ? "danger" : "neutral"}>{steps.length} 步</Badge>
+          <strong style={{ fontSize: 12.5 }}>
+            {recording ? t("devices.recorder.titleRecording") : t("devices.recorder.titleIdle")}
+          </strong>
+          <Badge tone={recording ? "danger" : "neutral"}>
+            {t("devices.recorder.stepCount", { count: steps.length })}
+          </Badge>
         </div>
         <div className="pl-row" style={{ gap: 4, flexShrink: 0 }}>
           <Button size="sm" variant={recording ? "danger" : "primary"} onClick={onToggleRecording}>
             {recording ? (
               <>
-                <Square size={11} /> 停止录制
+                <Square size={11} /> {t("devices.recorder.stopBtn")}
               </>
             ) : (
               <>
-                <Circle size={11} /> 继续录制
+                <Circle size={11} /> {t("devices.recorder.resumeBtn")}
               </>
             )}
           </Button>
           <Button
             size="sm"
             variant={smartLookup ? "primary" : "ghost"}
-            title="点击画面时顺带反查附近的 UI / OCR 文案，自动生成文本定位 + 坐标兜底代码"
+            title={t("devices.recorder.smartLookupTitle")}
             onClick={onToggleSmartLookup}
           >
-            <Sparkles size={11} /> 文案反查{smartLookup ? "开" : "关"}
+            <Sparkles size={11} />{" "}
+            {smartLookup
+              ? t("devices.recorder.smartLookupOn")
+              : t("devices.recorder.smartLookupOff")}
           </Button>
-          <Button size="sm" variant="ghost" title="收起录制面板" onClick={onClose}>
+          <Button
+            size="sm"
+            variant="ghost"
+            title={t("devices.recorder.closeTitle")}
+            onClick={onClose}
+          >
             <X size={12} />
           </Button>
         </div>
@@ -263,9 +297,7 @@ export function ScriptRecorderPanel({
 
       {steps.length === 0 ? (
         <div className="muted" style={{ fontSize: 12, lineHeight: 1.5 }}>
-          {recording
-            ? "直接在上方投屏画面点击、滑动、按返回/Home 或粘贴文本，每一步操作将自动记录。"
-            : "点击「继续录制」后在投屏上操作即可生成可编辑的 Pilotlight 脚本骨架。"}
+          {recording ? t("devices.recorder.emptyRecording") : t("devices.recorder.emptyIdle")}
         </div>
       ) : (
         <>
@@ -274,10 +306,10 @@ export function ScriptRecorderPanel({
               <div key={step.id} className="pl-recorder-step">
                 <span className="pl-recorder-step-idx mono tabular">{idx + 1}</span>
                 <div className="pl-recorder-step-body">
-                  <span>{describeStep(step)}</span>
+                  <span>{describeStep(step, t)}</span>
                   {step.resolving && (
                     <Badge tone="info" dot>
-                      识别文案…
+                      {t("devices.recorder.resolving")}
                     </Badge>
                   )}
                   {idx > 0 && step.delayMs >= 600 && (
@@ -289,8 +321,8 @@ export function ScriptRecorderPanel({
                 <button
                   type="button"
                   className="pl-recorder-step-del"
-                  title="删除此步骤"
-                  aria-label={`删除第 ${idx + 1} 步`}
+                  title={t("devices.recorder.deleteStepTitle")}
+                  aria-label={t("devices.recorder.deleteStepAria", { index: idx + 1 })}
                   onClick={() => onRemoveStep(step.id)}
                 >
                   <Trash2 size={11} />
@@ -305,19 +337,26 @@ export function ScriptRecorderPanel({
               style={{ flex: 1, minWidth: 110, height: 28, fontSize: 12 }}
               value={scriptName}
               onChange={(e) => setScriptName(e.target.value)}
-              placeholder="脚本名称"
-              aria-label="录制脚本名称"
+              placeholder={t("devices.recorder.scriptNamePlaceholder")}
+              aria-label={t("devices.recorder.scriptNameAria")}
             />
             <Button size="sm" onClick={() => setShowCode((v) => !v)}>
-              <Code2 size={12} /> {showCode ? "隐藏代码" : "预览代码"}
+              <Code2 size={12} />{" "}
+              {showCode ? t("devices.recorder.hideCode") : t("devices.recorder.previewCode")}
             </Button>
             <Button size="sm" onClick={() => void handleCopy()}>
-              {copied ? <Check size={12} /> : <Copy size={12} />} 复制
+              {copied ? <Check size={12} /> : <Copy size={12} />} {t("devices.recorder.copyBtn")}
             </Button>
             <Button size="sm" variant="primary" disabled={saving} onClick={() => void handleSave()}>
-              <Save size={12} /> {saving ? "保存中…" : "保存为脚本"}
+              <Save size={12} />{" "}
+              {saving ? t("devices.recorder.savingBtn") : t("devices.recorder.saveBtn")}
             </Button>
-            <Button size="sm" variant="ghost" title="清空步骤" onClick={onClearSteps}>
+            <Button
+              size="sm"
+              variant="ghost"
+              title={t("devices.recorder.clearStepsTitle")}
+              onClick={onClearSteps}
+            >
               <Trash2 size={12} />
             </Button>
           </div>

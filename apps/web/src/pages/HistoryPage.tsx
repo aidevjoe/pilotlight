@@ -17,6 +17,7 @@ import {
 } from "../components/ui/index.js";
 import { api } from "../lib/api/client.js";
 import type { RunSummaryItem } from "../lib/api/types.js";
+import { useI18n } from "../lib/i18n/index.js";
 import { formatDuration, formatRunKind, formatRunStatus } from "../lib/labels.js";
 import { useAppStore } from "../lib/store.js";
 
@@ -24,6 +25,7 @@ type DrawerTab = "overview" | "replay" | "steps" | "logs";
 
 export function HistoryPage() {
   const { devices, subTab, pushToast, notifyRunStarted, refreshStatus, navigate } = useAppStore();
+  const { t, formatDateTime } = useI18n();
 
   const [runs, setRuns] = useState<RunSummaryItem[]>([]);
   const [logs, setLogs] = useState<LogEvent[]>([]);
@@ -49,11 +51,11 @@ export function HistoryPage() {
       const res = await api.listRuns(80, deviceFilter || undefined);
       setRuns(res.items);
     } catch (err) {
-      pushToast("加载运行记录失败", { tone: "danger", detail: String(err) });
+      pushToast(t("history.loadFailed"), { tone: "danger", detail: String(err) });
     } finally {
       setLoading(false);
     }
-  }, [deviceFilter, pushToast]);
+  }, [deviceFilter, pushToast, t]);
 
   const loadLogs = useCallback(
     async (runId?: string) => {
@@ -67,10 +69,10 @@ export function HistoryPage() {
         });
         setLogs(res.items);
       } catch (err) {
-        pushToast("检索日志失败", { tone: "danger", detail: String(err) });
+        pushToast(t("history.queryLogsFailed"), { tone: "danger", detail: String(err) });
       }
     },
-    [activeRunId, grep, includeMachine, levels, pushToast],
+    [activeRunId, grep, includeMachine, levels, pushToast, t],
   );
 
   useEffect(() => {
@@ -128,9 +130,9 @@ export function HistoryPage() {
         limit: 500,
       });
       await navigator.clipboard?.writeText(text);
-      pushToast("已复制排障日志", { tone: "success" });
+      pushToast(t("history.logsCopied"), { tone: "success" });
     } catch (err) {
-      pushToast("复制排障日志失败", { tone: "danger", detail: String(err) });
+      pushToast(t("history.logsCopyFailed"), { tone: "danger", detail: String(err) });
     }
   };
 
@@ -163,7 +165,7 @@ export function HistoryPage() {
           entryId = idx >= 0 ? clean.slice(idx + 1) : undefined;
         }
         if (!scriptId) {
-          throw new Error("该运行记录缺少脚本标识，无法重新执行");
+          throw new Error(t("history.missingScriptId"));
         }
         const res = await api.runScript(scriptId, {
           deviceId: activeRun.deviceId,
@@ -181,14 +183,16 @@ export function HistoryPage() {
       setActiveRun(null);
       const isQueued = submitted?.status === "queued";
       notifyRunStarted(
-        isQueued ? `已加入队列「${activeRun.label}」` : `已重新执行「${activeRun.label}」`,
+        isQueued
+          ? t("history.requeuedToast", { label: activeRun.label })
+          : t("history.reranToast", { label: activeRun.label }),
         submitted?.runId,
         deviceNameMap.get(activeRun.deviceId) ?? activeRun.deviceId,
         { status: submitted?.status, queuePosition: submitted?.queuePosition },
       );
       await Promise.all([refreshStatus(), loadRuns()]);
     } catch (err) {
-      pushToast("重新执行失败", {
+      pushToast(t("history.rerunFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -200,15 +204,15 @@ export function HistoryPage() {
   return (
     <>
       <PageHeader
-        title="运行记录"
-        subtitle="查看任务步骤耗时、执行结果与完整运行日志"
+        title={t("history.title")}
+        subtitle={t("history.subtitle")}
         actions={
           <>
             <Button onClick={() => void loadRuns()}>
-              <RefreshCw size={14} /> 刷新
+              <RefreshCw size={14} /> {t("common.refresh")}
             </Button>
             <Button variant="danger" onClick={() => setConfirmClearOpen(true)}>
-              <Trash2 size={14} /> 清空记录
+              <Trash2 size={14} /> {t("history.clearBtn")}
             </Button>
           </>
         }
@@ -220,7 +224,7 @@ export function HistoryPage() {
             type="search"
             className="pl-input"
             style={{ flex: 1, minWidth: 180 }}
-            placeholder="搜索任务名称或设备..."
+            placeholder={t("history.searchPlaceholder")}
             value={runSearch}
             onChange={(e) => setRunSearch(e.target.value)}
           />
@@ -230,7 +234,7 @@ export function HistoryPage() {
             value={deviceFilter}
             onChange={(e) => setDeviceFilter(e.target.value)}
           >
-            <option value="">全部设备</option>
+            <option value="">{t("history.allDevices")}</option>
             {devices.map((d) => (
               <option key={d.deviceId} value={d.deviceId}>
                 {d.name}
@@ -243,32 +247,32 @@ export function HistoryPage() {
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
           >
-            <option value="all">全部状态</option>
-            <option value="queued">排队中</option>
-            <option value="success">仅成功</option>
-            <option value="failed">仅失败</option>
-            <option value="stopped">已中止</option>
+            <option value="all">{t("history.allStatuses")}</option>
+            <option value="queued">{t("history.statusQueued")}</option>
+            <option value="success">{t("history.statusSuccessOnly")}</option>
+            <option value="failed">{t("history.statusFailedOnly")}</option>
+            <option value="stopped">{t("history.statusStopped")}</option>
           </select>
         </div>
       </Card>
 
-      <Card title={`历史记录 (${filteredRuns.length})`}>
+      <Card title={t("history.cardTitle", { count: filteredRuns.length })}>
         {loading ? (
           <Skeleton rows={4} />
         ) : filteredRuns.length === 0 ? (
-          <EmptyState title="暂无符合条件的运行记录" />
+          <EmptyState title={t("history.empty")} />
         ) : (
           <div className="pl-table-wrap">
             <table className="pl-table">
               <thead>
                 <tr>
-                  <th>任务名称</th>
-                  <th>设备</th>
-                  <th>类型</th>
-                  <th>状态</th>
-                  <th>耗时</th>
-                  <th>开始时间</th>
-                  <th>操作</th>
+                  <th>{t("history.colTask")}</th>
+                  <th>{t("history.colDevice")}</th>
+                  <th>{t("history.colKind")}</th>
+                  <th>{t("history.colStatus")}</th>
+                  <th>{t("history.colDuration")}</th>
+                  <th>{t("history.colStartedAt")}</th>
+                  <th>{t("history.colActions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -302,8 +306,8 @@ export function HistoryPage() {
                             <button
                               type="button"
                               className="pl-console-mini-icon"
-                              title="查看失败现场回放（截图 + 轨迹）"
-                              aria-label="查看失败现场回放"
+                              title={t("history.viewReplayTitle")}
+                              aria-label={t("history.viewReplayAria")}
                               style={{ color: "var(--status-danger)" }}
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -317,9 +321,7 @@ export function HistoryPage() {
                         </div>
                       </td>
                       <td className="tabular muted">{formatDuration(dur)}</td>
-                      <td className="tabular muted">
-                        {new Date(r.startedAt).toLocaleString("zh-CN", { hour12: false })}
-                      </td>
+                      <td className="tabular muted">{formatDateTime(r.startedAt)}</td>
                       <td>
                         <Button
                           size="sm"
@@ -329,7 +331,7 @@ export function HistoryPage() {
                             setDrawerTab("overview");
                           }}
                         >
-                          查看详情
+                          {t("history.viewDetails")}
                         </Button>
                       </td>
                     </tr>
@@ -343,23 +345,26 @@ export function HistoryPage() {
 
       <Drawer
         open={Boolean(activeRun)}
-        title={`运行复盘 · ${activeRun?.label ?? ""}`}
+        title={t("history.drawerTitle", { label: activeRun?.label ?? "" })}
         onClose={() => setActiveRun(null)}
       >
         {activeRun && (
           <>
             <div className="pl-between" style={{ flexWrap: "wrap", gap: 8 }}>
               <SegmentedControl<DrawerTab>
-                ariaLabel="运行复盘视图"
+                ariaLabel={t("history.drawerViewAria")}
                 value={drawerTab}
                 onChange={setDrawerTab}
                 options={[
-                  { value: "overview", label: "概览" },
+                  { value: "overview", label: t("history.tabOverview") },
                   ...(activeRun.status === "failed" || activeRun.summary.hasFailureSnapshot
-                    ? [{ value: "replay" as const, label: "现场回放" }]
+                    ? [{ value: "replay" as const, label: t("history.tabReplay") }]
                     : []),
-                  { value: "steps", label: `步骤 (${activeRun.summary.steps?.length ?? 0})` },
-                  { value: "logs", label: `详细日志 (${logs.length})` },
+                  {
+                    value: "steps",
+                    label: t("history.tabSteps", { count: activeRun.summary.steps?.length ?? 0 }),
+                  },
+                  { value: "logs", label: t("history.tabLogs", { count: logs.length }) },
                 ]}
               />
               <div className="pl-row">
@@ -371,7 +376,7 @@ export function HistoryPage() {
                     navigate("devices", devId);
                   }}
                 >
-                  <Eye size={12} /> 看设备画面
+                  <Eye size={12} /> {t("history.viewDeviceScreen")}
                 </Button>
                 {canRerun && (
                   <Button
@@ -380,7 +385,7 @@ export function HistoryPage() {
                     disabled={retrying}
                     onClick={() => void handleRerun()}
                   >
-                    <Play size={12} /> {retrying ? "提交中..." : "重新执行"}
+                    <Play size={12} /> {retrying ? t("history.submitting") : t("history.rerun")}
                   </Button>
                 )}
               </div>
@@ -402,14 +407,14 @@ export function HistoryPage() {
                     <div className="pl-row" style={{ gap: 8 }}>
                       <Camera size={15} style={{ color: "var(--status-danger)", flexShrink: 0 }} />
                       <div style={{ fontSize: 12.5 }}>
-                        <strong>已自动捕获失败现场</strong>
+                        <strong>{t("history.snapshotCaptured")}</strong>
                         <span className="muted" style={{ marginLeft: 6 }}>
-                          包含失败瞬间截图与最近操作轨迹
+                          {t("history.snapshotCapturedDesc")}
                         </span>
                       </div>
                     </div>
                     <Button size="sm" variant="primary" onClick={() => setDrawerTab("replay")}>
-                      打开现场回放
+                      {t("history.openReplay")}
                     </Button>
                   </div>
                 )}
@@ -417,7 +422,7 @@ export function HistoryPage() {
                 <div className="pl-grid pl-grid-2">
                   <div style={{ padding: 10, borderRadius: 8, background: "var(--bg-elevated)" }}>
                     <div className="muted" style={{ fontSize: 12 }}>
-                      执行设备
+                      {t("history.metaDevice")}
                     </div>
                     <div style={{ fontWeight: 600, fontSize: 13 }}>
                       {deviceNameMap.get(activeRun.deviceId) ?? activeRun.deviceId}
@@ -425,13 +430,13 @@ export function HistoryPage() {
                   </div>
                   <div style={{ padding: 10, borderRadius: 8, background: "var(--bg-elevated)" }}>
                     <div className="muted" style={{ fontSize: 12 }}>
-                      触发类型
+                      {t("history.metaTriggerKind")}
                     </div>
                     <div style={{ fontSize: 13 }}>{formatRunKind(activeRun.runKind)}</div>
                   </div>
                   <div style={{ padding: 10, borderRadius: 8, background: "var(--bg-elevated)" }}>
                     <div className="muted" style={{ fontSize: 12 }}>
-                      结果 / 耗时
+                      {t("history.metaResultDuration")}
                     </div>
                     <div>
                       <Badge tone={formatRunStatus(activeRun.status).tone}>
@@ -441,25 +446,27 @@ export function HistoryPage() {
                         {activeRun.finishedAt
                           ? formatDuration(activeRun.finishedAt - activeRun.startedAt)
                           : activeRun.status === "queued"
-                            ? "排队中"
-                            : "执行中"}
+                            ? t("labels.runStatus.queued")
+                            : t("store.running")}
                       </span>
                     </div>
                   </div>
                   <div style={{ padding: 10, borderRadius: 8, background: "var(--bg-elevated)" }}>
                     <div className="muted" style={{ fontSize: 12 }}>
-                      完成 / 失败统计
+                      {t("history.metaCounts")}
                     </div>
                     <div className="tabular">
-                      成功 {activeRun.summary.completedCount ?? 0} · 失败{" "}
-                      {activeRun.summary.failedCount ?? 0}
+                      {t("history.countsValue", {
+                        completed: activeRun.summary.completedCount ?? 0,
+                        failed: activeRun.summary.failedCount ?? 0,
+                      })}
                     </div>
                   </div>
                 </div>
 
                 {activeRun.summary.reason && (
                   <div style={{ padding: 10, borderRadius: 8, background: "var(--bg-elevated)" }}>
-                    <strong>结束说明：</strong>
+                    <strong>{t("history.reasonLabel")}</strong>
                     {activeRun.summary.reason}
                   </div>
                 )}
@@ -473,7 +480,7 @@ export function HistoryPage() {
                       border: "1px solid var(--border-subtle)",
                     }}
                   >
-                    <strong>异常明细：</strong>
+                    <strong>{t("history.errorsLabel")}</strong>
                     <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
                       {activeRun.summary.errors.map((errMsg, i) => (
                         <li key={`${i}-${errMsg}`} className="mono" style={{ fontSize: 12 }}>
@@ -493,17 +500,20 @@ export function HistoryPage() {
             {drawerTab === "steps" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {!activeRun.summary.steps || activeRun.summary.steps.length === 0 ? (
-                  <EmptyState title="暂无步骤明细" detail="请切换「详细日志」查看完整执行记录。" />
+                  <EmptyState
+                    title={t("history.noStepsTitle")}
+                    detail={t("history.noStepsDetail")}
+                  />
                 ) : (
                   <div className="pl-table-wrap">
                     <table className="pl-table">
                       <thead>
                         <tr>
                           <th>#</th>
-                          <th>脚本步骤</th>
-                          <th>状态</th>
-                          <th>耗时</th>
-                          <th>备注 / 错误</th>
+                          <th>{t("history.colStep")}</th>
+                          <th>{t("history.colStatus")}</th>
+                          <th>{t("history.colDuration")}</th>
+                          <th>{t("history.colNoteError")}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -539,7 +549,7 @@ export function HistoryPage() {
                   <input
                     className="pl-input"
                     style={{ flex: 1, minWidth: 140 }}
-                    placeholder="关键字筛选..."
+                    placeholder={t("history.grepPlaceholder")}
                     value={grep}
                     onChange={(e) => setGrep(e.target.value)}
                   />
@@ -549,21 +559,21 @@ export function HistoryPage() {
                     value={levels}
                     onChange={(e) => setLevels(e.target.value)}
                   >
-                    <option value="">全部级别</option>
-                    <option value="decide,progress">判定与动作</option>
-                    <option value="error,warn">仅告警/错误</option>
-                    <option value="debug">仅调试日志</option>
+                    <option value="">{t("history.allLevels")}</option>
+                    <option value="decide,progress">{t("history.levelDecideProgress")}</option>
+                    <option value="error,warn">{t("history.levelWarnError")}</option>
+                    <option value="debug">{t("history.levelDebug")}</option>
                   </select>
                   <Button size="sm" variant="primary" onClick={() => void loadLogs()}>
-                    <Search size={13} /> 筛选
+                    <Search size={13} /> {t("history.filterBtn")}
                   </Button>
                   <Button size="sm" onClick={() => void copyDiagnosticLogs()}>
-                    <ClipboardCopy size={13} /> 复制诊断日志
+                    <ClipboardCopy size={13} /> {t("history.copyDiagLogs")}
                   </Button>
                 </div>
                 <div className="pl-row">
                   <FilterChip active={includeMachine} onClick={() => setIncludeMachine((v) => !v)}>
-                    包含界面控件树 / OCR 识别快照
+                    {t("history.includeMachine")}
                   </FilterChip>
                 </div>
 
@@ -571,8 +581,8 @@ export function HistoryPage() {
                   logs={logs}
                   showDetails={includeMachine}
                   maxHeight="64dvh"
-                  ariaLabel="历史运行详细日志"
-                  emptyText="该次运行暂无匹配日志"
+                  ariaLabel={t("history.logsAria")}
+                  emptyText={t("history.logsEmpty")}
                 />
               </>
             )}
@@ -582,19 +592,19 @@ export function HistoryPage() {
 
       <ConfirmDialog
         open={Boolean(confirmClearOpen)}
-        title="确认清空运行记录？"
-        message="将删除全部历史运行记录与决策日志，此操作不可撤销。"
+        title={t("history.confirmClearTitle")}
+        message={t("history.confirmClearMsg")}
         danger
-        confirmLabel="清空全部"
+        confirmLabel={t("history.confirmClearBtn")}
         onConfirm={() =>
           void api
             .clearRuns()
             .then(() => {
-              pushToast("运行记录已清空", { tone: "info" });
+              pushToast(t("history.clearedToast"), { tone: "info" });
               return loadRuns();
             })
             .catch((err) =>
-              pushToast("清空运行记录失败", {
+              pushToast(t("history.clearFailed"), {
                 tone: "danger",
                 detail: err instanceof Error ? err.message : String(err),
               }),

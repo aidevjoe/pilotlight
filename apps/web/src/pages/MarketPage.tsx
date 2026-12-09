@@ -21,19 +21,20 @@ import {
   Skeleton,
   ToggleSwitch,
 } from "../components/ui/index.js";
-
-const RISK_LABELS: Record<string, string> = {
-  low: "低风险",
-  medium: "中风险",
-  high: "高风险",
-};
 import {
   type MarketSearchHitItem,
   type MarketSourceItem,
   type ScriptListItem,
   api,
 } from "../lib/api/client.js";
+import { type StaticMessageKey, useI18n } from "../lib/i18n/index.js";
 import { useAppStore } from "../lib/store.js";
+
+const RISK_LABEL_KEYS: Record<string, StaticMessageKey> = {
+  low: "market.risk.low",
+  medium: "market.risk.medium",
+  high: "market.risk.high",
+};
 
 function compareSemver(a: string, b: string): number {
   const pa = a
@@ -78,6 +79,7 @@ function normalizeClientLocation(kind: "local" | "http", raw: string): string {
 }
 
 export function MarketPage() {
+  const { t } = useI18n();
   const { pushToast, navigate } = useAppStore();
   const [sources, setSources] = useState<MarketSourceItem[]>([]);
   const [hits, setHits] = useState<MarketSearchHitItem[]>([]);
@@ -114,11 +116,11 @@ export function MarketPage() {
       setHits(hRes.items);
       setInstalledScripts(scRes.items);
     } catch (err) {
-      pushToast("加载脚本市场失败", { tone: "danger", detail: String(err) });
+      pushToast(t("market.loadFailed"), { tone: "danger", detail: String(err) });
     } finally {
       setLoading(false);
     }
-  }, [debouncedQuery, maxRisk, pushToast]);
+  }, [debouncedQuery, maxRisk, pushToast, t]);
 
   const installedMap = useMemo(
     () => new Map(installedScripts.map((s) => [s.scriptId, s])),
@@ -132,7 +134,7 @@ export function MarketPage() {
   const openCreateSource = () => {
     setEditingSource(false);
     setSrcId(`src-${Date.now().toString(36)}`);
-    setSrcName("自定义市场源");
+    setSrcName(t("market.defaultSourceName"));
     setSrcKind("http");
     setSrcLoc("");
     setSrcEnabled(true);
@@ -153,7 +155,7 @@ export function MarketPage() {
     const cleanId = srcId.trim();
     const cleanLoc = srcLoc.trim();
     if (!cleanId || !cleanLoc) {
-      pushToast("请填写完整的源 ID 与地址", { tone: "warn" });
+      pushToast(t("market.errSourceRequired"), { tone: "warn" });
       return;
     }
     const normalizedInput = normalizeClientLocation(srcKind, cleanLoc);
@@ -164,9 +166,12 @@ export function MarketPage() {
         normalizeClientLocation(s.kind, s.location) === normalizedInput,
     );
     if (duplicate) {
-      pushToast("该市场源已存在，请勿重复添加", {
+      pushToast(t("market.errDuplicate"), {
         tone: "warn",
-        detail: `与已有市场源「${duplicate.name}」(${duplicate.location}) 地址重复`,
+        detail: t("market.errDuplicateDetail", {
+          name: duplicate.name,
+          location: duplicate.location,
+        }),
       });
       return;
     }
@@ -178,16 +183,16 @@ export function MarketPage() {
         location: cleanLoc,
         enabled: srcEnabled,
       });
-      pushToast(editingSource ? "市场源已更新" : "市场源已添加", {
+      pushToast(editingSource ? t("market.sourceUpdated") : t("market.sourceAdded"), {
         tone: "success",
         ...(res.autoResolvedDist
-          ? { detail: `已自动识别并指向构建目录：${res.item.location}` }
+          ? { detail: t("market.autoResolvedDist", { location: res.item.location }) }
           : {}),
       });
       setSrcModal(false);
       await load();
     } catch (err) {
-      pushToast("保存市场源失败", {
+      pushToast(t("market.saveSourceFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
@@ -197,10 +202,15 @@ export function MarketPage() {
   const toggleSourceEnabled = async (s: MarketSourceItem, next: boolean) => {
     try {
       await api.saveMarketSource({ ...s, enabled: next });
-      pushToast(next ? `已启用市场源「${s.name}」` : `已停用市场源「${s.name}」`, { tone: "info" });
+      pushToast(
+        next
+          ? t("market.sourceEnabled", { name: s.name })
+          : t("market.sourceDisabled", { name: s.name }),
+        { tone: "info" },
+      );
       await load();
     } catch (err) {
-      pushToast("更新市场源状态失败", { tone: "danger", detail: String(err) });
+      pushToast(t("market.toggleSourceFailed"), { tone: "danger", detail: String(err) });
     }
   };
 
@@ -213,36 +223,36 @@ export function MarketPage() {
         confirmUnsafe,
       });
       if (res.upgraded && res.previousVersion) {
-        pushToast(`已升级「${hit.entry.name}」至 v${hit.entry.version}`, {
+        pushToast(t("market.upgradedToast", { name: hit.entry.name, version: hit.entry.version }), {
           tone: "success",
-          detail: `已从 v${res.previousVersion} 覆盖更新（保留原有启用状态，不重复建任务）`,
+          detail: t("market.upgradedDetail", { prev: res.previousVersion }),
         });
       } else {
-        pushToast(`已校验 SHA-256 并安装「${hit.entry.name}」`, { tone: "success" });
+        pushToast(t("market.installedToast", { name: hit.entry.name }), { tone: "success" });
       }
       navigate("automation", "installed");
     } catch (err) {
-      pushToast("安装被拒绝或失败", { tone: "danger", detail: String(err) });
+      pushToast(t("market.installFailed"), { tone: "danger", detail: String(err) });
     }
   };
 
   return (
     <>
       <PageHeader
-        title="脚本市场"
-        subtitle="从本地目录或远程索引源发现并安装自动化脚本"
+        title={t("market.title")}
+        subtitle={t("market.subtitle")}
         actions={
           <Button variant="primary" onClick={openCreateSource}>
-            <Plus size={14} /> 添加市场源
+            <Plus size={14} /> {t("market.addSourceBtn")}
           </Button>
         }
       />
 
-      <Card title="已订阅市场源">
+      <Card title={t("market.sourcesCardTitle")}>
         {sources.length === 0 ? (
           <EmptyState
-            title="暂无已订阅市场源"
-            detail="点击右上角「添加市场源」，填写本地目录路径或 HTTPS JSON 索引 URL 即可。"
+            title={t("market.sourcesEmptyTitle")}
+            detail={t("market.sourcesEmptyDetail")}
           />
         ) : (
           <div className="pl-grid pl-grid-2">
@@ -261,13 +271,17 @@ export function MarketPage() {
                 <div style={{ minWidth: 0, flex: 1 }}>
                   <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
                     <strong>{s.name}</strong>
-                    <Badge tone="amber">{s.kind === "local" ? "本地源" : "远程源"}</Badge>
+                    <Badge tone="amber">
+                      {s.kind === "local" ? t("market.kindLocal") : t("market.kindHttp")}
+                    </Badge>
                     {s.status === "ok" && (
-                      <Badge tone="success">{s.packageCount ?? 0} 个脚本包</Badge>
+                      <Badge tone="success">
+                        {t("market.packageCount", { count: s.packageCount ?? 0 })}
+                      </Badge>
                     )}
                     {s.status === "error" && (
-                      <span title={s.error ?? "索引不可用"}>
-                        <Badge tone="danger">索引不可用</Badge>
+                      <span title={s.error ?? t("market.indexUnavailable")}>
+                        <Badge tone="danger">{t("market.indexUnavailable")}</Badge>
                       </span>
                     )}
                   </div>
@@ -275,7 +289,7 @@ export function MarketPage() {
                     className="muted mono truncate"
                     style={{ fontSize: 12, marginTop: 2 }}
                     title={
-                      s.status === "error" && s.error ? `${s.location}（${s.error}）` : s.location
+                      s.status === "error" && s.error ? `${s.location} (${s.error})` : s.location
                     }
                   >
                     {s.location}
@@ -284,16 +298,20 @@ export function MarketPage() {
                 <div className="pl-row" style={{ flexShrink: 0 }}>
                   <ToggleSwitch
                     checked={s.enabled}
-                    ariaLabel={s.enabled ? `停用市场源 ${s.name}` : `启用市场源 ${s.name}`}
+                    ariaLabel={
+                      s.enabled
+                        ? t("market.disableSourceAria", { name: s.name })
+                        : t("market.enableSourceAria", { name: s.name })
+                    }
                     onChange={(next) => void toggleSourceEnabled(s, next)}
                   />
                   <Button size="sm" onClick={() => openEditSource(s)}>
-                    <Edit3 size={12} /> 编辑
+                    <Edit3 size={12} /> {t("common.edit")}
                   </Button>
                   <Button
                     size="sm"
                     variant="danger"
-                    aria-label={`删除市场源 ${s.name}`}
+                    aria-label={t("market.deleteSourceAria", { name: s.name })}
                     onClick={() => setConfirmDeleteSource(s)}
                   >
                     <Trash2 size={12} />
@@ -306,7 +324,7 @@ export function MarketPage() {
       </Card>
 
       <Card
-        title="搜索脚本包"
+        title={t("market.searchCardTitle")}
         action={
           <div className="pl-row" style={{ gap: 8, alignItems: "center" }}>
             <div style={{ position: "relative", width: 210 }}>
@@ -329,7 +347,7 @@ export function MarketPage() {
                   padding: "0 10px 0 30px",
                   fontSize: 13,
                 }}
-                placeholder="搜索名称或标签..."
+                placeholder={t("market.searchPlaceholder")}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
@@ -346,15 +364,15 @@ export function MarketPage() {
               value={maxRisk}
               onChange={(e) => setMaxRisk(e.target.value)}
             >
-              <option value="">全部风险</option>
-              <option value="low">仅低风险</option>
-              <option value="medium">低/中风险</option>
+              <option value="">{t("market.riskAll")}</option>
+              <option value="low">{t("market.riskLowOnly")}</option>
+              <option value="medium">{t("market.riskLowMedium")}</option>
             </select>
             <Button
               onClick={() => void load()}
               style={{ height: 34, minHeight: 34, padding: "0 12px" }}
             >
-              <RefreshCw size={13} /> 刷新
+              <RefreshCw size={13} /> {t("common.refresh")}
             </Button>
           </div>
         }
@@ -362,13 +380,14 @@ export function MarketPage() {
         {loading ? (
           <Skeleton rows={4} />
         ) : hits.length === 0 ? (
-          <EmptyState title="未检索到匹配脚本包" detail="请先添加有效市场源或调整过滤条件。" />
+          <EmptyState title={t("market.hitsEmptyTitle")} detail={t("market.hitsEmptyDetail")} />
         ) : (
           <div className="pl-grid pl-grid-2">
             {hits.map((hit) => {
               const installed = installedMap.get(hit.entry.id);
               const isUpgrade =
                 installed !== undefined && compareSemver(hit.entry.version, installed.version) > 0;
+              const riskKey = RISK_LABEL_KEYS[hit.audit.riskLevel];
               return (
                 <div
                   key={`${hit.sourceId}-${hit.entry.id}-${hit.entry.version}`}
@@ -395,22 +414,27 @@ export function MarketPage() {
                         </Badge>
                       )}
                       {(hit.entry.entriesCount ?? 0) > 1 && (
-                        <Badge tone="success">含 {hit.entry.entriesCount} 个子任务</Badge>
+                        <Badge tone="success">
+                          {t("market.entriesCount", { count: hit.entry.entriesCount ?? 0 })}
+                        </Badge>
                       )}
                       {installed && isUpgrade && (
                         <Badge tone="info">
-                          可升级 v{installed.version} → v{hit.entry.version}
+                          {t("market.upgradeAvailable", {
+                            from: installed.version,
+                            to: hit.entry.version,
+                          })}
                         </Badge>
                       )}
                     </div>
                     <Badge tone={hit.audit.sensitivePermissions.length > 0 ? "warn" : "success"}>
                       {hit.audit.sensitivePermissions.length > 0 ? (
                         <>
-                          <ShieldAlert size={12} /> 含敏感权限
+                          <ShieldAlert size={12} /> {t("market.sensitivePerms")}
                         </>
                       ) : (
                         <>
-                          <ShieldCheck size={12} /> 常规权限
+                          <ShieldCheck size={12} /> {t("market.normalPerms")}
                         </>
                       )}
                     </Badge>
@@ -422,7 +446,7 @@ export function MarketPage() {
                     <span>ID: {hit.entry.id}</span>
                     <span>·</span>
                     <span>
-                      作者:{" "}
+                      {t("market.authorLabel")}{" "}
                       {safeExternalUrl(hit.entry.authorUrl) ? (
                         <a
                           href={safeExternalUrl(hit.entry.authorUrl) ?? undefined}
@@ -458,13 +482,13 @@ export function MarketPage() {
                             gap: 3,
                           }}
                         >
-                          源码
+                          {t("market.sourceLink")}
                           <ExternalLink size={11} aria-hidden="true" />
                         </a>
                       </>
                     )}
                     <span>·</span>
-                    <span>{RISK_LABELS[hit.audit.riskLevel] ?? hit.audit.riskLevel}</span>
+                    <span>{riskKey ? t(riskKey) : hit.audit.riskLevel}</span>
                   </div>
                   <div className="pl-row">
                     {hit.entry.permissions.map((p) => (
@@ -493,18 +517,20 @@ export function MarketPage() {
                       <Download size={12} />{" "}
                       {hit.audit.requiresConfirmation
                         ? isUpgrade
-                          ? "确认授权并升级"
+                          ? t("market.btnAuthorizeUpgrade")
                           : installed
-                            ? "确认授权并重装"
-                            : "确认授权并安装"
+                            ? t("market.btnAuthorizeReinstall")
+                            : t("market.btnAuthorizeInstall")
                         : isUpgrade
-                          ? "一键升级"
+                          ? t("market.btnUpgrade")
                           : installed
-                            ? "覆盖重装"
-                            : "安装"}
+                            ? t("market.btnReinstall")
+                            : t("market.btnInstall")}
                     </Button>
                     {installed && !isUpgrade && (
-                      <Badge tone="success">已安装 v{installed.version}</Badge>
+                      <Badge tone="success">
+                        {t("market.installedBadge", { version: installed.version })}
+                      </Badge>
                     )}
                   </div>
                 </div>
@@ -516,20 +542,20 @@ export function MarketPage() {
 
       <Modal
         open={srcModal}
-        title={editingSource ? "编辑脚本市场源" : "添加脚本市场源"}
+        title={editingSource ? t("market.modalEditTitle") : t("market.modalAddTitle")}
         onClose={() => setSrcModal(false)}
         footer={
           <>
-            <Button onClick={() => setSrcModal(false)}>取消</Button>
+            <Button onClick={() => setSrcModal(false)}>{t("common.cancel")}</Button>
             <Button variant="primary" onClick={() => void saveSource()}>
-              保存
+              {t("common.save")}
             </Button>
           </>
         }
       >
         <div className="pl-grid pl-grid-2">
           <label className="pl-field">
-            <span className="pl-label">源 ID</span>
+            <span className="pl-label">{t("market.fieldSourceId")}</span>
             <input
               className="pl-input mono"
               value={srcId}
@@ -538,7 +564,7 @@ export function MarketPage() {
             />
           </label>
           <label className="pl-field">
-            <span className="pl-label">显示名称</span>
+            <span className="pl-label">{t("market.fieldDisplayName")}</span>
             <input
               className="pl-input"
               value={srcName}
@@ -547,22 +573,28 @@ export function MarketPage() {
           </label>
         </div>
         <div className="pl-between">
-          <span style={{ fontSize: 13.5, fontWeight: 500 }}>启用此市场源</span>
-          <ToggleSwitch checked={srcEnabled} ariaLabel="启用此市场源" onChange={setSrcEnabled} />
+          <span style={{ fontSize: 13.5, fontWeight: 500 }}>{t("market.fieldEnableSource")}</span>
+          <ToggleSwitch
+            checked={srcEnabled}
+            ariaLabel={t("market.fieldEnableSource")}
+            onChange={setSrcEnabled}
+          />
         </div>
         <label className="pl-field">
-          <span className="pl-label">类型</span>
+          <span className="pl-label">{t("market.fieldType")}</span>
           <select
             className="pl-select"
             value={srcKind}
             onChange={(e) => setSrcKind(e.target.value as "local" | "http")}
           >
-            <option value="http">HTTP/HTTPS 索引 (index.json)</option>
-            <option value="local">本地目录路径</option>
+            <option value="http">{t("market.typeHttpOption")}</option>
+            <option value="local">{t("market.typeLocalOption")}</option>
           </select>
         </label>
         <label className="pl-field">
-          <span className="pl-label">{srcKind === "local" ? "本地市场目录" : "远程索引 URL"}</span>
+          <span className="pl-label">
+            {srcKind === "local" ? t("market.fieldLocalDir") : t("market.fieldRemoteUrl")}
+          </span>
           <input
             className="pl-input mono"
             value={srcLoc}
@@ -572,22 +604,34 @@ export function MarketPage() {
             }
           />
           <span className="muted" style={{ fontSize: 12 }}>
-            {srcKind === "local"
-              ? "指向含 index.json 的目录（填写项目根目录且存在 dist/index.json 时会自动识别）"
-              : "指向符合市场规范的远程 JSON 索引地址（需包含 packages 数组）"}
+            {srcKind === "local" ? t("market.localHint") : t("market.httpHint")}
           </span>
         </label>
       </Modal>
 
       <ConfirmDialog
         open={Boolean(confirmOverwriteHit)}
-        title="确认覆盖已安装脚本？"
+        title={t("market.confirmOverwriteTitle")}
         message={
           confirmOverwriteHit
-            ? `本地已存在同 ID 脚本「${installedMap.get(confirmOverwriteHit.entry.id)?.name ?? confirmOverwriteHit.entry.id}」(v${installedMap.get(confirmOverwriteHit.entry.id)?.version ?? "-"})，从「${confirmOverwriteHit.sourceName} (${confirmOverwriteHit.sourceKind === "local" ? "local" : "http"})」安装 v${confirmOverwriteHit.entry.version} 将覆盖当前激活版本（会保留原有开关设置并支持版本回滚）${confirmOverwriteHit.audit.sensitivePermissions.length > 0 ? `；该版本包含敏感权限：${confirmOverwriteHit.audit.sensitivePermissions.join("、")}` : ""}。是否继续？`
+            ? t("market.confirmOverwriteMsg", {
+                installedName:
+                  installedMap.get(confirmOverwriteHit.entry.id)?.name ??
+                  confirmOverwriteHit.entry.id,
+                installedVersion: installedMap.get(confirmOverwriteHit.entry.id)?.version ?? "-",
+                sourceName: confirmOverwriteHit.sourceName,
+                sourceKind: confirmOverwriteHit.sourceKind === "local" ? "local" : "http",
+                nextVersion: confirmOverwriteHit.entry.version,
+                sensitiveSuffix:
+                  confirmOverwriteHit.audit.sensitivePermissions.length > 0
+                    ? t("market.confirmOverwriteSensitiveSuffix", {
+                        perms: confirmOverwriteHit.audit.sensitivePermissions.join(", "),
+                      })
+                    : "",
+              })
             : ""
         }
-        confirmLabel="确认覆盖安装"
+        confirmLabel={t("market.confirmOverwriteBtn")}
         onConfirm={() => {
           if (!confirmOverwriteHit) return;
           void installPkg(confirmOverwriteHit, confirmOverwriteHit.audit.requiresConfirmation);
@@ -598,14 +642,23 @@ export function MarketPage() {
 
       <ConfirmDialog
         open={Boolean(confirmSensitiveHit)}
-        title={`授权敏感权限并安装「${confirmSensitiveHit?.entry.name ?? ""}」？`}
+        title={t("market.confirmSensitiveTitle", {
+          name: confirmSensitiveHit?.entry.name ?? "",
+        })}
         message={
           confirmSensitiveHit
-            ? `该脚本包（v${confirmSensitiveHit.entry.version}，来源：${confirmSensitiveHit.sourceName}）申请了敏感权限：${confirmSensitiveHit.audit.sensitivePermissions.join("、") || "高风险能力"}。请确认你信任脚本作者「${confirmSensitiveHit.entry.author}」后再安装。`
+            ? t("market.confirmSensitiveMsg", {
+                version: confirmSensitiveHit.entry.version,
+                sourceName: confirmSensitiveHit.sourceName,
+                perms:
+                  confirmSensitiveHit.audit.sensitivePermissions.join(", ") ||
+                  t("market.highRiskFallback"),
+                author: confirmSensitiveHit.entry.author,
+              })
             : ""
         }
         danger
-        confirmLabel="确认授权并安装"
+        confirmLabel={t("market.btnAuthorizeInstall")}
         onConfirm={() => {
           if (!confirmSensitiveHit) return;
           void installPkg(confirmSensitiveHit, true);
@@ -616,21 +669,21 @@ export function MarketPage() {
 
       <ConfirmDialog
         open={Boolean(confirmDeleteSource)}
-        title={`删除市场源「${confirmDeleteSource?.name ?? ""}」？`}
-        message="删除后将不再从该源检索脚本包，已安装的脚本不受影响。"
+        title={t("market.confirmDeleteSourceTitle", { name: confirmDeleteSource?.name ?? "" })}
+        message={t("market.confirmDeleteSourceMsg")}
         danger
-        confirmLabel="确认删除"
+        confirmLabel={t("common.confirmDelete")}
         onConfirm={() => {
           const target = confirmDeleteSource;
           if (!target) return;
           void api
             .deleteMarketSource(target.id)
             .then(() => {
-              pushToast(`已删除市场源「${target.name}」`, { tone: "info" });
+              pushToast(t("market.sourceDeleted", { name: target.name }), { tone: "info" });
               return load();
             })
             .catch((err) =>
-              pushToast("删除市场源失败", {
+              pushToast(t("market.sourceDeleteFailed"), {
                 tone: "danger",
                 detail: err instanceof Error ? err.message : String(err),
               }),

@@ -7,6 +7,7 @@ import type {
   RunSummaryItem,
   StatusPayload,
 } from "../../lib/api/types.js";
+import { useI18n } from "../../lib/i18n/index.js";
 import { formatPlatform, formatRunStatus, formatTimeShort } from "../../lib/labels.js";
 import {
   Badge,
@@ -62,6 +63,7 @@ export function FleetBatchPanel({
   onOpenDevicesPage,
   onNotify,
 }: FleetBatchPanelProps) {
+  const { t, formatTime } = useI18n();
   const [scripts, setScripts] = useState<ScriptListItem[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [targetKey, setTargetKey] = useState<string>("__default_queue__");
@@ -85,7 +87,9 @@ export function FleetBatchPanel({
   }, [devices]);
 
   const targetOptions = useMemo<TargetOption[]>(() => {
-    const opts: TargetOption[] = [{ key: "__default_queue__", label: "默认队列脚本" }];
+    const opts: TargetOption[] = [
+      { key: "__default_queue__", label: t("fleetBatch.defaultQueueScript") },
+    ];
     for (const s of scripts) {
       if (Array.isArray(s.entries) && s.entries.length > 0) {
         for (const e of s.entries) {
@@ -108,7 +112,7 @@ export function FleetBatchPanel({
       }
     }
     return opts;
-  }, [scripts]);
+  }, [scripts, t]);
 
   const latestRunByDevice = useMemo(() => {
     const map = new Map<string, RunSummaryItem>();
@@ -136,10 +140,10 @@ export function FleetBatchPanel({
 
   const handleBatchRun = async () => {
     if (selectedIds.length === 0) {
-      onNotify("请先勾选至少一台设备", { tone: "warn" });
+      onNotify(t("fleetBatch.warnSelectDevice"), { tone: "warn" });
       return;
     }
-    const target = targetOptions.find((t) => t.key === targetKey);
+    const target = targetOptions.find((opt) => opt.key === targetKey);
     if (!target) return;
 
     const selectedDevices = selectedIds
@@ -151,7 +155,7 @@ export function FleetBatchPanel({
     const skippedCount = selectedDevices.length - compatibleDevices.length;
 
     if (compatibleDevices.length === 0) {
-      onNotify(`「${target.label}」不支持当前勾选的设备平台`, { tone: "warn" });
+      onNotify(t("fleetBatch.warnUnsupportedPlatform", { label: target.label }), { tone: "warn" });
       return;
     }
 
@@ -184,14 +188,22 @@ export function FleetBatchPanel({
       }
       await onRefresh();
       if (failed.length === 0 && skippedCount === 0) {
-        onNotify(`已向 ${okCount} 台设备批量下发「${target.label}」`, { tone: "success" });
-      } else {
-        const skipNote = skippedCount > 0 ? `已跳过 ${skippedCount} 台不兼容平台设备` : "";
-        const detail = [skipNote, ...failed.slice(0, 2)].filter(Boolean).join("；");
-        onNotify(`成功 ${okCount} 台${failed.length > 0 ? `，失败 ${failed.length} 台` : ""}`, {
-          tone: okCount > 0 ? "warn" : "danger",
-          detail: detail || undefined,
+        onNotify(t("fleetBatch.toastDispatched", { count: okCount, label: target.label }), {
+          tone: "success",
         });
+      } else {
+        const skipNote =
+          skippedCount > 0 ? t("fleetBatch.skippedNote", { count: skippedCount }) : "";
+        const detail = [skipNote, ...failed.slice(0, 2)].filter(Boolean).join("; ");
+        onNotify(
+          failed.length > 0
+            ? t("fleetBatch.toastPartialWithFailed", { ok: okCount, failed: failed.length })
+            : t("fleetBatch.toastPartial", { ok: okCount }),
+          {
+            tone: okCount > 0 ? "warn" : "danger",
+            detail: detail || undefined,
+          },
+        );
       }
     } finally {
       setBusy(false);
@@ -207,7 +219,7 @@ export function FleetBatchPanel({
       );
       const cleared = results.reduce((acc, r) => acc + (r.cleared ?? 0), 0);
       await onRefresh();
-      onNotify(`已清空所选设备的 ${cleared} 项待执行队列`, { tone: "info" });
+      onNotify(t("fleetBatch.toastCleared", { count: cleared }), { tone: "info" });
     } finally {
       setBusy(false);
     }
@@ -219,13 +231,17 @@ export function FleetBatchPanel({
     <Card
       title={
         <span className="pl-row">
-          <Layers size={15} /> 设备状态与批量操作
+          <Layers size={15} /> {t("fleetBatch.title")}
           {activeDeviceId && onClearDeviceFilter && (
             <Button size="sm" onClick={onClearDeviceFilter}>
-              查看全部 ({allCount})
+              {t("fleetBatch.viewAll", { count: allCount })}
             </Button>
           )}
-          {selectedIds.length > 0 && <Badge tone="info">已选 {selectedIds.length} 台</Badge>}
+          {selectedIds.length > 0 && (
+            <Badge tone="info">
+              {t("fleetBatch.selectedCount", { count: selectedIds.length })}
+            </Badge>
+          )}
         </span>
       }
       action={
@@ -244,7 +260,7 @@ export function FleetBatchPanel({
               ))}
             </select>
             <FilterChip active={dryRun} onClick={() => setDryRun((v) => !v)}>
-              演练
+              {t("fleetBatch.dryRun")}
             </FilterChip>
             <Button
               size="sm"
@@ -252,15 +268,15 @@ export function FleetBatchPanel({
               disabled={busy}
               onClick={() => void handleBatchRun()}
             >
-              <Play size={12} /> 批量入队
+              <Play size={12} /> {t("fleetBatch.batchEnqueue")}
             </Button>
             <Button size="sm" disabled={busy} onClick={() => setConfirmClearOpen(true)}>
-              <Trash2 size={12} /> 清空队列
+              <Trash2 size={12} /> {t("fleetBatch.clearQueue")}
             </Button>
           </div>
         ) : onOpenDevicesPage ? (
           <Button size="sm" onClick={onOpenDevicesPage}>
-            打开设备工作台
+            {t("fleetBatch.openDevicesPage")}
           </Button>
         ) : undefined
       }
@@ -269,12 +285,12 @@ export function FleetBatchPanel({
         <Skeleton rows={3} />
       ) : devices.length === 0 ? (
         <EmptyState
-          title="尚未接入设备"
-          detail="前往「设备工作台」扫描局域网 ADB 或添加 iOS 设备。"
+          title={t("fleetBatch.emptyTitle")}
+          detail={t("fleetBatch.emptyDetail")}
           action={
             onOpenDevicesPage ? (
               <Button variant="primary" onClick={onOpenDevicesPage}>
-                添加设备
+                {t("fleetBatch.addDevice")}
               </Button>
             ) : undefined
           }
@@ -287,7 +303,7 @@ export function FleetBatchPanel({
                 <th style={{ width: 34 }}>
                   <input
                     type="checkbox"
-                    aria-label="全选可用设备"
+                    aria-label={t("fleetBatch.selectAllOnline")}
                     checked={
                       devices.length > 0 &&
                       devices
@@ -298,12 +314,12 @@ export function FleetBatchPanel({
                     onChange={toggleAllOnline}
                   />
                 </th>
-                <th>设备</th>
-                <th>平台</th>
-                <th>当前状态</th>
-                <th>待执行队列</th>
-                <th>最近执行</th>
-                <th style={{ textAlign: "right" }}>快捷操作</th>
+                <th>{t("fleetBatch.colDevice")}</th>
+                <th>{t("fleetBatch.colPlatform")}</th>
+                <th>{t("fleetBatch.colStatus")}</th>
+                <th>{t("fleetBatch.colQueue")}</th>
+                <th>{t("fleetBatch.colLastRun")}</th>
+                <th style={{ textAlign: "right" }}>{t("fleetBatch.colActions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -319,7 +335,7 @@ export function FleetBatchPanel({
                     <td>
                       <input
                         type="checkbox"
-                        aria-label={`选择设备 ${dev.name}`}
+                        aria-label={t("fleetBatch.selectDeviceAria", { name: dev.name })}
                         checked={selectedIds.includes(dev.deviceId)}
                         onChange={() => toggleSelect(dev.deviceId)}
                       />
@@ -337,7 +353,10 @@ export function FleetBatchPanel({
                           style={{ marginTop: 4, maxWidth: 260 }}
                           title={
                             dev.nextRetryAt
-                              ? `${dev.lastError}（将于 ${new Date(dev.nextRetryAt).toLocaleTimeString("zh-CN", { hour12: false })} 自动静默重试探测）`
+                              ? t("fleetBatch.retryTooltip", {
+                                  error: dev.lastError,
+                                  time: formatTime(dev.nextRetryAt),
+                                })
                               : dev.lastError
                           }
                         >
@@ -353,7 +372,11 @@ export function FleetBatchPanel({
                     <td>
                       <span
                         style={{ display: "inline-flex", maxWidth: 260 }}
-                        title={runningLabel ? `运行中 · ${runningLabel}` : undefined}
+                        title={
+                          runningLabel
+                            ? t("fleetBatch.runningWithLabel", { label: runningLabel })
+                            : undefined
+                        }
                       >
                         <Badge
                           tone={runningLabel ? "amber" : hasErr ? "danger" : "success"}
@@ -369,17 +392,17 @@ export function FleetBatchPanel({
                             }}
                           >
                             {runningLabel
-                              ? `运行中 · ${runningLabel}`
+                              ? t("fleetBatch.runningWithLabel", { label: runningLabel })
                               : hasErr
-                                ? "连接异常"
-                                : "空闲"}
+                                ? t("fleetBatch.connectionError")
+                                : t("common.idle")}
                           </span>
                         </Badge>
                       </span>
                     </td>
                     <td>
                       {qCount > 0 ? (
-                        <Badge tone="info">排队 {qCount}</Badge>
+                        <Badge tone="info">{t("fleetBatch.queuedCount", { count: qCount })}</Badge>
                       ) : (
                         <span className="muted">—</span>
                       )}
@@ -405,7 +428,7 @@ export function FleetBatchPanel({
                           </span>
                         </div>
                       ) : (
-                        <span className="muted">暂无</span>
+                        <span className="muted">{t("common.none")}</span>
                       )}
                     </td>
                     <td style={{ whiteSpace: "nowrap" }}>
@@ -419,11 +442,11 @@ export function FleetBatchPanel({
                             variant="primary"
                             onClick={() => onOpenMonitor(active.runId)}
                           >
-                            <Activity size={12} /> 监视
+                            <Activity size={12} /> {t("fleetBatch.monitor")}
                           </Button>
                         )}
                         <Button size="sm" onClick={() => onOpenDevice(dev.deviceId)}>
-                          <Smartphone size={12} /> 投屏
+                          <Smartphone size={12} /> {t("fleetBatch.cast")}
                         </Button>
                         {onOpenRunForDevice && (
                           <Button
@@ -431,7 +454,7 @@ export function FleetBatchPanel({
                             variant={active ? "default" : "primary"}
                             onClick={() => onOpenRunForDevice(dev.deviceId)}
                           >
-                            <Play size={12} /> 去运行
+                            <Play size={12} /> {t("fleetBatch.goRun")}
                           </Button>
                         )}
                       </div>
@@ -446,10 +469,10 @@ export function FleetBatchPanel({
 
       <ConfirmDialog
         open={confirmClearOpen}
-        title="确认清空所选设备的待执行队列？"
-        message={`将取消已勾选的 ${selectedIds.length} 台设备上的全部待执行任务，正在运行中的任务不受影响。`}
+        title={t("fleetBatch.confirmClearTitle")}
+        message={t("fleetBatch.confirmClearMsg", { count: selectedIds.length })}
         danger
-        confirmLabel="确认清空"
+        confirmLabel={t("fleetBatch.confirmClearBtn")}
         onConfirm={() => void handleBatchClearQueues()}
         onClose={() => setConfirmClearOpen(false)}
       />

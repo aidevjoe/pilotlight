@@ -10,6 +10,7 @@ import {
 } from "react";
 import { api, getStoredToken, setStoredToken } from "./api/client.js";
 import type { ActiveRunItem, FleetDeviceItem, QueuedRunItem, StatusPayload } from "./api/types.js";
+import { translate } from "./i18n/index.js";
 import { useSseLogStream } from "./sse.js";
 
 /** 运行态查询的作用域：脚本 + 入口 + 设备集合。 */
@@ -83,19 +84,19 @@ export function runButtonLabel(opts: {
   runningCount: number;
   pending: boolean;
   deviceCount: number;
-  baseLabel: string;
+  baseLabel?: string;
 }): string {
-  if (opts.pending && opts.runningCount === 0) return "启动中...";
-  if (opts.runningCount === 0) return opts.baseLabel;
+  if (opts.pending && opts.runningCount === 0) return translate("store.starting");
+  if (opts.runningCount === 0) return opts.baseLabel ?? translate("common.run");
   if (opts.deviceCount > 1 && opts.runningCount > 1) {
-    return `执行中 (${opts.runningCount} 台)`;
+    return translate("store.runningCount", { count: opts.runningCount });
   }
-  return "执行中";
+  return translate("store.running");
 }
 
 /** 停止按钮文案：多设备时附台数。 */
 export function stopButtonLabel(count: number): string {
-  return count > 1 ? `停止 (${count} 台)` : "停止";
+  return count > 1 ? translate("store.stopCount", { count }) : translate("common.stop");
 }
 
 /** 排队中取消按钮文案：保持与「停止 / 停止 (N 台)」完全对称。 */
@@ -104,9 +105,11 @@ export function cancelQueueButtonLabel(opts: {
   singleDevice?: boolean;
 }): string {
   if (opts.singleDevice) {
-    return "取消";
+    return translate("common.cancel");
   }
-  return opts.queuedCount > 1 ? `取消 (${opts.queuedCount} 台)` : "取消";
+  return opts.queuedCount > 1
+    ? translate("store.cancelCount", { count: opts.queuedCount })
+    : translate("common.cancel");
 }
 
 export type NavTab = "dashboard" | "devices" | "automation" | "schedules" | "history" | "settings";
@@ -513,12 +516,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       opts?: { status?: "running" | "queued"; queuePosition?: number },
     ) => {
       if (opts?.status === "queued") {
-        const posText = opts.queuePosition ? `排第 ${opts.queuePosition} 位` : "已进入等待队列";
+        const posText = opts.queuePosition
+          ? translate("store.queuePosition", { pos: opts.queuePosition })
+          : translate("store.enteredQueue");
         pushToast(title, {
           tone: "info",
           detail: detail ? `${detail} · ${posText}` : posText,
           action: {
-            label: "查看队列",
+            label: translate("store.viewQueue"),
             onClick: () => openMonitor(),
           },
         });
@@ -532,7 +537,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         tone: "success",
         detail,
         action: {
-          label: "查看画面",
+          label: translate("store.viewScreen"),
           onClick: () => openMonitor(runId),
         },
       });
@@ -633,7 +638,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const stopScopeRuns = useCallback(
-    async (runIds: string[], reason = "用户取消脚本执行") => {
+    async (runIds: string[], reason = translate("store.defaultStopReason")) => {
       const results = await Promise.allSettled(runIds.map((runId) => api.stopRun(runId, reason)));
       const stopped = results.filter((r) => r.status === "fulfilled").length;
       await refreshStatus();
@@ -720,11 +725,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         return evt.status === "waiting" ? [...rest, evt] : rest;
       });
       if (evt.status === "waiting") {
-        pushToast(`${evt.title || "需要人工协助"}`, {
+        pushToast(`${evt.title || translate("store.needIntervention")}`, {
           tone: "warn",
           detail: evt.message,
           action: {
-            label: "前往处理",
+            label: translate("store.goHandle"),
             onClick: () => {
               setActiveDeviceId(evt.deviceId);
               navigate("devices", evt.deviceId);
@@ -769,7 +774,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       // ignore network error and force refresh
     }
     await refreshAuthState();
-    pushToast("已退出登录", { tone: "info" });
+    pushToast(translate("store.loggedOut"), { tone: "info" });
   }, [refreshAuthState, pushToast]);
 
   const saveAuthToken = useCallback(
@@ -777,7 +782,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       setStoredToken(token);
       setAuthPromptOpen(false);
       await Promise.all([refreshAuthState(), refreshStatus(), refreshDevices()]);
-      pushToast(getStoredToken() ? "已更新访问令牌" : "已清除本地令牌", { tone: "success" });
+      pushToast(
+        getStoredToken() ? translate("store.tokenUpdated") : translate("store.tokenCleared"),
+        { tone: "success" },
+      );
     },
     [refreshAuthState, refreshDevices, refreshStatus, pushToast],
   );

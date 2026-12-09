@@ -3,6 +3,7 @@ import { AlertTriangle, CheckSquare, ExternalLink, RefreshCw, Square } from "luc
 import { useEffect, useRef, useState } from "react";
 import { api, getStoredToken } from "../../lib/api/client.js";
 import type { ActiveRunItem, FleetDeviceItem } from "../../lib/api/types.js";
+import { useI18n } from "../../lib/i18n/index.js";
 import { formatPlatform } from "../../lib/labels.js";
 import { Badge, Button, EmptyState } from "../ui/index.js";
 
@@ -91,6 +92,7 @@ function DeviceWallTile({
   onToggleSync: () => void;
   onOpen: () => void;
 }) {
+  const { t } = useI18n();
   const [imgUrl, setImgUrl] = useState<string | null>(null);
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null);
   const [overlayBox, setOverlayBox] = useState<WallVideoBox | null>(null);
@@ -166,7 +168,7 @@ function DeviceWallTile({
         setError(null);
       } catch (err) {
         if (!cancelled && !(err instanceof DOMException && err.name === "AbortError")) {
-          setError(err instanceof Error ? err.message : "加载失败");
+          setError(err instanceof Error ? err.message : t("devices.wall.loadFailed"));
         }
       } finally {
         if (!cancelled) {
@@ -185,7 +187,7 @@ function DeviceWallTile({
         prevUrlRef.current = null;
       }
     };
-  }, [device.deviceId, intervalMs]);
+  }, [device.deviceId, intervalMs, t]);
 
   // 叠加当前设备的实时脚本手势
   useEffect(() => {
@@ -197,16 +199,16 @@ function DeviceWallTile({
       if (evt.kind !== "click" && evt.kind !== "swipe" && evt.kind !== "swipe_points") return;
       const id = ++seqRef.current;
       setGestures((prev) => [...prev.slice(-4), { id, event: evt }]);
-      const t = window.setTimeout(() => {
-        timers.delete(t);
+      const timerId = window.setTimeout(() => {
+        timers.delete(timerId);
         setGestures((prev) => prev.filter((item) => item.id !== id));
       }, 950);
-      timers.add(t);
+      timers.add(timerId);
     };
     window.addEventListener("pilot:device-action", onAction);
     return () => {
       window.removeEventListener("pilot:device-action", onAction);
-      for (const t of timers) window.clearTimeout(t);
+      for (const timerId of timers) window.clearTimeout(timerId);
       timers.clear();
     };
   }, [device.deviceId]);
@@ -232,11 +234,11 @@ function DeviceWallTile({
           type="button"
           className="pl-wall-sync-btn"
           data-active={synced ? "true" : undefined}
-          title={synced ? "已加入群控同步组（点击移出）" : "加入群控同步组"}
+          title={synced ? t("devices.wall.syncActiveTitle") : t("devices.wall.syncInactiveTitle")}
           onClick={onToggleSync}
         >
           {synced ? <CheckSquare size={13} /> : <Square size={13} />}
-          <span>群控</span>
+          <span>{t("devices.wall.syncBtn")}</span>
         </button>
       </div>
 
@@ -245,13 +247,13 @@ function DeviceWallTile({
         type="button"
         className="pl-wall-screen-btn"
         onClick={onOpen}
-        title={`点击进入「${device.name}」高刷主控台`}
+        title={t("devices.wall.openTitle", { name: device.name })}
       >
         {imgUrl ? (
           <img
             ref={imgElRef}
             src={imgUrl}
-            alt={`${device.name} 实时预览`}
+            alt={t("devices.wall.previewAlt", { name: device.name })}
             className="pl-wall-img"
             onLoad={(e) => {
               const { naturalWidth, naturalHeight } = e.currentTarget;
@@ -266,7 +268,7 @@ function DeviceWallTile({
           />
         ) : (
           <div className="pl-wall-placeholder">
-            {error ? `暂无法获取画面 (${error})` : "加载预览中…"}
+            {error ? t("devices.wall.unavailable", { error }) : t("devices.wall.loadingPreview")}
           </div>
         )}
 
@@ -380,12 +382,12 @@ function DeviceWallTile({
         {intervention && (
           <div className="pl-wall-alert-badge">
             <AlertTriangle size={12} />
-            <span>待人工处理</span>
+            <span>{t("devices.wall.pendingHuman")}</span>
           </div>
         )}
 
         <div className="pl-wall-hover-hint">
-          <ExternalLink size={12} /> 进入高刷主控台
+          <ExternalLink size={12} /> {t("devices.wall.enterConsole")}
         </div>
       </button>
 
@@ -398,11 +400,11 @@ function DeviceWallTile({
           </Badge>
         ) : device.connectionStatus === "error" ? (
           <Badge tone="danger" dot>
-            连接异常
+            {t("devices.wall.connError")}
           </Badge>
         ) : (
           <Badge tone="success" dot>
-            空闲
+            {t("devices.wall.idle")}
           </Badge>
         )}
         <span className="muted mono" style={{ fontSize: 11 }}>
@@ -421,11 +423,12 @@ export function DeviceWallView({
   onToggleSyncTarget,
   onOpenDevice,
 }: DeviceWallViewProps) {
+  const { t } = useI18n();
   const [intervalMs, setIntervalMs] = useState(1500);
 
   if (devices.length === 0) {
     return (
-      <EmptyState title="暂无在线设备" detail="请先在单机工作台中扫描或添加 Android / iOS 设备。" />
+      <EmptyState title={t("devices.wall.emptyTitle")} detail={t("devices.wall.emptyDetail")} />
     );
   }
 
@@ -434,19 +437,18 @@ export function DeviceWallView({
       <div className="pl-wall-toolbar">
         <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
           <span className="muted" style={{ fontSize: 12.5 }}>
-            共 {devices.length} 台设备 ·
-            点击任意画面进入高刷主控台，勾选「群控」可在主控台一控多同步操作
+            {t("devices.wall.summary", { count: devices.length })}
           </span>
           {syncTargetIds.length > 0 && (
             <Badge tone="info" dot>
-              已选群控 {syncTargetIds.length} 台
+              {t("devices.wall.syncedCount", { count: syncTargetIds.length })}
             </Badge>
           )}
         </div>
         <div className="pl-row" style={{ gap: 6 }}>
           <RefreshCw size={12} className="muted" />
           <span className="muted" style={{ fontSize: 12 }}>
-            刷新频率
+            {t("devices.wall.refreshRate")}
           </span>
           <Button
             size="sm"
@@ -467,7 +469,7 @@ export function DeviceWallView({
             variant={intervalMs === 3000 ? "primary" : "ghost"}
             onClick={() => setIntervalMs(3000)}
           >
-            省流 (3s)
+            {t("devices.wall.ecoRate")}
           </Button>
         </div>
       </div>

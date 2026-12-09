@@ -20,6 +20,7 @@ describe("script run button reflects active runs", () => {
 
   beforeEach(() => {
     localStorage.clear();
+    localStorage.setItem("pilotlight:locale", "zh-CN");
     window.location.hash = "";
     container = document.createElement("div");
     document.body.appendChild(container);
