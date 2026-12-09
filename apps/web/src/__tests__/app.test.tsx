@@ -1,0 +1,1132 @@
+// @vitest-environment jsdom
+import "../test-setup.js";
+import { act } from "react";
+import { type Root, createRoot } from "react-dom/client";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "../App.js";
+
+class MockEventSource {
+  static instances: MockEventSource[] = [];
+  private listeners = new Map<string, Array<(ev: MessageEvent) => void>>();
+  constructor(public readonly url: string) {
+    MockEventSource.instances.push(this);
+  }
+  addEventListener(type: string, cb: (ev: MessageEvent) => void) {
+    const arr = this.listeners.get(type) ?? [];
+    arr.push(cb);
+    this.listeners.set(type, arr);
+  }
+  close() {}
+}
+
+describe("@pilot/web console app", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeAll(async () => {
+    await Promise.all([
+      import("../pages/DevicesPage.js"),
+      import("../pages/ScriptsPage.js"),
+      import("../pages/MarketPage.js"),
+      import("../pages/SchedulesPage.js"),
+      import("../pages/HistoryPage.js"),
+      import("../pages/SettingsPage.js"),
+      import("../pages/NotificationsPage.js"),
+    ]);
+  });
+
+  beforeEach(() => {
+    localStorage.clear();
+    window.location.hash = "";
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    (globalThis as { EventSource?: unknown }).EventSource = MockEventSource;
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/status")) {
+        return new Response(
+          JSON.stringify({
+            version: "0.1.0",
+            node: "v24.21.0",
+            dbPath: ":memory:",
+            sseSubscribers: 1,
+            activeRuns: [],
+            devices: { persistedCount: 2, activeLeases: 0 },
+            scripts: { count: 1 },
+            assets: { dir: "/assets", allValid: true },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/devices")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                deviceId: "android:m20",
+                platform: "android",
+                name: "Meizu 20",
+                transportAddr: "192.168.1.100:5555",
+                aliases: [],
+                enabled: true,
+                metadata: {},
+                createdAt: 1,
+                updatedAt: 1,
+                lease: null,
+                scrcpyRunning: false,
+                scrcpyViewers: 0,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/scripts/templates")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "hello-device",
+                manifest: {
+                  id: "hello-device",
+                  name: "Hello Device",
+                  version: "1.0.0",
+                  permissions: ["device.read"],
+                },
+                entrySource: "",
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/scripts")) {
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }
+      if (url.startsWith("/api/config")) {
+        return new Response(
+          JSON.stringify({
+            version: 4,
+            ocr: {
+              mode: "device",
+              provider: "native",
+              platform: { android: "inherit", ios: "inherit" },
+              jpegQuality: 80,
+              api: {
+                url: "",
+                headers: {},
+                timeoutMs: 8000,
+                coordSpace: "auto",
+                maxResponseBytes: 16777216,
+                hasApiKey: false,
+                hasAppCode: false,
+                hasSecretKey: false,
+              },
+            },
+            scrcpy: {
+              mode: "on_demand",
+              preconnectLeadSeconds: 180,
+              releaseIdleSeconds: 600,
+              policyIntervalSeconds: 2,
+              idleReleaseDelaySeconds: 60,
+              manualHoldTtlSeconds: 600,
+              deviceLeaseCountsAsHold: true,
+              maxSize: 960,
+              maxFps: 24,
+              videoBitRate: 2_000_000,
+              iFrameInterval: 4,
+              clipboardSync: true,
+              turnScreenOffOnConnect: true,
+              powerOffOnClose: true,
+              autoUnlock: true,
+              screenGuard: true,
+              screenGuardInterval: 5,
+              screenGuardHold: 30,
+            },
+            iosCast: { mode: "poll", autoUnlock: true, autoLockAfterRun: true },
+            console: {
+              host: "127.0.0.1",
+              port: 8765,
+              floatingMonitorEnabled: true,
+            },
+            patrol: {
+              enabled: true,
+            },
+            scriptGateway: {
+              maxCallsPerSecond: 120,
+              maxCallsTotal: 5000,
+              maxLogEntries: 5000,
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/assets")) {
+        return new Response(JSON.stringify({ assetsDir: "/assets", allValid: true, items: [] }), {
+          status: 200,
+        });
+      }
+      if (url.startsWith("/api/auth/tokens")) {
+        return new Response(JSON.stringify({ authRequired: false, items: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    });
+
+    globalThis.fetch = mockFetch as unknown as typeof fetch;
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+    vi.restoreAllMocks();
+  });
+
+  it("renders dashboard KPIs, navigates across 6 workspaces & sub-tabs, toggles theme, and handles 401 token prompt", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    expect(container.textContent).toContain("Pilotlight");
+    expect(container.textContent).toContain("已安装脚本");
+    expect(container.textContent).toContain("Meizu 20");
+    // Dashboard device cards provide 投屏 + 去运行 shortcuts instead of 巡检 button
+    expect(
+      Array.from(container.querySelectorAll("button")).some((b) => b.textContent?.includes("投屏")),
+    ).toBe(true);
+    expect(
+      Array.from(container.querySelectorAll("button")).some((b) =>
+        b.textContent?.includes("去运行"),
+      ),
+    ).toBe(true);
+    expect(
+      Array.from(container.querySelectorAll("button")).some(
+        (b) => b.textContent?.trim() === "巡检",
+      ),
+    ).toBe(false);
+    // Topbar has global device switcher
+    expect(container.querySelector('select[aria-label="当前焦点设备"]')).toBeTruthy();
+    // Sidebar shows 5+1 streamlined workspaces
+    expect(container.textContent).toContain("概览");
+    expect(container.textContent).toContain("设备工作台");
+    expect(container.textContent).toContain("自动化");
+    expect(container.textContent).toContain("定时计划");
+    expect(container.textContent).toContain("运行记录");
+    expect(container.textContent).toContain("设置");
+
+    // Navigate to Devices split-screen workbench
+    const devicesBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
+    ).find((b) => b.textContent?.includes("设备工作台"));
+    expect(devicesBtn).toBeDefined();
+    await act(async () => {
+      devicesBtn?.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(container.textContent).toContain("192.168.1.100:5555");
+    expect(container.textContent).toContain("快捷运行 (Meizu 20)");
+    expect(container.textContent).toContain("实时运行日志");
+
+    // Navigate to Schedules workspace
+    const schedulesBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
+    ).find((b) => b.textContent?.includes("定时计划"));
+    await act(async () => {
+      schedulesBtn?.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(container.textContent).toContain("定时计划与冷却任务");
+
+    // Navigate to Automation workspace -> open Market & Dev sub-tabs
+    const scriptsBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
+    ).find((b) => b.textContent?.includes("自动化"));
+    await act(async () => {
+      scriptsBtn?.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(container.textContent).toContain("自动化脚本库");
+
+    const marketTabBtn = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
+      b.textContent?.includes("脚本市场"),
+    ) as HTMLButtonElement | undefined;
+    await act(async () => {
+      marketTabBtn?.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(container.textContent).toContain("已订阅市场源");
+
+    const devTabBtn = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
+      b.textContent?.includes("开发工具"),
+    ) as HTMLButtonElement | undefined;
+    await act(async () => {
+      devTabBtn?.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(container.textContent).toContain("Hello Device");
+
+    // Navigate to Settings workspace -> verify left-nav sections (general, casting, recognition, security, notifications)
+    const settingsBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
+    ).find((b) => b.textContent?.includes("设置"));
+    await act(async () => {
+      settingsBtn?.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(container.textContent).toContain("外观与体验");
+    expect(container.textContent).toContain("后台调度");
+
+    const castingSubTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
+      b.textContent?.includes("设备投屏"),
+    ) as HTMLButtonElement | undefined;
+    expect(castingSubTab).toBeDefined();
+    await act(async () => {
+      castingSubTab?.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(container.textContent).toContain("投屏连接及执行任务前自动解锁 iPhone");
+    expect(container.textContent).toContain("任务执行结束后自动锁屏息屏");
+    expect(container.textContent).toContain("Swipt App");
+
+    const recognitionSubTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
+      b.textContent?.includes("识别与模型"),
+    ) as HTMLButtonElement | undefined;
+    expect(recognitionSubTab).toBeDefined();
+    await act(async () => {
+      recognitionSubTab?.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    // OCR 后端切换：端口等由项目内部固定，不暴露给用户
+    expect(container.textContent).toContain("文字识别 (OCR)");
+    expect(container.textContent).toContain("默认后端");
+    expect(container.textContent).not.toContain("端侧 OCR Service 参数");
+    // 端侧模式下不展示 OCR API 接入区
+    expect(container.textContent).not.toContain("OCR API 接入");
+
+    const securitySubTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
+      b.textContent?.includes("安全与组件"),
+    ) as HTMLButtonElement | undefined;
+    expect(securitySubTab).toBeDefined();
+    await act(async () => {
+      securitySubTab?.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(container.textContent).toContain("端侧核心组件校验");
+
+    const notifySubTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
+      b.textContent?.includes("消息通知"),
+    ) as HTMLButtonElement | undefined;
+    expect(notifySubTab).toBeDefined();
+    await act(async () => {
+      notifySubTab?.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(container.textContent).toContain("消息推送");
+
+    // Toggle theme dark <-> light
+    const themeBtn = container.querySelector(
+      'button[aria-label="切换明暗主题"]',
+    ) as HTMLButtonElement | null;
+    expect(themeBtn).toBeTruthy();
+    const prevTheme = document.documentElement.dataset.theme;
+    await act(async () => {
+      themeBtn?.click();
+    });
+    expect(document.documentElement.dataset.theme).not.toBe(prevTheme);
+
+    // 401 event opens token modal
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent("pilot:unauthorized"));
+    });
+    expect(container.textContent).toContain("需要 API 访问令牌");
+  });
+
+  it("runs parameterized scripts directly with defaults, opens ScriptParamsForm on 参数 button, and retains Monitor Dock logs after finish", async () => {
+    let runPostCalls = 0;
+    let activeNow = true;
+    const customFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/status")) {
+        return new Response(
+          JSON.stringify({
+            version: "0.1.0",
+            node: "v24.21.0",
+            dbPath: ":memory:",
+            sseSubscribers: 1,
+            activeRuns: activeNow
+              ? [
+                  {
+                    runId: "run-keep-1",
+                    deviceId: "android:m20",
+                    runKind: "script",
+                    label: "脚本：参数示例脚本",
+                    dryRun: false,
+                    startedAt: 1000,
+                    currentStepIndex: 0,
+                    steps: [],
+                  },
+                ]
+              : [],
+            devices: { persistedCount: 1, activeLeases: activeNow ? 1 : 0 },
+            scripts: { count: 0 },
+            assets: { dir: "/assets", allValid: true },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/devices")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                deviceId: "android:m20",
+                platform: "android",
+                name: "Meizu 20",
+                transportAddr: "192.168.1.100:5555",
+                aliases: [],
+                enabled: true,
+                metadata: {},
+                createdAt: 1,
+                updatedAt: 1,
+                lease: null,
+                scrcpyRunning: false,
+                scrcpyViewers: 0,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/scripts") {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                scriptId: "demo.param",
+                name: "参数示例脚本",
+                version: "1.0.0",
+                runtime: "L2-subprocess",
+                sourceCode: "",
+                manifest: {
+                  scriptId: "demo.param",
+                  name: "参数示例脚本",
+                  version: "1.0.0",
+                  entry: "index.ts",
+                  permissions: ["device.read"],
+                },
+                params: {
+                  type: "object",
+                  properties: {
+                    maxSteps: {
+                      type: "integer",
+                      title: "最大步数",
+                      default: 5,
+                    },
+                    dryRun: {
+                      type: "boolean",
+                      title: "仅演练",
+                      default: true,
+                    },
+                  },
+                },
+                enabled: true,
+                createdAt: 1,
+                updatedAt: 1,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/scripts/demo.param/run" && init?.method === "POST") {
+        runPostCalls += 1;
+        return new Response(
+          JSON.stringify({
+            item: {
+              runId: "run-keep-1",
+              deviceId: "android:m20",
+              runKind: "script",
+              label: "脚本：参数示例脚本",
+              dryRun: false,
+              startedAt: 1000,
+              steps: [],
+            },
+          }),
+          { status: 202 },
+        );
+      }
+      if (url.startsWith("/api/runs?")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                runId: "run-keep-1",
+                deviceId: "android:m20",
+                runKind: "script",
+                label: "脚本：参数示例脚本",
+                status: "success",
+                startedAt: 1000,
+                finishedAt: 4000,
+                summary: { ok: true, steps: [] },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/logs?")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                seq: 12,
+                ts: 1733241000000,
+                level: "decide",
+                phase: "decide",
+                line: "· 判定 日志已保留｜因为已完成检查",
+                detail: { matchRule: "check-ok" },
+                machine: {
+                  screen: {
+                    frameSeq: 3,
+                    capturedAt: 1733240999000,
+                    packageName: "com.example.shopapp",
+                    source: "mixed",
+                    screenSize: "1206x2622",
+                    nodeCount: 1,
+                    nodes: [
+                      {
+                        text: "百亿消费券",
+                        source: "ocr",
+                        bounds: [100, 200, 300, 260],
+                        score: 0.99,
+                      },
+                    ],
+                  },
+                },
+                deviceId: "android:m20",
+                runId: "run-keep-1",
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/market/sources")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "local-src",
+                name: "本地脚本源",
+                kind: "local",
+                location: "/tmp/my-scripts",
+                enabled: true,
+                updatedAt: 1,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/market/search")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                sourceId: "local-src",
+                sourceName: "本地脚本源",
+                sourceKind: "local",
+                entry: {
+                  id: "demo.param",
+                  name: "参数示例脚本",
+                  version: "1.1.0",
+                  description: "覆盖安装提示测试",
+                  author: "me",
+                  sha256: "abc",
+                  permissions: ["device.read"],
+                  updatedAt: "2026-12-03",
+                },
+                audit: {
+                  riskLevel: "low",
+                  normalPermissions: ["device.read"],
+                  sensitivePermissions: [],
+                  requiresConfirmation: false,
+                  reasons: [],
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    });
+    globalThis.fetch = customFetch as unknown as typeof fetch;
+
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    expect(container.textContent).toContain("快速开始");
+    expect(container.textContent).toContain("1. 连接首台设备");
+    expect(container.textContent).toContain("2. 安装或导入脚本");
+
+    // 1. Open 实时监视 while run is active -> transition run to finished -> Monitor Dock keeps finished run & logs
+    const monitorBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("实时监视"),
+    );
+    expect(monitorBtn).toBeDefined();
+    await act(async () => {
+      monitorBtn?.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(container.textContent).toContain("实时监视");
+
+    activeNow = false;
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 2100));
+    });
+    expect(container.textContent).toContain("本次任务日志");
+    expect(container.textContent).toContain("决策");
+    expect(container.textContent).toContain("决策依据");
+    expect(container.textContent).toContain("日志已保留");
+    expect(container.textContent).not.toContain("当前没有正在运行的任务");
+
+    // Expand 决策依据 and assert structured OCR/UI snapshot renders
+    const evidenceToggle = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("决策依据"),
+    );
+    expect(evidenceToggle).toBeDefined();
+    await act(async () => {
+      evidenceToggle?.click();
+    });
+    expect(container.textContent).toContain("OCR + 控件树");
+    expect(container.textContent).toContain("百亿消费券");
+
+    const closeMonitorBtn = container.querySelector(
+      'button[aria-label="关闭实时监视"]',
+    ) as HTMLButtonElement | null;
+    await act(async () => {
+      closeMonitorBtn?.click();
+    });
+
+    // 2. Open 自动化: clicking 立即运行 starts directly without popup; clicking 参数 opens modal
+    const scriptsBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
+    ).find((b) => b.textContent?.includes("自动化"));
+    await act(async () => {
+      scriptsBtn?.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    expect(container.textContent).toContain("执行目标设备 (1/1)");
+    expect(container.querySelector('button[aria-label="卸载 参数示例脚本"]')).toBeTruthy();
+
+    const directRunBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("立即运行"),
+    );
+    expect(directRunBtn).toBeDefined();
+    await act(async () => {
+      directRunBtn?.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(runPostCalls).toBe(1);
+    expect(container.textContent).not.toContain("配置参数并运行");
+
+    const adjustParamsBtn = container.querySelector(
+      'button[aria-label="调整 参数示例脚本 参数"]',
+    ) as HTMLButtonElement | null;
+    expect(adjustParamsBtn).toBeTruthy();
+    await act(async () => {
+      adjustParamsBtn?.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(container.textContent).toContain("配置参数并运行");
+    expect(container.textContent).toContain("最大步数");
+    expect(container.textContent).toContain("仅演练");
+    expect(container.textContent).toContain("执行目标设备（可多选");
+    expect(container.textContent).toContain("仅保存参数");
+
+    // 3. Close modal, select script for batch queue (without dryRun checkbox), and save directly as schedule draft
+    const cancelBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "取消",
+    );
+    await act(async () => {
+      cancelBtn?.click();
+    });
+
+    const checkbox = container.querySelector(
+      'input[aria-label="选择 参数示例脚本"]',
+    ) as HTMLInputElement | null;
+    expect(checkbox).toBeTruthy();
+    await act(async () => {
+      checkbox?.click();
+    });
+    expect(container.textContent).toContain("已选 1 项任务");
+    expect(container.textContent).not.toContain("仅演练不点击");
+
+    const saveSchedBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("存为定时计划"),
+    );
+    expect(saveSchedBtn).toBeDefined();
+    await act(async () => {
+      saveSchedBtn?.click();
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    expect(container.textContent).toContain("新建定时计划");
+    expect(container.textContent).toContain("选择执行的脚本任务 (1)");
+
+    // 4. Market overwrite confirmation dialog when installing same script ID from local source
+    const schedCancelBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "取消",
+    );
+    await act(async () => {
+      schedCancelBtn?.click();
+    });
+    await act(async () => {
+      scriptsBtn?.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    const marketTabBtn = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
+      b.textContent?.includes("脚本市场"),
+    ) as HTMLButtonElement | undefined;
+    await act(async () => {
+      marketTabBtn?.click();
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    const upgradeBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("一键升级"),
+    );
+    expect(upgradeBtn).toBeDefined();
+    await act(async () => {
+      upgradeBtn?.click();
+    });
+    expect(container.textContent).toContain("确认覆盖已安装脚本？");
+  });
+
+  it("renders 3-column device workbench, truncates running bar, and shares interactive DeviceScreenConsole with single lock/power toggle", async () => {
+    let iosLocked = false;
+    let iosManualLocked = false;
+    let swiptLockCalls = 0;
+    let swiptUnlockCalls = 0;
+
+    const customFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/swipt/state")) {
+        return new Response(
+          JSON.stringify({
+            supported: true,
+            deviceId: "ios:joes",
+            screenOn: !iosLocked,
+            locked: iosLocked,
+            isAwake: !iosLocked,
+            manualLocked: iosManualLocked,
+            updatedAt: Date.now(),
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/swipt/lock")) {
+        swiptLockCalls += 1;
+        iosLocked = true;
+        iosManualLocked = true;
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            deviceId: "ios:joes",
+            locked: true,
+            manualLocked: true,
+            isAwake: false,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/swipt/unlock")) {
+        swiptUnlockCalls += 1;
+        iosLocked = false;
+        iosManualLocked = false;
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            deviceId: "ios:joes",
+            wasLocked: true,
+            unlocked: true,
+            manualLocked: false,
+            isAwake: true,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/scrcpy/screen-state")) {
+        return new Response(
+          JSON.stringify({
+            supported: true,
+            deviceId: "android:m20",
+            screenOn: true,
+            awake: true,
+            locked: false,
+            known: true,
+            guardEnabled: true,
+            manualOnUntil: 0,
+            note: "",
+            recoveries: 0,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/status")) {
+        return new Response(
+          JSON.stringify({
+            version: "0.1.0",
+            node: "v24.21.0",
+            dbPath: ":memory:",
+            sseSubscribers: 1,
+            activeRuns: [
+              {
+                runId: "run-ios-1",
+                deviceId: "ios:joes",
+                runKind: "script",
+                label: "脚本：iOS 示例脚本",
+                dryRun: false,
+                startedAt: 1000,
+                currentStepIndex: 0,
+                steps: [],
+              },
+            ],
+            devices: { persistedCount: 2, activeLeases: 1 },
+            scripts: { count: 1 },
+            assets: { dir: "/assets", allValid: true },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/devices")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                deviceId: "android:m20",
+                platform: "android",
+                name: "Meizu 20",
+                transportAddr: "192.168.1.100:5555",
+                aliases: [],
+                enabled: true,
+                metadata: {},
+                createdAt: 1,
+                updatedAt: 1,
+                lease: {
+                  deviceId: "android:m20",
+                  ownerLabel: "运行中 · 脚本：示例·每日任务套件·签到赚元宝任务",
+                  token: "t1",
+                  acquiredAt: 1,
+                  expiresAt: 999999999,
+                },
+                scrcpyRunning: false,
+                scrcpyViewers: 0,
+              },
+              {
+                deviceId: "ios:joes",
+                platform: "ios",
+                name: "Test-iPhone",
+                transportAddr: "http://127.0.0.1:8080",
+                aliases: [],
+                enabled: true,
+                metadata: {},
+                createdAt: 1,
+                updatedAt: 1,
+                lease: null,
+                scrcpyRunning: false,
+                scrcpyViewers: 0,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/scripts") {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                scriptId: "demo.quick",
+                name: "示例 · 每日任务套件",
+                version: "1.0.0",
+                runtime: "L2-subprocess",
+                sourceCode: "",
+                manifest: {
+                  scriptId: "demo.quick",
+                  name: "示例 · 每日任务套件",
+                  version: "1.0.0",
+                  entry: "index.ts",
+                  permissions: ["device.read"],
+                },
+                enabled: true,
+                installedAt: 1,
+                updatedAt: 1,
+                platforms: ["android", "ios"],
+                targetApp: { packageName: "com.example.shopapp", name: "示例应用" },
+                entries: [
+                  {
+                    id: "sleep-yuanbao",
+                    name: "睡觉赚元宝任务",
+                    enabled: true,
+                  },
+                ],
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/config") && (!init?.method || init.method === "GET")) {
+        return new Response(
+          JSON.stringify({
+            version: 4,
+            ocr: {
+              mode: "device",
+              provider: "native",
+              platform: { android: "inherit", ios: "inherit" },
+              jpegQuality: 80,
+              api: {
+                url: "",
+                headers: {},
+                timeoutMs: 8000,
+                coordSpace: "auto",
+                maxResponseBytes: 16777216,
+                hasApiKey: false,
+                hasAppCode: false,
+                hasSecretKey: false,
+              },
+            },
+            scrcpy: {
+              mode: "on_demand",
+              preconnectLeadSeconds: 180,
+              releaseIdleSeconds: 600,
+              policyIntervalSeconds: 2,
+              idleReleaseDelaySeconds: 60,
+              manualHoldTtlSeconds: 600,
+              deviceLeaseCountsAsHold: true,
+              maxSize: 960,
+              maxFps: 24,
+              videoBitRate: 2_000_000,
+              iFrameInterval: 4,
+              clipboardSync: true,
+              turnScreenOffOnConnect: true,
+              powerOffOnClose: true,
+              autoUnlock: true,
+              screenGuard: true,
+              screenGuardInterval: 5,
+              screenGuardHold: 30,
+            },
+            iosCast: { mode: "poll", autoUnlock: true, autoLockAfterRun: true },
+            console: {
+              host: "127.0.0.1",
+              port: 8765,
+              floatingMonitorEnabled: true,
+            },
+            patrol: { enabled: true },
+            scriptGateway: { maxCallsPerSecond: 120, maxCallsTotal: 5000, maxLogEntries: 5000 },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/runs")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                runId: "run-android-last",
+                deviceId: "android:m20",
+                runKind: "script",
+                label: "脚本：示例 · 每日任务套件 · 睡觉赚元宝任务",
+                status: "success",
+                startedAt: 1000,
+                finishedAt: 5000,
+                summary: { ok: true, steps: [] },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/logs")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                seq: 101,
+                ts: 1733241000000,
+                level: "act",
+                phase: "act",
+                line: "· 点击 睡觉赚元宝｜因为进入活动页",
+                detail: { scriptId: "demo.quick", entryId: "sleep-yuanbao" },
+                deviceId: "android:m20",
+                runId: "run-android-last",
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/assets")) {
+        return new Response(JSON.stringify({ assetsDir: "/assets", allValid: true, items: [] }), {
+          status: 200,
+        });
+      }
+      if (url.startsWith("/api/auth/tokens")) {
+        return new Response(JSON.stringify({ authRequired: false, items: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    });
+    globalThis.fetch = customFetch as unknown as typeof fetch;
+
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    // 进入设备工作台，验证三栏结构与防溢出条
+    const devicesNav = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
+    ).find((b) => b.textContent?.includes("设备工作台"));
+    await act(async () => {
+      devicesNav?.click();
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    expect(container.querySelector(".pl-split-workbench")).toBeTruthy();
+    expect(container.querySelector(".pl-workbench-rail")).toBeTruthy();
+    expect(container.querySelector(".pl-device-stage-col")).toBeTruthy();
+    expect(container.querySelector(".pl-device-logs-col")).toBeTruthy();
+    expect(container.querySelector(".pl-device-list-card")?.textContent).toContain("设备 (2)");
+    expect(container.querySelector(".pl-device-list-card")?.textContent).toContain("扫描");
+    expect(container.querySelector(".pl-device-list-card")?.textContent).toContain("添加");
+    expect(container.querySelector(".pl-stage-header")).toBeTruthy();
+    expect(container.querySelector(".pl-console-bar")).toBeTruthy();
+    expect(container.querySelector(".pl-device-running-bar")?.textContent).toContain(
+      "示例·每日任务套件·签到赚元宝任务",
+    );
+    expect(container.textContent).toContain("快捷运行 (Meizu 20)");
+    expect(container.querySelector(".pl-quickrun-group-title")?.textContent).toBe(
+      "示例 · 每日任务套件",
+    );
+    expect(container.querySelector(".pl-quickrun-group-head")?.textContent).toContain("示例应用");
+    expect(container.querySelector(".pl-quickrun-row-name")?.textContent).toBe("睡觉赚元宝任务");
+    expect(container.textContent).not.toContain("发送文本到手机剪贴板");
+    expect(container.textContent).not.toContain("发送并粘贴");
+
+    // 右栏单一脚本流默认隐藏每行重复的 scriptId 胶囊，切换日志级别为“调试（含快照）”后恢复
+    const logsCol = container.querySelector(".pl-device-logs-col");
+    expect(logsCol?.textContent).toContain("点击 睡觉赚元宝");
+    expect(logsCol?.textContent).not.toContain("demo.quick:sleep-yuanbao");
+    const levelSelect = logsCol?.querySelector('select[aria-label="日志级别筛选"]') as
+      | HTMLSelectElement
+      | undefined;
+    expect(levelSelect).toBeTruthy();
+    await act(async () => {
+      if (levelSelect) {
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set?.call(
+          levelSelect,
+          "debug",
+        );
+        levelSelect.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    });
+    expect(logsCol?.textContent).toContain("demo.quick:sleep-yuanbao");
+
+    // 验证中栏“更多设备操作”菜单包含编辑与移除
+    const moreBtn = container.querySelector(
+      'button[aria-label="更多设备操作"]',
+    ) as HTMLButtonElement | null;
+    expect(moreBtn).toBeTruthy();
+    await act(async () => {
+      moreBtn?.click();
+    });
+    expect(container.querySelector(".pl-popover-menu")?.textContent).toContain("编辑设备");
+    expect(container.querySelector(".pl-popover-menu")?.textContent).toContain("移除设备");
+
+    // Android 仅显示单个熄屏/亮屏切换按钮（亮屏态只显示“熄屏”）
+    const androidConsoleBtns = Array.from(
+      container.querySelectorAll(".pl-screen-console button"),
+    ).map((b) => b.textContent?.trim() ?? "");
+    expect(androidConsoleBtns).toContain("熄屏");
+    expect(androidConsoleBtns).not.toContain("亮屏");
+
+    // 切换到 iOS 设备，验证单一锁屏/解锁按钮根据状态切换 + 独立任务状态条
+    const iosItem = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(".pl-device-list-item"),
+    ).find((b) => b.textContent?.includes("Test-iPhone"));
+    expect(iosItem).toBeDefined();
+    await act(async () => {
+      iosItem?.click();
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    expect(container.querySelector(".pl-log-run-banner")?.textContent).toContain(
+      "脚本：iOS 示例脚本",
+    );
+
+    const getIosConsoleButtons = () =>
+      Array.from(container.querySelectorAll(".pl-screen-console button")).map(
+        (b) => b.textContent?.trim() ?? "",
+      );
+    expect(getIosConsoleButtons()).toContain("锁屏");
+    expect(getIosConsoleButtons()).not.toContain("解锁");
+
+    const lockBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(".pl-screen-console button"),
+    ).find((b) => b.textContent?.includes("锁屏"));
+    await act(async () => {
+      lockBtn?.click();
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    expect(swiptLockCalls).toBe(1);
+    expect(getIosConsoleButtons()).toContain("解锁");
+    expect(getIosConsoleButtons()).not.toContain("锁屏");
+    expect(container.textContent).toContain("已手动锁屏");
+
+    const unlockBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(".pl-screen-console button"),
+    ).find((b) => b.textContent?.includes("解锁"));
+    await act(async () => {
+      unlockBtn?.click();
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    expect(swiptUnlockCalls).toBe(1);
+    expect(getIosConsoleButtons()).toContain("锁屏");
+
+    // 验证监视舱共用共享交互式控件与“操控中 / 防误触”切换
+    const openMonitorBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent?.includes("运行中"),
+    );
+    await act(async () => {
+      openMonitorBtn?.click();
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    expect(container.textContent).toContain("实时监视");
+    const dockDialog = container.querySelector("dialog.pl-monitor-modal");
+    expect(dockDialog?.querySelector(".pl-monitor-runbar")).toBeTruthy();
+    expect(dockDialog?.querySelector(".pl-monitor-stage-card")).toBeTruthy();
+    expect(dockDialog?.textContent).toContain("脚本");
+    expect(dockDialog?.textContent).toContain("打开工作台");
+    expect(dockDialog?.querySelector(".pl-screen-console")).toBeTruthy();
+    const touchToggle = Array.from(
+      dockDialog?.querySelectorAll<HTMLButtonElement>("button") ?? [],
+    ).find((b) => b.textContent?.includes("操控中"));
+    expect(touchToggle).toBeDefined();
+    await act(async () => {
+      touchToggle?.click();
+    });
+    expect(dockDialog?.textContent).toContain("防误触");
+  });
+});

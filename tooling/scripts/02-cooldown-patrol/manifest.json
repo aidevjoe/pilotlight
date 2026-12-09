@@ -1,0 +1,30 @@
+{
+  "id": "example.cooldown-patrol",
+  "name": "02 · 进阶示例：冷却巡检与异常处理",
+  "version": "1.0.0",
+  "entry": "index.ts",
+  "author": "pilotlight",
+  "description": "演示 Canvas 强制 OCR、正则解析倒计时返回动态冷却时间、今日完成预约明日以及风控验证告警。",
+  "tags": ["巡检", "冷却调度", "通知告警"],
+  "triggerMode": "cooldown",
+  "platforms": ["android", "ios"],
+  "permissions": ["device.read", "device.input", "ocr.read", "kv.rw", "notify.send"],
+  "timeoutMs": 60000,
+  "params": {
+    "type": "object",
+    "properties": {
+      "targetText": {
+        "type": "string",
+        "title": "目标按钮关键字",
+        "default": "领取"
+      },
+      "cooldownSec": {
+        "type": "integer",
+        "title": "默认冷却秒数",
+        "default": 900,
+        "minimum": 30,
+        "maximum": 86400
+      }
+    }
+  }
+}

@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 开机恢复无线调试：由 adb shell pm grant 授予，普通安装不会自动给。 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <!-- 开机上报端口的前台服务 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- Android 14 要求 connectedDevice 前台服务至少持有下面其中一项网络权限；
+         NSD 发现本身也依赖组播，这项是普通权限，无需弹窗授权。 -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+
+    <application
+        android:allowBackup="false"
+        android:usesCleartextTraffic="true"
+        android:label="@string/app_name">
+        <!-- 没有 Activity：桌面无图标，无法手动点开。
+             唯一入口是 adb shell am instrument，由容器侧按需拉起。 -->
+        <!-- exported=true 只为了让 adb shell / 容器侧可以显式拉起；没有 intent-filter、
+             没有 Binder，外部应用除了触发一次空载启动拿不到任何数据。开机自启仍由 receiver 完成。 -->
+        <service
+            android:name=".AdbPortService"
+            android:enabled="true"
+            android:exported="true"
+            android:process=":adbport"
+            android:directBootAware="true"
+            android:foregroundServiceType="connectedDevice" />
+
+        <!-- Flyme 会拦第三方 BOOT_COMPLETED，但系统绑定的辅助功能服务不受限。
+             它不读屏、不模拟点击，只借绑定时机恢复无线调试。 -->
+        <service
+            android:name=".AdbBootAccessibilityService"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <receiver
+            android:name=".AdbBootReceiver"
+            android:enabled="true"
+            android:exported="true"
+            android:directBootAware="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+    </application>
+
+    <!-- instrumentation 是 manifest 顶层元素，不属于 application。
+         targetPackage 指向自己，进程即为本包进程，拿得到正常 Application Context。 -->
+    <instrumentation
+        android:name=".OcrInstrumentation"
+        android:targetPackage="io.pilotlight.agent"
+        android:label="Pilotlight Agent Instrumentation" />
+</manifest>

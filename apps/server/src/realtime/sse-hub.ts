@@ -1,0 +1,119 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { TypedEventBus } from "@pilot/core";
+import { applySecurityHeaders, sendJson } from "../http-utils.js";
+
+interface SseClient {
+  res: ServerResponse;
+  deviceId?: string;
+  runId?: string;
+}
+
+const HEARTBEAT_INTERVAL_MS = 20_000;
+const MAX_SSE_CLIENTS = 100;
+
+export class SseEventHub {
+  private readonly clients = new Set<SseClient>();
+  private readonly unsubscribers: Array<() => void> = [];
+  private readonly heartbeatTimer: NodeJS.Timeout;
+
+  constructor(eventBus: TypedEventBus) {
+    this.unsubscribers.push(
+      eventBus.on("log", (payload) => {
+        this.broadcast("log", payload, payload.deviceId, payload.runId);
+      }),
+      eventBus.on("run:updated", (payload) => {
+        this.broadcast("run:updated", payload, payload.deviceId, payload.runId);
+      }),
+      eventBus.on("device:updated", (payload) => {
+        this.broadcast("device:updated", payload, payload.deviceId, payload.activeRunId);
+      }),
+    );
+
+    this.heartbeatTimer = setInterval(() => {
+      for (const client of this.clients) {
+        if (client.res.writableEnded || client.res.destroyed) {
+          this.clients.delete(client);
+          continue;
+        }
+        try {
+          client.res.write(": heartbeat\n\n");
+        } catch {
+          this.clients.delete(client);
+        }
+      }
+    }, HEARTBEAT_INTERVAL_MS);
+    this.heartbeatTimer.unref?.();
+  }
+
+  get subscriberCount(): number {
+    return this.clients.size;
+  }
+
+  subscribe(req: IncomingMessage, res: ServerResponse): void {
+    if (this.clients.size >= MAX_SSE_CLIENTS) {
+      sendJson(res, 503, {
+        error: "SSE_CAPACITY_EXCEEDED",
+        message: "实时事件流连接数已达上限，请关闭多余标签页后重试",
+      });
+      return;
+    }
+
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    const deviceId = url.searchParams.get("deviceId")?.trim() || undefined;
+    const runId = url.searchParams.get("runId")?.trim() || undefined;
+
+    res.statusCode = 200;
+    applySecurityHeaders(res);
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders?.();
+    res.write(`event: connected\ndata: ${JSON.stringify({ ts: Date.now() })}\n\n`);
+
+    const client: SseClient = { res, deviceId, runId };
+    this.clients.add(client);
+
+    const cleanup = () => {
+      this.clients.delete(client);
+    };
+    req.on("close", cleanup);
+    res.on("close", cleanup);
+    res.on("error", cleanup);
+  }
+
+  private broadcast(eventName: string, payload: unknown, deviceId?: string, runId?: string): void {
+    const line = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+    for (const client of this.clients) {
+      if (client.res.writableEnded || client.res.destroyed) {
+        this.clients.delete(client);
+        continue;
+      }
+      if (client.deviceId && deviceId && client.deviceId !== deviceId) {
+        continue;
+      }
+      if (client.runId && runId && client.runId !== runId) {
+        continue;
+      }
+      try {
+        client.res.write(line);
+      } catch {
+        this.clients.delete(client);
+      }
+    }
+  }
+
+  closeAll(): void {
+    clearInterval(this.heartbeatTimer);
+    for (const unsub of this.unsubscribers) {
+      unsub();
+    }
+    this.unsubscribers.length = 0;
+    for (const client of this.clients) {
+      if (!client.res.writableEnded) {
+        client.res.end();
+      }
+    }
+    this.clients.clear();
+  }
+}

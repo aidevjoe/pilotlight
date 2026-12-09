@@ -1,0 +1,42 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'io.pilotlight.agent'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "io.pilotlight.agent"
+        minSdk 26
+        targetSdk 34
+        versionCode 2
+        versionName "2.0"
+
+        // 只装到真机：保留 arm64-v8a（现代手机）+ armeabi-v7a（32 位旧机），
+        // 去掉 x86 / x86_64（只有模拟器用），大幅减小 APK 体积。
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a'
+        }
+    }
+
+    androidResources {
+        // ONNX 模型不二次压缩，减少首次解压耗时并降低内存峰值
+        noCompress 'onnx'
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    // ONNX Runtime Android：完全离线运行 PP-OCRv6 tiny 中文模型，零 GMS 依赖
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.21.1'
+}

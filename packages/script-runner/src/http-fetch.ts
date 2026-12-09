@@ -1,0 +1,368 @@
+import http from "node:http";
+import https from "node:https";
+import type { Readable } from "node:stream";
+import zlib from "node:zlib";
+import type { HttpRequestOptions, HttpResponse } from "@pilot/script-sdk";
+import {
+  BlockedAddressError,
+  type ResolvedHost,
+  createPinnedLookup,
+  resolveAndAssertAllowedHost,
+} from "./net-guard.js";
+
+/** `ctx.http.fetch` 的出站安全策略。 */
+export interface GuardedFetchPolicy {
+  /** 允许访问回环/私网/链路本地等地址（默认 false）。 */
+  allowPrivateNetworks?: boolean;
+  /** 响应体最大字节数，超出立即中止连接（默认 2 MiB）。 */
+  maxResponseBytes?: number;
+  /** 最多跟随的重定向跳数，每一跳都会重新做地址校验（默认 5）。 */
+  maxRedirects?: number;
+}
+
+export const DEFAULT_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+const DEFAULT_MAX_REDIRECTS = 5;
+const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
+
+function normalizeHeaders(raw: http.IncomingHttpHeaders): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (value === undefined) {
+      continue;
+    }
+    out[key.toLowerCase()] = Array.isArray(value) ? value.join(", ") : value;
+  }
+  return out;
+}
+
+function createDecoder(
+  encoding: string,
+): zlib.Gunzip | zlib.Inflate | zlib.BrotliDecompress | null {
+  switch (encoding) {
+    case "gzip":
+    case "x-gzip":
+      return zlib.createGunzip();
+    case "deflate":
+      return zlib.createInflate();
+    case "br":
+      return zlib.createBrotliDecompress();
+    default:
+      return null;
+  }
+}
+
+/**
+ * 响应体超过 `maxResponseBytes` 时抛出。
+ * 截断后照常返回 200 会让脚本拿到半截 JSON/HTML，既无错误也无标记，
+ * 最终要么解析失败被归因成脚本问题，要么基于残缺数据做出错误决策。
+ */
+export class ResponseTooLargeError extends Error {
+  readonly code = "RESPONSE_TOO_LARGE";
+
+  constructor(message: string) {
+    super(message);
+    this.name = "ResponseTooLargeError";
+  }
+}
+
+/**
+ * 流式读取并在超过 maxBytes 时立即销毁底层流，
+ * 避免「先全量读入内存再截断」导致的内存放大。
+ * 只有严格超出上限才标记 truncated：恰好等于上限的响应必须完整返回。
+ */
+function readWithCap(
+  stream: Readable,
+  maxBytes: number,
+): Promise<{ body: Buffer; truncated: boolean }> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let truncated = false;
+    let settled = false;
+
+    const finish = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      resolve({ body: Buffer.concat(chunks), truncated });
+    };
+
+    stream.on("data", (chunk: Buffer | string) => {
+      if (settled || truncated) {
+        return;
+      }
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      const remaining = maxBytes - total;
+      if (buf.byteLength > remaining) {
+        if (remaining > 0) {
+          chunks.push(buf.subarray(0, remaining));
+          total += remaining;
+        }
+        truncated = true;
+        stream.destroy();
+        finish();
+        return;
+      }
+      chunks.push(buf);
+      total += buf.byteLength;
+    });
+    stream.on("end", finish);
+    stream.on("close", finish);
+    stream.on("error", (err) => {
+      if (settled) {
+        return;
+      }
+      if (truncated) {
+        finish();
+        return;
+      }
+      settled = true;
+      reject(err);
+    });
+  });
+}
+
+interface RawResult {
+  status: number;
+  headers: Record<string, string>;
+  body: Buffer;
+  truncated: boolean;
+}
+
+function requestOnce(
+  url: URL,
+  method: string,
+  headers: Record<string, string> | undefined,
+  body: string | undefined,
+  signal: AbortSignal,
+  resolved: ResolvedHost,
+  maxBytes: number,
+): Promise<RawResult> {
+  return new Promise((resolve, reject) => {
+    const mod = url.protocol === "https:" ? https : http;
+    const req = mod.request(
+      {
+        protocol: url.protocol,
+        hostname: url.hostname.replace(/^\[|\]$/g, ""),
+        port: url.port || (url.protocol === "https:" ? 443 : 80),
+        path: `${url.pathname}${url.search}`,
+        method,
+        headers,
+        lookup: createPinnedLookup(resolved),
+        signal,
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        const responseHeaders = normalizeHeaders(res.headers);
+        const encoding = (responseHeaders["content-encoding"] ?? "").trim().toLowerCase();
+        const declaredLen = Number(responseHeaders["content-length"]);
+        if (!encoding && Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+          res.destroy();
+          req.destroy();
+          resolve({ status, headers: responseHeaders, body: Buffer.alloc(0), truncated: true });
+          return;
+        }
+        const decoder = createDecoder(encoding);
+        const source: Readable = decoder ? res.pipe(decoder) : res;
+
+        readWithCap(source, maxBytes)
+          .then(({ body: buf, truncated }) => {
+            if (truncated) {
+              res.destroy();
+              req.destroy();
+            }
+            resolve({ status, headers: responseHeaders, body: buf, truncated });
+          })
+          .catch((err) => {
+            res.destroy();
+            reject(err);
+          });
+      },
+    );
+
+    req.on("error", (err) => {
+      reject(err);
+    });
+
+    if (body !== undefined) {
+      req.write(body);
+    }
+    req.end();
+  });
+}
+
+/**
+ * 带 SSRF 防护与响应体上限的出站请求。
+ *
+ * - 仅允许 http/https；
+ * - 解析主机名后校验所有解析结果，拒绝回环/私网/链路本地/组播等网段；
+ * - 连接固定到已校验的 IP，防止 DNS rebinding；
+ * - 每一跳重定向都会重新校验目标地址；
+ * - 响应体流式读取，超过上限立即中止连接。
+ */
+export async function performGuardedFetch(
+  rawUrl: string,
+  options: HttpRequestOptions = {},
+  policy: GuardedFetchPolicy = {},
+  externalSignal?: AbortSignal,
+): Promise<HttpResponse> {
+  let current: URL;
+  try {
+    current = new URL(rawUrl);
+  } catch {
+    throw new Error(`Invalid URL for ctx.http.fetch: ${rawUrl}`);
+  }
+
+  const allowPrivateNetworks = policy.allowPrivateNetworks === true;
+  const maxBytes = Math.max(1, Math.floor(policy.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES));
+  const maxRedirects = Math.max(0, Math.floor(policy.maxRedirects ?? DEFAULT_MAX_REDIRECTS));
+
+  const timeoutMs = Math.min(Math.max(Number(options.timeoutMs ?? 10_000) || 10_000, 100), 30_000);
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const signal = externalSignal ? AbortSignal.any([externalSignal, timeoutSignal]) : timeoutSignal;
+
+  let method = (options.method ?? "GET").toUpperCase();
+  let body: string | undefined = options.body;
+  let headers = options.headers;
+
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (current.protocol !== "http:" && current.protocol !== "https:") {
+      throw new Error(`Unsupported protocol '${current.protocol}' in ctx.http.fetch`);
+    }
+
+    const resolved = await resolveAndAssertAllowedHost(current.hostname, allowPrivateNetworks);
+    const result = await requestOnce(current, method, headers, body, signal, resolved, maxBytes);
+    if (result.truncated) {
+      throw new ResponseTooLargeError(
+        `Response body from ${current.origin}${current.pathname} exceeds maxResponseBytes (${maxBytes} bytes)`,
+      );
+    }
+
+    const location = result.headers.location;
+    if (!REDIRECT_STATUS.has(result.status) || !location) {
+      return {
+        status: result.status,
+        ok: result.status >= 200 && result.status < 300,
+        headers: result.headers,
+        text: result.body.toString("utf8"),
+      };
+    }
+
+    if (hop === maxRedirects) {
+      throw new Error(`Too many redirects (${maxRedirects}) for ctx.http.fetch`);
+    }
+
+    let next: URL;
+    try {
+      next = new URL(location, current);
+    } catch {
+      throw new Error(`Invalid redirect location for ctx.http.fetch: ${location}`);
+    }
+    // 与 fetch 语义对齐：303 以及 301/302 遇到非 GET/HEAD 时降级为 GET 并丢弃请求体
+    if (
+      result.status === 303 ||
+      ((result.status === 301 || result.status === 302) && method !== "GET" && method !== "HEAD")
+    ) {
+      method = "GET";
+      body = undefined;
+      headers = headers
+        ? Object.fromEntries(
+            Object.entries(headers).filter(([key]) => key.toLowerCase() !== "content-length"),
+          )
+        : undefined;
+    }
+    current = next;
+  }
+
+  throw new Error(`Too many redirects (${maxRedirects}) for ctx.http.fetch`);
+}
+
+export interface GuardedBinaryResponse {
+  status: number;
+  ok: boolean;
+  headers: Record<string, string>;
+  body: Uint8Array;
+}
+
+/**
+ * 与 `performGuardedFetch` 共用同一套 SSRF 防护、DNS 固定、逐跳重定向校验与响应体上限，
+ * 返回原始二进制字节，供脚本市场拉取远程索引与 ZIP 包复用。
+ */
+export async function performGuardedBinaryFetch(
+  rawUrl: string,
+  options: HttpRequestOptions = {},
+  policy: GuardedFetchPolicy = {},
+  externalSignal?: AbortSignal,
+): Promise<GuardedBinaryResponse> {
+  let current: URL;
+  try {
+    current = new URL(rawUrl);
+  } catch {
+    throw new Error(`Invalid URL: ${rawUrl}`);
+  }
+
+  const allowPrivateNetworks = policy.allowPrivateNetworks === true;
+  const maxBytes = Math.max(1, Math.floor(policy.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES));
+  const maxRedirects = Math.max(0, Math.floor(policy.maxRedirects ?? DEFAULT_MAX_REDIRECTS));
+
+  const timeoutMs = Math.min(Math.max(Number(options.timeoutMs ?? 15_000) || 15_000, 100), 60_000);
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const signal = externalSignal ? AbortSignal.any([externalSignal, timeoutSignal]) : timeoutSignal;
+
+  let method = (options.method ?? "GET").toUpperCase();
+  let body: string | undefined = options.body;
+  let headers = options.headers;
+
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (current.protocol !== "http:" && current.protocol !== "https:") {
+      throw new Error(`Unsupported protocol '${current.protocol}'`);
+    }
+
+    const resolved = await resolveAndAssertAllowedHost(current.hostname, allowPrivateNetworks);
+    const result = await requestOnce(current, method, headers, body, signal, resolved, maxBytes);
+    if (result.truncated) {
+      throw new ResponseTooLargeError(
+        `Response body from ${current.origin}${current.pathname} exceeds max size (${maxBytes} bytes)`,
+      );
+    }
+
+    const location = result.headers.location;
+    if (!REDIRECT_STATUS.has(result.status) || !location) {
+      return {
+        status: result.status,
+        ok: result.status >= 200 && result.status < 300,
+        headers: result.headers,
+        body: new Uint8Array(result.body.buffer, result.body.byteOffset, result.body.byteLength),
+      };
+    }
+
+    if (hop === maxRedirects) {
+      throw new Error(`Too many redirects (${maxRedirects})`);
+    }
+
+    let next: URL;
+    try {
+      next = new URL(location, current);
+    } catch {
+      throw new Error(`Invalid redirect location: ${location}`);
+    }
+    if (
+      result.status === 303 ||
+      ((result.status === 301 || result.status === 302) && method !== "GET" && method !== "HEAD")
+    ) {
+      method = "GET";
+      body = undefined;
+      headers = headers
+        ? Object.fromEntries(
+            Object.entries(headers).filter(([key]) => key.toLowerCase() !== "content-length"),
+          )
+        : undefined;
+    }
+    current = next;
+  }
+
+  throw new Error(`Too many redirects (${maxRedirects})`);
+}
+
+export { BlockedAddressError };

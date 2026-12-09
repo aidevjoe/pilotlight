@@ -1,0 +1,308 @@
+import fs from "node:fs";
+import path from "node:path";
+import { type ScriptInstaller, performGuardedBinaryFetch } from "@pilot/script-runner";
+import type { ScriptPermission } from "@pilot/script-sdk";
+import type {
+  MarketIndex,
+  MarketInstallResult,
+  MarketPackageEntry,
+  MarketSearchHit,
+  MarketSource,
+  PermissionRiskLevel,
+} from "./types.js";
+import { auditPermissions, verifyPackageBeforeInstall } from "./verify.js";
+
+export interface MarketSearchQuery {
+  text?: string;
+  permission?: ScriptPermission;
+  sourceId?: string;
+  maxRisk?: PermissionRiskLevel;
+}
+
+export interface MarketInstallOptions {
+  installer: ScriptInstaller;
+  version?: string;
+  sourceId?: string;
+  confirmUnsafe?: boolean;
+}
+
+export interface MarketClientOptions {
+  sources?: MarketSource[];
+  fetchImpl?: typeof fetch;
+  /** 单个安装包/索引的最大字节数（默认 16 MiB），防止异常源把控制面内存打满。 */
+  maxPackageBytes?: number;
+  /** 是否允许远程市场源访问回环/私网地址（默认 false，防止恶意 index.json 探测内网）。 */
+  allowPrivateNetworks?: boolean;
+}
+
+const DEFAULT_MAX_PACKAGE_BYTES = 16 * 1024 * 1024;
+
+/**
+ * 带上限地读取响应体。
+ *
+ * 之前直接 `await res.arrayBuffer()` / `res.json()`，大小完全由对端决定；
+ * 一个被投毒或配置错误的市场源可以让控制面在读入 300MB 响应时 OOM，
+ * 而校验（SHA-256）是在全量读入之后才做的。
+ */
+async function readBodyWithCap(
+  res: Response,
+  maxBytes: number,
+  label: string,
+): Promise<Uint8Array> {
+  const declared = Number(res.headers.get("content-length") ?? "");
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new Error(`${label} exceeds max size ${maxBytes} bytes (content-length=${declared})`);
+  }
+  if (!res.body) {
+    return new Uint8Array(await res.arrayBuffer());
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      total += value.byteLength;
+      if (total > maxBytes) {
+        throw new Error(`${label} exceeds max size ${maxBytes} bytes`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+const RISK_ORDER: Record<PermissionRiskLevel, number> = {
+  low: 0,
+  medium: 1,
+  high: 2,
+};
+
+export class MarketClient {
+  private readonly sources = new Map<string, MarketSource>();
+  private readonly customFetchImpl?: typeof fetch;
+  private readonly maxPackageBytes: number;
+  private readonly allowPrivateNetworks: boolean;
+
+  constructor(options: MarketClientOptions = {}) {
+    this.customFetchImpl = options.fetchImpl;
+    this.allowPrivateNetworks = options.allowPrivateNetworks === true;
+    this.maxPackageBytes = Math.max(
+      1024,
+      Math.floor(options.maxPackageBytes ?? DEFAULT_MAX_PACKAGE_BYTES),
+    );
+    for (const source of options.sources ?? []) {
+      this.addSource(source);
+    }
+  }
+
+  addSource(source: MarketSource): void {
+    this.sources.set(source.id, { ...source });
+  }
+
+  removeSource(sourceId: string): boolean {
+    return this.sources.delete(sourceId);
+  }
+
+  getSource(sourceId: string): MarketSource | undefined {
+    return this.sources.get(sourceId);
+  }
+
+  listSources(): MarketSource[] {
+    return [...this.sources.values()];
+  }
+
+  async fetchIndex(sourceId?: string): Promise<MarketSearchHit[]> {
+    const targets = sourceId
+      ? [this.requireSource(sourceId)]
+      : [...this.sources.values()].filter((s) => s.enabled !== false);
+
+    if (targets.length === 0) {
+      return [];
+    }
+
+    const results = await Promise.allSettled(
+      targets.map(async (source) => {
+        const index = await this.loadSourceIndex(source);
+        return index.packages.map((entry) => ({
+          sourceId: source.id,
+          sourceName: source.name,
+          sourceKind: source.kind,
+          entry,
+          audit: auditPermissions(entry.permissions),
+        }));
+      }),
+    );
+
+    const hits: MarketSearchHit[] = [];
+    let firstError: unknown;
+    let successCount = 0;
+    for (const res of results) {
+      if (res.status === "fulfilled") {
+        successCount += 1;
+        hits.push(...res.value);
+      } else if (firstError === undefined) {
+        firstError = res.reason;
+      }
+    }
+
+    if (successCount === 0 && firstError !== undefined) {
+      throw firstError;
+    }
+    return hits;
+  }
+
+  async search(query: MarketSearchQuery = {}): Promise<MarketSearchHit[]> {
+    const all = await this.fetchIndex(query.sourceId);
+    const needle = query.text?.trim().toLowerCase();
+
+    return all.filter((hit) => {
+      if (needle) {
+        const hay =
+          `${hit.entry.id} ${hit.entry.name} ${hit.entry.description} ${hit.entry.author} ${(hit.entry.tags ?? []).join(" ")}`.toLowerCase();
+        if (!hay.includes(needle)) {
+          return false;
+        }
+      }
+      if (query.permission && !hit.entry.permissions.includes(query.permission)) {
+        return false;
+      }
+      if (query.maxRisk && RISK_ORDER[hit.audit.riskLevel] > RISK_ORDER[query.maxRisk]) {
+        return false;
+      }
+      return true;
+    });
+  }
+
+  async install(packageId: string, options: MarketInstallOptions): Promise<MarketInstallResult> {
+    const hits = await this.fetchIndex(options.sourceId);
+    const matching = hits.filter(
+      (h) =>
+        h.entry.id === packageId &&
+        (options.version === undefined || h.entry.version === options.version),
+    );
+    if (matching.length === 0) {
+      throw new Error(
+        `Package '${packageId}'${options.version ? `@${options.version}` : ""} not found in market sources`,
+      );
+    }
+
+    matching.sort((a, b) =>
+      b.entry.version.localeCompare(a.entry.version, undefined, { numeric: true }),
+    );
+    const target = matching[0];
+    if (!target) {
+      throw new Error(`Package '${packageId}' not found`);
+    }
+    const source = this.requireSource(target.sourceId);
+    const zipBytes = await this.downloadPackage(source, target.entry);
+
+    const verified = verifyPackageBeforeInstall(target.entry, zipBytes, {
+      confirmUnsafe: options.confirmUnsafe,
+    });
+
+    const installed = await options.installer.installZip(zipBytes, {
+      expectedSha256: verified.sha256,
+      expectedPermissions: target.entry.permissions,
+    });
+
+    return {
+      sourceId: source.id,
+      entry: target.entry,
+      installed,
+      audit: verified.audit,
+    };
+  }
+
+  private requireSource(sourceId: string): MarketSource {
+    const source = this.sources.get(sourceId);
+    if (!source) {
+      throw new Error(`Market source not found: ${sourceId}`);
+    }
+    return source;
+  }
+
+  private async fetchRemoteBytes(
+    url: string,
+    headers: Record<string, string> | undefined,
+    timeoutMs: number,
+    label: string,
+  ): Promise<Uint8Array> {
+    if (this.customFetchImpl) {
+      const res = await this.customFetchImpl(url, {
+        headers,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res.ok) {
+        throw new Error(`${label} failed (${res.status}) for ${url}`);
+      }
+      return await readBodyWithCap(res, this.maxPackageBytes, `${label} ${url}`);
+    }
+    const res = await performGuardedBinaryFetch(
+      url,
+      { method: "GET", headers, timeoutMs },
+      {
+        allowPrivateNetworks: this.allowPrivateNetworks,
+        maxResponseBytes: this.maxPackageBytes,
+        maxRedirects: 5,
+      },
+    );
+    if (!res.ok) {
+      throw new Error(`${label} failed (${res.status}) for ${url}`);
+    }
+    return res.body;
+  }
+
+  private async loadSourceIndex(source: MarketSource): Promise<MarketIndex> {
+    if (source.kind === "local") {
+      const indexPath = path.resolve(source.dirPath, "index.json");
+      const raw = fs.readFileSync(indexPath, "utf8");
+      return JSON.parse(raw) as MarketIndex;
+    }
+
+    const bytes = await this.fetchRemoteBytes(
+      source.indexUrl,
+      source.headers,
+      15_000,
+      "HTTP market index",
+    );
+    return JSON.parse(new TextDecoder().decode(bytes)) as MarketIndex;
+  }
+
+  private async downloadPackage(
+    source: MarketSource,
+    entry: MarketPackageEntry,
+  ): Promise<Uint8Array> {
+    if (source.kind === "local") {
+      const rootReal = fs.realpathSync(source.dirPath);
+      const resolved = path.resolve(rootReal, entry.downloadUrl);
+      if (!resolved.startsWith(rootReal + path.sep)) {
+        throw new Error(`Local package path escapes source dir: ${entry.downloadUrl}`);
+      }
+      const size = fs.statSync(resolved).size;
+      if (size > this.maxPackageBytes) {
+        throw new Error(
+          `Local package ${entry.downloadUrl} exceeds max size ${this.maxPackageBytes} bytes (${size})`,
+        );
+      }
+      return fs.readFileSync(resolved);
+    }
+
+    const url = new URL(entry.downloadUrl, source.indexUrl);
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      throw new Error(`Unsupported download protocol: ${url.protocol}`);
+    }
+    return await this.fetchRemoteBytes(url.toString(), source.headers, 30_000, "Package download");
+  }
+}

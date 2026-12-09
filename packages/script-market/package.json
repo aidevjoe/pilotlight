@@ -1,0 +1,24 @@
+{
+  "name": "@pilot/script-market",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@pilot/script-runner": "0.1.0",
+    "@pilot/script-sdk": "0.1.0"
+  },
+  "files": ["dist", "SECURITY.md"],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/aidevjoe/pilotlight",
+    "directory": "packages/script-market"
+  }
+}

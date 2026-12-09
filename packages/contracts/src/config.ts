@@ -1,0 +1,180 @@
+import type { OcrCoordSpace, OcrMode, OcrProvider } from "./ocr.js";
+import type { ScrcpyPolicyConfig } from "./scrcpy.js";
+
+/** 平台级覆盖：`inherit` 表示沿用全局 `ocr.mode`。 */
+export type OcrPlatformMode = "inherit" | OcrMode;
+
+export interface OcrApiConfig {
+  /** 完整 endpoint，例如 `http://127.0.0.1:8766/ocr`。 */
+  url: string;
+  /** 额外请求头，常用于自建服务的 `Authorization` / `X-Api-Key`。 */
+  headers: Record<string, string>;
+  timeoutMs: number;
+  coordSpace: OcrCoordSpace;
+  maxResponseBytes: number;
+  /** 以下凭据仅写入、不回显；为空表示未配置。 */
+  apiKey?: string;
+  appCode?: string;
+  secretKey?: string;
+}
+
+export interface OcrConfig {
+  /** 全局默认模式，平台未覆盖时生效。 */
+  mode: OcrMode;
+  provider: OcrProvider;
+  platform: { android: OcrPlatformMode; ios: OcrPlatformMode };
+  jpegQuality: number;
+  api: OcrApiConfig;
+}
+
+/** 对外返回的配置视图：凭据替换为是否已配置的布尔标记。 */
+export interface OcrApiConfigView extends Omit<OcrApiConfig, "apiKey" | "appCode" | "secretKey"> {
+  hasApiKey: boolean;
+  hasAppCode: boolean;
+  hasSecretKey: boolean;
+}
+
+export type OcrConfigView = Omit<OcrConfig, "api"> & { api: OcrApiConfigView };
+
+export interface AppConfigView extends Omit<AppConfig, "ocr"> {
+  ocr: OcrConfigView;
+}
+
+export interface QueueConfig {
+  orderMode: "fixed" | "random" | "seeded";
+  orderSeed?: number;
+}
+
+export type IosCastMode = "off" | "poll" | "realtime";
+
+export interface IosCastConfig {
+  mode: IosCastMode;
+  autoUnlock: boolean;
+  autoLockAfterRun: boolean;
+}
+
+export interface PatrolConfig {
+  enabled: boolean;
+}
+
+export interface ConsoleConfig {
+  host: string;
+  port: number;
+  allowedHosts: string[];
+  maxHistoryRecords: number;
+  maxRecordLogLines: number;
+  statusPushIntervalMs: number;
+  floatingMonitorEnabled: boolean;
+}
+
+/** 脚本能力网关的调用限流与内存保护参数。 */
+export interface ScriptGatewayConfig {
+  maxCallsPerSecond: number;
+  maxCallsTotal: number;
+  maxLogEntries: number;
+}
+
+/** 运行历史与日志保留策略（定期裁剪过期记录，控制 SQLite 体积）。 */
+export interface RetentionConfig {
+  enabled: boolean;
+  /** 保留最近多少天内的已完成运行记录（默认 14 天）。 */
+  keepDays: number;
+  /** 最多保留多少条历史运行记录（默认 500 条）。 */
+  maxRuns: number;
+}
+
+/** 画面停滞看门狗配置（防止脚本卡死在未知弹窗空转到总超时）。 */
+export interface WatchdogConfig {
+  enabled: boolean;
+  /** 连续多少秒读屏内容完全无变化时触发（默认 300 秒）。 */
+  maxStaleScreenSeconds: number;
+  /** 触发动作：warn 仅发送告警通知；stop 告警并自动中止当前任务。 */
+  action: "warn" | "stop";
+}
+
+export interface AppConfig {
+  version: number;
+  ocr: OcrConfig;
+  scrcpy: ScrcpyPolicyConfig;
+  iosCast: IosCastConfig;
+  queue: QueueConfig;
+  patrol: PatrolConfig;
+  console: ConsoleConfig;
+  scriptGateway: ScriptGatewayConfig;
+  retention: RetentionConfig;
+  watchdog: WatchdogConfig;
+}
+
+export const DEFAULT_SCRCPY_POLICY: ScrcpyPolicyConfig = {
+  mode: "on_demand",
+  preconnectLeadSeconds: 180,
+  releaseIdleSeconds: 600,
+  policyIntervalSeconds: 2.0,
+  idleReleaseDelaySeconds: 60,
+  manualHoldTtlSeconds: 600,
+  deviceLeaseCountsAsHold: true,
+  maxSize: 960,
+  maxFps: 24,
+  videoBitRate: 2_000_000,
+  iFrameInterval: 4,
+  clipboardSync: true,
+  turnScreenOffOnConnect: true,
+  powerOffOnClose: true,
+  autoUnlock: true,
+  screenGuard: true,
+  screenGuardInterval: 5.0,
+  screenGuardHold: 30.0,
+};
+
+export const DEFAULT_APP_CONFIG: AppConfig = {
+  version: 4,
+  ocr: {
+    mode: "device",
+    provider: "native",
+    platform: { android: "inherit", ios: "inherit" },
+    jpegQuality: 80,
+    api: {
+      url: "",
+      headers: {},
+      timeoutMs: 8_000,
+      coordSpace: "auto",
+      maxResponseBytes: 16 * 1024 * 1024,
+    },
+  },
+  scrcpy: { ...DEFAULT_SCRCPY_POLICY },
+  iosCast: {
+    mode: "poll",
+    autoUnlock: true,
+    autoLockAfterRun: true,
+  },
+  queue: {
+    orderMode: "fixed",
+  },
+  patrol: {
+    enabled: true,
+  },
+  console: {
+    host: "0.0.0.0",
+    port: 8765,
+    allowedHosts: ["127.0.0.1", "localhost", "[::1]", "::1"],
+    maxHistoryRecords: 200,
+    maxRecordLogLines: 120,
+    statusPushIntervalMs: 150,
+    floatingMonitorEnabled: true,
+  },
+  scriptGateway: {
+    maxCallsPerSecond: 120,
+    maxCallsTotal: 5000,
+    maxLogEntries: 5000,
+  },
+  retention: {
+    enabled: true,
+    keepDays: 14,
+    maxRuns: 500,
+  },
+  watchdog: {
+    enabled: true,
+    maxStaleScreenSeconds: 300,
+    action: "warn",
+  },
+};

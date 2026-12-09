@@ -1,0 +1,1282 @@
+import { Check, Copy, FileCode2, Search, ShieldAlert } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Badge, Button, Card, FilterChip } from "../ui/index.js";
+
+interface ParamRow {
+  name: string;
+  type: string;
+  required: string;
+  defaultVal?: string;
+  desc: string;
+}
+
+interface ReturnRow {
+  field: string;
+  type: string;
+  desc: string;
+}
+
+interface ApiMethodDoc {
+  id: string;
+  category: "lifecycle" | "device" | "screen" | "runtime";
+  title: string;
+  signature: string;
+  permission?: string;
+  sensitive?: boolean;
+  summary: string;
+  notes?: string;
+  params: ParamRow[];
+  returns: ReturnRow[];
+  example: string;
+}
+
+const API_CATEGORIES: Array<{ id: string; label: string }> = [
+  { id: "all", label: "全部 API" },
+  { id: "lifecycle", label: "入口与生命周期" },
+  { id: "device", label: "设备操控 ctx.device" },
+  { id: "screen", label: "读屏与 OCR ctx.screen" },
+  { id: "runtime", label: "日志 / 存储 / 通知 / 工具" },
+];
+
+const API_DOCS: ApiMethodDoc[] = [
+  {
+    id: "defineScript",
+    category: "lifecycle",
+    title: "defineScript(definition) — 定义脚本入口",
+    signature: "defineScript<TParams, TResult>({ meta?, run(ctx) }) => ScriptDefinition",
+    summary:
+      "所有 @pilot/script-sdk 脚本必须通过 defineScript 定义。单任务脚本需 export default；多任务套件可导出多个命名常量并在 manifest.json 的 entries[].exportName 中引用。",
+    params: [
+      {
+        name: "meta",
+        type: "Partial<Omit<ScriptManifest, 'entry'>>",
+        required: "可选",
+        defaultVal: "—",
+        desc: "内联元信息（名称、权限、params 表单 Schema 等），供编辑器同步或类型提示使用。",
+      },
+      {
+        name: "run(ctx)",
+        type: "(ctx: ScriptContext<TParams>) => Promise<TResult> | TResult",
+        required: "必填",
+        desc: "脚本执行主函数；若返回 ScriptRunOutcome 对象可触发动态冷却自动巡检。",
+      },
+    ],
+    returns: [
+      {
+        field: "返回值 (unknown | ScriptRunOutcome)",
+        type: "Promise<TResult> | TResult",
+        desc: "任意可 JSON 序列化结果将写入运行历史；若含 nextRunAt / nextRunAfterSec / status 字段则自动同步至调度冷却表。",
+      },
+    ],
+    example: `import { defineScript } from "@pilot/script-sdk";
+
+export default defineScript<{ targetText: string }>({
+  meta: {
+    name: "关键词点击示例",
+    permissions: ["device.read", "ocr.read", "device.input"],
+  },
+  async run(ctx) {
+    const node = await ctx.screen.waitFor(
+      { textContains: ctx.params.targetText ?? "去完成" },
+      { source: "full", timeoutMs: 5000 },
+    );
+    if (!node) return { status: "skipped", reason: "未找到按钮" };
+    await ctx.device.click(node.center.x, node.center.y);
+    return { status: "done", summary: \`已点击 \${node.text}\` };
+  },
+});`,
+  },
+  {
+    id: "screen.read",
+    category: "screen",
+    title: "ctx.screen.read(options?) — 读取屏幕控件树与 OCR",
+    signature:
+      "ctx.screen.read(options?: { source?: 'auto' | 'tree' | 'ocr' | 'full'; minScore?: number; region?: [x1, y1, x2, y2] }) => Promise<ScreenSnapshot>",
+    permission: "device.read（source 为 'ocr' / 'full' 时还需 ocr.read）",
+    summary:
+      "返回带坐标的屏幕节点。source 决定这一帧从哪取数据：auto 控件树优先、节点不足才补 OCR；tree 只取控件树；ocr 只截图识别；full 两者合并。支持传入 0~1 归一化 region 限定识别区域，避免误点顶部/底部同名按钮。",
+    params: [
+      {
+        name: "options.source",
+        type: "'auto' | 'tree' | 'ocr' | 'full'",
+        required: "可选",
+        defaultVal: "'auto'",
+        desc: "auto：dump 控件树，节点稀疏才截图 OCR（默认，最省）；tree：只 dump 控件树，绝不截图；ocr：只截图 OCR，不 dump 层级（每帧快 1~3 秒）；full：控件树 + 整页 OCR 合并（最全）。",
+      },
+      {
+        name: "options.minScore",
+        type: "number",
+        required: "可选",
+        defaultVal: "识别后端默认阈值（native 0.25，其余 0.4）",
+        desc: "本次读屏接受的最低 OCR 置信度，对有坐标节点与无坐标文本同时生效；需要低分候选时显式传更小的值，例如 0.25。",
+      },
+      {
+        name: "options.region",
+        type: "[x1, y1, x2, y2]",
+        required: "可选",
+        defaultVal: "—",
+        desc: "0~1 归一化屏幕区域，仅保留中心点落在区域内的节点（如底部弹窗 [0, 0.5, 1, 1]）。",
+      },
+    ],
+    returns: [
+      { field: "width / height", type: "number", desc: "当前屏幕逻辑分辨率宽高（像素）。" },
+      { field: "packageName", type: "string", desc: "当前前台应用包名 / Bundle ID。" },
+      { field: "source", type: "'ui' | 'ocr' | 'mixed'", desc: "本帧数据来源。" },
+      { field: "capturedAt", type: "number", desc: "采帧时间戳（毫秒）。" },
+      {
+        field: "nodes[]",
+        type: "ScreenNode[]",
+        desc: "节点数组，每项含 text、bounds [l,t,r,b]、center {x,y}、source、score、resourceId、clickable 等。",
+      },
+      {
+        field: "unpositionedText",
+        type: "string[] | undefined",
+        desc: "OCR 服务未返回坐标时的文本行：只可用于文案断言，没有 bounds/center，不能点击定位。",
+      },
+    ],
+    example: `const snap = await ctx.screen.read({ source: "full", region: [0, 0.5, 1, 1] });
+ctx.log.info("当前包名与节点数", { pkg: snap.packageName, count: snap.nodes.length });
+for (const n of snap.nodes) {
+  if (n.text.includes("立即领取")) {
+    await ctx.device.click(n.center.x, n.center.y);
+    break;
+  }
+}`,
+  },
+  {
+    id: "screen.find",
+    category: "screen",
+    title: "ctx.screen.find / findAll / click — 查找并点击节点",
+    signature:
+      "ctx.screen.find(matcher: NodeMatcher, options?: ScreenReadOptions) => Promise<ScreenNode | null>\nctx.screen.findAll(matcher: NodeMatcher, options?: ScreenReadOptions) => Promise<ScreenNode[]>\nctx.screen.click(matcher: NodeMatcher, options?: ScreenReadOptions) => Promise<ScreenNode | null>",
+    permission: "device.read（click 还需 device.input；source 为 ocr/full 时需 ocr.read）",
+    summary:
+      "基于单次读屏快照按条件筛选单个、全部匹配节点，或命中后直接点击（ctx.screen.click）。也可引入 matchesNode(node, matcher, screenSize?) 对已有 snapshot 进行本地过滤。",
+    params: [
+      {
+        name: "matcher.text",
+        type: "string | RegExp",
+        required: "可选",
+        desc: "严格匹配节点文本或正则。",
+      },
+      {
+        name: "matcher.textContains",
+        type: "string",
+        required: "可选",
+        desc: "包含指定子串（最常用）。",
+      },
+      {
+        name: "matcher.resourceId",
+        type: "string",
+        required: "可选",
+        desc: "精确匹配 Android resourceId。",
+      },
+      { name: "matcher.className", type: "string", required: "可选", desc: "精确匹配控件类名。" },
+      {
+        name: "matcher.contentDesc",
+        type: "string | RegExp",
+        required: "可选",
+        desc: "匹配无障碍描述。",
+      },
+      {
+        name: "matcher.source",
+        type: "'ui' | 'ocr' | 'mixed'",
+        required: "可选",
+        desc: "限定节点来源。",
+      },
+      { name: "matcher.clickable", type: "boolean", required: "可选", desc: "限定是否可点击。" },
+      {
+        name: "matcher.region",
+        type: "[x1, y1, x2, y2]",
+        required: "可选",
+        desc: "限定节点中心点落在 0~1 归一化屏幕区域内。",
+      },
+      {
+        name: "options",
+        type: "ScreenReadOptions",
+        required: "可选",
+        desc: "透传 source / minScore / region 读屏选项。",
+      },
+    ],
+    returns: [
+      {
+        field: "ScreenNode | null (或 ScreenNode[])",
+        type: "ScreenNode",
+        desc: "命中节点对象，含 center: { x, y } 与 bounds: [left, top, right, bottom]；未找到返回 null。",
+      },
+    ],
+    example: `const buttons = await ctx.screen.findAll({ textContains: "去完成" }, { source: "full" });
+ctx.log.info(\`共发现 \${buttons.length} 个任务按钮\`);
+await ctx.screen.click({ text: "立即领取", region: [0, 0.5, 1, 1] }, { source: "full" });`,
+  },
+  {
+    id: "screen.waitFor",
+    category: "screen",
+    title: "ctx.screen.waitFor / waitAndClick / waitGone / waitAny — 轮询等待与分支竞争",
+    signature:
+      "ctx.screen.waitFor(matcher, options?) => Promise<ScreenNode | null>\nctx.screen.waitAndClick(matcher, options?) => Promise<ScreenNode | null>\nctx.screen.waitGone(matcher, options?) => Promise<boolean>\nctx.screen.waitAny(matchers, options?) => Promise<{ key: K; node: ScreenNode } | null>",
+    permission: "device.read（waitAndClick 还需 device.input；source 为 ocr/full 时需 ocr.read）",
+    summary:
+      "高频等待组合：waitFor 等待元素出现；waitAndClick 等待出现后立即点击；waitGone 等待加载遮罩或弹窗消失；waitAny 同时监听多个分支条件，首个命中立即返回 { key, node }。",
+    params: [
+      {
+        name: "matcher / matchers",
+        type: "NodeMatcher | Record<K, NodeMatcher>",
+        required: "必填",
+        desc: "单个匹配条件，或 waitAny 传入的多分支键值映射表。",
+      },
+      {
+        name: "options.timeoutMs",
+        type: "number",
+        required: "可选",
+        defaultVal: "5000",
+        desc: "最长等待时间（毫秒）。",
+      },
+      {
+        name: "options.intervalMs",
+        type: "number",
+        required: "可选",
+        defaultVal: "300",
+        desc: "轮询间隔（毫秒）。",
+      },
+      {
+        name: "options.source",
+        type: "'auto' | 'tree' | 'ocr' | 'full'",
+        required: "可选",
+        defaultVal: "'auto'",
+        desc: "每次轮询的读屏来源；盯短生命周期提示用 ocr。",
+      },
+      {
+        name: "options.region",
+        type: "[x1, y1, x2, y2]",
+        required: "可选",
+        desc: "0~1 归一化读屏区域过滤。",
+      },
+    ],
+    returns: [
+      {
+        field: "waitFor / waitAndClick",
+        type: "ScreenNode | null",
+        desc: "超时前命中返回节点，超时未出现返回 null。",
+      },
+      {
+        field: "waitGone",
+        type: "boolean",
+        desc: "目标在超时前消失返回 true，超时仍在返回 false。",
+      },
+      {
+        field: "waitAny",
+        type: "{ key: K; node: ScreenNode } | null",
+        desc: "最先命中的分支键名与节点，超时均未命中返回 null。",
+      },
+    ],
+    example: `const hit = await ctx.screen.waitAny(
+  {
+    claim: { textContains: "开心收下" },
+    captcha: { textContains: "滑动验证" },
+    done: { textContains: "今日已完成" },
+  },
+  { source: "full", timeoutMs: 8000, intervalMs: 500 },
+);
+if (hit?.key === "claim") {
+  await ctx.device.click(hit.node.center.x, hit.node.center.y);
+  await ctx.screen.waitGone({ textContains: "开心收下" }, { timeoutMs: 3000 });
+}`,
+  },
+  {
+    id: "screen.scrollUntil",
+    category: "screen",
+    title: "ctx.screen.scrollUntil(matcher, options?) — 边滚动边查找元素",
+    signature:
+      "ctx.screen.scrollUntil(matcher: NodeMatcher, options?: ScrollUntilOptions) => Promise<ScreenNode | null>",
+    permission: "device.read + device.input（source 为 ocr/full 时还需 ocr.read）",
+    summary:
+      "先检查当前屏幕是否已存在目标节点，若未命中则按指定方向滚屏并在界面稳定后重新读屏，直到命中或达到最大滑动次数。",
+    params: [
+      { name: "matcher", type: "NodeMatcher", required: "必填", desc: "目标节点匹配条件。" },
+      {
+        name: "options.direction",
+        type: "'up' | 'down' | 'left' | 'right'",
+        required: "可选",
+        defaultVal: "'down'",
+        desc: "滚屏阅读方向（down 表示向下翻页查找下方内容）。",
+      },
+      {
+        name: "options.maxSwipes",
+        type: "number",
+        required: "可选",
+        defaultVal: "5",
+        desc: "最多滑动次数。",
+      },
+      {
+        name: "options.distance",
+        type: "number",
+        required: "可选",
+        defaultVal: "0.5",
+        desc: "每次滑动距离占屏幕宽/高的比例（0~1）。",
+      },
+      {
+        name: "options.settleMs",
+        type: "number",
+        required: "可选",
+        defaultVal: "400",
+        desc: "每次滑动后等待列表停稳再读屏的毫秒数。",
+      },
+    ],
+    returns: [
+      {
+        field: "ScreenNode | null",
+        type: "ScreenNode | null",
+        desc: "找到即返回目标节点，滚满 maxSwipes 仍未找到返回 null。",
+      },
+    ],
+    example: `const task = await ctx.screen.scrollUntil(
+  { textContains: "浏览商品 15 秒" },
+  { direction: "down", maxSwipes: 6, source: "full" },
+);
+if (task) await ctx.device.click(task.center.x, task.center.y);`,
+  },
+  {
+    id: "screen.findImage",
+    category: "screen",
+    title:
+      "ctx.screen.findImage / findAllImages / waitImage — 图标模板匹配（支持透明 Mask & 梯度边缘）",
+    signature:
+      "ctx.screen.findImage(template: string | Uint8Array, options?: ImageMatchOptions) => Promise<ImageMatchResult | null>\nctx.screen.findAllImages(template: string | Uint8Array, options?: ImageMatchOptions) => Promise<ImageMatchResult[]>\nctx.screen.waitImage(template: string | Uint8Array, options?: ImageMatchWaitOptions) => Promise<ImageMatchResult | null>",
+    permission: "device.read",
+    summary:
+      "针对无文字纯图标（如透明关闭 ×、浮窗图标）提供本地金字塔模板匹配。支持传脚本 ZIP 包内相对路径（如 'assets/close.png'）或 Uint8Array；透明 PNG 自动走 Mask 掩码匹配，动态背景免抠图可用 mode: 'edge' 梯度方向匹配，搭配投屏「切图」工具一键生成模板与代码。",
+    params: [
+      {
+        name: "template",
+        type: "string | Uint8Array",
+        required: "必填",
+        desc: "脚本包内相对路径（如 'assets/close-btn.png'）或内存图像字节。",
+      },
+      {
+        name: "options.mode",
+        type: "'auto' | 'pixel' | 'mask' | 'edge'",
+        required: "可选",
+        defaultVal: "'auto'",
+        desc: "auto：含透明通道走 mask，否则走 pixel；mask：只比对非透明前景像素；edge：Sobel 梯度方向匹配（抗动态背景）。",
+      },
+      {
+        name: "options.threshold",
+        type: "number",
+        required: "可选",
+        defaultVal: "0.85（edge 为 0.68）",
+        desc: "最低相似度阈值（0~1）。",
+      },
+      {
+        name: "options.region",
+        type: "[x1, y1, x2, y2]",
+        required: "可选",
+        desc: "0~1 归一化搜索区域（ROI），强烈建议指定以大幅提速并避免误点。",
+      },
+      {
+        name: "options.templateBaseWidth / scales",
+        type: "number / number[]",
+        required: "可选",
+        defaultVal: "scales = [1.0]",
+        desc: "采集模板时的屏幕宽度与多尺度因子（如 [0.95, 1.0, 1.05]），用于跨分辨率适配。",
+      },
+    ],
+    returns: [
+      {
+        field: "ImageMatchResult",
+        type: "{ bounds, center, score, scale, mode }",
+        desc: "已换算为设备逻辑坐标的命中框与中心点，可直接传给 ctx.device.click(hit.center.x, hit.center.y)。",
+      },
+    ],
+    example: `const closeBtn = await ctx.screen.findImage("assets/close-btn.png", {
+  mode: "mask",
+  threshold: 0.82,
+  region: [0.3, 0.2, 0.7, 0.6],
+  templateBaseWidth: 1080,
+});
+if (closeBtn) {
+  await ctx.device.click(closeBtn.center.x, closeBtn.center.y);
+}`,
+  },
+  {
+    id: "screen.findIcon",
+    category: "screen",
+    title: "ctx.screen.findIcon / findAllIcons / waitIcon — 端侧 ONNX 通用图标语义检测",
+    signature:
+      "ctx.screen.findIcon(query: BuiltinIconLabel | string | Uint8Array, options?: IconFindOptions) => Promise<IconMatchResult | null>\nctx.screen.findAllIcons(query?, options?) => Promise<IconMatchResult[]>\nctx.screen.waitIcon(query, options?) => Promise<IconMatchResult | null>",
+    permission: "device.read",
+    summary:
+      "基于宿主机本地 ONNX（OmniParser 图标定位 + MobileCLIP 开放语义编码），免截模板直接按语义（如 'close'、'back'、'play'、'mute'）或参考图识别跨 App 通用图标。需先在「系统设置 → 端侧视觉图标模型」中一键下载模型。",
+    params: [
+      {
+        name: "query",
+        type: "BuiltinIconLabel | string | Uint8Array",
+        required: "必填 (findIcon/waitIcon)",
+        desc: "语义标签（如 'close' / 'back' / 'search' / 'play'）或参考图标字节。",
+      },
+      {
+        name: "options.threshold / semanticThreshold",
+        type: "number",
+        required: "可选",
+        defaultVal: "0.45 / 0.22",
+        desc: "检测框置信度与语义相似度阈值。",
+      },
+      {
+        name: "options.region",
+        type: "[x1, y1, x2, y2]",
+        required: "可选",
+        desc: "0~1 归一化搜索区域（先裁切再送模型，显著提高小图标召回率）。",
+      },
+    ],
+    returns: [
+      {
+        field: "IconMatchResult",
+        type: "{ label, bounds, center, score, detectScore }",
+        desc: "命中的图标标签、逻辑坐标与置信度。",
+      },
+    ],
+    example: `const xBtn = await ctx.screen.findIcon("close", {
+  region: [0.2, 0.15, 0.8, 0.75],
+  threshold: 0.45,
+});
+if (xBtn) await ctx.device.click(xBtn.center.x, xBtn.center.y);`,
+  },
+  {
+    id: "screen.hierarchy",
+    category: "screen",
+    title: "ctx.screen.hierarchy() — 获取原始控件树 XML",
+    signature: "ctx.screen.hierarchy() => Promise<string>",
+    permission: "device.read",
+    summary:
+      "获取当前界面的原始控件层级 XML（Android 为 uiautomator dump）。适合调试复杂布局结构。",
+    params: [],
+    returns: [{ field: "xml", type: "string", desc: "原始 XML 字符串。" }],
+    example: `const xml = await ctx.screen.hierarchy();
+ctx.log.debug("hierarchy length", { bytes: xml.length });`,
+  },
+  {
+    id: "device.click",
+    category: "device",
+    title: "ctx.device.click / longClick / doubleClick — 点击、长按与双击",
+    signature:
+      "ctx.device.click(x: number, y: number) => Promise<void>\nctx.device.longClick(x: number, y: number, durationMs?: number) => Promise<void>\nctx.device.doubleClick(x: number, y: number, intervalMs?: number) => Promise<void>",
+    permission: "device.input",
+    summary:
+      "在指定屏幕像素坐标执行单击、长按（默认 800ms）或双击（默认间隔 100ms）；Dry-Run 模式下框架会自动记录动作而不下发真实触控。",
+    params: [
+      {
+        name: "x, y",
+        type: "number",
+        required: "必填",
+        desc: "屏幕像素坐标（通常直接传 node.center.x / node.center.y）。",
+      },
+      {
+        name: "durationMs",
+        type: "number",
+        required: "可选 (longClick)",
+        defaultVal: "800",
+        desc: "长按持续时长（毫秒）。",
+      },
+      {
+        name: "intervalMs",
+        type: "number",
+        required: "可选 (doubleClick)",
+        defaultVal: "100",
+        desc: "两次点击之间的间隔（毫秒）。",
+      },
+    ],
+    returns: [{ field: "void", type: "Promise<void>", desc: "操作完成后 resolve。" }],
+    example: `await ctx.device.click(hit.center.x, hit.center.y);
+await ctx.device.longClick(hit.center.x, hit.center.y, 1000);
+await ctx.device.doubleClick(hit.center.x, hit.center.y);`,
+  },
+  {
+    id: "device.swipe",
+    category: "device",
+    title: "ctx.device.swipe / swipePoints / scroll — 滑动与方向滚屏",
+    signature:
+      "ctx.device.swipe(x1, y1, x2, y2, durationSec?, mode?) => Promise<void>\nctx.device.swipePoints(points, durationSec?, mode?) => Promise<void>\nctx.device.scroll(direction: 'up' | 'down' | 'left' | 'right', distance?, mode?) => Promise<void>",
+    permission: "device.input",
+    summary:
+      "两点直线滑动、多点轨迹滑动，或使用 scroll 按语义方向滚屏（如 scroll('down') 会自动取屏幕尺寸并上滑查看下方内容）。iOS 可用 mode 指定 fling（默认）或 drag（压低末速避免列表惯性）。",
+    params: [
+      { name: "x1, y1, x2, y2", type: "number", required: "必填 (swipe)", desc: "起止像素坐标。" },
+      {
+        name: "points",
+        type: "Array<[number, number]>",
+        required: "必填 (swipePoints)",
+        desc: "多段轨迹点序列。",
+      },
+      {
+        name: "direction / distance",
+        type: "'up' | 'down' | 'left' | 'right' / number",
+        required: "必填 (scroll)",
+        defaultVal: "distance = 0.5",
+        desc: "滚屏阅读方向与滑动距离占屏幕宽/高的比例（0~1）。",
+      },
+      {
+        name: "durationSec / mode",
+        type: "number / 'drag' | 'fling'",
+        required: "可选",
+        defaultVal: "0.5 / 'fling'",
+        desc: "滑动耗时（秒）与 iOS 手势语义；Android 忽略 mode。",
+      },
+    ],
+    returns: [{ field: "void", type: "Promise<void>", desc: "手势完成时 resolve。" }],
+    example: `// 语义方向滚屏（自动适配任意屏幕分辨率）
+await ctx.device.scroll("down", 0.55);
+// 精确坐标滑动
+const { width, height } = await ctx.device.size();
+await ctx.device.swipe(width / 2, height * 0.78, width / 2, height * 0.32, 0.45);`,
+  },
+  {
+    id: "device.nav",
+    category: "device",
+    title: "ctx.device.back / home / pressKey / inputText / clearText / clipboard",
+    signature:
+      "ctx.device.back() / home() => Promise<void>\nctx.device.pressKey(key: DeviceKey) => Promise<void>\nctx.device.inputText(text: string, options?: { clear?: boolean }) => Promise<void>\nctx.device.clearText() => Promise<void>\nctx.device.clipboard.get() => Promise<string>\nctx.device.clipboard.set(text: string) => Promise<void>",
+    permission: "device.input（clipboard.get 仅需 device.read）",
+    summary:
+      "系统导航、跨平台统一键名、输入框写入与清空（支持 inputText(text, { clear: true }) 一键清空再输），以及设备剪贴板读写。",
+    params: [
+      {
+        name: "key",
+        type: '"return" | "enter" | "back" | "home" | "tab" | "delete" | "space"',
+        required: "必填 (pressKey)",
+        desc: "跨平台统一键名：return/enter 为软键盘回车换行，平台自动映射到底层键码。",
+      },
+      {
+        name: "text / options.clear",
+        type: "string / boolean",
+        required: "必填 (inputText)",
+        defaultVal: "clear = false",
+        desc: "要输入的字符串；传 { clear: true } 会先清空当前聚焦输入框再写入。",
+      },
+    ],
+    returns: [
+      { field: "clipboard.get()", type: "Promise<string>", desc: "当前剪贴板文本内容。" },
+      { field: "其余方法", type: "Promise<void>", desc: "操作完成后 resolve。" },
+    ],
+    example: `await ctx.device.inputText("无线耳机", { clear: true });
+await ctx.device.pressKey("return");
+const copied = await ctx.device.clipboard.get();
+ctx.log.info("剪贴板内容", { copied });`,
+  },
+  {
+    id: "device.app",
+    category: "device",
+    title: "ctx.device.app.{start, stop, openUrl, waitFor} — 应用生命周期与 DeepLink",
+    signature:
+      "ctx.device.app.start(packageName: string, url?: string) => Promise<void>\nctx.device.app.stop(packageName: string) => Promise<void>\nctx.device.app.openUrl(url: string, packageName?: string) => Promise<void>\nctx.device.app.waitFor(packageName: string | RegExp, timeoutMs?: number) => Promise<boolean>",
+    permission: "device.input（waitFor 仅需 device.read）",
+    summary:
+      "启动/强停应用、直接打开 DeepLink/URL，或轮询等待指定应用切至前台（替代手写 sleep + currentApp 循环）。",
+    params: [
+      {
+        name: "packageName",
+        type: "string | RegExp",
+        required: "必填 (start/stop/waitFor)",
+        desc: "应用包名（Android）或 Bundle ID（iOS）；waitFor 支持正则匹配。",
+      },
+      {
+        name: "url",
+        type: "string",
+        required: "必填 (openUrl) / 可选 (start)",
+        desc: "DeepLink 或网页 URL。",
+      },
+      {
+        name: "timeoutMs",
+        type: "number",
+        required: "可选 (waitFor)",
+        defaultVal: "10000",
+        desc: "等待目标应用进入前台的最长毫秒数。",
+      },
+    ],
+    returns: [
+      {
+        field: "waitFor()",
+        type: "Promise<boolean>",
+        desc: "超时前目标应用切至前台返回 true，否则返回 false。",
+      },
+      { field: "start / stop / openUrl", type: "Promise<void>", desc: "操作完成后 resolve。" },
+    ],
+    example: `await ctx.device.app.start("com.example.app");
+const ready = await ctx.device.app.waitFor("com.example.app", 8000);
+if (ready) {
+  await ctx.device.app.openUrl("demo://activity/checkin", "com.example.app");
+}`,
+  },
+  {
+    id: "device.info",
+    category: "device",
+    title: "ctx.device.info() / size() / currentApp() / screenshot()",
+    signature:
+      "ctx.device.info() => Promise<DeviceInfo>\nctx.device.size() => Promise<{ width: number; height: number }>\nctx.device.currentApp() => Promise<string>\nctx.device.screenshot() => Promise<Uint8Array>",
+    permission: "device.read",
+    summary:
+      "读取当前运行设备信息（deviceId、platform、name、屏幕尺寸）、当前前台包名或实时原始截图字节（PNG/JPEG）。",
+    params: [],
+    returns: [
+      {
+        field: "info()",
+        type: "{ deviceId, platform, name?, width, height }",
+        desc: "当前设备 ID、平台 ('android' | 'ios')、名称与分辨率，可用于跨平台分支判断。",
+      },
+      { field: "size()", type: "{ width: number; height: number }", desc: "屏幕宽高像素。" },
+      { field: "currentApp()", type: "string", desc: "当前前台应用包名。" },
+      { field: "screenshot()", type: "Uint8Array", desc: "当前帧图像二进制字节。" },
+    ],
+    example: `const dev = await ctx.device.info();
+if (dev.platform === "ios") {
+  ctx.log.info("当前运行在 iOS 设备", { deviceId: dev.deviceId, name: dev.name });
+}
+const app = await ctx.device.currentApp();
+const shot = await ctx.device.screenshot();
+ctx.log.info("截图字节", { app, bytes: shot.byteLength });`,
+  },
+  {
+    id: "device.shell",
+    category: "device",
+    title: "ctx.device.shell(command) — 执行受控设备 Shell",
+    signature: "ctx.device.shell(command: string) => Promise<ShellResult>",
+    permission: "device.shell",
+    sensitive: true,
+    summary:
+      "在 Android 设备上执行 adb shell 命令。属于高危权限，在脚本市场安装时会标红提示并要求用户二次确认。",
+    params: [
+      {
+        name: "command",
+        type: "string",
+        required: "必填",
+        desc: "要执行的 adb shell 命令字符串。",
+      },
+    ],
+    returns: [
+      { field: "exitCode", type: "number", desc: "进程退出码（0 表示成功）。" },
+      { field: "stdout / stderr", type: "string", desc: "标准输出与错误输出内容。" },
+    ],
+    example: `const res = await ctx.device.shell("dumpsys battery | head -n 5");
+ctx.log.info("电池状态", { exitCode: res.exitCode, out: res.stdout });`,
+  },
+  {
+    id: "runtime.sleepSignal",
+    category: "runtime",
+    title: "ctx.sleep / ctx.sleepRandom / ctx.signal / ctx.run — 节奏控制与运行元信息",
+    signature:
+      "ctx.sleep(ms: number) => Promise<void>\nctx.sleepRandom(minMs: number, maxMs: number) => Promise<void>\nctx.signal: AbortSignal\nctx.run: { readonly runId: string; readonly entryId?: string; readonly dryRun: boolean; readonly startedAt: number }",
+    summary:
+      "沙箱中请务必用 ctx.sleep 或 ctx.sleepRandom（随机区间抖动，模拟自然人工节奏）替代原生 setTimeout，并在循环中检查 ctx.signal.aborted。ctx.run 提供本次运行的只读元信息（含 runId、entryId、dryRun、startedAt）。",
+    params: [
+      { name: "ms", type: "number", required: "必填 (sleep)", desc: "固定等待毫秒数（>0）。" },
+      {
+        name: "minMs / maxMs",
+        type: "number",
+        required: "必填 (sleepRandom)",
+        desc: "随机休眠区间（毫秒），在 [minMs, maxMs] 内均匀采样。",
+      },
+    ],
+    returns: [
+      {
+        field: "sleep / sleepRandom",
+        type: "Promise<void>",
+        desc: "正常唤醒 resolve；中止时抛出 ABORTED。",
+      },
+      { field: "ctx.run", type: "ScriptRunInfo", desc: "只读运行元信息对象。" },
+    ],
+    example: `ctx.log.info("任务启动", { runId: ctx.run.runId, dryRun: ctx.run.dryRun });
+for (let i = 0; i < 5; i++) {
+  if (ctx.signal.aborted) break;
+  await ctx.sleepRandom(800, 1800);
+}`,
+  },
+  {
+    id: "runtime.store",
+    category: "runtime",
+    title: "ctx.store.{get, set, delete, list} — 持久化脚本 KV 存储（支持 TTL）",
+    signature:
+      "ctx.store.get<T>(key) => Promise<T | undefined>\nctx.store.set<T>(key, value, options?: { ttlSec?: number }) => Promise<void>\nctx.store.delete(key) => Promise<boolean>\nctx.store.list(prefix?: string) => Promise<Record<string, unknown>>",
+    permission: "kv.rw",
+    summary:
+      "按脚本 ID 物理隔离的 SQLite 键值存储。支持通过 { ttlSec } 设置自动过期时间，以及通过 list(prefix?) 按前缀批量枚举未过期键值。试运行（dry-run）期间写入只作用于本次运行的内存层、不落盘，TTL 与 list 行为与正式执行完全一致。",
+    params: [
+      { name: "key", type: "string", required: "必填", desc: "键名（同脚本共享同一命名空间）。" },
+      {
+        name: "value",
+        type: "JSON-serializable",
+        required: "必填 (set)",
+        desc: "任意可 JSON 序列化的值。",
+      },
+      {
+        name: "options.ttlSec",
+        type: "number",
+        required: "可选 (set)",
+        desc: "过期时间（秒）；到期后 get 返回 undefined 且不出现在 list 结果中。",
+      },
+      {
+        name: "prefix",
+        type: "string",
+        required: "可选 (list)",
+        desc: "键名前缀过滤；不传则返回当前脚本全部未过期键值。",
+      },
+    ],
+    returns: [
+      {
+        field: "get()",
+        type: "T | undefined",
+        desc: "读取到的数据；键不存在或已过期返回 undefined。",
+      },
+      { field: "delete()", type: "boolean", desc: "是否实际删除了键。" },
+      {
+        field: "list()",
+        type: "Record<string, unknown>",
+        desc: "所有匹配前缀且未过期的键值对象。",
+      },
+    ],
+    example: `const today = new Date().toISOString().slice(0, 10);
+if (await ctx.store.get(\`done:\${today}\`)) {
+  return { status: "skipped", reason: "今日已完成" };
+}
+await ctx.store.set(\`done:\${today}\`, true, { ttlSec: 86400 });
+const allDone = await ctx.store.list("done:");`,
+  },
+  {
+    id: "runtime.logNotify",
+    category: "runtime",
+    title: "ctx.log.* 与 ctx.notify.send — 决策日志、调试分级与多渠道推送",
+    signature:
+      "ctx.log.{debug,info,warn,error}(message, meta?)\nctx.log.act(action, reason, meta?)\nctx.log.decide(decision, reason, meta?)\nctx.notify.send(message: string | NotifyMessage) => Promise<void>",
+    permission: "notify.send（仅 notify.send 需要；ctx.log 免权限且不占 RPC 限流配额）",
+    summary:
+      "ctx.log 会自动附带 scriptId / entryId 来源标签并实时写入决策日志与 SSE 流（debug 归入调试层，console.log 也会自动桥接）；act/decide 用于记录「动作/判定｜因为…」因果链；ctx.notify.send 用于多渠道告警推送。试运行期间 notify 不会真实下发，只会在日志留下「[dry-run] 未推送通知：…」。",
+    params: [
+      {
+        name: "message / action / decision",
+        type: "string | { title?, body, level? }",
+        required: "必填",
+        desc: "日志正文、动作描述、决策结论，或结构化通知对象。",
+      },
+      {
+        name: "reason",
+        type: "string",
+        required: "必填 (act/decide)",
+        desc: "解释为什么执行该动作或判定该状态，便于人机排障。",
+      },
+      {
+        name: "meta",
+        type: "Record<string, unknown>",
+        required: "可选 (log)",
+        desc: "附带结构化上下文（自动持久化并在日志面板内联展示）。",
+      },
+    ],
+    returns: [
+      { field: "void", type: "Promise<void>", desc: "通知投递请求进入消息队列后 resolve。" },
+    ],
+    example: `ctx.log.debug("当前候选坐标", { x: 520, y: 1280 });
+ctx.log.decide("进入签到页", "识别到「立即签到」按钮");
+ctx.log.act("点击签到按钮", "满足每日首次签到条件", { x: 520, y: 1280 });
+await ctx.notify.send({
+  title: "示例应用出现滑块验证",
+  body: "请尽快打开投屏手动滑过",
+  level: "warn",
+});`,
+  },
+  {
+    id: "http.fetch",
+    category: "runtime",
+    title: "ctx.http.{fetch, getJson, postJson} — 受控 HTTP 外网请求",
+    signature:
+      "ctx.http.fetch(url: string, options?: HttpRequestOptions) => Promise<HttpResponse>\nctx.http.getJson<T>(url: string, options?) => Promise<T>\nctx.http.postJson<T>(url: string, body: unknown, options?) => Promise<T>",
+    permission: "http.outbound",
+    sensitive: true,
+    summary:
+      "在 L2 沙箱内全局 fetch 已被禁用，脚本需外网调用 Webhook 或 API 时必须通过 ctx.http 经宿主审计代理发起（仅支持 http/https，单次超时上限 30 秒，响应体上限 2 MiB）。推荐优先使用 getJson / postJson，自动附加 JSON 请求头、校验 2xx 状态码并反序列化。",
+    params: [
+      {
+        name: "url",
+        type: "string",
+        required: "必填",
+        desc: "目标 http:// 或 https:// 地址。",
+      },
+      {
+        name: "body",
+        type: "unknown",
+        required: "必填 (postJson)",
+        desc: "任意可 JSON 序列化的请求体对象。",
+      },
+      {
+        name: "options",
+        type: "{ method?, headers?, body?, timeoutMs? }",
+        required: "可选",
+        desc: "请求头与超时毫秒数（上限 30000）；fetch 还支持 method 与字符串 body。",
+      },
+    ],
+    returns: [
+      {
+        field: "getJson / postJson",
+        type: "Promise<T>",
+        desc: "解析后的 JSON 对象；非 2xx 状态码或无效 JSON 直接抛出错误。",
+      },
+      {
+        field: "fetch()",
+        type: "{ status, ok, headers, text }",
+        desc: "原始 HTTP 响应状态码、响应头与 UTF-8 文本。",
+      },
+    ],
+    example: `const reply = await ctx.http.postJson<{ ok: boolean }>(
+  "https://api.example.com/ping",
+  { runId: ctx.run.runId },
+  { timeoutMs: 8000 },
+);
+ctx.log.info("Webhook 响应", reply);`,
+  },
+];
+
+const MULTI_ENTRY_MANIFEST = `{
+  "id": "acme.demo-suite",
+  "name": "示例多任务套件",
+  "version": "1.0.0",
+  "entry": "index.ts",
+  "author": "your-name",
+  "targetApp": {
+    "id": "demo-app",
+    "name": "示例应用",
+    "androidPkg": "com.example.app"
+  },
+  "platforms": ["android"],
+  "triggerMode": "hybrid",
+  "tags": ["示例", "套件"],
+  "permissions": ["device.read", "device.input", "ocr.read", "kv.rw"],
+  "entries": [
+    {
+      "id": "sign-in",
+      "name": "每日签到",
+      "exportName": "signIn",
+      "triggerMode": "queue",
+      "defaultEnabled": true,
+      "defaultInQueue": true,
+      "taskKinds": [
+        { "id": "sign", "label": "签到" },
+        { "id": "claim", "label": "领奖" }
+      ]
+    },
+    {
+      "id": "bubble-patrol",
+      "name": "气泡巡检",
+      "exportName": "bubblePatrol",
+      "triggerMode": "cooldown",
+      "defaultEnabled": true
+    }
+  ]
+}`;
+
+const MULTI_ENTRY_CODE = `import { defineScript } from "@pilot/script-sdk";
+import { openAppHome } from "./common.js"; // 公共逻辑只打包 1 份！
+
+export const signIn = defineScript({
+  async run(ctx) {
+    await openAppHome(ctx);
+    // ...签到流程
+    return { status: "done", summary: "签到完成" };
+  },
+});
+
+export const bubblePatrol = defineScript({
+  async run(ctx) {
+    await openAppHome(ctx);
+    // 识别页面倒计时 "15分后可领"，返回动态冷却协议：
+    return {
+      status: "waiting",
+      nextRunAfterSec: 15 * 60,
+      reason: "任务冷却 15 分钟",
+    };
+  },
+});
+
+export default signIn;`;
+
+const COOLDOWN_EXAMPLE = `// 写法 A：指定多少秒后再次执行（推荐，最简洁）
+return {
+  status: "waiting",       // "waiting" | "claimed" | "blocked" | "done" | "skipped"
+  nextRunAfterSec: 900,    // 15 分钟后调度器会自动再次唤醒此脚本
+  reason: "界面显示 15:00 后可领取下一轮体力",
+};
+
+// 写法 B：直接指定绝对时间戳（例如次日 08:00 窗口）
+const nextMorning = new Date();
+nextMorning.setDate(nextMorning.getDate() + 1);
+nextMorning.setHours(8, 5, 0, 0);
+return {
+  status: "claimed",
+  nextRunAt: nextMorning.getTime(),
+  reason: "今日份额已领完，预约明日 08:05 再试",
+};`;
+
+export function ScriptApiDocs({
+  onCopySuccess,
+}: {
+  onDownloadDts?: () => void;
+  onCopySuccess: (msg: string) => void;
+}) {
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("all");
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const filteredDocs = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return API_DOCS.filter((doc) => {
+      if (category !== "all" && doc.category !== category) return false;
+      if (!q) return true;
+      const hay =
+        `${doc.title} ${doc.signature} ${doc.summary} ${doc.permission ?? ""} ${doc.params.map((p) => p.name + p.desc).join(" ")}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [category, search]);
+
+  const copyText = (id: string, text: string) => {
+    void navigator.clipboard?.writeText(text);
+    setCopiedId(id);
+    onCopySuccess("代码已复制到剪贴板");
+    window.setTimeout(() => {
+      setCopiedId((cur) => (cur === id ? null : cur));
+    }, 1500);
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <Card title="API 检索与开发准备">
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <div className="pl-grid pl-grid-2" style={{ alignItems: "start" }}>
+            <label className="pl-field">
+              <span className="pl-label">搜索 API 名称、参数或权限</span>
+              <div style={{ position: "relative" }}>
+                <Search
+                  size={15}
+                  className="muted"
+                  style={{
+                    position: "absolute",
+                    left: 11,
+                    top: "50%",
+                    transform: "translateY(-50%)",
+                    pointerEvents: "none",
+                  }}
+                />
+                <input
+                  className="pl-input"
+                  style={{ paddingLeft: 34 }}
+                  placeholder="例如：waitFor、screen.read、store、nextRunAfterSec..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </div>
+            </label>
+            <div className="pl-field">
+              <span className="pl-label">按模块筛选</span>
+              <div
+                className="pl-row"
+                style={{ flexWrap: "wrap", gap: 6, minHeight: 38, alignItems: "center" }}
+              >
+                {API_CATEGORIES.map((cat) => (
+                  <FilterChip
+                    key={cat.id}
+                    active={category === cat.id}
+                    onClick={() => setCategory(cat.id)}
+                  >
+                    {cat.label}
+                  </FilterChip>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div
+            style={{
+              padding: 12,
+              borderRadius: 10,
+              background: "var(--bg-elevated)",
+              border: "1px solid var(--border-subtle)",
+              fontSize: 13,
+            }}
+          >
+            <strong>沙箱执行机制说明：</strong> 所有脚本运行在独立的 Node.js 24{" "}
+            <code className="mono">--permission</code> L2
+            子进程沙箱中（仅允许读自身解压目录，禁止直接写磁盘、启子进程或直连外网）。与设备交互必须通过{" "}
+            <code className="mono">ctx</code> 能力网关完成；每个敏感操作都需在{" "}
+            <code className="mono">manifest.json</code> 的 <code className="mono">permissions</code>{" "}
+            中声明，未声明的调用会抛出 <code className="mono">PERMISSION_DENIED</code>。
+          </div>
+        </div>
+      </Card>
+
+      {filteredDocs.map((doc) => (
+        <Card
+          key={doc.id}
+          title={
+            <span className="pl-row" style={{ flexWrap: "wrap" }}>
+              <FileCode2 size={16} />
+              <span>{doc.title}</span>
+            </span>
+          }
+          action={
+            doc.permission ? (
+              <Badge tone={doc.sensitive ? "danger" : "info"}>
+                {doc.sensitive && <ShieldAlert size={11} />} 权限: {doc.permission}
+              </Badge>
+            ) : (
+              <Badge tone="success">无需特殊权限</Badge>
+            )
+          }
+        >
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <pre
+              className="pl-log-box mono"
+              style={{
+                whiteSpace: "pre-wrap",
+                maxHeight: "none",
+                margin: 0,
+                padding: "8px 12px",
+                color: "var(--accent-primary)",
+              }}
+            >
+              {doc.signature}
+            </pre>
+
+            <div className="secondary" style={{ fontSize: 13.5 }}>
+              {doc.summary}
+            </div>
+
+            {doc.params.length > 0 && (
+              <div>
+                <div style={{ fontWeight: 600, marginBottom: 6, fontSize: 13 }}>入参明细</div>
+                <div className="pl-table-wrap">
+                  <table className="pl-table">
+                    <thead>
+                      <tr>
+                        <th>参数名</th>
+                        <th>类型</th>
+                        <th>必填</th>
+                        <th>默认值</th>
+                        <th>说明</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {doc.params.map((p) => (
+                        <tr key={p.name}>
+                          <td className="mono" style={{ fontWeight: 600 }}>
+                            {p.name}
+                          </td>
+                          <td className="mono" style={{ fontSize: 12 }}>
+                            {p.type}
+                          </td>
+                          <td>
+                            <Badge tone={p.required.startsWith("必填") ? "amber" : "neutral"}>
+                              {p.required}
+                            </Badge>
+                          </td>
+                          <td className="mono muted">{p.defaultVal ?? "—"}</td>
+                          <td>{p.desc}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            <div>
+              <div style={{ fontWeight: 600, marginBottom: 6, fontSize: 13 }}>返回值结构</div>
+              <div className="pl-table-wrap">
+                <table className="pl-table">
+                  <thead>
+                    <tr>
+                      <th>字段 / 返回</th>
+                      <th>类型</th>
+                      <th>说明</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {doc.returns.map((r) => (
+                      <tr key={r.field}>
+                        <td className="mono" style={{ fontWeight: 600 }}>
+                          {r.field}
+                        </td>
+                        <td className="mono" style={{ fontSize: 12 }}>
+                          {r.type}
+                        </td>
+                        <td>{r.desc}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div>
+              <div className="pl-between" style={{ marginBottom: 6 }}>
+                <span style={{ fontWeight: 600, fontSize: 13 }}>可运行示例</span>
+                <Button size="sm" onClick={() => copyText(doc.id, doc.example)}>
+                  {copiedId === doc.id ? <Check size={12} /> : <Copy size={12} />}{" "}
+                  {copiedId === doc.id ? "已复制" : "复制代码"}
+                </Button>
+              </div>
+              <pre
+                className="pl-log-box mono"
+                style={{ whiteSpace: "pre-wrap", maxHeight: "none", margin: 0 }}
+              >
+                {doc.example}
+              </pre>
+            </div>
+          </div>
+        </Card>
+      ))}
+
+      <Card title="动态冷却巡检返回协议（ScriptRunOutcome）">
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <p className="secondary" style={{ margin: 0, fontSize: 13.5 }}>
+            不同于固定每天几点触发的「定时队列」，巡检类任务需要按照活动界面上的倒计时动态决定下次什么时候再来（例如“15分钟后再领”“今日已领完明天再来”）。任意脚本或子任务只需在{" "}
+            <code className="mono">run(ctx)</code> 结束时返回{" "}
+            <code className="mono">nextRunAfterSec</code> 或 <code className="mono">nextRunAt</code>
+            ，系统就会自动写入「定时调度 → 动态冷却循环」并由后台守护到点自动复跑：
+          </p>
+          <div className="pl-table-wrap">
+            <table className="pl-table">
+              <thead>
+                <tr>
+                  <th>字段</th>
+                  <th>类型</th>
+                  <th>说明</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td className="mono">status</td>
+                  <td className="mono">'done' | 'waiting' | 'claimed' | 'blocked' | 'skipped'</td>
+                  <td>
+                    执行结论。claimed 表示本轮成功领取，waiting 表示进入冷却，blocked
+                    表示受阻（累计失败计数）。
+                  </td>
+                </tr>
+                <tr>
+                  <td className="mono">nextRunAfterSec</td>
+                  <td className="mono">number</td>
+                  <td>多少秒后再次自动巡检（平台自动换算为 nextRunAt = now + sec * 1000）。</td>
+                </tr>
+                <tr>
+                  <td className="mono">nextRunAt</td>
+                  <td className="mono">number</td>
+                  <td>精确毫秒级 Unix 时间戳；与 nextRunAfterSec 二选一。</td>
+                </tr>
+                <tr>
+                  <td className="mono">reason / summary</td>
+                  <td className="mono">string</td>
+                  <td>人类可读的判定理由，直接展示在「定时调度」与「历史日志」界面中。</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <pre
+            className="pl-log-box mono"
+            style={{ whiteSpace: "pre-wrap", maxHeight: "none", margin: 0 }}
+          >
+            {COOLDOWN_EXAMPLE}
+          </pre>
+        </div>
+      </Card>
+
+      <Card title="多任务套件打包指南（1 个 ZIP 暴露多个 entries[] + 按 App 分组）">
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <p className="secondary" style={{ margin: 0, fontSize: 13.5 }}>
+            当同一个
+            App（例如某电商或社交应用）包含多个子任务且共用底层登录/弹窗处理代码时，推荐使用{" "}
+            <strong>多入口 ZIP 套件</strong>：所有共用逻辑只需打包 1 份，在{" "}
+            <code className="mono">manifest.json</code> 里声明{" "}
+            <code className="mono">targetApp</code>{" "}
+            （用于「已安装脚本」与「任务与巡检」按应用归组）以及{" "}
+            <code className="mono">entries[]</code>
+            （每个子任务独立开关、独立运行、独立进入队列或冷却巡检）。
+          </p>
+          <div className="pl-grid pl-grid-2">
+            <div>
+              <div className="pl-between" style={{ marginBottom: 6 }}>
+                <strong>manifest.json</strong>
+                <Button size="sm" onClick={() => copyText("manifest", MULTI_ENTRY_MANIFEST)}>
+                  {copiedId === "manifest" ? <Check size={12} /> : <Copy size={12} />} 复制
+                </Button>
+              </div>
+              <pre
+                className="pl-log-box mono"
+                style={{ whiteSpace: "pre-wrap", maxHeight: "none", margin: 0 }}
+              >
+                {MULTI_ENTRY_MANIFEST}
+              </pre>
+            </div>
+            <div>
+              <div className="pl-between" style={{ marginBottom: 6 }}>
+                <strong>index.ts</strong>
+                <Button size="sm" onClick={() => copyText("multicode", MULTI_ENTRY_CODE)}>
+                  {copiedId === "multicode" ? <Check size={12} /> : <Copy size={12} />} 复制
+                </Button>
+              </div>
+              <pre
+                className="pl-log-box mono"
+                style={{ whiteSpace: "pre-wrap", maxHeight: "none", margin: 0 }}
+              >
+                {MULTI_ENTRY_CODE}
+              </pre>
+            </div>
+          </div>
+          <div
+            style={{
+              padding: 12,
+              borderRadius: 10,
+              background: "var(--bg-elevated)",
+              border: "1px solid var(--border-subtle)",
+              fontSize: 13,
+            }}
+          >
+            <strong>清单新增字段说明（平台约束、子任务筛选与覆盖更新）</strong>
+            <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+              <li>
+                <code className="mono">platforms?: (&quot;android&quot; | &quot;ios&quot;)[]</code>
+                ：声明脚本支持的设备平台。顶层声明后所有子入口默认继承，子入口亦可单独覆盖；任务派发与后端执行前都会校验设备平台，避免误跑到不兼容设备上。
+              </li>
+              <li>
+                <code className="mono">
+                  taskKinds?: Array&lt;&#123; id: string; label: string &#125;&gt;
+                </code>
+                ：由脚本自行声明支持的细粒度子任务筛选标签，替代平台硬编码；「定时调度」会根据当前窗口选中的步骤动态聚合这些筛选按钮。
+              </li>
+              <li>
+                <strong>覆盖升级与版本回滚：</strong> 同 <code className="mono">id</code> 的 ZIP
+                或市场包再次安装会直接覆盖当前激活版本，自动保留主脚本与各子入口的启用开关状态，不会产生重复任务，并可在「版本历史」中一键回滚。
+              </li>
+            </ul>
+          </div>
+          <div
+            style={{
+              padding: 12,
+              borderRadius: 10,
+              background: "var(--bg-elevated)",
+              border: "1px solid var(--border-subtle)",
+              fontSize: 13,
+            }}
+          >
+            <strong>如何外部导入脚本包？</strong>
+            <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+              <li>
+                <strong>本地 ZIP 直传：</strong> 在「脚本工作台 → 上传 ZIP 包」选择打包好的{" "}
+                <code className="mono">.zip</code>（根目录必须直接包含{" "}
+                <code className="mono">manifest.json</code> 和入口文件），服务端自动校验并交由
+                esbuild 打包。
+              </li>
+              <li>
+                <strong>市场源订阅（权限审计与 SHA-256 校验）：</strong> 在「脚本市场 →
+                添加市场源」填写本地目录或 HTTPS <code className="mono">index.json</code>{" "}
+                地址即可浏览、查看敏感权限提示并一键安装更新（无需配置公钥签名）。
+              </li>
+            </ul>
+          </div>
+        </div>
+      </Card>
+    </div>
+  );
+}

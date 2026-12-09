@@ -1,0 +1,615 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  AuthTokenRepository,
+  ConfigRepository,
+  DeviceRepository,
+  KvRepository,
+  LeaseRepository,
+  MarketSourceRepository,
+  NotificationRepository,
+  NotificationRuleRepository,
+  PatrolRepository,
+  RunRepository,
+  ScheduleRepository,
+  ScriptRepository,
+  ScriptVersionRepository,
+  SqliteDatabase,
+} from "../src/index.js";
+
+const tempDirs: string[] = [];
+
+function createTempDbPath(): string {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "pilot-storage-test-"));
+  tempDirs.push(dir);
+  return path.join(dir, "pilotlight.sqlite");
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe("@pilot/storage", () => {
+  it("initializes schema idempotently and enforces WAL on file databases", () => {
+    const dbPath = createTempDbPath();
+    const db = new SqliteDatabase(dbPath);
+
+    const runColumns = db.raw.prepare("PRAGMA table_info(runs)").all() as Array<{ name: string }>;
+    const names = runColumns.map((col) => col.name);
+    expect(names).toContain("script_id");
+    expect(names).toContain("entry_id");
+
+    const tables = (
+      db.raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{
+        name: string;
+      }>
+    ).map((row) => row.name);
+    expect(tables).toContain("admin_users");
+    expect(tables).toContain("auth_sessions");
+
+    const journalRow = db.raw.prepare("PRAGMA journal_mode;").get() as { journal_mode: string };
+    expect(journalRow.journal_mode.toLowerCase()).toBe("wal");
+    db.close();
+
+    // 重复打开同一数据库文件应幂等无异常
+    const reopened = new SqliteDatabase(dbPath);
+    reopened.close();
+  });
+
+  it("rolls back failed transactions cleanly", () => {
+    const db = new SqliteDatabase(":memory:");
+    const kv = new KvRepository(db);
+
+    kv.set("ns", "k1", "initial");
+    expect(() =>
+      db.withTransaction(() => {
+        kv.set("ns", "k1", "mutated");
+        throw new Error("boom");
+      }, "IMMEDIATE"),
+    ).toThrow("boom");
+
+    expect(kv.get("ns", "k1")).toBe("initial");
+    db.close();
+  });
+
+  it("resolves stable deviceId across transport port drifts", () => {
+    const db = new SqliteDatabase(":memory:");
+    const repo = new DeviceRepository(db);
+
+    repo.upsert({
+      deviceId: "meizu-20-hw01",
+      platform: "android",
+      name: "Meizu 20",
+      hardwareSerial: "M20XYZ",
+      transportAddr: "192.168.0.10:37421",
+    });
+
+    expect(repo.resolveDeviceId("192.168.0.10:37421")).toBe("meizu-20-hw01");
+    expect(repo.resolveDeviceId("192.168.0.10:45109")).toBe("meizu-20-hw01");
+
+    const updated = repo.updateTransportAddr("meizu-20-hw01", "192.168.0.10:45109");
+    expect(updated?.transportAddr).toBe("192.168.0.10:45109");
+    expect(updated?.aliases).toContain("192.168.0.10:37421");
+    db.close();
+  });
+
+  it("enforces atomic exclusive device leases with token verification and expiration", async () => {
+    const db = new SqliteDatabase(":memory:");
+    const leases = new LeaseRepository(db);
+
+    const first = leases.tryAcquire({
+      deviceId: "dev-1",
+      ownerLabel: "queue",
+      ttlMs: 5_000,
+    });
+    expect(first.acquired).toBe(true);
+    const token = first.lease?.leaseToken ?? "";
+
+    const second = leases.tryAcquire({
+      deviceId: "dev-1",
+      ownerLabel: "patrol",
+      ttlMs: 5_000,
+    });
+    expect(second.acquired).toBe(false);
+    expect(second.currentOwner?.ownerLabel).toBe("queue");
+
+    // Re-entrant acquire with same token succeeds.
+    const reentrant = leases.tryAcquire({
+      deviceId: "dev-1",
+      ownerLabel: "queue",
+      leaseToken: token,
+      ttlMs: 5_000,
+    });
+    expect(reentrant.acquired).toBe(true);
+
+    // Wrong token cannot heartbeat or release.
+    expect(leases.heartbeat("dev-1", "wrong-token")).toBe(false);
+    expect(leases.release("dev-1", "wrong-token")).toBe(false);
+    expect(leases.heartbeat("dev-1", token)).toBe(true);
+    expect(leases.release("dev-1", token)).toBe(true);
+
+    // After release, another owner can acquire immediately.
+    const third = await leases.acquire({
+      deviceId: "dev-1",
+      ownerLabel: "patrol",
+      waitTimeoutMs: 500,
+    });
+    expect(third.acquired).toBe(true);
+
+    // Reap expired leases forcibly.
+    expect(leases.reapExpired(Date.now() + 120_000)).toBe(1);
+    expect(leases.getOwner("dev-1")).toBeUndefined();
+    db.close();
+  });
+
+  it("persists config, scripts, schedules, patrols, notifications, and 3-layer run logs", () => {
+    const db = new SqliteDatabase(":memory:");
+
+    const configs = new ConfigRepository(db);
+    const nextCfg = configs.saveConfig({ scrcpy: { maxFps: 30 } });
+    expect(nextCfg.scrcpy.maxFps).toBe(30);
+    expect(nextCfg.ocr.jpegQuality).toBe(80);
+
+    const scripts = new ScriptRepository(db);
+    scripts.upsert({
+      scriptId: "demo.hello",
+      name: "Demo",
+      version: "1.0.0",
+      runtime: "L2-subprocess",
+      sourceCode: "export default async () => ({ ok: true });",
+      manifest: {
+        scriptId: "demo.hello",
+        name: "Demo",
+        version: "1.0.0",
+        entry: "default",
+        permissions: ["device.read"],
+      },
+    });
+    expect(scripts.list()).toHaveLength(1);
+
+    const schedules = new ScheduleRepository(db);
+    schedules.upsertWindow({
+      id: "morning",
+      label: "早间",
+      enabled: true,
+      time: "08:00",
+      jitter: {
+        enabled: true,
+        mode: "window",
+        windowStart: "08:00",
+        windowEnd: "08:15",
+        offsetMin: -600,
+        offsetMax: 600,
+        granularity: "second",
+        deviceStagger: true,
+        staggerSeconds: 30,
+      },
+      overlap: "skip",
+      catchup: false,
+      catchupWindowSeconds: 300,
+      taskTimeoutSeconds: 0,
+      retryLimit: 0,
+      retryDelaySeconds: 30,
+      steps: ["script:demo.sample-script:daily"],
+      devices: [],
+      taskKinds: [],
+    });
+    schedules.saveState({
+      windowId: "morning",
+      deviceId: "dev-1",
+      nextFireAt: 1000,
+      history: [],
+    });
+    expect(schedules.listDueStates(2000)).toHaveLength(1);
+
+    const patrols = new PatrolRepository(db);
+    patrols.saveEntry({
+      deviceId: "dev-1",
+      activityId: "script:demo.sample-script:patrol",
+      state: "waiting",
+      reason: "countdown",
+      nextRunAt: 5000,
+      failStreak: 0,
+      dayKey: "2026-12-02",
+    });
+    expect(patrols.listByDevice("dev-1")).toHaveLength(1);
+
+    const runs = new RunRepository(db);
+    runs.createRun({
+      runId: "20261202-abcd1234",
+      deviceId: "dev-1",
+      runKind: "queue",
+      label: "日常队列",
+    });
+    runs.appendEvent({
+      ts: 100,
+      runId: "20261202-abcd1234",
+      deviceId: "dev-1",
+      level: "decide",
+      phase: "decide",
+      line: "ℹ️ · 判定 进入任务｜因为按钮可见",
+      detail: { x: 100, y: 200 },
+      machine: { frameId: 1 },
+    });
+    runs.finishRun("20261202-abcd1234", "success", { completedCount: 1 });
+
+    // Suffix match and machine field projection.
+    expect(runs.getRun("abcd1234")?.status).toBe("success");
+    const withoutMachine = runs.queryEvents({ runId: "abcd1234", includeMachine: false });
+    expect(withoutMachine).toHaveLength(1);
+    expect(withoutMachine[0]?.machine).toBeUndefined();
+    const withMachine = runs.queryEvents({ runId: "abcd1234", includeMachine: true });
+    expect(withMachine[0]?.machine).toEqual({ frameId: 1 });
+
+    const notifications = new NotificationRepository(db);
+    notifications.upsertChannel({
+      channelId: "bark-main",
+      type: "bark",
+      name: "iPhone Bark",
+      enabled: true,
+      config: { endpoint: "https://api.day.app/key" },
+    });
+    notifications.appendLog({
+      channelId: "bark-main",
+      dedupKey: "dev-1:offline",
+      severity: "error",
+      title: "设备离线",
+      status: "sent",
+    });
+    expect(notifications.findRecentByDedupKey("dev-1:offline", 0)?.status).toBe("sent");
+    expect(notifications.listLogs(10)).toHaveLength(1);
+
+    db.close();
+  });
+
+  it("manages script versions, market sources, notification rules, and auth tokens", () => {
+    const db = new SqliteDatabase(":memory:");
+
+    const versions = new ScriptVersionRepository(db);
+    versions.upsertVersion({
+      scriptId: "demo.task",
+      version: "1.0.0",
+      manifest: { id: "demo.task", version: "1.0.0", permissions: ["device.read"] },
+      installDir: "/tmp/demo/1.0.0",
+      bundlePath: "/tmp/demo/1.0.0/bundle.mjs",
+      packageSha256: "a".repeat(64),
+      bundleSha256: "b".repeat(64),
+      isActive: true,
+      installedAt: "2026-12-02T00:00:00Z",
+    });
+    versions.upsertVersion({
+      scriptId: "demo.task",
+      version: "1.1.0",
+      manifest: { id: "demo.task", version: "1.1.0", permissions: ["device.read", "ocr.read"] },
+      installDir: "/tmp/demo/1.1.0",
+      bundlePath: "/tmp/demo/1.1.0/bundle.mjs",
+      packageSha256: "c".repeat(64),
+      bundleSha256: "d".repeat(64),
+      isActive: true,
+      installedAt: "2026-12-02T01:00:00Z",
+    });
+    expect(versions.listByScript("demo.task")).toHaveLength(2);
+    expect(versions.getActive("demo.task")?.version).toBe("1.1.0");
+    expect(versions.setActive("demo.task", "1.0.0")).toBe(true);
+    expect(versions.getActive("demo.task")?.version).toBe("1.0.0");
+
+    const sources = new MarketSourceRepository(db);
+    sources.upsert({
+      id: "official",
+      name: "Official Market",
+      kind: "local",
+      location: "/tmp/market",
+      enabled: true,
+    });
+    expect(sources.list({ enabledOnly: true })).toHaveLength(1);
+    expect(sources.getById("official")?.name).toBe("Official Market");
+    expect(sources.delete("official")).toBe(true);
+
+    const rules = new NotificationRuleRepository(db);
+    rules.upsert({
+      ruleId: "r-fail",
+      name: "Task failures",
+      enabled: true,
+      events: ["run.failed", "patrol.blocked"],
+      minSeverity: "error",
+      deviceIds: [],
+      channelIds: ["bark-main"],
+      cooldownSeconds: 120,
+      quietStart: "23:00",
+      quietEnd: "07:00",
+    });
+    expect(rules.list({ enabledOnly: true })).toHaveLength(1);
+    expect(rules.delete("r-fail")).toBe(true);
+
+    const tokens = new AuthTokenRepository(db);
+    expect(tokens.hasAnyEnabled()).toBe(false);
+    const created = tokens.createToken({ name: "console-admin", role: "admin" });
+    expect(tokens.hasAnyEnabled()).toBe(true);
+    expect(tokens.verify(created.token)?.name).toBe("console-admin");
+    expect(tokens.verify("invalid-token")).toBeUndefined();
+    expect(tokens.delete(created.record.tokenId)).toBe(true);
+    expect(tokens.hasAnyEnabled()).toBe(false);
+
+    db.close();
+  });
+});
+
+describe("@pilot/storage config validation", () => {
+  function newRepo(): { db: SqliteDatabase; repo: ConfigRepository } {
+    const db = new SqliteDatabase(":memory:");
+    return { db, repo: new ConfigRepository(db) };
+  }
+
+  it("rejects non-numeric and out-of-range values instead of persisting them", () => {
+    const { db, repo } = newRepo();
+
+    expect(() =>
+      repo.saveConfig({
+        scriptGateway: {
+          maxCallsPerSecond: "abc",
+          maxCallsTotal: "abc",
+          maxLogEntries: "abc",
+        } as never,
+      }),
+    ).toThrow(/scriptGateway\.maxCallsPerSecond/);
+
+    expect(() => repo.saveConfig({ ocr: { jpegQuality: "abc" } as never })).toThrow(
+      /ocr\.jpegQuality/,
+    );
+    expect(() => repo.saveConfig({ ocr: { jpegQuality: 0 } })).toThrow(/ocr\.jpegQuality/);
+    expect(() => repo.saveConfig({ ocr: { jpegQuality: 101 } })).toThrow(/ocr\.jpegQuality/);
+    expect(() => repo.saveConfig({ ocr: { mode: "bogus" } as never })).toThrow(/ocr\.mode/);
+
+    expect(() => repo.saveConfig({ scrcpy: { maxSize: -1 } })).toThrow(/scrcpy\.maxSize/);
+    expect(() => repo.saveConfig({ scrcpy: { maxFps: -5 } })).toThrow(/scrcpy\.maxFps/);
+    expect(() => repo.saveConfig({ scrcpy: { videoBitRate: 0 } })).toThrow(/scrcpy\.videoBitRate/);
+    expect(() => repo.saveConfig({ scrcpy: { mode: "always" } as never })).toThrow(/scrcpy\.mode/);
+    expect(() => repo.saveConfig({ scrcpy: { screenGuard: "yes" } as never })).toThrow(
+      /scrcpy\.screenGuard/,
+    );
+
+    expect(() => repo.saveConfig({ console: { port: 99_999 } })).toThrow(/console\.port/);
+    expect(() => repo.saveConfig({ console: { allowedHosts: "not-an-array" } as never })).toThrow(
+      /console\.allowedHosts/,
+    );
+    expect(() => repo.saveConfig({ console: { statusPushIntervalMs: 1 } })).toThrow(
+      /console\.statusPushIntervalMs/,
+    );
+
+    expect(() => repo.saveConfig({ patrol: { enabled: 1 } as never })).toThrow(/patrol\.enabled/);
+    expect(() => repo.saveConfig({ iosCast: { mode: "weird" } as never })).toThrow(/iosCast\.mode/);
+    expect(() => repo.saveConfig({ queue: { orderMode: "shuffle" } as never })).toThrow(
+      /queue\.orderMode/,
+    );
+    expect(() => repo.saveConfig({ version: 0 })).toThrow(/version/);
+
+    // 全部被拒绝后配置保持默认值
+    const cfg = repo.getConfig();
+    expect(cfg.scriptGateway).toEqual({
+      maxCallsPerSecond: 120,
+      maxCallsTotal: 5000,
+      maxLogEntries: 5000,
+    });
+    expect(cfg.ocr.jpegQuality).toBe(80);
+    expect(cfg.scrcpy.maxSize).toBe(960);
+
+    db.close();
+  });
+
+  it("accepts legitimate boundary values and persists them", () => {
+    const { db, repo } = newRepo();
+
+    const saved = repo.saveConfig({
+      ocr: { jpegQuality: 100 },
+      scrcpy: { maxSize: 0, maxFps: 0, iFrameInterval: 0, policyIntervalSeconds: 0.1 },
+      console: { port: 1, allowedHosts: ["127.0.0.1", "localhost"] },
+      scriptGateway: { maxCallsPerSecond: 1, maxCallsTotal: 1, maxLogEntries: 1 },
+      patrol: { enabled: false },
+    });
+
+    expect(saved.ocr.jpegQuality).toBe(100);
+    expect(saved.scrcpy.maxSize).toBe(0);
+    expect(saved.console.allowedHosts).toEqual(["127.0.0.1", "localhost"]);
+    expect(saved.scriptGateway.maxCallsPerSecond).toBe(1);
+    expect(saved.patrol.enabled).toBe(false);
+
+    // 重新读取仍为合法值
+    expect(repo.getConfig().scriptGateway.maxCallsPerSecond).toBe(1);
+
+    db.close();
+  });
+
+  it("only validates fields present in the patch, leaving untouched legacy values readable", () => {
+    const { db, repo } = newRepo();
+    // 直接写入脏数据模拟历史遗留配置
+    repo.setRaw("app_config", { ocr: { jpegQuality: "legacy-bad" }, patrol: { enabled: true } }, 3);
+
+    // 读取不受影响
+    expect(repo.getConfig().ocr.jpegQuality).toBe("legacy-bad" as never);
+
+    // 只 patch 其它字段时不应被历史脏值阻塞
+    const saved = repo.saveConfig({ patrol: { enabled: false } });
+    expect(saved.patrol.enabled).toBe(false);
+
+    // 显式修正该字段时会被校验
+    expect(() => repo.saveConfig({ ocr: { jpegQuality: "still-bad" } as never })).toThrow(
+      /ocr\.jpegQuality/,
+    );
+    const fixed = repo.saveConfig({ ocr: { jpegQuality: 75 } });
+    expect(fixed.ocr.jpegQuality).toBe(75);
+
+    db.close();
+  });
+
+  it("merges nested OCR api config and keeps credentials until explicitly cleared", () => {
+    const { db, repo } = newRepo();
+
+    const first = repo.saveConfig({
+      ocr: {
+        mode: "api",
+        provider: "custom",
+        platform: { android: "api", ios: "device" },
+        api: {
+          url: "http://127.0.0.1:8766/ocr",
+          headers: { Authorization: "Bearer demo" },
+          timeoutMs: 6_000,
+          apiKey: "key-1",
+          appCode: "code-1",
+        },
+      },
+    });
+    expect(first.ocr.api.url).toBe("http://127.0.0.1:8766/ocr");
+    expect(first.ocr.api.headers).toEqual({ Authorization: "Bearer demo" });
+    expect(first.ocr.api.apiKey).toBe("key-1");
+    expect(first.ocr.platform).toEqual({ android: "api", ios: "device" });
+
+    // 只改超时：URL / 请求头 / 凭据都应保留
+    const second = repo.saveConfig({ ocr: { api: { timeoutMs: 9_000 } } });
+    expect(second.ocr.api.timeoutMs).toBe(9_000);
+    expect(second.ocr.api.url).toBe("http://127.0.0.1:8766/ocr");
+    expect(second.ocr.api.headers).toEqual({ Authorization: "Bearer demo" });
+    expect(second.ocr.api.apiKey).toBe("key-1");
+    expect(second.ocr.api.appCode).toBe("code-1");
+
+    // 空串表示清空凭据
+    const cleared = repo.saveConfig({ ocr: { api: { apiKey: "" } } });
+    expect(cleared.ocr.api.apiKey).toBeUndefined();
+    expect(cleared.ocr.api.appCode).toBe("code-1");
+
+    db.close();
+  });
+
+  it("rejects invalid OCR provider / coordSpace / headers and reserved providers", () => {
+    const { db, repo } = newRepo();
+
+    expect(() => repo.saveConfig({ ocr: { provider: "baidu" } as never })).toThrow(/ocr\.provider/);
+    expect(() => repo.saveConfig({ ocr: { api: { coordSpace: "percent" } } as never })).toThrow(
+      /ocr\.api\.coordSpace/,
+    );
+    expect(() => repo.saveConfig({ ocr: { api: { headers: { "X-Retry": 3 } } } as never })).toThrow(
+      /ocr\.api\.headers/,
+    );
+    expect(() => repo.saveConfig({ ocr: { platform: { android: "auto" } } as never })).toThrow(
+      /ocr\.platform\.android/,
+    );
+
+    const cfg = repo.getConfig();
+    expect(cfg.ocr.provider).toBe("native");
+    expect(cfg.ocr.api.coordSpace).toBe("auto");
+
+    db.close();
+  });
+
+  it("refuses to switch any backend to OCR API while the service url is empty", () => {
+    const { db, repo } = newRepo();
+
+    // 端侧模式下地址可以留空
+    expect(repo.saveConfig({ ocr: { mode: "device" } }).ocr.api.url).toBe("");
+
+    // 全局默认切到 API：没有地址就不许保存
+    expect(() => repo.saveConfig({ ocr: { mode: "api" } })).toThrow(/ocr\.api\.url/);
+    // 仅平台覆盖到 API 也算
+    expect(() => repo.saveConfig({ ocr: { platform: { ios: "api" } } })).toThrow(/ocr\.api\.url/);
+    // 写地址和切模式一起提交则通过
+    const saved = repo.saveConfig({
+      ocr: { mode: "api", api: { url: "http://127.0.0.1:8766/ocr" } },
+    });
+    expect(saved.ocr.mode).toBe("api");
+    // 之后清空地址同样被拒
+    expect(() => repo.saveConfig({ ocr: { api: { url: "  " } } })).toThrow(/ocr\.api\.url/);
+
+    db.close();
+  });
+});
+
+describe("@pilot/storage runs script attribution", () => {
+  it("stores script_id/entry_id and filters listRuns by script", () => {
+    const db = new SqliteDatabase(":memory:");
+    const runs = new RunRepository(db);
+
+    runs.createRun({
+      runId: "run-a",
+      deviceId: "dev-1",
+      runKind: "script",
+      label: "脚本A",
+      scriptId: "script-a",
+      entryId: "daily",
+    });
+    runs.createRun({
+      runId: "run-b",
+      deviceId: "dev-1",
+      runKind: "script",
+      label: "脚本B",
+      scriptId: "script-b",
+    });
+    runs.createRun({
+      runId: "run-c",
+      deviceId: "dev-2",
+      runKind: "queue",
+      label: "跨脚本队列",
+    });
+
+    const all = runs.listRuns({ limit: 50 });
+    expect(all).toHaveLength(3);
+
+    const onlyA = runs.listRuns({ scriptId: "script-a" });
+    expect(onlyA).toHaveLength(1);
+    expect(onlyA[0]?.runId).toBe("run-a");
+    expect(onlyA[0]?.scriptId).toBe("script-a");
+    expect(onlyA[0]?.entryId).toBe("daily");
+
+    const onlyB = runs.listRuns({ scriptId: "script-b" });
+    expect(onlyB.map((r) => r.runId)).toEqual(["run-b"]);
+    expect(onlyB[0]?.entryId).toBeUndefined();
+
+    // 未归因的跨脚本队列不会出现在任何脚本的运行记录里
+    expect(runs.listRuns({ scriptId: "script-a" }).some((r) => r.runId === "run-c")).toBe(false);
+
+    // 组合过滤
+    expect(runs.listRuns({ scriptId: "script-a", deviceId: "dev-2" })).toHaveLength(0);
+    expect(runs.listRuns({ scriptId: "script-a", deviceId: "dev-1" })).toHaveLength(1);
+
+    // getRun 也带回脚本维度
+    expect(runs.getRun("run-a")?.scriptId).toBe("script-a");
+
+    db.close();
+  });
+
+  it("converges orphaned running runs to failed on startup recovery", () => {
+    const db = new SqliteDatabase(":memory:");
+    const runs = new RunRepository(db);
+
+    runs.createRun({
+      runId: "run-stale",
+      deviceId: "dev-1",
+      runKind: "script",
+      label: "上次进程崩溃时残留",
+      summary: { ok: false, step: 3 },
+    });
+    runs.createRun({ runId: "run-ok", deviceId: "dev-1", runKind: "script", label: "已完成" });
+    runs.finishRun("run-ok", "success", { ok: true });
+
+    // 只有 running 记录会被收敛，已结束的不受影响
+    expect(runs.markStaleRunning()).toBe(1);
+    const stale = runs.getRun("run-stale");
+    expect(stale?.status).toBe("failed");
+    expect(stale?.finishedAt).toBeTypeOf("number");
+    expect(String(stale?.summary.reason)).toMatch(/控制面异常退出/);
+    expect(stale?.summary.interrupted).toBe(true);
+    // 原有 summary 不能被覆盖丢失
+    expect(stale?.summary.step).toBe(3);
+    expect(runs.getRun("run-ok")?.status).toBe("success");
+
+    // 幂等：无 running 记录时不产生改动
+    expect(runs.markStaleRunning()).toBe(0);
+
+    db.close();
+  });
+});

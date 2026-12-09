@@ -1,0 +1,50 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in Pilotlight
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Problem Description
+      description: A clear and concise description of what went wrong.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Go to '...'
+        2. Run '...'
+        3. Observe error '...'
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Target Device Platform
+      options:
+        - Android (ADB / Scrcpy / u2)
+        - iOS (Swipt)
+        - Both Android & iOS
+        - Control Plane / Web UI only
+    validations:
+      required: true
+
+  - type: input
+    id: env
+    attributes:
+      label: Host OS & Node.js / Docker Version
+      placeholder: "e.g. macOS 15.2 / Node 24.1.0 / Docker Compose"
+    validations:
+      required: true
+
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Logs or `npm run cli -- doctor` Output
+      description: Please remove any private tokens, passwords, or personal IPs before pasting.
+      render: shell

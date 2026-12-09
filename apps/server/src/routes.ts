@@ -1,0 +1,79 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { ControlPlaneContext } from "./context.js";
+import { sendJson, serveStaticSpa } from "./http-utils.js";
+import {
+  checkRequestAuth,
+  routeProtectedAuthRequests,
+  routePublicAuthRequests,
+} from "./routes/auth.js";
+import { routeDeviceRequests } from "./routes/devices.js";
+import { routeNotificationRequests } from "./routes/notifications.js";
+import { routeOcrRequests } from "./routes/ocr.js";
+import { routeRunRequests } from "./routes/runs.js";
+import { routeScheduleRequests } from "./routes/schedules.js";
+import { routeSystemRequests } from "./routes/system.js";
+import { routeVisionRequests } from "./routes/vision.js";
+import { routeScriptPlatformRequests } from "./scripts/routes.js";
+
+export async function routeHttpRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  ctx: ControlPlaneContext,
+): Promise<void> {
+  const method = req.method ?? "GET";
+  const url = new URL(req.url ?? "/", "http://127.0.0.1");
+  const pathname = url.pathname;
+
+  if (method === "GET" && pathname === "/healthz") {
+    sendJson(res, 200, {
+      ok: true,
+      node: process.version,
+    });
+    return;
+  }
+
+  // 公开鉴权接口（state / setup / login / logout）放行于统一拦截前
+  if (await routePublicAuthRequests(req, res, ctx, method, url)) {
+    return;
+  }
+
+  // 统一鉴权拦截（支持 HttpOnly Session Cookie 与 API Bearer Token 双轨）
+  if (pathname.startsWith("/api/")) {
+    const auth = checkRequestAuth(req, url, ctx);
+    if (!auth.ok) {
+      sendJson(res, 401, {
+        error: auth.needsSetup ? "SETUP_REQUIRED" : "UNAUTHORIZED",
+        message: auth.needsSetup
+          ? "首次部署请先初始化管理员账号"
+          : "请先登录控制台或提供有效的 API Bearer Token",
+      });
+      return;
+    }
+  }
+
+  const handlers = [
+    routeProtectedAuthRequests,
+    routeScriptPlatformRequests,
+    routeSystemRequests,
+    routeVisionRequests,
+    routeOcrRequests,
+    routeDeviceRequests,
+    routeScheduleRequests,
+    routeRunRequests,
+    routeNotificationRequests,
+  ];
+  for (const handle of handlers) {
+    if (await handle(req, res, ctx, method, url)) {
+      return;
+    }
+  }
+
+  if (serveStaticSpa(req, res, ctx.webDistDir)) {
+    return;
+  }
+
+  sendJson(res, 404, {
+    error: "NOT_FOUND",
+    path: pathname,
+  });
+}

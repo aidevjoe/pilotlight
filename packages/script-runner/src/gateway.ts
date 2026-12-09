@@ -1,0 +1,766 @@
+import fs from "node:fs";
+import path from "node:path";
+import type {
+  DeviceInfo,
+  DeviceKey,
+  HttpRequestOptions,
+  HttpResponse,
+  IconFindOptions,
+  ImageMatchOptions,
+  NormalizedRegion,
+  NotifyMessage,
+  ScreenReadOptions,
+  ScreenSnapshot,
+  ScreenSource,
+  ScriptManifest,
+  ScriptPermission,
+  ScriptStoreSetOptions,
+  ShellResult,
+} from "@pilot/script-sdk";
+import { BlockedAddressError, type GuardedFetchPolicy, performGuardedFetch } from "./http-fetch.js";
+import { isBlockedAddress } from "./net-guard.js";
+import type { OnnxIconDetector } from "./vision/icon-detector.js";
+import { matchTemplateImage } from "./vision/template-matcher.js";
+
+const DEFAULT_MAX_CALLS_PER_SECOND = 120;
+const DEFAULT_MAX_CALLS_TOTAL = 5000;
+const DEFAULT_MAX_LOG_ENTRIES = 5000;
+
+/** 把配置值收敛为合法正整数；非有限数/非数值一律回退默认值，避免 NaN 让限流静默失效。 */
+function toPositiveInt(value: unknown, fallback: number): number {
+  const num = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(num)) {
+    return fallback;
+  }
+  const floored = Math.floor(num);
+  return floored >= 1 ? floored : fallback;
+}
+
+export class PermissionDeniedError extends Error {
+  readonly code = "PERMISSION_DENIED";
+  readonly permission: ScriptPermission;
+
+  constructor(permission: ScriptPermission, method: string) {
+    super(`Permission '${permission}' is required to call '${method}'`);
+    this.name = "PermissionDeniedError";
+    this.permission = permission;
+  }
+}
+
+export class RateLimitError extends Error {
+  readonly code = "RATE_LIMITED";
+
+  constructor(message: string) {
+    super(message);
+    this.name = "RateLimitError";
+  }
+}
+
+export interface DeviceHandle {
+  click(x: number, y: number): Promise<void>;
+  swipe(
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    durationSec?: number,
+    mode?: "drag" | "fling",
+  ): Promise<void>;
+  swipePoints(
+    points: ReadonlyArray<readonly [number, number]>,
+    durationSec?: number,
+    mode?: "drag" | "fling",
+  ): Promise<void>;
+  back(): Promise<void>;
+  home(): Promise<void>;
+  pressKey(key: DeviceKey): Promise<void>;
+  startApp(packageName: string, url?: string): Promise<void>;
+  stopApp(packageName: string): Promise<void>;
+  openUrl?(url: string, packageName?: string): Promise<void>;
+  inputText(text: string): Promise<void>;
+  clearText?(): Promise<void>;
+  getClipboard?(): Promise<string>;
+  setClipboard?(text: string): Promise<void>;
+  shell(command: string): Promise<ShellResult>;
+  info(): Promise<DeviceInfo>;
+  size(): Promise<{ width: number; height: number }>;
+  currentApp(): Promise<string>;
+  screenshot(): Promise<Uint8Array>;
+  readScreen(options?: ScreenReadOptions): Promise<ScreenSnapshot>;
+  hierarchy(): Promise<string>;
+}
+
+/**
+ * 运行模式，由装配层注入到各副作用边界（设备、KV、通知）。
+ * - `live`：副作用真实生效；
+ * - `dryRun`：物理动作与持久化写入不生效，读取保持真实（见 KvStoreHandle 的 overlay）。
+ */
+export type RunMode = "live" | "dryRun";
+
+export interface StoreHandle {
+  get(key: string): Promise<unknown>;
+  set(key: string, value: unknown, options?: ScriptStoreSetOptions): Promise<void>;
+  delete(key: string): Promise<boolean>;
+  list?(prefix?: string): Promise<Record<string, unknown>>;
+}
+
+export interface NotifyHandle {
+  send(message: NotifyMessage): Promise<void>;
+}
+
+export type ScriptLogLevel = "debug" | "info" | "warn" | "error" | "act" | "decide";
+
+export interface ScriptLogEntry {
+  level: ScriptLogLevel;
+  message: string;
+  reason?: string;
+  meta?: Record<string, unknown>;
+}
+
+export interface LogHandle {
+  log(
+    level: ScriptLogLevel,
+    message: string,
+    meta?: Record<string, unknown>,
+    reason?: string,
+  ): void;
+}
+
+export interface FakeDeviceAction {
+  type: string;
+  args: Record<string, unknown>;
+}
+
+export class FakeDeviceHandle implements DeviceHandle {
+  readonly actions: FakeDeviceAction[] = [];
+  mockDeviceInfo: Omit<DeviceInfo, "width" | "height"> = {
+    deviceId: "fake:device-1",
+    platform: "android",
+    name: "Fake Device",
+  };
+  mockSize = { width: 1080, height: 2400 };
+  mockCurrentApp = "com.demo.app";
+  mockClipboard = "";
+  mockHierarchy = '<hierarchy><node text="Demo" /></hierarchy>';
+  mockScreenshot = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+  mockShellResult: ShellResult = { exitCode: 0, stdout: "ok\n", stderr: "" };
+  mockSnapshot: ScreenSnapshot = {
+    width: 1080,
+    height: 2400,
+    packageName: "com.demo.app",
+    source: "mixed",
+    capturedAt: Date.now(),
+    nodes: [
+      {
+        text: "签到领金币",
+        bounds: [400, 1200, 680, 1280],
+        center: { x: 540, y: 1240 },
+        source: "ocr",
+        score: 0.98,
+        clickable: true,
+      },
+    ],
+  };
+
+  async click(x: number, y: number): Promise<void> {
+    this.actions.push({ type: "click", args: { x, y } });
+  }
+
+  async swipe(
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    durationSec?: number,
+    mode?: "drag" | "fling",
+  ): Promise<void> {
+    this.actions.push({ type: "swipe", args: { x1, y1, x2, y2, durationSec, mode } });
+  }
+
+  async swipePoints(
+    points: ReadonlyArray<readonly [number, number]>,
+    durationSec?: number,
+    mode?: "drag" | "fling",
+  ): Promise<void> {
+    this.actions.push({ type: "swipePoints", args: { points, durationSec, mode } });
+  }
+
+  async back(): Promise<void> {
+    this.actions.push({ type: "back", args: {} });
+  }
+
+  async home(): Promise<void> {
+    this.actions.push({ type: "home", args: {} });
+  }
+
+  async pressKey(key: DeviceKey): Promise<void> {
+    this.actions.push({ type: "pressKey", args: { key } });
+  }
+
+  async startApp(packageName: string, url?: string): Promise<void> {
+    this.mockCurrentApp = packageName;
+    this.actions.push({ type: "startApp", args: { packageName, url } });
+  }
+
+  async stopApp(packageName: string): Promise<void> {
+    this.actions.push({ type: "stopApp", args: { packageName } });
+  }
+
+  async openUrl(url: string, packageName?: string): Promise<void> {
+    if (packageName) {
+      this.mockCurrentApp = packageName;
+    }
+    this.actions.push({ type: "openUrl", args: { url, packageName } });
+  }
+
+  async inputText(text: string): Promise<void> {
+    this.actions.push({ type: "inputText", args: { text } });
+  }
+
+  async clearText(): Promise<void> {
+    this.actions.push({ type: "clearText", args: {} });
+  }
+
+  async getClipboard(): Promise<string> {
+    this.actions.push({ type: "getClipboard", args: {} });
+    return this.mockClipboard;
+  }
+
+  async setClipboard(text: string): Promise<void> {
+    this.mockClipboard = text;
+    this.actions.push({ type: "setClipboard", args: { text } });
+  }
+
+  async shell(command: string): Promise<ShellResult> {
+    this.actions.push({ type: "shell", args: { command } });
+    return { ...this.mockShellResult };
+  }
+
+  async info(): Promise<DeviceInfo> {
+    this.actions.push({ type: "info", args: {} });
+    return {
+      ...this.mockDeviceInfo,
+      width: this.mockSize.width,
+      height: this.mockSize.height,
+    };
+  }
+
+  async size(): Promise<{ width: number; height: number }> {
+    this.actions.push({ type: "size", args: {} });
+    return { ...this.mockSize };
+  }
+
+  async currentApp(): Promise<string> {
+    this.actions.push({ type: "currentApp", args: {} });
+    return this.mockCurrentApp;
+  }
+
+  async screenshot(): Promise<Uint8Array> {
+    this.actions.push({ type: "screenshot", args: {} });
+    return new Uint8Array(this.mockScreenshot);
+  }
+
+  async readScreen(options?: ScreenReadOptions): Promise<ScreenSnapshot> {
+    this.actions.push({ type: "readScreen", args: { options } });
+    return {
+      ...this.mockSnapshot,
+      capturedAt: Date.now(),
+      nodes: this.mockSnapshot.nodes.map((n) => ({ ...n })),
+    };
+  }
+
+  async hierarchy(): Promise<string> {
+    this.actions.push({ type: "hierarchy", args: {} });
+    return this.mockHierarchy;
+  }
+}
+
+export class InMemoryStoreHandle implements StoreHandle {
+  private readonly data = new Map<string, { value: unknown; expiresAt?: number }>();
+
+  async get(key: string): Promise<unknown> {
+    const entry = this.data.get(key);
+    if (!entry) return undefined;
+    if (entry.expiresAt !== undefined && Date.now() >= entry.expiresAt) {
+      this.data.delete(key);
+      return undefined;
+    }
+    return entry.value;
+  }
+
+  async set(key: string, value: unknown, options?: ScriptStoreSetOptions): Promise<void> {
+    const ttlSec = options?.ttlSec;
+    const expiresAt =
+      typeof ttlSec === "number" && Number.isFinite(ttlSec) && ttlSec > 0
+        ? Date.now() + ttlSec * 1000
+        : undefined;
+    this.data.set(key, { value, expiresAt });
+  }
+
+  async delete(key: string): Promise<boolean> {
+    return this.data.delete(key);
+  }
+
+  async list(prefix?: string): Promise<Record<string, unknown>> {
+    const now = Date.now();
+    const out: Record<string, unknown> = {};
+    for (const [k, entry] of this.data.entries()) {
+      if (entry.expiresAt !== undefined && now >= entry.expiresAt) {
+        this.data.delete(k);
+        continue;
+      }
+      if (prefix && !k.startsWith(prefix)) continue;
+      out[k] = entry.value;
+    }
+    return out;
+  }
+}
+
+export class InMemoryNotifyHandle implements NotifyHandle {
+  readonly messages: NotifyMessage[] = [];
+
+  async send(message: NotifyMessage): Promise<void> {
+    this.messages.push(message);
+  }
+}
+
+export interface GatewayRequest {
+  id: string;
+  method: string;
+  params?: Record<string, unknown>;
+}
+
+export interface GatewayResponse {
+  id: string;
+  ok: boolean;
+  result?: unknown;
+  error?: {
+    code: string;
+    message: string;
+  };
+}
+
+export interface CapabilityGatewayOptions {
+  manifest: Pick<ScriptManifest, "id" | "permissions">;
+  device: DeviceHandle;
+  store?: StoreHandle;
+  notify?: NotifyHandle;
+  logger?: LogHandle;
+  signal?: AbortSignal;
+  rateLimit?: {
+    maxCallsPerSecond?: number;
+    maxCallsTotal?: number;
+  };
+  /** 保留在 gateway.logs 中的最大日志条数；超出后写入一条截断提示。 */
+  maxLogEntries?: number;
+  /** ctx.http.fetch 的出站安全策略（默认拒绝回环/私网地址，响应体上限 2 MiB）。 */
+  httpPolicy?: GuardedFetchPolicy;
+  /** 脚本解压安装目录，用于安全解析 screen.findImage("assets/xxx.png") 相对路径。 */
+  scriptDir?: string;
+  /** 本地端侧 ONNX 通用图标检测器，供 screen.findIcon 使用。 */
+  iconDetector?: OnnxIconDetector;
+}
+
+export class CapabilityGateway {
+  private readonly permissions: Set<ScriptPermission>;
+  private readonly device: DeviceHandle;
+  private readonly store: StoreHandle;
+  private readonly notify: NotifyHandle;
+  private readonly logger?: LogHandle;
+  private readonly signal?: AbortSignal;
+  private readonly maxCallsPerSecond: number;
+  private readonly maxCallsTotal: number;
+  private readonly maxLogEntries: number;
+  private readonly httpPolicy: GuardedFetchPolicy;
+  private readonly scriptDir?: string;
+  private readonly iconDetector?: OnnxIconDetector;
+  private readonly recentTimestamps: number[] = [];
+  private totalCalls = 0;
+  private logLimitNoticeEmitted = false;
+
+  readonly logs: ScriptLogEntry[] = [];
+
+  emitLog(entry: ScriptLogEntry): void {
+    // 日志直通独立通道：不消耗业务 RPC 限流配额，只保留内存保护上限
+    if (this.logs.length < this.maxLogEntries) {
+      this.logs.push(entry);
+    } else if (!this.logLimitNoticeEmitted) {
+      this.logLimitNoticeEmitted = true;
+      const notice: ScriptLogEntry = {
+        level: "warn",
+        message: `日志已达到上限 ${this.maxLogEntries} 条，后续日志已省略`,
+      };
+      this.logs.push(notice);
+      this.logger?.log(notice.level, notice.message, notice.meta, notice.reason);
+    }
+    this.logger?.log(entry.level, entry.message, entry.meta, entry.reason);
+  }
+
+  constructor(options: CapabilityGatewayOptions) {
+    this.permissions = new Set(options.manifest.permissions);
+    this.device = options.device;
+    this.store = options.store ?? new InMemoryStoreHandle();
+    this.notify = options.notify ?? new InMemoryNotifyHandle();
+    this.logger = options.logger;
+    this.signal = options.signal;
+    this.maxCallsPerSecond = toPositiveInt(
+      options.rateLimit?.maxCallsPerSecond,
+      DEFAULT_MAX_CALLS_PER_SECOND,
+    );
+    this.maxCallsTotal = toPositiveInt(options.rateLimit?.maxCallsTotal, DEFAULT_MAX_CALLS_TOTAL);
+    this.maxLogEntries = toPositiveInt(options.maxLogEntries, DEFAULT_MAX_LOG_ENTRIES);
+    this.httpPolicy = options.httpPolicy ?? {};
+    this.scriptDir = options.scriptDir;
+    this.iconDetector = options.iconDetector;
+  }
+
+  private resolveTemplateBytes(raw: unknown): { bytes: Uint8Array; cacheKey?: string } {
+    if (raw && typeof raw === "object" && "__bytesBase64" in raw) {
+      const b64 = String((raw as { __bytesBase64: unknown }).__bytesBase64 ?? "");
+      return { bytes: new Uint8Array(Buffer.from(b64, "base64")) };
+    }
+    if (typeof raw === "string") {
+      if (!this.scriptDir) {
+        throw new Error("当前运行环境未提供脚本目录，无法按相对路径加载模板图片");
+      }
+      const rootReal = fs.realpathSync(this.scriptDir);
+      const candidate = path.resolve(rootReal, raw);
+      if (candidate !== rootReal && !candidate.startsWith(`${rootReal}${path.sep}`)) {
+        throw new Error(`模板路径不允许越出脚本目录: ${raw}`);
+      }
+      if (!fs.existsSync(candidate)) {
+        throw new Error(`未找到模板图片文件: ${raw}`);
+      }
+      const realTarget = fs.realpathSync(candidate);
+      if (realTarget !== rootReal && !realTarget.startsWith(`${rootReal}${path.sep}`)) {
+        throw new Error(`模板符号链接越出脚本目录: ${raw}`);
+      }
+      const st = fs.statSync(realTarget);
+      return {
+        bytes: new Uint8Array(fs.readFileSync(realTarget)),
+        cacheKey: `${realTarget}:${st.mtimeMs}:${st.size}`,
+      };
+    }
+    throw new Error("模板参数必须是包内相对路径字符串或 Uint8Array 图像字节");
+  }
+
+  private requirePermission(permission: ScriptPermission, method: string): void {
+    if (!this.permissions.has(permission)) {
+      throw new PermissionDeniedError(permission, method);
+    }
+  }
+
+  private checkRateLimit(): void {
+    const now = Date.now();
+    this.totalCalls += 1;
+    if (this.totalCalls > this.maxCallsTotal) {
+      throw new RateLimitError(`Exceeded max total gateway calls (${this.maxCallsTotal})`);
+    }
+    const cutoff = now - 1000;
+    while (this.recentTimestamps[0] !== undefined && this.recentTimestamps[0] < cutoff) {
+      this.recentTimestamps.shift();
+    }
+    if (this.recentTimestamps.length >= this.maxCallsPerSecond) {
+      throw new RateLimitError(`Exceeded rate limit (${this.maxCallsPerSecond} calls/s)`);
+    }
+    this.recentTimestamps.push(now);
+  }
+
+  async handleRequest(req: GatewayRequest): Promise<GatewayResponse> {
+    try {
+      if (this.signal?.aborted) {
+        return {
+          id: req.id,
+          ok: false,
+          error: { code: "ABORTED", message: "Script execution aborted" },
+        };
+      }
+
+      this.checkRateLimit();
+      const params = req.params ?? {};
+      const result = await this.dispatch(req.method, params);
+      return { id: req.id, ok: true, result };
+    } catch (err) {
+      if (err instanceof PermissionDeniedError) {
+        return {
+          id: req.id,
+          ok: false,
+          error: { code: err.code, message: err.message },
+        };
+      }
+      if (err instanceof RateLimitError) {
+        return {
+          id: req.id,
+          ok: false,
+          error: { code: err.code, message: err.message },
+        };
+      }
+      if (err instanceof BlockedAddressError) {
+        return {
+          id: req.id,
+          ok: false,
+          error: { code: err.code, message: err.message },
+        };
+      }
+      // 保留错误自带的 code（如 RESPONSE_TOO_LARGE / BLOCKED_ADDRESS），
+      // 否则脚本侧只能看到笼统的 GATEWAY_ERROR，无法区分「响应过大」与「请求本身有误」。
+      const rawCode = (err as { code?: unknown } | null)?.code;
+      return {
+        id: req.id,
+        ok: false,
+        error: {
+          code: typeof rawCode === "string" && rawCode ? rawCode : "GATEWAY_ERROR",
+          message: err instanceof Error ? err.message : String(err),
+        },
+      };
+    }
+  }
+
+  private async dispatch(method: string, params: Record<string, unknown>): Promise<unknown> {
+    switch (method) {
+      case "device.info":
+        this.requirePermission("device.read", method);
+        return this.device.info();
+      case "device.size":
+        this.requirePermission("device.read", method);
+        return this.device.size();
+      case "device.currentApp":
+        this.requirePermission("device.read", method);
+        return this.device.currentApp();
+      case "device.screenshot": {
+        this.requirePermission("device.read", method);
+        const bytes = await this.device.screenshot();
+        return Buffer.from(bytes).toString("base64");
+      }
+      case "screen.hierarchy":
+        this.requirePermission("device.read", method);
+        return this.device.hierarchy();
+      case "screen.read": {
+        this.requirePermission("device.read", method);
+        const opts = (params.options ?? {}) as ScreenReadOptions;
+        let source: ScreenSource = opts.source ?? "auto";
+        // 显式要 OCR 就必须有 ocr.read，否则报错——不给"悄悄降级成别的来源"的假成功
+        if (source === "full" || source === "ocr") {
+          this.requirePermission("ocr.read", method);
+        } else if (source === "auto" && !this.permissions.has("ocr.read")) {
+          // auto 只是"节点不足时可能补 OCR"，无权限就退化为纯控件树；
+          // 调用方通过 Observation.source === "ui" 能看出这一帧没有 OCR 参与
+          source = "tree";
+        }
+        const snap = await this.device.readScreen({ ...opts, source });
+        if (opts.region && snap.width > 0 && snap.height > 0) {
+          const [x1, y1, x2, y2] = opts.region as NormalizedRegion;
+          return {
+            ...snap,
+            nodes: snap.nodes.filter((n) => {
+              const rx = n.center.x / snap.width;
+              const ry = n.center.y / snap.height;
+              return rx >= x1 && rx <= x2 && ry >= y1 && ry <= y2;
+            }),
+          };
+        }
+        return snap;
+      }
+      case "screen.findAllImages": {
+        this.requirePermission("device.read", method);
+        const started = Date.now();
+        const { bytes: tplBytes, cacheKey } = this.resolveTemplateBytes(params.template);
+        const [shotBytes, logicalSize] = await Promise.all([
+          this.device.screenshot(),
+          this.device.size(),
+        ]);
+        const opts = (params.options ?? {}) as ImageMatchOptions;
+        const hits = await matchTemplateImage(shotBytes, tplBytes, {
+          ...opts,
+          templateCacheKey: cacheKey,
+          logicalSize,
+        });
+        this.emitLog({
+          level: "debug",
+          message: `模板匹配完成（命中 ${hits.length} 个，耗时 ${Date.now() - started}ms）`,
+          meta: {
+            template: typeof params.template === "string" ? params.template : "<bytes>",
+            hits: hits.length,
+            topScore: hits[0]?.score,
+            mode: hits[0]?.mode ?? opts.mode ?? "auto",
+          },
+        });
+        return hits;
+      }
+      case "screen.findAllIcons": {
+        this.requirePermission("device.read", method);
+        if (!this.iconDetector) {
+          throw new Error(
+            "本地端侧图标检测器未初始化。请在「系统设置 → 视觉模型管理」中下载模型后使用 ctx.screen.findIcon。",
+          );
+        }
+        const started = Date.now();
+        let query: string | Uint8Array | undefined;
+        if (params.query !== undefined && params.query !== null) {
+          if (typeof params.query === "string") {
+            query = params.query;
+          } else if (typeof params.query === "object" && "__bytesBase64" in params.query) {
+            const b64 = String((params.query as { __bytesBase64: unknown }).__bytesBase64 ?? "");
+            query = new Uint8Array(Buffer.from(b64, "base64"));
+          }
+        }
+        const [shotBytes, logicalSize] = await Promise.all([
+          this.device.screenshot(),
+          this.device.size(),
+        ]);
+        const opts = (params.options ?? {}) as IconFindOptions;
+        const hits = await this.iconDetector.detectIcons(shotBytes, query, {
+          ...opts,
+          logicalSize,
+        });
+        this.emitLog({
+          level: "debug",
+          message: `端侧图标检测完成（命中 ${hits.length} 个，耗时 ${Date.now() - started}ms）`,
+          meta: {
+            query: typeof query === "string" ? query : query ? "<bytes>" : "*",
+            hits: hits.length,
+            topScore: hits[0]?.score,
+          },
+        });
+        return hits;
+      }
+      case "device.click":
+        this.requirePermission("device.input", method);
+        await this.device.click(Number(params.x), Number(params.y));
+        return null;
+      case "device.swipe":
+        this.requirePermission("device.input", method);
+        await this.device.swipe(
+          Number(params.x1),
+          Number(params.y1),
+          Number(params.x2),
+          Number(params.y2),
+          params.durationSec !== undefined ? Number(params.durationSec) : undefined,
+          params.mode === "drag" || params.mode === "fling" ? params.mode : undefined,
+        );
+        return null;
+      case "device.swipePoints":
+        this.requirePermission("device.input", method);
+        await this.device.swipePoints(
+          params.points as ReadonlyArray<readonly [number, number]>,
+          params.durationSec !== undefined ? Number(params.durationSec) : undefined,
+          params.mode === "drag" || params.mode === "fling" ? params.mode : undefined,
+        );
+        return null;
+      case "device.back":
+        this.requirePermission("device.input", method);
+        await this.device.back();
+        return null;
+      case "device.home":
+        this.requirePermission("device.input", method);
+        await this.device.home();
+        return null;
+      case "device.app.start":
+        this.requirePermission("device.input", method);
+        await this.device.startApp(
+          String(params.packageName),
+          params.url !== undefined ? String(params.url) : undefined,
+        );
+        return null;
+      case "device.app.stop":
+        this.requirePermission("device.input", method);
+        await this.device.stopApp(String(params.packageName));
+        return null;
+      case "device.app.openUrl":
+        this.requirePermission("device.input", method);
+        if (this.device.openUrl) {
+          await this.device.openUrl(
+            String(params.url),
+            params.packageName !== undefined ? String(params.packageName) : undefined,
+          );
+        } else if (params.packageName) {
+          await this.device.startApp(String(params.packageName), String(params.url));
+        } else {
+          throw new Error("当前设备驱动不支持无包名 openUrl");
+        }
+        return null;
+      case "device.inputText":
+        this.requirePermission("device.input", method);
+        await this.device.inputText(String(params.text));
+        return null;
+      case "device.clearText":
+        this.requirePermission("device.input", method);
+        if (this.device.clearText) {
+          await this.device.clearText();
+        } else {
+          await this.device.pressKey("delete");
+        }
+        return null;
+      case "device.clipboard.get":
+        this.requirePermission("device.read", method);
+        if (!this.device.getClipboard) {
+          throw new Error("当前设备驱动不支持读取剪贴板");
+        }
+        return await this.device.getClipboard();
+      case "device.clipboard.set":
+        this.requirePermission("device.input", method);
+        if (!this.device.setClipboard) {
+          throw new Error("当前设备驱动不支持写入剪贴板");
+        }
+        await this.device.setClipboard(String(params.text ?? ""));
+        return null;
+      case "device.pressKey":
+        this.requirePermission("device.input", method);
+        await this.device.pressKey(params.key as DeviceKey);
+        return null;
+      case "device.shell":
+        this.requirePermission("device.shell", method);
+        return this.device.shell(String(params.command));
+      case "store.get":
+        this.requirePermission("kv.rw", method);
+        return this.store.get(String(params.key));
+      case "store.set":
+        this.requirePermission("kv.rw", method);
+        await this.store.set(
+          String(params.key),
+          params.value,
+          params.options as ScriptStoreSetOptions | undefined,
+        );
+        return null;
+      case "store.delete":
+        this.requirePermission("kv.rw", method);
+        return this.store.delete(String(params.key));
+      case "store.list":
+        this.requirePermission("kv.rw", method);
+        if (!this.store.list) {
+          return {};
+        }
+        return this.store.list(typeof params.prefix === "string" ? params.prefix : undefined);
+      case "notify.send": {
+        this.requirePermission("notify.send", method);
+        const msg = params.message as NotifyMessage;
+        await this.notify.send(msg);
+        return null;
+      }
+      case "http.fetch": {
+        this.requirePermission("http.outbound", method);
+        return await this.executeHttpFetch(
+          String(params.url ?? ""),
+          params.options as HttpRequestOptions | undefined,
+        );
+      }
+      case "log.emit": {
+        const level = (params.level ?? "info") as ScriptLogLevel;
+        const message = String(params.message ?? "");
+        const reason = typeof params.reason === "string" ? params.reason : undefined;
+        const meta = params.meta as Record<string, unknown> | undefined;
+        this.emitLog({ level, message, reason, meta });
+        return null;
+      }
+      default:
+        throw new Error(`Unknown gateway method: ${method}`);
+    }
+  }
+
+  private async executeHttpFetch(
+    rawUrl: string,
+    options: HttpRequestOptions = {},
+  ): Promise<HttpResponse> {
+    return await performGuardedFetch(rawUrl, options, this.httpPolicy, this.signal);
+  }
+}

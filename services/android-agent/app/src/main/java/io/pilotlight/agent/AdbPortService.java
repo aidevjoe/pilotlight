@@ -1,0 +1,67 @@
+package io.pilotlight.agent;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Build;
+import android.os.IBinder;
+import android.util.Log;
+
+/**
+ * 开机后常驻的轻量服务：把设备无线调试的随机端口暴露到 18082。
+ *
+ * 用前台服务只是为了在 Android 14 上能从 BOOT_COMPLETED 里活下来；
+ * 通知是一条低优先级常驻通知，点不动也不影响主流程。真正在干活的
+ * 是 AdbPortReporter（一个 ServerSocket + NSD 发现）。
+ */
+public class AdbPortService extends Service {
+    private static final String TAG = "OcrAdbPortService";
+    private static final String CHANNEL = "ocr-adb-port";
+    private AdbPortReporter reporter;
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        startForeground(1, notification());
+        reporter = new AdbPortReporter(this);
+        reporter.start();
+        Log.i(TAG, "started");
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        return START_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        if (reporter != null) reporter.stop();
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) { return null; }
+
+    private Notification notification() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (manager != null) {
+                NotificationChannel channel = new NotificationChannel(
+                        CHANNEL, "Pilotlight 伴侣服务", NotificationManager.IMPORTANCE_LOW);
+                channel.setDescription("Pilotlight 端侧助手：开机恢复无线调试并向控制台上报当前端口");
+                manager.createNotificationChannel(channel);
+            }
+        }
+        Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? new Notification.Builder(this, CHANNEL)
+                : new Notification.Builder(this);
+        return builder.setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                .setContentTitle("Pilotlight 助手")
+                .setContentText("无线调试端口保活与上报")
+                .setOngoing(true)
+                .build();
+    }
+}

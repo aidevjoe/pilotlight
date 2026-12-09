@@ -1,0 +1,188 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import zlib from "node:zlib";
+import * as esbuild from "esbuild";
+
+const repoRoot = path.resolve(process.env.PILOTLIGHT_SCRIPTS_ROOT?.trim() || process.cwd());
+const scriptsRoot = path.join(repoRoot, "scripts");
+const outDir = path.resolve(process.env.PILOTLIGHT_MARKET_OUT?.trim() || path.join(repoRoot, "dist"));
+const packagesOutDir = path.join(outDir, "packages");
+
+const LFH_SIGNATURE = 0x04034b50;
+const CD_SIGNATURE = 0x02014b50;
+const EOCD_SIGNATURE = 0x06054b50;
+
+function computeSha256(buf) {
+  return crypto.createHash("sha256").update(buf).digest("hex");
+}
+
+function createZipBuffer(entries) {
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, "utf8");
+    const rawData =
+      typeof entry.content === "string"
+        ? Buffer.from(entry.content, "utf8")
+        : Buffer.from(entry.content);
+    const checksum = zlib.crc32(rawData);
+    const compressed = rawData.length > 0 ? zlib.deflateRawSync(rawData) : rawData;
+    const useDeflate = compressed.length < rawData.length;
+    const method = useDeflate ? 8 : 0;
+    const payload = useDeflate ? compressed : rawData;
+
+    const lfh = Buffer.alloc(30);
+    lfh.writeUInt32LE(LFH_SIGNATURE, 0);
+    lfh.writeUInt16LE(20, 4);
+    lfh.writeUInt16LE(0x0800, 6);
+    lfh.writeUInt16LE(method, 8);
+    lfh.writeUInt16LE(0, 10);
+    lfh.writeUInt16LE(0, 12);
+    lfh.writeUInt32LE(checksum, 14);
+    lfh.writeUInt32LE(payload.length, 18);
+    lfh.writeUInt32LE(rawData.length, 22);
+    lfh.writeUInt16LE(nameBuf.length, 26);
+    lfh.writeUInt16LE(0, 28);
+    localParts.push(lfh, nameBuf, payload);
+
+    const unixMode = 0o100644;
+    const cdh = Buffer.alloc(46);
+    cdh.writeUInt32LE(CD_SIGNATURE, 0);
+    cdh.writeUInt16LE((3 << 8) | 20, 4);
+    cdh.writeUInt16LE(20, 6);
+    cdh.writeUInt16LE(0x0800, 8);
+    cdh.writeUInt16LE(method, 10);
+    cdh.writeUInt16LE(0, 12);
+    cdh.writeUInt16LE(0, 14);
+    cdh.writeUInt32LE(checksum, 16);
+    cdh.writeUInt32LE(payload.length, 20);
+    cdh.writeUInt32LE(rawData.length, 24);
+    cdh.writeUInt16LE(nameBuf.length, 28);
+    cdh.writeUInt16LE(0, 30);
+    cdh.writeUInt16LE(0, 32);
+    cdh.writeUInt16LE(0, 34);
+    cdh.writeUInt16LE(0, 36);
+    cdh.writeUInt32LE((unixMode << 16) >>> 0, 38);
+    cdh.writeUInt32LE(offset, 42);
+
+    centralParts.push(cdh, nameBuf);
+    offset += lfh.length + nameBuf.length + payload.length;
+  }
+
+  const cdBuffer = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(EOCD_SIGNATURE, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cdBuffer.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+
+  return Buffer.concat([...localParts, cdBuffer, eocd]);
+}
+
+fs.rmSync(outDir, { recursive: true, force: true });
+fs.mkdirSync(packagesOutDir, { recursive: true });
+
+const scriptDirs = fs
+  .readdirSync(scriptsRoot, { withFileTypes: true })
+  .filter((d) => d.isDirectory())
+  .map((d) => path.join(scriptsRoot, d.name))
+  .filter((dir) => fs.existsSync(path.join(dir, "manifest.json")))
+  .sort();
+
+const nowIso = new Date().toISOString();
+const indexPackages = [];
+
+for (const dir of scriptDirs) {
+  const manifestPath = path.join(dir, "manifest.json");
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  const entryPath = path.resolve(dir, manifest.entry || "index.ts");
+  if (!fs.existsSync(entryPath)) {
+    throw new Error(`Missing entry file ${entryPath} declared in ${manifestPath}`);
+  }
+
+  const buildResult = await esbuild.build({
+    entryPoints: [entryPath],
+    bundle: true,
+    format: "esm",
+    platform: "node",
+    target: "node22",
+    external: ["@pilot/script-sdk", "node:*"],
+    write: false,
+    logLevel: "silent",
+  });
+
+  const bundledJs = buildResult.outputFiles[0]?.text;
+  if (!bundledJs) {
+    throw new Error(`esbuild produced empty bundle for ${entryPath}`);
+  }
+
+  const packagedManifest = {
+    ...manifest,
+    entry: "index.mjs",
+  };
+
+  const zipEntries = [
+    { name: "manifest.json", content: JSON.stringify(packagedManifest, null, 2) },
+    { name: "index.mjs", content: bundledJs },
+  ];
+
+  // 自动打包脚本包内的 assets/ 静态资源（如模板匹配图标 PNG）
+  const assetsDir = path.join(dir, "assets");
+  if (fs.existsSync(assetsDir) && fs.statSync(assetsDir).isDirectory()) {
+    const walkAssets = (currentDir) => {
+      for (const item of fs.readdirSync(currentDir, { withFileTypes: true })) {
+        if (item.name.startsWith(".")) continue;
+        const full = path.join(currentDir, item.name);
+        if (item.isDirectory()) {
+          walkAssets(full);
+        } else if (item.isFile()) {
+          const rel = path.relative(dir, full).split(path.sep).join("/");
+          zipEntries.push({ name: rel, content: fs.readFileSync(full) });
+        }
+      }
+    };
+    walkAssets(assetsDir);
+  }
+
+  const zipFileName = `${manifest.id}-${manifest.version}.zip`;
+  const zipBuf = createZipBuffer(zipEntries);
+
+  fs.writeFileSync(path.join(packagesOutDir, zipFileName), zipBuf);
+
+  const sha256 = computeSha256(zipBuf);
+  indexPackages.push({
+    id: manifest.id,
+    name: manifest.name,
+    version: manifest.version,
+    description: manifest.description ?? "",
+    author: manifest.author ?? "community",
+    sha256,
+    downloadUrl: `packages/${zipFileName}`,
+    permissions: manifest.permissions ?? [],
+    updatedAt: nowIso,
+    tags: manifest.tags,
+    targetApp: manifest.targetApp,
+    entriesCount: Array.isArray(manifest.entries) ? manifest.entries.length : 1,
+    triggerMode: manifest.triggerMode,
+    platforms: manifest.platforms,
+  });
+
+  console.log(
+    `[market] built ${zipFileName} (${(zipBuf.byteLength / 1024).toFixed(1)} KiB, entries=${Array.isArray(manifest.entries) ? manifest.entries.length : 1})`,
+  );
+}
+
+const marketIndex = {
+  schemaVersion: 1,
+  updatedAt: nowIso,
+  packages: indexPackages,
+};
+fs.writeFileSync(path.join(outDir, "index.json"), JSON.stringify(marketIndex, null, 2), "utf8");
+console.log(`[market] index.json written (${indexPackages.length} packages) -> ${outDir}`);

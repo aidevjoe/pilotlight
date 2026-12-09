@@ -1,0 +1,179 @@
+import type { DevicePlatform, DeviceRecord } from "@pilot/contracts";
+import { type SqliteDatabase, parseJson } from "../db.js";
+
+interface DeviceRow {
+  device_id: string;
+  platform: string;
+  name: string;
+  hardware_serial: string | null;
+  transport_addr: string;
+  aliases_json: string;
+  enabled: number;
+  metadata_json: string;
+  last_seen_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+function extractNetworkHost(addr: string): string {
+  const value = addr.trim();
+  const colonIdx = value.lastIndexOf(":");
+  if (colonIdx <= 0) {
+    return "";
+  }
+  const host = value.slice(0, colonIdx);
+  return /^[A-Za-z0-9._-]+$/.test(host) ? host : "";
+}
+
+function mapDeviceRow(row: DeviceRow): DeviceRecord {
+  return {
+    deviceId: String(row.device_id),
+    platform: String(row.platform) as DevicePlatform,
+    name: String(row.name),
+    hardwareSerial: row.hardware_serial ? String(row.hardware_serial) : undefined,
+    transportAddr: String(row.transport_addr),
+    aliases: parseJson<string[]>(row.aliases_json, []),
+    enabled: Number(row.enabled) !== 0,
+    metadata: parseJson<Record<string, unknown>>(row.metadata_json, {}),
+    lastSeenAt: row.last_seen_at !== null ? Number(row.last_seen_at) : undefined,
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+export interface UpsertDeviceInput {
+  deviceId: string;
+  platform: DevicePlatform;
+  name: string;
+  hardwareSerial?: string;
+  transportAddr: string;
+  aliases?: string[];
+  enabled?: boolean;
+  metadata?: Record<string, unknown>;
+  lastSeenAt?: number;
+}
+
+export class DeviceRepository {
+  constructor(private readonly db: SqliteDatabase) {}
+
+  upsert(input: UpsertDeviceInput): DeviceRecord {
+    const now = Date.now();
+    const existing = this.getById(input.deviceId);
+    const aliases = Array.from(
+      new Set([...(existing?.aliases ?? []), ...(input.aliases ?? [])].filter(Boolean)),
+    );
+    const record: DeviceRecord = {
+      deviceId: input.deviceId,
+      platform: input.platform,
+      name: input.name,
+      hardwareSerial: input.hardwareSerial ?? existing?.hardwareSerial,
+      transportAddr: input.transportAddr,
+      aliases,
+      enabled: input.enabled ?? existing?.enabled ?? true,
+      metadata: input.metadata ?? existing?.metadata ?? {},
+      lastSeenAt: input.lastSeenAt ?? existing?.lastSeenAt,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    };
+
+    this.db.raw
+      .prepare(`
+        INSERT INTO devices (
+          device_id, platform, name, hardware_serial, transport_addr,
+          aliases_json, enabled, metadata_json, last_seen_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(device_id) DO UPDATE SET
+          platform = excluded.platform,
+          name = excluded.name,
+          hardware_serial = excluded.hardware_serial,
+          transport_addr = excluded.transport_addr,
+          aliases_json = excluded.aliases_json,
+          enabled = excluded.enabled,
+          metadata_json = excluded.metadata_json,
+          last_seen_at = excluded.last_seen_at,
+          updated_at = excluded.updated_at
+      `)
+      .run(
+        record.deviceId,
+        record.platform,
+        record.name,
+        record.hardwareSerial ?? null,
+        record.transportAddr,
+        JSON.stringify(record.aliases),
+        record.enabled ? 1 : 0,
+        JSON.stringify(record.metadata),
+        record.lastSeenAt ?? null,
+        record.createdAt,
+        record.updatedAt,
+      );
+
+    return record;
+  }
+
+  getById(deviceId: string): DeviceRecord | undefined {
+    const row = this.db.raw.prepare("SELECT * FROM devices WHERE device_id = ?").get(deviceId) as
+      | DeviceRow
+      | undefined;
+    return row ? mapDeviceRow(row) : undefined;
+  }
+
+  list(options?: { enabledOnly?: boolean }): DeviceRecord[] {
+    const sql = options?.enabledOnly
+      ? "SELECT * FROM devices WHERE enabled = 1 ORDER BY created_at ASC"
+      : "SELECT * FROM devices ORDER BY created_at ASC";
+    const rows = this.db.raw.prepare(sql).all() as unknown as DeviceRow[];
+    return rows.map(mapDeviceRow);
+  }
+
+  resolveDeviceId(transportAddr: string): string | undefined {
+    const addr = transportAddr.trim();
+    if (!addr) {
+      return undefined;
+    }
+    const devices = this.list();
+    for (const dev of devices) {
+      if (dev.transportAddr === addr || dev.aliases.includes(addr)) {
+        return dev.deviceId;
+      }
+    }
+    const host = extractNetworkHost(addr);
+    if (host) {
+      for (const dev of devices) {
+        if (extractNetworkHost(dev.transportAddr) === host) {
+          return dev.deviceId;
+        }
+      }
+    }
+    return undefined;
+  }
+
+  updateTransportAddr(deviceId: string, newAddr: string): DeviceRecord | undefined {
+    const existing = this.getById(deviceId);
+    if (!existing) {
+      return undefined;
+    }
+    const nextAliases =
+      existing.transportAddr && existing.transportAddr !== newAddr
+        ? Array.from(new Set([...existing.aliases, existing.transportAddr]))
+        : existing.aliases;
+    return this.upsert({
+      deviceId: existing.deviceId,
+      platform: existing.platform,
+      name: existing.name,
+      hardwareSerial: existing.hardwareSerial,
+      transportAddr: newAddr,
+      aliases: nextAliases,
+      enabled: existing.enabled,
+      metadata: existing.metadata,
+      lastSeenAt: Date.now(),
+    });
+  }
+
+  delete(deviceId: string): boolean {
+    return this.db.withTransaction(() => {
+      this.db.raw.prepare("DELETE FROM device_leases WHERE device_id = ?").run(deviceId);
+      const res = this.db.raw.prepare("DELETE FROM devices WHERE device_id = ?").run(deviceId);
+      return Number(res.changes) > 0;
+    }, "IMMEDIATE");
+  }
+}

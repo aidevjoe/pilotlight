@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Pilotlight 助手</string>
+    <string name="notification_channel">Pilotlight 伴侣服务</string>
+    <string name="accessibility_description">Pilotlight 端侧助手：开机自动恢复无线调试并向控制台上报端口</string>
+</resources>

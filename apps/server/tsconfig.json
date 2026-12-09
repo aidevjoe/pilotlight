@@ -1,0 +1,18 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "references": [
+    { "path": "../../packages/contracts" },
+    { "path": "../../packages/storage" },
+    { "path": "../../packages/u2-client" },
+    { "path": "../../packages/device-gateway" },
+    { "path": "../../packages/core" },
+    { "path": "../../packages/script-sdk" },
+    { "path": "../../packages/script-runner" },
+    { "path": "../../packages/script-market" }
+  ],
+  "include": ["src/**/*.ts"]
+}

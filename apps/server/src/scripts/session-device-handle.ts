@@ -1,0 +1,609 @@
+import type {
+  DeviceAdapter,
+  NotificationSeverity,
+  ScreenReaderContract,
+  TextNode,
+} from "@pilot/contracts";
+import type { AutomationSession } from "@pilot/core";
+import { AdbCliRunner, SwiptIOSDevice } from "@pilot/device-gateway";
+import type {
+  DeviceHandle,
+  LogHandle,
+  NotifyHandle,
+  RunMode,
+  ScriptLogLevel,
+  StoreHandle,
+} from "@pilot/script-runner";
+import type {
+  DeviceInfo,
+  DeviceKey,
+  NotifyMessage,
+  ScreenNode,
+  ScreenReadOptions,
+  ScreenSnapshot,
+  ScriptStoreSetOptions,
+  ShellResult,
+} from "@pilot/script-sdk";
+import type { KvRepository } from "@pilot/storage";
+
+export function toScreenNode(node: TextNode): ScreenNode {
+  const [left, top, right, bottom] = node.bounds;
+  return {
+    text: node.text,
+    bounds: [left, top, right, bottom],
+    center: {
+      x: Math.round((left + right) / 2),
+      y: Math.round((top + bottom) / 2),
+    },
+    source: node.source,
+    score: node.score,
+    ...(node.resourceId ? { resourceId: node.resourceId } : {}),
+    ...(node.className ? { className: node.className } : {}),
+    ...(node.contentDesc ? { contentDesc: node.contentDesc } : {}),
+    ...(node.clickable !== undefined ? { clickable: node.clickable } : {}),
+  };
+}
+
+export type EnsureUnlockedCallback = (opts?: {
+  force?: boolean;
+}) => Promise<{ wasLocked: boolean; unlocked: boolean } | null>;
+
+const PERIODIC_UNLOCK_CHECK_MS = 15_000;
+
+interface TtlEnvelope {
+  __pilotTtl: 1;
+  v: unknown;
+  exp: number;
+}
+
+function isTtlEnvelope(raw: unknown): raw is TtlEnvelope {
+  return (
+    Boolean(raw) &&
+    typeof raw === "object" &&
+    (raw as Partial<TtlEnvelope>).__pilotTtl === 1 &&
+    typeof (raw as Partial<TtlEnvelope>).exp === "number"
+  );
+}
+
+function unwrapTtlValue(raw: unknown, nowMs: number): { expired: boolean; value: unknown } {
+  if (!isTtlEnvelope(raw)) {
+    return { expired: false, value: raw };
+  }
+  if (nowMs >= raw.exp) {
+    return { expired: true, value: undefined };
+  }
+  return { expired: false, value: raw.v };
+}
+
+function wrapTtlValue(value: unknown, options?: ScriptStoreSetOptions): unknown {
+  const ttlSec = options?.ttlSec;
+  if (typeof ttlSec === "number" && Number.isFinite(ttlSec) && ttlSec > 0) {
+    return {
+      __pilotTtl: 1,
+      v: value,
+      exp: Date.now() + ttlSec * 1000,
+    } satisfies TtlEnvelope;
+  }
+  return value;
+}
+
+/**
+ * 将 `@pilot/script-runner` 的 `DeviceHandle` 桥接到真实设备适配器与 `ScreenReader`。
+ */
+export interface ScreenWatchdogOptions {
+  enabled: boolean;
+  maxStaleScreenSeconds: number;
+  action: "warn" | "stop";
+  onStop?: (reason: string) => void;
+}
+
+export class SessionDeviceHandle implements DeviceHandle {
+  private readonly adb = new AdbCliRunner();
+  private lastUnlockCheckAt = 0;
+  private lastScreenFingerprint = "";
+  private staleSinceAt = 0;
+  private watchdogTriggered = false;
+
+  constructor(
+    private readonly session: AutomationSession,
+    private readonly device: DeviceAdapter = session.device,
+    private readonly screen: ScreenReaderContract = session.screen,
+    private readonly deviceName?: string,
+    private readonly ensureUnlocked?: EnsureUnlockedCallback,
+    private readonly clipboardSetter?: (text: string) => Promise<void>,
+    private readonly watchdog?: ScreenWatchdogOptions,
+  ) {}
+
+  private checkWatchdog(obs: { nodes: readonly TextNode[] }): void {
+    const wd = this.watchdog;
+    if (!wd?.enabled || this.session.dryRun) return;
+    const fp = obs.nodes
+      .map((n) => n.text.trim())
+      .filter(Boolean)
+      .sort()
+      .join("|");
+    if (!fp) return;
+    const now = Date.now();
+    if (fp !== this.lastScreenFingerprint) {
+      this.lastScreenFingerprint = fp;
+      this.staleSinceAt = now;
+      this.watchdogTriggered = false;
+      return;
+    }
+    const thresholdMs = Math.max(15, wd.maxStaleScreenSeconds) * 1000;
+    if (
+      !this.watchdogTriggered &&
+      this.staleSinceAt > 0 &&
+      now - this.staleSinceAt >= thresholdMs
+    ) {
+      this.watchdogTriggered = true;
+      const elapsedSec = Math.round((now - this.staleSinceAt) / 1000);
+      const msg = `画面停滞看门狗：设备 ${this.deviceName ?? this.device.deviceId} 连续 ${elapsedSec} 秒读屏内容无变化`;
+      this.session.trace.warn(msg, {
+        action: wd.action,
+        elapsedSec,
+        sample: fp.slice(0, 120),
+      });
+      void this.session
+        .notify({
+          title: "画面停滞看门狗告警",
+          body: `${msg}${wd.action === "stop" ? "，已自动中止当前任务" : ""}`,
+          severity: "warn",
+          dedupKey: `watchdog.stale:${this.session.runId}`,
+          metadata: { eventType: "watchdog.stale", elapsedSec },
+        })
+        .catch(() => {});
+      if (wd.action === "stop") {
+        wd.onStop?.(msg);
+      }
+    }
+  }
+
+  private async runWithAutoUnlock<T>(fn: () => Promise<T>): Promise<T> {
+    if (!this.ensureUnlocked || this.session.dryRun) {
+      return await fn();
+    }
+    const now = Date.now();
+    if (now - this.lastUnlockCheckAt >= PERIODIC_UNLOCK_CHECK_MS) {
+      this.lastUnlockCheckAt = now;
+      await this.ensureUnlocked({ force: false }).catch(() => null);
+    }
+    try {
+      return await fn();
+    } catch (error) {
+      if (this.session.signal?.aborted) {
+        throw error;
+      }
+      this.lastUnlockCheckAt = Date.now();
+      const res = await this.ensureUnlocked({ force: true }).catch(() => null);
+      if (res?.wasLocked && res.unlocked) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return await fn();
+      }
+      throw error;
+    }
+  }
+
+  async click(x: number, y: number): Promise<void> {
+    await this.runWithAutoUnlock(() => this.session.click(x, y));
+  }
+
+  async swipe(
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    durationSec = 0.5,
+    mode: "drag" | "fling" = "fling",
+  ): Promise<void> {
+    await this.runWithAutoUnlock(() => this.session.swipe(x1, y1, x2, y2, durationSec, mode));
+  }
+
+  async swipePoints(
+    points: ReadonlyArray<readonly [number, number]>,
+    durationSec = 0.5,
+    mode: "drag" | "fling" = "fling",
+  ): Promise<void> {
+    if (this.session.dryRun) {
+      return;
+    }
+    await this.runWithAutoUnlock(async () => {
+      await this.device.swipePoints(points, durationSec, mode);
+      this.session.trace.invalidateScreenEvidence?.();
+    });
+  }
+
+  async back(): Promise<void> {
+    await this.runWithAutoUnlock(() => this.session.back());
+  }
+
+  async pressKey(key: DeviceKey): Promise<void> {
+    if (this.session.dryRun) {
+      return;
+    }
+    await this.runWithAutoUnlock(async () => {
+      await this.device.pressKey(key as import("@pilot/contracts").DeviceKey);
+      this.session.trace.invalidateScreenEvidence?.();
+    });
+  }
+
+  async home(): Promise<void> {
+    if (this.session.dryRun) {
+      return;
+    }
+    await this.runWithAutoUnlock(async () => {
+      if (this.device.platform === "android") {
+        await this.adb.run(
+          ["-s", this.device.transportAddr, "shell", "input", "keyevent", "3"],
+          8_000,
+        );
+        this.session.trace.invalidateScreenEvidence?.();
+        return;
+      }
+      const size = await this.device.getDisplaySize();
+      await this.device.swipe(
+        Math.round(size.width * 0.5),
+        Math.round(size.height * 0.98),
+        Math.round(size.width * 0.5),
+        Math.round(size.height * 0.55),
+        0.25,
+      );
+      this.session.trace.invalidateScreenEvidence?.();
+    });
+  }
+
+  async startApp(packageName: string, url?: string): Promise<void> {
+    await this.runWithAutoUnlock(() =>
+      url ? this.session.startUrl(url, packageName) : this.session.startApp(packageName),
+    );
+  }
+
+  async stopApp(packageName: string): Promise<void> {
+    if (this.session.dryRun) {
+      return;
+    }
+    if (this.device.platform === "android") {
+      await this.adb.run(
+        ["-s", this.device.transportAddr, "shell", "am", "force-stop", packageName],
+        8_000,
+      );
+      this.session.trace.invalidateScreenEvidence?.();
+    }
+  }
+
+  async openUrl(url: string, packageName?: string): Promise<void> {
+    if (this.session.dryRun) {
+      return;
+    }
+    if (packageName) {
+      await this.runWithAutoUnlock(() => this.session.startUrl(url, packageName));
+      return;
+    }
+    await this.runWithAutoUnlock(async () => {
+      if (this.device.platform === "android") {
+        await this.adb.run(
+          [
+            "-s",
+            this.device.transportAddr,
+            "shell",
+            "am",
+            "start",
+            "-a",
+            "android.intent.action.VIEW",
+            "-d",
+            url,
+          ],
+          8_000,
+        );
+        this.session.trace.invalidateScreenEvidence?.();
+        return;
+      }
+      if (this.device instanceof SwiptIOSDevice) {
+        await this.device.client.evaluate(
+          `await device.launchApplication("com.apple.mobilesafari", { url: ${JSON.stringify(url)} })`,
+        );
+        this.session.trace.invalidateScreenEvidence?.();
+        return;
+      }
+      throw new Error("当前平台不支持无包名 openUrl");
+    });
+  }
+
+  async inputText(text: string): Promise<void> {
+    await this.runWithAutoUnlock(() => this.session.inputText(text));
+  }
+
+  async clearText(): Promise<void> {
+    if (this.session.dryRun) {
+      return;
+    }
+    await this.runWithAutoUnlock(async () => {
+      if (this.device instanceof SwiptIOSDevice) {
+        await this.device.client.evaluate(
+          'await input.pressKey("cmd+a"); await input.pressKey("delete");',
+        );
+        this.session.trace.invalidateScreenEvidence?.();
+        return;
+      }
+      // Android：先全选再删除（兼容常见系统与 WebView 输入框）
+      await this.adb.run(
+        ["-s", this.device.transportAddr, "shell", "input", "keycombination", "113", "29"],
+        5_000,
+      );
+      await this.adb.run(
+        ["-s", this.device.transportAddr, "shell", "input", "keyevent", "67"],
+        5_000,
+      );
+      this.session.trace.invalidateScreenEvidence?.();
+    });
+  }
+
+  async getClipboard(): Promise<string> {
+    return await this.runWithAutoUnlock(async () => {
+      if (this.device instanceof SwiptIOSDevice) {
+        const res = await this.device.client.evaluate<string>(
+          "String((await device.getPasteboard?.()) ?? '')",
+        );
+        return typeof res === "string" ? res : "";
+      }
+      const res = await this.adb.run(
+        ["-s", this.device.transportAddr, "shell", "cmd", "clipboard", "get"],
+        5_000,
+      );
+      if (res.exitCode === 0) {
+        return res.stdout.trim();
+      }
+      throw new Error(res.stderr.trim() || "读取 Android 剪贴板失败");
+    });
+  }
+
+  async setClipboard(text: string): Promise<void> {
+    if (this.session.dryRun) {
+      return;
+    }
+    await this.runWithAutoUnlock(async () => {
+      if (this.device instanceof SwiptIOSDevice) {
+        await this.device.client.evaluate(`await device.setPasteboard(${JSON.stringify(text)})`);
+        return;
+      }
+      if (this.clipboardSetter) {
+        await this.clipboardSetter(text);
+        return;
+      }
+      const res = await this.adb.run(
+        ["-s", this.device.transportAddr, "shell", "cmd", "clipboard", "set", text],
+        5_000,
+      );
+      if (res.exitCode !== 0) {
+        throw new Error(res.stderr.trim() || "写入 Android 剪贴板失败");
+      }
+    });
+  }
+
+  async shell(command: string): Promise<ShellResult> {
+    if (this.session.dryRun) {
+      return { exitCode: 0, stdout: "[dry-run]", stderr: "" };
+    }
+    if (this.device.platform !== "android") {
+      return { exitCode: 1, stdout: "", stderr: "当前平台不支持 shell 命令" };
+    }
+    const res = await this.adb.run(["-s", this.device.transportAddr, "shell", command], 15_000);
+    return {
+      exitCode: res.exitCode,
+      stdout: res.stdout,
+      stderr: res.stderr,
+    };
+  }
+
+  async info(): Promise<DeviceInfo> {
+    const { width, height } = await this.device.getDisplaySize();
+    return {
+      deviceId: this.device.deviceId,
+      platform: this.device.platform,
+      name: this.deviceName ?? this.device.name,
+      width,
+      height,
+    };
+  }
+
+  async size(): Promise<{ width: number; height: number }> {
+    return await this.device.getDisplaySize();
+  }
+
+  async currentApp(): Promise<string> {
+    return await this.device.currentApp();
+  }
+
+  async screenshot(): Promise<Uint8Array> {
+    return await this.runWithAutoUnlock(() => this.device.screenshot());
+  }
+
+  async readScreen(options?: ScreenReadOptions): Promise<ScreenSnapshot> {
+    return await this.runWithAutoUnlock(async () => {
+      const obs = await this.screen.read({
+        source: options?.source ?? "auto",
+        ...(options?.minScore !== undefined ? { minScore: options.minScore } : {}),
+        signal: this.session.signal,
+      });
+      this.session.trace.recordScreenEvidence?.(obs);
+      this.checkWatchdog(obs);
+      return {
+        width: obs.width,
+        height: obs.height,
+        packageName: obs.packageName,
+        source: obs.source,
+        capturedAt: obs.capturedAt,
+        nodes: obs.nodes.map(toScreenNode),
+        ...(obs.unpositionedText?.length ? { unpositionedText: obs.unpositionedText } : {}),
+      };
+    });
+  }
+
+  async hierarchy(): Promise<string> {
+    return await this.runWithAutoUnlock(() => this.device.dumpHierarchy());
+  }
+}
+
+/**
+ * 脚本 KV 存储句柄（支持可选 TTL 过期与 dry-run 内存 overlay）。
+ */
+export class KvStoreHandle implements StoreHandle {
+  private readonly namespace: string;
+  private readonly overlay = new Map<string, unknown>();
+  private readonly removed = new Set<string>();
+
+  constructor(
+    private readonly kvRepo: KvRepository,
+    scriptId: string,
+    private readonly runMode: RunMode = "live",
+  ) {
+    this.namespace = `script:${scriptId}`;
+  }
+
+  async get(key: string): Promise<unknown> {
+    if (this.removed.has(key)) {
+      return undefined;
+    }
+    const now = Date.now();
+    if (this.overlay.has(key)) {
+      const unwrapped = unwrapTtlValue(this.overlay.get(key), now);
+      if (unwrapped.expired) {
+        this.overlay.delete(key);
+        this.removed.add(key);
+        return undefined;
+      }
+      return unwrapped.value;
+    }
+    const raw = this.kvRepo.get(this.namespace, key);
+    if (raw === undefined) {
+      return undefined;
+    }
+    const unwrapped = unwrapTtlValue(raw, now);
+    if (unwrapped.expired) {
+      if (this.runMode === "live") {
+        this.kvRepo.delete(this.namespace, key);
+      } else {
+        this.removed.add(key);
+      }
+      return undefined;
+    }
+    return unwrapped.value;
+  }
+
+  async set(key: string, value: unknown, options?: ScriptStoreSetOptions): Promise<void> {
+    const stored = wrapTtlValue(value, options);
+    if (this.runMode === "dryRun") {
+      this.removed.delete(key);
+      this.overlay.set(key, stored);
+      return;
+    }
+    this.kvRepo.set(this.namespace, key, stored);
+  }
+
+  async delete(key: string): Promise<boolean> {
+    if (this.runMode === "live") {
+      return this.kvRepo.delete(this.namespace, key);
+    }
+    const existed =
+      !this.removed.has(key) &&
+      (this.overlay.has(key) || this.kvRepo.get(this.namespace, key) !== undefined);
+    this.overlay.delete(key);
+    this.removed.add(key);
+    return existed;
+  }
+
+  async list(prefix?: string): Promise<Record<string, unknown>> {
+    const now = Date.now();
+    const persisted = this.kvRepo.listByNamespace(this.namespace);
+    const merged = new Map<string, unknown>();
+    for (const [k, raw] of Object.entries(persisted)) {
+      if (this.removed.has(k)) continue;
+      merged.set(k, raw);
+    }
+    for (const [k, raw] of this.overlay.entries()) {
+      merged.set(k, raw);
+    }
+    const out: Record<string, unknown> = {};
+    for (const [k, raw] of merged.entries()) {
+      if (prefix && !k.startsWith(prefix)) continue;
+      const unwrapped = unwrapTtlValue(raw, now);
+      if (unwrapped.expired) {
+        if (this.runMode === "live") {
+          this.kvRepo.delete(this.namespace, k);
+        }
+        continue;
+      }
+      out[k] = unwrapped.value;
+    }
+    return out;
+  }
+}
+
+export class SessionNotifyHandle implements NotifyHandle {
+  /** dry-run 期间被拦下的通知，便于测试与运行报告核对。 */
+  readonly intercepted: NotifyMessage[] = [];
+
+  constructor(
+    private readonly session: AutomationSession,
+    private readonly runMode: RunMode = "live",
+  ) {}
+
+  async send(message: NotifyMessage): Promise<void> {
+    if (this.runMode === "dryRun") {
+      this.intercepted.push(message);
+      this.session.trace.note(
+        `[dry-run] 未推送通知：${message.title ?? "脚本通知"} / ${message.body}`,
+        { dryRun: true, level: message.level ?? "info" },
+      );
+      return;
+    }
+    const severity: NotificationSeverity =
+      message.level === "error" ? "error" : message.level === "warn" ? "warn" : "info";
+    await this.session.notify({
+      title: message.title ?? "脚本通知",
+      body: message.body,
+      severity,
+      metadata: { eventType: "script.notify" },
+    });
+  }
+}
+
+export class SessionLogHandle implements LogHandle {
+  constructor(
+    private readonly session: AutomationSession,
+    private readonly contextMeta?: { scriptId: string; entryId?: string },
+  ) {}
+
+  log(
+    level: ScriptLogLevel,
+    message: string,
+    meta?: Record<string, unknown>,
+    reason?: string,
+  ): void {
+    const mergedMeta = this.contextMeta ? { ...this.contextMeta, ...(meta ?? {}) } : meta;
+    switch (level) {
+      case "debug":
+        if (this.session.trace.debug) {
+          this.session.trace.debug(message, mergedMeta);
+        } else {
+          this.session.trace.note(message, mergedMeta);
+        }
+        break;
+      case "act":
+        this.session.trace.act(message, reason || "脚本执行动作", mergedMeta);
+        break;
+      case "decide":
+        this.session.trace.decide(message, reason || "脚本状态判定", mergedMeta);
+        break;
+      case "warn":
+        this.session.trace.warn(message, mergedMeta);
+        break;
+      case "error":
+        this.session.trace.error(message, mergedMeta);
+        break;
+      default:
+        this.session.trace.note(message, mergedMeta);
+        break;
+    }
+  }
+}

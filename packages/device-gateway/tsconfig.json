@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "references": [{ "path": "../contracts" }, { "path": "../u2-client" }],
+  "include": ["src/**/*.ts"]
+}

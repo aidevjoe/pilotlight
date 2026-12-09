@@ -1,0 +1,28 @@
+{
+  "name": "@pilot/server",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "dependencies": {
+    "@pilot/contracts": "0.1.0",
+    "@pilot/core": "0.1.0",
+    "@pilot/device-gateway": "0.1.0",
+    "@pilot/script-market": "0.1.0",
+    "@pilot/script-runner": "0.1.0",
+    "@pilot/script-sdk": "0.1.0",
+    "@pilot/storage": "0.1.0",
+    "@pilot/u2-client": "0.1.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.1"
+  },
+  "files": ["dist"],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/aidevjoe/pilotlight",
+    "directory": "apps/server"
+  }
+}

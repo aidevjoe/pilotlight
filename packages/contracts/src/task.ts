@@ -1,0 +1,73 @@
+import type { DeviceAdapter } from "./device.js";
+import type { TraceLoggerContract } from "./logging.js";
+import type { NotificationEvent } from "./notification.js";
+import type { ScreenReaderContract } from "./screen.js";
+
+export type ClaimState = "claimable" | "running" | "waiting" | "blocked" | "unknown";
+
+export interface PatrolEntryState {
+  deviceId: string;
+  activityId: string;
+  state: ClaimState;
+  reason: string;
+  nextRunAt?: number;
+  lastRunAt?: number;
+  failStreak: number;
+  dayKey: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface PatrolOutcome {
+  claimed: boolean;
+  state: ClaimState;
+  reason: string;
+  nextRunAt?: number;
+  summary?: string;
+}
+
+export interface ScopedKvStore {
+  get<T = unknown>(key: string): Promise<T | undefined>;
+  set<T = unknown>(key: string, value: T): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
+export interface SessionContext {
+  readonly deviceId: string;
+  readonly runId: string;
+  readonly device: DeviceAdapter;
+  readonly screen: ScreenReaderContract;
+  readonly trace: TraceLoggerContract;
+  readonly signal: AbortSignal;
+  readonly kv: ScopedKvStore;
+  readonly dryRun?: boolean;
+  notify(event: Omit<NotificationEvent, "deviceId" | "runId" | "ts">): Promise<void>;
+  sleep(ms: number): Promise<void>;
+}
+
+export interface PipelineStep {
+  activityId: string;
+  label?: string;
+  params?: Record<string, unknown>;
+}
+
+export interface PipelineStepSummary {
+  index: number;
+  activityId: string;
+  label: string;
+  status: "success" | "failed" | "stopped" | "skipped";
+  completedCount: number;
+  durationMs: number;
+  reason?: string;
+  error?: string;
+}
+
+export interface LiveStepProgress {
+  index: number;
+  activityId: string;
+  label: string;
+  status: "pending" | "running" | "success" | "failed" | "stopped" | "skipped";
+  completedCount: number;
+  durationMs?: number;
+  reason?: string;
+  error?: string;
+}

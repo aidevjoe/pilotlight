@@ -1,0 +1,26 @@
+{
+  "name": "@pilot/device-gateway",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@pilot/contracts": "0.1.0",
+    "@pilot/u2-client": "0.1.0",
+    "@yume-chan/adb": "^2.6.0",
+    "@yume-chan/adb-server-node-tcp": "^2.5.0"
+  },
+  "files": ["dist"],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/aidevjoe/pilotlight",
+    "directory": "packages/device-gateway"
+  }
+}

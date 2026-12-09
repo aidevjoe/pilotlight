@@ -1,0 +1,292 @@
+import { type Server, createServer } from "node:http";
+import { networkInterfaces } from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { type PlatformAdapter, ValidationError } from "@pilot/contracts";
+import { CompositePlatformAdapter, resolveDefaultAssetsDir } from "@pilot/device-gateway";
+import {
+  ManifestValidationError,
+  ScriptInstallError,
+  ZipSecurityError,
+} from "@pilot/script-runner";
+import { SqliteDatabase } from "@pilot/storage";
+import { type ControlPlaneContext, createControlPlaneContext } from "./context.js";
+import type { SessionFactory } from "./execution/run-manager.js";
+import { PayloadTooLargeError, resolveWebDistDir, sendJson } from "./http-utils.js";
+import type { ScrcpyClientFactory } from "./realtime/ws-scrcpy.js";
+import { routeHttpRequest } from "./routes.js";
+import { checkRequestAuth } from "./routes/auth.js";
+
+export * from "./context.js";
+export * from "./execution/run-manager.js";
+export * from "./http-utils.js";
+export * from "./realtime/scrcpy-policy.js";
+export * from "./realtime/sse-hub.js";
+export * from "./realtime/ws-scrcpy.js";
+export * from "./routes.js";
+
+export interface ControlPlaneOptions {
+  runtimeDir?: string;
+  dbPath?: string;
+  assetsDir?: string;
+  webDistDir?: string;
+  host?: string;
+  port?: number;
+  platformAdapter?: PlatformAdapter;
+  scrcpyClientFactory?: ScrcpyClientFactory;
+  sessionFactory?: SessionFactory;
+  enableBackgroundSchedulers?: boolean;
+  requireAuth?: boolean;
+  disableAuth?: boolean;
+}
+
+export interface ControlPlaneInstance {
+  context: ControlPlaneContext;
+  server: Server;
+  address: { host: string; port: number };
+  close(): Promise<void>;
+}
+
+/** 安装/校验类错误中应视为「冲突」而非「请求有误」的错误码。 */
+const CONFLICT_INSTALL_CODES = new Set(["SHA256_MISMATCH", "PERMISSION_MISMATCH"]);
+
+export interface HttpErrorPayload {
+  statusCode: number;
+  error: string;
+  message: string;
+}
+
+/**
+ * 把内部错误类型映射为 HTTP 状态码。
+ * 之前只有 `ValidationError` 会被识别为 400，其余（含用户上传坏包、非法 manifest、
+ * 畸形 URI 编码）一律落到 500，导致用户输入错误与真实服务端故障无法区分。
+ */
+export function toHttpError(error: unknown): HttpErrorPayload {
+  const message = error instanceof Error ? error.message : String(error);
+
+  if (error instanceof PayloadTooLargeError) {
+    return { statusCode: 413, error: "PAYLOAD_TOO_LARGE", message };
+  }
+  if (error instanceof ValidationError) {
+    return { statusCode: 400, error: error.code, message };
+  }
+  if (error instanceof ManifestValidationError) {
+    return { statusCode: 400, error: "INVALID_MANIFEST", message };
+  }
+  if (error instanceof ScriptInstallError) {
+    return {
+      statusCode: CONFLICT_INSTALL_CODES.has(error.code) ? 409 : 400,
+      error: error.code,
+      message,
+    };
+  }
+  if (error instanceof ZipSecurityError) {
+    return { statusCode: 400, error: error.code, message };
+  }
+  if (error instanceof URIError) {
+    return { statusCode: 400, error: "MALFORMED_URI", message: "路径参数不是合法的 URI 编码" };
+  }
+  return { statusCode: 500, error: "INTERNAL_ERROR", message };
+}
+
+export async function startControlPlane(
+  options: ControlPlaneOptions = {},
+): Promise<ControlPlaneInstance> {
+  const runtimeDir =
+    options.runtimeDir ??
+    (process.env.PILOT_RUNTIME_DIR?.trim() || path.resolve(process.cwd(), ".runtime"));
+  const dbPath = options.dbPath ?? path.join(runtimeDir, "pilotlight.sqlite");
+  const assetsDir = options.assetsDir ?? resolveDefaultAssetsDir();
+  const webDistDir = resolveWebDistDir(options.webDistDir);
+  const host = options.host ?? (process.env.PILOT_HOST?.trim() || "127.0.0.1");
+  const port = options.port ?? Number(process.env.PILOT_PORT ?? 8765);
+
+  const db = new SqliteDatabase(dbPath);
+
+  const envDisabled = ["1", "true", "yes"].includes(
+    String(process.env.PILOT_AUTH_DISABLED ?? "")
+      .trim()
+      .toLowerCase(),
+  );
+  const envRequired = ["1", "true", "yes"].includes(
+    String(process.env.PILOT_REQUIRE_AUTH ?? "")
+      .trim()
+      .toLowerCase(),
+  );
+  const context = createControlPlaneContext({
+    db,
+    runtimeDir,
+    platformAdapter: options.platformAdapter ?? new CompositePlatformAdapter(),
+    assetsDir,
+    webDistDir,
+    scrcpyClientFactory: options.scrcpyClientFactory,
+    sessionFactory: options.sessionFactory,
+    authPolicy: {
+      required: options.requireAuth ?? envRequired,
+      disabled: options.disableAuth ?? envDisabled,
+    },
+  });
+
+  // 支持通过环境变量预置管理员账号（方便 Docker Compose 免交互初始化）
+  const envAdminPass = process.env.PILOT_ADMIN_PASSWORD?.trim();
+  if (envAdminPass && !context.adminAuthRepo.hasAdmin()) {
+    const envAdminUser = process.env.PILOT_ADMIN_USER?.trim() || "admin";
+    context.adminAuthRepo.createAdmin(envAdminUser, envAdminPass);
+    console.log(`[pilotlight] 已通过环境变量初始化管理员账号: ${envAdminUser}`);
+  }
+
+  // 上次进程异常退出时残留的 running 记录无法再被任何句柄推进，
+  // 也不会被 clearRuns 清理，启动时统一收敛为 failed，避免历史页永久「运行中」。
+  const recoveredRuns = context.runRepo.markStaleRunning();
+  if (recoveredRuns > 0) {
+    console.warn(`[pilotlight] 已将 ${recoveredRuns} 条上次异常退出的运行记录标记为 failed`);
+  }
+
+  const server = createServer((req, res) => {
+    routeHttpRequest(req, res, context).catch((error) => {
+      if (res.headersSent) {
+        // 响应已开始（SSE / MJPEG 流等），只能中断连接
+        res.end();
+        return;
+      }
+      const mapped = toHttpError(error);
+      sendJson(res, mapped.statusCode, {
+        error: mapped.error,
+        message: mapped.message,
+      });
+    });
+  });
+
+  server.on("upgrade", (req, socket, head) => {
+    try {
+      const reqUrl = new URL(req.url ?? "/", "http://127.0.0.1");
+      const auth = checkRequestAuth(req, reqUrl, context);
+      if (!auth.ok) {
+        socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      if (!context.scrcpyHub.handleUpgrade(req, socket, head)) {
+        socket.destroy();
+      }
+    } catch (error) {
+      console.error(
+        `[pilotlight] WebSocket upgrade 处理失败: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      if (socket.writable) {
+        socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      }
+      socket.destroy();
+    }
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, host, () => {
+      server.removeListener("error", reject);
+      resolve();
+    });
+  });
+
+  const addr = server.address();
+  const boundPort = typeof addr === "object" && addr ? addr.port : port;
+
+  if (options.enableBackgroundSchedulers !== false) {
+    context.schedulerDaemon.start();
+  }
+
+  return {
+    context,
+    server,
+    address: { host, port: boundPort },
+    async close() {
+      context.schedulerDaemon.stop();
+      await context.runManager.stopAll();
+      context.disposeAllPolicies();
+      context.sseHub.closeAll();
+      await context.scrcpyHub.close();
+      await context.gateway.disposeAll();
+      await new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      });
+      db.close();
+    },
+  };
+}
+
+/** 枚举本机可用的局域网 IPv4 地址，供监听通配地址时提示局域网访问入口。 */
+export function listLanIpv4Addresses(): string[] {
+  const nets = networkInterfaces();
+  const addresses: string[] = [];
+  for (const entries of Object.values(nets)) {
+    if (!entries) continue;
+    for (const entry of entries) {
+      if (entry.family === "IPv4" && !entry.internal && entry.address) {
+        addresses.push(entry.address);
+      }
+    }
+  }
+  return addresses;
+}
+
+/**
+ * 格式化控制面启动日志。
+ * 浏览器会把 http://0.0.0.0:<port> 判定为非安全上下文并隐藏 WebCodecs (VideoDecoder)，
+ * 因此监听通配地址时不打印 0.0.0.0 链接，改为输出推荐的 127.0.0.1 与局域网访问地址。
+ */
+export function formatStartupSummary(
+  host: string,
+  port: number,
+  webDistDir?: string | null,
+  lanIps: string[] = listLanIpv4Addresses(),
+): string[] {
+  const webSuffix = webDistDir ? ` (WebUI=${webDistDir})` : "";
+  const isWildcard = host === "0.0.0.0" || host === "::";
+  if (!isWildcard) {
+    return [`[pilotlight] 控制面已启动: http://${host}:${port}${webSuffix}`];
+  }
+  const lines = [
+    `[pilotlight] 控制面已启动 (绑定 ${host}:${port})${webSuffix}`,
+    `[pilotlight] 本机访问 (推荐，支持 WebCodecs): http://127.0.0.1:${port}`,
+  ];
+  for (const ip of lanIps) {
+    lines.push(`[pilotlight] 局域网访问 (明文 HTTP 下自动降级为截图轮询): http://${ip}:${port}`);
+  }
+  return lines;
+}
+
+const isEntrypoint =
+  process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+
+if (isEntrypoint) {
+  // 兜底：后台任务、推送渠道等「即发即忘」的 Promise 若有漏网异常，只记录不退出，
+  // 避免单条任务把整个控制面带走（各运行体已在 RunManager 内部单独兜底终态）。
+  process.on("unhandledRejection", (reason) => {
+    const detail = reason instanceof Error ? (reason.stack ?? reason.message) : String(reason);
+    console.error(`[pilotlight] 未处理的 Promise 拒绝（已忽略，不影响进程）: ${detail}`);
+  });
+  process.on("uncaughtException", (error) => {
+    console.error(`[pilotlight] 未捕获异常（进程继续运行，请检查运行态）: ${error.stack}`);
+  });
+
+  // 直接启动服务时默认开启鉴权（首次访问将引导初始化管理员密码），
+  // 如需在纯本机调试时跳过登录，可设置 PILOT_AUTH_DISABLED=true 或 PILOT_REQUIRE_AUTH=false。
+  const envRequireAuthRaw = process.env.PILOT_REQUIRE_AUTH?.trim().toLowerCase();
+  const requireAuth = envRequireAuthRaw ? ["1", "true", "yes"].includes(envRequireAuthRaw) : true;
+  const instance = await startControlPlane({ requireAuth });
+  for (const line of formatStartupSummary(
+    instance.address.host,
+    instance.address.port,
+    instance.context.webDistDir,
+  )) {
+    console.log(line);
+  }
+
+  const shutdown = async (signal: string) => {
+    console.log(`[pilotlight] 收到 ${signal}，正在优雅退出...`);
+    await instance.close();
+    process.exit(0);
+  };
+  process.once("SIGINT", () => void shutdown("SIGINT"));
+  process.once("SIGTERM", () => void shutdown("SIGTERM"));
+}

@@ -1,0 +1,740 @@
+import { createHash, randomBytes } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
+import net from "node:net";
+import path from "node:path";
+import type {
+  DeviceMessage,
+  ScrcpyClientContract,
+  ScrcpyConfig,
+  VideoPacket,
+} from "@pilot/contracts";
+import { AsyncMutex, type U2SpawnedProcess } from "@pilot/u2-client";
+import { AdbCliRunner, type AdbExecutor } from "../adb/adb-client.js";
+import { resolveDefaultAssetsDir } from "../assets.js";
+import {
+  ACTION_DOWN,
+  ACTION_MOVE,
+  ACTION_UP,
+  ANDROID_KEYCODE_BACK,
+  ANDROID_KEYCODE_HOME,
+  ANDROID_KEYCODE_WAKEUP,
+  COPY_KEY_NONE,
+  KEYCODE_ACTION_DOWN,
+  KEYCODE_ACTION_UP,
+  ScrcpyDeviceMessageReader,
+  ScrcpyStreamReader,
+  getClipboardMessage,
+  injectScrollMessage,
+  injectTouchMessage,
+  keycodeMessage,
+  resetVideoMessage,
+  setClipboardMessage,
+  setDisplayPowerMessage,
+} from "./protocol.js";
+
+const DEVICE_SERVER_PATH = "/data/local/tmp/scrcpy-server.jar";
+const SOCKET_PREFIX = "scrcpy_";
+// scrcpy tunnel_forward=true 视频通道前导：1 字节 dummy + 64 字节固定长度 device_meta（设备名与补零）
+export const SCRCPY_DUMMY_BYTE_LEN = 1;
+export const SCRCPY_DEVICE_META_LEN = 64;
+export const SCRCPY_STREAM_PREFIX_LEN = SCRCPY_DUMMY_BYTE_LEN + SCRCPY_DEVICE_META_LEN;
+const MAX_SERVER_LOG_LINES = 16;
+
+export class ScrcpyStreamPrefixStripper {
+  private remaining = SCRCPY_STREAM_PREFIX_LEN;
+
+  strip(chunk: Uint8Array): Uint8Array {
+    if (this.remaining <= 0 || chunk.byteLength === 0) {
+      return chunk;
+    }
+    if (chunk.byteLength <= this.remaining) {
+      this.remaining -= chunk.byteLength;
+      return chunk.subarray(chunk.byteLength);
+    }
+    const skip = this.remaining;
+    this.remaining = 0;
+    return chunk.subarray(skip);
+  }
+}
+
+async function md5File(filePath: string): Promise<string> {
+  return await new Promise<string>((resolve, reject) => {
+    const hash = createHash("md5");
+    const stream = createReadStream(filePath);
+    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("error", reject);
+    stream.on("end", () => resolve(hash.digest("hex")));
+  });
+}
+
+async function allocateFreePort(): Promise<number> {
+  return await new Promise<number>((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      srv.close((err) => (err ? reject(err) : resolve(port)));
+    });
+  });
+}
+
+async function isPortLive(port: number): Promise<boolean> {
+  return await new Promise<boolean>((resolve) => {
+    const sock = net.createConnection({ host: "127.0.0.1", port });
+    const timer = setTimeout(() => {
+      sock.destroy();
+      resolve(false);
+    }, 200);
+    sock.once("connect", () => {
+      clearTimeout(timer);
+      sock.destroy();
+      resolve(true);
+    });
+    sock.once("error", () => {
+      clearTimeout(timer);
+      resolve(false);
+    });
+  });
+}
+
+export interface ScrcpyClientCallbacks {
+  onVideo?: (packet: VideoPacket) => void;
+  onFirstFrame?: () => void;
+  onError?: (error: Error) => void;
+  onDeviceMessage?: (message: DeviceMessage) => void;
+}
+
+export class ScrcpyClient implements ScrcpyClientContract {
+  readonly deviceId: string;
+  readonly config: ScrcpyConfig;
+  private readonly callbacks: ScrcpyClientCallbacks;
+  private readonly executor: AdbExecutor;
+  private readonly serverPath: string;
+  private readonly controlMutex = new AsyncMutex();
+
+  private proc?: U2SpawnedProcess;
+  private procExitedCode?: number | null;
+  private recentServerLogs: string[] = [];
+  private videoSock?: net.Socket;
+  private controlSock?: net.Socket;
+  private forwardPort?: number;
+  private sequence = 0n;
+  private firstFrameSent = false;
+  private stopped = false;
+  private cleaned = false;
+  private screenWidth = 1080;
+  private screenHeight = 2400;
+
+  constructor(
+    config: Partial<ScrcpyConfig> & Pick<ScrcpyConfig, "deviceId" | "transportAddr">,
+    callbacks: ScrcpyClientCallbacks = {},
+    executor?: AdbExecutor,
+  ) {
+    this.deviceId = config.deviceId;
+    this.serverPath =
+      config.serverPath ??
+      process.env.SCRCPY_SERVER_PATH?.trim() ??
+      path.join(resolveDefaultAssetsDir(), "scrcpy-server");
+    this.config = {
+      deviceId: config.deviceId,
+      transportAddr: config.transportAddr,
+      serverPath: this.serverPath,
+      adbPath: config.adbPath,
+      version: config.version ?? "5.0.1",
+      maxSize: config.maxSize ?? 960,
+      maxFps: config.maxFps ?? 24,
+      videoBitRate: config.videoBitRate ?? 2_000_000,
+      iFrameInterval: config.iFrameInterval ?? 4,
+      videoCodec: config.videoCodec ?? "h264",
+      stayAwake: config.stayAwake ?? true,
+      powerOffOnClose: config.powerOffOnClose ?? true,
+      cleanup: config.cleanup ?? true,
+      powerOn: config.powerOn ?? true,
+      connectTimeoutMs: config.connectTimeoutMs ?? 15_000,
+    };
+    this.callbacks = callbacks;
+    this.executor = executor ?? new AdbCliRunner(config.adbPath);
+  }
+
+  get running(): boolean {
+    return !this.stopped && this.proc !== undefined && this.videoSock !== undefined;
+  }
+
+  private adbArgs(...args: string[]): string[] {
+    return this.config.transportAddr ? ["-s", this.config.transportAddr, ...args] : args;
+  }
+
+  private async ensureDeviceConnected(): Promise<void> {
+    const addr = this.config.transportAddr?.trim();
+    if (!addr) {
+      return;
+    }
+    const probe = await this.executor.run(this.adbArgs("get-state"), 3_000).catch(() => null);
+    const probeOut = probe?.stdout.trim() ?? "";
+    if (
+      probe &&
+      probe.exitCode === 0 &&
+      !probeOut.includes("offline") &&
+      !probeOut.includes("unauthorized")
+    ) {
+      return;
+    }
+
+    const isTcpTarget = /^[^:\s]+:\d+$/.test(addr);
+    let connectMsg = "";
+    if (isTcpTarget) {
+      const connectRes = await this.executor.run(["connect", addr], 5_000).catch(() => null);
+      connectMsg = connectRes?.combined.trim() ?? "";
+      const recheck = await this.executor.run(this.adbArgs("get-state"), 3_000).catch(() => null);
+      const recheckOut = recheck?.stdout.trim() ?? "";
+      if (
+        recheck &&
+        recheck.exitCode === 0 &&
+        !recheckOut.includes("offline") &&
+        !recheckOut.includes("unauthorized")
+      ) {
+        return;
+      }
+      const stateText = recheckOut || recheck?.combined.trim() || "";
+      if (stateText.includes("unauthorized")) {
+        throw new Error(`设备 ${addr} 未授权调试，请在手机上点击「允许调试」`);
+      }
+      if (stateText.includes("offline")) {
+        throw new Error(`设备 ${addr} 当前离线（offline），请检查 Wi-Fi 或重新开启无线调试`);
+      }
+      throw new Error(
+        `设备 ${addr} 未连接，请确认手机与主机在同一局域网且已开启无线调试${connectMsg ? `（${connectMsg}）` : ""}`,
+      );
+    }
+
+    const stateText = probeOut || probe?.combined.trim() || "";
+    if (stateText.includes("unauthorized")) {
+      throw new Error(`设备 ${addr} 未授权调试，请在手机上确认授权弹窗`);
+    }
+    throw new Error(
+      `设备 ${addr} 未在线，请检查设备连接状态${stateText ? `（${stateText}）` : ""}`,
+    );
+  }
+
+  async start(): Promise<void> {
+    if (this.proc) {
+      throw new Error("ScrcpyClient 已经启动");
+    }
+    this.stopped = false;
+    this.cleaned = false;
+    this.firstFrameSent = false;
+    this.procExitedCode = undefined;
+    this.recentServerLogs = [];
+
+    try {
+      await this.ensureDeviceConnected();
+      await this.cleanupStaleForwards();
+      if (await this.needsPush()) {
+        const pushRes = await this.executor.run(
+          this.adbArgs("push", this.serverPath, DEVICE_SERVER_PATH),
+          20_000,
+        );
+        if (pushRes.exitCode !== 0) {
+          throw new Error(`推送 scrcpy-server 失败: ${pushRes.combined}`);
+        }
+      }
+
+      const scidNum = randomBytes(4).readUInt32BE(0) & 0x7fff_ffff;
+      const scidHex = scidNum.toString(16).padStart(8, "0");
+      const socketName = `${SOCKET_PREFIX}${scidHex}`;
+      const port = await allocateFreePort();
+      this.forwardPort = port;
+
+      const fwdRes = await this.executor.run(
+        this.adbArgs("forward", `tcp:${port}`, `localabstract:${socketName}`),
+        10_000,
+      );
+      if (fwdRes.exitCode !== 0) {
+        throw new Error(`创建 scrcpy forward 失败: ${fwdRes.combined}`);
+      }
+
+      const params = [
+        `scid=${scidHex}`,
+        "log_level=info",
+        "tunnel_forward=true",
+        "video=true",
+        "audio=false",
+        "control=true",
+        "send_frame_meta=true",
+        "send_stream_meta=true",
+        `video_codec=${this.config.videoCodec}`,
+        `video_bit_rate=${this.config.videoBitRate}`,
+        `max_size=${this.config.maxSize}`,
+        `max_fps=${this.config.maxFps}`,
+        `video_codec_options=i-frame-interval=${this.config.iFrameInterval}`,
+        `stay_awake=${this.config.stayAwake}`,
+        `power_off_on_close=${this.config.powerOffOnClose}`,
+        `cleanup=${this.config.cleanup}`,
+        `power_on=${this.config.powerOn}`,
+      ];
+
+      this.proc = this.executor.spawn(
+        this.adbArgs(
+          "shell",
+          `CLASSPATH=${DEVICE_SERVER_PATH}`,
+          "app_process",
+          "/",
+          "com.genymobile.scrcpy.Server",
+          this.config.version,
+          ...params,
+        ),
+      );
+      this.drainServerOutput(this.proc);
+
+      const { sock: videoSock, initialData } = await this.acceptVideo(port);
+      this.videoSock = videoSock;
+      this.controlSock = await this.connectTunnel(port);
+      this.startLoops(this.videoSock, initialData, this.controlSock);
+    } catch (error) {
+      await this.stop();
+      throw error;
+    }
+  }
+
+  private drainServerOutput(proc: U2SpawnedProcess): void {
+    void proc.exited.then((code) => {
+      this.procExitedCode = code;
+    });
+    void (async () => {
+      try {
+        for await (const chunk of proc.stdout) {
+          for (const rawLine of chunk.split(/\r?\n/)) {
+            const line = rawLine.trim();
+            if (!line) {
+              continue;
+            }
+            this.recentServerLogs.push(line);
+            if (this.recentServerLogs.length > MAX_SERVER_LOG_LINES) {
+              this.recentServerLogs.shift();
+            }
+          }
+        }
+      } catch {
+        // 进程退出或销毁时忽略输出流关闭错误
+      }
+    })();
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true;
+    if (this.cleaned) {
+      return;
+    }
+    this.cleaned = true;
+
+    this.videoSock?.destroy();
+    this.videoSock = undefined;
+    this.controlSock?.destroy();
+    this.controlSock = undefined;
+
+    if (this.proc) {
+      // 先等待设备端 scrcpy-server 检测到 socket 断开并完成 cleanup（含 power_off_on_close=true 锁屏息屏），超时再强杀
+      const proc = this.proc;
+      this.proc = undefined;
+      let timer: NodeJS.Timeout | undefined;
+      const exitedInTime = await Promise.race([
+        proc.exited.then(() => true).catch(() => true),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(false), 2500);
+        }),
+      ]);
+      if (timer) {
+        clearTimeout(timer);
+      }
+      if (!exitedInTime) {
+        await proc.kill().catch(() => {});
+      }
+    }
+    if (this.forwardPort !== undefined) {
+      await this.executor
+        .run(this.adbArgs("forward", "--remove", `tcp:${this.forwardPort}`), 5_000)
+        .catch(() => {});
+      this.forwardPort = undefined;
+    }
+  }
+
+  private async needsPush(): Promise<boolean> {
+    try {
+      const localSt = await stat(this.serverPath);
+      const statRes = await this.executor.run(
+        this.adbArgs("shell", `stat -c %s ${DEVICE_SERVER_PATH}`),
+        5_000,
+      );
+      if (statRes.exitCode !== 0 || statRes.stdout.trim() !== String(localSt.size)) {
+        return true;
+      }
+      const probe = await this.executor.run(this.adbArgs("shell", "command -v md5sum"), 5_000);
+      if (probe.exitCode !== 0 || !probe.stdout.trim()) {
+        return false;
+      }
+      const sumRes = await this.executor.run(
+        this.adbArgs("shell", `md5sum ${DEVICE_SERVER_PATH}`),
+        5_000,
+      );
+      const remoteHash = sumRes.stdout.trim().split(/\s+/)[0];
+      if (!remoteHash) {
+        return true;
+      }
+      return remoteHash !== (await md5File(this.serverPath));
+    } catch {
+      return true;
+    }
+  }
+
+  private async cleanupStaleForwards(): Promise<void> {
+    const serial = this.config.transportAddr;
+    if (!serial) {
+      return;
+    }
+    const listRes = await this.executor.run(this.adbArgs("forward", "--list"), 5_000);
+    if (listRes.exitCode !== 0) {
+      return;
+    }
+    for (const line of listRes.stdout.split(/\r?\n/)) {
+      const parts = line.trim().split(/\s+/);
+      if (parts.length < 3 || parts[0] !== serial) {
+        continue;
+      }
+      const tcpSpec = parts[1] ?? "";
+      const remoteSpec = parts[2] ?? "";
+      if (!remoteSpec.startsWith(`localabstract:${SOCKET_PREFIX}`) || !tcpSpec.startsWith("tcp:")) {
+        continue;
+      }
+      const port = Number(tcpSpec.slice(4));
+      if (!Number.isInteger(port) || port <= 0) {
+        continue;
+      }
+      if (await isPortLive(port)) {
+        continue;
+      }
+      await this.executor.run(this.adbArgs("forward", "--remove", tcpSpec), 5_000).catch(() => {});
+    }
+  }
+
+  private async acceptVideo(port: number): Promise<{ sock: net.Socket; initialData: Buffer }> {
+    const deadline = Date.now() + this.config.connectTimeoutMs;
+    let lastError: Error | undefined;
+
+    while (Date.now() < deadline && !this.stopped) {
+      if (this.procExitedCode !== undefined) {
+        const logs = this.recentServerLogs.join(" | ");
+        throw new Error(
+          `scrcpy-server 启动后立即退出 (${this.procExitedCode})${logs ? `: ${logs}` : ""}`,
+        );
+      }
+      try {
+        const accepted = await new Promise<{ sock: net.Socket; initialData: Buffer }>(
+          (resolve, reject) => {
+            const s = net.createConnection({ host: "127.0.0.1", port });
+            let settled = false;
+            const timer = setTimeout(() => {
+              if (settled) {
+                return;
+              }
+              settled = true;
+              s.destroy();
+              reject(new Error("video dummy handshake timeout"));
+            }, 1_000);
+
+            const cleanup = () => {
+              clearTimeout(timer);
+              s.off("error", onError);
+              s.off("close", onClose);
+              s.off("data", onData);
+            };
+
+            const onError = (err: Error) => {
+              if (settled) {
+                return;
+              }
+              settled = true;
+              cleanup();
+              s.destroy();
+              reject(err);
+            };
+
+            const onClose = () => {
+              if (settled) {
+                return;
+              }
+              settled = true;
+              cleanup();
+              s.destroy();
+              reject(new Error("video socket 在等待 dummy 时关闭（server 尚未就绪）"));
+            };
+
+            const onData = (chunk: Buffer) => {
+              if (settled) {
+                return;
+              }
+              settled = true;
+              // 收到首批数据后立即暂停 socket，保留完整 initialData 到 control 连上后再一起解析，避免建连期间丢帧
+              s.pause();
+              cleanup();
+              resolve({ sock: s, initialData: chunk });
+            };
+
+            s.once("error", onError);
+            s.once("close", onClose);
+            s.once("data", onData);
+          },
+        );
+        return accepted;
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error(String(error));
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    const logs = this.recentServerLogs.join(" | ");
+    throw new Error(
+      `连接 scrcpy video 端口 ${port} 超时: ${lastError?.message ?? "unknown"}${logs ? ` (${logs})` : ""}`,
+    );
+  }
+
+  private async connectTunnel(port: number): Promise<net.Socket> {
+    const deadline = Date.now() + this.config.connectTimeoutMs;
+    let lastError: Error | undefined;
+    while (Date.now() < deadline && !this.stopped) {
+      try {
+        return await new Promise<net.Socket>((resolve, reject) => {
+          const s = net.createConnection({ host: "127.0.0.1", port });
+          const timer = setTimeout(() => {
+            s.destroy();
+            reject(new Error("connect timeout"));
+          }, 2_000);
+          s.once("connect", () => {
+            clearTimeout(timer);
+            s.removeAllListeners("error");
+            resolve(s);
+          });
+          s.once("error", (err) => {
+            clearTimeout(timer);
+            reject(err);
+          });
+        });
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error(String(error));
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    throw new Error(`连接 scrcpy control 端口 ${port} 超时: ${lastError?.message ?? "unknown"}`);
+  }
+
+  private startLoops(videoSock: net.Socket, initialData: Buffer, controlSock: net.Socket): void {
+    const stripper = new ScrcpyStreamPrefixStripper();
+    const videoReader = new ScrcpyStreamReader();
+
+    const processVideoChunk = (chunk: Buffer) => {
+      if (this.stopped) {
+        return;
+      }
+      try {
+        const data = stripper.strip(chunk);
+        if (data.byteLength === 0) {
+          return;
+        }
+        const packets = videoReader.feed(data);
+        if (videoReader.width > 0 && videoReader.height > 0) {
+          this.screenWidth = videoReader.width;
+          this.screenHeight = videoReader.height;
+        }
+        for (const packet of packets) {
+          if (!this.firstFrameSent && !packet.config) {
+            this.firstFrameSent = true;
+            this.callbacks.onFirstFrame?.();
+          }
+          this.callbacks.onVideo?.(packet);
+        }
+      } catch (error) {
+        this.callbacks.onError?.(error instanceof Error ? error : new Error(String(error)));
+        void this.stop();
+      }
+    };
+
+    videoSock.on("data", processVideoChunk);
+
+    videoSock.on("close", () => {
+      if (!this.stopped) {
+        this.callbacks.onError?.(new Error("scrcpy 视频流已断开"));
+        void this.stop();
+      }
+    });
+
+    videoSock.on("error", (err) => {
+      if (!this.stopped) {
+        this.callbacks.onError?.(err);
+        void this.stop();
+      }
+    });
+
+    const msgReader = new ScrcpyDeviceMessageReader();
+    controlSock.on("data", (chunk: Buffer) => {
+      try {
+        for (const msg of msgReader.feed(chunk)) {
+          this.callbacks.onDeviceMessage?.(msg);
+        }
+      } catch (error) {
+        this.callbacks.onError?.(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
+
+    // 先处理建连握手阶段收到的首块数据，再恢复 socket 接收流
+    if (initialData.byteLength > 0) {
+      processVideoChunk(initialData);
+    }
+    videoSock.resume();
+  }
+
+  private async sendControl(data: Uint8Array): Promise<void> {
+    await this.controlMutex.runExclusive(async () => {
+      const sock = this.controlSock;
+      if (!sock || sock.destroyed) {
+        throw new Error("scrcpy control socket 未连接");
+      }
+      await new Promise<void>((resolve, reject) => {
+        sock.write(data, (err) => (err ? reject(err) : resolve()));
+      });
+    });
+  }
+
+  async setDisplayPower(on: boolean): Promise<void> {
+    await this.sendControl(setDisplayPowerMessage(on));
+  }
+
+  async resetVideo(): Promise<void> {
+    await this.sendControl(resetVideoMessage());
+  }
+
+  async getClipboard(copyKey = COPY_KEY_NONE): Promise<void> {
+    await this.sendControl(getClipboardMessage(copyKey));
+  }
+
+  async setClipboard(text: string, options?: { paste?: boolean }): Promise<bigint> {
+    return await this.controlMutex.runExclusive(async () => {
+      const sock = this.controlSock;
+      if (!sock || sock.destroyed) {
+        throw new Error("scrcpy control socket 未连接");
+      }
+      this.sequence += 1n;
+      const seq = this.sequence;
+      const msg = setClipboardMessage(text, seq, options);
+      await new Promise<void>((resolve, reject) => {
+        sock.write(msg, (err) => (err ? reject(err) : resolve()));
+      });
+      return seq;
+    });
+  }
+
+  async injectTouch(action: number, pointerId: bigint, x: number, y: number): Promise<void> {
+    await this.sendControl(
+      injectTouchMessage({
+        action,
+        pointerId,
+        x,
+        y,
+        width: this.screenWidth,
+        height: this.screenHeight,
+      }),
+    );
+  }
+
+  async injectScroll(x: number, y: number, hscroll: number, vscroll: number): Promise<void> {
+    await this.sendControl(
+      injectScrollMessage({
+        x,
+        y,
+        width: this.screenWidth,
+        height: this.screenHeight,
+        hscroll,
+        vscroll,
+      }),
+    );
+  }
+
+  async injectKeycode(action: number, keycode: number): Promise<void> {
+    await this.sendControl(keycodeMessage(action, keycode));
+  }
+
+  async pressBack(): Promise<void> {
+    await this.injectKeycode(KEYCODE_ACTION_DOWN, ANDROID_KEYCODE_BACK);
+    await this.injectKeycode(KEYCODE_ACTION_UP, ANDROID_KEYCODE_BACK);
+  }
+
+  async pressHome(): Promise<void> {
+    await this.injectKeycode(KEYCODE_ACTION_DOWN, ANDROID_KEYCODE_HOME);
+    await this.injectKeycode(KEYCODE_ACTION_UP, ANDROID_KEYCODE_HOME);
+  }
+
+  async pressWakeup(): Promise<void> {
+    await this.injectKeycode(KEYCODE_ACTION_DOWN, ANDROID_KEYCODE_WAKEUP);
+    await this.injectKeycode(KEYCODE_ACTION_UP, ANDROID_KEYCODE_WAKEUP);
+  }
+
+  async swipeUp(): Promise<void> {
+    const x = Math.round(this.screenWidth * 0.5);
+    const yStart = Math.round(this.screenHeight * 0.94);
+    const yEnd = Math.round(this.screenHeight * 0.14);
+    const steps = 16;
+
+    // 整段 DOWN -> MOVE -> UP 在同一把互斥锁内完成，避免被其他控制帧拆散导致无法划开锁屏
+    await this.controlMutex.runExclusive(async () => {
+      const sock = this.controlSock;
+      if (!sock || sock.destroyed) {
+        throw new Error("scrcpy control socket 未连接");
+      }
+      const writeMsg = (buf: Uint8Array) =>
+        new Promise<void>((resolve, reject) => {
+          sock.write(buf, (err) => (err ? reject(err) : resolve()));
+        });
+
+      await writeMsg(
+        injectTouchMessage({
+          action: ACTION_DOWN,
+          pointerId: 1n,
+          x,
+          y: yStart,
+          width: this.screenWidth,
+          height: this.screenHeight,
+        }),
+      );
+      for (let step = 1; step <= steps; step++) {
+        const y = yStart + Math.trunc(((yEnd - yStart) * step) / steps);
+        await writeMsg(
+          injectTouchMessage({
+            action: ACTION_MOVE,
+            pointerId: 1n,
+            x,
+            y,
+            width: this.screenWidth,
+            height: this.screenHeight,
+          }),
+        );
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      await writeMsg(
+        injectTouchMessage({
+          action: ACTION_UP,
+          pointerId: 1n,
+          x,
+          y: yEnd,
+          width: this.screenWidth,
+          height: this.screenHeight,
+        }),
+      );
+    });
+  }
+
+  async tap(x: number, y: number): Promise<void> {
+    await this.injectTouch(ACTION_DOWN, 1n, x, y);
+    await this.injectTouch(ACTION_MOVE, 1n, x, y);
+    await this.injectTouch(ACTION_UP, 1n, x, y);
+  }
+}

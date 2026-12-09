@@ -1,0 +1,207 @@
+import type { DatabaseSync } from "node:sqlite";
+
+/**
+ * 初始化 Pilotlight SQLite 完整表结构（幂等，建表与索引均使用 IF NOT EXISTS）。
+ */
+export function initSchema(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS devices (
+      device_id TEXT PRIMARY KEY,
+      platform TEXT NOT NULL,
+      name TEXT NOT NULL,
+      hardware_serial TEXT,
+      transport_addr TEXT NOT NULL,
+      aliases_json TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      metadata_json TEXT NOT NULL,
+      last_seen_at INTEGER,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_devices_transport_addr ON devices (transport_addr);
+    CREATE INDEX IF NOT EXISTS idx_devices_hardware_serial ON devices (hardware_serial);
+
+    CREATE TABLE IF NOT EXISTS device_leases (
+      device_id TEXT PRIMARY KEY,
+      lease_token TEXT NOT NULL,
+      owner_label TEXT NOT NULL,
+      owner_pid INTEGER NOT NULL,
+      acquired_at INTEGER NOT NULL,
+      heartbeat_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS app_config (
+      key TEXT PRIMARY KEY,
+      version INTEGER NOT NULL,
+      value_json TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS scripts (
+      script_id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      version TEXT NOT NULL,
+      runtime TEXT NOT NULL,
+      source_code TEXT NOT NULL,
+      manifest_json TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS schedule_windows (
+      window_id TEXT PRIMARY KEY,
+      label TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      config_json TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS schedule_states (
+      window_id TEXT NOT NULL,
+      device_id TEXT NOT NULL,
+      state_json TEXT NOT NULL,
+      next_fire_at INTEGER,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (window_id, device_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS patrol_states (
+      device_id TEXT NOT NULL,
+      activity_id TEXT NOT NULL,
+      state_json TEXT NOT NULL,
+      next_run_at INTEGER,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (device_id, activity_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS runs (
+      run_id TEXT PRIMARY KEY,
+      device_id TEXT NOT NULL,
+      run_kind TEXT NOT NULL,
+      label TEXT NOT NULL,
+      status TEXT NOT NULL,
+      started_at INTEGER NOT NULL,
+      finished_at INTEGER,
+      summary_json TEXT NOT NULL,
+      script_id TEXT,
+      entry_id TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_runs_started_at ON runs (started_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_runs_status_started ON runs (status, started_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_runs_device_started ON runs (device_id, started_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_runs_script_started ON runs (script_id, started_at DESC);
+
+    CREATE TABLE IF NOT EXISTS run_events (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      run_id TEXT,
+      device_id TEXT,
+      ts INTEGER NOT NULL,
+      level TEXT NOT NULL,
+      phase TEXT NOT NULL,
+      line TEXT NOT NULL,
+      detail_json TEXT,
+      machine_json TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_run_events_run_seq ON run_events (run_id, seq);
+    CREATE INDEX IF NOT EXISTS idx_run_events_device_seq ON run_events (device_id, seq);
+
+    CREATE TABLE IF NOT EXISTS notification_channels (
+      channel_id TEXT PRIMARY KEY,
+      type TEXT NOT NULL,
+      name TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      config_json TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS notification_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      channel_id TEXT NOT NULL,
+      dedup_key TEXT,
+      severity TEXT NOT NULL,
+      title TEXT NOT NULL,
+      status TEXT NOT NULL,
+      error_message TEXT,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_notification_logs_dedup ON notification_logs (dedup_key, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS kv_store (
+      namespace TEXT NOT NULL,
+      key TEXT NOT NULL,
+      value_json TEXT NOT NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (namespace, key)
+    );
+
+    CREATE TABLE IF NOT EXISTS script_versions (
+      script_id TEXT NOT NULL,
+      version TEXT NOT NULL,
+      manifest_json TEXT NOT NULL,
+      install_dir TEXT NOT NULL,
+      bundle_path TEXT NOT NULL,
+      package_sha256 TEXT NOT NULL,
+      bundle_sha256 TEXT NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 0,
+      installed_at TEXT NOT NULL,
+      PRIMARY KEY (script_id, version)
+    );
+    CREATE INDEX IF NOT EXISTS idx_script_versions_active
+      ON script_versions (script_id, is_active);
+
+    CREATE TABLE IF NOT EXISTS market_sources (
+      source_id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      location TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS notification_rules (
+      rule_id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      events_json TEXT NOT NULL DEFAULT '[]',
+      min_severity TEXT NOT NULL DEFAULT 'info',
+      device_ids_json TEXT NOT NULL DEFAULT '[]',
+      channel_ids_json TEXT NOT NULL DEFAULT '[]',
+      cooldown_seconds INTEGER NOT NULL DEFAULT 60,
+      quiet_start TEXT,
+      quiet_end TEXT,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS auth_tokens (
+      token_id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE,
+      role TEXT NOT NULL DEFAULT 'admin',
+      enabled INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL,
+      last_used_at INTEGER
+    );
+
+    CREATE TABLE IF NOT EXISTS admin_users (
+      username TEXT PRIMARY KEY,
+      password_hash TEXT NOT NULL,
+      salt TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS auth_sessions (
+      session_id_hash TEXT PRIMARY KEY,
+      username TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      last_seen_at INTEGER NOT NULL,
+      user_agent TEXT NOT NULL DEFAULT '',
+      ip TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires_at
+      ON auth_sessions (expires_at);
+  `);
+}

@@ -1,0 +1,10 @@
+# Gradle / Android 构建产物（源码保留，产物不入库）
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+app/src/main/assets/ppocr/*.onnx
+app/src/main/assets/ppocr/*.txt
+app/src/main/assets/ppocr/*.tmp

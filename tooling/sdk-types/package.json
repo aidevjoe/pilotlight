@@ -1,0 +1,8 @@
+{
+  "name": "@pilot/script-sdk",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Type declarations for the @pilot/script-sdk virtual module provided by Pilotlight at runtime.",
+  "types": "./index.d.ts"
+}

@@ -1,0 +1,42 @@
+{
+  "name": "@pilot/script-toolchain",
+  "version": "1.0.0",
+  "private": false,
+  "type": "module",
+  "description": "Pilotlight script toolchain: manifest validation, local runner, marketplace packaging, SDK type sync and the script-dev Agent Skill.",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "bin": {
+    "pilot-scripts": "bin/pilot-scripts.mjs"
+  },
+  "files": [
+    "bin",
+    "tools",
+    "docs",
+    ".agents/skills",
+    "baseline",
+    "sdk-types",
+    "tsconfig.base.json",
+    "tsconfig.legacy.json"
+  ],
+  "scripts": {
+    "new": "node tools/new-script.mjs",
+    "validate": "node tools/validate-manifests.mjs",
+    "typecheck": "tsc --noEmit",
+    "dev:run": "node tools/run-local.mjs",
+    "dev:inspect": "node .agents/skills/pilotlight-script-dev/scripts/pilot-dev.mjs inspect",
+    "dev:push": "node .agents/skills/pilotlight-script-dev/scripts/pilot-dev.mjs push",
+    "build": "node tools/validate-manifests.mjs && node tools/build-market.mjs",
+    "sync:sdk": "node tools/sync-sdk-types.mjs",
+    "adopt": "node tools/adopt-repo.mjs",
+    "check": "npm run validate && npm run typecheck && npm run build"
+  },
+  "dependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.0"
+  },
+  "devDependencies": {},
+  "license": "Apache-2.0"
+}

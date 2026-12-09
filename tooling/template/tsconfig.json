@@ -1,0 +1,4 @@
+{
+  "extends": "./node_modules/@pilot/script-toolchain/tsconfig.base.json",
+  "include": ["scripts/**/*.ts"]
+}

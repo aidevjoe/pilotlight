@@ -1,0 +1,397 @@
+import path from "node:path";
+import type {
+  DeviceAdapter,
+  DeviceConnectionState,
+  PlatformAdapter,
+  ScannedDevice,
+} from "@pilot/contracts";
+import { U2Client } from "@pilot/u2-client";
+import {
+  AdbCliRunner,
+  type AdbExecutor,
+  type TangoAdbSession,
+  createU2AdbBridge,
+} from "./adb/adb-client.js";
+import { resolveDefaultAssetsDir } from "./assets.js";
+import { ADB_REPORT_PORT, queryReportedAdbPort } from "./ocr/ocr-service-manager.js";
+
+const NETWORK_ADDR_RE = /^([A-Za-z0-9._-]+):(\d{2,5})$/;
+
+function isStableToken(value: string): boolean {
+  const token = value.trim();
+  if (!token || token.length > 100 || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(token)) {
+    return false;
+  }
+  return !["unknown", "null", "n/a", "none", "0000000000000000"].includes(token.toLowerCase());
+}
+
+function mapConnectionState(raw: string): DeviceConnectionState {
+  if (raw === "device") {
+    return "online";
+  }
+  if (raw === "offline" || raw === "unauthorized") {
+    return raw;
+  }
+  return "unknown";
+}
+
+export interface AndroidPlatformOptions {
+  executor?: AdbExecutor;
+  tango?: TangoAdbSession;
+  u2JarPath?: string;
+  queryReportedPort?: (host: string, reportPort?: number) => Promise<number>;
+  waitOnlineMs?: number;
+}
+
+export interface AndroidPowerState {
+  wakefulness: string;
+  isAwake: boolean;
+  isKeyguardShowing: boolean | null;
+  displayState: string | null;
+  screenOn: boolean | null;
+  rawOk: boolean;
+}
+
+/**
+ * 解析 `dumpsys power` + `dumpsys window displays` 合并输出中的电源与锁屏状态。
+ * 绝不使用 `dumpsys display` 的 mScreenState（Flyme 14 在 scrcpy 息屏后仍打印 ON）。
+ */
+export function parsePowerState(output: string): AndroidPowerState {
+  if (!output.trim()) {
+    return {
+      wakefulness: "unknown",
+      isAwake: false,
+      isKeyguardShowing: null,
+      displayState: null,
+      screenOn: null,
+      rawOk: false,
+    };
+  }
+
+  const wakeMatch = /mWakefulness=(\w+)/.exec(output);
+  const wakefulness = wakeMatch?.[1] ?? "unknown";
+
+  let isKeyguardShowing: boolean | null = null;
+  const keyguardMatch =
+    /isKeyguardShowing=(true|false)/.exec(output) ??
+    /mDreamingLockscreen=(true|false)/.exec(output);
+  if (keyguardMatch?.[1]) {
+    isKeyguardShowing = keyguardMatch[1] === "true";
+  }
+
+  const displayMatch = /Display Power:\s*state=(ON|OFF|\w+)/.exec(output);
+  const displayState = displayMatch?.[1] ?? null;
+
+  let screenOn: boolean | null = null;
+  if (wakefulness === "Asleep" || wakefulness === "Dozing") {
+    screenOn = false;
+  } else if (displayState === "ON" || displayState === "OFF") {
+    screenOn = displayState === "ON";
+  } else if (/mHoldingDisplaySuspendBlocker=false/.test(output)) {
+    screenOn = false;
+  }
+
+  return {
+    wakefulness,
+    isAwake: wakefulness === "Awake",
+    isKeyguardShowing,
+    displayState,
+    screenOn,
+    rawOk: Boolean(wakeMatch || keyguardMatch || displayMatch),
+  };
+}
+
+export class AndroidPlatformAdapter implements PlatformAdapter {
+  readonly name = "android-adb-u2";
+  readonly platform = "android" as const;
+
+  private readonly executor: AdbExecutor;
+  private readonly tango?: TangoAdbSession;
+  private readonly u2JarPath: string;
+  private readonly portReporter: (host: string, reportPort?: number) => Promise<number>;
+  private readonly waitOnlineMs: number;
+
+  constructor(options: AndroidPlatformOptions = {}) {
+    this.executor = options.executor ?? new AdbCliRunner();
+    this.tango = options.tango;
+    this.u2JarPath = options.u2JarPath ?? path.join(resolveDefaultAssetsDir(), "u2.jar");
+    this.portReporter = options.queryReportedPort ?? queryReportedAdbPort;
+    this.waitOnlineMs = options.waitOnlineMs ?? 3_000;
+  }
+
+  async scanDevices(): Promise<ScannedDevice[]> {
+    const res = await this.executor.run(["devices", "-l"], 15_000);
+    if (res.exitCode !== 0) {
+      throw new Error(`adb devices -l 失败: ${res.combined}`);
+    }
+    const devices: ScannedDevice[] = [];
+    for (const line of res.stdout.split(/\r?\n/).slice(1)) {
+      const parts = line.trim().split(/\s+/);
+      if (parts.length < 2 || !parts[0] || !parts[1]) {
+        continue;
+      }
+      devices.push({
+        transportAddr: parts[0],
+        state: mapConnectionState(parts[1]),
+        platform: "android",
+        info: parts.slice(2).join(" "),
+      });
+    }
+    return devices;
+  }
+
+  async listOnlineDevices(): Promise<ScannedDevice[]> {
+    return (await this.scanDevices()).filter((item) => item.state === "online");
+  }
+
+  async getDeviceState(transportAddr: string): Promise<DeviceConnectionState> {
+    const res = await this.executor.run(["-s", transportAddr, "get-state"], 10_000);
+    const out = res.stdout.trim();
+    if (res.exitCode === 0 && out === "device") {
+      return "online";
+    }
+    const msg = res.combined.toLowerCase();
+    if (msg.includes("unauthorized")) {
+      return "unauthorized";
+    }
+    if (msg.includes("offline")) {
+      return "offline";
+    }
+    return "unknown";
+  }
+
+  async probeStableKey(transportAddr: string): Promise<string> {
+    const candidates: string[] = [];
+    for (const prop of ["ro.serialno", "ro.boot.serialno"]) {
+      const res = await this.executor
+        .run(["-s", transportAddr, "shell", "getprop", prop], 5_000)
+        .catch(() => undefined);
+      const line = res?.exitCode === 0 ? res.stdout.trim().split(/\r?\n/)[0]?.trim() : undefined;
+      if (line) {
+        candidates.push(line);
+      }
+    }
+
+    if (!candidates.some(isStableToken)) {
+      const idRes = await this.executor
+        .run(["-s", transportAddr, "shell", "settings", "get", "secure", "android_id"], 5_000)
+        .catch(() => undefined);
+      const idLine =
+        idRes?.exitCode === 0 ? idRes.stdout.trim().split(/\r?\n/)[0]?.trim() : undefined;
+      if (idLine) {
+        candidates.push(idLine);
+      }
+    }
+
+    for (const item of candidates) {
+      if (isStableToken(item)) {
+        return `android:${item}`;
+      }
+    }
+    return "";
+  }
+
+  private async waitOnline(transportAddr: string, waitMs: number): Promise<DeviceConnectionState> {
+    const deadline = Date.now() + waitMs;
+    let state = await this.getDeviceState(transportAddr);
+    while (state !== "online" && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      state = await this.getDeviceState(transportAddr);
+    }
+    return state;
+  }
+
+  private async sameHostOnlineAddrs(host: string, excludePort: string): Promise<string[]> {
+    const devices = await this.listOnlineDevices();
+    const found: string[] = [];
+    for (const dev of devices) {
+      const match = NETWORK_ADDR_RE.exec(dev.transportAddr);
+      if (match && match[1] === host && match[2] !== excludePort) {
+        found.push(dev.transportAddr);
+      }
+    }
+    return found;
+  }
+
+  async ensureConnected(
+    transportAddr: string,
+  ): Promise<{ transportAddr: string; state: DeviceConnectionState }> {
+    const addr = transportAddr.trim();
+    if (!addr) {
+      throw new Error("设备地址不能为空");
+    }
+    const netMatch = NETWORK_ADDR_RE.exec(addr);
+    let connectMsg = "";
+
+    if (netMatch) {
+      const res = await this.executor.run(["connect", addr], 10_000);
+      connectMsg = res.combined;
+    }
+
+    let state = await this.waitOnline(addr, netMatch ? this.waitOnlineMs : 0);
+    if (state === "online") {
+      return { transportAddr: addr, state: "online" };
+    }
+    if (state === "unauthorized") {
+      throw new Error(`设备 ${addr} 未授权 adb，请在手机上确认调试授权`);
+    }
+
+    // 尝试问设备端 APK 上报的随机无线调试端口（18082）
+    if (netMatch?.[1] && netMatch[2]) {
+      const host = netMatch[1];
+      const port = netMatch[2];
+      const reported = await this.portReporter(host, ADB_REPORT_PORT);
+      if (reported > 0 && reported !== Number(port)) {
+        const candidate = `${host}:${reported}`;
+        const connRes = await this.executor.run(["connect", candidate], 10_000);
+        if (connRes.exitCode === 0) {
+          const candState = await this.waitOnline(candidate, this.waitOnlineMs);
+          if (candState === "online") {
+            return { transportAddr: candidate, state: "online" };
+          }
+        }
+      }
+
+      // 尝试借同机另一条在线无线调试通道执行 adb tcpip <port>
+      if (/refused|not found|closed|failed to connect/i.test(connectMsg)) {
+        for (const candidate of await this.sameHostOnlineAddrs(host, port)) {
+          const tcpipRes = await this.executor.run(["-s", candidate, "tcpip", port], 10_000);
+          if (tcpipRes.exitCode !== 0) {
+            continue;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          await this.executor.run(["connect", addr], 10_000);
+          state = await this.waitOnline(addr, this.waitOnlineMs);
+          if (state === "online") {
+            return { transportAddr: addr, state: "online" };
+          }
+          break;
+        }
+      }
+    }
+
+    throw new Error(`设备 ${addr} 当前状态 ${state}，请确认设备在线且无线调试已开启`);
+  }
+
+  async connect(deviceId: string, transportAddr: string): Promise<DeviceAdapter> {
+    const resolved = await this.ensureConnected(transportAddr);
+    const bridge = createU2AdbBridge(resolved.transportAddr, this.executor, this.tango);
+    const client = new U2Client({
+      deviceId,
+      transportAddr: resolved.transportAddr,
+      jarPath: this.u2JarPath,
+      bridge,
+    });
+    await client.ensureServerRunning();
+    return client;
+  }
+
+  /**
+   * 读取 Android 电源与锁屏状态；点名 `displays` / `activities` 段绕开部分 ROM 对无参数 `dumpsys window` 的权限拒绝。
+   */
+  async readPowerState(transportAddr: string): Promise<AndroidPowerState> {
+    const res = await this.executor
+      .run(
+        [
+          "-s",
+          transportAddr,
+          "shell",
+          "dumpsys power; echo ---PILOT-WINDOW---; dumpsys window displays",
+        ],
+        8_000,
+      )
+      .catch(() => undefined);
+
+    if (!res || res.exitCode !== 0) {
+      return parsePowerState("");
+    }
+
+    const parsed = parsePowerState(res.stdout);
+    if (parsed.isKeyguardShowing === null) {
+      const actRes = await this.executor
+        .run(["-s", transportAddr, "shell", "dumpsys", "window", "activities"], 6_000)
+        .catch(() => undefined);
+      if (actRes?.exitCode === 0) {
+        const extra = parsePowerState(actRes.stdout);
+        if (extra.isKeyguardShowing !== null) {
+          return {
+            ...parsed,
+            isKeyguardShowing: extra.isKeyguardShowing,
+            rawOk: true,
+          };
+        }
+      }
+    }
+    return parsed;
+  }
+
+  /** 通过 ADB 注入 KEYCODE_WAKEUP(224) 唤醒设备（仅唤醒，不切换开关态）。 */
+  async wakeupDevice(transportAddr: string): Promise<void> {
+    await this.executor.run(["-s", transportAddr, "shell", "input", "keyevent", "224"], 5_000);
+  }
+
+  /**
+   * 检测无密码锁屏页并在必要时上滑解锁（必须走 adb input swipe，scrcpy 触摸会被 Keyguard 拦截）。
+   * 返回 wasLocked / unlocked 供上层做失败退避，避免锁屏滑不开时反复闪屏。
+   */
+  async unlockKeyguardIfNeeded(
+    transportAddr: string,
+    waitMs = 1_000,
+  ): Promise<{ wasLocked: boolean; unlocked: boolean }> {
+    const firstState = await this.readPowerState(transportAddr);
+    if (firstState.isKeyguardShowing !== true) {
+      return { wasLocked: false, unlocked: true };
+    }
+
+    let width = 1080;
+    let height = 2348;
+    const sizeRes = await this.executor
+      .run(["-s", transportAddr, "shell", "wm", "size"], 5_000)
+      .catch(() => undefined);
+    if (sizeRes?.exitCode === 0) {
+      const m = /(\d+)x(\d+)/.exec(sizeRes.stdout);
+      if (m?.[1] && m[2]) {
+        width = Number(m[1]) || width;
+        height = Number(m[2]) || height;
+      }
+    }
+
+    const x = Math.round(width / 2);
+    const gestures: Array<[number, number]> = [
+      [Math.round(height * 0.95), Math.round(height * 0.1)],
+      [Math.round(height * 0.8), Math.round(height * 0.2)],
+    ];
+
+    for (const [yStart, yEnd] of gestures) {
+      const swipeRes = await this.executor
+        .run(
+          [
+            "-s",
+            transportAddr,
+            "shell",
+            "input",
+            "swipe",
+            String(x),
+            String(yStart),
+            String(x),
+            String(yEnd),
+            "600",
+          ],
+          8_000,
+        )
+        .catch(() => undefined);
+      if (!swipeRes || swipeRes.exitCode !== 0) {
+        return { wasLocked: true, unlocked: false };
+      }
+      if (waitMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+      }
+      const afterState = await this.readPowerState(transportAddr);
+      if (afterState.isKeyguardShowing !== true) {
+        return { wasLocked: true, unlocked: true };
+      }
+    }
+
+    return { wasLocked: true, unlocked: false };
+  }
+}

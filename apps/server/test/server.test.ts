@@ -1,0 +1,1840 @@
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import type { DeviceAdapter, PlatformAdapter } from "@pilot/contracts";
+import { AutomationSession } from "@pilot/core";
+import { resolveDefaultAssetsDir } from "@pilot/device-gateway";
+import { afterEach, describe, expect, it } from "vitest";
+import { SchedulerDaemon } from "../src/execution/scheduler-daemon.js";
+import {
+  type ControlPlaneInstance,
+  formatStartupSummary,
+  startControlPlane,
+} from "../src/index.js";
+
+const instances: ControlPlaneInstance[] = [];
+const mockServers: http.Server[] = [];
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  while (instances.length > 0) {
+    const inst = instances.pop();
+    if (inst) {
+      await inst.close();
+    }
+  }
+  while (mockServers.length > 0) {
+    const srv = mockServers.pop();
+    if (srv) {
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
+  }
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe("@pilot/server control plane", () => {
+  it("serves P3 REST CRUD, config update, assets report, and SPA static hosting", async () => {
+    let notifyHit = 0;
+    const webhookSrv = http.createServer((_req, res) => {
+      notifyHit += 1;
+      res.statusCode = 200;
+      res.end("ok");
+    });
+    mockServers.push(webhookSrv);
+    await new Promise<void>((resolve) => webhookSrv.listen(0, "127.0.0.1", resolve));
+    const webhookPort = (webhookSrv.address() as AddressInfo).port;
+
+    const webDist = mkdtempSync(path.join(os.tmpdir(), "pilotlight-web-dist-"));
+    tempDirs.push(webDist);
+    writeFileSync(
+      path.join(webDist, "index.html"),
+      "<!doctype html><html><body>PILOTLIGHT-SPA</body></html>",
+    );
+
+    const mockPlatform: PlatformAdapter = {
+      name: "mock-android",
+      platform: "android",
+      scanDevices: async () => [
+        {
+          transportAddr: "192.168.0.10:37000",
+          state: "online",
+          platform: "android",
+          info: "model:MEIZU_20",
+        },
+      ],
+      connect: async () => {
+        throw new Error("not used");
+      },
+    };
+
+    const inst = await startControlPlane({
+      dbPath: ":memory:",
+      assetsDir: resolveDefaultAssetsDir(),
+      webDistDir: webDist,
+      host: "127.0.0.1",
+      port: 0,
+      platformAdapter: mockPlatform,
+      enableBackgroundSchedulers: false,
+    });
+    instances.push(inst);
+
+    const baseUrl = `http://${inst.address.host}:${inst.address.port}`;
+
+    // SPA static serving
+    const htmlRes = await fetch(`${baseUrl}/`);
+    expect(htmlRes.status).toBe(200);
+    expect(await htmlRes.text()).toContain("PILOTLIGHT-SPA");
+
+    // Device POST / scan / DELETE
+    const createDev = await fetch(`${baseUrl}/api/devices`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        deviceId: "android:m20",
+        name: "Meizu 20",
+        platform: "android",
+        transportAddr: "192.168.0.10:5555",
+      }),
+    });
+    expect(createDev.status).toBe(200);
+
+    const scanJson = (await (await fetch(`${baseUrl}/api/devices/scan`)).json()) as {
+      items: Array<{ resolvedDeviceId: string | null; suggestedName: string }>;
+    };
+    expect(scanJson.items[0]?.resolvedDeviceId).toBe("android:m20");
+    expect(scanJson.items[0]?.suggestedName).toBe("MEIZU 20");
+
+    // Device PUT update & health probe
+    const updDev = await fetch(`${baseUrl}/api/devices/android%3Am20`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "测试Android主力", transportAddr: "127.0.0.1:19999" }),
+    });
+    expect(updDev.status).toBe(200);
+    expect(((await updDev.json()) as { item: { name: string } }).item.name).toBe("测试Android主力");
+
+    const healthJson = (await (
+      await fetch(`${baseUrl}/api/devices/android%3Am20/health`)
+    ).json()) as { deviceId: string; adbState: string; ocrOk: boolean };
+    expect(healthJson.deviceId).toBe("android:m20");
+    expect(healthJson.ocrOk).toBe(false);
+
+    // Scripts CRUD
+    const saveScript = await fetch(`${baseUrl}/api/scripts`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        scriptId: "custom.demo",
+        name: "Demo",
+        version: "1.0.0",
+        sourceCode: "export default async () => 1;",
+      }),
+    });
+    expect(saveScript.status).toBe(200);
+    expect(
+      ((await (await fetch(`${baseUrl}/api/scripts`)).json()) as { items: unknown[] }).items,
+    ).toHaveLength(1);
+    expect((await fetch(`${baseUrl}/api/scripts/custom.demo`, { method: "DELETE" })).status).toBe(
+      200,
+    );
+
+    // Assets & Config PUT
+    const assetsJson = (await (await fetch(`${baseUrl}/api/assets`)).json()) as {
+      allValid: boolean;
+    };
+    expect(assetsJson.allValid).toBe(true);
+
+    const cfgBefore = (await (await fetch(`${baseUrl}/api/config`)).json()) as {
+      scriptGateway: { maxCallsPerSecond: number; maxCallsTotal: number; maxLogEntries: number };
+    };
+    expect(cfgBefore.scriptGateway).toEqual({
+      maxCallsPerSecond: 120,
+      maxCallsTotal: 5000,
+      maxLogEntries: 5000,
+    });
+
+    const putCfg = await fetch(`${baseUrl}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        scrcpy: { maxFps: 30 },
+        scriptGateway: { maxCallsPerSecond: 7, maxCallsTotal: 77, maxLogEntries: 9 },
+      }),
+    });
+    const putCfgJson = (await putCfg.json()) as {
+      scrcpy: { maxFps: number };
+      scriptGateway: { maxCallsPerSecond: number; maxCallsTotal: number; maxLogEntries: number };
+    };
+    expect(putCfgJson.scrcpy.maxFps).toBe(30);
+    expect(putCfgJson.scriptGateway).toEqual({
+      maxCallsPerSecond: 7,
+      maxCallsTotal: 77,
+      maxLogEntries: 9,
+    });
+
+    // Status & Patrols
+    const statusJson = (await (await fetch(`${baseUrl}/api/status`)).json()) as {
+      version: string;
+      scripts: { count: number };
+    };
+    expect(statusJson.version).toBe("0.1.0");
+    expect(statusJson.scripts.count).toBe(0);
+    expect((await fetch(`${baseUrl}/api/patrols`)).status).toBe(200);
+
+    // Notifications channel POST + test + DELETE
+    await fetch(`${baseUrl}/api/notifications/channels`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        channelId: "hook-1",
+        type: "webhook",
+        name: "Test Hook",
+        enabled: true,
+        config: { url: `http://127.0.0.1:${webhookPort}/notify` },
+      }),
+    });
+    expect(
+      (
+        await fetch(`${baseUrl}/api/notifications/test`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ channelId: "hook-1" }),
+        })
+      ).status,
+    ).toBe(200);
+    expect(notifyHit).toBe(1);
+    expect(
+      (await fetch(`${baseUrl}/api/notifications/channels/hook-1`, { method: "DELETE" })).status,
+    ).toBe(200);
+
+    expect((await fetch(`${baseUrl}/api/devices/android%3Am20`, { method: "DELETE" })).status).toBe(
+      200,
+    );
+  });
+
+  it("triggers live activity run, patrol run, script run, and stop via REST APIs", async () => {
+    const inst = await startControlPlane({
+      dbPath: ":memory:",
+      assetsDir: resolveDefaultAssetsDir(),
+      host: "127.0.0.1",
+      port: 0,
+      platformAdapter: {
+        name: "mock-android",
+        platform: "android",
+        scanDevices: async () => [],
+        connect: async () => {
+          throw new Error("not used");
+        },
+      },
+      enableBackgroundSchedulers: false,
+      sessionFactory: ({ deviceId, runId, trace, control, dryRun }) => {
+        const frames = [
+          {
+            width: 1080,
+            height: 2400,
+            packageName: "com.example.app",
+            source: "ocr" as const,
+            capturedAt: Date.now(),
+            nodes: [
+              {
+                text: "示例签到",
+                bounds: [100, 120, 420, 180] as const,
+                source: "ocr" as const,
+                score: 1,
+              },
+              {
+                text: "立即领取",
+                bounds: [300, 900, 620, 970] as const,
+                source: "ocr" as const,
+                score: 1,
+              },
+            ],
+          },
+          {
+            width: 1080,
+            height: 2400,
+            packageName: "com.example.app",
+            source: "ocr" as const,
+            capturedAt: Date.now(),
+            nodes: [
+              {
+                text: "开店每日赚元宝",
+                bounds: [100, 120, 420, 180] as const,
+                source: "ocr" as const,
+                score: 1,
+              },
+              {
+                text: "明日再来",
+                bounds: [300, 900, 620, 970] as const,
+                source: "ocr" as const,
+                score: 1,
+              },
+            ],
+          },
+        ];
+        const mockDevice: DeviceAdapter = {
+          deviceId,
+          platform: "android",
+          getDisplaySize: async () => ({ width: 1080, height: 2400 }),
+          screenshot: async () => new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
+          dumpHierarchy: async () => "<hierarchy />",
+          click: async () => {},
+          swipe: async () => {},
+          swipePoints: async () => {},
+          back: async () => {},
+          home: async () => {},
+          wakeUp: async () => {},
+          startApp: async () => {},
+          startUrl: async () => {},
+          inputText: async () => {},
+          pressKey: async () => {},
+          setClipboard: async () => {},
+          getClipboard: async () => "",
+          dispose: async () => {},
+        };
+        return new AutomationSession({
+          deviceId,
+          runId,
+          device: mockDevice,
+          screen: {
+            read: async () =>
+              frames.shift() ??
+              frames[0] ?? {
+                width: 1080,
+                height: 2400,
+                packageName: "com.example.app",
+                source: "ocr",
+                capturedAt: Date.now(),
+                nodes: [
+                  { text: "明日再来", bounds: [300, 900, 620, 970], source: "ocr", score: 1 },
+                ],
+              },
+          },
+          trace,
+          control,
+          dryRun,
+          sleepFn: async () => {},
+        });
+      },
+    });
+    instances.push(inst);
+
+    const baseUrl = `http://${inst.address.host}:${inst.address.port}`;
+    await fetch(`${baseUrl}/api/scripts`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        scriptId: "demo.checkin",
+        name: "示例签到",
+        version: "1.0.0",
+        triggerMode: "hybrid",
+        permissions: ["device.read", "ocr.read"],
+        sourceCode: `
+          export default async function run(ctx) {
+            await ctx.screen.read({ source: "auto" });
+            ctx.log.info("# 显示 示例签到 已完成");
+            return { status: "done", claimed: false, summary: "ok" };
+          }
+        `,
+      }),
+    });
+
+    await fetch(`${baseUrl}/api/devices`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        deviceId: "android:runner",
+        name: "Runner Phone",
+        platform: "android",
+        transportAddr: "127.0.0.1:5555",
+      }),
+    });
+
+    // 1. Trigger single script queue run (script:demo.checkin)
+    const startRes = await fetch(`${baseUrl}/api/runs/start`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deviceId: "android:runner", activityId: "script:demo.checkin" }),
+    });
+    expect(startRes.status).toBe(202);
+    const startJson = (await startRes.json()) as { item: { runId: string } };
+    await inst.context.runManager.waitForRun(startJson.item.runId);
+
+    // 2. Trigger patrol run
+    const patrolRes = await fetch(`${baseUrl}/api/runs/patrol`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deviceId: "android:runner", activityIds: ["script:demo.checkin"] }),
+    });
+    expect(patrolRes.status).toBe(202);
+    const patrolJson = (await patrolRes.json()) as { item: { runId: string } };
+    await inst.context.runManager.waitForRun(patrolJson.item.runId);
+
+    // 3. Save & run custom script
+    await fetch(`${baseUrl}/api/scripts`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        scriptId: "custom.smoke",
+        name: "Smoke Script",
+        version: "1.0.0",
+        sourceCode:
+          "export default async function run(ctx) { ctx.log.info('custom ok'); return { ok: true }; }",
+      }),
+    });
+    const scriptRes = await fetch(`${baseUrl}/api/runs/script`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deviceId: "android:runner", scriptId: "custom.smoke" }),
+    });
+    expect(scriptRes.status).toBe(202);
+    const scriptJson = (await scriptRes.json()) as { item: { runId: string } };
+    await inst.context.runManager.waitForRun(scriptJson.item.runId);
+
+    const runsJson = (await (await fetch(`${baseUrl}/api/runs`)).json()) as {
+      items: Array<{ runId: string; status: string }>;
+    };
+    expect(runsJson.items.length).toBeGreaterThanOrEqual(3);
+    expect(runsJson.items.every((r) => r.status === "success")).toBe(true);
+
+    // Stop non-existent run returns stopped: false cleanly
+    const stopJson = (await (
+      await fetch(`${baseUrl}/api/runs/nonexistent/stop`, { method: "POST" })
+    ).json()) as { stopped: boolean };
+    expect(stopJson.stopped).toBe(false);
+
+    // 4. GET /api/runs/:runId + screen-state + POST /api/schedules/:id/trigger
+    const detailRes = await fetch(
+      `${baseUrl}/api/runs/${encodeURIComponent(startJson.item.runId)}`,
+    );
+    expect(detailRes.status).toBe(200);
+    const detailJson = (await detailRes.json()) as {
+      item: {
+        runId: string;
+        status: string;
+        summary: { steps?: Array<{ activityId: string; status: string }> };
+      };
+    };
+    expect(detailJson.item.runId).toBe(startJson.item.runId);
+    expect(detailJson.item.status).toBe("success");
+    expect(detailJson.item.summary.steps?.[0]?.activityId).toBe("script:demo.checkin");
+    expect(detailJson.item.summary.steps?.[0]?.status).toBe("success");
+
+    // GET /api/logs/tail 纯文本与 X-Log-Seq 响应头
+    const tailRes = await fetch(
+      `${baseUrl}/api/logs/tail?runId=${encodeURIComponent(startJson.item.runId)}&evidence=1`,
+    );
+    expect(tailRes.status).toBe(200);
+    expect(tailRes.headers.get("content-type")).toContain("text/plain");
+    expect(Number(tailRes.headers.get("x-log-seq"))).toBeGreaterThanOrEqual(0);
+    const tailText = await tailRes.text();
+    expect(tailText).toContain("# 显示");
+
+    // A4：iosCast.mode = "off" 时拒绝 Swipt 投屏请求
+    await fetch(`${baseUrl}/api/devices`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        deviceId: "ios:test-cast",
+        name: "iPhone Test",
+        platform: "ios",
+        transportAddr: "Test-iPhone",
+      }),
+    });
+    await fetch(`${baseUrl}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ iosCast: { mode: "off" } }),
+    });
+    const iosOffRes = await fetch(`${baseUrl}/api/devices/ios%3Atest-cast/swipt/frame`);
+    expect(iosOffRes.status).toBe(409);
+
+    expect((await fetch(`${baseUrl}/api/runs/missing-id`)).status).toBe(404);
+
+    const screenStateRes = await fetch(
+      `${baseUrl}/api/devices/android%3Arunner/scrcpy/screen-state`,
+    );
+    expect(screenStateRes.status).toBe(200);
+    expect(((await screenStateRes.json()) as { supported: boolean }).supported).toBe(false);
+
+    await fetch(`${baseUrl}/api/schedules`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: "manual-win",
+        label: "手工测试窗口",
+        enabled: true,
+        time: "08:00",
+        jitter: {
+          enabled: false,
+          mode: "off",
+          windowStart: "08:00",
+          windowEnd: "08:10",
+          offsetMin: 0,
+          offsetMax: 0,
+          granularity: "minute",
+          deviceStagger: false,
+          staggerSeconds: 0,
+        },
+        overlap: "skip",
+        catchup: false,
+        catchupWindowSeconds: 60,
+        taskTimeoutSeconds: 0,
+        retryLimit: 0,
+        retryDelaySeconds: 10,
+        steps: ["script:demo.checkin"],
+        devices: ["android:runner"],
+        taskKinds: [],
+      }),
+    });
+
+    const trigRes = await fetch(`${baseUrl}/api/schedules/manual-win/trigger`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dryRun: true }),
+    });
+    expect(trigRes.status).toBe(202);
+    const trigJson = (await trigRes.json()) as { item: { runId: string } };
+    await inst.context.runManager.waitForRun(trigJson.item.runId);
+
+    // 5. POST /api/patrols/reset & DELETE /api/logs & DELETE /api/runs
+    inst.context.patrolRepo.saveEntry({
+      deviceId: "android:runner",
+      activityId: "demo.patrol",
+      state: "blocked",
+      reason: "fail",
+      failStreak: 3,
+      dayKey: "2026-12-02",
+      nextRunAt: Date.now() + 60_000,
+    });
+    const resetRes = await fetch(`${baseUrl}/api/patrols/reset`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deviceId: "android:runner", activityId: "demo.patrol" }),
+    });
+    expect(resetRes.status).toBe(200);
+    expect(((await resetRes.json()) as { resetCount: number }).resetCount).toBe(1);
+    expect(inst.context.patrolRepo.getEntry("android:runner", "demo.patrol")?.failStreak).toBe(0);
+
+    const delLogsRes = await fetch(`${baseUrl}/api/logs?deviceId=android%3Arunner`, {
+      method: "DELETE",
+    });
+    expect(delLogsRes.status).toBe(200);
+    const delRunsRes = await fetch(`${baseUrl}/api/runs`, { method: "DELETE" });
+    expect(delRunsRes.status).toBe(200);
+    expect(((await delRunsRes.json()) as { deletedRuns: number }).deletedRuns).toBeGreaterThan(0);
+  });
+
+  it("defaults host to 127.0.0.1 and formats startup summary without clickable 0.0.0.0 URLs", async () => {
+    const prevHost = process.env.PILOT_HOST;
+    Reflect.deleteProperty(process.env, "PILOT_HOST");
+    try {
+      const inst = await startControlPlane({
+        dbPath: ":memory:",
+        assetsDir: resolveDefaultAssetsDir(),
+        port: 0,
+        enableBackgroundSchedulers: false,
+      });
+      instances.push(inst);
+      expect(inst.address.host).toBe("127.0.0.1");
+    } finally {
+      if (prevHost === undefined) {
+        Reflect.deleteProperty(process.env, "PILOT_HOST");
+      } else {
+        process.env.PILOT_HOST = prevHost;
+      }
+    }
+
+    const loopbackLines = formatStartupSummary("127.0.0.1", 8765, "/tmp/dist");
+    expect(loopbackLines).toEqual([
+      "[pilotlight] 控制面已启动: http://127.0.0.1:8765 (WebUI=/tmp/dist)",
+    ]);
+
+    const wildcardLines = formatStartupSummary("0.0.0.0", 8765, "/tmp/dist", ["192.168.0.10"]);
+    const joined = wildcardLines.join("\n");
+    expect(joined).not.toContain("http://0.0.0.0:8765");
+    expect(joined).toContain("http://127.0.0.1:8765");
+    expect(joined).toContain("http://192.168.0.10:8765");
+  });
+
+  it("inspects live UI hierarchy and optional screenshot via POST /api/devices/:id/inspect", async () => {
+    const fakeAdapter: DeviceAdapter = {
+      deviceId: "android:inspect-demo",
+      platform: "android",
+      transportAddr: "127.0.0.1:5555",
+      name: "Inspect Demo",
+      getDisplaySize: async () => ({ width: 1080, height: 2400 }),
+      currentApp: async () => "com.demo.app",
+      screenshot: async () => Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]),
+      dumpHierarchy: async () =>
+        `<hierarchy><node package="com.demo.app" text="立即签到" resource-id="com.demo.app:id/sign" class="android.widget.Button" content-desc="签到" clickable="true" bounds="[100,200][300,280]" /></hierarchy>`,
+      click: async () => {},
+      swipe: async () => {},
+      swipePoints: async () => {},
+      back: async () => {},
+      inputText: async () => {},
+      startApp: async () => {},
+      startUrl: async () => {},
+      pressKeyCode: async () => {},
+    };
+    const mockPlatform: PlatformAdapter = {
+      name: "mock-inspect",
+      platform: "android",
+      scanDevices: async () => [],
+      connect: async () => fakeAdapter,
+    };
+
+    const inst = await startControlPlane({
+      dbPath: ":memory:",
+      assetsDir: resolveDefaultAssetsDir(),
+      port: 0,
+      platformAdapter: mockPlatform,
+      enableBackgroundSchedulers: false,
+    });
+    instances.push(inst);
+
+    const baseUrl = `http://${inst.address.host}:${inst.address.port}`;
+    await fetch(`${baseUrl}/api/devices`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        deviceId: "android:inspect-demo",
+        name: "Inspect Demo",
+        platform: "android",
+        transportAddr: "127.0.0.1:5555",
+      }),
+    });
+
+    const res = await fetch(`${baseUrl}/api/devices/android%3Ainspect-demo/inspect`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source: "tree", includeScreenshot: true }),
+    });
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as {
+      ok: boolean;
+      source: string;
+      packageName: string;
+      nodeCount: number;
+      screenshotMime?: string;
+      screenshotBase64?: string;
+      nodes: Array<{
+        text: string;
+        center: { x: number; y: number };
+        resourceId?: string;
+        className?: string;
+        contentDesc?: string;
+        clickable?: boolean;
+      }>;
+    };
+    expect(data.ok).toBe(true);
+    expect(data.source).toBe("ui");
+    expect(data.packageName).toBe("com.demo.app");
+    expect(data.nodeCount).toBe(1);
+    expect(data.nodes[0]).toMatchObject({
+      text: "立即签到",
+      center: { x: 200, y: 240 },
+      resourceId: "com.demo.app:id/sign",
+      className: "android.widget.Button",
+      contentDesc: "签到",
+      clickable: true,
+    });
+    expect(data.screenshotMime).toBe("image/jpeg");
+    expect(data.screenshotBase64).toBeTruthy();
+  });
+
+  it("rejects empty patrol runs when no patrol scripts exist and auto-unlocks/locks iOS across runs", async () => {
+    let locked = true;
+    let unlockCalls = 0;
+    let lockCalls = 0;
+    const {
+      CompositePlatformAdapter,
+      SwiptIOSDevice,
+      decodeProtobufFields,
+      encodeStringField,
+      encodeVarint,
+      frameGrpcWeb,
+    } = await import("@pilot/device-gateway");
+
+    const grpcData = (payload: Uint8Array) => Buffer.from(frameGrpcWeb(payload));
+    const grpcTrailer = (status = 0) => {
+      const p = Buffer.from(`grpc-status: ${status}\r\n`, "utf8");
+      const h = Buffer.allocUnsafe(5);
+      h[0] = 0x80;
+      h.writeUInt32BE(p.byteLength, 1);
+      return Buffer.concat([h, p]);
+    };
+    const encodeVal = (v: unknown) => {
+      const inner = encodeStringField(1, JSON.stringify(v));
+      return Buffer.concat([encodeVarint((2 << 3) | 2), encodeVarint(inner.byteLength), inner]);
+    };
+    const encodeImg = (bytes: Uint8Array) =>
+      Buffer.concat([
+        encodeVarint((3 << 3) | 2),
+        encodeVarint(bytes.byteLength),
+        Buffer.from(bytes),
+      ]);
+    const pngStub = Buffer.from(
+      "89504e470d0a1a0a0000000d4948445200000492000009e40802000000",
+      "hex",
+    );
+
+    const swiptSrv = http.createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+      const body = Buffer.concat(chunks);
+      if (req.url === "/swipt.REPLService/Execute") {
+        const fields = decodeProtobufFields(body.subarray(5));
+        const code = Buffer.from(fields.find((f) => f.number === 1)?.raw ?? []).toString("utf8");
+        if (code.includes("device.unlock()")) {
+          unlockCalls += 1;
+          locked = false;
+          if (code.includes("show(img)")) {
+            res.end(
+              Buffer.concat([
+                grpcData(encodeImg(pngStub)),
+                grpcData(encodeVal({ ok: true })),
+                grpcTrailer(0),
+              ]),
+            );
+            return;
+          }
+          res.end(Buffer.concat([grpcData(encodeVal(null)), grpcTrailer(0)]));
+          return;
+        }
+        if (code.includes("show(img)")) {
+          res.end(
+            Buffer.concat([
+              grpcData(encodeImg(pngStub)),
+              grpcData(encodeVal({ ok: true })),
+              grpcTrailer(0),
+            ]),
+          );
+          return;
+        }
+        if (code.includes("input.pressPower()")) {
+          lockCalls += 1;
+          locked = true;
+          res.end(
+            Buffer.concat([grpcData(encodeVal({ state: "off", locked: true })), grpcTrailer(0)]),
+          );
+          return;
+        }
+        if (code.includes("device.displayState.get()")) {
+          res.end(
+            Buffer.concat([
+              grpcData(encodeVal({ state: locked ? "off" : "on", locked })),
+              grpcTrailer(0),
+            ]),
+          );
+          return;
+        }
+        if (code.includes("device.locked.get()")) {
+          res.end(Buffer.concat([grpcData(encodeVal(locked)), grpcTrailer(0)]));
+          return;
+        }
+        if (code.includes("device.info()")) {
+          res.end(
+            Buffer.concat([
+              grpcData(encodeVal({ width: 390, height: 844, scale: 3 })),
+              grpcTrailer(0),
+            ]),
+          );
+          return;
+        }
+        res.end(Buffer.concat([grpcData(encodeVal(null)), grpcTrailer(0)]));
+        return;
+      }
+      res.statusCode = 404;
+      res.end();
+    });
+    mockServers.push(swiptSrv);
+    await new Promise<void>((r) => swiptSrv.listen(0, "127.0.0.1", r));
+    const swiptPort = (swiptSrv.address() as AddressInfo).port;
+
+    const iosPlatform: PlatformAdapter = {
+      name: "mock-ios",
+      platform: "ios",
+      scanDevices: async () => [],
+      connect: async (deviceId, transportAddr) => new SwiptIOSDevice({ deviceId, transportAddr }),
+    };
+
+    const inst = await startControlPlane({
+      dbPath: ":memory:",
+      assetsDir: resolveDefaultAssetsDir(),
+      port: 0,
+      platformAdapter: new CompositePlatformAdapter({ ios: iosPlatform }),
+      enableBackgroundSchedulers: false,
+    });
+    instances.push(inst);
+    const baseUrl = `http://${inst.address.host}:${inst.address.port}`;
+
+    await fetch(`${baseUrl}/api/devices`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        deviceId: "ios:auto-lock-demo",
+        name: "Test iPhone",
+        platform: "ios",
+        transportAddr: `http://127.0.0.1:${swiptPort}`,
+      }),
+    });
+
+    // 1. 0 个脚本时调用 /api/runs/patrol 应明确拒绝而非启动空巡检
+    const emptyPatrol = await fetch(`${baseUrl}/api/runs/patrol`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deviceId: "ios:auto-lock-demo" }),
+    });
+    expect(emptyPatrol.status).toBe(400);
+
+    // 2. 手动 swipt/unlock 与 swipt/lock REST 接口可用
+    const unlockApi = await fetch(`${baseUrl}/api/devices/ios%3Aauto-lock-demo/swipt/unlock`, {
+      method: "POST",
+    });
+    expect(unlockApi.status).toBe(200);
+    expect((await unlockApi.json()) as { unlocked: boolean; wasLocked: boolean }).toMatchObject({
+      wasLocked: true,
+      unlocked: true,
+    });
+    const lockApi = await fetch(`${baseUrl}/api/devices/ios%3Aauto-lock-demo/swipt/lock`, {
+      method: "POST",
+    });
+    expect(lockApi.status).toBe(200);
+    expect(((await lockApi.json()) as { locked: boolean }).locked).toBe(true);
+
+    // 2.1 手动锁屏后 swipt/state 反映 manualLocked=true
+    const stateRes = await fetch(`${baseUrl}/api/devices/ios%3Aauto-lock-demo/swipt/state`);
+    expect(stateRes.status).toBe(200);
+    expect(
+      (await stateRes.json()) as { supported: boolean; isAwake: boolean; manualLocked: boolean },
+    ).toMatchObject({
+      supported: true,
+      isAwake: false,
+      manualLocked: true,
+    });
+
+    // 3. 注册脚本并连续跑两次：第一次缓存连接与第二次复用连接均应自动解锁并在结束时自动锁屏
+    await fetch(`${baseUrl}/api/scripts`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        scriptId: "ios.smoke",
+        name: "iOS 烟雾脚本",
+        version: "1.0.0",
+        platforms: ["ios"],
+        permissions: ["device.read"],
+        sourceCode:
+          'import { defineScript } from "@pilot/script-sdk"; export default defineScript({ async run(ctx) { return { status: "done", size: await ctx.device.size() }; } });',
+      }),
+    });
+
+    const unlockBeforeRuns = unlockCalls;
+    const lockBeforeRuns = lockCalls;
+    for (let i = 0; i < 2; i++) {
+      const r = await fetch(`${baseUrl}/api/scripts/ios.smoke/run`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceId: "ios:auto-lock-demo" }),
+      });
+      expect(r.status).toBe(202);
+      const { item } = (await r.json()) as { item: { runId: string } };
+      await inst.context.runManager.waitForRun(item.runId);
+    }
+    expect(unlockCalls - unlockBeforeRuns).toBe(2);
+    expect(lockCalls - lockBeforeRuns).toBe(2);
+
+    // 4. 设备正在投屏中时，任务结束不应自动锁屏
+    inst.context.markDeviceCastActivity("ios:auto-lock-demo");
+    const lockWhileCastingBefore = lockCalls;
+    const castRunRes = await fetch(`${baseUrl}/api/scripts/ios.smoke/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deviceId: "ios:auto-lock-demo" }),
+    });
+    expect(castRunRes.status).toBe(202);
+    const castRunData = (await castRunRes.json()) as { item: { runId: string } };
+    await inst.context.runManager.waitForRun(castRunData.item.runId);
+    expect(lockCalls).toBe(lockWhileCastingBefore);
+
+    // 5. 手动锁屏后，空闲投屏取帧不会自动唤醒；新任务接管仍会清除 manualLocked 并自动解锁
+    const relockApi = await fetch(`${baseUrl}/api/devices/ios%3Aauto-lock-demo/swipt/lock`, {
+      method: "POST",
+    });
+    expect(relockApi.status).toBe(200);
+    const unlockCountAfterManualLock = unlockCalls;
+    const frameWhileManualLocked = await fetch(
+      `${baseUrl}/api/devices/ios%3Aauto-lock-demo/swipt/frame`,
+    );
+    expect(frameWhileManualLocked.status).toBe(200);
+    expect(unlockCalls).toBe(unlockCountAfterManualLock);
+
+    const runAfterManualLock = await fetch(`${baseUrl}/api/scripts/ios.smoke/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deviceId: "ios:auto-lock-demo" }),
+    });
+    expect(runAfterManualLock.status).toBe(202);
+    const runAfterData = (await runAfterManualLock.json()) as { item: { runId: string } };
+    await inst.context.runManager.waitForRun(runAfterData.item.runId);
+    expect(unlockCalls).toBe(unlockCountAfterManualLock + 1);
+  });
+
+  it("SessionDeviceHandle recovers and retries once when device locks mid-run", async () => {
+    const { SessionDeviceHandle } = await import("../src/scripts/session-device-handle.js");
+    const { AutomationSession, HumanLike, RunControl, TraceLogger } = await import("@pilot/core");
+
+    let locked = false;
+    let clickAttempts = 0;
+    let unlockTriggered = 0;
+    const fakeDevice = {
+      name: "fake-dev",
+      deviceId: "dev:mid-lock",
+      transportAddr: "127.0.0.1:8000",
+      platform: "ios" as const,
+      getDisplaySize: async () => ({ width: 390, height: 844 }),
+      refreshDisplaySize: async () => ({ width: 390, height: 844 }),
+      screenshot: async () => new Uint8Array([1, 2, 3]),
+      dumpHierarchy: async () => "<hierarchy/>",
+      currentApp: async () => "com.example.app",
+      click: async () => {
+        clickAttempts += 1;
+        if (locked) {
+          throw new Error("device is locked");
+        }
+      },
+      swipe: async () => {},
+      swipePoints: async () => {},
+      back: async () => {},
+      startApp: async () => {},
+      startUrl: async () => {},
+      inputText: async () => {},
+      close: async () => {},
+    };
+    const session = new AutomationSession({
+      deviceId: fakeDevice.deviceId,
+      runId: "run-mid-lock",
+      device: fakeDevice,
+      screen: {
+        read: async () => ({
+          width: 390,
+          height: 844,
+          packageName: "com.example.app",
+          source: "tree",
+          capturedAt: Date.now(),
+          nodes: [],
+        }),
+      },
+      trace: new TraceLogger({ runId: "run-mid-lock", deviceId: fakeDevice.deviceId }),
+      control: new RunControl(),
+      humanLike: new HumanLike({ enabled: false }),
+      kv: {
+        get: async () => undefined,
+        set: async () => {},
+        delete: async () => {},
+      },
+    });
+    const handle = new SessionDeviceHandle(
+      session,
+      fakeDevice,
+      session.screen,
+      "Test Phone",
+      async (opts) => {
+        if (opts?.force && locked) {
+          unlockTriggered += 1;
+          locked = false;
+          return { wasLocked: true, unlocked: true };
+        }
+        return { wasLocked: false, unlocked: true };
+      },
+    );
+
+    // 模拟任务运行途中手机自动锁屏
+    locked = true;
+    await expect(handle.click(100, 200)).resolves.toBeUndefined();
+    expect(unlockTriggered).toBe(1);
+    expect(clickAttempts).toBe(2);
+  });
+});
+
+describe("@pilot/server error mapping & input hardening", () => {
+  async function boot(): Promise<{ baseUrl: string }> {
+    const mockPlatform: PlatformAdapter = {
+      name: "mock-android",
+      platform: "android",
+      scanDevices: async () => [],
+      connect: async () => {
+        throw new Error("not used");
+      },
+    };
+    const inst = await startControlPlane({
+      dbPath: ":memory:",
+      assetsDir: resolveDefaultAssetsDir(),
+      webDistDir: undefined,
+      host: "127.0.0.1",
+      port: 0,
+      platformAdapter: mockPlatform,
+      enableBackgroundSchedulers: false,
+    });
+    instances.push(inst);
+    return { baseUrl: `http://${inst.address.host}:${inst.address.port}` };
+  }
+
+  it("maps malformed URI path segments to 400 instead of 500", async () => {
+    const { baseUrl } = await boot();
+
+    const cases: Array<{ url: string; method: string }> = [
+      { url: `${baseUrl}/api/scripts/%`, method: "GET" },
+      { url: `${baseUrl}/api/devices/%/health`, method: "GET" },
+      { url: `${baseUrl}/api/runs/%`, method: "GET" },
+      { url: `${baseUrl}/api/market/sources/%`, method: "DELETE" },
+      { url: `${baseUrl}/api/auth/tokens/%`, method: "DELETE" },
+      { url: `${baseUrl}/api/notifications/rules/%`, method: "DELETE" },
+      { url: `${baseUrl}/api/notifications/channels/%`, method: "DELETE" },
+      { url: `${baseUrl}/api/schedules/%`, method: "DELETE" },
+      { url: `${baseUrl}/api/scripts/%/toggle`, method: "POST" },
+      { url: `${baseUrl}/api/devices/%/screenshot`, method: "GET" },
+    ];
+
+    for (const item of cases) {
+      const res = await fetch(item.url, { method: item.method });
+      expect(res.status, `${item.method} ${item.url}`).toBe(400);
+      const body = (await res.json()) as { error: string };
+      expect(body.error, `${item.method} ${item.url}`).toBe("VALIDATION_ERROR");
+    }
+  });
+
+  it("rejects wrong-typed request fields with 400 instead of 500", async () => {
+    const { baseUrl } = await boot();
+    const post = (path: string, payload: unknown) =>
+      fetch(`${baseUrl}${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+    // 之前这些输入会在路由里触发 TypeError（.trim / .map / 属性访问），被映射成 500
+    const cases: Array<{ path: string; payload: unknown; label: string }> = [
+      {
+        path: "/api/runs/start",
+        payload: { deviceId: "dev-x", steps: "abc" },
+        label: "steps 字符串",
+      },
+      {
+        path: "/api/runs/start",
+        payload: { deviceId: "dev-x", steps: { a: 1 } },
+        label: "steps 对象",
+      },
+      {
+        path: "/api/runs/start",
+        payload: { deviceId: "dev-x", steps: [{ activityId: 42 }] },
+        label: "activityId 数字",
+      },
+      { path: "/api/runs/start", payload: { deviceId: { a: 1 } }, label: "deviceId 对象" },
+      {
+        path: "/api/runs/script",
+        payload: { deviceId: "dev-x", scriptId: {} },
+        label: "scriptId 对象",
+      },
+      {
+        path: "/api/runs/patrol",
+        payload: { deviceId: "dev-x", activityIds: "abc" },
+        label: "activityIds 字符串",
+      },
+      {
+        path: "/api/devices",
+        payload: { deviceId: "dev-x", transportAddr: 123 },
+        label: "transportAddr 数字",
+      },
+    ];
+
+    for (const item of cases) {
+      const res = await post(item.path, item.payload);
+      expect(res.status, item.label).toBe(400);
+      const body = (await res.json()) as { error: string; message: string };
+      expect(body.error, item.label).toBe("VALIDATION_ERROR");
+      expect(body.message.length, item.label).toBeGreaterThan(0);
+    }
+  });
+
+  it("maps manifest and install failures to 4xx instead of 500", async () => {
+    const { baseUrl } = await boot();
+
+    const cases: Array<{
+      body: Record<string, unknown>;
+      expectStatus: number;
+      expectError: string;
+    }> = [
+      {
+        body: {
+          scriptId: "bad-perm",
+          name: "bad perm",
+          permissions: ["root.all"],
+          sourceCode: "export default {run(){}}",
+        },
+        expectStatus: 400,
+        expectError: "INVALID_MANIFEST",
+      },
+      {
+        body: {
+          scriptId: "Bad_ID!",
+          name: "bad id",
+          sourceCode: "export default {run(){}}",
+        },
+        expectStatus: 400,
+        expectError: "INVALID_MANIFEST",
+      },
+      {
+        body: {
+          scriptId: "bad-timeout",
+          name: "bad timeout",
+          timeoutMs: 1,
+          sourceCode: "export default {run(){}}",
+        },
+        expectStatus: 400,
+        expectError: "INVALID_MANIFEST",
+      },
+      {
+        body: {
+          scriptId: "bad-syntax",
+          name: "bad syntax",
+          sourceCode: "export default { run( { }",
+        },
+        expectStatus: 400,
+        expectError: "BUNDLE_FAILED",
+      },
+    ];
+
+    for (const item of cases) {
+      const res = await fetch(`${baseUrl}/api/scripts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(item.body),
+      });
+      expect(res.status, JSON.stringify(item.body.scriptId)).toBe(item.expectStatus);
+      const body = (await res.json()) as { error: string; message: string };
+      expect(body.error, JSON.stringify(item.body.scriptId)).toBe(item.expectError);
+      expect(body.message.length).toBeGreaterThan(0);
+    }
+
+    // 损坏的 ZIP 上传
+    const zipRes = await fetch(`${baseUrl}/api/scripts/install-zip`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: Buffer.from("not-a-zip"),
+    });
+    expect(zipRes.status).toBe(400);
+    expect(((await zipRes.json()) as { error: string }).error).not.toBe("INTERNAL_ERROR");
+  });
+
+  it("rejects invalid config values with 400 and keeps the previous config", async () => {
+    const { baseUrl } = await boot();
+
+    const bad = await fetch(`${baseUrl}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        scriptGateway: { maxCallsPerSecond: "abc", maxCallsTotal: "abc", maxLogEntries: "abc" },
+        ocr: { jpegQuality: "not-a-number" },
+        scrcpy: { maxSize: -1 },
+        console: { port: 99_999, allowedHosts: "not-an-array" },
+      }),
+    });
+    expect(bad.status).toBe(400);
+    const badBody = (await bad.json()) as { error: string; message: string };
+    expect(badBody.error).toBe("VALIDATION_ERROR");
+    expect(badBody.message).toMatch(/^配置字段 /);
+
+    // 单独校验 scriptGateway 的非法数值也会被拒绝
+    const gwBad = await fetch(`${baseUrl}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scriptGateway: { maxCallsPerSecond: "abc" } }),
+    });
+    expect(gwBad.status).toBe(400);
+    expect(((await gwBad.json()) as { message: string }).message).toContain(
+      "scriptGateway.maxCallsPerSecond",
+    );
+
+    // 配置未被污染
+    const cfg = (await (await fetch(`${baseUrl}/api/config`)).json()) as {
+      scriptGateway: { maxCallsPerSecond: number; maxCallsTotal: number; maxLogEntries: number };
+      ocr: { jpegQuality: number };
+      scrcpy: { maxSize: number };
+    };
+    expect(cfg.scriptGateway).toEqual({
+      maxCallsPerSecond: 120,
+      maxCallsTotal: 5000,
+      maxLogEntries: 5000,
+    });
+    expect(cfg.ocr.jpegQuality).toBe(80);
+    expect(cfg.scrcpy.maxSize).toBe(960);
+
+    // 切到 OCR API 但没有服务地址：直接拒绝，避免保存出跑不通的配置
+    const apiNoUrl = await fetch(`${baseUrl}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ocr: { mode: "api" } }),
+    });
+    expect(apiNoUrl.status).toBe(400);
+    expect(((await apiNoUrl.json()) as { message: string }).message).toContain("ocr.api.url");
+
+    // 合法值仍可写入
+    const ok = await fetch(`${baseUrl}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scriptGateway: { maxCallsPerSecond: 60 } }),
+    });
+    expect(ok.status).toBe(200);
+    expect(
+      ((await ok.json()) as { scriptGateway: { maxCallsPerSecond: number } }).scriptGateway
+        .maxCallsPerSecond,
+    ).toBe(60);
+
+    // OCR 凭据只写不回显：返回体只有 hasApiKey，且不包含明文
+    const withSecret = await fetch(`${baseUrl}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ocr: {
+          mode: "api",
+          provider: "custom",
+          platform: { android: "api" },
+          api: {
+            url: "http://127.0.0.1:9/ocr",
+            headers: { "X-Api-Key": "header-value" },
+            apiKey: "super-secret-key",
+          },
+        },
+      }),
+    });
+    expect(withSecret.status).toBe(200);
+    const secretView = (await withSecret.json()) as {
+      ocr: { mode: string; platform: { android: string }; api: Record<string, unknown> };
+    };
+    expect(secretView.ocr.mode).toBe("api");
+    expect(secretView.ocr.platform.android).toBe("api");
+    expect(secretView.ocr.api.hasApiKey).toBe(true);
+    expect(secretView.ocr.api.apiKey).toBeUndefined();
+    expect(JSON.stringify(secretView)).not.toContain("super-secret-key");
+
+    // 留在内存中的真实凭据仍可被内部读取
+    const storedCfg = instances.at(-1)?.context.configRepo.getConfig();
+    expect(storedCfg?.ocr.api.apiKey).toBe("super-secret-key");
+  });
+
+  it("returns 413 when the request body exceeds the limit", async () => {
+    const { baseUrl } = await boot();
+    const res = await fetch(`${baseUrl}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ patrol: { enabled: true }, pad: "x".repeat(1_200_000) }),
+    });
+    expect(res.status).toBe(413);
+    expect(((await res.json()) as { error: string }).error).toBe("PAYLOAD_TOO_LARGE");
+  });
+
+  it("requires an explicit URL and a real screenshot for the OCR connection test", async () => {
+    const { baseUrl } = await boot();
+
+    const missingUrl = await fetch(`${baseUrl}/api/ocr/test`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(missingUrl.status).toBe(400);
+    expect(((await missingUrl.json()) as { message: string }).message).toContain("OCR 服务地址");
+
+    const missingImage = await fetch(`${baseUrl}/api/ocr/test`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: "http://127.0.0.1:9/ocr" }),
+    });
+    expect(missingImage.status).toBe(400);
+    expect(((await missingImage.json()) as { message: string }).message).toContain("截图");
+  });
+});
+
+describe("@pilot/server script lifecycle consistency", () => {
+  async function boot(
+    runtimeDir: string,
+  ): Promise<{ baseUrl: string; inst: ControlPlaneInstance }> {
+    const mockPlatform: PlatformAdapter = {
+      name: "mock-android",
+      platform: "android",
+      scanDevices: async () => [],
+      connect: async () => {
+        throw new Error("not used");
+      },
+    };
+    const inst = await startControlPlane({
+      dbPath: ":memory:",
+      runtimeDir,
+      assetsDir: resolveDefaultAssetsDir(),
+      webDistDir: undefined,
+      host: "127.0.0.1",
+      port: 0,
+      platformAdapter: mockPlatform,
+      enableBackgroundSchedulers: false,
+    });
+    instances.push(inst);
+    return { baseUrl: `http://${inst.address.host}:${inst.address.port}`, inst };
+  }
+
+  async function saveScript(baseUrl: string, input: Record<string, unknown>): Promise<void> {
+    const res = await fetch(`${baseUrl}/api/scripts`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    expect(res.status, JSON.stringify(input.scriptId)).toBe(200);
+  }
+
+  it("removes installed version directories and active.json when a script is deleted", async () => {
+    const runtimeDir = mkdtempSync(path.join(os.tmpdir(), "pilotlight-lifecycle-"));
+    tempDirs.push(runtimeDir);
+    const { baseUrl } = await boot(runtimeDir);
+
+    await saveScript(baseUrl, {
+      scriptId: "leak-demo",
+      name: "leak",
+      version: "1.0.0",
+      sourceCode: 'export default {run(){return "v1"}}',
+    });
+    await saveScript(baseUrl, {
+      scriptId: "leak-demo",
+      name: "leak",
+      version: "2.0.0",
+      sourceCode: 'export default {run(){return "v2"}}',
+    });
+
+    const scriptRoot = path.join(runtimeDir, "scripts", "leak-demo");
+    expect(existsSync(scriptRoot)).toBe(true);
+    expect(existsSync(path.join(scriptRoot, "1.0.0", "bundle.mjs"))).toBe(true);
+    expect(existsSync(path.join(scriptRoot, "2.0.0", "bundle.mjs"))).toBe(true);
+    expect(existsSync(path.join(scriptRoot, "active.json"))).toBe(true);
+
+    const del = await fetch(`${baseUrl}/api/scripts/leak-demo`, { method: "DELETE" });
+    expect(del.status).toBe(200);
+    const delBody = (await del.json()) as { deleted: boolean; removedVersions: string[] };
+    expect(delBody.deleted).toBe(true);
+    expect(delBody.removedVersions.sort()).toEqual(["1.0.0", "2.0.0"]);
+
+    // 磁盘上不应再有任何残留
+    expect(existsSync(scriptRoot)).toBe(false);
+    expect(existsSync(path.join(runtimeDir, "scripts", "scripts", "leak-demo"))).toBe(false);
+
+    // API 侧也已删除
+    expect((await fetch(`${baseUrl}/api/scripts/leak-demo`)).status).toBe(404);
+  });
+
+  it("rebuilds sourceCode and manifest from the rolled-back version", async () => {
+    const runtimeDir = mkdtempSync(path.join(os.tmpdir(), "pilotlight-rollback-"));
+    tempDirs.push(runtimeDir);
+    const { baseUrl } = await boot(runtimeDir);
+
+    await saveScript(baseUrl, {
+      scriptId: "rb-demo",
+      name: "rb",
+      version: "1.0.0",
+      description: "v1-desc",
+      permissions: ["device.read"],
+      sourceCode: 'export default {run(){return "V1"}}',
+    });
+    await saveScript(baseUrl, {
+      scriptId: "rb-demo",
+      name: "rb",
+      version: "2.0.0",
+      description: "v2-desc",
+      permissions: ["device.read", "device.shell"],
+      sourceCode: 'export default {run(){return "V2"}}',
+    });
+
+    const rb = await fetch(`${baseUrl}/api/scripts/rb-demo/rollback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetVersion: "1.0.0" }),
+    });
+    expect(rb.status).toBe(200);
+
+    const detail = (await (await fetch(`${baseUrl}/api/scripts/rb-demo`)).json()) as {
+      item: {
+        version: string;
+        sourceCode: string;
+        manifest: { permissions: string[]; description?: string; version: string };
+        permissions?: string[];
+      };
+      versions: Array<{ version: string; isActive: boolean }>;
+    };
+
+    expect(detail.item.version).toBe("1.0.0");
+    expect(detail.item.manifest.version).toBe("1.0.0");
+    expect(detail.item.manifest.permissions).toEqual(["device.read"]);
+    // 关键：源码与描述必须回到 1.0.0，而不是停留在 2.0.0
+    expect(detail.item.sourceCode).toContain('"V1"');
+    expect(detail.item.sourceCode).not.toContain('"V2"');
+    expect(detail.item.manifest.description).toBe("v1-desc");
+    expect(detail.versions.find((v) => v.isActive)?.version).toBe("1.0.0");
+  });
+
+  it("only returns runs belonging to the requested script", async () => {
+    const runtimeDir = mkdtempSync(path.join(os.tmpdir(), "pilotlight-runs-"));
+    tempDirs.push(runtimeDir);
+    const { baseUrl, inst } = await boot(runtimeDir);
+
+    await saveScript(baseUrl, {
+      scriptId: "script-a",
+      name: "A",
+      version: "1.0.0",
+      sourceCode: 'export default {run(){return "a"}}',
+    });
+    await saveScript(baseUrl, {
+      scriptId: "script-b",
+      name: "B",
+      version: "1.0.0",
+      sourceCode: 'export default {run(){return "b"}}',
+    });
+
+    // 直接写入运行记录，模拟两个脚本各自跑过
+    inst.context.runRepo.createRun({
+      runId: "run-a",
+      deviceId: "dev-1",
+      runKind: "script",
+      label: "A",
+      scriptId: "script-a",
+      entryId: "daily",
+    });
+    inst.context.runRepo.createRun({
+      runId: "run-b",
+      deviceId: "dev-1",
+      runKind: "script",
+      label: "B",
+      scriptId: "script-b",
+    });
+    inst.context.runRepo.createRun({
+      runId: "run-mixed",
+      deviceId: "dev-1",
+      runKind: "queue",
+      label: "跨脚本队列",
+    });
+
+    const detailA = (await (await fetch(`${baseUrl}/api/scripts/script-a`)).json()) as {
+      runs: Array<{ runId: string }>;
+    };
+    expect(detailA.runs.map((r) => r.runId)).toEqual(["run-a"]);
+
+    const detailB = (await (await fetch(`${baseUrl}/api/scripts/script-b`)).json()) as {
+      runs: Array<{ runId: string }>;
+    };
+    expect(detailB.runs.map((r) => r.runId)).toEqual(["run-b"]);
+  });
+});
+
+describe("@pilot/server history retention", () => {
+  it("prunes runs beyond the retention limit and cascades their log events", async () => {
+    const inst = await startControlPlane({
+      dbPath: ":memory:",
+      assetsDir: resolveDefaultAssetsDir(),
+      host: "127.0.0.1",
+      port: 0,
+      platformAdapter: {
+        name: "mock-android",
+        platform: "android",
+        scanDevices: async () => [],
+        connect: async () => {
+          throw new Error("not used");
+        },
+      } as PlatformAdapter,
+      enableBackgroundSchedulers: false,
+    });
+    instances.push(inst);
+
+    const { runRepo } = inst.context;
+    for (let i = 0; i < 5; i += 1) {
+      const runId = `run-prune-${i}`;
+      runRepo.createRun({
+        runId,
+        deviceId: "dev-1",
+        runKind: "script",
+        label: `r${i}`,
+        startedAt: 1_000 + i,
+      });
+      runRepo.finishRun(runId, "success", {});
+      runRepo.appendEvent({
+        runId,
+        deviceId: "dev-1",
+        ts: 1_000 + i,
+        level: "info",
+        phase: "finish",
+        line: `line-${i}`,
+      });
+    }
+
+    const daemon = new SchedulerDaemon({
+      deviceRepo: inst.context.deviceRepo,
+      leaseRepo: inst.context.leaseRepo,
+      scheduleRepo: inst.context.scheduleRepo,
+      patrolRepo: inst.context.patrolRepo,
+      runRepo,
+      configRepo: inst.context.configRepo,
+      runManager: inst.context.runManager,
+      maxRunsKept: 2,
+    });
+
+    // 超出保留上限的 3 条被清理，关联 run_events 级联删除
+    expect(daemon.pruneHistory()).toBe(3);
+    expect(runRepo.listRuns({ limit: 10 })).toHaveLength(2);
+    const evtCount = inst.context.db.raw
+      .prepare("SELECT COUNT(*) AS c FROM run_events")
+      .get() as unknown as { c: number };
+    expect(Number(evtCount.c)).toBe(2);
+
+    // 幂等：再次清理不会误删剩余记录
+    expect(daemon.pruneHistory()).toBe(0);
+    expect(runRepo.listRuns({ limit: 10 })).toHaveLength(2);
+  });
+});
+
+describe("@pilot/server admin login & session auth", () => {
+  function extractSessionCookie(res: Response): string {
+    const raw = res.headers.get("set-cookie") ?? "";
+    const match = raw.match(/pilot_session=[^;]+/);
+    return match ? match[0] : "";
+  }
+
+  it("enforces setup -> cookie session -> password rotation -> logout -> rate limit & dual-track token", async () => {
+    const inst = await startControlPlane({
+      dbPath: ":memory:",
+      assetsDir: resolveDefaultAssetsDir(),
+      host: "127.0.0.1",
+      port: 0,
+      requireAuth: true,
+      enableBackgroundSchedulers: false,
+    });
+    instances.push(inst);
+
+    const baseUrl = `http://${inst.address.host}:${inst.address.port}`;
+
+    // 1. 首次部署 requireAuth=true 时，/api/auth/state 指示 needsSetup，业务 API 返回 401 SETUP_REQUIRED
+    const state0 = (await (await fetch(`${baseUrl}/api/auth/state`)).json()) as {
+      authRequired: boolean;
+      hasAdmin: boolean;
+      needsSetup: boolean;
+      authenticated: boolean;
+    };
+    expect(state0).toMatchObject({
+      authRequired: true,
+      hasAdmin: false,
+      needsSetup: true,
+      authenticated: false,
+    });
+
+    const blockedBeforeSetup = await fetch(`${baseUrl}/api/status`);
+    expect(blockedBeforeSetup.status).toBe(401);
+    expect(((await blockedBeforeSetup.json()) as { error: string }).error).toBe("SETUP_REQUIRED");
+
+    // 2. 初始化管理员，签发 HttpOnly Cookie
+    const setupRes = await fetch(`${baseUrl}/api/auth/setup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "admin", password: "initial-password-123" }),
+    });
+    expect(setupRes.status).toBe(200);
+    const setCookieHeader = setupRes.headers.get("set-cookie") ?? "";
+    expect(setCookieHeader).toContain("HttpOnly");
+    expect(setCookieHeader).toContain("SameSite=Lax");
+    const cookie1 = extractSessionCookie(setupRes);
+    expect(cookie1).toMatch(/^pilot_session=/);
+
+    // 重复初始化应被 409 拒绝
+    const dupSetup = await fetch(`${baseUrl}/api/auth/setup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "hacker", password: "password-456" }),
+    });
+    expect(dupSetup.status).toBe(409);
+
+    // 3. 带 Cookie 访问成功，不带 Cookie 返回 401
+    expect((await fetch(`${baseUrl}/api/status`, { headers: { Cookie: cookie1 } })).status).toBe(
+      200,
+    );
+    expect((await fetch(`${baseUrl}/api/status`)).status).toBe(401);
+
+    // 4. 双轨认证：创建 API Token 后，外部脚本可用 Bearer Token 访问
+    const tokRes = await fetch(`${baseUrl}/api/auth/tokens`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie1 },
+      body: JSON.stringify({ name: "ci-bot", role: "admin" }),
+    });
+    expect(tokRes.status).toBe(200);
+    const { token: bearerToken } = (await tokRes.json()) as { token: string };
+    expect(
+      (
+        await fetch(`${baseUrl}/api/status`, {
+          headers: { Authorization: `Bearer ${bearerToken}` },
+        })
+      ).status,
+    ).toBe(200);
+
+    // 5. 修改密码：旧 Cookie 立即失效，新 Cookie 生效
+    const pwdRes = await fetch(`${baseUrl}/api/auth/password`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie1 },
+      body: JSON.stringify({
+        currentPassword: "initial-password-123",
+        newPassword: "rotated-password-999",
+      }),
+    });
+    expect(pwdRes.status).toBe(200);
+    const cookie2 = extractSessionCookie(pwdRes);
+    expect(cookie2).toMatch(/^pilot_session=/);
+    expect(cookie2).not.toBe(cookie1);
+
+    expect((await fetch(`${baseUrl}/api/status`, { headers: { Cookie: cookie1 } })).status).toBe(
+      401,
+    );
+    expect((await fetch(`${baseUrl}/api/status`, { headers: { Cookie: cookie2 } })).status).toBe(
+      200,
+    );
+
+    // 6. 退出登录：Cookie 失效
+    const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, {
+      method: "POST",
+      headers: { Cookie: cookie2 },
+    });
+    expect(logoutRes.status).toBe(200);
+    expect((await fetch(`${baseUrl}/api/status`, { headers: { Cookie: cookie2 } })).status).toBe(
+      401,
+    );
+
+    // 7. 新密码可重新登录
+    const loginOk = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "admin", password: "rotated-password-999" }),
+    });
+    expect(loginOk.status).toBe(200);
+    const cookie3 = extractSessionCookie(loginOk);
+    expect((await fetch(`${baseUrl}/api/status`, { headers: { Cookie: cookie3 } })).status).toBe(
+      200,
+    );
+
+    // 8. 连续错误密码提示剩余次数，第 5 次机会用完立即触发限流 (429) 并返回重置时间
+    for (let i = 0; i < 4; i += 1) {
+      const bad = await fetch(`${baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: "admin", password: `wrong-pass-${i}` }),
+      });
+      expect(bad.status).toBe(401);
+      const body = (await bad.json()) as {
+        message: string;
+        remainingAttempts: number;
+      };
+      expect(body.remainingAttempts).toBe(4 - i);
+      if (body.remainingAttempts <= 2) {
+        expect(body.message).toContain(`还剩 ${body.remainingAttempts} 次机会`);
+      } else {
+        expect(body.message).toBe("用户名或密码错误");
+      }
+    }
+    const fifthBad = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "admin", password: "wrong-pass-4" }),
+    });
+    expect(fifthBad.status).toBe(429);
+    const fifthBody = (await fifthBad.json()) as {
+      error: string;
+      remainingAttempts: number;
+      resetAt: number;
+      retryAfterSec: number;
+      message: string;
+    };
+    expect(fifthBody.error).toBe("TOO_MANY_REQUESTS");
+    expect(fifthBody.remainingAttempts).toBe(0);
+    expect(fifthBody.resetAt).toBeGreaterThan(Date.now());
+    expect(fifthBody.retryAfterSec).toBeGreaterThan(0);
+    expect(fifthBody.message).toContain("重置");
+
+    const rateLimited = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "admin", password: "rotated-password-999" }),
+    });
+    expect(rateLimited.status).toBe(429);
+  });
+
+  it("blocks cross-origin cookie writes (CSRF), resets schedule nextFireAt on edit, and cleans up device bindings on delete", async () => {
+    const inst = await startControlPlane({
+      dbPath: ":memory:",
+      assetsDir: resolveDefaultAssetsDir(),
+      host: "127.0.0.1",
+      port: 0,
+      requireAuth: true,
+      enableBackgroundSchedulers: false,
+    });
+    instances.push(inst);
+
+    const baseUrl = `http://${inst.address.host}:${inst.address.port}`;
+    const setupRes = await fetch(`${baseUrl}/api/auth/setup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "admin", password: "csrf-test-password-123" }),
+    });
+    expect(setupRes.status).toBe(200);
+    const cookie = extractSessionCookie(setupRes);
+    expect(cookie).toContain("pilot_session=");
+
+    // Register a device
+    const devRes = await fetch(`${baseUrl}/api/devices`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: cookie,
+        Origin: baseUrl,
+      },
+      body: JSON.stringify({
+        deviceId: "dev-cleanup",
+        name: "Cleanup Device",
+        platform: "android",
+        transportAddr: "127.0.0.1:5555",
+        enabled: true,
+      }),
+    });
+    expect(devRes.status).toBe(200);
+
+    // 1. Cross-origin cookie write must be rejected with 401
+    const csrfBlocked = await fetch(`${baseUrl}/api/schedules`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: cookie,
+        Origin: "https://evil.example.com",
+      },
+      body: JSON.stringify({
+        id: "win-csrf",
+        label: "CSRF Test",
+        enabled: true,
+        time: "09:00",
+        steps: [],
+        devices: ["dev-cleanup"],
+      }),
+    });
+    expect(csrfBlocked.status).toBe(401);
+
+    // 2. Same-origin schedule creation & time edit resets nextFireAt
+    const createWin = await fetch(`${baseUrl}/api/schedules`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: cookie,
+        Origin: baseUrl,
+      },
+      body: JSON.stringify({
+        id: "win-reset",
+        label: "Reset Test",
+        enabled: true,
+        time: "09:00",
+        jitter: {
+          enabled: false,
+          mode: "off",
+          windowStart: "09:00",
+          windowEnd: "09:00",
+          offsetMin: 0,
+          offsetMax: 0,
+          granularity: "second",
+          deviceStagger: false,
+          staggerSeconds: 0,
+        },
+        overlap: "skip",
+        catchup: true,
+        catchupWindowSeconds: 1800,
+        taskTimeoutSeconds: 0,
+        retryLimit: 0,
+        retryDelaySeconds: 30,
+        steps: ["script:demo.pkg"],
+        devices: ["dev-cleanup"],
+        taskKinds: [],
+      }),
+    });
+    expect(createWin.status).toBe(200);
+
+    // Seed schedule state & patrol state & script_target_devices for dev-cleanup
+    inst.context.scheduleRepo.saveState({
+      windowId: "win-reset",
+      deviceId: "dev-cleanup",
+      nextFireAt: Date.now() + 3_600_000,
+      history: [],
+    });
+    inst.context.patrolRepo.saveEntry({
+      deviceId: "dev-cleanup",
+      activityId: "script:demo.pkg",
+      state: "cooldown",
+      reason: "cooling",
+      nextRunAt: Date.now() + 60_000,
+      consecutiveFailures: 0,
+      updatedAt: Date.now(),
+    });
+    inst.context.kvRepo.set("script_target_devices", "demo.pkg", ["dev-cleanup", "dev-other"]);
+
+    // Edit time from 09:00 -> 10:30: nextFireAt must be reset to 0
+    const editWin = await fetch(`${baseUrl}/api/schedules`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: cookie,
+        Origin: baseUrl,
+      },
+      body: JSON.stringify({
+        id: "win-reset",
+        label: "Reset Test",
+        enabled: true,
+        time: "10:30",
+        jitter: {
+          enabled: false,
+          mode: "off",
+          windowStart: "10:30",
+          windowEnd: "10:30",
+          offsetMin: 0,
+          offsetMax: 0,
+          granularity: "second",
+          deviceStagger: false,
+          staggerSeconds: 0,
+        },
+        overlap: "skip",
+        catchup: true,
+        catchupWindowSeconds: 1800,
+        taskTimeoutSeconds: 0,
+        retryLimit: 0,
+        retryDelaySeconds: 30,
+        steps: ["script:demo.pkg"],
+        devices: ["dev-cleanup"],
+        taskKinds: [],
+      }),
+    });
+    expect(editWin.status).toBe(200);
+    expect(
+      inst.context.scheduleRepo.getState("win-reset", "dev-cleanup")?.nextFireAt,
+    ).toBeUndefined();
+
+    // 3. DELETE /api/devices/:id cleans up patrol_states, schedule_states, and script_target_devices
+    const delRes = await fetch(`${baseUrl}/api/devices/dev-cleanup`, {
+      method: "DELETE",
+      headers: { Cookie: cookie, Origin: baseUrl },
+    });
+    expect(delRes.status).toBe(200);
+    expect(inst.context.patrolRepo.getEntry("dev-cleanup", "script:demo.pkg")).toBeUndefined();
+    expect(inst.context.scheduleRepo.getState("win-reset", "dev-cleanup")).toBeUndefined();
+    expect(inst.context.kvRepo.get<string[]>("script_target_devices", "demo.pkg")).toEqual([
+      "dev-other",
+    ]);
+  });
+});

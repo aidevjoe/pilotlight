@@ -1,0 +1,463 @@
+import http from "node:http";
+import net from "node:net";
+import type { AddressInfo } from "node:net";
+import type { ScrcpyClientCallbacks } from "@pilot/device-gateway";
+import { afterEach, describe, expect, it } from "vitest";
+import { WebSocket } from "ws";
+import {
+  type ControlPlaneInstance,
+  FRAME_TYPE_CONFIG,
+  FRAME_TYPE_DELTA,
+  FRAME_TYPE_KEY,
+  ScrcpyPolicyController,
+  type StreamableScrcpyClient,
+  startControlPlane,
+} from "../src/index.js";
+import { DeviceStreamChannel } from "../src/realtime/ws-scrcpy.js";
+
+const instances: ControlPlaneInstance[] = [];
+
+afterEach(async () => {
+  while (instances.length > 0) {
+    const inst = instances.pop();
+    if (inst) {
+      await inst.close();
+    }
+  }
+});
+
+describe("@pilot/server P3 realtime (Policy, WS Scrcpy, SSE)", () => {
+  it("evaluates ScrcpyPolicyController transitions across modes, holds, upcoming tasks, and idle release", () => {
+    let nowMs = 1_000_000;
+    let viewerCount = 0;
+    let hasLease = false;
+    let connectCalls = 0;
+    let disconnectCalls = 0;
+    let scheduledAt = 1_000_000 + 600_000;
+
+    const policy = new ScrcpyPolicyController({
+      deviceId: "dev-1",
+      config: {
+        mode: "on_demand",
+        preconnectLeadSeconds: 180,
+        releaseIdleSeconds: 600,
+        policyIntervalSeconds: 2,
+        idleReleaseDelaySeconds: 30,
+        manualHoldTtlSeconds: 600,
+        deviceLeaseCountsAsHold: true,
+        maxSize: 960,
+        maxFps: 24,
+        videoBitRate: 2_000_000,
+        iFrameInterval: 4,
+        clipboardSync: true,
+        turnScreenOffOnConnect: true,
+        powerOffOnClose: true,
+        autoUnlock: true,
+        screenGuard: true,
+        screenGuardInterval: 5,
+        screenGuardHold: 30,
+      },
+      nowFn: () => nowMs,
+      getViewerCount: () => viewerCount,
+      hasActiveLease: () => hasLease,
+      getScheduledTimes: () => [{ source: "queue", id: "morning", atMs: scheduledAt }],
+      onConnect: () => {
+        connectCalls += 1;
+      },
+      onDisconnect: () => {
+        disconnectCalls += 1;
+      },
+    });
+
+    // Initially idle & far from scheduled task -> disconnected
+    expect(policy.evaluate(nowMs).wantConnect).toBe(false);
+    expect(connectCalls).toBe(0);
+
+    // Upcoming task within preconnectLeadSeconds (180s) -> connects
+    nowMs = scheduledAt - 120_000;
+    expect(policy.evaluate(nowMs).wantConnect).toBe(true);
+    expect(connectCalls).toBe(1);
+
+    // Move task away, idle release delay (30s) keeps connection alive initially
+    scheduledAt = nowMs + 1_000_000;
+    expect(policy.evaluate(nowMs).wantConnect).toBe(true);
+    nowMs += 31_000;
+    expect(policy.evaluate(nowMs).wantConnect).toBe(false);
+    expect(disconnectCalls).toBe(1);
+
+    // Viewer opens WS -> connects, manual hold -> stays connected after viewer leaves
+    viewerCount = 1;
+    expect(policy.evaluate(nowMs).wantConnect).toBe(true);
+    policy.acquireManualHold(60);
+    viewerCount = 0;
+    expect(policy.evaluate(nowMs).wantConnect).toBe(true);
+
+    // Release hold + lease false + off mode -> disconnects
+    policy.releaseManualHold();
+    hasLease = false;
+    expect(policy.updateConfig({ mode: "off" }).wantConnect).toBe(false);
+  });
+
+  it("bridges WS Scrcpy video frames and bidirectional control/clipboard commands", async () => {
+    let savedCallbacks: ScrcpyClientCallbacks | undefined;
+    const recordedActions: string[] = [];
+
+    const inst = await startControlPlane({
+      dbPath: ":memory:",
+      host: "127.0.0.1",
+      port: 0,
+      scrcpyClientFactory: (deviceId, callbacks) => {
+        savedCallbacks = callbacks;
+        const mockClient: StreamableScrcpyClient = {
+          deviceId,
+          running: true,
+          start: async () => {},
+          stop: async () => {
+            recordedActions.push("stop");
+          },
+          injectTouch: async (action, _ptr, x, y) => {
+            recordedActions.push(`touch:${action}:${x},${y}`);
+          },
+          injectScroll: async (x, y, hx, vy) => {
+            recordedActions.push(`scroll:${x},${y}:${hx},${vy}`);
+          },
+          injectKeycode: async (action, keycode) => {
+            recordedActions.push(`key:${action}:${keycode}`);
+          },
+          pressBack: async () => {
+            recordedActions.push("back");
+          },
+          pressHome: async () => {
+            recordedActions.push("home");
+          },
+          pressWakeup: async () => {
+            recordedActions.push("wakeup");
+          },
+          swipeUp: async () => {
+            recordedActions.push("swipeUp");
+          },
+          setDisplayPower: async (on) => {
+            recordedActions.push(`power:${on}`);
+          },
+          resetVideo: async () => {
+            recordedActions.push("reset_video");
+          },
+          setClipboard: async (text) => {
+            recordedActions.push(`clipboard:${text}`);
+            return 7n;
+          },
+          getClipboard: async () => {
+            recordedActions.push("clipboard_get");
+          },
+        };
+        return mockClient;
+      },
+    });
+    instances.push(inst);
+
+    const wsUrl = `ws://${inst.address.host}:${inst.address.port}/ws/scrcpy/dev-ws-1`;
+    const ws = new WebSocket(wsUrl);
+    const textMessages: Array<Record<string, unknown>> = [];
+    const binaryFrames: Buffer[] = [];
+
+    await new Promise<void>((resolve, reject) => {
+      ws.once("open", () => resolve());
+      ws.once("error", reject);
+      ws.on("message", (data, isBinary) => {
+        if (isBinary) {
+          binaryFrames.push(Buffer.from(data as Buffer));
+        } else {
+          textMessages.push(JSON.parse(data.toString()) as Record<string, unknown>);
+        }
+      });
+    });
+
+    // Wait briefly for ensureStarted to resolve and emit video/clipboard
+    await new Promise((r) => setTimeout(r, 30));
+
+    savedCallbacks?.onVideo?.({
+      payload: Uint8Array.from([0x00, 0x00, 0x01, 0x67]),
+      pts: 0n,
+      config: true,
+      keyFrame: false,
+      session: false,
+      width: 960,
+      height: 2133,
+    });
+    savedCallbacks?.onVideo?.({
+      payload: Uint8Array.from([0xaa, 0xbb]),
+      pts: 100n,
+      config: false,
+      keyFrame: true,
+      session: false,
+      width: 960,
+      height: 2133,
+    });
+    savedCallbacks?.onVideo?.({
+      payload: Uint8Array.from([0xcc]),
+      pts: 200n,
+      config: false,
+      keyFrame: false,
+      session: false,
+      width: 960,
+      height: 2133,
+    });
+    savedCallbacks?.onDeviceMessage?.({ type: "clipboard", text: "手机剪贴板" });
+
+    ws.send(JSON.stringify({ type: "touch", action: 0, x: 500, y: 1200 }));
+    ws.send(JSON.stringify({ type: "back" }));
+    ws.send(JSON.stringify({ type: "home" }));
+    ws.send(JSON.stringify({ type: "unlock" }));
+    ws.send(JSON.stringify({ type: "clipboard:set", text: "电脑文本", paste: true }));
+
+    await new Promise((r) => setTimeout(r, 380));
+
+    expect(binaryFrames.length).toBe(3);
+    expect(binaryFrames[0]?.readUInt8(0)).toBe(FRAME_TYPE_CONFIG);
+    expect(binaryFrames[1]?.readUInt8(0)).toBe(FRAME_TYPE_KEY);
+    expect(binaryFrames[2]?.readUInt8(0)).toBe(FRAME_TYPE_DELTA);
+
+    expect(recordedActions).toContain("touch:0:500,1200");
+    expect(recordedActions).toContain("back");
+    expect(recordedActions).toContain("home");
+    expect(recordedActions).toContain("wakeup");
+    expect(recordedActions).toContain("swipeUp");
+    expect(recordedActions).toContain("clipboard:电脑文本");
+    expect(recordedActions).toContain("power:false");
+    expect(textMessages.some((m) => m.type === "screen_state" && m.screenOn === false)).toBe(true);
+    expect(textMessages.some((m) => m.type === "clipboard" && m.text === "手机剪贴板")).toBe(true);
+    expect(textMessages.some((m) => m.type === "clipboard_sent" && m.sequence === "7")).toBe(true);
+
+    // 注册设备后验证 HTTP 物理屏控制接口与配置热更新重连
+    const baseUrl = `http://${inst.address.host}:${inst.address.port}`;
+    await fetch(`${baseUrl}/api/devices`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        deviceId: "dev-ws-1",
+        name: "WS 测试机",
+        platform: "android",
+        transportAddr: "127.0.0.1:5555",
+      }),
+    });
+
+    const screenOnRes = await fetch(`${baseUrl}/api/devices/dev-ws-1/scrcpy/screen`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ on: true }),
+    });
+    expect(screenOnRes.status).toBe(200);
+    const screenOnJson = (await screenOnRes.json()) as { screenOn: boolean; manualOnUntil: number };
+    expect(screenOnJson.screenOn).toBe(true);
+    expect(screenOnJson.manualOnUntil).toBeGreaterThan(Date.now());
+    expect(recordedActions).toContain("power:true");
+
+    // 更新画质参数应触发正在运行的通道重连（调用旧 client.stop）
+    const putCfgRes = await fetch(`${baseUrl}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scrcpy: { maxFps: 15, maxSize: 720 } }),
+    });
+    expect(putCfgRes.status).toBe(200);
+    expect(recordedActions).toContain("stop");
+
+    ws.close();
+  });
+
+  it("streams real-time log events over SSE /api/events/stream", async () => {
+    const inst = await startControlPlane({
+      dbPath: ":memory:",
+      host: "127.0.0.1",
+      port: 0,
+    });
+    instances.push(inst);
+
+    const sseData = await new Promise<string>((resolve, reject) => {
+      const req = http.get(
+        `http://${inst.address.host}:${inst.address.port}/api/events/stream?deviceId=dev-sse`,
+        (res) => {
+          let collected = "";
+          res.on("data", (chunk: Buffer) => {
+            collected += chunk.toString("utf8");
+            if (collected.includes("connected")) {
+              inst.context.eventBus.emit("log", {
+                seq: 1,
+                ts: Date.now(),
+                deviceId: "dev-sse",
+                runId: "r-sse",
+                level: "decide",
+                phase: "decide",
+                line: "ℹ️ · 判定 SSE推送成功",
+              });
+            }
+            if (collected.includes("SSE推送成功")) {
+              req.destroy();
+              resolve(collected);
+            }
+          });
+        },
+      );
+      req.on("error", reject);
+    });
+
+    expect(sseData).toContain("event: connected");
+    expect(sseData).toContain("event: log");
+    expect(sseData).toContain("SSE推送成功");
+  });
+
+  it("enforces Bearer / query token authentication on WebSocket Scrcpy upgrades", async () => {
+    const inst = await startControlPlane({
+      dbPath: ":memory:",
+      host: "127.0.0.1",
+      port: 0,
+      scrcpyClientFactory: (deviceId, callbacks) => ({
+        deviceId,
+        running: true,
+        start: async () => {
+          callbacks.onVideoFrame?.({
+            deviceId,
+            frameType: "config",
+            pts: 0n,
+            data: new Uint8Array([0x00, 0x00, 0x00, 0x01, 0x67, 0x64, 0x00, 0x1f]),
+          });
+        },
+        stop: async () => {},
+        injectTouch: async () => {},
+        injectScroll: async () => {},
+        injectKeycode: async () => {},
+        pressBack: async () => {},
+        pressHome: async () => {},
+        pressWakeup: async () => {},
+        setDisplayPower: async () => {},
+        resetVideo: async () => {},
+        setClipboard: async () => 1n,
+        getClipboard: async () => {},
+      }),
+    });
+    instances.push(inst);
+
+    const created = inst.context.authTokenRepo.createToken({ name: "ws-test", role: "admin" });
+    const baseUrl = `http://${inst.address.host}:${inst.address.port}`;
+    await fetch(`${baseUrl}/api/devices`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${created.token}`,
+      },
+      body: JSON.stringify({
+        deviceId: "android:auth-ws",
+        name: "WS Auth Phone",
+        platform: "android",
+        transportAddr: "127.0.0.1:5555",
+      }),
+    });
+
+    const unauthWs = new WebSocket(
+      `ws://${inst.address.host}:${inst.address.port}/ws/scrcpy/android%3Aauth-ws`,
+    );
+    const unauthStatus = await new Promise<number>((resolve, reject) => {
+      unauthWs.once("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0));
+      unauthWs.once("open", () => reject(new Error("expected 401")));
+      unauthWs.once("error", () => {});
+    });
+    expect(unauthStatus).toBe(401);
+    unauthWs.close();
+
+    const authedWs = new WebSocket(
+      `ws://${inst.address.host}:${inst.address.port}/ws/scrcpy/android%3Aauth-ws?token=${encodeURIComponent(created.token)}`,
+    );
+    await new Promise<void>((resolve, reject) => {
+      authedWs.once("open", () => resolve());
+      authedWs.once("error", reject);
+    });
+    authedWs.close();
+  });
+
+  it("rejects malformed WebSocket upgrade paths without crashing the control plane", async () => {
+    const inst = await startControlPlane({
+      dbPath: ":memory:",
+      host: "127.0.0.1",
+      port: 0,
+      enableBackgroundSchedulers: false,
+    });
+    instances.push(inst);
+
+    const statusLine = await new Promise<string>((resolve, reject) => {
+      const socket = net.connect(inst.address.port, inst.address.host, () => {
+        socket.write(
+          `GET /ws/scrcpy/%ZZ HTTP/1.1\r\nHost: ${inst.address.host}:${inst.address.port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+        );
+      });
+      socket.once("data", (chunk: Buffer) => {
+        const line = chunk.toString("utf8").split("\r\n")[0] ?? "";
+        socket.destroy();
+        resolve(line);
+      });
+      socket.once("error", reject);
+    });
+
+    expect(statusLine).toContain("400 Bad Request");
+
+    const healthRes = await fetch(`http://${inst.address.host}:${inst.address.port}/healthz`);
+    expect(healthRes.status).toBe(200);
+    expect((await healthRes.json()) as { ok: boolean }).toMatchObject({ ok: true });
+  });
+
+  it("notifies the viewer-count policy when heartbeat evicts a dead subscriber", async () => {
+    const events: Array<{ deviceId: string; count: number }> = [];
+    let terminateCalls = 0;
+    const channel = new DeviceStreamChannel(
+      "dev-heartbeat",
+      (deviceId) =>
+        ({
+          deviceId,
+          running: true,
+          start: async () => {},
+          stop: async () => {},
+          resetVideo: async () => {},
+        }) as unknown as StreamableScrcpyClient,
+      (deviceId, count) => events.push({ deviceId, count }),
+    );
+
+    // 模拟「socket 已销毁、terminate() 不再触发 close 事件」的慢订阅者
+    let closeHandler: (() => void) | undefined;
+    const closeHandlerInvoked = false;
+    const fakeWs = {
+      readyState: 1,
+      send: () => {},
+      ping: () => {},
+      terminate: () => {
+        terminateCalls += 1;
+      },
+      on: (event: string, handler: () => void) => {
+        if (event === "close") {
+          closeHandler = handler;
+        }
+      },
+    } as unknown as WebSocket;
+
+    channel.addSubscriber(fakeWs);
+    expect(events).toEqual([{ deviceId: "dev-heartbeat", count: 1 }]);
+
+    // 第一次心跳：订阅者仍存活，仅置 alive=false 并 ping，不应触发策略回调
+    channel.heartbeat();
+    expect(events).toHaveLength(1);
+    expect(terminateCalls).toBe(0);
+
+    // 第二次心跳：未回 pong → 清理并显式通知策略（不能依赖 close 事件）
+    channel.heartbeat();
+    expect(terminateCalls).toBe(1);
+    expect(closeHandler).toBeTypeOf("function");
+    expect(closeHandlerInvoked).toBe(false);
+    expect(events).toEqual([
+      { deviceId: "dev-heartbeat", count: 1 },
+      { deviceId: "dev-heartbeat", count: 0 },
+    ]);
+
+    // 再次心跳：没有订阅者被清理，不应产生多余回调
+    channel.heartbeat();
+    expect(events).toHaveLength(2);
+
+    await channel.stop();
+  });
+});

@@ -1,0 +1,183 @@
+{
+  "id": "example.vision-test-suite",
+  "name": "视觉识别测试套件（模板匹配 + 端侧图标检测）",
+  "version": "1.0.0",
+  "entry": "index.ts",
+  "author": "pilotlight",
+  "description": "用于在真机上测试第一层模板匹配（pixel / mask / edge / 多尺度 / 彩色）与第二层端侧 ONNX 图标检测，所有测试条件均可直接在参数面板切换。",
+  "platforms": [
+    "android",
+    "ios"
+  ],
+  "triggerMode": "manual",
+  "tags": [
+    "视觉测试",
+    "模板匹配",
+    "ONNX"
+  ],
+  "permissions": [
+    "device.read",
+    "device.input"
+  ],
+  "entries": [
+    {
+      "id": "compare-template-modes",
+      "name": "模板匹配多模式对比（pixel / mask / edge）",
+      "exportName": "compareTemplateModes",
+      "description": "同屏对比 pixel、mask、edge 三种模式的匹配得分、命中坐标与耗时，快速判断半透明/动态背景图标的最佳模式。",
+      "params": {
+        "type": "object",
+        "properties": {
+          "templatePath": {
+            "type": "string",
+            "title": "模板相对路径",
+            "description": "包内模板路径（替换 ZIP 内 assets/close-btn.png 即可测试自己的图标）",
+            "default": "assets/close-btn.png"
+          },
+          "region": {
+            "type": "string",
+            "title": "搜索区域 ROI（x1,y1,x2,y2）",
+            "description": "0~1 归一化坐标，留空表示全屏搜索",
+            "default": "0.15,0.15,0.85,0.85"
+          },
+          "pixelThreshold": {
+            "type": "number",
+            "title": "pixel / mask 阈值",
+            "default": 0.78,
+            "minimum": 0.1,
+            "maximum": 1
+          },
+          "edgeThreshold": {
+            "type": "number",
+            "title": "edge 梯度模式阈值",
+            "default": 0.62,
+            "minimum": 0.1,
+            "maximum": 1
+          },
+          "templateBaseWidth": {
+            "type": "integer",
+            "title": "模板采集基准宽度（0 表示不缩放）",
+            "default": 0,
+            "minimum": 0
+          },
+          "multiScale": {
+            "type": "boolean",
+            "title": "开启多尺度搜索 [0.95, 1.0, 1.05]",
+            "default": true
+          },
+          "grayscale": {
+            "type": "boolean",
+            "title": "使用灰度匹配（关闭则按 RGB 彩色匹配）",
+            "default": true
+          },
+          "clickBest": {
+            "type": "boolean",
+            "title": "命中后自动点击最高分位置（安全起见默认关闭）",
+            "default": false
+          }
+        }
+      }
+    },
+    {
+      "id": "find-image-single",
+      "name": "单条件模板查找 / 轮询等待测试",
+      "exportName": "findImageSingle",
+      "description": "按指定单一模式与阈值执行 findImage / findAllImages / waitImage。",
+      "params": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "title": "调用接口",
+            "enum": [
+              "findImage",
+              "findAllImages",
+              "waitImage"
+            ],
+            "default": "findImage"
+          },
+          "templatePath": {
+            "type": "string",
+            "title": "模板相对路径",
+            "default": "assets/close-btn.png"
+          },
+          "mode": {
+            "type": "string",
+            "title": "匹配模式",
+            "enum": [
+              "auto",
+              "mask",
+              "edge",
+              "pixel"
+            ],
+            "default": "auto"
+          },
+          "threshold": {
+            "type": "number",
+            "title": "相似度阈值",
+            "default": 0.78,
+            "minimum": 0.1,
+            "maximum": 1
+          },
+          "region": {
+            "type": "string",
+            "title": "搜索区域 ROI（留空全屏）",
+            "default": ""
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "title": "waitImage 超时时间 (ms)",
+            "default": 5000,
+            "minimum": 500
+          },
+          "clickBest": {
+            "type": "boolean",
+            "title": "命中后自动点击",
+            "default": false
+          }
+        }
+      }
+    },
+    {
+      "id": "find-icon-onnx",
+      "name": "第二层端侧 ONNX 通用图标检测测试",
+      "exportName": "findIconOnnx",
+      "description": "测试宿主机本地 ONNX 模型（OmniParser + MobileCLIP），免截模板直接检测关闭、返回等通用图标。",
+      "params": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "title": "目标图标语义（留空则返回全部图标）",
+            "description": "如 close / back / search / play / mute / share",
+            "default": "close"
+          },
+          "threshold": {
+            "type": "number",
+            "title": "图标框检测置信度阈值",
+            "default": 0.4,
+            "minimum": 0.05,
+            "maximum": 1
+          },
+          "semanticThreshold": {
+            "type": "number",
+            "title": "MobileCLIP 语义相似度阈值",
+            "default": 0.22,
+            "minimum": 0.05,
+            "maximum": 1
+          },
+          "region": {
+            "type": "string",
+            "title": "搜索区域 ROI（建议指定以提升小图标召回率）",
+            "default": "0.1,0.1,0.9,0.85"
+          },
+          "clickBest": {
+            "type": "boolean",
+            "title": "命中后自动点击首个图标",
+            "default": false
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,1388 @@
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import {
+  BlockedAddressError,
+  CapabilityGateway,
+  FakeDeviceHandle,
+  type GuardedFetchPolicy,
+  InMemoryNotifyHandle,
+  InMemoryStoreHandle,
+  L2SubprocessDriver,
+  L3ContainerDriver,
+  ManifestValidationError,
+  ScriptInstallError,
+  ScriptInstaller,
+  ZipSecurityError,
+  createZipBuffer,
+  isBlockedAddress,
+  packageTemplate,
+  parseManifest,
+  resolveScriptEntry,
+  safeExtractZip,
+} from "@pilot/script-runner";
+import type { ScriptManifest } from "@pilot/script-sdk";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+function makeTempDir(prefix: string): string {
+  return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+}
+
+async function installAndRun(
+  runtimeDir: string,
+  manifest: ScriptManifest,
+  entryCode: string,
+  opts: {
+    timeoutMs?: number;
+    memoryLimitMb?: number;
+    signal?: AbortSignal;
+    params?: Record<string, unknown>;
+    device?: FakeDeviceHandle;
+    store?: InMemoryStoreHandle;
+    notify?: InMemoryNotifyHandle;
+    httpPolicy?: GuardedFetchPolicy;
+  } = {},
+) {
+  const installer = new ScriptInstaller({ runtimeDir });
+  const zip = createZipBuffer([
+    { name: "manifest.json", content: JSON.stringify(manifest) },
+    { name: manifest.entry, content: entryCode },
+  ]);
+  const installed = await installer.installZip(zip);
+  const device = opts.device ?? new FakeDeviceHandle();
+  const gateway = new CapabilityGateway({
+    manifest: installed.manifest,
+    device,
+    store: opts.store,
+    notify: opts.notify,
+    signal: opts.signal,
+    httpPolicy: opts.httpPolicy,
+  });
+  const driver = new L2SubprocessDriver();
+  const result = await driver.run({
+    manifest: installed.manifest,
+    scriptDir: installed.installDir,
+    bundlePath: installed.bundlePath,
+    params: opts.params,
+    timeoutMs: opts.timeoutMs,
+    memoryLimitMb: opts.memoryLimitMb,
+    signal: opts.signal,
+    gateway,
+  });
+  return { result, device, gateway, installed };
+}
+
+describe("@pilot/script-runner security & sandbox", () => {
+  let tempDir: string;
+
+  beforeEach(() => {
+    tempDir = makeTempDir("pilot-runner-test-");
+  });
+
+  afterEach(() => {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it("1. kills infinite-loop scripts with SIGKILL on timeout", async () => {
+    const { result } = await installAndRun(
+      tempDir,
+      {
+        id: "evil-loop",
+        name: "Evil Loop",
+        version: "1.0.0",
+        entry: "index.ts",
+        permissions: [],
+      },
+      "export default { run() { while (true) {} } };",
+      { timeoutMs: 250 },
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.terminatedBy).toBe("timeout");
+    expect(result.errorCode).toBe("TIMEOUT");
+    expect(result.exitSignal).toBe("SIGKILL");
+  });
+
+  it("2. terminates scripts exceeding V8 heap limit (--max-old-space-size)", async () => {
+    const { result } = await installAndRun(
+      tempDir,
+      {
+        id: "evil-oom",
+        name: "Evil OOM",
+        version: "1.0.0",
+        entry: "index.ts",
+        permissions: [],
+      },
+      `export default {
+        run() {
+          const chunks = [];
+          while (true) {
+            chunks.push(new Array(65536).fill("x"));
+          }
+        }
+      };`,
+      { timeoutMs: 10_000, memoryLimitMb: 64 },
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.terminatedBy).toBe("oom");
+    expect(result.errorCode).toBe("OOM");
+  });
+
+  it("3. blocks reading host sensitive files like /etc/hosts via Node --permission", async () => {
+    const { result } = await installAndRun(
+      tempDir,
+      {
+        id: "evil-read-hosts",
+        name: "Evil Read Hosts",
+        version: "1.0.0",
+        entry: "index.ts",
+        permissions: [],
+      },
+      `import fs from "node:fs";
+      export default {
+        run() {
+          return fs.readFileSync("/etc/hosts", "utf8");
+        }
+      };`,
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.errorCode).toBe("ERR_ACCESS_DENIED");
+    expect(result.error).toMatch(/restricted|ERR_ACCESS_DENIED|allow-fs-read/i);
+  });
+
+  it("3b. blocks writing to filesystem via Node --permission", async () => {
+    const targetFile = path.join(tempDir, "pwned.txt");
+    const { result } = await installAndRun(
+      tempDir,
+      {
+        id: "evil-write",
+        name: "Evil Write",
+        version: "1.0.0",
+        entry: "index.ts",
+        permissions: [],
+      },
+      `import fs from "node:fs";
+      export default {
+        run() {
+          fs.writeFileSync(${JSON.stringify(targetFile)}, "pwned");
+        }
+      };`,
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.errorCode).toBe("ERR_ACCESS_DENIED");
+    expect(fs.existsSync(targetFile)).toBe(false);
+  });
+
+  it("4. blocks child_process / execSync via Node --permission", async () => {
+    const { result } = await installAndRun(
+      tempDir,
+      {
+        id: "evil-exec",
+        name: "Evil Exec",
+        version: "1.0.0",
+        entry: "index.ts",
+        permissions: [],
+      },
+      `import { execSync } from "node:child_process";
+      export default {
+        run() {
+          return execSync("id").toString();
+        }
+      };`,
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.errorCode).toBe("ERR_ACCESS_DENIED");
+    expect(result.error).toMatch(/allow-child-process|restricted/i);
+  });
+
+  it("5. rejects ctx.device.shell when manifest lacks device.shell permission", async () => {
+    const { result, device } = await installAndRun(
+      tempDir,
+      {
+        id: "evil-shell-rpc",
+        name: "Evil Shell RPC",
+        version: "1.0.0",
+        entry: "index.ts",
+        permissions: ["device.read"],
+      },
+      `import { defineScript } from "@pilot/script-sdk";
+      export default defineScript({
+        async run(ctx) {
+          return await ctx.device.shell("rm -rf /");
+        }
+      });`,
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.errorCode).toBe("PERMISSION_DENIED");
+    expect(result.error).toContain("device.shell");
+    expect(device.actions.some((a) => a.type === "shell")).toBe(false);
+  });
+
+  it("6. rejects zip-slip path traversal entries (../evil.js)", async () => {
+    const maliciousZip = createZipBuffer([
+      {
+        name: "manifest.json",
+        content: JSON.stringify({
+          id: "evil-zip",
+          name: "Evil Zip",
+          version: "1.0.0",
+          entry: "index.ts",
+          permissions: [],
+        }),
+      },
+      { name: "../evil.js", content: "console.log('escaped');" },
+    ]);
+
+    const installer = new ScriptInstaller({ runtimeDir: tempDir });
+    await expect(installer.installZip(maliciousZip)).rejects.toThrow(ZipSecurityError);
+
+    const extractDir = path.join(tempDir, "extract");
+    await expect(safeExtractZip(maliciousZip, extractDir)).rejects.toMatchObject({
+      code: "ZIP_SLIP",
+    });
+    expect(fs.existsSync(path.join(tempDir, "evil.js"))).toBe(false);
+  });
+
+  it("6b. rejects symlink entries inside zip", async () => {
+    const symlinkZip = createZipBuffer([
+      {
+        name: "link.txt",
+        content: "/etc/hosts",
+        mode: 0o120777,
+      },
+    ]);
+    const extractDir = path.join(tempDir, "sym");
+    await expect(safeExtractZip(symlinkZip, extractDir)).rejects.toMatchObject({
+      code: "ZIP_SYMLINK",
+    });
+  });
+
+  it("7. rejects zip bombs exceeding max file count or max uncompressed size", async () => {
+    const manyEntries = Array.from({ length: 105 }, (_, i) => ({
+      name: `file-${i}.txt`,
+      content: "a",
+    }));
+    const tooManyFilesZip = createZipBuffer(manyEntries);
+    await expect(
+      safeExtractZip(tooManyFilesZip, path.join(tempDir, "many"), { maxFiles: 100 }),
+    ).rejects.toMatchObject({ code: "ZIP_LIMIT_FILES" });
+
+    // Highly compressible payload (>10 MiB uncompressed, tiny compressed)
+    const bigPayload = Buffer.alloc(10 * 1024 * 1024 + 1024, 0x41);
+    const oversizedZip = createZipBuffer([{ name: "big.bin", content: bigPayload }]);
+    await expect(safeExtractZip(oversizedZip, path.join(tempDir, "big"))).rejects.toMatchObject({
+      code: "ZIP_LIMIT_BYTES",
+    });
+  });
+
+  it("8. aborts running script promptly when AbortController.abort() is called", async () => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new Error("user cancelled")), 150);
+
+    const started = Date.now();
+    const { result } = await installAndRun(
+      tempDir,
+      {
+        id: "slow-script",
+        name: "Slow Script",
+        version: "1.0.0",
+        entry: "index.ts",
+        permissions: ["device.read"],
+      },
+      `import { defineScript } from "@pilot/script-sdk";
+      export default defineScript({
+        async run(ctx) {
+          await ctx.sleep(30_000);
+          return "done";
+        }
+      });`,
+      { timeoutMs: 30_000, signal: controller.signal },
+    );
+    const elapsed = Date.now() - started;
+
+    expect(result.ok).toBe(false);
+    expect(result.terminatedBy).toBe("abort");
+    expect(result.errorCode).toBe("ABORTED");
+    expect(elapsed).toBeLessThan(3000);
+  });
+
+  it("runs all 4 built-in templates cleanly in L2SubprocessDriver and supports rollback", async () => {
+    const installer = new ScriptInstaller({ runtimeDir: tempDir });
+    const driver = new L2SubprocessDriver();
+
+    const templateCases: Array<{ id: string; params?: Record<string, unknown> }> = [
+      { id: "hello-device" },
+      { id: "ocr-find-and-tap", params: { targetText: "立即签到", timeoutMs: 200 } },
+      { id: "feed-browse-loop", params: { rounds: 2, minStayMs: 100, maxStayMs: 120 } },
+      { id: "scheduled-notify-check" },
+    ];
+
+    for (const tpl of templateCases) {
+      const zip = packageTemplate(tpl.id);
+      const installed = await installer.installZip(zip);
+      const device = new FakeDeviceHandle();
+      const store = new InMemoryStoreHandle();
+      const notify = new InMemoryNotifyHandle();
+      const gateway = new CapabilityGateway({
+        manifest: installed.manifest,
+        device,
+        store,
+        notify,
+      });
+
+      const res = await driver.run({
+        manifest: installed.manifest,
+        scriptDir: installed.installDir,
+        bundlePath: installed.bundlePath,
+        params: tpl.params,
+        gateway,
+      });
+      expect(res.ok, tpl.id).toBe(true);
+      expect(res.terminatedBy, tpl.id).toBe("completed");
+    }
+
+    // Install v1.1.0 of hello-device and roll back to v1.0.0
+    const v2Zip = createZipBuffer([
+      {
+        name: "manifest.json",
+        content: JSON.stringify({
+          id: "hello-device",
+          name: "Hello Device",
+          version: "1.1.0",
+          entry: "index.ts",
+          permissions: ["device.read"],
+        }),
+      },
+      {
+        name: "index.ts",
+        content: `export default { run: () => "v1.1.0" };`,
+      },
+    ]);
+    await installer.installZip(v2Zip);
+    expect((await installer.getActiveVersion("hello-device"))?.version).toBe("1.1.0");
+    expect(await installer.listVersions("hello-device")).toHaveLength(2);
+
+    const rolledBack = await installer.rollback("hello-device");
+    expect(rolledBack.version).toBe("1.0.0");
+    expect((await installer.getActiveVersion("hello-device"))?.version).toBe("1.0.0");
+  });
+
+  it("surfaces the real esbuild error instead of a misleading missing-entry message", async () => {
+    const installer = new ScriptInstaller({
+      runtimeDir: makeTempDir("pilot-bundle-error-"),
+    });
+    const zip = createZipBuffer([
+      {
+        name: "manifest.json",
+        content: JSON.stringify({
+          id: "bundle.error",
+          name: "Broken Script",
+          version: "1.0.0",
+          entry: "index.ts",
+          permissions: [],
+        }),
+      },
+      { name: "index.ts", content: "export default { run: () => {" },
+    ]);
+
+    let caught: unknown;
+    try {
+      await installer.installZip(zip);
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(ScriptInstallError);
+    expect((caught as ScriptInstallError).code).toBe("BUNDLE_FAILED");
+    const message = (caught as Error).message;
+    expect(message).toContain("Failed to bundle 'index.ts'");
+    expect(message).toMatch(/Expected|Unexpected|end of file/i);
+    expect(message).not.toContain("not found in package");
+  });
+
+  it("honors configured gateway limits and writes an explicit log truncation notice", async () => {
+    const gateway = new CapabilityGateway({
+      manifest: { id: "limits.demo", permissions: [] },
+      device: new FakeDeviceHandle(),
+      rateLimit: { maxCallsPerSecond: 10, maxCallsTotal: 2 },
+      maxLogEntries: 2,
+    });
+
+    // 权限错误也已在 checkRateLimit 中消耗配额，第三次调用应触发总量上限
+    expect((await gateway.handleRequest({ id: "1", method: "device.info" })).error?.code).toBe(
+      "PERMISSION_DENIED",
+    );
+    expect((await gateway.handleRequest({ id: "2", method: "device.info" })).error?.code).toBe(
+      "PERMISSION_DENIED",
+    );
+    expect((await gateway.handleRequest({ id: "3", method: "device.info" })).error?.code).toBe(
+      "RATE_LIMITED",
+    );
+
+    gateway.emitLog({ level: "info", message: "one" });
+    gateway.emitLog({ level: "info", message: "two" });
+    gateway.emitLog({ level: "info", message: "three" });
+    gateway.emitLog({ level: "info", message: "four" });
+
+    expect(gateway.logs.map((entry) => entry.message)).toEqual([
+      "one",
+      "two",
+      "日志已达到上限 2 条，后续日志已省略",
+    ]);
+  });
+
+  it("exposes L3ContainerDriver placeholder with availability check", async () => {
+    const l3 = new L3ContainerDriver({ runtime: "gvisor", networkMode: "none" });
+    expect(l3.kind).toBe("L3-container");
+    const avail = await l3.checkAvailability();
+    expect(avail.available).toBe(false);
+
+    const res = await l3.run({
+      manifest: {
+        id: "demo",
+        name: "Demo",
+        version: "1.0.0",
+        entry: "index.ts",
+        permissions: [],
+      },
+      scriptDir: tempDir,
+      bundlePath: path.join(tempDir, "bundle.mjs"),
+      gateway: new CapabilityGateway({
+        manifest: { id: "demo", permissions: [] },
+        device: new FakeDeviceHandle(),
+      }),
+    });
+    expect(res.ok).toBe(false);
+    expect(res.errorCode).toBe("L3_NOT_AVAILABLE");
+  });
+
+  it("validates targetApp, triggerMode, entries[] and runs distinct named exports in L2 sandbox", async () => {
+    expect(() =>
+      parseManifest({
+        id: "suite.dup",
+        name: "Dup Suite",
+        version: "1.0.0",
+        entry: "index.ts",
+        permissions: ["device.read"],
+        entries: [
+          { id: "task-a", name: "Task A" },
+          { id: "task-a", name: "Task A2" },
+        ],
+      }),
+    ).toThrow(ManifestValidationError);
+
+    expect(() =>
+      parseManifest({
+        id: "suite.bad-export",
+        name: "Bad Export",
+        version: "1.0.0",
+        entry: "index.ts",
+        permissions: ["device.read"],
+        entries: [{ id: "task-a", name: "Task A", exportName: "123invalid" }],
+      }),
+    ).toThrow(ManifestValidationError);
+
+    const manifestRaw = {
+      id: "acme.multi-suite",
+      name: "多任务示例套件",
+      version: "1.0.0",
+      entry: "index.ts",
+      permissions: ["device.read", "ocr.read"],
+      targetApp: {
+        id: "demo-app",
+        name: "示例应用",
+        androidPkg: "com.example.demo",
+      },
+      tags: ["示例", "套件"],
+      triggerMode: "hybrid",
+      entries: [
+        {
+          id: "daily-task",
+          name: "每日打卡",
+          exportName: "dailyTask",
+          triggerMode: "queue",
+          defaultEnabled: true,
+          defaultInQueue: true,
+        },
+        {
+          id: "cooldown-patrol",
+          name: "定时领奖励",
+          exportName: "cooldownPatrol",
+          triggerMode: "cooldown",
+          defaultEnabled: true,
+        },
+      ],
+    };
+    const parsed = parseManifest(manifestRaw);
+    expect(parsed.targetApp?.name).toBe("示例应用");
+    expect(parsed.entries).toHaveLength(2);
+    expect(resolveScriptEntry(parsed, "daily-task").exportName).toBe("dailyTask");
+
+    const zip = createZipBuffer([
+      { name: "manifest.json", content: JSON.stringify(manifestRaw) },
+      {
+        name: "shared.ts",
+        content: `export function sharedPrefix(label: string) { return "shared:" + label; }`,
+      },
+      {
+        name: "index.ts",
+        content: `
+          import { defineScript } from "@pilot/script-sdk";
+          import { sharedPrefix } from "./shared.js";
+          export const dailyTask = defineScript({
+            async run() {
+              return { status: "done", summary: sharedPrefix("daily") };
+            },
+          });
+          export const cooldownPatrol = defineScript({
+            async run() {
+              return { status: "waiting", nextRunAfterSec: 900, reason: sharedPrefix("cooldown") };
+            },
+          });
+          export default dailyTask;
+        `,
+      },
+    ]);
+
+    const installer = new ScriptInstaller({ runtimeDir: tempDir });
+    const installed = await installer.installZip(zip);
+    const driver = new L2SubprocessDriver();
+    const device = new FakeDeviceHandle();
+
+    const r1 = await driver.run({
+      manifest: installed.manifest,
+      scriptDir: installed.installDir,
+      bundlePath: installed.bundlePath,
+      entryExport: "dailyTask",
+      gateway: new CapabilityGateway({ manifest: installed.manifest, device }),
+    });
+    expect(r1.ok).toBe(true);
+    expect(r1.output).toEqual({ status: "done", summary: "shared:daily" });
+
+    const r2 = await driver.run({
+      manifest: installed.manifest,
+      scriptDir: installed.installDir,
+      bundlePath: installed.bundlePath,
+      entryExport: "cooldownPatrol",
+      gateway: new CapabilityGateway({ manifest: installed.manifest, device }),
+    });
+    expect(r2.ok).toBe(true);
+    expect(r2.output).toEqual({
+      status: "waiting",
+      nextRunAfterSec: 900,
+      reason: "shared:cooldown",
+    });
+
+    const missing = await driver.run({
+      manifest: installed.manifest,
+      scriptDir: installed.installDir,
+      bundlePath: installed.bundlePath,
+      entryExport: "nonExistentExport",
+      gateway: new CapabilityGateway({ manifest: installed.manifest, device }),
+    });
+    expect(missing.ok).toBe(false);
+    expect(missing.errorCode).toBe("ENTRY_EXPORT_NOT_FOUND");
+  });
+
+  it("14. validates platforms and taskKinds declarations including entry inheritance", () => {
+    const parsed = parseManifest({
+      id: "acme.plat-test",
+      name: "Platform & TaskKinds",
+      version: "1.0.0",
+      entry: "index.ts",
+      permissions: ["device.read"],
+      platforms: ["android"],
+      taskKinds: [{ id: "sign", label: "签到" }],
+      entries: [
+        {
+          id: "inherited",
+          name: "Inherited Entry",
+          exportName: "inherited",
+        },
+        {
+          id: "override",
+          name: "iOS Override",
+          exportName: "override",
+          platforms: ["ios"],
+          taskKinds: [{ id: "browse", label: "浏览" }],
+        },
+      ],
+    });
+    expect(parsed.platforms).toEqual(["android"]);
+    expect(parsed.taskKinds).toEqual([{ id: "sign", label: "签到" }]);
+    const e1 = resolveScriptEntry(parsed, "inherited");
+    const e2 = resolveScriptEntry(parsed, "override");
+    expect(e1.platforms).toEqual(["android"]);
+    expect(e1.taskKinds).toEqual([{ id: "sign", label: "签到" }]);
+    expect(e2.platforms).toEqual(["ios"]);
+    expect(e2.taskKinds).toEqual([{ id: "browse", label: "浏览" }]);
+
+    expect(() =>
+      parseManifest({
+        id: "acme.bad-plat",
+        name: "Bad Platform",
+        version: "1.0.0",
+        entry: "index.ts",
+        permissions: ["device.read"],
+        platforms: ["harmonyos"],
+      }),
+    ).toThrow(ManifestValidationError);
+
+    expect(() =>
+      parseManifest({
+        id: "acme.bad-kind",
+        name: "Bad TaskKind",
+        version: "1.0.0",
+        entry: "index.ts",
+        permissions: ["device.read"],
+        taskKinds: [{ id: "", label: "缺失ID" }],
+      }),
+    ).toThrow(ManifestValidationError);
+  });
+
+  it("15. exposes ctx.device.info() under device.read permission and rejects without it", async () => {
+    const device = new FakeDeviceHandle();
+    device.mockDeviceInfo = {
+      deviceId: "ios:dev-01",
+      platform: "ios",
+      name: "Test-iPhone",
+    };
+    const { result } = await installAndRun(
+      tempDir,
+      {
+        id: "dev-info-ok",
+        name: "Device Info OK",
+        version: "1.0.0",
+        entry: "index.ts",
+        permissions: ["device.read"],
+      },
+      `import { defineScript } from "@pilot/script-sdk";
+      export default defineScript({
+        async run(ctx) {
+          const info = await ctx.device.info();
+          return { status: "done", data: info };
+        },
+      });`,
+      { device },
+    );
+    expect(result.ok).toBe(true);
+    expect(result.output).toEqual({
+      status: "done",
+      data: {
+        deviceId: "ios:dev-01",
+        platform: "ios",
+        name: "Test-iPhone",
+        width: 1080,
+        height: 2400,
+      },
+    });
+
+    const denied = await installAndRun(
+      tempDir,
+      {
+        id: "dev-info-denied",
+        name: "Device Info Denied",
+        version: "1.0.0",
+        entry: "index.ts",
+        permissions: [],
+      },
+      `import { defineScript } from "@pilot/script-sdk";
+      export default defineScript({
+        async run(ctx) {
+          return await ctx.device.info();
+        },
+      });`,
+    );
+    expect(denied.result.ok).toBe(false);
+    expect(denied.result.errorCode).toBe("PERMISSION_DENIED");
+  });
+
+  it("16. forwards ctx.log.{debug,info,act,decide} & console.log without consuming RPC rate limits", async () => {
+    const { result, gateway } = await installAndRun(
+      tempDir,
+      {
+        id: "log-test",
+        name: "Log Pipeline Test",
+        version: "1.0.0",
+        entry: "index.ts",
+        permissions: ["device.read"],
+      },
+      `import { defineScript } from "@pilot/script-sdk";
+      export default defineScript({
+        async run(ctx) {
+          console.log("stdout line from console");
+          ctx.log.decide("允许执行", "测试日志链路");
+          ctx.log.act("读取尺寸", "需要分辨率", { step: 1 });
+          for (let i = 0; i < 45; i += 1) {
+            ctx.log.debug("burst debug", { i });
+          }
+          const size = await ctx.device.size();
+          return { status: "done", size };
+        },
+      });`,
+    );
+
+    expect(result.ok).toBe(true);
+    expect(gateway.logs.some((l) => l.message === "stdout line from console")).toBe(true);
+    expect(gateway.logs.some((l) => l.level === "decide" && l.reason === "测试日志链路")).toBe(
+      true,
+    );
+    expect(gateway.logs.some((l) => l.level === "act" && l.reason === "需要分辨率")).toBe(true);
+    expect(gateway.logs.filter((l) => l.level === "debug")).toHaveLength(45);
+  });
+
+  it("17. blocks unmediated global fetch and enforces http.outbound for ctx.http.fetch", async () => {
+    const { result: deniedGlobal } = await installAndRun(
+      tempDir,
+      {
+        id: "net-global-denied",
+        name: "Global Fetch Denied",
+        version: "1.0.0",
+        entry: "index.ts",
+        permissions: ["http.outbound"],
+      },
+      `import { defineScript } from "@pilot/script-sdk";
+      export default defineScript({
+        async run() {
+          await fetch("http://127.0.0.1:9/nope");
+          return { ok: true };
+        },
+      });`,
+    );
+    expect(deniedGlobal.ok).toBe(false);
+    expect(deniedGlobal.errorCode).toBe("PERMISSION_DENIED");
+
+    const { result: deniedSdk } = await installAndRun(
+      tempDir,
+      {
+        id: "net-sdk-denied",
+        name: "SDK Fetch Denied",
+        version: "1.0.0",
+        entry: "index.ts",
+        permissions: ["device.read"],
+      },
+      `import { defineScript } from "@pilot/script-sdk";
+      export default defineScript({
+        async run(ctx) {
+          await ctx.http.fetch("http://127.0.0.1:9/nope");
+          return { ok: true };
+        },
+      });`,
+    );
+    expect(deniedSdk.ok).toBe(false);
+    expect(deniedSdk.errorCode).toBe("PERMISSION_DENIED");
+  });
+
+  it("18. blocks direct node network modules and global WebSocket, while ctx.http.fetch remains allowed", async () => {
+    const cases: Array<{ id: string; code: string }> = [
+      {
+        id: "net-default-import",
+        code: `import net from "node:net";
+        export default { run() { net.connect(9, "127.0.0.1"); } };`,
+      },
+      {
+        id: "http-named-import",
+        code: `import { request } from "node:http";
+        export default { run() { request("http://127.0.0.1:9/nope"); } };`,
+      },
+      {
+        id: "global-websocket",
+        code: `export default { run() { new WebSocket("ws://127.0.0.1:9"); } };`,
+      },
+      {
+        id: "dynamic-network-import",
+        code: `export default {
+          async run() {
+            const specifier = ["node", "net"].join(":");
+            await import(specifier);
+          },
+        };`,
+      },
+      {
+        // process.getBuiltinModule 直接返回内置模块，不经过 ESM resolve 钩子
+        id: "get-builtin-module-net",
+        code: `export default {
+          run() {
+            process.getBuiltinModule("node:net");
+          },
+        };`,
+      },
+      {
+        id: "get-builtin-module-dynamic-specifier",
+        code: `export default {
+          run() {
+            const specifier = ["node", "http"].join(":");
+            process.getBuiltinModule(specifier);
+          },
+        };`,
+      },
+      {
+        // createRequire 走 CJS Module._load，不经过 ESM 钩子
+        id: "create-require-dynamic-specifier",
+        code: `import { createRequire } from "node:module";
+        export default {
+          run() {
+            const req = createRequire(import.meta.url);
+            req(["node", "net"].join(":"));
+          },
+        };`,
+      },
+    ];
+
+    for (const item of cases) {
+      const { result } = await installAndRun(
+        tempDir,
+        {
+          id: item.id,
+          name: item.id,
+          version: "1.0.0",
+          entry: "index.ts",
+          permissions: [],
+        },
+        item.code,
+      );
+      expect(result.ok, item.id).toBe(false);
+      expect(result.errorCode, item.id).toBe("PERMISSION_DENIED");
+      expect(result.error, item.id).toMatch(/ctx\.http\.fetch|direct network module/);
+    }
+
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.end("pong");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") {
+      server.close();
+      throw new Error("failed to allocate test HTTP port");
+    }
+
+    try {
+      // 默认策略下回环地址必须被拒绝（SSRF 防护）
+      const { result: blocked } = await installAndRun(
+        tempDir,
+        {
+          id: "gateway-fetch-blocked",
+          name: "Gateway Fetch Blocked",
+          version: "1.0.0",
+          entry: "index.ts",
+          permissions: ["http.outbound"],
+        },
+        `import { defineScript } from "@pilot/script-sdk";
+        export default defineScript({
+          async run(ctx) {
+            const res = await ctx.http.fetch("http://127.0.0.1:${address.port}/ping", {
+              timeoutMs: 2000,
+            });
+            return res.text;
+          },
+        });`,
+      );
+      expect(blocked.ok).toBe(false);
+      expect(blocked.errorCode).toBe("BLOCKED_ADDRESS");
+
+      // 显式开启 allowPrivateNetworks 后才允许访问回环地址
+      const { result } = await installAndRun(
+        tempDir,
+        {
+          id: "gateway-fetch-allowed",
+          name: "Gateway Fetch Allowed",
+          version: "1.0.0",
+          entry: "index.ts",
+          permissions: ["http.outbound"],
+        },
+        `import { defineScript } from "@pilot/script-sdk";
+        export default defineScript({
+          async run(ctx) {
+            const res = await ctx.http.fetch("http://127.0.0.1:${address.port}/ping", {
+              timeoutMs: 2000,
+            });
+            return res.text;
+          },
+        });`,
+        { httpPolicy: { allowPrivateNetworks: true } },
+      );
+      expect(result.ok).toBe(true);
+      expect(result.output).toBe("pong");
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("19. blocks private/loopback/link-local/metadata addresses in ctx.http.fetch by default", async () => {
+    for (const ip of [
+      "127.0.0.1",
+      "127.5.5.5",
+      "0.0.0.0",
+      "10.1.2.3",
+      "172.16.0.1",
+      "172.31.255.255",
+      "192.168.1.1",
+      "169.254.169.254",
+      "100.64.0.1",
+      "224.0.0.1",
+      "255.255.255.255",
+      "::1",
+      "::",
+      "fc00::1",
+      "fd12:3456::1",
+      "fe80::1",
+      "ff02::1",
+      "::ffff:127.0.0.1",
+      "::ffff:10.0.0.1",
+      "64:ff9b::7f00:1",
+      "2002:7f00:0001::",
+    ]) {
+      expect(isBlockedAddress(ip), ip).toBe(true);
+    }
+    for (const ip of ["8.8.8.8", "1.1.1.1", "93.184.216.34", "2606:4700:4700::1111"]) {
+      expect(isBlockedAddress(ip), ip).toBe(false);
+    }
+
+    const gateway = new CapabilityGateway({
+      manifest: { id: "ssrf", permissions: ["http.outbound"] },
+      device: new FakeDeviceHandle(),
+    });
+
+    for (const target of [
+      "http://127.0.0.1:9/x",
+      "http://localhost:9/x",
+      "http://[::1]:9/x",
+      "http://169.254.169.254/latest/meta-data/",
+      "http://10.0.0.1/x",
+      "http://192.168.1.1/x",
+    ]) {
+      const res = await gateway.handleRequest({
+        id: target,
+        method: "http.fetch",
+        params: { url: target, options: { timeoutMs: 1500 } },
+      });
+      expect(res.ok, target).toBe(false);
+      expect(res.error?.code, target).toBe("BLOCKED_ADDRESS");
+    }
+
+    // 非 http/https 协议仍然拒绝
+    const fileRes = await gateway.handleRequest({
+      id: "file",
+      method: "http.fetch",
+      params: { url: "file:///etc/passwd" },
+    });
+    expect(fileRes.ok).toBe(false);
+    expect(fileRes.error?.message).toMatch(/Unsupported protocol/);
+  });
+
+  it("20. aborts oversized ctx.http.fetch responses instead of buffering them", async () => {
+    const TOTAL_BYTES = 64 * 1024 * 1024;
+    let bytesSent = 0;
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      const chunk = Buffer.alloc(1024 * 1024, 0x61);
+      const pump = () => {
+        while (bytesSent < TOTAL_BYTES) {
+          bytesSent += chunk.byteLength;
+          if (!res.write(chunk)) {
+            res.once("drain", pump);
+            return;
+          }
+        }
+        res.end();
+      };
+      pump();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") {
+      server.close();
+      throw new Error("failed to allocate test HTTP port");
+    }
+
+    try {
+      const maxResponseBytes = 2 * 1024 * 1024;
+      const gateway = new CapabilityGateway({
+        manifest: { id: "cap", permissions: ["http.outbound"] },
+        device: new FakeDeviceHandle(),
+        httpPolicy: { allowPrivateNetworks: true, maxResponseBytes },
+      });
+
+      const before = process.memoryUsage().rss;
+      const res = await gateway.handleRequest({
+        id: "big",
+        method: "http.fetch",
+        params: {
+          url: `http://127.0.0.1:${address.port}/big`,
+          options: { timeoutMs: 20_000 },
+        },
+      });
+      const after = process.memoryUsage().rss;
+
+      // 超限必须显式失败：静默截断会让脚本拿到被腰斩的响应体却以为是成功的 200
+      expect(res.ok).toBe(false);
+      expect((res.error as { code: string; message: string }).code).toBe("RESPONSE_TOO_LARGE");
+      expect((res.error as { message: string }).message).toMatch(/maxResponseBytes/);
+      // 服务端被中止，远小于 64MB 就停止发送
+      expect(bytesSent).toBeLessThan(TOTAL_BYTES);
+      // 进程 RSS 增长应远小于完整响应体（64MB）
+      expect(after - before).toBeLessThan(32 * 1024 * 1024);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("21. falls back to safe defaults when gateway limits are not finite numbers", async () => {
+    const gateway = new CapabilityGateway({
+      manifest: { id: "nan-limits", permissions: ["device.read"] },
+      device: new FakeDeviceHandle(),
+      // 模拟被写入非法配置值后得到的 NaN
+      rateLimit: {
+        maxCallsPerSecond: Number.NaN,
+        maxCallsTotal: Number.NaN,
+      },
+      maxLogEntries: Number.NaN,
+    });
+
+    // 默认 120 次/秒：同一毫秒内突发 200 次应被限流
+    const burst = await Promise.all(
+      Array.from({ length: 200 }, (_, i) =>
+        gateway.handleRequest({ id: `b${i}`, method: "device.size" }),
+      ),
+    );
+    const okCount = burst.filter((r) => r.ok).length;
+    const limitedCount = burst.filter((r) => r.error?.code === "RATE_LIMITED").length;
+    expect(okCount).toBeLessThanOrEqual(120);
+    expect(limitedCount).toBeGreaterThan(0);
+
+    // 默认 5000 条日志上限：写 50 条应全部保留
+    for (let i = 0; i < 50; i++) {
+      gateway.emitLog({ level: "info", message: `line-${i}` });
+    }
+    expect(gateway.logs).toHaveLength(50);
+  });
+
+  it("22. exposes BlockedAddressError for host resolution failures", async () => {
+    const err = new BlockedAddressError("blocked");
+    expect(err.code).toBe("BLOCKED_ADDRESS");
+    expect(err.name).toBe("BlockedAddressError");
+  });
+
+  it("23. installs scripts directly under runtimeDir without the legacy nested scripts/ dir", async () => {
+    const installer = new ScriptInstaller({ runtimeDir: tempDir });
+    const zip = createZipBuffer([
+      {
+        name: "manifest.json",
+        content: JSON.stringify({
+          id: "layout-check",
+          name: "Layout Check",
+          version: "1.0.0",
+          entry: "index.ts",
+          permissions: [],
+        }),
+      },
+      { name: "index.ts", content: "export default { run() {} };" },
+    ]);
+    const installed = await installer.installZip(zip);
+
+    expect(fs.existsSync(path.join(tempDir, "layout-check", "1.0.0", "bundle.mjs"))).toBe(true);
+    expect(fs.existsSync(path.join(tempDir, "scripts"))).toBe(false);
+    expect(installed.installDir).toBe(fs.realpathSync(path.join(tempDir, "layout-check", "1.0.0")));
+  });
+
+  it("24. migrates the legacy <runtimeDir>/scripts/<scriptId> layout and re-derives stored paths", async () => {
+    // 构造旧布局：meta 里持久化的是安装当时的绝对路径，迁移后必须失效并被重新派生
+    const legacyVersionDir = path.join(tempDir, "scripts", "legacy.demo", "1.0.0");
+    fs.mkdirSync(legacyVersionDir, { recursive: true });
+    fs.writeFileSync(path.join(legacyVersionDir, "bundle.mjs"), "export default {};");
+    fs.writeFileSync(
+      path.join(legacyVersionDir, ".pilot-install.json"),
+      JSON.stringify({
+        id: "legacy.demo",
+        name: "Legacy Demo",
+        version: "1.0.0",
+        manifest: {
+          id: "legacy.demo",
+          name: "Legacy Demo",
+          version: "1.0.0",
+          entry: "index.ts",
+          permissions: [],
+        },
+        installDir: "/gone/scripts/scripts/legacy.demo/1.0.0",
+        bundlePath: "/gone/scripts/scripts/legacy.demo/1.0.0/bundle.mjs",
+        packageSha256: "a".repeat(64),
+        bundleSha256: "b".repeat(64),
+        installedAt: new Date().toISOString(),
+      }),
+    );
+    fs.writeFileSync(
+      path.join(tempDir, "scripts", "legacy.demo", "active.json"),
+      JSON.stringify({ activeVersion: "1.0.0", updatedAt: new Date().toISOString() }),
+    );
+
+    const installer = new ScriptInstaller({ runtimeDir: tempDir });
+    const first = installer.migrateLegacyLayout();
+    expect(first.migrated).toEqual(["legacy.demo"]);
+    expect(fs.existsSync(path.join(tempDir, "scripts"))).toBe(false);
+    expect(fs.existsSync(path.join(tempDir, "legacy.demo", "1.0.0", "bundle.mjs"))).toBe(true);
+
+    const record = await installer.getActiveVersion("legacy.demo");
+    expect(record?.installDir).toBe(fs.realpathSync(path.join(tempDir, "legacy.demo", "1.0.0")));
+    expect(record?.bundlePath).toBe(
+      path.join(fs.realpathSync(path.join(tempDir, "legacy.demo", "1.0.0")), "bundle.mjs"),
+    );
+    expect(fs.existsSync(record?.bundlePath ?? "")).toBe(true);
+
+    // 幂等：标记文件存在后不再搬动，后续即使安装了名为 scripts 的脚本也不会被误搬
+    const second = installer.migrateLegacyLayout();
+    expect(second.migrated).toEqual([]);
+    expect(fs.existsSync(path.join(tempDir, ".layout-version"))).toBe(true);
+  });
+
+  it("25. keeps the active version intact when the atomic re-install rename fails", async () => {
+    const installer = new ScriptInstaller({ runtimeDir: tempDir });
+    const manifest: ScriptManifest = {
+      id: "atomic.reinstall",
+      name: "Atomic Reinstall",
+      version: "1.0.0",
+      entry: "index.ts",
+      permissions: [],
+    };
+    const zip = createZipBuffer([
+      { name: "manifest.json", content: JSON.stringify(manifest) },
+      { name: "index.ts", content: "export default { run() { return 1; } };" },
+    ]);
+
+    const first = await installer.installZip(zip, { activate: true });
+    const originalBundle = fs.readFileSync(first.bundlePath, "utf8");
+
+    // 覆盖安装同一版本：第 1 次 rename 把旧目录搬到备份位，第 2 次（stage → target）注入失败
+    const realRename = fs.renameSync.bind(fs);
+    let renames = 0;
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation(((from: string, to: string) => {
+      renames += 1;
+      if (renames === 2) {
+        throw Object.assign(new Error("EACCES: simulated rename failure"), { code: "EACCES" });
+      }
+      return realRename(from, to);
+    }) as unknown as typeof fs.renameSync);
+
+    try {
+      await expect(
+        installer.installZip(
+          createZipBuffer([
+            { name: "manifest.json", content: JSON.stringify(manifest) },
+            { name: "index.ts", content: "export default { run() { return 2; } };" },
+          ]),
+          { activate: true },
+        ),
+      ).rejects.toMatchObject({ code: "INSTALL_FAILED" });
+    } finally {
+      spy.mockRestore();
+    }
+
+    // 旧版本必须原地仍在（以前是先 rmSync 再 renameSync，失败后目录直接消失）
+    expect(fs.existsSync(first.bundlePath)).toBe(true);
+    expect(fs.readFileSync(first.bundlePath, "utf8")).toBe(originalBundle);
+    const active = await installer.getActiveVersion("atomic.reinstall");
+    expect(active?.version).toBe("1.0.0");
+    expect(fs.existsSync(active?.bundlePath ?? "")).toBe(true);
+
+    // 备份目录已被还原，不应在 .staging 里留下垃圾
+    const stagingDir = path.join(tempDir, ".staging");
+    const leftovers = fs.existsSync(stagingDir)
+      ? fs.readdirSync(stagingDir).filter((name) => name.startsWith("old-"))
+      : [];
+    expect(leftovers).toEqual([]);
+  });
+
+  it("exposes ctx.device.pressKey under device.input and forwards the key to the device", async () => {
+    const device = new FakeDeviceHandle();
+    const { result } = await installAndRun(
+      tempDir,
+      {
+        id: "press-key-ok",
+        name: "Press Key OK",
+        version: "1.0.0",
+        entry: "index.ts",
+        permissions: ["device.input"],
+      },
+      `import { defineScript } from "@pilot/script-sdk";
+      export default defineScript({
+        async run(ctx) {
+          await ctx.device.pressKey("return");
+          await ctx.device.pressKey("tab");
+          return { status: "done" };
+        },
+      });`,
+      { device },
+    );
+    expect(result.ok).toBe(true);
+    expect(device.actions.filter((a) => a.type === "pressKey")).toEqual([
+      { type: "pressKey", args: { key: "return" } },
+      { type: "pressKey", args: { key: "tab" } },
+    ]);
+  });
+
+  it("rejects ctx.device.pressKey when manifest lacks device.input permission", async () => {
+    const device = new FakeDeviceHandle();
+    const { result } = await installAndRun(
+      tempDir,
+      {
+        id: "press-key-denied",
+        name: "Press Key Denied",
+        version: "1.0.0",
+        entry: "index.ts",
+        permissions: ["device.read"],
+      },
+      `import { defineScript } from "@pilot/script-sdk";
+      export default defineScript({
+        async run(ctx) {
+          return await ctx.device.pressKey("return");
+        }
+      });`,
+      { device },
+    );
+    expect(result.ok).toBe(false);
+    expect(result.errorCode).toBe("PERMISSION_DENIED");
+    expect(result.error).toContain("device.input");
+    expect(device.actions.some((a) => a.type === "pressKey")).toBe(false);
+  });
+
+  it("supports screen/device/store/http/run convenience APIs end-to-end in L2 sandbox", async () => {
+    const device = new FakeDeviceHandle();
+    device.mockSnapshot.nodes = [
+      {
+        text: "顶部确认",
+        bounds: [400, 100, 600, 180],
+        center: { x: 500, y: 140 },
+        source: "ui",
+        score: 1,
+      },
+      {
+        text: "底部确认",
+        bounds: [400, 2000, 600, 2100],
+        center: { x: 500, y: 2050 },
+        source: "ui",
+        score: 1,
+      },
+    ];
+    const store = new InMemoryStoreHandle();
+
+    const server = http.createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => {
+        body += chunk;
+      });
+      req.on("end", () => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        if (req.method === "POST") {
+          res.end(JSON.stringify({ echoed: JSON.parse(body) }));
+        } else {
+          res.end(JSON.stringify({ ok: true, method: req.method }));
+        }
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") {
+      server.close();
+      throw new Error("failed to allocate test HTTP port");
+    }
+
+    try {
+      const { result } = await installAndRun(
+        tempDir,
+        {
+          id: "convenience-apis",
+          name: "Convenience APIs",
+          version: "1.0.0",
+          entry: "index.ts",
+          permissions: ["device.read", "device.input", "kv.rw", "http.outbound"],
+        },
+        `import { defineScript } from "@pilot/script-sdk";
+        export default defineScript({
+          async run(ctx) {
+            // 1. screen region filtering + click + waitAny + waitGone + scrollUntil
+            const clicked = await ctx.screen.click(
+              { textContains: "确认", region: [0, 0.7, 1, 1] },
+            );
+            const anyHit = await ctx.screen.waitAny(
+              { top: { text: "顶部确认" }, missing: { text: "不存在" } },
+              { timeoutMs: 500 },
+            );
+            const gone = await ctx.screen.waitGone({ text: "不存在" }, { timeoutMs: 300 });
+            const scrolled = await ctx.screen.scrollUntil(
+              { text: "顶部确认" },
+              { direction: "down", maxSwipes: 2, settleMs: 10 },
+            );
+
+            // 2. device convenience methods
+            await ctx.device.longClick(100, 200, 600);
+            await ctx.device.doubleClick(120, 220, 50);
+            await ctx.device.scroll("down", 0.5);
+            await ctx.device.inputText("hello", { clear: true });
+            await ctx.device.clipboard.set("clip-val");
+            const clip = await ctx.device.clipboard.get();
+            await ctx.device.app.openUrl("demo://page", "com.demo.app");
+            const appReady = await ctx.device.app.waitFor(/com\.demo\.app/, 500);
+
+            // 3. sleepRandom + ctx.run
+            await ctx.sleepRandom(10, 20);
+
+            // 4. store TTL + list
+            await ctx.store.set("pref:a", 1, { ttlSec: 60 });
+            await ctx.store.set("pref:b", 2);
+            await ctx.store.set("other:c", 3);
+            const listed = await ctx.store.list("pref:");
+
+            // 5. http getJson / postJson
+            const getRes = await ctx.http.getJson("http://127.0.0.1:${address.port}/get");
+            const postRes = await ctx.http.postJson("http://127.0.0.1:${address.port}/post", {
+              hello: "world",
+            });
+
+            return {
+              clickedText: clicked?.text,
+              anyKey: anyHit?.key,
+              gone,
+              scrolledText: scrolled?.text,
+              clip,
+              appReady,
+              runHasStartedAt: typeof ctx.run.startedAt === "number",
+              listed,
+              getRes,
+              postRes,
+            };
+          },
+        });`,
+        {
+          device,
+          store,
+          httpPolicy: { allowPrivateNetworks: true },
+        },
+      );
+
+      expect(result.ok).toBe(true);
+      expect(result.output).toEqual({
+        clickedText: "底部确认",
+        anyKey: "top",
+        gone: true,
+        scrolledText: "顶部确认",
+        clip: "clip-val",
+        appReady: true,
+        runHasStartedAt: true,
+        listed: { "pref:a": 1, "pref:b": 2 },
+        getRes: { ok: true, method: "GET" },
+        postRes: { echoed: { hello: "world" } },
+      });
+      expect(device.actions.some((a) => a.type === "clearText")).toBe(true);
+      expect(device.actions.some((a) => a.type === "openUrl")).toBe(true);
+      expect(device.actions.some((a) => a.type === "setClipboard")).toBe(true);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});

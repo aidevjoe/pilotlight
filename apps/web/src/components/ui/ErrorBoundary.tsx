@@ -1,0 +1,72 @@
+import { AlertTriangle, RefreshCw } from "lucide-react";
+import { Component, type ErrorInfo, type ReactNode } from "react";
+import { Button, Card } from "./index.js";
+
+interface ErrorBoundaryProps {
+  children: ReactNode;
+  resetKey?: string;
+}
+
+interface ErrorBoundaryState {
+  error: Error | null;
+}
+
+/**
+ * 页面级 React 错误边界：捕获懒加载分包失败或组件渲染异常，
+ * 避免整个控制台白屏并提供「重试」与「刷新页面」恢复入口。
+ */
+export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  override state: ErrorBoundaryState = { error: null };
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { error };
+  }
+
+  override componentDidUpdate(prevProps: ErrorBoundaryProps): void {
+    if (this.state.error && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ error: null });
+    }
+  }
+
+  override componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error("[Pilotlight UI ErrorBoundary]", error, info.componentStack);
+  }
+
+  private readonly handleRetry = () => {
+    this.setState({ error: null });
+  };
+
+  override render() {
+    if (this.state.error) {
+      return (
+        <Card>
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              textAlign: "center",
+              gap: 12,
+              padding: "28px 16px",
+            }}
+          >
+            <AlertTriangle size={28} style={{ color: "var(--status-danger)" }} aria-hidden="true" />
+            <div style={{ fontWeight: 600, fontSize: 15 }}>当前页面加载或渲染异常</div>
+            <div className="muted mono" style={{ fontSize: 12, maxWidth: 520 }}>
+              {this.state.error.message || "发生了未知的界面异常"}
+            </div>
+            <div className="pl-row" style={{ marginTop: 4 }}>
+              <Button variant="primary" size="sm" onClick={this.handleRetry}>
+                <RefreshCw size={13} /> 重试加载
+              </Button>
+              <Button size="sm" onClick={() => window.location.reload()}>
+                刷新控制台
+              </Button>
+            </div>
+          </div>
+        </Card>
+      );
+    }
+    return this.props.children;
+  }
+}

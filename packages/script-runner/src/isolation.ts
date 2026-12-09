@@ -1,0 +1,454 @@
+import { fork } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { ScriptManifest, ScriptParamsSchema, ScriptRunInfo } from "@pilot/script-sdk";
+import type { CapabilityGateway, ScriptLogLevel } from "./gateway.js";
+import { validateScriptParams } from "./manifest.js";
+
+const NETWORK_MODULE_RE = /^(?:node:)?(?:http|https|net|tls|dgram|http2|dns)$|^undici$/;
+const NETWORK_GUARD_LOADER = `data:text/javascript,${encodeURIComponent(
+  `import { registerHooks } from "node:module";
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (new RegExp(${JSON.stringify(NETWORK_MODULE_RE.source)}).test(specifier)) {
+      const err = new Error("PERMISSION_DENIED: direct network module " + specifier);
+      err.code = "PERMISSION_DENIED";
+      throw err;
+    }
+    return nextResolve(specifier, context);
+  },
+});`,
+)}`;
+
+export type TerminationReason = "completed" | "timeout" | "abort" | "oom" | "error";
+
+export interface RunIsolatedInput {
+  manifest: ScriptManifest;
+  scriptDir: string;
+  bundlePath: string;
+  entryExport?: string;
+  paramsSchema?: ScriptParamsSchema;
+  params?: Record<string, unknown>;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  gateway: CapabilityGateway;
+  memoryLimitMb?: number;
+  runInfo?: ScriptRunInfo;
+}
+
+export interface RunIsolatedResult {
+  ok: boolean;
+  output?: unknown;
+  error?: string;
+  errorCode?: string;
+  durationMs: number;
+  terminatedBy: TerminationReason;
+  exitCode?: number | null;
+  exitSignal?: NodeJS.Signals | null;
+  stderr?: string;
+}
+
+export interface IsolationDriver {
+  readonly kind: "L2-subprocess" | "L3-container";
+  run(input: RunIsolatedInput): Promise<RunIsolatedResult>;
+}
+
+interface WorkerToParentMsg {
+  type: "ready" | "rpc-request" | "log" | "result";
+  id?: string;
+  method?: string;
+  params?: Record<string, unknown>;
+  level?: ScriptLogLevel;
+  message?: string;
+  reason?: string;
+  meta?: Record<string, unknown>;
+  ok?: boolean;
+  output?: unknown;
+  error?: string;
+  errorCode?: string;
+}
+
+function resolveWorkerPath(): string {
+  const hereDir = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    path.resolve(hereDir, "./worker.js"),
+    path.resolve(hereDir, "../dist/worker.js"),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return fs.realpathSync(candidate);
+    }
+  }
+  throw new Error(
+    `Compiled worker.js not found (checked ${candidates.join(", ")}). Run tsc -b first.`,
+  );
+}
+
+export interface L2SubprocessDriverOptions {
+  defaultTimeoutMs?: number;
+  defaultMemoryLimitMb?: number;
+  workerPath?: string;
+}
+
+/**
+ * L2 Subprocess Sandbox Driver:
+ * - Spawns an isolated Node process with `--permission`
+ * - Grants read-only access ONLY to the worker entrypoint and the script's own install directory
+ * - Denies fs write, child_process, worker_threads, native addons, wasi, and inspector
+ * - Caps V8 heap via `--max-old-space-size` (default 128 MB)
+ * - Enforces hard `SIGKILL` on timeout or `AbortSignal`
+ */
+export class L2SubprocessDriver implements IsolationDriver {
+  readonly kind = "L2-subprocess" as const;
+  private readonly defaultTimeoutMs: number;
+  private readonly defaultMemoryLimitMb: number;
+  private readonly customWorkerPath?: string;
+
+  constructor(options: L2SubprocessDriverOptions = {}) {
+    this.defaultTimeoutMs = options.defaultTimeoutMs ?? 30_000;
+    this.defaultMemoryLimitMb = options.defaultMemoryLimitMb ?? 128;
+    this.customWorkerPath = options.workerPath;
+  }
+
+  async run(input: RunIsolatedInput): Promise<RunIsolatedResult> {
+    const startedAt = Date.now();
+    if (input.signal?.aborted) {
+      return {
+        ok: false,
+        error: "Script execution aborted before start",
+        errorCode: "ABORTED",
+        durationMs: 0,
+        terminatedBy: "abort",
+      };
+    }
+
+    let resolvedParams: Record<string, unknown>;
+    try {
+      resolvedParams = validateScriptParams(
+        input.paramsSchema ?? input.manifest.params,
+        input.params ?? {},
+      );
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+        errorCode: "INVALID_PARAMS",
+        durationMs: Date.now() - startedAt,
+        terminatedBy: "error",
+      };
+    }
+
+    const realWorkerPath = this.customWorkerPath
+      ? fs.realpathSync(this.customWorkerPath)
+      : resolveWorkerPath();
+    const realScriptDir = fs.realpathSync(input.scriptDir);
+    const realBundlePath = fs.realpathSync(input.bundlePath);
+    if (!realBundlePath.startsWith(realScriptDir + path.sep)) {
+      return {
+        ok: false,
+        error: "Bundle path must reside inside scriptDir",
+        errorCode: "INVALID_BUNDLE_PATH",
+        durationMs: Date.now() - startedAt,
+        terminatedBy: "error",
+      };
+    }
+
+    const timeoutMs = input.timeoutMs ?? input.manifest.timeoutMs ?? this.defaultTimeoutMs;
+    const memoryLimitMb = input.memoryLimitMb ?? this.defaultMemoryLimitMb;
+
+    const execArgv = [
+      "--permission",
+      `--allow-fs-read=${realWorkerPath}`,
+      `--allow-fs-read=${realScriptDir}`,
+      `--max-old-space-size=${memoryLimitMb}`,
+      `--import=${NETWORK_GUARD_LOADER}`,
+    ];
+
+    return new Promise<RunIsolatedResult>((resolve) => {
+      const child = fork(realWorkerPath, [], {
+        execArgv,
+        cwd: realScriptDir,
+        env: { NODE_ENV: "production" },
+        stdio: ["ignore", "pipe", "pipe", "ipc"],
+      });
+
+      let settled = false;
+      let forcedReason: "timeout" | "abort" | undefined;
+      let workerResult: {
+        ok: boolean;
+        output?: unknown;
+        error?: string;
+        errorCode?: string;
+      } | null = null;
+      let stderrBuf = "";
+      let stdoutLineBuf = "";
+      let initialized = false;
+
+      const flushStdoutRemainder = () => {
+        const tail = stdoutLineBuf.trim();
+        stdoutLineBuf = "";
+        if (tail) {
+          input.gateway.emitLog({ level: "info", message: tail, meta: { source: "stdout" } });
+        }
+      };
+
+      const finish = (res: RunIsolatedResult) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        input.signal?.removeEventListener("abort", onAbort);
+        flushStdoutRemainder();
+        resolve(res);
+      };
+
+      const killHard = (reason: "timeout" | "abort") => {
+        if (settled || forcedReason) return;
+        forcedReason = reason;
+        if (child.connected) {
+          try {
+            child.send({ type: "abort", reason });
+          } catch {
+            // ignore broken IPC channel
+          }
+        }
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // ignore if already exited
+        }
+      };
+
+      const onAbort = () => killHard("abort");
+      input.signal?.addEventListener("abort", onAbort, { once: true });
+
+      const timer = setTimeout(() => {
+        killHard("timeout");
+      }, timeoutMs);
+
+      child.stdout?.on("data", (chunk: Buffer) => {
+        stdoutLineBuf += chunk.toString("utf8");
+        let nl = stdoutLineBuf.indexOf("\n");
+        while (nl >= 0) {
+          const line = stdoutLineBuf.slice(0, nl).trim();
+          stdoutLineBuf = stdoutLineBuf.slice(nl + 1);
+          if (line) {
+            input.gateway.emitLog({ level: "info", message: line, meta: { source: "stdout" } });
+          }
+          nl = stdoutLineBuf.indexOf("\n");
+        }
+      });
+
+      child.stderr?.on("data", (chunk: Buffer) => {
+        if (stderrBuf.length < 16_384) {
+          stderrBuf += chunk.toString("utf8");
+        }
+      });
+
+      child.on("message", (msg: WorkerToParentMsg) => {
+        if (!msg || typeof msg !== "object") return;
+        if (msg.type === "ready" && !initialized) {
+          initialized = true;
+          try {
+            child.send({
+              type: "init",
+              bundlePath: realBundlePath,
+              entryExport: input.entryExport,
+              params: resolvedParams,
+              runInfo: input.runInfo ?? {
+                runId: "",
+                entryId: input.entryExport,
+                dryRun: false,
+                startedAt,
+              },
+            });
+          } catch (err) {
+            killHard("abort");
+            finish({
+              ok: false,
+              error: err instanceof Error ? err.message : String(err),
+              errorCode: "IPC_ERROR",
+              durationMs: Date.now() - startedAt,
+              terminatedBy: "error",
+            });
+          }
+          return;
+        }
+
+        if (msg.type === "log") {
+          // 独立通道直接入库，不走 handleRequest，避免占用设备操作速率上限
+          input.gateway.emitLog({
+            level: msg.level ?? "info",
+            message: String(msg.message ?? ""),
+            reason: msg.reason,
+            meta: msg.meta,
+          });
+          return;
+        }
+
+        if (msg.type === "rpc-request" && msg.id && msg.method) {
+          const reqId = msg.id;
+          void input.gateway
+            .handleRequest({ id: reqId, method: msg.method, params: msg.params })
+            .then((res) => {
+              if (child.connected && !forcedReason) {
+                try {
+                  child.send({ type: "rpc-response", ...res });
+                } catch {
+                  // child exited while responding
+                }
+              }
+            });
+          return;
+        }
+
+        if (msg.type === "result") {
+          workerResult = {
+            ok: Boolean(msg.ok),
+            output: msg.output,
+            error: msg.error,
+            errorCode: msg.errorCode,
+          };
+          // Disconnect IPC so worker process exits cleanly once result is received.
+          if (child.connected) {
+            child.disconnect();
+          }
+        }
+      });
+
+      child.on("error", (err) => {
+        finish({
+          ok: false,
+          error: err.message,
+          errorCode: "SPAWN_ERROR",
+          durationMs: Date.now() - startedAt,
+          terminatedBy: "error",
+          stderr: stderrBuf || undefined,
+        });
+      });
+
+      child.on("exit", (exitCode, exitSignal) => {
+        const durationMs = Date.now() - startedAt;
+        if (forcedReason === "timeout") {
+          finish({
+            ok: false,
+            error: `Script execution timed out after ${timeoutMs}ms (SIGKILL)`,
+            errorCode: "TIMEOUT",
+            durationMs,
+            terminatedBy: "timeout",
+            exitCode,
+            exitSignal,
+            stderr: stderrBuf || undefined,
+          });
+          return;
+        }
+        if (forcedReason === "abort") {
+          finish({
+            ok: false,
+            error: "Script execution aborted (SIGKILL)",
+            errorCode: "ABORTED",
+            durationMs,
+            terminatedBy: "abort",
+            exitCode,
+            exitSignal,
+            stderr: stderrBuf || undefined,
+          });
+          return;
+        }
+        if (workerResult) {
+          finish({
+            ok: workerResult.ok,
+            output: workerResult.output,
+            error: workerResult.error,
+            errorCode: workerResult.errorCode,
+            durationMs,
+            terminatedBy: workerResult.ok ? "completed" : "error",
+            exitCode,
+            exitSignal,
+            stderr: stderrBuf || undefined,
+          });
+          return;
+        }
+
+        const isOom =
+          exitSignal === "SIGABRT" ||
+          /heap out of memory|Allocation failed|JavaScript heap/i.test(stderrBuf);
+        if (isOom) {
+          finish({
+            ok: false,
+            error: `Script exceeded memory limit (${memoryLimitMb}MB)`,
+            errorCode: "OOM",
+            durationMs,
+            terminatedBy: "oom",
+            exitCode,
+            exitSignal,
+            stderr: stderrBuf || undefined,
+          });
+          return;
+        }
+
+        finish({
+          ok: false,
+          error:
+            stderrBuf.trim() ||
+            `Worker exited unexpectedly (code=${exitCode}, signal=${exitSignal})`,
+          errorCode: "WORKER_CRASHED",
+          durationMs,
+          terminatedBy: "error",
+          exitCode,
+          exitSignal,
+          stderr: stderrBuf || undefined,
+        });
+      });
+    });
+  }
+}
+
+export interface L3ContainerConfig {
+  runtime: "gvisor" | "kata" | "runc";
+  image: string;
+  networkMode: "none" | "egress-proxy";
+  memoryMb: number;
+  cpuMillicores: number;
+  readonlyRootfs: boolean;
+  seccompProfile?: string;
+}
+
+/**
+ * L3 Container Sandbox Driver (interface + placeholder for public-market
+ * multi-tenant isolation using gVisor / Kata / rootless OCI containers).
+ */
+export class L3ContainerDriver implements IsolationDriver {
+  readonly kind = "L3-container" as const;
+  readonly config: L3ContainerConfig;
+
+  constructor(config: Partial<L3ContainerConfig> = {}) {
+    this.config = {
+      runtime: config.runtime ?? "gvisor",
+      image: config.image ?? "pilotlight/script-sandbox:node24",
+      networkMode: config.networkMode ?? "none",
+      memoryMb: config.memoryMb ?? 128,
+      cpuMillicores: config.cpuMillicores ?? 500,
+      readonlyRootfs: config.readonlyRootfs ?? true,
+      seccompProfile: config.seccompProfile ?? "pilot-script-seccomp.json",
+    };
+  }
+
+  async checkAvailability(): Promise<{ available: boolean; reason: string }> {
+    return {
+      available: false,
+      reason: `L3 container runtime (${this.config.runtime}) is not provisioned in this host environment`,
+    };
+  }
+
+  async run(input: RunIsolatedInput): Promise<RunIsolatedResult> {
+    const availability = await this.checkAvailability();
+    return {
+      ok: false,
+      error: `${availability.reason} (script=${input.manifest.id}@${input.manifest.version})`,
+      errorCode: "L3_NOT_AVAILABLE",
+      durationMs: 0,
+      terminatedBy: "error",
+    };
+  }
+}

@@ -1,0 +1,169 @@
+package io.pilotlight.agent;
+
+import android.util.Log;
+
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * 极简 HTTP 服务（原生 ServerSocket）：
+ * - GET  /ping → {"ok":true}
+ * - POST /ocr  → body 为 JPEG 二进制，返回 {"nodes":[...]}
+ * 一次性读完整个请求到 byte[]，再手动切 header/body，避免 BufferedReader 预读导致错位。
+ */
+public class OcrHttpServer {
+    private static final String TAG = "OcrHttpServer";
+    private final OcrEngine engine;
+    private final ServerSocket serverSocket;
+    private final ExecutorService pool = Executors.newCachedThreadPool();
+    private final Runnable onStop;
+    private volatile boolean running = true;
+
+    public OcrHttpServer(int port, OcrEngine engine) throws Exception {
+        this(port, engine, null);
+    }
+
+    public OcrHttpServer(int port, OcrEngine engine, Runnable onStop) throws Exception {
+        this.engine = engine;
+        this.onStop = onStop;
+        // 绑定 0.0.0.0 让容器可以直连设备 IP，不依赖 adb forward。
+        this.serverSocket = new ServerSocket(port);
+        Log.i(TAG, "listening on 0.0.0.0:" + port);
+    }
+
+    public void start() {
+        pool.execute(() -> {
+            while (running) {
+                try {
+                    Socket client = serverSocket.accept();
+                    pool.execute(() -> handle(client));
+                } catch (Exception e) {
+                    if (running) Log.e(TAG, "accept: " + e.getMessage());
+                }
+            }
+        });
+    }
+
+    public void stop() {
+        running = false;
+        try { serverSocket.close(); } catch (Exception ignore) {}
+        pool.shutdownNow();
+    }
+
+    private void handle(Socket client) {
+        int served = 0;
+        try {
+            client.setSoTimeout(60000); // 空闲 60s 自动关闭，避免线程泄漏同时减少任务间隔内的重连
+            // 注意：执行中不能再调用 setSoTimeout 改变语义；之前偶发的 POST 卡住是旧版未关闭 socket 导致。
+            InputStream in = client.getInputStream();
+            while (running && !client.isClosed()) {
+                // 逐字节读 header，直到 \r\n\r\n（不用 BufferedReader，避免预读 body）
+                ByteArrayOutputStream hbuf = new ByteArrayOutputStream();
+                int prev = -1, cur = -1;
+                boolean eof = false;
+                while ((cur = in.read()) != -1) {
+                    hbuf.write(cur);
+                    if (prev == '\r' && cur == '\n' && hbuf.size() >= 4) {
+                        byte[] h = hbuf.toByteArray();
+                        if (h[h.length - 4] == '\r' && h[h.length - 3] == '\n') break;
+                    }
+                    prev = cur;
+                }
+                if (cur == -1) { eof = true; } // 客户端主动关闭
+                if (eof) break;
+                String headers = hbuf.toString(StandardCharsets.ISO_8859_1);
+                String[] lines = headers.split("\r\n");
+                String[] req = lines[0].split(" ");
+                String method = req[0], path = req[1];
+
+                int contentLength = 0;
+                boolean keepAlive = true;
+                for (String l : lines) {
+                    String low = l.toLowerCase();
+                    if (low.startsWith("content-length:")) {
+                        contentLength = Integer.parseInt(l.substring(15).trim());
+                    } else if (low.startsWith("connection:")) {
+                        keepAlive = !low.contains("close");
+                    }
+                }
+                byte[] body = new byte[contentLength];
+                int off = 0;
+                while (off < contentLength) {
+                    int n = in.read(body, off, contentLength - off);
+                    if (n < 0) break;
+                    off += n;
+                }
+
+                String out;
+                if ("GET".equals(method) && "/ping".equals(path)) {
+                    out = "{\"ok\":true,\"service\":\"ocr\",\"mode\":\"instrumentation\"}";
+                } else if ("GET".equals(method) && "/stop".equals(path)) {
+                    out = "{\"ok\":true,\"stopping\":true}";
+                    // 先回包再停，否则客户端读不到响应
+                    respond(client, 200, out, false);
+                    if (onStop != null) onStop.run();
+                    return;
+                } else if ("POST".equals(method) && "/ocr".equals(path)) {
+                    long t0 = System.nanoTime();
+                    JSONObject result = engine.recognize(body);
+                    long ms = (System.nanoTime() - t0) / 1_000_000;
+                    result.put("server_ms", ms);
+                    result.put("image_bytes", off);
+                    Log.d(TAG, "ocr " + ms + "ms, bytes=" + off + ", nodes=" + result.getJSONArray("nodes").length());
+                    out = result.toString();
+                } else {
+                    out = "{\"error\":\"not found\"}";
+                }
+                respond(client, 200, out, keepAlive);
+                served++;
+                if (!keepAlive) break;
+            }
+            Log.d(TAG, "connection closed after " + served + " requests");
+        } catch (java.net.SocketTimeoutException e) {
+            Log.d(TAG, "idle timeout after " + served + " requests");
+        } catch (Exception e) {
+            Log.e(TAG, "handle: " + e.getMessage(), e);
+            String msg = String.valueOf(e.getMessage()).replace("\"", "'").replace("\n", " ");
+            respond(client, 500, "{\"error\":\"" + msg + "\"}", false);
+        } finally {
+            try { client.close(); } catch (Exception ignore) {}
+        }
+    }
+
+    private static void respond(Socket client, int code, String body, boolean keepAlive) {
+        try {
+            byte[] b = body.getBytes(StandardCharsets.UTF_8);
+            OutputStream out = client.getOutputStream();
+            DataOutputStream w = new DataOutputStream(out);
+            w.writeBytes("HTTP/1.1 " + code + (code == 200 ? " OK" : " Error") + "\r\n");
+            w.writeBytes("Content-Type: application/json; charset=utf-8\r\n");
+            w.writeBytes("Content-Length: " + b.length + "\r\n");
+            w.writeBytes("Connection: " + (keepAlive ? "keep-alive" : "close") + "\r\n\r\n");
+            w.write(b);
+            w.flush();
+        } catch (Exception e) {
+            Log.e(TAG, "respond: " + e.getMessage());
+        }
+    }
+
+    private static int indexOf(byte[] data, byte[] pattern) {
+        outer:
+        for (int i = 0; i <= data.length - pattern.length; i++) {
+            for (int j = 0; j < pattern.length; j++) {
+                if (data[i + j] != pattern[j]) continue outer;
+            }
+            return i;
+        }
+        return -1;
+    }
+}

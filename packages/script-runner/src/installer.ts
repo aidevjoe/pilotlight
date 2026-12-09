@@ -1,0 +1,660 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import type { ScriptManifest, ScriptPermission } from "@pilot/script-sdk";
+import * as esbuild from "esbuild";
+import { parseManifest } from "./manifest.js";
+import { DEFAULT_MAX_ZIP_BYTES, DEFAULT_MAX_ZIP_FILES, safeExtractZip } from "./zip.js";
+
+export class ScriptInstallError extends Error {
+  readonly code: string;
+
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "ScriptInstallError";
+    this.code = code;
+  }
+}
+
+export interface InstalledScriptVersion {
+  id: string;
+  name: string;
+  version: string;
+  manifest: ScriptManifest;
+  installDir: string;
+  bundlePath: string;
+  packageSha256: string;
+  bundleSha256: string;
+  installedAt: string;
+}
+
+interface ActivePointer {
+  activeVersion: string;
+  previousVersion?: string;
+  updatedAt: string;
+}
+
+export interface ScriptInstallerOptions {
+  runtimeDir: string;
+  maxFiles?: number;
+  maxTotalBytes?: number;
+}
+
+export interface InstallZipOptions {
+  expectedSha256?: string;
+  expectedPermissions?: readonly ScriptPermission[];
+  activate?: boolean;
+}
+
+/** 旧布局在脚本根目录下额外嵌套的目录名。 */
+const LEGACY_SCRIPTS_DIR = "scripts";
+/** 布局迁移完成标记，避免重复搬运（也避免误搬后续名为 `scripts` 的脚本）。 */
+const LAYOUT_MARKER_FILE = ".layout-version";
+
+const VIRTUAL_SDK_SOURCE = `
+export const ALL_SCRIPT_PERMISSIONS = [
+  "device.read",
+  "device.input",
+  "device.shell",
+  "ocr.read",
+  "kv.rw",
+  "notify.send",
+  "http.outbound",
+];
+
+export function defineScript(definition) {
+  if (!definition || typeof definition !== "object" || typeof definition.run !== "function") {
+    throw new TypeError("defineScript requires a definition object with a run(ctx) function");
+  }
+  return definition;
+}
+
+function matchPattern(value, pattern) {
+  if (value === undefined) return false;
+  if (typeof pattern === "string") return value === pattern;
+  pattern.lastIndex = 0;
+  return pattern.test(value);
+}
+
+export function matchesNode(node, matcher) {
+  if (matcher.text !== undefined && !matchPattern(node.text, matcher.text)) return false;
+  if (matcher.textContains !== undefined && !String(node.text ?? "").includes(matcher.textContains)) return false;
+  if (matcher.resourceId !== undefined && node.resourceId !== matcher.resourceId) return false;
+  if (matcher.className !== undefined && node.className !== matcher.className) return false;
+  if (matcher.contentDesc !== undefined && !matchPattern(node.contentDesc, matcher.contentDesc)) return false;
+  if (matcher.source !== undefined && node.source !== matcher.source) return false;
+  if (matcher.clickable !== undefined && node.clickable !== matcher.clickable) return false;
+  return true;
+}
+`;
+
+const VIRTUAL_SDK_PLUGIN: esbuild.Plugin = {
+  name: "pilot-virtual-sdk",
+  setup(build) {
+    build.onResolve({ filter: /^@pilot\/script-sdk$/ }, () => ({
+      path: "@pilot/script-sdk",
+      namespace: "pilot-sdk-virtual",
+    }));
+    build.onLoad({ filter: /.*/, namespace: "pilot-sdk-virtual" }, () => ({
+      contents: VIRTUAL_SDK_SOURCE,
+      loader: "js",
+    }));
+  },
+};
+
+const DIRECT_NETWORK_MODULE_RE = /^(?:node:)?(?:http|https|net|tls|dgram|http2|dns)$|^undici$/;
+const NETWORK_MODULE_NAMED_EXPORTS = [
+  "Agent",
+  "Client",
+  "ClientRequest",
+  "IncomingMessage",
+  "METHODS",
+  "Resolver",
+  "Server",
+  "ServerResponse",
+  "Socket",
+  "STATUS_CODES",
+  "TLSSocket",
+  "WebSocket",
+  "checkServerIdentity",
+  "connect",
+  "constants",
+  "createConnection",
+  "createSecureContext",
+  "createSecureServer",
+  "createServer",
+  "createSocket",
+  "fetch",
+  "get",
+  "globalAgent",
+  "isIP",
+  "lookup",
+  "maxHeaderSize",
+  "promises",
+  "request",
+  "resolve",
+  "resolve4",
+  "resolve6",
+  "reverse",
+  "setDefaultResultOrder",
+  "validateHeaderName",
+  "validateHeaderValue",
+].filter((name) => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name));
+
+function directNetworkDenialSource(moduleName: string): string {
+  const deny = `function deny() {
+  const err = new Error("Direct network access via '${moduleName}' is not allowed; use ctx.http.fetch()");
+  err.code = "PERMISSION_DENIED";
+  throw err;
+}`;
+  const named = NETWORK_MODULE_NAMED_EXPORTS.map((name) => `export const ${name} = deny;`).join(
+    "\n",
+  );
+  return `${deny}\nexport default new Proxy({}, { get: deny, apply: deny, construct: deny });\n${named}`;
+}
+
+/**
+ * 禁止脚本直接 import Node 网络模块或 undici；出站必须经 ctx.http.fetch 的网关。
+ */
+const DIRECT_NETWORK_DENIAL_PLUGIN: esbuild.Plugin = {
+  name: "pilot-deny-direct-network",
+  setup(build) {
+    build.onResolve({ filter: DIRECT_NETWORK_MODULE_RE }, (args) => ({
+      path: args.path,
+      namespace: "pilot-deny-network",
+    }));
+    build.onLoad({ filter: /.*/, namespace: "pilot-deny-network" }, (args) => ({
+      contents: directNetworkDenialSource(args.path),
+      loader: "js",
+    }));
+  },
+};
+
+function sha256Hex(data: Uint8Array): string {
+  return crypto.createHash("sha256").update(data).digest("hex");
+}
+
+interface EsbuildErrorLocation {
+  file?: string;
+  line?: number;
+  column?: number;
+}
+
+interface EsbuildBuildError {
+  text?: string;
+  location?: EsbuildErrorLocation;
+}
+
+/**
+ * 把 esbuild 的 BuildFailure 收敛成一条可读错误：保留语法/依赖解析的真实原因与源码位置，
+ * 但不把临时 staging 目录的绝对路径暴露给调用方。
+ */
+function describeBundleError(err: unknown, entry: string): string {
+  if (err && typeof err === "object" && "errors" in err) {
+    const errors = (err as { errors?: unknown }).errors;
+    if (Array.isArray(errors) && errors.length > 0) {
+      return errors
+        .map((raw) => {
+          const item = raw as EsbuildBuildError;
+          const loc = item.location;
+          const where = loc?.line
+            ? ` at ${path.basename(loc.file ?? entry)}:${loc.line}:${loc.column ?? 0}`
+            : "";
+          return `${item.text ?? String(raw)}${where}`;
+        })
+        .join("; ");
+    }
+  }
+  return err instanceof Error ? err.message : String(err);
+}
+
+function assertSafeSegment(segment: string, label: string): void {
+  if (
+    !segment ||
+    segment.includes("/") ||
+    segment.includes("\\") ||
+    segment === "." ||
+    segment === ".."
+  ) {
+    throw new ScriptInstallError("INVALID_ID", `Invalid ${label}: ${segment}`);
+  }
+}
+
+export class ScriptInstaller {
+  readonly runtimeDir: string;
+  private readonly maxFiles: number;
+  private readonly maxTotalBytes: number;
+
+  constructor(options: ScriptInstallerOptions) {
+    this.runtimeDir = path.resolve(options.runtimeDir);
+    this.maxFiles = options.maxFiles ?? DEFAULT_MAX_ZIP_FILES;
+    this.maxTotalBytes = options.maxTotalBytes ?? DEFAULT_MAX_ZIP_BYTES;
+  }
+
+  /**
+   * 脚本根目录即 `runtimeDir` 本身。
+   * 历史实现会再拼一层 `scripts`，导致 `<runtime>/scripts/scripts/<scriptId>` 双层嵌套，
+   * 备份/清理脚本容易找错目录；`migrateLegacyLayout()` 负责把旧布局搬平。
+   */
+  private scriptsRoot(): string {
+    return this.runtimeDir;
+  }
+
+  private scriptBaseDir(scriptId: string): string {
+    assertSafeSegment(scriptId, "scriptId");
+    return path.join(this.scriptsRoot(), scriptId);
+  }
+
+  private versionDir(scriptId: string, version: string): string {
+    assertSafeSegment(version, "version");
+    return path.join(this.scriptBaseDir(scriptId), version);
+  }
+
+  private activeFile(scriptId: string): string {
+    return path.join(this.scriptBaseDir(scriptId), "active.json");
+  }
+
+  private metaFile(versionDir: string): string {
+    return path.join(versionDir, ".pilot-install.json");
+  }
+
+  /**
+   * 以磁盘实际位置为准重写 `installDir` / `bundlePath`。
+   * meta 里持久化的是安装当时的绝对路径，迁移布局或搬移运行时目录后会失效，
+   * 因此读取时一律按 `<root>/<scriptId>/<version>` 重新派生。
+   */
+  private normalizeRecord(
+    record: InstalledScriptVersion,
+    versionDir: string,
+  ): InstalledScriptVersion {
+    let installDir = versionDir;
+    try {
+      installDir = fs.realpathSync(versionDir);
+    } catch {
+      // 目录已被并发删除时退回逻辑路径，交由调用方处理缺失
+    }
+    return {
+      ...record,
+      installDir,
+      bundlePath: path.join(installDir, "bundle.mjs"),
+    };
+  }
+
+  /**
+   * 把历史双层布局 `<runtimeDir>/scripts/<scriptId>` 搬平为 `<runtimeDir>/<scriptId>`。
+   * 幂等：完成后写入 `.layout-version` 标记，后续启动直接跳过。
+   */
+  migrateLegacyLayout(): { migrated: string[]; skipped: string[] } {
+    const marker = path.join(this.runtimeDir, LAYOUT_MARKER_FILE);
+    const migrated: string[] = [];
+    const skipped: string[] = [];
+    if (fs.existsSync(marker)) {
+      return { migrated, skipped };
+    }
+    const legacyRoot = path.join(this.runtimeDir, LEGACY_SCRIPTS_DIR);
+    if (fs.existsSync(legacyRoot) && fs.statSync(legacyRoot).isDirectory()) {
+      fs.mkdirSync(this.runtimeDir, { recursive: true });
+      for (const entry of fs.readdirSync(legacyRoot, { withFileTypes: true })) {
+        if (!entry.isDirectory()) {
+          skipped.push(entry.name);
+          continue;
+        }
+        const from = path.join(legacyRoot, entry.name);
+        const to = path.join(this.runtimeDir, entry.name);
+        if (fs.existsSync(to)) {
+          skipped.push(entry.name);
+          continue;
+        }
+        fs.renameSync(from, to);
+        migrated.push(entry.name);
+      }
+      // 仅在旧目录已清空时移除，避免遗留冲突项被误删
+      if (fs.readdirSync(legacyRoot).length === 0) {
+        fs.rmdirSync(legacyRoot);
+      }
+    }
+    fs.mkdirSync(this.runtimeDir, { recursive: true });
+    fs.writeFileSync(marker, JSON.stringify({ layout: 2, migratedAt: new Date().toISOString() }));
+    return { migrated, skipped };
+  }
+
+  async installZip(
+    zipBytes: Uint8Array,
+    options: InstallZipOptions = {},
+  ): Promise<InstalledScriptVersion> {
+    const packageSha256 = sha256Hex(zipBytes);
+    if (options.expectedSha256 && packageSha256 !== options.expectedSha256.toLowerCase()) {
+      throw new ScriptInstallError(
+        "SHA256_MISMATCH",
+        `Package sha256 mismatch: expected ${options.expectedSha256}, got ${packageSha256}`,
+      );
+    }
+
+    const stagingRoot = path.join(this.runtimeDir, ".staging");
+    fs.mkdirSync(stagingRoot, { recursive: true });
+    this.pruneStaleStaging(stagingRoot);
+    const stageDir = fs.mkdtempSync(path.join(stagingRoot, "pkg-"));
+
+    try {
+      await safeExtractZip(zipBytes, stageDir, {
+        maxFiles: this.maxFiles,
+        maxTotalBytes: this.maxTotalBytes,
+      });
+
+      const manifestPath = path.join(stageDir, "manifest.json");
+      if (!fs.existsSync(manifestPath)) {
+        throw new ScriptInstallError("MISSING_MANIFEST", "manifest.json not found in package");
+      }
+
+      let rawManifest: unknown;
+      try {
+        rawManifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+      } catch (err) {
+        throw new ScriptInstallError(
+          "INVALID_MANIFEST",
+          `Invalid manifest.json JSON: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+
+      const manifest = parseManifest(rawManifest);
+      if (options.expectedPermissions) {
+        const expected = [...new Set(options.expectedPermissions)].sort();
+        const actual = [...new Set(manifest.permissions)].sort();
+        const same =
+          expected.length === actual.length &&
+          expected.every((permission, idx) => permission === actual[idx]);
+        if (!same) {
+          throw new ScriptInstallError(
+            "PERMISSION_MISMATCH",
+            `Package permissions ${JSON.stringify(actual)} do not match declared permissions ${JSON.stringify(expected)}`,
+          );
+        }
+      }
+      const stageReal = fs.realpathSync(stageDir);
+      const entryPath = path.resolve(stageReal, manifest.entry);
+      if (!entryPath.startsWith(stageReal + path.sep) || !fs.existsSync(entryPath)) {
+        throw new ScriptInstallError(
+          "MISSING_ENTRY",
+          `Entry file '${manifest.entry}' not found in package`,
+        );
+      }
+      const entryStat = fs.lstatSync(entryPath);
+      if (!entryStat.isFile() || entryStat.isSymbolicLink()) {
+        throw new ScriptInstallError(
+          "INVALID_ENTRY",
+          `Entry '${manifest.entry}' must be a regular file`,
+        );
+      }
+
+      const bundleOutPath = path.join(stageDir, "bundle.mjs");
+      try {
+        await esbuild.build({
+          entryPoints: [entryPath],
+          bundle: true,
+          format: "esm",
+          platform: "node",
+          target: "node24",
+          outfile: bundleOutPath,
+          plugins: [VIRTUAL_SDK_PLUGIN, DIRECT_NETWORK_DENIAL_PLUGIN],
+          external: ["node:*"],
+          logLevel: "silent",
+        });
+      } catch (err) {
+        throw new ScriptInstallError(
+          "BUNDLE_FAILED",
+          `Failed to bundle '${manifest.entry}': ${describeBundleError(err, manifest.entry)}`,
+        );
+      }
+
+      const bundleBytes = fs.readFileSync(bundleOutPath);
+      const bundleSha256 = sha256Hex(bundleBytes);
+      const targetDir = this.versionDir(manifest.id, manifest.version);
+      fs.mkdirSync(path.dirname(targetDir), { recursive: true });
+      // 覆盖安装同一版本时，先把旧目录搬到备份位再让新目录原子就位。
+      // 若直接删掉旧目录再改名，rename 失败（磁盘满、权限、瞬时 IO 错误）会让
+      // 当前激活版本凭空消失，active.json 指向空目录，脚本不可用且无法回滚。
+      const backupDir = path.join(
+        stagingRoot,
+        `old-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
+      );
+      let hasBackup = false;
+      if (fs.existsSync(targetDir)) {
+        fs.mkdirSync(path.dirname(backupDir), { recursive: true });
+        fs.renameSync(targetDir, backupDir);
+        hasBackup = true;
+      }
+      try {
+        fs.renameSync(stageDir, targetDir);
+      } catch (error) {
+        if (hasBackup && !fs.existsSync(targetDir)) {
+          try {
+            fs.renameSync(backupDir, targetDir);
+            hasBackup = false;
+          } catch {
+            // 还原也失败时保留备份目录不动，至少旧版本数据还在，交由人工恢复
+          }
+        }
+        throw new ScriptInstallError(
+          "INSTALL_FAILED",
+          `Failed to activate version ${manifest.version} of '${manifest.id}': ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+      const record: InstalledScriptVersion = {
+        id: manifest.id,
+        name: manifest.name,
+        version: manifest.version,
+        manifest,
+        installDir: fs.realpathSync(targetDir),
+        bundlePath: fs.realpathSync(path.join(targetDir, "bundle.mjs")),
+        packageSha256,
+        bundleSha256,
+        installedAt: new Date().toISOString(),
+      };
+      fs.writeFileSync(this.metaFile(targetDir), JSON.stringify(record, null, 2));
+
+      if (options.activate !== false) {
+        this.writeActivePointer(manifest.id, manifest.version);
+      }
+
+      // 旧版本备份目录只是"垃圾回收"，必须在激活指针写完**之后**做，且失败不能影响安装结果。
+      // 之前放在激活前、且直接 rmSync：一旦删除被环境拦下（例如工作区的批量删除保护），
+      // 新版本目录已经就位但 active 指针没更新，脚本会停在一个"装了但没激活"的状态，
+      // 上层只能看到一个安装失败。
+      if (hasBackup) {
+        this.removeStagingDir(backupDir, "旧版本备份");
+      }
+
+      return record;
+    } finally {
+      if (fs.existsSync(stageDir)) {
+        this.removeStagingDir(stageDir, "安装临时目录");
+      }
+    }
+  }
+
+  /**
+   * 清理 `.staging` 下的临时/备份目录：删除失败只记日志，绝不冒泡。
+   *
+   * 这些目录是纯粹的中间产物——备份目录只在 rename 失败回滚时才有意义，
+   * 临时目录在安装结束后就没人用了。它们的删除被环境限制（权限、配额、安全策略）时，
+   * 安装结果本身仍然是完整可用的，没有理由让整个导入失败。
+   */
+  private removeStagingDir(dir: string, what: string, quiet = false): void {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch (error) {
+      if (!quiet) {
+        console.warn(
+          `[installer] ${what}清理失败（不影响安装结果）：${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+  }
+
+  /**
+   * 回收 `.staging` 下超过 1 小时的旧备份目录。
+   *
+   * 备份清理是容错的（见 `removeStagingDir`）：环境不允许删除时它会一直留在磁盘上，
+   * 每次覆盖安装泄漏一份。这里做一次机会性回收，留 1 小时窗口，避免误删并发安装正在用的备份。
+   */
+  private pruneStaleStaging(stagingRoot: string): void {
+    const cutoff = Date.now() - 60 * 60 * 1000;
+    let entries: string[];
+    try {
+      entries = fs.readdirSync(stagingRoot);
+    } catch {
+      return;
+    }
+    for (const name of entries) {
+      if (!name.startsWith("old-")) continue;
+      const dir = path.join(stagingRoot, name);
+      try {
+        if (fs.statSync(dir).mtimeMs > cutoff) continue;
+      } catch {
+        continue;
+      }
+      this.removeStagingDir(dir, `过期备份 ${name}`, true);
+    }
+  }
+
+  private readActivePointer(scriptId: string): ActivePointer | null {
+    const file = this.activeFile(scriptId);
+    if (!fs.existsSync(file)) {
+      return null;
+    }
+    return JSON.parse(fs.readFileSync(file, "utf8")) as ActivePointer;
+  }
+
+  private writeActivePointer(scriptId: string, newActiveVersion: string): void {
+    const prev = this.readActivePointer(scriptId);
+    const next: ActivePointer = {
+      activeVersion: newActiveVersion,
+      previousVersion:
+        prev && prev.activeVersion !== newActiveVersion
+          ? prev.activeVersion
+          : prev?.previousVersion,
+      updatedAt: new Date().toISOString(),
+    };
+    fs.mkdirSync(this.scriptBaseDir(scriptId), { recursive: true });
+    fs.writeFileSync(this.activeFile(scriptId), JSON.stringify(next, null, 2));
+  }
+
+  async listVersions(scriptId: string): Promise<InstalledScriptVersion[]> {
+    const baseDir = this.scriptBaseDir(scriptId);
+    if (!fs.existsSync(baseDir)) {
+      return [];
+    }
+    const entries = fs.readdirSync(baseDir, { withFileTypes: true });
+    const versions: InstalledScriptVersion[] = [];
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const versionDir = path.join(baseDir, entry.name);
+      const metaPath = this.metaFile(versionDir);
+      if (fs.existsSync(metaPath)) {
+        const record = JSON.parse(fs.readFileSync(metaPath, "utf8")) as InstalledScriptVersion;
+        versions.push(this.normalizeRecord(record, versionDir));
+      }
+    }
+    versions.sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true }));
+    return versions;
+  }
+
+  async getVersion(scriptId: string, version: string): Promise<InstalledScriptVersion | null> {
+    const versionDir = this.versionDir(scriptId, version);
+    const metaPath = this.metaFile(versionDir);
+    if (!fs.existsSync(metaPath)) {
+      return null;
+    }
+    const record = JSON.parse(fs.readFileSync(metaPath, "utf8")) as InstalledScriptVersion;
+    return this.normalizeRecord(record, versionDir);
+  }
+
+  async getActiveVersion(scriptId: string): Promise<InstalledScriptVersion | null> {
+    const pointer = this.readActivePointer(scriptId);
+    if (!pointer) {
+      return null;
+    }
+    return this.getVersion(scriptId, pointer.activeVersion);
+  }
+
+  async activateVersion(scriptId: string, version: string): Promise<InstalledScriptVersion> {
+    const record = await this.getVersion(scriptId, version);
+    if (!record) {
+      throw new ScriptInstallError(
+        "VERSION_NOT_FOUND",
+        `Version '${version}' of '${scriptId}' is not installed`,
+      );
+    }
+    this.writeActivePointer(scriptId, version);
+    return record;
+  }
+
+  async rollback(scriptId: string, targetVersion?: string): Promise<InstalledScriptVersion> {
+    const pointer = this.readActivePointer(scriptId);
+    const versions = await this.listVersions(scriptId);
+    if (versions.length === 0) {
+      throw new ScriptInstallError(
+        "NOT_INSTALLED",
+        `Script '${scriptId}' has no installed versions`,
+      );
+    }
+
+    let chosen = targetVersion;
+    if (!chosen && pointer?.previousVersion) {
+      const exists = versions.some((v) => v.version === pointer.previousVersion);
+      if (exists) {
+        chosen = pointer.previousVersion;
+      }
+    }
+    if (!chosen) {
+      const candidates = versions.filter((v) => v.version !== pointer?.activeVersion);
+      const fallback = candidates.at(-1);
+      if (!fallback) {
+        throw new ScriptInstallError(
+          "NO_ROLLBACK_TARGET",
+          `Script '${scriptId}' has no previous version to roll back to`,
+        );
+      }
+      chosen = fallback.version;
+    }
+
+    return this.activateVersion(scriptId, chosen);
+  }
+
+  async uninstallVersion(scriptId: string, version: string): Promise<void> {
+    const dir = this.versionDir(scriptId, version);
+    if (!fs.existsSync(dir)) {
+      return;
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+    const pointer = this.readActivePointer(scriptId);
+    if (pointer?.activeVersion === version) {
+      const remaining = await this.listVersions(scriptId);
+      const latest = remaining.at(-1);
+      if (latest) {
+        this.writeActivePointer(scriptId, latest.version);
+      } else if (fs.existsSync(this.activeFile(scriptId))) {
+        fs.rmSync(this.activeFile(scriptId), { force: true });
+      }
+    }
+  }
+
+  /**
+   * 彻底卸载脚本：删除所有版本目录、active.json 与脚本根目录。
+   * 供控制面 `DELETE /api/scripts/:id` 调用，避免数据库记录删除后磁盘残留。
+   */
+  async uninstallScript(scriptId: string): Promise<{ removedVersions: string[] }> {
+    const baseDir = this.scriptBaseDir(scriptId);
+    if (!fs.existsSync(baseDir)) {
+      return { removedVersions: [] };
+    }
+    const versions = await this.listVersions(scriptId);
+    for (const version of versions) {
+      await this.uninstallVersion(scriptId, version.version);
+    }
+    fs.rmSync(baseDir, { recursive: true, force: true });
+    return { removedVersions: versions.map((v) => v.version) };
+  }
+}

@@ -1,0 +1,287 @@
+import { createReadStream, existsSync, statSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import path from "node:path";
+import { ValidationError } from "@pilot/contracts";
+
+const MAX_BODY_BYTES = 1_000_000;
+
+/** 请求体或上传包超过大小上限（映射为 HTTP 413）。 */
+export class PayloadTooLargeError extends ValidationError {
+  constructor(message: string) {
+    super(message);
+    this.name = "PayloadTooLargeError";
+  }
+}
+
+/**
+ * 安全解码 URL 路径段。
+ * 裸 `decodeURIComponent` 遇到非法百分号编码会抛 `URIError`，
+ * 这里统一转成 `ValidationError`（HTTP 400），避免被当成 500 内部错误。
+ */
+export function safeDecodeURIComponent(raw: string, label = "路径参数"): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw new ValidationError(`${label} 不是合法的 URI 编码: ${raw}`);
+  }
+}
+
+/**
+ * 请求体字段断言工具。
+ *
+ * 之前路由直接对 `body.xxx` 调 `.trim()` / `.map()`，客户端把字段传成对象、数字或 null
+ * 时会在服务端抛 `TypeError`，被兜底映射成 500 `INTERNAL_ERROR`，导致用户输入错误与
+ * 真实故障无法区分。这里统一收敛为 `ValidationError`（HTTP 400）。
+ */
+export function assertStringField(value: unknown, field: string, maxLen = 256): string {
+  if (value === undefined || value === null) {
+    throw new ValidationError(`缺少必填字段 ${field}`);
+  }
+  if (typeof value !== "string") {
+    throw new ValidationError(`字段 ${field} 必须是字符串`);
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    throw new ValidationError(`字段 ${field} 不能为空`);
+  }
+  if (trimmed.length > maxLen) {
+    throw new ValidationError(`字段 ${field} 超过最大长度 ${maxLen}`);
+  }
+  return trimmed;
+}
+
+export function assertOptionalStringField(
+  value: unknown,
+  field: string,
+  maxLen = 512,
+): string | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== "string") {
+    throw new ValidationError(`字段 ${field} 必须是字符串`);
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (trimmed.length > maxLen) {
+    throw new ValidationError(`字段 ${field} 超过最大长度 ${maxLen}`);
+  }
+  return trimmed;
+}
+
+export function assertOptionalBooleanField(value: unknown, field: string): boolean | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== "boolean") {
+    throw new ValidationError(`字段 ${field} 必须是布尔值`);
+  }
+  return value;
+}
+
+export function assertOptionalPlainObject(
+  value: unknown,
+  field: string,
+): Record<string, unknown> | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new ValidationError(`字段 ${field} 必须是对象`);
+  }
+  return value as Record<string, unknown>;
+}
+
+export function assertOptionalObjectArray(
+  value: unknown,
+  field: string,
+  maxItems = 200,
+): Array<Record<string, unknown>> | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (!Array.isArray(value)) {
+    throw new ValidationError(`字段 ${field} 必须是数组`);
+  }
+  if (value.some((item) => typeof item !== "object" || item === null || Array.isArray(item))) {
+    throw new ValidationError(`字段 ${field} 的每一项必须是对象`);
+  }
+  if (value.length > maxItems) {
+    throw new ValidationError(`字段 ${field} 最多支持 ${maxItems} 项`);
+  }
+  return value as Array<Record<string, unknown>>;
+}
+
+export function assertOptionalStringArray(
+  value: unknown,
+  field: string,
+  maxItems = 200,
+): string[] | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (!Array.isArray(value)) {
+    throw new ValidationError(`字段 ${field} 必须是字符串数组`);
+  }
+  if (value.some((item) => typeof item !== "string")) {
+    throw new ValidationError(`字段 ${field} 的每一项必须是字符串`);
+  }
+  if (value.length > maxItems) {
+    throw new ValidationError(`字段 ${field} 最多支持 ${maxItems} 项`);
+  }
+  return (value as string[]).map((item) => item.trim()).filter(Boolean);
+}
+
+const MIME_TYPES: Readonly<Record<string, string>> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".woff2": "font/woff2",
+  ".ico": "image/x-icon",
+};
+
+export function applySecurityHeaders(res: ServerResponse): void {
+  if (!res.hasHeader("X-Content-Type-Options")) {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+  }
+  if (!res.hasHeader("X-Frame-Options")) {
+    res.setHeader("X-Frame-Options", "DENY");
+  }
+  if (!res.hasHeader("Referrer-Policy")) {
+    res.setHeader("Referrer-Policy", "no-referrer");
+  }
+}
+
+export function sendJson(res: ServerResponse, statusCode: number, body: unknown): void {
+  const payload = JSON.stringify(body);
+  res.statusCode = statusCode;
+  applySecurityHeaders(res);
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store");
+  res.end(payload);
+}
+
+export async function readJsonBody<T = Record<string, unknown>>(
+  req: IncomingMessage,
+  maxBytes = MAX_BODY_BYTES,
+): Promise<T> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.byteLength;
+    if (total > maxBytes) {
+      throw new PayloadTooLargeError(`请求体超过上限 (${maxBytes} bytes)`);
+    }
+    chunks.push(buf);
+  }
+
+  const raw = Buffer.concat(chunks).toString("utf8").trim();
+  if (!raw) {
+    return {} as T;
+  }
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    throw new ValidationError("请求体不是合法 JSON");
+  }
+}
+
+export function resolveWebDistDir(explicitDir?: string): string | undefined {
+  const candidates = [
+    explicitDir,
+    process.env.PILOT_WEB_DIST_DIR?.trim(),
+    path.resolve(process.cwd(), "apps/web/dist"),
+    path.resolve(process.cwd(), "../web/dist"),
+  ].filter((item): item is string => Boolean(item));
+
+  for (const dir of candidates) {
+    const indexHtml = path.join(dir, "index.html");
+    if (existsSync(indexHtml)) {
+      return dir;
+    }
+  }
+  return undefined;
+}
+
+export function serveStaticSpa(
+  req: IncomingMessage,
+  res: ServerResponse,
+  webDistDir: string | undefined,
+): boolean {
+  if (!webDistDir) {
+    return false;
+  }
+  const method = req.method ?? "GET";
+  if (method !== "GET" && method !== "HEAD") {
+    return false;
+  }
+
+  const url = new URL(req.url ?? "/", "http://127.0.0.1");
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/ws/")) {
+    return false;
+  }
+
+  const rootResolved = path.resolve(webDistDir);
+  const relPath = url.pathname === "/" ? "index.html" : url.pathname.replace(/^\/+/, "");
+  let targetPath = path.resolve(rootResolved, relPath);
+
+  if (targetPath !== rootResolved && !targetPath.startsWith(`${rootResolved}${path.sep}`)) {
+    sendJson(res, 403, { error: "FORBIDDEN" });
+    return true;
+  }
+
+  const existsAsFile = (() => {
+    try {
+      return existsSync(targetPath) && statSync(targetPath).isFile();
+    } catch {
+      return false;
+    }
+  })();
+
+  const isAssetRequest = url.pathname.startsWith("/assets/") || path.extname(relPath) !== "";
+  if (!existsAsFile) {
+    if (isAssetRequest) {
+      return false;
+    }
+    targetPath = path.join(rootResolved, "index.html");
+    if (!existsSync(targetPath)) {
+      return false;
+    }
+  }
+
+  const ext = path.extname(targetPath).toLowerCase();
+  const mime = MIME_TYPES[ext] ?? "application/octet-stream";
+  res.statusCode = 200;
+  applySecurityHeaders(res);
+  res.setHeader("Content-Type", mime);
+  res.setHeader(
+    "Cache-Control",
+    url.pathname.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-store",
+  );
+
+  if (method === "HEAD") {
+    res.end();
+    return true;
+  }
+
+  const stream = createReadStream(targetPath);
+  stream.on("error", () => {
+    if (!res.headersSent) {
+      res.statusCode = 500;
+    }
+    res.end();
+  });
+  stream.pipe(res);
+  return true;
+}

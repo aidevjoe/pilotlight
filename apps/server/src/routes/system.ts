@@ -1,0 +1,89 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { verifyAssets } from "@pilot/device-gateway";
+import type { DeepPartialAppConfig } from "@pilot/storage";
+import { toConfigView } from "../config-view.js";
+import type { ControlPlaneContext } from "../context.js";
+import { readJsonBody, sendJson } from "../http-utils.js";
+
+export async function routeSystemRequests(
+  req: IncomingMessage,
+  res: ServerResponse,
+  ctx: ControlPlaneContext,
+  method: string,
+  url: URL,
+): Promise<boolean> {
+  const pathname = url.pathname;
+
+  if (method === "GET" && pathname === "/api/events/stream") {
+    ctx.sseHub.subscribe(req, res);
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/status") {
+    const assets = await verifyAssets(ctx.assetsDir);
+    const activeRuns = ctx.runManager.listActiveRuns();
+    const queuedRuns = ctx.runManager.listQueuedRuns();
+    sendJson(res, 200, {
+      version: "0.1.0",
+      node: process.version,
+      dbPath: ctx.db.path,
+      sseSubscribers: ctx.sseHub.subscriberCount,
+      activeRuns,
+      queuedRuns,
+      devices: {
+        persistedCount: ctx.deviceRepo.list().length,
+        activeLeases: ctx.leaseRepo.listActive().length,
+        activeSlots: ctx.gateway.listSlots().map((slot) => ({
+          deviceId: slot.deviceId,
+          platform: slot.platform,
+          transportAddr: slot.transportAddr,
+          status: slot.status,
+          activeRunId: slot.activeRunId,
+        })),
+      },
+      scripts: {
+        count: ctx.scriptRepo.list().length,
+      },
+      assets: {
+        dir: assets.assetsDir,
+        allValid: assets.allValid,
+      },
+    });
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/assets") {
+    const report = await verifyAssets(ctx.assetsDir);
+    sendJson(res, 200, report);
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/config") {
+    sendJson(res, 200, toConfigView(ctx.configRepo.getConfig()));
+    return true;
+  }
+
+  if (method === "PUT" && pathname === "/api/config") {
+    const patch = await readJsonBody<DeepPartialAppConfig>(req);
+    const prev = ctx.configRepo.getConfig();
+    const saved = ctx.configRepo.saveConfig(patch);
+    await ctx.applyConfigUpdate(prev, saved);
+    sendJson(res, 200, toConfigView(saved));
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/system/prune-history") {
+    const body = await readJsonBody<{ keepDays?: number; maxRuns?: number }>(req).catch(
+      () => ({}) as { keepDays?: number; maxRuns?: number },
+    );
+    const retention = ctx.configRepo.getConfig().retention;
+    const resData = ctx.runRepo.pruneHistory({
+      keepDays: body.keepDays ?? retention?.keepDays ?? 14,
+      maxRuns: body.maxRuns ?? retention?.maxRuns ?? 500,
+    });
+    sendJson(res, 200, { ok: true, ...resData });
+    return true;
+  }
+
+  return false;
+}

@@ -1,0 +1,836 @@
+import type {
+  AppConfigView,
+  DeviceLeaseRecord,
+  DevicePlatform,
+  LogEvent,
+  NotificationChannelConfig,
+  NotificationDeliveryLog,
+  OcrEngineInfo,
+  OcrWarning,
+  PatrolEntryState,
+  PipelineStep,
+  ScheduleWindow,
+  ScriptRecord,
+} from "@pilot/contracts";
+import type { ScriptParamsSchema } from "../../components/scripts/ScriptParamsForm.js";
+import type {
+  AssetCheckReport,
+  DeviceHealthPayload,
+  DeviceScreenStatePayload,
+  EnsureOcrPayload,
+  FleetDeviceItem,
+  IosSwiptStatePayload,
+  OcrTestResult,
+  QueuedRunItem,
+  RunSummaryItem,
+  ScannedDeviceItem,
+  ScrcpyScreenSummary,
+  StatusPayload,
+} from "./types.js";
+
+const TOKEN_STORAGE_KEY = "pilot.token";
+
+export function getStoredToken(): string {
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function setStoredToken(token: string): void {
+  try {
+    const clean = token.trim();
+    if (clean) {
+      localStorage.setItem(TOKEN_STORAGE_KEY, clean);
+    } else {
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export class ApiError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+    public readonly payload?: unknown,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  const token = getStoredToken();
+  if (token && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+  if (init?.body && typeof init.body === "string" && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  const res = await fetch(path, { credentials: "same-origin", ...init, headers });
+  const text = await res.text();
+  let parsed: unknown;
+  try {
+    parsed = text ? JSON.parse(text) : undefined;
+  } catch {
+    parsed = text;
+  }
+
+  if (res.status === 401 && typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("pilot:unauthorized"));
+  }
+
+  if (!res.ok) {
+    const errMsg =
+      parsed && typeof parsed === "object" && "message" in parsed
+        ? String((parsed as { message: unknown }).message)
+        : parsed && typeof parsed === "object" && "error" in parsed
+          ? String((parsed as { error: unknown }).error)
+          : `HTTP ${res.status}`;
+    throw new ApiError(res.status, errMsg, parsed);
+  }
+  return parsed as T;
+}
+
+export interface ScriptTemplateItem {
+  id: string;
+  manifest: {
+    id: string;
+    name: string;
+    version: string;
+    description?: string;
+    permissions: string[];
+    timeoutMs?: number;
+  };
+  entrySource: string;
+}
+
+export type ScriptTriggerModeItem = "manual" | "queue" | "cooldown" | "hybrid";
+
+export interface ScriptTargetAppItem {
+  id: string;
+  name: string;
+  androidPkg?: string;
+  iosBundleId?: string;
+}
+
+export type ScriptPlatformItem = "android" | "ios";
+
+export interface ScriptTaskKindItem {
+  id: string;
+  label: string;
+}
+
+export interface ScriptEntryItem {
+  id: string;
+  name: string;
+  exportName?: string;
+  description?: string;
+  triggerMode?: ScriptTriggerModeItem;
+  defaultEnabled?: boolean;
+  defaultInQueue?: boolean;
+  platforms?: ScriptPlatformItem[];
+  taskKinds?: ScriptTaskKindItem[];
+  params?: ScriptParamsSchema;
+  enabled: boolean;
+}
+
+export interface ScriptListItem extends ScriptRecord {
+  author?: string;
+  authorUrl?: string;
+  repository?: string;
+  description?: string;
+  targetApp?: ScriptTargetAppItem;
+  tags?: string[];
+  triggerMode?: ScriptTriggerModeItem;
+  platforms?: ScriptPlatformItem[];
+  targetDevices?: string[];
+  taskKinds?: ScriptTaskKindItem[];
+  params?: ScriptParamsSchema;
+  entries?: ScriptEntryItem[];
+  permissions?: string[];
+  versions?: Array<{
+    version: string;
+    isActive: boolean;
+    packageSha256: string;
+    installedAt: string;
+  }>;
+}
+
+export interface MarketSourceItem {
+  id: string;
+  name: string;
+  kind: "local" | "http";
+  location: string;
+  enabled: boolean;
+  updatedAt: number;
+  status?: "ok" | "error" | "disabled";
+  packageCount?: number;
+  error?: string;
+}
+
+export interface MarketSearchHitItem {
+  sourceId: string;
+  sourceName: string;
+  sourceKind: "local" | "http";
+  entry: {
+    id: string;
+    name: string;
+    version: string;
+    description: string;
+    author: string;
+    authorUrl?: string;
+    repository?: string;
+    sha256: string;
+    permissions: string[];
+    updatedAt: string;
+    tags?: string[];
+    targetApp?: ScriptTargetAppItem;
+    entriesCount?: number;
+    triggerMode?: ScriptTriggerModeItem;
+    platforms?: ScriptPlatformItem[];
+  };
+  audit: {
+    riskLevel: "low" | "medium" | "high";
+    normalPermissions: string[];
+    sensitivePermissions: string[];
+    requiresConfirmation: boolean;
+    reasons: string[];
+  };
+}
+
+export interface NotificationRuleItem {
+  ruleId: string;
+  name: string;
+  enabled: boolean;
+  events: string[];
+  minSeverity: "info" | "warn" | "error" | "critical";
+  deviceIds: string[];
+  channelIds: string[];
+  cooldownSeconds: number;
+  quietStart?: string;
+  quietEnd?: string;
+  updatedAt: number;
+}
+
+export interface AuthTokenItem {
+  tokenId: string;
+  name: string;
+  role: "admin" | "operator" | "viewer";
+  enabled: boolean;
+  createdAt: number;
+  lastUsedAt?: number;
+}
+
+export interface SchedulePreviewItem {
+  windowId: string;
+  label: string;
+  enabled: boolean;
+  time: string;
+  jitter: ScheduleWindow["jitter"];
+  perDevice: Array<{
+    deviceId: string;
+    nextFireAt: number;
+    lastFiredAt: number | null;
+  }>;
+}
+
+export const api = {
+  getHealth: () => request<{ ok: boolean; node: string }>("/healthz"),
+  getStatus: () => request<StatusPayload>("/api/status"),
+  getAssets: () => request<AssetCheckReport>("/api/assets"),
+
+  // Devices
+  listDevices: () => request<{ items: FleetDeviceItem[] }>("/api/devices"),
+  scanDevices: () => request<{ items: ScannedDeviceItem[] }>("/api/devices/scan"),
+  createDevice: (input: {
+    deviceId: string;
+    name: string;
+    platform: DevicePlatform;
+    transportAddr: string;
+    hardwareSerial?: string;
+    enabled?: boolean;
+  }) =>
+    request<{ item: FleetDeviceItem }>("/api/devices", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  updateDevice: (
+    deviceId: string,
+    input: Partial<{
+      platform: DevicePlatform;
+      name: string;
+      transportAddr: string;
+      enabled: boolean;
+    }>,
+  ) =>
+    request<{ item: FleetDeviceItem }>(`/api/devices/${encodeURIComponent(deviceId)}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+  deleteDevice: (deviceId: string) =>
+    request<{ deleted: boolean }>(`/api/devices/${encodeURIComponent(deviceId)}`, {
+      method: "DELETE",
+    }),
+  getDeviceHealth: (deviceId: string) =>
+    request<DeviceHealthPayload>(`/api/devices/${encodeURIComponent(deviceId)}/health`),
+  connectDevice: (deviceId: string) =>
+    request<{ ok: boolean; transportAddr: string }>(
+      `/api/devices/${encodeURIComponent(deviceId)}/connect`,
+      { method: "POST" },
+    ),
+  ensureDeviceOcr: (deviceId: string, forceRestart = false) =>
+    request<EnsureOcrPayload>(`/api/devices/${encodeURIComponent(deviceId)}/ocr/ensure`, {
+      method: "POST",
+      body: JSON.stringify({ forceRestart }),
+    }),
+  testDeviceOcr: (deviceId: string) =>
+    request<{
+      ok: boolean;
+      backend: string;
+      engine?: OcrEngineInfo;
+      nodeCount: number;
+      unpositionedText?: string[];
+      warnings?: OcrWarning[];
+      latencyMs: number;
+      nodes: Array<{ text: string }>;
+    }>(`/api/devices/${encodeURIComponent(deviceId)}/inspect`, {
+      method: "POST",
+      body: JSON.stringify({ source: "full", includeScreenshot: false }),
+    }),
+  testOcr: (input: {
+    url?: string;
+    provider?: string;
+    headers?: Record<string, string>;
+    timeoutMs?: number;
+    coordSpace?: string;
+    deviceId?: string;
+    imageBase64?: string;
+  }) =>
+    request<OcrTestResult>("/api/ocr/test", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  inspectDevice: (
+    deviceId: string,
+    opts?: { source?: "auto" | "tree" | "ocr" | "full"; includeScreenshot?: boolean },
+  ) =>
+    request<{
+      ok: boolean;
+      deviceId: string;
+      platform: DevicePlatform;
+      requestedSource: "auto" | "tree" | "ocr" | "full";
+      backend: string;
+      width: number;
+      height: number;
+      packageName: string;
+      source: "ui" | "ocr" | "mixed";
+      capturedAt: number;
+      latencyMs: number;
+      nodeCount: number;
+      nodes: Array<{
+        text: string;
+        bounds: [number, number, number, number];
+        center: { x: number; y: number };
+        source: "ui" | "ocr";
+        score?: number;
+        resourceId?: string;
+        className?: string;
+        contentDesc?: string;
+        clickable?: boolean;
+      }>;
+      engine?: OcrEngineInfo;
+      unpositionedText?: string[];
+      warnings?: OcrWarning[];
+      screenshotMime?: string;
+      screenshotBase64?: string;
+    }>(`/api/devices/${encodeURIComponent(deviceId)}/inspect`, {
+      method: "POST",
+      body: JSON.stringify(opts ?? {}),
+    }),
+  getScreenState: (deviceId: string) =>
+    request<DeviceScreenStatePayload>(
+      `/api/devices/${encodeURIComponent(deviceId)}/scrcpy/screen-state`,
+    ),
+  setScrcpyScreenPower: (deviceId: string, on: boolean) =>
+    request<{ ok: boolean; deviceId: string } & ScrcpyScreenSummary>(
+      `/api/devices/${encodeURIComponent(deviceId)}/scrcpy/screen`,
+      {
+        method: "POST",
+        body: JSON.stringify({ on }),
+      },
+    ),
+  screenshotUrl: (deviceId: string) =>
+    `/api/devices/${encodeURIComponent(deviceId)}/screenshot?t=${Date.now()}`,
+  holdScrcpy: (deviceId: string, ttlSeconds = 300) =>
+    request(`/api/devices/${encodeURIComponent(deviceId)}/scrcpy/hold`, {
+      method: "POST",
+      body: JSON.stringify({ ttlSeconds }),
+    }),
+  releaseScrcpy: (deviceId: string) =>
+    request(`/api/devices/${encodeURIComponent(deviceId)}/scrcpy/release`, { method: "POST" }),
+  swiptInput: (deviceId: string, payload: Record<string, unknown>) =>
+    request<{ ok: boolean }>(`/api/devices/${encodeURIComponent(deviceId)}/swipt/input`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  swiptUnlock: (deviceId: string) =>
+    request<{
+      ok: boolean;
+      deviceId: string;
+      wasLocked: boolean;
+      unlocked: boolean;
+      manualLocked?: boolean;
+      isAwake?: boolean;
+      error?: string;
+    }>(`/api/devices/${encodeURIComponent(deviceId)}/swipt/unlock`, { method: "POST" }),
+  swiptLock: (deviceId: string) =>
+    request<{
+      ok: boolean;
+      deviceId: string;
+      locked: boolean;
+      manualLocked?: boolean;
+      isAwake?: boolean;
+    }>(`/api/devices/${encodeURIComponent(deviceId)}/swipt/lock`, { method: "POST" }),
+  getSwiptState: (deviceId: string, force = false) =>
+    request<IosSwiptStatePayload>(
+      `/api/devices/${encodeURIComponent(deviceId)}/swipt/state${force ? "?force=1" : ""}`,
+    ),
+  deviceInput: (deviceId: string, payload: Record<string, unknown>) =>
+    request<{ ok: boolean }>(`/api/devices/${encodeURIComponent(deviceId)}/input`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  listLeases: () => request<{ items: DeviceLeaseRecord[] }>("/api/leases"),
+
+  // Runs & Logs
+  listRuns: (limit = 50, deviceId?: string) => {
+    const q = new URLSearchParams({ limit: String(limit) });
+    if (deviceId) q.set("deviceId", deviceId);
+    return request<{ items: RunSummaryItem[] }>(`/api/runs?${q.toString()}`);
+  },
+  clearRuns: () => request<{ ok: boolean }>("/api/runs", { method: "DELETE" }),
+  listActiveRuns: () =>
+    request<{ items: StatusPayload["activeRuns"]; queued?: QueuedRunItem[] }>("/api/runs/active"),
+  listQueuedRuns: (deviceId?: string) => {
+    const q = deviceId ? `?deviceId=${encodeURIComponent(deviceId)}` : "";
+    return request<{ items: QueuedRunItem[] }>(`/api/runs/queue${q}`);
+  },
+  clearRunQueue: (deviceId?: string) => {
+    const q = deviceId ? `?deviceId=${encodeURIComponent(deviceId)}` : "";
+    return request<{ ok: boolean; cleared: number; runIds: string[] }>(`/api/runs/queue${q}`, {
+      method: "DELETE",
+    });
+  },
+  reorderQueuedRun: (runId: string, targetIndex: number) =>
+    request<{ ok: boolean; deviceId?: string; items: QueuedRunItem[] }>(
+      `/api/runs/${encodeURIComponent(runId)}/reorder`,
+      {
+        method: "POST",
+        body: JSON.stringify({ targetIndex }),
+      },
+    ),
+  startRun: (input: {
+    deviceId: string;
+    steps?: PipelineStep[];
+    activityId?: string;
+    label?: string;
+    dryRun?: boolean;
+    orderMode?: string;
+  }) =>
+    request<{ item: StatusPayload["activeRuns"][number] }>("/api/runs/start", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  startPatrol: (input: { deviceId: string; activityIds?: string[]; dryRun?: boolean }) =>
+    request<{ item: StatusPayload["activeRuns"][number] }>("/api/runs/patrol", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  stopRun: (runId: string, reason = "控制台请求停止") =>
+    request(`/api/runs/${encodeURIComponent(runId)}/stop`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    }),
+  queryLogs: (opts?: {
+    runId?: string;
+    deviceId?: string;
+    grep?: string;
+    levels?: string;
+    limit?: number;
+    includeMachine?: boolean;
+  }) => {
+    const q = new URLSearchParams();
+    if (opts?.runId) q.set("runId", opts.runId);
+    if (opts?.deviceId) q.set("deviceId", opts.deviceId);
+    if (opts?.grep) q.set("grep", opts.grep);
+    if (opts?.levels) q.set("levels", opts.levels);
+    if (opts?.limit) q.set("limit", String(opts.limit));
+    if (opts?.includeMachine) q.set("includeMachine", "1");
+    return request<{ items: LogEvent[] }>(`/api/logs?${q.toString()}`);
+  },
+  getLogTailText: async (opts?: {
+    runId?: string;
+    deviceId?: string;
+    grep?: string;
+    levels?: string;
+    sinceSeq?: number;
+    limit?: number;
+    evidence?: boolean;
+  }) => {
+    const q = new URLSearchParams();
+    if (opts?.runId) q.set("runId", opts.runId);
+    if (opts?.deviceId) q.set("deviceId", opts.deviceId);
+    if (opts?.grep) q.set("grep", opts.grep);
+    if (opts?.levels) q.set("levels", opts.levels);
+    if (opts?.sinceSeq !== undefined) q.set("sinceSeq", String(opts.sinceSeq));
+    if (opts?.limit) q.set("limit", String(opts.limit));
+    if (opts?.evidence) q.set("evidence", "1");
+    const headers: Record<string, string> = {};
+    const token = getStoredToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(`/api/logs/tail?${q.toString()}`, {
+      credentials: "same-origin",
+      headers,
+    });
+    if (res.status === 401 && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("pilot:unauthorized"));
+    }
+    if (!res.ok) {
+      throw new ApiError(res.status, `HTTP ${res.status}`);
+    }
+    return res.text();
+  },
+  clearLogs: () => request<{ ok: boolean }>("/api/logs", { method: "DELETE" }),
+
+  // Schedules & Patrols
+  listSchedules: () => request<{ items: ScheduleWindow[] }>("/api/schedules"),
+  saveSchedule: (win: ScheduleWindow) =>
+    request<{ item: ScheduleWindow }>("/api/schedules", {
+      method: "POST",
+      body: JSON.stringify(win),
+    }),
+  deleteSchedule: (windowId: string) =>
+    request<{ deleted: boolean }>(`/api/schedules/${encodeURIComponent(windowId)}`, {
+      method: "DELETE",
+    }),
+  triggerSchedule: (windowId: string, deviceId?: string) =>
+    request(`/api/schedules/${encodeURIComponent(windowId)}/trigger`, {
+      method: "POST",
+      body: JSON.stringify({ deviceId }),
+    }),
+  previewSchedules: () => request<{ items: SchedulePreviewItem[] }>("/api/schedules/preview"),
+  listPatrols: (deviceId?: string) =>
+    request<{ items: PatrolEntryState[] }>(
+      deviceId ? `/api/patrols?deviceId=${encodeURIComponent(deviceId)}` : "/api/patrols",
+    ),
+  resetPatrols: (deviceId: string, activityId?: string) =>
+    request("/api/patrols/reset", {
+      method: "POST",
+      body: JSON.stringify({ deviceId, activityId }),
+    }),
+
+  // Scripts
+  listScripts: () => request<{ items: ScriptListItem[] }>("/api/scripts"),
+  listTemplates: () => request<{ items: ScriptTemplateItem[] }>("/api/scripts/templates"),
+  getSdkDts: async () => {
+    const headers: Record<string, string> = {};
+    const token = getStoredToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch("/api/scripts/sdk.d.ts", {
+      credentials: "same-origin",
+      headers,
+    });
+    if (res.status === 401 && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("pilot:unauthorized"));
+    }
+    if (!res.ok) {
+      throw new ApiError(res.status, `HTTP ${res.status}`);
+    }
+    return res.text();
+  },
+  installTemplate: (templateId: string) =>
+    request<{ item: ScriptListItem }>("/api/scripts/templates/install", {
+      method: "POST",
+      body: JSON.stringify({ templateId }),
+    }),
+  saveScript: (input: {
+    scriptId: string;
+    name: string;
+    version: string;
+    entry?: string;
+    runtime?: ScriptRecord["runtime"];
+    sourceCode: string;
+    files?: Array<{ path: string; content: string }>;
+    permissions?: string[];
+    timeoutMs?: number;
+    description?: string;
+    author?: string;
+    authorUrl?: string;
+    repository?: string;
+    targetApp?: ScriptTargetAppItem;
+    tags?: string[];
+    triggerMode?: ScriptTriggerModeItem;
+    platforms?: ScriptPlatformItem[];
+    taskKinds?: ScriptTaskKindItem[];
+    params?: ScriptParamsSchema;
+    enabled?: boolean;
+  }) =>
+    request<{ item: ScriptListItem }>("/api/scripts", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  getScriptFiles: (scriptId: string) =>
+    request<{
+      scriptId: string;
+      version: string;
+      entry: string;
+      files: Array<{ path: string; content: string }>;
+      assets: Array<{ path: string; sizeBytes: number }>;
+    }>(`/api/scripts/${encodeURIComponent(scriptId)}/files`),
+  exportScriptZip: async (scriptId: string): Promise<{ blob: Blob; filename: string }> => {
+    const headers: Record<string, string> = {};
+    const token = getStoredToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(`/api/scripts/${encodeURIComponent(scriptId)}/export`, {
+      credentials: "same-origin",
+      headers,
+    });
+    if (res.status === 401 && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("pilot:unauthorized"));
+    }
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new ApiError(res.status, text || `HTTP ${res.status}`);
+    }
+    const disposition = res.headers.get("content-disposition") ?? "";
+    const match = /filename="?([^"]+)"?/i.exec(disposition);
+    const filename = match?.[1] ?? `${scriptId}.zip`;
+    return { blob: await res.blob(), filename };
+  },
+  installScriptZip: (zipBase64: string) =>
+    request<{ item: ScriptListItem; upgraded?: boolean; previousVersion?: string }>(
+      "/api/scripts/install-zip",
+      {
+        method: "POST",
+        body: JSON.stringify({ zipBase64 }),
+      },
+    ),
+  toggleScript: (scriptId: string, enabled?: boolean) =>
+    request<{ item: ScriptListItem }>(`/api/scripts/${encodeURIComponent(scriptId)}/toggle`, {
+      method: "POST",
+      body: JSON.stringify({ enabled }),
+    }),
+  toggleScriptEntry: (scriptId: string, entryId: string, enabled?: boolean) =>
+    request<{ scriptId: string; entryId: string; enabled: boolean; entries: ScriptEntryItem[] }>(
+      `/api/scripts/${encodeURIComponent(scriptId)}/entries/${encodeURIComponent(entryId)}/toggle`,
+      {
+        method: "POST",
+        body: JSON.stringify({ enabled }),
+      },
+    ),
+  rollbackScript: (scriptId: string, targetVersion?: string) =>
+    request<{ item: ScriptListItem; activeVersion: string }>(
+      `/api/scripts/${encodeURIComponent(scriptId)}/rollback`,
+      { method: "POST", body: JSON.stringify({ targetVersion }) },
+    ),
+  deleteScriptVersion: (scriptId: string, version: string) =>
+    request<{ ok: boolean; deleted: boolean; item: ScriptListItem }>(
+      `/api/scripts/${encodeURIComponent(scriptId)}/versions/${encodeURIComponent(version)}`,
+      { method: "DELETE" },
+    ),
+  pruneScriptVersions: (scriptId: string) =>
+    request<{ ok: boolean; removedVersions: string[]; item: ScriptListItem }>(
+      `/api/scripts/${encodeURIComponent(scriptId)}/versions/prune`,
+      { method: "POST" },
+    ),
+  runScript: (
+    scriptId: string,
+    input: {
+      deviceId: string;
+      entryId?: string;
+      dryRun?: boolean;
+      params?: Record<string, unknown>;
+    },
+  ) =>
+    request<{ item: StatusPayload["activeRuns"][number] }>(
+      `/api/scripts/${encodeURIComponent(scriptId)}/run`,
+      { method: "POST", body: JSON.stringify(input) },
+    ),
+  cancelScriptRun: (runId: string) =>
+    request(`/api/scripts/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" }),
+  setScriptTargetDevices: (scriptId: string, deviceIds: string[]) =>
+    request<{ scriptId: string; targetDevices: string[] }>(
+      `/api/scripts/${encodeURIComponent(scriptId)}/devices`,
+      {
+        method: "POST",
+        body: JSON.stringify({ deviceIds }),
+      },
+    ),
+  deleteScript: (scriptId: string) =>
+    request<{ deleted: boolean }>(`/api/scripts/${encodeURIComponent(scriptId)}`, {
+      method: "DELETE",
+    }),
+
+  // Market
+  listMarketSources: () => request<{ items: MarketSourceItem[] }>("/api/market/sources"),
+  saveMarketSource: (src: {
+    id: string;
+    name: string;
+    kind: "local" | "http";
+    location: string;
+    enabled?: boolean;
+  }) =>
+    request<{ item: MarketSourceItem; autoResolvedDist?: boolean }>("/api/market/sources", {
+      method: "POST",
+      body: JSON.stringify(src),
+    }),
+  deleteMarketSource: (id: string) =>
+    request<{ deleted: boolean }>(`/api/market/sources/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  searchMarket: (opts?: {
+    q?: string;
+    sourceId?: string;
+    permission?: string;
+    maxRisk?: string;
+  }) => {
+    const q = new URLSearchParams();
+    if (opts?.q) q.set("q", opts.q);
+    if (opts?.sourceId) q.set("sourceId", opts.sourceId);
+    if (opts?.permission) q.set("permission", opts.permission);
+    if (opts?.maxRisk) q.set("maxRisk", opts.maxRisk);
+    return request<{ items: MarketSearchHitItem[] }>(`/api/market/search?${q.toString()}`);
+  },
+  installMarketPackage: (input: {
+    packageId: string;
+    version?: string;
+    sourceId?: string;
+    confirmUnsafe?: boolean;
+  }) =>
+    request<{ item: ScriptListItem; upgraded?: boolean; previousVersion?: string }>(
+      "/api/market/install",
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    ),
+
+  // Notifications
+  listChannels: () =>
+    request<{ items: NotificationChannelConfig[] }>("/api/notifications/channels"),
+  saveChannel: (ch: Omit<NotificationChannelConfig, "updatedAt">) =>
+    request<{ item: NotificationChannelConfig }>("/api/notifications/channels", {
+      method: "POST",
+      body: JSON.stringify(ch),
+    }),
+  deleteChannel: (channelId: string) =>
+    request<{ deleted: boolean }>(`/api/notifications/channels/${encodeURIComponent(channelId)}`, {
+      method: "DELETE",
+    }),
+  testChannel: (channelId: string, message?: string) =>
+    request<{ result: { ok: boolean; error?: string } }>("/api/notifications/test", {
+      method: "POST",
+      body: JSON.stringify({ channelId, message }),
+    }),
+  listNotifyRules: () => request<{ items: NotificationRuleItem[] }>("/api/notifications/rules"),
+  saveNotifyRule: (rule: Omit<NotificationRuleItem, "updatedAt">) =>
+    request<{ item: NotificationRuleItem }>("/api/notifications/rules", {
+      method: "POST",
+      body: JSON.stringify(rule),
+    }),
+  deleteNotifyRule: (ruleId: string) =>
+    request<{ deleted: boolean }>(`/api/notifications/rules/${encodeURIComponent(ruleId)}`, {
+      method: "DELETE",
+    }),
+  listNotifyLogs: (limit = 100) =>
+    request<{ items: NotificationDeliveryLog[] }>(`/api/notifications/logs?limit=${limit}`),
+
+  // Vision Models (Layer 2 ONNX Icon Detection)
+  listVisionModels: () =>
+    request<{
+      models: Array<{
+        id: "icon-detect" | "icon-embed";
+        name: string;
+        description: string;
+        filename: string;
+        approxSizeMb: number;
+        installed: boolean;
+        source: "runtime" | "assets" | "missing";
+        filePath?: string;
+        sizeBytes?: number;
+        downloading: boolean;
+        progress: number;
+        error?: string;
+      }>;
+      modelsDir: string;
+    }>("/api/vision/models"),
+  downloadVisionModel: (input: {
+    id: "icon-detect" | "icon-embed";
+    mirror?: "hf-mirror" | "huggingface";
+    customUrl?: string;
+    expectedSha256?: string;
+  }) =>
+    request<{ ok: boolean }>("/api/vision/models/download", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  deleteVisionModel: (id: "icon-detect" | "icon-embed") =>
+    request<{ ok: boolean; deleted: boolean }>(`/api/vision/models/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+
+  // Settings & Auth
+  getConfig: () => request<AppConfigView>("/api/config"),
+  saveConfig: (patch: Record<string, unknown>) =>
+    request<AppConfigView>("/api/config", { method: "PUT", body: JSON.stringify(patch) }),
+  pruneHistory: (opts?: { keepDays?: number; maxRuns?: number }) =>
+    request<{ ok: boolean; deletedRuns: number; deletedEvents: number }>(
+      "/api/system/prune-history",
+      {
+        method: "POST",
+        body: JSON.stringify(opts ?? {}),
+      },
+    ),
+  getAuthState: () =>
+    request<{
+      authRequired: boolean;
+      authDisabled: boolean;
+      hasAdmin: boolean;
+      hasTokens: boolean;
+      needsSetup: boolean;
+      authenticated: boolean;
+      username: string | null;
+    }>("/api/auth/state"),
+  setupAdmin: (username: string, password: string) =>
+    request<{ ok: boolean; username: string }>("/api/auth/setup", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    }),
+  login: (username: string, password: string) =>
+    request<{ ok: boolean; username: string }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    }),
+  logout: () => request<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<{ ok: boolean; username: string }>("/api/auth/password", {
+      method: "POST",
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+  listTokens: () => request<{ authRequired: boolean; items: AuthTokenItem[] }>("/api/auth/tokens"),
+  createToken: (name: string, role: AuthTokenItem["role"] = "admin") =>
+    request<{ token: string; record: AuthTokenItem }>("/api/auth/tokens", {
+      method: "POST",
+      body: JSON.stringify({ name, role }),
+    }),
+  deleteToken: (tokenId: string) =>
+    request<{ deleted: boolean }>(`/api/auth/tokens/${encodeURIComponent(tokenId)}`, {
+      method: "DELETE",
+    }),
+};

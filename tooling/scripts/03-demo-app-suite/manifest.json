@@ -1,0 +1,77 @@
+{
+  "id": "example.demo-app-suite",
+  "name": "03 · 多入口 App 套件示例（队列 + 巡检混合）",
+  "version": "1.0.0",
+  "entry": "src/index.ts",
+  "author": "pilotlight",
+  "description": "多入口套件标准写法：1 个 ZIP 包同时暴露多个 entries[] 子任务，共享 src/common/ 导航与弹窗代码，支持按任务类型筛选与 Android/iOS 双平台适配。",
+  "targetApp": {
+    "id": "demo-app",
+    "name": "示例应用",
+    "androidPkg": "com.example.demo",
+    "iosBundleId": "com.example.demo"
+  },
+  "tags": ["多入口套件", "实战模板", "队列+巡检"],
+  "triggerMode": "hybrid",
+  "platforms": ["android", "ios"],
+  "taskKinds": [
+    { "id": "sign", "label": "每日签到" },
+    { "id": "browse", "label": "浏览任务" }
+  ],
+  "permissions": ["device.read", "device.input", "ocr.read", "kv.rw", "notify.send"],
+  "timeoutMs": 300000,
+  "params": {
+    "type": "object",
+    "properties": {}
+  },
+  "entries": [
+    {
+      "id": "daily-checkin",
+      "name": "每日签到与浏览队列",
+      "exportName": "dailyCheckin",
+      "description": "队列型子任务：依次完成签到与浏览任务，支持通过 taskKinds 勾选只跑指定类型。",
+      "triggerMode": "queue",
+      "platforms": ["android", "ios"],
+      "defaultEnabled": true,
+      "defaultInQueue": true,
+      "taskKinds": [
+        { "id": "sign", "label": "每日签到" },
+        { "id": "browse", "label": "浏览任务" }
+      ],
+      "params": {
+        "type": "object",
+        "properties": {
+          "maxTasks": {
+            "type": "integer",
+            "title": "单轮最大执行数",
+            "default": 5,
+            "minimum": 1,
+            "maximum": 50
+          }
+        }
+      }
+    },
+    {
+      "id": "bubble-patrol",
+      "name": "定时气泡巡检",
+      "exportName": "bubblePatrol",
+      "description": "冷却型子任务：周期性回到活动首页检查并收割倒计时奖励气泡。",
+      "triggerMode": "cooldown",
+      "platforms": ["android", "ios"],
+      "defaultEnabled": true,
+      "defaultInQueue": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "fallbackCooldownSec": {
+            "type": "integer",
+            "title": "兜底冷却秒数",
+            "default": 600,
+            "minimum": 30,
+            "maximum": 7200
+          }
+        }
+      }
+    }
+  ]
+}
