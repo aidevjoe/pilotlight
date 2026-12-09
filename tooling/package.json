@@ -1,6 +1,6 @@
 {
   "name": "@pilotlight-dev/script-toolchain",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": false,
   "type": "module",
   "description": "Pilotlight script toolchain: manifest validation, local runner, marketplace packaging, SDK type sync and the script-dev Agent Skill.",
