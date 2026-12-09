@@ -65,7 +65,6 @@ const pkgFiles = [
   "packages/script-sdk/package.json",
   "packages/storage/package.json",
   "packages/u2-client/package.json",
-  "tooling/package.json",
 ];
 
 const changedFiles = [];
