@@ -210,8 +210,8 @@ describe("@pilot/web console app", () => {
         (b) => b.textContent?.trim() === "巡检",
       ),
     ).toBe(false);
-    // Topbar has global device switcher
-    expect(container.querySelector('select[aria-label="当前焦点设备"]')).toBeTruthy();
+    // Topbar no longer shows redundant global device switcher
+    expect(container.querySelector('select[aria-label="当前焦点设备"]')).toBeNull();
     // Sidebar shows 5+1 streamlined workspaces
     expect(container.textContent).toContain("概览");
     expect(container.textContent).toContain("设备工作台");
@@ -1045,16 +1045,11 @@ describe("@pilot/web console app", () => {
     });
     expect(logsCol?.textContent).toContain("demo.quick:sleep-yuanbao");
 
-    // 验证中栏“更多设备操作”菜单包含编辑与移除
-    const moreBtn = container.querySelector(
-      'button[aria-label="更多设备操作"]',
-    ) as HTMLButtonElement | null;
-    expect(moreBtn).toBeTruthy();
-    await act(async () => {
-      moreBtn?.click();
-    });
-    expect(container.querySelector(".pl-popover-menu")?.textContent).toContain("编辑设备");
-    expect(container.querySelector(".pl-popover-menu")?.textContent).toContain("移除设备");
+    // 投屏顶栏不显示编辑和删除按钮，仅保留诊断；编辑与删除入口收口在左侧设备列表卡片与编辑弹窗
+    const stageActions = container.querySelector(".pl-stage-actions");
+    expect(stageActions?.textContent).toContain("诊断");
+    expect(stageActions?.textContent).not.toContain("编辑");
+    expect(stageActions?.textContent).not.toContain("删除");
 
     // Android 仅显示单个熄屏/亮屏切换按钮（亮屏态只显示“熄屏”）
     const androidConsoleBtns = Array.from(
@@ -1063,9 +1058,27 @@ describe("@pilot/web console app", () => {
     expect(androidConsoleBtns).toContain("熄屏");
     expect(androidConsoleBtns).not.toContain("亮屏");
 
+    // 验证左侧设备列表卡片直接提供编辑与删除按钮，点击编辑可见测试连接与删除设备
+    const editBtn = container.querySelector(
+      'button[aria-label="编辑 Meizu 20"]',
+    ) as HTMLButtonElement | null;
+    expect(editBtn).toBeTruthy();
+    expect(container.querySelector('button[aria-label="删除 Meizu 20"]')).toBeTruthy();
+    await act(async () => {
+      editBtn?.click();
+    });
+    expect(container.textContent).toContain("测试连接");
+    expect(container.textContent).toContain("删除设备");
+    const cancelEditBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent?.trim() === "取消",
+    );
+    await act(async () => {
+      cancelEditBtn?.click();
+    });
+
     // 切换到 iOS 设备，验证单一锁屏/解锁按钮根据状态切换 + 独立任务状态条
     const iosItem = Array.from(
-      container.querySelectorAll<HTMLButtonElement>(".pl-device-list-item"),
+      container.querySelectorAll<HTMLButtonElement>(".pl-device-list-item > button"),
     ).find((b) => b.textContent?.includes("Test-iPhone"));
     expect(iosItem).toBeDefined();
     await act(async () => {

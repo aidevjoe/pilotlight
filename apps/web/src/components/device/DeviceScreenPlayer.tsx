@@ -356,14 +356,29 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
               ref={imgRef}
               alt="设备实时屏幕"
               className="pl-screen-img"
+              draggable={false}
+              onContextMenu={(e) => e.preventDefault()}
               onPointerDown={(e) => {
                 if (!interactive) return;
+                e.preventDefault();
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Ignore unsupported pointer capture
+                }
                 pointerDownRef.current = { x: e.clientX, y: e.clientY };
               }}
               onPointerUp={(e) => {
                 if (!interactive) return;
                 const start = pointerDownRef.current;
                 const img = imgRef.current;
+                if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                  try {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  } catch {
+                    // Ignore
+                  }
+                }
                 if (!start || !img || !swiptRef.current) return;
                 const p1 = mapPointerCoords(img, start.x, start.y);
                 const p2 = mapPointerCoords(img, e.clientX, e.clientY);
@@ -371,6 +386,16 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
                   void swiptRef.current.swipe(p1.x, p1.y, p2.x, p2.y);
                 } else {
                   void swiptRef.current.tap(p2.x, p2.y);
+                }
+                pointerDownRef.current = null;
+              }}
+              onPointerCancel={(e) => {
+                if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                  try {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  } catch {
+                    // Ignore
+                  }
                 }
                 pointerDownRef.current = null;
               }}
