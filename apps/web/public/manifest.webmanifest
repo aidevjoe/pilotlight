@@ -19,5 +19,5 @@
       "purpose": "maskable"
     }
   ],
-  "shortcuts": [{ "name": "总览", "url": "/#/" }, { "name": "任务与队列", "url": "/#/tasks" }]
+  "shortcuts": [{ "name": "总览", "url": "/#/" }, { "name": "自动化", "url": "/#/automation" }]
 }

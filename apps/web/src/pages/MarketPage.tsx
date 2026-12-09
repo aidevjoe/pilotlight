@@ -603,9 +603,7 @@ export function MarketPage() {
             value={srcLoc}
             onChange={(e) => setSrcLoc(e.target.value)}
             placeholder={
-              srcKind === "local"
-                ? "/path/to/scripts-repo/dist"
-                : "https://github.com/owner/repo"
+              srcKind === "local" ? "/path/to/scripts-repo/dist" : "https://github.com/owner/repo"
             }
           />
           <span className="muted" style={{ fontSize: 12 }}>

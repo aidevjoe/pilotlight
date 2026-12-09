@@ -34,6 +34,9 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.section.about.title": "About Pilotlight",
   "settings.section.about.subtitle": "View project details, repository links, and software updates",
   "settings.dirtyBarAria": "Unsaved settings bar",
+  "settings.leaveConfirmTitle": "Discard unsaved settings?",
+  "settings.leaveConfirmMsg":
+    "You have unsaved configuration changes. Leaving this page will discard them.",
 
   // Common toasts & validation
   "settings.loadFailed": "Failed to load system settings",
@@ -257,14 +260,14 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.security.enableAdminFailed": "Failed to enable admin login",
   "settings.security.currentPassword": "Current Password",
   "settings.security.currentPasswordPlaceholder": "Enter current password",
-  "settings.security.newPassword": "New Password (min 6 chars)",
+  "settings.security.newPassword": "New Password (min 8 chars)",
   "settings.security.newPasswordPlaceholder": "Enter new password",
   "settings.security.confirmNewPassword": "Confirm New Password",
   "settings.security.confirmNewPasswordPlaceholder": "Re-enter new password",
   "settings.security.updating": "Updating…",
   "settings.security.changePassword": "Update Password",
   "settings.security.passwordRequiredWarn":
-    "Enter your current password and a new password of at least 6 characters",
+    "Enter your current password and a new password of at least 8 characters",
   "settings.security.newPasswordMismatch": "New passwords do not match",
   "settings.security.passwordUpdated":
     "Admin password updated; sessions on other devices have been invalidated",

@@ -48,7 +48,7 @@ import {
   translate,
   useI18n,
 } from "../lib/i18n/index.js";
-import { type ThemePreference, useAppStore } from "../lib/store.js";
+import { type NavTab, type ThemePreference, useAppStore } from "../lib/store.js";
 
 export type SettingsSection =
   | "general"
@@ -559,6 +559,7 @@ export function SettingsPage({
     setTheme,
     pushToast,
     navigate,
+    registerBeforeNavigate,
     status,
     setFloatingMonitorEnabled,
     autoOpenMonitor,
@@ -600,6 +601,7 @@ export function SettingsPage({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [customQualitySelected, setCustomQualitySelected] = useState(false);
+  const [pendingNav, setPendingNav] = useState<{ tab: NavTab; subTab: string | null } | null>(null);
 
   // OCR API：请求头以 JSON 文本编辑，凭据只写不回显
   const [ocrHeadersText, setOcrHeadersText] = useState("{}");
@@ -647,6 +649,27 @@ export function SettingsPage({
     });
     return currentSig !== savedSig;
   }, [config, savedConfig, ocrHeadersText, savedHeadersText, ocrSecrets]);
+
+  useEffect(() => {
+    if (!isDirty) {
+      registerBeforeNavigate(null);
+      return;
+    }
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    registerBeforeNavigate((nextTab, nextSubTab) => {
+      if (nextTab === "settings") return true;
+      setPendingNav({ tab: nextTab, subTab: nextSubTab });
+      return false;
+    });
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      registerBeforeNavigate(null);
+    };
+  }, [isDirty, registerBeforeNavigate]);
 
   const discardChanges = () => {
     if (!savedConfig) return;
@@ -786,7 +809,7 @@ export function SettingsPage({
       pushToast(t("auth.errUsernameMin"), { tone: "warn" });
       return;
     }
-    if (setupPassword.length < 6) {
+    if (setupPassword.length < 8) {
       pushToast(t("auth.errPasswordMin"), { tone: "warn" });
       return;
     }
@@ -812,7 +835,7 @@ export function SettingsPage({
   };
 
   const handleChangePassword = async () => {
-    if (!currentPassword || newPassword.length < 6) {
+    if (!currentPassword || newPassword.length < 8) {
       pushToast(t("settings.security.passwordRequiredWarn"), { tone: "warn" });
       return;
     }
@@ -2599,6 +2622,23 @@ export function SettingsPage({
             );
         }}
         onClose={() => setConfirmDeleteToken(null)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingNav)}
+        title={t("settings.leaveConfirmTitle")}
+        message={t("settings.leaveConfirmMsg")}
+        danger
+        confirmLabel={t("common.discard")}
+        onConfirm={() => {
+          const target = pendingNav;
+          setPendingNav(null);
+          if (target) {
+            discardChanges();
+            navigate(target.tab, target.subTab, { force: true });
+          }
+        }}
+        onClose={() => setPendingNav(null)}
       />
     </div>
   );

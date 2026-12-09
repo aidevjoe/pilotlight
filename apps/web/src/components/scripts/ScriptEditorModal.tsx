@@ -22,7 +22,7 @@ import { useI18n } from "../../lib/i18n/index.js";
 import { formatPlatform } from "../../lib/labels.js";
 import { useAppStore } from "../../lib/store.js";
 import { DeviceScreenConsole } from "../device/DeviceScreenConsole.js";
-import { Badge, Button, ConfirmDialog } from "../ui/index.js";
+import { Badge, Button, ConfirmDialog, useDialogLayer } from "../ui/index.js";
 import type { CodeEditorHandle, CodeEditorLanguage } from "./CodeEditor.js";
 
 const CodeEditor = lazy(() => import("./CodeEditor.js"));
@@ -348,19 +348,8 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
     onClose();
   }, [isDirty, onClose, saving]);
 
-  useEffect(() => {
-    if (!open) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") requestClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [open, requestClose]);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  useDialogLayer(open, dialogRef, requestClose);
 
   const activeFile = files.find((f) => f.path === activeFilePath) ?? files[0];
   const activeFileLang = activeFile ? inferCodeLanguage(activeFile.path, scriptLang) : scriptLang;
@@ -491,11 +480,14 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
         style={{ position: "absolute", inset: 0, background: "transparent", border: 0 }}
       />
       <dialog
+        ref={dialogRef}
         open
+        tabIndex={-1}
+        aria-modal="true"
         className="pl-modal pl-editor-modal"
         data-fullscreen={fullscreen || undefined}
         aria-label={t("scripts.editor.dialogAria")}
-        style={{ position: "relative", margin: 0, color: "inherit" }}
+        style={{ position: "relative", margin: 0, color: "inherit", outline: "none" }}
       >
         {/* 顶部栏：标题、版本快速递增、工作区标签、全屏与关闭 */}
         <header className="pl-editor-header">

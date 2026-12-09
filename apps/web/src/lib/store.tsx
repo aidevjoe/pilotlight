@@ -161,11 +161,14 @@ const INITIAL_AUTH_STATE: AuthState = {
   username: null,
 };
 
+export type BeforeNavigateGuard = (nextTab: NavTab, nextSubTab: string | null) => boolean;
+
 interface AppStoreValue {
   tab: NavTab;
   subTab: string | null;
   setTab: (next: NavTab) => void;
-  navigate: (nextTab: NavTab, nextSubTab?: string | null) => void;
+  navigate: (nextTab: NavTab, nextSubTab?: string | null, opts?: { force?: boolean }) => void;
+  registerBeforeNavigate: (guard: BeforeNavigateGuard | null) => void;
   theme: ThemePreference;
   setTheme: (next: ThemePreference) => void;
   status: StatusPayload | null;
@@ -266,7 +269,7 @@ function resolveInitialTheme(): ThemePreference {
   } catch {
     // ignore
   }
-  return "dark";
+  return "system";
 }
 
 function normalizeTab(raw: string | undefined): NavTab {
@@ -385,18 +388,33 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckPayload | null>(null);
   const [updateChecking, setUpdateChecking] = useState(false);
   const autoUpdateCheckedRef = useRef(false);
+  const beforeNavigateRef = useRef<BeforeNavigateGuard | null>(null);
 
-  const navigate = useCallback((nextTab: NavTab, nextSubTab?: string | null) => {
-    const cleanSub = nextSubTab ?? null;
-    setTabState(nextTab);
-    setSubTab(cleanSub);
-    if (typeof window !== "undefined") {
-      const targetHash = buildLocationHash(nextTab, cleanSub);
-      if (window.location.hash !== targetHash) {
-        window.history.pushState(null, "", targetHash);
-      }
-    }
+  const registerBeforeNavigate = useCallback((guard: BeforeNavigateGuard | null) => {
+    beforeNavigateRef.current = guard;
   }, []);
+
+  const navigate = useCallback(
+    (nextTab: NavTab, nextSubTab?: string | null, opts?: { force?: boolean }) => {
+      const cleanSub = nextSubTab ?? null;
+      if (
+        !opts?.force &&
+        beforeNavigateRef.current &&
+        !beforeNavigateRef.current(nextTab, cleanSub)
+      ) {
+        return;
+      }
+      setTabState(nextTab);
+      setSubTab(cleanSub);
+      if (typeof window !== "undefined") {
+        const targetHash = buildLocationHash(nextTab, cleanSub);
+        if (window.location.hash !== targetHash) {
+          window.history.pushState(null, "", targetHash);
+        }
+      }
+    },
+    [],
+  );
 
   const setTab = useCallback(
     (next: NavTab) => {
@@ -749,14 +767,32 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     (status?.activeRuns.length ?? 0) > 0 || (status?.queuedRuns?.length ?? 0) > 0;
   useEffect(() => {
     if (!canFetchProtected) return;
-    void refreshStatus();
+    const isPageHidden = () => typeof document !== "undefined" && document.hidden;
+    if (!isPageHidden()) {
+      void refreshStatus();
+    }
     const timer = window.setInterval(
       () => {
-        void refreshStatus();
+        if (!isPageHidden()) {
+          void refreshStatus();
+        }
       },
       hasActiveRuns ? 2000 : 5000,
     );
-    return () => window.clearInterval(timer);
+    const onVisibilityChange = () => {
+      if (!isPageHidden()) {
+        void refreshStatus();
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+    return () => {
+      window.clearInterval(timer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+    };
   }, [refreshStatus, hasActiveRuns, canFetchProtected]);
 
   useEffect(() => {
@@ -871,6 +907,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         subTab,
         setTab,
         navigate,
+        registerBeforeNavigate,
         theme,
         setTheme,
         status,

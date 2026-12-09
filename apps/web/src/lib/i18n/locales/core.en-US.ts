@@ -188,7 +188,7 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
   "auth.hidePassword": "Hide password",
   "auth.showPassword": "Show password",
   "auth.errUsernameMin": "Username must be at least 2 characters",
-  "auth.errPasswordMin": "Password must be at least 6 characters",
+  "auth.errPasswordMin": "Password must be at least 8 characters",
   "auth.errPasswordMismatch": "Passwords do not match",
   "auth.errRequired": "Please enter username and password",
   "auth.toastSetupDone": "Administrator account initialized",

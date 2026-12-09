@@ -247,6 +247,111 @@ export function Tabs<T extends string>({
   );
 }
 
+const FOCUSABLE_SELECTOR = [
+  "a[href]",
+  "button:not([disabled])",
+  "input:not([disabled])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  '[tabindex]:not([tabindex="-1"])',
+].join(",");
+
+const dialogLayerStack: symbol[] = [];
+let bodyLockCount = 0;
+let savedBodyOverflow = "";
+
+/**
+ * 统一管理弹窗/抽屉的层级栈：
+ * - 引用计数锁定 body 滚动，嵌套弹窗关闭时不会提前解锁
+ * - 仅栈顶弹层响应 Escape，避免嵌套 ConfirmDialog 一次把外层一起关掉
+ * - Tab / Shift+Tab 焦点循环限制在当前 dialog 内
+ * - 关闭后恢复打开前的触发焦点
+ */
+export function useDialogLayer(
+  open: boolean,
+  dialogRef: { current: HTMLElement | null },
+  onClose: () => void,
+): void {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!open) return;
+    const token = Symbol("dialog-layer");
+    dialogLayerStack.push(token);
+
+    if (bodyLockCount === 0) {
+      savedBodyOverflow = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
+    }
+    bodyLockCount += 1;
+
+    const previousFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    const focusTimer = window.setTimeout(() => {
+      const container = dialogRef.current;
+      if (!container) return;
+      if (document.activeElement && container.contains(document.activeElement)) {
+        return;
+      }
+      container.focus({ preventScroll: true });
+    }, 0);
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (dialogLayerStack[dialogLayerStack.length - 1] !== token) {
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (e.key === "Tab") {
+        const container = dialogRef.current;
+        if (!container) return;
+        const focusables = Array.from(
+          container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+        ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+        if (focusables.length === 0) {
+          e.preventDefault();
+          container.focus({ preventScroll: true });
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+        if (e.shiftKey) {
+          if (!active || active === first || !container.contains(active)) {
+            e.preventDefault();
+            last?.focus();
+          }
+        } else if (!active || active === last || !container.contains(active)) {
+          e.preventDefault();
+          first?.focus();
+        }
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener("keydown", onKeyDown);
+      const idx = dialogLayerStack.lastIndexOf(token);
+      if (idx >= 0) {
+        dialogLayerStack.splice(idx, 1);
+      }
+      bodyLockCount = Math.max(0, bodyLockCount - 1);
+      if (bodyLockCount === 0) {
+        document.body.style.overflow = savedBodyOverflow;
+      }
+      if (previousFocus?.isConnected) {
+        previousFocus.focus({ preventScroll: true });
+      }
+    };
+  }, [open, dialogRef]);
+}
+
 export function Modal({
   open,
   title,
@@ -261,19 +366,8 @@ export function Modal({
   footer?: ReactNode;
 }) {
   const { t } = useI18n();
-  useEffect(() => {
-    if (!open) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [open, onClose]);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  useDialogLayer(open, dialogRef, onClose);
 
   if (!open) return null;
   return (
@@ -285,10 +379,13 @@ export function Modal({
         style={{ position: "absolute", inset: 0, background: "transparent", border: 0 }}
       />
       <dialog
+        ref={dialogRef}
         open
+        tabIndex={-1}
+        aria-modal="true"
         className="pl-modal"
         aria-label={title}
-        style={{ position: "relative", margin: 0, color: "inherit" }}
+        style={{ position: "relative", margin: 0, color: "inherit", outline: "none" }}
       >
         <div className="pl-between">
           <h3 className="pl-card-title">{title}</h3>
@@ -319,19 +416,8 @@ export function Drawer({
   children: ReactNode;
 }) {
   const { t } = useI18n();
-  useEffect(() => {
-    if (!open) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [open, onClose]);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  useDialogLayer(open, dialogRef, onClose);
 
   if (!open) return null;
   return (
@@ -343,10 +429,13 @@ export function Drawer({
         style={{ position: "absolute", inset: 0, background: "transparent", border: 0 }}
       />
       <dialog
+        ref={dialogRef}
         open
+        tabIndex={-1}
+        aria-modal="true"
         className="pl-drawer"
         aria-label={title}
-        style={{ position: "relative", margin: 0, color: "inherit" }}
+        style={{ position: "relative", margin: 0, color: "inherit", outline: "none" }}
       >
         <div className="pl-between">
           <h3 className="pl-card-title">{title}</h3>
