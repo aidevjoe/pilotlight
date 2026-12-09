@@ -106,6 +106,7 @@ export const automationZhCN = {
   "market.sourceUpdated": "市场源已更新",
   "market.sourceAdded": "市场源已添加",
   "market.autoResolvedDist": "已自动识别并指向构建目录：{location}",
+  "market.autoResolvedUrl": "已自动解析 GitHub 市场索引：{location}",
   "market.saveSourceFailed": "保存市场源失败",
   "market.sourceEnabled": "已启用市场源「{name}」",
   "market.sourceDisabled": "已停用市场源「{name}」",
@@ -154,13 +155,14 @@ export const automationZhCN = {
   "market.fieldDisplayName": "显示名称",
   "market.fieldEnableSource": "启用此市场源",
   "market.fieldType": "类型",
-  "market.typeHttpOption": "HTTP/HTTPS 索引 (index.json)",
+  "market.typeHttpOption": "GitHub 仓库 / HTTPS 索引",
   "market.typeLocalOption": "本地目录路径",
   "market.fieldLocalDir": "本地市场目录",
-  "market.fieldRemoteUrl": "远程索引 URL",
+  "market.fieldRemoteUrl": "GitHub 仓库链接或远程索引 URL",
   "market.localHint":
     "指向含 index.json 的目录（填写项目根目录且存在 dist/index.json 时会自动识别）",
-  "market.httpHint": "指向符合市场规范的远程 JSON 索引地址（需包含 packages 数组）",
+  "market.httpHint":
+    "支持直接粘贴 GitHub 仓库链接（自动探测最新 Release 中的 index.json），或填写远程 index.json 地址",
   "market.confirmOverwriteTitle": "确认覆盖已安装脚本？",
   "market.confirmOverwriteMsg":
     "本地已存在同 ID 脚本「{installedName}」(v{installedVersion})，从「{sourceName} ({sourceKind})」安装 v{nextVersion} 将覆盖当前激活版本（会保留原有开关设置并支持版本回滚）{sensitiveSuffix}。是否继续？",

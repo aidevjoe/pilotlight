@@ -114,6 +114,7 @@ export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
   "market.sourceUpdated": "Market source updated",
   "market.sourceAdded": "Market source added",
   "market.autoResolvedDist": "Auto-resolved build directory: {location}",
+  "market.autoResolvedUrl": "Auto-resolved GitHub market index: {location}",
   "market.saveSourceFailed": "Failed to save market source",
   "market.sourceEnabled": "Enabled source “{name}”",
   "market.sourceDisabled": "Disabled source “{name}”",
@@ -163,14 +164,14 @@ export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
   "market.fieldDisplayName": "Display Name",
   "market.fieldEnableSource": "Enable this market source",
   "market.fieldType": "Type",
-  "market.typeHttpOption": "HTTP/HTTPS Index (index.json)",
+  "market.typeHttpOption": "GitHub Repo / HTTPS Index",
   "market.typeLocalOption": "Local Directory Path",
   "market.fieldLocalDir": "Local Market Directory",
-  "market.fieldRemoteUrl": "Remote Index URL",
+  "market.fieldRemoteUrl": "GitHub Repo URL or Remote Index URL",
   "market.localHint":
     "Directory containing index.json (auto-detects dist/index.json if you enter a project root)",
   "market.httpHint":
-    "Remote JSON index URL following the market spec (must contain packages array)",
+    "Paste a GitHub repo URL (auto-detects index.json from the latest Release) or a direct index.json URL",
   "market.confirmOverwriteTitle": "Overwrite installed script?",
   "market.confirmOverwriteMsg":
     "Script “{installedName}” (v{installedVersion}) is already installed. Installing v{nextVersion} from “{sourceName} ({sourceKind})” will overwrite the active version (preserving toggle states and supporting rollback){sensitiveSuffix}. Continue?",

@@ -176,6 +176,29 @@ function normalizeMarketLocation(kind: "local" | "http", rawLocation: string): s
   return parsedUrl.toString();
 }
 
+/** 识别 https://github.com/<owner>/<repo> 形式的仓库链接，用于自动探测 Release / Pages 索引。 */
+function parseGitHubRepoUrl(rawUrl: string): { owner: string; repo: string } | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (parsed.hostname !== "github.com" && parsed.hostname !== "www.github.com") {
+    return null;
+  }
+  const segments = parsed.pathname.split("/").filter(Boolean);
+  if (segments.length !== 2) {
+    return null;
+  }
+  const owner = segments[0] ?? "";
+  const repo = (segments[1] ?? "").replace(/\.git$/i, "");
+  if (!owner || !repo || !/^[A-Za-z0-9_.-]+$/.test(owner) || !/^[A-Za-z0-9_.-]+$/.test(repo)) {
+    return null;
+  }
+  return { owner, repo };
+}
+
 function safeNormalizeStoredLocation(kind: "local" | "http", rawLocation: string): string {
   try {
     return normalizeMarketLocation(kind, rawLocation);
@@ -1165,6 +1188,7 @@ export async function routeScriptPlatformRequests(
     const existingById = existingSources.find((s) => s.id === sourceId);
     let resolvedLocation = normalizeMarketLocation(kind, rawLocation);
     let autoResolvedDist = false;
+    let autoResolvedUrl = false;
 
     const isOnlyDisablingExisting =
       existingById !== undefined &&
@@ -1191,11 +1215,37 @@ export async function routeScriptPlatformRequests(
           }
         }
       } else {
-        const httpProbe = await probeHttpMarketIndex(resolvedLocation, 6000);
-        if (!httpProbe.ok) {
-          throw new ValidationError(
-            `远程市场源索引不可用（${httpProbe.error}）: ${resolvedLocation}`,
-          );
+        const ghRepo = parseGitHubRepoUrl(resolvedLocation);
+        if (ghRepo) {
+          const candidates = [
+            `https://github.com/${ghRepo.owner}/${ghRepo.repo}/releases/latest/download/index.json`,
+            `https://${ghRepo.owner}.github.io/${ghRepo.repo}/index.json`,
+            `https://raw.githubusercontent.com/${ghRepo.owner}/${ghRepo.repo}/main/dist/index.json`,
+          ];
+          let matchedUrl: string | null = null;
+          const errors: string[] = [];
+          for (const candidate of candidates) {
+            const probe = await probeHttpMarketIndex(candidate, 8000);
+            if (probe.ok) {
+              matchedUrl = candidate;
+              break;
+            }
+            errors.push(`${candidate} (${probe.error})`);
+          }
+          if (!matchedUrl) {
+            throw new ValidationError(
+              `未在 GitHub 仓库 ${ghRepo.owner}/${ghRepo.repo} 的 Release、GitHub Pages 或 main/dist 中找到有效的 index.json（请确认已发布包含 index.json 的 Release）：${errors[0] ?? "探测失败"}`,
+            );
+          }
+          resolvedLocation = matchedUrl;
+          autoResolvedUrl = true;
+        } else {
+          const httpProbe = await probeHttpMarketIndex(resolvedLocation, 6000);
+          if (!httpProbe.ok) {
+            throw new ValidationError(
+              `远程市场源索引不可用（${httpProbe.error}）: ${resolvedLocation}`,
+            );
+          }
         }
       }
     }
@@ -1221,7 +1271,7 @@ export async function routeScriptPlatformRequests(
     });
     ctx.marketClient.addSource(toMarketSource(saved));
     const enriched = await enrichMarketSourceStatus(saved);
-    sendJson(res, 200, { item: enriched, autoResolvedDist });
+    sendJson(res, 200, { item: enriched, autoResolvedDist, autoResolvedUrl });
     return true;
   }
 

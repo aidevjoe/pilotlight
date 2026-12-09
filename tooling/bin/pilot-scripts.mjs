@@ -67,7 +67,7 @@ const commands = {
   build: () => {
     const validate = run("tools/validate-manifests.mjs", []);
     if (validate !== 0) return validate;
-    return run("tools/build-market.mjs", []);
+    return run("tools/build-market.mjs", args);
   },
   "dev:run": () => run("tools/run-local.mjs"),
   "dev:inspect": () => run(".agents/skills/pilotlight-script-dev/scripts/pilot-dev.mjs", ["inspect", ...args]),
@@ -85,7 +85,7 @@ if (!command || command === "--help" || command === "-h" || !commands[command]) 
   init            新建脚本仓库（建目录 + 复制模板 + 安装依赖）
   new             新建脚本 / 多入口套件
   validate        校验所有 manifest.json
-  build           校验并打包 ZIP + 市场索引
+  build           校验并打包 ZIP + 市场索引（支持 --flat、--base-url <url>）
   dev:run         零真机本地模拟试跑
   dev:inspect     真机读屏取样
   dev:push        推送到设备并运行

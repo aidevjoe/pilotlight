@@ -748,10 +748,13 @@ export const api = {
     location: string;
     enabled?: boolean;
   }) =>
-    request<{ item: MarketSourceItem; autoResolvedDist?: boolean }>("/api/market/sources", {
-      method: "POST",
-      body: JSON.stringify(src),
-    }),
+    request<{ item: MarketSourceItem; autoResolvedDist?: boolean; autoResolvedUrl?: boolean }>(
+      "/api/market/sources",
+      {
+        method: "POST",
+        body: JSON.stringify(src),
+      },
+    ),
   deleteMarketSource: (id: string) =>
     request<{ deleted: boolean }>(`/api/market/sources/${encodeURIComponent(id)}`, {
       method: "DELETE",

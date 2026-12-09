@@ -13,6 +13,7 @@
   "files": [
     "bin",
     "tools",
+    "template",
     "docs",
     ".agents/skills",
     "baseline",

@@ -4,10 +4,25 @@ import path from "node:path";
 import zlib from "node:zlib";
 import * as esbuild from "esbuild";
 
+const cliArgs = process.argv.slice(2);
+let flatOutput = process.env.PILOTLIGHT_MARKET_FLAT === "1";
+let baseUrl = process.env.PILOTLIGHT_MARKET_BASE_URL?.trim() || "";
+for (let i = 0; i < cliArgs.length; i++) {
+  const arg = cliArgs[i];
+  if (arg === "--flat") {
+    flatOutput = true;
+  } else if (arg === "--base-url" && cliArgs[i + 1]) {
+    baseUrl = cliArgs[++i].trim();
+  } else if (arg?.startsWith("--base-url=")) {
+    baseUrl = arg.slice("--base-url=".length).trim();
+  }
+}
+const normalizedBaseUrl = baseUrl ? baseUrl.replace(/\/+$/, "") : "";
+
 const repoRoot = path.resolve(process.env.PILOTLIGHT_SCRIPTS_ROOT?.trim() || process.cwd());
 const scriptsRoot = path.join(repoRoot, "scripts");
 const outDir = path.resolve(process.env.PILOTLIGHT_MARKET_OUT?.trim() || path.join(repoRoot, "dist"));
-const packagesOutDir = path.join(outDir, "packages");
+const packagesOutDir = flatOutput ? outDir : path.join(outDir, "packages");
 
 const LFH_SIGNATURE = 0x04034b50;
 const CD_SIGNATURE = 0x02014b50;
@@ -157,6 +172,9 @@ for (const dir of scriptDirs) {
 
   fs.writeFileSync(path.join(packagesOutDir, zipFileName), zipBuf);
 
+  const relativeDownloadUrl = flatOutput ? zipFileName : `packages/${zipFileName}`;
+  const downloadUrl = normalizedBaseUrl ? `${normalizedBaseUrl}/${relativeDownloadUrl}` : relativeDownloadUrl;
+
   const sha256 = computeSha256(zipBuf);
   indexPackages.push({
     id: manifest.id,
@@ -165,7 +183,7 @@ for (const dir of scriptDirs) {
     description: manifest.description ?? "",
     author: manifest.author ?? "community",
     sha256,
-    downloadUrl: `packages/${zipFileName}`,
+    downloadUrl,
     permissions: manifest.permissions ?? [],
     updatedAt: nowIso,
     tags: manifest.tags,

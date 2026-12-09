@@ -170,15 +170,20 @@ npm run check
 2. 类型选择 **「本地目录路径」**，路径填写本仓库打包输出的 `dist` 目录绝对路径（例如 `<你的脚本仓库>/dist`）；
 3. 每次改完代码运行 `npm run build` 后，在市场页刷新即可一键点击更新；**同 `id` 新版本会自动覆盖安装并保留已配置的开关、参数与历史版本（支持回滚）**。
 
-### 方式 3：托管到 GitHub Pages 作为公开或私人 HTTPS 市场源
+### 方式 3：通过 GitHub Release 发布并直接粘贴仓库链接订阅（推荐分发方式）
 
-1. 基于本仓库创建你自己的 GitHub 仓库并将代码推送到 `main` 分支；
-2. 打开 GitHub 仓库 **Settings → Pages**，将 **Build and deployment → Source** 设为 **GitHub Actions**；
-3. 等待 `.github/workflows/release-market.yml` 执行完毕后，在 Pilotlight **「脚本市场 → 添加市场源」** 中选择 **「HTTP/HTTPS 索引」**，填入：
-   ```text
-   https://<你的GitHub用户名>.github.io/<仓库名>/index.json
+1. 使用 `pilot-scripts init` 创建的仓库已自带 `.github/workflows/release.yml`（会执行 `pilot-scripts build --flat`，将 `dist/index.json` 与 `dist/*.zip` 扁平输出为 Release 附件）。
+2. 更新 `manifest.json` 中的 `version` 后，推送 `v*` 标签触发自动发版：
+   ```bash
+   git tag v1.0.0 && git push origin v1.0.0
    ```
-4. 后续只需更新版本号 `manifest.json -> version` 并 `git push`，所有订阅该源的 Pilotlight 实例即可收到更新并自动校验 SHA-256。
+3. 用户打开 Pilotlight **「脚本市场 → 添加市场源」**，选择 **「GitHub 仓库 / HTTPS 索引」**，直接粘贴仓库地址：
+   ```text
+   https://github.com/<owner>/<repo>
+   ```
+   Pilotlight 会按顺序自动探测最新 Release（`releases/latest/download/index.json`）、GitHub Pages 与 `main/dist/index.json`，并自动校验 SHA-256；后续发新版本 Tag 后用户可在控制台一键升级。
+
+> 如需使用 GitHub Pages 或自建静态托管，也可直接填入对应的 `index.json` HTTPS 地址（或打包时通过 `--base-url <url>` 指定绝对下载前缀）。
 
 ---
 

@@ -183,11 +183,14 @@ export function MarketPage() {
         location: cleanLoc,
         enabled: srcEnabled,
       });
+      const autoDetail = res.autoResolvedDist
+        ? t("market.autoResolvedDist", { location: res.item.location })
+        : res.autoResolvedUrl
+          ? t("market.autoResolvedUrl", { location: res.item.location })
+          : undefined;
       pushToast(editingSource ? t("market.sourceUpdated") : t("market.sourceAdded"), {
         tone: "success",
-        ...(res.autoResolvedDist
-          ? { detail: t("market.autoResolvedDist", { location: res.item.location }) }
-          : {}),
+        ...(autoDetail ? { detail: autoDetail } : {}),
       });
       setSrcModal(false);
       await load();
@@ -600,7 +603,9 @@ export function MarketPage() {
             value={srcLoc}
             onChange={(e) => setSrcLoc(e.target.value)}
             placeholder={
-              srcKind === "local" ? "/path/to/scripts-repo/dist" : "https://example.com/index.json"
+              srcKind === "local"
+                ? "/path/to/scripts-repo/dist"
+                : "https://github.com/owner/repo"
             }
           />
           <span className="muted" style={{ fontSize: 12 }}>
