@@ -27,6 +27,7 @@ docker compose up -d
 
 ### 网络与设备连接说明
 
+- **局域网访问管理后台**：`README` 中的 `docker run -p 8765:8765` 默认监听宿主机全网卡，同局域网设备可直接通过 `http://<宿主机IP>:8765` 访问；`docker-compose.yml` 默认映射为 `127.0.0.1:8765:8765`（仅本机可访问），如需局域网直连请改为 `8765:8765` 或启用 `network_mode: host`。
 - **连接局域网 Android / iOS 设备**：在 Linux 宿主机上可在 `docker-compose.yml` 中切换为主机网络模式（或通过 `ADB_SERVER_SOCKET` 复用宿主机 ADB 服务），以便容器直接发现无线 ADB 与 Swipt iOS 设备。
 - **挂载运行时资产**：可将宿主机已校验好的 `./assets` 目录以只读方式挂载到容器内 `/app/assets`。
 
@@ -46,9 +47,21 @@ docker compose up -d
 | `PILOT_TRUST_PROXY` | `false` | 仅当服务部署在反向代理之后时设为 `true`，使登录限流读取代理转发的来源地址 |
 | `PILOT_ASSETS_BASE_URL` | GitHub Release 默认源 | 运行 `npm run assets:fetch` 时的自定义资产镜像前缀 |
 
-## 3. 反向代理配置要点（HTTPS / WebSocket / SSE）
+## 3. 局域网 HTTPS 与反向代理（WebCodecs / WebSocket / SSE）
 
-在公网或内网暴露服务时，建议前置 Nginx 或 Caddy 终结 HTTPS，并确认以下三点：
+### 为什么局域网访问需要 HTTPS？
+
+Android Scrcpy 实时投屏依赖浏览器的 **WebCodecs (`VideoDecoder`)** 进行低延迟 H.264 硬解，同时剪贴板同步依赖 `navigator.clipboard`。按照浏览器安全规范，这些能力仅在**安全上下文（`https://` 或 `http://localhost` / `127.0.0.1`）**下开放。
+
+- 直接通过局域网明文地址（如 `http://<局域网IP>:8765`）访问后台时，页面仍可正常使用，但 **Android 投屏会自动降级为截图轮询模式**（无法使用低延迟视频流、实时多指滑动与剪贴板同步）。
+- 推荐通过以下任一方式为局域网访问提供 HTTPS：
+  1. **Tailscale Serve（最省心，零证书维护）**：宿主机安装 Tailscale 后启用 Serve 转发 `8765` 端口，即可自动获得全平台浏览器受信任的 HTTPS 域名，局域网内自动直连，无需开放公网端口。
+  2. **内网域名 + Caddy 自动 HTTPS（NAS / Homelab 推荐）**：使用自有域名配合 Caddy 的 DNS 校验自动签发正规 Let's Encrypt 证书，并将内网域名解析至宿主机局域网 IP，手机 PWA 与桌面浏览器均天然受信任、免装自签根证书。
+  3. **纯离线内网自签 CA**：使用 Caddy `tls internal` 或本地自签 CA 工具签发证书，并将根证书导入常用设备的信任列表。
+
+### 反向代理配置要点
+
+在公网或内网使用 Nginx / Caddy 终结 HTTPS 时，请确认以下三点：
 
 1. **开启 WebSocket 升级**：`/ws/` 路径承载实时投屏与控制流，需转发协议升级头并适当调大读超时（例如 `3600s`）。
 2. **禁用 SSE 缓冲**：`/api/` 下的事件流用于推送实时运行日志与决策流，Nginx 需关闭响应缓冲，Caddy 需开启流式刷新。

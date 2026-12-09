@@ -27,3 +27,6 @@ npm run assets:fetch
 ```bash
 npm run cli -- auth:reset-password --password 新密码
 ```
+
+## 7. 局域网用 HTTP IP 访问后台时，安卓投屏为什么降级为「截图轮询模式」？
+Android Scrcpy 实时投屏依赖浏览器 **WebCodecs (`VideoDecoder`)**，该 API 按规范仅在 `https://` 或 `http://localhost` / `127.0.0.1` 等安全上下文下可用。通过 `http://<局域网IP>:8765` 访问时会自动降级为截图轮询模式。如需在局域网手机或电脑上使用完整低延迟投屏，请参考 [部署与安全运维指南 — 局域网 HTTPS 与反向代理](deployment.md#3-局域网-https-与反向代理webcodecs--websocket--sse)（推荐使用 Tailscale Serve 或 Caddy 自动 HTTPS）。

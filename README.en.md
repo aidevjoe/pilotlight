@@ -32,7 +32,7 @@ docker run -d --name pilotlight --restart unless-stopped \
   ghcr.io/aidevjoe/pilotlight:latest
 ```
 
-> On Linux hosts connecting to LAN wireless ADB or Swipt iOS devices, replace `-p 8765:8765` with `--network host`. See [Deployment & Security](docs/deployment.md) for Docker Compose and reverse proxy details.
+> On Linux hosts connecting to LAN wireless ADB or Swipt iOS devices, replace `-p 8765:8765` with `--network host`. Note that accessing the console over plain `http://<LAN-IP>:8765` falls back from WebCodecs Scrcpy streaming to screenshot polling because browsers restrict `VideoDecoder` to secure contexts (`https://` or `localhost`); use Tailscale Serve or Caddy HTTPS for full LAN casting—see [Deployment & Security](docs/deployment.md).
 
 ### Local Setup
 

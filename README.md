@@ -33,7 +33,7 @@ docker run -d --name pilotlight --restart unless-stopped \
   ghcr.io/aidevjoe/pilotlight:latest
 ```
 
-> Linux 宿主机如需直连局域网无线 ADB / Swipt iOS 设备，将 `-p 8765:8765` 替换为 `--network host` 即可。完整 Docker Compose 与反代配置见 [部署与安全运维指南](docs/deployment.md)。
+> Linux 宿主机如需直连局域网无线 ADB / Swipt iOS 设备，将 `-p 8765:8765` 替换为 `--network host` 即可。若通过局域网其他设备访问后台，Android Scrcpy 实时投屏需在 HTTPS 安全上下文下启用 WebCodecs（直接用 `http://<局域网IP>:8765` 会自动降级为截图轮询），推荐使用 Tailscale Serve 或 Caddy 配置局域网 HTTPS，详见 [部署与安全运维指南](docs/deployment.md)。
 
 ### 本地源码运行
 
