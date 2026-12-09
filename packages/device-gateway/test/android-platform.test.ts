@@ -251,4 +251,118 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
     expect(res).toEqual({ wasLocked: true, unlocked: true });
     expect(cmds.some((c) => c.includes("input swipe 540 2280 540 240 600"))).toBe(true);
   });
+
+  it("probes Android devices for online, unauthorized, and offline states", async () => {
+    const onlineAdapter = new AndroidPlatformAdapter({
+      waitOnlineMs: 20,
+      executor: createMockExecutor((args) => {
+        const joined = args.join(" ");
+        if (joined === "connect 192.168.0.20:5555") {
+          return {
+            exitCode: 0,
+            stdout: "connected to 192.168.0.20:5555",
+            stderr: "",
+            combined: "",
+          };
+        }
+        if (joined === "-s 192.168.0.20:5555 get-state") {
+          return { exitCode: 0, stdout: "device\n", stderr: "", combined: "device" };
+        }
+        if (joined === "devices -l") {
+          return {
+            exitCode: 0,
+            stdout:
+              "List of devices attached\n192.168.0.20:5555 device product:m20 model:MEIZU_20 transport_id:1\n",
+            stderr: "",
+            combined: "",
+          };
+        }
+        return { exitCode: 1, stdout: "", stderr: "", combined: "" };
+      }),
+    });
+
+    const onlineRes = await onlineAdapter.probeDevice("192.168.0.20:5555");
+    expect(onlineRes.ok).toBe(true);
+    expect(onlineRes.state).toBe("online");
+    expect(onlineRes.suggestedName).toBe("MEIZU 20");
+
+    const unauthAdapter = new AndroidPlatformAdapter({
+      waitOnlineMs: 20,
+      executor: createMockExecutor((args) => {
+        const joined = args.join(" ");
+        if (joined === "connect 192.168.0.21:5555") {
+          return {
+            exitCode: 0,
+            stdout: "connected to 192.168.0.21:5555",
+            stderr: "",
+            combined: "",
+          };
+        }
+        if (joined === "-s 192.168.0.21:5555 get-state") {
+          return {
+            exitCode: 1,
+            stdout: "",
+            stderr: "error: device unauthorized.",
+            combined: "error: device unauthorized.",
+          };
+        }
+        return { exitCode: 1, stdout: "", stderr: "", combined: "" };
+      }),
+    });
+
+    const unauthRes = await unauthAdapter.probeDevice("192.168.0.21:5555");
+    expect(unauthRes.ok).toBe(false);
+    expect(unauthRes.state).toBe("unauthorized");
+    expect(unauthRes.message).toContain("允许");
+
+    const offlineAdapter = new AndroidPlatformAdapter({
+      waitOnlineMs: 20,
+      executor: createMockExecutor((args) => {
+        const joined = args.join(" ");
+        if (joined === "connect 192.168.0.22:5555") {
+          return {
+            exitCode: 1,
+            stdout: "",
+            stderr: "failed to connect to 192.168.0.22:5555",
+            combined: "failed to connect to 192.168.0.22:5555",
+          };
+        }
+        if (joined === "-s 192.168.0.22:5555 get-state") {
+          return { exitCode: 1, stdout: "", stderr: "offline", combined: "offline" };
+        }
+        return { exitCode: 1, stdout: "", stderr: "", combined: "" };
+      }),
+    });
+
+    const offlineRes = await offlineAdapter.probeDevice("192.168.0.22:5555");
+    expect(offlineRes.ok).toBe(false);
+    expect(offlineRes.state).toBe("offline");
+  });
+
+  it("pairs Android 11+ wireless debugging via adb pair", async () => {
+    const adapter = new AndroidPlatformAdapter({
+      executor: createMockExecutor((args) => {
+        if (args[0] === "pair" && args[1] === "192.168.0.20:37123" && args[2] === "123456") {
+          return {
+            exitCode: 0,
+            stdout: "Successfully paired to 192.168.0.20:37123 [guid=adb-xxx]",
+            stderr: "",
+            combined: "Successfully paired to 192.168.0.20:37123 [guid=adb-xxx]",
+          };
+        }
+        return {
+          exitCode: 1,
+          stdout: "",
+          stderr: "Failed: Wrong password",
+          combined: "Failed: Wrong password",
+        };
+      }),
+    });
+
+    const okRes = await adapter.pairDevice("192.168.0.20:37123", "123456");
+    expect(okRes.ok).toBe(true);
+
+    const failRes = await adapter.pairDevice("192.168.0.20:37123", "000000");
+    expect(failRes.ok).toBe(false);
+  });
 });

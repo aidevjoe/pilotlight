@@ -111,6 +111,32 @@ describe("@pilot/server control plane", () => {
     expect(scanJson.items[0]?.resolvedDeviceId).toBe("android:m20");
     expect(scanJson.items[0]?.suggestedName).toBe("MEIZU 20");
 
+    // Device probe & pair validation
+    const probeOk = await fetch(`${baseUrl}/api/devices/probe`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ platform: "android", transportAddr: "192.168.0.10:37000" }),
+    });
+    expect(probeOk.status).toBe(200);
+    expect((await probeOk.json()) as { ok: boolean; state: string }).toMatchObject({
+      ok: true,
+      state: "online",
+    });
+
+    const probeBad = await fetch(`${baseUrl}/api/devices/probe`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ platform: "android", transportAddr: "" }),
+    });
+    expect(probeBad.status).toBe(400);
+
+    const pairBad = await fetch(`${baseUrl}/api/devices/pair`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pairAddr: "", pairingCode: "" }),
+    });
+    expect(pairBad.status).toBe(400);
+
     // Device PUT update & health probe
     const updDev = await fetch(`${baseUrl}/api/devices/android%3Am20`, {
       method: "PUT",

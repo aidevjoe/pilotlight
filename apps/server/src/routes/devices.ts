@@ -197,6 +197,14 @@ export async function routeDeviceRequests(
     return true;
   }
 
+  const resolveAndroidAdapter = (): AndroidPlatformAdapter | undefined =>
+    ctx.platformAdapter instanceof AndroidPlatformAdapter
+      ? ctx.platformAdapter
+      : ctx.platformAdapter instanceof CompositePlatformAdapter &&
+          ctx.platformAdapter.android instanceof AndroidPlatformAdapter
+        ? ctx.platformAdapter.android
+        : undefined;
+
   if (method === "GET" && pathname === "/api/devices/scan") {
     const scanned = await ctx.platformAdapter.scanDevices();
     sendJson(res, 200, {
@@ -212,6 +220,81 @@ export async function routeDeviceRequests(
         };
       }),
     });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/devices/probe") {
+    const started = Date.now();
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    const platform = assertDevicePlatform(body.platform, "android");
+    const transportAddr = assertStringField(body.transportAddr, "transportAddr", 256).trim();
+    if (platform === "ios") {
+      try {
+        const info = await new SwiptClient({ serial: transportAddr, timeoutMs: 3_000 }).getInfo();
+        const suggestedName = info?.name?.trim() || undefined;
+        sendJson(res, 200, {
+          ok: true,
+          platform: "ios",
+          state: "online",
+          resolvedAddr: transportAddr,
+          suggestedName,
+          latencyMs: Math.max(1, Date.now() - started),
+          message: suggestedName ? `连接成功（${suggestedName}）` : "连接成功，Swipt 服务在线",
+        });
+      } catch (err) {
+        sendJson(res, 200, {
+          ok: false,
+          platform: "ios",
+          state: "offline",
+          resolvedAddr: transportAddr,
+          latencyMs: Math.max(1, Date.now() - started),
+          message: err instanceof Error ? err.message : `Swipt 服务不可达（${transportAddr}）`,
+        });
+      }
+      return true;
+    }
+    const androidAdapter = resolveAndroidAdapter();
+    if (androidAdapter) {
+      const result = await androidAdapter.probeDevice(transportAddr);
+      sendJson(res, 200, {
+        ...result,
+        platform: "android",
+        latencyMs: Math.max(1, Date.now() - started),
+      });
+      return true;
+    }
+    const scanned = await ctx.platformAdapter.scanDevices().catch(() => []);
+    const found = scanned.find((d) => d.transportAddr === transportAddr);
+    const state = found?.state ?? "offline";
+    const modelMatch = found ? /model:([^\s]+)/.exec(found.info) : null;
+    const suggestedName = modelMatch?.[1] ? modelMatch[1].replaceAll("_", " ") : undefined;
+    sendJson(res, 200, {
+      ok: state === "online",
+      platform: "android",
+      state,
+      resolvedAddr: transportAddr,
+      suggestedName,
+      latencyMs: Math.max(1, Date.now() - started),
+      message:
+        state === "online"
+          ? "连接成功，设备在线"
+          : state === "unauthorized"
+            ? "已向手机发起调试连接，请在手机屏幕上点击「允许」（建议勾选「始终允许此计算机」）"
+            : `连接失败（当前状态：${state}）`,
+    });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/devices/pair") {
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    const pairAddr = assertStringField(body.pairAddr, "pairAddr", 256).trim();
+    const pairingCode = assertStringField(body.pairingCode, "pairingCode", 32).trim();
+    const androidAdapter = resolveAndroidAdapter();
+    if (!androidAdapter) {
+      throw new ValidationError("当前环境未启用 Android ADB 适配器，无法执行无线配对");
+    }
+    const result = await androidAdapter.pairDevice(pairAddr, pairingCode);
+    sendJson(res, 200, result);
     return true;
   }
 
@@ -330,6 +413,11 @@ export async function routeDeviceRequests(
     ]);
     if (adbState === "online") {
       ctx.reportDeviceConnectionOk(deviceId);
+    } else if (adbState === "unauthorized") {
+      ctx.reportDeviceConnectionError(
+        deviceId,
+        `设备未授权 ADB 调试，请在手机屏幕上点击「允许」(${rec.transportAddr})`,
+      );
     } else if (adbState === "offline") {
       ctx.reportDeviceConnectionError(deviceId, `ADB 设备离线 (${rec.transportAddr})`);
     }

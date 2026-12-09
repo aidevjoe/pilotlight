@@ -43,6 +43,22 @@ export interface AndroidPlatformOptions {
   waitOnlineMs?: number;
 }
 
+export interface AndroidProbeResult {
+  ok: boolean;
+  state: DeviceConnectionState;
+  resolvedAddr: string;
+  suggestedName?: string;
+  message: string;
+  rawOutput?: string;
+}
+
+export interface AndroidPairResult {
+  ok: boolean;
+  pairAddr: string;
+  message: string;
+  rawOutput?: string;
+}
+
 export interface AndroidPowerState {
   wakefulness: string;
   isAwake: boolean;
@@ -271,6 +287,100 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
     }
 
     throw new Error(`设备 ${addr} 当前状态 ${state}，请确认设备在线且无线调试已开启`);
+  }
+
+  /**
+   * Android 11+ 无线调试配对：`adb pair <ip:pairPort> <code6>`。
+   */
+  async pairDevice(pairAddr: string, pairingCode: string): Promise<AndroidPairResult> {
+    const addr = pairAddr.trim();
+    const code = pairingCode.trim();
+    if (!NETWORK_ADDR_RE.test(addr)) {
+      return {
+        ok: false,
+        pairAddr: addr,
+        message: "配对地址格式应为 IP:端口（例如 192.168.1.100:37123）",
+      };
+    }
+    if (!code) {
+      return {
+        ok: false,
+        pairAddr: addr,
+        message: "请输入手机上显示的 6 位无线调试配对码",
+      };
+    }
+    const res = await this.executor.run(["pair", addr, code], 15_000);
+    const out = res.combined.trim();
+    const ok =
+      res.exitCode === 0 && (/successfully paired/i.test(out) || !/failed|error|unable/i.test(out));
+    return {
+      ok,
+      pairAddr: addr,
+      message: ok
+        ? "无线调试配对成功，现在请输入无线调试的「连接地址（IP:端口）」并点击测试连接"
+        : out || "配对失败，请确认配对端口与 6 位配对码仍有效且与主机在同一局域网",
+      rawOutput: out || undefined,
+    };
+  }
+
+  /**
+   * 主动测试 Android ADB 连接并识别未授权状态（会触发手机端的「允许调试」授权弹窗）。
+   */
+  async probeDevice(transportAddr: string): Promise<AndroidProbeResult> {
+    const addr = transportAddr.trim();
+    if (!addr) {
+      return {
+        ok: false,
+        state: "unknown",
+        resolvedAddr: "",
+        message: "设备地址不能为空",
+      };
+    }
+
+    const netMatch = NETWORK_ADDR_RE.exec(addr);
+    let connectMsg = "";
+    if (netMatch) {
+      const connRes = await this.executor.run(["connect", addr], 10_000);
+      connectMsg = connRes.combined.trim();
+    }
+
+    const waitMs = netMatch ? Math.min(this.waitOnlineMs, 1_500) : 0;
+    const state = await this.waitOnline(addr, waitMs);
+
+    if (state === "online") {
+      const scanned = await this.scanDevices().catch(() => [] as ScannedDevice[]);
+      const matched = scanned.find((item) => item.transportAddr === addr);
+      const modelMatch = matched ? /model:([^\s]+)/.exec(matched.info) : null;
+      const suggestedName = modelMatch?.[1] ? modelMatch[1].replaceAll("_", " ") : undefined;
+      return {
+        ok: true,
+        state: "online",
+        resolvedAddr: addr,
+        suggestedName,
+        message: suggestedName ? `连接成功（${suggestedName}）` : "连接成功，设备已授权在线",
+        rawOutput: connectMsg || undefined,
+      };
+    }
+
+    if (state === "unauthorized") {
+      return {
+        ok: false,
+        state: "unauthorized",
+        resolvedAddr: addr,
+        message: "已向手机发起调试连接，请在手机屏幕上点击「允许」（建议勾选「始终允许此计算机」）",
+        rawOutput: connectMsg || undefined,
+      };
+    }
+
+    return {
+      ok: false,
+      state,
+      resolvedAddr: addr,
+      message:
+        connectMsg ||
+        `连接失败（当前状态：${state}），请确认手机与主机在同一局域网且已开启无线调试 / USB 调试`,
+      rawOutput: connectMsg || undefined,
+    };
   }
 
   async connect(deviceId: string, transportAddr: string): Promise<DeviceAdapter> {

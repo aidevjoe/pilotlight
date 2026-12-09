@@ -68,6 +68,24 @@ export interface DeviceHealthPayload {
   scrcpyRunning: boolean;
 }
 
+export interface DeviceProbePayload {
+  ok: boolean;
+  platform: DevicePlatform;
+  state: "online" | "unauthorized" | "offline" | "unknown";
+  resolvedAddr: string;
+  suggestedName?: string;
+  latencyMs: number;
+  message: string;
+  rawOutput?: string;
+}
+
+export interface DevicePairPayload {
+  ok: boolean;
+  pairAddr: string;
+  message: string;
+  rawOutput?: string;
+}
+
 export interface ScrcpyScreenSummary {
   screenOn: boolean | null;
   awake: boolean | null;

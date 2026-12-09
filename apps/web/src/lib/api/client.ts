@@ -16,6 +16,8 @@ import type { ScriptParamsSchema } from "../../components/scripts/ScriptParamsFo
 import type {
   AssetCheckReport,
   DeviceHealthPayload,
+  DevicePairPayload,
+  DeviceProbePayload,
   DeviceScreenStatePayload,
   EnsureOcrPayload,
   FleetDeviceItem,
@@ -248,6 +250,16 @@ export const api = {
   // Devices
   listDevices: () => request<{ items: FleetDeviceItem[] }>("/api/devices"),
   scanDevices: () => request<{ items: ScannedDeviceItem[] }>("/api/devices/scan"),
+  probeDevice: (input: { platform: DevicePlatform; transportAddr: string }) =>
+    request<DeviceProbePayload>("/api/devices/probe", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  pairDevice: (input: { pairAddr: string; pairingCode: string }) =>
+    request<DevicePairPayload>("/api/devices/pair", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
   createDevice: (input: {
     deviceId: string;
     name: string;
