@@ -67,12 +67,45 @@ const pkgFiles = [
   "packages/u2-client/package.json",
 ];
 
-const changedFiles = [];
-for (const rel of pkgFiles) {
+const parsedPackages = pkgFiles.map((rel) => {
   const fullPath = resolve(process.cwd(), rel);
-  const parsed = JSON.parse(readFileSync(fullPath, "utf8"));
+  return { rel, fullPath, parsed: JSON.parse(readFileSync(fullPath, "utf8")) };
+});
+
+const workspaceNames = new Set(
+  parsedPackages
+    .filter((entry) => entry.rel !== "package.json" && typeof entry.parsed.name === "string")
+    .map((entry) => entry.parsed.name),
+);
+
+const depFields = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
+
+function syncInternalDeps(pkgObj) {
+  let updated = false;
+  for (const field of depFields) {
+    const deps = pkgObj?.[field];
+    if (!deps || typeof deps !== "object") continue;
+    for (const depName of Object.keys(deps)) {
+      if (workspaceNames.has(depName) && deps[depName] !== version) {
+        deps[depName] = version;
+        updated = true;
+      }
+    }
+  }
+  return updated;
+}
+
+const changedFiles = [];
+for (const { rel, fullPath, parsed } of parsedPackages) {
+  let fileChanged = false;
   if (parsed.version !== version) {
     parsed.version = version;
+    fileChanged = true;
+  }
+  if (syncInternalDeps(parsed)) {
+    fileChanged = true;
+  }
+  if (fileChanged) {
     writeFileSync(fullPath, `${JSON.stringify(parsed, null, 2)}\n`, "utf8");
     changedFiles.push(rel);
   }
@@ -88,8 +121,13 @@ if (lockJson.version !== version) {
 if (lockJson.packages && typeof lockJson.packages === "object") {
   for (const rel of pkgFiles) {
     const key = rel === "package.json" ? "" : rel.replace(/\/package\.json$/, "");
-    if (lockJson.packages[key] && lockJson.packages[key].version !== version) {
-      lockJson.packages[key].version = version;
+    const pkgEntry = lockJson.packages[key];
+    if (!pkgEntry) continue;
+    if (pkgEntry.version !== version) {
+      pkgEntry.version = version;
+      lockChanged = true;
+    }
+    if (syncInternalDeps(pkgEntry)) {
       lockChanged = true;
     }
   }

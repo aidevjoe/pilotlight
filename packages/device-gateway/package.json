@@ -12,8 +12,8 @@
     }
   },
   "dependencies": {
-    "@pilot/contracts": "0.1.0",
-    "@pilot/u2-client": "0.1.0",
+    "@pilot/contracts": "0.2.0",
+    "@pilot/u2-client": "0.2.0",
     "@yume-chan/adb": "^2.6.0",
     "@yume-chan/adb-server-node-tcp": "^2.5.0"
   },

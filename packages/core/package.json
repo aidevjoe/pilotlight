@@ -12,8 +12,8 @@
     }
   },
   "dependencies": {
-    "@pilot/contracts": "0.1.0",
-    "@pilot/storage": "0.1.0",
+    "@pilot/contracts": "0.2.0",
+    "@pilot/storage": "0.2.0",
     "@xmldom/xmldom": "^0.9.6"
   },
   "files": ["dist"],

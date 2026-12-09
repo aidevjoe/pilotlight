@@ -6,14 +6,14 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "dependencies": {
-    "@pilot/contracts": "0.1.0",
-    "@pilot/core": "0.1.0",
-    "@pilot/device-gateway": "0.1.0",
-    "@pilot/script-market": "0.1.0",
-    "@pilot/script-runner": "0.1.0",
-    "@pilot/script-sdk": "0.1.0",
-    "@pilot/storage": "0.1.0",
-    "@pilot/u2-client": "0.1.0",
+    "@pilot/contracts": "0.2.0",
+    "@pilot/core": "0.2.0",
+    "@pilot/device-gateway": "0.2.0",
+    "@pilot/script-market": "0.2.0",
+    "@pilot/script-runner": "0.2.0",
+    "@pilot/script-sdk": "0.2.0",
+    "@pilot/storage": "0.2.0",
+    "@pilot/u2-client": "0.2.0",
     "ws": "^8.18.0"
   },
   "devDependencies": {

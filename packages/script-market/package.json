@@ -12,8 +12,8 @@
     }
   },
   "dependencies": {
-    "@pilot/script-runner": "0.1.0",
-    "@pilot/script-sdk": "0.1.0"
+    "@pilot/script-runner": "0.2.0",
+    "@pilot/script-sdk": "0.2.0"
   },
   "files": ["dist", "SECURITY.md"],
   "license": "Apache-2.0",

@@ -9,11 +9,11 @@
     "pilot": "./dist/index.js"
   },
   "dependencies": {
-    "@pilot/contracts": "0.1.0",
-    "@pilot/core": "0.1.0",
-    "@pilot/device-gateway": "0.1.0",
-    "@pilot/server": "0.1.0",
-    "@pilot/storage": "0.1.0"
+    "@pilot/contracts": "0.2.0",
+    "@pilot/core": "0.2.0",
+    "@pilot/device-gateway": "0.2.0",
+    "@pilot/server": "0.2.0",
+    "@pilot/storage": "0.2.0"
   },
   "files": ["dist"],
   "license": "Apache-2.0",
