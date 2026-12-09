@@ -1,5 +1,6 @@
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { isChunkLoadError, tryReloadForStaleChunk } from "../../lib/chunk-reload.js";
 import { Button, Card } from "./index.js";
 
 interface ErrorBoundaryProps {
@@ -29,10 +30,17 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   override componentDidCatch(error: Error, info: ErrorInfo): void {
+    if (isChunkLoadError(error) && tryReloadForStaleChunk()) {
+      return;
+    }
     console.error("[Pilotlight UI ErrorBoundary]", error, info.componentStack);
   }
 
   private readonly handleRetry = () => {
+    if (isChunkLoadError(this.state.error)) {
+      window.location.reload();
+      return;
+    }
     this.setState({ error: null });
   };
 
