@@ -2,9 +2,17 @@
 
 **简体中文** | [English](README.en.md)
 
-**Pilotlight** 是一个基于 TypeScript（Node.js 24+）的自托管多设备（Android + iOS）自动化与脚本编排平台。它内置 **L2 隔离沙箱执行引擎**、**多来源脚本市场**、**定时调度与巡检引擎**、**实时低延迟投屏** 以及适配桌面与移动端的 **PWA Web 指挥台**，帮助你以工程化、安全可控的方式管理与自动化多台真机。
+**Pilotlight** 是一个自托管的多设备（**Android + iOS**）自动化控制台与脚本编排平台。打开浏览器即可统一管理多台真机、实时投屏控机、编排自动化任务队列与定时计划，并通过内置沙箱安全运行跨平台 TypeScript/JavaScript 脚本。
 
-> License: [Apache-2.0](LICENSE) · Runtime: Node.js `>= 24.0.0` (`.nvmrc`) · Language: TypeScript 5.8 · CI: GitHub Actions
+无论是多台手机的日常自动化、App 流程回归测试，还是远程真机看护与批量巡检，Pilotlight 都能让你用一个轻量 Web 指挥台搞定。
+
+<p>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License" /></a>
+  <a href=".nvmrc"><img src="https://img.shields.io/badge/node-%3E%3D24.0.0-brightgreen.svg" alt="Node.js" /></a>
+  <a href="tsconfig.base.json"><img src="https://img.shields.io/badge/TypeScript-5.8-3178C6.svg" alt="TypeScript" /></a>
+  <a href="https://github.com/aidevjoe/pilotlight/actions/workflows/ci.yml"><img src="https://github.com/aidevjoe/pilotlight/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+</p>
+
 
 ## 界面预览
 
@@ -13,14 +21,31 @@
   <img src="apps/web/docs/screenshots/desktop-light.png" alt="Pilotlight Desktop Light" width="48%" />
 </p>
 
-## 核心特性
+## 主要功能
 
-- **Android + iOS 双平台统一抽象**：Android 基于自研 `u2.jar` JSON-RPC 2.0 与 Scrcpy 5.0 投屏；iOS 基于 [Swipt](https://github.com/swipt-automation/swipt) gRPC-Web 通信与原生 Vision OCR，上层脚本一套 API 跨平台运行。
-- **L2 隔离沙箱与能力门禁**：用户脚本通过 `esbuild` 打包并在 Node.js `--permission` 独立子进程中受限运行，内置权限声明、调用限流与 `SIGKILL` 强制中止机制，支持按 SHA-256 多版本回滚。
-- **灵活的 OCR 识别架构**：Android 内置纯离线 **ONNX Runtime + PP-OCRv6 tiny** 端侧服务（零 GMS / ML Kit 依赖）；同时支持 macOS Apple Vision OCR 与 PaddleOCR / RapidOCR / Umi-OCR 等任意 HTTP OCR API。
-- **脚本市场与独立开发工具链**：支持本地目录、远程 HTTPS `index.json` 与 GitHub Release 源，安装前执行 ZIP 安全校验（防 Zip-Slip / 符号链接 / 体积炸弹）、SSRF 拦截与敏感权限审计。
-- **可靠调度与告警通知**：支持时间窗口、重试、优雅退出与设备级绑定隔离，配合告警路由、免打扰时段与冷却规则。
-- **零外部数据库依赖**：基于 Node 24 内置 `node:sqlite`（WAL 模式）持久化，开箱支持单管理员 `HttpOnly` Session Cookie + API Bearer Token 双轨鉴权与 CSRF / 防爆破保护。
+### 多真机管理与实时投屏控机
+- **Android + iOS 统一接入**：支持 USB 与局域网无线连接，自动扫描发现已连设备并检测健康状态。
+- **浏览器直接控机**：内置低延迟实时投屏，可在桌面或手机浏览器（PWA）中直接点击、滑动、输入文字、按返回/主页键。
+- **实时画面检查**：随时抓屏查看当前前台应用、控件树与 OCR 识别出的文字节点坐标，方便编写和排查脚本。
+
+### 脚本编排与多设备并发执行
+- **单步运行与批量队列**：可一键执行单个脚本，也可勾选多个脚本或子任务拖拽排序，按固定顺序或随机顺序批量执行。
+- **多机并发与自动排队**：同时勾选多台设备并发下发任务；设备忙碌时新任务自动进入待执行队列，随时可一键中止或移出队列。
+- **参数化运行**：支持脚本声明参数 Schema，运行前通过表单可视化调整参数并自动记忆上次配置。
+
+### 定时计划与后台冷却巡检
+- **时间窗口定时调度**：按自定义时间窗口和周期自动触发脚本或批量任务队列，支持失败重试与优雅退出。
+- **设备级冷却自动巡检**：支持按设备单独勾选开启后台冷却巡检，任务冷却到期后自动执行，互不干扰。
+
+### 在线脚本工作台与脚本市场
+- **多来源脚本市场**：支持订阅本地目录、远程 HTTPS `index.json` 与 GitHub Release 脚本源，一键安装与更新，也支持直接上传 ZIP 安装包。
+- **内置代码编辑器**：直接在浏览器里编写多文件 TS/JS 脚本、导入官方示例模板、一键试跑演练、导出 ZIP 工程或下载 SDK 类型声明。
+- **版本管理与回滚**：自动保留最近安装的历史版本与安装时间，支持一键回滚到任意旧版本或清理历史版本。
+
+### 屏幕理解、运行监控与通知告警
+- **控件树 + 离线 OCR + 视觉找图**：脚本可直接按文本、控件属性或图标模板定位元素，无需写死分辨率坐标，换机型也能稳定运行。
+- **全链路运行记录与实时监控**：实时查看每一步的执行日志、决策依据与现场画面证据，完整留存历史执行记录与耗时统计。
+- **灵活的消息通知**：任务完成或异常时支持通过 Webhook 等渠道推送告警，支持免打扰时段与通知冷却规则。
 
 ## 快速开始
 
@@ -39,7 +64,7 @@ docker run -d --name pilotlight --restart unless-stopped \
 
 ```bash
 # 1. 获取代码（需要 Node.js >= 24）
-gh repo clone aidevjoe/pilotlight
+git clone https://github.com/aidevjoe/pilotlight.git
 cd pilotlight
 
 # 2. 一键安装依赖、拉取并校验运行时资产（u2.jar / scrcpy-server / android-agent.apk）并构建
@@ -49,11 +74,41 @@ npm run setup
 npm run server
 ```
 
-打开浏览器访问 `http://localhost:8765`，按提示完成管理员初始化即可使用。更多细节请查阅 [快速开始指南](docs/getting-started.md)。
+打开浏览器访问 `http://localhost:8765`，按提示完成管理员初始化即可使用。默认将运行时数据持久化至 `/data/runtime`（本地为 `.runtime/`），更多配置请查阅 [快速开始指南](docs/getting-started.md) 与 [部署与安全运维指南](docs/deployment.md)。
 
-默认暴露 `8765` 端口并将运行时数据持久化至 `/data/runtime`。完整环境变量、GHCR 镜像与 Nginx / Caddy 反向代理配置请查阅 [部署与安全运维指南](docs/deployment.md)。
+## 脚本开发示例
 
-## 项目结构
+使用 `@pilot/script-sdk` 编写一套跨 Android / iOS 的自动化脚本：
+
+```ts
+import { defineScript } from "@pilot/script-sdk";
+
+export default defineScript({
+  async run(ctx) {
+    const btn = await ctx.screen.find({ textContains: "立即签到" });
+    if (!btn) {
+      ctx.log.info("未找到签到按钮，跳过本次执行");
+      return { status: "skipped", summary: "未发现签到入口" };
+    }
+
+    await ctx.device.click(btn.center.x, btn.center.y);
+    ctx.log.info("已点击签到按钮", { bounds: btn.bounds });
+    return { status: "done", summary: "签到点击完成" };
+  },
+});
+```
+
+在控制台 **「自动化」→「我的脚本 / 开发工具」** 中可一键导入示例模板、下载 `pilot-script-sdk.d.ts` 类型声明、在线编辑编译或上传 ZIP 安装包。完整 API 与工程脚手架见 [脚本开发指南](docs/script-development.md)。
+
+## 技术亮点与架构
+
+- **统一设备驱动层**：Android 基于自研 `u2.jar` JSON-RPC 2.0 与 Scrcpy 5.0；iOS 基于 [Swipt](https://github.com/swipt-automation/swipt) gRPC-Web 与原生 Vision OCR。
+- **L2 隔离沙箱与能力门禁**：脚本通过 `esbuild` 打包并在 Node.js `--permission` 独立子进程中受限运行，内置权限白名单、调用限流、网络出口管控与 `SIGKILL` 强制中止；ZIP 安装前执行防 Zip-Slip / 符号链接 / 体积炸弹与 SSRF 审计。
+- **可插拔 OCR 后端**：Android 内置纯离线 **ONNX Runtime + PP-OCRv6 tiny** 端侧助手（零 GMS / ML Kit 依赖），同时支持 macOS Apple Vision OCR 及 PaddleOCR / RapidOCR / Umi-OCR 等 HTTP OCR 服务。
+- **零外部数据库依赖**：基于 Node 24 内置 `node:sqlite`（WAL 模式）持久化，开箱支持单管理员 `HttpOnly` Session Cookie + API Bearer Token 双轨鉴权与 CSRF / 防爆破保护。
+
+<details>
+<summary>展开查看仓库目录结构</summary>
 
 | 目录 / 包 | 职责说明 |
 | --- | --- |
@@ -72,24 +127,7 @@ npm run server
 | `services/vision-ocr` | macOS 本机 Apple Vision OCR 服务（单文件 Swift 实现） |
 | `tooling/` | 独立业务脚本仓库的脚手架与构建工具链，随主仓同仓维护并通过 `npm run check:sync` 与 SDK 契约强同步 |
 
-## 脚本开发示例
-
-使用 `@pilot/script-sdk` 编写跨平台设备脚本：
-
-```ts
-import { defineScript } from "@pilot/script-sdk";
-
-export default defineScript({
-  async run(ctx) {
-    const size = await ctx.device.size();
-    const app = await ctx.device.currentApp();
-    ctx.log.info("当前设备信息", { size, app });
-    return { size, app };
-  },
-});
-```
-
-在控制台 **「脚本工作台」** 可一键导入示例模板、导出 `pilot-script-sdk.d.ts` 类型声明、在线编辑编译或上传 ZIP 安装包。完整指南见 [脚本开发指南](docs/script-development.md)。
+</details>
 
 ## 文档导航
 

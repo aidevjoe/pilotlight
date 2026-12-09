@@ -2,9 +2,17 @@
 
 [简体中文](README.md) | **English**
 
-**Pilotlight** is a self-hosted, multi-device (**Android + iOS**) automation and script orchestration platform built with TypeScript and Node.js 24+. It combines an **L2-isolated sandbox runtime**, a **multi-source script marketplace**, a **windowed scheduler**, **low-latency live screen casting**, and a desktop/mobile **PWA control console**.
+**Pilotlight** is a self-hosted, multi-device (**Android + iOS**) automation console and script orchestration platform. Manage multiple real devices from your browser, control screens in real time, orchestrate task queues and schedules, and run cross-platform TypeScript/JavaScript automation scripts inside a built-in sandbox.
 
-> License: [Apache-2.0](LICENSE) · Runtime: Node.js `>= 24.0.0` (`.nvmrc`) · Language: TypeScript 5.8 · CI: GitHub Actions
+Whether you are automating daily multi-device workflows, running mobile UI regression checks, or remotely supervising real phones, Pilotlight brings everything together in a single lightweight web console.
+
+<p>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License" /></a>
+  <a href=".nvmrc"><img src="https://img.shields.io/badge/node-%3E%3D24.0.0-brightgreen.svg" alt="Node.js" /></a>
+  <a href="tsconfig.base.json"><img src="https://img.shields.io/badge/TypeScript-5.8-3178C6.svg" alt="TypeScript" /></a>
+  <a href="https://github.com/aidevjoe/pilotlight/actions/workflows/ci.yml"><img src="https://github.com/aidevjoe/pilotlight/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+</p>
+
 
 ## Screenshots
 
@@ -13,13 +21,31 @@
   <img src="apps/web/docs/screenshots/desktop-light.png" alt="Pilotlight Desktop Light" width="48%" />
 </p>
 
-## Key Features
+## What You Can Do
 
-- **Unified Android & iOS Abstraction**: Controls Android devices via custom `u2.jar` JSON-RPC 2.0 + Scrcpy 5.0 and iOS devices via [Swipt](https://github.com/swipt-automation/swipt) gRPC-Web + native Vision OCR, exposing a single TypeScript SDK across both platforms.
-- **L2 Sandbox & Capability Gateway**: Bundles user scripts with `esbuild` and executes them in isolated Node.js `--permission` subprocesses with explicit capability grants, rate limiting, `SIGKILL` termination, and SHA-256 version rollback.
-- **Flexible OCR Backends**: Ships with an offline Android on-device OCR service powered by **ONNX Runtime Android + PP-OCRv6 tiny** (zero GMS / ML Kit dependencies), plus macOS Apple Vision OCR and automatic adapters for PaddleOCR, RapidOCR, Umi-OCR, EasyOCR, and custom HTTP OCR APIs.
-- **Script Marketplace & Developer Tooling**: Installs scripts from local directories, HTTPS `index.json` registries, GitHub Releases, or ZIP archives with Zip-Slip/bomb protection, SSRF filtering, and permission auditing.
-- **Zero External Database Required**: Persists state in Node 24's built-in `node:sqlite` (WAL mode) and provides single-admin `HttpOnly` Session Cookie + API Bearer Token authentication with CSRF origin checks and brute-force rate limiting.
+### Multi-Device Management & Live Screen Control
+- **Unified Android & iOS Access**: Connect devices over USB or LAN wireless protocols with automatic discovery and health checks.
+- **Direct Browser Control**: Stream low-latency live screens in the desktop or mobile PWA console and interact with taps, swipes, text input, and system keys.
+- **Live Screen Inspector**: Inspect the foreground app, UI hierarchy, and OCR text coordinates in real time to author and debug scripts faster.
+
+### Script Orchestration & Multi-Device Concurrency
+- **Single Runs & Batch Queues**: Trigger individual scripts on demand or drag-and-drop multiple scripts/sub-tasks into ordered or randomized batch queues.
+- **Parallel Execution & Auto-Queueing**: Dispatch tasks across multiple selected devices concurrently; busy devices automatically queue incoming runs with one-click cancel or stop.
+- **Parameterized Runs**: Define JSON parameter schemas per script so users can configure inputs via a form with saved defaults.
+
+### Schedules & Background Cooldown Patrols
+- **Windowed Schedules**: Run scripts or batch queues automatically on custom schedules and time windows with retries and graceful shutdown.
+- **Per-Device Cooldown Patrols**: Opt individual devices into background cooldown patrols so eligible tasks run automatically when ready without hogging idle devices.
+
+### Built-In Script Workbench & Marketplace
+- **Multi-Source Marketplace**: Subscribe to local folders, remote HTTPS `index.json` registries, or GitHub Releases for one-click install and upgrades, or upload ZIP packages directly.
+- **In-Browser Code Editor**: Author multi-file TypeScript/JavaScript scripts, install starter templates, run dry-runs, export ZIP projects, and download SDK `.d.ts` definitions.
+- **Version History & Rollback**: Automatically retains recent installed versions with timestamps and SHA-256 hashes for one-click rollback or cleanup.
+
+### Smart Screen Recognition, Monitoring & Alerts
+- **UI Tree + Offline OCR + Icon Matching**: Locate elements by text, node attributes, or template icons instead of fragile hardcoded coordinates across different screen sizes.
+- **Live Monitor & Run History**: Watch step-by-step decision logs and screen evidence as scripts execute, with full run history and duration metrics.
+- **Flexible Notifications**: Send run summaries or failure alerts via webhooks and notification channels with quiet hours and cooldown throttling.
 
 ## Quick Start
 
@@ -38,7 +64,7 @@ docker run -d --name pilotlight --restart unless-stopped \
 
 ```bash
 # 1. Clone the repository (requires Node.js >= 24)
-gh repo clone aidevjoe/pilotlight
+git clone https://github.com/aidevjoe/pilotlight.git
 cd pilotlight
 
 # 2. Install dependencies, fetch verified runtime assets, and build in one step
@@ -48,11 +74,41 @@ npm run setup
 npm run server
 ```
 
-Open `http://localhost:8765` in your browser to complete the first-time admin setup.
+Open `http://localhost:8765` in your browser to complete the first-time admin setup. Runtime data is persisted under `/data/runtime` (or `.runtime/` locally). See [Getting Started](docs/getting-started.md) and [Deployment & Security](docs/deployment.md) for full options.
 
-Data is persisted under `/data/runtime` and the web console is exposed on port `8765`.
+## Example Script (`@pilot/script-sdk`)
 
-## Repository Layout
+Write one TypeScript script that runs across both Android and iOS:
+
+```ts
+import { defineScript } from "@pilot/script-sdk";
+
+export default defineScript({
+  async run(ctx) {
+    const btn = await ctx.screen.find({ textContains: "Check In" });
+    if (!btn) {
+      ctx.log.info("Check-in button not found, skipping");
+      return { status: "skipped", summary: "Entry not visible" };
+    }
+
+    await ctx.device.click(btn.center.x, btn.center.y);
+    ctx.log.info("Clicked check-in button", { bounds: btn.bounds });
+    return { status: "done", summary: "Check-in tapped" };
+  },
+});
+```
+
+See [Script Development](docs/script-development.md) for the full SDK reference, permissions model, and standalone script repo toolchain.
+
+## Technical Highlights & Architecture
+
+- **Unified Device Layer**: Controls Android via custom `u2.jar` JSON-RPC 2.0 + Scrcpy 5.0 and iOS via [Swipt](https://github.com/swipt-automation/swipt) gRPC-Web + native Vision OCR.
+- **L2 Sandbox & Capability Gateway**: Bundles scripts with `esbuild` and executes them in isolated Node.js `--permission` subprocesses with explicit capability grants, rate limiting, outbound network controls, and `SIGKILL` termination. ZIP imports enforce Zip-Slip, symlink, size-bomb, and SSRF checks.
+- **Pluggable OCR Backends**: Ships with an offline Android on-device OCR service powered by **ONNX Runtime Android + PP-OCRv6 tiny** (zero GMS / ML Kit dependencies), plus macOS Apple Vision OCR and HTTP adapters for PaddleOCR, RapidOCR, Umi-OCR, and custom OCR APIs.
+- **Zero External Database**: Uses Node 24's built-in `node:sqlite` (WAL mode) with single-admin `HttpOnly` Session Cookie + API Bearer Token authentication, CSRF origin checks, and brute-force rate limiting.
+
+<details>
+<summary>Expand repository layout</summary>
 
 | Directory / Package | Responsibility |
 | --- | --- |
@@ -71,20 +127,7 @@ Data is persisted under `/data/runtime` and the web console is exposed on port `
 | `services/vision-ocr` | Native macOS Apple Vision HTTP OCR server (single Swift binary) |
 | `tooling/` | Scaffold and build toolchain for standalone script repositories, synced via `npm run check:sync` |
 
-## Example Script (`@pilot/script-sdk`)
-
-```ts
-import { defineScript } from "@pilot/script-sdk";
-
-export default defineScript({
-  async run(ctx) {
-    const size = await ctx.device.size();
-    const app = await ctx.device.currentApp();
-    ctx.log.info("Device info", { size, app });
-    return { size, app };
-  },
-});
-```
+</details>
 
 ## Documentation
 
