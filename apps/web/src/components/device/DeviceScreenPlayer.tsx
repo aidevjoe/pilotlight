@@ -7,15 +7,21 @@ import {
   useEffect,
   useId,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import { api, getStoredToken } from "../../lib/api/client.js";
-import type { ScrcpyScreenSummary } from "../../lib/api/types.js";
+import type {
+  DeviceInspectPayload,
+  RecordedUserGesture,
+  ScrcpyScreenSummary,
+} from "../../lib/api/types.js";
 import { ScrcpyWebCodecsPlayer } from "../../lib/scrcpy-player.js";
 import { useShowScriptOverlay } from "../../lib/store.js";
 import { type SwiptViewerHandle, startSwiptViewer } from "../../lib/swipt-player.js";
 import { Button } from "../ui/index.js";
+import { buildMatcherSnippet, buildVisionSnippet } from "./ScreenToolsModal.js";
 
 export const HAS_WEBCODECS = typeof VideoDecoder !== "undefined";
 
@@ -147,6 +153,9 @@ export interface DeviceScreenPlayerProps {
   stageClassName?: string;
   maxHeight?: number | string;
   compactToolbar?: boolean;
+  inspectOverlay?: DeviceInspectPayload | null;
+  onInspectPick?: (info: { label: string; snippet: string }) => void;
+  onUserGesture?: (gesture: RecordedUserGesture) => void;
   onStatusChange?: (status: string) => void;
   onFpsChange?: (fps: number) => void;
   onSizeChange?: (size: { width: number; height: number }) => void;
@@ -173,6 +182,9 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
       stageClassName = "pl-screen-stage",
       maxHeight,
       compactToolbar = false,
+      inspectOverlay = null,
+      onInspectPick,
+      onUserGesture,
       onStatusChange,
       onFpsChange,
       onSizeChange,
@@ -187,7 +199,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
     const imgRef = useRef<HTMLImageElement | null>(null);
     const scrcpyRef = useRef<ScrcpyWebCodecsPlayer | null>(null);
     const swiptRef = useRef<SwiptViewerHandle | null>(null);
-    const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
+    const pointerDownRef = useRef<{ x: number; y: number; ts: number } | null>(null);
     const rippleSeqRef = useRef(0);
     const scriptActionSeqRef = useRef(0);
     const scriptTimersRef = useRef<Set<number>>(new Set());
@@ -203,6 +215,50 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
     const [scriptGestures, setScriptGestures] = useState<ScriptGestureItem[]>([]);
     const [scriptPill, setScriptPill] = useState<{ id: number; text: string } | null>(null);
     const [activePlayer, setActivePlayer] = useState<ScrcpyWebCodecsPlayer | null>(null);
+    const [hoveredXray, setHoveredXray] = useState<{
+      key: string;
+      label: string;
+      source: "ui" | "ocr" | "vision";
+      center: { x: number; y: number };
+      normCenter: { nx: string; ny: string };
+      resourceId?: string;
+      score?: number;
+    } | null>(null);
+    const xraySvgRef = useRef<SVGSVGElement | null>(null);
+    const xrayDragRef = useRef<{
+      startX: number;
+      startY: number;
+      curX: number;
+      curY: number;
+      moved: boolean;
+    } | null>(null);
+    const suppressXrayClickRef = useRef(false);
+    const [xrayDragLine, setXrayDragLine] = useState<{
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
+    } | null>(null);
+
+    const sortedXrayNodes = useMemo(() => {
+      if (!inspectOverlay) return [];
+      return [...inspectOverlay.nodes].sort((a, b) => {
+        const areaA =
+          Math.max(0, a.bounds[2] - a.bounds[0]) * Math.max(0, a.bounds[3] - a.bounds[1]);
+        const areaB =
+          Math.max(0, b.bounds[2] - b.bounds[0]) * Math.max(0, b.bounds[3] - b.bounds[1]);
+        return areaB - areaA;
+      });
+    }, [inspectOverlay]);
+
+    useEffect(() => {
+      setHoveredXray(null);
+      setXrayDragLine(null);
+      xrayDragRef.current = null;
+      if (!inspectOverlay) {
+        return;
+      }
+    }, [inspectOverlay]);
 
     screenSizeRef.current = screenSize;
 
@@ -372,6 +428,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
     const latestRef = useRef({
       interactive,
       clipboardSync,
+      onUserGesture,
       onStatusChange,
       onFpsChange,
       onClipboardReceive,
@@ -383,6 +440,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
     latestRef.current = {
       interactive,
       clipboardSync,
+      onUserGesture,
       onStatusChange,
       onFpsChange,
       onClipboardReceive,
@@ -501,6 +559,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
         },
         onScreenState: (st) => latestRef.current.updateSummary(st),
         onTouchFeedback: (nx, ny) => latestRef.current.triggerRipple(nx, ny),
+        onUserGesture: (g) => latestRef.current.onUserGesture?.(g),
         onFps: (val) => latestRef.current.onFpsChange?.(val),
       });
       scrcpyRef.current = player;
@@ -603,6 +662,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
         pressBack: () => {
           if (platform === "ios" || !HAS_WEBCODECS) {
             void swiptRef.current?.back();
+            latestRef.current.onUserGesture?.({ kind: "back", ts: Date.now() });
           } else {
             scrcpyRef.current?.pressBack();
           }
@@ -634,17 +694,61 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
       [platform, togglePhysicalScreen, captureScreenshot],
     );
 
+    const getImgContentClientRect = (el: HTMLElement) => {
+      const rect = el.getBoundingClientRect();
+      const nw = screenSizeRef.current.width;
+      const nh = screenSizeRef.current.height;
+      if (rect.width <= 0 || rect.height <= 0 || nw <= 0 || nh <= 0) {
+        return rect;
+      }
+      const fit = typeof window !== "undefined" ? window.getComputedStyle(el).objectFit : "contain";
+      if (fit === "fill") return rect;
+      const targetRatio = rect.width / rect.height;
+      const mediaRatio = nw / nh;
+      if (Math.abs(mediaRatio - targetRatio) < 0.005) return rect;
+      if (mediaRatio > targetRatio) {
+        const renderH = rect.width / mediaRatio;
+        return {
+          left: rect.left,
+          top: rect.top + (rect.height - renderH) / 2,
+          width: rect.width,
+          height: renderH,
+        };
+      }
+      const renderW = rect.height * mediaRatio;
+      return {
+        left: rect.left + (rect.width - renderW) / 2,
+        top: rect.top,
+        width: renderW,
+        height: rect.height,
+      };
+    };
+
     const mapPointerCoords = (
       el: HTMLElement,
       clientX: number,
       clientY: number,
-    ): { x: number; y: number } => {
-      const rect = el.getBoundingClientRect();
+    ): { x: number; y: number; nx: number; ny: number } => {
+      const rect = getImgContentClientRect(el);
       const rx = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
       const ry = Math.max(0, Math.min(1, (clientY - rect.top) / Math.max(1, rect.height)));
       return {
         x: Math.round(rx * screenSize.width),
         y: Math.round(ry * screenSize.height),
+        nx: rx,
+        ny: ry,
+      };
+    };
+
+    const mapXrayPointer = (e: React.PointerEvent<SVGSVGElement>): { x: number; y: number } => {
+      const svg = xraySvgRef.current;
+      if (!svg || !inspectOverlay) return { x: 0, y: 0 };
+      const rect = svg.getBoundingClientRect();
+      const rx = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+      const ry = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+      return {
+        x: Math.round(rx * inspectOverlay.width),
+        y: Math.round(ry * inspectOverlay.height),
       };
     };
 
@@ -673,14 +777,9 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
                 } catch {
                   // Ignore unsupported pointer capture
                 }
-                const rect = e.currentTarget.getBoundingClientRect();
-                if (rect.width > 0 && rect.height > 0) {
-                  triggerRipple(
-                    Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
-                    Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
-                  );
-                }
-                pointerDownRef.current = { x: e.clientX, y: e.clientY };
+                const mapped = mapPointerCoords(e.currentTarget, e.clientX, e.clientY);
+                triggerRipple(mapped.nx, mapped.ny);
+                pointerDownRef.current = { x: e.clientX, y: e.clientY, ts: Date.now() };
               }}
               onPointerUp={(e) => {
                 if (!interactive) return;
@@ -696,10 +795,28 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
                 if (!start || !img || !swiptRef.current) return;
                 const p1 = mapPointerCoords(img, start.x, start.y);
                 const p2 = mapPointerCoords(img, e.clientX, e.clientY);
+                const w = Math.max(1, screenSize.width);
+                const h = Math.max(1, screenSize.height);
+                const now = Date.now();
                 if (Math.hypot(p2.x - p1.x, p2.y - p1.y) > 18) {
                   void swiptRef.current.swipe(p1.x, p1.y, p2.x, p2.y);
+                  latestRef.current.onUserGesture?.({
+                    kind: "swipe",
+                    nx: p1.x / w,
+                    ny: p1.y / h,
+                    nx2: p2.x / w,
+                    ny2: p2.y / h,
+                    durationMs: Math.max(120, Math.min(2500, now - start.ts)),
+                    ts: now,
+                  });
                 } else {
                   void swiptRef.current.tap(p2.x, p2.y);
+                  latestRef.current.onUserGesture?.({
+                    kind: "tap",
+                    nx: p2.x / w,
+                    ny: p2.y / h,
+                    ts: now,
+                  });
                 }
                 pointerDownRef.current = null;
               }}
@@ -785,8 +902,11 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
                     );
                   }
                   if (event.kind === "swipe_points" && event.points && event.points.length >= 2) {
-                    const [sx, sy] = event.points[0];
-                    const [ex, ey] = event.points[event.points.length - 1];
+                    const firstPt = event.points[0];
+                    const lastPt = event.points[event.points.length - 1];
+                    if (!firstPt || !lastPt) return null;
+                    const [sx, sy] = firstPt;
+                    const [ex, ey] = lastPt;
                     return (
                       <linearGradient
                         key={id}
@@ -880,18 +1000,22 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
                 }
 
                 if (event.kind === "swipe_points" && event.points && event.points.length >= 2) {
-                  const pts = event.points.map(([px, py]) => [
+                  const pts: Array<[number, number]> = event.points.map(([px, py]) => [
                     px * overlayBox.width,
                     py * overlayBox.height,
                   ]);
+                  const first = pts[0];
+                  const prev = pts[pts.length - 2];
+                  const last = pts[pts.length - 1];
+                  if (!first || !prev || !last) return null;
                   const d = pts
                     .map(
                       ([x, y], idx) => `${idx === 0 ? "M" : "L"} ${x.toFixed(1)} ${y.toFixed(1)}`,
                     )
                     .join(" ");
-                  const [sx, sy] = pts[0];
-                  const [pPrevX, pPrevY] = pts[pts.length - 2];
-                  const [ex, ey] = pts[pts.length - 1];
+                  const [sx, sy] = first;
+                  const [pPrevX, pPrevY] = prev;
+                  const [ex, ey] = last;
                   const glideMs = Math.max(180, Math.round(ttlMs * 0.44));
                   const style = { "--pl-swipe-ttl": `${ttlMs}ms` } as CSSProperties;
                   return (
@@ -954,6 +1078,286 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
                 <span>{scriptPill.text}</span>
               </span>
             </div>
+          )}
+          {inspectOverlay && overlayBox && (
+            <>
+              <svg
+                ref={xraySvgRef}
+                className="pl-xray-overlay"
+                style={{
+                  left: overlayBox.left,
+                  top: overlayBox.top,
+                  width: overlayBox.width,
+                  height: overlayBox.height,
+                  touchAction: "none",
+                }}
+                viewBox={`0 0 ${inspectOverlay.width} ${inspectOverlay.height}`}
+                aria-label="实时画面元素透视层"
+                onMouseLeave={() => setHoveredXray(null)}
+                onPointerDown={(e) => {
+                  if (e.pointerType === "mouse" && e.button !== 0) return;
+                  const pt = mapXrayPointer(e);
+                  xrayDragRef.current = {
+                    startX: pt.x,
+                    startY: pt.y,
+                    curX: pt.x,
+                    curY: pt.y,
+                    moved: false,
+                  };
+                }}
+                onPointerMove={(e) => {
+                  const drag = xrayDragRef.current;
+                  if (!drag) return;
+                  const pt = mapXrayPointer(e);
+                  drag.curX = pt.x;
+                  drag.curY = pt.y;
+                  const threshold = Math.max(24, inspectOverlay.width * 0.025);
+                  if (
+                    !drag.moved &&
+                    Math.hypot(pt.x - drag.startX, pt.y - drag.startY) >= threshold
+                  ) {
+                    drag.moved = true;
+                  }
+                  if (drag.moved) {
+                    setXrayDragLine({
+                      x1: drag.startX,
+                      y1: drag.startY,
+                      x2: pt.x,
+                      y2: pt.y,
+                    });
+                  }
+                }}
+                onPointerUp={(e) => {
+                  const drag = xrayDragRef.current;
+                  xrayDragRef.current = null;
+                  setXrayDragLine(null);
+                  if (!drag || !drag.moved) return;
+                  const pt = mapXrayPointer(e);
+                  suppressXrayClickRef.current = true;
+                  window.setTimeout(() => {
+                    suppressXrayClickRef.current = false;
+                  }, 0);
+                  onInspectPick?.({
+                    label: "滑动路径",
+                    snippet: `await ctx.device.swipe(${drag.startX}, ${drag.startY}, ${pt.x}, ${pt.y}, 0.4);`,
+                  });
+                }}
+                onPointerCancel={() => {
+                  xrayDragRef.current = null;
+                  setXrayDragLine(null);
+                }}
+              >
+                <title>实时画面元素透视层</title>
+                {sortedXrayNodes.map((n, idx) => {
+                  const key = `n-${idx}`;
+                  const [l, t, r, b] = n.bounds;
+                  const w = Math.max(4, r - l);
+                  const h = Math.max(4, b - t);
+                  const isHovered = hoveredXray?.key === key;
+                  const strokeColor = n.source === "ocr" ? "#f59e0b" : "#3b82f6";
+                  const fillColor =
+                    n.source === "ocr"
+                      ? isHovered
+                        ? "rgba(245, 158, 11, 0.28)"
+                        : "rgba(245, 158, 11, 0.08)"
+                      : isHovered
+                        ? "rgba(59, 130, 246, 0.26)"
+                        : "rgba(59, 130, 246, 0.06)";
+                  const label = n.text || n.contentDesc || n.resourceId || n.className || "节点";
+                  const strokeW = Math.max(
+                    1.5,
+                    (inspectOverlay.width / 360) * (isHovered ? 2.4 : 1.3),
+                  );
+                  const pickNode = () =>
+                    onInspectPick?.({
+                      label,
+                      snippet: buildMatcherSnippet(
+                        n,
+                        inspectOverlay.width,
+                        inspectOverlay.height,
+                        "click",
+                      ),
+                    });
+                  return (
+                    <rect
+                      key={key}
+                      x={l}
+                      y={t}
+                      width={w}
+                      height={h}
+                      fill={fillColor}
+                      stroke={strokeColor}
+                      strokeWidth={strokeW}
+                      strokeOpacity={isHovered ? 1 : 0.72}
+                      style={{ cursor: "pointer" }}
+                      tabIndex={0}
+                      onMouseEnter={() =>
+                        setHoveredXray({
+                          key,
+                          label,
+                          source: n.source,
+                          center: n.center,
+                          normCenter: {
+                            nx: (n.center.x / Math.max(1, inspectOverlay.width)).toFixed(3),
+                            ny: (n.center.y / Math.max(1, inspectOverlay.height)).toFixed(3),
+                          },
+                          resourceId: n.resourceId,
+                          score: n.score,
+                        })
+                      }
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (suppressXrayClickRef.current) return;
+                        pickNode();
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          pickNode();
+                        }
+                      }}
+                    />
+                  );
+                })}
+                {(inspectOverlay.visionIcons ?? []).map((v, idx) => {
+                  const key = `v-${idx}`;
+                  const [l, t, r, b] = v.bounds;
+                  const w = Math.max(4, r - l);
+                  const h = Math.max(4, b - t);
+                  const isHovered = hoveredXray?.key === key;
+                  const label = v.label || `视觉图标 #${idx + 1}`;
+                  const strokeW = Math.max(
+                    1.8,
+                    (inspectOverlay.width / 360) * (isHovered ? 2.6 : 1.5),
+                  );
+                  const pickVision = () =>
+                    onInspectPick?.({
+                      label,
+                      snippet: buildVisionSnippet(v, inspectOverlay.width, inspectOverlay.height),
+                    });
+                  return (
+                    <rect
+                      key={key}
+                      x={l}
+                      y={t}
+                      width={w}
+                      height={h}
+                      fill={isHovered ? "rgba(168, 85, 247, 0.3)" : "rgba(168, 85, 247, 0.1)"}
+                      stroke="#a855f7"
+                      strokeWidth={strokeW}
+                      strokeDasharray={
+                        isHovered
+                          ? undefined
+                          : `${6 * (inspectOverlay.width / 360)} ${3 * (inspectOverlay.width / 360)}`
+                      }
+                      style={{ cursor: "pointer" }}
+                      tabIndex={0}
+                      onMouseEnter={() =>
+                        setHoveredXray({
+                          key,
+                          label,
+                          source: "vision",
+                          center: v.center,
+                          normCenter: {
+                            nx: (v.center.x / Math.max(1, inspectOverlay.width)).toFixed(3),
+                            ny: (v.center.y / Math.max(1, inspectOverlay.height)).toFixed(3),
+                          },
+                          score: v.score,
+                        })
+                      }
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (suppressXrayClickRef.current) return;
+                        pickVision();
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          pickVision();
+                        }
+                      }}
+                    />
+                  );
+                })}
+                {xrayDragLine &&
+                  (() => {
+                    const unit = Math.max(1, inspectOverlay.width / 360);
+                    return (
+                      <g pointerEvents="none">
+                        <line
+                          x1={xrayDragLine.x1}
+                          y1={xrayDragLine.y1}
+                          x2={xrayDragLine.x2}
+                          y2={xrayDragLine.y2}
+                          stroke="#10b981"
+                          strokeWidth={2.8 * unit}
+                          strokeDasharray={`${6 * unit} ${4 * unit}`}
+                          strokeLinecap="round"
+                        />
+                        <circle
+                          cx={xrayDragLine.x1}
+                          cy={xrayDragLine.y1}
+                          r={5 * unit}
+                          fill="#10b981"
+                          stroke="#ffffff"
+                          strokeWidth={1.6 * unit}
+                        />
+                        <path
+                          d={buildChevronPath(
+                            xrayDragLine.x1,
+                            xrayDragLine.y1,
+                            xrayDragLine.x2,
+                            xrayDragLine.y2,
+                            10 * unit,
+                          )}
+                          fill="none"
+                          stroke="#ffffff"
+                          strokeWidth={2.4 * unit}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </g>
+                    );
+                  })()}
+              </svg>
+              {hoveredXray && !xrayDragLine && (
+                <div
+                  className="pl-xray-tooltip-wrap"
+                  style={{
+                    left: overlayBox.left,
+                    top: overlayBox.top,
+                    width: overlayBox.width,
+                    height: overlayBox.height,
+                  }}
+                  aria-hidden="true"
+                >
+                  <div className="pl-xray-tooltip">
+                    <span className="pl-xray-tag" data-source={hoveredXray.source}>
+                      {hoveredXray.source === "vision"
+                        ? "视觉"
+                        : hoveredXray.source === "ocr"
+                          ? "OCR"
+                          : "UI"}
+                      {hoveredXray.score !== undefined && hoveredXray.score > 0
+                        ? ` ${Math.round(hoveredXray.score * 100)}%`
+                        : ""}
+                    </span>
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+                      {hoveredXray.label}
+                      {hoveredXray.resourceId && hoveredXray.resourceId !== hoveredXray.label
+                        ? ` · ${hoveredXray.resourceId.split("/").pop()}`
+                        : ""}
+                    </span>
+                    <span className="mono tabular" style={{ opacity: 0.78, flexShrink: 0 }}>
+                      ({hoveredXray.center.x},{hoveredXray.center.y}) · ({hoveredXray.normCenter.nx}
+                      ,{hoveredXray.normCenter.ny})
+                    </span>
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </div>
 

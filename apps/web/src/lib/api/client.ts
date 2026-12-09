@@ -15,15 +15,22 @@ import type {
 import type { ScriptParamsSchema } from "../../components/scripts/ScriptParamsForm.js";
 import type {
   AssetCheckReport,
+  BroadcastGesturePayload,
+  DeviceFileUploadPayload,
+  DeviceForegroundPayload,
   DeviceHealthPayload,
+  DeviceInspectPayload,
   DevicePairPayload,
   DeviceProbePayload,
   DeviceScreenStatePayload,
   EnsureOcrPayload,
   FleetDeviceItem,
+  HumanInterventionEvent,
   IosSwiptStatePayload,
   OcrTestResult,
   QueuedRunItem,
+  RecordedUserGesture,
+  RunFailureSnapshotPayload,
   RunSummaryItem,
   ScannedDeviceItem,
   ScrcpyScreenSummary,
@@ -330,38 +337,13 @@ export const api = {
     }),
   inspectDevice: (
     deviceId: string,
-    opts?: { source?: "auto" | "tree" | "ocr" | "full"; includeScreenshot?: boolean },
+    opts?: {
+      source?: "auto" | "tree" | "ocr" | "full";
+      includeScreenshot?: boolean;
+      includeVision?: boolean;
+    },
   ) =>
-    request<{
-      ok: boolean;
-      deviceId: string;
-      platform: DevicePlatform;
-      requestedSource: "auto" | "tree" | "ocr" | "full";
-      backend: string;
-      width: number;
-      height: number;
-      packageName: string;
-      source: "ui" | "ocr" | "mixed";
-      capturedAt: number;
-      latencyMs: number;
-      nodeCount: number;
-      nodes: Array<{
-        text: string;
-        bounds: [number, number, number, number];
-        center: { x: number; y: number };
-        source: "ui" | "ocr";
-        score?: number;
-        resourceId?: string;
-        className?: string;
-        contentDesc?: string;
-        clickable?: boolean;
-      }>;
-      engine?: OcrEngineInfo;
-      unpositionedText?: string[];
-      warnings?: OcrWarning[];
-      screenshotMime?: string;
-      screenshotBase64?: string;
-    }>(`/api/devices/${encodeURIComponent(deviceId)}/inspect`, {
+    request<DeviceInspectPayload>(`/api/devices/${encodeURIComponent(deviceId)}/inspect`, {
       method: "POST",
       body: JSON.stringify(opts ?? {}),
     }),
@@ -419,6 +401,55 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   listLeases: () => request<{ items: DeviceLeaseRecord[] }>("/api/leases"),
+  broadcastDeviceGesture: (input: {
+    targetDeviceIds: string[];
+    gesture: Omit<RecordedUserGesture, "ts">;
+  }) =>
+    request<BroadcastGesturePayload>("/api/devices/broadcast-gesture", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  getDeviceForeground: (deviceId: string) =>
+    request<DeviceForegroundPayload>(`/api/devices/${encodeURIComponent(deviceId)}/foreground`),
+  openDeviceUrl: (deviceId: string, input: { url: string; packageName?: string }) =>
+    request<{ ok: boolean; deviceId: string; url: string; packageName?: string }>(
+      `/api/devices/${encodeURIComponent(deviceId)}/open-url`,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    ),
+  uploadDeviceFile: async (deviceId: string, file: File): Promise<DeviceFileUploadPayload> => {
+    const headers = new Headers();
+    const token = getStoredToken();
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    headers.set("X-File-Name", encodeURIComponent(file.name));
+    headers.set("Content-Type", file.type || "application/octet-stream");
+    const res = await fetch(`/api/devices/${encodeURIComponent(deviceId)}/files/upload`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers,
+      body: file,
+    });
+    const text = await res.text();
+    let parsed: unknown;
+    try {
+      parsed = text ? JSON.parse(text) : undefined;
+    } catch {
+      parsed = text;
+    }
+    if (res.status === 401 && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("pilot:unauthorized"));
+    }
+    if (!res.ok) {
+      const errMsg =
+        parsed && typeof parsed === "object" && "message" in parsed
+          ? String((parsed as { message: unknown }).message)
+          : `HTTP ${res.status}`;
+      throw new ApiError(res.status, errMsg, parsed);
+    }
+    return parsed as DeviceFileUploadPayload;
+  },
 
   // Runs & Logs
   listRuns: (limit = 50, deviceId?: string) => {
@@ -426,9 +457,23 @@ export const api = {
     if (deviceId) q.set("deviceId", deviceId);
     return request<{ items: RunSummaryItem[] }>(`/api/runs?${q.toString()}`);
   },
+  getRunFailureSnapshot: (runId: string) =>
+    request<RunFailureSnapshotPayload>(`/api/runs/${encodeURIComponent(runId)}/failure-snapshot`),
+  runFailureSnapshotImageUrl: (runId: string) =>
+    `/api/runs/${encodeURIComponent(runId)}/failure-snapshot/image`,
   clearRuns: () => request<{ ok: boolean }>("/api/runs", { method: "DELETE" }),
   listActiveRuns: () =>
     request<{ items: StatusPayload["activeRuns"]; queued?: QueuedRunItem[] }>("/api/runs/active"),
+  listHumanInterventions: () =>
+    request<{ items: HumanInterventionEvent[] }>("/api/runs/interventions"),
+  resumeHumanIntervention: (runId: string, action: "continue" | "abort", note?: string) =>
+    request<{ ok: boolean; event: HumanInterventionEvent }>(
+      `/api/runs/${encodeURIComponent(runId)}/human-resume`,
+      {
+        method: "POST",
+        body: JSON.stringify({ action, note }),
+      },
+    ),
   listQueuedRuns: (deviceId?: string) => {
     const q = deviceId ? `?deviceId=${encodeURIComponent(deviceId)}` : "";
     return request<{ items: QueuedRunItem[] }>(`/api/runs/queue${q}`);

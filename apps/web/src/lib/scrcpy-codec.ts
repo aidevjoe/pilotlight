@@ -192,7 +192,7 @@ export function detectHevcDecoderSupport(): Promise<boolean> {
     ];
     for (const cfg of candidates) {
       try {
-        const res = await VideoDecoder.isConfigSupported(cfg as VideoDecoderConfig);
+        const res = await VideoDecoder.isConfigSupported(cfg as unknown as VideoDecoderConfig);
         if (res.supported) {
           return true;
         }

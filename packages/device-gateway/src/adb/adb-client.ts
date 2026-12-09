@@ -242,3 +242,100 @@ export function createU2AdbBridge(
     },
   };
 }
+
+export interface AndroidForegroundInfo {
+  packageName: string;
+  activity: string;
+  component: string;
+}
+
+/**
+ * 解析 Android 前台窗口的 packageName 与 Activity（兼容 Android 10–15）。
+ */
+export function parseAndroidForegroundOutput(raw: string): AndroidForegroundInfo {
+  const patterns = [
+    /mCurrentFocus=Window\{[^}]*\s+([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.$-]+)\}/,
+    /mFocusedApp=ActivityRecord\{[^}]*\s+([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.$-]+)/,
+    /topResumedActivity=ActivityRecord\{[^}]*\s+([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.$-]+)/,
+    /mResumedActivity:\s+ActivityRecord\{[^}]*\s+([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.$-]+)/,
+  ];
+  for (const re of patterns) {
+    const match = re.exec(raw);
+    if (match?.[1] && match?.[2]) {
+      const pkg = match[1];
+      const act = match[2].startsWith(".") ? `${pkg}${match[2]}` : match[2];
+      return {
+        packageName: pkg,
+        activity: act,
+        component: `${pkg}/${match[2]}`,
+      };
+    }
+  }
+  return { packageName: "", activity: "", component: "" };
+}
+
+export async function adbInstallApk(
+  serial: string,
+  localApkPath: string,
+  executor: AdbExecutor = new AdbCliRunner(),
+): Promise<{ output: string }> {
+  const args = serial
+    ? ["-s", serial, "install", "-r", "-g", localApkPath]
+    : ["install", "-r", "-g", localApkPath];
+  const res = await executor.run(args, 120_000);
+  if (res.exitCode !== 0 || /Failure\s*\[/i.test(res.combined)) {
+    throw new Error(`APK 安装失败: ${res.combined || `exitCode=${res.exitCode}`}`);
+  }
+  return { output: res.combined || "Success" };
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+export async function adbPushFile(
+  serial: string,
+  localPath: string,
+  remotePath: string,
+  executor: AdbExecutor = new AdbCliRunner(),
+): Promise<{ output: string }> {
+  const args = serial
+    ? ["-s", serial, "push", localPath, remotePath]
+    : ["push", localPath, remotePath];
+  const res = await executor.run(args, 90_000);
+  if (res.exitCode !== 0) {
+    throw new Error(`文件推送失败: ${res.combined || `exitCode=${res.exitCode}`}`);
+  }
+  const encodedPath = remotePath
+    .split("/")
+    .map((seg) => encodeURIComponent(seg))
+    .join("/");
+  const scanCmd = `am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d ${shellQuote(`file://${encodedPath}`)}`;
+  const scanArgs = serial ? ["-s", serial, "shell", scanCmd] : ["shell", scanCmd];
+  await executor.run(scanArgs, 5_000).catch(() => {});
+  return { output: res.combined || "pushed" };
+}
+
+export async function adbGetForegroundInfo(
+  serial: string,
+  executor: AdbExecutor = new AdbCliRunner(),
+): Promise<AndroidForegroundInfo> {
+  const winArgs = serial
+    ? ["-s", serial, "shell", "dumpsys window displays | grep -E 'mCurrentFocus|mFocusedApp'"]
+    : ["shell", "dumpsys window displays | grep -E 'mCurrentFocus|mFocusedApp'"];
+  const winRes = await executor.run(winArgs, 8_000);
+  const parsed = parseAndroidForegroundOutput(winRes.stdout);
+  if (parsed.packageName) {
+    return parsed;
+  }
+  const actArgs = serial
+    ? [
+        "-s",
+        serial,
+        "shell",
+        "dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity'",
+      ]
+    : ["shell", "dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity'"];
+  const actRes = await executor.run(actArgs, 8_000);
+  return parseAndroidForegroundOutput(actRes.stdout);
+}

@@ -1,4 +1,4 @@
-import type { DeviceActionEvent, LogEvent } from "@pilot/contracts";
+import type { DeviceActionEvent, HumanInterventionEvent, LogEvent } from "@pilot/contracts";
 import {
   type ReactNode,
   createContext,
@@ -163,6 +163,7 @@ interface AppStoreValue {
   statusError: string | null;
   activeRuns: ActiveRunItem[];
   queuedRuns: QueuedRunItem[];
+  activeInterventions: HumanInterventionEvent[];
   isRunPending: (scope: RunScope) => boolean;
   markRunsPending: (scope: RunScope) => void;
   clearRunsPending: (scope: RunScope) => void;
@@ -336,6 +337,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [activeDeviceId, setActiveDeviceIdState] = useState<string>(resolveInitialActiveDevice);
   const [scheduleDraftSteps, setScheduleDraftSteps] = useState<ScheduleDraftHandoff | null>(null);
   const [liveLogs, setLiveLogs] = useState<LogEvent[]>([]);
+  const [activeInterventions, setActiveInterventions] = useState<HumanInterventionEvent[]>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [authState, setAuthState] = useState<AuthState>(INITIAL_AUTH_STATE);
   const authStateRef = useRef<AuthState>(INITIAL_AUTH_STATE);
@@ -580,6 +582,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     try {
       const next = await api.getStatus();
       setStatus(next);
+      setActiveInterventions(next.activeInterventions ?? []);
       setStatusError(null);
       // 运行中或排队中的任务集合发生变化时同步刷新设备租约列表，避免设备卡片滞后
       const nextSignature = [
@@ -710,6 +713,29 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const onSseHumanIntervention = useCallback(
+    (evt: HumanInterventionEvent) => {
+      setActiveInterventions((prev) => {
+        const rest = prev.filter((item) => item.runId !== evt.runId);
+        return evt.status === "waiting" ? [...rest, evt] : rest;
+      });
+      if (evt.status === "waiting") {
+        pushToast(`${evt.title || "需要人工协助"}`, {
+          tone: "warn",
+          detail: evt.message,
+          action: {
+            label: "前往处理",
+            onClick: () => {
+              setActiveDeviceId(evt.deviceId);
+              navigate("devices", evt.deviceId);
+            },
+          },
+        });
+      }
+    },
+    [navigate, pushToast, setActiveDeviceId],
+  );
+
   const onSseRunUpdated = useCallback(() => {
     if (sseRefreshTimerRef.current !== null) {
       return;
@@ -733,6 +759,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     onLog: onSseLog,
     onRunUpdated: onSseRunUpdated,
     onDeviceAction: onSseDeviceAction,
+    onHumanIntervention: onSseHumanIntervention,
   });
 
   const logout = useCallback(async () => {
@@ -768,6 +795,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         statusError,
         activeRuns: status?.activeRuns ?? [],
         queuedRuns: status?.queuedRuns ?? [],
+        activeInterventions,
         isRunPending,
         markRunsPending,
         clearRunsPending,

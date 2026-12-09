@@ -23,6 +23,7 @@ export async function routeSystemRequests(
     const assets = await verifyAssets(ctx.assetsDir);
     const activeRuns = ctx.runManager.listActiveRuns();
     const queuedRuns = ctx.runManager.listQueuedRuns();
+    const activeInterventions = ctx.runManager.listActiveInterventions();
     sendJson(res, 200, {
       version: "0.1.0",
       node: process.version,
@@ -30,6 +31,7 @@ export async function routeSystemRequests(
       sseSubscribers: ctx.sseHub.subscriberCount,
       activeRuns,
       queuedRuns,
+      activeInterventions,
       devices: {
         persistedCount: ctx.deviceRepo.list().length,
         activeLeases: ctx.leaseRepo.listActive().length,

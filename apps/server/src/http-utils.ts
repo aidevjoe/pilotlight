@@ -1,5 +1,7 @@
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { createReadStream, createWriteStream, existsSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { ValidationError } from "@pilot/contracts";
 
@@ -194,6 +196,52 @@ export async function readJsonBody<T = Record<string, unknown>>(
     return JSON.parse(raw) as T;
   } catch {
     throw new ValidationError("请求体不是合法 JSON");
+  }
+}
+
+/**
+ * 将原始二进制 HTTP 请求体流式写入系统临时文件（用于大体积 APK/媒体文件上传，避免内存膨胀）。
+ */
+export async function writeRequestBodyToTempFile(
+  req: IncomingMessage,
+  ext = "",
+  maxBytes = 300 * 1024 * 1024,
+): Promise<{ filePath: string; sizeBytes: number }> {
+  const safeExt = ext.replace(/[^a-zA-Z0-9._-]/g, "").slice(0, 16);
+  const filePath = path.join(
+    os.tmpdir(),
+    `pilotlight-upload-${Date.now()}-${randomBytes(6).toString("hex")}${safeExt}`,
+  );
+  const out = createWriteStream(filePath);
+  let sizeBytes = 0;
+
+  try {
+    for await (const chunk of req) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      sizeBytes += buf.byteLength;
+      if (sizeBytes > maxBytes) {
+        throw new PayloadTooLargeError(
+          `上传文件超过大小上限 (${Math.round(maxBytes / (1024 * 1024))} MB)`,
+        );
+      }
+      if (!out.write(buf)) {
+        await new Promise<void>((resolve, reject) => {
+          out.once("drain", resolve);
+          out.once("error", reject);
+        });
+      }
+    }
+    await new Promise<void>((resolve, reject) => {
+      out.once("finish", resolve);
+      out.once("error", reject);
+      out.end();
+    });
+    return { filePath, sizeBytes };
+  } catch (err) {
+    out.destroy();
+    const { unlink } = await import("node:fs/promises");
+    await unlink(filePath).catch(() => {});
+    throw err;
   }
 }
 

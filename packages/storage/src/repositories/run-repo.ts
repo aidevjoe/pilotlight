@@ -1,7 +1,28 @@
-import type { LogEvent, LogLevel, LogQueryFilter, TracePhase } from "@pilot/contracts";
+import type {
+  DeviceActionEvent,
+  LogEvent,
+  LogLevel,
+  LogQueryFilter,
+  TracePhase,
+} from "@pilot/contracts";
 import { type SqliteDatabase, parseJson } from "../db.js";
 
 export type RunStatus = "queued" | "running" | "success" | "failed" | "stopped";
+
+export interface RunFailureSnapshotMeta {
+  runId: string;
+  deviceId: string;
+  capturedAt: number;
+  mime: string;
+  width: number;
+  height: number;
+  actions: DeviceActionEvent[];
+  errorMessage?: string;
+}
+
+export interface RunFailureSnapshot extends RunFailureSnapshotMeta {
+  image: Uint8Array;
+}
 
 export interface RunRecord {
   runId: string;
@@ -341,6 +362,9 @@ export class RunRepository {
       for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
         const batch = ids.slice(i, i + CHUNK_SIZE);
         const placeholders = batch.map(() => "?").join(", ");
+        this.db.raw
+          .prepare(`DELETE FROM run_failure_snapshots WHERE run_id IN (${placeholders})`)
+          .run(...batch);
         const evtRes = this.db.raw
           .prepare(`DELETE FROM run_events WHERE run_id IN (${placeholders})`)
           .run(...batch);
@@ -394,6 +418,9 @@ export class RunRepository {
       for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
         const batch = ids.slice(i, i + CHUNK_SIZE);
         const placeholders = batch.map(() => "?").join(", ");
+        this.db.raw
+          .prepare(`DELETE FROM run_failure_snapshots WHERE run_id IN (${placeholders})`)
+          .run(...batch);
         const evtRes = this.db.raw
           .prepare(`DELETE FROM run_events WHERE run_id IN (${placeholders})`)
           .run(...batch);
@@ -409,6 +436,116 @@ export class RunRepository {
         deletedEvents,
       };
     }, "IMMEDIATE");
+  }
+
+  saveFailureSnapshot(input: RunFailureSnapshot, maxKeep = 100): void {
+    const cap = Math.max(1, Math.floor(maxKeep));
+    this.db.withTransaction(() => {
+      this.db.raw
+        .prepare(`
+          INSERT OR REPLACE INTO run_failure_snapshots (
+            run_id, device_id, captured_at, mime, width, height, image_blob, actions_json, error_message
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          input.runId,
+          input.deviceId,
+          input.capturedAt,
+          input.mime,
+          input.width,
+          input.height,
+          input.image,
+          JSON.stringify(input.actions),
+          input.errorMessage ?? null,
+        );
+      this.db.raw
+        .prepare(`
+          DELETE FROM run_failure_snapshots
+          WHERE run_id IN (
+            SELECT run_id FROM run_failure_snapshots
+            ORDER BY captured_at DESC
+            LIMIT -1 OFFSET ?
+          )
+        `)
+        .run(cap);
+    }, "IMMEDIATE");
+  }
+
+  getFailureSnapshotMeta(runIdOrSuffix: string): RunFailureSnapshotMeta | undefined {
+    const resolved = this.getRun(runIdOrSuffix);
+    const targetId = resolved ? resolved.runId : runIdOrSuffix;
+    const row = this.db.raw
+      .prepare(`
+        SELECT run_id, device_id, captured_at, mime, width, height, actions_json, error_message
+        FROM run_failure_snapshots
+        WHERE run_id = ?
+      `)
+      .get(targetId) as
+      | {
+          run_id: string;
+          device_id: string;
+          captured_at: number;
+          mime: string;
+          width: number;
+          height: number;
+          actions_json: string;
+          error_message: string | null;
+        }
+      | undefined;
+    if (!row) return undefined;
+    return {
+      runId: String(row.run_id),
+      deviceId: String(row.device_id),
+      capturedAt: Number(row.captured_at),
+      mime: String(row.mime),
+      width: Number(row.width),
+      height: Number(row.height),
+      actions: parseJson<DeviceActionEvent[]>(row.actions_json, []),
+      errorMessage: row.error_message ? String(row.error_message) : undefined,
+    };
+  }
+
+  getFailureSnapshot(runIdOrSuffix: string): RunFailureSnapshot | undefined {
+    const resolved = this.getRun(runIdOrSuffix);
+    const targetId = resolved ? resolved.runId : runIdOrSuffix;
+    const row = this.db.raw
+      .prepare("SELECT * FROM run_failure_snapshots WHERE run_id = ?")
+      .get(targetId) as
+      | {
+          run_id: string;
+          device_id: string;
+          captured_at: number;
+          mime: string;
+          width: number;
+          height: number;
+          image_blob: Uint8Array;
+          actions_json: string;
+          error_message: string | null;
+        }
+      | undefined;
+    if (!row) return undefined;
+    return {
+      runId: String(row.run_id),
+      deviceId: String(row.device_id),
+      capturedAt: Number(row.captured_at),
+      mime: String(row.mime),
+      width: Number(row.width),
+      height: Number(row.height),
+      image:
+        row.image_blob instanceof Uint8Array
+          ? row.image_blob
+          : new Uint8Array(row.image_blob as ArrayBuffer),
+      actions: parseJson<DeviceActionEvent[]>(row.actions_json, []),
+      errorMessage: row.error_message ? String(row.error_message) : undefined,
+    };
+  }
+
+  hasFailureSnapshot(runId: string): boolean {
+    const row = this.db.raw
+      .prepare("SELECT 1 AS ok FROM run_failure_snapshots WHERE run_id = ?")
+      .get(runId) as { ok?: number } | undefined;
+    return Boolean(row?.ok);
   }
 
   /**

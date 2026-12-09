@@ -23,7 +23,7 @@ function parseContextProps(typesSrc) {
   if (!blockMatch?.[1]) return [];
   const props = [];
   for (const line of blockMatch[1].split("\n")) {
-    const m = /^\s*(?:readonly\s+)?([a-zA-Z0-9_]+)\s*(?:\([^)]*\))?\s*:/.exec(line);
+    const m = /^ {2}(?:readonly\s+)?([a-zA-Z0-9_]+)\s*(?:\(|:)/.exec(line);
     if (m?.[1]) props.push(m[1]);
   }
   return [...new Set(props)];

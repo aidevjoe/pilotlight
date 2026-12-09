@@ -462,12 +462,38 @@ export interface ScriptRunInfo {
   readonly startedAt: number;
 }
 
+export interface HumanInterventionOptions {
+  /** 人工处理提示标题，默认「需要人工协助」。 */
+  title?: string;
+  /** 等待人工处理的超时毫秒数，默认 300000（5 分钟）。 */
+  timeoutMs?: number;
+  /** 是否同时通过已配置的通知渠道发送提醒，默认 true。 */
+  notify?: boolean;
+}
+
+export interface HumanInterventionResult {
+  /** 用户是否点击了「继续执行」（false 表示用户中止或超时）。 */
+  resumed: boolean;
+  action: "continue" | "abort" | "timeout";
+  note?: string;
+  waitedMs: number;
+}
+
 export interface ScriptContext<TParams extends Record<string, unknown> = Record<string, unknown>> {
   readonly device: DeviceApi;
   readonly screen: ScreenApi;
   sleep(ms: number): Promise<void>;
   /** 在 `[minMs, maxMs]` 区间内随机等待，用于防风控拟人停顿。 */
   sleepRandom(minMs: number, maxMs: number): Promise<void>;
+  /**
+   * 暂停脚本并请求人工接管设备（如滑块验证码、风控弹窗、登录验证）。
+   * 触发后会在投屏页顶部弹出「人工处理中」协作横幅并自动解锁触控，同时推送通知。
+   * 用户处理完毕点击「继续执行」后原地恢复；点击「中止」或超时将返回 `resumed: false`。
+   */
+  waitForHuman(
+    message: string,
+    options?: HumanInterventionOptions,
+  ): Promise<HumanInterventionResult>;
   readonly signal: AbortSignal;
   readonly run: ScriptRunInfo;
   readonly log: ScriptLogApi;

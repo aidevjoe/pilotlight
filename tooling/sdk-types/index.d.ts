@@ -371,11 +371,28 @@ export interface ScriptRunInfo {
   readonly startedAt: number;
 }
 
+export interface HumanInterventionOptions {
+  title?: string;
+  timeoutMs?: number;
+  notify?: boolean;
+}
+
+export interface HumanInterventionResult {
+  resumed: boolean;
+  action: "continue" | "abort" | "timeout";
+  note?: string;
+  waitedMs: number;
+}
+
 export interface ScriptContext<TParams extends Record<string, unknown> = Record<string, unknown>> {
   readonly device: DeviceApi;
   readonly screen: ScreenApi;
   sleep(ms: number): Promise<void>;
   sleepRandom(minMs: number, maxMs: number): Promise<void>;
+  waitForHuman(
+    message: string,
+    options?: HumanInterventionOptions,
+  ): Promise<HumanInterventionResult>;
   readonly signal: AbortSignal;
   readonly run: ScriptRunInfo;
   readonly log: ScriptLogApi;

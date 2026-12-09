@@ -1,6 +1,7 @@
 import type { LogEvent } from "@pilot/contracts";
-import { ClipboardCopy, Eye, Play, RefreshCw, Search, Trash2 } from "lucide-react";
+import { Camera, ClipboardCopy, Eye, Play, RefreshCw, Search, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { FailureReplayCard } from "../components/history/FailureReplayCard.js";
 import { LiveLogViewer } from "../components/logs/LiveLogViewer.js";
 import {
   Badge,
@@ -19,7 +20,7 @@ import type { RunSummaryItem } from "../lib/api/types.js";
 import { formatDuration, formatRunKind, formatRunStatus } from "../lib/labels.js";
 import { useAppStore } from "../lib/store.js";
 
-type DrawerTab = "overview" | "steps" | "logs";
+type DrawerTab = "overview" | "replay" | "steps" | "logs";
 
 export function HistoryPage() {
   const { devices, subTab, pushToast, notifyRunStarted, refreshStatus, navigate } = useAppStore();
@@ -295,7 +296,25 @@ export function HistoryPage() {
                       <td>{deviceNameMap.get(r.deviceId) ?? r.deviceId}</td>
                       <td>{formatRunKind(r.runKind)}</td>
                       <td>
-                        <Badge tone={st.tone}>{st.label}</Badge>
+                        <div className="pl-row" style={{ gap: 6 }}>
+                          <Badge tone={st.tone}>{st.label}</Badge>
+                          {r.summary.hasFailureSnapshot && (
+                            <button
+                              type="button"
+                              className="pl-console-mini-icon"
+                              title="查看失败现场回放（截图 + 轨迹）"
+                              aria-label="查看失败现场回放"
+                              style={{ color: "var(--status-danger)" }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setActiveRun(r);
+                                setDrawerTab("replay");
+                              }}
+                            >
+                              <Camera size={13} />
+                            </button>
+                          )}
+                        </div>
                       </td>
                       <td className="tabular muted">{formatDuration(dur)}</td>
                       <td className="tabular muted">
@@ -336,6 +355,9 @@ export function HistoryPage() {
                 onChange={setDrawerTab}
                 options={[
                   { value: "overview", label: "概览" },
+                  ...(activeRun.status === "failed" || activeRun.summary.hasFailureSnapshot
+                    ? [{ value: "replay" as const, label: "现场回放" }]
+                    : []),
                   { value: "steps", label: `步骤 (${activeRun.summary.steps?.length ?? 0})` },
                   { value: "logs", label: `详细日志 (${logs.length})` },
                 ]}
@@ -366,6 +388,32 @@ export function HistoryPage() {
 
             {drawerTab === "overview" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                {activeRun.summary.hasFailureSnapshot && (
+                  <div
+                    className="pl-between"
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: 8,
+                      background: "rgba(244, 63, 94, 0.08)",
+                      border: "1px solid rgba(244, 63, 94, 0.28)",
+                      gap: 10,
+                    }}
+                  >
+                    <div className="pl-row" style={{ gap: 8 }}>
+                      <Camera size={15} style={{ color: "var(--status-danger)", flexShrink: 0 }} />
+                      <div style={{ fontSize: 12.5 }}>
+                        <strong>已自动捕获失败现场</strong>
+                        <span className="muted" style={{ marginLeft: 6 }}>
+                          包含失败瞬间截图与最近操作轨迹
+                        </span>
+                      </div>
+                    </div>
+                    <Button size="sm" variant="primary" onClick={() => setDrawerTab("replay")}>
+                      打开现场回放
+                    </Button>
+                  </div>
+                )}
+
                 <div className="pl-grid pl-grid-2">
                   <div style={{ padding: 10, borderRadius: 8, background: "var(--bg-elevated)" }}>
                     <div className="muted" style={{ fontSize: 12 }}>
@@ -436,6 +484,10 @@ export function HistoryPage() {
                   </div>
                 )}
               </div>
+            )}
+
+            {drawerTab === "replay" && (
+              <FailureReplayCard runId={activeRun.runId} onNotify={pushToast} />
             )}
 
             {drawerTab === "steps" && (

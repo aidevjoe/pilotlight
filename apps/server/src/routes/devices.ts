@@ -1,5 +1,7 @@
+import fs from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import net from "node:net";
+import path from "node:path";
 import { type DevicePlatform, type OcrBackend, ValidationError } from "@pilot/contracts";
 import { ScreenReader, parseUiHierarchy } from "@pilot/core";
 import {
@@ -9,6 +11,9 @@ import {
   OCR_TCP_PORT,
   SwiptClient,
   SwiptIOSDevice,
+  adbGetForegroundInfo,
+  adbInstallApk,
+  adbPushFile,
   createOcrBackend,
   resolveOcrMode,
 } from "@pilot/device-gateway";
@@ -21,6 +26,7 @@ import {
   readJsonBody,
   safeDecodeURIComponent,
   sendJson,
+  writeRequestBodyToTempFile,
 } from "../http-utils.js";
 import { removeDeviceFromAllScriptTargets } from "../scripts/script-entries.js";
 import { toScreenNode } from "../scripts/session-device-handle.js";
@@ -295,6 +301,126 @@ export async function routeDeviceRequests(
     }
     const result = await androidAdapter.pairDevice(pairAddr, pairingCode);
     sendJson(res, 200, result);
+    return true;
+  }
+
+  // 一控多群控同步：将主控机产生的归一化手势并发广播到多台目标设备（自动按各设备分辨率映射）
+  if (method === "POST" && pathname === "/api/devices/broadcast-gesture") {
+    const body = await readJsonBody<{
+      targetDeviceIds?: unknown;
+      gesture?: {
+        kind?: string;
+        nx?: number;
+        ny?: number;
+        nx2?: number;
+        ny2?: number;
+        durationMs?: number;
+        text?: string;
+      };
+    }>(req);
+    const rawTargets = Array.isArray(body.targetDeviceIds) ? body.targetDeviceIds : [];
+    const targetDeviceIds = Array.from(
+      new Set(
+        rawTargets
+          .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+          .map((v) => v.trim()),
+      ),
+    ).slice(0, 32);
+    if (targetDeviceIds.length === 0) {
+      throw new ValidationError("targetDeviceIds 不能为空");
+    }
+    const gesture = body.gesture;
+    if (!gesture || typeof gesture !== "object" || typeof gesture.kind !== "string") {
+      throw new ValidationError("缺少有效的 gesture 参数");
+    }
+    const clamp01 = (n: unknown) => Math.max(0, Math.min(1, Number(n ?? 0) || 0));
+
+    const results = await Promise.all(
+      targetDeviceIds.map(async (deviceId) => {
+        try {
+          ctx.markDeviceCastActivity(deviceId);
+          const { slot } = await ensureConnectedSlot(ctx, deviceId);
+          const size = await slot.adapter.getDisplaySize();
+          const w = Math.max(1, size.width);
+          const h = Math.max(1, size.height);
+          const ts = Date.now();
+          if (gesture.kind === "tap") {
+            const nx = clamp01(gesture.nx);
+            const ny = clamp01(gesture.ny);
+            const x = Math.round(nx * w);
+            const y = Math.round(ny * h);
+            await slot.adapter.click(x, y);
+            ctx.eventBus.emit("device:action", {
+              deviceId,
+              kind: "click",
+              nx,
+              ny,
+              label: "群控点击",
+              ts,
+            });
+          } else if (gesture.kind === "swipe") {
+            const nx1 = clamp01(gesture.nx);
+            const ny1 = clamp01(gesture.ny);
+            const nx2 = clamp01(gesture.nx2);
+            const ny2 = clamp01(gesture.ny2);
+            const x1 = Math.round(nx1 * w);
+            const y1 = Math.round(ny1 * h);
+            const x2 = Math.round(nx2 * w);
+            const y2 = Math.round(ny2 * h);
+            const durMs = Math.max(60, Math.min(2500, Number(gesture.durationMs ?? 300) || 300));
+            await slot.adapter.swipe(x1, y1, x2, y2, durMs / 1000);
+            ctx.eventBus.emit("device:action", {
+              deviceId,
+              kind: "swipe",
+              nx: nx1,
+              ny: ny1,
+              nx2,
+              ny2,
+              durationMs: durMs,
+              label: "群控滑动",
+              ts,
+            });
+          } else if (gesture.kind === "back") {
+            await slot.adapter.back();
+            ctx.eventBus.emit("device:action", {
+              deviceId,
+              kind: "back",
+              label: "群控返回",
+              ts,
+            });
+          } else if (gesture.kind === "home") {
+            await slot.adapter.pressKey("home");
+            ctx.eventBus.emit("device:action", {
+              deviceId,
+              kind: "home",
+              label: "群控桌面",
+              ts,
+            });
+          } else if (gesture.kind === "input_text") {
+            const text = typeof gesture.text === "string" ? gesture.text : "";
+            if (text) {
+              await slot.adapter.inputText(text);
+              ctx.eventBus.emit("device:action", {
+                deviceId,
+                kind: "input_text",
+                label: "群控输入",
+                ts,
+              });
+            }
+          } else {
+            throw new ValidationError(`不支持的群控手势类型: ${gesture.kind}`);
+          }
+          return { deviceId, ok: true };
+        } catch (err) {
+          return {
+            deviceId,
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          };
+        }
+      }),
+    );
+    sendJson(res, 200, { ok: true, results });
     return true;
   }
 
@@ -901,13 +1027,65 @@ export async function routeDeviceRequests(
     const body = await readJsonBody<{
       source?: "auto" | "tree" | "ocr" | "full";
       includeScreenshot?: boolean;
-    }>(req).catch(() => ({ source: undefined, includeScreenshot: undefined }));
+      includeVision?: boolean;
+    }>(req).catch(() => ({
+      source: undefined,
+      includeScreenshot: undefined,
+      includeVision: undefined,
+    }));
     const source = (body.source ?? "auto") as string;
     if (source !== "auto" && source !== "tree" && source !== "ocr" && source !== "full") {
       throw new ValidationError(`不支持的 inspect 读屏来源: ${source}`);
     }
     const includeScreenshot = Boolean(body.includeScreenshot);
+    const includeVision = Boolean(body.includeVision);
     const { rec, slot } = await ensureConnectedSlot(ctx, deviceId);
+
+    const runVisionDetect = async (
+      shot: Uint8Array | undefined,
+      logicalW: number,
+      logicalH: number,
+    ): Promise<{
+      visionAvailable: boolean;
+      visionLatencyMs?: number;
+      visionIcons: Array<{
+        label: string;
+        bounds: [number, number, number, number];
+        center: { x: number; y: number };
+        score: number;
+      }>;
+    }> => {
+      if (!includeVision || !ctx.iconDetector || !shot) {
+        return { visionAvailable: false, visionIcons: [] };
+      }
+      const hasModel = Boolean(
+        ctx.visionModelManager.resolveModelPath("ui-icons.onnx") ??
+          ctx.visionModelManager.resolveModelPath("omniparser-icon-detect.onnx"),
+      );
+      if (!hasModel) {
+        return { visionAvailable: false, visionIcons: [] };
+      }
+      const vStart = Date.now();
+      try {
+        const hits = await ctx.iconDetector.detectIcons(shot, undefined, {
+          threshold: 0.35,
+          maxResults: 30,
+          logicalSize: { width: logicalW, height: logicalH },
+        });
+        return {
+          visionAvailable: true,
+          visionLatencyMs: Math.max(1, Date.now() - vStart),
+          visionIcons: hits.map((h) => ({
+            label: h.label,
+            bounds: [h.bounds[0], h.bounds[1], h.bounds[2], h.bounds[3]],
+            center: h.center,
+            score: h.score,
+          })),
+        };
+      } catch {
+        return { visionAvailable: false, visionIcons: [] };
+      }
+    };
 
     if (source === "tree") {
       const size = await slot.adapter.getDisplaySize();
@@ -915,7 +1093,9 @@ export async function routeDeviceRequests(
       const parsed = parseUiHierarchy(xml, size.width, size.height);
       const packageName = parsed.packageName || (await slot.adapter.currentApp().catch(() => ""));
       const nodes = parsed.nodes.map(toScreenNode);
-      const image = includeScreenshot ? await slot.adapter.screenshot() : undefined;
+      const image =
+        includeScreenshot || includeVision ? await slot.adapter.screenshot() : undefined;
+      const vision = await runVisionDetect(image, size.width, size.height);
       sendJson(res, 200, {
         ok: true,
         deviceId,
@@ -930,7 +1110,8 @@ export async function routeDeviceRequests(
         latencyMs: Math.max(1, Date.now() - started),
         nodeCount: nodes.length,
         nodes,
-        ...(image
+        ...(includeVision ? vision : {}),
+        ...(includeScreenshot && image
           ? {
               screenshotMime: image[0] === 0xff && image[1] === 0xd8 ? "image/jpeg" : "image/png",
               screenshotBase64: Buffer.from(image).toString("base64"),
@@ -944,7 +1125,11 @@ export async function routeDeviceRequests(
     const reader = new ScreenReader(slot.adapter, ocrBackend);
     const obs = await reader.read({ source });
     const nodes = obs.nodes.map(toScreenNode);
-    const image = includeScreenshot ? (obs.image ?? (await slot.adapter.screenshot())) : undefined;
+    const image =
+      includeScreenshot || includeVision
+        ? (obs.image ?? (await slot.adapter.screenshot()))
+        : undefined;
+    const vision = await runVisionDetect(image, obs.width, obs.height);
     sendJson(res, 200, {
       ok: true,
       deviceId,
@@ -962,12 +1147,123 @@ export async function routeDeviceRequests(
       engine: obs.ocrEngine,
       unpositionedText: obs.unpositionedText ?? [],
       warnings: obs.ocrWarnings ?? [],
-      ...(image
+      ...(includeVision ? vision : {}),
+      ...(includeScreenshot && image
         ? {
             screenshotMime: image[0] === 0xff && image[1] === 0xd8 ? "image/jpeg" : "image/png",
             screenshotBase64: Buffer.from(image).toString("base64"),
           }
         : {}),
+    });
+    return true;
+  }
+
+  // 拖拽直装 APK / 推送文件到设备下载目录
+  const deviceFileUploadMatch = /^\/api\/devices\/([^/]+)\/files\/upload$/.exec(pathname);
+  if (method === "POST" && deviceFileUploadMatch?.[1]) {
+    const deviceId = safeDecodeURIComponent(deviceFileUploadMatch[1]).trim();
+    const rec = ctx.deviceRepo.getById(deviceId);
+    if (!rec) {
+      throw new ValidationError(`未登记设备: ${deviceId}`);
+    }
+    if (rec.platform !== "android") {
+      throw new ValidationError(
+        `设备 ${deviceId} 平台为 ${rec.platform}，暂仅支持 Android 设备直装 APK / 推送文件`,
+      );
+    }
+    const rawNameHeader = req.headers["x-file-name"];
+    const encodedName = Array.isArray(rawNameHeader) ? rawNameHeader[0] : rawNameHeader;
+    const decodedName = encodedName ? safeDecodeURIComponent(encodedName).trim() : "upload.bin";
+    const baseName = path.basename(decodedName || "upload.bin").replaceAll(/[\\/\0:*?"<>|]/g, "_");
+    const safeName = baseName && baseName !== "." && baseName !== ".." ? baseName : "upload.bin";
+    const ext = path.extname(safeName).toLowerCase();
+    const isApk = ext === ".apk";
+
+    const { filePath, sizeBytes } = await writeRequestBodyToTempFile(req, ext || ".bin");
+    try {
+      if (isApk) {
+        const resInstall = await adbInstallApk(rec.transportAddr, filePath);
+        sendJson(res, 200, {
+          ok: true,
+          action: "install_apk",
+          deviceId,
+          fileName: safeName,
+          bytes: sizeBytes,
+          message: `APK 安装成功：${safeName}`,
+          output: resInstall.output,
+        });
+      } else {
+        const remotePath = `/sdcard/Download/${safeName}`;
+        const resPush = await adbPushFile(rec.transportAddr, filePath, remotePath);
+        sendJson(res, 200, {
+          ok: true,
+          action: "push_file",
+          deviceId,
+          fileName: safeName,
+          remotePath,
+          bytes: sizeBytes,
+          message: `文件已推送至 ${remotePath}`,
+          output: resPush.output,
+        });
+      }
+    } finally {
+      await fs.unlink(filePath).catch(() => undefined);
+    }
+    return true;
+  }
+
+  // 前台页面探针：一键获取当前前台包名、Activity、Component
+  const deviceForegroundMatch = /^\/api\/devices\/([^/]+)\/foreground$/.exec(pathname);
+  if (method === "GET" && deviceForegroundMatch?.[1]) {
+    const deviceId = safeDecodeURIComponent(deviceForegroundMatch[1]).trim();
+    const rec = ctx.deviceRepo.getById(deviceId);
+    if (!rec) {
+      throw new ValidationError(`未登记设备: ${deviceId}`);
+    }
+    if (rec.platform === "android") {
+      const info = await adbGetForegroundInfo(rec.transportAddr);
+      sendJson(res, 200, {
+        ok: true,
+        deviceId,
+        platform: "android",
+        ...info,
+        capturedAt: Date.now(),
+      });
+      return true;
+    }
+    const { slot } = await ensureConnectedSlot(ctx, deviceId);
+    const bundleId = await slot.adapter.currentApp().catch(() => "");
+    sendJson(res, 200, {
+      ok: true,
+      deviceId,
+      platform: "ios",
+      packageName: bundleId,
+      activity: "",
+      component: bundleId,
+      capturedAt: Date.now(),
+    });
+    return true;
+  }
+
+  // 快捷打开指定 DeepLink / URL
+  const deviceOpenUrlMatch = /^\/api\/devices\/([^/]+)\/open-url$/.exec(pathname);
+  if (method === "POST" && deviceOpenUrlMatch?.[1]) {
+    const deviceId = safeDecodeURIComponent(deviceOpenUrlMatch[1]).trim();
+    const body = await readJsonBody<{ url?: string; packageName?: string }>(req);
+    const targetUrl = assertStringField(body.url, "url", 2048).trim();
+    const packageName = assertOptionalStringField(body.packageName, "packageName", 256)?.trim();
+    if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(targetUrl)) {
+      throw new ValidationError(
+        "URL 或 DeepLink 必须包含有效的协议头（例如 https:// 或 taobao://）",
+      );
+    }
+    const { slot } = await ensureConnectedSlot(ctx, deviceId);
+    await slot.adapter.startUrl(targetUrl, packageName || undefined);
+    sendJson(res, 200, {
+      ok: true,
+      deviceId,
+      url: targetUrl,
+      packageName: packageName || undefined,
     });
     return true;
   }

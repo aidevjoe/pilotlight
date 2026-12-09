@@ -2,10 +2,15 @@ import type { AppConfig, DevicePlatform } from "@pilot/contracts";
 import {
   AlertTriangle,
   Bell,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  CircleDot,
+  Compass,
+  Copy,
   Crosshair,
   Expand,
+  ExternalLink,
   Hand,
   Home,
   Layers,
@@ -15,22 +20,44 @@ import {
   Moon,
   Pause,
   Play,
+  Radio,
   RefreshCw,
+  ScanSearch,
   ShieldAlert,
   Sun,
   Undo2,
   Unlock,
+  Upload,
+  X,
+  XCircle,
 } from "lucide-react";
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import {
+  type DragEvent,
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { api } from "../../lib/api/client.js";
-import type { IosSwiptStatePayload, ScrcpyScreenSummary } from "../../lib/api/types.js";
-import { Button, EmptyState } from "../ui/index.js";
+import type {
+  DeviceForegroundPayload,
+  DeviceInspectPayload,
+  IosSwiptStatePayload,
+  RecordedUserGesture,
+  ScrcpyScreenSummary,
+} from "../../lib/api/types.js";
+import { useAppStore } from "../../lib/store.js";
+import { Badge, Button, EmptyState } from "../ui/index.js";
 import {
   DeviceScreenPlayer,
   type DeviceScreenPlayerHandle,
   HAS_WEBCODECS,
 } from "./DeviceScreenPlayer.js";
 import { ScreenToolsModal } from "./ScreenToolsModal.js";
+import { type RecordedStep, ScriptRecorderPanel } from "./ScriptRecorderPanel.js";
 
 export interface DeviceScreenConsoleHandle {
   openTools: () => void;
@@ -48,6 +75,8 @@ export interface DeviceScreenConsoleProps {
   clipboardSyncEnabled?: boolean;
   holdScrcpy?: boolean;
   hasActiveRun?: boolean;
+  /** 一控多群控同步目标设备 ID 列表（不包含当前主控机）。 */
+  syncTargetIds?: string[];
   stageClassName?: string;
   maxHeight?: string | number;
   onStatusChange?: (status: string) => void;
@@ -55,6 +84,8 @@ export interface DeviceScreenConsoleProps {
   onIosPowerChange?: (state: IosSwiptStatePayload | null) => void;
   onOcrTest?: (deviceId: string) => void;
   onOpenSettings?: () => void;
+  onUserGesture?: (gesture: RecordedUserGesture) => void;
+  onScriptCreated?: (scriptId: string) => void;
   onNotify?: (
     title: string,
     opts?: { tone?: "info" | "success" | "danger"; detail?: string },
@@ -89,10 +120,17 @@ function parseStreamStatus(raw: string): { label: string; errorDetail: string | 
   return { label: clean, errorDetail: null };
 }
 
+function formatCountdown(ms: number): string {
+  const sec = Math.max(0, Math.ceil(ms / 1000));
+  const min = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return min > 0 ? `${min}:${String(rem).padStart(2, "0")}` : `${rem}s`;
+}
+
 /**
  * 共享的设备实时投屏与操控台组件。
  * 同时承载「设备工作台」与「实时运行监视舱」，确保两者具备一致的触控交互、
- * iOS/Android 单按钮锁屏状态切换、抓拍与流模式切换能力。
+ * iOS/Android 单按钮锁屏状态切换、手操录制、人机协作接管、拖拽安装与前台探针能力。
  */
 const FULLSCREEN_STRETCH_STORAGE_KEY = "pilotlight.screen.fullscreenStretch";
 
@@ -116,19 +154,30 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       clipboardSyncEnabled = true,
       holdScrcpy = false,
       hasActiveRun = false,
+      syncTargetIds = [],
       stageClassName,
       maxHeight,
       onStatusChange,
       onScreenSummaryChange,
       onIosPowerChange,
       onOpenSettings,
+      onUserGesture,
+      onScriptCreated,
       onNotify,
     },
     ref,
   ) {
+    const { activeInterventions, refreshStatus } = useAppStore();
     const playerRef = useRef<DeviceScreenPlayerHandle | null>(null);
     const consoleRef = useRef<HTMLDivElement | null>(null);
     const fsToolbarRef = useRef<HTMLDivElement | null>(null);
+    const dragDepthRef = useRef(0);
+    const recordStepSeqRef = useRef(0);
+    const lastRecordedTsRef = useRef(0);
+    const recordInspectCacheRef = useRef<{ deviceId: string; data: DeviceInspectPayload } | null>(
+      null,
+    );
+    const recordInspectTimerRef = useRef<number | null>(null);
     const dragStateRef = useRef<{
       pointerId: number;
       startX: number;
@@ -157,9 +206,30 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
     const [streamError, setStreamError] = useState<string | null>(null);
     const [reconnectNonce, setReconnectNonce] = useState(0);
     const [toolsOpen, setToolsOpen] = useState(false);
+    const [xrayData, setXrayData] = useState<DeviceInspectPayload | null>(null);
+    const [xrayLoading, setXrayLoading] = useState(false);
     const [iosStreamMode, setIosStreamMode] = useState<"poll" | "realtime">(() =>
       iosCastMode === "realtime" ? "realtime" : "poll",
     );
+
+    // 功能 2：手操录制状态
+    const [recorderOpen, setRecorderOpen] = useState(false);
+    const [recording, setRecording] = useState(false);
+    const [smartLookup, setSmartLookup] = useState(true);
+    const [recordedSteps, setRecordedSteps] = useState<RecordedStep[]>([]);
+
+    // 功能 3：人机协作接管状态
+    const [interventionBusy, setInterventionBusy] = useState(false);
+    const [nowMs, setNowMs] = useState(() => Date.now());
+
+    // 功能 6：拖拽传文件 / 安装 APK + 前台探针 & DeepLink
+    const [draggingFile, setDraggingFile] = useState(false);
+    const [uploadingFileName, setUploadingFileName] = useState<string | null>(null);
+    const [probeOpen, setProbeOpen] = useState(false);
+    const [probeLoading, setProbeLoading] = useState(false);
+    const [foregroundInfo, setForegroundInfo] = useState<DeviceForegroundPayload | null>(null);
+    const [deepLinkUrl, setDeepLinkUrl] = useState("");
+    const [openingUrl, setOpeningUrl] = useState(false);
 
     const onStatusChangeRef = useRef(onStatusChange);
     const onScreenSummaryChangeRef = useRef(onScreenSummaryChange);
@@ -169,6 +239,46 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
     onIosPowerChangeRef.current = onIosPowerChange;
 
     const iosCastDisabled = platform === "ios" && iosCastMode === "off";
+
+    const deviceIntervention = useMemo(
+      () =>
+        activeInterventions.find(
+          (item) => item.deviceId === deviceId && item.status === "waiting",
+        ) ?? null,
+      [activeInterventions, deviceId],
+    );
+
+    // 当该设备进入「等待人工处理」状态时，自动解锁触控并关闭透视层，方便立即手动接管
+    useEffect(() => {
+      if (!deviceIntervention) return;
+      setInteractiveEnabled(true);
+      setXrayData(null);
+      setNowMs(Date.now());
+      const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+      return () => window.clearInterval(timer);
+    }, [deviceIntervention]);
+
+    const handleResolveIntervention = useCallback(
+      async (action: "continue" | "abort") => {
+        if (!deviceIntervention || interventionBusy) return;
+        setInterventionBusy(true);
+        try {
+          await api.resumeHumanIntervention(deviceIntervention.runId, action);
+          onNotify?.(action === "continue" ? "已恢复脚本继续执行" : "已中止当前脚本任务", {
+            tone: action === "continue" ? "success" : "info",
+          });
+          await refreshStatus();
+        } catch (err) {
+          onNotify?.("操作失败", {
+            tone: "danger",
+            detail: err instanceof Error ? err.message : String(err),
+          });
+        } finally {
+          setInterventionBusy(false);
+        }
+      },
+      [deviceIntervention, interventionBusy, onNotify, refreshStatus],
+    );
 
     useEffect(() => {
       if (iosCastMode === "realtime") {
@@ -185,12 +295,369 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       setFps(0);
       setPaused(false);
       setStreamError(null);
+      setXrayData(null);
+      setForegroundInfo(null);
+      setProbeOpen(false);
+      setRecording(false);
+      setRecordedSteps([]);
+      lastRecordedTsRef.current = 0;
+      recordInspectCacheRef.current = null;
+      if (recordInspectTimerRef.current !== null) {
+        window.clearTimeout(recordInspectTimerRef.current);
+        recordInspectTimerRef.current = null;
+      }
       onScreenSummaryChangeRef.current?.(null);
       onIosPowerChangeRef.current?.(null);
       if (iosCastDisabled) {
         onStatusChangeRef.current?.("iOS 投屏已关闭");
       }
     }, [deviceId, iosCastDisabled]);
+
+    useEffect(() => {
+      if (paused || fullscreen) {
+        setXrayData(null);
+      }
+    }, [paused, fullscreen]);
+
+    const refreshXray = useCallback(async () => {
+      if (!deviceId) return;
+      setXrayLoading(true);
+      try {
+        const res = await api.inspectDevice(deviceId, {
+          source: "full",
+          includeScreenshot: false,
+          includeVision: true,
+        });
+        setXrayData(res);
+      } catch (err) {
+        onNotify?.("实时透视采集失败", {
+          tone: "danger",
+          detail: err instanceof Error ? err.message : String(err),
+        });
+      } finally {
+        setXrayLoading(false);
+      }
+    }, [deviceId, onNotify]);
+
+    const handleToggleXray = useCallback(() => {
+      if (xrayData) {
+        setXrayData(null);
+        return;
+      }
+      void refreshXray();
+    }, [xrayData, refreshXray]);
+
+    const handleXrayPick = useCallback(
+      (info: { label: string; snippet: string }) => {
+        void navigator.clipboard?.writeText(info.snippet);
+        onNotify?.(`已复制「${info.label}」代码`, {
+          tone: "success",
+          detail: info.snippet,
+        });
+      },
+      [onNotify],
+    );
+
+    // 统一处理用户在投屏画面的真实操作：驱动手操录制（功能 2）与一控多群控广播（功能 4）
+    const activeSyncTargets = useMemo(
+      () => syncTargetIds.filter((id) => id && id !== deviceId),
+      [syncTargetIds, deviceId],
+    );
+
+    const refreshRecordInspectCache = useCallback(() => {
+      if (!deviceId) return;
+      const targetId = deviceId;
+      void api
+        .inspectDevice(targetId, { source: "auto", includeScreenshot: false })
+        .then((res) => {
+          recordInspectCacheRef.current = { deviceId: targetId, data: res };
+        })
+        .catch(() => {
+          // 后台预采集失败不打断录制
+        });
+    }, [deviceId]);
+
+    // 开启录制 + 语义反查时，预先缓存当前画面控件树，确保点击时反查的是「点击前」的界面
+    useEffect(() => {
+      if (!recording || !smartLookup || !deviceId) {
+        if (recordInspectTimerRef.current !== null) {
+          window.clearTimeout(recordInspectTimerRef.current);
+          recordInspectTimerRef.current = null;
+        }
+        return;
+      }
+      refreshRecordInspectCache();
+      return () => {
+        if (recordInspectTimerRef.current !== null) {
+          window.clearTimeout(recordInspectTimerRef.current);
+          recordInspectTimerRef.current = null;
+        }
+      };
+    }, [recording, smartLookup, deviceId, refreshRecordInspectCache]);
+
+    const matchNodeFromInspect = useCallback(
+      (res: DeviceInspectPayload, tapNx: number, tapNy: number) => {
+        const px = tapNx * res.width;
+        const py = tapNy * res.height;
+        let bestText: string | undefined;
+        let bestSource: "ui" | "ocr" | undefined;
+        let bestArea = Number.POSITIVE_INFINITY;
+        for (const node of res.nodes) {
+          const text = (node.text || node.contentDesc || "").trim();
+          if (!text || text.length > 32) continue;
+          const [l, t, r, b] = node.bounds;
+          const pad = 16;
+          if (px >= l - pad && px <= r + pad && py >= t - pad && py <= b + pad) {
+            const area = Math.max(1, (r - l) * (b - t));
+            if (area < bestArea) {
+              bestArea = area;
+              bestText = text;
+              bestSource = node.source;
+            }
+          }
+        }
+        return { bestText, bestSource };
+      },
+      [],
+    );
+
+    const handleUserGesture = useCallback(
+      (gesture: RecordedUserGesture) => {
+        onUserGesture?.(gesture);
+
+        // 功能 4：一控多归一化手势同步广播
+        if (activeSyncTargets.length > 0) {
+          const { ts: _ts, ...payloadGesture } = gesture;
+          void api
+            .broadcastDeviceGesture({
+              targetDeviceIds: activeSyncTargets,
+              gesture: payloadGesture,
+            })
+            .catch(() => {
+              // 广播为尽力而为，不打断主控机操作
+            });
+        }
+
+        // 功能 2：手操录制
+        if (recording) {
+          const now = gesture.ts || Date.now();
+          const prevTs = lastRecordedTsRef.current;
+          const delayMs = prevTs > 0 ? Math.max(0, now - prevTs) : 0;
+          lastRecordedTsRef.current = now;
+          const stepId = ++recordStepSeqRef.current;
+          const shouldLookup =
+            smartLookup &&
+            gesture.kind === "tap" &&
+            gesture.nx !== undefined &&
+            gesture.ny !== undefined;
+
+          const cached =
+            shouldLookup && recordInspectCacheRef.current?.deviceId === deviceId
+              ? recordInspectCacheRef.current.data
+              : null;
+
+          if (cached && gesture.nx !== undefined && gesture.ny !== undefined) {
+            const { bestText, bestSource } = matchNodeFromInspect(cached, gesture.nx, gesture.ny);
+            setRecordedSteps((prev) => [
+              ...prev,
+              {
+                id: stepId,
+                gesture,
+                delayMs,
+                resolving: false,
+                matchedText: bestText,
+                matchedSource: bestSource,
+              },
+            ]);
+          } else {
+            setRecordedSteps((prev) => [
+              ...prev,
+              {
+                id: stepId,
+                gesture,
+                delayMs,
+                resolving: shouldLookup,
+              },
+            ]);
+
+            if (shouldLookup && gesture.nx !== undefined && gesture.ny !== undefined) {
+              const tapNx = gesture.nx;
+              const tapNy = gesture.ny;
+              void api
+                .inspectDevice(deviceId, { source: "auto", includeScreenshot: false })
+                .then((res) => {
+                  const { bestText, bestSource } = matchNodeFromInspect(res, tapNx, tapNy);
+                  setRecordedSteps((prev) =>
+                    prev.map((s) =>
+                      s.id === stepId
+                        ? {
+                            ...s,
+                            resolving: false,
+                            matchedText: bestText,
+                            matchedSource: bestSource,
+                          }
+                        : s,
+                    ),
+                  );
+                })
+                .catch(() => {
+                  setRecordedSteps((prev) =>
+                    prev.map((s) => (s.id === stepId ? { ...s, resolving: false } : s)),
+                  );
+                });
+            }
+          }
+
+          // 每次操作后等待界面动画稳定，再刷新预缓存以供下一次点击使用
+          if (smartLookup) {
+            if (recordInspectTimerRef.current !== null) {
+              window.clearTimeout(recordInspectTimerRef.current);
+            }
+            recordInspectTimerRef.current = window.setTimeout(() => {
+              recordInspectTimerRef.current = null;
+              refreshRecordInspectCache();
+            }, 550);
+          }
+        }
+      },
+      [
+        activeSyncTargets,
+        deviceId,
+        matchNodeFromInspect,
+        onUserGesture,
+        recording,
+        refreshRecordInspectCache,
+        smartLookup,
+      ],
+    );
+
+    const handleToggleRecorder = useCallback(() => {
+      if (!recorderOpen) {
+        setRecorderOpen(true);
+        setRecording(true);
+        setInteractiveEnabled(true);
+        setXrayData(null);
+        lastRecordedTsRef.current = 0;
+        onNotify?.("开始录制手操步骤", {
+          tone: "info",
+          detail: "直接在投屏画面上操作即可自动生成脚本骨架",
+        });
+      } else if (recording) {
+        setRecording(false);
+        onNotify?.("已停止录制", { tone: "info" });
+      } else {
+        setRecorderOpen(false);
+      }
+    }, [recorderOpen, recording, onNotify]);
+
+    // 功能 6：前台页面探针与 DeepLink 启动
+    const fetchForeground = useCallback(async () => {
+      if (!deviceId) return;
+      setProbeLoading(true);
+      try {
+        const info = await api.getDeviceForeground(deviceId);
+        setForegroundInfo(info);
+      } catch (err) {
+        onNotify?.("获取前台页面失败", {
+          tone: "danger",
+          detail: err instanceof Error ? err.message : String(err),
+        });
+      } finally {
+        setProbeLoading(false);
+      }
+    }, [deviceId, onNotify]);
+
+    const handleToggleProbe = useCallback(() => {
+      setProbeOpen((prev) => {
+        const next = !prev;
+        if (next) {
+          void fetchForeground();
+        }
+        return next;
+      });
+    }, [fetchForeground]);
+
+    const handleOpenDeepLink = useCallback(async () => {
+      const target = deepLinkUrl.trim();
+      if (!target || openingUrl) return;
+      setOpeningUrl(true);
+      try {
+        await api.openDeviceUrl(deviceId, {
+          url: target,
+          packageName: foregroundInfo?.packageName || undefined,
+        });
+        onNotify?.("已发送 DeepLink / URL 打开指令", { tone: "success", detail: target });
+      } catch (err) {
+        onNotify?.("打开链接失败", {
+          tone: "danger",
+          detail: err instanceof Error ? err.message : String(err),
+        });
+      } finally {
+        setOpeningUrl(false);
+      }
+    }, [deepLinkUrl, deviceId, foregroundInfo?.packageName, onNotify, openingUrl]);
+
+    // 功能 6：拖拽直装 APK / 推送文件
+    const handleDragEnter = useCallback(
+      (e: DragEvent<HTMLDivElement>) => {
+        if (platform !== "android" || !e.dataTransfer?.types.includes("Files")) return;
+        e.preventDefault();
+        dragDepthRef.current += 1;
+        setDraggingFile(true);
+      },
+      [platform],
+    );
+
+    const handleDragOver = useCallback(
+      (e: DragEvent<HTMLDivElement>) => {
+        if (platform !== "android" || !e.dataTransfer?.types.includes("Files")) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+      },
+      [platform],
+    );
+
+    const handleDragLeave = useCallback(
+      (e: DragEvent<HTMLDivElement>) => {
+        if (platform !== "android") return;
+        e.preventDefault();
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (dragDepthRef.current === 0) {
+          setDraggingFile(false);
+        }
+      },
+      [platform],
+    );
+
+    const handleDrop = useCallback(
+      async (e: DragEvent<HTMLDivElement>) => {
+        if (platform !== "android") return;
+        e.preventDefault();
+        dragDepthRef.current = 0;
+        setDraggingFile(false);
+        const files = Array.from(e.dataTransfer?.files ?? []);
+        if (files.length === 0) return;
+
+        for (const file of files) {
+          setUploadingFileName(file.name);
+          try {
+            const res = await api.uploadDeviceFile(deviceId, file);
+            onNotify?.(res.action === "install_apk" ? "APK 安装成功" : "文件已推送到手机", {
+              tone: "success",
+              detail: res.message,
+            });
+          } catch (err) {
+            onNotify?.(`处理「${file.name}」失败`, {
+              tone: "danger",
+              detail: err instanceof Error ? err.message : String(err),
+            });
+          } finally {
+            setUploadingFileName(null);
+          }
+        }
+      },
+      [deviceId, onNotify, platform],
+    );
 
     const handleStreamStatus = useCallback((rawStatus: string) => {
       const parsed = parseStreamStatus(rawStatus);
@@ -266,7 +733,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
           );
         } else {
           const res = await api.swiptLock(deviceId);
-          setIosPower({
+          const lockedState: IosSwiptStatePayload = {
             supported: true,
             deviceId,
             screenOn: false,
@@ -274,16 +741,9 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
             isAwake: false,
             manualLocked: true,
             updatedAt: Date.now(),
-          });
-          onIosPowerChangeRef.current?.({
-            supported: true,
-            deviceId,
-            screenOn: false,
-            locked: true,
-            isAwake: false,
-            manualLocked: true,
-            updatedAt: Date.now(),
-          });
+          };
+          setIosPower(lockedState);
+          onIosPowerChangeRef.current?.(lockedState);
           onNotify?.(res.locked ? "已锁屏 iPhone（空闲期间不再自动唤醒）" : "当前已处于锁屏状态", {
             tone: "info",
           });
@@ -298,26 +758,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
         setPowerPending(false);
       }
     };
-
-    if (iosCastDisabled) {
-      return (
-        <EmptyState
-          title="iOS 投屏已关闭"
-          detail={
-            variant === "dock"
-              ? "可在设置中开启 iOS 投屏；左侧日志仍会实时更新。"
-              : "你当前在设置中关闭了 iOS 投屏显示（不影响自动化脚本运行）。"
-          }
-          action={
-            onOpenSettings ? (
-              <Button variant="primary" onClick={onOpenSettings}>
-                前往设置开启
-              </Button>
-            ) : undefined
-          }
-        />
-      );
-    }
 
     const toggleFsStretch = useCallback(() => {
       setFsStretch((prev) => {
@@ -378,7 +818,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       const isStandalone =
         (window.navigator as Navigator & { standalone?: boolean }).standalone === true ||
         window.matchMedia?.("(display-mode: standalone)").matches === true;
-      // 主屏幕独立模式下跳过 requestFullscreen，避免 iOS 状态栏或底部安全区异常重现
       if (isStandalone) return;
       const el = consoleRef.current;
       if (el && typeof el.requestFullscreen === "function" && !document.fullscreenElement) {
@@ -404,7 +843,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       }
     }, []);
 
-    // 同步原生 Fullscreen API 退出（例如安卓系统返回或按 Esc）
     useEffect(() => {
       if (!fullscreen) return;
       const onFullscreenChange = () => {
@@ -425,8 +863,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       };
     }, [fullscreen, exitFullscreen]);
 
-    // 全屏时通过拦截 touchmove / touchstart / wheel / gesture 锁定本机滚动与系统手势；
-    // 注意不给 html/body 设 overflow:hidden，避免 iOS 主屏幕独立模式（black-translucent）把 fixed 容器裁掉底部状态栏高度产生黑边，也避免退出全屏时滚动条跳回顶部
     useEffect(() => {
       if (!fullscreen) return;
       const savedScrollX = window.scrollX;
@@ -475,7 +911,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       };
     }, [fullscreen]);
 
-    // 拖动工具条全局监听（区分拖动与点击）
     useEffect(() => {
       if (!fullscreen) return;
       const onPointerMove = (e: PointerEvent) => {
@@ -548,43 +983,170 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       [enterFullscreen],
     );
 
+    if (iosCastDisabled) {
+      return (
+        <EmptyState
+          title="iOS 投屏已关闭"
+          detail={
+            variant === "dock"
+              ? "可在设置中开启 iOS 投屏；左侧日志仍会实时更新。"
+              : "你当前在设置中关闭了 iOS 投屏显示（不影响自动化脚本运行）。"
+          }
+          action={
+            onOpenSettings ? (
+              <Button variant="primary" onClick={onOpenSettings}>
+                前往设置开启
+              </Button>
+            ) : undefined
+          }
+        />
+      );
+    }
+
     return (
       <div
         ref={consoleRef}
         className="pl-screen-console"
         data-fullscreen={fullscreen ? "true" : undefined}
         data-stretch={fullscreen && fsStretch ? "true" : undefined}
+        data-dragging={draggingFile ? "true" : undefined}
+        onDragEnter={handleDragEnter}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={(e) => void handleDrop(e)}
       >
-        {!paused ? (
-          <DeviceScreenPlayer
-            key={`${deviceId}:${reconnectNonce}`}
-            ref={playerRef}
-            deviceId={deviceId}
-            platform={platform}
-            active={active}
-            interactive={interactiveEnabled}
-            holdScrcpy={holdScrcpy}
-            clipboardSync={clipboardSyncEnabled}
-            iosStreamMode={iosStreamMode}
-            iosAutoUnlock={iosAutoUnlock}
-            stageClassName={stageClassName}
-            maxHeight={fullscreen ? undefined : maxHeight}
-            onStatusChange={handleStreamStatus}
-            onFpsChange={setFps}
-            onSizeChange={setScreenSize}
-            onScreenSummaryChange={handleScreenSummary}
-            onNotify={onNotify}
-          />
-        ) : (
-          <EmptyState
-            title="画面已暂停"
-            detail="点击下方恢复连接即可继续查看并操作手机屏幕。"
-            action={
-              <Button variant="primary" onClick={() => setPaused(false)}>
-                <Play size={13} /> 恢复画面
+        {/* 功能 3：人机协作接管顶部横幅 */}
+        {deviceIntervention && (
+          <div className="pl-human-banner" role="alert" aria-live="assertive">
+            <div className="pl-human-banner-head">
+              <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
+                <Hand size={15} style={{ color: "#f59e0b", flexShrink: 0 }} />
+                <strong>{deviceIntervention.title || "人工处理中"}</strong>
+                <Badge tone="warn" dot pulse>
+                  剩余 {formatCountdown(deviceIntervention.expiresAt - nowMs)}
+                </Badge>
+              </div>
+              <span className="muted" style={{ fontSize: 11 }}>
+                已自动解锁画面操控
+              </span>
+            </div>
+            <div className="pl-human-banner-msg">{deviceIntervention.message}</div>
+            <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={interventionBusy}
+                onClick={() => void handleResolveIntervention("continue")}
+              >
+                <CheckCircle2 size={13} /> 已完成，继续执行
               </Button>
-            }
-          />
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={interventionBusy}
+                onClick={() => void handleResolveIntervention("abort")}
+              >
+                <XCircle size={13} /> 中止任务
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* 功能 4：一控多群控激活提示条 */}
+        {activeSyncTargets.length > 0 && !fullscreen && (
+          <div className="pl-sync-active-pill">
+            <Radio size={12} />
+            <span>
+              群控同步中：当前画面手势将按比例同步至 <strong>{activeSyncTargets.length}</strong>{" "}
+              台设备
+            </span>
+          </div>
+        )}
+
+        <div className="pl-console-stage-wrap">
+          {!paused ? (
+            <DeviceScreenPlayer
+              key={`${deviceId}:${reconnectNonce}`}
+              ref={playerRef}
+              deviceId={deviceId}
+              platform={platform}
+              active={active}
+              interactive={interactiveEnabled && !xrayData}
+              holdScrcpy={holdScrcpy}
+              clipboardSync={clipboardSyncEnabled}
+              iosStreamMode={iosStreamMode}
+              iosAutoUnlock={iosAutoUnlock}
+              stageClassName={stageClassName}
+              maxHeight={fullscreen ? undefined : maxHeight}
+              inspectOverlay={xrayData}
+              onInspectPick={handleXrayPick}
+              onUserGesture={handleUserGesture}
+              onStatusChange={handleStreamStatus}
+              onFpsChange={setFps}
+              onSizeChange={setScreenSize}
+              onScreenSummaryChange={handleScreenSummary}
+              onNotify={onNotify}
+            />
+          ) : (
+            <EmptyState
+              title="画面已暂停"
+              detail="点击下方恢复连接即可继续查看并操作手机屏幕。"
+              action={
+                <Button variant="primary" onClick={() => setPaused(false)}>
+                  <Play size={13} /> 恢复画面
+                </Button>
+              }
+            />
+          )}
+
+          {/* 功能 6：拖拽直装 APK / 传文件浮层 */}
+          {(draggingFile || uploadingFileName) && platform === "android" && (
+            <div className="pl-drop-overlay" aria-live="polite">
+              <Upload size={26} />
+              <strong>
+                {uploadingFileName
+                  ? `正在处理 ${uploadingFileName}…`
+                  : "松开即可直装 APK 或推送文件"}
+              </strong>
+              <span className="muted" style={{ fontSize: 12 }}>
+                {uploadingFileName
+                  ? "APK 将自动执行安装，其它文件将推送至 /sdcard/Download/"
+                  : ".apk 自动安装 · 图片/压缩包等推送到手机下载目录"}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {!paused && !fullscreen && (xrayData || xrayLoading) && (
+          <output className="pl-xray-hud" aria-live="polite">
+            <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
+              <ScanSearch size={13} style={{ color: "var(--accent-primary)", flexShrink: 0 }} />
+              {xrayLoading ? (
+                <span>正在采集元素透视层…</span>
+              ) : (
+                <span
+                  style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                >
+                  <strong>实时透视</strong>
+                  <span className="muted" style={{ marginLeft: 6 }}>
+                    {xrayData?.nodes.length ?? 0} 节点
+                    {xrayData?.visionIcons?.length
+                      ? ` · ${xrayData.visionIcons.length} 视觉图标`
+                      : ""}
+                    {" · 点击框体复制代码 · 拖拽生成 swipe"}
+                  </span>
+                </span>
+              )}
+            </div>
+            <div className="pl-row" style={{ gap: 4, flexShrink: 0 }}>
+              <Button size="sm" disabled={xrayLoading} onClick={() => void refreshXray()}>
+                <RefreshCw size={11} /> 刷新
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setXrayData(null)}>
+                <X size={12} /> 关闭
+              </Button>
+            </div>
+          </output>
         )}
 
         {fullscreen && (
@@ -768,7 +1330,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
 
         {/* 触控与物理键控制条 */}
         <div className="pl-console-bar">
-          {/* 唯一满宽设备物理导航键组 */}
           <div className="pl-console-group">
             <button
               type="button"
@@ -825,7 +1386,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
             )}
           </div>
 
-          {/* 底部极简状态 + 操控开关 + 暂停 */}
           <div className="pl-console-meta">
             <span className="pl-console-telemetry mono tabular">
               <span>
@@ -839,6 +1399,48 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
               )}
             </span>
             <div className="pl-console-meta-actions">
+              {!paused && (
+                <>
+                  <button
+                    type="button"
+                    className="pl-console-mini-icon"
+                    data-active={recording || recorderOpen ? "true" : undefined}
+                    title={recording ? "停止录制手操脚本" : "开始手操录制（自动生成脚本骨架）"}
+                    aria-label={recording ? "停止录制" : "手操录制"}
+                    onClick={handleToggleRecorder}
+                  >
+                    <CircleDot
+                      size={13}
+                      style={recording ? { color: "var(--status-danger, #ef4444)" } : undefined}
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    className="pl-console-mini-icon"
+                    data-active={probeOpen ? "true" : undefined}
+                    title="前台页面探针（查看包名/Activity 并快捷打开 DeepLink）"
+                    aria-label="前台页面探针"
+                    onClick={handleToggleProbe}
+                  >
+                    <Compass size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="pl-console-mini-icon"
+                    data-active={xrayData ? "true" : undefined}
+                    disabled={xrayLoading}
+                    title={
+                      xrayData
+                        ? "关闭实时元素透视层"
+                        : "开启实时元素透视（叠加 UI/OCR/视觉框体，点击即复制定位代码）"
+                    }
+                    aria-label={xrayData ? "关闭实时透视" : "开启实时透视"}
+                    onClick={handleToggleXray}
+                  >
+                    <ScanSearch size={13} />
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 className="pl-console-mini-toggle"
@@ -901,6 +1503,152 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
             </div>
           </div>
         </div>
+
+        {/* 功能 6：前台页面探针 & DeepLink 启动面板 */}
+        {probeOpen && !fullscreen && (
+          <div className="pl-probe-panel" aria-label="前台页面探针">
+            <div className="pl-between" style={{ gap: 6 }}>
+              <div className="pl-row" style={{ gap: 6 }}>
+                <Compass size={13} style={{ color: "var(--accent-primary)" }} />
+                <strong style={{ fontSize: 12.5 }}>前台页面探针 &amp; DeepLink</strong>
+              </div>
+              <div className="pl-row" style={{ gap: 4 }}>
+                <Button size="sm" disabled={probeLoading} onClick={() => void fetchForeground()}>
+                  <RefreshCw size={11} /> 刷新
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setProbeOpen(false)}>
+                  <X size={12} />
+                </Button>
+              </div>
+            </div>
+
+            {probeLoading && !foregroundInfo ? (
+              <div className="muted" style={{ fontSize: 12 }}>
+                正在读取当前前台应用信息…
+              </div>
+            ) : foregroundInfo ? (
+              <div className="pl-probe-fields">
+                <div className="pl-probe-row">
+                  <span className="muted" style={{ fontSize: 11.5, width: 64, flexShrink: 0 }}>
+                    包名
+                  </span>
+                  <code className="mono pl-probe-val">{foregroundInfo.packageName || "未知"}</code>
+                  {foregroundInfo.packageName && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      title="复制包名"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(foregroundInfo.packageName);
+                        onNotify?.("已复制前台包名", {
+                          tone: "success",
+                          detail: foregroundInfo.packageName,
+                        });
+                      }}
+                    >
+                      <Copy size={11} />
+                    </Button>
+                  )}
+                </div>
+                {foregroundInfo.activity && (
+                  <div className="pl-probe-row">
+                    <span className="muted" style={{ fontSize: 11.5, width: 64, flexShrink: 0 }}>
+                      Activity
+                    </span>
+                    <code className="mono pl-probe-val">{foregroundInfo.activity}</code>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      title="复制 Component"
+                      onClick={() => {
+                        const text = foregroundInfo.component || foregroundInfo.activity;
+                        void navigator.clipboard?.writeText(text);
+                        onNotify?.("已复制 Activity", { tone: "success", detail: text });
+                      }}
+                    >
+                      <Copy size={11} />
+                    </Button>
+                  </div>
+                )}
+                {foregroundInfo.packageName && (
+                  <div className="pl-row" style={{ gap: 6, marginTop: 2 }}>
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        const code = `await ctx.device.app.start(${JSON.stringify(foregroundInfo.packageName)});`;
+                        void navigator.clipboard?.writeText(code);
+                        onNotify?.("已复制启动应用代码", { tone: "success", detail: code });
+                      }}
+                    >
+                      <Copy size={11} /> 复制 startApp 代码
+                    </Button>
+                  </div>
+                )}
+              </div>
+            ) : null}
+
+            <div className="pl-row" style={{ gap: 6 }}>
+              <input
+                className="pl-input mono"
+                style={{ flex: 1, height: 28, fontSize: 12 }}
+                value={deepLinkUrl}
+                onChange={(e) => setDeepLinkUrl(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void handleOpenDeepLink();
+                }}
+                placeholder="输入 DeepLink 或 URL（如 taobao://... 或 https://...）"
+                aria-label="DeepLink 或 URL"
+              />
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={openingUrl || !deepLinkUrl.trim()}
+                onClick={() => void handleOpenDeepLink()}
+              >
+                <ExternalLink size={12} /> 打开
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* 功能 2：手操录制面板 */}
+        {(recorderOpen || recordedSteps.length > 0) && !fullscreen && (
+          <ScriptRecorderPanel
+            deviceId={deviceId}
+            platform={platform}
+            recording={recording}
+            smartLookup={smartLookup}
+            steps={recordedSteps}
+            onToggleRecording={() => {
+              setRecording((v) => {
+                const next = !v;
+                lastRecordedTsRef.current = 0;
+                if (next) {
+                  setInteractiveEnabled(true);
+                  setXrayData(null);
+                }
+                return next;
+              });
+            }}
+            onToggleSmartLookup={() => setSmartLookup((v) => !v)}
+            onRemoveStep={(id) => setRecordedSteps((prev) => prev.filter((s) => s.id !== id))}
+            onClearSteps={() => {
+              setRecordedSteps([]);
+              lastRecordedTsRef.current = 0;
+            }}
+            onClose={() => {
+              setRecording(false);
+              setRecorderOpen(false);
+              setRecordedSteps([]);
+            }}
+            onScriptSaved={(scriptId) => {
+              setRecording(false);
+              onScriptCreated?.(scriptId);
+            }}
+            onNotify={onNotify}
+          />
+        )}
+
         <ScreenToolsModal
           deviceId={deviceId}
           open={toolsOpen}

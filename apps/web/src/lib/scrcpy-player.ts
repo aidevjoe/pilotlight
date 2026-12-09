@@ -1,4 +1,4 @@
-import type { ScrcpyScreenSummary } from "./api/types.js";
+import type { RecordedUserGesture, ScrcpyScreenSummary } from "./api/types.js";
 import {
   FALLBACK_AVC_CODEC,
   FALLBACK_HEVC_CODEC,
@@ -23,6 +23,7 @@ export interface ScrcpyPlayerCallbacks {
   onClipboardAck?: () => void;
   onScreenState?: (state: ScrcpyScreenSummary) => void;
   onTouchFeedback?: (nx: number, ny: number) => void;
+  onUserGesture?: (gesture: RecordedUserGesture) => void;
   onFps: (fps: number) => void;
 }
 
@@ -387,10 +388,12 @@ export class ScrcpyWebCodecsPlayer {
 
   pressBack(): void {
     this.sendCommand({ type: "back" });
+    this.callbacks.onUserGesture?.({ kind: "back", ts: Date.now() });
   }
 
   pressHome(): void {
     this.sendCommand({ type: "home" });
+    this.callbacks.onUserGesture?.({ kind: "home", ts: Date.now() });
   }
 
   pressAppSwitch(): void {
@@ -435,6 +438,9 @@ export class ScrcpyWebCodecsPlayer {
 
   sendClipboard(text: string, paste = true): void {
     this.sendCommand({ type: "clipboard:set", text, paste });
+    if (paste && text) {
+      this.callbacks.onUserGesture?.({ kind: "input_text", text, ts: Date.now() });
+    }
   }
 
   sendKey(action: number, keycode: number, metastate = 0): void {
@@ -512,7 +518,10 @@ export class ScrcpyWebCodecsPlayer {
    * - 聚焦画布时的桌面键盘直输与 Esc 返回
    */
   bindCanvasEvents(canvas: HTMLCanvasElement): () => void {
-    const activePointers = new Map<number, { x: number; y: number }>();
+    const activePointers = new Map<
+      number,
+      { x: number; y: number; startNx: number; startNy: number; downAt: number }
+    >();
     const pendingMoves = new Map<number, { x: number; y: number }>();
     let moveRafId: number | undefined;
 
@@ -566,24 +575,31 @@ export class ScrcpyWebCodecsPlayer {
       if (!mapped) {
         return;
       }
-      activePointers.set(e.pointerId, { x: mapped.x, y: mapped.y });
+      activePointers.set(e.pointerId, {
+        x: mapped.x,
+        y: mapped.y,
+        startNx: mapped.nx,
+        startNy: mapped.ny,
+        downAt: Date.now(),
+      });
       this.callbacks.onTouchFeedback?.(mapped.nx, mapped.ny);
       this.sendTouchPoint(SCRCPY_ACTION_DOWN, mapped.x, mapped.y, e.pointerId);
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      if (!activePointers.has(e.pointerId)) {
+      const prev = activePointers.get(e.pointerId);
+      if (!prev) {
         return;
       }
       const mapped = this.mapClientToDevice(canvas, e.clientX, e.clientY);
       if (!mapped) {
         return;
       }
-      const prev = activePointers.get(e.pointerId);
-      if (prev && prev.x === mapped.x && prev.y === mapped.y) {
+      if (prev.x === mapped.x && prev.y === mapped.y) {
         return;
       }
-      activePointers.set(e.pointerId, { x: mapped.x, y: mapped.y });
+      prev.x = mapped.x;
+      prev.y = mapped.y;
       pendingMoves.set(e.pointerId, { x: mapped.x, y: mapped.y });
       if (moveRafId === undefined) {
         moveRafId = requestAnimationFrame(flushMoves);
@@ -591,7 +607,8 @@ export class ScrcpyWebCodecsPlayer {
     };
 
     const finishPointer = (e: PointerEvent, action: number) => {
-      if (!activePointers.has(e.pointerId)) {
+      const tracked = activePointers.get(e.pointerId);
+      if (!tracked) {
         return;
       }
       const pending = pendingMoves.get(e.pointerId);
@@ -599,7 +616,6 @@ export class ScrcpyWebCodecsPlayer {
         pendingMoves.delete(e.pointerId);
         this.sendTouchPoint(SCRCPY_ACTION_MOVE, pending.x, pending.y, e.pointerId);
       }
-      const last = activePointers.get(e.pointerId);
       activePointers.delete(e.pointerId);
       if (canvas.hasPointerCapture(e.pointerId)) {
         try {
@@ -609,9 +625,33 @@ export class ScrcpyWebCodecsPlayer {
         }
       }
       const mapped = this.mapClientToDevice(canvas, e.clientX, e.clientY);
-      const x = mapped?.x ?? last?.x ?? 0;
-      const y = mapped?.y ?? last?.y ?? 0;
+      const x = mapped?.x ?? tracked.x;
+      const y = mapped?.y ?? tracked.y;
       this.sendTouchPoint(action, x, y, e.pointerId);
+      if (action === SCRCPY_ACTION_UP && this.callbacks.onUserGesture) {
+        const endNx = mapped?.nx ?? tracked.startNx;
+        const endNy = mapped?.ny ?? tracked.startNy;
+        const dist = Math.hypot(endNx - tracked.startNx, endNy - tracked.startNy);
+        const now = Date.now();
+        if (dist > 0.018) {
+          this.callbacks.onUserGesture({
+            kind: "swipe",
+            nx: tracked.startNx,
+            ny: tracked.startNy,
+            nx2: endNx,
+            ny2: endNy,
+            durationMs: Math.max(80, Math.min(2500, now - tracked.downAt)),
+            ts: now,
+          });
+        } else {
+          this.callbacks.onUserGesture({
+            kind: "tap",
+            nx: endNx,
+            ny: endNy,
+            ts: now,
+          });
+        }
+      }
     };
 
     const onPointerUp = (e: PointerEvent) => finishPointer(e, SCRCPY_ACTION_UP);
@@ -879,10 +919,10 @@ export class ScrcpyWebCodecsPlayer {
       decoder.configure({
         ...baseConfig,
         hardwareAcceleration: "prefer-hardware",
-      } as VideoDecoderConfig);
+      } as unknown as VideoDecoderConfig);
     } catch {
       try {
-        decoder.configure(baseConfig as VideoDecoderConfig);
+        decoder.configure(baseConfig as unknown as VideoDecoderConfig);
       } catch {
         try {
           decoder.configure({

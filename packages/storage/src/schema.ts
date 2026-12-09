@@ -107,6 +107,19 @@ export function initSchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_run_events_run_seq ON run_events (run_id, seq);
     CREATE INDEX IF NOT EXISTS idx_run_events_device_seq ON run_events (device_id, seq);
 
+    CREATE TABLE IF NOT EXISTS run_failure_snapshots (
+      run_id TEXT PRIMARY KEY,
+      device_id TEXT NOT NULL,
+      captured_at INTEGER NOT NULL,
+      mime TEXT NOT NULL,
+      width INTEGER NOT NULL,
+      height INTEGER NOT NULL,
+      image_blob BLOB NOT NULL,
+      actions_json TEXT NOT NULL,
+      error_message TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_run_failure_snapshots_captured ON run_failure_snapshots (captured_at DESC);
+
     CREATE TABLE IF NOT EXISTS notification_channels (
       channel_id TEXT PRIMARY KEY,
       type TEXT NOT NULL,

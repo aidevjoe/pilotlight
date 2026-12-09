@@ -8,11 +8,14 @@ import {
   Eraser,
   HeartPulse,
   History,
+  LayoutGrid,
   Link2,
   Maximize2,
+  Monitor,
   Play,
   PlugZap,
   Plus,
+  Radio,
   RefreshCw,
   Scan,
   Search,
@@ -30,6 +33,7 @@ import {
   type DeviceScreenConsoleHandle,
 } from "../components/device/DeviceScreenConsole.js";
 import { HAS_WEBCODECS } from "../components/device/DeviceScreenPlayer.js";
+import { DeviceWallView } from "../components/device/DeviceWallView.js";
 import {
   LOG_LEVEL_FILTER_OPTIONS,
   LiveLogViewer,
@@ -119,12 +123,15 @@ export function DevicesPage() {
     subTab,
     activeRuns,
     queuedRuns,
+    activeInterventions,
     isRunPending,
     markRunsPending,
     clearRunsPending,
     stopScopeRuns,
   } = useAppStore();
 
+  const [viewMode, setViewMode] = useState<"workbench" | "wall">("workbench");
+  const [syncTargetIds, setSyncTargetIds] = useState<string[]>([]);
   const [scanned, setScanned] = useState<ScannedDeviceItem[]>([]);
   const [scanModalOpen, setScanModalOpen] = useState(false);
   const [healthMap, setHealthMap] = useState<Record<string, DeviceHealthPayload>>({});
@@ -135,6 +142,16 @@ export function DevicesPage() {
   const [selectedId, setSelectedId] = useState<string>("");
   const [diagOpen, setDiagOpen] = useState(false);
   const screenConsoleRef = useRef<DeviceScreenConsoleHandle | null>(null);
+
+  const toggleSyncTarget = useCallback((id: string) => {
+    setSyncTargetIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  }, []);
+
+  useEffect(() => {
+    setSyncTargetIds((prev) => prev.filter((id) => devices.some((d) => d.deviceId === id)));
+  }, [devices]);
 
   const [formOpen, setFormOpen] = useState(false);
   const [deviceId, setDeviceId] = useState("");
@@ -193,6 +210,7 @@ export function DevicesPage() {
   useEffect(() => {
     if (subTab && devices.some((d) => d.deviceId === subTab)) {
       setSelectedId(subTab);
+      setViewMode("workbench");
       return;
     }
     setSelectedId((prev) => {
@@ -767,7 +785,40 @@ export function DevicesPage() {
 
   return (
     <>
-      <PageHeader title="设备工作台" subtitle="多端设备管理、实时投屏操控与运行日志" />
+      <PageHeader
+        title="设备工作台"
+        subtitle="多端设备管理、实时投屏操控、群控同步与监控墙"
+        actions={
+          devices.length > 0 ? (
+            <div className="pl-segmented" role="tablist" aria-label="设备视图切换">
+              <button
+                type="button"
+                role="tab"
+                className="pl-segmented-btn"
+                aria-selected={viewMode === "workbench"}
+                data-active={viewMode === "workbench" ? "true" : undefined}
+                onClick={() => setViewMode("workbench")}
+              >
+                <span className="pl-row" style={{ gap: 5 }}>
+                  <Monitor size={13} /> 单机工作台
+                </span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                className="pl-segmented-btn"
+                aria-selected={viewMode === "wall"}
+                data-active={viewMode === "wall" ? "true" : undefined}
+                onClick={() => setViewMode("wall")}
+              >
+                <span className="pl-row" style={{ gap: 5 }}>
+                  <LayoutGrid size={13} /> 监控墙 ({devices.length})
+                </span>
+              </button>
+            </div>
+          ) : undefined
+        }
+      />
 
       {devicesLoading ? (
         <Card>
@@ -790,6 +841,18 @@ export function DevicesPage() {
             }
           />
         </Card>
+      ) : viewMode === "wall" ? (
+        <DeviceWallView
+          devices={devices}
+          activeRuns={activeRuns}
+          activeInterventions={activeInterventions}
+          syncTargetIds={syncTargetIds}
+          onToggleSyncTarget={toggleSyncTarget}
+          onOpenDevice={(dev) => {
+            selectDevice(dev);
+            setViewMode("workbench");
+          }}
+        />
       ) : (
         <div className="pl-split-workbench">
           {/* 左轨：设备管理与列表 + 按套件分组的快捷运行 */}
@@ -820,6 +883,9 @@ export function DevicesPage() {
                   const devQueuedCount = queuedRuns.filter(
                     (r) => r.deviceId === dev.deviceId,
                   ).length;
+                  const devIntervention = activeInterventions.find(
+                    (item) => item.deviceId === dev.deviceId && item.status === "waiting",
+                  );
                   const runningLabel = devActiveRun?.label ?? dev.lease?.ownerLabel ?? null;
                   const isRunning = Boolean(runningLabel);
                   const hasConnError = dev.connectionStatus === "error" && !isRunning;
@@ -865,13 +931,19 @@ export function DevicesPage() {
                       </button>
                       <div className="pl-between" style={{ gap: 6 }}>
                         <div className="pl-row" style={{ gap: 4 }}>
-                          <Badge
-                            tone={isRunning ? "amber" : hasConnError ? "danger" : "success"}
-                            dot
-                            pulse={isRunning}
-                          >
-                            {isRunning ? "运行中" : hasConnError ? "连接异常" : "空闲"}
-                          </Badge>
+                          {devIntervention ? (
+                            <Badge tone="warn" dot pulse>
+                              待人工处理
+                            </Badge>
+                          ) : (
+                            <Badge
+                              tone={isRunning ? "amber" : hasConnError ? "danger" : "success"}
+                              dot
+                              pulse={isRunning}
+                            >
+                              {isRunning ? "运行中" : hasConnError ? "连接异常" : "空闲"}
+                            </Badge>
+                          )}
                           {devQueuedCount > 0 && (
                             <Badge tone="info" dot>
                               排队 {devQueuedCount}
@@ -1252,6 +1324,41 @@ export function DevicesPage() {
                   </p>
                 )}
 
+                {devices.length > 1 && (
+                  <div className="pl-sync-bar" aria-label="一控多群控同步目标">
+                    <span className="pl-row" style={{ gap: 4, color: "var(--text-secondary)" }}>
+                      <Radio size={12} />
+                      <span>同步到:</span>
+                    </span>
+                    {devices
+                      .filter((d) => d.deviceId !== selectedDev.deviceId)
+                      .map((d) => {
+                        const checked = syncTargetIds.includes(d.deviceId);
+                        return (
+                          <button
+                            key={d.deviceId}
+                            type="button"
+                            className="pl-filter-chip"
+                            data-active={checked ? "true" : undefined}
+                            onClick={() => toggleSyncTarget(d.deviceId)}
+                          >
+                            {d.name}
+                          </button>
+                        );
+                      })}
+                    {syncTargetIds.filter((id) => id !== selectedDev.deviceId).length > 0 && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        style={{ height: 24, minHeight: 24, padding: "0 6px" }}
+                        onClick={() => setSyncTargetIds([])}
+                      >
+                        清空
+                      </Button>
+                    )}
+                  </div>
+                )}
+
                 <DeviceScreenConsole
                   ref={screenConsoleRef}
                   deviceId={selectedDev.deviceId}
@@ -1263,11 +1370,15 @@ export function DevicesPage() {
                   clipboardSyncEnabled={clipboardSyncEnabled}
                   holdScrcpy
                   hasActiveRun={Boolean(deviceActiveRun)}
+                  syncTargetIds={syncTargetIds}
                   onStatusChange={setStreamStatus}
                   onScreenSummaryChange={setScreenSummary}
                   onIosPowerChange={setIosPowerState}
                   onOcrTest={(id) => void runOcrTest(id)}
                   onOpenSettings={() => navigate("settings", "casting")}
+                  onScriptCreated={() => {
+                    void loadAux();
+                  }}
                   onNotify={pushToast}
                 />
               </Card>

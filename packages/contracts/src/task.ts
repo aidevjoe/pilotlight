@@ -71,3 +71,17 @@ export interface LiveStepProgress {
   reason?: string;
   error?: string;
 }
+
+export type HumanInterventionStatus = "waiting" | "resumed" | "aborted" | "timeout";
+
+export interface HumanInterventionEvent {
+  id: string;
+  runId: string;
+  deviceId: string;
+  title: string;
+  message: string;
+  requestedAt: number;
+  expiresAt: number;
+  status: HumanInterventionStatus;
+  note?: string;
+}

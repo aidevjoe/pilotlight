@@ -1,17 +1,63 @@
 import type {
   AppConfig,
+  DeviceActionEvent,
   DeviceLeaseRecord,
   DevicePlatform,
   DeviceRecord,
+  HumanInterventionEvent,
   LogEvent,
   NotificationChannelConfig,
   NotificationDeliveryLog,
   OcrEngineInfo,
+  OcrWarning,
   PatrolEntryState,
   PipelineStep,
   ScheduleWindow,
   ScriptRecord,
 } from "@pilot/contracts";
+
+export type { HumanInterventionEvent };
+
+export interface RecordedUserGesture {
+  kind: "tap" | "swipe" | "back" | "home" | "input_text";
+  nx?: number;
+  ny?: number;
+  nx2?: number;
+  ny2?: number;
+  durationMs?: number;
+  text?: string;
+  ts: number;
+}
+
+export interface DeviceForegroundPayload {
+  ok: boolean;
+  deviceId: string;
+  platform: DevicePlatform;
+  packageName: string;
+  activity: string;
+  component: string;
+  capturedAt: number;
+}
+
+export interface DeviceFileUploadPayload {
+  ok: boolean;
+  action: "install_apk" | "push_file";
+  deviceId: string;
+  fileName: string;
+  remotePath?: string;
+  bytes: number;
+  message: string;
+  output?: string;
+}
+
+export interface BroadcastGesturePayload {
+  ok: boolean;
+  results: Array<{
+    deviceId: string;
+    ok: boolean;
+    error?: string;
+  }>;
+}
 
 export interface FleetDeviceItem extends DeviceRecord {
   lease: DeviceLeaseRecord | null;
@@ -155,7 +201,63 @@ export interface RunSummaryItem {
     errors?: string[];
     reason?: string;
     steps?: RunStepSummary[];
+    hasFailureSnapshot?: boolean;
   };
+}
+
+export interface RunFailureSnapshotPayload {
+  runId: string;
+  deviceId: string;
+  capturedAt: number;
+  mime: string;
+  width: number;
+  height: number;
+  actions: DeviceActionEvent[];
+  errorMessage?: string;
+  imageUrl: string;
+}
+
+export interface InspectNodeItem {
+  text: string;
+  bounds: [number, number, number, number];
+  center: { x: number; y: number };
+  source: "ui" | "ocr";
+  score?: number;
+  resourceId?: string;
+  className?: string;
+  contentDesc?: string;
+  clickable?: boolean;
+}
+
+export interface InspectVisionIconItem {
+  label: string;
+  bounds: [number, number, number, number];
+  center: { x: number; y: number };
+  score: number;
+}
+
+export interface DeviceInspectPayload {
+  ok: boolean;
+  deviceId: string;
+  platform: DevicePlatform;
+  requestedSource: "auto" | "tree" | "ocr" | "full";
+  backend: string;
+  width: number;
+  height: number;
+  packageName: string;
+  source: "ui" | "ocr" | "mixed";
+  capturedAt: number;
+  latencyMs: number;
+  nodeCount: number;
+  nodes: InspectNodeItem[];
+  visionAvailable?: boolean;
+  visionLatencyMs?: number;
+  visionIcons?: InspectVisionIconItem[];
+  engine?: OcrEngineInfo;
+  unpositionedText?: string[];
+  warnings?: OcrWarning[];
+  screenshotMime?: string;
+  screenshotBase64?: string;
 }
 
 export interface ActiveRunStepItem {
@@ -225,6 +327,7 @@ export interface StatusPayload {
   sseSubscribers: number;
   activeRuns: ActiveRunItem[];
   queuedRuns?: QueuedRunItem[];
+  activeInterventions?: HumanInterventionEvent[];
   devices: {
     persistedCount: number;
     activeLeases: number;

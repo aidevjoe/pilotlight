@@ -5,6 +5,8 @@ import type {
   DeviceKey,
   HttpRequestOptions,
   HttpResponse,
+  HumanInterventionOptions,
+  HumanInterventionResult,
   IconFindOptions,
   ImageMatchOptions,
   NormalizedRegion,
@@ -340,11 +342,19 @@ export interface GatewayResponse {
   };
 }
 
+export interface HumanInterventionHandle {
+  waitForHuman(
+    message: string,
+    options?: HumanInterventionOptions,
+  ): Promise<HumanInterventionResult>;
+}
+
 export interface CapabilityGatewayOptions {
   manifest: Pick<ScriptManifest, "id" | "permissions">;
   device: DeviceHandle;
   store?: StoreHandle;
   notify?: NotifyHandle;
+  human?: HumanInterventionHandle;
   logger?: LogHandle;
   signal?: AbortSignal;
   rateLimit?: {
@@ -366,6 +376,7 @@ export class CapabilityGateway {
   private readonly device: DeviceHandle;
   private readonly store: StoreHandle;
   private readonly notify: NotifyHandle;
+  private readonly human?: HumanInterventionHandle;
   private readonly logger?: LogHandle;
   private readonly signal?: AbortSignal;
   private readonly maxCallsPerSecond: number;
@@ -401,6 +412,7 @@ export class CapabilityGateway {
     this.device = options.device;
     this.store = options.store ?? new InMemoryStoreHandle();
     this.notify = options.notify ?? new InMemoryNotifyHandle();
+    this.human = options.human;
     this.logger = options.logger;
     this.signal = options.signal;
     this.maxCallsPerSecond = toPositiveInt(
@@ -743,6 +755,14 @@ export class CapabilityGateway {
           String(params.url ?? ""),
           params.options as HttpRequestOptions | undefined,
         );
+      }
+      case "human.wait": {
+        const message = String(params.message ?? "请人工处理当前页面后继续");
+        const options = (params.options ?? {}) as HumanInterventionOptions;
+        if (!this.human) {
+          throw new Error("当前运行环境不支持 ctx.waitForHuman() 人工接管");
+        }
+        return await this.human.waitForHuman(message, options);
       }
       case "log.emit": {
         const level = (params.level ?? "info") as ScriptLogLevel;

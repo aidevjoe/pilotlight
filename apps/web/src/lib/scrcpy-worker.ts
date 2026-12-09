@@ -315,10 +315,10 @@ class ScrcpyWorkerEngine {
       decoder.configure({
         ...baseConfig,
         hardwareAcceleration: "prefer-hardware",
-      } as VideoDecoderConfig);
+      } as unknown as VideoDecoderConfig);
     } catch {
       try {
-        decoder.configure(baseConfig as VideoDecoderConfig);
+        decoder.configure(baseConfig as unknown as VideoDecoderConfig);
       } catch {
         try {
           decoder.configure({

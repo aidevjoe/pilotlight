@@ -1,4 +1,9 @@
-import type { DeviceActionEvent, LogEvent, NotificationEvent } from "@pilot/contracts";
+import type {
+  DeviceActionEvent,
+  HumanInterventionEvent,
+  LogEvent,
+  NotificationEvent,
+} from "@pilot/contracts";
 import type { DeviceSlotStatus } from "@pilot/device-gateway";
 
 export interface MtkEventMap {
@@ -14,6 +19,7 @@ export interface MtkEventMap {
     activeRunId?: string;
   };
   "device:action": DeviceActionEvent;
+  "human:intervention": HumanInterventionEvent;
   "notification:emit": NotificationEvent;
 }
 

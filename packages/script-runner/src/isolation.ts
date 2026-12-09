@@ -193,6 +193,39 @@ export class L2SubprocessDriver implements IsolationDriver {
         }
       };
 
+      let timer: NodeJS.Timeout | undefined;
+      let timerStartedAt = Date.now();
+      let remainingTimeoutMs = timeoutMs;
+      let pausedCount = 0;
+
+      const startTimer = () => {
+        if (settled || forcedReason || pausedCount > 0) return;
+        clearTimeout(timer);
+        timerStartedAt = Date.now();
+        timer = setTimeout(
+          () => {
+            killHard("timeout");
+          },
+          Math.max(100, remainingTimeoutMs),
+        );
+      };
+
+      const pauseTimer = () => {
+        if (pausedCount === 0 && timer) {
+          clearTimeout(timer);
+          timer = undefined;
+          remainingTimeoutMs = Math.max(100, remainingTimeoutMs - (Date.now() - timerStartedAt));
+        }
+        pausedCount += 1;
+      };
+
+      const resumeTimer = () => {
+        pausedCount = Math.max(0, pausedCount - 1);
+        if (pausedCount === 0) {
+          startTimer();
+        }
+      };
+
       const finish = (res: RunIsolatedResult) => {
         if (settled) return;
         settled = true;
@@ -205,6 +238,7 @@ export class L2SubprocessDriver implements IsolationDriver {
       const killHard = (reason: "timeout" | "abort") => {
         if (settled || forcedReason) return;
         forcedReason = reason;
+        clearTimeout(timer);
         if (child.connected) {
           try {
             child.send({ type: "abort", reason });
@@ -222,9 +256,7 @@ export class L2SubprocessDriver implements IsolationDriver {
       const onAbort = () => killHard("abort");
       input.signal?.addEventListener("abort", onAbort, { once: true });
 
-      const timer = setTimeout(() => {
-        killHard("timeout");
-      }, timeoutMs);
+      startTimer();
 
       child.stdout?.on("data", (chunk: Buffer) => {
         stdoutLineBuf += chunk.toString("utf8");
@@ -288,6 +320,10 @@ export class L2SubprocessDriver implements IsolationDriver {
 
         if (msg.type === "rpc-request" && msg.id && msg.method) {
           const reqId = msg.id;
+          const isHumanWait = msg.method === "human.wait";
+          if (isHumanWait) {
+            pauseTimer();
+          }
           void input.gateway
             .handleRequest({ id: reqId, method: msg.method, params: msg.params })
             .then((res) => {
@@ -297,6 +333,11 @@ export class L2SubprocessDriver implements IsolationDriver {
                 } catch {
                   // child exited while responding
                 }
+              }
+            })
+            .finally(() => {
+              if (isHumanWait) {
+                resumeTimer();
               }
             });
           return;

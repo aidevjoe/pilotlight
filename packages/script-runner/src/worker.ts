@@ -674,6 +674,16 @@ function createScriptContext(params: Record<string, unknown>, runInfo?: RunInfoL
     screen,
     sleep,
     sleepRandom,
+    waitForHuman: (
+      message: string,
+      options?: { title?: string; timeoutMs?: number; notify?: boolean },
+    ) =>
+      rpcCall<{
+        resumed: boolean;
+        action: "continue" | "abort" | "timeout";
+        note?: string;
+        waitedMs: number;
+      }>("human.wait", { message, options }),
     signal: abortController.signal,
     run: resolvedRun,
     log: {

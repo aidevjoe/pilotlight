@@ -1,4 +1,4 @@
-import type { DeviceActionEvent, LogEvent } from "@pilot/contracts";
+import type { DeviceActionEvent, HumanInterventionEvent, LogEvent } from "@pilot/contracts";
 import { useEffect, useState } from "react";
 import { getStoredToken } from "./api/client.js";
 
@@ -9,6 +9,7 @@ export function useSseLogStream(options: {
   onLog: (evt: LogEvent) => void;
   onRunUpdated?: () => void;
   onDeviceAction?: (evt: DeviceActionEvent) => void;
+  onHumanIntervention?: (evt: HumanInterventionEvent) => void;
 }): boolean {
   const [connected, setConnected] = useState(false);
 
@@ -43,6 +44,15 @@ export function useSseLogStream(options: {
         // Ignore parse error
       }
     });
+    source.addEventListener("human:intervention", (ev) => {
+      if (!options.onHumanIntervention) return;
+      try {
+        const parsed = JSON.parse((ev as MessageEvent).data) as HumanInterventionEvent;
+        options.onHumanIntervention(parsed);
+      } catch {
+        // Ignore parse error
+      }
+    });
     const handleStateEvent = () => {
       options.onRunUpdated?.();
     };
@@ -61,6 +71,7 @@ export function useSseLogStream(options: {
     options.onLog,
     options.onRunUpdated,
     options.onDeviceAction,
+    options.onHumanIntervention,
   ]);
 
   return connected;

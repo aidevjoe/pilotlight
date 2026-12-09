@@ -4,6 +4,7 @@ import {
   Crop,
   Crosshair,
   Download,
+  MousePointerClick,
   RefreshCw,
   Search,
   Sparkles,
@@ -11,7 +12,12 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api/client.js";
-import { Badge, Button } from "../ui/index.js";
+import type {
+  DeviceInspectPayload,
+  InspectNodeItem,
+  InspectVisionIconItem,
+} from "../../lib/api/types.js";
+import { Badge, Button, FilterChip } from "../ui/index.js";
 
 export interface ScreenToolsModalProps {
   deviceId: string;
@@ -24,9 +30,6 @@ export interface ScreenToolsModalProps {
   ) => void;
 }
 
-type InspectPayload = Awaited<ReturnType<typeof api.inspectDevice>>;
-type InspectNode = InspectPayload["nodes"][number];
-
 interface SelectionRect {
   x1: number;
   y1: number;
@@ -34,11 +37,21 @@ interface SelectionRect {
   y2: number;
 }
 
+type InspectSubMode = "elements" | "coords";
+
+type PickedTarget =
+  | { kind: "node"; index: number; node: InspectNodeItem }
+  | { kind: "vision"; index: number; icon: InspectVisionIconItem };
+
+type CoordPick =
+  | { kind: "tap"; x: number; y: number }
+  | { kind: "swipe"; x1: number; y1: number; x2: number; y2: number };
+
 const CHECKERBOARD_BG =
   "repeating-conic-gradient(rgba(128,128,128,0.22) 0% 25%, transparent 0% 50%) 50% / 14px 14px";
 
-function buildMatcherSnippet(
-  node: InspectNode,
+export function buildMatcherSnippet(
+  node: InspectNodeItem,
   width: number,
   height: number,
   method: "find" | "click",
@@ -66,6 +79,39 @@ function buildMatcherSnippet(
   return `await ctx.screen.${method}({ ${fields.join(", ")} }${srcOpt});`;
 }
 
+export function buildVisionSnippet(
+  icon: InspectVisionIconItem,
+  width: number,
+  height: number,
+): string {
+  const [l, t, r, b] = icon.bounds;
+  const pad = 0.06;
+  const region =
+    width > 0 && height > 0
+      ? [
+          Number(Math.max(0, l / width - pad).toFixed(3)),
+          Number(Math.max(0, t / height - pad).toFixed(3)),
+          Number(Math.min(1, r / width + pad).toFixed(3)),
+          Number(Math.min(1, b / height + pad).toFixed(3)),
+        ]
+      : null;
+  const regionArg = region ? `, { region: [${region.join(", ")}] }` : "";
+  return `const hit = await ctx.screen.findIcon(${JSON.stringify(icon.label)}${regionArg});
+if (hit) {
+  await ctx.device.click(hit.center.x, hit.center.y);
+}`;
+}
+
+function buildSwipeArrow(x1: number, y1: number, x2: number, y2: number, size: number): string {
+  const angle = Math.atan2(y2 - y1, x2 - x1);
+  const spread = Math.PI / 5.5;
+  const p1x = x2 - size * Math.cos(angle - spread);
+  const p1y = y2 - size * Math.sin(angle - spread);
+  const p2x = x2 - size * Math.cos(angle + spread);
+  const p2y = y2 - size * Math.sin(angle + spread);
+  return `M ${p1x.toFixed(1)} ${p1y.toFixed(1)} L ${x2.toFixed(1)} ${y2.toFixed(1)} L ${p2x.toFixed(1)} ${p2y.toFixed(1)}`;
+}
+
 export function ScreenToolsModal({
   deviceId,
   open,
@@ -74,17 +120,32 @@ export function ScreenToolsModal({
   onNotify,
 }: ScreenToolsModalProps) {
   const [tab, setTab] = useState<"inspect" | "crop">(initialTab);
+  const [inspectMode, setInspectMode] = useState<InspectSubMode>("elements");
   const [source, setSource] = useState<"auto" | "full" | "ocr" | "tree">("full");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [data, setData] = useState<InspectPayload | null>(null);
+  const [data, setData] = useState<DeviceInspectPayload | null>(null);
   const [imgEl, setImgEl] = useState<HTMLImageElement | null>(null);
 
   // Inspector state
-  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [pickedTarget, setPickedTarget] = useState<PickedTarget | null>(null);
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const [filterText, setFilterText] = useState("");
+  const [showUiLayer, setShowUiLayer] = useState(true);
+  const [showOcrLayer, setShowOcrLayer] = useState(true);
+  const [showVisionLayer, setShowVisionLayer] = useState(true);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  // Raw coordinate / swipe picker state
+  const [coordPick, setCoordPick] = useState<CoordPick | null>(null);
+  const [coordDraft, setCoordDraft] = useState<{
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+  } | null>(null);
+  const inspectSvgRef = useRef<SVGSVGElement | null>(null);
+  const coordDraggingRef = useRef(false);
 
   // Crop state
   const [selection, setSelection] = useState<SelectionRect | null>(null);
@@ -115,12 +176,15 @@ export function ScreenToolsModal({
       if (!deviceId) return;
       setLoading(true);
       setError(null);
-      setSelectedIdx(null);
+      setPickedTarget(null);
+      setCoordPick(null);
+      setCoordDraft(null);
       setSelection(null);
       try {
         const res = await api.inspectDevice(deviceId, {
           source: reqSource,
           includeScreenshot: true,
+          includeVision: true,
         });
         setData(res);
       } catch (err) {
@@ -153,7 +217,6 @@ export function ScreenToolsModal({
     };
   }, [open, onClose]);
 
-  // Decode shared image element once per capture so switching to crop tab is instant
   useEffect(() => {
     if (!imgSrc) {
       setImgEl(null);
@@ -173,7 +236,6 @@ export function ScreenToolsModal({
     };
   }, [imgSrc]);
 
-  // Draw crop stage canvas whenever on crop tab
   useEffect(() => {
     if (tab !== "crop") return;
     const canvas = stageCanvasRef.current;
@@ -214,7 +276,6 @@ export function ScreenToolsModal({
     return { x, y, w, h };
   }, [selection, naturalSize]);
 
-  // Render cropped preview (with optional foreground alpha mask extraction)
   useEffect(() => {
     if (tab !== "crop") return;
     const preview = previewCanvasRef.current;
@@ -248,15 +309,26 @@ export function ScreenToolsModal({
     return nodes
       .map((node, index) => ({ node, index }))
       .filter(({ node }) => {
+        if (node.source === "ui" && !showUiLayer) return false;
+        if (node.source === "ocr" && !showOcrLayer) return false;
         if (!q) return true;
         const hay =
           `${node.text} ${node.resourceId ?? ""} ${node.contentDesc ?? ""} ${node.className ?? ""}`.toLowerCase();
         return hay.includes(q);
       });
-  }, [data, filterText]);
+  }, [data, filterText, showUiLayer, showOcrLayer]);
 
-  const selectedNode =
-    selectedIdx !== null && data?.nodes[selectedIdx] ? data.nodes[selectedIdx] : null;
+  const filteredVisionIcons = useMemo(() => {
+    if (!showVisionLayer) return [];
+    const icons = data?.visionIcons ?? [];
+    const q = filterText.trim().toLowerCase();
+    return icons
+      .map((icon, index) => ({ icon, index }))
+      .filter(({ icon }) => {
+        if (!q) return true;
+        return icon.label.toLowerCase().includes(q) || "icon".includes(q);
+      });
+  }, [data, filterText, showVisionLayer]);
 
   const paddedRegion = useMemo(() => {
     if (!normalizedSelection || naturalSize.width === 0 || naturalSize.height === 0) return null;
@@ -339,6 +411,17 @@ if (hit) {
     return { x: rx * canvas.width, y: ry * canvas.height };
   };
 
+  const mapSvgPointer = (e: React.PointerEvent<SVGSVGElement>) => {
+    const svg = inspectSvgRef.current;
+    if (!svg || !data) return { x: 0, y: 0 };
+    const rect = svg.getBoundingClientRect();
+    const rx = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    const ry = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+    return { x: Math.round(rx * data.width), y: Math.round(ry * data.height) };
+  };
+
+  const svgUnit = Math.max(1, (data?.width || 1080) / 360);
+
   if (!open) return null;
 
   return (
@@ -371,7 +454,7 @@ if (hit) {
     >
       <div
         style={{
-          width: "min(1120px, 96vw)",
+          width: "min(1140px, 96vw)",
           maxHeight: "92vh",
           overflow: "auto",
           borderRadius: 14,
@@ -384,7 +467,7 @@ if (hit) {
           gap: 12,
         }}
       >
-        {/* 顶栏：双模式 Tab + 统一高度操作按钮 */}
+        {/* 顶栏：双模式 Tab + 包名快捷复制 + 统一高度操作按钮 */}
         <div className="pl-between" style={{ gap: 10 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
             <div className="pl-tabs" style={{ padding: 3 }}>
@@ -423,13 +506,30 @@ if (hit) {
             </div>
             {data && (
               <Badge tone="info">
-                {data.width}×{data.height} · {data.nodeCount} 节点 · {data.latencyMs}ms
+                {data.width}×{data.height} · {data.nodeCount} 节点
+                {data.visionIcons && data.visionIcons.length > 0
+                  ? ` · ${data.visionIcons.length} 图标`
+                  : ""}{" "}
+                · {data.latencyMs}ms
               </Badge>
             )}
             {data?.packageName && (
-              <span className="muted mono" style={{ fontSize: 12 }}>
-                {data.packageName}
-              </span>
+              <button
+                type="button"
+                className="pl-chip mono"
+                style={{ fontSize: 11.5, padding: "3px 8px", cursor: "pointer" }}
+                title="点击复制 startApp 代码"
+                onClick={() =>
+                  copyText(
+                    "pkg",
+                    `await ctx.device.app.start(${JSON.stringify(data.packageName)});`,
+                    "已复制 startApp 代码",
+                  )
+                }
+              >
+                {copiedKey === "pkg" ? <Check size={11} /> : <Copy size={11} />}
+                <span>{data.packageName}</span>
+              </button>
             )}
           </div>
 
@@ -478,12 +578,12 @@ if (hit) {
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "minmax(260px, 1fr) minmax(340px, 420px)",
+              gridTemplateColumns: "minmax(260px, 1fr) minmax(350px, 430px)",
               gap: 16,
               alignItems: "start",
             }}
           >
-            {/* 左侧：截图 + 可点击节点叠加框 */}
+            {/* 左侧：截图 + 可点击节点叠加框 / 坐标滑动取点画布 */}
             <div
               style={{
                 background: "var(--bg-elevated, #f8fafc)",
@@ -496,17 +596,51 @@ if (hit) {
                 gap: 8,
               }}
             >
-              <div className="pl-between" style={{ width: "100%", fontSize: 12 }}>
-                <span className="muted">点击画面中任意框查看属性并一键复制选择器代码</span>
-                <span className="pl-row" style={{ gap: 8 }}>
-                  <Badge tone="info">蓝框: UI 控件</Badge>
-                  <Badge tone="amber">橙框: OCR 文本</Badge>
-                </span>
+              <div
+                className="pl-between"
+                style={{ width: "100%", fontSize: 12, flexWrap: "wrap", gap: 6 }}
+              >
+                <div className="pl-row" style={{ gap: 6 }}>
+                  <Button
+                    size="sm"
+                    variant={inspectMode === "elements" ? "primary" : "default"}
+                    onClick={() => setInspectMode("elements")}
+                  >
+                    <Crosshair size={12} /> 控件 / 视觉拾取
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={inspectMode === "coords" ? "primary" : "default"}
+                    onClick={() => setInspectMode("coords")}
+                  >
+                    <MousePointerClick size={12} /> 坐标 / 滑动取点
+                  </Button>
+                </div>
+                {inspectMode === "elements" ? (
+                  <span className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <FilterChip active={showUiLayer} onClick={() => setShowUiLayer((v) => !v)}>
+                      蓝: UI
+                    </FilterChip>
+                    <FilterChip active={showOcrLayer} onClick={() => setShowOcrLayer((v) => !v)}>
+                      橙: OCR
+                    </FilterChip>
+                    {(data?.visionIcons?.length ?? 0) > 0 && (
+                      <FilterChip
+                        active={showVisionLayer}
+                        onClick={() => setShowVisionLayer((v) => !v)}
+                      >
+                        紫: 图标 ({data?.visionIcons?.length})
+                      </FilterChip>
+                    )}
+                  </span>
+                ) : (
+                  <span className="muted">单击取点，按住拖拽生成滑动向量</span>
+                )}
               </div>
 
               {loading ? (
                 <div className="muted" style={{ padding: "100px 0", fontSize: 13 }}>
-                  正在采集设备画面与控件节点…
+                  正在采集设备画面、控件节点与视觉图标…
                 </div>
               ) : imgSrc && data ? (
                 <div style={{ position: "relative", display: "inline-block", maxHeight: "68vh" }}>
@@ -522,52 +656,243 @@ if (hit) {
                     }}
                   />
                   <svg
+                    ref={inspectSvgRef}
                     viewBox={`0 0 ${data.width} ${data.height}`}
                     style={{
                       position: "absolute",
                       inset: 0,
                       width: "100%",
                       height: "100%",
+                      cursor: inspectMode === "coords" ? "crosshair" : "default",
+                      touchAction: inspectMode === "coords" ? "none" : undefined,
+                    }}
+                    onPointerDown={(e) => {
+                      if (inspectMode !== "coords") return;
+                      e.preventDefault();
+                      const pt = mapSvgPointer(e);
+                      coordDraggingRef.current = true;
+                      setCoordDraft({ x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y });
+                    }}
+                    onPointerMove={(e) => {
+                      if (inspectMode !== "coords" || !coordDraggingRef.current) return;
+                      const pt = mapSvgPointer(e);
+                      setCoordDraft((prev) => (prev ? { ...prev, x2: pt.x, y2: pt.y } : null));
+                    }}
+                    onPointerUp={(e) => {
+                      if (inspectMode !== "coords" || !coordDraggingRef.current) return;
+                      coordDraggingRef.current = false;
+                      const pt = mapSvgPointer(e);
+                      setCoordDraft((prev) => {
+                        if (!prev) return null;
+                        const dist = Math.hypot(pt.x - prev.x1, pt.y - prev.y1);
+                        if (dist > 18) {
+                          setCoordPick({
+                            kind: "swipe",
+                            x1: prev.x1,
+                            y1: prev.y1,
+                            x2: pt.x,
+                            y2: pt.y,
+                          });
+                        } else {
+                          setCoordPick({ kind: "tap", x: pt.x, y: pt.y });
+                        }
+                        return null;
+                      });
+                    }}
+                    onPointerLeave={() => {
+                      if (coordDraggingRef.current) {
+                        coordDraggingRef.current = false;
+                        setCoordDraft(null);
+                      }
                     }}
                   >
-                    <title>屏幕元素叠加框</title>
-                    {filteredNodes.map(({ node, index }) => {
-                      const [l, t, r, b] = node.bounds;
-                      const w = Math.max(2, r - l);
-                      const h = Math.max(2, b - t);
-                      const isSelected = selectedIdx === index;
-                      const isHovered = hoveredIdx === index;
-                      const stroke = isSelected
-                        ? "#10b981"
-                        : node.source === "ocr"
-                          ? "#f59e0b"
-                          : "#3b82f6";
-                      return (
-                        <rect
-                          key={`${index}-${l}-${t}`}
-                          x={l}
-                          y={t}
-                          width={w}
-                          height={h}
-                          fill={
-                            isSelected
-                              ? "rgba(16, 185, 129, 0.24)"
-                              : isHovered
-                                ? "rgba(59, 130, 246, 0.18)"
-                                : "transparent"
-                          }
-                          stroke={stroke}
-                          strokeWidth={isSelected ? 5 : isHovered ? 3.5 : 2}
-                          style={{ cursor: "pointer" }}
-                          onMouseEnter={() => setHoveredIdx(index)}
-                          onMouseLeave={() => setHoveredIdx((cur) => (cur === index ? null : cur))}
-                          onClick={() => setSelectedIdx(index)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") setSelectedIdx(index);
-                          }}
-                        />
-                      );
-                    })}
+                    <title>屏幕元素与坐标拾取层</title>
+                    {inspectMode === "elements" && (
+                      <>
+                        {filteredNodes.map(({ node, index }) => {
+                          const [l, t, r, b] = node.bounds;
+                          const w = Math.max(2, r - l);
+                          const h = Math.max(2, b - t);
+                          const key = `node-${index}`;
+                          const isSelected =
+                            pickedTarget?.kind === "node" && pickedTarget.index === index;
+                          const isHovered = hoveredKey === key;
+                          const stroke = isSelected
+                            ? "#10b981"
+                            : node.source === "ocr"
+                              ? "#f59e0b"
+                              : "#3b82f6";
+                          return (
+                            <rect
+                              key={`${key}-${l}-${t}`}
+                              x={l}
+                              y={t}
+                              width={w}
+                              height={h}
+                              fill={
+                                isSelected
+                                  ? "rgba(16, 185, 129, 0.24)"
+                                  : isHovered
+                                    ? "rgba(59, 130, 246, 0.18)"
+                                    : "transparent"
+                              }
+                              stroke={stroke}
+                              strokeWidth={isSelected ? 5 : isHovered ? 3.5 : 2}
+                              style={{ cursor: "pointer" }}
+                              tabIndex={0}
+                              onMouseEnter={() => setHoveredKey(key)}
+                              onMouseLeave={() =>
+                                setHoveredKey((cur) => (cur === key ? null : cur))
+                              }
+                              onClick={() => setPickedTarget({ kind: "node", index, node })}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  setPickedTarget({ kind: "node", index, node });
+                                }
+                              }}
+                            />
+                          );
+                        })}
+                        {filteredVisionIcons.map(({ icon, index }) => {
+                          const [l, t, r, b] = icon.bounds;
+                          const w = Math.max(2, r - l);
+                          const h = Math.max(2, b - t);
+                          const key = `vision-${index}`;
+                          const isSelected =
+                            pickedTarget?.kind === "vision" && pickedTarget.index === index;
+                          const isHovered = hoveredKey === key;
+                          return (
+                            <rect
+                              key={`${key}-${l}-${t}`}
+                              x={l}
+                              y={t}
+                              width={w}
+                              height={h}
+                              fill={
+                                isSelected
+                                  ? "rgba(168, 85, 247, 0.28)"
+                                  : isHovered
+                                    ? "rgba(168, 85, 247, 0.18)"
+                                    : "rgba(168, 85, 247, 0.06)"
+                              }
+                              stroke={isSelected ? "#10b981" : "#a855f7"}
+                              strokeDasharray={isSelected ? undefined : "8 4"}
+                              strokeWidth={isSelected ? 5 : isHovered ? 3.5 : 2.2}
+                              style={{ cursor: "pointer" }}
+                              tabIndex={0}
+                              onMouseEnter={() => setHoveredKey(key)}
+                              onMouseLeave={() =>
+                                setHoveredKey((cur) => (cur === key ? null : cur))
+                              }
+                              onClick={() => setPickedTarget({ kind: "vision", index, icon })}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  setPickedTarget({ kind: "vision", index, icon });
+                                }
+                              }}
+                            />
+                          );
+                        })}
+                      </>
+                    )}
+
+                    {inspectMode === "coords" && (
+                      <>
+                        {coordDraft && (
+                          <g>
+                            <line
+                              x1={coordDraft.x1}
+                              y1={coordDraft.y1}
+                              x2={coordDraft.x2}
+                              y2={coordDraft.y2}
+                              stroke="#38bdf8"
+                              strokeWidth={3 * svgUnit}
+                              strokeDasharray={`${6 * svgUnit} ${4 * svgUnit}`}
+                              strokeLinecap="round"
+                            />
+                            <circle
+                              cx={coordDraft.x1}
+                              cy={coordDraft.y1}
+                              r={6 * svgUnit}
+                              fill="#38bdf8"
+                              stroke="#ffffff"
+                              strokeWidth={1.8 * svgUnit}
+                            />
+                          </g>
+                        )}
+                        {!coordDraft && coordPick?.kind === "tap" && (
+                          <g>
+                            <circle
+                              cx={coordPick.x}
+                              cy={coordPick.y}
+                              r={14 * svgUnit}
+                              fill="rgba(16, 185, 129, 0.22)"
+                              stroke="#10b981"
+                              strokeWidth={2.6 * svgUnit}
+                            />
+                            <line
+                              x1={coordPick.x - 20 * svgUnit}
+                              y1={coordPick.y}
+                              x2={coordPick.x + 20 * svgUnit}
+                              y2={coordPick.y}
+                              stroke="#10b981"
+                              strokeWidth={1.6 * svgUnit}
+                            />
+                            <line
+                              x1={coordPick.x}
+                              y1={coordPick.y - 20 * svgUnit}
+                              x2={coordPick.x}
+                              y2={coordPick.y + 20 * svgUnit}
+                              stroke="#10b981"
+                              strokeWidth={1.6 * svgUnit}
+                            />
+                            <circle
+                              cx={coordPick.x}
+                              cy={coordPick.y}
+                              r={3.5 * svgUnit}
+                              fill="#ffffff"
+                            />
+                          </g>
+                        )}
+                        {!coordDraft && coordPick?.kind === "swipe" && (
+                          <g>
+                            <line
+                              x1={coordPick.x1}
+                              y1={coordPick.y1}
+                              x2={coordPick.x2}
+                              y2={coordPick.y2}
+                              stroke="#10b981"
+                              strokeWidth={3.4 * svgUnit}
+                              strokeLinecap="round"
+                            />
+                            <path
+                              d={buildSwipeArrow(
+                                coordPick.x1,
+                                coordPick.y1,
+                                coordPick.x2,
+                                coordPick.y2,
+                                12 * svgUnit,
+                              )}
+                              fill="none"
+                              stroke="#ffffff"
+                              strokeWidth={2.8 * svgUnit}
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                            <circle
+                              cx={coordPick.x1}
+                              cy={coordPick.y1}
+                              r={6 * svgUnit}
+                              fill="#10b981"
+                              stroke="#ffffff"
+                              strokeWidth={1.8 * svgUnit}
+                            />
+                          </g>
+                        )}
+                      </>
+                    )}
                   </svg>
                 </div>
               ) : (
@@ -577,163 +902,413 @@ if (hit) {
               )}
             </div>
 
-            {/* 右侧：节点详情 + 过滤列表 */}
+            {/* 右侧：节点/图标详情或坐标滑动代码生成器 */}
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              <div style={{ position: "relative" }}>
-                <Search
-                  size={14}
-                  className="muted"
-                  style={{
-                    position: "absolute",
-                    left: 10,
-                    top: "50%",
-                    transform: "translateY(-50%)",
-                    pointerEvents: "none",
-                  }}
-                />
-                <input
-                  className="pl-input"
-                  style={{ paddingLeft: 32 }}
-                  placeholder="筛选文本、resourceId 或 contentDesc…"
-                  value={filterText}
-                  onChange={(e) => setFilterText(e.target.value)}
-                />
-              </div>
-
-              {selectedNode && data ? (
+              {inspectMode === "coords" && data ? (
                 <div
                   style={{
-                    padding: 12,
+                    padding: 14,
                     borderRadius: 10,
                     background: "var(--bg-elevated, #f8fafc)",
                     border: "1px solid var(--border-subtle, #e2e8f0)",
                     display: "flex",
                     flexDirection: "column",
-                    gap: 8,
+                    gap: 10,
                     fontSize: 12.5,
                   }}
                 >
                   <div className="pl-between">
-                    <strong>已选中元素 #{selectedIdx}</strong>
-                    <Badge tone={selectedNode.source === "ocr" ? "amber" : "info"}>
-                      {selectedNode.source}
-                      {selectedNode.score !== undefined
-                        ? ` · ${selectedNode.score.toFixed(2)}`
-                        : ""}
+                    <strong>坐标 / 滑动代码拾取器</strong>
+                    <Badge tone="info">
+                      {data.width}×{data.height}
                     </Badge>
                   </div>
-                  <div>
-                    <span className="muted">文本：</span>
-                    <span className="mono">{selectedNode.text || "（空）"}</span>
-                  </div>
-                  <div className="mono" style={{ fontSize: 11.5 }}>
-                    center: ({selectedNode.center.x}, {selectedNode.center.y}) · bounds: [
-                    {selectedNode.bounds.join(", ")}]
-                  </div>
-                  {selectedNode.resourceId && (
-                    <div className="mono" style={{ fontSize: 11.5, wordBreak: "break-all" }}>
-                      resourceId: {selectedNode.resourceId}
+                  {!coordPick ? (
+                    <div className="muted" style={{ lineHeight: 1.55 }}>
+                      在左侧截图上<strong>单击</strong>拾取精确点击坐标，或<strong>按住拖拽</strong>
+                      绘制滑动路径，自动生成可直接粘贴到脚本的代码。
                     </div>
+                  ) : coordPick.kind === "tap" ? (
+                    <>
+                      <div className="mono" style={{ fontSize: 12 }}>
+                        像素坐标：({coordPick.x}, {coordPick.y})
+                        <br />
+                        归一化比例：({(coordPick.x / Math.max(1, data.width)).toFixed(3)},{" "}
+                        {(coordPick.y / Math.max(1, data.height)).toFixed(3)})
+                      </div>
+                      <pre
+                        className="pl-log-box mono"
+                        style={{ margin: 0, fontSize: 11.5, whiteSpace: "pre-wrap" }}
+                      >
+                        {`await ctx.device.click(${coordPick.x}, ${coordPick.y});`}
+                      </pre>
+                      <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={() =>
+                            copyText(
+                              "coord-click",
+                              `await ctx.device.click(${coordPick.x}, ${coordPick.y});`,
+                              "已复制点击坐标代码",
+                            )
+                          }
+                        >
+                          {copiedKey === "coord-click" ? <Check size={12} /> : <Copy size={12} />}{" "}
+                          复制 click 代码
+                        </Button>
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            copyText(
+                              "coord-ratio",
+                              `const { width, height } = await ctx.device.size();\nawait ctx.device.click(Math.round(width * ${(coordPick.x / Math.max(1, data.width)).toFixed(3)}), Math.round(height * ${(coordPick.y / Math.max(1, data.height)).toFixed(3)}));`,
+                              "已复制自适应分辨率点击代码",
+                            )
+                          }
+                        >
+                          {copiedKey === "coord-ratio" ? <Check size={12} /> : <Copy size={12} />}{" "}
+                          复制比例适配代码
+                        </Button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="mono" style={{ fontSize: 12 }}>
+                        起点：({coordPick.x1}, {coordPick.y1}) → 终点：({coordPick.x2},{" "}
+                        {coordPick.y2})
+                        <br />
+                        位移距离：
+                        {Math.round(
+                          Math.hypot(coordPick.x2 - coordPick.x1, coordPick.y2 - coordPick.y1),
+                        )}
+                        px
+                      </div>
+                      <pre
+                        className="pl-log-box mono"
+                        style={{ margin: 0, fontSize: 11.5, whiteSpace: "pre-wrap" }}
+                      >
+                        {`await ctx.device.swipe(${coordPick.x1}, ${coordPick.y1}, ${coordPick.x2}, ${coordPick.y2}, 0.4);`}
+                      </pre>
+                      <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={() =>
+                            copyText(
+                              "coord-swipe",
+                              `await ctx.device.swipe(${coordPick.x1}, ${coordPick.y1}, ${coordPick.x2}, ${coordPick.y2}, 0.4);`,
+                              "已复制滑动代码",
+                            )
+                          }
+                        >
+                          {copiedKey === "coord-swipe" ? <Check size={12} /> : <Copy size={12} />}{" "}
+                          复制 swipe 代码
+                        </Button>
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            copyText(
+                              "coord-swipe-ratio",
+                              `const { width, height } = await ctx.device.size();\nawait ctx.device.swipe(Math.round(width * ${(coordPick.x1 / Math.max(1, data.width)).toFixed(3)}), Math.round(height * ${(coordPick.y1 / Math.max(1, data.height)).toFixed(3)}), Math.round(width * ${(coordPick.x2 / Math.max(1, data.width)).toFixed(3)}), Math.round(height * ${(coordPick.y2 / Math.max(1, data.height)).toFixed(3)}), 0.4);`,
+                              "已复制比例适配滑动代码",
+                            )
+                          }
+                        >
+                          {copiedKey === "coord-swipe-ratio" ? (
+                            <Check size={12} />
+                          ) : (
+                            <Copy size={12} />
+                          )}{" "}
+                          复制比例适配代码
+                        </Button>
+                      </div>
+                    </>
                   )}
-                  {selectedNode.contentDesc && (
-                    <div className="mono" style={{ fontSize: 11.5, wordBreak: "break-all" }}>
-                      contentDesc: {selectedNode.contentDesc}
-                    </div>
-                  )}
-                  <div className="pl-row" style={{ gap: 6, flexWrap: "wrap", marginTop: 4 }}>
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      onClick={() =>
-                        copyText(
-                          "click",
-                          buildMatcherSnippet(selectedNode, data.width, data.height, "click"),
-                        )
-                      }
-                    >
-                      {copiedKey === "click" ? <Check size={12} /> : <Copy size={12} />} 复制 click
-                      代码
-                    </Button>
-                    <Button
-                      size="sm"
-                      onClick={() =>
-                        copyText(
-                          "find",
-                          buildMatcherSnippet(selectedNode, data.width, data.height, "find"),
-                        )
-                      }
-                    >
-                      {copiedKey === "find" ? <Check size={12} /> : <Copy size={12} />} 复制 find
-                      代码
-                    </Button>
-                  </div>
                 </div>
               ) : (
-                <div
-                  className="muted"
-                  style={{
-                    padding: 12,
-                    borderRadius: 10,
-                    background: "var(--bg-elevated, #f8fafc)",
-                    fontSize: 12.5,
-                  }}
-                >
-                  点击左侧画面框或下方节点条目即可查看详情并复制选择器代码。
-                </div>
-              )}
-
-              <div
-                style={{
-                  maxHeight: "38vh",
-                  overflow: "auto",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 4,
-                }}
-              >
-                {filteredNodes.slice(0, 120).map(({ node, index }) => {
-                  const isSelected = selectedIdx === index;
-                  return (
-                    <button
-                      key={`${index}-${node.text}`}
-                      type="button"
-                      onClick={() => setSelectedIdx(index)}
-                      onMouseEnter={() => setHoveredIdx(index)}
-                      onMouseLeave={() => setHoveredIdx((cur) => (cur === index ? null : cur))}
+                <>
+                  <div style={{ position: "relative" }}>
+                    <Search
+                      size={14}
+                      className="muted"
                       style={{
-                        textAlign: "left",
-                        padding: "6px 8px",
-                        borderRadius: 7,
-                        border: isSelected
-                          ? "1px solid #10b981"
-                          : "1px solid var(--border-subtle, #e2e8f0)",
-                        background: isSelected
-                          ? "rgba(16, 185, 129, 0.1)"
-                          : "var(--bg-surface, #fff)",
-                        cursor: "pointer",
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        gap: 8,
-                        fontSize: 12,
+                        position: "absolute",
+                        left: 10,
+                        top: "50%",
+                        transform: "translateY(-50%)",
+                        pointerEvents: "none",
                       }}
-                    >
-                      <span
+                    />
+                    <input
+                      className="pl-input"
+                      style={{ paddingLeft: 32 }}
+                      placeholder="筛选文本、resourceId、contentDesc 或图标…"
+                      value={filterText}
+                      onChange={(e) => setFilterText(e.target.value)}
+                    />
+                  </div>
+
+                  {pickedTarget && data ? (
+                    pickedTarget.kind === "node" ? (
+                      <div
                         style={{
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
+                          padding: 12,
+                          borderRadius: 10,
+                          background: "var(--bg-elevated, #f8fafc)",
+                          border: "1px solid var(--border-subtle, #e2e8f0)",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 8,
+                          fontSize: 12.5,
                         }}
                       >
-                        {node.text || node.contentDesc || node.resourceId || "(无文本控件)"}
-                      </span>
-                      <span className="muted mono" style={{ fontSize: 11, flexShrink: 0 }}>
-                        ({node.center.x},{node.center.y})
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                        <div className="pl-between">
+                          <strong>已选中元素 #{pickedTarget.index}</strong>
+                          <Badge tone={pickedTarget.node.source === "ocr" ? "amber" : "info"}>
+                            {pickedTarget.node.source}
+                            {pickedTarget.node.score !== undefined
+                              ? ` · ${pickedTarget.node.score.toFixed(2)}`
+                              : ""}
+                          </Badge>
+                        </div>
+                        <div>
+                          <span className="muted">文本：</span>
+                          <span className="mono">{pickedTarget.node.text || "（空）"}</span>
+                        </div>
+                        <div className="mono" style={{ fontSize: 11.5 }}>
+                          center: ({pickedTarget.node.center.x}, {pickedTarget.node.center.y}) ·
+                          bounds: [{pickedTarget.node.bounds.join(", ")}]
+                        </div>
+                        {pickedTarget.node.resourceId && (
+                          <div className="mono" style={{ fontSize: 11.5, wordBreak: "break-all" }}>
+                            resourceId: {pickedTarget.node.resourceId}
+                          </div>
+                        )}
+                        {pickedTarget.node.contentDesc && (
+                          <div className="mono" style={{ fontSize: 11.5, wordBreak: "break-all" }}>
+                            contentDesc: {pickedTarget.node.contentDesc}
+                          </div>
+                        )}
+                        <div className="pl-row" style={{ gap: 6, flexWrap: "wrap", marginTop: 4 }}>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onClick={() =>
+                              copyText(
+                                "click",
+                                buildMatcherSnippet(
+                                  pickedTarget.node,
+                                  data.width,
+                                  data.height,
+                                  "click",
+                                ),
+                              )
+                            }
+                          >
+                            {copiedKey === "click" ? <Check size={12} /> : <Copy size={12} />} 复制
+                            click
+                          </Button>
+                          <Button
+                            size="sm"
+                            onClick={() =>
+                              copyText(
+                                "find",
+                                buildMatcherSnippet(
+                                  pickedTarget.node,
+                                  data.width,
+                                  data.height,
+                                  "find",
+                                ),
+                              )
+                            }
+                          >
+                            {copiedKey === "find" ? <Check size={12} /> : <Copy size={12} />} 复制
+                            find
+                          </Button>
+                          <Button
+                            size="sm"
+                            onClick={() =>
+                              copyText(
+                                "xy",
+                                `await ctx.device.click(${pickedTarget.node.center.x}, ${pickedTarget.node.center.y});`,
+                              )
+                            }
+                          >
+                            {copiedKey === "xy" ? <Check size={12} /> : <Copy size={12} />} 复制坐标
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div
+                        style={{
+                          padding: 12,
+                          borderRadius: 10,
+                          background: "var(--bg-elevated, #f8fafc)",
+                          border: "1px solid rgba(168, 85, 247, 0.4)",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 8,
+                          fontSize: 12.5,
+                        }}
+                      >
+                        <div className="pl-between">
+                          <strong>已选中视觉图标 #{pickedTarget.index}</strong>
+                          <Badge tone="info">ONNX · {pickedTarget.icon.score.toFixed(2)}</Badge>
+                        </div>
+                        <div>
+                          <span className="muted">类别：</span>
+                          <span className="mono">{pickedTarget.icon.label}</span>
+                        </div>
+                        <div className="mono" style={{ fontSize: 11.5 }}>
+                          center: ({pickedTarget.icon.center.x}, {pickedTarget.icon.center.y}) ·
+                          bounds: [{pickedTarget.icon.bounds.join(", ")}]
+                        </div>
+                        <div className="pl-row" style={{ gap: 6, flexWrap: "wrap", marginTop: 4 }}>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onClick={() =>
+                              copyText(
+                                "vision-find",
+                                buildVisionSnippet(pickedTarget.icon, data.width, data.height),
+                                "已复制 findIcon 代码",
+                              )
+                            }
+                          >
+                            {copiedKey === "vision-find" ? <Check size={12} /> : <Copy size={12} />}{" "}
+                            复制 findIcon
+                          </Button>
+                          <Button
+                            size="sm"
+                            onClick={() =>
+                              copyText(
+                                "vision-xy",
+                                `await ctx.device.click(${pickedTarget.icon.center.x}, ${pickedTarget.icon.center.y});`,
+                                "已复制图标中心坐标代码",
+                              )
+                            }
+                          >
+                            {copiedKey === "vision-xy" ? <Check size={12} /> : <Copy size={12} />}{" "}
+                            复制坐标点击
+                          </Button>
+                        </div>
+                      </div>
+                    )
+                  ) : (
+                    <div
+                      className="muted"
+                      style={{
+                        padding: 12,
+                        borderRadius: 10,
+                        background: "var(--bg-elevated, #f8fafc)",
+                        fontSize: 12.5,
+                      }}
+                    >
+                      点击左侧画面框或下方节点条目即可查看详情并复制选择器代码。
+                    </div>
+                  )}
+
+                  <div
+                    style={{
+                      maxHeight: "38vh",
+                      overflow: "auto",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 4,
+                    }}
+                  >
+                    {filteredVisionIcons.map(({ icon, index }) => {
+                      const key = `vision-${index}`;
+                      const isSelected =
+                        pickedTarget?.kind === "vision" && pickedTarget.index === index;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setPickedTarget({ kind: "vision", index, icon })}
+                          onMouseEnter={() => setHoveredKey(key)}
+                          onMouseLeave={() => setHoveredKey((cur) => (cur === key ? null : cur))}
+                          style={{
+                            textAlign: "left",
+                            padding: "6px 8px",
+                            borderRadius: 7,
+                            border: isSelected
+                              ? "1px solid #10b981"
+                              : "1px solid rgba(168, 85, 247, 0.35)",
+                            background: isSelected
+                              ? "rgba(16, 185, 129, 0.1)"
+                              : "rgba(168, 85, 247, 0.05)",
+                            cursor: "pointer",
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            gap: 8,
+                            fontSize: 12,
+                          }}
+                        >
+                          <span
+                            style={{
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            [图标] {icon.label} ({icon.score.toFixed(2)})
+                          </span>
+                          <span className="muted mono" style={{ fontSize: 11, flexShrink: 0 }}>
+                            ({icon.center.x},{icon.center.y})
+                          </span>
+                        </button>
+                      );
+                    })}
+                    {filteredNodes.slice(0, 120).map(({ node, index }) => {
+                      const key = `node-${index}`;
+                      const isSelected =
+                        pickedTarget?.kind === "node" && pickedTarget.index === index;
+                      return (
+                        <button
+                          key={`${key}-${node.text}`}
+                          type="button"
+                          onClick={() => setPickedTarget({ kind: "node", index, node })}
+                          onMouseEnter={() => setHoveredKey(key)}
+                          onMouseLeave={() => setHoveredKey((cur) => (cur === key ? null : cur))}
+                          style={{
+                            textAlign: "left",
+                            padding: "6px 8px",
+                            borderRadius: 7,
+                            border: isSelected
+                              ? "1px solid #10b981"
+                              : "1px solid var(--border-subtle, #e2e8f0)",
+                            background: isSelected
+                              ? "rgba(16, 185, 129, 0.1)"
+                              : "var(--bg-surface, #fff)",
+                            cursor: "pointer",
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            gap: 8,
+                            fontSize: 12,
+                          }}
+                        >
+                          <span
+                            style={{
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            {node.text || node.contentDesc || node.resourceId || "(无文本控件)"}
+                          </span>
+                          <span className="muted mono" style={{ fontSize: 11, flexShrink: 0 }}>
+                            ({node.center.x},{node.center.y})
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
             </div>
           </div>
         ) : (

@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import {
+  type DeviceActionEvent,
   type DeviceAdapter,
   type DevicePlatform,
   type DeviceRecord,
+  type HumanInterventionEvent,
   type LeaseManagerContract,
   type LiveStepProgress,
   type PipelineStep,
@@ -40,7 +42,12 @@ import {
   parseManifest,
   resolveScriptEntry,
 } from "@pilot/script-runner";
-import type { ScriptManifest, ScriptPlatform } from "@pilot/script-sdk";
+import type {
+  HumanInterventionOptions,
+  HumanInterventionResult,
+  ScriptManifest,
+  ScriptPlatform,
+} from "@pilot/script-sdk";
 import type {
   ConfigRepository,
   DeviceRepository,
@@ -177,6 +184,13 @@ export interface RunManagerOptions {
   maxDeviceQueueSize?: number;
 }
 
+interface PendingHumanIntervention {
+  event: HumanInterventionEvent;
+  resolve: (result: HumanInterventionResult) => void;
+  timer: ReturnType<typeof setTimeout>;
+  cleanupAbort: () => void;
+}
+
 export class RunManager {
   private readonly opts: RunManagerOptions;
   private readonly activeRuns = new Map<string, ActiveRunHandle>();
@@ -185,6 +199,8 @@ export class RunManager {
   private readonly drainingDevices = new Set<string>();
   private readonly runningScriptVersions = new Map<string, number>();
   private readonly maxDeviceQueueSize: number;
+  private readonly runRecentActions = new Map<string, DeviceActionEvent[]>();
+  private readonly pendingInterventions = new Map<string, PendingHumanIntervention>();
   private readonly deviceScreens = new Map<
     string,
     { transportAddr: string; device: DeviceAdapter; screen: ScreenReaderContract }
@@ -197,6 +213,238 @@ export class RunManager {
       Math.floor(opts.maxDeviceQueueSize ?? DEFAULT_MAX_DEVICE_QUEUE_SIZE) ||
         DEFAULT_MAX_DEVICE_QUEUE_SIZE,
     );
+  }
+
+  listActiveInterventions(): HumanInterventionEvent[] {
+    return Array.from(this.pendingInterventions.values()).map((item) => ({ ...item.event }));
+  }
+
+  private abortPendingInterventionForRun(runId: string, note?: string): void {
+    const pending = this.pendingInterventions.get(runId);
+    if (!pending) {
+      return;
+    }
+    this.pendingInterventions.delete(runId);
+    clearTimeout(pending.timer);
+    pending.cleanupAbort();
+    const ended: HumanInterventionEvent = {
+      ...pending.event,
+      status: "aborted",
+      note,
+    };
+    this.opts.eventBus.emit("human:intervention", ended);
+    pending.resolve({
+      resumed: false,
+      action: "abort",
+      waitedMs: Math.max(0, Date.now() - pending.event.requestedAt),
+      note,
+    });
+  }
+
+  resolveHumanIntervention(
+    runId: string,
+    action: "continue" | "abort",
+    note?: string,
+  ): { ok: boolean; event?: HumanInterventionEvent } {
+    const pending = this.pendingInterventions.get(runId);
+    if (!pending) {
+      return { ok: false };
+    }
+    this.pendingInterventions.delete(runId);
+    clearTimeout(pending.timer);
+    pending.cleanupAbort();
+    const status = action === "continue" ? "resumed" : "aborted";
+    const updated: HumanInterventionEvent = {
+      ...pending.event,
+      status,
+      note,
+    };
+    this.opts.eventBus.emit("human:intervention", updated);
+    pending.resolve({
+      resumed: action === "continue",
+      action,
+      waitedMs: Math.max(0, Date.now() - pending.event.requestedAt),
+      note,
+    });
+    if (action === "abort") {
+      const active = this.activeRuns.get(runId);
+      if (active) {
+        active.control.stop(note || "人工接管中选择中止任务", "user");
+      }
+    }
+    return { ok: true, event: updated };
+  }
+
+  private async requestHumanIntervention(input: {
+    runId: string;
+    deviceId: string;
+    message: string;
+    options?: HumanInterventionOptions;
+    signal: AbortSignal;
+    trace: TraceLoggerContract;
+  }): Promise<HumanInterventionResult> {
+    if (input.signal.aborted) {
+      return { resumed: false, action: "abort", waitedMs: 0, note: "任务已停止" };
+    }
+    if (this.pendingInterventions.has(input.runId)) {
+      this.abortPendingInterventionForRun(input.runId, "被新的人工接管请求替代");
+    }
+    const now = Date.now();
+    const rawTimeout = Number(input.options?.timeoutMs ?? 5 * 60 * 1000);
+    const timeoutMs = Math.max(
+      5_000,
+      Math.min(60 * 60 * 1000, Number.isFinite(rawTimeout) ? Math.floor(rawTimeout) : 300_000),
+    );
+    const title = input.options?.title?.trim() || "需要人工协助";
+    const event: HumanInterventionEvent = {
+      id: `human-${now}-${randomUUID().slice(0, 6)}`,
+      runId: input.runId,
+      deviceId: input.deviceId,
+      title,
+      message: input.message,
+      requestedAt: now,
+      expiresAt: now + timeoutMs,
+      status: "waiting",
+    };
+
+    input.trace.warn(`等待人工处理：${input.message}`, {
+      interventionId: event.id,
+      timeoutMs,
+    });
+    this.opts.eventBus.emit("human:intervention", event);
+
+    if (input.options?.notify !== false) {
+      const devName = this.opts.deviceRepo.getById(input.deviceId)?.name ?? input.deviceId;
+      const publicBase = (process.env.PILOT_PUBLIC_URL?.trim() || "").replace(/\/+$/, "");
+      const hashPath = `#/devices/${encodeURIComponent(input.deviceId)}`;
+      const deepLink = publicBase ? `${publicBase}/${hashPath}` : hashPath;
+      this.opts.eventBus.emit("notification:emit", {
+        title: `${title} · ${devName}`,
+        body: `${input.message}\n直达设备投屏：${deepLink}`,
+        severity: "warn",
+        deviceId: input.deviceId,
+        runId: input.runId,
+        ts: now,
+        metadata: {
+          eventType: "human.intervention",
+          interventionId: event.id,
+          deepLink,
+        },
+      });
+    }
+
+    return await new Promise<HumanInterventionResult>((resolve) => {
+      const finish = (
+        status: HumanInterventionEvent["status"],
+        result: HumanInterventionResult,
+      ) => {
+        const current = this.pendingInterventions.get(input.runId);
+        if (!current || current.event.id !== event.id) {
+          return;
+        }
+        this.pendingInterventions.delete(input.runId);
+        clearTimeout(current.timer);
+        current.cleanupAbort();
+        this.opts.eventBus.emit("human:intervention", {
+          ...event,
+          status,
+          note: result.note,
+        });
+        resolve(result);
+      };
+
+      const onAbort = () => {
+        finish("aborted", {
+          resumed: false,
+          action: "abort",
+          waitedMs: Math.max(0, Date.now() - now),
+          note: "任务被中止",
+        });
+      };
+      input.signal.addEventListener("abort", onAbort, { once: true });
+
+      const timer = setTimeout(() => {
+        input.trace.warn(`人工接管等待超时（${Math.round(timeoutMs / 1000)}s）`);
+        finish("timeout", {
+          resumed: false,
+          action: "timeout",
+          waitedMs: Math.max(0, Date.now() - now),
+          note: "等待人工处理超时",
+        });
+      }, timeoutMs);
+      timer.unref?.();
+
+      this.pendingInterventions.set(input.runId, {
+        event,
+        resolve,
+        timer,
+        cleanupAbort: () => input.signal.removeEventListener("abort", onAbort),
+      });
+    });
+  }
+
+  private recordRunAction(runId: string, evt: DeviceActionEvent): void {
+    let list = this.runRecentActions.get(runId);
+    if (!list) {
+      list = [];
+      this.runRecentActions.set(runId, list);
+    }
+    list.push(evt);
+    if (list.length > 8) {
+      list.splice(0, list.length - 8);
+    }
+  }
+
+  private async captureFailureSnapshotIfNeeded(input: {
+    runId: string;
+    deviceId: string;
+    device: DeviceAdapter;
+    errorMessage?: string;
+  }): Promise<boolean> {
+    const withTimeout = <T>(p: Promise<T>, ms: number): Promise<T> =>
+      new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("failure snapshot timeout")), ms);
+        timer.unref?.();
+        p.then(
+          (v) => {
+            clearTimeout(timer);
+            resolve(v);
+          },
+          (err) => {
+            clearTimeout(timer);
+            reject(err);
+          },
+        );
+      });
+
+    try {
+      const [image, size] = await Promise.all([
+        withTimeout(input.device.screenshot(), 3_000),
+        withTimeout(input.device.getDisplaySize(), 2_000).catch(() => ({
+          width: 1080,
+          height: 2400,
+        })),
+      ]);
+      if (!image || image.byteLength === 0) {
+        return false;
+      }
+      const mime = image[0] === 0xff && image[1] === 0xd8 ? "image/jpeg" : "image/png";
+      const actions = [...(this.runRecentActions.get(input.runId) ?? [])];
+      this.opts.runRepo.saveFailureSnapshot({
+        runId: input.runId,
+        deviceId: input.deviceId,
+        capturedAt: Date.now(),
+        mime,
+        width: size.width,
+        height: size.height,
+        image,
+        actions,
+        errorMessage: input.errorMessage,
+      });
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private scriptVersionKey(scriptId: string, version: string): string {
@@ -718,16 +966,33 @@ export class RunManager {
   }
 
   private onRunCrash(runId: string, deviceId: string, error: unknown): void {
+    void this.handleRunCrash(runId, deviceId, error);
+  }
+
+  private async handleRunCrash(runId: string, deviceId: string, error: unknown): Promise<void> {
     const message = error instanceof Error ? error.message : String(error);
     console.error(`[pilotlight] 任务 ${runId} 运行期异常终止: ${message}`);
-    if (this.isDeviceConnectionError(message)) {
+    const isConnErr = this.isDeviceConnectionError(message);
+    if (isConnErr) {
       this.opts.onDeviceConnectionError?.(deviceId, message);
     }
     try {
       const current = this.opts.runRepo.getRun(runId);
       if (!current || current.status === "running" || current.status === "queued") {
+        const adapter =
+          this.deviceScreens.get(deviceId)?.device ?? this.opts.gateway.getSlot(deviceId)?.adapter;
+        const hasFailureSnapshot =
+          !isConnErr && adapter
+            ? await this.captureFailureSnapshotIfNeeded({
+                runId,
+                deviceId,
+                device: adapter,
+                errorMessage: `运行期未捕获异常: ${message}`,
+              }).catch(() => false)
+            : false;
         this.opts.runRepo.finishRun(runId, "failed", {
           reason: `运行期未捕获异常: ${message}`,
+          ...(hasFailureSnapshot ? { hasFailureSnapshot: true } : {}),
         });
         this.opts.eventBus.emit("run:updated", {
           runId,
@@ -740,6 +1005,8 @@ export class RunManager {
         `[pilotlight] 任务 ${runId} 的失败终态落库失败: ${inner instanceof Error ? inner.message : String(inner)}`,
       );
     } finally {
+      this.abortPendingInterventionForRun(runId, "任务已结束");
+      this.runRecentActions.delete(runId);
       this.activeRuns.delete(runId);
       this.opts.onDeviceStateChange?.(deviceId);
       this.drainDeviceQueue(deviceId);
@@ -1293,12 +1560,26 @@ export class RunManager {
                 onStop: (reason) => input.control.stop(reason),
               }
             : undefined,
-          (evt) => this.opts.eventBus.emit("device:action", evt),
+          (evt) => {
+            this.recordRunAction(input.runId, evt);
+            this.opts.eventBus.emit("device:action", evt);
+          },
         ),
         store: this.opts.kvRepo
           ? new KvStoreHandle(this.opts.kvRepo, script.scriptId, runMode)
           : undefined,
         notify: new SessionNotifyHandle(input.session, runMode),
+        human: {
+          waitForHuman: (message, options) =>
+            this.requestHumanIntervention({
+              runId: input.runId,
+              deviceId: input.deviceId,
+              message,
+              options,
+              signal: input.control.signal,
+              trace: input.trace,
+            }),
+        },
         logger: new SessionLogHandle(input.session, {
           scriptId: script.scriptId,
           entryId: entryResolved.entry?.id ?? input.entryId,
@@ -1814,12 +2095,22 @@ export class RunManager {
                 : failedCount > 0
                   ? (errors[0] ?? "部分步骤执行失败")
                   : "队列执行完成";
+            const hasFailureSnapshot =
+              status === "failed" && !dryRun && !control.stoppedByUser && prebuiltSession
+                ? await this.captureFailureSnapshotIfNeeded({
+                    runId,
+                    deviceId: input.deviceId,
+                    device: prebuiltSession.device,
+                    errorMessage: reason,
+                  })
+                : false;
             this.opts.runRepo.finishRun(runId, status, {
               completedCount,
               failedCount,
               reason,
               errors,
               steps: initialLiveSteps,
+              ...(hasFailureSnapshot ? { hasFailureSnapshot: true } : {}),
             });
             this.opts.eventBus.emit("run:updated", {
               runId,
@@ -1832,6 +2123,8 @@ export class RunManager {
             if (prebuiltSession) {
               await this.finalizeDeviceAfterRun(input.deviceId, prebuiltSession.device, trace);
             }
+            this.abortPendingInterventionForRun(runId, "任务已结束");
+            this.runRecentActions.delete(runId);
             this.activeRuns.delete(runId);
             this.opts.onDeviceStateChange?.(input.deviceId);
             this.drainDeviceQueue(input.deviceId);
@@ -2009,12 +2302,22 @@ export class RunManager {
                 : errors.length > 0
                   ? "failed"
                   : "success";
+            const hasFailureSnapshot =
+              status === "failed" && !dryRun && !control.stoppedByUser && prebuiltSession
+                ? await this.captureFailureSnapshotIfNeeded({
+                    runId,
+                    deviceId: input.deviceId,
+                    device: prebuiltSession.device,
+                    errorMessage: errors[0] ?? (leaseLost ? "设备租约已丢失，任务中止" : undefined),
+                  })
+                : false;
             this.opts.runRepo.finishRun(runId, status, {
               claimedCount,
               checkedCount: targetIds.length,
               reason: leaseLost ? "设备租约已丢失，任务中止" : undefined,
               errors,
               steps: patrolLiveSteps,
+              ...(hasFailureSnapshot ? { hasFailureSnapshot: true } : {}),
             });
             this.opts.eventBus.emit("run:updated", {
               runId,
@@ -2027,6 +2330,8 @@ export class RunManager {
             if (prebuiltSession) {
               await this.finalizeDeviceAfterRun(input.deviceId, prebuiltSession.device, trace);
             }
+            this.abortPendingInterventionForRun(runId, "任务已结束");
+            this.runRecentActions.delete(runId);
             this.activeRuns.delete(runId);
             this.opts.onDeviceStateChange?.(input.deviceId);
             this.drainDeviceQueue(input.deviceId);
@@ -2183,6 +2488,15 @@ export class RunManager {
                 ts: Date.now(),
               });
             }
+            const hasFailureSnapshot =
+              status === "failed" && !dryRun && !stoppedByUser && session
+                ? await this.captureFailureSnapshotIfNeeded({
+                    runId,
+                    deviceId: input.deviceId,
+                    device: session.device,
+                    errorMessage: res.error ?? (leaseLost ? "设备租约已丢失，任务中止" : undefined),
+                  })
+                : false;
             this.opts.runRepo.finishRun(runId, status, {
               ok: res.ok,
               durationMs: res.durationMs,
@@ -2195,6 +2509,7 @@ export class RunManager {
                   ? control.reason || "用户停止执行"
                   : undefined,
               steps: [scriptStep],
+              ...(hasFailureSnapshot ? { hasFailureSnapshot: true } : {}),
             });
             this.opts.eventBus.emit("run:updated", {
               runId,
@@ -2207,6 +2522,8 @@ export class RunManager {
             if (session) {
               await this.finalizeDeviceAfterRun(input.deviceId, session.device, trace);
             }
+            this.abortPendingInterventionForRun(runId, "任务已结束");
+            this.runRecentActions.delete(runId);
             this.activeRuns.delete(runId);
             this.opts.onDeviceStateChange?.(input.deviceId);
             this.drainDeviceQueue(input.deviceId);

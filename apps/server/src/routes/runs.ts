@@ -71,11 +71,49 @@ export async function routeRunRequests(
     return true;
   }
 
+  const failureSnapshotImageMatch = /^\/api\/runs\/([^/]+)\/failure-snapshot\/image$/.exec(
+    pathname,
+  );
+  if (method === "GET" && failureSnapshotImageMatch?.[1]) {
+    const runId = safeDecodeURIComponent(failureSnapshotImageMatch[1]).trim();
+    const snap = ctx.runRepo.getFailureSnapshot(runId);
+    if (!snap) {
+      sendJson(res, 404, { error: "SNAPSHOT_NOT_FOUND", runId });
+      return true;
+    }
+    res.statusCode = 200;
+    applySecurityHeaders(res);
+    res.setHeader("Content-Type", snap.mime);
+    res.setHeader("Cache-Control", "private, max-age=3600");
+    res.end(Buffer.from(snap.image));
+    return true;
+  }
+
+  const failureSnapshotMatch = /^\/api\/runs\/([^/]+)\/failure-snapshot$/.exec(pathname);
+  if (method === "GET" && failureSnapshotMatch?.[1]) {
+    const runId = safeDecodeURIComponent(failureSnapshotMatch[1]).trim();
+    const meta = ctx.runRepo.getFailureSnapshotMeta(runId);
+    if (!meta) {
+      sendJson(res, 404, { error: "SNAPSHOT_NOT_FOUND", runId });
+      return true;
+    }
+    sendJson(res, 200, {
+      ...meta,
+      imageUrl: `/api/runs/${encodeURIComponent(meta.runId)}/failure-snapshot/image`,
+    });
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/runs/interventions") {
+    sendJson(res, 200, { items: ctx.runManager.listActiveInterventions() });
+    return true;
+  }
+
   const singleRunMatch = /^\/api\/runs\/([^/]+)$/.exec(pathname);
   if (
     method === "GET" &&
     singleRunMatch?.[1] &&
-    !["active", "queue", "start", "patrol", "script"].includes(singleRunMatch[1])
+    !["active", "queue", "start", "patrol", "script", "interventions"].includes(singleRunMatch[1])
   ) {
     const runId = safeDecodeURIComponent(singleRunMatch[1]).trim();
     const item = ctx.runRepo.getRun(runId);
@@ -174,6 +212,27 @@ export async function routeRunRequests(
       assertOptionalStringField(body.reason, "reason", 200),
     );
     sendJson(res, 200, result);
+    return true;
+  }
+
+  const humanResumeMatch = /^\/api\/runs\/([^/]+)\/human-resume$/.exec(pathname);
+  if (method === "POST" && humanResumeMatch?.[1]) {
+    const runId = safeDecodeURIComponent(humanResumeMatch[1]).trim();
+    const body = await readJsonBody<{ action?: string; note?: string }>(req).catch(
+      () => ({}) as { action?: string; note?: string },
+    );
+    const action = body.action === "abort" ? "abort" : "continue";
+    const note = assertOptionalStringField(body.note, "note", 300);
+    const result = ctx.runManager.resolveHumanIntervention(runId, action, note);
+    if (!result.ok) {
+      sendJson(res, 404, {
+        error: "INTERVENTION_NOT_FOUND",
+        message: "当前任务没有处于等待人工处理状态",
+        runId,
+      });
+      return true;
+    }
+    sendJson(res, 200, { ok: true, event: result.event });
     return true;
   }
 

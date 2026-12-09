@@ -690,6 +690,71 @@ for (let i = 0; i < 5; i++) {
 }`,
   },
   {
+    id: "runtime.waitForHuman",
+    category: "runtime",
+    title: "ctx.waitForHuman(message, options?) — 人机协作断点接管（验证码/弹窗人工处理）",
+    signature:
+      "ctx.waitForHuman(message: string, options?: { title?: string; timeoutMs?: number; notify?: boolean }) => Promise<{ resumed: boolean; action: 'continue' | 'abort' | 'timeout'; waitedMs: number; note?: string }>",
+    summary:
+      "遇到滑块验证码、风控弹窗或登录失效时暂停脚本，推送带设备投屏直达链接的通知并在投屏顶部浮出「人工处理中」横幅同时解锁操控；用户在控制台手动处理完点击「继续执行」后原地恢复。",
+    params: [
+      {
+        name: "message",
+        type: "string",
+        required: "必填",
+        desc: "展示给用户的操作提示（如“请完成滑块验证码后点击继续”）。",
+      },
+      {
+        name: "options.title",
+        type: "string",
+        required: "可选",
+        defaultVal: "'需要人工协助'",
+        desc: "横幅与通知标题。",
+      },
+      {
+        name: "options.timeoutMs",
+        type: "number",
+        required: "可选",
+        defaultVal: "300000 (5分钟)",
+        desc: "最长等待毫秒数（范围 5 秒 ~ 60 分钟）。",
+      },
+      {
+        name: "options.notify",
+        type: "boolean",
+        required: "可选",
+        defaultVal: "true",
+        desc: "是否通过通知渠道推送带直达链接的提醒。",
+      },
+    ],
+    returns: [
+      {
+        field: "resumed",
+        type: "boolean",
+        desc: "用户点击「继续执行」时为 true，中止或超时为 false。",
+      },
+      {
+        field: "action",
+        type: "'continue' | 'abort' | 'timeout'",
+        desc: "人工处理结果动作。",
+      },
+      {
+        field: "waitedMs",
+        type: "number",
+        desc: "实际等待耗时（毫秒）。",
+      },
+    ],
+    example: `const captcha = await ctx.screen.find({ textContains: "滑动验证" }, { source: "full" });
+if (captcha) {
+  const res = await ctx.waitForHuman("请完成滑块验证后点击继续", {
+    title: "遇到滑块验证码",
+    timeoutMs: 3 * 60 * 1000,
+  });
+  if (!res.resumed) {
+    return { status: "blocked", reason: res.note ?? "人工未完成处理" };
+  }
+}`,
+  },
+  {
     id: "runtime.store",
     category: "runtime",
     title: "ctx.store.{get, set, delete, list} — 持久化脚本 KV 存储（支持 TTL）",
