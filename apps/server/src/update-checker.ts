@@ -8,7 +8,7 @@ export const PROJECT_RELEASES_URL = `${PROJECT_REPO_URL}/releases`;
 export const PROJECT_ISSUES_URL = `${PROJECT_REPO_URL}/issues`;
 export const PROJECT_LICENSE = "Apache-2.0";
 
-const GITHUB_LATEST_RELEASE_API = `https://api.github.com/repos/${PROJECT_REPO}/releases/latest`;
+const GITHUB_RELEASES_API = `https://api.github.com/repos/${PROJECT_REPO}/releases?per_page=20`;
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const FORCE_COOLDOWN_OK_MS = 60 * 1000; // 60 seconds after successful fetch
 const FORCE_COOLDOWN_ERR_MS = 5 * 1000; // 5 seconds after failed fetch
@@ -117,7 +117,7 @@ export function compareSemver(a: string, b: string): number {
   const pa = parseSemver(a);
   const pb = parseSemver(b);
   if (!pa || !pb) {
-    return a.trim().replace(/^v/i, "").localeCompare(b.trim().replace(/^v/i, ""));
+    return 0;
   }
   if (pa.major !== pb.major) return pa.major - pb.major;
   if (pa.minor !== pb.minor) return pa.minor - pb.minor;
@@ -150,12 +150,14 @@ export function compareSemver(a: string, b: string): number {
   return 0;
 }
 
-interface GitHubLatestRelease {
+interface GitHubReleaseItem {
   tag_name?: string;
   name?: string;
   body?: string;
   html_url?: string;
   published_at?: string;
+  draft?: boolean;
+  prerelease?: boolean;
 }
 
 let cachedResult: UpdateCheckPayload | null = null;
@@ -219,7 +221,7 @@ export async function checkForUpdates(opts?: { force?: boolean }): Promise<Updat
     const checkedAt = Date.now();
     const base = buildBasePayload(checkedAt);
     try {
-      const res = await fetch(GITHUB_LATEST_RELEASE_API, {
+      const res = await fetch(GITHUB_RELEASES_API, {
         headers: {
           Accept: "application/vnd.github+json",
           "User-Agent": `Pilotlight/${base.currentVersion}`,
@@ -260,13 +262,41 @@ export async function checkForUpdates(opts?: { force?: boolean }): Promise<Updat
         return result;
       }
 
-      const data = (await res.json()) as GitHubLatestRelease;
+      const releases = (await res.json()) as GitHubReleaseItem[];
+      // Only consider stable main-app SemVer tags (e.g. v0.2.1), ignoring tooling-v* / assets-v* tags
+      const data = Array.isArray(releases)
+        ? releases.find(
+            (item) =>
+              !item.draft &&
+              !item.prerelease &&
+              typeof item.tag_name === "string" &&
+              parseSemver(item.tag_name) !== null,
+          )
+        : undefined;
+
+      if (!data) {
+        const result: UpdateCheckPayload = {
+          ...base,
+          latestVersion: null,
+          hasUpdate: false,
+          status: "no_release",
+          releaseUrl: PROJECT_RELEASES_URL,
+          releaseName: null,
+          releaseNotes: null,
+          publishedAt: null,
+          cached: false,
+        };
+        cachedResult = result;
+        return result;
+      }
+
       const rawTag = typeof data.tag_name === "string" ? data.tag_name.trim() : "";
       const latestVersion = rawTag ? rawTag.replace(/^v/i, "") : null;
       const hasUpdate = Boolean(
         latestVersion && compareSemver(latestVersion, base.currentVersion) > 0,
       );
-      const rawNotes = typeof data.body === "string" ? data.body.trim() : "";
+      const rawNotes =
+        typeof data.body === "string" ? data.body.replace(/<!--[\s\S]*?-->/g, "").trim() : "";
       const releaseNotes = rawNotes
         ? rawNotes.length > MAX_RELEASE_NOTES_CHARS
           ? `${rawNotes.slice(0, MAX_RELEASE_NOTES_CHARS).trimEnd()}\n…`

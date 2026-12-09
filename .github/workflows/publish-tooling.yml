@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v4
@@ -63,6 +65,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          node scripts/generate-release-notes.mjs --scope tooling --tag "${GITHUB_REF_NAME}" --out /tmp/release-notes.md
           gh release create "${GITHUB_REF_NAME}" \
             --title "@pilotlight-dev/script-toolchain v${{ steps.version.outputs.version }}" \
-            --generate-notes
+            --latest=false \
+            --notes-file /tmp/release-notes.md
