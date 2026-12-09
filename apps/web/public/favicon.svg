@@ -1,13 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Pilotlight">
   <defs>
     <linearGradient id="pl-bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d1a26"/><stop offset="1" stop-color="#0f0d14"/></linearGradient>
-    <linearGradient id="pl-fl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd37a"/><stop offset="0.55" stop-color="#ff9a3c"/><stop offset="1" stop-color="#f2622a"/></linearGradient>
-    <radialGradient id="pl-glow" cx="0.5" cy="0.62" r="0.45"><stop offset="0" stop-color="#ff9a3c" stop-opacity="0.35"/><stop offset="1" stop-color="#ff9a3c" stop-opacity="0"/></radialGradient>
+    <linearGradient id="pl-accent" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd37a"/><stop offset="0.52" stop-color="#ff9a3c"/><stop offset="1" stop-color="#f2622a"/></linearGradient>
+    <radialGradient id="pl-glow" cx="0.54" cy="0.48" r="0.5"><stop offset="0" stop-color="#ff9a3c" stop-opacity="0.34"/><stop offset="1" stop-color="#ff9a3c" stop-opacity="0"/></radialGradient>
   </defs>
   <rect width="64" height="64" rx="15" fill="url(#pl-bg)"/>
   <rect width="64" height="64" rx="15" fill="url(#pl-glow)"/>
-  <rect x="17" y="8" width="30" height="48" rx="8" fill="none" stroke="#f3ebe0" stroke-width="3.2"/>
-  <rect x="27.5" y="12.2" width="9" height="2.2" rx="1.1" fill="#f3ebe0" opacity="0.7"/>
-  <path d="M32 22c0 0 9.2 7.6 9.2 16.2 0 5.2-4 8.8-9.2 8.8s-9.2-3.6-9.2-8.8c0-3.8 2.4-6.4 4-8 .5 2.6 2 3.8 3.2 3.8-.6-4.4.4-8.6 2-12z" fill="url(#pl-fl)"/>
-  <circle cx="32" cy="40.2" r="2.7" fill="#fff4d6"/>
+  <rect x="10.5" y="14" width="25" height="39" rx="6.5" fill="#1c1826" stroke="#666068" stroke-width="2.2"/>
+  <circle cx="17.5" cy="27" r="2" fill="#ffd37a" fill-opacity="0.75"/>
+  <rect x="20.5" y="9.5" width="28" height="44.5" rx="7" fill="#252033" stroke="#c8c0ba" stroke-width="2.4"/>
+  <circle cx="37.5" cy="25" r="8.5" fill="none" stroke="#ff9a3c" stroke-opacity="0.38" stroke-width="1.8"/>
+  <circle cx="37.5" cy="25" r="4.8" fill="none" stroke="#ffd37a" stroke-opacity="0.8" stroke-width="1.8"/>
+  <circle cx="28.5" cy="43.5" r="2.6" fill="#c8c0ba"/>
+  <path d="M28.5 43.5 Q29.5 31.5 37.5 25" fill="none" stroke="url(#pl-accent)" stroke-width="3.2" stroke-linecap="round"/>
+  <circle cx="37.5" cy="25" r="2.7" fill="url(#pl-accent)"/>
+  <path d="M39.8 26.5 L53.5 31.5 L47.2 34.4 L44.8 40.6 Z" fill="#fff4d6" stroke="#15121d" stroke-width="1.5" stroke-linejoin="round"/>
 </svg>
