@@ -93,6 +93,12 @@ export class ScrcpyPolicyController {
     return this.evaluate();
   }
 
+  /** 底层流意外崩溃时同步重置 connected 状态，避免策略层误判仍在线而不再触发重连。 */
+  notifyDisconnected(): void {
+    this.connected = false;
+    this.releaseAt = 0;
+  }
+
   evaluate(nowMs = this.nowFn()): ScrcpyPolicySnapshot {
     if (!this.supported()) {
       return this.applyDecision(false, "仅 Android 设备支持 Scrcpy 投屏", [], undefined, nowMs);

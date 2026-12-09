@@ -27,6 +27,9 @@ export class SseEventHub {
       eventBus.on("device:updated", (payload) => {
         this.broadcast("device:updated", payload, payload.deviceId, payload.activeRunId);
       }),
+      eventBus.on("device:action", (payload) => {
+        this.broadcast("device:action", payload, payload.deviceId, payload.runId);
+      }),
     );
 
     this.heartbeatTimer = setInterval(() => {
@@ -83,6 +86,9 @@ export class SseEventHub {
   }
 
   private broadcast(eventName: string, payload: unknown, deviceId?: string, runId?: string): void {
+    if (this.clients.size === 0) {
+      return;
+    }
     const line = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
     for (const client of this.clients) {
       if (client.res.writableEnded || client.res.destroyed) {

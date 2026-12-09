@@ -161,6 +161,7 @@ const SCRCPY_RULES = {
   maxFps: (v: unknown, p: string) => assertInt(v, p, 0, 240),
   videoBitRate: (v: unknown, p: string) => assertInt(v, p, 1, 100_000_000),
   iFrameInterval: (v: unknown, p: string) => assertInt(v, p, 0, 60),
+  videoCodec: (v: unknown, p: string) => assertEnum(v, p, ["auto", "h264", "h265"]),
   clipboardSync: (v: unknown, p: string) => assertBoolean(v, p),
   turnScreenOffOnConnect: (v: unknown, p: string) => assertBoolean(v, p),
   powerOffOnClose: (v: unknown, p: string) => assertBoolean(v, p),

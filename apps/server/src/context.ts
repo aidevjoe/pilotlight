@@ -345,6 +345,7 @@ export function createControlPlaneContext(options: {
         maxFps: scrcpyCfg.maxFps,
         videoBitRate: scrcpyCfg.videoBitRate,
         iFrameInterval: scrcpyCfg.iFrameInterval,
+        videoCodec: scrcpyCfg.videoCodec ?? "auto",
         powerOffOnClose: scrcpyCfg.powerOffOnClose,
       };
     });
@@ -381,6 +382,7 @@ export function createControlPlaneContext(options: {
         reportDeviceConnectionOk(deviceId);
       },
       onStreamError: (deviceId, message) => {
+        policies.get(deviceId)?.notifyDisconnected();
         reportDeviceConnectionError(deviceId, message);
       },
     },
@@ -543,10 +545,11 @@ export function createControlPlaneContext(options: {
         prev.scrcpy.maxFps !== next.scrcpy.maxFps ||
         prev.scrcpy.videoBitRate !== next.scrcpy.videoBitRate ||
         prev.scrcpy.iFrameInterval !== next.scrcpy.iFrameInterval ||
+        (prev.scrcpy.videoCodec ?? "auto") !== (next.scrcpy.videoCodec ?? "auto") ||
         prev.scrcpy.powerOffOnClose !== next.scrcpy.powerOffOnClose;
       if (streamSettingChanged) {
         for (const devId of scrcpyHub.listRunningDeviceIds()) {
-          await scrcpyHub.restartDeviceStream(devId);
+          await scrcpyHub.restartDeviceStream(devId, { resetFallback: true });
         }
       }
     },

@@ -1,4 +1,5 @@
 import type {
+  DeviceActionEvent,
   DeviceAdapter,
   NotificationSeverity,
   ScreenReaderContract,
@@ -103,6 +104,7 @@ export class SessionDeviceHandle implements DeviceHandle {
   private lastScreenFingerprint = "";
   private staleSinceAt = 0;
   private watchdogTriggered = false;
+  private cachedDisplaySize?: { width: number; height: number; fetchedAt: number };
 
   constructor(
     private readonly session: AutomationSession,
@@ -112,7 +114,47 @@ export class SessionDeviceHandle implements DeviceHandle {
     private readonly ensureUnlocked?: EnsureUnlockedCallback,
     private readonly clipboardSetter?: (text: string) => Promise<void>,
     private readonly watchdog?: ScreenWatchdogOptions,
+    private readonly onAction?: (event: DeviceActionEvent) => void,
   ) {}
+
+  private async resolveDisplaySizeForOverlay(): Promise<{ width: number; height: number } | null> {
+    const now = Date.now();
+    if (this.cachedDisplaySize && now - this.cachedDisplaySize.fetchedAt < 30_000) {
+      return { width: this.cachedDisplaySize.width, height: this.cachedDisplaySize.height };
+    }
+    try {
+      const size = await this.device.getDisplaySize();
+      if (size.width > 0 && size.height > 0) {
+        this.cachedDisplaySize = { width: size.width, height: size.height, fetchedAt: now };
+        return size;
+      }
+    } catch {
+      // 忽略分辨率查询失败
+    }
+    return this.cachedDisplaySize
+      ? { width: this.cachedDisplaySize.width, height: this.cachedDisplaySize.height }
+      : null;
+  }
+
+  private clampNorm(val: number): number {
+    return Math.max(0, Math.min(1, Number(val.toFixed(4))));
+  }
+
+  private emitAction(partial: Omit<DeviceActionEvent, "deviceId" | "runId" | "ts">): void {
+    if (!this.onAction) {
+      return;
+    }
+    try {
+      this.onAction({
+        deviceId: this.device.deviceId,
+        runId: this.session.runId,
+        ts: Date.now(),
+        ...partial,
+      });
+    } catch {
+      // 遥测上报异常不得影响脚本执行
+    }
+  }
 
   private checkWatchdog(obs: { nodes: readonly TextNode[] }): void {
     const wd = this.watchdog;
@@ -185,6 +227,16 @@ export class SessionDeviceHandle implements DeviceHandle {
   }
 
   async click(x: number, y: number): Promise<void> {
+    if (this.onAction) {
+      const size = await this.resolveDisplaySizeForOverlay();
+      if (size) {
+        this.emitAction({
+          kind: "click",
+          nx: this.clampNorm(x / size.width),
+          ny: this.clampNorm(y / size.height),
+        });
+      }
+    }
     await this.runWithAutoUnlock(() => this.session.click(x, y));
   }
 
@@ -196,6 +248,19 @@ export class SessionDeviceHandle implements DeviceHandle {
     durationSec = 0.5,
     mode: "drag" | "fling" = "fling",
   ): Promise<void> {
+    if (this.onAction) {
+      const size = await this.resolveDisplaySizeForOverlay();
+      if (size) {
+        this.emitAction({
+          kind: "swipe",
+          nx: this.clampNorm(x1 / size.width),
+          ny: this.clampNorm(y1 / size.height),
+          nx2: this.clampNorm(x2 / size.width),
+          ny2: this.clampNorm(y2 / size.height),
+          durationMs: Math.max(120, Math.round(durationSec * 1000)),
+        });
+      }
+    }
     await this.runWithAutoUnlock(() => this.session.swipe(x1, y1, x2, y2, durationSec, mode));
   }
 
@@ -204,6 +269,19 @@ export class SessionDeviceHandle implements DeviceHandle {
     durationSec = 0.5,
     mode: "drag" | "fling" = "fling",
   ): Promise<void> {
+    if (this.onAction && points.length >= 2) {
+      const size = await this.resolveDisplaySizeForOverlay();
+      if (size) {
+        this.emitAction({
+          kind: "swipe_points",
+          points: points.map(([px, py]) => [
+            this.clampNorm(px / size.width),
+            this.clampNorm(py / size.height),
+          ]),
+          durationMs: Math.max(120, Math.round(durationSec * 1000)),
+        });
+      }
+    }
     if (this.session.dryRun) {
       return;
     }
@@ -214,10 +292,12 @@ export class SessionDeviceHandle implements DeviceHandle {
   }
 
   async back(): Promise<void> {
+    this.emitAction({ kind: "back", label: "返回" });
     await this.runWithAutoUnlock(() => this.session.back());
   }
 
   async pressKey(key: DeviceKey): Promise<void> {
+    this.emitAction({ kind: "key", label: `按键 ${key}` });
     if (this.session.dryRun) {
       return;
     }
@@ -228,6 +308,7 @@ export class SessionDeviceHandle implements DeviceHandle {
   }
 
   async home(): Promise<void> {
+    this.emitAction({ kind: "home", label: "主页" });
     if (this.session.dryRun) {
       return;
     }
@@ -253,6 +334,8 @@ export class SessionDeviceHandle implements DeviceHandle {
   }
 
   async startApp(packageName: string, url?: string): Promise<void> {
+    const shortPkg = packageName.split(".").pop() || packageName;
+    this.emitAction({ kind: "start_app", label: `启动 ${shortPkg}` });
     await this.runWithAutoUnlock(() =>
       url ? this.session.startUrl(url, packageName) : this.session.startApp(packageName),
     );
@@ -310,6 +393,8 @@ export class SessionDeviceHandle implements DeviceHandle {
   }
 
   async inputText(text: string): Promise<void> {
+    const preview = text.length > 14 ? `${text.slice(0, 14)}…` : text;
+    this.emitAction({ kind: "input_text", label: `输入「${preview}」` });
     await this.runWithAutoUnlock(() => this.session.inputText(text));
   }
 
@@ -425,6 +510,9 @@ export class SessionDeviceHandle implements DeviceHandle {
         ...(options?.minScore !== undefined ? { minScore: options.minScore } : {}),
         signal: this.session.signal,
       });
+      if (obs.width > 0 && obs.height > 0) {
+        this.cachedDisplaySize = { width: obs.width, height: obs.height, fetchedAt: Date.now() };
+      }
       this.session.trace.recordScreenEvidence?.(obs);
       this.checkWatchdog(obs);
       return {

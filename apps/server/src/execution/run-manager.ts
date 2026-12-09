@@ -1293,6 +1293,7 @@ export class RunManager {
                 onStop: (reason) => input.control.stop(reason),
               }
             : undefined,
+          (evt) => this.opts.eventBus.emit("device:action", evt),
         ),
         store: this.opts.kvRepo
           ? new KvStoreHandle(this.opts.kvRepo, script.scriptId, runMode)

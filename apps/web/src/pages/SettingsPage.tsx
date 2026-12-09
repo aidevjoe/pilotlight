@@ -47,6 +47,7 @@ const SCRCPY_PRESETS = {
   smooth: { maxSize: 720, maxFps: 15, videoBitRate: 1_000_000, iFrameInterval: 4 },
   balanced: { maxSize: 960, maxFps: 24, videoBitRate: 2_000_000, iFrameInterval: 4 },
   sharp: { maxSize: 1280, maxFps: 30, videoBitRate: 4_000_000, iFrameInterval: 2 },
+  ultra: { maxSize: 1080, maxFps: 60, videoBitRate: 4_000_000, iFrameInterval: 2 },
 } as const;
 
 type QualityPresetKey = keyof typeof SCRCPY_PRESETS | "custom";
@@ -170,6 +171,8 @@ export function SettingsPage({
     setFloatingMonitorEnabled,
     autoOpenMonitor,
     setAutoOpenMonitor,
+    showScriptOverlay,
+    setShowScriptOverlay,
     authState,
     refreshAuthState,
     logout,
@@ -524,6 +527,18 @@ export function SettingsPage({
                         />
                       }
                     />
+                    <SettingRow
+                      title="投屏画面显示脚本手势轨迹"
+                      description="脚本运行期间在投屏画面上实时叠加点击波纹、滑动轨迹与按键提示，与人工操作视觉区分"
+                      badge={<Badge tone="neutral">即时生效</Badge>}
+                      control={
+                        <ToggleSwitch
+                          ariaLabel="投屏画面显示脚本手势轨迹"
+                          checked={showScriptOverlay}
+                          onChange={setShowScriptOverlay}
+                        />
+                      }
+                    />
                     {config && (
                       <SettingRow
                         title="右下角迷你进度浮窗"
@@ -629,8 +644,31 @@ export function SettingsPage({
                           <option value="smooth">流畅省电 (720p · 15fps)</option>
                           <option value="balanced">均衡推荐 (960p · 24fps)</option>
                           <option value="sharp">高清优先 (1280p · 30fps)</option>
+                          <option value="ultra">高刷丝滑 (1080p · 60fps)</option>
                           <option value="custom">自定义参数</option>
                         </select>
+                      }
+                    />
+                    <SettingRow
+                      title="视频编码"
+                      description="自动模式会优先使用 H.265 (HEVC) 省带宽提画质，浏览器或手机不支持时自动无缝回退 H.264"
+                      stackOnMobile
+                      control={
+                        <SegmentedControl<"auto" | "h264" | "h265">
+                          ariaLabel="Android 视频编码"
+                          value={config.scrcpy.videoCodec ?? "auto"}
+                          onChange={(videoCodec) =>
+                            setConfig({
+                              ...config,
+                              scrcpy: { ...config.scrcpy, videoCodec },
+                            })
+                          }
+                          options={[
+                            { value: "auto", label: "自动（推荐）" },
+                            { value: "h264", label: "H.264" },
+                            { value: "h265", label: "H.265" },
+                          ]}
+                        />
                       }
                     />
                     {qualityPreset === "custom" && (

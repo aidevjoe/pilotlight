@@ -12,11 +12,19 @@ export const FRAME_TYPE_CONFIG = 0;
 export const FRAME_TYPE_KEY = 1;
 export const FRAME_TYPE_DELTA = 2;
 
+const CTRL_BIN_TOUCH = 0x01;
+const CTRL_BIN_SCROLL = 0x02;
+const CODEC_H265 = 0x68323635;
+
 const MAX_SUBSCRIBER_BUFFERED_BYTES = 512 * 1024;
+const MAX_GOP_CACHE_BYTES = 1_536 * 1024;
+const MAX_GOP_CACHE_FRAMES = 120;
 const PING_INTERVAL_MS = 25_000;
 const FRAME_STALL_MS = 10_000;
 const RESET_VIDEO_COOLDOWN_MS = 8_000;
+const BACKPRESSURE_RESET_COOLDOWN_MS = 3_000;
 const UNLOCK_RETRY_COOLDOWN_MS = 60_000;
+const AUTO_RECONNECT_DELAYS_MS = [1_500, 3_000, 6_000, 10_000] as const;
 
 function rejectUpgrade(socket: Duplex, status: number, reason: string): void {
   if (socket.writable) {
@@ -52,9 +60,19 @@ export interface StreamableScrcpyClient {
   stop(): Promise<void>;
   injectTouch(action: number, pointerId: bigint, x: number, y: number): Promise<void>;
   injectScroll(x: number, y: number, hscroll: number, vscroll: number): Promise<void>;
-  injectKeycode(action: number, keycode: number): Promise<void>;
+  injectKeycode(
+    action: number,
+    keycode: number,
+    options?: { repeat?: number; metastate?: number },
+  ): Promise<void>;
   pressBack(): Promise<void>;
   pressHome(): Promise<void>;
+  pressAppSwitch?(): Promise<void>;
+  pressVolumeUp?(): Promise<void>;
+  pressVolumeDown?(): Promise<void>;
+  expandNotifications?(): Promise<void>;
+  collapsePanels?(): Promise<void>;
+  rotateDevice?(): Promise<void>;
   pressWakeup(): Promise<void>;
   swipeUp?(): Promise<void>;
   setDisplayPower(on: boolean): Promise<void>;
@@ -66,30 +84,40 @@ export interface StreamableScrcpyClient {
 export type ScrcpyClientFactory = (
   deviceId: string,
   callbacks: ScrcpyClientCallbacks,
+  overrides?: { videoCodec?: "h264" | "h265" },
 ) => StreamableScrcpyClient;
 
 interface SubscriberState {
   ws: WebSocket;
   alive: boolean;
   needKeyFrame: boolean;
+  supportsHevc: boolean;
 }
 
 export class DeviceStreamChannel {
   private client?: StreamableScrcpyClient;
   private startPromise?: Promise<void>;
   private lastConfigFrame?: Uint8Array;
+  private lastGopFrames: Buffer[] = [];
+  private gopCacheBytes = 0;
+  private gopCacheValid = false;
   private width = 0;
   private height = 0;
+  private videoCodec: "h264" | "h265" = "h264";
+  private hevcFallbackToH264 = false;
   private firstFrameHandled = false;
   private restarting = false;
   private lastFrameAt = 0;
   private lastStallResetAt = 0;
   private lastClientResetAt = 0;
+  private lastBackpressureResetAt = 0;
   private lastPowerCheckAt = 0;
   private manualOnUntil = 0;
   private unlockBlockedUntil = 0;
   private lastScreenOn: boolean | null = null;
   private guardTimer?: NodeJS.Timeout;
+  private reconnectTimer?: NodeJS.Timeout;
+  private reconnectAttempts = 0;
   private guardTicking = false;
   private screenSummary: ScrcpyScreenStateSummary;
   private readonly subscribers = new Set<SubscriberState>();
@@ -234,8 +262,17 @@ export class DeviceStreamChannel {
       }
 
       const cfg = this.guardOptions.getScrcpyConfig?.();
-      const intervalMs = Math.max(1_000, (cfg?.screenGuardInterval ?? 5) * 1_000);
-      if (now - this.lastPowerCheckAt < intervalMs) {
+      const baseIntervalMs = Math.max(1_000, (cfg?.screenGuardInterval ?? 5) * 1_000);
+      // 投屏帧流持续顺畅且物理屏已知熄灭未锁屏时，降低 dumpsys 轮询频率以减少无线 ADB 抖动
+      const streamHealthyAndOff =
+        this.lastScreenOn === false &&
+        this.screenSummary.locked === false &&
+        this.lastFrameAt > 0 &&
+        now - this.lastFrameAt < 5_000;
+      const effectiveIntervalMs = streamHealthyAndOff
+        ? Math.max(baseIntervalMs, 15_000)
+        : baseIntervalMs;
+      if (now - this.lastPowerCheckAt < effectiveIntervalMs) {
         return;
       }
       this.lastPowerCheckAt = now;
@@ -331,11 +368,31 @@ export class DeviceStreamChannel {
     }
   }
 
-  addSubscriber(ws: WebSocket): void {
+  private resolveEffectiveCodec(): "h264" | "h265" {
+    const pref = this.guardOptions.getScrcpyConfig?.().videoCodec ?? "auto";
+    if (pref === "h264") {
+      return "h264";
+    }
+    if (pref === "h265") {
+      return "h265";
+    }
+    if (this.hevcFallbackToH264) {
+      return "h264";
+    }
+    for (const sub of this.subscribers) {
+      if (!sub.supportsHevc) {
+        return "h264";
+      }
+    }
+    return "h265";
+  }
+
+  addSubscriber(ws: WebSocket, options?: { supportsHevc?: boolean }): void {
     const sub: SubscriberState = {
       ws,
       alive: true,
       needKeyFrame: true,
+      supportsHevc: options?.supportsHevc ?? false,
     };
     this.subscribers.add(sub);
     this.onViewerCountChange?.(this.deviceId, this.subscribers.size);
@@ -347,6 +404,7 @@ export class DeviceStreamChannel {
     ws.on("message", (raw, isBinary) => {
       sub.alive = true;
       if (isBinary) {
+        void this.handleBinaryControlMessage(sub, raw);
         return;
       }
       const text = typeof raw === "string" ? raw : Buffer.from(raw as Buffer).toString("utf8");
@@ -358,12 +416,18 @@ export class DeviceStreamChannel {
       this.onViewerCountChange?.(this.deviceId, this.subscribers.size);
     });
 
-    // 先告知当前已知尺寸与连接状态，立即发送物理屏看护状态，并补发缓存 SPS/PPS config 帧
+    const pref = this.guardOptions.getScrcpyConfig?.().videoCodec ?? "auto";
+    if (!this.client?.running) {
+      this.videoCodec = this.resolveEffectiveCodec();
+    }
+
+    // 先告知当前已知尺寸、编码格式与连接状态，立即发送物理屏看护状态，并补发缓存 SPS/PPS config 帧
     this.sendText(sub.ws, {
       type: "hello",
       deviceId: this.deviceId,
       width: this.width,
       height: this.height,
+      codec: this.videoCodec,
       running: this.isRunning,
     });
     this.sendText(sub.ws, {
@@ -371,12 +435,34 @@ export class DeviceStreamChannel {
       ...this.getScreenSummary(),
     });
 
-    if (this.lastConfigFrame) {
-      sub.ws.send(this.lastConfigFrame, { binary: true });
-    }
     if (this.client?.running) {
-      void this.client.resetVideo().catch(() => {});
+      // 自动模式下若当前正在推 H.265，而新加入的浏览器不支持 HEVC，则无缝重启降级为 H.264
+      if (pref === "auto" && this.videoCodec === "h265" && !sub.supportsHevc) {
+        void this.restart().catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.error(`[scrcpy:${this.deviceId}] 自动降级 H.264 重启失败: ${msg}`);
+        });
+        return;
+      }
+      if (this.lastConfigFrame) {
+        sub.ws.send(this.lastConfigFrame, { binary: true });
+      }
+      // 优先重放最近完整 GOP（关键帧 + 后续 delta），实现 0ms 秒出画面且不打断手机编码器
+      if (this.gopCacheValid && this.lastGopFrames.length > 0) {
+        for (const frame of this.lastGopFrames) {
+          if (sub.ws.readyState !== 1) {
+            break;
+          }
+          sub.ws.send(frame, { binary: true });
+        }
+        sub.needKeyFrame = false;
+      } else {
+        void this.client.resetVideo().catch(() => {});
+      }
     } else {
+      if (this.lastConfigFrame) {
+        sub.ws.send(this.lastConfigFrame, { binary: true });
+      }
       void this.ensureStarted().catch((error) => {
         const message = error instanceof Error ? error.message : String(error);
         console.error(`[scrcpy:${this.deviceId}] 启动失败: ${message}`);
@@ -388,16 +474,60 @@ export class DeviceStreamChannel {
     }
   }
 
-  async ensureStarted(): Promise<void> {
-    if (this.client?.running) {
+  private clearGopCache(): void {
+    this.lastGopFrames = [];
+    this.gopCacheBytes = 0;
+    this.gopCacheValid = false;
+  }
+
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = undefined;
+    }
+  }
+
+  private scheduleAutoReconnect(): void {
+    if (
+      this.restarting ||
+      this.reconnectTimer ||
+      this.subscribers.size === 0 ||
+      this.reconnectAttempts >= AUTO_RECONNECT_DELAYS_MS.length
+    ) {
       return;
     }
-    if (this.startPromise) {
-      return await this.startPromise;
-    }
+    const delayMs =
+      AUTO_RECONNECT_DELAYS_MS[this.reconnectAttempts] ??
+      AUTO_RECONNECT_DELAYS_MS[AUTO_RECONNECT_DELAYS_MS.length - 1] ??
+      10_000;
+    this.reconnectAttempts += 1;
+    this.broadcastText({
+      type: "stream_error",
+      message: `投屏流异常中断，${Math.round(delayMs / 1000)}s 后自动重连（第 ${this.reconnectAttempts} 次）`,
+    });
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = undefined;
+      if (this.subscribers.size === 0 || this.client?.running) {
+        return;
+      }
+      for (const sub of this.subscribers) {
+        sub.needKeyFrame = true;
+      }
+      void this.ensureStarted().catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error(`[scrcpy:${this.deviceId}] 自动重连失败: ${msg}`);
+        this.scheduleAutoReconnect();
+      });
+    }, delayMs);
+    this.reconnectTimer.unref();
+  }
 
-    this.startPromise = (async () => {
-      const client = this.clientFactory(this.deviceId, {
+  private async startWithCodec(codec: "h264" | "h265"): Promise<void> {
+    this.videoCodec = codec;
+    this.broadcastText({ type: "video_codec", codec });
+    const client = this.clientFactory(
+      this.deviceId,
+      {
         onVideo: (packet) => this.broadcastVideo(packet),
         onDeviceMessage: (msg) => this.broadcastDeviceMessage(msg),
         onError: (err) => {
@@ -405,26 +535,67 @@ export class DeviceStreamChannel {
           if (this.client === client && !this.restarting) {
             this.client = undefined;
             this.lastConfigFrame = undefined;
+            this.clearGopCache();
             this.stopGuardLoop();
             this.guardOptions.onStreamError?.(this.deviceId, err.message);
-            this.broadcastText({
-              type: "stream_error",
-              message: err.message,
-            });
+            if (this.subscribers.size > 0) {
+              this.scheduleAutoReconnect();
+            } else {
+              this.broadcastText({
+                type: "stream_error",
+                message: err.message,
+              });
+            }
           }
         },
-      });
-      this.client = client;
-      this.firstFrameHandled = false;
-      this.lastFrameAt = Date.now();
+      },
+      { videoCodec: codec },
+    );
+    this.client = client;
+    this.firstFrameHandled = false;
+    this.clearGopCache();
+    this.lastFrameAt = Date.now();
+    await client.start();
+  }
+
+  async ensureStarted(): Promise<void> {
+    if (this.client?.running) {
+      return;
+    }
+    if (this.startPromise) {
+      return await this.startPromise;
+    }
+    this.clearReconnectTimer();
+
+    this.startPromise = (async () => {
+      const pref = this.guardOptions.getScrcpyConfig?.().videoCodec ?? "auto";
+      const codec = this.resolveEffectiveCodec();
       try {
-        await client.start();
+        try {
+          await this.startWithCodec(codec);
+        } catch (firstError) {
+          if (pref === "auto" && codec === "h265") {
+            const firstMsg = firstError instanceof Error ? firstError.message : String(firstError);
+            console.warn(
+              `[scrcpy:${this.deviceId}] H.265 编码启动失败，自动回退 H.264: ${firstMsg}`,
+            );
+            this.hevcFallbackToH264 = true;
+            this.client = undefined;
+            this.lastConfigFrame = undefined;
+            this.clearGopCache();
+            await this.startWithCodec("h264");
+          } else {
+            throw firstError;
+          }
+        }
+        this.reconnectAttempts = 0;
         this.startGuardLoop();
         this.guardOptions.onStreamReady?.(this.deviceId);
         this.broadcastText({ type: "stream_ready", deviceId: this.deviceId });
       } catch (error) {
         this.client = undefined;
         this.lastConfigFrame = undefined;
+        this.clearGopCache();
         this.stopGuardLoop();
         const message = error instanceof Error ? error.message : String(error);
         this.guardOptions.onStreamError?.(this.deviceId, message);
@@ -438,12 +609,15 @@ export class DeviceStreamChannel {
   }
 
   async stop(): Promise<void> {
+    this.clearReconnectTimer();
     this.stopGuardLoop();
     const client = this.client;
     this.client = undefined;
     this.lastConfigFrame = undefined;
+    this.clearGopCache();
     this.firstFrameHandled = false;
     this.manualOnUntil = 0;
+    this.reconnectAttempts = 0;
     if (client) {
       await client.stop().catch(() => {});
     }
@@ -453,7 +627,10 @@ export class DeviceStreamChannel {
   }
 
   /** 热更新画质或断开锁屏配置时重连投屏流，保留当前浏览器订阅者不断开 WS。 */
-  async restart(): Promise<void> {
+  async restart(options?: { resetFallback?: boolean }): Promise<void> {
+    if (options?.resetFallback) {
+      this.hevcFallbackToH264 = false;
+    }
     if (!this.client && !this.startPromise) {
       return;
     }
@@ -500,6 +677,14 @@ export class DeviceStreamChannel {
   }
 
   private broadcastVideo(packet: VideoPacket): void {
+    if (packet.codec !== undefined) {
+      const detectedCodec: "h264" | "h265" = packet.codec === CODEC_H265 ? "h265" : "h264";
+      if (detectedCodec !== this.videoCodec) {
+        this.videoCodec = detectedCodec;
+        this.broadcastText({ type: "video_codec", codec: this.videoCodec });
+      }
+    }
+
     if (
       packet.width > 0 &&
       packet.height > 0 &&
@@ -520,22 +705,56 @@ export class DeviceStreamChannel {
         ? FRAME_TYPE_KEY
         : FRAME_TYPE_DELTA;
 
-    const framed = Buffer.allocUnsafe(1 + packet.payload.byteLength);
-    framed.writeUInt8(frameType, 0);
-    framed.set(packet.payload, 1);
+    // 复用协议层预装帧的 [frameType, ...payload] 零拷贝缓冲；单测或自定义 mock 未提供 framed 时回退装帧
+    let framed: Buffer;
+    if (packet.framed && packet.framed.byteLength === 1 + packet.payload.byteLength) {
+      framed = Buffer.from(
+        packet.framed.buffer,
+        packet.framed.byteOffset,
+        packet.framed.byteLength,
+      );
+    } else {
+      framed = Buffer.allocUnsafe(1 + packet.payload.byteLength);
+      framed.writeUInt8(frameType, 0);
+      framed.set(packet.payload, 1);
+    }
 
     this.lastFrameAt = Date.now();
     if (packet.config) {
       this.lastConfigFrame = framed;
-    } else if (!this.firstFrameHandled && this.client) {
-      this.firstFrameHandled = true;
-      const activeClient = this.client;
-      void this.handleFirstFrame(activeClient).catch((err) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.warn(`[scrcpy:${this.deviceId}] 首帧处理异常: ${msg}`);
-      });
+      this.clearGopCache();
+    } else {
+      if (packet.keyFrame) {
+        if (framed.byteLength <= MAX_GOP_CACHE_BYTES) {
+          this.lastGopFrames = [framed];
+          this.gopCacheBytes = framed.byteLength;
+          this.gopCacheValid = true;
+        } else {
+          this.clearGopCache();
+        }
+      } else if (this.gopCacheValid) {
+        if (
+          this.lastGopFrames.length < MAX_GOP_CACHE_FRAMES &&
+          this.gopCacheBytes + framed.byteLength <= MAX_GOP_CACHE_BYTES
+        ) {
+          this.lastGopFrames.push(framed);
+          this.gopCacheBytes += framed.byteLength;
+        } else {
+          this.clearGopCache();
+        }
+      }
+
+      if (!this.firstFrameHandled && this.client) {
+        this.firstFrameHandled = true;
+        const activeClient = this.client;
+        void this.handleFirstFrame(activeClient).catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.warn(`[scrcpy:${this.deviceId}] 首帧处理异常: ${msg}`);
+        });
+      }
     }
 
+    let needBackpressureReset = false;
     for (const sub of this.subscribers) {
       if (sub.ws.readyState !== 1) {
         continue;
@@ -544,8 +763,11 @@ export class DeviceStreamChannel {
         sub.ws.send(framed, { binary: true });
         continue;
       }
-      // 慢客户端背压保护：丢弃积压 delta 帧，等待下一个关键帧恢复
+      // 慢客户端背压保护：丢弃积压 delta 帧，并带冷却催促一次关键帧加快恢复
       if (sub.ws.bufferedAmount > MAX_SUBSCRIBER_BUFFERED_BYTES) {
+        if (!sub.needKeyFrame) {
+          needBackpressureReset = true;
+        }
         sub.needKeyFrame = true;
         continue;
       }
@@ -556,6 +778,14 @@ export class DeviceStreamChannel {
         sub.needKeyFrame = false;
       }
       sub.ws.send(framed, { binary: true });
+    }
+
+    if (needBackpressureReset && this.client?.running) {
+      const now = Date.now();
+      if (now - this.lastBackpressureResetAt >= BACKPRESSURE_RESET_COOLDOWN_MS) {
+        this.lastBackpressureResetAt = now;
+        void this.client.resetVideo().catch(() => {});
+      }
     }
   }
 
@@ -603,6 +833,46 @@ export class DeviceStreamChannel {
   private sendText(ws: WebSocket, payload: Record<string, unknown>): void {
     if (ws.readyState === 1) {
       ws.send(JSON.stringify(payload));
+    }
+  }
+
+  private async handleBinaryControlMessage(sub: SubscriberState, raw: unknown): Promise<void> {
+    const client = this.client;
+    if (!client) {
+      return;
+    }
+    const buf = Buffer.isBuffer(raw)
+      ? raw
+      : Array.isArray(raw)
+        ? Buffer.concat(raw as Buffer[])
+        : raw instanceof ArrayBuffer
+          ? Buffer.from(raw)
+          : ArrayBuffer.isView(raw)
+            ? Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength)
+            : null;
+    if (!buf || buf.byteLength < 1) {
+      return;
+    }
+    try {
+      const kind = buf.readUInt8(0);
+      if (kind === CTRL_BIN_TOUCH && buf.byteLength >= 10) {
+        const action = buf.readUInt8(1);
+        const pointerId = buf.readUInt32BE(2);
+        const x = buf.readUInt16BE(6);
+        const y = buf.readUInt16BE(8);
+        await client.injectTouch(action, BigInt(pointerId), x, y);
+      } else if (kind === CTRL_BIN_SCROLL && buf.byteLength >= 9) {
+        const x = buf.readUInt16BE(1);
+        const y = buf.readUInt16BE(3);
+        const hscroll = buf.readInt16BE(5) / 256;
+        const vscroll = buf.readInt16BE(7) / 256;
+        await client.injectScroll(x, y, hscroll, vscroll);
+      }
+    } catch (error) {
+      this.sendText(sub.ws, {
+        type: "control_error",
+        message: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
@@ -661,11 +931,16 @@ export class DeviceStreamChannel {
         case "key": {
           const action = Number(msg.action ?? 0);
           const keycode = Number(msg.keycode ?? 0);
-          if (!Number.isFinite(action) || !Number.isFinite(keycode)) {
+          const metastate = Number(msg.metastate ?? 0);
+          if (
+            !Number.isFinite(action) ||
+            !Number.isFinite(keycode) ||
+            !Number.isFinite(metastate)
+          ) {
             this.sendText(sub.ws, { type: "control_error", message: "key 指令参数无效" });
             return;
           }
-          await client.injectKeycode(action, keycode);
+          await client.injectKeycode(action, keycode, metastate ? { metastate } : undefined);
           break;
         }
         case "back":
@@ -673,6 +948,24 @@ export class DeviceStreamChannel {
           break;
         case "home":
           await client.pressHome();
+          break;
+        case "app_switch":
+          await client.pressAppSwitch?.();
+          break;
+        case "volume_up":
+          await client.pressVolumeUp?.();
+          break;
+        case "volume_down":
+          await client.pressVolumeDown?.();
+          break;
+        case "expand_notifications":
+          await client.expandNotifications?.();
+          break;
+        case "collapse_panels":
+          await client.collapsePanels?.();
+          break;
+        case "rotate":
+          await client.rotateDevice?.();
           break;
         case "wakeup":
           await client.pressWakeup();
@@ -690,6 +983,17 @@ export class DeviceStreamChannel {
           if (now - this.lastClientResetAt >= RESET_VIDEO_COOLDOWN_MS) {
             this.lastClientResetAt = now;
             await client.resetVideo();
+          }
+          break;
+        }
+        case "fallback_h264": {
+          const pref = this.guardOptions.getScrcpyConfig?.().videoCodec ?? "auto";
+          if (pref === "auto" && this.videoCodec === "h265" && !this.hevcFallbackToH264) {
+            this.hevcFallbackToH264 = true;
+            void this.restart().catch((err) => {
+              const msg = err instanceof Error ? err.message : String(err);
+              console.error(`[scrcpy:${this.deviceId}] 浏览器请求回退 H.264 失败: ${msg}`);
+            });
           }
           break;
         }
@@ -722,7 +1026,7 @@ export class DeviceStreamChannel {
 }
 
 export class ScrcpyStreamHub {
-  private readonly wss = new WebSocketServer({ noServer: true });
+  private readonly wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
   private readonly channels = new Map<string, DeviceStreamChannel>();
   private readonly pingTimer: NodeJS.Timeout;
 
@@ -751,14 +1055,19 @@ export class ScrcpyStreamHub {
           maxFps?: number;
           videoBitRate?: number;
           iFrameInterval?: number;
+          videoCodec?: "auto" | "h264" | "h265";
           powerOffOnClose?: boolean;
         },
   ): ScrcpyClientFactory {
-    return (deviceId, callbacks) => {
+    return (deviceId, callbacks, overrides) => {
       const target = resolveTarget(deviceId);
       const opts =
         typeof target === "string"
-          ? { deviceId, transportAddr: target }
+          ? {
+              deviceId,
+              transportAddr: target,
+              videoCodec: overrides?.videoCodec,
+            }
           : {
               deviceId,
               transportAddr: target.transportAddr,
@@ -766,6 +1075,7 @@ export class ScrcpyStreamHub {
               maxFps: target.maxFps,
               videoBitRate: target.videoBitRate,
               iFrameInterval: target.iFrameInterval,
+              videoCodec: overrides?.videoCodec ?? (target.videoCodec === "h265" ? "h265" : "h264"),
               powerOffOnClose: target.powerOffOnClose,
             };
       return new ScrcpyClient(opts, callbacks);
@@ -824,10 +1134,13 @@ export class ScrcpyStreamHub {
     await this.getOrCreateChannel(deviceId).ensureStarted();
   }
 
-  async restartDeviceStream(deviceId: string): Promise<void> {
+  async restartDeviceStream(
+    deviceId: string,
+    options?: { resetFallback?: boolean },
+  ): Promise<void> {
     const ch = this.channels.get(deviceId);
     if (ch) {
-      await ch.restart();
+      await ch.restart(options);
     }
   }
 
@@ -856,9 +1169,11 @@ export class ScrcpyStreamHub {
       return true;
     }
 
+    const supportsHevc = url.searchParams.get("hevc") === "1";
+    (socket as Duplex & { setNoDelay?: (noDelay?: boolean) => void }).setNoDelay?.(true);
     this.wss.handleUpgrade(req, socket, head, (ws) => {
       const channel = this.getOrCreateChannel(deviceId);
-      channel.addSubscriber(ws);
+      channel.addSubscriber(ws, { supportsHevc });
     });
     return true;
   }

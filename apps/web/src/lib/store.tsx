@@ -1,4 +1,4 @@
-import type { LogEvent } from "@pilot/contracts";
+import type { DeviceActionEvent, LogEvent } from "@pilot/contracts";
 import {
   type ReactNode,
   createContext,
@@ -209,12 +209,15 @@ interface AppStoreValue {
   setFloatingMonitorEnabled: (next: boolean) => void;
   autoOpenMonitor: boolean;
   setAutoOpenMonitor: (next: boolean) => void;
+  showScriptOverlay: boolean;
+  setShowScriptOverlay: (next: boolean) => void;
 }
 
 const AppStoreContext = createContext<AppStoreValue | null>(null);
 
 const FLOATING_MONITOR_KEY = "pilot.floatingMonitor";
 const AUTO_OPEN_MONITOR_KEY = "pilot.autoOpenMonitor";
+const SHOW_SCRIPT_OVERLAY_KEY = "pilot.showScriptOverlay";
 const ACTIVE_DEVICE_KEY = "pilot.activeDeviceId";
 
 function resolveBoolPreference(key: string, fallback: boolean): boolean {
@@ -345,6 +348,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [autoOpenMonitor, setAutoOpenMonitorState] = useState<boolean>(() =>
     resolveBoolPreference(AUTO_OPEN_MONITOR_KEY, false),
   );
+  const [showScriptOverlay, setShowScriptOverlayState] = useState<boolean>(() =>
+    resolveBoolPreference(SHOW_SCRIPT_OVERLAY_KEY, true),
+  );
 
   const navigate = useCallback((nextTab: NavTab, nextSubTab?: string | null) => {
     const cleanSub = nextSubTab ?? null;
@@ -474,6 +480,15 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     setAutoOpenMonitorState(next);
     try {
       localStorage.setItem(AUTO_OPEN_MONITOR_KEY, next ? "true" : "false");
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const setShowScriptOverlay = useCallback((next: boolean) => {
+    setShowScriptOverlayState(next);
+    try {
+      localStorage.setItem(SHOW_SCRIPT_OVERLAY_KEY, next ? "true" : "false");
     } catch {
       // ignore
     }
@@ -687,6 +702,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     setLiveLogs((prev) => [...prev.slice(-199), evt]);
   }, []);
 
+  const onSseDeviceAction = useCallback((evt: DeviceActionEvent) => {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent<DeviceActionEvent>("pilot:device-action", { detail: evt }),
+      );
+    }
+  }, []);
+
   const onSseRunUpdated = useCallback(() => {
     if (sseRefreshTimerRef.current !== null) {
       return;
@@ -709,6 +732,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     enabled: typeof EventSource !== "undefined" && canFetchProtected,
     onLog: onSseLog,
     onRunUpdated: onSseRunUpdated,
+    onDeviceAction: onSseDeviceAction,
   });
 
   const logout = useCallback(async () => {
@@ -779,6 +803,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         setFloatingMonitorEnabled,
         autoOpenMonitor,
         setAutoOpenMonitor,
+        showScriptOverlay,
+        setShowScriptOverlay,
       }}
     >
       {children}
@@ -790,4 +816,9 @@ export function useAppStore(): AppStoreValue {
   const ctx = useContext(AppStoreContext);
   if (!ctx) throw new Error("useAppStore must be used inside AppStoreProvider");
   return ctx;
+}
+
+export function useShowScriptOverlay(): boolean {
+  const ctx = useContext(AppStoreContext);
+  return ctx ? ctx.showScriptOverlay : true;
 }

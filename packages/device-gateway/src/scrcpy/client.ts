@@ -16,19 +16,25 @@ import {
   ACTION_DOWN,
   ACTION_MOVE,
   ACTION_UP,
+  ANDROID_KEYCODE_APP_SWITCH,
   ANDROID_KEYCODE_BACK,
   ANDROID_KEYCODE_HOME,
+  ANDROID_KEYCODE_VOLUME_DOWN,
+  ANDROID_KEYCODE_VOLUME_UP,
   ANDROID_KEYCODE_WAKEUP,
   COPY_KEY_NONE,
   KEYCODE_ACTION_DOWN,
   KEYCODE_ACTION_UP,
   ScrcpyDeviceMessageReader,
   ScrcpyStreamReader,
+  collapsePanelsMessage,
+  expandNotificationPanelMessage,
   getClipboardMessage,
   injectScrollMessage,
   injectTouchMessage,
   keycodeMessage,
   resetVideoMessage,
+  rotateDeviceMessage,
   setClipboardMessage,
   setDisplayPowerMessage,
 } from "./protocol.js";
@@ -40,6 +46,9 @@ export const SCRCPY_DUMMY_BYTE_LEN = 1;
 export const SCRCPY_DEVICE_META_LEN = 64;
 export const SCRCPY_STREAM_PREFIX_LEN = SCRCPY_DUMMY_BYTE_LEN + SCRCPY_DEVICE_META_LEN;
 const MAX_SERVER_LOG_LINES = 16;
+
+// 进程内缓存已校验一致的设备端 scrcpy-server，避免热重连时反复串行执行多条 adb shell
+const verifiedServerCache = new Map<string, string>();
 
 export class ScrcpyStreamPrefixStripper {
   private remaining = SCRCPY_STREAM_PREFIX_LEN;
@@ -364,26 +373,44 @@ export class ScrcpyClient implements ScrcpyClientContract {
   private async needsPush(): Promise<boolean> {
     try {
       const localSt = await stat(this.serverPath);
-      const statRes = await this.executor.run(
-        this.adbArgs("shell", `stat -c %s ${DEVICE_SERVER_PATH}`),
-        5_000,
-      );
-      if (statRes.exitCode !== 0 || statRes.stdout.trim() !== String(localSt.size)) {
-        return true;
-      }
-      const probe = await this.executor.run(this.adbArgs("shell", "command -v md5sum"), 5_000);
-      if (probe.exitCode !== 0 || !probe.stdout.trim()) {
+      const cacheKey = `${this.config.transportAddr}::${this.serverPath}`;
+      const fingerprint = `${localSt.size}:${Math.trunc(localSt.mtimeMs)}`;
+      if (
+        localSt.size > 0 &&
+        this.config.transportAddr &&
+        verifiedServerCache.get(cacheKey) === fingerprint
+      ) {
         return false;
       }
-      const sumRes = await this.executor.run(
-        this.adbArgs("shell", `md5sum ${DEVICE_SERVER_PATH}`),
+
+      // 将 stat 与 md5sum 合并为单条 adb shell，显著缩短无线 ADB 冷启动耗时
+      const probeRes = await this.executor.run(
+        this.adbArgs(
+          "shell",
+          `s=$(stat -c %s ${DEVICE_SERVER_PATH} 2>/dev/null || echo -1); echo "SIZE:$s"; if [ "$s" = "${localSt.size}" ] && command -v md5sum >/dev/null 2>&1; then echo "MD5:$(md5sum ${DEVICE_SERVER_PATH} | awk '{print $1}')"; fi`,
+        ),
         5_000,
       );
-      const remoteHash = sumRes.stdout.trim().split(/\s+/)[0];
-      if (!remoteHash) {
+      if (probeRes.exitCode !== 0) {
         return true;
       }
-      return remoteHash !== (await md5File(this.serverPath));
+      const sizeMatch = /SIZE:(\d+)/.exec(probeRes.stdout);
+      if (!sizeMatch || sizeMatch[1] !== String(localSt.size)) {
+        verifiedServerCache.delete(cacheKey);
+        return true;
+      }
+      const md5Match = /MD5:([0-9a-fA-F]{32})/.exec(probeRes.stdout);
+      if (md5Match?.[1]) {
+        const localHash = await md5File(this.serverPath);
+        if (md5Match[1].toLowerCase() !== localHash.toLowerCase()) {
+          verifiedServerCache.delete(cacheKey);
+          return true;
+        }
+      }
+      if (localSt.size > 0 && this.config.transportAddr) {
+        verifiedServerCache.set(cacheKey, fingerprint);
+      }
+      return false;
     } catch {
       return true;
     }
@@ -434,6 +461,8 @@ export class ScrcpyClient implements ScrcpyClientContract {
         const accepted = await new Promise<{ sock: net.Socket; initialData: Buffer }>(
           (resolve, reject) => {
             const s = net.createConnection({ host: "127.0.0.1", port });
+            s.setNoDelay(true);
+            s.setKeepAlive(true, 10_000);
             let settled = false;
             const timer = setTimeout(() => {
               if (settled) {
@@ -506,6 +535,8 @@ export class ScrcpyClient implements ScrcpyClientContract {
       try {
         return await new Promise<net.Socket>((resolve, reject) => {
           const s = net.createConnection({ host: "127.0.0.1", port });
+          s.setNoDelay(true);
+          s.setKeepAlive(true, 10_000);
           const timer = setTimeout(() => {
             s.destroy();
             reject(new Error("connect timeout"));
@@ -586,6 +617,20 @@ export class ScrcpyClient implements ScrcpyClientContract {
       }
     });
 
+    controlSock.on("close", () => {
+      if (!this.stopped) {
+        this.callbacks.onError?.(new Error("scrcpy 控制通道已断开"));
+        void this.stop();
+      }
+    });
+
+    controlSock.on("error", (err) => {
+      if (!this.stopped) {
+        this.callbacks.onError?.(err);
+        void this.stop();
+      }
+    });
+
     // 先处理建连握手阶段收到的首块数据，再恢复 socket 接收流
     if (initialData.byteLength > 0) {
       processVideoChunk(initialData);
@@ -599,9 +644,32 @@ export class ScrcpyClient implements ScrcpyClientContract {
       if (!sock || sock.destroyed) {
         throw new Error("scrcpy control socket 未连接");
       }
-      await new Promise<void>((resolve, reject) => {
-        sock.write(data, (err) => (err ? reject(err) : resolve()));
-      });
+      // 同步快路径：内核发送缓冲充足时直接返回，避免高频触控/滚轮每包分配 Promise
+      const flushed = sock.write(data);
+      if (!flushed && !sock.destroyed) {
+        await new Promise<void>((resolve, reject) => {
+          const cleanup = () => {
+            sock.off("drain", onDrain);
+            sock.off("error", onError);
+            sock.off("close", onClose);
+          };
+          const onDrain = () => {
+            cleanup();
+            resolve();
+          };
+          const onError = (err: Error) => {
+            cleanup();
+            reject(err);
+          };
+          const onClose = () => {
+            cleanup();
+            resolve();
+          };
+          sock.once("drain", onDrain);
+          sock.once("error", onError);
+          sock.once("close", onClose);
+        });
+      }
     });
   }
 
@@ -659,8 +727,12 @@ export class ScrcpyClient implements ScrcpyClientContract {
     );
   }
 
-  async injectKeycode(action: number, keycode: number): Promise<void> {
-    await this.sendControl(keycodeMessage(action, keycode));
+  async injectKeycode(
+    action: number,
+    keycode: number,
+    options?: { repeat?: number; metastate?: number },
+  ): Promise<void> {
+    await this.sendControl(keycodeMessage(action, keycode, options));
   }
 
   async pressBack(): Promise<void> {
@@ -671,6 +743,33 @@ export class ScrcpyClient implements ScrcpyClientContract {
   async pressHome(): Promise<void> {
     await this.injectKeycode(KEYCODE_ACTION_DOWN, ANDROID_KEYCODE_HOME);
     await this.injectKeycode(KEYCODE_ACTION_UP, ANDROID_KEYCODE_HOME);
+  }
+
+  async pressAppSwitch(): Promise<void> {
+    await this.injectKeycode(KEYCODE_ACTION_DOWN, ANDROID_KEYCODE_APP_SWITCH);
+    await this.injectKeycode(KEYCODE_ACTION_UP, ANDROID_KEYCODE_APP_SWITCH);
+  }
+
+  async pressVolumeUp(): Promise<void> {
+    await this.injectKeycode(KEYCODE_ACTION_DOWN, ANDROID_KEYCODE_VOLUME_UP);
+    await this.injectKeycode(KEYCODE_ACTION_UP, ANDROID_KEYCODE_VOLUME_UP);
+  }
+
+  async pressVolumeDown(): Promise<void> {
+    await this.injectKeycode(KEYCODE_ACTION_DOWN, ANDROID_KEYCODE_VOLUME_DOWN);
+    await this.injectKeycode(KEYCODE_ACTION_UP, ANDROID_KEYCODE_VOLUME_DOWN);
+  }
+
+  async expandNotifications(): Promise<void> {
+    await this.sendControl(expandNotificationPanelMessage());
+  }
+
+  async collapsePanels(): Promise<void> {
+    await this.sendControl(collapsePanelsMessage());
+  }
+
+  async rotateDevice(): Promise<void> {
+    await this.sendControl(rotateDeviceMessage());
   }
 
   async pressWakeup(): Promise<void> {

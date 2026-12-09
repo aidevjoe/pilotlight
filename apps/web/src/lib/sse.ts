@@ -1,4 +1,4 @@
-import type { LogEvent } from "@pilot/contracts";
+import type { DeviceActionEvent, LogEvent } from "@pilot/contracts";
 import { useEffect, useState } from "react";
 import { getStoredToken } from "./api/client.js";
 
@@ -8,6 +8,7 @@ export function useSseLogStream(options: {
   runId?: string;
   onLog: (evt: LogEvent) => void;
   onRunUpdated?: () => void;
+  onDeviceAction?: (evt: DeviceActionEvent) => void;
 }): boolean {
   const [connected, setConnected] = useState(false);
 
@@ -33,6 +34,15 @@ export function useSseLogStream(options: {
         // Ignore parse error
       }
     });
+    source.addEventListener("device:action", (ev) => {
+      if (!options.onDeviceAction) return;
+      try {
+        const parsed = JSON.parse((ev as MessageEvent).data) as DeviceActionEvent;
+        options.onDeviceAction(parsed);
+      } catch {
+        // Ignore parse error
+      }
+    });
     const handleStateEvent = () => {
       options.onRunUpdated?.();
     };
@@ -44,7 +54,14 @@ export function useSseLogStream(options: {
       source.close();
       setConnected(false);
     };
-  }, [options.enabled, options.deviceId, options.runId, options.onLog, options.onRunUpdated]);
+  }, [
+    options.enabled,
+    options.deviceId,
+    options.runId,
+    options.onLog,
+    options.onRunUpdated,
+    options.onDeviceAction,
+  ]);
 
   return connected;
 }

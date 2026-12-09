@@ -117,6 +117,7 @@ export const DEFAULT_SCRCPY_POLICY: ScrcpyPolicyConfig = {
   maxFps: 24,
   videoBitRate: 2_000_000,
   iFrameInterval: 4,
+  videoCodec: "auto",
   clipboardSync: true,
   turnScreenOffOnConnect: true,
   powerOffOnClose: true,

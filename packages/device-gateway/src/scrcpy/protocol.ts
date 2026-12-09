@@ -11,9 +11,12 @@ export const TYPE_INJECT_KEYCODE = 0;
 export const TYPE_INJECT_TOUCH_EVENT = 2;
 export const TYPE_INJECT_SCROLL_EVENT = 3;
 export const TYPE_BACK_OR_SCREEN_ON = 4;
+export const TYPE_EXPAND_NOTIFICATION_PANEL = 5;
+export const TYPE_COLLAPSE_PANELS = 7;
 export const TYPE_GET_CLIPBOARD = 8;
 export const TYPE_SET_CLIPBOARD = 9;
 export const TYPE_SET_DISPLAY_POWER = 10;
+export const TYPE_ROTATE_DEVICE = 11;
 export const TYPE_RESET_VIDEO = 17;
 
 export const COPY_KEY_NONE = 0;
@@ -36,6 +39,9 @@ export const KEYCODE_ACTION_DOWN = 0;
 export const KEYCODE_ACTION_UP = 1;
 export const ANDROID_KEYCODE_HOME = 3;
 export const ANDROID_KEYCODE_BACK = 4;
+export const ANDROID_KEYCODE_VOLUME_UP = 24;
+export const ANDROID_KEYCODE_VOLUME_DOWN = 25;
+export const ANDROID_KEYCODE_APP_SWITCH = 187;
 export const ANDROID_KEYCODE_WAKEUP = 224;
 
 export function setDisplayPowerMessage(on: boolean): Uint8Array {
@@ -44,6 +50,18 @@ export function setDisplayPowerMessage(on: boolean): Uint8Array {
 
 export function resetVideoMessage(): Uint8Array {
   return Uint8Array.from([TYPE_RESET_VIDEO]);
+}
+
+export function expandNotificationPanelMessage(): Uint8Array {
+  return Uint8Array.from([TYPE_EXPAND_NOTIFICATION_PANEL]);
+}
+
+export function collapsePanelsMessage(): Uint8Array {
+  return Uint8Array.from([TYPE_COLLAPSE_PANELS]);
+}
+
+export function rotateDeviceMessage(): Uint8Array {
+  return Uint8Array.from([TYPE_ROTATE_DEVICE]);
 }
 
 export function getClipboardMessage(copyKey = COPY_KEY_NONE): Uint8Array {
@@ -94,7 +112,8 @@ export function injectTouchMessage(params: {
   if (width <= 0 || height <= 0) {
     throw new Error("screen size must be positive");
   }
-  const clampedPressure = Math.min(1, Math.max(0, params.pressure ?? 1.0));
+  const defaultPressure = action === ACTION_UP || action === ACTION_CANCEL ? 0.0 : 1.0;
+  const clampedPressure = Math.min(1, Math.max(0, params.pressure ?? defaultPressure));
   const pressureU16 = Math.round(clampedPressure * 0xffff);
   const out = Buffer.allocUnsafe(32);
   out.writeUInt8(TYPE_INJECT_TOUCH_EVENT, 0);
@@ -192,7 +211,13 @@ export class ScrcpyStreamReader {
   height = 0;
 
   feed(data: Uint8Array): VideoPacket[] {
-    this.buf = Buffer.concat([this.buf, data]);
+    if (data.byteLength === 0) {
+      return [];
+    }
+    this.buf =
+      this.buf.byteLength === 0
+        ? Buffer.from(data.buffer, data.byteOffset, data.byteLength)
+        : Buffer.concat([this.buf, data]);
     const packets: VideoPacket[] = [];
 
     while (true) {
@@ -231,13 +256,22 @@ export class ScrcpyStreamReader {
       if (this.buf.byteLength < 12 + size) {
         break;
       }
-      const payload = new Uint8Array(this.buf.subarray(12, 12 + size));
-      this.buf = this.buf.subarray(12 + size);
+      const isConfig = (flags & FLAG_CONFIG) !== 0n;
+      const isKey = (flags & FLAG_KEY_FRAME) !== 0n;
+      const frameType = isConfig ? 0 : isKey ? 1 : 2;
+      // 单次分配并写入 [frameType, ...payload]，避免协议层与 WS 广播层重复整帧拷贝
+      const framed = Buffer.allocUnsafe(1 + size);
+      framed[0] = frameType;
+      this.buf.copy(framed, 1, 12, 12 + size);
+      const payload = framed.subarray(1);
+      this.buf = this.buf.byteLength === 12 + size ? Buffer.alloc(0) : this.buf.subarray(12 + size);
       packets.push({
         payload,
+        framed,
+        codec: this.codec,
         pts: flags & 0x1fff_ffff_ffff_ffffn,
-        config: (flags & FLAG_CONFIG) !== 0n,
-        keyFrame: (flags & FLAG_KEY_FRAME) !== 0n,
+        config: isConfig,
+        keyFrame: isKey,
         session: false,
         width: this.width,
         height: this.height,

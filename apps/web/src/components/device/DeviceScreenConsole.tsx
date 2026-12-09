@@ -1,12 +1,14 @@
 import type { AppConfig, DevicePlatform } from "@pilot/contracts";
 import {
   AlertTriangle,
+  Bell,
   ChevronLeft,
   ChevronRight,
   Crosshair,
   Expand,
   Hand,
   Home,
+  Layers,
   Lock,
   Maximize2,
   Minimize2,
@@ -640,15 +642,35 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                   <Undo2 size={15} />
                 </button>
                 {platform === "android" && HAS_WEBCODECS && (
-                  <button
-                    type="button"
-                    className="pl-fs-btn pl-fs-btn-icon"
-                    title="远端 Home"
-                    aria-label="远端 Home"
-                    onClick={() => playerRef.current?.pressHome()}
-                  >
-                    <Home size={15} />
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="pl-fs-btn pl-fs-btn-icon"
+                      title="远端 Home"
+                      aria-label="远端 Home"
+                      onClick={() => playerRef.current?.pressHome()}
+                    >
+                      <Home size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className="pl-fs-btn pl-fs-btn-icon"
+                      title="最近任务"
+                      aria-label="最近任务"
+                      onClick={() => playerRef.current?.pressAppSwitch()}
+                    >
+                      <Layers size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className="pl-fs-btn pl-fs-btn-icon"
+                      title="下拉通知栏"
+                      aria-label="下拉通知栏"
+                      onClick={() => playerRef.current?.expandNotifications()}
+                    >
+                      <Bell size={15} />
+                    </button>
+                  </>
                 )}
                 {platform === "android" && (
                   <button
