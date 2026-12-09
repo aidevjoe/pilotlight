@@ -89,7 +89,6 @@ export function SchedulesPage() {
   const {
     devices,
     activeDeviceId,
-    setActiveDeviceId,
     scheduleDraftSteps,
     clearScheduleDraftSteps,
     pushToast,
@@ -314,10 +313,7 @@ export function SchedulesPage() {
     }
   };
 
-  const visiblePatrols = useMemo(() => {
-    if (!activeDeviceId) return patrols;
-    return patrols.filter((p) => p.deviceId === activeDeviceId);
-  }, [activeDeviceId, patrols]);
+  const visiblePatrols = patrols;
 
   return (
     <>
@@ -325,16 +321,9 @@ export function SchedulesPage() {
         title="定时计划与冷却任务"
         subtitle="配置每日定时队列，追踪自动冷却脚本的下次执行时间"
         actions={
-          <>
-            {activeDeviceId && (
-              <Button onClick={() => setActiveDeviceId("")}>
-                按「{deviceNameMap.get(activeDeviceId) ?? activeDeviceId}」筛选 · 显示全部
-              </Button>
-            )}
-            <Button variant="primary" onClick={openNew}>
-              <Plus size={14} /> 新建定时计划
-            </Button>
-          </>
+          <Button variant="primary" onClick={openNew}>
+            <Plus size={14} /> 新建定时计划
+          </Button>
         }
       />
 
@@ -359,11 +348,7 @@ export function SchedulesPage() {
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               {windows.map((w) => {
                 const pv = previewByWindowId.get(w.id);
-                const perDev = pv
-                  ? activeDeviceId
-                    ? pv.perDevice.filter((pd) => pd.deviceId === activeDeviceId)
-                    : pv.perDevice
-                  : [];
+                const perDev = pv ? pv.perDevice : [];
                 return (
                   <div
                     key={w.id}

@@ -1,19 +1,17 @@
 import {
   CalendarClock,
   Code2,
-  Command,
   History,
   LayoutDashboard,
   LogOut,
   Moon,
   RefreshCw,
+  Search,
   Settings,
   Smartphone,
   Sun,
-  User,
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import { formatPlatform } from "../../lib/labels.js";
 import { type NavTab, useAppStore } from "../../lib/store.js";
 import { RunMonitorDock } from "../monitor/RunMonitorDock.js";
 import { Button, CommandPalette, Modal, ToastHost } from "../ui/index.js";
@@ -165,9 +163,6 @@ export function AppShell({ children }: { children: ReactNode }) {
     status,
     queuedRuns,
     sseConnected,
-    devices,
-    activeDeviceId,
-    setActiveDeviceId,
     toasts,
     dismissToast,
     authState,
@@ -180,24 +175,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [cmdOpen, setCmdOpen] = useState(false);
   const [tokenInput, setTokenInput] = useState("");
   const [isStandalone, setIsStandalone] = useState(false);
-  const [isMobile, setIsMobile] = useState(
-    () =>
-      typeof window !== "undefined" && window.matchMedia?.("(max-width: 1023px)").matches === true,
-  );
 
   useEffect(() => {
     const standaloneNav = (window.navigator as Navigator & { standalone?: boolean }).standalone;
     const displayStandalone = window.matchMedia?.("(display-mode: standalone)").matches === true;
     setIsStandalone(standaloneNav === true || displayStandalone);
-  }, []);
-
-  useEffect(() => {
-    const mq = window.matchMedia?.("(max-width: 1023px)");
-    if (!mq) return;
-    const onChange = () => setIsMobile(mq.matches);
-    onChange();
-    mq.addEventListener?.("change", onChange);
-    return () => mq.removeEventListener?.("change", onChange);
   }, []);
 
   useEffect(() => {
@@ -276,78 +258,6 @@ export function AppShell({ children }: { children: ReactNode }) {
             </button>
           ))}
         </nav>
-
-        <div
-          style={{
-            padding: "10px 8px 4px",
-            borderTop: "1px solid var(--border-subtle)",
-            display: "flex",
-            flexDirection: "column",
-            gap: 8,
-          }}
-        >
-          {authState.hasAdmin && authState.authenticated && (
-            <div
-              className="pl-between"
-              style={{
-                padding: "5px 6px 5px 8px",
-                borderRadius: 8,
-                background: "var(--bg-elevated)",
-                border: "1px solid var(--border-subtle)",
-                gap: 6,
-              }}
-            >
-              <div className="pl-row" style={{ gap: 7, minWidth: 0, flex: 1, flexWrap: "nowrap" }}>
-                <span
-                  aria-hidden="true"
-                  style={{
-                    width: 22,
-                    height: 22,
-                    borderRadius: "50%",
-                    background: "var(--accent-soft)",
-                    color: "var(--accent-primary)",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    flexShrink: 0,
-                  }}
-                >
-                  <User size={12} />
-                </span>
-                <span
-                  className="mono truncate"
-                  style={{ fontSize: 12.5, fontWeight: 500, color: "var(--text-primary)" }}
-                  title={`当前登录：${authState.username ?? "admin"}`}
-                >
-                  {authState.username ?? "admin"}
-                </span>
-              </div>
-              <Button
-                size="sm"
-                variant="ghost"
-                title="退出登录"
-                aria-label="退出登录"
-                style={{ minHeight: 26, padding: "2px 8px", fontSize: 12, flexShrink: 0 }}
-                onClick={() => void logout()}
-              >
-                <LogOut size={12} /> 退出
-              </Button>
-            </div>
-          )}
-          <div className="pl-row">
-            <Button size="sm" onClick={() => setCmdOpen(true)} style={{ flex: 1 }}>
-              <Command size={14} /> 快速搜索 ⌘K
-            </Button>
-            <Button
-              size="sm"
-              aria-label="切换明暗主题"
-              title={theme === "dark" ? "切换到日间主题" : "切换到暗黑主题"}
-              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-            >
-              {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
-            </Button>
-          </div>
-        </div>
       </aside>
 
       <div className="pl-main-wrap">
@@ -363,19 +273,16 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="pl-topbar-actions">
-            <select
-              className="pl-select pl-device-switcher"
-              aria-label="当前焦点设备"
-              value={activeDeviceId}
-              onChange={(e) => setActiveDeviceId(e.target.value)}
+            <button
+              type="button"
+              className="pl-topbar-search pl-desktop-only"
+              onClick={() => setCmdOpen(true)}
+              title="快速搜索 (⌘K)"
             >
-              <option value="">全部设备 ({devices.length})</option>
-              {devices.map((d) => (
-                <option key={d.deviceId} value={d.deviceId}>
-                  {isMobile ? d.name : `${d.name} · ${formatPlatform(d.platform)}`}
-                </option>
-              ))}
-            </select>
+              <Search size={13} />
+              <span>快速搜索</span>
+              <kbd className="pl-kbd">⌘K</kbd>
+            </button>
 
             {status && (
               <button
@@ -396,22 +303,37 @@ export function AppShell({ children }: { children: ReactNode }) {
             {isStandalone && (
               <Button
                 size="sm"
+                variant="ghost"
+                className="pl-topbar-icon-btn"
                 title="刷新页面"
                 aria-label="刷新页面"
                 onClick={() => window.location.reload()}
               >
-                <RefreshCw size={14} />
+                <RefreshCw size={15} />
               </Button>
             )}
+
+            <Button
+              size="sm"
+              variant="ghost"
+              className="pl-topbar-icon-btn"
+              aria-label="切换明暗主题"
+              title={theme === "dark" ? "切换到日间主题" : "切换到暗黑主题"}
+              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+            >
+              {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
+            </Button>
+
             {authState.hasAdmin && authState.authenticated && (
               <Button
                 size="sm"
-                className="pl-mobile-only"
+                variant="ghost"
+                className="pl-topbar-icon-btn"
                 aria-label="退出登录"
                 title={`退出登录 (${authState.username ?? "admin"})`}
                 onClick={() => void logout()}
               >
-                <LogOut size={14} />
+                <LogOut size={15} />
               </Button>
             )}
           </div>

@@ -15,7 +15,6 @@ export function DashboardPage() {
     queuedRuns,
     devices,
     devicesLoading,
-    activeDeviceId,
     setActiveDeviceId,
     refreshDevices,
     refreshStatus,
@@ -66,12 +65,6 @@ export function DashboardPage() {
   };
 
   const deviceNameMap = useMemo(() => new Map(devices.map((d) => [d.deviceId, d.name])), [devices]);
-
-  const visibleDevices = useMemo(() => {
-    if (!activeDeviceId) return devices;
-    const hit = devices.filter((d) => d.deviceId === activeDeviceId);
-    return hit.length > 0 ? hit : devices;
-  }, [activeDeviceId, devices]);
 
   const busyCount = useMemo(
     () =>
@@ -310,9 +303,8 @@ export function DashboardPage() {
       )}
 
       <FleetBatchPanel
-        devices={visibleDevices}
+        devices={devices}
         totalDeviceCount={devices.length}
-        activeDeviceId={activeDeviceId}
         devicesLoading={devicesLoading}
         activeRuns={activeRuns}
         queuedRuns={queuedRuns}
@@ -320,7 +312,6 @@ export function DashboardPage() {
         onRefresh={async () => {
           await Promise.all([refreshStatus(), refreshDevices(), load()]);
         }}
-        onClearDeviceFilter={() => setActiveDeviceId("")}
         onOpenMonitor={(runId) => openMonitor(runId)}
         onOpenDevice={(deviceId) => navigate("devices", deviceId)}
         onOpenRunForDevice={(deviceId) => {

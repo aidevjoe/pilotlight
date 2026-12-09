@@ -22,12 +22,11 @@ import { useAppStore } from "../lib/store.js";
 type DrawerTab = "overview" | "steps" | "logs";
 
 export function HistoryPage() {
-  const { devices, activeDeviceId, subTab, pushToast, notifyRunStarted, refreshStatus, navigate } =
-    useAppStore();
+  const { devices, subTab, pushToast, notifyRunStarted, refreshStatus, navigate } = useAppStore();
 
   const [runs, setRuns] = useState<RunSummaryItem[]>([]);
   const [logs, setLogs] = useState<LogEvent[]>([]);
-  const [deviceFilter, setDeviceFilter] = useState<string>(activeDeviceId);
+  const [deviceFilter, setDeviceFilter] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [runSearch, setRunSearch] = useState("");
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
@@ -41,10 +40,6 @@ export function HistoryPage() {
   const [retrying, setRetrying] = useState(false);
 
   const activeRunId = activeRun?.runId ?? null;
-
-  useEffect(() => {
-    setDeviceFilter(activeDeviceId);
-  }, [activeDeviceId]);
 
   const deviceNameMap = useMemo(() => new Map(devices.map((d) => [d.deviceId, d.name])), [devices]);
 
