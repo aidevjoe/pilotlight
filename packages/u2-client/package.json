@@ -1,6 +1,6 @@
 {
   "name": "@pilot/u2-client",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
@@ -12,7 +12,7 @@
     }
   },
   "dependencies": {
-    "@pilot/contracts": "0.2.0",
+    "@pilot/contracts": "0.2.1",
     "@xmldom/xmldom": "^0.9.6",
     "xpath": "^0.1.0"
   },

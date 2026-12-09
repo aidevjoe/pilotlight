@@ -1,19 +1,19 @@
 {
   "name": "@pilot/server",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "dependencies": {
-    "@pilot/contracts": "0.2.0",
-    "@pilot/core": "0.2.0",
-    "@pilot/device-gateway": "0.2.0",
-    "@pilot/script-market": "0.2.0",
-    "@pilot/script-runner": "0.2.0",
-    "@pilot/script-sdk": "0.2.0",
-    "@pilot/storage": "0.2.0",
-    "@pilot/u2-client": "0.2.0",
+    "@pilot/contracts": "0.2.1",
+    "@pilot/core": "0.2.1",
+    "@pilot/device-gateway": "0.2.1",
+    "@pilot/script-market": "0.2.1",
+    "@pilot/script-runner": "0.2.1",
+    "@pilot/script-sdk": "0.2.1",
+    "@pilot/storage": "0.2.1",
+    "@pilot/u2-client": "0.2.1",
     "ws": "^8.18.0"
   },
   "devDependencies": {
