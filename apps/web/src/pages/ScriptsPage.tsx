@@ -108,6 +108,13 @@ function summarizePlatforms(platforms?: ScriptPlatformItem[]): string {
   return platforms.map((p) => formatPlatform(p)).join(" / ");
 }
 
+function formatInstalledAt(raw?: string | number): string | null {
+  if (raw === undefined || raw === null || raw === "") return null;
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleString("zh-CN", { hour12: false });
+}
+
 function safeExternalUrl(raw?: string): string | null {
   if (!raw) return null;
   try {
@@ -1980,7 +1987,9 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                         <strong className="mono">v{v.version}</strong>{" "}
                         {v.isActive && <Badge tone="success">当前激活</Badge>}
                         <div className="muted mono" style={{ fontSize: 11 }}>
-                          {v.packageSha256.slice(0, 16)}…
+                          {formatInstalledAt(v.installedAt)
+                            ? `${formatInstalledAt(v.installedAt)} · ${v.packageSha256.slice(0, 16)}…`
+                            : `${v.packageSha256.slice(0, 16)}…`}
                         </div>
                       </div>
                       {!v.isActive && (
