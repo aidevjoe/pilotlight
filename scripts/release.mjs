@@ -52,13 +52,60 @@ if (existingTag) {
 console.log("[release] Running full verification gate (npm run check)...");
 run("npm run check");
 
-const pkgPath = resolve(process.cwd(), "package.json");
-const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
-if (pkg.version !== version) {
-  pkg.version = version;
-  writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`, "utf8");
-  run("npx biome format --write package.json");
-  run("git add package.json");
+const pkgFiles = [
+  "package.json",
+  "apps/cli/package.json",
+  "apps/server/package.json",
+  "apps/web/package.json",
+  "packages/contracts/package.json",
+  "packages/core/package.json",
+  "packages/device-gateway/package.json",
+  "packages/script-market/package.json",
+  "packages/script-runner/package.json",
+  "packages/script-sdk/package.json",
+  "packages/storage/package.json",
+  "packages/u2-client/package.json",
+  "tooling/package.json",
+];
+
+const changedFiles = [];
+for (const rel of pkgFiles) {
+  const fullPath = resolve(process.cwd(), rel);
+  const parsed = JSON.parse(readFileSync(fullPath, "utf8"));
+  if (parsed.version !== version) {
+    parsed.version = version;
+    writeFileSync(fullPath, `${JSON.stringify(parsed, null, 2)}\n`, "utf8");
+    changedFiles.push(rel);
+  }
+}
+
+const lockPath = resolve(process.cwd(), "package-lock.json");
+const lockJson = JSON.parse(readFileSync(lockPath, "utf8"));
+let lockChanged = false;
+if (lockJson.version !== version) {
+  lockJson.version = version;
+  lockChanged = true;
+}
+if (lockJson.packages && typeof lockJson.packages === "object") {
+  for (const rel of pkgFiles) {
+    const key = rel === "package.json" ? "" : rel.replace(/\/package\.json$/, "");
+    if (lockJson.packages[key] && lockJson.packages[key].version !== version) {
+      lockJson.packages[key].version = version;
+      lockChanged = true;
+    }
+  }
+}
+if (lockChanged) {
+  writeFileSync(lockPath, `${JSON.stringify(lockJson, null, 2)}\n`, "utf8");
+  changedFiles.push("package-lock.json");
+}
+
+if (changedFiles.length > 0) {
+  const biomeTargets = changedFiles.filter((f) => f !== "package-lock.json");
+  if (biomeTargets.length > 0) {
+    run(`npx biome format --write ${biomeTargets.join(" ")}`);
+  }
+  run(`git add ${changedFiles.join(" ")}`);
   run(`git commit -m "chore(release): ${tag}"`);
 }
 
