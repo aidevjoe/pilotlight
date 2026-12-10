@@ -4,18 +4,18 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   // Navigation & meta
   "settings.navAria": "Settings navigation",
   "settings.group.general": "General",
-  "settings.group.capabilities": "Devices & Capabilities",
-  "settings.group.system": "System & Operations",
-  "settings.section.general.label": "Appearance & Experience",
-  "settings.section.general.title": "Appearance & Experience",
+  "settings.group.capabilities": "Capabilities",
+  "settings.group.system": "System",
+  "settings.section.general.label": "Preferences",
+  "settings.section.general.title": "Preferences",
   "settings.section.general.subtitle":
-    "Configure console language, theme, live monitor behavior, and background cooldown patrol",
+    "Configure console language, theme, live monitor behavior, update checks, and background cooldown patrol",
   "settings.section.casting.label": "Screen Casting",
   "settings.section.casting.title": "Screen Casting",
   "settings.section.casting.subtitle":
     "Manage Android Scrcpy streaming, physical screen guard, and iOS Swipt casting policies",
-  "settings.section.recognition.label": "Recognition & Models",
-  "settings.section.recognition.title": "Recognition & Models",
+  "settings.section.recognition.label": "Vision & OCR",
+  "settings.section.recognition.title": "Vision & OCR",
   "settings.section.recognition.subtitle":
     "Configure cross-platform OCR backends and local ONNX vision icon models",
   "settings.section.notifications.label": "Notifications",
@@ -26,8 +26,8 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.section.runtime.title": "Runtime & Data",
   "settings.section.runtime.subtitle":
     "Configure history retention, stale-screen watchdog, and script gateway quotas",
-  "settings.section.security.label": "Security & Assets",
-  "settings.section.security.title": "Security & Assets",
+  "settings.section.security.label": "Security",
+  "settings.section.security.title": "Security",
   "settings.section.security.subtitle":
     "Manage admin password, API tokens, external webhooks, and core asset integrity checks",
   "settings.section.about.label": "About",
