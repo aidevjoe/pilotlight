@@ -17,6 +17,8 @@ services:
       - PILOT_HOST=0.0.0.0
       - PILOT_PORT=8765
       - PILOT_RUNTIME_DIR=/data/runtime
+      # 容器时区（决定定时计划触发时间与静默时段），建议设为所在时区，例如 Asia/Shanghai 或 America/New_York
+      - TZ=${TZ:-UTC}
       # 限制端侧 ONNX 视觉推理 CPU 线程数，避免多机并发时占满宿主机 CPU
       - PILOT_ONNX_THREADS=4
       # 容器默认要求首次打开控制台设置管理员账号密码；也可通过环境变量免交互初始化：

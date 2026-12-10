@@ -42,6 +42,7 @@ docker compose up -d
 | `PILOT_HOST` | 回环地址（Docker 中为 `0.0.0.0`） | 服务绑定地址 |
 | `PILOT_PORT` | `8765` | 服务监听端口 |
 | `PILOT_RUNTIME_DIR` | `.runtime`（Docker 中为 `/data/runtime`） | SQLite 数据库、已安装脚本与运行日志的持久化目录 |
+| `TZ` | 宿主机时区（Docker 中默认为 `UTC`） | IANA 时区（如 `Asia/Shanghai`、`America/New_York`），决定每日定时计划触发时间与静默时段；修改 `TZ` 重启后，对已有计划重新保存或开关一次即可刷新缓存的下次触发时间 |
 | `PILOT_REQUIRE_AUTH` | `true` | 是否强制登录鉴权；设为 `false` 时仅在已存在管理员或 API Token 后才强制鉴权 |
 | `PILOT_ADMIN_USER` | `admin` | 首次启动非交互式初始化的管理员用户名 |
 | `PILOT_ADMIN_PASSWORD` | 空 | 首次启动非交互式初始化的管理员密码（至少 8 位）；若管理员已存在则忽略 |

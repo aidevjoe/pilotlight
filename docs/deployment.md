@@ -42,6 +42,7 @@ All runtime settings can be injected via environment variables (see `docker-comp
 | `PILOT_HOST` | Loopback (`0.0.0.0` in Docker) | Server bind address |
 | `PILOT_PORT` | `8765` | Server listen port |
 | `PILOT_RUNTIME_DIR` | `.runtime` (`/data/runtime` in Docker) | Persistence directory for SQLite DB, installed scripts, and run logs |
+| `TZ` | Host timezone (`UTC` in Docker) | IANA timezone (e.g., `Asia/Shanghai`, `America/New_York`) used for daily schedules and quiet hours; after changing `TZ` in Docker, toggle or re-save existing schedules to recalculate cached next-run times |
 | `PILOT_REQUIRE_AUTH` | `true` | Enforce login authentication; when `false`, only enforces auth once an admin or API token exists |
 | `PILOT_ADMIN_USER` | `admin` | Username for non-interactive first-boot admin initialization |
 | `PILOT_ADMIN_PASSWORD` | Empty | Password for non-interactive first-boot admin initialization (at least 8 characters); ignored if an admin already exists |

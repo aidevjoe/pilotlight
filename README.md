@@ -61,11 +61,12 @@ Whether you are automating daily multi-device workflows, running mobile UI regre
 ```bash
 docker run -d --name pilotlight --restart unless-stopped \
   -p 8765:8765 \
+  -e TZ=UTC \
   -v pilotlight_data:/data/runtime \
   ghcr.io/aidevjoe/pilotlight:latest
 ```
 
-> On Linux hosts connecting to LAN wireless ADB or Swipt iOS devices, replace `-p 8765:8765` with `--network host`. Note that accessing the console over plain `http://<LAN-IP>:8765` falls back from WebCodecs Scrcpy streaming to screenshot polling because browsers restrict `VideoDecoder` to secure contexts (`https://` or `localhost`); use Tailscale Serve or Caddy HTTPS for full LAN casting—see [Deployment & Security](docs/deployment.md).
+> Set `-e TZ=<your-timezone>` (e.g., `Asia/Shanghai` or `America/New_York`) so daily schedules and quiet hours match your local clock. On Linux hosts connecting to LAN wireless ADB or Swipt iOS devices, replace `-p 8765:8765` with `--network host`. Note that accessing the console over plain `http://<LAN-IP>:8765` falls back from WebCodecs Scrcpy streaming to screenshot polling because browsers restrict `VideoDecoder` to secure contexts (`https://` or `localhost`); use Tailscale Serve or Caddy HTTPS for full LAN casting—see [Deployment & Security](docs/deployment.md).
 
 ### Local Setup
 
