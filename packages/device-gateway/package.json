@@ -1,6 +1,6 @@
 {
   "name": "@pilot/device-gateway",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
@@ -12,8 +12,8 @@
     }
   },
   "dependencies": {
-    "@pilot/contracts": "0.2.1",
-    "@pilot/u2-client": "0.2.1",
+    "@pilot/contracts": "0.3.0",
+    "@pilot/u2-client": "0.3.0",
     "@yume-chan/adb": "^2.6.0",
     "@yume-chan/adb-server-node-tcp": "^2.5.0"
   },

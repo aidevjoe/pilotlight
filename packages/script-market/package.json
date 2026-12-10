@@ -1,6 +1,6 @@
 {
   "name": "@pilot/script-market",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
@@ -12,8 +12,8 @@
     }
   },
   "dependencies": {
-    "@pilot/script-runner": "0.2.1",
-    "@pilot/script-sdk": "0.2.1"
+    "@pilot/script-runner": "0.3.0",
+    "@pilot/script-sdk": "0.3.0"
   },
   "files": ["dist", "SECURITY.md"],
   "license": "Apache-2.0",

@@ -1,6 +1,6 @@
 {
   "name": "@pilot/cli",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
@@ -9,11 +9,11 @@
     "pilot": "./dist/index.js"
   },
   "dependencies": {
-    "@pilot/contracts": "0.2.1",
-    "@pilot/core": "0.2.1",
-    "@pilot/device-gateway": "0.2.1",
-    "@pilot/server": "0.2.1",
-    "@pilot/storage": "0.2.1"
+    "@pilot/contracts": "0.3.0",
+    "@pilot/core": "0.3.0",
+    "@pilot/device-gateway": "0.3.0",
+    "@pilot/server": "0.3.0",
+    "@pilot/storage": "0.3.0"
   },
   "files": ["dist"],
   "license": "Apache-2.0",
