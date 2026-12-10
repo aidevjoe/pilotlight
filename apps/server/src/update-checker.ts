@@ -70,7 +70,7 @@ export function readCurrentAppVersion(): string {
     if (parent === dir) break;
     dir = parent;
   }
-  cachedAppVersion = "0.1.0";
+  cachedAppVersion = "0.2.1";
   return cachedAppVersion;
 }
 

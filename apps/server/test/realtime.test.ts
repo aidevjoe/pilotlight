@@ -460,4 +460,73 @@ describe("@pilot/server P3 realtime (Policy, WS Scrcpy, SSE)", () => {
 
     await channel.stop();
   });
+
+  it("auto-disconnects scrcpy stream after WS viewer closes and idle delay expires", async () => {
+    let stopCalls = 0;
+    const inst = await startControlPlane({
+      dbPath: ":memory:",
+      host: "127.0.0.1",
+      port: 0,
+      scrcpyClientFactory: (deviceId) => ({
+        deviceId,
+        running: true,
+        start: async () => {},
+        stop: async () => {
+          stopCalls += 1;
+        },
+        injectTouch: async () => {},
+        injectScroll: async () => {},
+        injectKeycode: async () => {},
+        pressBack: async () => {},
+        pressHome: async () => {},
+        pressWakeup: async () => {},
+        setDisplayPower: async () => {},
+        resetVideo: async () => {},
+        setClipboard: async () => 1n,
+        getClipboard: async () => {},
+      }),
+    });
+    instances.push(inst);
+
+    const baseUrl = `http://${inst.address.host}:${inst.address.port}`;
+    await fetch(`${baseUrl}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        scrcpy: {
+          mode: "on_demand",
+          policyIntervalSeconds: 0.2,
+          idleReleaseDelaySeconds: 0.2,
+        },
+      }),
+    });
+    await fetch(`${baseUrl}/api/devices`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        deviceId: "dev-idle-1",
+        name: "Idle Test Android",
+        platform: "android",
+        transportAddr: "127.0.0.1:5555",
+      }),
+    });
+
+    const ws = new WebSocket(`ws://${inst.address.host}:${inst.address.port}/ws/scrcpy/dev-idle-1`);
+    await new Promise<void>((resolve, reject) => {
+      ws.once("open", () => resolve());
+      ws.once("error", reject);
+    });
+    await new Promise((r) => setTimeout(r, 60));
+    expect(inst.context.scrcpyHub.isStreamRunning("dev-idle-1")).toBe(true);
+    expect(stopCalls).toBe(0);
+
+    // 关闭控制台 WS，不手动调用 /scrcpy/status，策略定时器应自动在空闲延时后断开连接
+    ws.close();
+    const deadline = Date.now() + 2_000;
+    while (Date.now() < deadline && stopCalls === 0) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(stopCalls).toBeGreaterThanOrEqual(1);
+    expect(inst.context.scrcpyHub.isStreamRunning("dev-idle-1")).toBe(false);
+  });
 });

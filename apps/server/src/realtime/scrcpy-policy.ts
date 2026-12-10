@@ -78,7 +78,13 @@ export class ScrcpyPolicyController {
   }
 
   updateConfig(patch: Partial<ScrcpyPolicyConfig>): ScrcpyPolicySnapshot {
+    const prevInterval = this.config.policyIntervalSeconds;
     this.config = { ...this.config, ...patch };
+    if (this.timer && this.config.policyIntervalSeconds !== prevInterval) {
+      clearInterval(this.timer);
+      this.timer = undefined;
+      this.start();
+    }
     return this.evaluate();
   }
 
@@ -91,6 +97,11 @@ export class ScrcpyPolicyController {
   releaseManualHold(): ScrcpyPolicySnapshot {
     this.manualHoldUntil = 0;
     return this.evaluate();
+  }
+
+  /** 底层流由外部路径（如 WS 直连或文本输入）建立时同步 connected 状态，确保空闲释放策略接管。 */
+  notifyConnected(): void {
+    this.connected = true;
   }
 
   /** 底层流意外崩溃时同步重置 connected 状态，避免策略层误判仍在线而不再触发重连。 */
@@ -218,6 +229,7 @@ export class ScrcpyPolicyController {
     this.timer = setInterval(() => {
       this.evaluate();
     }, intervalMs);
+    this.timer.unref?.();
   }
 
   stop(): void {

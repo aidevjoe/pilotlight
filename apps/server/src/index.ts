@@ -194,6 +194,7 @@ export async function startControlPlane(
 
   if (options.enableBackgroundSchedulers !== false) {
     context.schedulerDaemon.start();
+    context.startAllPolicies();
   }
 
   return {

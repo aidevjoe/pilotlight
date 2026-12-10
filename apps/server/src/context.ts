@@ -88,6 +88,8 @@ export interface ControlPlaneContext {
   runManager: RunManager;
   schedulerDaemon: SchedulerDaemon;
   getPolicy(deviceId: string): ScrcpyPolicyController;
+  startAllPolicies(): void;
+  disposePolicy(deviceId: string): void;
   disposeAllPolicies(): void;
   markDeviceCastActivity(deviceId: string): void;
   beginDeviceCastStream(deviceId: string): () => void;
@@ -174,20 +176,21 @@ export function createControlPlaneContext(options: {
     allowPrivateNetworks: process.env.PILOT_MARKET_ALLOW_PRIVATE_NETWORKS === "1",
   });
   for (const src of marketSourceRepo.list({ enabledOnly: true })) {
+    const effectiveLocation = src.resolvedLocation ?? src.location;
     marketClient.addSource(
       src.kind === "local"
         ? {
             id: src.id,
             name: src.name,
             kind: "local",
-            dirPath: src.location,
+            dirPath: effectiveLocation,
             enabled: src.enabled,
           }
         : {
             id: src.id,
             name: src.name,
             kind: "http",
-            indexUrl: src.location,
+            indexUrl: effectiveLocation,
             enabled: src.enabled,
           },
     );
@@ -358,7 +361,7 @@ export function createControlPlaneContext(options: {
   const scrcpyHub = new ScrcpyStreamHub(
     clientFactory,
     (deviceId) => {
-      policies.get(deviceId)?.evaluate();
+      getPolicy(deviceId).evaluate();
     },
     undefined,
     {
@@ -385,6 +388,9 @@ export function createControlPlaneContext(options: {
       },
       onStreamReady: (deviceId) => {
         reportDeviceConnectionOk(deviceId);
+        const policy = getPolicy(deviceId);
+        policy.notifyConnected();
+        policy.evaluate();
       },
       onStreamError: (deviceId, message) => {
         policies.get(deviceId)?.notifyDisconnected();
@@ -397,10 +403,14 @@ export function createControlPlaneContext(options: {
     let controller = policies.get(deviceId);
     if (!controller) {
       const cfg = configRepo.getConfig();
+      const isPolicySupported = () => {
+        const rec = deviceRepo.getById(deviceId);
+        return rec ? rec.enabled && rec.platform === "android" : true;
+      };
       controller = new ScrcpyPolicyController({
         deviceId,
         config: cfg.scrcpy,
-        supported: () => (deviceRepo.getById(deviceId)?.platform ?? "android") === "android",
+        supported: isPolicySupported,
         hasActiveLease: () => Boolean(leaseRepo.getOwner(deviceId)),
         getViewerCount: () => scrcpyHub.getViewerCount(deviceId),
         getScheduledTimes: () => {
@@ -418,12 +428,43 @@ export function createControlPlaneContext(options: {
           }
           return times;
         },
-        onConnect: () => scrcpyHub.ensureDeviceStream(deviceId),
+        onConnect: () => {
+          const conn = getDeviceConnectionState(deviceId);
+          if (
+            conn?.status === "error" &&
+            conn.nextRetryAt &&
+            Date.now() < conn.nextRetryAt &&
+            scrcpyHub.getViewerCount(deviceId) === 0
+          ) {
+            policies.get(deviceId)?.notifyDisconnected();
+            return;
+          }
+          return scrcpyHub.ensureDeviceStream(deviceId);
+        },
         onDisconnect: () => scrcpyHub.stopDeviceStream(deviceId),
       });
       policies.set(deviceId, controller);
+      if (isPolicySupported()) {
+        controller.start();
+      }
     }
     return controller;
+  }
+
+  function startAllPolicies(): void {
+    for (const dev of deviceRepo.list()) {
+      if (dev.enabled && dev.platform === "android") {
+        getPolicy(dev.deviceId).evaluate();
+      }
+    }
+  }
+
+  function disposePolicy(deviceId: string): void {
+    const ctrl = policies.get(deviceId);
+    if (ctrl) {
+      ctrl.stop();
+      policies.delete(deviceId);
+    }
   }
 
   /**
@@ -461,7 +502,10 @@ export function createControlPlaneContext(options: {
     isDeviceCasting,
     textInput,
     onDeviceStateChange: (deviceId) => {
-      policies.get(deviceId)?.evaluate();
+      const rec = deviceRepo.getById(deviceId);
+      if (policies.has(deviceId) || (rec?.enabled && rec.platform === "android")) {
+        getPolicy(deviceId).evaluate();
+      }
     },
     onDeviceConnectionOk: (deviceId) => {
       reportDeviceConnectionOk(deviceId);
@@ -518,6 +562,8 @@ export function createControlPlaneContext(options: {
     runManager,
     schedulerDaemon,
     getPolicy,
+    startAllPolicies,
+    disposePolicy,
     disposeAllPolicies() {
       for (const ctrl of policies.values()) {
         ctrl.stop();

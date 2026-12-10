@@ -5,6 +5,7 @@ export interface MarketSourceRecord {
   name: string;
   kind: "local" | "http";
   location: string;
+  resolvedLocation?: string;
   enabled: boolean;
   updatedAt: number;
 }
@@ -14,6 +15,7 @@ interface RawRow {
   name: string;
   kind: string;
   location: string;
+  resolved_location: string | null;
   enabled: number;
   updated_at: number;
 }
@@ -24,6 +26,7 @@ function mapRow(row: RawRow): MarketSourceRecord {
     name: String(row.name),
     kind: row.kind === "local" ? "local" : "http",
     location: String(row.location),
+    ...(row.resolved_location ? { resolvedLocation: String(row.resolved_location) } : {}),
     enabled: Number(row.enabled) !== 0,
     updatedAt: Number(row.updated_at),
   };
@@ -34,19 +37,37 @@ export class MarketSourceRepository {
 
   upsert(input: Omit<MarketSourceRecord, "updatedAt">): MarketSourceRecord {
     const updatedAt = Date.now();
+    const resolvedLocation = input.resolvedLocation?.trim() || null;
     this.db.raw
       .prepare(`
-        INSERT INTO market_sources (source_id, name, kind, location, enabled, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO market_sources (source_id, name, kind, location, resolved_location, enabled, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(source_id) DO UPDATE SET
           name = excluded.name,
           kind = excluded.kind,
           location = excluded.location,
+          resolved_location = excluded.resolved_location,
           enabled = excluded.enabled,
           updated_at = excluded.updated_at
       `)
-      .run(input.id, input.name, input.kind, input.location, input.enabled ? 1 : 0, updatedAt);
-    return { ...input, updatedAt };
+      .run(
+        input.id,
+        input.name,
+        input.kind,
+        input.location,
+        resolvedLocation,
+        input.enabled ? 1 : 0,
+        updatedAt,
+      );
+    return {
+      id: input.id,
+      name: input.name,
+      kind: input.kind,
+      location: input.location,
+      ...(resolvedLocation ? { resolvedLocation } : {}),
+      enabled: input.enabled,
+      updatedAt,
+    };
   }
 
   list(options?: { enabledOnly?: boolean }): MarketSourceRecord[] {

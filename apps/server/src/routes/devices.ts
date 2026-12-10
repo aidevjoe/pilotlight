@@ -463,6 +463,11 @@ export async function routeDeviceRequests(
       hardwareSerial: assertOptionalStringField(body.hardwareSerial, "hardwareSerial", 128),
       enabled: assertOptionalBooleanField(body.enabled, "enabled") ?? true,
     });
+    if (saved.enabled && saved.platform === "android") {
+      ctx.getPolicy(saved.deviceId).evaluate();
+    } else {
+      ctx.disposePolicy(saved.deviceId);
+    }
     sendJson(res, 200, { item: saved });
     return true;
   }
@@ -498,6 +503,11 @@ export async function routeDeviceRequests(
     }
     if (!saved.enabled) {
       ctx.runManager.clearDeviceQueue(deviceId, "设备已停用，队列任务已取消");
+    }
+    if (saved.enabled && saved.platform === "android") {
+      ctx.getPolicy(saved.deviceId).evaluate();
+    } else {
+      ctx.disposePolicy(saved.deviceId);
     }
     sendJson(res, 200, { item: saved });
     return true;
@@ -601,6 +611,7 @@ export async function routeDeviceRequests(
     ctx.patrolRepo.deleteByDevice(deviceId);
     ctx.scheduleRepo.deleteStatesForDevice(deviceId);
     removeDeviceFromAllScriptTargets(ctx.kvRepo, deviceId);
+    ctx.disposePolicy(deviceId);
     const deleted = ctx.deviceRepo.delete(deviceId);
     await ctx.gateway.unregister(deviceId);
     ctx.runManager.invalidateDeviceCache(deviceId);
@@ -1486,6 +1497,7 @@ export async function routeDeviceRequests(
     const heartbeat = setInterval(() => {
       if (!res.writableEnded && !res.destroyed) res.write(": ping\n\n");
     }, 15_000);
+    heartbeat.unref?.();
 
     let cleaned = false;
     const cleanup = () => {

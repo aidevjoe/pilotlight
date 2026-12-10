@@ -169,6 +169,7 @@ export function initSchema(db: DatabaseSync): void {
       name TEXT NOT NULL,
       kind TEXT NOT NULL,
       location TEXT NOT NULL,
+      resolved_location TEXT,
       enabled INTEGER NOT NULL DEFAULT 1,
       updated_at INTEGER NOT NULL
     );
@@ -236,4 +237,11 @@ export function initSchema(db: DatabaseSync): void {
     );
     CREATE INDEX IF NOT EXISTS idx_webhooks_secret ON webhooks (secret);
   `);
+
+  const marketCols = db.prepare("PRAGMA table_info(market_sources)").all() as Array<{
+    name: string;
+  }>;
+  if (!marketCols.some((c) => c.name === "resolved_location")) {
+    db.exec("ALTER TABLE market_sources ADD COLUMN resolved_location TEXT;");
+  }
 }

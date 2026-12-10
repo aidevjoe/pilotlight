@@ -194,7 +194,6 @@ const CONSOLE_RULES = {
   maxHistoryRecords: (v: unknown, p: string) => assertInt(v, p, 1, 100_000),
   maxRecordLogLines: (v: unknown, p: string) => assertInt(v, p, 1, 100_000),
   statusPushIntervalMs: (v: unknown, p: string) => assertInt(v, p, 50, 60_000),
-  floatingMonitorEnabled: (v: unknown, p: string) => assertBoolean(v, p),
 } as const;
 
 const SCRIPT_GATEWAY_RULES = {

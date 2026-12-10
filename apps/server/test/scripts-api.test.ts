@@ -416,7 +416,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
       item: { location: string; status?: string; packageCount?: number };
       autoResolvedDist?: boolean;
     };
-    expect(distSrcJson.item.location).toBe(repoDist);
+    expect(distSrcJson.item.location).toBe(repoRoot);
     expect(distSrcJson.autoResolvedDist).toBe(true);
     expect(distSrcJson.item.status).toBe("ok");
     expect(distSrcJson.item.packageCount).toBe(0);
@@ -433,6 +433,16 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
       }),
     });
     expect(dupDistSrc.status).toBe(400);
+
+    // GET /api/market/sources?probe=0 returns immediately without remote probing
+    const fastListRes = await fetch(`${baseUrl}/api/market/sources?probe=0`);
+    expect(fastListRes.status).toBe(200);
+    const fastListJson = (await fastListRes.json()) as {
+      items: Array<{ id: string; location: string; resolvedLocation?: string }>;
+    };
+    const fastDist = fastListJson.items.find((x) => x.id === "local-dist-auto");
+    expect(fastDist?.location).toBe(repoRoot);
+    expect(fastDist?.resolvedLocation).toBeUndefined();
 
     // GET /api/market/sources returns enriched health status and packageCount
     const listSrcRes = await fetch(`${baseUrl}/api/market/sources`);

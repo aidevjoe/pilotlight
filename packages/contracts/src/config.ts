@@ -64,7 +64,6 @@ export interface ConsoleConfig {
   maxHistoryRecords: number;
   maxRecordLogLines: number;
   statusPushIntervalMs: number;
-  floatingMonitorEnabled: boolean;
 }
 
 /** 脚本能力网关的调用限流与内存保护参数。 */
@@ -161,7 +160,6 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     maxHistoryRecords: 200,
     maxRecordLogLines: 120,
     statusPushIntervalMs: 150,
-    floatingMonitorEnabled: true,
   },
   scriptGateway: {
     maxCallsPerSecond: 120,

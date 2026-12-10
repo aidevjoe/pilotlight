@@ -140,21 +140,23 @@ function toMarketSource(src: {
   name: string;
   kind: "local" | "http";
   location: string;
+  resolvedLocation?: string;
   enabled: boolean;
 }) {
+  const effectiveLocation = src.resolvedLocation ?? src.location;
   return src.kind === "local"
     ? {
         id: src.id,
         name: src.name,
         kind: "local" as const,
-        dirPath: src.location,
+        dirPath: effectiveLocation,
         enabled: src.enabled,
       }
     : {
         id: src.id,
         name: src.name,
         kind: "http" as const,
-        indexUrl: src.location,
+        indexUrl: effectiveLocation,
         enabled: src.enabled,
       };
 }
@@ -262,33 +264,51 @@ async function probeHttpMarketIndex(
   }
 }
 
+function stripInternalMarketFields<
+  T extends {
+    resolvedLocation?: string;
+  },
+>(src: T): Omit<T, "resolvedLocation"> {
+  const { resolvedLocation: _ignored, ...publicSrc } = src;
+  return publicSrc;
+}
+
 async function enrichMarketSourceStatus<
   T extends {
     id: string;
     name: string;
     kind: "local" | "http";
     location: string;
+    resolvedLocation?: string;
     enabled: boolean;
   },
 >(
   ctx: ControlPlaneContext,
   src: T,
   opts?: { forceRefresh?: boolean },
-): Promise<T & { status: "ok" | "error" | "disabled"; packageCount?: number; error?: string }> {
+): Promise<
+  Omit<T, "resolvedLocation"> & {
+    status: "ok" | "error" | "disabled";
+    packageCount?: number;
+    error?: string;
+  }
+> {
+  const publicSrc = stripInternalMarketFields(src);
+  const effectiveLocation = src.resolvedLocation ?? src.location;
   if (src.kind === "local") {
-    const probe = probeLocalMarketDir(src.location);
+    const probe = probeLocalMarketDir(effectiveLocation);
     return probe.ok
-      ? { ...src, status: "ok", packageCount: probe.packageCount }
-      : { ...src, status: "error", packageCount: 0, error: probe.error };
+      ? { ...publicSrc, status: "ok", packageCount: probe.packageCount }
+      : { ...publicSrc, status: "error", packageCount: 0, error: probe.error };
   }
   if (!src.enabled) {
-    return { ...src, status: "disabled" };
+    return { ...publicSrc, status: "disabled" };
   }
   ctx.marketClient.addSource(toMarketSource(src));
   const probe = await ctx.marketClient.inspectSource(src.id, opts);
   return probe.ok
-    ? { ...src, status: "ok", packageCount: probe.packageCount }
-    : { ...src, status: "error", packageCount: 0, error: probe.error };
+    ? { ...publicSrc, status: "ok", packageCount: probe.packageCount }
+    : { ...publicSrc, status: "error", packageCount: 0, error: probe.error };
 }
 
 function buildScriptResponseItem(ctx: ControlPlaneContext, item: ScriptRecord) {
@@ -1157,7 +1177,25 @@ export async function routeScriptPlatformRequests(
 
   if (method === "GET" && pathname === "/api/market/sources") {
     const forceRefresh = url.searchParams.get("refresh") === "1";
+    const skipProbe = url.searchParams.get("probe") === "0";
     const rawItems = ctx.marketSourceRepo.list();
+    if (skipProbe) {
+      const items = rawItems.map((src) => {
+        const publicSrc = stripInternalMarketFields(src);
+        if (!src.enabled) {
+          return { ...publicSrc, status: "disabled" as const };
+        }
+        if (src.kind === "local") {
+          const probe = probeLocalMarketDir(src.resolvedLocation ?? src.location);
+          return probe.ok
+            ? { ...publicSrc, status: "ok" as const, packageCount: probe.packageCount }
+            : { ...publicSrc, status: "error" as const, packageCount: 0, error: probe.error };
+        }
+        return publicSrc;
+      });
+      sendJson(res, 200, { items });
+      return true;
+    }
     const items = await Promise.all(
       rawItems.map((src) => enrichMarketSourceStatus(ctx, src, { forceRefresh })),
     );
@@ -1192,7 +1230,8 @@ export async function routeScriptPlatformRequests(
 
     const existingSources = ctx.marketSourceRepo.list();
     const existingById = existingSources.find((s) => s.id === sourceId);
-    let resolvedLocation = normalizeMarketLocation(kind, rawLocation);
+    const userLocation = normalizeMarketLocation(kind, rawLocation);
+    let resolvedLocation = userLocation;
     let autoResolvedDist = false;
     let autoResolvedUrl = false;
 
@@ -1200,28 +1239,30 @@ export async function routeScriptPlatformRequests(
       existingById !== undefined &&
       enabled === false &&
       existingById.kind === kind &&
-      safeNormalizeStoredLocation(existingById.kind, existingById.location) === resolvedLocation;
+      safeNormalizeStoredLocation(existingById.kind, existingById.location) === userLocation;
 
-    if (!isOnlyDisablingExisting) {
+    if (isOnlyDisablingExisting) {
+      resolvedLocation = existingById.resolvedLocation ?? userLocation;
+    } else {
       if (kind === "local") {
-        const baseProbe = probeLocalMarketDir(resolvedLocation);
+        const baseProbe = probeLocalMarketDir(userLocation);
         if (!baseProbe.ok) {
           if (baseProbe.error === "目录不存在" || baseProbe.error === "路径不是目录") {
-            throw new ValidationError(`本地市场源${baseProbe.error}: ${resolvedLocation}`);
+            throw new ValidationError(`本地市场源${baseProbe.error}: ${userLocation}`);
           }
-          const distDir = path.join(resolvedLocation, "dist");
+          const distDir = path.join(userLocation, "dist");
           const distProbe = probeLocalMarketDir(distDir);
           if (distProbe.ok) {
             resolvedLocation = distDir;
             autoResolvedDist = true;
           } else {
             throw new ValidationError(
-              `目录及其 dist 子目录中均未找到有效的 index.json（需包含 packages 数组）: ${resolvedLocation}`,
+              `目录及其 dist 子目录中均未找到有效的 index.json（需包含 packages 数组）: ${userLocation}`,
             );
           }
         }
       } else {
-        const ghRepo = parseGitHubRepoUrl(resolvedLocation);
+        const ghRepo = parseGitHubRepoUrl(userLocation);
         if (ghRepo) {
           const candidates = [
             `https://github.com/${ghRepo.owner}/${ghRepo.repo}/releases/latest/download/index.json`,
@@ -1246,25 +1287,33 @@ export async function routeScriptPlatformRequests(
           resolvedLocation = matchedUrl;
           autoResolvedUrl = true;
         } else {
-          const httpProbe = await probeHttpMarketIndex(resolvedLocation, 6000);
+          const httpProbe = await probeHttpMarketIndex(userLocation, 6000);
           if (!httpProbe.ok) {
             throw new ValidationError(
-              `远程市场源索引不可用（${httpProbe.error}）: ${resolvedLocation}`,
+              `远程市场源索引不可用（${httpProbe.error}）: ${userLocation}`,
             );
           }
         }
       }
     }
 
-    const duplicate = existingSources.find(
-      (s) =>
-        s.id !== sourceId &&
-        s.kind === kind &&
-        safeNormalizeStoredLocation(s.kind, s.location) === resolvedLocation,
-    );
+    const duplicate = existingSources.find((s) => {
+      if (s.id === sourceId || s.kind !== kind) return false;
+      const existingUserLoc = safeNormalizeStoredLocation(s.kind, s.location);
+      const existingEffectiveLoc = safeNormalizeStoredLocation(
+        s.kind,
+        s.resolvedLocation ?? s.location,
+      );
+      return (
+        existingUserLoc === userLocation ||
+        existingEffectiveLoc === resolvedLocation ||
+        existingUserLoc === resolvedLocation ||
+        existingEffectiveLoc === userLocation
+      );
+    });
     if (duplicate) {
       throw new ValidationError(
-        `已存在相同地址的市场源「${duplicate.name}」(${resolvedLocation})，请勿重复添加`,
+        `已存在相同地址的市场源「${duplicate.name}」(${duplicate.location})，请勿重复添加`,
       );
     }
 
@@ -1272,7 +1321,8 @@ export async function routeScriptPlatformRequests(
       id: sourceId,
       name: sourceName,
       kind,
-      location: resolvedLocation,
+      location: userLocation,
+      ...(resolvedLocation !== userLocation ? { resolvedLocation } : {}),
       enabled,
     });
     ctx.marketClient.addSource(toMarketSource(saved));
