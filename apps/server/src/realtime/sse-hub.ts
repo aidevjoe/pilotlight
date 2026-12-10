@@ -59,7 +59,7 @@ export class SseEventHub {
     if (this.clients.size >= MAX_SSE_CLIENTS) {
       sendJson(res, 503, {
         error: "SSE_CAPACITY_EXCEEDED",
-        message: "实时事件流连接数已达上限，请关闭多余标签页后重试",
+        message: "SSE connection limit reached; close unused tabs and retry",
       });
       return;
     }

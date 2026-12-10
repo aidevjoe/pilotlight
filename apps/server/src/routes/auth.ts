@@ -94,9 +94,9 @@ function pruneRateLimitMap(now: number): void {
 function formatRetryWait(retryAfterSec: number): string {
   const mins = Math.floor(retryAfterSec / 60);
   const secs = retryAfterSec % 60;
-  if (mins > 0 && secs > 0) return `${mins} 分 ${secs} 秒`;
-  if (mins > 0) return `${mins} 分钟`;
-  return `${secs} 秒`;
+  if (mins > 0 && secs > 0) return `${mins}m ${secs}s`;
+  if (mins > 0) return `${mins}m`;
+  return `${secs}s`;
 }
 
 function formatClock(ts: number): string {
@@ -319,7 +319,10 @@ export async function routePublicAuthRequests(
 
   if (method === "POST" && pathname === "/api/auth/setup") {
     if (ctx.adminAuthRepo.hasAdmin()) {
-      sendJson(res, 409, { error: "ALREADY_INITIALIZED", message: "管理员账号已初始化" });
+      sendJson(res, 409, {
+        error: "ALREADY_INITIALIZED",
+        message: "Admin account is already initialized",
+      });
       return true;
     }
     const body = await readJsonBody<{ username?: unknown; password?: unknown }>(req);
@@ -347,7 +350,7 @@ export async function routePublicAuthRequests(
 
   if (method === "POST" && pathname === "/api/auth/login") {
     if (!ctx.adminAuthRepo.hasAdmin()) {
-      sendJson(res, 400, { error: "NOT_INITIALIZED", message: "尚未初始化管理员账号" });
+      sendJson(res, 400, { error: "NOT_INITIALIZED", message: "Admin account is not initialized" });
       return true;
     }
     const ip = resolveClientIp(req);
@@ -358,7 +361,7 @@ export async function routePublicAuthRequests(
         remainingAttempts: 0,
         retryAfterSec: limit.retryAfterSec,
         resetAt: limit.resetAt,
-        message: `登录尝试次数已用完，将于 ${formatClock(limit.resetAt)}（${formatRetryWait(limit.retryAfterSec)}后）重置`,
+        message: `Too many login attempts; resets at ${formatClock(limit.resetAt)} (in ${formatRetryWait(limit.retryAfterSec)})`,
       });
       return true;
     }
@@ -373,14 +376,14 @@ export async function routePublicAuthRequests(
           remainingAttempts: 0,
           retryAfterSec: fail.retryAfterSec,
           resetAt: fail.resetAt,
-          message: `登录尝试次数已用完，将于 ${formatClock(fail.resetAt)}（${formatRetryWait(fail.retryAfterSec)}后）重置`,
+          message: `Too many login attempts; resets at ${formatClock(fail.resetAt)} (in ${formatRetryWait(fail.retryAfterSec)})`,
         });
         return true;
       }
       const message =
         fail.remaining <= 2
-          ? `用户名或密码错误，还剩 ${fail.remaining} 次机会`
-          : "用户名或密码错误";
+          ? `Invalid username or password (${fail.remaining} attempt(s) remaining)`
+          : "Invalid username or password";
       sendJson(res, 401, {
         error: "INVALID_CREDENTIALS",
         remainingAttempts: fail.remaining,
@@ -426,14 +429,17 @@ export async function routeProtectedAuthRequests(
   if (method === "POST" && url.pathname === "/api/auth/password") {
     const admin = ctx.adminAuthRepo.getAdmin();
     if (!admin) {
-      sendJson(res, 400, { error: "NOT_INITIALIZED", message: "尚未初始化管理员账号" });
+      sendJson(res, 400, { error: "NOT_INITIALIZED", message: "Admin account is not initialized" });
       return true;
     }
     const body = await readJsonBody<{ currentPassword?: unknown; newPassword?: unknown }>(req);
     const currentPassword = typeof body.currentPassword === "string" ? body.currentPassword : "";
     const newPassword = typeof body.newPassword === "string" ? body.newPassword : "";
     if (!(await ctx.adminAuthRepo.verifyPasswordAsync(admin.username, currentPassword))) {
-      sendJson(res, 400, { error: "INVALID_CREDENTIALS", message: "当前密码不正确" });
+      sendJson(res, 400, {
+        error: "INVALID_CREDENTIALS",
+        message: "Current password is incorrect",
+      });
       return true;
     }
     try {

@@ -146,16 +146,16 @@ export class NotificationService implements NotificationServiceContract {
     }
 
     if (!matchedAnyRule) {
-      return { targets: [], suppressedReason: "未命中任何启用通知规则" };
+      return { targets: [], suppressedReason: "No enabled notification rule matched" };
     }
     if (matchedChannelIds.size === 0) {
       return {
         targets: [],
         suppressedReason: suppressedByQuiet
-          ? "命中规则静默时段"
+          ? "Suppressed by rule quiet hours"
           : suppressedByCooldown
-            ? "命中规则冷却窗口"
-            : "规则未匹配到启用渠道",
+            ? "Suppressed by rule cooldown window"
+            : "Rule matched no enabled channels",
       };
     }
 
@@ -180,7 +180,7 @@ export class NotificationService implements NotificationServiceContract {
           severity: event.severity,
           title: event.title,
           status: "suppressed",
-          errorMessage: "处于夜间静默时段",
+          errorMessage: "Suppressed by quiet hours",
           createdAt: nowMs,
         });
       }
@@ -212,7 +212,7 @@ export class NotificationService implements NotificationServiceContract {
           severity: event.severity,
           title: event.title,
           status: "deduped",
-          errorMessage: `命中 ${Math.round(this.dedupWindowMs / 1000)}s 去重窗口`,
+          errorMessage: `Suppressed by ${Math.round(this.dedupWindowMs / 1000)}s dedup window`,
           createdAt: nowMs,
         });
         return;
@@ -229,7 +229,7 @@ export class NotificationService implements NotificationServiceContract {
             severity: event.severity,
             title: event.title,
             status: "failed",
-            errorMessage: `未知推送渠道类型: ${channel.type}`,
+            errorMessage: `Unknown notification channel type: ${channel.type}`,
           });
           return;
         }
@@ -260,18 +260,18 @@ export class NotificationService implements NotificationServiceContract {
 
   async sendTest(
     channelId: string,
-    message = "pilotlight 测试推送",
+    message = "Pilotlight test notification",
   ): Promise<NotificationDeliveryLog> {
     const channel = this.repo.listChannels().find((item) => item.channelId === channelId);
     if (!channel) {
-      throw new Error(`未找到通知渠道: ${channelId}`);
+      throw new Error(`Notification channel not found: ${channelId}`);
     }
     const adapter = this.adapters.get(channel.type);
     if (!adapter) {
-      throw new Error(`不支持的通知渠道类型: ${channel.type}`);
+      throw new Error(`Unsupported notification channel type: ${channel.type}`);
     }
     const event: NotificationEvent = {
-      title: "测试通知",
+      title: "Test Notification",
       body: message,
       severity: "info",
       ts: this.nowFn(),

@@ -18,10 +18,10 @@ function assertHttpUrl(raw: string, field: string): string {
   try {
     parsed = new URL(raw);
   } catch {
-    throw new ValidationError(`字段 ${field} 不是合法的 URL`);
+    throw new ValidationError(`Field ${field} is not a valid URL`);
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new ValidationError(`字段 ${field} 仅支持 http/https 协议`);
+    throw new ValidationError(`Field ${field} must use http or https`);
   }
   return parsed.toString();
 }
@@ -48,18 +48,18 @@ export async function routeVisionRequests(
     const body = await readJsonBody<Record<string, unknown>>(req);
     const id = assertStringField(body.id, "id", 64) as VisionModelId;
     if (!VALID_MODEL_IDS.has(id)) {
-      throw new ValidationError(`未知视觉模型 ID: ${id}`);
+      throw new ValidationError(`Unknown vision model ID: ${id}`);
     }
     const mirrorRaw = assertOptionalStringField(body.mirror, "mirror", 32);
     if (mirrorRaw && !VALID_MIRRORS.has(mirrorRaw as VisionModelMirror)) {
-      throw new ValidationError(`未知镜像源: ${mirrorRaw}`);
+      throw new ValidationError(`Unknown mirror source: ${mirrorRaw}`);
     }
     const mirror = (mirrorRaw as VisionModelMirror | undefined) ?? "hf-mirror";
     const rawCustomUrl = assertOptionalStringField(body.customUrl, "customUrl", 2048);
     const customUrl = rawCustomUrl ? assertHttpUrl(rawCustomUrl, "customUrl") : undefined;
     const expectedSha256 = assertOptionalStringField(body.expectedSha256, "expectedSha256", 128);
     if (expectedSha256 && !/^[a-fA-F0-9]{64}$/.test(expectedSha256)) {
-      throw new ValidationError("字段 expectedSha256 必须是 64 位十六进制 SHA-256 摘要");
+      throw new ValidationError("Field expectedSha256 must be a 64-character hex SHA-256 digest");
     }
 
     try {
@@ -81,9 +81,9 @@ export async function routeVisionRequests(
 
   const deleteMatch = pathname.match(/^\/api\/vision\/models\/([^/]+)$/);
   if (method === "DELETE" && deleteMatch) {
-    const id = safeDecodeURIComponent(deleteMatch[1] ?? "", "模型 ID").trim() as VisionModelId;
+    const id = safeDecodeURIComponent(deleteMatch[1] ?? "", "model ID").trim() as VisionModelId;
     if (!VALID_MODEL_IDS.has(id)) {
-      throw new ValidationError(`未知视觉模型 ID: ${id}`);
+      throw new ValidationError(`Unknown vision model ID: ${id}`);
     }
     const deleted = await ctx.visionModelManager.deleteModel(id);
     await ctx.iconDetector.release();

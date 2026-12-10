@@ -474,7 +474,7 @@ describe("@pilot/server control plane", () => {
     expect(tailRes.headers.get("content-type")).toContain("text/plain");
     expect(Number(tailRes.headers.get("x-log-seq"))).toBeGreaterThanOrEqual(0);
     const tailText = await tailRes.text();
-    expect(tailText).toContain("# 显示");
+    expect(tailText).toContain("# Showing");
 
     // A4：iosCast.mode = "off" 时拒绝 Swipt 投屏请求
     await fetch(`${baseUrl}/api/devices`, {
@@ -593,7 +593,7 @@ describe("@pilot/server control plane", () => {
 
     const loopbackLines = formatStartupSummary("127.0.0.1", 8765, "/tmp/dist");
     expect(loopbackLines).toEqual([
-      "[pilotlight] 控制面已启动: http://127.0.0.1:8765 (WebUI=/tmp/dist)",
+      "[pilotlight] Control plane listening on http://127.0.0.1:8765 (WebUI=/tmp/dist)",
     ]);
 
     const wildcardLines = formatStartupSummary("0.0.0.0", 8765, "/tmp/dist", ["192.168.0.10"]);
@@ -1189,7 +1189,7 @@ describe("@pilot/server error mapping & input hardening", () => {
     expect(bad.status).toBe(400);
     const badBody = (await bad.json()) as { error: string; message: string };
     expect(badBody.error).toBe("VALIDATION_ERROR");
-    expect(badBody.message).toMatch(/^配置字段 /);
+    expect(badBody.message).toMatch(/^Config field /);
 
     // 单独校验 scriptGateway 的非法数值也会被拒绝
     const gwBad = await fetch(`${baseUrl}/api/config`, {
@@ -1289,7 +1289,7 @@ describe("@pilot/server error mapping & input hardening", () => {
       body: JSON.stringify({}),
     });
     expect(missingUrl.status).toBe(400);
-    expect(((await missingUrl.json()) as { message: string }).message).toContain("OCR 服务地址");
+    expect(((await missingUrl.json()) as { message: string }).message).toContain("OCR service URL");
 
     const missingImage = await fetch(`${baseUrl}/api/ocr/test`, {
       method: "POST",
@@ -1297,7 +1297,7 @@ describe("@pilot/server error mapping & input hardening", () => {
       body: JSON.stringify({ url: "http://127.0.0.1:9/ocr" }),
     });
     expect(missingImage.status).toBe(400);
-    expect(((await missingImage.json()) as { message: string }).message).toContain("截图");
+    expect(((await missingImage.json()) as { message: string }).message).toContain("screenshot");
   });
 });
 
@@ -1679,9 +1679,9 @@ describe("@pilot/server admin login & session auth", () => {
       };
       expect(body.remainingAttempts).toBe(4 - i);
       if (body.remainingAttempts <= 2) {
-        expect(body.message).toContain(`还剩 ${body.remainingAttempts} 次机会`);
+        expect(body.message).toContain(`${body.remainingAttempts} attempt(s) remaining`);
       } else {
-        expect(body.message).toBe("用户名或密码错误");
+        expect(body.message).toBe("Invalid username or password");
       }
     }
     const fifthBad = await fetch(`${baseUrl}/api/auth/login`, {
@@ -1701,7 +1701,7 @@ describe("@pilot/server admin login & session auth", () => {
     expect(fifthBody.remainingAttempts).toBe(0);
     expect(fifthBody.resetAt).toBeGreaterThan(Date.now());
     expect(fifthBody.retryAfterSec).toBeGreaterThan(0);
-    expect(fifthBody.message).toContain("重置");
+    expect(fifthBody.message).toContain("resets at");
 
     const rateLimited = await fetch(`${baseUrl}/api/auth/login`, {
       method: "POST",

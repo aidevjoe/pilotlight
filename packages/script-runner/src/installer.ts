@@ -464,13 +464,13 @@ export class ScriptInstaller {
       // 新版本目录已经就位但 active 指针没更新，脚本会停在一个"装了但没激活"的状态，
       // 上层只能看到一个安装失败。
       if (hasBackup) {
-        this.removeStagingDir(backupDir, "旧版本备份");
+        this.removeStagingDir(backupDir, "previous version backup");
       }
 
       return record;
     } finally {
       if (fs.existsSync(stageDir)) {
-        this.removeStagingDir(stageDir, "安装临时目录");
+        this.removeStagingDir(stageDir, "staging directory");
       }
     }
   }
@@ -488,7 +488,7 @@ export class ScriptInstaller {
     } catch (error) {
       if (!quiet) {
         console.warn(
-          `[installer] ${what}清理失败（不影响安装结果）：${error instanceof Error ? error.message : String(error)}`,
+          `[installer] Failed to clean up ${what} (installation unaffected): ${error instanceof Error ? error.message : String(error)}`,
         );
       }
     }
@@ -516,7 +516,7 @@ export class ScriptInstaller {
       } catch {
         continue;
       }
-      this.removeStagingDir(dir, `过期备份 ${name}`, true);
+      this.removeStagingDir(dir, `stale backup ${name}`, true);
     }
   }
 
@@ -692,7 +692,7 @@ export async function compileSnippetBundle(input: CompileSnippetInput): Promise<
 ${hoistedImports.length > 0 ? `${hoistedImports.join("\n")}\n` : ""}
 export default defineScript({
   id: "__eval_snippet",
-  name: "即时试跑片段",
+  name: "Ad-hoc snippet",
   version: "1.0.0",
   permissions: ${JSON.stringify(permissions)},
   async run(ctx) {
@@ -720,7 +720,7 @@ ${bodyLines.join("\n")}
   } catch (err) {
     throw new ScriptInstallError(
       "BUNDLE_FAILED",
-      `片段编译失败: ${describeBundleError(err, entryName)}`,
+      `Snippet bundle failed: ${describeBundleError(err, entryName)}`,
     );
   }
 

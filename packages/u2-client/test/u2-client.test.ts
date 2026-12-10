@@ -139,7 +139,7 @@ describe("@pilot/u2-client", () => {
       endpointUrl,
     });
 
-    await expect(client.inputText("纸巾")).rejects.toThrow(/未注入文本输入通道/);
+    await expect(client.inputText("纸巾")).rejects.toThrow(/no text input channel/);
   });
 
   it("sends Accept-Encoding='' and implements retries, swipe steps, screenshot, and xpath click", async () => {

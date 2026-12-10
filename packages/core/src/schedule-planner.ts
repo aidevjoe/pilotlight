@@ -301,7 +301,7 @@ export class QueueScheduler {
             plannedAt,
             triggerStatus: "skipped",
             finalStatus: "skipped",
-            message: "错过触发窗口且未开启补跑",
+            message: "Missed schedule window and catch-up is disabled",
           });
           this.planNextDay(window, plannedAt);
           continue;
@@ -312,7 +312,7 @@ export class QueueScheduler {
             plannedAt,
             triggerStatus: "skipped",
             finalStatus: "skipped",
-            message: "超出补跑时间窗口",
+            message: "Exceeded catch-up window",
           });
           this.planNextDay(window, plannedAt);
           continue;
@@ -330,7 +330,7 @@ export class QueueScheduler {
         status = await this.onTrigger(trigger);
       } catch (error) {
         console.error(
-          `[queue-scheduler:${this.deviceId}] 窗口 ${window.id} 触发失败: ${error instanceof Error ? error.message : String(error)}`,
+          `[queue-scheduler:${this.deviceId}] Failed to trigger window ${window.id}: ${error instanceof Error ? error.message : String(error)}`,
         );
         status = "error";
       }
@@ -344,7 +344,7 @@ export class QueueScheduler {
             firedAt: nowMs,
             triggerStatus: "busy",
             finalStatus: "queued",
-            message: "设备忙碌，已排队等待空闲补发",
+            message: "Device busy; queued for next available slot",
           });
           this.planNextDay(window, plannedAt);
         }
@@ -377,7 +377,7 @@ export class QueueScheduler {
   async triggerNow(windowId: string, nowMs = this.nowFn()): Promise<TriggerStatus> {
     const window = this.scheduleRepo.listWindows().find((item) => item.id === windowId);
     if (!window) {
-      throw new Error(`未找到调度窗口: ${windowId}`);
+      throw new Error(`Schedule window not found: ${windowId}`);
     }
     const status = await this.onTrigger({
       window,
@@ -391,7 +391,7 @@ export class QueueScheduler {
       firedAt: nowMs,
       triggerStatus: status,
       finalStatus: status === "fired" ? undefined : "error",
-      message: "手动触发",
+      message: "Triggered manually",
     });
     return status;
   }
@@ -426,7 +426,7 @@ export class QueueScheduler {
     this.timer = setInterval(() => {
       void this.poll().catch((error) => {
         console.error(
-          `[queue-scheduler:${this.deviceId}] 定时轮询失败: ${error instanceof Error ? error.message : String(error)}`,
+          `[queue-scheduler:${this.deviceId}] Poll failed: ${error instanceof Error ? error.message : String(error)}`,
         );
       });
     }, this.pollIntervalMs);

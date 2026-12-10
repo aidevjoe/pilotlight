@@ -601,7 +601,7 @@ describe("@pilot/storage runs script attribution", () => {
     const stale = runs.getRun("run-stale");
     expect(stale?.status).toBe("failed");
     expect(stale?.finishedAt).toBeTypeOf("number");
-    expect(String(stale?.summary.reason)).toMatch(/控制面异常退出/);
+    expect(String(stale?.summary.reason)).toMatch(/Control plane exited unexpectedly/);
     expect(stale?.summary.interrupted).toBe(true);
     // 原有 summary 不能被覆盖丢失
     expect(stale?.summary.step).toBe(3);

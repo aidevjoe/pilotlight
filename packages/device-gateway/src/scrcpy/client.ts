@@ -209,28 +209,30 @@ export class ScrcpyClient implements ScrcpyClientContract {
       }
       const stateText = recheckOut || recheck?.combined.trim() || "";
       if (stateText.includes("unauthorized")) {
-        throw new Error(`设备 ${addr} 未授权调试，请在手机上点击「允许调试」`);
+        throw new Error(`Device ${addr} is unauthorized for debugging; tap Allow on the phone`);
       }
       if (stateText.includes("offline")) {
-        throw new Error(`设备 ${addr} 当前离线（offline），请检查 Wi-Fi 或重新开启无线调试`);
+        throw new Error(`Device ${addr} is offline; check Wi-Fi or re-enable wireless debugging`);
       }
       throw new Error(
-        `设备 ${addr} 未连接，请确认手机与主机在同一局域网且已开启无线调试${connectMsg ? `（${connectMsg}）` : ""}`,
+        `Device ${addr} is not connected; ensure the phone is on the same LAN with wireless debugging enabled${connectMsg ? ` (${connectMsg})` : ""}`,
       );
     }
 
     const stateText = probeOut || probe?.combined.trim() || "";
     if (stateText.includes("unauthorized")) {
-      throw new Error(`设备 ${addr} 未授权调试，请在手机上确认授权弹窗`);
+      throw new Error(
+        `Device ${addr} is unauthorized for debugging; confirm the prompt on the phone`,
+      );
     }
     throw new Error(
-      `设备 ${addr} 未在线，请检查设备连接状态${stateText ? `（${stateText}）` : ""}`,
+      `Device ${addr} is not online; check the device connection${stateText ? ` (${stateText})` : ""}`,
     );
   }
 
   async start(): Promise<void> {
     if (this.proc) {
-      throw new Error("ScrcpyClient 已经启动");
+      throw new Error("ScrcpyClient is already started");
     }
     this.stopped = false;
     this.cleaned = false;
@@ -247,7 +249,7 @@ export class ScrcpyClient implements ScrcpyClientContract {
           20_000,
         );
         if (pushRes.exitCode !== 0) {
-          throw new Error(`推送 scrcpy-server 失败: ${pushRes.combined}`);
+          throw new Error(`Failed to push scrcpy-server: ${pushRes.combined}`);
         }
       }
 
@@ -262,7 +264,7 @@ export class ScrcpyClient implements ScrcpyClientContract {
         10_000,
       );
       if (fwdRes.exitCode !== 0) {
-        throw new Error(`创建 scrcpy forward 失败: ${fwdRes.combined}`);
+        throw new Error(`Failed to create scrcpy forward: ${fwdRes.combined}`);
       }
 
       const params = [
@@ -454,7 +456,7 @@ export class ScrcpyClient implements ScrcpyClientContract {
       if (this.procExitedCode !== undefined) {
         const logs = this.recentServerLogs.join(" | ");
         throw new Error(
-          `scrcpy-server 启动后立即退出 (${this.procExitedCode})${logs ? `: ${logs}` : ""}`,
+          `scrcpy-server exited immediately after startup (${this.procExitedCode})${logs ? `: ${logs}` : ""}`,
         );
       }
       try {
@@ -497,7 +499,9 @@ export class ScrcpyClient implements ScrcpyClientContract {
               settled = true;
               cleanup();
               s.destroy();
-              reject(new Error("video socket 在等待 dummy 时关闭（server 尚未就绪）"));
+              reject(
+                new Error("Video socket closed while waiting for dummy byte (server not ready)"),
+              );
             };
 
             const onData = (chunk: Buffer) => {
@@ -524,7 +528,7 @@ export class ScrcpyClient implements ScrcpyClientContract {
     }
     const logs = this.recentServerLogs.join(" | ");
     throw new Error(
-      `连接 scrcpy video 端口 ${port} 超时: ${lastError?.message ?? "unknown"}${logs ? ` (${logs})` : ""}`,
+      `Timed out connecting to scrcpy video port ${port}: ${lastError?.message ?? "unknown"}${logs ? ` (${logs})` : ""}`,
     );
   }
 
@@ -556,7 +560,9 @@ export class ScrcpyClient implements ScrcpyClientContract {
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
     }
-    throw new Error(`连接 scrcpy control 端口 ${port} 超时: ${lastError?.message ?? "unknown"}`);
+    throw new Error(
+      `Timed out connecting to scrcpy control port ${port}: ${lastError?.message ?? "unknown"}`,
+    );
   }
 
   private startLoops(videoSock: net.Socket, initialData: Buffer, controlSock: net.Socket): void {
@@ -594,7 +600,7 @@ export class ScrcpyClient implements ScrcpyClientContract {
 
     videoSock.on("close", () => {
       if (!this.stopped) {
-        this.callbacks.onError?.(new Error("scrcpy 视频流已断开"));
+        this.callbacks.onError?.(new Error("scrcpy video stream disconnected"));
         void this.stop();
       }
     });
@@ -619,7 +625,7 @@ export class ScrcpyClient implements ScrcpyClientContract {
 
     controlSock.on("close", () => {
       if (!this.stopped) {
-        this.callbacks.onError?.(new Error("scrcpy 控制通道已断开"));
+        this.callbacks.onError?.(new Error("scrcpy control channel disconnected"));
         void this.stop();
       }
     });
@@ -642,7 +648,7 @@ export class ScrcpyClient implements ScrcpyClientContract {
     await this.controlMutex.runExclusive(async () => {
       const sock = this.controlSock;
       if (!sock || sock.destroyed) {
-        throw new Error("scrcpy control socket 未连接");
+        throw new Error("scrcpy control socket is not connected");
       }
       // 同步快路径：内核发送缓冲充足时直接返回，避免高频触控/滚轮每包分配 Promise
       const flushed = sock.write(data);
@@ -689,7 +695,7 @@ export class ScrcpyClient implements ScrcpyClientContract {
     return await this.controlMutex.runExclusive(async () => {
       const sock = this.controlSock;
       if (!sock || sock.destroyed) {
-        throw new Error("scrcpy control socket 未连接");
+        throw new Error("scrcpy control socket is not connected");
       }
       this.sequence += 1n;
       const seq = this.sequence;
@@ -787,7 +793,7 @@ export class ScrcpyClient implements ScrcpyClientContract {
     await this.controlMutex.runExclusive(async () => {
       const sock = this.controlSock;
       if (!sock || sock.destroyed) {
-        throw new Error("scrcpy control socket 未连接");
+        throw new Error("scrcpy control socket is not connected");
       }
       const writeMsg = (buf: Uint8Array) =>
         new Promise<void>((resolve, reject) => {

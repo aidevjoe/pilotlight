@@ -364,7 +364,7 @@ export class ScreenReader implements ScreenReaderContract {
               "abort",
               () => {
                 clearTimeout(timer);
-                reject(new Error("读屏被中止"));
+                reject(new Error("Screen read aborted"));
               },
               { once: true },
             );

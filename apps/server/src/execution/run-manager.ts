@@ -276,7 +276,7 @@ export class RunManager {
     if (action === "abort") {
       const active = this.activeRuns.get(runId);
       if (active) {
-        active.control.stop(note || "人工接管中选择中止任务", "user");
+        active.control.stop(note || "Aborted during manual intervention", "user");
       }
     }
     return { ok: true, event: updated };
@@ -291,10 +291,13 @@ export class RunManager {
     trace: TraceLoggerContract;
   }): Promise<HumanInterventionResult> {
     if (input.signal.aborted) {
-      return { resumed: false, action: "abort", waitedMs: 0, note: "任务已停止" };
+      return { resumed: false, action: "abort", waitedMs: 0, note: "Run stopped" };
     }
     if (this.pendingInterventions.has(input.runId)) {
-      this.abortPendingInterventionForRun(input.runId, "被新的人工接管请求替代");
+      this.abortPendingInterventionForRun(
+        input.runId,
+        "Superseded by a new manual intervention request",
+      );
     }
     const now = Date.now();
     const rawTimeout = Number(input.options?.timeoutMs ?? 5 * 60 * 1000);
@@ -302,7 +305,7 @@ export class RunManager {
       5_000,
       Math.min(60 * 60 * 1000, Number.isFinite(rawTimeout) ? Math.floor(rawTimeout) : 300_000),
     );
-    const title = input.options?.title?.trim() || "需要人工协助";
+    const title = input.options?.title?.trim() || "Manual intervention required";
     const event: HumanInterventionEvent = {
       id: `human-${now}-${randomUUID().slice(0, 6)}`,
       runId: input.runId,
@@ -314,7 +317,7 @@ export class RunManager {
       status: "waiting",
     };
 
-    input.trace.warn(`等待人工处理：${input.message}`, {
+    input.trace.warn(`Waiting for manual intervention: ${input.message}`, {
       interventionId: event.id,
       timeoutMs,
     });
@@ -327,7 +330,7 @@ export class RunManager {
       const deepLink = publicBase ? `${publicBase}/${hashPath}` : hashPath;
       this.opts.eventBus.emit("notification:emit", {
         title: `${title} · ${devName}`,
-        body: `${input.message}\n直达设备投屏：${deepLink}`,
+        body: `${input.message}\nOpen live cast: ${deepLink}`,
         severity: "warn",
         deviceId: input.deviceId,
         runId: input.runId,
@@ -365,18 +368,18 @@ export class RunManager {
           resumed: false,
           action: "abort",
           waitedMs: Math.max(0, Date.now() - now),
-          note: "任务被中止",
+          note: "Run aborted",
         });
       };
       input.signal.addEventListener("abort", onAbort, { once: true });
 
       const timer = setTimeout(() => {
-        input.trace.warn(`人工接管等待超时（${Math.round(timeoutMs / 1000)}s）`);
+        input.trace.warn(`Manual intervention timed out (${Math.round(timeoutMs / 1000)}s)`);
         finish("timeout", {
           resumed: false,
           action: "timeout",
           waitedMs: Math.max(0, Date.now() - now),
-          note: "等待人工处理超时",
+          note: "Manual intervention timed out",
         });
       }, timeoutMs);
       timer.unref?.();
@@ -581,7 +584,7 @@ export class RunManager {
     }
     const queued = this.deviceQueues.get(deviceId);
     if (queued && queued.length > 0) {
-      return { busy: true, ownerLabel: `待执行队列 (${queued.length} 项)` };
+      return { busy: true, ownerLabel: `Queued (${queued.length} item(s))` };
     }
     const activeLease = this.opts.leaseRepo.getOwner(deviceId);
     if (activeLease) {
@@ -623,7 +626,7 @@ export class RunManager {
 
   clearDeviceQueue(
     deviceId: string,
-    reason = "已清空设备待执行队列",
+    reason = "Device queue cleared",
   ): { cleared: number; runIds: string[] } {
     const queue = this.deviceQueues.get(deviceId);
     if (!queue || queue.length === 0) {
@@ -647,7 +650,7 @@ export class RunManager {
     return { cleared: runIds.length, runIds };
   }
 
-  clearAllQueues(reason = "已清空待执行队列"): { cleared: number; runIds: string[] } {
+  clearAllQueues(reason = "All queues cleared"): { cleared: number; runIds: string[] } {
     const deviceIds = Array.from(this.deviceQueues.keys());
     const allRunIds: string[] = [];
     for (const deviceId of deviceIds) {
@@ -671,7 +674,7 @@ export class RunManager {
 
   stopRun(
     runId: string,
-    reason = "控制台请求停止",
+    reason = "Stop requested from console",
   ): {
     stopped: boolean;
     runId: string;
@@ -705,12 +708,16 @@ export class RunManager {
       this.opts.onDeviceStateChange?.(queued.deviceId);
       return { stopped: true, runId, reason };
     }
-    return { stopped: false, runId, reason: "未找到运行中或排队中的任务（可能已结束）" };
+    return {
+      stopped: false,
+      runId,
+      reason: "Active or queued run not found (may have already finished)",
+    };
   }
 
   async stopDeviceRuns(
     deviceId: string,
-    reason = "设备已移除",
+    reason = "Device removed",
   ): Promise<{ stoppedActive: number; clearedQueued: number }> {
     const cleared = this.clearDeviceQueue(deviceId, reason);
     const handles = Array.from(this.activeRuns.values()).filter((h) => h.deviceId === deviceId);
@@ -724,10 +731,10 @@ export class RunManager {
   }
 
   async stopAll(): Promise<void> {
-    this.clearAllQueues("控制面关闭");
+    this.clearAllQueues("Control plane shutting down");
     const handles = Array.from(this.activeRuns.values());
     for (const handle of handles) {
-      handle.control.stop("控制面关闭", "shutdown");
+      handle.control.stop("Control plane shutting down", "shutdown");
     }
     await Promise.allSettled(handles.map((h) => h.promise));
   }
@@ -748,7 +755,7 @@ export class RunManager {
     if (busyState.busy) {
       if (input.busyPolicy === "reject") {
         throw new ValidationError(
-          `设备 ${input.deviceId} 正被占用（${busyState.ownerLabel ?? "运行中"}）`,
+          `Device ${input.deviceId} is busy (${busyState.ownerLabel ?? "running"})`,
         );
       }
       let queue = this.deviceQueues.get(input.deviceId);
@@ -758,7 +765,7 @@ export class RunManager {
       }
       if (queue.length >= this.maxDeviceQueueSize) {
         throw new ValidationError(
-          `设备 ${input.deviceId} 待执行队列已满（上限 ${this.maxDeviceQueueSize} 项）`,
+          `Device ${input.deviceId} queue is full (limit: ${this.maxDeviceQueueSize})`,
         );
       }
       const queuedAt = Date.now();
@@ -881,7 +888,7 @@ export class RunManager {
         const dev = this.opts.deviceRepo.getById(deviceId);
         if (!dev || !dev.enabled) {
           this.opts.runRepo.finishRun(next.runId, "stopped", {
-            reason: "设备已禁用或移除，队列任务已取消",
+            reason: "Device disabled or removed; queued run cancelled",
           });
           this.opts.eventBus.emit("run:updated", {
             runId: next.runId,
@@ -919,7 +926,7 @@ export class RunManager {
   private getDeviceOrThrow(deviceId: string) {
     const rec = this.opts.deviceRepo.getById(deviceId);
     if (!rec) {
-      throw new ValidationError(`未登记设备: ${deviceId}`);
+      throw new ValidationError(`Unregistered device: ${deviceId}`);
     }
     return rec;
   }
@@ -953,6 +960,7 @@ export class RunManager {
   private isDeviceConnectionError(message: string): boolean {
     const text = message.toLowerCase();
     return (
+      text.includes("swipt api unreachable") ||
       text.includes("swipt api 不可达") ||
       text.includes("fetch failed") ||
       text.includes("econnrefused") ||
@@ -978,7 +986,7 @@ export class RunManager {
 
   private async handleRunCrash(runId: string, deviceId: string, error: unknown): Promise<void> {
     const message = error instanceof Error ? error.message : String(error);
-    console.error(`[pilotlight] 任务 ${runId} 运行期异常终止: ${message}`);
+    console.error(`[pilotlight] Run ${runId} terminated with runtime error: ${message}`);
     const isConnErr = this.isDeviceConnectionError(message);
     if (isConnErr) {
       this.opts.onDeviceConnectionError?.(deviceId, message);
@@ -994,11 +1002,11 @@ export class RunManager {
                 runId,
                 deviceId,
                 device: adapter,
-                errorMessage: `运行期未捕获异常: ${message}`,
+                errorMessage: `Uncaught runtime error: ${message}`,
               }).catch(() => false)
             : false;
         this.opts.runRepo.finishRun(runId, "failed", {
-          reason: `运行期未捕获异常: ${message}`,
+          reason: `Uncaught runtime error: ${message}`,
           ...(hasFailureSnapshot ? { hasFailureSnapshot: true } : {}),
         });
         this.opts.eventBus.emit("run:updated", {
@@ -1009,10 +1017,10 @@ export class RunManager {
       }
     } catch (inner) {
       console.error(
-        `[pilotlight] 任务 ${runId} 的失败终态落库失败: ${inner instanceof Error ? inner.message : String(inner)}`,
+        `[pilotlight] Failed to persist terminal failure state for run ${runId}: ${inner instanceof Error ? inner.message : String(inner)}`,
       );
     } finally {
-      this.abortPendingInterventionForRun(runId, "任务已结束");
+      this.abortPendingInterventionForRun(runId, "Run finished");
       this.runRecentActions.delete(runId);
       this.activeRuns.delete(runId);
       this.opts.onDeviceStateChange?.(deviceId);
@@ -1047,7 +1055,7 @@ export class RunManager {
         stopped = true;
         clearInterval(timer);
         onLost();
-        control.stop("设备租约已丢失，任务中止", "lease-lost");
+        control.stop("Device lease lost; run aborted", "lease-lost");
       }
     }, intervalMs);
     timer.unref?.();
@@ -1101,7 +1109,7 @@ export class RunManager {
       !resolved.platforms.includes(devicePlatform)
     ) {
       throw new ValidationError(
-        `脚本「${resolved.displayName}」仅支持 [${resolved.platforms.join(", ")}]，当前设备平台为 ${devicePlatform}`,
+        `Script "${resolved.displayName}" only supports [${resolved.platforms.join(", ")}], but device platform is ${devicePlatform}`,
       );
     }
   }
@@ -1134,11 +1142,9 @@ export class RunManager {
       adapter.setManualLocked(false);
       const res = await adapter.ensureUnlocked();
       if (res.wasLocked && res.unlocked) {
-        trace.act("已自动解锁 iPhone", opts?.context ?? "检测到设备处于锁屏状态");
+        trace.act("Auto-unlocked iPhone", opts?.context ?? "Device lock screen detected");
       } else if (res.wasLocked && !res.unlocked) {
-        trace.warn(
-          res.error ?? "iPhone 仍处于锁屏状态，请确认已在 Swipt App 中开启「自动解锁」功能",
-        );
+        trace.warn(res.error ?? "iPhone is still locked; enable Auto Unlock in the Swipt App");
       }
       return { wasLocked: res.wasLocked, unlocked: res.unlocked };
     }
@@ -1162,9 +1168,9 @@ export class RunManager {
         .unlockKeyguardIfNeeded(rec.transportAddr)
         .catch(() => ({ wasLocked: false, unlocked: true }));
       if (unlockRes.wasLocked && unlockRes.unlocked) {
-        trace.act("已自动解锁 Android 设备", opts?.context ?? "检测到锁屏页");
+        trace.act("Auto-unlocked Android device", opts?.context ?? "Lock screen detected");
       } else if (unlockRes.wasLocked && !unlockRes.unlocked) {
-        trace.warn("Android 锁屏自动上滑未解开（可能设置了锁屏密码）");
+        trace.warn("Android auto-swipe did not unlock screen (PIN/passcode may be enabled)");
       }
       return unlockRes;
     }
@@ -1178,7 +1184,7 @@ export class RunManager {
     trace: TraceLoggerContract,
   ): Promise<void> {
     await this.ensureDeviceUnlocked(rec, adapter, trace, {
-      context: "任务开始前检测到设备处于锁屏状态",
+      context: "Device lock screen detected before run start",
     });
   }
 
@@ -1197,12 +1203,12 @@ export class RunManager {
       !this.opts.leaseRepo.getOwner(deviceId)
     ) {
       if (this.opts.isDeviceCasting?.(deviceId)) {
-        trace.note("设备正在投屏中，跳过任务结束自动锁屏");
+        trace.note("Device is casting; skipping post-run auto-lock");
         return;
       }
       const locked = await adapter.lockIfNeeded().catch(() => false);
       if (locked) {
-        trace.act("任务结束已自动锁屏", "已启用 iOS 任务后自动锁屏");
+        trace.act("Auto-locked device after run", "iOS post-run auto-lock enabled");
       }
     }
   }
@@ -1214,7 +1220,7 @@ export class RunManager {
 
     const rec = this.opts.deviceRepo.getById(input.deviceId);
     if (!rec) {
-      throw new ValidationError(`未登记设备: ${input.deviceId}`);
+      throw new ValidationError(`Unregistered device: ${input.deviceId}`);
     }
 
     const cfg = this.opts.configRepo.getConfig();
@@ -1265,7 +1271,7 @@ export class RunManager {
             await ocrManager.ensureRunning(rec.deviceId, rec.transportAddr);
           } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
-            input.trace.error(`端侧 OCR 启动自愈失败: ${msg}`);
+            input.trace.error(`On-device OCR startup recovery failed: ${msg}`);
             this.opts.onDeviceConnectionError?.(input.deviceId, msg);
             throw error;
           }
@@ -1281,7 +1287,7 @@ export class RunManager {
             await this.opts.ocrManager.ensureRunning(rec.deviceId, rec.transportAddr);
           } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
-            input.trace.error(`端侧 OCR 探活自愈失败: ${msg}`);
+            input.trace.error(`On-device OCR health-check recovery failed: ${msg}`);
             this.opts.onDeviceConnectionError?.(input.deviceId, msg);
             throw error;
           }
@@ -1356,10 +1362,10 @@ export class RunManager {
   } {
     const script = this.opts.scriptRepo.getById(scriptId);
     if (!script) {
-      throw new ValidationError(`未找到脚本: ${scriptId}`);
+      throw new ValidationError(`Script not found: ${scriptId}`);
     }
     if (!script.enabled) {
-      throw new ValidationError(`脚本已禁用: ${scriptId}`);
+      throw new ValidationError(`Script is disabled: ${scriptId}`);
     }
     const activeVersion = this.opts.scriptVersionRepo?.getActive(script.scriptId);
     let manifest: ScriptManifest | undefined;
@@ -1384,14 +1390,18 @@ export class RunManager {
             ? Boolean(overrides[resolved.entry.id])
             : (resolved.entry.defaultEnabled ?? true);
         if (!entryEnabled) {
-          throw new ValidationError(`脚本子任务已禁用: ${script.scriptId}:${resolved.entry.id}`);
+          throw new ValidationError(
+            `Script entry is disabled: ${script.scriptId}:${resolved.entry.id}`,
+          );
         }
         entryExport = resolved.exportName;
         paramsSchema = resolved.paramsSchema;
         displayName = `${script.name} · ${resolved.entry.name}`;
       }
     } else if (entryId) {
-      throw new ValidationError(`脚本 ${scriptId} 不包含多入口包版本，无法指定 entryId=${entryId}`);
+      throw new ValidationError(
+        `Script ${scriptId} has no multi-entry package version; cannot specify entryId=${entryId}`,
+      );
     }
 
     return {
@@ -1469,7 +1479,9 @@ export class RunManager {
     const { script } = resolved;
 
     if (!this.opts.scriptDriver || !this.opts.scriptInstaller) {
-      throw new Error(`L2 脚本沙箱驱动未初始化，无法执行脚本: ${script.scriptId}`);
+      throw new Error(
+        `L2 script sandbox driver is not initialized; cannot run script: ${script.scriptId}`,
+      );
     }
 
     let ok = false;
@@ -1507,7 +1519,7 @@ export class RunManager {
       });
     }
     if (!targetVersion) {
-      throw new Error(`未找到脚本安装版本: ${script.scriptId}`);
+      throw new Error(`Installed script version not found: ${script.scriptId}`);
     }
     const releaseRunningVersion = this.acquireRunningScriptVersion(
       script.scriptId,
@@ -1522,7 +1534,7 @@ export class RunManager {
       const ensureUnlocked = deviceRec
         ? async () =>
             this.ensureDeviceUnlocked(deviceRec, input.session.device, input.trace, {
-              context: "任务执行前或运行中检测到设备锁屏，自动解锁恢复",
+              context: "Device lock screen detected before/during run; auto-unlocked",
             })
         : undefined;
       if (ensureUnlocked) {
@@ -1643,15 +1655,15 @@ export class RunManager {
               output,
             });
         claimed = persisted?.outcome.claimed ?? false;
-        input.trace.note(`脚本 ${resolved.displayName} 执行完成 (${durationMs}ms)`, {
+        input.trace.note(`Script ${resolved.displayName} completed (${durationMs}ms)`, {
           output,
           dryRun: input.session.dryRun || undefined,
           cooldownNextRunAt: persisted?.entry.nextRunAt,
         });
       } else if (input.control.stoppedByUser) {
-        input.trace.note(`脚本 ${resolved.displayName} 已被用户停止 (${durationMs}ms)`);
+        input.trace.note(`Script ${resolved.displayName} stopped by user (${durationMs}ms)`);
       } else {
-        input.trace.error(`脚本 ${resolved.displayName} 执行失败: ${errorMsg ?? "未知错误"}`);
+        input.trace.error(`Script ${resolved.displayName} failed: ${errorMsg ?? "Unknown error"}`);
       }
 
       return { ok, output, error: errorMsg, durationMs, claimed };
@@ -1814,7 +1826,9 @@ export class RunManager {
       steps = this.collectDefaultQueueSteps(deviceRec.platform);
     }
     if (steps.length === 0) {
-      throw new ValidationError("当前设备没有可执行的默认队列脚本，请先选择脚本或加入队列");
+      throw new ValidationError(
+        "No runnable default queue scripts on this device; select scripts or add them to the queue first",
+      );
     }
 
     const allowedKindsSet =
@@ -1826,7 +1840,7 @@ export class RunManager {
     for (const step of steps) {
       const scriptTarget = parseScriptTargetId(step.activityId);
       if (!scriptTarget) {
-        throw new ValidationError(`未知脚本步骤: ${step.activityId}`);
+        throw new ValidationError(`Unknown script step: ${step.activityId}`);
       }
       const resolved = this.resolveAndValidateScriptTarget(
         scriptTarget.scriptId,
@@ -1846,7 +1860,7 @@ export class RunManager {
     }
     steps = filteredSteps;
     if (steps.length === 0) {
-      throw new ValidationError("当前任务类型筛选条件下没有可执行的脚本步骤");
+      throw new ValidationError("No runnable script steps match the current task filter");
     }
 
     const cfg = this.opts.configRepo.getConfig();
@@ -1862,8 +1876,8 @@ export class RunManager {
       (plannedSteps.length === 1
         ? (stepLabels.get(plannedSteps[0]?.activityId ?? "") ??
           plannedSteps[0]?.activityId ??
-          "单步任务")
-        : `任务队列 (${plannedSteps.length} 项)`);
+          "Single step")
+        : `Task queue (${plannedSteps.length} item(s))`);
     const runId = `run-${Date.now()}-${randomUUID().slice(0, 6)}`;
     const initialLiveSteps: LiveStepProgress[] = plannedSteps.map((s, idx) => ({
       index: idx + 1,
@@ -1916,7 +1930,7 @@ export class RunManager {
             ttlMs: LEASE_TTL_MS,
           });
           if (!lease.acquired || !lease.lease) {
-            this.failRunBeforeExecution(runId, input.deviceId, "获取设备租约失败");
+            this.failRunBeforeExecution(runId, input.deviceId, "Failed to acquire device lease");
             return;
           }
 
@@ -1973,10 +1987,10 @@ export class RunManager {
               if (!scriptTarget) {
                 if (liveStep) {
                   liveStep.status = "failed";
-                  liveStep.error = `未知脚本步骤: ${step.activityId}`;
+                  liveStep.error = `Unknown script step: ${step.activityId}`;
                 }
                 failedCount += 1;
-                errors.push(`${step.activityId}: 未知脚本步骤`);
+                errors.push(`${step.activityId}: Unknown script step`);
                 continue;
               }
 
@@ -2044,7 +2058,7 @@ export class RunManager {
                     lastError = undefined;
                     break;
                   }
-                  lastError = stepRes.error ?? "脚本执行失败";
+                  lastError = stepRes.error ?? "Script execution failed";
                 } catch (error) {
                   lastError = error instanceof Error ? error.message : String(error);
                 }
@@ -2053,7 +2067,7 @@ export class RunManager {
                 }
                 if (attempt < maxRetries) {
                   trace.warn(
-                    `步骤 ${stepLabels.get(step.activityId) ?? step.activityId} 第 ${attempt + 1} 次执行失败（${lastError ?? "未知错误"}），${retryDelayMs > 0 ? `${Math.round(retryDelayMs / 1000)}s 后` : "即将"}重试 (${attempt + 1}/${maxRetries})`,
+                    `Step ${stepLabels.get(step.activityId) ?? step.activityId} attempt ${attempt + 1} failed (${lastError ?? "Unknown error"}); retrying ${retryDelayMs > 0 ? `in ${Math.round(retryDelayMs / 1000)}s` : "immediately"} (${attempt + 1}/${maxRetries})`,
                   );
                 }
               }
@@ -2069,10 +2083,10 @@ export class RunManager {
                 completedCount += 1;
               } else if (!stoppedByUser) {
                 failedCount += 1;
-                const errText = lastError ?? "脚本执行失败";
+                const errText = lastError ?? "Script execution failed";
                 errors.push(`${step.activityId}: ${errText}`);
                 this.opts.eventBus.emit("notification:emit", {
-                  title: `步骤失败：${stepLabels.get(step.activityId) ?? step.activityId}`,
+                  title: `Step failed: ${stepLabels.get(step.activityId) ?? step.activityId}`,
                   body: errText,
                   severity: "error",
                   deviceId: input.deviceId,
@@ -2096,12 +2110,12 @@ export class RunManager {
                   ? "failed"
                   : "success";
             const reason = leaseLost
-              ? "设备租约已丢失，任务中止"
+              ? "Device lease lost; run aborted"
               : control.shouldStop
-                ? control.reason || "用户停止执行"
+                ? control.reason || "Stopped by user"
                 : failedCount > 0
-                  ? (errors[0] ?? "部分步骤执行失败")
-                  : "队列执行完成";
+                  ? (errors[0] ?? "Some steps failed")
+                  : "Queue completed";
             const hasFailureSnapshot =
               status === "failed" && !dryRun && !control.stoppedByUser && prebuiltSession
                 ? await this.captureFailureSnapshotIfNeeded({
@@ -2130,7 +2144,7 @@ export class RunManager {
             if (prebuiltSession) {
               await this.finalizeDeviceAfterRun(input.deviceId, prebuiltSession.device, trace);
             }
-            this.abortPendingInterventionForRun(runId, "任务已结束");
+            this.abortPendingInterventionForRun(runId, "Run finished");
             this.runRecentActions.delete(runId);
             this.activeRuns.delete(runId);
             this.opts.onDeviceStateChange?.(input.deviceId);
@@ -2157,14 +2171,16 @@ export class RunManager {
         : this.collectEnabledPatrolScriptIds(deviceRec.platform, input.deviceId);
 
     if (targetIds.length === 0) {
-      throw new ValidationError("当前设备没有可执行的巡检脚本，请先安装并启用冷却或混合模式脚本");
+      throw new ValidationError(
+        "No runnable patrol scripts on this device; install and enable a cooldown or hybrid script first",
+      );
     }
 
     const targetLabels = new Map<string, string>();
     for (const id of targetIds) {
       const scriptTarget = parseScriptTargetId(id);
       if (!scriptTarget) {
-        throw new ValidationError(`未知巡检脚本: ${id}`);
+        throw new ValidationError(`Unknown patrol script: ${id}`);
       }
       const resolved = this.resolveAndValidateScriptTarget(
         scriptTarget.scriptId,
@@ -2175,7 +2191,7 @@ export class RunManager {
     }
 
     const dryRun = input.dryRun ?? false;
-    const label = `巡检 (${targetIds.length} 项)`;
+    const label = `Patrol (${targetIds.length} item(s))`;
     const runId = `patrol-${Date.now()}-${randomUUID().slice(0, 6)}`;
     const patrolLiveSteps: LiveStepProgress[] = targetIds.map((id, idx) => ({
       index: idx + 1,
@@ -2228,7 +2244,7 @@ export class RunManager {
             ttlMs: LEASE_TTL_MS,
           });
           if (!lease.acquired || !lease.lease) {
-            this.failRunBeforeExecution(runId, input.deviceId, "获取设备租约失败");
+            this.failRunBeforeExecution(runId, input.deviceId, "Failed to acquire device lease");
             return;
           }
 
@@ -2289,7 +2305,7 @@ export class RunManager {
                     liveStep.error = res.error;
                   }
                   if (!res.ok) {
-                    errors.push(`${id}: ${res.error ?? "执行失败"}`);
+                    errors.push(`${id}: ${res.error ?? "Execution failed"}`);
                   }
                 }
               } catch (error) {
@@ -2315,13 +2331,14 @@ export class RunManager {
                     runId,
                     deviceId: input.deviceId,
                     device: prebuiltSession.device,
-                    errorMessage: errors[0] ?? (leaseLost ? "设备租约已丢失，任务中止" : undefined),
+                    errorMessage:
+                      errors[0] ?? (leaseLost ? "Device lease lost; run aborted" : undefined),
                   })
                 : false;
             this.opts.runRepo.finishRun(runId, status, {
               claimedCount,
               checkedCount: targetIds.length,
-              reason: leaseLost ? "设备租约已丢失，任务中止" : undefined,
+              reason: leaseLost ? "Device lease lost; run aborted" : undefined,
               errors,
               steps: patrolLiveSteps,
               ...(hasFailureSnapshot ? { hasFailureSnapshot: true } : {}),
@@ -2337,7 +2354,7 @@ export class RunManager {
             if (prebuiltSession) {
               await this.finalizeDeviceAfterRun(input.deviceId, prebuiltSession.device, trace);
             }
-            this.abortPendingInterventionForRun(runId, "任务已结束");
+            this.abortPendingInterventionForRun(runId, "Run finished");
             this.runRecentActions.delete(runId);
             this.activeRuns.delete(runId);
             this.opts.onDeviceStateChange?.(input.deviceId);
@@ -2364,7 +2381,7 @@ export class RunManager {
     const { script, activeVersion } = resolved;
 
     const dryRun = input.dryRun ?? false;
-    const label = `脚本：${resolved.displayName}`;
+    const label = `Script: ${resolved.displayName}`;
     const runId = `script-${Date.now()}-${randomUUID().slice(0, 6)}`;
 
     const useL2Sandbox =
@@ -2428,7 +2445,7 @@ export class RunManager {
             ttlMs: LEASE_TTL_MS,
           });
           if (!lease.acquired || !lease.lease) {
-            this.failRunBeforeExecution(runId, input.deviceId, "获取设备租约失败");
+            this.failRunBeforeExecution(runId, input.deviceId, "Failed to acquire device lease");
             return;
           }
 
@@ -2481,8 +2498,8 @@ export class RunManager {
             scriptStep.error = stoppedByUser ? undefined : res.error;
             if (!res.ok && !stoppedByUser) {
               this.opts.eventBus.emit("notification:emit", {
-                title: `脚本失败：${resolved.displayName}`,
-                body: res.error ?? "未知错误",
+                title: `Script failed: ${resolved.displayName}`,
+                body: res.error ?? "Unknown error",
                 severity: "error",
                 deviceId: input.deviceId,
                 runId,
@@ -2501,7 +2518,8 @@ export class RunManager {
                     runId,
                     deviceId: input.deviceId,
                     device: session.device,
-                    errorMessage: res.error ?? (leaseLost ? "设备租约已丢失，任务中止" : undefined),
+                    errorMessage:
+                      res.error ?? (leaseLost ? "Device lease lost; run aborted" : undefined),
                   })
                 : false;
             this.opts.runRepo.finishRun(runId, status, {
@@ -2511,9 +2529,9 @@ export class RunManager {
               error: stoppedByUser ? undefined : res.error,
               entryId: input.entryId,
               reason: leaseLost
-                ? "设备租约已丢失，任务中止"
+                ? "Device lease lost; run aborted"
                 : stoppedByUser
-                  ? control.reason || "用户停止执行"
+                  ? control.reason || "Stopped by user"
                   : undefined,
               steps: [scriptStep],
               ...(hasFailureSnapshot ? { hasFailureSnapshot: true } : {}),
@@ -2529,7 +2547,7 @@ export class RunManager {
             if (session) {
               await this.finalizeDeviceAfterRun(input.deviceId, session.device, trace);
             }
-            this.abortPendingInterventionForRun(runId, "任务已结束");
+            this.abortPendingInterventionForRun(runId, "Run finished");
             this.runRecentActions.delete(runId);
             this.activeRuns.delete(runId);
             this.opts.onDeviceStateChange?.(input.deviceId);
@@ -2571,12 +2589,12 @@ export class RunManager {
   }> {
     const deviceRec = this.getDeviceOrThrow(input.deviceId);
     if (!this.opts.scriptDriver) {
-      throw new ValidationError("L2 脚本沙箱驱动未初始化，无法试跑片段");
+      throw new ValidationError("L2 script sandbox driver is not initialized; cannot run snippet");
     }
     const busyState = this.isDeviceBusy(input.deviceId);
     if (busyState.busy) {
       throw new ValidationError(
-        `设备 ${deviceRec.name} 正被占用（${busyState.ownerLabel ?? "运行中"}），请稍后再试跑片段`,
+        `Device ${deviceRec.name} is busy (${busyState.ownerLabel ?? "running"}); try running the snippet later`,
       );
     }
 
@@ -2599,11 +2617,11 @@ export class RunManager {
 
     const lease = this.opts.leaseRepo.tryAcquire({
       deviceId: input.deviceId,
-      ownerLabel: "IDE 片段试跑",
+      ownerLabel: "IDE snippet run",
       ttlMs: Math.min(LEASE_TTL_MS, timeoutMs + 15_000),
     });
     if (!lease.acquired || !lease.lease) {
-      throw new ValidationError("获取设备租约失败，请稍后重试");
+      throw new ValidationError("Failed to acquire device lease; please retry later");
     }
 
     const logs: Array<{
@@ -2714,7 +2732,7 @@ export class RunManager {
       const runMode: RunMode = dryRun ? "dryRun" : "live";
       const manifest: ScriptManifest = {
         id: input.scriptId || "__eval_snippet",
-        name: "即时试跑片段",
+        name: "Ad-hoc snippet",
         version: "1.0.0",
         entry: input.language === "js" ? "__eval_entry.js" : "__eval_entry.ts",
         permissions,
@@ -2730,7 +2748,7 @@ export class RunManager {
           deviceRec.name,
           async () =>
             this.ensureDeviceUnlocked(deviceRec, session.device, memTrace, {
-              context: "片段试跑期间检测到锁屏，自动解锁",
+              context: "Lock screen detected during snippet run; auto-unlocked",
             }),
           undefined,
           undefined,

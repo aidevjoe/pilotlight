@@ -12,7 +12,7 @@ export { createCustomAdapter, createNativeAdapter };
 function createReservedAdapter(provider: OcrProvider): OcrAdapter {
   return {
     provider,
-    label: provider === "baidu" ? "百度 OCR（未接入）" : "阿里云 OCR（未接入）",
+    label: provider === "baidu" ? "Baidu OCR (not implemented)" : "Aliyun OCR (not implemented)",
     parse: () => {
       throw providerNotImplemented(provider);
     },
@@ -33,7 +33,7 @@ export function createAdapter(provider: OcrProvider): OcrAdapter {
       return createReservedAdapter(provider);
     default: {
       const exhaustive: never = provider;
-      throw new OcrError("UNSUPPORTED", `未知的 OCR 服务类型：${String(exhaustive)}`);
+      throw new OcrError("UNSUPPORTED", `Unknown OCR provider: ${String(exhaustive)}`);
     }
   }
 }

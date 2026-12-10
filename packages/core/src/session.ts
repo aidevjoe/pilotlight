@@ -45,7 +45,7 @@ export class RunControl {
     return this.stopOrigin === "user";
   }
 
-  stop(reason = "用户停止执行", origin: RunStopOrigin = "internal"): void {
+  stop(reason = "Stopped by user", origin: RunStopOrigin = "internal"): void {
     if (this.controller.signal.aborted) {
       return;
     }
@@ -58,7 +58,7 @@ export class RunControl {
     if (this.controller.signal.aborted) {
       throw new RunStoppedError(
         runId,
-        this.stopReason || "任务被停止",
+        this.stopReason || "Task stopped",
         this.stopOrigin ?? "internal",
       );
     }
@@ -208,7 +208,7 @@ export class AutomationSession implements SessionContext {
       return requestedMs;
     }
     if (rem <= 0) {
-      throw new TaskTimeoutError("任务超出时间预算", this.taskElapsedMs());
+      throw new TaskTimeoutError("Task exceeded time budget", this.taskElapsedMs());
     }
     return Math.min(requestedMs, rem);
   }
@@ -418,7 +418,7 @@ export class AutomationSession implements SessionContext {
   ): Promise<Observation> {
     if (options.why) {
       const sec = ((options.budgetMs ?? 3_000) / 1000).toFixed(1);
-      this.trace.act(`等页面就绪（上限 ${sec}s，到了就走）`, options.why);
+      this.trace.act(`Wait for page ready (max ${sec}s)`, options.why);
     }
     const budgetMs = options.budgetMs ?? 3_000;
     const intervalMs = options.intervalMs ?? 300;

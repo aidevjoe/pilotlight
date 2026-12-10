@@ -61,7 +61,7 @@ export class AdbCliRunner implements AdbExecutor {
       };
       if (err.code === "ENOENT") {
         throw new Error(
-          `未找到 adb (${this.adbPath})，请安装 Android Platform-Tools 或设置 PILOT_ADB_PATH`,
+          `adb not found (${this.adbPath}); please install Android Platform-Tools or set PILOT_ADB_PATH`,
         );
       }
       const stdout = typeof err.stdout === "string" ? err.stdout : "";
@@ -198,7 +198,7 @@ export function createU2AdbBridge(
     async shell(command: string, timeoutMs = 15_000): Promise<string> {
       const res = await executor.run(withSerial(["shell", command]), timeoutMs);
       if (res.exitCode !== 0 && !res.stdout) {
-        throw new Error(`adb shell 失败 (${res.exitCode}): ${res.combined}`);
+        throw new Error(`adb shell failed (${res.exitCode}): ${res.combined}`);
       }
       return res.stdout;
     },
@@ -223,7 +223,7 @@ export function createU2AdbBridge(
       }
       const res = await executor.run(withSerial(["push", localPath, remotePath]), 30_000);
       if (res.exitCode !== 0) {
-        throw new Error(`adb push 失败: ${res.combined}`);
+        throw new Error(`adb push failed: ${res.combined}`);
       }
     },
 
@@ -233,7 +233,7 @@ export function createU2AdbBridge(
         10_000,
       );
       if (res.exitCode !== 0) {
-        throw new Error(`adb forward 失败: ${res.combined}`);
+        throw new Error(`adb forward failed: ${res.combined}`);
       }
     },
 
@@ -284,7 +284,7 @@ export async function adbInstallApk(
     : ["install", "-r", "-g", localApkPath];
   const res = await executor.run(args, 120_000);
   if (res.exitCode !== 0 || /Failure\s*\[/i.test(res.combined)) {
-    throw new Error(`APK 安装失败: ${res.combined || `exitCode=${res.exitCode}`}`);
+    throw new Error(`APK install failed: ${res.combined || `exitCode=${res.exitCode}`}`);
   }
   return { output: res.combined || "Success" };
 }
@@ -304,7 +304,7 @@ export async function adbPushFile(
     : ["push", localPath, remotePath];
   const res = await executor.run(args, 90_000);
   if (res.exitCode !== 0) {
-    throw new Error(`文件推送失败: ${res.combined || `exitCode=${res.exitCode}`}`);
+    throw new Error(`File push failed: ${res.combined || `exitCode=${res.exitCode}`}`);
   }
   const encodedPath = remotePath
     .split("/")
@@ -398,7 +398,7 @@ export async function adbClearLogcat(
   const args = serial ? ["-s", serial, "logcat", "-c"] : ["logcat", "-c"];
   const res = await executor.run(args, 8_000);
   if (res.exitCode !== 0) {
-    throw new Error(`清空 Logcat 失败: ${res.combined || `exitCode=${res.exitCode}`}`);
+    throw new Error(`Failed to clear logcat: ${res.combined || `exitCode=${res.exitCode}`}`);
   }
 }
 

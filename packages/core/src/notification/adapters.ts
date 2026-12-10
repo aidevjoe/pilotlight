@@ -8,7 +8,7 @@ import type {
 
 function asString(value: unknown, fieldName: string): string {
   if (typeof value !== "string" || !value.trim()) {
-    throw new Error(`通知渠道缺少必填字符串字段: ${fieldName}`);
+    throw new Error(`Notification channel is missing required string field: ${fieldName}`);
   }
   return value.trim();
 }

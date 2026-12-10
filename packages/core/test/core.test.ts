@@ -67,7 +67,7 @@ describe("@pilot/core", () => {
     logger.debug("候选节点扫描", { count: 4 });
 
     expect(captured).toHaveLength(3);
-    expect(captured[1]).toContain("ℹ️ · 判定 回到 系统桌面｜因为页面存在签到入口");
+    expect(captured[1]).toContain("ℹ️ · Decision: 回到 System UI | reason: 页面存在签到入口");
     expect(captured[2]).toContain("🔍 · 候选节点扫描");
 
     const defaultVisible = runRepo.queryEvents({ runId: "run-001", includeMachine: false });

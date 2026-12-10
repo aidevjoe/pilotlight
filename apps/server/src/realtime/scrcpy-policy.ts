@@ -112,17 +112,23 @@ export class ScrcpyPolicyController {
 
   evaluate(nowMs = this.nowFn()): ScrcpyPolicySnapshot {
     if (!this.supported()) {
-      return this.applyDecision(false, "仅 Android 设备支持 Scrcpy 投屏", [], undefined, nowMs);
+      return this.applyDecision(
+        false,
+        "Scrcpy casting is only supported on Android devices",
+        [],
+        undefined,
+        nowMs,
+      );
     }
     if (this.config.mode === "off") {
       this.manualHoldUntil = 0;
-      return this.applyDecision(false, "投屏策略已关闭 (off)", [], undefined, nowMs);
+      return this.applyDecision(false, "Casting policy is disabled (off)", [], undefined, nowMs);
     }
     if (this.config.mode === "resident") {
       return this.applyDecision(
         true,
-        "常驻投屏模式 (resident)",
-        [{ key: "resident", reason: "常驻模式" }],
+        "Resident casting mode (resident)",
+        [{ key: "resident", reason: "Resident mode" }],
         undefined,
         nowMs,
       );
@@ -130,15 +136,15 @@ export class ScrcpyPolicyController {
 
     const holds: ScrcpyPolicySnapshot["holds"] = [];
     if (this.getViewerCount() > 0) {
-      holds.push({ key: "ws-viewer", reason: "控制台正在观看实时画面" });
+      holds.push({ key: "ws-viewer", reason: "Console is viewing live stream" });
     }
     if (this.config.deviceLeaseCountsAsHold && this.hasActiveLease()) {
-      holds.push({ key: "device-lease", reason: "设备正在执行任务" });
+      holds.push({ key: "device-lease", reason: "Device is executing a task" });
     }
     if (this.manualHoldUntil > nowMs) {
       holds.push({
         key: "manual",
-        reason: "手动保活中",
+        reason: "Manual keep-alive active",
         expiresAt: this.manualHoldUntil,
       });
     } else {
@@ -154,13 +160,13 @@ export class ScrcpyPolicyController {
     if (nextTask && nextTask.atMs - nowMs <= leadMs) {
       holds.push({
         key: `${nextTask.source}:${nextTask.id}`,
-        reason: `临近排期任务「${nextTask.label || nextTask.id}」`,
+        reason: `Upcoming scheduled task "${nextTask.label || nextTask.id}"`,
       });
     }
 
     if (holds.length > 0) {
       this.releaseAt = 0;
-      return this.applyDecision(true, holds[0]?.reason ?? "需求保活", holds, nextTask, nowMs);
+      return this.applyDecision(true, holds[0]?.reason ?? "Active hold", holds, nextTask, nowMs);
     }
 
     // 空闲延时释放：防止任务间隙短暂空窗频繁断开重连
@@ -172,7 +178,7 @@ export class ScrcpyPolicyController {
       if (nowMs < this.releaseAt) {
         return this.applyDecision(
           true,
-          `空闲等待释放 (${Math.ceil((this.releaseAt - nowMs) / 1000)}s)`,
+          `Idle, releasing in ${Math.ceil((this.releaseAt - nowMs) / 1000)}s`,
           [],
           nextTask,
           nowMs,
@@ -181,7 +187,13 @@ export class ScrcpyPolicyController {
     }
 
     this.releaseAt = 0;
-    return this.applyDecision(false, "无活跃观看/任务需求，已释放连接", [], nextTask, nowMs);
+    return this.applyDecision(
+      false,
+      "No active viewers or tasks; connection released",
+      [],
+      nextTask,
+      nowMs,
+    );
   }
 
   private applyDecision(

@@ -433,7 +433,7 @@ describe("@pilot/script-runner security & sandbox", () => {
     expect(gateway.logs.map((entry) => entry.message)).toEqual([
       "one",
       "two",
-      "日志已达到上限 2 条，后续日志已省略",
+      "Log limit reached (2 entries); further logs omitted",
     ]);
   });
 

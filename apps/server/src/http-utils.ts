@@ -20,11 +20,11 @@ export class PayloadTooLargeError extends ValidationError {
  * 裸 `decodeURIComponent` 遇到非法百分号编码会抛 `URIError`，
  * 这里统一转成 `ValidationError`（HTTP 400），避免被当成 500 内部错误。
  */
-export function safeDecodeURIComponent(raw: string, label = "路径参数"): string {
+export function safeDecodeURIComponent(raw: string, label = "Path parameter"): string {
   try {
     return decodeURIComponent(raw);
   } catch {
-    throw new ValidationError(`${label} 不是合法的 URI 编码: ${raw}`);
+    throw new ValidationError(`${label} is not valid URI encoding: ${raw}`);
   }
 }
 
@@ -37,17 +37,17 @@ export function safeDecodeURIComponent(raw: string, label = "路径参数"): str
  */
 export function assertStringField(value: unknown, field: string, maxLen = 256): string {
   if (value === undefined || value === null) {
-    throw new ValidationError(`缺少必填字段 ${field}`);
+    throw new ValidationError(`Missing required field: ${field}`);
   }
   if (typeof value !== "string") {
-    throw new ValidationError(`字段 ${field} 必须是字符串`);
+    throw new ValidationError(`Field ${field} must be a string`);
   }
   const trimmed = value.trim();
   if (!trimmed) {
-    throw new ValidationError(`字段 ${field} 不能为空`);
+    throw new ValidationError(`Field ${field} cannot be empty`);
   }
   if (trimmed.length > maxLen) {
-    throw new ValidationError(`字段 ${field} 超过最大长度 ${maxLen}`);
+    throw new ValidationError(`Field ${field} exceeds max length of ${maxLen}`);
   }
   return trimmed;
 }
@@ -61,14 +61,14 @@ export function assertOptionalStringField(
     return undefined;
   }
   if (typeof value !== "string") {
-    throw new ValidationError(`字段 ${field} 必须是字符串`);
+    throw new ValidationError(`Field ${field} must be a string`);
   }
   const trimmed = value.trim();
   if (!trimmed) {
     return undefined;
   }
   if (trimmed.length > maxLen) {
-    throw new ValidationError(`字段 ${field} 超过最大长度 ${maxLen}`);
+    throw new ValidationError(`Field ${field} exceeds max length of ${maxLen}`);
   }
   return trimmed;
 }
@@ -78,7 +78,7 @@ export function assertOptionalBooleanField(value: unknown, field: string): boole
     return undefined;
   }
   if (typeof value !== "boolean") {
-    throw new ValidationError(`字段 ${field} 必须是布尔值`);
+    throw new ValidationError(`Field ${field} must be a boolean`);
   }
   return value;
 }
@@ -91,7 +91,7 @@ export function assertOptionalPlainObject(
     return undefined;
   }
   if (typeof value !== "object" || Array.isArray(value)) {
-    throw new ValidationError(`字段 ${field} 必须是对象`);
+    throw new ValidationError(`Field ${field} must be an object`);
   }
   return value as Record<string, unknown>;
 }
@@ -105,13 +105,13 @@ export function assertOptionalObjectArray(
     return undefined;
   }
   if (!Array.isArray(value)) {
-    throw new ValidationError(`字段 ${field} 必须是数组`);
+    throw new ValidationError(`Field ${field} must be an array`);
   }
   if (value.some((item) => typeof item !== "object" || item === null || Array.isArray(item))) {
-    throw new ValidationError(`字段 ${field} 的每一项必须是对象`);
+    throw new ValidationError(`Every item in ${field} must be an object`);
   }
   if (value.length > maxItems) {
-    throw new ValidationError(`字段 ${field} 最多支持 ${maxItems} 项`);
+    throw new ValidationError(`Field ${field} supports at most ${maxItems} items`);
   }
   return value as Array<Record<string, unknown>>;
 }
@@ -125,13 +125,13 @@ export function assertOptionalStringArray(
     return undefined;
   }
   if (!Array.isArray(value)) {
-    throw new ValidationError(`字段 ${field} 必须是字符串数组`);
+    throw new ValidationError(`Field ${field} must be an array of strings`);
   }
   if (value.some((item) => typeof item !== "string")) {
-    throw new ValidationError(`字段 ${field} 的每一项必须是字符串`);
+    throw new ValidationError(`Every item in ${field} must be a string`);
   }
   if (value.length > maxItems) {
-    throw new ValidationError(`字段 ${field} 最多支持 ${maxItems} 项`);
+    throw new ValidationError(`Field ${field} supports at most ${maxItems} items`);
   }
   return (value as string[]).map((item) => item.trim()).filter(Boolean);
 }
@@ -169,14 +169,16 @@ export function assertSafeOutboundHttpUrl(rawUrl: string, field = "url"): string
   try {
     parsed = new URL(trimmed);
   } catch {
-    throw new ValidationError(`字段 ${field} 不是合法的 URL`);
+    throw new ValidationError(`Field ${field} is not a valid URL`);
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new ValidationError(`字段 ${field} 仅支持 http:// 或 https:// 协议`);
+    throw new ValidationError(`Field ${field} must use http:// or https://`);
   }
   const host = parsed.hostname.toLowerCase();
   if (METADATA_HOSTS.has(host) || host.startsWith("169.254.")) {
-    throw new ValidationError(`字段 ${field} 不允许指向链路本地或云元数据地址 (${host})`);
+    throw new ValidationError(
+      `Field ${field} cannot point to link-local or cloud metadata address (${host})`,
+    );
   }
   return trimmed;
 }
@@ -233,7 +235,7 @@ export async function readJsonBody<T = Record<string, unknown>>(
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     total += buf.byteLength;
     if (total > maxBytes) {
-      throw new PayloadTooLargeError(`请求体超过上限 (${maxBytes} bytes)`);
+      throw new PayloadTooLargeError(`Request body exceeds limit (${maxBytes} bytes)`);
     }
     chunks.push(buf);
   }
@@ -245,7 +247,7 @@ export async function readJsonBody<T = Record<string, unknown>>(
   try {
     return JSON.parse(raw) as T;
   } catch {
-    throw new ValidationError("请求体不是合法 JSON");
+    throw new ValidationError("Request body is not valid JSON");
   }
 }
 
@@ -271,7 +273,7 @@ export async function writeRequestBodyToTempFile(
       sizeBytes += buf.byteLength;
       if (sizeBytes > maxBytes) {
         throw new PayloadTooLargeError(
-          `上传文件超过大小上限 (${Math.round(maxBytes / (1024 * 1024))} MB)`,
+          `Uploaded file exceeds size limit (${Math.round(maxBytes / (1024 * 1024))} MB)`,
         );
       }
       if (!out.write(buf)) {

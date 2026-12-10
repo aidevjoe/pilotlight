@@ -51,7 +51,7 @@ export class TypedEventBus {
       } catch (error) {
         // 单个订阅者异常不能中断同事件的其他订阅者（日志、通知、SSE 等）。
         console.error(
-          `[event-bus] ${String(event)} 监听器执行失败: ${error instanceof Error ? error.message : String(error)}`,
+          `[event-bus] Listener for ${String(event)} failed: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
     }

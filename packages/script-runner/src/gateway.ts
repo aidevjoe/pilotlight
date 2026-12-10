@@ -399,7 +399,7 @@ export class CapabilityGateway {
       this.logLimitNoticeEmitted = true;
       const notice: ScriptLogEntry = {
         level: "warn",
-        message: `日志已达到上限 ${this.maxLogEntries} 条，后续日志已省略`,
+        message: `Log limit reached (${this.maxLogEntries} entries); further logs omitted`,
       };
       this.logs.push(notice);
       this.logger?.log(notice.level, notice.message, notice.meta, notice.reason);
@@ -433,19 +433,21 @@ export class CapabilityGateway {
     }
     if (typeof raw === "string") {
       if (!this.scriptDir) {
-        throw new Error("当前运行环境未提供脚本目录，无法按相对路径加载模板图片");
+        throw new Error(
+          "Script directory is unavailable in this runtime; cannot load template image by relative path",
+        );
       }
       const rootReal = fs.realpathSync(this.scriptDir);
       const candidate = path.resolve(rootReal, raw);
       if (candidate !== rootReal && !candidate.startsWith(`${rootReal}${path.sep}`)) {
-        throw new Error(`模板路径不允许越出脚本目录: ${raw}`);
+        throw new Error(`Template path escapes script directory: ${raw}`);
       }
       if (!fs.existsSync(candidate)) {
-        throw new Error(`未找到模板图片文件: ${raw}`);
+        throw new Error(`Template image file not found: ${raw}`);
       }
       const realTarget = fs.realpathSync(candidate);
       if (realTarget !== rootReal && !realTarget.startsWith(`${rootReal}${path.sep}`)) {
-        throw new Error(`模板符号链接越出脚本目录: ${raw}`);
+        throw new Error(`Template symlink escapes script directory: ${raw}`);
       }
       const st = fs.statSync(realTarget);
       return {
@@ -453,7 +455,9 @@ export class CapabilityGateway {
         cacheKey: `${realTarget}:${st.mtimeMs}:${st.size}`,
       };
     }
-    throw new Error("模板参数必须是包内相对路径字符串或 Uint8Array 图像字节");
+    throw new Error(
+      "Template argument must be a package-relative path string or Uint8Array image bytes",
+    );
   }
 
   private requirePermission(permission: ScriptPermission, method: string): void {
@@ -589,7 +593,7 @@ export class CapabilityGateway {
         });
         this.emitLog({
           level: "debug",
-          message: `模板匹配完成（命中 ${hits.length} 个，耗时 ${Date.now() - started}ms）`,
+          message: `Template match completed (${hits.length} hit(s) in ${Date.now() - started}ms)`,
           meta: {
             template: typeof params.template === "string" ? params.template : "<bytes>",
             hits: hits.length,
@@ -603,7 +607,7 @@ export class CapabilityGateway {
         this.requirePermission("device.read", method);
         if (!this.iconDetector) {
           throw new Error(
-            "本地端侧图标检测器未初始化。请在「系统设置 → 视觉模型管理」中下载模型后使用 ctx.screen.findIcon。",
+            "Local icon detector is not initialized. Download the vision model in Settings -> Vision Models before using ctx.screen.findIcon.",
           );
         }
         const started = Date.now();
@@ -627,7 +631,7 @@ export class CapabilityGateway {
         });
         this.emitLog({
           level: "debug",
-          message: `端侧图标检测完成（命中 ${hits.length} 个，耗时 ${Date.now() - started}ms）`,
+          message: `Icon detection completed (${hits.length} hit(s) in ${Date.now() - started}ms)`,
           meta: {
             query: typeof query === "string" ? query : query ? "<bytes>" : "*",
             hits: hits.length,
@@ -688,7 +692,9 @@ export class CapabilityGateway {
         } else if (params.packageName) {
           await this.device.startApp(String(params.packageName), String(params.url));
         } else {
-          throw new Error("当前设备驱动不支持无包名 openUrl");
+          throw new Error(
+            "Current device driver does not support openUrl without a package/bundle ID",
+          );
         }
         return null;
       case "device.inputText":
@@ -706,13 +712,13 @@ export class CapabilityGateway {
       case "device.clipboard.get":
         this.requirePermission("device.read", method);
         if (!this.device.getClipboard) {
-          throw new Error("当前设备驱动不支持读取剪贴板");
+          throw new Error("Current device driver does not support reading the clipboard");
         }
         return await this.device.getClipboard();
       case "device.clipboard.set":
         this.requirePermission("device.input", method);
         if (!this.device.setClipboard) {
-          throw new Error("当前设备驱动不支持写入剪贴板");
+          throw new Error("Current device driver does not support writing to the clipboard");
         }
         await this.device.setClipboard(String(params.text ?? ""));
         return null;
@@ -757,10 +763,12 @@ export class CapabilityGateway {
         );
       }
       case "human.wait": {
-        const message = String(params.message ?? "请人工处理当前页面后继续");
+        const message = String(
+          params.message ?? "Manual action required on current screen before resuming",
+        );
         const options = (params.options ?? {}) as HumanInterventionOptions;
         if (!this.human) {
-          throw new Error("当前运行环境不支持 ctx.waitForHuman() 人工接管");
+          throw new Error("Current runtime does not support ctx.waitForHuman()");
         }
         return await this.human.waitForHuman(message, options);
       }

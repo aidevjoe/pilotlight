@@ -62,14 +62,14 @@ export async function loadAssetManifest(assetsDir: string): Promise<AssetManifes
   try {
     raw = await readFile(manifestPath, "utf8");
   } catch (error) {
-    throw new AssetIntegrityError("manifest", `无法读取资产清单: ${manifestPath}`, {
+    throw new AssetIntegrityError("manifest", `Failed to read asset manifest: ${manifestPath}`, {
       manifestPath,
       cause: error instanceof Error ? error.message : String(error),
     });
   }
   const parsed = JSON.parse(raw) as AssetManifest;
   if (!Array.isArray(parsed.assets)) {
-    throw new AssetIntegrityError("manifest", "资产清单格式非法：缺少 assets 数组", {
+    throw new AssetIntegrityError("manifest", "Invalid asset manifest: missing assets array", {
       manifestPath,
     });
   }
@@ -103,9 +103,9 @@ export async function verifyAssets(
       const hashMatch = actualSha256.toLowerCase() === entry.sha256.toLowerCase();
       const ok = sizeMatch && hashMatch;
       const reason = !sizeMatch
-        ? `大小不匹配：期望 ${entry.size}，实际 ${actualSize}`
+        ? `Size mismatch: expected ${entry.size}, got ${actualSize}`
         : !hashMatch
-          ? `SHA-256 不匹配：期望 ${entry.sha256}，实际 ${actualSha256}`
+          ? `SHA-256 mismatch: expected ${entry.sha256}, got ${actualSha256}`
           : undefined;
       items.push({
         id: entry.id,
@@ -138,7 +138,7 @@ export async function verifyAssets(
     const failed = items.filter((item) => !item.ok);
     throw new AssetIntegrityError(
       failed.map((item) => item.id).join(","),
-      `设备端资产校验失败: ${failed.map((f) => `${f.filename}(${f.reason})`).join("; ")}`,
+      `Device asset verification failed: ${failed.map((f) => `${f.filename}(${f.reason})`).join("; ")}`,
       { failed },
     );
   }

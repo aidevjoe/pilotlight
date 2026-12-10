@@ -55,13 +55,13 @@ function validateCredentials(
 } {
   const cleanUser = username.trim();
   if (cleanUser.length < 2 || cleanUser.length > 32) {
-    throw new Error("用户名长度需在 2~32 个字符之间");
+    throw new Error("Username must be between 2 and 32 characters");
   }
   if (!/^[a-zA-Z0-9._-]+$/.test(cleanUser)) {
-    throw new Error("用户名仅支持字母、数字、点、下划线和连字符");
+    throw new Error("Username may only contain letters, digits, dots, underscores, and hyphens");
   }
   if (password.length < 8 || password.length > 128) {
-    throw new Error("密码长度需在 8~128 个字符之间");
+    throw new Error("Password must be between 8 and 128 characters");
   }
   return { username: cleanUser, password };
 }
@@ -94,7 +94,7 @@ export class AdminAuthRepository {
   createAdmin(username: string, password: string): AdminUserSummary {
     const clean = validateCredentials(username, password);
     if (this.hasAdmin()) {
-      throw new Error("管理员账号已初始化，无法重复创建");
+      throw new Error("Admin account is already initialized");
     }
     const salt = randomBytes(16).toString("hex");
     const passwordHash = derivePasswordHash(clean.password, salt);
@@ -150,7 +150,7 @@ export class AdminAuthRepository {
         )
         .run(passwordHash, salt, now, clean.username);
       if (Number(res.changes) === 0) {
-        throw new Error(`未找到管理员账号: ${clean.username}`);
+        throw new Error(`Admin account not found: ${clean.username}`);
       }
       // 改密后立即吊销所有旧会话
       this.db.raw.prepare("DELETE FROM auth_sessions").run();

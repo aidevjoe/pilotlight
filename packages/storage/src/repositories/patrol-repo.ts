@@ -55,7 +55,7 @@ export class PatrolRepository {
     this.saveEntry({
       ...existing,
       state: "unknown",
-      reason: "人工重置",
+      reason: "Manual reset",
       failStreak: 0,
       nextRunAt: 0,
     });

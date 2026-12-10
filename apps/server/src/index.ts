@@ -85,7 +85,11 @@ export function toHttpError(error: unknown): HttpErrorPayload {
     return { statusCode: 400, error: error.code, message };
   }
   if (error instanceof URIError) {
-    return { statusCode: 400, error: "MALFORMED_URI", message: "路径参数不是合法的 URI 编码" };
+    return {
+      statusCode: 400,
+      error: "MALFORMED_URI",
+      message: "Path parameter is not valid URI encoding",
+    };
   }
   return { statusCode: 500, error: "INTERNAL_ERROR", message };
 }
@@ -133,14 +137,16 @@ export async function startControlPlane(
   if (envAdminPass && !context.adminAuthRepo.hasAdmin()) {
     const envAdminUser = process.env.PILOT_ADMIN_USER?.trim() || "admin";
     context.adminAuthRepo.createAdmin(envAdminUser, envAdminPass);
-    console.log(`[pilotlight] 已通过环境变量初始化管理员账号: ${envAdminUser}`);
+    console.log(`[pilotlight] Initialized admin account from environment: ${envAdminUser}`);
   }
 
   // 上次进程异常退出时残留的 running 记录无法再被任何句柄推进，
   // 也不会被 clearRuns 清理，启动时统一收敛为 failed，避免历史页永久「运行中」。
   const recoveredRuns = context.runRepo.markStaleRunning();
   if (recoveredRuns > 0) {
-    console.warn(`[pilotlight] 已将 ${recoveredRuns} 条上次异常退出的运行记录标记为 failed`);
+    console.warn(
+      `[pilotlight] Marked ${recoveredRuns} stale run(s) from previous unexpected exit as failed`,
+    );
   }
 
   const server = createServer((req, res) => {
@@ -172,7 +178,7 @@ export async function startControlPlane(
       }
     } catch (error) {
       console.error(
-        `[pilotlight] WebSocket upgrade 处理失败: ${error instanceof Error ? error.message : String(error)}`,
+        `[pilotlight] WebSocket upgrade failed: ${error instanceof Error ? error.message : String(error)}`,
       );
       if (socket.writable) {
         socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
@@ -246,14 +252,16 @@ export function formatStartupSummary(
   const webSuffix = webDistDir ? ` (WebUI=${webDistDir})` : "";
   const isWildcard = host === "0.0.0.0" || host === "::";
   if (!isWildcard) {
-    return [`[pilotlight] 控制面已启动: http://${host}:${port}${webSuffix}`];
+    return [`[pilotlight] Control plane listening on http://${host}:${port}${webSuffix}`];
   }
   const lines = [
-    `[pilotlight] 控制面已启动 (绑定 ${host}:${port})${webSuffix}`,
-    `[pilotlight] 本机访问 (推荐，支持 WebCodecs): http://127.0.0.1:${port}`,
+    `[pilotlight] Control plane listening (bound ${host}:${port})${webSuffix}`,
+    `[pilotlight] Local access (recommended, WebCodecs supported): http://127.0.0.1:${port}`,
   ];
   for (const ip of lanIps) {
-    lines.push(`[pilotlight] 局域网访问 (明文 HTTP 下自动降级为截图轮询): http://${ip}:${port}`);
+    lines.push(
+      `[pilotlight] LAN access (falls back to screenshot polling over plain HTTP): http://${ip}:${port}`,
+    );
   }
   return lines;
 }
@@ -265,7 +273,7 @@ if (isEntrypoint) {
   // 兜底：后台任务、推送渠道等「即发即忘」的 Promise 若有漏网异常，记录但不立即杀进程
   process.on("unhandledRejection", (reason) => {
     const detail = reason instanceof Error ? (reason.stack ?? reason.message) : String(reason);
-    console.error(`[pilotlight] 未处理的 Promise 拒绝: ${detail}`);
+    console.error(`[pilotlight] Unhandled promise rejection: ${detail}`);
   });
 
   // 直接启动服务时默认开启鉴权（首次访问将引导初始化管理员密码），
@@ -285,9 +293,9 @@ if (isEntrypoint) {
   const shutdown = async (signal: string, exitCode = 0) => {
     if (shuttingDown) return;
     shuttingDown = true;
-    console.log(`[pilotlight] 收到 ${signal}，正在优雅退出...`);
+    console.log(`[pilotlight] Received ${signal}, shutting down gracefully...`);
     const forceExit = setTimeout(() => {
-      console.error("[pilotlight] 优雅退出超时，强制终止进程");
+      console.error("[pilotlight] Graceful shutdown timed out, forcing exit");
       process.exit(exitCode || 1);
     }, 10_000);
     forceExit.unref();
@@ -300,7 +308,9 @@ if (isEntrypoint) {
   process.once("SIGINT", () => void shutdown("SIGINT", 0));
   process.once("SIGTERM", () => void shutdown("SIGTERM", 0));
   process.once("uncaughtException", (error) => {
-    console.error(`[pilotlight] 未捕获致命异常，触发优雅退出: ${error.stack ?? error.message}`);
+    console.error(
+      `[pilotlight] Uncaught fatal exception, initiating graceful shutdown: ${error.stack ?? error.message}`,
+    );
     void shutdown("uncaughtException", 1);
   });
 }

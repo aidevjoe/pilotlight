@@ -62,7 +62,7 @@ async function readBinaryBody(req: IncomingMessage, maxBytes = 12 * 1024 * 1024)
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     total += buf.byteLength;
     if (total > maxBytes) {
-      throw new PayloadTooLargeError(`上传包超过大小限制 (${maxBytes} bytes)`);
+      throw new PayloadTooLargeError(`Uploaded package exceeds size limit (${maxBytes} bytes)`);
     }
     chunks.push(buf);
   }
@@ -95,18 +95,18 @@ function isEditableScriptTextFile(relPath: string): boolean {
 function normalizeEditorFilePath(rawPath: string): string {
   const normalized = rawPath.trim().replace(/\\/g, "/");
   if (!normalized || normalized.startsWith("/") || normalized.endsWith("/")) {
-    throw new ValidationError(`非法脚本文件路径: ${rawPath}`);
+    throw new ValidationError(`Invalid script file path: ${rawPath}`);
   }
   const parts = normalized.split("/");
   if (parts.some((p) => !p || p === "." || p === "..")) {
-    throw new ValidationError(`脚本文件路径不允许包含空段或越界段: ${rawPath}`);
+    throw new ValidationError(`Script file path contains empty or traversal segments: ${rawPath}`);
   }
   if (
     normalized === "manifest.json" ||
     normalized === "bundle.mjs" ||
     normalized === ".pilot-install.json"
   ) {
-    throw new ValidationError(`保留文件不允许直接覆盖: ${normalized}`);
+    throw new ValidationError(`Reserved file cannot be overwritten directly: ${normalized}`);
   }
   return normalized;
 }
@@ -170,10 +170,10 @@ function normalizeMarketLocation(kind: "local" | "http", rawLocation: string): s
   try {
     parsedUrl = new URL(trimmed);
   } catch {
-    throw new ValidationError("HTTP 市场源地址不是合法的 URL");
+    throw new ValidationError("HTTP market source location is not a valid URL");
   }
   if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
-    throw new ValidationError("HTTP 市场源地址仅支持 http/https 协议");
+    throw new ValidationError("HTTP market source location must use http or https");
   }
   return parsedUrl.toString();
 }
@@ -213,30 +213,30 @@ type MarketProbeResult = { ok: true; packageCount: number } | { ok: false; error
 
 function probeLocalMarketDir(dirPath: string): MarketProbeResult {
   if (!existsSync(dirPath)) {
-    return { ok: false, error: "目录不存在" };
+    return { ok: false, error: "Directory does not exist" };
   }
   try {
     if (!statSync(dirPath).isDirectory()) {
-      return { ok: false, error: "路径不是目录" };
+      return { ok: false, error: "Path is not a directory" };
     }
   } catch {
-    return { ok: false, error: "无法访问目录" };
+    return { ok: false, error: "Cannot access directory" };
   }
   const indexPath = path.join(dirPath, "index.json");
   if (!existsSync(indexPath)) {
-    return { ok: false, error: "未找到 index.json" };
+    return { ok: false, error: "index.json not found" };
   }
   try {
     const raw = readFileSync(indexPath, "utf8");
     const parsed = JSON.parse(raw) as { packages?: unknown };
     if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.packages)) {
-      return { ok: false, error: "index.json 缺少有效的 packages 数组" };
+      return { ok: false, error: "index.json is missing a valid packages array" };
     }
     return { ok: true, packageCount: parsed.packages.length };
   } catch (err) {
     return {
       ok: false,
-      error: `index.json 解析失败: ${err instanceof Error ? err.message : String(err)}`,
+      error: `Failed to parse index.json: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
 }
@@ -255,12 +255,12 @@ async function probeHttpMarketIndex(
     }
     const parsed = (await res.json()) as { packages?: unknown };
     if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.packages)) {
-      return { ok: false, error: "索引 JSON 缺少有效的 packages 数组" };
+      return { ok: false, error: "Index JSON is missing a valid packages array" };
     }
     return { ok: true, packageCount: parsed.packages.length };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    return { ok: false, error: msg || "请求失败" };
+    return { ok: false, error: msg || "Request failed" };
   }
 }
 
@@ -424,7 +424,7 @@ async function pruneOldScriptVersions(
       removed.push(ver.version);
     } catch (err) {
       console.warn(
-        `[scripts] 清理旧版本 ${scriptId}@${ver.version} 失败: ${err instanceof Error ? err.message : String(err)}`,
+        `[scripts] Failed to prune old version ${scriptId}@${ver.version}: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }
@@ -468,7 +468,7 @@ export async function routeScriptPlatformRequests(
     const templateId = assertStringField(body.templateId, "templateId", 128);
     const tpl = getTemplate(templateId);
     if (!tpl) {
-      throw new ValidationError(`未找到模板: ${templateId}`);
+      throw new ValidationError(`Template not found: ${templateId}`);
     }
     const zipBuf = packageTemplate(tpl.id);
     const installed = await ctx.scriptInstaller.installZip(zipBuf, { activate: true });
@@ -552,7 +552,7 @@ export async function routeScriptPlatformRequests(
       enabled?: boolean;
     }>(req);
     if (!body.scriptId || !body.name) {
-      throw new ValidationError("脚本缺少必填字段 scriptId / name");
+      throw new ValidationError("Script is missing required fields: scriptId / name");
     }
     const scriptId = assertStringField(body.scriptId, "scriptId", 64);
     const name = assertStringField(body.name, "name", 100);
@@ -566,7 +566,7 @@ export async function routeScriptPlatformRequests(
       "index.ts";
     const entryPath = normalizeEditorFilePath(entryRaw);
     if (!/\.(?:ts|mts|js|mjs)$/i.test(entryPath)) {
-      throw new ValidationError("入口文件仅支持 .ts / .mts / .js / .mjs");
+      throw new ValidationError("Entry file must be .ts, .mts, .js, or .mjs");
     }
     const authorUrl = assertOptionalStringField(body.authorUrl, "authorUrl", 512);
     const repository = assertOptionalStringField(body.repository, "repository", 512);
@@ -606,21 +606,21 @@ export async function routeScriptPlatformRequests(
 
     if (Array.isArray(body.files) && body.files.length > 0) {
       if (body.files.length > 60) {
-        throw new ValidationError("在线编辑单次最多支持 60 个源码文件");
+        throw new ValidationError("Online editor supports at most 60 source files at once");
       }
       let totalBytes = 0;
       for (const f of body.files) {
         if (!f || typeof f.path !== "string") {
-          throw new ValidationError("files 中存在缺少 path 的项");
+          throw new ValidationError("One or more items in files are missing path");
         }
         const safePath = normalizeEditorFilePath(f.path);
         if (submittedNames.has(safePath)) {
-          throw new ValidationError(`存在重复的文件路径: ${safePath}`);
+          throw new ValidationError(`Duplicate file path: ${safePath}`);
         }
         const content = typeof f.content === "string" ? f.content : "";
         totalBytes += Buffer.byteLength(content, "utf8");
         if (totalBytes > 4 * 1024 * 1024) {
-          throw new ValidationError("在线编辑源码总大小超过 4MB 限制");
+          throw new ValidationError("Total source size exceeds 4MB limit");
         }
         submittedNames.add(safePath);
         zipEntries.push({ name: safePath, content });
@@ -668,7 +668,7 @@ export async function routeScriptPlatformRequests(
   const scriptCancelMatch = /^\/api\/scripts\/runs\/([^/]+)\/cancel$/.exec(pathname);
   if (method === "POST" && scriptCancelMatch?.[1]) {
     const runId = safeDecodeURIComponent(scriptCancelMatch[1]).trim();
-    const resStop = ctx.runManager.stopRun(runId, "用户取消脚本执行");
+    const resStop = ctx.runManager.stopRun(runId, "Script run cancelled by user");
     sendJson(res, 200, resStop);
     return true;
   }
@@ -748,7 +748,7 @@ export async function routeScriptPlatformRequests(
       }));
       const rolled = await ctx.scriptInstaller.rollback(scriptId, body.targetVersion);
       if (!rolled) {
-        throw new ValidationError(`脚本 ${scriptId} 没有可回滚的历史版本`);
+        throw new ValidationError(`Script ${scriptId} has no previous version to roll back to`);
       }
       ctx.scriptVersionRepo.setActive(scriptId, rolled.version);
 
@@ -814,7 +814,7 @@ export async function routeScriptPlatformRequests(
     if (inactiveBefore.length > 0 && removedVersions.length === 0 && runningInactive.length > 0) {
       sendJson(res, 409, {
         error: "SCRIPT_VERSION_IN_USE",
-        message: `旧版本 (${runningInactive.map((v) => `v${v}`).join("、")}) 正在被运行中的任务使用，请等待相关任务结束后再清理`,
+        message: `Older version(s) (${runningInactive.map((v) => `v${v}`).join(", ")}) are currently in use by active runs; wait until they finish`,
       });
       return true;
     }
@@ -846,14 +846,14 @@ export async function routeScriptPlatformRequests(
     if (target.isActive) {
       sendJson(res, 409, {
         error: "CANNOT_DELETE_ACTIVE_VERSION",
-        message: `版本 v${version} 为当前激活版本，不能直接删除`,
+        message: `Version v${version} is currently active and cannot be deleted`,
       });
       return true;
     }
     if (ctx.runManager.isScriptVersionRunning(scriptId, version)) {
       sendJson(res, 409, {
         error: "SCRIPT_VERSION_IN_USE",
-        message: `版本 v${version} 正在被运行中的任务使用，请等待该任务结束后再删除`,
+        message: `Version v${version} is in use by an active run; wait until it finishes`,
       });
       return true;
     }
@@ -879,7 +879,9 @@ export async function routeScriptPlatformRequests(
     }
     const activeVer = ctx.scriptVersionRepo.getActive(scriptId);
     if (!activeVer) {
-      throw new ValidationError(`脚本 ${scriptId} 尚无激活版本目录，请先保存脚本`);
+      throw new ValidationError(
+        `Script ${scriptId} has no active version directory yet; save the script first`,
+      );
     }
     let installDir = activeVer.installDir;
     try {
@@ -893,11 +895,11 @@ export async function routeScriptPlatformRequests(
     const resolveSafeAssetTarget = (rawPath: string) => {
       const rel = normalizeEditorFilePath(rawPath);
       if (!/\.(?:png|jpe?g|webp)$/i.test(rel)) {
-        throw new ValidationError("图片资产仅支持 .png / .jpg / .jpeg / .webp 格式");
+        throw new ValidationError("Image assets must be .png, .jpg, .jpeg, or .webp");
       }
       const full = path.resolve(rootReal, rel);
       if (full !== rootReal && !full.startsWith(`${rootReal}${path.sep}`)) {
-        throw new ValidationError(`资产路径不允许越出脚本目录: ${rawPath}`);
+        throw new ValidationError(`Asset path escapes script directory: ${rawPath}`);
       }
       return { rel, full };
     };
@@ -919,7 +921,7 @@ export async function routeScriptPlatformRequests(
       }
       const realTarget = realpathSync(full);
       if (realTarget !== rootReal && !realTarget.startsWith(`${rootReal}${path.sep}`)) {
-        throw new ValidationError(`资产符号链接越出脚本目录: ${rel}`);
+        throw new ValidationError(`Asset symlink escapes script directory: ${rel}`);
       }
       const buf = readFileSync(realTarget);
       const ext = path.extname(rel).toLowerCase();
@@ -948,7 +950,7 @@ export async function routeScriptPlatformRequests(
       const cleanedB64 = rawB64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
       const bytes = Buffer.from(cleanedB64, "base64");
       if (bytes.byteLength < 16 || bytes.byteLength > 6 * 1024 * 1024) {
-        throw new ValidationError("图片资产大小不合法（需在 16B ~ 6MB 之间）");
+        throw new ValidationError("Image asset size must be between 16B and 6MB");
       }
       mkdirSync(path.dirname(full), { recursive: true });
       writeFileSync(full, bytes);
@@ -969,14 +971,14 @@ export async function routeScriptPlatformRequests(
     if (method === "DELETE") {
       const rawAssetPath = url.searchParams.get("path")?.trim() ?? "";
       if (!rawAssetPath) {
-        throw new ValidationError("缺少要删除的资产路径 path");
+        throw new ValidationError("Missing asset path to delete");
       }
       const { rel, full } = resolveSafeAssetTarget(rawAssetPath);
       let deleted = false;
       if (existsSync(full)) {
         const realTarget = realpathSync(full);
         if (realTarget !== rootReal && !realTarget.startsWith(`${rootReal}${path.sep}`)) {
-          throw new ValidationError(`资产符号链接越出脚本目录: ${rel}`);
+          throw new ValidationError(`Asset symlink escapes script directory: ${rel}`);
         }
         unlinkSync(realTarget);
         deleted = true;
@@ -1147,11 +1149,11 @@ export async function routeScriptPlatformRequests(
       const queuedRuns = ctx.runManager.listQueuedRuns().filter((r) => r.scriptId === scriptId);
       if (activeRuns.length > 0 || queuedRuns.length > 0) {
         const parts: string[] = [];
-        if (activeRuns.length > 0) parts.push(`${activeRuns.length} 个运行中`);
-        if (queuedRuns.length > 0) parts.push(`${queuedRuns.length} 个排队中`);
+        if (activeRuns.length > 0) parts.push(`${activeRuns.length} running`);
+        if (queuedRuns.length > 0) parts.push(`${queuedRuns.length} queued`);
         sendJson(res, 409, {
           error: "SCRIPT_IN_USE",
-          message: `脚本 ${scriptId} 仍有 ${parts.join("、")} 的任务，请先停止或移出队列后再删除`,
+          message: `Script ${scriptId} still has ${parts.join(" and ")} run(s); stop or dequeue them before deleting`,
           runIds: [...activeRuns.map((r) => r.runId), ...queuedRuns.map((r) => r.runId)],
         });
         return true;
@@ -1212,7 +1214,7 @@ export async function routeScriptPlatformRequests(
       enabled?: boolean;
     }>(req);
     if (!body.id || !body.name || !body.location) {
-      throw new ValidationError("市场源缺少必填字段 id / name / location");
+      throw new ValidationError("Market source is missing required fields: id / name / location");
     }
     if (
       body.kind !== undefined &&
@@ -1220,7 +1222,7 @@ export async function routeScriptPlatformRequests(
       body.kind !== "local" &&
       body.kind !== "http"
     ) {
-      throw new ValidationError('字段 kind 必须是 "local" 或 "http"');
+      throw new ValidationError('Field kind must be "local" or "http"');
     }
     const sourceId = assertStringField(body.id, "id", 128);
     const sourceName = assertStringField(body.name, "name", 128);
@@ -1247,8 +1249,13 @@ export async function routeScriptPlatformRequests(
       if (kind === "local") {
         const baseProbe = probeLocalMarketDir(userLocation);
         if (!baseProbe.ok) {
-          if (baseProbe.error === "目录不存在" || baseProbe.error === "路径不是目录") {
-            throw new ValidationError(`本地市场源${baseProbe.error}: ${userLocation}`);
+          if (
+            baseProbe.error === "Directory does not exist" ||
+            baseProbe.error === "Path is not a directory"
+          ) {
+            throw new ValidationError(
+              `Local market source error (${baseProbe.error}): ${userLocation}`,
+            );
           }
           const distDir = path.join(userLocation, "dist");
           const distProbe = probeLocalMarketDir(distDir);
@@ -1257,7 +1264,7 @@ export async function routeScriptPlatformRequests(
             autoResolvedDist = true;
           } else {
             throw new ValidationError(
-              `目录及其 dist 子目录中均未找到有效的 index.json（需包含 packages 数组）: ${userLocation}`,
+              `No valid index.json (with packages array) found in directory or dist/: ${userLocation}`,
             );
           }
         }
@@ -1281,7 +1288,7 @@ export async function routeScriptPlatformRequests(
           }
           if (!matchedUrl) {
             throw new ValidationError(
-              `未在 GitHub 仓库 ${ghRepo.owner}/${ghRepo.repo} 的 Release、GitHub Pages 或 main/dist 中找到有效的 index.json（请确认已发布包含 index.json 的 Release）：${errors[0] ?? "探测失败"}`,
+              `No valid index.json found in GitHub repo ${ghRepo.owner}/${ghRepo.repo} (Releases, GitHub Pages, or main/dist): ${errors[0] ?? "probe failed"}`,
             );
           }
           resolvedLocation = matchedUrl;
@@ -1290,7 +1297,7 @@ export async function routeScriptPlatformRequests(
           const httpProbe = await probeHttpMarketIndex(userLocation, 6000);
           if (!httpProbe.ok) {
             throw new ValidationError(
-              `远程市场源索引不可用（${httpProbe.error}）: ${userLocation}`,
+              `Remote market index unavailable (${httpProbe.error}): ${userLocation}`,
             );
           }
         }
@@ -1313,7 +1320,7 @@ export async function routeScriptPlatformRequests(
     });
     if (duplicate) {
       throw new ValidationError(
-        `已存在相同地址的市场源「${duplicate.name}」(${duplicate.location})，请勿重复添加`,
+        `Market source "${duplicate.name}" (${duplicate.location}) already exists`,
       );
     }
 
@@ -1373,7 +1380,7 @@ export async function routeScriptPlatformRequests(
       confirmUnsafe?: boolean;
     }>(req);
     if (!body.packageId) {
-      throw new ValidationError("安装市场脚本缺少必填字段 packageId");
+      throw new ValidationError("Missing required field: packageId");
     }
     const packageId = assertStringField(body.packageId, "packageId", 128);
     for (const src of ctx.marketSourceRepo.list({ enabledOnly: true })) {
@@ -1425,7 +1432,7 @@ export async function routeScriptPlatformRequests(
       assertOptionalStringField(body.id, "id", 128) ??
       "";
     if (!ruleId || !body.name) {
-      throw new ValidationError("通知规则缺少必填字段 ruleId / name");
+      throw new ValidationError("Notification rule is missing required fields: ruleId / name");
     }
     const saved = ctx.notificationRuleRepo.upsert({
       ruleId,
@@ -1475,7 +1482,7 @@ export async function routeScriptPlatformRequests(
     const name = assertStringField(body.name, "name", 128);
     const roleRaw = assertOptionalStringField(body.role, "role", 16) ?? "admin";
     if (roleRaw !== "admin" && roleRaw !== "operator" && roleRaw !== "viewer") {
-      throw new ValidationError('字段 role 必须是 "admin"、"operator" 或 "viewer"');
+      throw new ValidationError('Field role must be "admin", "operator", or "viewer"');
     }
     const created = ctx.authTokenRepo.createToken({
       name,

@@ -102,7 +102,7 @@ export class U2Client implements U2ClientContract {
     if (!this.endpointUrl) {
       throw new DeviceOfflineError(
         this.deviceId,
-        "U2Client 未配置 endpointUrl 且未提供 bridge，无法连接设备端服务",
+        "U2Client requires either endpointUrl or bridge to connect to the device service",
       );
     }
   }
@@ -147,7 +147,7 @@ export class U2Client implements U2ClientContract {
 
   private async sendJsonRpc<T>(method: string, params: unknown, timeoutMs: number): Promise<T> {
     if (!this.endpointUrl) {
-      throw new DeviceOfflineError(this.deviceId, "u2 服务地址尚未就绪");
+      throw new DeviceOfflineError(this.deviceId, "u2 service endpoint is not ready");
     }
     const target = new URL("/jsonrpc/0", this.endpointUrl);
     const id = `req-${++this.reqCounter}`;
@@ -183,7 +183,7 @@ export class U2Client implements U2ClientContract {
             if ((res.statusCode ?? 0) !== 200) {
               reject(
                 new RpcError(
-                  `HTTP 请求失败: ${res.statusCode} ${res.statusMessage ?? ""}`,
+                  `HTTP request failed: ${res.statusCode} ${res.statusMessage ?? ""}`,
                   res.statusCode,
                   {
                     method,
@@ -200,7 +200,7 @@ export class U2Client implements U2ClientContract {
 
       req.on("timeout", () => {
         const err = new Error(
-          `u2 JSON-RPC ${method} 超时 (>${timeoutMs}ms)`,
+          `u2 JSON-RPC ${method} timed out (>${timeoutMs}ms)`,
         ) as NodeJS.ErrnoException;
         err.code = "ETIMEDOUT";
         req.destroy(err);
@@ -215,7 +215,7 @@ export class U2Client implements U2ClientContract {
       parsed = JSON.parse(rawResponse) as U2JsonRpcResponse<T>;
     } catch (error) {
       throw new RpcError(
-        `JSON-RPC 响应解析失败: ${rawResponse.slice(0, 200)}`,
+        `Failed to parse JSON-RPC response: ${rawResponse.slice(0, 200)}`,
         undefined,
         { method },
         error,
@@ -223,13 +223,13 @@ export class U2Client implements U2ClientContract {
     }
 
     if (parsed.error) {
-      throw new RpcError(`JSON-RPC ${method} 错误: ${parsed.error.message}`, parsed.error.code, {
+      throw new RpcError(`JSON-RPC ${method} error: ${parsed.error.message}`, parsed.error.code, {
         method,
         data: parsed.error.data,
       });
     }
     if (!("result" in parsed)) {
-      throw new RpcError(`JSON-RPC ${method} 缺少 result 字段`, undefined, { method });
+      throw new RpcError(`JSON-RPC ${method} response missing result field`, undefined, { method });
     }
     return parsed.result as T;
   }
@@ -291,7 +291,9 @@ export class U2Client implements U2ClientContract {
     return await this.retryRead(async () => {
       const base64Data = await this.callRpc<string | null>("takeScreenshot", [1, 80]);
       if (!base64Data) {
-        throw new RpcError("takeScreenshot 返回空数据", undefined, { deviceId: this.deviceId });
+        throw new RpcError("takeScreenshot returned empty data", undefined, {
+          deviceId: this.deviceId,
+        });
       }
       return new Uint8Array(Buffer.from(base64Data, "base64"));
     });
@@ -319,7 +321,7 @@ export class U2Client implements U2ClientContract {
         }
       }
       if (!xml || xml.includes('<hierarchy rotation="0" />')) {
-        throw new RpcError("dumpWindowHierarchy 返回空层级树");
+        throw new RpcError("dumpWindowHierarchy returned empty hierarchy");
       }
       return xml;
     });
@@ -444,7 +446,7 @@ export class U2Client implements U2ClientContract {
    */
   async inputText(text: string): Promise<void> {
     if (!this.textInputHandler) {
-      throw new Error(`设备 ${this.deviceId} 未注入文本输入通道，无法输入文本`);
+      throw new Error(`Device ${this.deviceId} has no text input channel configured`);
     }
     await this.textInputHandler(text);
   }

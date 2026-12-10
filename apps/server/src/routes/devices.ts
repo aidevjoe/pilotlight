@@ -64,7 +64,7 @@ function assertDevicePlatform(value: unknown, fallback: DevicePlatform): DeviceP
     return fallback;
   }
   if (value !== "android" && value !== "ios") {
-    throw new ValidationError('字段 platform 必须是 "android" 或 "ios"');
+    throw new ValidationError('Field platform must be "android" or "ios"');
   }
   return value;
 }
@@ -72,7 +72,7 @@ function assertDevicePlatform(value: unknown, fallback: DevicePlatform): DeviceP
 function assertFiniteCoord(value: unknown, field: string): number {
   const num = Number(value ?? 0);
   if (!Number.isFinite(num)) {
-    throw new ValidationError(`坐标字段 ${field} 必须是有效数字`);
+    throw new ValidationError(`Coordinate field ${field} must be a valid number`);
   }
   return num;
 }
@@ -98,7 +98,7 @@ async function probeTcpEndpoint(
     };
 
     const timer = setTimeout(() => {
-      done({ ok: false, error: `连接超时 (${timeoutMs}ms)` });
+      done({ ok: false, error: `Connection timed out (${timeoutMs}ms)` });
     }, timeoutMs);
 
     sock.once("connect", () => {
@@ -117,10 +117,12 @@ async function resolveSwiptIosDevice(
 ): Promise<SwiptIOSDevice> {
   const rec = ctx.deviceRepo.getById(deviceId);
   if (!rec) {
-    throw new ValidationError(`未登记设备: ${deviceId}`);
+    throw new ValidationError(`Unregistered device: ${deviceId}`);
   }
   if (rec.platform !== "ios") {
-    throw new ValidationError(`设备 ${deviceId} 平台为 ${rec.platform}，不支持 Swipt 投屏`);
+    throw new ValidationError(
+      `Device ${deviceId} uses platform ${rec.platform} and does not support Swipt casting`,
+    );
   }
   const slot = ctx.gateway.getSlot(deviceId);
   if (slot?.adapter instanceof SwiptIOSDevice) {
@@ -137,7 +139,7 @@ async function resolveSwiptIosDevice(
     throw err;
   }
   if (!(adapter instanceof SwiptIOSDevice)) {
-    throw new ValidationError(`设备 ${deviceId} 适配器不是 SwiptIOSDevice`);
+    throw new ValidationError(`Device ${deviceId} adapter is not SwiptIOSDevice`);
   }
   ctx.gateway.registerAdapter(adapter, { ocr: adapter.ocrBackend() });
   ctx.runManager.invalidateDeviceCache(deviceId);
@@ -155,7 +157,7 @@ async function ensureConnectedSlot(
 }> {
   const rec = ctx.deviceRepo.getById(deviceId);
   if (!rec) {
-    throw new ValidationError(`未登记设备: ${deviceId}`);
+    throw new ValidationError(`Unregistered device: ${deviceId}`);
   }
   let slot = ctx.gateway.getSlot(deviceId);
   if (forceReconnect || !slot || slot.transportAddr !== rec.transportAddr) {
@@ -272,7 +274,9 @@ export async function routeDeviceRequests(
           resolvedAddr: transportAddr,
           suggestedName,
           latencyMs: Math.max(1, Date.now() - started),
-          message: suggestedName ? `连接成功（${suggestedName}）` : "连接成功，Swipt 服务在线",
+          message: suggestedName
+            ? `Connected (${suggestedName})`
+            : "Connected; Swipt service is online",
         });
       } catch (err) {
         sendJson(res, 200, {
@@ -281,7 +285,8 @@ export async function routeDeviceRequests(
           state: "offline",
           resolvedAddr: transportAddr,
           latencyMs: Math.max(1, Date.now() - started),
-          message: err instanceof Error ? err.message : `Swipt 服务不可达（${transportAddr}）`,
+          message:
+            err instanceof Error ? err.message : `Swipt service unreachable (${transportAddr})`,
         });
       }
       return true;
@@ -310,10 +315,10 @@ export async function routeDeviceRequests(
       latencyMs: Math.max(1, Date.now() - started),
       message:
         state === "online"
-          ? "连接成功，设备在线"
+          ? "Connected; device is online"
           : state === "unauthorized"
-            ? "已向手机发起调试连接，请在手机屏幕上点击「允许」（建议勾选「始终允许此计算机」）"
-            : `连接失败（当前状态：${state}）`,
+            ? "Debugging connection initiated; tap Allow on the phone (check Always allow from this computer)"
+            : `Connection failed (state: ${state})`,
     });
     return true;
   }
@@ -324,7 +329,9 @@ export async function routeDeviceRequests(
     const pairingCode = assertStringField(body.pairingCode, "pairingCode", 32).trim();
     const androidAdapter = resolveAndroidAdapter();
     if (!androidAdapter) {
-      throw new ValidationError("当前环境未启用 Android ADB 适配器，无法执行无线配对");
+      throw new ValidationError(
+        "Android ADB adapter is not enabled in this environment; cannot perform wireless pairing",
+      );
     }
     const result = await androidAdapter.pairDevice(pairAddr, pairingCode);
     sendJson(res, 200, result);
@@ -354,11 +361,11 @@ export async function routeDeviceRequests(
       ),
     ).slice(0, 32);
     if (targetDeviceIds.length === 0) {
-      throw new ValidationError("targetDeviceIds 不能为空");
+      throw new ValidationError("targetDeviceIds cannot be empty");
     }
     const gesture = body.gesture;
     if (!gesture || typeof gesture !== "object" || typeof gesture.kind !== "string") {
-      throw new ValidationError("缺少有效的 gesture 参数");
+      throw new ValidationError("Missing valid gesture parameter");
     }
     const clamp01 = (n: unknown) => Math.max(0, Math.min(1, Number(n ?? 0) || 0));
 
@@ -382,7 +389,7 @@ export async function routeDeviceRequests(
               kind: "click",
               nx,
               ny,
-              label: "群控点击",
+              label: "Broadcast tap",
               ts,
             });
           } else if (gesture.kind === "swipe") {
@@ -404,7 +411,7 @@ export async function routeDeviceRequests(
               nx2,
               ny2,
               durationMs: durMs,
-              label: "群控滑动",
+              label: "Broadcast swipe",
               ts,
             });
           } else if (gesture.kind === "back") {
@@ -412,7 +419,7 @@ export async function routeDeviceRequests(
             ctx.eventBus.emit("device:action", {
               deviceId,
               kind: "back",
-              label: "群控返回",
+              label: "Broadcast back",
               ts,
             });
           } else if (gesture.kind === "home") {
@@ -420,7 +427,7 @@ export async function routeDeviceRequests(
             ctx.eventBus.emit("device:action", {
               deviceId,
               kind: "home",
-              label: "群控桌面",
+              label: "Broadcast home",
               ts,
             });
           } else if (gesture.kind === "input_text") {
@@ -430,12 +437,12 @@ export async function routeDeviceRequests(
               ctx.eventBus.emit("device:action", {
                 deviceId,
                 kind: "input_text",
-                label: "群控输入",
+                label: "Broadcast text input",
                 ts,
               });
             }
           } else {
-            throw new ValidationError(`不支持的群控手势类型: ${gesture.kind}`);
+            throw new ValidationError(`Unsupported broadcast gesture kind: ${gesture.kind}`);
           }
           return { deviceId, ok: true };
         } catch (err) {
@@ -475,11 +482,11 @@ export async function routeDeviceRequests(
   if (method === "PUT" && pathname.startsWith("/api/devices/")) {
     const deviceId = safeDecodeURIComponent(pathname.slice("/api/devices/".length)).trim();
     if (!deviceId || deviceId.includes("/")) {
-      throw new ValidationError("设备 ID 非法");
+      throw new ValidationError("Invalid device ID");
     }
     const existing = ctx.deviceRepo.getById(deviceId);
     if (!existing) {
-      throw new ValidationError(`未登记设备: ${deviceId}`);
+      throw new ValidationError(`Unregistered device: ${deviceId}`);
     }
     const body = await readJsonBody<Record<string, unknown>>(req);
     const saved = ctx.deviceRepo.upsert({
@@ -502,7 +509,7 @@ export async function routeDeviceRequests(
       ctx.clearDeviceConnectionState(deviceId);
     }
     if (!saved.enabled) {
-      ctx.runManager.clearDeviceQueue(deviceId, "设备已停用，队列任务已取消");
+      ctx.runManager.clearDeviceQueue(deviceId, "Device disabled; queued runs cancelled");
     }
     if (saved.enabled && saved.platform === "android") {
       ctx.getPolicy(saved.deviceId).evaluate();
@@ -518,7 +525,7 @@ export async function routeDeviceRequests(
     const deviceId = safeDecodeURIComponent(healthMatch[1]).trim();
     const rec = ctx.deviceRepo.getById(deviceId);
     if (!rec) {
-      throw new ValidationError(`未登记设备: ${deviceId}`);
+      throw new ValidationError(`Unregistered device: ${deviceId}`);
     }
     if (rec.platform === "ios") {
       const started = Date.now();
@@ -543,7 +550,7 @@ export async function routeDeviceRequests(
       } else {
         ctx.reportDeviceConnectionError(
           deviceId,
-          iosError || `Swipt API 不可达：${rec.transportAddr}`,
+          iosError || `Swipt API unreachable: ${rec.transportAddr}`,
         );
       }
       sendJson(res, 200, {
@@ -579,10 +586,10 @@ export async function routeDeviceRequests(
     } else if (adbState === "unauthorized") {
       ctx.reportDeviceConnectionError(
         deviceId,
-        `设备未授权 ADB 调试，请在手机屏幕上点击「允许」(${rec.transportAddr})`,
+        `Device is unauthorized for ADB debugging; tap Allow on the phone (${rec.transportAddr})`,
       );
     } else if (adbState === "offline") {
-      ctx.reportDeviceConnectionError(deviceId, `ADB 设备离线 (${rec.transportAddr})`);
+      ctx.reportDeviceConnectionError(deviceId, `ADB device offline (${rec.transportAddr})`);
     }
 
     sendJson(res, 200, {
@@ -604,10 +611,10 @@ export async function routeDeviceRequests(
   if (method === "DELETE" && pathname.startsWith("/api/devices/")) {
     const deviceId = safeDecodeURIComponent(pathname.slice("/api/devices/".length)).trim();
     if (!deviceId || deviceId.includes("/")) {
-      throw new ValidationError("设备 ID 非法");
+      throw new ValidationError("Invalid device ID");
     }
-    ctx.runManager.stopDeviceRuns(deviceId, "设备已移除，运行中任务已中止");
-    ctx.runManager.clearDeviceQueue(deviceId, "设备已移除，队列任务已取消");
+    ctx.runManager.stopDeviceRuns(deviceId, "Device removed; active runs aborted");
+    ctx.runManager.clearDeviceQueue(deviceId, "Device removed; queued runs cancelled");
     ctx.patrolRepo.deleteByDevice(deviceId);
     ctx.scheduleRepo.deleteStatesForDevice(deviceId);
     removeDeviceFromAllScriptTargets(ctx.kvRepo, deviceId);
@@ -636,10 +643,12 @@ export async function routeDeviceRequests(
     const deviceId = safeDecodeURIComponent(ocrEnsureMatch[1]).trim();
     const rec = ctx.deviceRepo.getById(deviceId);
     if (!rec) {
-      throw new ValidationError(`未登记设备: ${deviceId}`);
+      throw new ValidationError(`Unregistered device: ${deviceId}`);
     }
     if (rec.platform !== "android") {
-      throw new ValidationError(`设备 ${deviceId} 平台为 ${rec.platform}，无需端侧 OCR 服务自愈`);
+      throw new ValidationError(
+        `Device ${deviceId} uses platform ${rec.platform}; on-device OCR recovery is not applicable`,
+      );
     }
     const body = await readJsonBody<{ forceRestart?: boolean }>(req).catch(() => ({
       forceRestart: false,
@@ -665,7 +674,7 @@ export async function routeDeviceRequests(
     const deviceId = safeDecodeURIComponent(scrcpyScreenMatch[1]).trim();
     const rec = ctx.deviceRepo.getById(deviceId);
     if (!rec) {
-      throw new ValidationError(`未登记设备: ${deviceId}`);
+      throw new ValidationError(`Unregistered device: ${deviceId}`);
     }
     const body = await readJsonBody<{ on?: boolean }>(req);
     try {
@@ -685,7 +694,7 @@ export async function routeDeviceRequests(
     const deviceId = safeDecodeURIComponent(scrcpyScreenStateMatch[1]).trim();
     const rec = ctx.deviceRepo.getById(deviceId);
     if (!rec) {
-      throw new ValidationError(`未登记设备: ${deviceId}`);
+      throw new ValidationError(`Unregistered device: ${deviceId}`);
     }
     const guardSummary = ctx.scrcpyHub.getScreenSummary(deviceId);
     const androidAdapter =
@@ -768,7 +777,7 @@ export async function routeDeviceRequests(
     if (ctx.configRepo.getConfig().iosCast.mode === "off") {
       sendJson(res, 409, {
         error: "IOS_CAST_OFF",
-        message: "iOS 投屏已关闭，请在设置中开启",
+        message: "iOS casting is disabled; enable it in Settings",
       });
       return true;
     }
@@ -779,7 +788,7 @@ export async function routeDeviceRequests(
       requestedId = firstIos?.deviceId ?? "";
     }
     if (!requestedId) {
-      throw new ValidationError("未找到可用的 iOS 设备");
+      throw new ValidationError("No available iOS device found");
     }
     const iosDevice = await resolveSwiptIosDevice(ctx, requestedId);
 
@@ -821,7 +830,7 @@ export async function routeDeviceRequests(
       if (activeSwiptStreamCount >= MAX_SWIPT_STREAMS) {
         sendJson(res, 429, {
           error: "TOO_MANY_STREAMS",
-          message: `iOS 投屏实时流并发已达上限 (${MAX_SWIPT_STREAMS})，请关闭其他页面后重试`,
+          message: `iOS live stream limit reached (${MAX_SWIPT_STREAMS}); close other tabs and retry`,
         });
         return true;
       }
@@ -954,7 +963,7 @@ export async function routeDeviceRequests(
           typeof body.text === "string" ? body.text : String(body.text ?? ""),
         );
       } else {
-        throw new ValidationError(`不支持的 Swipt 投屏操作: ${kind}`);
+        throw new ValidationError(`Unsupported Swipt cast action: ${kind}`);
       }
       sendJson(res, 200, { ok: true, kind });
       return true;
@@ -1061,7 +1070,7 @@ export async function routeDeviceRequests(
     } else if (kind === "back") {
       await slot.adapter.back();
     } else {
-      throw new ValidationError(`不支持的输入类型: ${kind}`);
+      throw new ValidationError(`Unsupported input kind: ${kind}`);
     }
     sendJson(res, 200, { ok: true, kind });
     return true;
@@ -1107,7 +1116,7 @@ export async function routeDeviceRequests(
     }));
     const source = (body.source ?? "auto") as string;
     if (source !== "auto" && source !== "tree" && source !== "ocr" && source !== "full") {
-      throw new ValidationError(`不支持的 inspect 读屏来源: ${source}`);
+      throw new ValidationError(`Unsupported inspect source: ${source}`);
     }
     const includeScreenshot = Boolean(body.includeScreenshot);
     const includeVision = Boolean(body.includeVision);
@@ -1236,11 +1245,11 @@ export async function routeDeviceRequests(
     const deviceId = safeDecodeURIComponent(deviceFileUploadMatch[1]).trim();
     const rec = ctx.deviceRepo.getById(deviceId);
     if (!rec) {
-      throw new ValidationError(`未登记设备: ${deviceId}`);
+      throw new ValidationError(`Unregistered device: ${deviceId}`);
     }
     if (rec.platform !== "android") {
       throw new ValidationError(
-        `设备 ${deviceId} 平台为 ${rec.platform}，暂仅支持 Android 设备直装 APK / 推送文件`,
+        `Device ${deviceId} uses platform ${rec.platform}; APK install and file push are only supported on Android`,
       );
     }
     const rawNameHeader = req.headers["x-file-name"];
@@ -1261,7 +1270,7 @@ export async function routeDeviceRequests(
           deviceId,
           fileName: safeName,
           bytes: sizeBytes,
-          message: `APK 安装成功：${safeName}`,
+          message: `APK installed: ${safeName}`,
           output: resInstall.output,
         });
       } else {
@@ -1274,7 +1283,7 @@ export async function routeDeviceRequests(
           fileName: safeName,
           remotePath,
           bytes: sizeBytes,
-          message: `文件已推送至 ${remotePath}`,
+          message: `File pushed to ${remotePath}`,
           output: resPush.output,
         });
       }
@@ -1290,7 +1299,7 @@ export async function routeDeviceRequests(
     const deviceId = safeDecodeURIComponent(deviceForegroundMatch[1]).trim();
     const rec = ctx.deviceRepo.getById(deviceId);
     if (!rec) {
-      throw new ValidationError(`未登记设备: ${deviceId}`);
+      throw new ValidationError(`Unregistered device: ${deviceId}`);
     }
     if (rec.platform === "android") {
       const info = await adbGetForegroundInfo(rec.transportAddr);
@@ -1326,7 +1335,7 @@ export async function routeDeviceRequests(
     const packageName = assertOptionalStringField(body.packageName, "packageName", 256)?.trim();
     if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(targetUrl)) {
       throw new ValidationError(
-        "URL 或 DeepLink 必须包含有效的协议头（例如 https:// 或 taobao://）",
+        "URL or deep link must include a valid scheme (e.g. https:// or myapp://)",
       );
     }
     const { slot } = await ensureConnectedSlot(ctx, deviceId);
@@ -1367,11 +1376,11 @@ export async function routeDeviceRequests(
         assetPath.startsWith("/") ||
         assetPath.split("/").some((p) => !p || p === "." || p === "..")
       ) {
-        throw new ValidationError(`非法资产路径: ${assetPath}`);
+        throw new ValidationError(`Invalid asset path: ${assetPath}`);
       }
       const activeVer = ctx.scriptVersionRepo.getActive(scriptId);
       if (!activeVer) {
-        throw new ValidationError(`脚本 ${scriptId} 没有激活版本`);
+        throw new ValidationError(`Script ${scriptId} has no active version`);
       }
       let installDir = activeVer.installDir;
       try {
@@ -1383,16 +1392,18 @@ export async function routeDeviceRequests(
       const rootReal = await fs.realpath(installDir);
       const candidate = path.resolve(rootReal, assetPath);
       if (candidate !== rootReal && !candidate.startsWith(`${rootReal}${path.sep}`)) {
-        throw new ValidationError(`资产路径越界: ${assetPath}`);
+        throw new ValidationError(`Asset path escapes script directory: ${assetPath}`);
       }
       const realTarget = await fs.realpath(candidate);
       if (realTarget !== rootReal && !realTarget.startsWith(`${rootReal}${path.sep}`)) {
-        throw new ValidationError(`资产符号链接越界: ${assetPath}`);
+        throw new ValidationError(`Asset symlink escapes script directory: ${assetPath}`);
       }
       tplBytes = new Uint8Array(await fs.readFile(realTarget));
     }
     if (!tplBytes || tplBytes.byteLength < 16) {
-      throw new ValidationError("缺少有效的模板图片数据（imageBase64 或 scriptId + assetPath）");
+      throw new ValidationError(
+        "Missing valid template image data (imageBase64 or scriptId + assetPath)",
+      );
     }
 
     const started = Date.now();
@@ -1439,11 +1450,11 @@ export async function routeDeviceRequests(
     const deviceId = safeDecodeURIComponent(deviceLogcatStreamMatch[1]).trim();
     const rec = ctx.deviceRepo.getById(deviceId);
     if (!rec) {
-      throw new ValidationError(`未登记设备: ${deviceId}`);
+      throw new ValidationError(`Unregistered device: ${deviceId}`);
     }
     if (rec.platform !== "android") {
       throw new ValidationError(
-        `设备 ${deviceId} 平台为 ${rec.platform}，仅 Android 支持实时 Logcat`,
+        `Device ${deviceId} uses platform ${rec.platform}; live Logcat is only supported on Android`,
       );
     }
     const rawLevel = (url.searchParams.get("level") ?? "V").toUpperCase();
@@ -1466,7 +1477,7 @@ export async function routeDeviceRequests(
     if (activeLogcatCleanups.size >= MAX_LOGCAT_STREAMS) {
       sendJson(res, 429, {
         error: "TOO_MANY_STREAMS",
-        message: `实时 Logcat 流并发已达上限 (${MAX_LOGCAT_STREAMS})，请关闭其他 Logcat 面板后重试`,
+        message: `Live Logcat stream limit reached (${MAX_LOGCAT_STREAMS}); close other Logcat panels and retry`,
       });
       return true;
     }
@@ -1559,11 +1570,11 @@ export async function routeDeviceRequests(
     const deviceId = safeDecodeURIComponent(deviceLogcatClearMatch[1]).trim();
     const rec = ctx.deviceRepo.getById(deviceId);
     if (!rec) {
-      throw new ValidationError(`未登记设备: ${deviceId}`);
+      throw new ValidationError(`Unregistered device: ${deviceId}`);
     }
     if (rec.platform !== "android") {
       throw new ValidationError(
-        `设备 ${deviceId} 平台为 ${rec.platform}，仅 Android 支持清空 Logcat`,
+        `Device ${deviceId} uses platform ${rec.platform}; clearing Logcat is only supported on Android`,
       );
     }
     await adbClearLogcat(rec.transportAddr);
@@ -1586,7 +1597,7 @@ export async function routeDeviceRequests(
     }>(req);
     const code = assertStringField(body.code, "code", 64_000);
     if (!code.trim()) {
-      throw new ValidationError("试跑代码片段不能为空");
+      throw new ValidationError("Snippet code cannot be empty");
     }
     const language = body.language === "js" ? "js" : "ts";
     const scriptId = assertOptionalStringField(body.scriptId, "scriptId", 128)?.trim();

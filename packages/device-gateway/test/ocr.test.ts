@@ -278,7 +278,7 @@ describe("@pilot/device-gateway OCR", () => {
       });
     } catch (error) {
       expect((error as OcrError).code).toBe("PROVIDER_NOT_IMPLEMENTED");
-      expect((error as OcrError).message).toContain("阿里云");
+      expect((error as OcrError).message).toContain("Aliyun");
     }
   });
 
@@ -293,7 +293,7 @@ describe("@pilot/device-gateway OCR", () => {
         },
         platform: "android",
       }),
-    ).toThrowError(/未配置服务地址/);
+    ).toThrowError(/no service URL is configured/);
   });
 
   it("resolves per-platform mode overrides in the factory", () => {

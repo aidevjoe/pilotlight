@@ -39,7 +39,7 @@ export function readVarint(data: Uint8Array, pos: number): { value: number; next
   let cursor = pos;
   while (true) {
     if (cursor >= data.length) {
-      throw new SwiptError("protobuf 帧不完整：varint 截断");
+      throw new SwiptError("Incomplete protobuf frame: truncated varint");
     }
     const byte = data[cursor] ?? 0;
     cursor += 1;
@@ -49,7 +49,7 @@ export function readVarint(data: Uint8Array, pos: number): { value: number; next
     }
     shift += 7;
     if (shift > 56) {
-      throw new SwiptError("protobuf 帧不完整：varint 过长");
+      throw new SwiptError("Incomplete protobuf frame: varint too long");
     }
   }
 }
@@ -77,24 +77,24 @@ export function decodeProtobufFields(data: Uint8Array): ProtobufField[] {
       pos = size.nextPos;
       const end = pos + size.value;
       if (end > data.length) {
-        throw new SwiptError("protobuf 帧不完整：length-delimited 字段截断");
+        throw new SwiptError("Incomplete protobuf frame: truncated length-delimited field");
       }
       out.push({ number, wire, raw: data.subarray(pos, end) });
       pos = end;
     } else if (wire === 5) {
       if (pos + 4 > data.length) {
-        throw new SwiptError("protobuf 帧不完整：fixed32 字段截断");
+        throw new SwiptError("Incomplete protobuf frame: truncated fixed32 field");
       }
       out.push({ number, wire, raw: data.subarray(pos, pos + 4) });
       pos += 4;
     } else if (wire === 1) {
       if (pos + 8 > data.length) {
-        throw new SwiptError("protobuf 帧不完整：fixed64 字段截断");
+        throw new SwiptError("Incomplete protobuf frame: truncated fixed64 field");
       }
       out.push({ number, wire, raw: data.subarray(pos, pos + 8) });
       pos += 8;
     } else {
-      throw new SwiptError(`暂不支持 protobuf wire type ${wire}`);
+      throw new SwiptError(`Unsupported protobuf wire type ${wire}`);
     }
   }
   return out;
@@ -167,7 +167,7 @@ export function parseExecuteResponse(body: Uint8Array): SwiptReplPart | undefine
     return {
       kind: "error",
       name: readStringField(first.raw, 1) ?? "Error",
-      message: readStringField(first.raw, 2) ?? "脚本执行失败",
+      message: readStringField(first.raw, 2) ?? "Script execution failed",
     };
   }
   return undefined;
@@ -224,7 +224,7 @@ export function resolveSwiptTarget(
     const entries = Object.entries(stored);
     if (entries.length === 0) {
       throw new SwiptError(
-        `找不到 Swipt 设备：${configPath} 不可读或为空；可用 PILOT_SWIPT_DEVICE 指定`,
+        `Swipt device not found: ${configPath} is unreadable or empty; set PILOT_SWIPT_DEVICE`,
       );
     }
     const [firstName, firstVal] = entries[0] ?? ["", ""];
@@ -236,7 +236,7 @@ export function resolveSwiptTarget(
     const stored = readStoredSwiptDevices(configPath);
     const entry = Object.entries(stored).find(([name]) => name.toLowerCase() === raw.toLowerCase());
     if (!entry) {
-      throw new SwiptError(`Swipt CLI 里没有设备 ${JSON.stringify(raw)}`);
+      throw new SwiptError(`Device ${JSON.stringify(raw)} not found in Swipt CLI`);
     }
     matchedName = entry[0];
     raw = typeof entry[1] === "string" ? entry[1] : (entry[1]?.url ?? "");
@@ -247,10 +247,10 @@ export function resolveSwiptTarget(
     parsed = new URL(raw);
   } catch {
     const safeHint = raw.includes("@") ? raw.split("@").pop() : raw;
-    throw new SwiptError(`Swipt 地址无效：${safeHint}`);
+    throw new SwiptError(`Invalid Swipt address: ${safeHint}`);
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new SwiptError(`Swipt 协议无效：${parsed.protocol}`);
+    throw new SwiptError(`Invalid Swipt protocol: ${parsed.protocol}`);
   }
   const token = parsed.username ? decodeURIComponent(parsed.username) : "";
   parsed.username = "";
@@ -322,7 +322,7 @@ export class SwiptClient {
         throw error;
       }
       const msg = error instanceof Error ? error.message : String(error);
-      throw new SwiptError(`Swipt API 不可达：${this.baseUrl}（${msg}）`);
+      throw new SwiptError(`Swipt API unreachable: ${this.baseUrl} (${msg})`);
     } finally {
       clearTimeout(timer);
     }
@@ -335,7 +335,7 @@ export class SwiptClient {
       const size = Buffer.from(raw.subarray(pos + 1, pos + 5)).readUInt32BE(0);
       const end = pos + 5 + size;
       if (end > raw.byteLength) {
-        throw new SwiptError("Swipt 响应帧被截断");
+        throw new SwiptError("Truncated Swipt response frame");
       }
       const payload = raw.subarray(pos + 5, end);
       if (flags & 0x80) {
@@ -347,7 +347,7 @@ export class SwiptClient {
     }
 
     if (status !== 0) {
-      throw new SwiptError(`Swipt RPC 失败（grpc-status=${status}）：${method}`);
+      throw new SwiptError(`Swipt RPC failed (grpc-status=${status}): ${method}`);
     }
     return messages;
   }
@@ -426,7 +426,7 @@ export class SwiptClient {
           if (flags & 0x80) {
             const status = parseGrpcTrailers(payload);
             if (status !== 0) {
-              throw new SwiptError(`Swipt REPL 流失败（grpc-status=${status}）`);
+              throw new SwiptError(`Swipt REPL stream failed (grpc-status=${status})`);
             }
             return;
           }
@@ -437,7 +437,7 @@ export class SwiptClient {
         }
         if (done) {
           if (buf.byteLength > 0) {
-            throw new SwiptError("Swipt 响应流提前结束");
+            throw new SwiptError("Swipt response stream ended unexpectedly");
           }
           return;
         }
@@ -450,7 +450,7 @@ export class SwiptClient {
         return;
       }
       const msg = error instanceof Error ? error.message : String(error);
-      throw new SwiptError(`Swipt API 不可达：${this.baseUrl}（${msg}）`);
+      throw new SwiptError(`Swipt API unreachable: ${this.baseUrl} (${msg})`);
     } finally {
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", onAbort);

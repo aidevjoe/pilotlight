@@ -69,7 +69,7 @@ export class TcpOcrClient implements OcrBackend {
 
   constructor(options: TcpOcrOptions) {
     if (!options.host.trim()) {
-      throw new OcrError("UNSUPPORTED", "端侧 OCR 的主机地址不能为空");
+      throw new OcrError("UNSUPPORTED", "On-device OCR host address cannot be empty");
     }
     this.host = options.host.trim();
     this.port = options.port ?? 18081;
@@ -99,7 +99,7 @@ export class TcpOcrClient implements OcrBackend {
 
       while (true) {
         if (options.signal?.aborted) {
-          throw new OcrError("CANCELLED", "端侧 OCR 请求已取消");
+          throw new OcrError("CANCELLED", "On-device OCR request cancelled");
         }
         attempt += 1;
         try {
@@ -116,7 +116,7 @@ export class TcpOcrClient implements OcrBackend {
             name: this.name,
           });
         } catch (error) {
-          const ocrError = toOcrError(error, "端侧 OCR");
+          const ocrError = toOcrError(error, "On-device OCR");
           if (!ocrError.retryable) {
             throw ocrError;
           }
@@ -133,7 +133,7 @@ export class TcpOcrClient implements OcrBackend {
           if (attempt > this.retries || spent + this.timeoutMs > this.budgetMs) {
             throw new OcrError(
               ocrError.code,
-              `端侧 OCR 请求失败: ${ocrError.message}（已重试 ${attempt - 1} 次、累计 ${spent}ms，服务 ${this.host}:${this.port} 仍不可用）`,
+              `On-device OCR request failed: ${ocrError.message} (retried ${attempt - 1} times, ${spent}ms elapsed, ${this.host}:${this.port} still unavailable)`,
               { cause: error, detail: ocrError.detail },
             );
           }
@@ -158,7 +158,9 @@ export class TcpOcrClient implements OcrBackend {
       const socket = net.createConnection({ host: this.host, port: this.port });
       const timer = setTimeout(() => {
         socket.destroy();
-        reject(new TransientOcrError(`连接 ${this.host}:${this.port} 超时`, "ETIMEDOUT"));
+        reject(
+          new TransientOcrError(`Connection to ${this.host}:${this.port} timed out`, "ETIMEDOUT"),
+        );
       }, this.timeoutMs);
 
       socket.once("connect", () => {
@@ -217,7 +219,12 @@ export class TcpOcrClient implements OcrBackend {
       };
 
       const timer = setTimeout(() => {
-        fail(new TransientOcrError(`端侧 OCR 响应超时 (>${this.timeoutMs}ms)`, "ETIMEDOUT"));
+        fail(
+          new TransientOcrError(
+            `On-device OCR response timed out (>${this.timeoutMs}ms)`,
+            "ETIMEDOUT",
+          ),
+        );
       }, this.timeoutMs);
 
       const onError = (err: NodeJS.ErrnoException) => {
@@ -225,7 +232,7 @@ export class TcpOcrClient implements OcrBackend {
       };
 
       const onClose = () => {
-        fail(new TransientOcrError("端侧 OCR 连接被对端关闭", "ECONNRESET"));
+        fail(new TransientOcrError("On-device OCR connection closed by peer", "ECONNRESET"));
       };
 
       const onData = (chunk: Buffer) => {
@@ -233,7 +240,12 @@ export class TcpOcrClient implements OcrBackend {
         if (expectedLength === undefined && buffer.byteLength >= 4) {
           expectedLength = buffer.readUInt32BE(0);
           if (expectedLength <= 0 || expectedLength > this.maxResponseBytes) {
-            fail(new OcrError("INVALID_RESPONSE", `端侧 OCR 响应长度异常: ${expectedLength}`));
+            fail(
+              new OcrError(
+                "INVALID_RESPONSE",
+                `Invalid on-device OCR response length: ${expectedLength}`,
+              ),
+            );
             return;
           }
         }
@@ -247,7 +259,7 @@ export class TcpOcrClient implements OcrBackend {
             reject(
               new OcrError(
                 "INVALID_RESPONSE",
-                `端侧 OCR JSON 解析失败: ${error instanceof Error ? error.message : String(error)}`,
+                `Failed to parse on-device OCR JSON: ${error instanceof Error ? error.message : String(error)}`,
                 { cause: error },
               ),
             );
@@ -302,7 +314,7 @@ async function readBodyWithCap(res: Response, maxBytes: number): Promise<Uint8Ar
     total += value.byteLength;
     if (total > maxBytes) {
       await reader.cancel().catch(() => {});
-      throw new OcrError("INVALID_RESPONSE", `OCR 响应超过上限 ${maxBytes} 字节，已终止读取`);
+      throw new OcrError("INVALID_RESPONSE", `OCR response exceeded ${maxBytes}-byte limit`);
     }
     chunks.push(value);
   }
@@ -337,17 +349,17 @@ export class HttpOcrClient implements OcrBackend {
     if (!url) {
       throw new OcrError(
         "UNSUPPORTED",
-        "未配置 OCR 服务地址：请在设置中填写 HTTP OCR 接口，或切回端侧识别",
+        "OCR service URL is not configured; enter an HTTP OCR endpoint in settings or switch to on-device OCR",
       );
     }
     let parsed: URL;
     try {
       parsed = new URL(url);
     } catch {
-      throw new OcrError("UNSUPPORTED", `OCR 服务地址不是合法 URL：${url}`);
+      throw new OcrError("UNSUPPORTED", `Invalid OCR service URL: ${url}`);
     }
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      throw new OcrError("UNSUPPORTED", `OCR 服务地址仅支持 http/https：${url}`);
+      throw new OcrError("UNSUPPORTED", `OCR service URL must use http or https: ${url}`);
     }
     this.url = url;
     this.adapter = createAdapter(options.provider ?? "custom");
@@ -398,7 +410,7 @@ export class HttpOcrClient implements OcrBackend {
           name: this.name,
         });
       } catch (error) {
-        const ocrError = toOcrError(error, "远程 OCR");
+        const ocrError = toOcrError(error, "Remote OCR");
         const spent = Date.now() - started;
         if (
           !ocrError.retryable ||
@@ -431,7 +443,7 @@ export class HttpOcrClient implements OcrBackend {
       const body = await readBodyWithCap(res, this.maxResponseBytes);
       const text = Buffer.from(body).toString("utf8").trim();
       if (!text) {
-        throw new OcrError("INVALID_RESPONSE", "OCR 服务返回空响应体");
+        throw new OcrError("INVALID_RESPONSE", "OCR service returned an empty response body");
       }
       try {
         return JSON.parse(text);

@@ -14,45 +14,45 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 function fail(path: string, message: string): never {
-  throw new ValidationError(`配置字段 ${path} ${message}`);
+  throw new ValidationError(`Config field ${path} ${message}`);
 }
 
 function assertInt(value: unknown, path: string, min: number, max: number): void {
   if (typeof value !== "number" || !Number.isInteger(value)) {
-    fail(path, "必须是整数");
+    fail(path, "must be an integer");
   }
   if (value < min || value > max) {
-    fail(path, `必须在 ${min} ~ ${max} 之间（当前 ${value}）`);
+    fail(path, `must be between ${min} and ${max} (got ${value})`);
   }
 }
 
 function assertNumber(value: unknown, path: string, min: number, max: number): void {
   if (typeof value !== "number" || !Number.isFinite(value)) {
-    fail(path, "必须是有限数值");
+    fail(path, "must be a finite number");
   }
   if (value < min || value > max) {
-    fail(path, `必须在 ${min} ~ ${max} 之间（当前 ${value}）`);
+    fail(path, `must be between ${min} and ${max} (got ${value})`);
   }
 }
 
 function assertBoolean(value: unknown, path: string): void {
   if (typeof value !== "boolean") {
-    fail(path, "必须是布尔值");
+    fail(path, "must be a boolean");
   }
 }
 
 function assertString(value: unknown, path: string, maxLen: number): void {
   if (typeof value !== "string") {
-    fail(path, "必须是字符串");
+    fail(path, "must be a string");
   }
   if (value.length > maxLen) {
-    fail(path, `长度不能超过 ${maxLen}`);
+    fail(path, `must be at most ${maxLen} characters`);
   }
 }
 
 function assertEnum(value: unknown, path: string, allowed: readonly string[]): void {
   if (typeof value !== "string" || !allowed.includes(value)) {
-    fail(path, `必须是 ${allowed.join(" | ")} 之一`);
+    fail(path, `must be one of ${allowed.join(" | ")}`);
   }
 }
 
@@ -63,10 +63,10 @@ function assertStringArray(
   maxItemLen: number,
 ): void {
   if (!Array.isArray(value)) {
-    fail(path, "必须是字符串数组");
+    fail(path, "must be an array of strings");
   }
   if (value.length > maxItems) {
-    fail(path, `元素数量不能超过 ${maxItems}`);
+    fail(path, `must have at most ${maxItems} items`);
   }
   value.forEach((item, idx) => {
     assertString(item, `${path}[${idx}]`, maxItemLen);
@@ -75,7 +75,7 @@ function assertStringArray(
 
 function assertSection(value: unknown, path: string): Record<string, unknown> {
   if (!isPlainObject(value)) {
-    fail(path, "必须是对象");
+    fail(path, "must be an object");
   }
   return value;
 }
@@ -88,21 +88,21 @@ function assertStringRecord(
   maxValueLen: number,
 ): void {
   if (!isPlainObject(value)) {
-    fail(path, "必须是字符串键值对象");
+    fail(path, "must be a string key-value map");
   }
   const entries = Object.entries(value);
   if (entries.length > maxItems) {
-    fail(path, `最多 ${maxItems} 项`);
+    fail(path, `must have at most ${maxItems} entries`);
   }
   for (const [key, item] of entries) {
     if (!key || key.length > maxKeyLen) {
-      fail(path, `键名长度必须在 1 ~ ${maxKeyLen} 之间`);
+      fail(path, `key length must be between 1 and ${maxKeyLen}`);
     }
     if (typeof item !== "string" || item.length > maxValueLen) {
-      fail(`${path}.${key}`, `必须是长度不超过 ${maxValueLen} 的字符串`);
+      fail(`${path}.${key}`, `must be a string of at most ${maxValueLen} characters`);
     }
     if (/[\r\n]/.test(key) || /[\r\n]/.test(item)) {
-      fail(`${path}.${key}`, "不能包含换行符");
+      fail(`${path}.${key}`, "cannot contain newlines");
     }
   }
 }
@@ -217,7 +217,7 @@ const WATCHDOG_RULES = {
 /** 校验配置补丁；不合法时抛出 `ValidationError`（映射为 HTTP 400）。 */
 export function assertValidConfigPatch(patch: DeepPartialAppConfig): void {
   if (!isPlainObject(patch)) {
-    fail("(root)", "必须是对象");
+    fail("(root)", "must be an object");
   }
 
   if (patch.version !== undefined) {
@@ -274,5 +274,5 @@ export function assertOcrConfigConsistent(config: AppConfig): void {
   if (config.ocr.api.url.trim()) {
     return;
   }
-  fail("ocr.api.url", "不能为空：已选择 OCR API 后端，请先填写服务地址");
+  fail("ocr.api.url", "cannot be empty when OCR API backend is selected");
 }

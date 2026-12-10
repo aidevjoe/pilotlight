@@ -169,7 +169,7 @@ export class MarketClient {
     try {
       const index = await this.loadSourceIndex(source, opts);
       if (!index || typeof index !== "object" || !Array.isArray(index.packages)) {
-        return { ok: false, error: "索引 JSON 缺少有效的 packages 数组" };
+        return { ok: false, error: "Index JSON is missing a valid packages array" };
       }
       return { ok: true, packageCount: index.packages.length };
     } catch (err) {

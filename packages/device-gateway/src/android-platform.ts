@@ -138,7 +138,7 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
   async scanDevices(): Promise<ScannedDevice[]> {
     const res = await this.executor.run(["devices", "-l"], 15_000);
     if (res.exitCode !== 0) {
-      throw new Error(`adb devices -l 失败: ${res.combined}`);
+      throw new Error(`adb devices -l failed: ${res.combined}`);
     }
     const devices: ScannedDevice[] = [];
     for (const line of res.stdout.split(/\r?\n/).slice(1)) {
@@ -234,7 +234,7 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
   ): Promise<{ transportAddr: string; state: DeviceConnectionState }> {
     const addr = transportAddr.trim();
     if (!addr) {
-      throw new Error("设备地址不能为空");
+      throw new Error("Device address cannot be empty");
     }
     const netMatch = NETWORK_ADDR_RE.exec(addr);
     let connectMsg = "";
@@ -249,7 +249,9 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
       return { transportAddr: addr, state: "online" };
     }
     if (state === "unauthorized") {
-      throw new Error(`设备 ${addr} 未授权 adb，请在手机上确认调试授权`);
+      throw new Error(
+        `Device ${addr} is not authorized for ADB; please accept the debugging prompt on the phone`,
+      );
     }
 
     // 尝试问设备端 APK 上报的随机无线调试端口（18082）
@@ -286,7 +288,9 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
       }
     }
 
-    throw new Error(`设备 ${addr} 当前状态 ${state}，请确认设备在线且无线调试已开启`);
+    throw new Error(
+      `Device ${addr} is currently ${state}; please make sure it is online and wireless debugging is enabled`,
+    );
   }
 
   /**
@@ -299,14 +303,14 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
       return {
         ok: false,
         pairAddr: addr,
-        message: "配对地址格式应为 IP:端口（例如 192.168.1.100:37123）",
+        message: "Pairing address must be in IP:port format (e.g. 192.168.1.100:37123)",
       };
     }
     if (!code) {
       return {
         ok: false,
         pairAddr: addr,
-        message: "请输入手机上显示的 6 位无线调试配对码",
+        message: "Please enter the 6-digit wireless debugging pairing code shown on the phone",
       };
     }
     const res = await this.executor.run(["pair", addr, code], 15_000);
@@ -317,8 +321,9 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
       ok,
       pairAddr: addr,
       message: ok
-        ? "无线调试配对成功，现在请输入无线调试的「连接地址（IP:端口）」并点击测试连接"
-        : out || "配对失败，请确认配对端口与 6 位配对码仍有效且与主机在同一局域网",
+        ? "Wireless debugging paired successfully. Enter the connection address (IP:port) and test the connection"
+        : out ||
+          "Pairing failed; verify the pairing port and 6-digit code are still valid and on the same LAN",
       rawOutput: out || undefined,
     };
   }
@@ -333,7 +338,7 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
         ok: false,
         state: "unknown",
         resolvedAddr: "",
-        message: "设备地址不能为空",
+        message: "Device address cannot be empty",
       };
     }
 
@@ -357,7 +362,9 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
         state: "online",
         resolvedAddr: addr,
         suggestedName,
-        message: suggestedName ? `连接成功（${suggestedName}）` : "连接成功，设备已授权在线",
+        message: suggestedName
+          ? `Connected (${suggestedName})`
+          : "Connected; device is authorized and online",
         rawOutput: connectMsg || undefined,
       };
     }
@@ -367,7 +374,8 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
         ok: false,
         state: "unauthorized",
         resolvedAddr: addr,
-        message: "已向手机发起调试连接，请在手机屏幕上点击「允许」（建议勾选「始终允许此计算机」）",
+        message:
+          "Debugging connection initiated; tap Allow on the phone (check Always allow from this computer)",
         rawOutput: connectMsg || undefined,
       };
     }
@@ -378,7 +386,7 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
       resolvedAddr: addr,
       message:
         connectMsg ||
-        `连接失败（当前状态：${state}），请确认手机与主机在同一局域网且已开启无线调试 / USB 调试`,
+        `Connection failed (state: ${state}); ensure the phone is on the same LAN with wireless or USB debugging enabled`,
       rawOutput: connectMsg || undefined,
     };
   }

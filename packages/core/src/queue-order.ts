@@ -60,7 +60,7 @@ export function planQueueOrder<T>(
     return {
       mode: "sequential",
       steps: ordered,
-      note: `随机执行：队列只有 ${ordered.length} 项，按顺序执行（未打乱）`,
+      note: `Random order: queue has only ${ordered.length} item(s), running in order`,
       seed,
     };
   }
@@ -77,11 +77,11 @@ export function planQueueOrder<T>(
   }
 
   const summary = ordered.map(stepLabel).join(" → ");
-  const suffix = seed !== undefined ? `｜种子 ${seed}` : "";
+  const suffix = seed !== undefined ? ` | seed ${seed}` : "";
   return {
     mode: "random",
     steps: ordered,
-    note: `随机执行：本次顺序 ${summary}${suffix}`,
+    note: `Random order: ${summary}${suffix}`,
     seed,
   };
 }

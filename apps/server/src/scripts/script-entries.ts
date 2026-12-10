@@ -218,10 +218,10 @@ export function extractCooldownOutcome(
     (typeof rec.reason === "string" && rec.reason.trim()) ||
     (typeof rec.summary === "string" && rec.summary.trim()) ||
     (rawStatus === "claimed"
-      ? "本轮已完成，进入下轮冷却"
+      ? "Completed round; entering cooldown"
       : rawStatus === "blocked"
-        ? "脚本执行受阻"
-        : "脚本请求延迟复跑");
+        ? "Script execution blocked"
+        : "Script requested delayed retry");
 
   const claimed =
     rawStatus === "claimed" ||

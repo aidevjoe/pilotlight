@@ -133,7 +133,7 @@ export class WebhookRepository {
 
     const created = this.getById(webhookId);
     if (!created) {
-      throw new Error(`创建 Webhook 后读取失败: ${webhookId}`);
+      throw new Error(`Failed to read webhook after creation: ${webhookId}`);
     }
     return created;
   }

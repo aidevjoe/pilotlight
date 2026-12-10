@@ -71,7 +71,7 @@ export async function routeNotificationRequests(
     const body = await readJsonBody<Record<string, unknown>>(req);
     const type = body.type;
     if (typeof type !== "string" || !type.trim()) {
-      throw new ValidationError("通知渠道缺少必填字段 type");
+      throw new ValidationError("Notification channel is missing required field: type");
     }
     const channelId = assertStringField(body.channelId, "channelId", 128);
     const prev = ctx.notificationRepo.listChannels().find((c) => c.channelId === channelId);
@@ -99,7 +99,7 @@ export async function routeNotificationRequests(
       pathname.slice("/api/notifications/channels/".length),
     ).trim();
     if (!channelId) {
-      throw new ValidationError("通知渠道 ID 不能为空");
+      throw new ValidationError("Notification channel ID cannot be empty");
     }
     const deleted = ctx.notificationRepo.deleteChannel(channelId);
     sendJson(res, 200, { deleted, channelId });
@@ -109,7 +109,7 @@ export async function routeNotificationRequests(
   if (method === "POST" && pathname === "/api/notifications/test") {
     const body = await readJsonBody<{ channelId?: string; message?: string }>(req);
     if (!body.channelId) {
-      throw new ValidationError("缺少必填字段 channelId");
+      throw new ValidationError("Missing required field: channelId");
     }
     const log = await ctx.notificationService.sendTest(body.channelId, body.message);
     sendJson(res, 200, {

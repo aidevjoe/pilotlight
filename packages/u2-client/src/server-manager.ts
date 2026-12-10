@@ -210,7 +210,7 @@ export class U2ServerManager {
 
       throw new DeviceOfflineError(
         this.deviceId,
-        `u2.jar 服务启动超时或失败: ${this.recentOutput.trim() || "无输出"}`,
+        `u2.jar service failed to start or timed out: ${this.recentOutput.trim() || "no output"}`,
       );
     }
   }

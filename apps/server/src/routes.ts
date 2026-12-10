@@ -50,8 +50,8 @@ export async function routeHttpRequest(
       sendJson(res, 401, {
         error: auth.needsSetup ? "SETUP_REQUIRED" : "UNAUTHORIZED",
         message: auth.needsSetup
-          ? "首次部署请先初始化管理员账号"
-          : "请先登录控制台或提供有效的 API Bearer Token",
+          ? "Initialize the admin account first on initial deployment"
+          : "Sign in to the console or provide a valid API Bearer token",
       });
       return;
     }

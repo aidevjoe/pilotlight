@@ -79,17 +79,20 @@ export async function routePublicWebhookTrigger(
 
   const secret = safeDecodeURIComponent(match[1]).trim();
   if (!secret) {
-    sendJson(res, 404, { error: "WEBHOOK_NOT_FOUND", message: "无效的 Webhook 令牌" });
+    sendJson(res, 404, { error: "WEBHOOK_NOT_FOUND", message: "Invalid webhook token" });
     return true;
   }
 
   const webhook = ctx.webhookRepo.getBySecret(secret);
   if (!webhook) {
-    sendJson(res, 404, { error: "WEBHOOK_NOT_FOUND", message: "未找到对应的 Webhook" });
+    sendJson(res, 404, { error: "WEBHOOK_NOT_FOUND", message: "Webhook not found" });
     return true;
   }
   if (!webhook.enabled) {
-    sendJson(res, 403, { error: "WEBHOOK_DISABLED", message: `Webhook「${webhook.name}」已停用` });
+    sendJson(res, 403, {
+      error: "WEBHOOK_DISABLED",
+      message: `Webhook "${webhook.name}" is disabled`,
+    });
     return true;
   }
 
@@ -105,7 +108,10 @@ export async function routePublicWebhookTrigger(
 
   const deviceRec = ctx.deviceRepo.getById(deviceId);
   if (!deviceRec) {
-    sendJson(res, 404, { error: "DEVICE_NOT_FOUND", message: `目标设备不存在: ${deviceId}` });
+    sendJson(res, 404, {
+      error: "DEVICE_NOT_FOUND",
+      message: `Target device not found: ${deviceId}`,
+    });
     return true;
   }
 
@@ -117,11 +123,11 @@ export async function routePublicWebhookTrigger(
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
         queryParamsObj = parsed as Record<string, unknown>;
       } else {
-        throw new ValidationError("查询参数 params 必须是 JSON 对象");
+        throw new ValidationError("Query parameter params must be a JSON object");
       }
     } catch (err) {
       if (err instanceof ValidationError) throw err;
-      throw new ValidationError("查询参数 params 不是合法的 JSON 对象");
+      throw new ValidationError("Query parameter params is not valid JSON");
     }
   }
   const bodyParams = assertOptionalPlainObject(body.params, "params") ?? {};
@@ -134,13 +140,13 @@ export async function routePublicWebhookTrigger(
 
   if (webhook.targetType === "schedule") {
     if (!webhook.scheduleWindowId) {
-      throw new ValidationError("该 Webhook 未绑定定时队列窗口");
+      throw new ValidationError("Webhook is not bound to a schedule window");
     }
     const win = ctx.scheduleRepo.listWindows().find((w) => w.id === webhook.scheduleWindowId);
     if (!win) {
       sendJson(res, 404, {
         error: "SCHEDULE_NOT_FOUND",
-        message: `未找到定时队列窗口: ${webhook.scheduleWindowId}`,
+        message: `Schedule window not found: ${webhook.scheduleWindowId}`,
       });
       return true;
     }
@@ -155,13 +161,13 @@ export async function routePublicWebhookTrigger(
     initialStatus = started.status ?? "running";
   } else {
     if (!webhook.scriptId) {
-      throw new ValidationError("该 Webhook 未绑定脚本");
+      throw new ValidationError("Webhook is not bound to a script");
     }
     const scriptRec = ctx.scriptRepo.getById(webhook.scriptId);
     if (!scriptRec) {
       sendJson(res, 404, {
         error: "SCRIPT_NOT_FOUND",
-        message: `未找到目标脚本: ${webhook.scriptId}`,
+        message: `Target script not found: ${webhook.scriptId}`,
       });
       return true;
     }
@@ -230,12 +236,12 @@ export async function routeWebhookManagementRequests(
     const name = assertStringField(body.name, "name", 128).trim();
     const targetTypeRaw = assertOptionalStringField(body.targetType, "targetType", 16) ?? "script";
     if (targetTypeRaw !== "script" && targetTypeRaw !== "schedule") {
-      throw new ValidationError('targetType 必须是 "script" 或 "schedule"');
+      throw new ValidationError('targetType must be "script" or "schedule"');
     }
     const targetType = targetTypeRaw as WebhookTargetType;
     const deviceId = assertStringField(body.deviceId, "deviceId", 128).trim();
     if (!ctx.deviceRepo.getById(deviceId)) {
-      throw new ValidationError(`未登记设备: ${deviceId}`);
+      throw new ValidationError(`Unregistered device: ${deviceId}`);
     }
 
     const scriptId = assertOptionalStringField(body.scriptId, "scriptId", 128)?.trim();
@@ -247,10 +253,10 @@ export async function routeWebhookManagementRequests(
     )?.trim();
 
     if (targetType === "script" && !scriptId) {
-      throw new ValidationError("触发脚本类型的 Webhook 必须指定 scriptId");
+      throw new ValidationError("Script webhook requires scriptId");
     }
     if (targetType === "schedule" && !scheduleWindowId) {
-      throw new ValidationError("触发定时队列类型的 Webhook 必须指定 scheduleWindowId");
+      throw new ValidationError("Schedule webhook requires scheduleWindowId");
     }
 
     const defaultParams = assertOptionalPlainObject(body.defaultParams, "defaultParams") ?? {};
@@ -297,7 +303,7 @@ export async function routeWebhookManagementRequests(
       if (body.deviceId !== undefined) {
         const devId = assertStringField(body.deviceId, "deviceId", 128).trim();
         if (!ctx.deviceRepo.getById(devId)) {
-          throw new ValidationError(`未登记设备: ${devId}`);
+          throw new ValidationError(`Unregistered device: ${devId}`);
         }
         patch.deviceId = devId;
       }

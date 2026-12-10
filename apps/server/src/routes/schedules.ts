@@ -80,14 +80,16 @@ export async function routeScheduleRequests(
       const seenWin = new Set<string>();
       if (rawWindows.length > 0) {
         if (rawWindows.length > 12) {
-          throw new ValidationError("随机时间段最多支持 12 个");
+          throw new ValidationError("At most 12 random time ranges are supported");
         }
         for (const item of rawWindows) {
           const rec = item as unknown as Record<string, unknown> | null;
           const ws = assertStringField(rec?.start, "jitter.windows[].start", 16);
           const we = assertStringField(rec?.end, "jitter.windows[].end", 16);
           if (!HHMM_RE.test(ws) || !HHMM_RE.test(we)) {
-            throw new ValidationError("随机时间段的起止时间格式必须为 HH:MM（00:00 ~ 23:59）");
+            throw new ValidationError(
+              "Random time range start/end must be in HH:MM format (00:00 - 23:59)",
+            );
           }
           const key = `${ws}-${we}`;
           if (!seenWin.has(key)) {
@@ -100,13 +102,15 @@ export async function routeScheduleRequests(
         const ws = assertStringField(rawJitter.windowStart, "jitter.windowStart", 16);
         const we = assertStringField(rawJitter.windowEnd, "jitter.windowEnd", 16);
         if (!HHMM_RE.test(ws) || !HHMM_RE.test(we)) {
-          throw new ValidationError("随机时间段的起止时间格式必须为 HH:MM（00:00 ~ 23:59）");
+          throw new ValidationError(
+            "Random time range start/end must be in HH:MM format (00:00 - 23:59)",
+          );
         }
         normalizedWindows.push({ start: ws, end: we });
       }
       const firstWin = normalizedWindows[0];
       if (!firstWin) {
-        throw new ValidationError("至少需要配置一个随机时间段");
+        throw new ValidationError("At least one random time range is required");
       }
       normalizedJitter = {
         ...rawJitter,
@@ -122,7 +126,9 @@ export async function routeScheduleRequests(
         const deduped = Array.from(new Set(rawTimes.map((t) => t.trim()).filter(Boolean)));
         for (const t of deduped) {
           if (!HHMM_RE.test(t)) {
-            throw new ValidationError(`触发时间「${t}」格式必须为 HH:MM（00:00 ~ 23:59）`);
+            throw new ValidationError(
+              `Trigger time "${t}" must be in HH:MM format (00:00 - 23:59)`,
+            );
           }
         }
         deduped.sort();
@@ -131,7 +137,7 @@ export async function routeScheduleRequests(
       } else {
         time = assertStringField(raw.time, "time", 16);
         if (!HHMM_RE.test(time)) {
-          throw new ValidationError("字段 time 格式必须为 HH:MM（00:00 ~ 23:59）");
+          throw new ValidationError("Field time must be in HH:MM format (00:00 - 23:59)");
         }
         times = [time];
       }
@@ -139,7 +145,7 @@ export async function routeScheduleRequests(
 
     const steps = assertOptionalStringArray(raw.steps, "steps", 200) ?? [];
     if (steps.length === 0) {
-      throw new ValidationError("调度窗口至少需要包含一个执行步骤 steps");
+      throw new ValidationError("Schedule window must include at least one step");
     }
     const devices = assertOptionalStringArray(raw.devices, "devices", 200) ?? [];
     const taskKinds = assertOptionalStringArray(raw.taskKinds, "taskKinds", 64) ?? [];
@@ -175,7 +181,7 @@ export async function routeScheduleRequests(
   if (method === "DELETE" && pathname.startsWith("/api/schedules/")) {
     const windowId = safeDecodeURIComponent(pathname.slice("/api/schedules/".length)).trim();
     if (!windowId) {
-      throw new ValidationError("调度窗口 id 不能为空");
+      throw new ValidationError("Schedule window id cannot be empty");
     }
     const deleted = ctx.scheduleRepo.deleteWindow(windowId);
     sendJson(res, 200, { deleted, windowId });
@@ -187,7 +193,7 @@ export async function routeScheduleRequests(
     const windowId = safeDecodeURIComponent(scheduleTriggerMatch[1]).trim();
     const win = ctx.scheduleRepo.listWindows().find((w) => w.id === windowId);
     if (!win) {
-      throw new ValidationError(`未找到调度窗口: ${windowId}`);
+      throw new ValidationError(`Schedule window not found: ${windowId}`);
     }
     const body = await readJsonBody<{ deviceId?: string; dryRun?: boolean }>(req).catch(() => ({
       deviceId: undefined,
@@ -216,7 +222,9 @@ export async function routeScheduleRequests(
       .map((d) => d.deviceId);
     const targetDeviceIds = win.devices.length > 0 ? win.devices : enabledIds;
     if (targetDeviceIds.length === 0) {
-      throw new ValidationError("调度窗口未指定设备且当前没有已启用设备");
+      throw new ValidationError(
+        "Schedule window specifies no devices and no enabled devices are available",
+      );
     }
 
     const items = [];
@@ -242,7 +250,9 @@ export async function routeScheduleRequests(
       }
     }
     if (items.length === 0) {
-      throw new ValidationError(errors[0]?.error ?? "调度窗口所有目标设备均无法启动");
+      throw new ValidationError(
+        errors[0]?.error ?? "Failed to start schedule window on all target devices",
+      );
     }
     sendJson(res, 202, { item: items[0], items, errors });
     return true;

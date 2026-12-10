@@ -275,7 +275,7 @@ export class RunRepository {
    * 也不会被 `clearRuns` 清理（其 SQL 明确排除 `status = 'running'`），
    * 于是会在历史页永久显示「运行中」。控制面启动时应调用一次。
    */
-  markStaleRunning(reason = "控制面异常退出，任务已中断"): number {
+  markStaleRunning(reason = "Control plane exited unexpectedly; run interrupted"): number {
     const rows = this.db.raw
       .prepare("SELECT run_id, summary_json FROM runs WHERE status IN ('running', 'queued')")
       .all() as Array<{ run_id: string; summary_json: string }>;

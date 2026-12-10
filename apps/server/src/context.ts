@@ -156,9 +156,9 @@ export function createControlPlaneContext(options: {
   const layoutMigration = scriptInstaller.migrateLegacyLayout();
   if (layoutMigration.migrated.length > 0 || layoutMigration.skipped.length > 0) {
     const skippedNote =
-      layoutMigration.skipped.length > 0 ? `，跳过 ${layoutMigration.skipped.join(", ")}` : "";
+      layoutMigration.skipped.length > 0 ? `, skipped ${layoutMigration.skipped.join(", ")}` : "";
     console.warn(
-      `[script-installer] 脚本目录布局迁移：已搬平 ${layoutMigration.migrated.length} 个脚本${skippedNote}`,
+      `[script-installer] Script layout migration: flattened ${layoutMigration.migrated.length} script(s)${skippedNote}`,
     );
   }
   const scriptDriver = new L2SubprocessDriver({
@@ -225,7 +225,7 @@ export function createControlPlaneContext(options: {
 
   const reportDeviceConnectionError = (deviceId: string, error: unknown): void => {
     const rawMessage = error instanceof Error ? error.message : String(error ?? "");
-    const message = rawMessage.trim() || "设备连接失败";
+    const message = rawMessage.trim() || "Device connection failed";
     const prev = deviceConnectionStates.get(deviceId);
     const now = Date.now();
     const consecutiveFailures = (prev?.status === "error" ? prev.consecutiveFailures : 0) + 1;
@@ -260,7 +260,7 @@ export function createControlPlaneContext(options: {
   ): Promise<{ ok: boolean; error?: string }> => {
     const rec = deviceRepo.getById(deviceId);
     if (!rec) {
-      return { ok: false, error: `未登记设备: ${deviceId}` };
+      return { ok: false, error: `Unregistered device: ${deviceId}` };
     }
     if (rec.platform === "ios") {
       try {
@@ -289,7 +289,7 @@ export function createControlPlaneContext(options: {
         reportDeviceConnectionOk(deviceId);
         return { ok: true };
       }
-      const message = `ADB 设备离线 (${rec.transportAddr})`;
+      const message = `ADB device offline (${rec.transportAddr})`;
       reportDeviceConnectionError(deviceId, message);
       return { ok: false, error: message };
     } catch (err) {
@@ -344,7 +344,7 @@ export function createControlPlaneContext(options: {
     ScrcpyStreamHub.createDefaultFactory((deviceId) => {
       const rec = deviceRepo.getById(deviceId);
       if (!rec) {
-        throw new Error(`未登记设备: ${deviceId}`);
+        throw new Error(`Unregistered device: ${deviceId}`);
       }
       const scrcpyCfg = configRepo.getConfig().scrcpy;
       return {
@@ -476,7 +476,9 @@ export function createControlPlaneContext(options: {
     await scrcpyHub.ensureDeviceStream(deviceId);
     const client = scrcpyHub.getStreamClient(deviceId);
     if (!client) {
-      throw new Error(`设备 ${deviceId} 的 scrcpy 会话不可用，无法通过剪贴板输入文本`);
+      throw new Error(
+        `Scrcpy session for device ${deviceId} is unavailable; cannot input text via clipboard`,
+      );
     }
     await client.setClipboard(text, { paste: true });
   };

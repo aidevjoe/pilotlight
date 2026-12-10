@@ -66,7 +66,7 @@ export class SchedulerDaemon {
     this.scheduleTimer = setInterval(() => {
       void this.tickSchedules().catch((error) => {
         console.error(
-          `[scheduler] 定时轮询失败: ${error instanceof Error ? error.message : String(error)}`,
+          `[scheduler] Poll failed: ${error instanceof Error ? error.message : String(error)}`,
         );
       });
     }, SCHEDULE_TICK_MS);
@@ -75,7 +75,7 @@ export class SchedulerDaemon {
     this.patrolTimer = setInterval(() => {
       void this.tickPatrols().catch((error) => {
         console.error(
-          `[patrol-daemon] 定时轮询失败: ${error instanceof Error ? error.message : String(error)}`,
+          `[patrol-daemon] Poll failed: ${error instanceof Error ? error.message : String(error)}`,
         );
       });
     }, PATROL_TICK_MS);
@@ -89,12 +89,12 @@ export class SchedulerDaemon {
       try {
         const removed = this.pruneHistory();
         if (removed > 0) {
-          console.log(`[history-prune] 已清理 ${removed} 条过期运行记录`);
+          console.log(`[history-prune] Pruned ${removed} expired run record(s)`);
         }
         this.opts.adminAuthRepo?.pruneExpiredSessions();
       } catch (error) {
         console.error(
-          `[history-prune] 运行历史清理失败: ${error instanceof Error ? error.message : String(error)}`,
+          `[history-prune] Failed to prune run history: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
     }, pruneIntervalMs);
@@ -196,7 +196,7 @@ export class SchedulerDaemon {
           return "fired";
         } catch (error) {
           console.error(
-            `[scheduler] 定时窗口 ${trigger.window.id} 在 ${deviceId} 启动失败: ${error instanceof Error ? error.message : String(error)}`,
+            `[scheduler] Failed to start window ${trigger.window.id} on ${deviceId}: ${error instanceof Error ? error.message : String(error)}`,
           );
           return "skipped";
         }
@@ -229,7 +229,7 @@ export class SchedulerDaemon {
           triggered += res.length;
         } catch (error) {
           console.error(
-            `[scheduler] 设备 ${dev.deviceId} 轮询失败: ${error instanceof Error ? error.message : String(error)}`,
+            `[scheduler] Poll failed for device ${dev.deviceId}: ${error instanceof Error ? error.message : String(error)}`,
           );
         }
       }
@@ -273,7 +273,7 @@ export class SchedulerDaemon {
           triggered += 1;
         } catch (error) {
           console.error(
-            `[patrol-daemon] 设备 ${dev.deviceId} 巡检轮询失败: ${error instanceof Error ? error.message : String(error)}`,
+            `[patrol-daemon] Patrol poll failed for device ${dev.deviceId}: ${error instanceof Error ? error.message : String(error)}`,
           );
         }
       }

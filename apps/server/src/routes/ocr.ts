@@ -33,7 +33,7 @@ function assertProvider(value: unknown): OcrProvider | undefined {
     return undefined;
   }
   if (typeof value !== "string" || !PROVIDERS.includes(value as OcrProvider)) {
-    throw new ValidationError(`字段 provider 必须是 ${PROVIDERS.join(" | ")} 之一`);
+    throw new ValidationError(`Field provider must be one of ${PROVIDERS.join(" | ")}`);
   }
   return value as OcrProvider;
 }
@@ -43,7 +43,7 @@ function assertCoordSpace(value: unknown): OcrCoordSpace | undefined {
     return undefined;
   }
   if (typeof value !== "string" || !COORD_SPACES.includes(value as OcrCoordSpace)) {
-    throw new ValidationError(`字段 coordSpace 必须是 ${COORD_SPACES.join(" | ")} 之一`);
+    throw new ValidationError(`Field coordSpace must be one of ${COORD_SPACES.join(" | ")}`);
   }
   return value as OcrCoordSpace;
 }
@@ -53,7 +53,7 @@ function assertTimeout(value: unknown): number | undefined {
     return undefined;
   }
   if (typeof value !== "number" || !Number.isInteger(value) || value < 500 || value > 120_000) {
-    throw new ValidationError("字段 timeoutMs 必须是 500 ~ 120000 之间的整数");
+    throw new ValidationError("Field timeoutMs must be an integer between 500 and 120000");
   }
   return value;
 }
@@ -66,10 +66,10 @@ function assertHeaders(value: unknown): Record<string, string> | undefined {
   const headers: Record<string, string> = {};
   for (const [key, item] of Object.entries(record)) {
     if (typeof item !== "string") {
-      throw new ValidationError(`字段 headers.${key} 必须是字符串`);
+      throw new ValidationError(`Field headers.${key} must be a string`);
     }
     if (/[\r\n]/.test(key) || /[\r\n]/.test(item)) {
-      throw new ValidationError(`字段 headers.${key} 不能包含换行符`);
+      throw new ValidationError(`Field headers.${key} cannot contain newlines`);
     }
     headers[key] = item;
   }
@@ -95,7 +95,7 @@ export async function routeOcrRequests(
   const cfg = ctx.configRepo.getConfig();
   const rawEndpoint = assertOptionalStringField(body.url, "url", 2_048) ?? cfg.ocr.api.url.trim();
   if (!rawEndpoint) {
-    throw new ValidationError("请先填写 OCR 服务地址，再测试连接");
+    throw new ValidationError("Enter an OCR service URL before testing the connection");
   }
   const endpoint = assertSafeOutboundHttpUrl(rawEndpoint, "url");
   const provider = assertProvider(body.provider) ?? cfg.ocr.provider;
@@ -111,24 +111,26 @@ export async function routeOcrRequests(
     const raw = imageBase64.replace(/^data:image\/[a-z+]+;base64,/i, "");
     const decoded = Buffer.from(raw, "base64");
     if (decoded.byteLength === 0) {
-      throw new ValidationError("imageBase64 解码后为空");
+      throw new ValidationError("Decoded imageBase64 is empty");
     }
     bytes = decoded;
   } else if (deviceId) {
     const rec = ctx.deviceRepo.getById(deviceId);
     if (!rec) {
-      throw new ValidationError(`未登记设备: ${deviceId}`);
+      throw new ValidationError(`Unregistered device: ${deviceId}`);
     }
     const slot = ctx.gateway.getSlot(deviceId);
     if (!slot) {
-      throw new ValidationError(`设备 ${deviceId} 尚未连接，无法取测试截图`);
+      throw new ValidationError(
+        `Device ${deviceId} is not connected; cannot capture test screenshot`,
+      );
     }
     const size = await slot.adapter.getDisplaySize();
     bytes = await slot.adapter.screenshot();
     deviceLabel = `${rec.name || rec.deviceId}（${size.width}×${size.height}）`;
   } else {
     throw new ValidationError(
-      "测试连接需要一张真实截图：请先在设备页连接并选择设备，或用小图通过 imageBase64 传入",
+      "Testing OCR requires a real screenshot: connect and select a device first, or pass a sample image via imageBase64",
     );
   }
 

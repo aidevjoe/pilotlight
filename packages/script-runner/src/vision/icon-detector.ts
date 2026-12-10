@@ -139,7 +139,7 @@ export class OnnxIconDetector {
       return this.ortModule;
     } catch (err) {
       throw new Error(
-        `无法加载 onnxruntime-node（本地端侧图标检测不可用）: ${err instanceof Error ? err.message : String(err)}`,
+        `Failed to load onnxruntime-node (local icon detection unavailable): ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }
@@ -154,7 +154,7 @@ export class OnnxIconDetector {
       this.modelManager.resolveModelPath("omniparser-icon-detect.onnx");
     if (!resolved) {
       throw new Error(
-        "未安装本地 UI 图标检测模型（omniparser-icon-detect.onnx）。请在「系统设置 → 视觉模型管理」中一键下载后再使用 ctx.screen.findIcon。",
+        "Local UI icon detection model (omniparser-icon-detect.onnx) is not installed. Download it in Settings -> Vision Models before using ctx.screen.findIcon.",
       );
     }
 
@@ -263,7 +263,7 @@ export class OnnxIconDetector {
     const outKey = session.outputNames[0] ?? Object.keys(outputs)[0] ?? "";
     const firstOut = outputs[outKey];
     if (!firstOut || !(firstOut.data instanceof Float32Array)) {
-      throw new Error("MobileCLIP 编码器未返回有效的 float32 向量");
+      throw new Error("MobileCLIP encoder did not return a valid float32 embedding");
     }
     return l2Normalize(firstOut.data);
   }

@@ -11,7 +11,7 @@ import type { OcrAdapter } from "./types.js";
 export function createNativeAdapter(): OcrAdapter {
   return {
     provider: "native",
-    label: "nodes 协议",
+    label: "nodes protocol",
     parse: (payload, ctx) =>
       normalizeOcrResponse(payload, {
         ...ctx,

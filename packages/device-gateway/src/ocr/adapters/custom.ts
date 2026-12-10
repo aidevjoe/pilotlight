@@ -16,7 +16,7 @@ import type { OcrAdapter } from "./types.js";
 export function createCustomAdapter(): OcrAdapter {
   return {
     provider: "custom",
-    label: "自动嗅探结构",
+    label: "Auto-detect schema",
     parse: (payload, ctx) => normalizeOcrResponse(payload, ctx),
     parseText: (raw, ctx) => normalizePlainText(raw, ctx),
   };

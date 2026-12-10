@@ -10,7 +10,7 @@ export function resolveOcrMode(config: OcrConfig, platform: OcrPlatform): OcrMod
 }
 
 export function describeOcrMode(config: OcrConfig, platform: OcrPlatform): string {
-  return resolveOcrMode(config, platform) === "api" ? "OCR API" : "端侧 OCR";
+  return resolveOcrMode(config, platform) === "api" ? "OCR API" : "On-device OCR";
 }
 
 export interface CreateOcrBackendOptions {
@@ -38,7 +38,10 @@ export function createOcrBackend(options: CreateOcrBackendOptions): OcrBackend {
       throw providerNotImplemented(config.provider);
     }
     if (!config.api.url.trim()) {
-      throw new OcrError("UNSUPPORTED", "已选择 OCR API 后端，但未配置服务地址");
+      throw new OcrError(
+        "UNSUPPORTED",
+        "OCR API backend is selected, but no service URL is configured",
+      );
     }
     return new HttpOcrClient({
       url: config.api.url,
@@ -54,7 +57,7 @@ export function createOcrBackend(options: CreateOcrBackendOptions): OcrBackend {
 
   if (platform === "ios") {
     if (!options.deviceBackend) {
-      throw new Error("iOS 端侧 OCR 需要已建立的 Swipt 连接");
+      throw new Error("iOS on-device OCR requires an active Swipt connection");
     }
     return options.deviceBackend;
   }

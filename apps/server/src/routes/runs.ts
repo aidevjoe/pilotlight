@@ -189,12 +189,15 @@ export async function routeRunRequests(
     const body = await readJsonBody<{ targetIndex?: number }>(req);
     const targetIndex = Number(body.targetIndex);
     if (!Number.isFinite(targetIndex)) {
-      sendJson(res, 400, { error: "INVALID_TARGET_INDEX", message: "targetIndex 必须是有效数字" });
+      sendJson(res, 400, {
+        error: "INVALID_TARGET_INDEX",
+        message: "targetIndex must be a valid number",
+      });
       return true;
     }
     const result = ctx.runManager.reorderQueuedRun(runId, targetIndex);
     if (!result.ok) {
-      sendJson(res, 404, { error: "QUEUED_RUN_NOT_FOUND", message: "未找到排队中的任务", runId });
+      sendJson(res, 404, { error: "QUEUED_RUN_NOT_FOUND", message: "Queued run not found", runId });
       return true;
     }
     sendJson(res, 200, result);
@@ -227,7 +230,7 @@ export async function routeRunRequests(
     if (!result.ok) {
       sendJson(res, 404, {
         error: "INTERVENTION_NOT_FOUND",
-        message: "当前任务没有处于等待人工处理状态",
+        message: "Run is not currently waiting for manual intervention",
         runId,
       });
       return true;
@@ -292,7 +295,7 @@ export async function routeRunRequests(
       return true;
     }
 
-    const header = `# 显示 ${items.length} 行（runId=${runId ?? "all"}），最大 seq=${maxSeq}${sinceSeq > 0 ? `，起始 sinceSeq=${sinceSeq}` : ""}`;
+    const header = `# Showing ${items.length} line(s) (runId=${runId ?? "all"}), max seq=${maxSeq}${sinceSeq > 0 ? `, sinceSeq=${sinceSeq}` : ""}`;
     const lines = [header];
     for (const evt of items) {
       const timeText = new Date(evt.ts).toLocaleTimeString("zh-CN", { hour12: false });
@@ -300,7 +303,7 @@ export async function routeRunRequests(
         `${String(evt.seq ?? 0).padStart(6, " ")} ${timeText} ${evt.level.padEnd(9, " ")} ${evt.line}`,
       );
       if (evidence && evt.machine && Object.keys(evt.machine).length > 0) {
-        lines.push(`       └ 证据: ${JSON.stringify(evt.machine)}`);
+        lines.push(`       └ meta: ${JSON.stringify(evt.machine)}`);
       }
     }
     res.statusCode = 200;

@@ -320,7 +320,7 @@ describe("@pilot/device-gateway Scrcpy 5.0 protocol", () => {
       mockExecutor,
     );
 
-    await expect(client.start()).rejects.toThrow(/设备 192\.168\.1\.100:5555 未连接/);
+    await expect(client.start()).rejects.toThrow(/Device 192\.168\.1\.100:5555 is not connected/);
     expect(calls.some((c) => c[0] === "connect" && c[1] === "192.168.1.100:5555")).toBe(true);
     expect(calls.some((c) => c.includes("push"))).toBe(false);
   });

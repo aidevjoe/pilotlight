@@ -13,7 +13,7 @@ export const ADB_REPORT_PORT = 18082;
 export function extractHostFromAddr(transportAddr: string): string {
   const value = transportAddr.trim();
   if (!value) {
-    throw new Error("端侧 OCR 需要已连接的设备，当前没有选择设备");
+    throw new Error("On-device OCR requires a connected device, but none is selected");
   }
   const colonIdx = value.lastIndexOf(":");
   if (colonIdx > 0) {
@@ -23,7 +23,7 @@ export function extractHostFromAddr(transportAddr: string): string {
     }
   }
   throw new Error(
-    `无法从设备地址 ${transportAddr} 推导 IP；端侧 OCR 需要网络 adb（如 192.168.1.10:5555）`,
+    `Cannot derive IP from device address ${transportAddr}; on-device OCR requires network ADB (e.g. 192.168.1.10:5555)`,
   );
 }
 
@@ -157,14 +157,14 @@ export class OcrServiceManager {
       30_000,
     );
     if (pushRes.exitCode !== 0) {
-      throw new Error(`端侧 OCR Service 推送失败: ${pushRes.combined}`);
+      throw new Error(`Failed to push on-device OCR service: ${pushRes.combined}`);
     }
     const installRes = await this.executor.run(
       ["-s", transportAddr, "shell", "pm", "install", "-r", OCR_DEVICE_APK_PATH],
       30_000,
     );
     if (installRes.combined.includes("FAILURE") || installRes.combined.includes("Error")) {
-      throw new Error(`Pilotlight 助手安装失败: ${installRes.combined.slice(0, 400)}`);
+      throw new Error(`Failed to install Pilotlight Agent: ${installRes.combined.slice(0, 400)}`);
     }
     this.verifiedHashes.set(deviceId, await this.localSha256());
   }
@@ -176,7 +176,7 @@ export class OcrServiceManager {
     );
     const lower = res.combined.toLowerCase();
     if (lower.includes("error") || lower.includes("failed")) {
-      throw new Error(`端侧 OCR Service 启动失败: ${res.combined.slice(0, 400)}`);
+      throw new Error(`Failed to start on-device OCR service: ${res.combined.slice(0, 400)}`);
     }
   }
 
@@ -196,7 +196,7 @@ export class OcrServiceManager {
       await new Promise((resolve) => setTimeout(resolve, 300));
     }
     throw new Error(
-      `端侧 OCR Service 启动后在 ${host}:${this.tcpPort} 仍未响应；请用 adb logcat -s OcrInstrumentation OcrTcpServer 排查`,
+      `On-device OCR service did not respond on ${host}:${this.tcpPort} after startup; inspect with adb logcat -s OcrInstrumentation OcrTcpServer`,
     );
   }
 

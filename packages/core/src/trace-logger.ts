@@ -33,7 +33,7 @@ const TASK_PHASES = new Set<TracePhase>(["start", "task_start", "finish", "inter
 const RESULT_PHASES = new Set<TracePhase>(["success"]);
 
 const PACKAGE_AND_ACTIVITY_LABELS: Record<string, string> = {
-  "com.android.systemui": "系统桌面",
+  "com.android.systemui": "System UI",
 };
 
 export function translateLogText(text: string): string {
@@ -154,14 +154,20 @@ export class TraceLogger implements TraceLoggerContract {
   }
 
   act(action: string, reason: string, detail?: Record<string, unknown>): void {
-    this.emit("progress", "step", `${action}｜因为${reason}`, detail, this.currentScreenMachine());
+    this.emit(
+      "progress",
+      "step",
+      `${action} | reason: ${reason}`,
+      detail,
+      this.currentScreenMachine(),
+    );
   }
 
   decide(decision: string, reason: string, detail?: Record<string, unknown>): void {
     this.emit(
       "decide",
       "decide",
-      `判定 ${decision}｜因为${reason}`,
+      `Decision: ${decision} | reason: ${reason}`,
       detail,
       this.currentScreenMachine(),
     );
@@ -180,7 +186,7 @@ export class TraceLogger implements TraceLoggerContract {
           : phase === "success"
             ? "success"
             : "task";
-    const text = next ? `${title}｜下一步 ${next}` : title;
+    const text = next ? `${title} | next: ${next}` : title;
     this.emit(level, phase, text, detail, this.currentScreenMachine());
   }
 

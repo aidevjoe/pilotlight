@@ -98,7 +98,7 @@ export class SwiptNativeOCR implements OcrBackend {
           ? [
               {
                 code: "EMPTY_RESULT",
-                message: `Swipt 端侧识别未返回文本${at ? "" : "（尚未完成截图识别）"}`,
+                message: `Swipt on-device OCR returned no text${at ? "" : " (screenshot OCR not completed)"}`,
               },
             ]
           : [],
@@ -208,7 +208,7 @@ export class SwiptIOSDevice implements DeviceAdapter {
     const width = Number(screen.width ?? 0);
     const height = Number(screen.height ?? 0);
     if (width <= 0 || height <= 0) {
-      throw new SwiptError(`Swipt 返回的屏幕尺寸无效：${JSON.stringify(screen)}`);
+      throw new SwiptError(`Invalid screen size returned by Swipt: ${JSON.stringify(screen)}`);
     }
     this.scale = Number(screen.scale ?? 1.0) || 1.0;
     this.sizeCache = {
@@ -350,7 +350,7 @@ export class SwiptIOSDevice implements DeviceAdapter {
           return {
             wasLocked: true,
             unlocked: false,
-            error: "iPhone 仍处于锁屏状态，请确认已在 Swipt App 中开启「自动解锁」功能",
+            error: "iPhone is still locked; enable Auto Unlock in the Swipt App",
           };
         }
         return { wasLocked: true, unlocked: true };
@@ -460,7 +460,7 @@ export class SwiptIOSDevice implements DeviceAdapter {
       const parts = await this.client.execute(repl);
       const imgPart = parts.find((p) => p.kind === "image");
       if (!imgPart || imgPart.kind !== "image") {
-        throw new SwiptError("Swipt 截图没有返回图像数据");
+        throw new SwiptError("Swipt screenshot returned no image data");
       }
       return imgPart.image;
     });
@@ -492,7 +492,7 @@ export class SwiptIOSDevice implements DeviceAdapter {
     );
     const imgPart = parts.find((p) => p.kind === "image");
     if (!imgPart || imgPart.kind !== "image") {
-      throw new SwiptError("Swipt 截图没有返回图像数据");
+      throw new SwiptError("Swipt screenshot returned no image data");
     }
 
     const valuePart = parts.find((p) => p.kind === "value");
@@ -572,11 +572,11 @@ export class SwiptIOSDevice implements DeviceAdapter {
     if (!this.ocrEnabled) {
       throw new OcrError(
         "UNSUPPORTED",
-        "iOS 端侧识别已在配置中关闭（当前为 OCR API 模式），不应再调用设备侧识别",
+        "iOS on-device OCR is disabled in config (OCR API mode is active)",
       );
     }
     if (signal?.aborted) {
-      throw new Error("读屏被中止");
+      throw new Error("Screen read aborted");
     }
     if (this.lastOcrAt > 0 && this.lastOcrImageHash === sha256Bytes(bytes)) {
       return { nodes: this.lastOcrNodes, at: this.lastOcrAt };
@@ -753,7 +753,7 @@ export class SwiptIOSDevice implements DeviceAdapter {
 
       const detailRe = /现在可走|出发|赚步数/;
       if (this.lastOcrNodes.some((n) => detailRe.test(n.text))) {
-        throw new Error("iOS 找不到返回入口：无障碍树没有返回按钮，截图二次确认也没找到");
+        throw new Error("iOS back button not found in accessibility tree or screenshot fallback");
       }
     });
   }
@@ -766,7 +766,7 @@ export class SwiptIOSDevice implements DeviceAdapter {
 
   async startUrl(url: string, packageName?: string): Promise<void> {
     if (!packageName) {
-      throw new Error("Swipt iOS 打开 URL 需要指定 bundle id");
+      throw new Error("Swipt iOS openUrl requires a bundle ID");
     }
     await this.runLocked(async () => {
       await this.client.evaluate(
@@ -814,7 +814,7 @@ export class SwiptIOSDevice implements DeviceAdapter {
       `.replaceAll("__TEXT__", JSON.stringify(text));
       const res = await this.client.evaluate<{ ok?: boolean }>(pasteCode);
       if (!res?.ok) {
-        throw new Error("iOS 输入框不可达");
+        throw new Error("iOS input field is unreachable");
       }
     });
   }

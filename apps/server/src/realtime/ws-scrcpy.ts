@@ -180,7 +180,9 @@ export class DeviceStreamChannel {
   async setDisplayPower(on: boolean, customNote?: string): Promise<ScrcpyScreenStateSummary> {
     const client = this.client;
     if (!client || !client.running) {
-      throw new Error("Scrcpy 会话尚未连接，请先打开实时画面或连接设备");
+      throw new Error(
+        "Scrcpy session is not connected; open the live view or connect the device first",
+      );
     }
     await client.setDisplayPower(on);
     const cfg = this.guardOptions.getScrcpyConfig?.();
@@ -198,7 +200,9 @@ export class DeviceStreamChannel {
         guardEnabled: cfg?.screenGuard ?? true,
         note:
           customNote ??
-          (holdSec > 0 ? `已点亮物理屏（${Math.round(holdSec)}s 后自动熄回）` : "已点亮物理屏"),
+          (holdSec > 0
+            ? `Screen turned on (auto-off in ${Math.round(holdSec)}s)`
+            : "Screen turned on"),
       };
     } else {
       this.manualOnUntil = 0;
@@ -211,7 +215,7 @@ export class DeviceStreamChannel {
         known: true,
         manualOnUntil: 0,
         guardEnabled: cfg?.screenGuard ?? true,
-        note: customNote ?? "已熄灭物理屏（后台投屏继续）",
+        note: customNote ?? "Physical screen turned off (background stream active)",
       };
     }
     this.broadcastScreenState();
@@ -260,7 +264,10 @@ export class DeviceStreamChannel {
       // 手动点亮到期：无论 ROM 是否报得出 Display Power，到点自动熄回物理屏
       if (this.manualOnUntil > 0 && now >= this.manualOnUntil) {
         this.manualOnUntil = 0;
-        await this.setDisplayPower(false, "点亮时间已到，已自动熄回物理屏").catch(() => {});
+        await this.setDisplayPower(
+          false,
+          "Screen-on timer elapsed; turned off automatically",
+        ).catch(() => {});
         return;
       }
 
@@ -298,7 +305,7 @@ export class DeviceStreamChannel {
             locked: powerState.isKeyguardShowing,
             screenOn: powerState.screenOn,
             known: true,
-            note: `锁屏页自动解锁冷却中（${leftSec}s 后重试）`,
+            note: `Auto-unlock cooling down (retry in ${leftSec}s)`,
           };
           this.broadcastScreenState();
           return;
@@ -326,7 +333,7 @@ export class DeviceStreamChannel {
           awake: true,
           locked: Boolean(unlockRes?.wasLocked && !unlockRes.unlocked),
           known: true,
-          note: "检测到锁屏/休眠，看护已自动唤醒并熄回物理屏",
+          note: "Lock screen/sleep detected; watchdog woke device and turned screen off",
         };
         this.broadcastScreenState();
         return;
@@ -342,7 +349,7 @@ export class DeviceStreamChannel {
           awake: true,
           locked: false,
           known: true,
-          note: "检测到物理屏被点亮，看护已重新熄灭",
+          note: "Physical screen turned on; watchdog turned it off again",
         };
         this.broadcastScreenState();
         return;
@@ -443,7 +450,7 @@ export class DeviceStreamChannel {
       if (pref === "auto" && this.videoCodec === "h265" && !sub.supportsHevc) {
         void this.restart().catch((err) => {
           const msg = err instanceof Error ? err.message : String(err);
-          console.error(`[scrcpy:${this.deviceId}] 自动降级 H.264 重启失败: ${msg}`);
+          console.error(`[scrcpy:${this.deviceId}] Failed to restart after H.264 fallback: ${msg}`);
         });
         return;
       }
@@ -468,7 +475,7 @@ export class DeviceStreamChannel {
       }
       void this.ensureStarted().catch((error) => {
         const message = error instanceof Error ? error.message : String(error);
-        console.error(`[scrcpy:${this.deviceId}] 启动失败: ${message}`);
+        console.error(`[scrcpy:${this.deviceId}] Startup failed: ${message}`);
         this.sendText(sub.ws, {
           type: "control_error",
           message,
@@ -506,7 +513,7 @@ export class DeviceStreamChannel {
     this.reconnectAttempts += 1;
     this.broadcastText({
       type: "stream_error",
-      message: `投屏流异常中断，${Math.round(delayMs / 1000)}s 后自动重连（第 ${this.reconnectAttempts} 次）`,
+      message: `Stream disconnected unexpectedly; reconnecting in ${Math.round(delayMs / 1000)}s (attempt ${this.reconnectAttempts})`,
     });
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = undefined;
@@ -518,7 +525,7 @@ export class DeviceStreamChannel {
       }
       void this.ensureStarted().catch((err) => {
         const msg = err instanceof Error ? err.message : String(err);
-        console.error(`[scrcpy:${this.deviceId}] 自动重连失败: ${msg}`);
+        console.error(`[scrcpy:${this.deviceId}] Auto-reconnect failed: ${msg}`);
         this.scheduleAutoReconnect();
       });
     }, delayMs);
@@ -534,7 +541,7 @@ export class DeviceStreamChannel {
         onVideo: (packet) => this.broadcastVideo(packet),
         onDeviceMessage: (msg) => this.broadcastDeviceMessage(msg),
         onError: (err) => {
-          console.error(`[scrcpy:${this.deviceId}] 流异常: ${err.message}`);
+          console.error(`[scrcpy:${this.deviceId}] Stream error: ${err.message}`);
           if (this.client === client && !this.restarting) {
             this.client = undefined;
             this.lastConfigFrame = undefined;
@@ -580,7 +587,7 @@ export class DeviceStreamChannel {
           if (pref === "auto" && codec === "h265") {
             const firstMsg = firstError instanceof Error ? firstError.message : String(firstError);
             console.warn(
-              `[scrcpy:${this.deviceId}] H.265 编码启动失败，自动回退 H.264: ${firstMsg}`,
+              `[scrcpy:${this.deviceId}] H.265 startup failed, falling back to H.264: ${firstMsg}`,
             );
             this.hevcFallbackToH264 = true;
             this.client = undefined;
@@ -752,7 +759,7 @@ export class DeviceStreamChannel {
         const activeClient = this.client;
         void this.handleFirstFrame(activeClient).catch((err) => {
           const msg = err instanceof Error ? err.message : String(err);
-          console.warn(`[scrcpy:${this.deviceId}] 首帧处理异常: ${msg}`);
+          console.warn(`[scrcpy:${this.deviceId}] First-frame handling error: ${msg}`);
         });
       }
     }
@@ -801,9 +808,10 @@ export class DeviceStreamChannel {
       await this.guardOptions.unlockKeyguard(this.deviceId).catch(() => undefined);
     }
     if (this.client === client && cfg?.turnScreenOffOnConnect !== false) {
-      await this.setDisplayPower(false, "连接成功，已自动熄灭物理屏（--turn-screen-off）").catch(
-        () => undefined,
-      );
+      await this.setDisplayPower(
+        false,
+        "Connected; turned off physical screen (--turn-screen-off)",
+      ).catch(() => undefined);
     }
     if (this.onFirstFrame && this.client === client) {
       await this.onFirstFrame(this.deviceId, client);
@@ -884,13 +892,16 @@ export class DeviceStreamChannel {
     try {
       msg = JSON.parse(rawText) as Record<string, unknown>;
     } catch {
-      this.sendText(sub.ws, { type: "control_error", message: "控制指令不是合法 JSON" });
+      this.sendText(sub.ws, {
+        type: "control_error",
+        message: "Control command is not valid JSON",
+      });
       return;
     }
 
     const client = this.client;
     if (!client) {
-      this.sendText(sub.ws, { type: "control_error", message: "Scrcpy 会话尚未连接" });
+      this.sendText(sub.ws, { type: "control_error", message: "Scrcpy session is not connected" });
       return;
     }
 
@@ -908,7 +919,10 @@ export class DeviceStreamChannel {
             !Number.isFinite(x) ||
             !Number.isFinite(y)
           ) {
-            this.sendText(sub.ws, { type: "control_error", message: "touch 指令参数无效" });
+            this.sendText(sub.ws, {
+              type: "control_error",
+              message: "Invalid touch command parameters",
+            });
             return;
           }
           await client.injectTouch(action, BigInt(pointerRaw), x, y);
@@ -925,7 +939,10 @@ export class DeviceStreamChannel {
             !Number.isFinite(hscroll) ||
             !Number.isFinite(vscroll)
           ) {
-            this.sendText(sub.ws, { type: "control_error", message: "scroll 指令参数无效" });
+            this.sendText(sub.ws, {
+              type: "control_error",
+              message: "Invalid scroll command parameters",
+            });
             return;
           }
           await client.injectScroll(x, y, hscroll, vscroll);
@@ -940,7 +957,10 @@ export class DeviceStreamChannel {
             !Number.isFinite(keycode) ||
             !Number.isFinite(metastate)
           ) {
-            this.sendText(sub.ws, { type: "control_error", message: "key 指令参数无效" });
+            this.sendText(sub.ws, {
+              type: "control_error",
+              message: "Invalid key command parameters",
+            });
             return;
           }
           await client.injectKeycode(action, keycode, metastate ? { metastate } : undefined);
@@ -995,7 +1015,9 @@ export class DeviceStreamChannel {
             this.hevcFallbackToH264 = true;
             void this.restart().catch((err) => {
               const msg = err instanceof Error ? err.message : String(err);
-              console.error(`[scrcpy:${this.deviceId}] 浏览器请求回退 H.264 失败: ${msg}`);
+              console.error(
+                `[scrcpy:${this.deviceId}] Browser-requested H.264 fallback failed: ${msg}`,
+              );
             });
           }
           break;
@@ -1017,7 +1039,7 @@ export class DeviceStreamChannel {
           await client.getClipboard();
           break;
         default:
-          this.sendText(sub.ws, { type: "control_error", message: `未知指令: ${type}` });
+          this.sendText(sub.ws, { type: "control_error", message: `Unknown command: ${type}` });
       }
     } catch (error) {
       this.sendText(sub.ws, {
@@ -1135,7 +1157,9 @@ export class ScrcpyStreamHub {
   async setDeviceDisplayPower(deviceId: string, on: boolean): Promise<ScrcpyScreenStateSummary> {
     const ch = this.channels.get(deviceId);
     if (!ch || !ch.isRunning) {
-      throw new Error("Scrcpy 会话尚未连接，请先打开实时画面或连接设备");
+      throw new Error(
+        "Scrcpy session is not connected; open the live view or connect the device first",
+      );
     }
     return await ch.setDisplayPower(on);
   }

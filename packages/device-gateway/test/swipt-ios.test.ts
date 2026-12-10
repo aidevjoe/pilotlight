@@ -531,6 +531,6 @@ describe("Swipt iOS 适配器与双平台并发", () => {
     expect(img.byteLength).toBe(PNG_1X1.byteLength);
     expect(evalCalls.some((c) => c.includes("show(img)"))).toBe(true);
     expect(evalCalls.some((c) => c.includes("recognizeText("))).toBe(false);
-    await expect(device.ocrBackend().recognize(img)).rejects.toThrow(/OCR API 模式/);
+    await expect(device.ocrBackend().recognize(img)).rejects.toThrow(/OCR API mode/);
   });
 });

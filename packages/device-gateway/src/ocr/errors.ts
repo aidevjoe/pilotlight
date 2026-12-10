@@ -47,17 +47,25 @@ export function ocrErrorFromStatus(status: number, body?: string): OcrError {
   const snippet = (body ?? "").trim().slice(0, 200);
   const suffix = snippet ? `：${snippet}` : "";
   if (status === 401 || status === 403) {
-    return new OcrError("AUTH_FAILED", `OCR 服务鉴权失败（HTTP ${status}）${suffix}`);
+    return new OcrError(
+      "AUTH_FAILED",
+      `OCR service authentication failed (HTTP ${status})${suffix}`,
+    );
   }
   if (status === 429) {
-    return new OcrError("QUOTA_EXCEEDED", `OCR 服务限流或额度用尽（HTTP 429）${suffix}`);
+    return new OcrError(
+      "QUOTA_EXCEEDED",
+      `OCR service rate limited or quota exceeded (HTTP 429)${suffix}`,
+    );
   }
   if (status >= 500) {
-    return new OcrError("HTTP_ERROR", `OCR 服务异常（HTTP ${status}）${suffix}`, {
+    return new OcrError("HTTP_ERROR", `OCR service error (HTTP ${status})${suffix}`, {
       retryable: true,
     });
   }
-  return new OcrError("HTTP_ERROR", `OCR 服务返回 HTTP ${status}${suffix}`, { retryable: false });
+  return new OcrError("HTTP_ERROR", `OCR service returned HTTP ${status}${suffix}`, {
+    retryable: false,
+  });
 }
 
 /** 把底层异常收敛成可判定的 OCR 错误，避免上层靠字符串匹配。 */
@@ -68,10 +76,13 @@ export function toOcrError(error: unknown, context = "OCR"): OcrError {
   if (error instanceof Error) {
     const errno = error as NodeJS.ErrnoException;
     if (error.name === "AbortError" || errno.code === "ABORT_ERR") {
-      return new OcrError("CANCELLED", `${context} 请求已取消`, { cause: error });
+      return new OcrError("CANCELLED", `${context} request cancelled`, { cause: error });
     }
     if (errno.code === "ETIMEDOUT" || errno.code === "ESOCKETTIMEDOUT") {
-      return new OcrError("TIMEOUT", `${context} 请求超时`, { cause: error, retryable: true });
+      return new OcrError("TIMEOUT", `${context} request timed out`, {
+        cause: error,
+        retryable: true,
+      });
     }
     if (
       errno.code === "ECONNREFUSED" ||
@@ -80,28 +91,30 @@ export function toOcrError(error: unknown, context = "OCR"): OcrError {
       errno.code === "ENETUNREACH" ||
       errno.code === "EPIPE"
     ) {
-      return new OcrError("NETWORK", `${context} 连接失败：${error.message}`, {
+      return new OcrError("NETWORK", `${context} connection failed: ${error.message}`, {
         cause: error,
         retryable: true,
       });
     }
     if (error instanceof TypeError) {
-      return new OcrError("NETWORK", `${context} 请求失败：${error.message}`, {
+      return new OcrError("NETWORK", `${context} request failed: ${error.message}`, {
         cause: error,
         retryable: true,
       });
     }
-    return new OcrError("INVALID_RESPONSE", `${context} 失败：${error.message}`, { cause: error });
+    return new OcrError("INVALID_RESPONSE", `${context} failed: ${error.message}`, {
+      cause: error,
+    });
   }
-  return new OcrError("INVALID_RESPONSE", `${context} 失败：${String(error)}`);
+  return new OcrError("INVALID_RESPONSE", `${context} failed: ${String(error)}`);
 }
 
 /** 在线商用 API 的保留位：明确告知未接入，而不是静默退回端侧。 */
 export function providerNotImplemented(provider: OcrProvider): OcrError {
   const label =
-    provider === "baidu" ? "百度 OCR" : provider === "aliyun" ? "阿里云 OCR" : String(provider);
+    provider === "baidu" ? "Baidu OCR" : provider === "aliyun" ? "Aliyun OCR" : String(provider);
   return new OcrError(
     "PROVIDER_NOT_IMPLEMENTED",
-    `${label} 在线接口尚未接入，当前版本请使用「自有/开源 OCR 服务」或端侧识别`,
+    `${label} online API is not yet supported; use a self-hosted/open-source OCR service or on-device OCR`,
   );
 }

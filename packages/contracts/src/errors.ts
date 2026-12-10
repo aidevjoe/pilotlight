@@ -12,7 +12,12 @@ export class MtkError extends Error {
 
 export class DeviceOfflineError extends MtkError {
   constructor(deviceId: string, message?: string, cause?: unknown) {
-    super("DEVICE_OFFLINE", message ?? `设备 ${deviceId} 离线或不可达`, { deviceId }, cause);
+    super(
+      "DEVICE_OFFLINE",
+      message ?? `Device ${deviceId} is offline or unreachable`,
+      { deviceId },
+      cause,
+    );
   }
 }
 
@@ -20,7 +25,9 @@ export class LeaseBusyError extends MtkError {
   constructor(deviceId: string, ownerLabel?: string) {
     super(
       "LEASE_BUSY",
-      ownerLabel ? `设备 ${deviceId} 正被 ${ownerLabel} 占用` : `设备 ${deviceId} 已被其他任务占用`,
+      ownerLabel
+        ? `Device ${deviceId} is currently in use by ${ownerLabel}`
+        : `Device ${deviceId} is busy with another task`,
       { deviceId, ownerLabel },
     );
   }
@@ -35,7 +42,7 @@ export type RunStopOrigin = "user" | "lease-lost" | "shutdown" | "internal";
 export class RunStoppedError extends MtkError {
   readonly origin: RunStopOrigin;
 
-  constructor(runId?: string, reason = "任务被用户停止", origin: RunStopOrigin = "internal") {
+  constructor(runId?: string, reason = "Task stopped by user", origin: RunStopOrigin = "internal") {
     super("RUN_STOPPED", reason, { ...(runId ? { runId } : {}), origin });
     this.origin = origin;
   }
@@ -43,7 +50,7 @@ export class RunStoppedError extends MtkError {
 
 export class TaskTimeoutError extends MtkError {
   constructor(taskKey: string, timeoutMs: number) {
-    super("TASK_TIMEOUT", `任务 ${taskKey} 执行超时（>${timeoutMs}ms）`, { taskKey, timeoutMs });
+    super("TASK_TIMEOUT", `Task ${taskKey} timed out (>${timeoutMs}ms)`, { taskKey, timeoutMs });
   }
 }
 

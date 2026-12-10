@@ -1102,6 +1102,6 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
     const lines = logsJson.items.map((l) => l.line ?? "");
     expect(lines.some((l) => l.includes("businessDryRun=true"))).toBe(true);
     // 通知被拦下并留下可审计的日志，而不是静默丢弃
-    expect(lines.some((l) => l.includes("[dry-run] 未推送通知"))).toBe(true);
+    expect(lines.some((l) => l.includes("[dry-run] Skipped notification"))).toBe(true);
   });
 });

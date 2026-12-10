@@ -299,7 +299,11 @@ function parseEntry(raw: Record<string, unknown>, state: WalkState): void {
   if (!text) {
     if (bounds) {
       state.skipped += 1;
-      pushWarning(state, "UNKNOWN_STRUCTURE", "部分识别结果缺少文本字段，已跳过");
+      pushWarning(
+        state,
+        "UNKNOWN_STRUCTURE",
+        "Some OCR items were missing text fields and were skipped",
+      );
     }
     return;
   }
@@ -507,7 +511,7 @@ function clampBounds(bounds: Bounds, ctx: NormalizeContext, state: WalkState): B
       pushWarning(
         state,
         "COORD_CLAMPED",
-        "部分识别坐标超出截图范围，已裁剪到屏幕内；请确认服务返回的是截图像素坐标，或在设置中指定坐标空间",
+        "Some OCR coordinates exceeded screenshot bounds and were clamped; verify pixel coordinates or configure coordinate space",
       );
     }
     [left, top, right, bottom] = [clampedLeft, clampedTop, clampedRight, clampedBottom];
@@ -567,8 +571,8 @@ function finalize(state: WalkState, ctx: NormalizeContext): NormalizedPayload {
       state,
       all ? "NO_COORDINATES" : "PARTIAL_COORDINATES",
       all
-        ? `OCR 服务未返回坐标，${unpositioned.length} 行文本已降级为「仅文本」，无法点击定位`
-        : `${missingBounds || unpositioned.length} 行缺少有效坐标，已降级为「仅文本」`,
+        ? `OCR service returned no coordinates; ${unpositioned.length} text lines degraded to text-only (not clickable)`
+        : `${missingBounds || unpositioned.length} lines lacked valid coordinates and were degraded to text-only`,
       unpositioned.length,
     );
   }
@@ -576,18 +580,18 @@ function finalize(state: WalkState, ctx: NormalizeContext): NormalizedPayload {
     pushWarning(
       state,
       "SCORE_DEFAULTED",
-      "部分识别结果未返回置信度，已按默认值处理（不影响文本与坐标）",
+      "Some OCR items omitted confidence scores and used defaults",
       defaultedScore,
     );
   }
   if (nodes.length === 0 && unpositioned.length === 0) {
-    pushWarning(state, "EMPTY_RESULT", "OCR 服务未识别到任何文本");
+    pushWarning(state, "EMPTY_RESULT", "OCR service recognized no text");
   }
   if (!state.structure) {
     pushWarning(
       state,
       "UNKNOWN_STRUCTURE",
-      "无法识别 OCR 服务返回结构；请在设置中用「测试连接」确认返回格式",
+      "Unrecognized OCR response format; use Test Connection in settings to verify the response payload",
     );
   }
 
@@ -625,7 +629,11 @@ export function normalizePlainText(raw: string, ctx: NormalizeContext = {}): Nor
   }
   if (state.lines.length > 0) {
     state.structure = "plain-text";
-    pushWarning(state, "PLAIN_TEXT_FALLBACK", "OCR 服务返回纯文本而非结构化结果，无法获得坐标");
+    pushWarning(
+      state,
+      "PLAIN_TEXT_FALLBACK",
+      "OCR service returned plain text instead of structured data; coordinates unavailable",
+    );
   }
   return finalize(state, ctx);
 }

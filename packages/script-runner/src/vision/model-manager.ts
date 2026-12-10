@@ -148,17 +148,17 @@ export class VisionModelManager {
   ): Promise<VisionModelStatus> {
     const spec = this.getSpec(id);
     if (!spec) {
-      throw new Error(`未知视觉模型 ID: ${id}`);
+      throw new Error(`Unknown vision model ID: ${id}`);
     }
     const existing = this.states.get(id);
     if (existing?.downloading) {
-      throw new Error(`模型 ${id} 正在下载中，请稍候`);
+      throw new Error(`Model ${id} is already downloading`);
     }
 
     const mirror = options.mirror ?? "hf-mirror";
     const url = options.customUrl?.trim() || this.resolveDownloadUrl(spec, mirror);
     if (!url || !/^https?:\/\//i.test(url)) {
-      throw new Error(`无效的模型下载地址: ${url}`);
+      throw new Error(`Invalid model download URL: ${url}`);
     }
 
     await fsp.mkdir(this.runtimeModelsDir, { recursive: true });
@@ -172,7 +172,7 @@ export class VisionModelManager {
         signal: AbortSignal.timeout(180_000),
       });
       if (!res.ok || !res.body) {
-        throw new Error(`下载失败（HTTP ${res.status}）: ${url}`);
+        throw new Error(`Download failed (HTTP ${res.status}): ${url}`);
       }
       const total = Number(res.headers.get("content-length") ?? 0);
       let received = 0;
@@ -215,7 +215,7 @@ export class VisionModelManager {
         const actualSha = hash.digest("hex").toLowerCase();
         if (actualSha !== expectedSha) {
           await fsp.rm(partPath, { force: true }).catch(() => {});
-          throw new Error(`模型 SHA-256 校验失败: 期望 ${expectedSha}，实际 ${actualSha}`);
+          throw new Error(`Model SHA-256 mismatch: expected ${expectedSha}, got ${actualSha}`);
         }
       }
 
@@ -229,7 +229,7 @@ export class VisionModelManager {
 
     const all = await this.listStatus();
     const found = all.find((item) => item.id === id);
-    if (!found) throw new Error(`模型状态更新失败: ${id}`);
+    if (!found) throw new Error(`Failed to update model status: ${id}`);
     return found;
   }
 

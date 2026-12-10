@@ -120,11 +120,11 @@ describe("@pilot/core execution & AutomationSession", () => {
     const p2 = planQueueOrder(steps, { mode: "random", seed: "seed-42" });
     expect(p1.steps).toEqual(p2.steps);
     expect(p1.steps).toHaveLength(4);
-    expect(p1.note).toContain("种子 seed-42");
+    expect(p1.note).toContain("seed seed-42");
 
     const single = planQueueOrder([{ activityId: "only" }], { mode: "random" });
     expect(single.mode).toBe("sequential");
-    expect(single.note).toContain("按顺序执行");
+    expect(single.note).toContain("running in order");
   });
 
   it("converges settle on two matching frames, enforces maxFrames, and respects RunControl stop", async () => {

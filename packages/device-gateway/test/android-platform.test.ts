@@ -313,7 +313,7 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
     const unauthRes = await unauthAdapter.probeDevice("192.168.0.21:5555");
     expect(unauthRes.ok).toBe(false);
     expect(unauthRes.state).toBe("unauthorized");
-    expect(unauthRes.message).toContain("允许");
+    expect(unauthRes.message).toContain("Allow");
 
     const offlineAdapter = new AndroidPlatformAdapter({
       waitOnlineMs: 20,

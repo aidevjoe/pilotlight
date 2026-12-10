@@ -222,7 +222,7 @@ describe("@pilot/server RunManager lease handling", () => {
 
     // DB 已落终态
     expect(h.runRepo.getRun(summary.runId)?.status).toBe("failed");
-    expect(h.runRepo.getRun(summary.runId)?.summary.reason).toBe("获取设备租约失败");
+    expect(h.runRepo.getRun(summary.runId)?.summary.reason).toBe("Failed to acquire device lease");
 
     // 关键：必须收到终态事件，否则前端永久显示「运行中」
     const statuses = h.events.filter((e) => e.runId === summary.runId).map((e) => e.status);
@@ -275,7 +275,7 @@ describe("@pilot/server RunManager lease handling", () => {
 
     const rec = h.runRepo.getRun(summary.runId);
     expect(rec?.status).toBe("failed");
-    expect(rec?.summary.reason).toBe("设备租约已丢失，任务中止");
+    expect(rec?.summary.reason).toBe("Device lease lost; run aborted");
 
     // 脚本执行必须被真正中止，而不是继续操作设备
     expect(h.driverCalls.length).toBe(1);
@@ -331,7 +331,7 @@ describe("@pilot/server RunManager lease handling", () => {
 
     expect(h.runRepo.getRun(summary.runId)?.status).toBe("failed");
     // 租约丢失不是用户主动停止，必须保留告警
-    expect(h.notifications.some((n) => n.title.startsWith("脚本失败"))).toBe(true);
+    expect(h.notifications.some((n) => n.title.startsWith("Script failed"))).toBe(true);
 
     h.db.close();
   });
@@ -551,7 +551,7 @@ describe("@pilot/server RunManager crash containment", () => {
 
     const rec = h.runRepo.getRun(summary.runId);
     expect(rec?.status).toBe("failed");
-    expect(String(rec?.summary.reason)).toMatch(/运行期未捕获异常/);
+    expect(String(rec?.summary.reason)).toMatch(/Uncaught runtime error/);
     expect(String(rec?.summary.reason)).toMatch(/ENOENT/);
 
     // 必须补发终态事件，否则前端永久显示「运行中」
@@ -707,7 +707,7 @@ describe("@pilot/server RunManager device task queue", () => {
     // busyPolicy=reject 直接报错
     await expect(
       h.runManager.startScriptRun({ deviceId: "dev-1", scriptId: "s1", busyPolicy: "reject" }),
-    ).rejects.toThrow(/正被占用/);
+    ).rejects.toThrow(/is busy/);
 
     const r2 = await h.runManager.startScriptRun({ deviceId: "dev-1", scriptId: "s1" });
     expect(r2.status).toBe("queued");
@@ -715,7 +715,7 @@ describe("@pilot/server RunManager device task queue", () => {
     // 超过上限报错
     await expect(
       h.runManager.startScriptRun({ deviceId: "dev-1", scriptId: "s1" }),
-    ).rejects.toThrow(/待执行队列已满/);
+    ).rejects.toThrow(/queue is full/);
 
     // 清空队列只停排队项，不停运行中任务
     const cleared = h.runManager.clearDeviceQueue("dev-1");

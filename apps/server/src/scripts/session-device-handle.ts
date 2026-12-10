@@ -180,7 +180,7 @@ export class SessionDeviceHandle implements DeviceHandle {
     ) {
       this.watchdogTriggered = true;
       const elapsedSec = Math.round((now - this.staleSinceAt) / 1000);
-      const msg = `画面停滞看门狗：设备 ${this.deviceName ?? this.device.deviceId} 连续 ${elapsedSec} 秒读屏内容无变化`;
+      const msg = `Stagnant screen watchdog: device ${this.deviceName ?? this.device.deviceId} screen unchanged for ${elapsedSec}s`;
       this.session.trace.warn(msg, {
         action: wd.action,
         elapsedSec,
@@ -188,8 +188,8 @@ export class SessionDeviceHandle implements DeviceHandle {
       });
       void this.session
         .notify({
-          title: "画面停滞看门狗告警",
-          body: `${msg}${wd.action === "stop" ? "，已自动中止当前任务" : ""}`,
+          title: "Stagnant Screen Watchdog Alert",
+          body: `${msg}${wd.action === "stop" ? "; current run aborted automatically" : ""}`,
           severity: "warn",
           dedupKey: `watchdog.stale:${this.session.runId}`,
           metadata: { eventType: "watchdog.stale", elapsedSec },
@@ -292,12 +292,12 @@ export class SessionDeviceHandle implements DeviceHandle {
   }
 
   async back(): Promise<void> {
-    this.emitAction({ kind: "back", label: "返回" });
+    this.emitAction({ kind: "back", label: "Back" });
     await this.runWithAutoUnlock(() => this.session.back());
   }
 
   async pressKey(key: DeviceKey): Promise<void> {
-    this.emitAction({ kind: "key", label: `按键 ${key}` });
+    this.emitAction({ kind: "key", label: `Key ${key}` });
     if (this.session.dryRun) {
       return;
     }
@@ -308,7 +308,7 @@ export class SessionDeviceHandle implements DeviceHandle {
   }
 
   async home(): Promise<void> {
-    this.emitAction({ kind: "home", label: "主页" });
+    this.emitAction({ kind: "home", label: "Home" });
     if (this.session.dryRun) {
       return;
     }
@@ -335,7 +335,7 @@ export class SessionDeviceHandle implements DeviceHandle {
 
   async startApp(packageName: string, url?: string): Promise<void> {
     const shortPkg = packageName.split(".").pop() || packageName;
-    this.emitAction({ kind: "start_app", label: `启动 ${shortPkg}` });
+    this.emitAction({ kind: "start_app", label: `Launch ${shortPkg}` });
     await this.runWithAutoUnlock(() =>
       url ? this.session.startUrl(url, packageName) : this.session.startApp(packageName),
     );
@@ -388,13 +388,13 @@ export class SessionDeviceHandle implements DeviceHandle {
         this.session.trace.invalidateScreenEvidence?.();
         return;
       }
-      throw new Error("当前平台不支持无包名 openUrl");
+      throw new Error("Current platform does not support openUrl without a package/bundle ID");
     });
   }
 
   async inputText(text: string): Promise<void> {
     const preview = text.length > 14 ? `${text.slice(0, 14)}…` : text;
-    this.emitAction({ kind: "input_text", label: `输入「${preview}」` });
+    this.emitAction({ kind: "input_text", label: `Input "${preview}"` });
     await this.runWithAutoUnlock(() => this.session.inputText(text));
   }
 
@@ -438,7 +438,7 @@ export class SessionDeviceHandle implements DeviceHandle {
       if (res.exitCode === 0) {
         return res.stdout.trim();
       }
-      throw new Error(res.stderr.trim() || "读取 Android 剪贴板失败");
+      throw new Error(res.stderr.trim() || "Failed to read Android clipboard");
     });
   }
 
@@ -460,7 +460,7 @@ export class SessionDeviceHandle implements DeviceHandle {
         5_000,
       );
       if (res.exitCode !== 0) {
-        throw new Error(res.stderr.trim() || "写入 Android 剪贴板失败");
+        throw new Error(res.stderr.trim() || "Failed to write Android clipboard");
       }
     });
   }
@@ -470,7 +470,11 @@ export class SessionDeviceHandle implements DeviceHandle {
       return { exitCode: 0, stdout: "[dry-run]", stderr: "" };
     }
     if (this.device.platform !== "android") {
-      return { exitCode: 1, stdout: "", stderr: "当前平台不支持 shell 命令" };
+      return {
+        exitCode: 1,
+        stdout: "",
+        stderr: "Current platform does not support shell commands",
+      };
     }
     const res = await this.adb.run(["-s", this.device.transportAddr, "shell", command], 15_000);
     return {
@@ -640,7 +644,7 @@ export class SessionNotifyHandle implements NotifyHandle {
     if (this.runMode === "dryRun") {
       this.intercepted.push(message);
       this.session.trace.note(
-        `[dry-run] 未推送通知：${message.title ?? "脚本通知"} / ${message.body}`,
+        `[dry-run] Skipped notification: ${message.title ?? "Script Notification"} / ${message.body}`,
         { dryRun: true, level: message.level ?? "info" },
       );
       return;
@@ -648,7 +652,7 @@ export class SessionNotifyHandle implements NotifyHandle {
     const severity: NotificationSeverity =
       message.level === "error" ? "error" : message.level === "warn" ? "warn" : "info";
     await this.session.notify({
-      title: message.title ?? "脚本通知",
+      title: message.title ?? "Script Notification",
       body: message.body,
       severity,
       metadata: { eventType: "script.notify" },
@@ -678,10 +682,10 @@ export class SessionLogHandle implements LogHandle {
         }
         break;
       case "act":
-        this.session.trace.act(message, reason || "脚本执行动作", mergedMeta);
+        this.session.trace.act(message, reason || "Script action", mergedMeta);
         break;
       case "decide":
-        this.session.trace.decide(message, reason || "脚本状态判定", mergedMeta);
+        this.session.trace.decide(message, reason || "Script decision", mergedMeta);
         break;
       case "warn":
         this.session.trace.warn(message, mergedMeta);
