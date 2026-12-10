@@ -1,44 +1,63 @@
-# Pilotlight 平台仓开发规则 (`AGENTS.md`)
+# Pilotlight Development Guide (`AGENTS.md`)
 
-## 1. 日常开发与交付门禁
+## 1. Stack & Repository Layout
 
-- 任何代码改动交付前，必须通过一站式门禁：
+- **Runtime & tooling**: Node `>= 24` (`.nvmrc`, using built-in `node:sqlite` and `--permission` sandbox — do not add native SQLite packages), TypeScript (ESM, `"type": "module"`), npm workspaces (`packages/*`, `apps/*`), Biome (`lint` / `format`), Vitest (`test`).
+- **Workspace layout**:
+  - `apps/` — `cli`, `server`, `web` (`@pilot/web` PWA console)
+  - `packages/` — shared core packages (`contracts`, `core`, `device-gateway`, `script-market`, `script-runner`, `script-sdk`, `storage`, `u2-client`)
+  - `services/` — `android-agent` (`io.pilotlight.agent`) and macOS `vision-ocr`
+  - `tooling/` — standalone `@pilotlight-dev/script-toolchain` package (not in root workspaces, excluded from root Biome; own `package.json`, templates, SDK type sync, and manifest tools)
+
+## 2. Daily Development & Quality Gates
+
+- Before finishing any code change, pass the all-in-one gate:
   ```bash
   npm run check
   ```
-  （已自动串联 `build`、`typecheck`、`lint`、`check:sync`、后端全量测试与前端 `@pilot/web` 测试。）
-- 若存在代码格式告警，运行 `npm run format` 修复后重新校验。
-- 首次拉取环境或依赖变更时，使用 `npm run setup`（`npm install && npm run assets:fetch && npm run build`）。
-- Git 提交遵循 Conventional Commits（`feat:` / `fix:` / `refactor:` / `docs:` / `chore:`），默认只提交到本地，**除非用户明确要求，不要自动执行 `git push`**。
+  (Runs `build`, `typecheck`, `lint`, `check:sync`, backend tests, and `@pilot/web` tests.)
+- Fix formatting warnings with `npm run format` and re-run verification.
+- On a fresh clone or after dependency changes, run `npm run setup` (`npm install && npm run assets:fetch && npm run build`).
+- Use Conventional Commits (`feat:`, `fix:`, `refactor:`, `docs:`, `chore:`). Commit locally only by default — **never run `git push` unless explicitly requested by the user**.
 
-## 2. 新增或修改对外能力时的强制同步义务
+## 3. Mandatory Sync Rules for Public-Facing Changes
 
-任何涉及 `@pilot/script-sdk`、沙箱权限、`manifest.json` 结构、环境变量、鉴权/密码规则、市场源/网络策略或控制台导航入口的改动，结束前必须完成同步：
-1. **SDK / 权限 / 契约变更**：更新 `packages/script-sdk/src/dts.ts`、`apps/web/src/components/scripts/ScriptApiDocs.tsx`，并在 `tooling/` 运行 `npm run sync:sdk`，同步 `tooling/docs/`、`tools/validate-manifests.mjs` 及模板文件；
-2. **环境变量 / 鉴权 / 部署变更**：同步更新 `docs/deployment.md` 与 `docs/getting-started.md`；
-3. **脚本市场 / 网络策略 / 常见问题变更**：同步更新 `docs/faq.md` 与 `docs/script-development.md`；
-4. 确保 `npm run check:sync` 通过（已自动校验权限、SDK Context、废弃词、环境变量、Node 版本与文档内 TS 示例类型）。
+Any change affecting `@pilot/script-sdk`, sandbox permissions, `manifest.json` schema, environment variables, auth/password rules, OCR, script market/network policies, or console navigation must be synced before completion:
 
-## 3. Android 端侧助手（`services/android-agent/`）变更流程
+1. **SDK / permissions / contract changes**: Update `packages/script-sdk/src/dts.ts` and `apps/web/src/components/scripts/ScriptApiDocs.tsx`, then run `npm run sync:sdk` inside `tooling/` to sync `tooling/docs/`, `tooling/tools/validate-manifests.mjs`, bundled SDK types, and template files.
+2. **Env vars / auth / deployment changes**: Update `docs/deployment.md` and `docs/getting-started.md`.
+3. **Script market / network policy / FAQ changes**: Update `docs/faq.md` and `docs/script-development.md`.
+4. **OCR / architecture changes**: Update `docs/ocr-setup.md` and `docs/architecture.md` as applicable.
+5. **Bilingual docs parity**: Whenever updating a document with a paired `*.zh-CN.md` (including `README.md`, `tooling/README.md`, and `docs/*.md`), keep both English and `*.zh-CN.md` versions in sync.
+6. Ensure `npm run check:sync` passes (verifies permissions, SDK context, deprecated terms, env vars, Node version, and TypeScript snippets in docs).
 
-- 修改 `services/android-agent/`（`io.pilotlight.agent`，含 PP-OCRv6 tiny 离线 OCR 与无线 ADB 自动开启）后，运行：
+## 4. Android Agent (`services/android-agent/`) Workflow
+
+- After modifying `services/android-agent/` (`io.pilotlight.agent`, including offline PP-OCRv6 tiny OCR and wireless ADB auto-enable), run:
   ```bash
   npm run agent:build
   ```
-  该命令会自动编译 `assets/android-agent.apk` 并回写 `assets/manifest.json` 的 `size` 与 `sha256`。
-- 二进制资产（`assets/android-agent.apk`、`assets/u2.jar`、`assets/scrcpy-server`、`*.onnx`）均不入 Git；如需公开发布新版 APK，提醒用户上传至对应的 GitHub Release 资产（如 `assets-v1` / 新的 `assets-v*` 标签并同步更新 `scripts/fetch-assets.mjs` 默认标签）。
+  This builds `assets/android-agent.apk` and updates `size` and `sha256` in `assets/manifest.json`.
+- Binary assets (`assets/android-agent.apk`, `assets/u2.jar`, `assets/scrcpy-server`, `*.onnx`) are excluded from Git. For public APK releases, remind the user to upload to the corresponding GitHub Release (e.g., `assets-v1` or a new `assets-v*` tag, updating the default tag in `scripts/fetch-assets.mjs` if needed).
 
-## 4. 版本发布流程（仅在用户明确要求发版时执行）
+## 5. Release Workflows (Only When Explicitly Requested)
 
-- 确保位于 `main` 分支且工作区干净，运行：
+- **Main platform** (on `main` with a clean working tree):
   ```bash
-  npm run release -- <semver>        # 例如：npm run release -- 0.2.0
-  # 如用户明确要求直接推送触发 GHCR 镜像与 GitHub Release：
+  npm run release -- <semver>          # e.g. npm run release -- 0.4.0
+  # Only if the user explicitly asks to push (triggers GHCR & GitHub Release):
   npm run release -- <semver> --push
   ```
-- 该脚本会自动执行 `npm run check`、更新 `package.json` 版本号、生成 `chore(release): v<semver>` 提交并打注释标签。
+  Runs `npm run check`, bumps `package.json` version, creates `chore(release): v<semver>`, and adds an annotated tag.
+- **Script toolchain** (`@pilotlight-dev/script-toolchain` in `tooling/`):
+  ```bash
+  npm run release:tooling -- <patch|minor|major|semver>          # e.g. npm run release:tooling -- patch
+  # Only if the user explicitly asks to push (tags tooling-v<version> & triggers npm publish CI):
+  npm run release:tooling -- <patch|minor|major|semver> --push
+  ```
+  Bumps versions across `tooling/package.json`, `tooling/package-lock.json`, and `tooling/template/package.json`, syncs SDK types, and verifies `build` / `sync:sdk` / `check:sync` / `lint` / `npm pack --dry-run`.
 
-## 5. 开源合规与本地数据红线
+## 6. Open-Source Compliance & Local Data Guardrails
 
-- 禁止在源码、测试夹具、注释或文档中写入真实个人/局域网 IP、个人设备名/主机名、密钥或第三方商业应用硬编码（统一使用 `192.168.1.100`、`Test-iPhone`、`com.example.shopapp` 等通用占位符）。
-- 禁止删除或破坏宿主机本地的 `.runtime/` 数据目录以及 `assets/` 下的运行时二进制文件。
+- Never include real personal/LAN IPs, personal device/host names, secrets, or hardcoded third-party commercial app IDs in source, test fixtures, comments, or docs (always use generic placeholders such as `192.168.1.100`, `Test-iPhone`, `com.example.shopapp`).
+- Never delete or modify the host's local `.runtime/` data directory or runtime binaries under `assets/`.
