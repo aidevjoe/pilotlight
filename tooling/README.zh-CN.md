@@ -74,7 +74,7 @@ npm run check
    git tag -a v1.0.0 -m "Release v1.0.0"
    git push origin v1.0.0
    ```
-3. 用户在 Pilotlight 控制台进入 **自动化 → 脚本市场 → 添加市场源**，直接粘贴仓库地址：
+3. 用户在 Pilotlight 控制台进入 **脚本中心 → 脚本市场 → 添加市场源**，直接粘贴仓库地址：
    ```text
    https://github.com/<owner>/<repo>
    ```
@@ -105,9 +105,9 @@ npm run sync:sdk -- --url http://127.0.0.1:8765
 
 ## 进阶文档
 
-- [`manifest.json` 字段与权限规范](https://github.com/aidevjoe/pilotlight/blob/main/tooling/docs/MANIFEST.md)
-- [`@pilot/script-sdk` 开发指南](https://github.com/aidevjoe/pilotlight/blob/main/tooling/docs/SDK_GUIDE.md)
-- [Pilotlight 脚本开发总览](https://github.com/aidevjoe/pilotlight/blob/main/docs/script-development.md)
+- [`manifest.json` 字段与权限规范](https://github.com/aidevjoe/pilotlight/blob/main/tooling/docs/MANIFEST.zh-CN.md)
+- [`@pilot/script-sdk` 开发指南](https://github.com/aidevjoe/pilotlight/blob/main/tooling/docs/SDK_GUIDE.zh-CN.md)
+- [Pilotlight 脚本开发总览](https://github.com/aidevjoe/pilotlight/blob/main/docs/script-development.zh-CN.md)
 
 ## 开源协议
 

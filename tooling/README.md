@@ -69,7 +69,7 @@ Repositories created with `init` include `.github/workflows/release.yml`, which 
    git tag -a v1.0.0 -m "Release v1.0.0"
    git push origin v1.0.0
    ```
-3. In Pilotlight Console (**Automation → Script Market → Add Source**), paste the repository URL:
+3. In Pilotlight Console (**Scripts → Script Market → Add Source**), paste the repository URL:
    ```text
    https://github.com/<owner>/<repo>
    ```

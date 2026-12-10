@@ -65,7 +65,7 @@ docker run -d --name pilotlight --restart unless-stopped \
   ghcr.io/aidevjoe/pilotlight:latest
 ```
 
-> Linux 宿主机如需直连局域网无线 ADB / Swipt iOS 设备，将 `-p 8765:8765` 替换为 `--network host` 即可。若通过局域网其他设备访问后台，Android Scrcpy 实时投屏需在 HTTPS 安全上下文下启用 WebCodecs（直接用 `http://<局域网IP>:8765` 会自动降级为截图轮询），推荐使用 Tailscale Serve 或 Caddy 配置局域网 HTTPS，详见 [部署与安全运维指南](docs/deployment.md)。
+> Linux 宿主机如需直连局域网无线 ADB / Swipt iOS 设备，将 `-p 8765:8765` 替换为 `--network host` 即可。若通过局域网其他设备访问后台，Android Scrcpy 实时投屏需在 HTTPS 安全上下文下启用 WebCodecs（直接用 `http://<局域网IP>:8765` 会自动降级为截图轮询），推荐使用 Tailscale Serve 或 Caddy 配置局域网 HTTPS，详见 [部署与安全运维指南](docs/deployment.zh-CN.md)。
 
 ### 本地源码运行
 
@@ -81,7 +81,7 @@ npm run setup
 npm run server
 ```
 
-打开浏览器访问 `http://localhost:8765`，按提示完成管理员初始化即可使用。默认将运行时数据持久化至 `/data/runtime`（本地为 `.runtime/`），更多配置请查阅 [快速开始指南](docs/getting-started.md) 与 [部署与安全运维指南](docs/deployment.md)。
+打开浏览器访问 `http://localhost:8765`，按提示完成管理员初始化即可使用。默认将运行时数据持久化至 `/data/runtime`（本地为 `.runtime/`），更多配置请查阅 [快速开始指南](docs/getting-started.zh-CN.md) 与 [部署与安全运维指南](docs/deployment.zh-CN.md)。
 
 ## 脚本开发示例
 
@@ -105,7 +105,7 @@ export default defineScript({
 });
 ```
 
-在控制台 **「自动化」→「我的脚本 / 开发工具」** 中可一键导入示例模板、下载 `pilot-script-sdk.d.ts` 类型声明、在线编辑编译或上传 ZIP 安装包。完整 API 与工程脚手架见 [脚本开发指南](docs/script-development.md)。
+在控制台 **「脚本中心」→「我的脚本 / 开发工具」** 中可一键导入示例模板、下载 `pilot-script-sdk.d.ts` 类型声明、在线编辑编译或上传 ZIP 安装包。完整 API 与工程脚手架见 [脚本开发指南](docs/script-development.zh-CN.md)。
 
 ## 技术亮点与架构
 
@@ -138,17 +138,17 @@ export default defineScript({
 
 ## 文档导航
 
-- [快速开始指南](docs/getting-started.md) — 环境准备、资产拉取、设备连接与 CLI 运维
-- [部署与安全运维指南](docs/deployment.md) — Docker Compose、环境变量、反向代理与密码重置
-- [OCR 文字识别配置指南](docs/ocr-setup.md) — Android PP-OCRv6 tiny、macOS Vision 与开源 OCR API
-- [脚本开发指南](docs/script-development.md) — SDK API、权限声明、`tooling/` 脚手架与发布打包
-- [系统架构说明](docs/architecture.md) — 核心模块交互、沙箱隔离与调度生命周期
-- [常见问题 (FAQ)](docs/faq.md) — 设备连接、投屏、OCR 与权限排查
+- [快速开始指南](docs/getting-started.zh-CN.md) — 环境准备、资产拉取、设备连接与 CLI 运维
+- [部署与安全运维指南](docs/deployment.zh-CN.md) — Docker Compose、环境变量、反向代理与密码重置
+- [OCR 文字识别配置指南](docs/ocr-setup.zh-CN.md) — Android PP-OCRv6 tiny、macOS Vision 与开源 OCR API
+- [脚本开发指南](docs/script-development.zh-CN.md) — SDK API、权限声明、`tooling/` 脚手架与发布打包
+- [系统架构说明](docs/architecture.zh-CN.md) — 核心模块交互、沙箱隔离与调度生命周期
+- [常见问题 (FAQ)](docs/faq.zh-CN.md) — 设备连接、投屏、OCR 与权限排查
 
 ## 参与贡献与安全反馈
 
-- 欢迎提交 Issue 与 Pull Request，请先阅读 [贡献指南](CONTRIBUTING.md) 与 [行为准则](CODE_OF_CONDUCT.md)。
-- 如发现安全漏洞，请勿公开提交 Issue，请参阅 [安全政策](SECURITY.md) 私下报告。
+- 欢迎提交 Issue 与 Pull Request，请先阅读 [贡献指南](CONTRIBUTING.zh-CN.md) 与 [行为准则](CODE_OF_CONDUCT.zh-CN.md)。
+- 如发现安全漏洞，请勿公开提交 Issue，请参阅 [安全政策](SECURITY.zh-CN.md) 私下报告。
 - 本项目依赖的第三方组件与许可证清单详见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) 与 [NOTICE](NOTICE)。
 
 ## 合规与免责声明

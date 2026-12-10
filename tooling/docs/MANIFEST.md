@@ -1,5 +1,7 @@
 # `manifest.json` Specification
 
+**English** | [简体中文](MANIFEST.zh-CN.md)
+
 Every script directory must contain a `manifest.json` describing the script's identity, supported platforms, permission audit list, parameter schema, and (optionally) multi-entry suite descriptors.
 
 ## Core Fields

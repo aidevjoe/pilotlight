@@ -1,5 +1,7 @@
 # Architecture & Security Design
 
+**English** | [简体中文](architecture.zh-CN.md)
+
 ## High-Level Architecture
 
 ```mermaid

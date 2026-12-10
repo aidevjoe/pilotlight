@@ -1,5 +1,7 @@
 # Security Policy
 
+**English** | [简体中文](SECURITY.zh-CN.md)
+
 ## Reporting a Vulnerability
 
 If you discover a security issue in Pilotlight, please do not open a public GitHub issue. Report it privately via:

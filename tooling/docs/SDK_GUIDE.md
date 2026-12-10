@@ -1,5 +1,7 @@
 # `@pilot/script-sdk` Developer Guide
 
+**English** | [简体中文](SDK_GUIDE.zh-CN.md)
+
 Pilotlight scripts run inside an isolated Node.js `--permission` subprocess sandbox. All device control, screen reading, KV storage, structured logging, and notifications go through the `ctx: ScriptContext` injected by `defineScript`.
 
 Full TypeScript declarations ship inside this package at [`sdk-types/index.d.ts`](../sdk-types/index.d.ts) and are mapped automatically via `tsconfig.base.json`.

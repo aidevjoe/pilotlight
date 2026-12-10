@@ -1,5 +1,7 @@
 # Contributing to Pilotlight
 
+**English** | [简体中文](CONTRIBUTING.zh-CN.md)
+
 Thank you for contributing to Pilotlight!
 
 ## Prerequisites

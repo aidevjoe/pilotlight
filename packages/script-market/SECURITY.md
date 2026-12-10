@@ -1,5 +1,7 @@
 # Script Market Security Architecture
 
+**English** | [简体中文](SECURITY.zh-CN.md)
+
 This document defines the threat model, permission audit gate (Tampermonkey-style SHA-256 + explicit capability grant), and sandbox isolation (`L2` / future `L3`) for `@pilot/script-market` and `@pilot/script-runner`.
 
 ## 1. Threat Model

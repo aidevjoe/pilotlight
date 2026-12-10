@@ -1,5 +1,7 @@
 # Apple Vision OCR Server (macOS)
 
+**English** | [简体中文](README.zh-CN.md)
+
 Wraps macOS's built-in **Apple Vision** text recognition API as a local HTTP server for Pilotlight on Mac. Recognition runs completely offline with no accounts or third-party dependencies.
 
 The server compiles to a **single Swift executable**: TCP listening uses `Network.framework`, and HTTP parsing plus Vision recognition run in-process with no temp files or child processes.

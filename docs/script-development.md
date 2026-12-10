@@ -1,12 +1,14 @@
 # Script Development & Distribution
 
+**English** | [简体中文](script-development.zh-CN.md)
+
 Pilotlight stays generic and business-agnostic; all task-specific automations are authored with `@pilot/script-sdk` and executed inside an **L2 isolated subprocess sandbox**.
 
 ## Three Development Workflows
 
 | Workflow | Best For | Key Steps |
 | --- | --- | --- |
-| **1. In-Browser Code Editor** | Quick single-file scripts and prototyping | **Automation → My Scripts → New Script** → pick a template → Save & Dry-Run → export ZIP anytime |
+| **1. In-Browser Code Editor** | Quick single-file scripts and prototyping | **Scripts → My Scripts → New Script** → pick a template → Save & Dry-Run → export ZIP anytime |
 | **2. Standalone Script Repo (`@pilotlight-dev/script-toolchain`)** | Multi-entry suites, Git version control, team workflows | `npx @pilotlight-dev/script-toolchain init my-scripts` → `npm run build` (`dist/index.json` + `.zip`) → add local folder source in Marketplace |
 | **3. Public / Private Marketplace Source** | Sharing or syncing scripts across hosts | Push a `v*` tag to run `pilot-scripts build --flat` and attach to GitHub Release → paste the GitHub repo URL in Marketplace for one-click install/upgrade with SHA-256 verification |
 

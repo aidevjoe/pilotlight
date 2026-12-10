@@ -1,0 +1,115 @@
+# `manifest.json` 规范
+
+[English](MANIFEST.md) | **简体中文**
+
+每个脚本目录下都必须包含一个 `manifest.json`，用于声明脚本身份、支持平台、权限审计清单、参数表单 Schema，以及（可选）多入口套件描述。
+
+## 核心字段
+
+| 字段 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- |
+| `id` | 是 | `string` | 全局唯一标识，推荐 `<author>.<script-name>`（例如 `alice.daily-sign`；仅允许小写字母、数字、`.`、`_`、`-`） |
+| `name` | 是 | `string` | 控制台展示名称 |
+| `version` | 是 | `string` | 语义化版本号（例如 `1.0.0`）；每次发布需递增 |
+| `entry` | 是 | `string` | 源码入口文件（例如 `index.ts` 或 `src/index.ts`）；打包后自动重写为 `index.mjs` |
+| `permissions` | 是 | `ScriptPermission[]` | 声明所需能力，由 Pilotlight 沙箱强制校验并在安装时展示给用户 |
+| `author` | 否 | `string` | 作者标识 |
+| `description` | 否 | `string` | 脚本功能简述 |
+| `platforms` | 否 | `("android" \| "ios")[]` | 支持的平台；省略表示同时支持 Android 与 iOS 调度 |
+| `triggerMode` | 否 | `"manual" \| "queue" \| "cooldown" \| "hybrid"` | 默认调度模式（见下表） |
+| `targetApp` | 否 | `{ id, name, androidPkg?, iosBundleId? }` | 目标应用元数据，用于在控制台中按应用分组展示脚本 |
+| `tags` | 否 | `string[]` | 脚本市场可搜索标签 |
+| `timeoutMs` | 否 | `number` | 单次运行硬超时时间（毫秒，超时触发 `SIGKILL` 保护） |
+| `params` | 否 | `ScriptParamsSchema` | JSON Schema 子集，自动渲染为参数表单并注入 `ctx.params` |
+| `taskKinds` | 否 | `{ id: string; label: string }[]` | 可在定时计划与任务队列中选择的细粒度任务类别 |
+| `entries` | 否 | `ScriptEntryDescriptor[]` | 多入口套件声明，允许单个 ZIP 包暴露多个子任务 |
+
+## `triggerMode` 取值说明
+
+| 取值 | 含义 | 典型场景 |
+| --- | --- | --- |
+| `manual` | 手动单次运行 | 工具脚本、一次性配置或按需触发任务 |
+| `queue` | 批量队列任务 | 每日签到、浏览任务等与其他任务顺序排队的流程 |
+| `cooldown` | 冷却巡检任务 | 周期性领取任务，在返回值中汇报下次唤醒间隔 |
+| `hybrid` | 混合套件 | 多入口套件，部分子任务走 `queue` 模式、部分走 `cooldown` 模式 |
+
+## `permissions` 与风险分级
+
+| 权限 | 风险等级 | 授予能力 |
+| --- | --- | --- |
+| `device.read` | 低 | 读取设备分辨率、前台应用、控件树与截屏 |
+| `ocr.read` | 低 | 调用端侧或 API OCR 文字识别（`ctx.screen.read`） |
+| `kv.rw` | 低 | 读写脚本隔离的持久化 KV 存储（`ctx.store`） |
+| `notify.send` | 中 | 通过已配置的通知渠道发送告警（`ctx.notify.send`） |
+| `device.input` | 中 | 点击、滑动、返回、回到桌面、文本输入与启停应用 |
+| `http.outbound` | 高 | 发起受控的出站 HTTP 请求（`ctx.http.fetch`） |
+| `device.shell` | 高 | 执行受控的设备 Shell 命令（`ctx.device.shell`） |
+
+> **最佳实践**：遵循最小权限原则——只申请脚本实际调用的能力。例如仅读屏和点击不需要申请 `device.shell`。
+
+## `params` 参数表单 Schema 示例
+
+```json
+{
+  "params": {
+    "type": "object",
+    "properties": {
+      "maxTasks": {
+        "type": "integer",
+        "title": "单次最大任务数",
+        "description": "避免循环执行过久",
+        "default": 10,
+        "minimum": 1,
+        "maximum": 100
+      },
+      "keyword": {
+        "type": "string",
+        "title": "目标按钮文本",
+        "default": "立即领取"
+      },
+      "dryRun": {
+        "type": "boolean",
+        "title": "演练模式",
+        "description": "业务层演练开关；平台演练模式下物理设备输入与 KV 持久化会自动隔离",
+        "default": false
+      }
+    }
+  }
+}
+```
+
+## 多入口套件（`entries[]`）
+
+当同一个 App 包含多个共用导航或弹窗关闭逻辑的任务时，可打包为多入口套件：
+
+```json
+{
+  "targetApp": {
+    "id": "demo-app",
+    "name": "Demo App",
+    "androidPkg": "com.example.demo",
+    "iosBundleId": "com.example.demo"
+  },
+  "triggerMode": "hybrid",
+  "entries": [
+    {
+      "id": "daily-checkin",
+      "name": "每日签到",
+      "exportName": "dailyCheckin",
+      "triggerMode": "queue",
+      "defaultEnabled": true,
+      "defaultInQueue": true
+    },
+    {
+      "id": "bubble-patrol",
+      "name": "气泡巡检",
+      "exportName": "bubblePatrol",
+      "triggerMode": "cooldown",
+      "defaultEnabled": true,
+      "defaultInQueue": false
+    }
+  ]
+}
+```
+
+在 `src/index.ts` 中导出对应的命名入口（`export const dailyCheckin = ...`、`export const bubblePatrol = ...`）。打包后的 ZIP 共享公共代码，而每个子入口均保留独立的启用状态与队列配置。

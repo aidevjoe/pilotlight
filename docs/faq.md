@@ -1,5 +1,7 @@
 # Frequently Asked Questions (FAQ)
 
+**English** | [简体中文](faq.zh-CN.md)
+
 ## 1. Startup fails with `Cannot find module 'node:sqlite'`
 Pilotlight requires Node.js 24's built-in `node:sqlite` and `--permission` sandbox. Upgrade to **Node.js >= 24.0.0** (run `nvm use` in the repo root to pick up `.nvmrc`).
 

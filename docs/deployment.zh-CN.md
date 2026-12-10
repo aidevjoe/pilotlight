@@ -1,0 +1,106 @@
+# 部署与安全运维指南
+
+[English](deployment.md) | **简体中文**
+
+本指南介绍服务器或 NAS 上的 Docker Compose 部署、环境变量、局域网 HTTPS 反向代理、鉴权加固以及备份升级流程。
+
+## 1. Docker Compose 部署
+
+### 本地构建并运行
+
+```bash
+# 1. 拉取并校验运行时二进制资产
+npm run assets:fetch
+
+# 2. 构建镜像并后台启动
+docker compose up -d --build
+```
+
+若构建环境访问 npm 官方源较慢，可传入 `NPM_REGISTRY` 构建参数（见 `docker-compose.yml` 注释）。
+
+### 使用预构建镜像
+
+发布版本会自动推送多架构镜像至 GitHub Container Registry（见 `docker-compose.yml` 中的 `image` 注释）：
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+### 网络与设备连通性
+
+- **局域网访问控制台**：`docker run -p 8765:8765` 会绑定宿主机所有网卡，局域网设备可通过 `http://<host-ip>:8765` 访问。`docker-compose.yml` 默认绑定 `127.0.0.1:8765:8765`（仅本机）；如需局域网访问，请改为 `8765:8765` 或 `network_mode: host`。
+- **局域网 Android / iOS 设备**：在 Linux 宿主机上建议启用 `network_mode: host`（或转发 `ADB_SERVER_SOCKET` 复用宿主机 ADB 服务），以便容器直接发现无线 ADB 与 Swipt iOS 设备。
+- **挂载运行时资产**：可将宿主机已校验的 `./assets` 目录以只读方式挂载至容器内 `/app/assets`。
+
+## 2. 环境变量
+
+所有运行时配置均可通过环境变量注入（详见 `docker-compose.yml`）：
+
+| 变量名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `PILOT_HOST` | 回环地址（Docker 中为 `0.0.0.0`） | 服务绑定地址 |
+| `PILOT_PORT` | `8765` | 服务监听端口 |
+| `PILOT_RUNTIME_DIR` | `.runtime`（Docker 中为 `/data/runtime`） | SQLite 数据库、已安装脚本与运行日志的持久化目录 |
+| `PILOT_REQUIRE_AUTH` | `true` | 是否强制登录鉴权；设为 `false` 时仅在已存在管理员或 API Token 后才强制鉴权 |
+| `PILOT_ADMIN_USER` | `admin` | 首次启动非交互式初始化的管理员用户名 |
+| `PILOT_ADMIN_PASSWORD` | 空 | 首次启动非交互式初始化的管理员密码（至少 8 位）；若管理员已存在则忽略 |
+| `PILOT_AUTH_DISABLED` | `false` | 设为 `true` 完全关闭鉴权（**严禁在公网或不可信网络启用**） |
+| `PILOT_TRUST_PROXY` | `false` | 仅在运行于可信反向代理之后时设为 `true`，使登录限流读取转发的客户端真实 IP |
+| `PILOT_PUBLIC_URL` | 空 | 对外访问根地址（如 `https://pilot.example.com`），用于生成通知与 Webhook 链接 |
+| `PILOT_ASSETS_DIR` | `./assets` | 运行时二进制资产与视觉模型所在目录 |
+| `PILOT_ASSETS_BASE_URL` | GitHub Release 默认源 | `npm run assets:fetch` 使用的自定义镜像前缀 |
+| `PILOT_ASSETS_REPO` | `aidevjoe/pilotlight` | 未设置 `PILOT_ASSETS_BASE_URL` 时，`npm run assets:fetch` 使用的 GitHub `owner/repo` |
+| `PILOT_ASSETS_TAG` | `assets-v1` | 未设置 `PILOT_ASSETS_BASE_URL` 时，`npm run assets:fetch` 使用的 GitHub Release 标签 |
+| `PILOT_ADB_PATH` | `adb` | 当 `adb` 不在 `PATH` 中时的自定义二进制路径 |
+| `PILOT_ONNX_THREADS` | `4`（`docker-compose.yml` 中） | 本地 ONNX 视觉 OCR 推理的 CPU 线程上限 |
+| `PILOT_DEPLOY_MODE` | 自动检测 | 设为 `docker` 可让「关于」页面显示 Docker 升级命令而非源码升级命令 |
+| `PILOT_CONSOLE_URL` | `http://127.0.0.1:8765` | `scripts/logs.sh` 使用的控制面根地址 |
+| `PILOT_MARKET_ALLOW_PRIVATE_NETWORKS` | `false` | 设为 `1` 允许订阅内网/局域网脚本市场源（默认关闭以防 SSRF） |
+| `PILOT_BLOCK_PROXY_FAKE_IP` | `false` | 设为 `1` 拦截解析到 `198.18.0.0/15`（代理 TUN Fake-IP 段）的公网域名 |
+
+## 3. 局域网 HTTPS 与反向代理（WebCodecs / WebSocket / SSE）
+
+### 为什么局域网需要 HTTPS
+
+Android Scrcpy 实时投屏依赖浏览器 **WebCodecs（`VideoDecoder`）** 做低延迟 H.264 硬件解码，剪贴板同步依赖 `navigator.clipboard`。浏览器将这两个 API 限制在 **安全上下文（`https://` 或 `http://localhost` / `127.0.0.1`）** 下使用。
+
+- 直接通过明文 `http://<LAN-IP>:8765` 仍可打开控制台，但 **Android 投屏会自动降级为截图轮询**（无低延迟视频流与剪贴板同步）。
+- 推荐的局域网 HTTPS 方案：
+  1. **Tailscale Serve（零证书维护）**：使用 Tailscale Serve 转发 `8765` 端口，无需暴露公网端口即可在所有设备上获得受信任的 HTTPS 域名。
+  2. **内网域名 + Caddy Auto-HTTPS（NAS / Homelab）**：使用 Caddy DNS-01 验证签发受信任的 Let's Encrypt 证书并指向宿主机局域网 IP。
+  3. **离线私有 CA**：使用 Caddy `tls internal` 或本地自建 CA，并将根证书导入终端设备。
+
+### 反向代理配置要点
+
+使用 Nginx 或 Caddy 终结 HTTPS 时，请确保：
+
+1. **开启 WebSocket 协议升级**：`/ws/` 承载实时画面与控机流，需转发 `Upgrade` / `Connection` 请求头并调高读超时（如 `3600s`）。
+2. **关闭 SSE 响应缓冲**：`/api/` 推送实时日志与决策事件，在 Nginx 中需关闭代理缓冲，或在 Caddy 中开启流式刷新。
+3. **信任代理转发头**：设置 `PILOT_TRUST_PROXY=true`。
+
+## 4. 鉴权与安全模型
+
+- **双轨鉴权**：浏览器会话使用 `HttpOnly; SameSite=Lax` Cookie（HTTPS 下附加 `Secure`，14 天滑动过期）。外部自动化调用可在 **设置 → 安全 → API 访问令牌** 中签发 `Bearer` Token。
+- **CSRF 防护**：基于 Cookie 的状态变更请求会校验同源请求头。
+- **防爆破限流**：同一 IP 在 5 分钟内连续 5 次登录失败会触发 `HTTP 429` 冷却。
+- **脚本市场安全**：内置 SSRF 防护默认拦截私网、回环及链路本地地址（默认放行解析至 `198.18.0.0/15` 代理 Fake-IP 的公网域名，除非显式开启 `PILOT_BLOCK_PROXY_FAKE_IP=1`），并在安装前展示高风险权限审计。
+
+### 忘记管理员密码如何重置
+
+在宿主机或容器内执行以下 CLI 命令，所有已登录会话会立即失效：
+
+```bash
+# 源码环境
+npm run cli -- auth:reset-password --password NewPassword123
+
+# 构建产物 / 容器内
+node apps/cli/dist/index.js auth:reset-password --password NewPassword123
+```
+
+## 5. 备份与升级
+
+全部持久化数据（SQLite 数据库、已安装脚本版本、配置与运行历史）均位于 `PILOT_RUNTIME_DIR`。
+
+- **备份**：归档 `PILOT_RUNTIME_DIR` 前建议短暂停服（或使用 `sqlite3 .backup` 在线热备），避免 WAL 快照不一致。
+- **升级**：拉取最新代码或 Docker 镜像后重启服务即可，内置 SQLite 迁移会自动执行。

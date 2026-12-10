@@ -36,6 +36,6 @@ npm run release -- scripts/your.name patch  # 升级版本号并校验打包（�
 
 执行 `npm run release -- scripts/your.name patch --push`（或手动推送 `v1.0.0` 标签）会触发 `.github/workflows/release.yml`，自动执行 `pilot-scripts build --flat` 并把 `dist/index.json` 与 `dist/*.zip` 发布到 GitHub Release。平时推送到 `main` 或提 PR 也会自动运行 `.github/workflows/ci.yml`（`npm run check`）。
 
-在 Pilotlight 控制台进入 **自动化 → 脚本市场 → 添加市场源**，直接粘贴本仓库的 GitHub 地址（`https://github.com/<owner>/<repo>`），Pilotlight 会自动探测最新 Release 中的 `index.json`、校验 SHA-256 并支持后续一键升级。
+在 Pilotlight 控制台进入 **脚本中心 → 脚本市场 → 添加市场源**，直接粘贴本仓库的 GitHub 地址（`https://github.com/<owner>/<repo>`），Pilotlight 会自动探测最新 Release 中的 `index.json`、校验 SHA-256 并支持后续一键升级。
 
 工具链升级直接运行 `npm update @pilotlight-dev/script-toolchain`（SDK 类型声明随工具链自动更新）。

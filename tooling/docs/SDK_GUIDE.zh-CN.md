@@ -1,0 +1,131 @@
+# `@pilot/script-sdk` 开发指南
+
+[English](SDK_GUIDE.md) | **简体中文**
+
+Pilotlight 脚本运行在隔离的 Node.js `--permission` 子进程沙箱中。所有设备操控、屏幕读取、KV 存储、结构化日志与消息通知均通过 `defineScript` 注入的 `ctx: ScriptContext` 完成。
+
+完整的 TypeScript 类型声明随本工具链包发布在 [`sdk-types/index.d.ts`](../sdk-types/index.d.ts)，并通过 `tsconfig.base.json` 自动映射。
+
+## 1. 基础脚本结构
+
+```ts
+import { defineScript } from "@pilot/script-sdk";
+
+export default defineScript({
+  async run(ctx) {
+    // 自动化业务逻辑...
+    return { status: "done", summary: "执行完成" };
+  },
+});
+```
+
+## 2. 屏幕读取与元素定位（`ctx.screen`）
+
+- **`ctx.screen.read({ source, minScore, region })`**：支持四种互斥的 `source` 模式：
+  - `"auto"`（默认）：优先读取原生控件树，文本节点过少时自动回退至 OCR。
+  - `"tree"`：仅读取控件树，不截屏（适合标准原生页面，速度最快）。
+  - `"ocr"`：直接截屏并运行 OCR，跳过控件树拉取（每帧可省 1–3 秒；适合轮询短时横幅或控件树易卡死的页面）。
+  - `"full"`：合并控件树与全屏 OCR 并去重。**Canvas、WebView 或游戏类界面请始终使用 `"full"`。**
+  - 返回的 `nodes[]` 均包含 `bounds` 与 `center` 供点击。若 OCR 后端未返回坐标框，识别到的纯文本会进入 `snapshot.unpositionedText`（`string[]`），仅用于文本断言。
+- **日志中的屏幕证据**：每次读屏都会把最新一帧的文本记录在 `machine.screen` 下（含 `nodes[]` 与 `unpositionedText[]`，不存截图）。可通过 `pilot-dev.mjs logs <runId> --evidence` 查看。
+- **`minScore` 与 `region`**：`ctx.screen.read({ source: "full", minScore: 0.25, region: [0, 0.5, 1, 1] })` 可按最小 OCR 置信度与 `0..1` 归一化区域过滤，忽略顶栏/底栏中的同名干扰文案。
+- **高级匹配与等待方法**：
+  - `ctx.screen.find(matcher, opts?)` / `findAll(matcher, opts?)` / `click(matcher, opts?)`：支持按 `text`（字符串或正则）、`textContains`、`resourceId`、`className`、`contentDesc`、`clickable` 或 `region` 匹配。
+  - `ctx.screen.waitFor(matcher, opts?)` / `waitAndClick(matcher, opts?)` / `waitGone(matcher, opts?)`：等待元素出现、匹配后立即点击或等待遮罩/加载动画消失。
+  - `ctx.screen.waitAny({ a: matcherA, b: matcherB }, opts?)`：并发等待多个匹配器，返回最先命中的 `{ key, node }`。
+  - `ctx.screen.scrollUntil(matcher, { direction?: "down", maxSwipes?: 5, distance?: 0.5, settleMs?: 400, source?, region? })`：逐步滚动直到目标元素出现。
+- **视觉图标匹配（无文字图标与半透明按钮）**：
+  - `ctx.screen.findImage(template, opts?)` / `findAllImages` / `waitImage`：多尺度模板匹配，支持包内相对路径（如 `"assets/close.png"`）或 `Uint8Array`。透明 PNG 自动启用 `mask` 模式；无抠图时可使用 `mode: "edge"` 做边缘梯度匹配。
+  - `ctx.screen.findIcon(query, opts?)` / `findAllIcons` / `waitIcon`：宿主机本地 ONNX（OmniParser + MobileCLIP）语义图标检测（如 `"close"`、`"back"`、`"play"`）或参考图匹配。模型可在 **设置 → 文字识别 → 视觉图标模型** 下载。
+
+## 3. 设备操控与跨平台原语（`ctx.device`）
+
+```ts
+const dev = await ctx.device.info();
+if (dev.platform === "ios") {
+  await ctx.device.app.start("com.example.ios");
+} else {
+  await ctx.device.app.start("com.example.android");
+}
+```
+
+常用原语：
+- `ctx.device.click(x, y)` / `longClick(x, y, durationMs?)` / `doubleClick(x, y, intervalMs?)`
+- `ctx.device.swipe(x1, y1, x2, y2, durationSec?, mode?)` / `swipePoints(points, durationSec?, mode?)`：`mode` 支持 `"fling"`（默认）或 `"drag"`（在 iOS 上末端零速度以抑制惯性滚动；Android 忽略该参数）。
+- `ctx.device.scroll("up" | "down" | "left" | "right", distance?, mode?)`：按阅读方向滚动（`distance` 为 `0..1` 屏幕比例，默认 `0.5`）。
+- `ctx.device.back()` / `ctx.device.home()`
+- `ctx.device.pressKey(key)`：跨平台按键名：`"return" | "enter" | "back" | "home" | "tab" | "delete" | "space"`。
+- `ctx.device.inputText(text, { clear?: boolean })` / `clearText()`：先点击目标输入框获取焦点；iOS 上会先定位已聚焦的无障碍文本框，失败后回退剪贴板粘贴。
+- `ctx.device.clipboard.get()` / `set(text)`
+- `ctx.device.app.start(pkg, url?)` / `stop(pkg)` / `openUrl(url, pkg?)` / `waitFor(pkgOrRegex, timeoutMs?)`
+
+## 4. 结构化决策日志（`ctx.log`）
+
+对关键分支与操作使用 `decide` 与 `act`，Web 控制台会据此渲染清晰的步骤时间线：
+
+- `ctx.log.decide(decision, reason, meta?)`：记录决策结论与依据。
+- `ctx.log.act(action, reason, meta?)`：记录设备动作、目标坐标与上下文。
+- `ctx.log.info / warn / error / debug`：常规进度与诊断日志（可在日志级别筛选器中切换显示 `debug`）。
+
+## 5. 返回值与冷却调度（`ScriptRunOutcome`）
+
+```ts
+return {
+  status: "waiting",       // "done" | "waiting" | "claimed" | "blocked" | "skipped"
+  nextRunAfterSec: 900,    // 相对冷却时间：15 分钟后再次唤醒（推荐）
+  // nextRunAt: timestamp, // 或绝对 Unix 毫秒时间戳
+  reason: "界面显示 15 分钟后可再次领取",
+  summary: "尚未就绪，已安排下次巡检",
+  data: { /* 可选结构化指标 */ },
+};
+```
+
+状态语义：
+- `done`：手动或队列任务正常完成。
+- `claimed`：奖励/目标已完成；若附带 `nextRunAfterSec` 或 `nextRunAt`，冷却巡检调度器会自动安排下次执行。
+- `waiting`：前置条件尚未就绪，等待下一个冷却窗口。
+- `blocked`：需要人工介入（验证码、登录失效等），建议配合调用 `ctx.notify.send(...)`。
+- `skipped`：不满足执行条件或任务被取消。
+
+## 6. 取消信号、KV 存储、运行元数据与通知
+
+- **可取消休眠与中止信号**：使用 `await ctx.sleep(ms)` 或 `await ctx.sleepRandom(minMs, maxMs)`，并在长循环中检查 `if (ctx.signal.aborted) return { status: "skipped", reason: "已取消" };`。
+- **运行元数据**：`ctx.run` 暴露只读的 `{ runId, entryId?, dryRun, startedAt }`。
+- **脚本隔离 KV 存储（支持 TTL 与前缀列举）**：`await ctx.store.get(k)` / `set(k, v, { ttlSec? })` / `delete(k)` / `list(prefix?)`，按 `scriptId` 隔离。
+- **消息通知**：`await ctx.notify.send({ title, body, level: "warn" })`，按已配置的通知渠道与免打扰规则路由。
+
+### 演练模式（Dry-Run）副作用约定
+
+| API | 演练模式行为 |
+| --- | --- |
+| `ctx.device.*` / `ctx.screen.*` 上的物理写操作 | 跳过执行，不触发真机操作 |
+| `ctx.screen.read` / `find` / `waitFor`、`ctx.store.get` / `list` | 基于真实状态正常执行 |
+| `ctx.store.set` / `delete` | 写入内存覆盖层，运行结束后丢弃（**不落盘**）；同一次运行内后续读取可见已写入值（含 TTL） |
+| `ctx.notify.send` | 抑制实际发送，仅记录演练提示日志 |
+| `ctx.http.fetch` / `getJson` / `postJson` | 实际发起请求；演练时请保持请求为只读 |
+
+若 `manifest.json` 定义了布尔型 `params.dryRun` 且调用方未显式传值，平台演练模式会自动将其默认为 `true`。
+
+## 7. 受控出站 HTTP（`ctx.http`）
+
+L2 沙箱内禁用全局 `fetch`。请在 `manifest.json` 的 `permissions` 中声明 `"http.outbound"` 并调用经宿主机审计的网关接口：
+
+```ts
+// JSON 辅助方法：自动设置 JSON 头、校验 2xx 并解析响应
+const data = await ctx.http.postJson<{ ok: boolean }>(
+  "https://api.example.com/status",
+  { deviceId: (await ctx.device.info()).deviceId, runId: ctx.run.runId },
+  { timeoutMs: 8000 },
+);
+ctx.log.info("API response", data);
+
+// 底层 fetch，适合自定义状态码或非 JSON 响应体
+const res = await ctx.http.fetch("https://api.example.com/raw", {
+  timeoutMs: 8000, // 最大 30_000 ms，响应上限 2 MiB，仅支持 http/https
+});
+```
+
+安全护栏：
+- `getJson` / `postJson` 在非 2xx 或非法 JSON 时抛出异常；`fetch` 返回 `{ status, ok, headers, text }`。
+- 仅允许 `http` 与 `https`；默认拦截回环、私网、链路本地及云元数据地址（并在每一跳重定向时重新校验）。
+- 默认超时 10 秒（上限 30 秒）；响应体超过 2 MiB 会抛出 `RESPONSE_TOO_LARGE`。

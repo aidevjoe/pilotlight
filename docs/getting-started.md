@@ -1,5 +1,7 @@
 # Getting Started
 
+**English** | [简体中文](getting-started.zh-CN.md)
+
 This guide walks you through running Pilotlight locally, connecting Android and iOS devices, and executing your first automation script.
 
 ## 1. Prerequisites
@@ -82,7 +84,7 @@ When opening `http://localhost:8765` for the first time, you will be guided thro
 
 ## 6. Run Your First Script
 
-1. Open **Automation → My Scripts** in the console.
+1. Open **Scripts → My Scripts** in the console.
 2. Click **New Script**, or switch to **Developer Tools** to install a built-in starter template.
 3. Select one or more target devices and click **Run** to watch real-time execution logs.
 

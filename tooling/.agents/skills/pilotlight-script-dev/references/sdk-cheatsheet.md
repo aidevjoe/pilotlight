@@ -1,0 +1,102 @@
+# `@pilot/script-sdk` API 速查表
+
+所有脚本入口统一通过 `defineScript` 定义：
+
+```ts
+import { defineScript } from "@pilot/script-sdk";
+
+export default defineScript<{ dryRun?: boolean }>({
+  async run(ctx) {
+    return { status: "done", summary: "执行完成" };
+  },
+});
+```
+
+---
+
+## 1. `ScriptContext` 能力总览
+
+| 属性 | 说明 | 所需权限 |
+| --- | --- | --- |
+| `ctx.device` | 点击/长按/双击、滑动/方向滚屏、返回/桌面/按键、文本输入/清空、剪贴板、App 启动/停止/URL/等待、分辨率、截图、Shell | `device.read` / `device.input` / `device.shell` |
+| `ctx.screen` | `read`、`find`、`findAll`、`click`、`waitFor`、`waitAndClick`、`waitGone`、`waitAny`、`scrollUntil`、`hierarchy` | `device.read`（`source` 为 `"ocr"`/`"full"` 时需 `ocr.read`） |
+| `ctx.sleep(ms)` | 可响应取消信号的中断友好休眠 | 无 |
+| `ctx.sleepRandom(minMs, maxMs)` | 在 `[minMs, maxMs]` 之间随机休眠，同样响应取消信号 | 无 |
+| `ctx.waitForHuman(msg, opts?)` | 暂停脚本并通知人工接管处理验证码/弹窗，点击继续后原地恢复 | 无 |
+| `ctx.signal` | `AbortSignal`，循环中应随时检测 `ctx.signal.aborted` | 无 |
+| `ctx.run` | 只读运行元信息：`{ runId, entryId?, dryRun, startedAt }` | 无 |
+| `ctx.log` | `debug` / `info` / `warn` / `error` / `act` / `decide` 结构化决策日志 | 无 |
+| `ctx.store` | 脚本隔离持久化 KV（`get` / `set(k, v, { ttlSec? })` / `delete` / `list(prefix?)`） | `kv.rw` |
+| `ctx.notify` | 通过控制面渠道与规则发送告警通知（`send`） | `notify.send` |
+| `ctx.http` | 受控外网代理 `fetch` / `getJson` / `postJson`（全局 `fetch` 已禁用） | `http.outbound` |
+| `ctx.params` | 运行时传入的参数对象（由 `manifest.json` 的 `params` 渲染表单或命令行指定） | 无 |
+
+---
+
+## 2. 核心高频 API 用法
+
+### 设备控制 `ctx.device`
+- `const info = await ctx.device.info()` → `{ deviceId, platform: "android" | "ios", name, width, height }`
+- `const app = await ctx.device.currentApp()` → 当前前台包名 / Bundle ID
+- `await ctx.device.app.start(pkg, url?)` / `stop(pkg)` / `openUrl(url, pkg?)` / `waitFor(pkgOrRegex, timeoutMs?)`
+- `await ctx.device.click(x, y)` / `longClick(x, y, durationMs?)` / `doubleClick(x, y, intervalMs?)`
+- `await ctx.device.swipe(x1, y1, x2, y2, durationSec?, mode?)` / `swipePoints(points, durationSec?, mode?)` — `mode?: "drag" | "fling"` 默认 `"fling"`；iOS 仅在需要避免滚动惯性时用 drag，Android 忽略 mode
+- `await ctx.device.scroll("up" | "down" | "left" | "right", distance?, mode?)` — 方向语义滚屏（`down` 表示手势上滑看下方内容，`distance` 为 0~1 屏幕比例，默认 `0.5`）
+- `await ctx.device.back()` / `home()` / `clearText()` / `inputText(text, { clear?: boolean })`
+- `await ctx.device.clipboard.get()` / `await ctx.device.clipboard.set(text)`
+- `await ctx.device.pressKey("return" | "enter" | "back" | "home" | "tab" | "delete" | "space")` — 跨平台统一键名，return/enter 为软键盘回车换行，平台映射到各端底层键码
+- `await ctx.device.shell(cmd)`（需高危权限 `device.shell`，仅 Android）
+
+### 读屏与匹配 `ctx.screen`
+- `await ctx.screen.read({ source: "auto" | "tree" | "ocr" | "full", minScore?, region? })` → `ScreenSnapshot` (`width`, `height`, `packageName`, `source`, `capturedAt`, `nodes[]`, `unpositionedText?`)
+- `region?: [x1, y1, x2, y2]` 为 0~1 归一化屏幕区域（如底部弹窗 `[0, 0.5, 1, 1]`），可在 `read` / `find` / `waitFor` / `NodeMatcher` 中直接过滤
+- `minScore` 指定本次读屏的最低 OCR 置信度，对 `nodes[]` 与 `unpositionedText[]` 同时生效；不传时按识别后端取阈值（native 0.25，其余 0.4）
+- `await ctx.screen.find(matcher, opts?)` / `findAll(matcher, opts?)` / `click(matcher, opts?)`
+- `await ctx.screen.waitFor(matcher, opts?)` / `waitAndClick(matcher, opts?)` / `waitGone(matcher, opts?)`
+- `await ctx.screen.waitAny({ ok: { text: "确定" }, close: { text: "关闭" } }, opts?)` → `{ key, node } | null`
+- `await ctx.screen.scrollUntil(matcher, { direction?: "down", maxSwipes?: 5, distance?: 0.5, settleMs?: 400, source?, region? })` → `ScreenNode | null`
+- `await ctx.screen.findImage("assets/close.png", { mode?: "auto" | "pixel" | "mask" | "edge", threshold?, region?, templateBaseWidth?, scales? })` / `findAllImages` / `waitImage` — 金字塔模板匹配（透明 PNG 自动走 `mask` 掩码，动态背景免抠图用 `edge` 梯度方向模式）
+- `await ctx.screen.findIcon("close", { region?, threshold?, semanticThreshold? })` / `findAllIcons` / `waitIcon` — 本地 ONNX 端侧通用图标检测（OmniParser + MobileCLIP，免截模板）
+- `NodeMatcher` 支持：`text`（`string | RegExp`）、`textContains`、`resourceId`、`className`、`contentDesc`（`string | RegExp`）、`clickable`、`source: "ui" | "ocr" | "mixed"`、`region: [x1, y1, x2, y2]`
+
+### 人机协作接管 `ctx.waitForHuman`
+- `const res = await ctx.waitForHuman("请完成滑块验证", { title?: "需要人工协助", timeoutMs?: 300000, notify?: true })` → `{ resumed, action: "continue" | "abort" | "timeout", waitedMs, note? }`
+
+### 存储与运行信息 `ctx.store` / `ctx.run`
+- `await ctx.store.set("daily_lock", true, { ttlSec: 3600 })` — 自动过期 TTL（dry-run 内存层同样生效）
+- `await ctx.store.list("task:")` — 按前缀列出所有未过期键值对象
+- `ctx.run` → `{ runId, entryId?, dryRun, startedAt }`
+
+### 决策日志 `ctx.log`
+- `ctx.log.decide(decision, reason, meta?)` → 记录状态判定及依据（`· 判定 <结论>｜因为<原因>`）
+- `ctx.log.act(action, reason, meta?)` → 记录执行动作及依据（`· <动作>｜因为<原因>`）
+- `ctx.log.debug / info / warn / error(msg, meta?)`
+
+### 受控外网 `ctx.http`
+```ts
+// 快捷 JSON 请求（自动加 Accept/Content-Type，非 2xx 自动抛错并解析 JSON）
+const data = await ctx.http.postJson<{ ok: boolean }>(
+  "https://api.example.com/hook",
+  { runId: ctx.run.runId, ping: true },
+  { timeoutMs: 8000 },
+);
+
+// 底层 fetch（需精细处理状态码或非 JSON 文本时使用）
+const res = await ctx.http.fetch("https://api.example.com/raw", { timeoutMs: 8000 });
+```
+单次超时上限 `30_000ms`，响应体上限 2 MiB（超限抛 `RESPONSE_TOO_LARGE`），仅支持 `http/https`，私网/回环地址会被拒绝。
+
+---
+
+## 3. 返回值协议 `ScriptRunOutcome`
+
+```ts
+return {
+  status: "waiting",       // "done" | "waiting" | "claimed" | "blocked" | "skipped"
+  nextRunAfterSec: 900,    // 相对冷却秒数（与 nextRunAt 二选一）
+  // nextRunAt: Date.now() + 900_000,
+  reason: "15分钟后再查",
+  summary: "本次未就绪，已预约冷却",
+  data: { checked: true },
+};
+```

@@ -36,6 +36,6 @@ Local mock runs (`dev:run`) and packaging (`check`) require **no server configur
 
 Run `npm run release -- scripts/your.name patch --push` (or push a `v1.0.0` Git tag manually) to trigger `.github/workflows/release.yml`, which bundles scripts with `pilot-scripts build --flat` and uploads `dist/index.json` and `dist/*.zip` to GitHub Releases. Pushes to `main` and pull requests also run `.github/workflows/ci.yml` (`npm run check`).
 
-In Pilotlight Console (**Automation → Script Market → Add Source**), paste your GitHub repository URL (`https://github.com/<owner>/<repo>`). Pilotlight automatically discovers `index.json` from the latest Release, verifies SHA-256 digests, and supports one-click upgrades.
+In Pilotlight Console (**Scripts → Script Market → Add Source**), paste your GitHub repository URL (`https://github.com/<owner>/<repo>`). Pilotlight automatically discovers `index.json` from the latest Release, verifies SHA-256 digests, and supports one-click upgrades.
 
 Upgrade the toolchain anytime with `npm update @pilotlight-dev/script-toolchain` (SDK types update automatically with the package).

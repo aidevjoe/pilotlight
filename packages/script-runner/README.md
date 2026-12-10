@@ -1,5 +1,7 @@
 # `@pilot/script-runner`
 
+**English** | [简体中文](README.zh-CN.md)
+
 Secure packaging, installation, capability gateway, and L2/L3 sandbox execution runtime for Pilotlight user scripts.
 
 ## Architecture

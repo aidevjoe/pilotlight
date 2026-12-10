@@ -1,5 +1,7 @@
 # Deployment & Security Operations
 
+**English** | [简体中文](deployment.zh-CN.md)
+
 This guide covers Docker Compose deployment on servers or NAS hosts, environment variables, HTTPS reverse proxies, authentication hardening, and backup/upgrade workflows.
 
 ## 1. Docker Compose Deployment

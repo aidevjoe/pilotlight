@@ -16,7 +16,7 @@ coverage/
 
 # Local AI / editor workspace directories
 .workbuddy/
-.agents/
+/.agents/
 
 # Device-side binary assets (fetched via `npm run assets:fetch` against assets/manifest.json)
 assets/android-agent.apk

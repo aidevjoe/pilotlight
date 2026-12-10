@@ -109,15 +109,44 @@ function checkForbiddenDocPatterns(issues) {
   }
 }
 
-function checkEnglishDocLinks(issues) {
-  // English-first public docs must never silently jump to Chinese-only docs (except explicit zh-CN switchers)
-  const englishDocCandidates = [
+// Personal/internal Chinese-only docs excluded from English-first bilingual pairing checks
+const CHINESE_ONLY_DOCS = new Set(["docs/ios-airplay-realtime-cast.md"]);
+
+function toZhDocPath(enPath) {
+  return enPath.replace(/\.md$/, ".zh-CN.md");
+}
+
+function getBilingualDocPairs() {
+  const enDocs = [
     path.join(pilotRoot, "README.md"),
+    path.join(pilotRoot, "CONTRIBUTING.md"),
+    path.join(pilotRoot, "SECURITY.md"),
+    path.join(pilotRoot, "CODE_OF_CONDUCT.md"),
+    path.join(pilotRoot, "packages/script-runner/README.md"),
+    path.join(pilotRoot, "packages/script-market/SECURITY.md"),
+    path.join(pilotRoot, "services/vision-ocr/README.md"),
     path.join(scriptsRepoRoot, "README.md"),
     path.join(scriptsRepoRoot, "template/README.md"),
-    ...walkFiles(path.join(pilotRoot, "docs"), (_, name) => name.endsWith(".md")),
-    ...walkFiles(path.join(scriptsRepoRoot, "docs"), (_, name) => name.endsWith(".md")),
-  ].filter((p) => fs.existsSync(p));
+    ...walkFiles(
+      path.join(pilotRoot, "docs"),
+      (_, name) => name.endsWith(".md") && !name.endsWith(".zh-CN.md"),
+    ),
+    ...walkFiles(
+      path.join(scriptsRepoRoot, "docs"),
+      (_, name) => name.endsWith(".md") && !name.endsWith(".zh-CN.md"),
+    ),
+  ].filter((p) => {
+    if (!fs.existsSync(p)) return false;
+    const rel = path.relative(pilotRoot, p).replaceAll(path.sep, "/");
+    return !CHINESE_ONLY_DOCS.has(rel);
+  });
+
+  return enDocs.map((enPath) => ({ enPath, zhPath: toZhDocPath(enPath) }));
+}
+
+function checkEnglishDocLinks(issues) {
+  // English-first public docs must never silently jump to Chinese-only docs (except explicit zh-CN switchers)
+  const englishDocCandidates = getBilingualDocPairs().map((pair) => pair.enPath);
 
   for (const file of englishDocCandidates) {
     const content = readText(file);
@@ -154,11 +183,62 @@ function checkEnglishDocLinks(issues) {
   }
 }
 
-function checkEnvVarSync(issues) {
-  const deploymentPath = path.join(pilotRoot, "docs/deployment.md");
-  if (fs.existsSync(deploymentPath)) {
-    const deploymentDoc = readText(deploymentPath);
+function checkChineseDocParityAndLinks(issues) {
+  const pairs = getBilingualDocPairs();
+  for (const { enPath, zhPath } of pairs) {
+    const relEn = path.relative(pilotRoot, enPath);
+    const relZh = path.relative(pilotRoot, zhPath);
+    if (!fs.existsSync(zhPath)) {
+      issues.push(`英文文档 ${relEn} 缺少对应的中文文档 ${relZh}`);
+      continue;
+    }
 
+    const enContent = readText(enPath);
+    const zhContent = readText(zhPath);
+    const enBase = path.basename(enPath);
+    const zhBase = path.basename(zhPath);
+
+    if (!enContent.includes(zhBase)) {
+      issues.push(`英文文档 ${relEn} 缺少指向中文版 ${zhBase} 的语言切换链接`);
+    }
+    if (!zhContent.includes(enBase)) {
+      issues.push(`中文文档 ${relZh} 缺少指向英文版 ${enBase} 的语言切换链接`);
+    }
+    if (countCjkChars(zhContent) < 30) {
+      issues.push(`中文文档 ${relZh} 中文字符过少（${countCjkChars(zhContent)} 字），疑似未翻译`);
+    }
+
+    for (const match of zhContent.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)) {
+      const label = match[1] ?? "";
+      const rawHref = (match[2] ?? "").trim();
+      if (!rawHref || /^(?:https?:|mailto:|#)/i.test(rawHref)) continue;
+      const cleanHref = rawHref.split("#")[0]?.split("?")[0] ?? "";
+      if (!cleanHref.endsWith(".md")) continue;
+
+      const resolved = path.resolve(path.dirname(zhPath), cleanHref);
+      if (!fs.existsSync(resolved)) {
+        issues.push(`${relZh} 包含无效相对链接: ${rawHref}`);
+        continue;
+      }
+
+      const isExplicitEnSwitcher = /English|\bEN\b/i.test(label);
+      if (isExplicitEnSwitcher || cleanHref.endsWith(".zh-CN.md")) continue;
+
+      const siblingZh = toZhDocPath(resolved);
+      if (fs.existsSync(siblingZh)) {
+        issues.push(
+          `中文文档 ${relZh} 链接到了英文文档 ${path.relative(pilotRoot, resolved)}（存在对应中文版 ${path.relative(pilotRoot, siblingZh)}，请改为中文链接）`,
+        );
+      }
+    }
+  }
+}
+
+function checkEnvVarSync(issues) {
+  const deploymentDocs = ["docs/deployment.md", "docs/deployment.zh-CN.md"]
+    .map((rel) => ({ rel, full: path.join(pilotRoot, rel) }))
+    .filter((item) => fs.existsSync(item.full));
+  if (deploymentDocs.length > 0) {
     const srcFiles = [
       ...walkFiles(path.join(pilotRoot, "apps"), (full, name) => {
         if (!name.endsWith(".ts") && !name.endsWith(".tsx")) return false;
@@ -187,12 +267,15 @@ function checkEnvVarSync(issues) {
       }
     }
 
-    for (const envName of [...envVars].sort()) {
-      if (INTERNAL_ENV_VARS.has(envName)) continue;
-      if (!deploymentDoc.includes(envName)) {
-        issues.push(
-          `docs/deployment.md 缺少环境变量说明 ${envName}（如属内部调优变量请加入 scripts/check-sync.mjs 的 INTERNAL_ENV_VARS）`,
-        );
+    for (const { rel, full } of deploymentDocs) {
+      const deploymentDoc = readText(full);
+      for (const envName of [...envVars].sort()) {
+        if (INTERNAL_ENV_VARS.has(envName)) continue;
+        if (!deploymentDoc.includes(envName)) {
+          issues.push(
+            `${rel} 缺少环境变量说明 ${envName}（如属内部调优变量请加入 scripts/check-sync.mjs 的 INTERNAL_ENV_VARS）`,
+          );
+        }
       }
     }
   }
@@ -239,7 +322,12 @@ function checkNodeVersionSync(issues) {
     }
   }
 
-  for (const rel of ["README.md", "README.zh-CN.md", "docs/getting-started.md"]) {
+  for (const rel of [
+    "README.md",
+    "README.zh-CN.md",
+    "docs/getting-started.md",
+    "docs/getting-started.zh-CN.md",
+  ]) {
     const full = path.join(pilotRoot, rel);
     if (!fs.existsSync(full)) continue;
     const content = readText(full);
@@ -253,7 +341,12 @@ function checkMarkdownTsExamples(issues) {
   const sdkDtsPath = path.join(scriptsRepoRoot, "sdk-types/index.d.ts");
   if (!fs.existsSync(sdkDtsPath)) return;
 
-  const docFiles = ["README.md", "README.zh-CN.md", "docs/script-development.md"];
+  const docFiles = [
+    "README.md",
+    "README.zh-CN.md",
+    "docs/script-development.md",
+    "docs/script-development.zh-CN.md",
+  ];
   const snippets = [];
   for (const rel of docFiles) {
     const full = path.join(pilotRoot, rel);
@@ -340,7 +433,7 @@ async function runSyncChecks() {
   const typesPath = path.join(pilotRoot, "packages/script-sdk/src/types.ts");
   const dtsSrcPath = path.join(pilotRoot, "packages/script-sdk/src/dts.ts");
   const webDocsPath = path.join(pilotRoot, "apps/web/src/components/scripts/ScriptApiDocs.tsx");
-  const scriptDevDocPath = path.join(pilotRoot, "docs/script-development.md");
+  const scriptDevDocPaths = ["docs/script-development.md", "docs/script-development.zh-CN.md"];
 
   const typesSrc = readText(typesPath);
   const dtsSrc = readText(dtsSrcPath);
@@ -357,11 +450,13 @@ async function runSyncChecks() {
       issues.push(`packages/script-sdk/src/dts.ts 缺少权限定义 "${perm}"`);
     }
   }
-  if (fs.existsSync(scriptDevDocPath)) {
-    const scriptDevDoc = readText(scriptDevDocPath);
+  for (const rel of scriptDevDocPaths) {
+    const full = path.join(pilotRoot, rel);
+    if (!fs.existsSync(full)) continue;
+    const scriptDevDoc = readText(full);
     for (const perm of permissions) {
       if (!scriptDevDoc.includes(perm)) {
-        issues.push(`docs/script-development.md 缺少权限说明 "${perm}"`);
+        issues.push(`${rel} 缺少权限说明 "${perm}"`);
       }
     }
   }
@@ -374,6 +469,7 @@ async function runSyncChecks() {
   if (fs.existsSync(scriptsRepoRoot)) {
     const validatePath = path.join(scriptsRepoRoot, "tools/validate-manifests.mjs");
     const manifestDocPath = path.join(scriptsRepoRoot, "docs/MANIFEST.md");
+    const manifestDocZhPath = path.join(scriptsRepoRoot, "docs/MANIFEST.zh-CN.md");
     const skillManifestPath = path.join(
       scriptsRepoRoot,
       ".agents/skills/pilotlight-script-dev/references/manifest-guide.md",
@@ -385,7 +481,21 @@ async function runSyncChecks() {
     const targetDtsPath = path.join(scriptsRepoRoot, "sdk-types/index.d.ts");
     const builtSdkPath = path.join(pilotRoot, "packages/script-sdk/dist/index.js");
 
-    for (const file of [validatePath, manifestDocPath, skillManifestPath]) {
+    const requiredSkillFiles = [
+      ".agents/skills/pilotlight-script-dev/SKILL.md",
+      ".agents/skills/pilotlight-script-dev/scripts/pilot-dev.mjs",
+      ".agents/skills/pilotlight-script-dev/references/manifest-guide.md",
+      ".agents/skills/pilotlight-script-dev/references/sdk-cheatsheet.md",
+      ".agents/skills/pilotlight-script-dev/references/patterns-and-pitfalls.md",
+    ];
+    for (const rel of requiredSkillFiles) {
+      const full = path.join(scriptsRepoRoot, rel);
+      if (!fs.existsSync(full)) {
+        issues.push(`tooling/${rel} 缺失（请确认未被 .gitignore 忽略且已纳入 Git 版本控制）`);
+      }
+    }
+
+    for (const file of [validatePath, manifestDocPath, manifestDocZhPath, skillManifestPath]) {
       if (!fs.existsSync(file)) continue;
       const content = readText(file);
       for (const perm of permissions) {
@@ -426,6 +536,7 @@ async function runSyncChecks() {
 
   checkForbiddenDocPatterns(issues);
   checkEnglishDocLinks(issues);
+  checkChineseDocParityAndLinks(issues);
   checkEnvVarSync(issues);
   checkNodeVersionSync(issues);
   checkMarkdownTsExamples(issues);

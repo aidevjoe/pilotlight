@@ -1,5 +1,7 @@
 # OCR Setup Guide
 
+**English** | [简体中文](ocr-setup.zh-CN.md)
+
 Pilotlight lets you configure OCR backends independently for **Android** and **iOS**, switching between **on-device OCR** and **HTTP OCR APIs** under **Settings → Text Recognition (OCR)**.
 
 ## 1. Backend Comparison

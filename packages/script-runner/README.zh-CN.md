@@ -1,0 +1,46 @@
+# `@pilot/script-runner`
+
+[English](README.md) | **简体中文**
+
+Pilotlight 用户脚本的安全打包、安装、能力门禁与 L2/L3 沙箱执行运行时。
+
+## 架构流程
+
+```
+[脚本 ZIP 包]
+   │
+   ▼  zip.ts（基于 node:zlib 的零依赖解析器：防 Zip-Slip、禁符号链接、<=100 文件、<=10MB）
+[ScriptInstaller] ──► esbuild 单文件 ESM 打包 + SHA-256 + 多版本/回滚追踪
+   │
+   ▼  L2SubprocessDriver（child_process.fork + Node 24 --permission）
+[worker.ts] ──IPC──► [CapabilityGateway] ──► [DeviceHandle / Store / Notify]
+```
+
+## 核心设计决策
+
+1. **零依赖 ZIP 解析器（`node:zlib`）**：
+   `src/zip.ts` 不引入第三方 ZIP 库，而是直接使用 Node 内置的 `node:zlib`（带 `maxOutputLength` 限制的 `inflateRawSync`）解析 Central Directory 与 Local File Headers，从源头减少供应链风险并强制保障安全不变量：
+   - 拒绝 `..`、反斜杠、绝对路径、盘符以及重复条目。
+   - 拒绝 Unix 符号链接属性（`0o120000`），并通过 `lstatSync` 防止宿主机符号链接逃逸。
+   - 限制文件数（`<= 100`）与解压后体积（`<= 10 MiB`），防范压缩炸弹。
+   - 强制校验 CRC32 与解压后字节数。
+
+2. **Node 24 `--permission` L2 沙箱（`L2SubprocessDriver`）**：
+   - 使用 `--permission`、`--allow-fs-read=<worker>`、`--allow-fs-read=<scriptDir>` 和 `--max-old-space-size=128` 启动 `dist/worker.js` 子进程。
+   - 禁止文件系统写入、`child_process`、`worker_threads`、原生插件、WASI 与调试器。
+   - 在传入 `--allow-fs-read` 前先执行 `fs.realpathSync`，确保 macOS `/var` -> `/private/var` 等符号链接临时目录在不放宽权限的前提下正常工作。
+   - 剥离宿主机环境变量，并在超时或取消时以 `SIGKILL` 强制终止子进程。
+
+3. **能力门禁（`CapabilityGateway`）**：
+   - 每次 IPC 调用均对照 `manifest.permissions` 校验（`device.shell` 需显式声明；`http.outbound` 托管 `ctx.http.fetch()` 并禁用未受控的 `globalThis.fetch`）。
+   - 执行速率限制与 `AbortSignal` 检查。
+   - 桥接至 `DeviceHandle`（测试内置 `FakeDeviceHandle`，服务端接入真实设备桥接）。
+
+4. **L3 隔离占位接口（`L3ContainerDriver`）**：
+   - 定义了 `IsolationDriver` 与 `L3ContainerConfig`，为后续面向不可信公开市场脚本的 gVisor / Kata / 无根 OCI 容器隔离预留扩展点。
+
+## 内置模板
+
+- `hello-device`：读取屏幕尺寸与当前前台包名。
+- `ocr-find-and-tap`：等待 OCR 文本出现并点击其中心点。
+- `scheduled-notify-check`：周期性扫描屏幕文本、在 KV 中记录运行次数并发送通知。
