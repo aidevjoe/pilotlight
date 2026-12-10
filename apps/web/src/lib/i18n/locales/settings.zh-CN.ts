@@ -49,7 +49,7 @@ export const settingsZhCN = {
   "settings.ocrTestNoCoords": "连接成功，但服务未返回坐标（只能做文本识别）",
   "settings.ocrTestFailed": "OCR 连接测试失败",
 
-  // 外观与体验
+  // 界面偏好
   "settings.general.cardTitle": "界面与执行体验",
   "settings.general.languageTitle": "界面语言",
   "settings.general.languageDesc": "切换控制台显示语言，默认跟随系统语言设置",
@@ -129,7 +129,7 @@ export const settingsZhCN = {
   "settings.casting.iosTip":
     "防息屏建议：iOS 无 ADB 常亮锁，跑长视频或长时间看屏建议在 iPhone「设置 → 显示与亮度 → 自动锁定」中调长锁屏时间；若自动息屏，平台也会自动检测并唤醒解锁。",
 
-  // 识别与模型 (OCR)
+  // 视觉识别 (OCR)
   "settings.ocr.cardTitle": "文字识别 (OCR)",
   "settings.ocr.defaultBackend": "默认后端",
   "settings.ocr.backendDevice": "端侧内置 OCR",
@@ -197,7 +197,7 @@ export const settingsZhCN = {
   "vision.model.iconEmbed.desc":
     "提取候选图标视觉向量，用于零样本语义匹配（如 close / back / play）及抗换色/抗缩放的参考图匹配。",
 
-  // 运行与数据
+  // 运行数据
   "settings.runtime.retentionCard": "历史数据保留",
   "settings.runtime.pruneNow": "立即清理过期记录",
   "settings.runtime.pruneDone": "已清理 {runs} 条历史记录与 {events} 条日志",
@@ -221,7 +221,7 @@ export const settingsZhCN = {
   "settings.runtime.maxCallsTotal": "单次运行总调用上限",
   "settings.runtime.maxLogEntries": "单次运行保留日志条数",
 
-  // 安全与组件
+  // 安全组件
   "settings.security.adminCard": "管理员登录安全",
   "settings.security.envDisabled": "已由环境变量关闭",
   "settings.security.adminEnabled": "已启用 · {username}",
@@ -312,7 +312,7 @@ export const settingsZhCN = {
   "settings.webhook.deleted": "已删除 Webhook「{name}」",
   "settings.webhook.deleteFailed": "删除失败",
 
-  // 关于与更新
+  // 关于
   "settings.about.projectCard": "项目信息",
   "settings.about.desc":
     "开源自托管的多设备（Android / iOS）自动化与沙盒脚本平台，支持实时投屏操控、视觉识别、脚本市场与定时调度。",

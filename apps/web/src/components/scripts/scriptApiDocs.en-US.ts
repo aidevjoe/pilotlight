@@ -399,7 +399,7 @@ if (closeBtn) {
       "ctx.screen.findIcon(query: BuiltinIconLabel | string | Uint8Array, options?: IconFindOptions) => Promise<IconMatchResult | null>\nctx.screen.findAllIcons(query?, options?) => Promise<IconMatchResult[]>\nctx.screen.waitIcon(query, options?) => Promise<IconMatchResult | null>",
     permission: "device.read",
     summary:
-      "Powered by host-local ONNX models (OmniParser icon detector + MobileCLIP open-vocabulary encoder). Detects common cross-app icons by semantic label (e.g. 'close', 'back', 'play', 'mute') or reference image without cropping templates. Download the models first under Settings → Recognition & Models.",
+      "Powered by host-local ONNX models (OmniParser icon detector + MobileCLIP open-vocabulary encoder). Detects common cross-app icons by semantic label (e.g. 'close', 'back', 'play', 'mute') or reference image without cropping templates. Download the models first under Settings → Vision & OCR.",
     params: [
       {
         name: "query",

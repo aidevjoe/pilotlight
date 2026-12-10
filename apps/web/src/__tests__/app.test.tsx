@@ -279,7 +279,7 @@ describe("@pilot/web console app", () => {
       settingsBtn?.click();
       await new Promise((r) => setTimeout(r, 30));
     });
-    expect(container.textContent).toContain("外观与体验");
+    expect(container.textContent).toContain("界面偏好");
     expect(container.textContent).toContain("后台调度");
 
     const castingSubTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
@@ -295,7 +295,7 @@ describe("@pilot/web console app", () => {
     expect(container.textContent).toContain("Swipt App");
 
     const recognitionSubTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
-      b.textContent?.includes("识别与模型"),
+      b.textContent?.includes("视觉识别"),
     ) as HTMLButtonElement | undefined;
     expect(recognitionSubTab).toBeDefined();
     await act(async () => {
@@ -310,7 +310,7 @@ describe("@pilot/web console app", () => {
     expect(container.textContent).not.toContain("OCR API 接入");
 
     const securitySubTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
-      b.textContent?.includes("安全与组件"),
+      b.textContent?.includes("安全组件"),
     ) as HTMLButtonElement | undefined;
     expect(securitySubTab).toBeDefined();
     await act(async () => {

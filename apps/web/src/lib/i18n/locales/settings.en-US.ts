@@ -243,7 +243,7 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.runtime.maxCallsTotal": "Max Total Calls / Run",
   "settings.runtime.maxLogEntries": "Max Persisted Logs / Run",
 
-  // Security & Assets
+  // Security
   "settings.security.adminCard": "Admin Login Security",
   "settings.security.envDisabled": "Disabled via env var",
   "settings.security.adminEnabled": "Enabled · {username}",
@@ -336,7 +336,7 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.webhook.deleted": 'Deleted webhook "{name}"',
   "settings.webhook.deleteFailed": "Delete failed",
 
-  // About & Updates
+  // About
   "settings.about.projectCard": "Project Info",
   "settings.about.desc":
     "Open-source, self-hosted multi-device (Android / iOS) automation and sandboxed script platform with live casting, vision/OCR, script market, and scheduling.",

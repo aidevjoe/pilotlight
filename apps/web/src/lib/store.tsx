@@ -256,7 +256,40 @@ const AUTO_OPEN_MONITOR_KEY = "pilot.autoOpenMonitor";
 const SHOW_SCRIPT_OVERLAY_KEY = "pilot.showScriptOverlay";
 const AUTO_CHECK_UPDATES_KEY = "pilot.autoCheckUpdates";
 const IGNORED_UPDATE_VERSION_KEY = "pilot.ignoredUpdateVersion";
+const UPDATE_INFO_CACHE_KEY = "pilot.updateInfoCache";
 const ACTIVE_DEVICE_KEY = "pilot.activeDeviceId";
+
+function resolveInitialUpdateInfo(): UpdateCheckPayload | null {
+  try {
+    const raw = localStorage.getItem(UPDATE_INFO_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<UpdateCheckPayload> | null;
+    if (
+      !parsed ||
+      typeof parsed !== "object" ||
+      typeof parsed.currentVersion !== "string" ||
+      typeof parsed.checkedAt !== "number" ||
+      typeof parsed.status !== "string"
+    ) {
+      return null;
+    }
+    return parsed as UpdateCheckPayload;
+  } catch {
+    return null;
+  }
+}
+
+function persistUpdateInfo(info: UpdateCheckPayload | null): void {
+  try {
+    if (info && info.status !== "offline" && info.status !== "error") {
+      localStorage.setItem(UPDATE_INFO_CACHE_KEY, JSON.stringify(info));
+    } else if (!info) {
+      localStorage.removeItem(UPDATE_INFO_CACHE_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
 
 function resolveBoolPreference(key: string, fallback: boolean): boolean {
   try {
@@ -409,7 +442,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       return "";
     }
   });
-  const [updateInfo, setUpdateInfo] = useState<UpdateCheckPayload | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckPayload | null>(resolveInitialUpdateInfo);
   const [updateChecking, setUpdateChecking] = useState(false);
   const [scriptUpdates, setScriptUpdates] = useState<Record<string, ScriptUpdateItem>>({});
   const [scriptUpdateChecking, setScriptUpdateChecking] = useState(false);
@@ -591,6 +624,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     try {
       const res = await api.checkForUpdates(force);
       setUpdateInfo(res);
+      persistUpdateInfo(res);
       return res;
     } catch {
       return null;
@@ -738,6 +772,13 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     try {
       const next = await api.getStatus();
       setStatus(next);
+      setUpdateInfo((prev) => {
+        if (prev && next.version && prev.currentVersion !== next.version) {
+          persistUpdateInfo(null);
+          return null;
+        }
+        return prev;
+      });
       setActiveInterventions(next.activeInterventions ?? []);
       setStatusError(null);
       // 运行中或排队中的任务集合发生变化时同步刷新设备租约列表，避免设备卡片滞后
