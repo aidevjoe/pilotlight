@@ -247,6 +247,7 @@ export interface SchedulePreviewItem {
   label: string;
   enabled: boolean;
   time: string;
+  times?: string[];
   jitter: ScheduleWindow["jitter"];
   perDevice: Array<{
     deviceId: string;
@@ -367,6 +368,25 @@ export const api = {
     ),
   screenshotUrl: (deviceId: string) =>
     `/api/devices/${encodeURIComponent(deviceId)}/screenshot?t=${Date.now()}`,
+  fetchScreenshotBlob: async (deviceId: string): Promise<{ blob: Blob; mime: string }> => {
+    const headers = new Headers();
+    const token = getStoredToken();
+    if (token) {
+      headers.set("Authorization", `Bearer ${token}`);
+    }
+    const res = await fetch(
+      `/api/devices/${encodeURIComponent(deviceId)}/screenshot?t=${Date.now()}`,
+      { credentials: "same-origin", headers },
+    );
+    if (res.status === 401 && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("pilot:unauthorized"));
+    }
+    if (!res.ok) {
+      throw new ApiError(res.status, `HTTP ${res.status}`);
+    }
+    const blob = await res.blob();
+    return { blob, mime: res.headers.get("content-type") || blob.type || "image/png" };
+  },
   holdScrcpy: (deviceId: string, ttlSeconds = 300) =>
     request(`/api/devices/${encodeURIComponent(deviceId)}/scrcpy/hold`, {
       method: "POST",
@@ -741,10 +761,13 @@ export const api = {
     }),
 
   // Market
-  listMarketSources: (opts?: { refresh?: boolean }) =>
-    request<{ items: MarketSourceItem[] }>(
-      `/api/market/sources${opts?.refresh ? "?refresh=1" : ""}`,
-    ),
+  listMarketSources: (opts?: { refresh?: boolean; probe?: boolean }) => {
+    const q = new URLSearchParams();
+    if (opts?.refresh) q.set("refresh", "1");
+    if (opts?.probe === false) q.set("probe", "0");
+    const qs = q.toString();
+    return request<{ items: MarketSourceItem[] }>(`/api/market/sources${qs ? `?${qs}` : ""}`);
+  },
   saveMarketSource: (src: {
     id: string;
     name: string;

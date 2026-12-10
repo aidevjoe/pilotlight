@@ -396,9 +396,6 @@ export function LiveLogViewer({
                   >
                     {formatTimeShort(evt.ts)}
                   </span>
-                  <span className="text-muted mono" style={{ flexShrink: 0, fontSize: 11 }}>
-                    #{evt.seq ?? "-"}
-                  </span>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
                       <Badge tone={lvlMeta.tone}>{lvlMeta.label}</Badge>

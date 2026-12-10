@@ -1,4 +1,5 @@
 import {
+  ArrowUpCircle,
   CalendarPlus,
   ChevronDown,
   ChevronRight,
@@ -10,6 +11,7 @@ import {
   Info,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   SlidersHorizontal,
   Square,
@@ -61,6 +63,7 @@ import { type Locale, type TranslateFn, useI18n } from "../lib/i18n/index.js";
 import { formatPlatform, formatTriggerMode } from "../lib/labels.js";
 import {
   type RunScope,
+  type ScriptUpdateItem,
   cancelQueueButtonLabel,
   findAllScriptQueuedRuns,
   findAllScriptRuns,
@@ -193,12 +196,18 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
     markRunsPending,
     clearRunsPending,
     stopScopeRuns,
+    scriptUpdates,
+    scriptUpdateChecking,
+    checkScriptUpdates,
+    clearScriptUpdate,
   } = useAppStore();
 
   const [scripts, setScripts] = useState<ScriptListItem[]>([]);
   const [templates, setTemplates] = useState<ScriptTemplateItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [expandedBundles, setExpandedBundles] = useState<Record<string, boolean>>({});
+  const [upgradingScriptId, setUpgradingScriptId] = useState<string | null>(null);
+  const [confirmUpgrade, setConfirmUpgrade] = useState<ScriptUpdateItem | null>(null);
 
   // 过滤与目标设备（支持多选并发执行）
   const [searchQuery, setSearchQuery] = useState("");
@@ -1194,6 +1203,42 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
     }
   };
 
+  const handleCheckScriptUpdates = async () => {
+    const found = await checkScriptUpdates(true);
+    const count = Object.keys(found).length;
+    if (count > 0) {
+      pushToast(t("scripts.toast.updatesFound", { count }), { tone: "info" });
+    } else {
+      pushToast(t("scripts.toast.updatesNone"), { tone: "success" });
+    }
+  };
+
+  const performScriptUpgrade = async (item: ScriptUpdateItem, confirmUnsafe: boolean) => {
+    if (upgradingScriptId) return;
+    setUpgradingScriptId(item.scriptId);
+    try {
+      await api.installMarketPackage({
+        packageId: item.scriptId,
+        version: item.latestVersion,
+        sourceId: item.sourceId,
+        confirmUnsafe,
+      });
+      clearScriptUpdate(item.scriptId);
+      await load();
+      pushToast(
+        t("scripts.toast.updateUpgraded", { name: item.name, version: item.latestVersion }),
+        { tone: "success" },
+      );
+    } catch (err) {
+      pushToast(t("scripts.toast.updateFailed"), {
+        tone: "danger",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setUpgradingScriptId(null);
+    }
+  };
+
   const downloadDts = async () => {
     try {
       const dts = await api.getSdkDts();
@@ -1226,6 +1271,15 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                   {patrolling ? t("scripts.batch.starting") : t("scripts.page.patrolNow")}
                 </Button>
               )}
+              <Button
+                disabled={scriptUpdateChecking}
+                onClick={() => void handleCheckScriptUpdates()}
+              >
+                <RefreshCw size={14} className={scriptUpdateChecking ? "pl-spin" : undefined} />{" "}
+                {scriptUpdateChecking
+                  ? t("scripts.page.checkingUpdates")
+                  : t("scripts.page.checkUpdates")}
+              </Button>
               <Button onClick={() => navigate("automation", "market")}>
                 <Store size={14} /> {t("scripts.page.market")}
               </Button>
@@ -1375,6 +1429,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                       const compatible =
                         effectiveDevices.length === 0 || compatibleDevices.length > 0;
                       const boundCount = sc.targetDevices?.length ?? 0;
+                      const pendingUpdate = scriptUpdates[sc.scriptId];
                       const hasCooldownMode =
                         sc.triggerMode === "cooldown" ||
                         sc.triggerMode === "hybrid" ||
@@ -1480,8 +1535,47 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                             </div>
 
                             <div className="pl-row" style={{ flexWrap: "wrap" }}>
+                              {pendingUpdate && (
+                                <Button
+                                  size="sm"
+                                  variant="primary"
+                                  disabled={upgradingScriptId !== null}
+                                  title={t("scripts.card.updateAvailableTitle", {
+                                    version: pendingUpdate.latestVersion,
+                                    source: pendingUpdate.sourceName,
+                                  })}
+                                  onClick={() => {
+                                    if (pendingUpdate.requiresConfirmation) {
+                                      setConfirmUpgrade(pendingUpdate);
+                                    } else {
+                                      void performScriptUpgrade(pendingUpdate, false);
+                                    }
+                                  }}
+                                >
+                                  <ArrowUpCircle size={12} />{" "}
+                                  {upgradingScriptId === sc.scriptId
+                                    ? t("scripts.card.updatingBtn")
+                                    : t("scripts.card.updateBtn", {
+                                        version: pendingUpdate.latestVersion,
+                                      })}
+                                </Button>
+                              )}
                               {!isSuite && (
                                 <>
+                                  {hasScriptParams(sc.params) && (
+                                    <Button
+                                      size="sm"
+                                      className="pl-quickrun-icon-btn"
+                                      disabled={!sc.enabled || !compatible}
+                                      title={t("scripts.card.adjustParamsTitle")}
+                                      aria-label={t("scripts.card.adjustParamsAria", {
+                                        name: sc.name,
+                                      })}
+                                      onClick={() => triggerScriptRun(sc, undefined, true)}
+                                    >
+                                      <SlidersHorizontal size={13} />
+                                    </Button>
+                                  )}
                                   {(() => {
                                     const st = runState({
                                       scriptId: sc.scriptId,
@@ -1531,19 +1625,6 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                                       </Button>
                                     );
                                   })()}
-                                  {hasScriptParams(sc.params) && (
-                                    <Button
-                                      size="sm"
-                                      disabled={!sc.enabled || !compatible}
-                                      title={t("scripts.card.adjustParamsTitle")}
-                                      aria-label={t("scripts.card.adjustParamsAria", {
-                                        name: sc.name,
-                                      })}
-                                      onClick={() => triggerScriptRun(sc, undefined, true)}
-                                    >
-                                      <SlidersHorizontal size={12} /> {t("scripts.card.paramsBtn")}
-                                    </Button>
-                                  )}
                                 </>
                               )}
                               {isSuite && (
@@ -1588,6 +1669,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                               <Button
                                 size="sm"
                                 variant="danger"
+                                iconOnly
                                 title={t("scripts.card.uninstallTitle")}
                                 aria-label={t("scripts.card.uninstallAria", { name: sc.name })}
                                 onClick={() => setConfirmDelete(sc)}
@@ -1681,40 +1763,49 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                                       {entry.description || t("scripts.card.noDescription")}
                                     </div>
                                     <div className="pl-entry-card-foot">
-                                      <div className="pl-row" style={{ fontSize: 12, gap: 6 }}>
-                                        <ToggleSwitch
-                                          checked={entry.enabled}
-                                          ariaLabel={
-                                            entry.enabled
-                                              ? t("scripts.card.disableEntryAria", {
-                                                  name: entry.name,
-                                                })
-                                              : t("scripts.card.enableEntryAria", {
-                                                  name: entry.name,
-                                                })
-                                          }
-                                          onChange={(next) =>
-                                            void api
-                                              .toggleScriptEntry(sc.scriptId, entry.id, next)
-                                              .then(() => load())
-                                              .catch((err) =>
-                                                pushToast(t("scripts.toast.toggleEntryFailed"), {
-                                                  tone: "danger",
-                                                  detail: String(err),
-                                                }),
-                                              )
-                                          }
-                                        />
-                                        <span className="muted">
-                                          {entry.enabled
-                                            ? t("scripts.card.entryEnabled")
-                                            : t("scripts.card.entryDisabled")}
-                                        </span>
-                                      </div>
+                                      <ToggleSwitch
+                                        checked={entry.enabled}
+                                        ariaLabel={
+                                          entry.enabled
+                                            ? t("scripts.card.disableEntryAria", {
+                                                name: entry.name,
+                                              })
+                                            : t("scripts.card.enableEntryAria", {
+                                                name: entry.name,
+                                              })
+                                        }
+                                        onChange={(next) =>
+                                          void api
+                                            .toggleScriptEntry(sc.scriptId, entry.id, next)
+                                            .then(() => load())
+                                            .catch((err) =>
+                                              pushToast(t("scripts.toast.toggleEntryFailed"), {
+                                                tone: "danger",
+                                                detail: String(err),
+                                              }),
+                                            )
+                                        }
+                                      />
                                       <div
                                         className="pl-row"
                                         style={{ gap: 6, flexShrink: 0, flexWrap: "nowrap" }}
                                       >
+                                        {hasScriptParams(entry.params ?? sc.params) && (
+                                          <Button
+                                            size="sm"
+                                            className="pl-quickrun-icon-btn"
+                                            disabled={
+                                              !sc.enabled || !entry.enabled || !entryCompatible
+                                            }
+                                            title={t("scripts.card.adjustParamsTitle")}
+                                            aria-label={t("scripts.card.adjustParamsAria", {
+                                              name: entry.name,
+                                            })}
+                                            onClick={() => triggerScriptRun(sc, entry, true)}
+                                          >
+                                            <SlidersHorizontal size={12} />
+                                          </Button>
+                                        )}
                                         {st.runningCount > 0 ? (
                                           <Button
                                             size="sm"
@@ -1752,22 +1843,6 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                                             onClick={() => triggerScriptRun(sc, entry)}
                                           >
                                             <Play size={11} /> {st.label}
-                                          </Button>
-                                        )}
-                                        {hasScriptParams(entry.params ?? sc.params) && (
-                                          <Button
-                                            size="sm"
-                                            disabled={
-                                              !sc.enabled || !entry.enabled || !entryCompatible
-                                            }
-                                            title={t("scripts.card.adjustParamsTitle")}
-                                            aria-label={t("scripts.card.adjustParamsAria", {
-                                              name: entry.name,
-                                            })}
-                                            onClick={() => triggerScriptRun(sc, entry, true)}
-                                          >
-                                            <SlidersHorizontal size={11} />{" "}
-                                            {t("scripts.card.paramsBtn")}
                                           </Button>
                                         )}
                                       </div>
@@ -2152,6 +2227,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                           <Button
                             size="sm"
                             variant="danger"
+                            iconOnly
                             aria-label={t("scripts.detail.deleteVersionAria", {
                               version: v.version,
                             })}
@@ -2297,6 +2373,33 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
             );
         }}
         onClose={() => setConfirmPruneVersions(null)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(confirmUpgrade)}
+        title={t("market.confirmSensitiveTitle", {
+          name: confirmUpgrade?.name ?? "",
+        })}
+        message={
+          confirmUpgrade
+            ? t("market.confirmSensitiveMsg", {
+                version: confirmUpgrade.latestVersion,
+                sourceName: confirmUpgrade.sourceName,
+                perms:
+                  confirmUpgrade.sensitivePermissions.join(", ") || t("market.highRiskFallback"),
+                author: confirmUpgrade.author ?? "-",
+              })
+            : ""
+        }
+        danger
+        confirmLabel={t("market.btnAuthorizeUpgrade")}
+        onConfirm={() => {
+          if (!confirmUpgrade) return;
+          const target = confirmUpgrade;
+          setConfirmUpgrade(null);
+          void performScriptUpgrade(target, true);
+        }}
+        onClose={() => setConfirmUpgrade(null)}
       />
 
       <ScriptEditorModal

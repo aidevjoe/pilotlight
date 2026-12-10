@@ -429,7 +429,7 @@ function WebhookSettingsCard() {
                     </Badge>
                     <Badge tone="neutral">{devLabel}</Badge>
                   </div>
-                  <div className="pl-row" style={{ gap: 6, flexShrink: 0 }}>
+                  <div className="pl-row" style={{ gap: 6, flexShrink: 0, flexWrap: "nowrap" }}>
                     <ToggleSwitch
                       ariaLabel={t("settings.webhook.toggleAria", { name: wh.name })}
                       checked={wh.enabled}
@@ -448,6 +448,7 @@ function WebhookSettingsCard() {
                     <Button
                       size="sm"
                       variant="ghost"
+                      iconOnly
                       disabled={rotatingWebhookId === wh.webhookId}
                       title={t("settings.webhook.rotateTitle")}
                       aria-label={t("settings.webhook.rotateAria", { name: wh.name })}
@@ -476,6 +477,7 @@ function WebhookSettingsCard() {
                     <Button
                       size="sm"
                       variant="danger"
+                      iconOnly
                       aria-label={t("settings.webhook.deleteAria", { name: wh.name })}
                       onClick={() => setConfirmDelete(wh)}
                     >
@@ -566,7 +568,6 @@ export function SettingsPage({
     navigate,
     registerBeforeNavigate,
     status,
-    setFloatingMonitorEnabled,
     autoOpenMonitor,
     setAutoOpenMonitor,
     showScriptOverlay,
@@ -609,6 +610,7 @@ export function SettingsPage({
   const [saving, setSaving] = useState(false);
   const [customQualitySelected, setCustomQualitySelected] = useState(false);
   const [pendingNav, setPendingNav] = useState<{ tab: NavTab; subTab: string | null } | null>(null);
+  const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
 
   // OCR API：请求头以 JSON 文本编辑，凭据只写不回显
   const [ocrHeadersText, setOcrHeadersText] = useState("{}");
@@ -684,7 +686,6 @@ export function SettingsPage({
     setCustomQualitySelected(false);
     setOcrHeadersText(savedHeadersText);
     setOcrSecrets({ apiKey: "", appCode: "", secretKey: "" });
-    setFloatingMonitorEnabled(savedConfig.console?.floatingMonitorEnabled ?? true);
     pushToast(t("settings.discarded"), { tone: "info" });
   };
 
@@ -756,7 +757,6 @@ export function SettingsPage({
       setOcrHeadersText(headersStr);
       setSavedHeadersText(headersStr);
       setOcrSecrets({ apiKey: "", appCode: "", secretKey: "" });
-      setFloatingMonitorEnabled(saved.console?.floatingMonitorEnabled ?? true);
       pushToast(t("settings.saved"), { tone: "success" });
     } catch (err) {
       pushToast(t("settings.saveFailed"), { tone: "danger", detail: String(err) });
@@ -903,7 +903,7 @@ export function SettingsPage({
     }
   };
 
-  const currentVersion = status?.version ?? updateInfo?.currentVersion ?? "0.1.0";
+  const currentVersion = status?.version ?? updateInfo?.currentVersion ?? "0.2.1";
   const repoUrl = updateInfo?.repoUrl ?? "https://github.com/aidevjoe/pilotlight";
   const releasesUrl = updateInfo?.releasesUrl ?? `${repoUrl}/releases`;
   const issuesUrl = updateInfo?.issuesUrl ?? `${repoUrl}/issues`;
@@ -962,7 +962,7 @@ export function SettingsPage({
               </div>
             </header>
 
-            {loading && section !== "about" ? (
+            {loading && section !== "about" && section !== "general" && section !== "security" ? (
               <Card>
                 <Skeleton rows={4} />
               </Card>
@@ -1030,29 +1030,10 @@ export function SettingsPage({
                         />
                       }
                     />
-                    {config && (
-                      <SettingRow
-                        title={t("settings.general.floatingMonitorTitle")}
-                        description={t("settings.general.floatingMonitorDesc")}
-                        control={
-                          <ToggleSwitch
-                            ariaLabel={t("settings.general.floatingMonitorAria")}
-                            checked={config.console?.floatingMonitorEnabled ?? true}
-                            onChange={(checked) => {
-                              setFloatingMonitorEnabled(checked);
-                              setConfig({
-                                ...config,
-                                console: { ...config.console, floatingMonitorEnabled: checked },
-                              });
-                            }}
-                          />
-                        }
-                      />
-                    )}
                   </div>
                 </Card>
 
-                {config && (
+                {config ? (
                   <Card title={t("settings.general.patrolCardTitle")}>
                     <div className="pl-setting-list">
                       <SettingRow
@@ -1073,7 +1054,11 @@ export function SettingsPage({
                       />
                     </div>
                   </Card>
-                )}
+                ) : loading ? (
+                  <Card title={t("settings.general.patrolCardTitle")}>
+                    <Skeleton rows={1} />
+                  </Card>
+                ) : null}
               </>
             ) : section === "casting" && config ? (
               <>
@@ -2088,7 +2073,7 @@ export function SettingsPage({
                   }
                   action={
                     authState.hasAdmin && authState.authenticated ? (
-                      <Button size="sm" onClick={() => void logout()}>
+                      <Button size="sm" onClick={() => setConfirmLogoutOpen(true)}>
                         <LogOut size={13} /> {t("nav.logout")}
                       </Button>
                     ) : undefined
@@ -2310,6 +2295,7 @@ export function SettingsPage({
                           <Button
                             size="sm"
                             variant="danger"
+                            iconOnly
                             aria-label={t("settings.security.deleteTokenAria", { name: tok.name })}
                             onClick={() => setConfirmDeleteToken(tok)}
                           >
@@ -2660,6 +2646,19 @@ export function SettingsPage({
           }
         }}
         onClose={() => setPendingNav(null)}
+      />
+
+      <ConfirmDialog
+        open={confirmLogoutOpen}
+        title={t("nav.logoutConfirmTitle")}
+        message={t("nav.logoutConfirmMsg")}
+        danger
+        confirmLabel={t("nav.logout")}
+        onConfirm={() => {
+          setConfirmLogoutOpen(false);
+          void logout();
+        }}
+        onClose={() => setConfirmLogoutOpen(false)}
       />
     </div>
   );

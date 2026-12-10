@@ -76,11 +76,18 @@ function SettingsWorkspace() {
     ? (subTab as (typeof validSections)[number])
     : "general";
   return (
-    <ErrorBoundary resetKey={`settings:${active}`}>
-      <Suspense fallback={<PageFallback />}>
-        <SettingsPage section={active} notificationsView={<NotificationsPage />} />
-      </Suspense>
-    </ErrorBoundary>
+    <Suspense fallback={<PageFallback />}>
+      <SettingsPage
+        section={active}
+        notificationsView={
+          <ErrorBoundary resetKey="settings:notifications">
+            <Suspense fallback={<PageFallback />}>
+              <NotificationsPage />
+            </Suspense>
+          </ErrorBoundary>
+        }
+      />
+    </Suspense>
   );
 }
 

@@ -65,9 +65,6 @@ export const settingsZhCN = {
   "settings.general.scriptOverlayTitle": "投屏画面显示脚本手势轨迹",
   "settings.general.scriptOverlayDesc":
     "脚本运行期间在投屏画面上实时叠加点击波纹、滑动轨迹与按键提示，与人工操作视觉区分",
-  "settings.general.floatingMonitorTitle": "右下角迷你进度浮窗",
-  "settings.general.floatingMonitorDesc": "在非设备工作台页面运行时，于右下角展示紧凑任务进度条",
-  "settings.general.floatingMonitorAria": "任务运行时在右下角显示迷你进度浮窗",
   "settings.general.patrolCardTitle": "后台调度",
   "settings.general.patrolTitle": "启用后台自动冷却复跑调度",
   "settings.general.patrolDesc": "按冷却模式脚本返回的下次执行时间自动唤醒设备执行，无需人工值守",

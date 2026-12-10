@@ -17,6 +17,7 @@ import type {
   UpdateCheckPayload,
 } from "./api/types.js";
 import { translate } from "./i18n/index.js";
+import { compareSemver } from "./semver.js";
 import { useSseLogStream } from "./sse.js";
 
 /** 运行态查询的作用域：脚本 + 入口 + 设备集合。 */
@@ -139,6 +140,18 @@ export interface ScheduleDraftHandoff {
   deviceIds?: string[];
 }
 
+export interface ScriptUpdateItem {
+  scriptId: string;
+  name: string;
+  currentVersion: string;
+  latestVersion: string;
+  sourceId: string;
+  sourceName: string;
+  requiresConfirmation: boolean;
+  sensitivePermissions: string[];
+  author?: string;
+}
+
 export interface AuthState {
   loaded: boolean;
   authRequired: boolean;
@@ -170,6 +183,7 @@ interface AppStoreValue {
   navigate: (nextTab: NavTab, nextSubTab?: string | null, opts?: { force?: boolean }) => void;
   registerBeforeNavigate: (guard: BeforeNavigateGuard | null) => void;
   theme: ThemePreference;
+  resolvedTheme: "dark" | "light";
   setTheme: (next: ThemePreference) => void;
   status: StatusPayload | null;
   statusError: string | null;
@@ -218,8 +232,6 @@ interface AppStoreValue {
   monitorRunId: string | null;
   openMonitor: (runId?: string) => void;
   closeMonitor: () => void;
-  floatingMonitorEnabled: boolean;
-  setFloatingMonitorEnabled: (next: boolean) => void;
   autoOpenMonitor: boolean;
   setAutoOpenMonitor: (next: boolean) => void;
   showScriptOverlay: boolean;
@@ -232,11 +244,14 @@ interface AppStoreValue {
   updateChecking: boolean;
   hasVisibleUpdate: boolean;
   checkForUpdates: (force?: boolean) => Promise<UpdateCheckPayload | null>;
+  scriptUpdates: Record<string, ScriptUpdateItem>;
+  scriptUpdateChecking: boolean;
+  checkScriptUpdates: (force?: boolean) => Promise<Record<string, ScriptUpdateItem>>;
+  clearScriptUpdate: (scriptId: string) => void;
 }
 
 const AppStoreContext = createContext<AppStoreValue | null>(null);
 
-const FLOATING_MONITOR_KEY = "pilot.floatingMonitor";
 const AUTO_OPEN_MONITOR_KEY = "pilot.autoOpenMonitor";
 const SHOW_SCRIPT_OVERLAY_KEY = "pilot.showScriptOverlay";
 const AUTO_CHECK_UPDATES_KEY = "pilot.autoCheckUpdates";
@@ -329,21 +344,30 @@ function buildLocationHash(tab: NavTab, subTab: string | null): string {
   return `#/${tab}`;
 }
 
-function applyThemeToDom(pref: ThemePreference): void {
-  if (typeof document === "undefined") return;
-  const dark =
-    pref === "dark" ||
-    (pref === "system" &&
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(prefers-color-scheme: dark)").matches);
-  document.documentElement.dataset.theme = dark ? "dark" : "light";
-  const themeMeta = document.querySelector('meta[name="theme-color"]');
-  themeMeta?.setAttribute("content", dark ? "#0f0d14" : "#f6f2ea");
+function resolveEffectiveTheme(pref: ThemePreference): "dark" | "light" {
+  if (pref === "dark" || pref === "light") return pref;
+  if (
+    typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-color-scheme: dark)").matches
+  ) {
+    return "dark";
+  }
+  return "light";
+}
+
+function applyThemeToDom(pref: ThemePreference): "dark" | "light" {
+  const effective = resolveEffectiveTheme(pref);
+  if (typeof document !== "undefined") {
+    document.documentElement.dataset.theme = effective;
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    themeMeta?.setAttribute("content", effective === "dark" ? "#0f0d14" : "#f6f2ea");
+  }
   try {
     localStorage.setItem("pilot.theme", pref);
   } catch {
     // ignore
   }
+  return effective;
 }
 
 export function AppStoreProvider({ children }: { children: ReactNode }) {
@@ -351,6 +375,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [tab, setTabState] = useState<NavTab>(initialRoute.tab);
   const [subTab, setSubTab] = useState<string | null>(initialRoute.subTab);
   const [theme, setThemeState] = useState<ThemePreference>(resolveInitialTheme);
+  const [resolvedTheme, setResolvedTheme] = useState<"dark" | "light">(() =>
+    resolveEffectiveTheme(resolveInitialTheme()),
+  );
   const [status, setStatus] = useState<StatusPayload | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [pendingRunKeys, setPendingRunKeys] = useState<Set<string>>(() => new Set());
@@ -366,9 +393,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [authPromptOpen, setAuthPromptOpen] = useState(false);
   const [monitorOpen, setMonitorOpen] = useState(false);
   const [monitorRunId, setMonitorRunId] = useState<string | null>(null);
-  const [floatingMonitorEnabled, setFloatingMonitorEnabledState] = useState<boolean>(() =>
-    resolveBoolPreference(FLOATING_MONITOR_KEY, true),
-  );
   const [autoOpenMonitor, setAutoOpenMonitorState] = useState<boolean>(() =>
     resolveBoolPreference(AUTO_OPEN_MONITOR_KEY, false),
   );
@@ -387,6 +411,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   });
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckPayload | null>(null);
   const [updateChecking, setUpdateChecking] = useState(false);
+  const [scriptUpdates, setScriptUpdates] = useState<Record<string, ScriptUpdateItem>>({});
+  const [scriptUpdateChecking, setScriptUpdateChecking] = useState(false);
   const autoUpdateCheckedRef = useRef(false);
   const beforeNavigateRef = useRef<BeforeNavigateGuard | null>(null);
 
@@ -516,16 +542,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const setTheme = useCallback((next: ThemePreference) => {
     setThemeState(next);
-    applyThemeToDom(next);
-  }, []);
-
-  const setFloatingMonitorEnabled = useCallback((next: boolean) => {
-    setFloatingMonitorEnabledState(next);
-    try {
-      localStorage.setItem(FLOATING_MONITOR_KEY, next ? "true" : "false");
-    } catch {
-      // ignore
-    }
+    setResolvedTheme(applyThemeToDom(next));
   }, []);
 
   const setAutoOpenMonitor = useCallback((next: boolean) => {
@@ -582,6 +599,61 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const clearScriptUpdate = useCallback((scriptId: string) => {
+    setScriptUpdates((prev) => {
+      if (!(scriptId in prev)) return prev;
+      const next = { ...prev };
+      delete next[scriptId];
+      return next;
+    });
+  }, []);
+
+  const checkScriptUpdates = useCallback(async (force = false) => {
+    setScriptUpdateChecking(true);
+    try {
+      const sourcesRes = await api.listMarketSources({ probe: false });
+      const enabledSources = (sourcesRes.items ?? []).filter((s) => s.enabled);
+      if (enabledSources.length === 0) {
+        setScriptUpdates({});
+        return {};
+      }
+      const [scriptsRes, marketRes] = await Promise.all([
+        api.listScripts(),
+        api.searchMarket({ refresh: force }),
+      ]);
+      const installedMap = new Map(
+        (scriptsRes.items ?? []).map((sc) => [sc.scriptId, sc] as const),
+      );
+      const updates: Record<string, ScriptUpdateItem> = {};
+      for (const hit of marketRes.items ?? []) {
+        const installed = installedMap.get(hit.entry.id);
+        if (!installed) continue;
+        if (compareSemver(hit.entry.version, installed.version) <= 0) continue;
+        const existing = updates[hit.entry.id];
+        if (existing && compareSemver(hit.entry.version, existing.latestVersion) <= 0) {
+          continue;
+        }
+        updates[hit.entry.id] = {
+          scriptId: hit.entry.id,
+          name: installed.name || hit.entry.name,
+          currentVersion: installed.version,
+          latestVersion: hit.entry.version,
+          sourceId: hit.sourceId,
+          sourceName: hit.sourceName,
+          requiresConfirmation: hit.audit.requiresConfirmation,
+          sensitivePermissions: hit.audit.sensitivePermissions,
+          author: hit.entry.author,
+        };
+      }
+      setScriptUpdates(updates);
+      return updates;
+    } catch {
+      return {};
+    } finally {
+      setScriptUpdateChecking(false);
+    }
+  }, []);
+
   const openMonitor = useCallback((runId?: string) => {
     if (runId) setMonitorRunId(runId);
     setMonitorOpen(true);
@@ -629,12 +701,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   );
 
   useEffect(() => {
-    applyThemeToDom(theme);
+    setResolvedTheme(applyThemeToDom(theme));
     if (theme !== "system" || typeof window === "undefined" || !window.matchMedia) {
       return;
     }
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = () => applyThemeToDom("system");
+    const onChange = () => setResolvedTheme(applyThemeToDom("system"));
     mq.addEventListener?.("change", onChange);
     return () => mq.removeEventListener?.("change", onChange);
   }, [theme]);
@@ -646,20 +718,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!canFetchProtected) return;
-    void api
-      .getConfig()
-      .then((cfg) => {
-        if (typeof cfg.console?.floatingMonitorEnabled === "boolean") {
-          setFloatingMonitorEnabled(cfg.console.floatingMonitorEnabled);
-        }
-      })
-      .catch(() => {
-        // 忽略初始化失败，沿用本地缓存/默认值
-      });
-  }, [canFetchProtected, setFloatingMonitorEnabled]);
-
-  useEffect(() => {
-    if (!canFetchProtected) return;
     void refreshDevices();
   }, [canFetchProtected, refreshDevices]);
 
@@ -668,9 +726,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     const timer = window.setTimeout(() => {
       autoUpdateCheckedRef.current = true;
       void checkForUpdates(false);
+      void checkScriptUpdates(false);
     }, 2500);
     return () => window.clearTimeout(timer);
-  }, [canFetchProtected, autoCheckUpdates, checkForUpdates]);
+  }, [canFetchProtected, autoCheckUpdates, checkForUpdates, checkScriptUpdates]);
 
   const lastRunSignatureRef = useRef<string>("");
   const sseRefreshTimerRef = useRef<number | null>(null);
@@ -909,6 +968,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         navigate,
         registerBeforeNavigate,
         theme,
+        resolvedTheme,
         setTheme,
         status,
         statusError,
@@ -946,8 +1006,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         monitorRunId,
         openMonitor,
         closeMonitor,
-        floatingMonitorEnabled,
-        setFloatingMonitorEnabled,
         autoOpenMonitor,
         setAutoOpenMonitor,
         showScriptOverlay,
@@ -964,6 +1022,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             updateInfo.latestVersion !== ignoredUpdateVersion,
         ),
         checkForUpdates,
+        scriptUpdates,
+        scriptUpdateChecking,
+        checkScriptUpdates,
+        clearScriptUpdate,
       }}
     >
       {children}

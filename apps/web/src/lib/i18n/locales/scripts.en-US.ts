@@ -156,7 +156,17 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.page.titleDev": "Script Dev & Templates",
   "scripts.page.subtitleDev":
     "Install official starter templates, debug scripts online, and browse the SDK reference",
+  "scripts.page.checkUpdates": "Check Updates",
+  "scripts.page.checkingUpdates": "Checking...",
   "scripts.page.patrolNow": "Patrol Now",
+  "scripts.card.updateBtn": "Update v{version}",
+  "scripts.card.updatingBtn": "Updating...",
+  "scripts.card.updateAvailableTitle":
+    "New version v{version} available from {source}, click to update",
+  "scripts.toast.updatesFound": "{count} script update(s) available",
+  "scripts.toast.updatesNone": "All scripts are up to date",
+  "scripts.toast.updateUpgraded": 'Updated "{name}" to v{version}',
+  "scripts.toast.updateFailed": "Failed to update script",
   "scripts.page.market": "Market",
   "scripts.page.uploadZip": "Upload ZIP",
   "scripts.page.newScript": "New Script",
@@ -417,7 +427,7 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
     "replaces the active version while preserving toggle states and keeping up to 3 versions for one-click rollback.",
   "scripts.docs.importGuideTitle": "How to Import External Script Packages",
   "scripts.docs.importZipStrong": "Local ZIP Upload: ",
-  "scripts.docs.importZip1": "Use Script Library → Upload ZIP to upload a",
+  "scripts.docs.importZip1": "Use Scripts → My Scripts → Upload ZIP to upload a",
   "scripts.docs.importZip2": "whose root contains",
   "scripts.docs.importZip3":
     "and the entry file; the server validates and bundles it with esbuild.",

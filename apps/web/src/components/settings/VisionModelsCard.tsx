@@ -110,7 +110,7 @@ export function VisionModelsCard({
         <div className="pl-row" style={{ gap: 8 }}>
           <select
             className="pl-select"
-            style={{ width: "auto", minWidth: 195 }}
+            style={{ width: "auto", minWidth: 0, maxWidth: "100%" }}
             value={mirror}
             onChange={(e) => setMirror(e.target.value as "hf-mirror" | "huggingface")}
           >
@@ -148,6 +148,7 @@ export function VisionModelsCard({
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "space-between",
+                  flexWrap: "wrap",
                   gap: 12,
                   padding: "12px 14px",
                   borderRadius: 10,
@@ -155,7 +156,7 @@ export function VisionModelsCard({
                   border: "1px solid var(--border-subtle)",
                 }}
               >
-                <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ minWidth: 0, flex: "1 1 220px" }}>
                   <div className="pl-row" style={{ gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
                     <strong style={{ fontSize: 13.5 }}>{getModelName(m)}</strong>
                     {m.downloading ? (

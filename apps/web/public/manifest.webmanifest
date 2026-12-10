@@ -19,5 +19,9 @@
       "purpose": "maskable"
     }
   ],
-  "shortcuts": [{ "name": "总览", "url": "/#/" }, { "name": "自动化", "url": "/#/automation" }]
+  "shortcuts": [
+    { "name": "概览", "url": "/#/" },
+    { "name": "设备控台", "url": "/#/devices" },
+    { "name": "脚本中心", "url": "/#/automation" }
+  ]
 }

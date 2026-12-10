@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { type ScriptListItem, api } from "../../lib/api/client.js";
 import type { DeviceTemplateMatchPayload, ScriptAssetItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
+import { AssetThumbPreview } from "../ui/AssetThumbPreview.js";
 import { Badge, Button } from "../ui/index.js";
 
 export interface TemplateCropCapture {
@@ -404,13 +405,19 @@ export function TemplatePickerPanel({
                 const imgUrl = `${api.getScriptAssetUrl(selectedScriptId, asset.path)}&v=${assetNonce}`;
                 return (
                   <div key={asset.path} className="pl-template-asset-item">
-                    <div className="pl-template-asset-thumb">
-                      {isImage ? (
-                        <img src={imgUrl} alt={asset.path} />
-                      ) : (
+                    {isImage ? (
+                      <AssetThumbPreview
+                        className="pl-template-asset-thumb"
+                        src={imgUrl}
+                        alt={asset.path}
+                        label={asset.path}
+                        sizeText={formatSize(asset.sizeBytes)}
+                      />
+                    ) : (
+                      <div className="pl-template-asset-thumb" style={{ cursor: "default" }}>
                         <ImageIcon size={14} className="muted" />
-                      )}
-                    </div>
+                      </div>
+                    )}
                     <div className="pl-template-asset-meta">
                       <span className="pl-template-asset-name mono" title={asset.path}>
                         {asset.path}

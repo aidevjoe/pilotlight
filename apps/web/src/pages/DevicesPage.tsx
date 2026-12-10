@@ -1,34 +1,44 @@
 import type { AppConfig, DevicePlatform, LogEvent } from "@pilot/contracts";
 import {
   Activity,
+  Camera,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  CircleDot,
   ClipboardCopy,
+  Compass,
+  Crop,
   Crosshair,
   Edit3,
   Eraser,
   HeartPulse,
-  History,
   LayoutGrid,
   Link2,
   Maximize2,
   Monitor,
+  Pause,
   Play,
   PlugZap,
   Plus,
   Radio,
   RefreshCw,
   Scan,
+  ScanSearch,
   Search,
   ShieldAlert,
   SlidersHorizontal,
   Sparkles,
   Square,
+  Terminal,
   Trash2,
+  Wrench,
   X,
   XCircle,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  type ConsoleToolboxState,
   DeviceScreenConsole,
   type DeviceScreenConsoleHandle,
 } from "../components/device/DeviceScreenConsole.js";
@@ -71,7 +81,7 @@ import type {
   ScannedDeviceItem,
   ScrcpyScreenSummary,
 } from "../lib/api/types.js";
-import { type TranslateFn, useI18n } from "../lib/i18n/index.js";
+import { useI18n } from "../lib/i18n/index.js";
 import { formatPlatform } from "../lib/labels.js";
 import {
   type RunScope,
@@ -88,27 +98,6 @@ function formatRunElapsed(startedAt: number, endAt: number): string {
   const min = Math.floor(sec / 60);
   const rem = sec % 60;
   return min > 0 ? `${min}m ${rem}s` : `${rem}s`;
-}
-
-function runStatusMeta(
-  status: RunSummaryItem["status"],
-  t: TranslateFn,
-): {
-  label: string;
-  tone: "neutral" | "success" | "warn" | "danger" | "info" | "amber";
-} {
-  switch (status) {
-    case "queued":
-      return { label: t("devices.runStatus.queued"), tone: "info" };
-    case "success":
-      return { label: t("devices.runStatus.success"), tone: "success" };
-    case "failed":
-      return { label: t("devices.runStatus.failed"), tone: "danger" };
-    case "stopped":
-      return { label: t("devices.runStatus.stopped"), tone: "warn" };
-    default:
-      return { label: t("devices.runStatus.running"), tone: "amber" };
-  }
 }
 
 export function DevicesPage() {
@@ -179,6 +168,7 @@ export function DevicesPage() {
   const [pairResult, setPairResult] = useState<DevicePairPayload | null>(null);
 
   const [streamStatus, setStreamStatus] = useState("");
+  const [streamPaused, setStreamPaused] = useState(false);
   const [ocrResult, setOcrResult] = useState("");
   const [screenSummary, setScreenSummary] = useState<ScrcpyScreenSummary | null>(null);
   const [iosPowerState, setIosPowerState] = useState<IosSwiptStatePayload | null>(null);
@@ -197,8 +187,65 @@ export function DevicesPage() {
   const [persistedDeviceLogs, setPersistedDeviceLogs] = useState<LogEvent[]>([]);
   const [logClearedAt, setLogClearedAt] = useState(0);
   const [logLevelFilter, setLogLevelFilter] = useState<LogLevelFilter>("standard");
+  const [logLevelMenuOpen, setLogLevelMenuOpen] = useState(false);
+  const logLevelMenuRef = useRef<HTMLDivElement | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [stoppingRun, setStoppingRun] = useState(false);
+  const [toolboxOpen, setToolboxOpen] = useState(false);
+  const [capturingScreenshot, setCapturingScreenshot] = useState(false);
+  const toolboxRef = useRef<HTMLDivElement | null>(null);
+  const [toolboxState, setToolboxState] = useState<ConsoleToolboxState>({
+    recording: false,
+    recorderOpen: false,
+    probeOpen: false,
+    xrayActive: false,
+    xrayLoading: false,
+    templatePickerOpen: false,
+    logcatOpen: false,
+  });
+  const hasActiveTool =
+    toolboxState.recording ||
+    toolboxState.recorderOpen ||
+    toolboxState.probeOpen ||
+    toolboxState.xrayActive ||
+    toolboxState.templatePickerOpen ||
+    toolboxState.logcatOpen ||
+    diagOpen;
+
+  useEffect(() => {
+    if (!toolboxOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (toolboxRef.current && !toolboxRef.current.contains(e.target as Node)) {
+        setToolboxOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setToolboxOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [toolboxOpen]);
+
+  useEffect(() => {
+    if (!logLevelMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (logLevelMenuRef.current && !logLevelMenuRef.current.contains(e.target as Node)) {
+        setLogLevelMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setLogLevelMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [logLevelMenuOpen]);
 
   const loadAux = useCallback(async () => {
     const [cfg, scRes] = await Promise.all([
@@ -253,6 +300,7 @@ export function DevicesPage() {
     if (!selectedDev?.deviceId) return;
     setScreenSummary(null);
     setIosPowerState(null);
+    setStreamPaused(false);
     setOcrResult("");
     setLogClearedAt(0);
     if (iosCastDisabled) {
@@ -1030,6 +1078,30 @@ export function DevicesPage() {
                           )}
                         </div>
                         <div className="pl-row" style={{ gap: 2 }}>
+                          {isSelected && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              title={
+                                streamPaused
+                                  ? t("devices.console.resumeTitle")
+                                  : t("devices.console.pauseTitle")
+                              }
+                              aria-label={
+                                streamPaused
+                                  ? t("devices.console.connectAria")
+                                  : t("devices.console.pauseAria")
+                              }
+                              style={{
+                                padding: "2px 6px",
+                                minHeight: 24,
+                                ...(streamPaused ? { color: "var(--accent-primary)" } : {}),
+                              }}
+                              onClick={() => screenConsoleRef.current?.togglePause()}
+                            >
+                              {streamPaused ? <Play size={12} /> : <Pause size={12} />}
+                            </Button>
+                          )}
                           <Button
                             size="sm"
                             variant="ghost"
@@ -1048,7 +1120,7 @@ export function DevicesPage() {
                             style={{
                               padding: "2px 6px",
                               minHeight: 24,
-                              color: "var(--danger, #dc2626)",
+                              color: "var(--status-danger)",
                             }}
                             onClick={() => setConfirmDelete(dev)}
                           >
@@ -1152,49 +1224,55 @@ export function DevicesPage() {
                                 )}
                               </div>
                               <div className="pl-row" style={{ gap: 4, flexShrink: 0 }}>
-                                {st.runningCount > 0 ? (
-                                  <Button
-                                    size="sm"
-                                    variant="danger"
-                                    className="pl-quickrun-action-btn"
-                                    disabled={stoppingKey === key}
-                                    onClick={() => void stopQuickRuns(key, st.runIds, item.name)}
-                                  >
-                                    <Square size={12} /> {st.stopLabel}
-                                  </Button>
-                                ) : st.queuedCount > 0 ? (
-                                  <Button
-                                    size="sm"
-                                    className="pl-quickrun-action-btn"
-                                    title={t("devices.quickRun.removeFromQueueTitle")}
-                                    disabled={stoppingKey === key}
-                                    onClick={() =>
-                                      void stopQuickRuns(key, st.queuedRunIds, item.name, true)
-                                    }
-                                  >
-                                    <X size={12} /> {st.cancelQueueLabel}
-                                  </Button>
-                                ) : (
-                                  <Button
-                                    size="sm"
-                                    variant="primary"
-                                    className="pl-quickrun-action-btn"
-                                    disabled={st.busy}
-                                    onClick={() => handleQuickRun(item)}
-                                  >
-                                    <Play size={12} /> {st.label}
-                                  </Button>
-                                )}
                                 {hasScriptParams(item.schema) && (
                                   <Button
                                     size="sm"
+                                    className="pl-quickrun-icon-btn"
                                     title={t("devices.quickRun.adjustParamsTitle")}
                                     aria-label={t("devices.quickRun.adjustParamsAria", {
                                       name: item.name,
                                     })}
                                     onClick={() => handleQuickRun(item, true)}
                                   >
-                                    <SlidersHorizontal size={12} />
+                                    <SlidersHorizontal size={13} />
+                                  </Button>
+                                )}
+                                {st.runningCount > 0 ? (
+                                  <Button
+                                    size="sm"
+                                    variant="danger"
+                                    className="pl-quickrun-icon-btn"
+                                    title={st.stopLabel}
+                                    aria-label={`${st.stopLabel} ${item.name}`}
+                                    disabled={stoppingKey === key}
+                                    onClick={() => void stopQuickRuns(key, st.runIds, item.name)}
+                                  >
+                                    <Square size={13} />
+                                  </Button>
+                                ) : st.queuedCount > 0 ? (
+                                  <Button
+                                    size="sm"
+                                    className="pl-quickrun-icon-btn"
+                                    title={t("devices.quickRun.removeFromQueueTitle")}
+                                    aria-label={`${st.cancelQueueLabel} ${item.name}`}
+                                    disabled={stoppingKey === key}
+                                    onClick={() =>
+                                      void stopQuickRuns(key, st.queuedRunIds, item.name, true)
+                                    }
+                                  >
+                                    <X size={13} />
+                                  </Button>
+                                ) : (
+                                  <Button
+                                    size="sm"
+                                    variant="primary"
+                                    className="pl-quickrun-icon-btn"
+                                    title={st.label}
+                                    aria-label={`${st.label} ${item.name}`}
+                                    disabled={st.busy}
+                                    onClick={() => handleQuickRun(item)}
+                                  >
+                                    <Play size={13} />
                                   </Button>
                                 )}
                               </div>
@@ -1257,27 +1335,219 @@ export function DevicesPage() {
                           : t("devices.stage.iosUnlocked")}
                       </Badge>
                     )}
-                    {isStreamConnected &&
-                      !(
-                        selectedDev.platform === "android" &&
-                        screenSummary &&
-                        screenSummary.screenOn !== null
-                      ) &&
-                      !(selectedDev.platform === "ios" && iosPowerState) && (
-                        <Badge tone="success">{resolvedStreamStatus}</Badge>
-                      )}
                   </div>
                   <div className="pl-stage-actions">
                     <div className="pl-stage-icon-group">
-                      <button
-                        type="button"
-                        className="pl-stage-icon-btn"
-                        title={t("devices.stage.toolsTitle")}
-                        aria-label={t("devices.console.toolsAria")}
-                        onClick={() => screenConsoleRef.current?.openTools()}
-                      >
-                        <Crosshair size={14} />
-                      </button>
+                      <div className="pl-toolbox-wrap" ref={toolboxRef}>
+                        <button
+                          type="button"
+                          className="pl-stage-icon-btn"
+                          data-active={toolboxOpen || hasActiveTool ? "true" : undefined}
+                          aria-haspopup="menu"
+                          aria-expanded={toolboxOpen}
+                          title={t("devices.toolbox.title")}
+                          aria-label={t("devices.toolbox.title")}
+                          onClick={() => setToolboxOpen((v) => !v)}
+                        >
+                          <Wrench size={14} />
+                          {hasActiveTool && <span className="pl-toolbox-dot" aria-hidden="true" />}
+                        </button>
+                        {toolboxOpen && (
+                          <div className="pl-toolbox-menu" role="menu">
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="pl-toolbox-item"
+                              onClick={() => {
+                                setToolboxOpen(false);
+                                screenConsoleRef.current?.openTools();
+                              }}
+                            >
+                              <Crosshair size={14} />
+                              <span>{t("devices.toolbox.inspect")}</span>
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="pl-toolbox-item"
+                              disabled={capturingScreenshot}
+                              onClick={() => {
+                                setToolboxOpen(false);
+                                if (capturingScreenshot) return;
+                                setCapturingScreenshot(true);
+                                void api
+                                  .fetchScreenshotBlob(selectedDev.deviceId)
+                                  .then(({ blob, mime }) => {
+                                    const ext = mime.includes("png") ? "png" : "jpg";
+                                    const safeId = selectedDev.deviceId.replace(
+                                      /[^a-zA-Z0-9._-]/g,
+                                      "_",
+                                    );
+                                    const stamp = new Date()
+                                      .toISOString()
+                                      .replace(/[:.]/g, "-")
+                                      .slice(0, 19);
+                                    const url = URL.createObjectURL(blob);
+                                    const a = document.createElement("a");
+                                    a.href = url;
+                                    a.download = `pilotlight-${safeId}-${stamp}.${ext}`;
+                                    a.click();
+                                    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                                    pushToast(t("devices.tools.savedFullToast"), {
+                                      tone: "success",
+                                      detail: a.download,
+                                    });
+                                  })
+                                  .catch((err) =>
+                                    pushToast(t("devices.toolbox.screenshotFailed"), {
+                                      tone: "danger",
+                                      detail: err instanceof Error ? err.message : String(err),
+                                    }),
+                                  )
+                                  .finally(() => setCapturingScreenshot(false));
+                              }}
+                            >
+                              <Camera size={14} />
+                              <span>{t("devices.toolbox.screenshot")}</span>
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="pl-toolbox-item"
+                              disabled={streamPaused}
+                              data-active={
+                                toolboxState.recording || toolboxState.recorderOpen
+                                  ? "true"
+                                  : undefined
+                              }
+                              onClick={() => {
+                                setToolboxOpen(false);
+                                screenConsoleRef.current?.toggleRecorder();
+                              }}
+                            >
+                              <CircleDot
+                                size={14}
+                                style={
+                                  toolboxState.recording
+                                    ? { color: "var(--status-danger, #ef4444)" }
+                                    : undefined
+                                }
+                              />
+                              <span>
+                                {toolboxState.recording
+                                  ? t("devices.toolbox.recordStop")
+                                  : t("devices.toolbox.record")}
+                              </span>
+                              {(toolboxState.recording || toolboxState.recorderOpen) && (
+                                <span className="pl-toolbox-item-badge">
+                                  {t("devices.toolbox.activeTag")}
+                                </span>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="pl-toolbox-item"
+                              disabled={streamPaused}
+                              data-active={toolboxState.probeOpen ? "true" : undefined}
+                              onClick={() => {
+                                setToolboxOpen(false);
+                                screenConsoleRef.current?.toggleProbe();
+                              }}
+                            >
+                              <Compass size={14} />
+                              <span>{t("devices.toolbox.probe")}</span>
+                              {toolboxState.probeOpen && (
+                                <span className="pl-toolbox-item-badge">
+                                  {t("devices.toolbox.activeTag")}
+                                </span>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="pl-toolbox-item"
+                              disabled={streamPaused || toolboxState.xrayLoading}
+                              data-active={toolboxState.xrayActive ? "true" : undefined}
+                              onClick={() => {
+                                setToolboxOpen(false);
+                                screenConsoleRef.current?.toggleXray();
+                              }}
+                            >
+                              <ScanSearch size={14} />
+                              <span>{t("devices.toolbox.xray")}</span>
+                              {toolboxState.xrayActive && (
+                                <span className="pl-toolbox-item-badge">
+                                  {t("devices.toolbox.activeTag")}
+                                </span>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="pl-toolbox-item"
+                              disabled={streamPaused}
+                              data-active={toolboxState.templatePickerOpen ? "true" : undefined}
+                              onClick={() => {
+                                setToolboxOpen(false);
+                                screenConsoleRef.current?.toggleTemplatePicker();
+                              }}
+                            >
+                              <Crop size={14} />
+                              <span>{t("devices.toolbox.template")}</span>
+                              {toolboxState.templatePickerOpen && (
+                                <span className="pl-toolbox-item-badge">
+                                  {t("devices.toolbox.activeTag")}
+                                </span>
+                              )}
+                            </button>
+                            {selectedDev.platform === "android" && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="pl-toolbox-item"
+                                disabled={streamPaused}
+                                data-active={toolboxState.logcatOpen ? "true" : undefined}
+                                onClick={() => {
+                                  setToolboxOpen(false);
+                                  screenConsoleRef.current?.toggleLogcat();
+                                }}
+                              >
+                                <Terminal size={14} />
+                                <span>{t("devices.toolbox.logcat")}</span>
+                                {toolboxState.logcatOpen && (
+                                  <span className="pl-toolbox-item-badge">
+                                    {t("devices.toolbox.activeTag")}
+                                  </span>
+                                )}
+                              </button>
+                            )}
+                            <div className="pl-toolbox-divider" aria-hidden="true" />
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="pl-toolbox-item"
+                              data-active={diagOpen ? "true" : undefined}
+                              onClick={() => {
+                                setToolboxOpen(false);
+                                setDiagOpen((v) => !v);
+                              }}
+                            >
+                              <HeartPulse size={14} />
+                              <span>
+                                {diagOpen
+                                  ? t("devices.stage.diagCollapse")
+                                  : t("devices.stage.diagLabel")}
+                              </span>
+                              {diagOpen && (
+                                <span className="pl-toolbox-item-badge">
+                                  {t("devices.toolbox.activeTag")}
+                                </span>
+                              )}
+                            </button>
+                          </div>
+                        )}
+                      </div>
                       <button
                         type="button"
                         className="pl-stage-icon-btn"
@@ -1286,27 +1556,6 @@ export function DevicesPage() {
                         onClick={() => screenConsoleRef.current?.enterFullscreen()}
                       >
                         <Maximize2 size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        className="pl-stage-icon-btn"
-                        data-active={diagOpen ? "true" : undefined}
-                        title={
-                          diagOpen
-                            ? t("devices.stage.diagCollapse")
-                            : t("devices.stage.diagExpandTitle")
-                        }
-                        aria-label={
-                          diagOpen ? t("devices.stage.diagCollapse") : t("devices.stage.diagLabel")
-                        }
-                        onClick={() => setDiagOpen((v) => !v)}
-                      >
-                        <HeartPulse size={14} />
-                        <span className="pl-sr-only">
-                          {diagOpen
-                            ? t("devices.stage.diagCollapse")
-                            : t("devices.stage.diagLabel")}
-                        </span>
                       </button>
                     </div>
                   </div>
@@ -1499,6 +1748,8 @@ export function DevicesPage() {
                   hasActiveRun={Boolean(deviceActiveRun)}
                   syncTargetIds={syncTargetIds}
                   onStatusChange={setStreamStatus}
+                  onPausedChange={setStreamPaused}
+                  onToolboxStateChange={setToolboxState}
                   onScreenSummaryChange={setScreenSummary}
                   onIosPowerChange={setIosPowerState}
                   onOcrTest={(id) => void runOcrTest(id)}
@@ -1520,70 +1771,61 @@ export function DevicesPage() {
                   <span className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
                     <Activity size={15} />
                     <span>{t("devices.logs.title")}</span>
-                    {deviceActiveRun ? (
-                      <Badge tone="amber">{t("devices.runStatus.running")}</Badge>
-                    ) : lastDeviceRun ? (
-                      <Badge tone={runStatusMeta(lastDeviceRun.status, t).tone}>
-                        {runStatusMeta(lastDeviceRun.status, t).label}
-                      </Badge>
-                    ) : (
-                      <Badge tone="neutral">{t("devices.logs.standby")}</Badge>
-                    )}
                   </span>
                 }
                 action={
-                  <div
-                    className="pl-row"
-                    style={{ flexWrap: "wrap", gap: 6, alignItems: "center" }}
-                  >
-                    <select
-                      className="pl-select"
-                      aria-label={t("devices.logs.levelFilterAria")}
-                      value={logLevelFilter}
-                      onChange={(e) => setLogLevelFilter(e.target.value as LogLevelFilter)}
-                      style={{
-                        width: "auto",
-                        minWidth: 112,
-                        height: 30,
-                        minHeight: 30,
-                        padding: "0 8px",
-                        fontSize: 12,
-                      }}
-                    >
-                      {LOG_LEVEL_FILTER_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {t(opt.labelKey)}
-                        </option>
-                      ))}
-                    </select>
-                    {deviceActiveRun && (
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        disabled={stoppingRun}
-                        onClick={() => {
-                          setStoppingRun(true);
-                          void api
-                            .stopRun(deviceActiveRun.runId)
-                            .then(() => {
-                              pushToast(t("devices.logs.stopSent"), { tone: "info" });
-                              return refreshStatus();
-                            })
-                            .catch((err) =>
-                              pushToast(t("devices.logs.stopFailed"), {
-                                tone: "danger",
-                                detail: String(err),
-                              }),
-                            )
-                            .finally(() => setStoppingRun(false));
-                        }}
+                  <div className="pl-stage-icon-group">
+                    <div className="pl-toolbox-wrap" ref={logLevelMenuRef}>
+                      <button
+                        type="button"
+                        className="pl-stage-icon-btn pl-stage-pill-select-btn"
+                        data-active={
+                          logLevelMenuOpen || logLevelFilter !== "standard" ? "true" : undefined
+                        }
+                        aria-haspopup="menu"
+                        aria-expanded={logLevelMenuOpen}
+                        aria-label={t("devices.logs.levelFilterAria")}
+                        title={t("devices.logs.levelFilterAria")}
+                        onClick={() => setLogLevelMenuOpen((v) => !v)}
                       >
-                        <Square size={12} />{" "}
-                        {stoppingRun ? t("common.stopping") : t("devices.logs.stopBtn")}
-                      </Button>
-                    )}
-                    <Button
-                      size="sm"
+                        <span>
+                          {t(
+                            LOG_LEVEL_FILTER_OPTIONS.find((o) => o.value === logLevelFilter)
+                              ?.labelKey ?? "logs.filter.standard",
+                          )}
+                        </span>
+                        <ChevronDown size={12} />
+                      </button>
+                      {logLevelMenuOpen && (
+                        <div className="pl-toolbox-menu" role="menu" style={{ minWidth: 140 }}>
+                          {LOG_LEVEL_FILTER_OPTIONS.map((opt) => {
+                            const active = opt.value === logLevelFilter;
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={active}
+                                className="pl-toolbox-item"
+                                data-active={active ? "true" : undefined}
+                                onClick={() => {
+                                  setLogLevelFilter(opt.value);
+                                  setLogLevelMenuOpen(false);
+                                }}
+                              >
+                                <span style={{ flex: 1 }}>{t(opt.labelKey)}</span>
+                                {active && <Check size={13} aria-hidden="true" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className="pl-stage-icon-btn"
+                      title={t("devices.logs.copyBtn")}
+                      aria-label={t("devices.logs.copyBtn")}
                       onClick={() => {
                         const text = deviceLogRows
                           .map(
@@ -1598,14 +1840,17 @@ export function DevicesPage() {
                           .catch(() => {});
                       }}
                     >
-                      <ClipboardCopy size={12} /> {t("devices.logs.copyBtn")}
-                    </Button>
-                    <Button size="sm" onClick={() => setLogClearedAt(Date.now())}>
-                      <Eraser size={12} /> {t("devices.logs.clearBtn")}
-                    </Button>
-                    <Button size="sm" onClick={() => navigate("history")}>
-                      <History size={12} /> {t("devices.logs.historyBtn")}
-                    </Button>
+                      <ClipboardCopy size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="pl-stage-icon-btn"
+                      title={t("devices.logs.clearBtn")}
+                      aria-label={t("devices.logs.clearBtn")}
+                      onClick={() => setLogClearedAt(Date.now())}
+                    >
+                      <Eraser size={14} />
+                    </button>
                   </div>
                 }
               >
@@ -1713,7 +1958,7 @@ export function DevicesPage() {
                     <div
                       style={{
                         fontSize: 12,
-                        color: "var(--warn, #d97706)",
+                        color: "var(--status-warn)",
                         marginTop: 4,
                       }}
                     >
@@ -1842,10 +2087,10 @@ export function DevicesPage() {
               borderRadius: 8,
               border:
                 probeResult.state === "online"
-                  ? "1px solid var(--success, #16a34a)"
+                  ? "1px solid var(--status-success)"
                   : probeResult.state === "unauthorized"
-                    ? "1px solid var(--warn, #d97706)"
-                    : "1px solid var(--danger, #dc2626)",
+                    ? "1px solid var(--status-warn)"
+                    : "1px solid var(--status-danger)",
               background: "var(--bg-elevated)",
               display: "flex",
               flexDirection: "column",
@@ -1856,11 +2101,11 @@ export function DevicesPage() {
             <div className="pl-between" style={{ gap: 8 }}>
               <div className="pl-row" style={{ gap: 6 }}>
                 {probeResult.state === "online" ? (
-                  <CheckCircle2 size={15} style={{ color: "var(--success, #16a34a)" }} />
+                  <CheckCircle2 size={15} style={{ color: "var(--status-success)" }} />
                 ) : probeResult.state === "unauthorized" ? (
-                  <ShieldAlert size={15} style={{ color: "var(--warn, #d97706)" }} />
+                  <ShieldAlert size={15} style={{ color: "var(--status-warn)" }} />
                 ) : (
-                  <XCircle size={15} style={{ color: "var(--danger, #dc2626)" }} />
+                  <XCircle size={15} style={{ color: "var(--status-danger)" }} />
                 )}
                 <strong>
                   {probeResult.state === "online"
@@ -1960,7 +2205,7 @@ export function DevicesPage() {
                   <div
                     style={{
                       fontSize: 12,
-                      color: pairResult.ok ? "var(--success, #16a34a)" : "var(--danger, #dc2626)",
+                      color: pairResult.ok ? "var(--status-success)" : "var(--status-danger)",
                     }}
                   >
                     {pairResult.message}

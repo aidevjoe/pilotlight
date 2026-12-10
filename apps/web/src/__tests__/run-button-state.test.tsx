@@ -147,7 +147,7 @@ describe("script run button reflects active runs", () => {
 
     const navBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
-    ).find((b) => b.textContent?.includes("自动化"));
+    ).find((b) => b.textContent?.includes("脚本中心"));
     await act(async () => {
       navBtn?.click();
       await new Promise((r) => setTimeout(r, 40));
@@ -263,7 +263,7 @@ describe("script run button reflects active runs", () => {
 
     const navBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
-    ).find((b) => b.textContent?.includes("自动化"));
+    ).find((b) => b.textContent?.includes("脚本中心"));
     await act(async () => {
       navBtn?.click();
       await new Promise((r) => setTimeout(r, 40));

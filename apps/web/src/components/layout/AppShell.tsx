@@ -16,7 +16,7 @@ import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { type StaticMessageKey, useI18n } from "../../lib/i18n/index.js";
 import { type NavTab, useAppStore } from "../../lib/store.js";
 import { RunMonitorDock } from "../monitor/RunMonitorDock.js";
-import { Button, CommandPalette, Modal, ToastHost } from "../ui/index.js";
+import { Button, CommandPalette, ConfirmDialog, Modal, ToastHost } from "../ui/index.js";
 
 interface NavItemDef {
   id: NavTab;
@@ -173,7 +173,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     tab,
     setTab,
     navigate,
-    theme,
+    resolvedTheme,
     setTheme,
     status,
     queuedRuns,
@@ -188,10 +188,12 @@ export function AppShell({ children }: { children: ReactNode }) {
     openMonitor,
     updateInfo,
     hasVisibleUpdate,
+    scriptUpdates,
   } = useAppStore();
   const [cmdOpen, setCmdOpen] = useState(false);
   const [tokenInput, setTokenInput] = useState("");
   const [isStandalone, setIsStandalone] = useState(false);
+  const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
 
   useEffect(() => {
     const standaloneNav = (window.navigator as Navigator & { standalone?: boolean }).standalone;
@@ -214,6 +216,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const primaryNav = NAV_ITEMS.filter((i) => !i.pinnedBottom);
   const pinnedNav = NAV_ITEMS.filter((i) => i.pinnedBottom);
   const mobilePrimary = NAV_ITEMS.filter((i) => i.mobilePrimary);
+  const hasScriptUpdates = Object.keys(scriptUpdates).length > 0;
   const activeRunCount = status?.activeRuns.length ?? 0;
   const queuedRunCount = queuedRuns.length;
   const runPillLabel =
@@ -270,6 +273,9 @@ export function AppShell({ children }: { children: ReactNode }) {
             >
               {item.icon}
               <span>{t(item.labelKey)}</span>
+              {item.id === "automation" && hasScriptUpdates && (
+                <span className="pl-update-dot" style={{ marginLeft: "auto" }} aria-hidden="true" />
+              )}
             </button>
           ))}
           <div className="pl-nav-divider" />
@@ -375,10 +381,10 @@ export function AppShell({ children }: { children: ReactNode }) {
               variant="ghost"
               className="pl-topbar-icon-btn"
               aria-label={t("nav.toggleThemeAria")}
-              title={theme === "dark" ? t("nav.switchToLight") : t("nav.switchToDark")}
-              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+              title={resolvedTheme === "dark" ? t("nav.switchToLight") : t("nav.switchToDark")}
+              onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
             >
-              {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
+              {resolvedTheme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
             </Button>
 
             {authState.hasAdmin && authState.authenticated && (
@@ -388,7 +394,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 className="pl-topbar-icon-btn"
                 aria-label={t("nav.logout")}
                 title={t("nav.logoutWithUser", { username: authState.username ?? "admin" })}
-                onClick={() => void logout()}
+                onClick={() => setConfirmLogoutOpen(true)}
               >
                 <LogOut size={15} />
               </Button>
@@ -410,7 +416,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           >
             <span className="pl-bottom-icon-wrap">
               {item.icon}
-              {item.id === "settings" && hasVisibleUpdate && (
+              {((item.id === "settings" && hasVisibleUpdate) ||
+                (item.id === "automation" && hasScriptUpdates)) && (
                 <span className="pl-update-dot pl-bottom-update-dot" aria-hidden="true" />
               )}
             </span>
@@ -444,6 +451,19 @@ export function AppShell({ children }: { children: ReactNode }) {
           onChange={(e) => setTokenInput(e.target.value)}
         />
       </Modal>
+
+      <ConfirmDialog
+        open={confirmLogoutOpen}
+        title={t("nav.logoutConfirmTitle")}
+        message={t("nav.logoutConfirmMsg")}
+        danger
+        confirmLabel={t("nav.logout")}
+        onConfirm={() => {
+          setConfirmLogoutOpen(false);
+          void logout();
+        }}
+        onClose={() => setConfirmLogoutOpen(false)}
+      />
 
       <RunMonitorDock />
       <ToastHost toasts={toasts} onDismiss={dismissToast} />

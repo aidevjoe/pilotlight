@@ -1,14 +1,5 @@
 import type { AppConfig, LogEvent } from "@pilot/contracts";
-import {
-  Activity,
-  ClipboardCopy,
-  History,
-  Maximize2,
-  Minimize2,
-  Smartphone,
-  Square,
-  X,
-} from "lucide-react";
+import { Activity, ClipboardCopy, History, Smartphone, Square, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../lib/api/client.js";
 import type {
@@ -129,13 +120,11 @@ export function RunMonitorDock() {
     liveLogs,
     clearLiveLogs,
     devices,
-    tab,
     navigate,
     monitorOpen,
     monitorRunId,
     openMonitor,
     closeMonitor,
-    floatingMonitorEnabled,
     pushToast,
     refreshStatus,
   } = useAppStore();
@@ -153,7 +142,6 @@ export function RunMonitorDock() {
   const [iosPowerState, setIosPowerState] = useState<IosSwiptStatePayload | null>(null);
   const [stoppingRunId, setStoppingRunId] = useState<string | null>(null);
   const [wasMonitorOpen, setWasMonitorOpen] = useState(false);
-  const [floatingCollapsed, setFloatingCollapsed] = useState(false);
 
   // 无运行中任务时关闭实时监视舱，同步清空日志与现场状态，避免下次运行其他脚本时闪现上次日志
   useEffect(() => {
@@ -286,15 +274,12 @@ export function RunMonitorDock() {
         : "poll";
   const iosAutoUnlock = appConfig?.iosCast?.autoUnlock !== false;
 
-  // 刷新计时器：当监视舱处于运行态或悬浮小窗展示时每秒更新耗时显示
+  // 刷新计时器：当监视舱处于运行态时每秒更新耗时显示
   useEffect(() => {
-    const activeVisible =
-      (monitorOpen && Boolean(selectedActiveRun)) ||
-      (floatingMonitorEnabled && tab !== "devices" && activeRuns.length > 0);
-    if (!activeVisible) return;
+    if (!monitorOpen || !selectedActiveRun) return;
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, [monitorOpen, selectedActiveRun, floatingMonitorEnabled, tab, activeRuns.length]);
+  }, [monitorOpen, selectedActiveRun]);
 
   // Esc 关闭监视舱，并在打开期间锁定背景滚动
   useEffect(() => {
@@ -386,123 +371,12 @@ export function RunMonitorDock() {
   }, [displayRun, pushToast, t]);
 
   const resolvedStreamStatus = streamStatus ?? t("monitor.statusConnecting");
-  const isStreamConnected =
-    resolvedStreamStatus === t("monitor.statusConnected") || resolvedStreamStatus === "已连接";
+  const isStreamConnected = resolvedStreamStatus === t("monitor.statusConnected");
+
+  if (!monitorOpen) return null;
 
   return (
     <>
-      {/* 右下角迷你悬浮监视器（设备工作台已直接展示画面和日志，自动隐藏避免重复） */}
-      {floatingMonitorEnabled && !monitorOpen && tab !== "devices" && activeRuns.length > 0 && (
-        <aside
-          className="pl-floating-monitor"
-          data-collapsed={floatingCollapsed ? "true" : undefined}
-          aria-label={t("monitor.floatingAria")}
-        >
-          {floatingCollapsed ? (
-            <>
-              <Activity size={14} className="text-amber" />
-              <strong style={{ fontSize: 12.5 }}>
-                {t("monitor.runningShort", { count: activeRuns.length })}
-                {queuedRuns.length > 0
-                  ? ` · ${t("monitor.queuedShort", { count: queuedRuns.length })}`
-                  : ""}
-              </strong>
-              <Button size="sm" variant="primary" onClick={() => openMonitor(activeRuns[0]?.runId)}>
-                <Maximize2 size={12} /> {t("monitor.liveMonitor")}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-label={t("monitor.expandFloatingAria")}
-                title={t("monitor.expandFloatingAria")}
-                onClick={() => setFloatingCollapsed(false)}
-              >
-                {t("common.expand")}
-              </Button>
-            </>
-          ) : (
-            <>
-              <div className="pl-between">
-                <div className="pl-row">
-                  <Activity size={15} className="text-amber" />
-                  <strong style={{ fontSize: 13 }}>
-                    {t("monitor.runningHeader", { count: activeRuns.length })}
-                    {queuedRuns.length > 0
-                      ? ` · ${t("monitor.queuedShort", { count: queuedRuns.length })}`
-                      : ""}
-                  </strong>
-                </div>
-                <div className="pl-row" style={{ gap: 4 }}>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={t("monitor.collapseFloatingAria")}
-                    title={t("monitor.collapseFloatingTitle")}
-                    onClick={() => setFloatingCollapsed(true)}
-                  >
-                    <Minimize2 size={13} />
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onClick={() => openMonitor(activeRuns[0]?.runId)}
-                  >
-                    <Maximize2 size={13} /> {t("monitor.liveMonitor")}
-                  </Button>
-                </div>
-              </div>
-              {activeRuns.slice(0, 2).map((run) => {
-                const devName =
-                  devices.find((d) => d.deviceId === run.deviceId)?.name ?? run.deviceId;
-                return (
-                  <div
-                    key={run.runId}
-                    style={{
-                      borderTop: "1px solid var(--border-subtle)",
-                      paddingTop: 6,
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      gap: 8,
-                    }}
-                  >
-                    <div style={{ minWidth: 0 }}>
-                      <div
-                        className="pl-row"
-                        style={{ fontSize: 12, fontWeight: 600, gap: 6, flexWrap: "nowrap" }}
-                      >
-                        <span
-                          style={{
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
-                          }}
-                        >
-                          {summarizeRunStep(run, t)}
-                        </span>
-                      </div>
-                      <div className="text-muted" style={{ fontSize: 11 }}>
-                        {devName} · {formatElapsed(run.startedAt, nowMs)}
-                        {run.dryRun ? ` · ${t("monitor.dryRunTag")}` : ""}
-                      </div>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      disabled={stoppingRunId === run.runId}
-                      onClick={() => void handleStopRun(run.runId)}
-                      aria-label={t("monitor.stopRunAria", { label: run.label })}
-                    >
-                      <Square size={11} />
-                    </Button>
-                  </div>
-                );
-              })}
-            </>
-          )}
-        </aside>
-      )}
-
       {/* 宽屏同屏联动实时监视舱 */}
       {monitorOpen && (
         <div className="pl-backdrop">

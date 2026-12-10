@@ -75,10 +75,6 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.general.scriptOverlayTitle": "Show script gesture overlay on screen",
   "settings.general.scriptOverlayDesc":
     "Overlay tap ripples, swipe trails, and key hints on the cast screen during script runs to distinguish from manual input",
-  "settings.general.floatingMonitorTitle": "Mini progress dock in bottom-right",
-  "settings.general.floatingMonitorDesc":
-    "Show a compact task progress bar in the bottom-right corner when running outside the Devices page",
-  "settings.general.floatingMonitorAria": "Show mini progress dock in bottom-right during runs",
   "settings.general.patrolCardTitle": "Background Scheduling",
   "settings.general.patrolTitle": "Enable background cooldown auto-patrol",
   "settings.general.patrolDesc":

@@ -5,10 +5,8 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  CircleDot,
   Compass,
   Copy,
-  Crop,
   Crosshair,
   Expand,
   ExternalLink,
@@ -19,14 +17,12 @@ import {
   Maximize2,
   Minimize2,
   Moon,
-  Pause,
   Play,
   Radio,
   RefreshCw,
   ScanSearch,
   ShieldAlert,
   Sun,
-  Terminal,
   Undo2,
   Unlock,
   Upload,
@@ -65,9 +61,25 @@ import { ScreenToolsModal } from "./ScreenToolsModal.js";
 import { type RecordedStep, ScriptRecorderPanel } from "./ScriptRecorderPanel.js";
 import { type TemplateCropCapture, TemplatePickerPanel } from "./TemplatePickerPanel.js";
 
+export interface ConsoleToolboxState {
+  recording: boolean;
+  recorderOpen: boolean;
+  probeOpen: boolean;
+  xrayActive: boolean;
+  xrayLoading: boolean;
+  templatePickerOpen: boolean;
+  logcatOpen: boolean;
+}
+
 export interface DeviceScreenConsoleHandle {
   openTools: () => void;
+  toggleRecorder: () => void;
+  toggleProbe: () => void;
+  toggleXray: () => void;
+  toggleTemplatePicker: () => void;
+  toggleLogcat: () => void;
   enterFullscreen: () => void;
+  togglePause: () => void;
 }
 
 export interface DeviceScreenConsoleProps {
@@ -86,6 +98,8 @@ export interface DeviceScreenConsoleProps {
   stageClassName?: string;
   maxHeight?: string | number;
   onStatusChange?: (status: string) => void;
+  onPausedChange?: (paused: boolean) => void;
+  onToolboxStateChange?: (state: ConsoleToolboxState) => void;
   onScreenSummaryChange?: (summary: ScrcpyScreenSummary | null) => void;
   onIosPowerChange?: (state: IosSwiptStatePayload | null) => void;
   onOcrTest?: (deviceId: string) => void;
@@ -147,7 +161,7 @@ function formatCountdown(ms: number): string {
 
 /**
  * 共享的设备实时投屏与操控台组件。
- * 同时承载「设备工作台」与「实时运行监视舱」，确保两者具备一致的触控交互、
+ * 同时承载「设备控台」与「实时运行监视舱」，确保两者具备一致的触控交互、
  * iOS/Android 单按钮锁屏状态切换、手操录制、人机协作接管、拖拽安装与前台探针能力。
  */
 const FULLSCREEN_STRETCH_STORAGE_KEY = "pilotlight.screen.fullscreenStretch";
@@ -176,6 +190,8 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       stageClassName,
       maxHeight,
       onStatusChange,
+      onPausedChange,
+      onToolboxStateChange,
       onScreenSummaryChange,
       onIosPowerChange,
       onOpenSettings,
@@ -258,9 +274,11 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
     const [logcatOpen, setLogcatOpen] = useState(false);
 
     const onStatusChangeRef = useRef(onStatusChange);
+    const onPausedChangeRef = useRef(onPausedChange);
     const onScreenSummaryChangeRef = useRef(onScreenSummaryChange);
     const onIosPowerChangeRef = useRef(onIosPowerChange);
     onStatusChangeRef.current = onStatusChange;
+    onPausedChangeRef.current = onPausedChange;
     onScreenSummaryChangeRef.current = onScreenSummaryChange;
     onIosPowerChangeRef.current = onIosPowerChange;
 
@@ -347,6 +365,10 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
         onStatusChangeRef.current?.(t("devices.console.iosCastOff"));
       }
     }, [deviceId, iosCastDisabled, t]);
+
+    useEffect(() => {
+      onPausedChangeRef.current?.(paused);
+    }, [paused]);
 
     useEffect(() => {
       if (paused || fullscreen) {
@@ -1026,15 +1048,49 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       });
     }, [clampAnchoredPos]);
 
+    useEffect(() => {
+      onToolboxStateChange?.({
+        recording,
+        recorderOpen,
+        probeOpen,
+        xrayActive: Boolean(xrayData),
+        xrayLoading,
+        templatePickerOpen,
+        logcatOpen,
+      });
+    }, [
+      onToolboxStateChange,
+      recording,
+      recorderOpen,
+      probeOpen,
+      xrayData,
+      xrayLoading,
+      templatePickerOpen,
+      logcatOpen,
+    ]);
+
     useImperativeHandle(
       ref,
       () => ({
         openTools: () => setToolsOpen(true),
+        toggleRecorder: () => handleToggleRecorder(),
+        toggleProbe: () => handleToggleProbe(),
+        toggleXray: () => handleToggleXray(),
+        toggleTemplatePicker: () => {
+          setTemplatePickerOpen((v) => {
+            const next = !v;
+            if (next) setXrayData(null);
+            else setTemplateMatchResult(null);
+            return next;
+          });
+        },
+        toggleLogcat: () => setLogcatOpen((v) => !v),
         enterFullscreen: () => {
           void enterFullscreen();
         },
+        togglePause: () => setPaused((v) => !v),
       }),
-      [enterFullscreen],
+      [enterFullscreen, handleToggleRecorder, handleToggleProbe, handleToggleXray],
     );
 
     if (iosCastDisabled) {
@@ -1074,7 +1130,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
           <div className="pl-human-banner" role="alert" aria-live="assertive">
             <div className="pl-human-banner-head">
               <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
-                <Hand size={15} style={{ color: "#f59e0b", flexShrink: 0 }} />
+                <Hand size={15} style={{ color: "var(--status-warn)", flexShrink: 0 }} />
                 <strong>
                   {deviceIntervention.title || t("devices.console.humanTitleFallback")}
                 </strong>
@@ -1515,87 +1571,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
               )}
             </span>
             <div className="pl-console-meta-actions">
-              {!paused && (
-                <>
-                  <button
-                    type="button"
-                    className="pl-console-mini-icon"
-                    data-active={recording || recorderOpen ? "true" : undefined}
-                    title={
-                      recording
-                        ? t("devices.console.recStopTitle")
-                        : t("devices.console.recStartTitle")
-                    }
-                    aria-label={
-                      recording
-                        ? t("devices.console.recStopAria")
-                        : t("devices.console.recStartAria")
-                    }
-                    onClick={handleToggleRecorder}
-                  >
-                    <CircleDot
-                      size={13}
-                      style={recording ? { color: "var(--status-danger, #ef4444)" } : undefined}
-                    />
-                  </button>
-                  <button
-                    type="button"
-                    className="pl-console-mini-icon"
-                    data-active={probeOpen ? "true" : undefined}
-                    title={t("devices.console.probeTitle")}
-                    aria-label={t("devices.console.probeAria")}
-                    onClick={handleToggleProbe}
-                  >
-                    <Compass size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    className="pl-console-mini-icon"
-                    data-active={xrayData ? "true" : undefined}
-                    disabled={xrayLoading}
-                    title={
-                      xrayData
-                        ? t("devices.console.xrayOffTitle")
-                        : t("devices.console.xrayOnTitle")
-                    }
-                    aria-label={
-                      xrayData ? t("devices.console.xrayOffAria") : t("devices.console.xrayOnAria")
-                    }
-                    onClick={handleToggleXray}
-                  >
-                    <ScanSearch size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    className="pl-console-mini-icon"
-                    data-active={templatePickerOpen ? "true" : undefined}
-                    title={t("devices.console.templateTitle")}
-                    aria-label={t("devices.console.templateAria")}
-                    onClick={() => {
-                      setTemplatePickerOpen((v) => {
-                        const next = !v;
-                        if (next) setXrayData(null);
-                        else setTemplateMatchResult(null);
-                        return next;
-                      });
-                    }}
-                  >
-                    <Crop size={13} />
-                  </button>
-                  {platform === "android" && (
-                    <button
-                      type="button"
-                      className="pl-console-mini-icon"
-                      data-active={logcatOpen ? "true" : undefined}
-                      title={t("devices.console.logcatTitle")}
-                      aria-label={t("devices.console.logcatAria")}
-                      onClick={() => setLogcatOpen((v) => !v)}
-                    >
-                      <Terminal size={13} />
-                    </button>
-                  )}
-                </>
-              )}
               <button
                 type="button"
                 className="pl-console-mini-toggle"
@@ -1639,29 +1614,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                     </button>
                   )}
                 </>
-              )}
-              {variant === "workbench" && (
-                <button
-                  type="button"
-                  className="pl-console-pause"
-                  title={
-                    paused ? t("devices.console.resumeTitle") : t("devices.console.pauseTitle")
-                  }
-                  aria-label={
-                    paused ? t("devices.console.connectAria") : t("devices.console.pauseAria")
-                  }
-                  onClick={() => setPaused((v) => !v)}
-                >
-                  {paused ? (
-                    <>
-                      <Play size={12} /> {t("devices.console.resumeBtn")}
-                    </>
-                  ) : (
-                    <>
-                      <Pause size={12} /> {t("devices.console.pauseBtn")}
-                    </>
-                  )}
-                </button>
               )}
             </div>
           </div>

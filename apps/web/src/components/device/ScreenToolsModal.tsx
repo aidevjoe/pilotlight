@@ -429,24 +429,8 @@ if (hit) {
   return (
     <dialog
       open
+      className="pl-screen-tools-dialog"
       aria-label={t("devices.tools.dialogAria")}
-      style={{
-        position: "fixed",
-        inset: 0,
-        width: "100vw",
-        height: "100vh",
-        maxWidth: "none",
-        maxHeight: "none",
-        margin: 0,
-        border: "none",
-        zIndex: 90,
-        background: "rgba(15, 23, 42, 0.62)",
-        backdropFilter: "blur(4px)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: 20,
-      }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -454,24 +438,10 @@ if (hit) {
         if (e.key === "Escape") onClose();
       }}
     >
-      <div
-        style={{
-          width: "min(1140px, 96vw)",
-          maxHeight: "92vh",
-          overflow: "auto",
-          borderRadius: 14,
-          background: "var(--bg-surface, #fff)",
-          border: "1px solid var(--border-subtle, #e2e8f0)",
-          boxShadow: "0 20px 50px rgba(0,0,0,0.28)",
-          padding: 18,
-          display: "flex",
-          flexDirection: "column",
-          gap: 12,
-        }}
-      >
+      <div className="pl-screen-tools-card">
         {/* 顶栏：双模式 Tab + 包名快捷复制 + 统一高度操作按钮 */}
-        <div className="pl-between" style={{ gap: 10 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <div className="pl-screen-tools-header">
+          <div className="pl-screen-tools-meta">
             <div className="pl-tabs" style={{ padding: 3 }}>
               <button
                 type="button"
@@ -522,7 +492,7 @@ if (hit) {
             {data?.packageName && (
               <button
                 type="button"
-                className="pl-chip mono"
+                className="pl-chip mono pl-screen-tools-pkg"
                 style={{ fontSize: 11.5, padding: "3px 8px", cursor: "pointer" }}
                 title={t("devices.tools.copyStartAppTitle")}
                 onClick={() =>
@@ -539,19 +509,10 @@ if (hit) {
             )}
           </div>
 
-          <div className="pl-row" style={{ gap: 6, flexWrap: "nowrap" }}>
+          <div className="pl-screen-tools-actions">
             {tab === "inspect" && (
               <select
-                className="pl-select"
-                style={{
-                  width: "auto",
-                  minWidth: 168,
-                  minHeight: 30,
-                  height: 30,
-                  padding: "0 10px",
-                  fontSize: 12,
-                  lineHeight: 1,
-                }}
+                className="pl-select pl-screen-tools-select"
                 value={source}
                 onChange={(e) => setSource(e.target.value as "auto" | "full" | "ocr" | "tree")}
               >
@@ -573,41 +534,25 @@ if (hit) {
               <RefreshCw size={12} />{" "}
               {loading ? t("devices.tools.capturing") : t("devices.tools.recapture")}
             </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={onClose}
-              aria-label={t("devices.tools.closeAria")}
-            >
-              <X size={14} />
-            </Button>
           </div>
+
+          <Button
+            size="sm"
+            variant="ghost"
+            className="pl-screen-tools-close"
+            onClick={onClose}
+            aria-label={t("devices.tools.closeAria")}
+          >
+            <X size={14} />
+          </Button>
         </div>
 
         {error && <div style={{ color: "var(--status-danger)", fontSize: 13 }}>{error}</div>}
 
         {tab === "inspect" ? (
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "minmax(260px, 1fr) minmax(350px, 430px)",
-              gap: 16,
-              alignItems: "start",
-            }}
-          >
+          <div className="pl-screen-tools-grid">
             {/* 左侧：截图 + 可点击节点叠加框 / 坐标滑动取点画布 */}
-            <div
-              style={{
-                background: "var(--bg-elevated, #f8fafc)",
-                borderRadius: 10,
-                padding: 12,
-                border: "1px solid var(--border-subtle, #e2e8f0)",
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-                gap: 8,
-              }}
-            >
+            <div className="pl-screen-tools-stage">
               <div
                 className="pl-between"
                 style={{ width: "100%", fontSize: 12, flexWrap: "wrap", gap: 6 }}
@@ -655,17 +600,11 @@ if (hit) {
                   {t("devices.tools.loadingInspect")}
                 </div>
               ) : imgSrc && data ? (
-                <div style={{ position: "relative", display: "inline-block", maxHeight: "68vh" }}>
+                <div className="pl-screen-tools-media-wrap">
                   <img
                     src={imgSrc}
                     alt={t("devices.tools.screenAlt")}
-                    style={{
-                      display: "block",
-                      maxHeight: "68vh",
-                      maxWidth: "100%",
-                      borderRadius: 6,
-                      userSelect: "none",
-                    }}
+                    className="pl-screen-tools-media"
                   />
                   <svg
                     ref={inspectSvgRef}
@@ -915,7 +854,7 @@ if (hit) {
             </div>
 
             {/* 右侧：节点/图标详情或坐标滑动代码生成器 */}
-            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <div className="pl-screen-tools-panel">
               {inspectMode === "coords" && data ? (
                 <div
                   style={{
@@ -1344,26 +1283,8 @@ if (hit) {
           </div>
         ) : (
           /* 图标切图模式（复用同一张已采集截图，零额外截屏耗时） */
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "minmax(260px, 1fr) minmax(320px, 400px)",
-              gap: 16,
-              alignItems: "start",
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                gap: 8,
-                alignItems: "center",
-                background: "var(--bg-elevated, #f8fafc)",
-                borderRadius: 10,
-                padding: 12,
-                border: "1px solid var(--border-subtle, #e2e8f0)",
-              }}
-            >
+          <div className="pl-screen-tools-grid pl-screen-tools-grid--crop">
+            <div className="pl-screen-tools-stage">
               <div className="muted" style={{ fontSize: 12, alignSelf: "flex-start" }}>
                 {t("devices.tools.cropGuide")}
               </div>
@@ -1374,13 +1295,7 @@ if (hit) {
               ) : imgEl ? (
                 <canvas
                   ref={stageCanvasRef}
-                  style={{
-                    maxHeight: "66vh",
-                    maxWidth: "100%",
-                    cursor: "crosshair",
-                    borderRadius: 6,
-                    touchAction: "none",
-                  }}
+                  className="pl-screen-tools-media pl-screen-tools-media--crop"
                   onPointerDown={(e) => {
                     const pt = mapPointer(e);
                     dragStartRef.current = pt;
@@ -1407,7 +1322,7 @@ if (hit) {
               )}
             </div>
 
-            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <div className="pl-screen-tools-panel" style={{ gap: 12 }}>
               <div
                 style={{
                   padding: 12,

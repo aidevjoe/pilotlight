@@ -22,6 +22,7 @@ import { useI18n } from "../../lib/i18n/index.js";
 import { formatPlatform } from "../../lib/labels.js";
 import { useAppStore } from "../../lib/store.js";
 import { DeviceScreenConsole } from "../device/DeviceScreenConsole.js";
+import { AssetThumbPreview } from "../ui/AssetThumbPreview.js";
 import { Badge, Button, ConfirmDialog, useDialogLayer } from "../ui/index.js";
 import type { CodeEditorHandle, CodeEditorLanguage } from "./CodeEditor.js";
 
@@ -765,11 +766,12 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                               title={`${asset.path} (${formatFileSize(asset.sizeBytes)})`}
                             >
                               {isImage && editingExisting && scriptId ? (
-                                <img
+                                <AssetThumbPreview
                                   className="pl-editor-asset-thumb"
                                   src={api.getScriptAssetUrl(scriptId, asset.path)}
                                   alt={asset.path}
-                                  loading="lazy"
+                                  label={asset.path}
+                                  sizeText={formatFileSize(asset.sizeBytes)}
                                 />
                               ) : (
                                 <ImageIcon size={13} style={{ flexShrink: 0 }} />

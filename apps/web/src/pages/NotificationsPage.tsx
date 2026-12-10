@@ -1,6 +1,6 @@
 import type { NotificationChannelConfig, NotificationDeliveryLog } from "@pilot/contracts";
-import { Edit3, Plus, Send, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { Copy, Edit3, Plus, Send, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Badge,
   Button,
@@ -11,6 +11,7 @@ import {
   Modal,
   PageHeader,
   Skeleton,
+  TimeInput,
   ToggleSwitch,
 } from "../components/ui/index.js";
 import { type NotificationRuleItem, api } from "../lib/api/client.js";
@@ -55,6 +56,8 @@ function formatDeliveryStatus(
 } {
   if (status === "sent") return { label: t("notify.delivery.sent"), tone: "success" };
   if (status === "failed") return { label: t("notify.delivery.failed"), tone: "danger" };
+  if (status === "deduped") return { label: t("notify.delivery.deduped"), tone: "neutral" };
+  if (status === "suppressed") return { label: t("notify.delivery.suppressed"), tone: "neutral" };
   if (status === "skipped") return { label: t("notify.delivery.skipped"), tone: "neutral" };
   return { label: status, tone: "neutral" };
 }
@@ -456,6 +459,8 @@ export function NotificationsPage() {
     }
   };
 
+  const channelMap = useMemo(() => new Map(channels.map((ch) => [ch.channelId, ch])), [channels]);
+
   const selectedEventSet = new Set(
     ruleEvents
       .split(",")
@@ -514,7 +519,7 @@ export function NotificationsPage() {
                           {summarizeChannelTarget(c, t)}
                         </div>
                       </div>
-                      <div className="pl-row" style={{ flexShrink: 0 }}>
+                      <div className="pl-row" style={{ flexShrink: 0, flexWrap: "nowrap" }}>
                         <ToggleSwitch
                           checked={c.enabled}
                           ariaLabel={
@@ -563,6 +568,7 @@ export function NotificationsPage() {
                         <Button
                           size="sm"
                           variant="danger"
+                          iconOnly
                           aria-label={t("notify.deleteChannelAria", { name: c.name })}
                           onClick={() => setConfirmDeleteChannel(c)}
                         >
@@ -629,7 +635,7 @@ export function NotificationsPage() {
                             : ""}
                         </div>
                       </div>
-                      <div className="pl-row" style={{ flexShrink: 0 }}>
+                      <div className="pl-row" style={{ flexShrink: 0, flexWrap: "nowrap" }}>
                         <ToggleSwitch
                           checked={r.enabled}
                           ariaLabel={
@@ -645,6 +651,7 @@ export function NotificationsPage() {
                         <Button
                           size="sm"
                           variant="danger"
+                          iconOnly
                           aria-label={t("notify.deleteRuleAria", { name: r.name })}
                           onClick={() => setConfirmDeleteRule(r)}
                         >
@@ -681,10 +688,21 @@ export function NotificationsPage() {
                   const sevLabel = sevMeta ? t(sevMeta.labelKey) : l.severity;
                   const sevTone = sevMeta ? sevMeta.tone : ("neutral" as const);
                   const st = formatDeliveryStatus(l.status, t);
+                  const ch = channelMap.get(l.channelId);
+                  const chTypeKey = ch ? CHANNEL_TYPE_LABEL_KEYS[ch.type] : undefined;
                   return (
                     <tr key={l.id}>
                       <td>{l.title}</td>
-                      <td className="mono">{l.channelId}</td>
+                      <td title={l.channelId}>
+                        {ch ? (
+                          <span className="pl-row" style={{ gap: 6, flexWrap: "nowrap" }}>
+                            <span>{ch.name}</span>
+                            <Badge tone="neutral">{chTypeKey ? t(chTypeKey) : ch.type}</Badge>
+                          </span>
+                        ) : (
+                          <span className="muted">{t("notify.deletedChannel")}</span>
+                        )}
+                      </td>
                       <td>
                         <Badge tone={sevTone}>{sevLabel}</Badge>
                       </td>
@@ -720,12 +738,11 @@ export function NotificationsPage() {
       >
         <div className="pl-grid pl-grid-2">
           <label className="pl-field">
-            <span className="pl-label">{t("notify.fieldChannelId")}</span>
+            <span className="pl-label">{t("notify.fieldDisplayName")}</span>
             <input
-              className="pl-input mono"
-              value={chId}
-              disabled={editingChannel}
-              onChange={(e) => setChId(e.target.value)}
+              className="pl-input"
+              value={chName}
+              onChange={(e) => setChName(e.target.value)}
             />
           </label>
           <label className="pl-field">
@@ -744,10 +761,6 @@ export function NotificationsPage() {
             </select>
           </label>
         </div>
-        <label className="pl-field">
-          <span className="pl-label">{t("notify.fieldDisplayName")}</span>
-          <input className="pl-input" value={chName} onChange={(e) => setChName(e.target.value)} />
-        </label>
         <div className="pl-between">
           <span style={{ fontSize: 13.5, fontWeight: 500 }}>{t("notify.fieldEnableChannel")}</span>
           <ToggleSwitch
@@ -910,6 +923,26 @@ export function NotificationsPage() {
             </label>
           </>
         )}
+        {editingChannel && (
+          <div className="pl-id-meta">
+            <span className="pl-id-meta-val mono">
+              <span>{t("schedules.internalIdLabel")}:</span>
+              <span>{chId}</span>
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              style={{ height: 24, minHeight: 24, padding: "0 8px", fontSize: 11.5 }}
+              onClick={() => {
+                void navigator.clipboard?.writeText(chId).then(() => {
+                  pushToast(t("schedules.copiedIdToast"), { tone: "info" });
+                });
+              }}
+            >
+              <Copy size={11} /> {t("schedules.copyIdBtn")}
+            </Button>
+          </div>
+        )}
       </Modal>
 
       <Modal
@@ -929,25 +962,14 @@ export function NotificationsPage() {
           </>
         }
       >
-        <div className="pl-grid pl-grid-2">
-          <label className="pl-field">
-            <span className="pl-label">{t("notify.fieldRuleId")}</span>
-            <input
-              className="pl-input mono"
-              value={ruleId}
-              disabled={editingRule}
-              onChange={(e) => setRuleId(e.target.value)}
-            />
-          </label>
-          <label className="pl-field">
-            <span className="pl-label">{t("notify.fieldRuleName")}</span>
-            <input
-              className="pl-input"
-              value={ruleName}
-              onChange={(e) => setRuleName(e.target.value)}
-            />
-          </label>
-        </div>
+        <label className="pl-field">
+          <span className="pl-label">{t("notify.fieldRuleName")}</span>
+          <input
+            className="pl-input"
+            value={ruleName}
+            onChange={(e) => setRuleName(e.target.value)}
+          />
+        </label>
         <div className="pl-between">
           <span style={{ fontSize: 13.5, fontWeight: 500 }}>{t("notify.fieldEnableRule")}</span>
           <ToggleSwitch
@@ -1005,24 +1027,26 @@ export function NotificationsPage() {
           </label>
         </div>
         <div className="pl-grid pl-grid-2">
-          <label className="pl-field">
+          <div className="pl-field">
             <span className="pl-label">{t("notify.fieldQuietStart")}</span>
-            <input
-              type="time"
-              className="pl-input mono"
+            <TimeInput
+              variant="field"
+              allowEmpty
+              ariaLabel={t("notify.fieldQuietStart")}
               value={quietStart}
-              onChange={(e) => setQuietStart(e.target.value)}
+              onChange={setQuietStart}
             />
-          </label>
-          <label className="pl-field">
+          </div>
+          <div className="pl-field">
             <span className="pl-label">{t("notify.fieldQuietEnd")}</span>
-            <input
-              type="time"
-              className="pl-input mono"
+            <TimeInput
+              variant="field"
+              allowEmpty
+              ariaLabel={t("notify.fieldQuietEnd")}
               value={quietEnd}
-              onChange={(e) => setQuietEnd(e.target.value)}
+              onChange={setQuietEnd}
             />
-          </label>
+          </div>
         </div>
         {channels.length > 0 && (
           <div className="pl-field">
@@ -1069,6 +1093,26 @@ export function NotificationsPage() {
                 </FilterChip>
               ))}
             </div>
+          </div>
+        )}
+        {editingRule && (
+          <div className="pl-id-meta">
+            <span className="pl-id-meta-val mono">
+              <span>{t("schedules.internalIdLabel")}:</span>
+              <span>{ruleId}</span>
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              style={{ height: 24, minHeight: 24, padding: "0 8px", fontSize: 11.5 }}
+              onClick={() => {
+                void navigator.clipboard?.writeText(ruleId).then(() => {
+                  pushToast(t("schedules.copiedIdToast"), { tone: "info" });
+                });
+              }}
+            >
+              <Copy size={11} /> {t("schedules.copyIdBtn")}
+            </Button>
           </div>
         )}
       </Modal>

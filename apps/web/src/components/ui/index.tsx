@@ -10,15 +10,18 @@ import {
 import { useI18n } from "../../lib/i18n/index.js";
 import type { ToastItem } from "../../lib/store.js";
 export { SortableChips, type SortableChipItem, type SortableChipsProps } from "./SortableChips.js";
+export { TimeInput, type TimeInputProps } from "./TimeInput.js";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: "default" | "primary" | "danger" | "ghost";
   size?: "md" | "sm";
+  iconOnly?: boolean;
 }
 
 export function Button({
   variant = "default",
   size = "md",
+  iconOnly = false,
   className = "",
   type = "button",
   ...props
@@ -33,6 +36,7 @@ export function Button({
           ? "pl-btn-ghost"
           : "",
     size === "sm" ? "pl-btn-sm" : "",
+    iconOnly ? "pl-btn-icon" : "",
     className,
   ]
     .filter(Boolean)
@@ -358,12 +362,14 @@ export function Modal({
   onClose,
   children,
   footer,
+  size = "md",
 }: {
   open: boolean;
   title: string;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
+  size?: "md" | "lg";
 }) {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -383,7 +389,7 @@ export function Modal({
         open
         tabIndex={-1}
         aria-modal="true"
-        className="pl-modal"
+        className={size === "lg" ? "pl-modal pl-modal-lg" : "pl-modal"}
         aria-label={title}
         style={{ position: "relative", margin: 0, color: "inherit", outline: "none" }}
       >

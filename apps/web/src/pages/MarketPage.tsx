@@ -1,4 +1,6 @@
 import {
+  ChevronDown,
+  Copy,
   Download,
   Edit3,
   ExternalLink,
@@ -28,6 +30,7 @@ import {
   api,
 } from "../lib/api/client.js";
 import { type StaticMessageKey, useI18n } from "../lib/i18n/index.js";
+import { compareSemver } from "../lib/semver.js";
 import { useAppStore } from "../lib/store.js";
 
 const RISK_LABEL_KEYS: Record<string, StaticMessageKey> = {
@@ -35,22 +38,6 @@ const RISK_LABEL_KEYS: Record<string, StaticMessageKey> = {
   medium: "market.risk.medium",
   high: "market.risk.high",
 };
-
-function compareSemver(a: string, b: string): number {
-  const pa = a
-    .split("-")[0]
-    ?.split(".")
-    .map((n) => Number.parseInt(n, 10) || 0) ?? [0];
-  const pb = b
-    .split("-")[0]
-    ?.split(".")
-    .map((n) => Number.parseInt(n, 10) || 0) ?? [0];
-  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
-    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (diff !== 0) return diff;
-  }
-  return a.localeCompare(b);
-}
 
 function safeExternalUrl(raw?: string): string | null {
   if (!raw) return null;
@@ -92,7 +79,7 @@ let marketPageCache: {
 
 export function MarketPage() {
   const { t } = useI18n();
-  const { pushToast, navigate } = useAppStore();
+  const { pushToast, navigate, clearScriptUpdate } = useAppStore();
   const [sources, setSources] = useState<MarketSourceItem[]>(() => marketPageCache?.sources ?? []);
   const [hits, setHits] = useState<MarketSearchHitItem[]>(() => marketPageCache?.hits ?? []);
   const [installedScripts, setInstalledScripts] = useState<ScriptListItem[]>(
@@ -100,7 +87,8 @@ export function MarketPage() {
   );
   const [query, setQuery] = useState("");
   const [maxRisk, setMaxRisk] = useState("");
-  const [loading, setLoading] = useState(() => marketPageCache === null);
+  const [sourcesLoading, setSourcesLoading] = useState(() => marketPageCache === null);
+  const [hitsLoading, setHitsLoading] = useState(() => marketPageCache === null);
   const [refreshing, setRefreshing] = useState(false);
   const [installingKey, setInstallingKey] = useState<string | null>(null);
   const [busySourceId, setBusySourceId] = useState<string | null>(null);
@@ -116,6 +104,16 @@ export function MarketPage() {
   const [confirmOverwriteHit, setConfirmOverwriteHit] = useState<MarketSearchHitItem | null>(null);
   const [confirmSensitiveHit, setConfirmSensitiveHit] = useState<MarketSearchHitItem | null>(null);
   const [confirmDeleteSource, setConfirmDeleteSource] = useState<MarketSourceItem | null>(null);
+  const [expandedPkgKeys, setExpandedPkgKeys] = useState<Set<string>>(() => new Set());
+
+  const togglePkgDetails = (key: string) => {
+    setExpandedPkgKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
 
   const load = useCallback(
     async (opts?: { forceRefresh?: boolean }) => {
@@ -123,24 +121,59 @@ export function MarketPage() {
       if (forceRefresh) {
         setRefreshing(true);
       }
+
+      const fastSourcesPromise = !forceRefresh
+        ? api
+            .listMarketSources({ probe: false })
+            .then((sRes) => {
+              setSources((prev) => {
+                if (prev.length === 0) return sRes.items;
+                const prevById = new Map(prev.map((item) => [item.id, item]));
+                return sRes.items.map((item) => {
+                  const existing = prevById.get(item.id);
+                  return item.status === undefined && existing?.status
+                    ? {
+                        ...item,
+                        status: existing.status,
+                        packageCount: existing.packageCount,
+                        error: existing.error,
+                      }
+                    : item;
+                });
+              });
+              setSourcesLoading(false);
+            })
+            .catch(() => {
+              setSourcesLoading(false);
+            })
+        : Promise.resolve();
+
       try {
-        const [sRes, hRes, scRes] = await Promise.all([
-          api.listMarketSources({ refresh: forceRefresh }),
+        const [hRes, scRes] = await Promise.all([
           api.searchMarket({ refresh: forceRefresh }),
           api.listScripts(),
         ]);
+        setHits(hRes.items);
+        setInstalledScripts(scRes.items);
+        setHitsLoading(false);
+        const probedSources = await api.listMarketSources();
+        setSources(probedSources.items);
+        setSourcesLoading(false);
         marketPageCache = {
-          sources: sRes.items,
+          sources: probedSources.items,
           hits: hRes.items,
           installedScripts: scRes.items,
         };
-        setSources(sRes.items);
-        setHits(hRes.items);
-        setInstalledScripts(scRes.items);
       } catch (err) {
         pushToast(t("market.loadFailed"), { tone: "danger", detail: String(err) });
+        setHitsLoading(false);
+        api
+          .listMarketSources()
+          .then((probed) => setSources(probed.items))
+          .catch(() => undefined)
+          .finally(() => setSourcesLoading(false));
       } finally {
-        setLoading(false);
+        await fastSourcesPromise;
         if (forceRefresh) {
           setRefreshing(false);
         }
@@ -221,21 +254,15 @@ export function MarketPage() {
     }
     setSavingSource(true);
     try {
-      const res = await api.saveMarketSource({
+      await api.saveMarketSource({
         id: cleanId,
         name: srcName.trim() || cleanId,
         kind: srcKind,
         location: cleanLoc,
         enabled: srcEnabled,
       });
-      const autoDetail = res.autoResolvedDist
-        ? t("market.autoResolvedDist", { location: res.item.location })
-        : res.autoResolvedUrl
-          ? t("market.autoResolvedUrl", { location: res.item.location })
-          : undefined;
       pushToast(editingSource ? t("market.sourceUpdated") : t("market.sourceAdded"), {
         tone: "success",
-        ...(autoDetail ? { detail: autoDetail } : {}),
       });
       setSrcModal(false);
       await load();
@@ -279,6 +306,7 @@ export function MarketPage() {
         sourceId: hit.sourceId,
         confirmUnsafe,
       });
+      clearScriptUpdate(hit.entry.id);
       if (res.upgraded && res.previousVersion) {
         pushToast(t("market.upgradedToast", { name: hit.entry.name, version: hit.entry.version }), {
           tone: "success",
@@ -308,7 +336,9 @@ export function MarketPage() {
       />
 
       <Card title={t("market.sourcesCardTitle")}>
-        {sources.length === 0 ? (
+        {sourcesLoading && sources.length === 0 ? (
+          <Skeleton rows={2} />
+        ) : sources.length === 0 ? (
           <EmptyState
             title={t("market.sourcesEmptyTitle")}
             detail={t("market.sourcesEmptyDetail")}
@@ -316,19 +346,9 @@ export function MarketPage() {
         ) : (
           <div className="pl-grid pl-grid-2">
             {sources.map((s) => (
-              <div
-                key={s.id}
-                className="pl-between"
-                style={{
-                  padding: "10px 12px",
-                  borderRadius: 8,
-                  background: "var(--bg-elevated)",
-                  border: "1px solid var(--border-subtle)",
-                  gap: 10,
-                }}
-              >
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+              <div key={s.id} className="pl-source-card">
+                <div className="pl-source-card-body">
+                  <div className="pl-row" style={{ gap: 6, flexWrap: "wrap", minWidth: 0 }}>
                     <strong>{s.name}</strong>
                     <Badge tone="amber">
                       {s.kind === "local" ? t("market.kindLocal") : t("market.kindHttp")}
@@ -346,7 +366,7 @@ export function MarketPage() {
                   </div>
                   <div
                     className="muted mono truncate"
-                    style={{ fontSize: 12, marginTop: 2 }}
+                    style={{ fontSize: 12, minWidth: 0 }}
                     title={
                       s.status === "error" && s.error ? `${s.location} (${s.error})` : s.location
                     }
@@ -354,7 +374,7 @@ export function MarketPage() {
                     {s.location}
                   </div>
                 </div>
-                <div className="pl-row" style={{ flexShrink: 0 }}>
+                <div className="pl-source-card-foot">
                   <ToggleSwitch
                     checked={s.enabled}
                     disabled={busySourceId === s.id}
@@ -365,22 +385,26 @@ export function MarketPage() {
                     }
                     onChange={(next) => void toggleSourceEnabled(s, next)}
                   />
-                  <Button
-                    size="sm"
-                    disabled={busySourceId === s.id}
-                    onClick={() => openEditSource(s)}
-                  >
-                    <Edit3 size={12} /> {t("common.edit")}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    disabled={busySourceId === s.id}
-                    aria-label={t("market.deleteSourceAria", { name: s.name })}
-                    onClick={() => setConfirmDeleteSource(s)}
-                  >
-                    <Trash2 size={12} />
-                  </Button>
+                  <div className="pl-source-card-actions">
+                    <Button
+                      size="sm"
+                      disabled={busySourceId === s.id}
+                      onClick={() => openEditSource(s)}
+                    >
+                      <Edit3 size={13} /> {t("common.edit")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      iconOnly
+                      disabled={busySourceId === s.id}
+                      aria-label={t("market.deleteSourceAria", { name: s.name })}
+                      title={t("market.deleteSourceAria", { name: s.name })}
+                      onClick={() => setConfirmDeleteSource(s)}
+                    >
+                      <Trash2 size={13} />
+                    </Button>
+                  </div>
                 </div>
               </div>
             ))}
@@ -391,41 +415,18 @@ export function MarketPage() {
       <Card
         title={t("market.searchCardTitle")}
         action={
-          <div className="pl-row" style={{ gap: 8, alignItems: "center" }}>
-            <div style={{ position: "relative", width: 210 }}>
-              <Search
-                size={14}
-                className="muted"
-                style={{
-                  position: "absolute",
-                  left: 10,
-                  top: "50%",
-                  transform: "translateY(-50%)",
-                  pointerEvents: "none",
-                }}
-              />
+          <div className="pl-market-toolbar">
+            <div className="pl-market-search-wrap">
+              <Search size={14} className="muted pl-market-search-icon" />
               <input
-                className="pl-input"
-                style={{
-                  height: 34,
-                  minHeight: 34,
-                  padding: "0 10px 0 30px",
-                  fontSize: 13,
-                }}
+                className="pl-input pl-market-search-input"
                 placeholder={t("market.searchPlaceholder")}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
             </div>
             <select
-              className="pl-select"
-              style={{
-                width: 124,
-                height: 34,
-                minHeight: 34,
-                padding: "0 10px",
-                fontSize: 13,
-              }}
+              className="pl-select pl-market-risk-select"
               value={maxRisk}
               onChange={(e) => setMaxRisk(e.target.value)}
             >
@@ -434,16 +435,16 @@ export function MarketPage() {
               <option value="medium">{t("market.riskLowMedium")}</option>
             </select>
             <Button
+              className="pl-market-refresh-btn"
               disabled={refreshing}
               onClick={() => void load({ forceRefresh: true })}
-              style={{ height: 34, minHeight: 34, padding: "0 12px" }}
             >
               <RefreshCw size={13} /> {refreshing ? t("common.refreshing") : t("common.refresh")}
             </Button>
           </div>
         }
       >
-        {loading ? (
+        {hitsLoading ? (
           <Skeleton rows={4} />
         ) : filteredHits.length === 0 ? (
           <EmptyState title={t("market.hitsEmptyTitle")} detail={t("market.hitsEmptyDetail")} />
@@ -456,121 +457,153 @@ export function MarketPage() {
               const riskKey = RISK_LABEL_KEYS[hit.audit.riskLevel];
               const hitKey = `${hit.sourceId}:${hit.entry.id}:${hit.entry.version}`;
               const isInstallingThis = installingKey === hitKey;
+              const hasSensitive = hit.audit.sensitivePermissions.length > 0;
+              const isExpanded = expandedPkgKeys.has(hitKey);
+              const authorHref = safeExternalUrl(hit.entry.authorUrl);
+              const repoHref = safeExternalUrl(hit.entry.repository);
+              const platforms =
+                hit.entry.platforms && hit.entry.platforms.length > 0 ? hit.entry.platforms : [];
+              const metaItems: Array<{ key: string; node: React.ReactNode }> = [];
+              if (hit.entry.targetApp?.name) {
+                metaItems.push({ key: "app", node: <span>{hit.entry.targetApp.name}</span> });
+              }
+              if ((hit.entry.entriesCount ?? 0) > 1) {
+                metaItems.push({
+                  key: "entries",
+                  node: (
+                    <span>{t("market.entriesCount", { count: hit.entry.entriesCount ?? 0 })}</span>
+                  ),
+                });
+              }
+              if (hit.entry.author) {
+                metaItems.push({
+                  key: "author",
+                  node: authorHref ? (
+                    <a
+                      href={authorHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="pl-market-pkg-link"
+                    >
+                      {hit.entry.author}
+                      <ExternalLink size={11} aria-hidden="true" />
+                    </a>
+                  ) : (
+                    <span>{hit.entry.author}</span>
+                  ),
+                });
+              }
+              if (repoHref) {
+                metaItems.push({
+                  key: "repo",
+                  node: (
+                    <a
+                      href={repoHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="pl-market-pkg-link"
+                    >
+                      {t("market.sourceLink")}
+                      <ExternalLink size={11} aria-hidden="true" />
+                    </a>
+                  ),
+                });
+              }
               return (
-                <div
-                  key={`${hit.sourceId}-${hit.entry.id}-${hit.entry.version}`}
-                  style={{
-                    padding: 14,
-                    borderRadius: 10,
-                    background: "var(--bg-elevated)",
-                    border: "1px solid var(--border-subtle)",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 8,
-                  }}
-                >
-                  <div className="pl-between">
-                    <div className="pl-row" style={{ flexWrap: "wrap" }}>
-                      <strong>{hit.entry.name}</strong>
-                      <Badge tone="amber">v{hit.entry.version}</Badge>
-                      {hit.entry.targetApp && <Badge tone="info">{hit.entry.targetApp.name}</Badge>}
-                      {hit.entry.platforms && hit.entry.platforms.length > 0 && (
-                        <Badge tone="neutral">
-                          {hit.entry.platforms
-                            .map((p) => (p === "ios" ? "iOS" : "Android"))
-                            .join(" / ")}
-                        </Badge>
+                <div key={hitKey} className="pl-market-pkg-card">
+                  <div className="pl-market-pkg-head">
+                    <div className="pl-market-pkg-title-group">
+                      <strong className="pl-market-pkg-name">{hit.entry.name}</strong>
+                      <span className="pl-market-pkg-ver mono">v{hit.entry.version}</span>
+                    </div>
+                    {installed && isUpgrade ? (
+                      <Badge tone="info">
+                        {t("market.upgradeAvailable", {
+                          from: installed.version,
+                          to: hit.entry.version,
+                        })}
+                      </Badge>
+                    ) : installed ? (
+                      <Badge tone="success">
+                        {t("market.installedBadge", { version: installed.version })}
+                      </Badge>
+                    ) : null}
+                  </div>
+
+                  {hit.entry.description && (
+                    <div className="pl-market-pkg-desc" title={hit.entry.description}>
+                      {hit.entry.description}
+                    </div>
+                  )}
+
+                  {(platforms.length > 0 || metaItems.length > 0) && (
+                    <div className="pl-market-pkg-meta">
+                      {platforms.length > 0 && (
+                        <span className="pl-market-pkg-platforms">
+                          {platforms.map((p) => (
+                            <span key={p} className="pl-market-platform-chip" data-platform={p}>
+                              {p === "ios" ? "iOS" : "Android"}
+                            </span>
+                          ))}
+                        </span>
                       )}
-                      {(hit.entry.entriesCount ?? 0) > 1 && (
-                        <Badge tone="success">
-                          {t("market.entriesCount", { count: hit.entry.entriesCount ?? 0 })}
-                        </Badge>
-                      )}
-                      {installed && isUpgrade && (
-                        <Badge tone="info">
-                          {t("market.upgradeAvailable", {
-                            from: installed.version,
-                            to: hit.entry.version,
-                          })}
-                        </Badge>
+                      {metaItems.map((item, idx) => (
+                        <span
+                          key={item.key}
+                          style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+                        >
+                          {idx > 0 && <span className="pl-market-pkg-meta-sep">·</span>}
+                          {item.node}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {isExpanded && (
+                    <div className="pl-market-pkg-details">
+                      <div className="pl-market-pkg-details-meta mono">
+                        <span>ID: {hit.entry.id}</span>
+                        <span className="pl-market-pkg-meta-sep">·</span>
+                        <span>{riskKey ? t(riskKey) : hit.audit.riskLevel}</span>
+                      </div>
+                      {hit.entry.permissions.length > 0 && (
+                        <div className="pl-row" style={{ gap: 6 }}>
+                          {hit.entry.permissions.map((p) => (
+                            <Badge
+                              key={p}
+                              tone={hit.audit.sensitivePermissions.includes(p) ? "warn" : "neutral"}
+                            >
+                              {p}
+                            </Badge>
+                          ))}
+                        </div>
                       )}
                     </div>
-                    <Badge tone={hit.audit.sensitivePermissions.length > 0 ? "warn" : "success"}>
-                      {hit.audit.sensitivePermissions.length > 0 ? (
-                        <>
-                          <ShieldAlert size={12} /> {t("market.sensitivePerms")}
-                        </>
-                      ) : (
-                        <>
-                          <ShieldCheck size={12} /> {t("market.normalPerms")}
-                        </>
+                  )}
+
+                  <div className="pl-market-pkg-foot">
+                    <button
+                      type="button"
+                      className="pl-market-pkg-perm-toggle"
+                      data-sensitive={hasSensitive ? "true" : "false"}
+                      aria-expanded={isExpanded}
+                      onClick={() => togglePkgDetails(hitKey)}
+                    >
+                      {hasSensitive ? <ShieldAlert size={13} /> : <ShieldCheck size={13} />}
+                      <span>
+                        {hasSensitive ? t("market.sensitivePerms") : t("market.normalPerms")}
+                      </span>
+                      {hit.entry.permissions.length > 0 && (
+                        <span className="pl-market-pkg-perm-count">
+                          ({hit.entry.permissions.length})
+                        </span>
                       )}
-                    </Badge>
-                  </div>
-                  <div className="secondary" style={{ fontSize: 12.5 }}>
-                    {hit.entry.description}
-                  </div>
-                  <div className="pl-row muted mono" style={{ fontSize: 12, gap: 6 }}>
-                    <span>ID: {hit.entry.id}</span>
-                    <span>·</span>
-                    <span>
-                      {t("market.authorLabel")}{" "}
-                      {safeExternalUrl(hit.entry.authorUrl) ? (
-                        <a
-                          href={safeExternalUrl(hit.entry.authorUrl) ?? undefined}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          style={{
-                            color: "var(--accent-primary)",
-                            textDecoration: "none",
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: 3,
-                          }}
-                        >
-                          {hit.entry.author}
-                          <ExternalLink size={11} aria-hidden="true" />
-                        </a>
-                      ) : (
-                        hit.entry.author
-                      )}
-                    </span>
-                    {safeExternalUrl(hit.entry.repository) && (
-                      <>
-                        <span>·</span>
-                        <a
-                          href={safeExternalUrl(hit.entry.repository) ?? undefined}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          style={{
-                            color: "var(--accent-primary)",
-                            textDecoration: "none",
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: 3,
-                          }}
-                        >
-                          {t("market.sourceLink")}
-                          <ExternalLink size={11} aria-hidden="true" />
-                        </a>
-                      </>
-                    )}
-                    <span>·</span>
-                    <span>{riskKey ? t(riskKey) : hit.audit.riskLevel}</span>
-                  </div>
-                  <div className="pl-row">
-                    {hit.entry.permissions.map((p) => (
-                      <Badge
-                        key={p}
-                        tone={hit.audit.sensitivePermissions.includes(p) ? "warn" : "neutral"}
-                      >
-                        {p}
-                      </Badge>
-                    ))}
-                  </div>
-                  <div className="pl-row" style={{ marginTop: "auto", gap: 8 }}>
+                      <ChevronDown size={13} className="pl-market-pkg-chevron" />
+                    </button>
+
                     <Button
                       size="sm"
+                      className="pl-market-pkg-action"
                       variant={installed && !isUpgrade ? "default" : "primary"}
                       disabled={Boolean(installingKey)}
                       onClick={() => {
@@ -602,11 +635,6 @@ export function MarketPage() {
                               ? t("market.btnReinstall")
                               : t("market.btnInstall")}
                     </Button>
-                    {installed && !isUpgrade && (
-                      <Badge tone="success">
-                        {t("market.installedBadge", { version: installed.version })}
-                      </Badge>
-                    )}
                   </div>
                 </div>
               );
@@ -632,25 +660,14 @@ export function MarketPage() {
           </>
         }
       >
-        <div className="pl-grid pl-grid-2">
-          <label className="pl-field">
-            <span className="pl-label">{t("market.fieldSourceId")}</span>
-            <input
-              className="pl-input mono"
-              value={srcId}
-              disabled={editingSource}
-              onChange={(e) => setSrcId(e.target.value)}
-            />
-          </label>
-          <label className="pl-field">
-            <span className="pl-label">{t("market.fieldDisplayName")}</span>
-            <input
-              className="pl-input"
-              value={srcName}
-              onChange={(e) => setSrcName(e.target.value)}
-            />
-          </label>
-        </div>
+        <label className="pl-field">
+          <span className="pl-label">{t("market.fieldDisplayName")}</span>
+          <input
+            className="pl-input"
+            value={srcName}
+            onChange={(e) => setSrcName(e.target.value)}
+          />
+        </label>
         <div className="pl-between">
           <span style={{ fontSize: 13.5, fontWeight: 500 }}>{t("market.fieldEnableSource")}</span>
           <ToggleSwitch
@@ -686,6 +703,26 @@ export function MarketPage() {
             {srcKind === "local" ? t("market.localHint") : t("market.httpHint")}
           </span>
         </label>
+        {editingSource && (
+          <div className="pl-id-meta">
+            <span className="pl-id-meta-val mono">
+              <span>{t("schedules.internalIdLabel")}:</span>
+              <span>{srcId}</span>
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              style={{ height: 24, minHeight: 24, padding: "0 8px", fontSize: 11.5 }}
+              onClick={() => {
+                void navigator.clipboard?.writeText(srcId).then(() => {
+                  pushToast(t("schedules.copiedIdToast"), { tone: "info" });
+                });
+              }}
+            >
+              <Copy size={11} /> {t("schedules.copyIdBtn")}
+            </Button>
+          </div>
+        )}
       </Modal>
 
       <ConfirmDialog

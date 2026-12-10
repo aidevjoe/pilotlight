@@ -150,7 +150,6 @@ describe("@pilot/web console app", () => {
             console: {
               host: "127.0.0.1",
               port: 8765,
-              floatingMonitorEnabled: true,
             },
             patrol: {
               enabled: true,
@@ -215,8 +214,8 @@ describe("@pilot/web console app", () => {
     expect(container.querySelector('select[aria-label="当前焦点设备"]')).toBeNull();
     // Sidebar shows 5+1 streamlined workspaces
     expect(container.textContent).toContain("概览");
-    expect(container.textContent).toContain("设备工作台");
-    expect(container.textContent).toContain("自动化");
+    expect(container.textContent).toContain("设备控台");
+    expect(container.textContent).toContain("脚本中心");
     expect(container.textContent).toContain("定时计划");
     expect(container.textContent).toContain("运行记录");
     expect(container.textContent).toContain("设置");
@@ -224,7 +223,7 @@ describe("@pilot/web console app", () => {
     // Navigate to Devices split-screen workbench
     const devicesBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
-    ).find((b) => b.textContent?.includes("设备工作台"));
+    ).find((b) => b.textContent?.includes("设备控台"));
     expect(devicesBtn).toBeDefined();
     await act(async () => {
       devicesBtn?.click();
@@ -247,7 +246,7 @@ describe("@pilot/web console app", () => {
     // Navigate to Automation workspace -> open Market & Dev sub-tabs
     const scriptsBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
-    ).find((b) => b.textContent?.includes("自动化"));
+    ).find((b) => b.textContent?.includes("脚本中心"));
     await act(async () => {
       scriptsBtn?.click();
       await new Promise((r) => setTimeout(r, 30));
@@ -346,6 +345,55 @@ describe("@pilot/web console app", () => {
       window.dispatchEvent(new CustomEvent("pilot:unauthorized"));
     });
     expect(container.textContent).toContain("需要 API 访问令牌");
+  });
+
+  it("toggles visible theme on the very first click when theme preference is system and OS prefers dark", async () => {
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn((query: string) => ({
+      matches: query === "(prefers-color-scheme: dark)",
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
+
+    try {
+      await act(async () => {
+        root.render(<App />);
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 30));
+      });
+
+      expect(localStorage.getItem("pilot.theme")).toBe("system");
+      expect(document.documentElement.dataset.theme).toBe("dark");
+
+      const themeBtn = container.querySelector(
+        'button[aria-label="切换明暗主题"]',
+      ) as HTMLButtonElement | null;
+      expect(themeBtn).toBeTruthy();
+      expect(themeBtn?.title).toBe("切换到日间主题");
+
+      // First click immediately switches dark -> light
+      await act(async () => {
+        themeBtn?.click();
+      });
+      expect(document.documentElement.dataset.theme).toBe("light");
+      expect(localStorage.getItem("pilot.theme")).toBe("light");
+      expect(themeBtn?.title).toBe("切换到暗黑主题");
+
+      // Second click switches light -> dark
+      await act(async () => {
+        themeBtn?.click();
+      });
+      expect(document.documentElement.dataset.theme).toBe("dark");
+      expect(localStorage.getItem("pilot.theme")).toBe("dark");
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
   });
 
   it("runs parameterized scripts directly with defaults, opens ScriptParamsForm on 参数 button, and retains Monitor Dock logs after finish", async () => {
@@ -620,10 +668,10 @@ describe("@pilot/web console app", () => {
       closeMonitorBtn?.click();
     });
 
-    // 2. Open 自动化: clicking 立即运行 starts directly without popup; clicking 参数 opens modal
+    // 2. Open 脚本中心: clicking 立即运行 starts directly without popup; clicking 参数 opens modal
     const scriptsBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
-    ).find((b) => b.textContent?.includes("自动化"));
+    ).find((b) => b.textContent?.includes("脚本中心"));
     await act(async () => {
       scriptsBtn?.click();
       await new Promise((r) => setTimeout(r, 30));
@@ -932,7 +980,6 @@ describe("@pilot/web console app", () => {
             console: {
               host: "127.0.0.1",
               port: 8765,
-              floatingMonitorEnabled: true,
             },
             patrol: { enabled: true },
             scriptGateway: { maxCallsPerSecond: 120, maxCallsTotal: 5000, maxLogEntries: 5000 },
@@ -997,10 +1044,10 @@ describe("@pilot/web console app", () => {
       await new Promise((r) => setTimeout(r, 30));
     });
 
-    // 进入设备工作台，验证三栏结构与防溢出条
+    // 进入设备控台，验证三栏结构与防溢出条
     const devicesNav = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
-    ).find((b) => b.textContent?.includes("设备工作台"));
+    ).find((b) => b.textContent?.includes("设备控台"));
     await act(async () => {
       devicesNav?.click();
       await new Promise((r) => setTimeout(r, 40));
@@ -1031,26 +1078,38 @@ describe("@pilot/web console app", () => {
     const logsCol = container.querySelector(".pl-device-logs-col");
     expect(logsCol?.textContent).toContain("点击 睡觉赚元宝");
     expect(logsCol?.textContent).not.toContain("demo.quick:sleep-yuanbao");
-    const levelSelect = logsCol?.querySelector('select[aria-label="日志级别筛选"]') as
-      | HTMLSelectElement
+    const levelTrigger = logsCol?.querySelector('button[aria-label="日志级别筛选"]') as
+      | HTMLButtonElement
+      | null
       | undefined;
-    expect(levelSelect).toBeTruthy();
+    expect(levelTrigger).toBeTruthy();
     await act(async () => {
-      if (levelSelect) {
-        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set?.call(
-          levelSelect,
-          "debug",
-        );
-        levelSelect.dispatchEvent(new Event("change", { bubbles: true }));
-      }
+      levelTrigger?.click();
+    });
+    const debugOption = Array.from(
+      logsCol?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]') ?? [],
+    ).find((b) => b.textContent?.includes("调试"));
+    expect(debugOption).toBeDefined();
+    await act(async () => {
+      debugOption?.click();
     });
     expect(logsCol?.textContent).toContain("demo.quick:sleep-yuanbao");
 
-    // 投屏顶栏不显示编辑和删除按钮，仅保留诊断；编辑与删除入口收口在左侧设备列表卡片与编辑弹窗
+    // 投屏顶栏不显示编辑和删除按钮，诊断收口在调试工具菜单内；编辑与删除入口收口在左侧设备列表卡片与编辑弹窗
     const stageActions = container.querySelector(".pl-stage-actions");
-    expect(stageActions?.textContent).toContain("诊断");
+    const toolboxBtn = stageActions?.querySelector<HTMLButtonElement>(
+      'button[aria-label="调试工具"]',
+    );
+    expect(toolboxBtn).toBeTruthy();
     expect(stageActions?.textContent).not.toContain("编辑");
     expect(stageActions?.textContent).not.toContain("删除");
+    await act(async () => {
+      toolboxBtn?.click();
+    });
+    expect(stageActions?.querySelector(".pl-toolbox-menu")?.textContent).toContain("诊断");
+    await act(async () => {
+      toolboxBtn?.click();
+    });
 
     // Android 仅显示单个熄屏/亮屏切换按钮（亮屏态只显示“熄屏”）
     const androidConsoleBtns = Array.from(
@@ -1132,7 +1191,7 @@ describe("@pilot/web console app", () => {
     expect(dockDialog?.querySelector(".pl-monitor-runbar")).toBeTruthy();
     expect(dockDialog?.querySelector(".pl-monitor-stage-card")).toBeTruthy();
     expect(dockDialog?.textContent).toContain("脚本");
-    expect(dockDialog?.textContent).toContain("打开工作台");
+    expect(dockDialog?.textContent).toContain("打开设备控台");
     expect(dockDialog?.querySelector(".pl-screen-console")).toBeTruthy();
     const touchToggle = Array.from(
       dockDialog?.querySelectorAll<HTMLButtonElement>("button") ?? [],
