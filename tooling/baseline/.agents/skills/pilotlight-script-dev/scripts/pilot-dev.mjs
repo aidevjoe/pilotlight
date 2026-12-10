@@ -399,6 +399,34 @@ async function cmdStop(baseUrl, token, runId) {
   console.log(JSON.stringify(json, null, 2));
 }
 
+function loadLocalEnv(cwd = process.cwd()) {
+  const fileValues = new Map();
+  for (const filename of [".env", ".env.local"]) {
+    const filePath = path.join(cwd, filename);
+    if (!fs.existsSync(filePath)) continue;
+    for (const rawLine of fs.readFileSync(filePath, "utf8").split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#")) continue;
+      const cleaned = line.startsWith("export ") ? line.slice(7).trim() : line;
+      const eqIdx = cleaned.indexOf("=");
+      if (eqIdx <= 0) continue;
+      const key = cleaned.slice(0, eqIdx).trim();
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+      let val = cleaned.slice(eqIdx + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      if (!val) continue;
+      fileValues.set(key, val);
+    }
+  }
+  for (const [key, val] of fileValues) {
+    if (process.env[key] === undefined) process.env[key] = val;
+  }
+}
+
+loadLocalEnv(process.cwd());
+
 const { positional, flags } = parseCli(process.argv.slice(2));
 const cmd = positional[0];
 if (!cmd || cmd === "help" || flags.get("help")) {
@@ -407,7 +435,10 @@ if (!cmd || cmd === "help" || flags.get("help")) {
 }
 
 const baseUrl = String(flags.get("url") || process.env.PILOT_URL || "http://127.0.0.1:8765").replace(/\/+$/, "");
-const token = typeof flags.get("token") === "string" ? flags.get("token") : process.env.PILOT_TOKEN;
+const token =
+  typeof flags.get("token") === "string"
+    ? flags.get("token")
+    : (process.env.PILOT_TOKEN ?? process.env.PILOT_API_TOKEN);
 
 try {
   switch (cmd) {

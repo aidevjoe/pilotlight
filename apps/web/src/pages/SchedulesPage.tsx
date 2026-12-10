@@ -1613,7 +1613,9 @@ export function SchedulesPage() {
                               <button
                                 type="button"
                                 className="pl-sortable-chip-remove"
-                                aria-label={t("common.remove")}
+                                aria-label={t("ui.sortableRemove", {
+                                  label: opt?.shortLabel ?? stepId,
+                                })}
                                 onClick={() => toggleDraftStep(stepId)}
                               >
                                 <X size={13} />

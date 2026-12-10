@@ -7,11 +7,16 @@ import {
   Image as ImageIcon,
   Maximize2,
   Minimize2,
+  PanelLeftClose,
+  PanelLeftOpen,
   Play,
   Plus,
+  RotateCw,
+  Search,
   Sparkles,
   Terminal,
   Trash2,
+  WrapText,
   X,
   Zap,
 } from "lucide-react";
@@ -24,7 +29,7 @@ import { useAppStore } from "../../lib/store.js";
 import { DeviceScreenConsole } from "../device/DeviceScreenConsole.js";
 import { AssetThumbPreview } from "../ui/AssetThumbPreview.js";
 import { Badge, Button, ConfirmDialog, useDialogLayer } from "../ui/index.js";
-import type { CodeEditorHandle, CodeEditorLanguage } from "./CodeEditor.js";
+import type { CodeEditorCursorInfo, CodeEditorHandle, CodeEditorLanguage } from "./CodeEditor.js";
 
 const CodeEditor = lazy(() => import("./CodeEditor.js"));
 
@@ -200,6 +205,15 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
   const [activeTab, setActiveTab] = useState<EditorTab>("code");
   const [fullscreen, setFullscreen] = useState(false);
   const [splitDebug, setSplitDebug] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [wordWrap, setWordWrap] = useState(false);
+  const [consoleHeight, setConsoleHeight] = useState(168);
+  const [cursorInfo, setCursorInfo] = useState<CodeEditorCursorInfo>({
+    line: 1,
+    col: 1,
+    selectionLen: 0,
+    lineCount: 1,
+  });
   const [debugDeviceId, setDebugDeviceId] = useState("");
   const [evalRunning, setEvalRunning] = useState(false);
   const [evalDryRun, setEvalDryRun] = useState(false);
@@ -220,6 +234,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
   const [deletedAssets, setDeletedAssets] = useState<string[]>([]);
   const [deletingAsset, setDeletingAsset] = useState<string | null>(null);
   const codeEditorRef = useRef<CodeEditorHandle | null>(null);
+  const lastSnippetRef = useRef<string>("");
   const initialSigRef = useRef<string | null>(null);
   const wasLoadingFilesRef = useRef(false);
 
@@ -311,6 +326,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
       setEvalResult(null);
       setConsoleOpen(false);
       setEvalRunning(false);
+      lastSnippetRef.current = "";
       return;
     }
     setActiveTab("code");
@@ -321,8 +337,22 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
     setDeletingAsset(null);
     setEvalResult(null);
     setConsoleOpen(false);
+    lastSnippetRef.current = "";
     initialSigRef.current = currentSigRef.current;
   }, [open]);
+
+  // 拦截弹窗内 Cmd/Ctrl+S 直接编译并保存，避免触发浏览器保存网页
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (!saving) onSave();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, saving, onSave]);
 
   useEffect(() => {
     if (!open) return;
@@ -390,74 +420,128 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
     [activeTab, pushToast, t],
   );
 
-  const handleRunSnippet = useCallback(async () => {
-    if (evalRunning) return;
-    if (!debugDevice) {
-      pushToast(t("scripts.editor.noDebugDevice"), {
-        tone: "warn",
-        detail: t("scripts.editor.noDebugDeviceDetail"),
-      });
-      return;
-    }
-    const snippet = codeEditorRef.current?.getSelectionOrLine()?.text.trim() ?? "";
-    if (!snippet) {
-      pushToast(t("scripts.editor.emptySnippet"), { tone: "info" });
-      return;
-    }
-    const parsedParams = extractDefaultParamsFromSchema(paramsJson);
-    setEvalRunning(true);
-    setConsoleOpen(true);
-    try {
-      const res = await api.evalDeviceSnippet(debugDevice.deviceId, {
-        code: snippet,
-        language: activeFileLang === "js" ? "js" : "ts",
-        scriptId: editingExisting && scriptId ? scriptId : undefined,
-        permissions,
-        timeoutMs: Number(timeoutMs) > 0 ? Math.min(Number(timeoutMs), 60_000) : 30_000,
-        dryRun: evalDryRun,
-        params: parsedParams,
-      });
-      setEvalResult({
-        ok: res.ok,
-        durationMs: res.durationMs,
-        output: res.output,
-        error: res.error,
-        logs: res.logs.map((l, i) => ({ ...l, _key: `${l.ts}-${l.level}-${i}` })),
-        snippetPreview: snippet.split("\n")[0]?.slice(0, 60) ?? "",
-      });
-      if (res.ok) {
-        pushToast(t("scripts.editor.evalDoneToast", { durationMs: res.durationMs }), {
-          tone: "success",
+  const handleRunSnippet = useCallback(
+    async (overrideCode?: string) => {
+      if (evalRunning) return;
+      if (!debugDevice) {
+        pushToast(t("scripts.editor.noDebugDevice"), {
+          tone: "warn",
+          detail: t("scripts.editor.noDebugDeviceDetail"),
         });
-      } else {
-        pushToast(t("scripts.editor.evalFailToast"), { tone: "danger", detail: res.error });
+        return;
       }
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setEvalResult({
-        ok: false,
-        durationMs: 0,
-        error: message,
-        logs: [],
-        snippetPreview: snippet.split("\n")[0]?.slice(0, 60) ?? "",
-      });
-      pushToast(t("scripts.editor.evalRequestFailToast"), { tone: "danger", detail: message });
-    } finally {
-      setEvalRunning(false);
+      const snippet = (
+        overrideCode ??
+        codeEditorRef.current?.getSelectionOrLine()?.text ??
+        ""
+      ).trim();
+      if (!snippet) {
+        pushToast(t("scripts.editor.emptySnippet"), { tone: "info" });
+        return;
+      }
+      lastSnippetRef.current = snippet;
+      const parsedParams = extractDefaultParamsFromSchema(paramsJson);
+      setEvalRunning(true);
+      setConsoleOpen(true);
+      try {
+        const res = await api.evalDeviceSnippet(debugDevice.deviceId, {
+          code: snippet,
+          language: activeFileLang === "js" ? "js" : "ts",
+          scriptId: editingExisting && scriptId ? scriptId : undefined,
+          permissions,
+          timeoutMs: Number(timeoutMs) > 0 ? Math.min(Number(timeoutMs), 60_000) : 30_000,
+          dryRun: evalDryRun,
+          params: parsedParams,
+        });
+        setEvalResult({
+          ok: res.ok,
+          durationMs: res.durationMs,
+          output: res.output,
+          error: res.error,
+          logs: res.logs.map((l, i) => ({ ...l, _key: `${l.ts}-${l.level}-${i}` })),
+          snippetPreview: snippet.split("\n")[0]?.slice(0, 60) ?? "",
+        });
+        if (res.ok) {
+          pushToast(t("scripts.editor.evalDoneToast", { durationMs: res.durationMs }), {
+            tone: "success",
+          });
+        } else {
+          pushToast(t("scripts.editor.evalFailToast"), { tone: "danger", detail: res.error });
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setEvalResult({
+          ok: false,
+          durationMs: 0,
+          error: message,
+          logs: [],
+          snippetPreview: snippet.split("\n")[0]?.slice(0, 60) ?? "",
+        });
+        pushToast(t("scripts.editor.evalRequestFailToast"), { tone: "danger", detail: message });
+      } finally {
+        setEvalRunning(false);
+      }
+    },
+    [
+      activeFileLang,
+      debugDevice,
+      editingExisting,
+      evalDryRun,
+      evalRunning,
+      paramsJson,
+      permissions,
+      pushToast,
+      scriptId,
+      t,
+      timeoutMs,
+    ],
+  );
+
+  const handleCopyConsoleOutput = useCallback(() => {
+    if (!evalResult) return;
+    const parts: string[] = [];
+    if (evalResult.error) parts.push(`ERROR: ${evalResult.error}`);
+    if (evalResult.output !== undefined) {
+      parts.push(
+        typeof evalResult.output === "string"
+          ? evalResult.output
+          : JSON.stringify(evalResult.output, null, 2),
+      );
     }
-  }, [
-    activeFileLang,
-    debugDevice,
-    editingExisting,
-    evalDryRun,
-    evalRunning,
-    paramsJson,
-    permissions,
-    pushToast,
-    scriptId,
-    t,
-    timeoutMs,
-  ]);
+    for (const log of evalResult.logs) {
+      const extra = [
+        log.reason ? `(${log.reason})` : "",
+        log.meta !== undefined ? JSON.stringify(log.meta) : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      parts.push(`[${log.level}] ${log.message}${extra ? ` ${extra}` : ""}`);
+    }
+    const text = parts.join("\n") || "(empty)";
+    void navigator.clipboard
+      ?.writeText(text)
+      .then(() => pushToast(t("scripts.editor.copiedOutput"), { tone: "success" }))
+      .catch(() => pushToast(t("scripts.editor.copyFailed"), { tone: "warn" }));
+  }, [evalResult, pushToast, t]);
+
+  const handleStartConsoleResize = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const startY = e.clientY;
+      const startH = consoleHeight;
+      const onMove = (ev: PointerEvent) => {
+        const next = Math.max(100, Math.min(420, startH + (startY - ev.clientY)));
+        setConsoleHeight(next);
+      };
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    },
+    [consoleHeight],
+  );
 
   if (!open) return null;
 
@@ -499,17 +583,19 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                 ? t("scripts.editor.titleEdit", { name: scriptName || scriptId })
                 : t("scripts.editor.titleNew")}
             </h3>
-            <Badge tone="amber">v{version || "1.0.0"}</Badge>
-            {isDirty && <Badge tone="warn">{t("scripts.editor.unsaved")}</Badge>}
-            <Button
-              size="sm"
-              variant="ghost"
-              title={t("scripts.editor.bumpVersionTitle")}
-              onClick={onBumpVersion}
-            >
-              +0.0.1
-            </Button>
+            <span className="pl-editor-ver-pill">
+              <span className="pl-editor-ver-tag mono">v{version || "1.0.0"}</span>
+              <button
+                type="button"
+                className="pl-editor-ver-bump mono"
+                title={t("scripts.editor.bumpVersionTitle")}
+                onClick={onBumpVersion}
+              >
+                +0.0.1
+              </button>
+            </span>
             <Badge tone="neutral">{scriptLang === "js" ? "JavaScript" : "TypeScript"}</Badge>
+            {isDirty && <Badge tone="warn">{t("scripts.editor.unsaved")}</Badge>}
           </div>
 
           <div className="pl-row" style={{ gap: 8 }}>
@@ -610,277 +696,322 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
           {activeTab === "code" && (
             <div className={splitDebug ? "pl-editor-split-layout" : "pl-editor-left-col"}>
               <div className="pl-editor-left-col">
-                <div className="pl-editor-code-layout">
-                  <aside
-                    className="pl-editor-sidebar"
-                    aria-label={t("scripts.editor.fileListAria")}
-                  >
-                    <div className="pl-between">
-                      <span className="pl-label">
-                        {t("scripts.editor.scriptFilesCount", { count: files.length })}
-                      </span>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        title={t("scripts.editor.newFileTitle")}
-                        onClick={() => {
-                          setAddingFile((v) => !v);
-                          setFileError(null);
-                        }}
-                      >
-                        <FolderPlus size={13} /> {t("scripts.editor.newFile")}
-                      </Button>
-                    </div>
-
-                    {addingFile && (
-                      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                        <input
-                          className="pl-input mono"
-                          style={{ minHeight: 30, padding: "4px 8px", fontSize: 12 }}
-                          placeholder={t("scripts.editor.newFilePlaceholder", { lang: scriptLang })}
-                          value={newFileName}
-                          onChange={(e) => setNewFileName(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              submitNewFile();
-                            }
+                <div
+                  className="pl-editor-code-layout"
+                  data-sidebar={sidebarOpen ? "open" : "closed"}
+                >
+                  {sidebarOpen && (
+                    <aside
+                      className="pl-editor-sidebar"
+                      aria-label={t("scripts.editor.fileListAria")}
+                    >
+                      <div className="pl-between">
+                        <span className="pl-label">
+                          {t("scripts.editor.scriptFilesCount", { count: files.length })}
+                        </span>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          title={t("scripts.editor.newFileTitle")}
+                          onClick={() => {
+                            setAddingFile((v) => !v);
+                            setFileError(null);
                           }}
-                        />
-                        {fileError && (
-                          <div style={{ fontSize: 11.5, color: "var(--status-danger)" }}>
-                            {fileError}
-                          </div>
-                        )}
-                        <div className="pl-row" style={{ gap: 6 }}>
-                          <Button size="sm" variant="primary" onClick={submitNewFile}>
-                            <Plus size={12} /> {t("scripts.editor.addFile")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => {
-                              setAddingFile(false);
-                              setFileError(null);
-                            }}
-                          >
-                            {t("common.cancel")}
-                          </Button>
-                        </div>
+                        >
+                          <FolderPlus size={13} /> {t("scripts.editor.newFile")}
+                        </Button>
                       </div>
-                    )}
 
-                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                      {loadingFiles ? (
-                        <div className="muted" style={{ fontSize: 12, padding: 6 }}>
-                          {t("scripts.editor.loadingFiles")}
-                        </div>
-                      ) : (
-                        files.map((file) => {
-                          const isEntry = file.path === entryPath;
-                          const isActive = file.path === activeFile?.path;
-                          return (
-                            <div
-                              key={file.path}
-                              className="pl-editor-file-item"
-                              data-active={isActive || undefined}
+                      {addingFile && (
+                        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                          <input
+                            className="pl-input mono"
+                            style={{ minHeight: 30, padding: "4px 8px", fontSize: 12 }}
+                            placeholder={t("scripts.editor.newFilePlaceholder", {
+                              lang: scriptLang,
+                            })}
+                            value={newFileName}
+                            onChange={(e) => setNewFileName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                submitNewFile();
+                              }
+                            }}
+                          />
+                          {fileError && (
+                            <div style={{ fontSize: 11.5, color: "var(--status-danger)" }}>
+                              {fileError}
+                            </div>
+                          )}
+                          <div className="pl-row" style={{ gap: 6 }}>
+                            <Button size="sm" variant="primary" onClick={submitNewFile}>
+                              <Plus size={12} /> {t("scripts.editor.addFile")}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => {
+                                setAddingFile(false);
+                                setFileError(null);
+                              }}
                             >
-                              <button
-                                type="button"
-                                onClick={() => onSelectFile(file.path)}
-                                style={{
-                                  flex: 1,
-                                  minWidth: 0,
-                                  border: 0,
-                                  background: "transparent",
-                                  color: "inherit",
-                                  textAlign: "left",
-                                  padding: 0,
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: 6,
-                                  overflow: "hidden",
-                                }}
-                                title={file.path}
+                              {t("common.cancel")}
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+
+                      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                        {loadingFiles ? (
+                          <div className="muted" style={{ fontSize: 12, padding: 6 }}>
+                            {t("scripts.editor.loadingFiles")}
+                          </div>
+                        ) : (
+                          files.map((file) => {
+                            const isEntry = file.path === entryPath;
+                            const isActive = file.path === activeFile?.path;
+                            return (
+                              <div
+                                key={file.path}
+                                className="pl-editor-file-item"
+                                data-active={isActive || undefined}
                               >
-                                <span
-                                  className="mono"
-                                  style={{
-                                    overflow: "hidden",
-                                    textOverflow: "ellipsis",
-                                    whiteSpace: "nowrap",
-                                  }}
-                                >
-                                  {file.path}
-                                </span>
-                                {isEntry && (
-                                  <Badge tone="amber">{t("scripts.editor.entryBadge")}</Badge>
-                                )}
-                              </button>
-                              {!isEntry && (
                                 <button
                                   type="button"
-                                  aria-label={t("scripts.editor.deleteFileAria", {
-                                    path: file.path,
-                                  })}
-                                  title={t("scripts.editor.deleteFileTitle", { path: file.path })}
-                                  onClick={() => onDeleteFile(file.path)}
+                                  onClick={() => onSelectFile(file.path)}
                                   style={{
+                                    flex: 1,
+                                    minWidth: 0,
                                     border: 0,
                                     background: "transparent",
-                                    color: "var(--text-muted)",
-                                    padding: 2,
-                                    display: "inline-flex",
+                                    color: "inherit",
+                                    textAlign: "left",
+                                    padding: 0,
+                                    display: "flex",
                                     alignItems: "center",
-                                  }}
-                                >
-                                  <Trash2 size={12} />
-                                </button>
-                              )}
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
-
-                    {visibleAssets.length > 0 && (
-                      <div
-                        style={{
-                          marginTop: "auto",
-                          paddingTop: 10,
-                          borderTop: "1px dashed var(--border-subtle)",
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 6,
-                        }}
-                      >
-                        <span className="pl-label">
-                          {t("scripts.editor.assetsHeader", { count: visibleAssets.length })}
-                        </span>
-                        {visibleAssets.map((asset) => {
-                          const isImage = /\.(png|jpe?g|webp)$/i.test(asset.path);
-                          return (
-                            <div
-                              key={asset.path}
-                              className="pl-editor-asset-item"
-                              title={`${asset.path} (${formatFileSize(asset.sizeBytes)})`}
-                            >
-                              {isImage && editingExisting && scriptId ? (
-                                <AssetThumbPreview
-                                  className="pl-editor-asset-thumb"
-                                  src={api.getScriptAssetUrl(scriptId, asset.path)}
-                                  alt={asset.path}
-                                  label={asset.path}
-                                  sizeText={formatFileSize(asset.sizeBytes)}
-                                />
-                              ) : (
-                                <ImageIcon size={13} style={{ flexShrink: 0 }} />
-                              )}
-                              <div style={{ minWidth: 0, flex: 1 }}>
-                                <div
-                                  className="mono"
-                                  style={{
-                                    fontSize: 11.5,
+                                    gap: 6,
                                     overflow: "hidden",
-                                    textOverflow: "ellipsis",
-                                    whiteSpace: "nowrap",
                                   }}
+                                  title={file.path}
                                 >
-                                  {asset.path}
-                                </div>
-                                <div className="muted" style={{ fontSize: 10.5 }}>
-                                  {formatFileSize(asset.sizeBytes)}
-                                </div>
+                                  <span
+                                    className="mono"
+                                    style={{
+                                      overflow: "hidden",
+                                      textOverflow: "ellipsis",
+                                      whiteSpace: "nowrap",
+                                    }}
+                                  >
+                                    {file.path}
+                                  </span>
+                                  {isEntry && (
+                                    <Badge tone="amber">{t("scripts.editor.entryBadge")}</Badge>
+                                  )}
+                                </button>
+                                {!isEntry && (
+                                  <button
+                                    type="button"
+                                    aria-label={t("scripts.editor.deleteFileAria", {
+                                      path: file.path,
+                                    })}
+                                    title={t("scripts.editor.deleteFileTitle", { path: file.path })}
+                                    onClick={() => onDeleteFile(file.path)}
+                                    style={{
+                                      border: 0,
+                                      background: "transparent",
+                                      color: "var(--text-muted)",
+                                      padding: 2,
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                    }}
+                                  >
+                                    <Trash2 size={12} />
+                                  </button>
+                                )}
                               </div>
-                              {isImage && (
-                                <button
-                                  type="button"
-                                  className="pl-console-mini-icon"
-                                  title={t("scripts.editor.copyFindImageTitle")}
-                                  aria-label={t("scripts.editor.copyFindImageAria", {
-                                    path: asset.path,
-                                  })}
-                                  onClick={() => {
-                                    const snippet = `const hit = await ctx.screen.findImage(${JSON.stringify(asset.path)}, { threshold: 0.85 });\nif (hit) await ctx.device.click(hit.center.x, hit.center.y);`;
-                                    void navigator.clipboard
-                                      ?.writeText(snippet)
-                                      .then(() => {
-                                        codeEditorRef.current?.insertAtCursor(snippet);
-                                        pushToast(
-                                          t("scripts.editor.copiedAndInsertedImage", {
-                                            path: asset.path,
-                                          }),
-                                          {
-                                            tone: "success",
-                                          },
-                                        );
-                                      })
-                                      .catch(() =>
-                                        pushToast(t("scripts.editor.copyFailed"), { tone: "warn" }),
-                                      );
-                                  }}
-                                >
-                                  <Copy size={11} />
-                                </button>
-                              )}
-                              {editingExisting && scriptId && (
-                                <button
-                                  type="button"
-                                  className="pl-console-mini-icon"
-                                  title={t("scripts.editor.deleteAssetTitle", { path: asset.path })}
-                                  aria-label={t("scripts.editor.deleteAssetTitle", {
-                                    path: asset.path,
-                                  })}
-                                  disabled={deletingAsset === asset.path}
-                                  onClick={() => {
-                                    setDeletingAsset(asset.path);
-                                    void api
-                                      .deleteScriptAsset(scriptId, asset.path)
-                                      .then(() => {
-                                        setDeletedAssets((prev) => [...prev, asset.path]);
-                                        pushToast(
-                                          t("scripts.editor.deletedAsset", { path: asset.path }),
-                                          { tone: "info" },
-                                        );
-                                      })
-                                      .catch((err) =>
-                                        pushToast(t("scripts.editor.deleteAssetFailed"), {
-                                          tone: "danger",
-                                          detail: err instanceof Error ? err.message : String(err),
-                                        }),
-                                      )
-                                      .finally(() => setDeletingAsset(null));
-                                  }}
-                                >
-                                  <Trash2 size={11} />
-                                </button>
-                              )}
-                            </div>
-                          );
-                        })}
+                            );
+                          })
+                        )}
                       </div>
-                    )}
-                  </aside>
+
+                      {visibleAssets.length > 0 && (
+                        <div
+                          style={{
+                            marginTop: "auto",
+                            paddingTop: 10,
+                            borderTop: "1px dashed var(--border-subtle)",
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 6,
+                          }}
+                        >
+                          <span className="pl-label">
+                            {t("scripts.editor.assetsHeader", { count: visibleAssets.length })}
+                          </span>
+                          {visibleAssets.map((asset) => {
+                            const isImage = /\.(png|jpe?g|webp)$/i.test(asset.path);
+                            return (
+                              <div
+                                key={asset.path}
+                                className="pl-editor-asset-item"
+                                title={`${asset.path} (${formatFileSize(asset.sizeBytes)})`}
+                              >
+                                {isImage && editingExisting && scriptId ? (
+                                  <AssetThumbPreview
+                                    className="pl-editor-asset-thumb"
+                                    src={api.getScriptAssetUrl(scriptId, asset.path)}
+                                    alt={asset.path}
+                                    label={asset.path}
+                                    sizeText={formatFileSize(asset.sizeBytes)}
+                                  />
+                                ) : (
+                                  <ImageIcon size={13} style={{ flexShrink: 0 }} />
+                                )}
+                                <div style={{ minWidth: 0, flex: 1 }}>
+                                  <div
+                                    className="mono"
+                                    style={{
+                                      fontSize: 11.5,
+                                      overflow: "hidden",
+                                      textOverflow: "ellipsis",
+                                      whiteSpace: "nowrap",
+                                    }}
+                                  >
+                                    {asset.path}
+                                  </div>
+                                  <div className="muted" style={{ fontSize: 10.5 }}>
+                                    {formatFileSize(asset.sizeBytes)}
+                                  </div>
+                                </div>
+                                {isImage && (
+                                  <button
+                                    type="button"
+                                    className="pl-console-mini-icon"
+                                    title={t("scripts.editor.copyFindImageTitle")}
+                                    aria-label={t("scripts.editor.copyFindImageAria", {
+                                      path: asset.path,
+                                    })}
+                                    onClick={() => {
+                                      const snippet = `const hit = await ctx.screen.findImage(${JSON.stringify(asset.path)}, { threshold: 0.85 });\nif (hit) await ctx.device.click(hit.center.x, hit.center.y);`;
+                                      void navigator.clipboard
+                                        ?.writeText(snippet)
+                                        .then(() => {
+                                          codeEditorRef.current?.insertAtCursor(snippet);
+                                          pushToast(
+                                            t("scripts.editor.copiedAndInsertedImage", {
+                                              path: asset.path,
+                                            }),
+                                            {
+                                              tone: "success",
+                                            },
+                                          );
+                                        })
+                                        .catch(() =>
+                                          pushToast(t("scripts.editor.copyFailed"), {
+                                            tone: "warn",
+                                          }),
+                                        );
+                                    }}
+                                  >
+                                    <Copy size={11} />
+                                  </button>
+                                )}
+                                {editingExisting && scriptId && (
+                                  <button
+                                    type="button"
+                                    className="pl-console-mini-icon"
+                                    title={t("scripts.editor.deleteAssetTitle", {
+                                      path: asset.path,
+                                    })}
+                                    aria-label={t("scripts.editor.deleteAssetTitle", {
+                                      path: asset.path,
+                                    })}
+                                    disabled={deletingAsset === asset.path}
+                                    onClick={() => {
+                                      setDeletingAsset(asset.path);
+                                      void api
+                                        .deleteScriptAsset(scriptId, asset.path)
+                                        .then(() => {
+                                          setDeletedAssets((prev) => [...prev, asset.path]);
+                                          pushToast(
+                                            t("scripts.editor.deletedAsset", { path: asset.path }),
+                                            { tone: "info" },
+                                          );
+                                        })
+                                        .catch((err) =>
+                                          pushToast(t("scripts.editor.deleteAssetFailed"), {
+                                            tone: "danger",
+                                            detail:
+                                              err instanceof Error ? err.message : String(err),
+                                          }),
+                                        )
+                                        .finally(() => setDeletingAsset(null));
+                                    }}
+                                  >
+                                    <Trash2 size={11} />
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </aside>
+                  )}
 
                   <section
                     className="pl-editor-code-pane"
                     aria-label={t("scripts.editor.codePaneAria")}
                   >
-                    <div className="pl-between" style={{ gap: 8 }}>
-                      <div className="pl-row" style={{ gap: 8 }}>
-                        <strong className="mono" style={{ fontSize: 13 }}>
+                    <div className="pl-editor-toolbar">
+                      <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          iconOnly
+                          title={
+                            sidebarOpen
+                              ? t("scripts.editor.toggleSidebarHide")
+                              : t("scripts.editor.toggleSidebarShow")
+                          }
+                          aria-label={
+                            sidebarOpen
+                              ? t("scripts.editor.toggleSidebarHide")
+                              : t("scripts.editor.toggleSidebarShow")
+                          }
+                          onClick={() => setSidebarOpen((v) => !v)}
+                        >
+                          {sidebarOpen ? <PanelLeftClose size={14} /> : <PanelLeftOpen size={14} />}
+                        </Button>
+                        <strong className="mono truncate" style={{ fontSize: 13 }}>
                           {activeFile?.path ?? entryPath}
                         </strong>
-                        {activeFile?.path === entryPath && (
-                          <Badge tone="info">{t("scripts.editor.mainEntryBadge")}</Badge>
-                        )}
                       </div>
                       <div className="pl-row" style={{ gap: 6 }}>
                         {activeFileLang !== "json" && (
                           <>
+                            {!splitDebug && devices.length > 0 && (
+                              <select
+                                className="pl-select pl-editor-device-select"
+                                value={debugDevice?.deviceId ?? ""}
+                                onChange={(e) => setDebugDeviceId(e.target.value)}
+                                aria-label={t("scripts.editor.selectDebugDeviceAria")}
+                                title={t("scripts.editor.debugDevice")}
+                              >
+                                {devices.map((d) => (
+                                  <option key={d.deviceId} value={d.deviceId}>
+                                    {d.name}
+                                    {d.connectionStatus !== "online"
+                                      ? ` (${t("scripts.editor.deviceOffline")})`
+                                      : ""}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
                             <label
                               className="pl-row"
-                              style={{ gap: 4, fontSize: 11.5, cursor: "pointer" }}
+                              style={{ gap: 4, fontSize: 12, cursor: "pointer", padding: "0 2px" }}
                               title={t("scripts.editor.dryRunTitle")}
                             >
                               <input
@@ -892,7 +1023,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                             </label>
                             <Button
                               size="sm"
-                              variant="primary"
+                              className="pl-btn-accent-soft"
                               disabled={evalRunning || !debugDevice}
                               title={t("scripts.editor.runSnippetTitle")}
                               onClick={() => void handleRunSnippet()}
@@ -918,11 +1049,38 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                             )}
                           </>
                         )}
-                        {!splitDebug && (
-                          <span className="muted" style={{ fontSize: 11.5 }}>
-                            {t("scripts.editor.editorHint")}
-                          </span>
-                        )}
+                        <span className="pl-editor-toolbar-sep" aria-hidden="true" />
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          iconOnly
+                          title={t("scripts.editor.findReplace")}
+                          aria-label={t("scripts.editor.findReplace")}
+                          onClick={() => codeEditorRef.current?.openSearch()}
+                        >
+                          <Search size={13} />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          iconOnly
+                          data-active={wordWrap || undefined}
+                          className="pl-editor-tool-toggle"
+                          title={
+                            wordWrap
+                              ? t("scripts.editor.wordWrapOn")
+                              : t("scripts.editor.wordWrapOff")
+                          }
+                          aria-label={
+                            wordWrap
+                              ? t("scripts.editor.wordWrapOn")
+                              : t("scripts.editor.wordWrapOff")
+                          }
+                          aria-pressed={wordWrap}
+                          onClick={() => setWordWrap((v) => !v)}
+                        >
+                          <WrapText size={13} />
+                        </Button>
                       </div>
                     </div>
                     {activeFile && (
@@ -942,87 +1100,197 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                           onChange={(next) => onUpdateFileContent(activeFile.path, next)}
                           language={activeFileLang}
                           fillHeight
+                          wordWrap={wordWrap}
                           ariaLabel={t("scripts.editor.sourceAria", { path: activeFile.path })}
                           onRunSnippetShortcut={() => void handleRunSnippet()}
+                          onSaveShortcut={() => {
+                            if (!saving) onSave();
+                          }}
                           onSelectionChange={setHasSelection}
+                          onCursorChange={setCursorInfo}
                         />
                       </Suspense>
                     )}
-                  </section>
-                </div>
 
-                {consoleOpen && evalResult && (
-                  <div
-                    className="pl-editor-snippet-console"
-                    aria-label={t("scripts.editor.consoleAria")}
-                  >
-                    <div className="pl-between" style={{ gap: 8 }}>
-                      <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
-                        <Terminal size={13} />
-                        <strong style={{ fontSize: 12 }}>{t("scripts.editor.consoleTitle")}</strong>
-                        <Badge tone={evalResult.ok ? "success" : "danger"}>
-                          {evalResult.ok
-                            ? t("scripts.editor.evalSuccess")
-                            : t("scripts.editor.evalFail")}
-                        </Badge>
-                        <span className="muted mono" style={{ fontSize: 11.5 }}>
-                          {evalResult.durationMs}ms
-                        </span>
-                        {evalResult.snippetPreview && (
-                          <code
-                            className="muted mono"
-                            style={{
-                              fontSize: 11,
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              whiteSpace: "nowrap",
-                              maxWidth: 260,
-                            }}
-                          >
-                            {evalResult.snippetPreview}
-                          </code>
-                        )}
-                      </div>
-                      <Button size="sm" variant="ghost" onClick={() => setConsoleOpen(false)}>
-                        <X size={12} />
-                      </Button>
-                    </div>
-                    {evalResult.error && (
+                    {consoleOpen && evalResult && (
                       <div
-                        className="mono"
-                        style={{
-                          fontSize: 11.5,
-                          color: "var(--status-danger)",
-                          whiteSpace: "pre-wrap",
-                          wordBreak: "break-word",
-                        }}
+                        className="pl-editor-snippet-console"
+                        style={{ height: consoleHeight }}
+                        aria-label={t("scripts.editor.consoleAria")}
                       >
-                        {evalResult.error}
-                      </div>
-                    )}
-                    {evalResult.output !== undefined && (
-                      <pre className="pl-editor-snippet-output mono">
-                        {typeof evalResult.output === "string"
-                          ? evalResult.output
-                          : JSON.stringify(evalResult.output, null, 2)}
-                      </pre>
-                    )}
-                    {evalResult.logs.length > 0 && (
-                      <div className="pl-editor-snippet-logs mono">
-                        {evalResult.logs.map((log) => (
-                          <div key={log._key} className="pl-editor-snippet-log-line">
-                            <span className="muted">[{log.level}]</span>
-                            <span>{log.message}</span>
-                            {log.reason && <span className="muted">({log.reason})</span>}
-                            {log.meta !== undefined && (
-                              <span className="muted">{JSON.stringify(log.meta)}</span>
+                        <div
+                          className="pl-editor-console-resizer"
+                          role="separator"
+                          tabIndex={0}
+                          aria-orientation="horizontal"
+                          aria-valuenow={consoleHeight}
+                          aria-valuemin={100}
+                          aria-valuemax={420}
+                          aria-label={t("scripts.editor.resizeConsoleAria")}
+                          onPointerDown={handleStartConsoleResize}
+                          onKeyDown={(e) => {
+                            if (e.key === "ArrowUp") {
+                              e.preventDefault();
+                              setConsoleHeight((h) => Math.min(420, h + 24));
+                            } else if (e.key === "ArrowDown") {
+                              e.preventDefault();
+                              setConsoleHeight((h) => Math.max(100, h - 24));
+                            }
+                          }}
+                        />
+                        <div className="pl-editor-console-head">
+                          <div className="pl-row" style={{ gap: 6, minWidth: 0, flex: 1 }}>
+                            <Terminal size={13} style={{ flexShrink: 0 }} />
+                            <strong style={{ fontSize: 12, flexShrink: 0 }}>
+                              {t("scripts.editor.consoleTitle")}
+                            </strong>
+                            <Badge tone={evalResult.ok ? "success" : "danger"}>
+                              {evalResult.ok
+                                ? t("scripts.editor.evalSuccess")
+                                : t("scripts.editor.evalFail")}
+                            </Badge>
+                            <span className="muted mono" style={{ fontSize: 11.5, flexShrink: 0 }}>
+                              {evalResult.durationMs}ms
+                            </span>
+                            {evalResult.snippetPreview && (
+                              <code className="muted mono truncate" style={{ fontSize: 11 }}>
+                                {evalResult.snippetPreview}
+                              </code>
                             )}
                           </div>
-                        ))}
+                          <div className="pl-row" style={{ gap: 2, flexShrink: 0 }}>
+                            {lastSnippetRef.current && (
+                              <button
+                                type="button"
+                                className="pl-console-mini-icon"
+                                disabled={evalRunning}
+                                title={t("scripts.editor.rerunSnippet")}
+                                aria-label={t("scripts.editor.rerunSnippet")}
+                                onClick={() => void handleRunSnippet(lastSnippetRef.current)}
+                              >
+                                <RotateCw size={12} />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="pl-console-mini-icon"
+                              title={t("scripts.editor.copyOutput")}
+                              aria-label={t("scripts.editor.copyOutput")}
+                              onClick={handleCopyConsoleOutput}
+                            >
+                              <Copy size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              className="pl-console-mini-icon"
+                              title={t("scripts.editor.clearOutput")}
+                              aria-label={t("scripts.editor.clearOutput")}
+                              onClick={() => {
+                                setEvalResult(null);
+                                setConsoleOpen(false);
+                              }}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              className="pl-console-mini-icon"
+                              title={t("scripts.editor.hideOutput")}
+                              aria-label={t("scripts.editor.hideOutput")}
+                              onClick={() => setConsoleOpen(false)}
+                            >
+                              <X size={12} />
+                            </button>
+                          </div>
+                        </div>
+                        <div className="pl-editor-console-body">
+                          {evalResult.error && (
+                            <div className="pl-editor-snippet-error mono">{evalResult.error}</div>
+                          )}
+                          {evalResult.output !== undefined && (
+                            <pre className="pl-editor-snippet-output mono">
+                              {typeof evalResult.output === "string"
+                                ? evalResult.output
+                                : JSON.stringify(evalResult.output, null, 2)}
+                            </pre>
+                          )}
+                          {evalResult.logs.length > 0 && (
+                            <div className="pl-editor-snippet-logs mono">
+                              {evalResult.logs.map((log) => (
+                                <div key={log._key} className="pl-editor-snippet-log-line">
+                                  <span
+                                    className="pl-editor-snippet-log-level"
+                                    data-level={log.level.toLowerCase()}
+                                  >
+                                    [{log.level}]
+                                  </span>
+                                  <span>{log.message}</span>
+                                  {log.reason && <span className="muted">({log.reason})</span>}
+                                  {log.meta !== undefined && (
+                                    <span className="muted">{JSON.stringify(log.meta)}</span>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {evalResult.ok &&
+                            evalResult.output === undefined &&
+                            evalResult.logs.length === 0 && (
+                              <div className="pl-editor-snippet-empty">
+                                {t("scripts.editor.emptyOutputHint")}
+                              </div>
+                            )}
+                        </div>
                       </div>
                     )}
-                  </div>
-                )}
+
+                    <div className="pl-editor-statusbar">
+                      <div className="pl-row" style={{ gap: 10 }}>
+                        <span className="mono tabular">
+                          {t("scripts.editor.statusCursor", {
+                            line: cursorInfo.line,
+                            col: cursorInfo.col,
+                          })}
+                        </span>
+                        {cursorInfo.selectionLen > 0 && (
+                          <span className="mono tabular">
+                            {t("scripts.editor.statusSelected", { count: cursorInfo.selectionLen })}
+                          </span>
+                        )}
+                        <span className="mono tabular">
+                          {t("scripts.editor.statusLines", { count: cursorInfo.lineCount })}
+                        </span>
+                      </div>
+                      <div className="pl-row" style={{ gap: 8 }}>
+                        <button
+                          type="button"
+                          className="pl-editor-status-action"
+                          onClick={() => codeEditorRef.current?.openSearch()}
+                        >
+                          <kbd>⌘F</kbd> {t("scripts.editor.shortcutFind")}
+                        </button>
+                        {activeFileLang !== "json" && (
+                          <button
+                            type="button"
+                            className="pl-editor-status-action"
+                            disabled={evalRunning || !debugDevice}
+                            onClick={() => void handleRunSnippet()}
+                          >
+                            <kbd>⌘↵</kbd> {t("scripts.editor.shortcutRun")}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="pl-editor-status-action"
+                          disabled={saving}
+                          onClick={() => onSave()}
+                        >
+                          <kbd>⌘S</kbd> {t("scripts.editor.shortcutSave")}
+                        </button>
+                      </div>
+                    </div>
+                  </section>
+                </div>
               </div>
 
               {splitDebug && (
