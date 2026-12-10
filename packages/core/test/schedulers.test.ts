@@ -307,4 +307,139 @@ describe("@pilot/core QueueScheduler & time-utils", () => {
     expect(repo.getState("with-catchup", "dev-a")?.history[0]?.finalStatus).toBe("skipped");
     db.close();
   });
+
+  it("supports multiple daily trigger times (times[]) without re-firing the same slot", async () => {
+    const db = new SqliteDatabase(":memory:");
+    const repo = new ScheduleRepository(db);
+    const multiWin: ScheduleWindow = {
+      id: "twice-daily",
+      label: "早晚任务",
+      enabled: true,
+      time: "09:00",
+      times: ["21:00", "09:00", "09:00"],
+      jitter: {
+        enabled: true,
+        mode: "offset",
+        windowStart: "09:00",
+        windowEnd: "09:30",
+        offsetMin: 0,
+        offsetMax: 120,
+        granularity: "second",
+        deviceStagger: false,
+        staggerSeconds: 0,
+      },
+      overlap: "skip",
+      catchup: false,
+      catchupWindowSeconds: 1800,
+      taskTimeoutSeconds: 1800,
+      retryLimit: 0,
+      retryDelaySeconds: 30,
+      steps: ["script:demo:daily"],
+      devices: ["dev-a"],
+      taskKinds: [],
+    };
+    repo.upsertWindow(multiWin);
+
+    let nowMs = new Date(2026, 11, 2, 8, 0, 0, 0).getTime();
+    const firedAt: number[] = [];
+    const scheduler = new QueueScheduler({
+      deviceId: "dev-a",
+      deviceIds: ["dev-a"],
+      scheduleRepo: repo,
+      nowFn: () => nowMs,
+      rng: () => 0.5, // +60s offset
+      onTrigger: (evt) => {
+        firedAt.push(evt.plannedAt);
+        return "fired";
+      },
+    });
+
+    // 1. At 08:00 -> plans 09:01 today
+    const first = scheduler.planNext(multiWin, nowMs);
+    expect(first).toBe(new Date(2026, 11, 2, 9, 1, 0, 0).getTime());
+
+    // 2. Fire at 09:01 -> next fire should be 21:01 TODAY (not tomorrow)
+    nowMs = first + 1000;
+    await scheduler.poll(nowMs);
+    expect(firedAt).toHaveLength(1);
+    const afterMorning = repo.getState("twice-daily", "dev-a")?.nextFireAt;
+    expect(afterMorning).toBe(new Date(2026, 11, 2, 21, 1, 0, 0).getTime());
+
+    // 3. Fire at 21:01 -> next fire should roll to 09:01 TOMORROW
+    nowMs = (afterMorning ?? 0) + 1000;
+    await scheduler.poll(nowMs);
+    expect(firedAt).toHaveLength(2);
+    const afterEvening = repo.getState("twice-daily", "dev-a")?.nextFireAt;
+    expect(afterEvening).toBe(new Date(2026, 11, 3, 9, 1, 0, 0).getTime());
+    db.close();
+  });
+
+  it("supports multiple random time windows (jitter.windows[]) across a single day", async () => {
+    const db = new SqliteDatabase(":memory:");
+    const repo = new ScheduleRepository(db);
+    const multiWindowPlan: ScheduleWindow = {
+      id: "multi-window",
+      label: "早晚随机窗口",
+      enabled: true,
+      time: "09:00",
+      jitter: {
+        enabled: true,
+        mode: "window",
+        windowStart: "09:00",
+        windowEnd: "09:30",
+        windows: [
+          { start: "21:00", end: "21:30" },
+          { start: "09:00", end: "09:30" },
+        ],
+        offsetMin: 0,
+        offsetMax: 0,
+        granularity: "minute",
+        deviceStagger: false,
+        staggerSeconds: 0,
+      },
+      overlap: "skip",
+      catchup: false,
+      catchupWindowSeconds: 1800,
+      taskTimeoutSeconds: 1800,
+      retryLimit: 0,
+      retryDelaySeconds: 30,
+      steps: ["script:demo:daily"],
+      devices: ["dev-a"],
+      taskKinds: [],
+    };
+    repo.upsertWindow(multiWindowPlan);
+
+    let nowMs = new Date(2026, 11, 2, 8, 0, 0, 0).getTime();
+    const firedAt: number[] = [];
+    const scheduler = new QueueScheduler({
+      deviceId: "dev-a",
+      deviceIds: ["dev-a"],
+      scheduleRepo: repo,
+      nowFn: () => nowMs,
+      rng: () => 0.5, // midpoint of 30m window -> +15m
+      onTrigger: (evt) => {
+        firedAt.push(evt.plannedAt);
+        return "fired";
+      },
+    });
+
+    // 1. At 08:00 -> plans 09:15 today
+    const first = scheduler.planNext(multiWindowPlan, nowMs);
+    expect(first).toBe(new Date(2026, 11, 2, 9, 15, 0, 0).getTime());
+
+    // 2. Fire at 09:15 -> next fire should be 21:15 TODAY
+    nowMs = first + 1000;
+    await scheduler.poll(nowMs);
+    expect(firedAt).toHaveLength(1);
+    const afterMorning = repo.getState("multi-window", "dev-a")?.nextFireAt;
+    expect(afterMorning).toBe(new Date(2026, 11, 2, 21, 15, 0, 0).getTime());
+
+    // 3. Fire at 21:15 -> next fire should roll to 09:15 TOMORROW
+    nowMs = (afterMorning ?? 0) + 1000;
+    await scheduler.poll(nowMs);
+    expect(firedAt).toHaveLength(2);
+    const afterEvening = repo.getState("multi-window", "dev-a")?.nextFireAt;
+    expect(afterEvening).toBe(new Date(2026, 11, 3, 9, 15, 0, 0).getTime());
+    db.close();
+  });
 });

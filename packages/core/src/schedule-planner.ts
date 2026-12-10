@@ -5,6 +5,7 @@ import type {
   ScheduleTrigger,
   ScheduleWindow,
   ScheduleWindowState,
+  TimeWindowRange,
   TriggerStatus,
 } from "@pilot/contracts";
 import type { ScheduleRepository } from "@pilot/storage";
@@ -53,6 +54,48 @@ export interface QueueSchedulerOptions {
   pollIntervalMs?: number;
 }
 
+export function resolveScheduleTimes(window: ScheduleWindow): string[] {
+  const raw = Array.isArray(window.times) && window.times.length > 0 ? window.times : [window.time];
+  const seen = new Set<string>();
+  const valid: string[] = [];
+  for (const item of raw) {
+    const clean = item.trim();
+    if (!clean || !HMS_RE.test(clean) || seen.has(clean)) continue;
+    seen.add(clean);
+    valid.push(clean);
+  }
+  if (valid.length === 0) {
+    return [window.time || "09:00"];
+  }
+  valid.sort((a, b) => parseHmsSeconds(a) - parseHmsSeconds(b));
+  return valid;
+}
+
+export function resolveScheduleWindows(window: ScheduleWindow): TimeWindowRange[] {
+  const raw =
+    Array.isArray(window.jitter.windows) && window.jitter.windows.length > 0
+      ? window.jitter.windows
+      : [{ start: window.jitter.windowStart, end: window.jitter.windowEnd }];
+  const seen = new Set<string>();
+  const valid: TimeWindowRange[] = [];
+  for (const item of raw) {
+    const start = item?.start?.trim() ?? "";
+    const end = item?.end?.trim() ?? "";
+    if (!HMS_RE.test(start) || !HMS_RE.test(end)) continue;
+    const key = `${start}-${end}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    valid.push({ start, end });
+  }
+  if (valid.length === 0) {
+    const fallbackStart = window.jitter.windowStart || window.time || "09:00";
+    const fallbackEnd = window.jitter.windowEnd || fallbackStart;
+    return [{ start: fallbackStart, end: fallbackEnd }];
+  }
+  valid.sort((a, b) => parseHmsSeconds(a.start) - parseHmsSeconds(b.start));
+  return valid;
+}
+
 export class QueueScheduler {
   readonly deviceId: string;
   deviceIndex: number;
@@ -79,18 +122,28 @@ export class QueueScheduler {
     this.deviceIndex = computeDeviceIndex(this.deviceId, deviceIds);
   }
 
-  computeFireTimeMs(window: ScheduleWindow, dayDate: Date): number {
+  computeFireTimeMs(
+    window: ScheduleWindow,
+    dayDate: Date,
+    slot?: string | TimeWindowRange,
+  ): number {
     const jitter = window.jitter;
+    const baseTimeStr = typeof slot === "string" ? slot : window.time;
     let seconds: number;
 
     if (!jitter.enabled || jitter.mode === "off") {
-      seconds = parseHmsSeconds(window.time);
+      seconds = parseHmsSeconds(baseTimeStr);
     } else if (jitter.mode === "offset") {
-      seconds =
-        parseHmsSeconds(window.time) + randInt(this.rng, jitter.offsetMin, jitter.offsetMax);
+      const minOff = Math.min(jitter.offsetMin, jitter.offsetMax);
+      const maxOff = Math.max(jitter.offsetMin, jitter.offsetMax);
+      seconds = parseHmsSeconds(baseTimeStr) + randInt(this.rng, minOff, maxOff);
     } else {
-      const start = parseHmsSeconds(jitter.windowStart, window.time);
-      let end = parseHmsSeconds(jitter.windowEnd, window.time);
+      const range =
+        typeof slot === "object" && slot !== null
+          ? slot
+          : { start: jitter.windowStart, end: jitter.windowEnd };
+      const start = parseHmsSeconds(range.start, baseTimeStr);
+      let end = parseHmsSeconds(range.end, baseTimeStr);
       if (end < start) {
         end += 86400;
       }
@@ -108,6 +161,51 @@ export class QueueScheduler {
     return base.getTime() + seconds * 1000;
   }
 
+  private getSlotMinFireMs(
+    window: ScheduleWindow,
+    dayDate: Date,
+    slot: string | TimeWindowRange,
+  ): number {
+    const jitter = window.jitter;
+    let seconds =
+      typeof slot === "string" ? parseHmsSeconds(slot) : parseHmsSeconds(slot.start, window.time);
+    if (typeof slot === "string" && jitter.enabled && jitter.mode === "offset") {
+      seconds += Math.min(jitter.offsetMin, jitter.offsetMax);
+    }
+    if (jitter.enabled && jitter.granularity === "minute") {
+      seconds = Math.floor(seconds / 60) * 60;
+    }
+    if (jitter.enabled && jitter.deviceStagger && jitter.staggerSeconds > 0) {
+      seconds += this.deviceIndex * jitter.staggerSeconds;
+    }
+    const base = new Date(dayDate.getFullYear(), dayDate.getMonth(), dayDate.getDate(), 0, 0, 0, 0);
+    return base.getTime() + seconds * 1000;
+  }
+
+  /** 只读计算下一次触发时间戳（不写入状态表，供预览接口使用）。 */
+  previewNextFireMs(window: ScheduleWindow, nowMs = this.nowFn()): number {
+    const today = new Date(nowMs);
+    const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+    const catchupLimitMs = Math.max(0, window.catchupWindowSeconds) * 1000;
+    const isWindowMode = window.jitter.enabled && window.jitter.mode === "window";
+    const slots: Array<string | TimeWindowRange> = isWindowMode
+      ? resolveScheduleWindows(window)
+      : resolveScheduleTimes(window);
+
+    for (const slot of slots) {
+      const candidate = this.computeFireTimeMs(window, today, slot);
+      if (candidate > nowMs) {
+        return candidate;
+      }
+      const withinCatchup =
+        window.catchup && (catchupLimitMs <= 0 || nowMs - candidate <= catchupLimitMs);
+      if (withinCatchup) {
+        return candidate;
+      }
+    }
+    return this.computeFireTimeMs(window, tomorrow, slots[0]);
+  }
+
   private getOrInitState(windowId: string): ScheduleWindowState {
     return (
       this.scheduleRepo.getState(windowId, this.deviceId) ?? {
@@ -119,17 +217,7 @@ export class QueueScheduler {
   }
 
   planNext(window: ScheduleWindow, nowMs = this.nowFn()): number {
-    const today = new Date(nowMs);
-    let planned = this.computeFireTimeMs(window, today);
-    if (planned <= nowMs) {
-      const catchupLimitMs = Math.max(0, window.catchupWindowSeconds) * 1000;
-      const withinCatchup =
-        window.catchup && (catchupLimitMs <= 0 || nowMs - planned <= catchupLimitMs);
-      if (!withinCatchup) {
-        const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
-        planned = this.computeFireTimeMs(window, tomorrow);
-      }
-    }
+    const planned = this.previewNextFireMs(window, nowMs);
     const state = this.getOrInitState(window.id);
     state.nextFireAt = planned;
     state.lastDayKey = dayKey(planned);
@@ -139,12 +227,30 @@ export class QueueScheduler {
 
   planNextDay(window: ScheduleWindow, afterMs: number): number {
     const baseDate = new Date(afterMs);
-    let day = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate() + 1);
-    let planned = this.computeFireTimeMs(window, day);
-    while (planned <= afterMs) {
-      day = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1);
-      planned = this.computeFireTimeMs(window, day);
+    const isWindowMode = window.jitter.enabled && window.jitter.mode === "window";
+    const slots: Array<string | TimeWindowRange> = isWindowMode
+      ? resolveScheduleWindows(window)
+      : resolveScheduleTimes(window);
+
+    let planned: number | undefined;
+    if (slots.length > 1) {
+      for (const slot of slots) {
+        if (this.getSlotMinFireMs(window, baseDate, slot) > afterMs) {
+          planned = this.computeFireTimeMs(window, baseDate, slot);
+          break;
+        }
+      }
     }
+
+    if (planned === undefined) {
+      let day = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate() + 1);
+      planned = this.computeFireTimeMs(window, day, slots[0]);
+      while (planned <= afterMs) {
+        day = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1);
+        planned = this.computeFireTimeMs(window, day, slots[0]);
+      }
+    }
+
     const state = this.getOrInitState(window.id);
     state.nextFireAt = planned;
     state.lastDayKey = dayKey(planned);

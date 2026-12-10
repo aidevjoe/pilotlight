@@ -30,7 +30,7 @@ export async function routeScheduleRequests(
     const windows = ctx.scheduleRepo.listWindows();
     const devices = ctx.deviceRepo.list();
     const deviceIds = devices.map((d) => d.deviceId);
-    const now = new Date();
+    const nowMs = Date.now();
     const items = windows.map((win) => {
       const targetDevices = win.devices.length > 0 ? win.devices : deviceIds;
       const perDevice = targetDevices.map((deviceId) => {
@@ -41,7 +41,7 @@ export async function routeScheduleRequests(
           scheduleRepo: ctx.scheduleRepo,
           onTrigger: async () => "skipped" as const,
         });
-        const nextFireAt = st?.nextFireAt ?? sched.computeFireTimeMs(win, now);
+        const nextFireAt = st?.nextFireAt ?? sched.previewNextFireMs(win, nowMs);
         return {
           deviceId,
           nextFireAt,
@@ -53,6 +53,7 @@ export async function routeScheduleRequests(
         label: win.label,
         enabled: win.enabled,
         time: win.time,
+        times: win.times,
         jitter: win.jitter,
         perDevice,
       };
@@ -63,11 +64,79 @@ export async function routeScheduleRequests(
 
   if (method === "POST" && pathname === "/api/schedules") {
     const raw = await readJsonBody<Record<string, unknown>>(req);
-    const id = assertStringField(raw.id, "id", 128);
-    const time = assertStringField(raw.time, "time", 16);
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
-      throw new ValidationError("字段 time 格式必须为 HH:MM（00:00 ~ 23:59）");
+    const rawId = assertOptionalStringField(raw.id, "id", 128);
+    const id = rawId || `win-${Date.now().toString(36)}`;
+    const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+    const rawJitter = raw.jitter as ScheduleWindow["jitter"] | undefined;
+    const isWindowMode = Boolean(rawJitter?.enabled && rawJitter?.mode === "window");
+
+    let time = assertOptionalStringField(raw.time, "time", 16) ?? "";
+    let times: string[] | undefined;
+    let normalizedJitter = rawJitter;
+
+    if (isWindowMode && rawJitter) {
+      const rawWindows = Array.isArray(rawJitter.windows) ? rawJitter.windows : [];
+      const normalizedWindows: Array<{ start: string; end: string }> = [];
+      const seenWin = new Set<string>();
+      if (rawWindows.length > 0) {
+        if (rawWindows.length > 12) {
+          throw new ValidationError("随机时间段最多支持 12 个");
+        }
+        for (const item of rawWindows) {
+          const rec = item as unknown as Record<string, unknown> | null;
+          const ws = assertStringField(rec?.start, "jitter.windows[].start", 16);
+          const we = assertStringField(rec?.end, "jitter.windows[].end", 16);
+          if (!HHMM_RE.test(ws) || !HHMM_RE.test(we)) {
+            throw new ValidationError("随机时间段的起止时间格式必须为 HH:MM（00:00 ~ 23:59）");
+          }
+          const key = `${ws}-${we}`;
+          if (!seenWin.has(key)) {
+            seenWin.add(key);
+            normalizedWindows.push({ start: ws, end: we });
+          }
+        }
+        normalizedWindows.sort((a, b) => a.start.localeCompare(b.start));
+      } else {
+        const ws = assertStringField(rawJitter.windowStart, "jitter.windowStart", 16);
+        const we = assertStringField(rawJitter.windowEnd, "jitter.windowEnd", 16);
+        if (!HHMM_RE.test(ws) || !HHMM_RE.test(we)) {
+          throw new ValidationError("随机时间段的起止时间格式必须为 HH:MM（00:00 ~ 23:59）");
+        }
+        normalizedWindows.push({ start: ws, end: we });
+      }
+      const firstWin = normalizedWindows[0];
+      if (!firstWin) {
+        throw new ValidationError("至少需要配置一个随机时间段");
+      }
+      normalizedJitter = {
+        ...rawJitter,
+        windowStart: firstWin.start,
+        windowEnd: firstWin.end,
+        windows: normalizedWindows,
+      };
+      time = firstWin.start;
+      times = undefined;
+    } else {
+      const rawTimes = assertOptionalStringArray(raw.times, "times", 24);
+      if (rawTimes && rawTimes.length > 0) {
+        const deduped = Array.from(new Set(rawTimes.map((t) => t.trim()).filter(Boolean)));
+        for (const t of deduped) {
+          if (!HHMM_RE.test(t)) {
+            throw new ValidationError(`触发时间「${t}」格式必须为 HH:MM（00:00 ~ 23:59）`);
+          }
+        }
+        deduped.sort();
+        times = deduped;
+        time = deduped[0] ?? time;
+      } else {
+        time = assertStringField(raw.time, "time", 16);
+        if (!HHMM_RE.test(time)) {
+          throw new ValidationError("字段 time 格式必须为 HH:MM（00:00 ~ 23:59）");
+        }
+        times = [time];
+      }
     }
+
     const steps = assertOptionalStringArray(raw.steps, "steps", 200) ?? [];
     if (steps.length === 0) {
       throw new ValidationError("调度窗口至少需要包含一个执行步骤 steps");
@@ -81,6 +150,8 @@ export async function routeScheduleRequests(
       label: assertOptionalStringField(raw.label, "label", 128) || id,
       enabled: assertOptionalBooleanField(raw.enabled, "enabled") ?? true,
       time,
+      times,
+      jitter: normalizedJitter ?? (raw as unknown as ScheduleWindow).jitter,
       steps,
       devices,
       taskKinds,
@@ -88,6 +159,7 @@ export async function routeScheduleRequests(
     if (
       prev &&
       (prev.time !== saved.time ||
+        JSON.stringify(prev.times ?? [prev.time]) !== JSON.stringify(saved.times ?? [saved.time]) ||
         prev.enabled !== saved.enabled ||
         prev.catchup !== saved.catchup ||
         prev.catchupWindowSeconds !== saved.catchupWindowSeconds ||

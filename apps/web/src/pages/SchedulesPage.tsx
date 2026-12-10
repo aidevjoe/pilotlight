@@ -1,6 +1,26 @@
-import type { PatrolEntryState, ScheduleWindow } from "@pilot/contracts";
-import { CalendarClock, Edit3, Play, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import type {
+  DevicePlatform,
+  PatrolEntryState,
+  ScheduleWindow,
+  TimeWindowRange,
+} from "@pilot/contracts";
+import {
+  CalendarClock,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Edit3,
+  GripVertical,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Badge,
   Button,
@@ -11,8 +31,9 @@ import {
   FilterChip,
   Modal,
   PageHeader,
+  SegmentedControl,
   Skeleton,
-  SortableChips,
+  TimeInput,
   ToggleSwitch,
 } from "../components/ui/index.js";
 import {
@@ -27,14 +48,91 @@ import { type TranslateFn, useI18n } from "../lib/i18n/index.js";
 import { formatPatrolState, formatPlatform } from "../lib/labels.js";
 import { useAppStore } from "../lib/store.js";
 
-function formatPlatformTag(platforms?: ScriptPlatformItem[]): string {
-  if (!platforms || platforms.length === 0) return "";
-  return ` [${platforms.map((p) => formatPlatform(p)).join("/")}]`;
+const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+type TriggerMode = "off" | "offset" | "window";
+
+interface ScriptTargetOption {
+  id: string;
+  /** 列表展示用的完整名称（含套件前缀） */
+  label: string;
+  /** 分组内展示用的精简名称 */
+  shortLabel: string;
+  /** 分组键（按脚本套件或目标 App 分组） */
+  groupKey: string;
+  groupTitle: string;
+  appKey: string;
+  appLabel: string;
+  platforms?: ScriptPlatformItem[];
+  taskKinds?: ScriptTaskKindItem[];
+}
+
+function addMinutesHHMM(hhmm: string, deltaMinutes: number): string {
+  const m = HHMM_RE.exec(hhmm.trim());
+  if (!m) return "09:30";
+  const total = (Number(m[1]) * 60 + Number(m[2]) + deltaMinutes + 1440) % 1440;
+  const hh = String(Math.floor(total / 60)).padStart(2, "0");
+  const mm = String(total % 60).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+function getTriggerMode(w: ScheduleWindow): TriggerMode {
+  if (!w.jitter.enabled || w.jitter.mode === "off") return "off";
+  return w.jitter.mode === "window" ? "window" : "offset";
+}
+
+function parseMinutesHHMM(hhmm: string): number | null {
+  const m = HHMM_RE.exec(hhmm.trim());
+  if (!m) return null;
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
+function getEffectiveTimes(w: ScheduleWindow): string[] {
+  if (Array.isArray(w.times) && w.times.length > 0) {
+    return w.times;
+  }
+  return [w.time || "09:00"];
+}
+
+function getEffectiveWindows(w: ScheduleWindow): TimeWindowRange[] {
+  if (Array.isArray(w.jitter.windows) && w.jitter.windows.length > 0) {
+    return w.jitter.windows;
+  }
+  const start = w.jitter.windowStart || w.time || "09:00";
+  const end = w.jitter.windowEnd || addMinutesHHMM(start, 30);
+  return [{ start, end }];
+}
+
+function suggestNextTime(existing: string[]): string {
+  if (existing.length === 0) return "09:00";
+  if (existing.length === 1 && existing[0] === "09:00") return "21:00";
+  const last = existing[existing.length - 1] ?? "09:00";
+  const candidate = addMinutesHHMM(last, 240);
+  return existing.includes(candidate) ? addMinutesHHMM(last, 60) : candidate;
+}
+
+function suggestNextWindow(existing: TimeWindowRange[]): TimeWindowRange {
+  if (existing.length === 0) return { start: "09:00", end: "09:30" };
+  const last = existing[existing.length - 1] ?? { start: "09:00", end: "09:30" };
+  const startMin = parseMinutesHHMM(last.start);
+  const endMin = parseMinutesHHMM(last.end);
+  let duration = 30;
+  if (startMin !== null && endMin !== null) {
+    const diff = endMin >= startMin ? endMin - startMin : 1440 - startMin + endMin;
+    duration = diff > 0 ? diff : 30;
+  }
+  if (existing.length === 1 && last.start === "09:00") {
+    return { start: "21:00", end: addMinutesHHMM("21:00", duration) };
+  }
+  const candidateStart = addMinutesHHMM(last.start, 240);
+  const exists = existing.some((item) => item.start === candidateStart);
+  const nextStart = exists ? addMinutesHHMM(last.start, 60) : candidateStart;
+  return { start: nextStart, end: addMinutesHHMM(nextStart, duration) };
 }
 
 function makeDefaultDraft(
   devices: FleetDeviceItem[],
-  availableTargetOptions: Array<{ id: string; label: string }>,
+  availableTargetOptions: ScriptTargetOption[],
   defaultLabel: string,
   preset?: { steps?: string[]; deviceId?: string; deviceIds?: string[] },
 ): ScheduleWindow {
@@ -49,11 +147,12 @@ function makeDefaultDraft(
     label: defaultLabel,
     enabled: true,
     time: "09:00",
+    times: ["09:00"],
     jitter: {
       enabled: true,
       mode: "offset",
-      windowStart: "00:00",
-      windowEnd: "00:10",
+      windowStart: "09:00",
+      windowEnd: "09:30",
       offsetMin: 0,
       offsetMax: 300,
       granularity: "second",
@@ -112,6 +211,13 @@ export function SchedulesPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingWindow, setEditingWindow] = useState(false);
   const [draft, setDraft] = useState<ScheduleWindow | null>(null);
+  const slotKeySeqRef = useRef(0);
+  const makeSlotKeys = useCallback(
+    (count: number) => Array.from({ length: count }, () => `slot-${++slotKeySeqRef.current}`),
+    [],
+  );
+  const [timeSlotKeys, setTimeSlotKeys] = useState<string[]>([]);
+  const [windowSlotKeys, setWindowSlotKeys] = useState<string[]>([]);
   const [savingWindow, setSavingWindow] = useState(false);
   const [busyActionKey, setBusyActionKey] = useState<string | null>(null);
   const [confirmDeleteWindow, setConfirmDeleteWindow] = useState<ScheduleWindow | null>(null);
@@ -119,6 +225,15 @@ export function SchedulesPage() {
     deviceId: string;
     label: string;
   } | null>(null);
+
+  // 双栏脚本选择器状态
+  const [scriptSearch, setScriptSearch] = useState("");
+  const [scriptAppFilter, setScriptAppFilter] = useState("");
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ index: number; pos: "before" | "after" } | null>(
+    null,
+  );
 
   const load = useCallback(async () => {
     try {
@@ -143,23 +258,27 @@ export function SchedulesPage() {
     void load();
   }, [load]);
 
+  const deviceMap = useMemo(() => new Map(devices.map((d) => [d.deviceId, d])), [devices]);
   const deviceNameMap = useMemo(() => new Map(devices.map((d) => [d.deviceId, d.name])), [devices]);
 
-  const availableTargetOptions = useMemo(() => {
-    const list: Array<{
-      id: string;
-      label: string;
-      platforms?: ScriptPlatformItem[];
-      taskKinds?: ScriptTaskKindItem[];
-    }> = [];
+  const availableTargetOptions = useMemo<ScriptTargetOption[]>(() => {
+    const otherAppLabel = t("schedules.pickerOtherApp");
+    const list: ScriptTargetOption[] = [];
     for (const sc of scripts) {
       if (!sc.enabled) continue;
+      const appKey = sc.targetApp?.id || sc.targetApp?.name || "__other__";
+      const appLabel = sc.targetApp?.name || otherAppLabel;
       if (sc.entries && sc.entries.length > 0) {
         for (const entry of sc.entries) {
           if (entry.enabled) {
             list.push({
               id: `script:${sc.scriptId}:${entry.id}`,
               label: `${sc.name} · ${entry.name}`,
+              shortLabel: entry.name,
+              groupKey: `pkg:${sc.scriptId}`,
+              groupTitle: sc.name,
+              appKey,
+              appLabel,
               platforms: entry.platforms ?? sc.platforms,
               taskKinds: entry.taskKinds ?? sc.taskKinds,
             });
@@ -169,13 +288,18 @@ export function SchedulesPage() {
         list.push({
           id: `script:${sc.scriptId}`,
           label: sc.name,
+          shortLabel: sc.name,
+          groupKey: `app:${appKey}`,
+          groupTitle: appLabel,
+          appKey,
+          appLabel,
           platforms: sc.platforms,
           taskKinds: sc.taskKinds,
         });
       }
     }
     return list;
-  }, [scripts]);
+  }, [scripts, t]);
 
   // 接收来自「自动化」页批量勾选栏传入的「存为定时计划」草稿
   useEffect(() => {
@@ -188,9 +312,22 @@ export function SchedulesPage() {
     );
     setEditingWindow(false);
     setDraft(next);
+    setTimeSlotKeys(makeSlotKeys(getEffectiveTimes(next).length));
+    setWindowSlotKeys(makeSlotKeys(getEffectiveWindows(next).length));
+    setScriptSearch("");
+    setScriptAppFilter("");
+    setCollapsedGroups(new Set());
     setModalOpen(true);
     clearScheduleDraftSteps();
-  }, [scheduleDraftSteps, loading, devices, availableTargetOptions, clearScheduleDraftSteps, t]);
+  }, [
+    scheduleDraftSteps,
+    loading,
+    devices,
+    availableTargetOptions,
+    clearScheduleDraftSteps,
+    makeSlotKeys,
+    t,
+  ]);
 
   const targetOptionMap = useMemo(
     () => new Map(availableTargetOptions.map((opt) => [opt.id, opt])),
@@ -201,6 +338,53 @@ export function SchedulesPage() {
     () => new Map(availableTargetOptions.map((opt) => [opt.id, opt.label])),
     [availableTargetOptions],
   );
+
+  const appFilterOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const opt of availableTargetOptions) {
+      if (!map.has(opt.appKey)) {
+        map.set(opt.appKey, opt.appLabel);
+      }
+    }
+    return Array.from(map.entries()).map(([key, label]) => ({ key, label }));
+  }, [availableTargetOptions]);
+
+  const groupedScriptOptions = useMemo(() => {
+    const needle = scriptSearch.trim().toLowerCase();
+    const groups = new Map<
+      string,
+      { groupKey: string; groupTitle: string; appLabel: string; items: ScriptTargetOption[] }
+    >();
+    for (const opt of availableTargetOptions) {
+      if (scriptAppFilter && opt.appKey !== scriptAppFilter) continue;
+      if (needle) {
+        const hay =
+          `${opt.label} ${opt.shortLabel} ${opt.groupTitle} ${opt.appLabel}`.toLowerCase();
+        if (!hay.includes(needle)) continue;
+      }
+      let g = groups.get(opt.groupKey);
+      if (!g) {
+        g = {
+          groupKey: opt.groupKey,
+          groupTitle: opt.groupTitle,
+          appLabel: opt.appLabel,
+          items: [],
+        };
+        groups.set(opt.groupKey, g);
+      }
+      g.items.push(opt);
+    }
+    return Array.from(groups.values());
+  }, [availableTargetOptions, scriptAppFilter, scriptSearch]);
+
+  const selectedDevicePlatforms = useMemo<Set<DevicePlatform>>(() => {
+    const set = new Set<DevicePlatform>();
+    for (const devId of draft?.devices ?? []) {
+      const dev = deviceMap.get(devId);
+      if (dev) set.add(dev.platform);
+    }
+    return set;
+  }, [draft?.devices, deviceMap]);
 
   const availableTaskKinds = useMemo<ScriptTaskKindItem[]>(() => {
     const selectedSteps = draft?.steps ?? [];
@@ -221,19 +405,218 @@ export function SchedulesPage() {
     return Array.from(kindMap.entries()).map(([id, label]) => ({ id, label }));
   }, [draft?.steps, draft?.taskKinds, targetOptionMap]);
 
+  const resetPickerUi = () => {
+    setScriptSearch("");
+    setScriptAppFilter("");
+    setCollapsedGroups(new Set());
+    setDragIndex(null);
+    setDropTarget(null);
+  };
+
   const openNew = () => {
     const next = makeDefaultDraft(devices, availableTargetOptions, t("schedules.defaultLabel"), {
       deviceId: activeDeviceId || undefined,
     });
     setEditingWindow(false);
     setDraft(next);
+    setTimeSlotKeys(makeSlotKeys(getEffectiveTimes(next).length));
+    setWindowSlotKeys(makeSlotKeys(getEffectiveWindows(next).length));
+    resetPickerUi();
     setModalOpen(true);
   };
 
   const openEdit = (w: ScheduleWindow) => {
+    const cloned = structuredClone(w);
+    if (!cloned.times || cloned.times.length === 0) {
+      cloned.times = [cloned.time || "09:00"];
+    }
+    if (
+      getTriggerMode(cloned) === "window" &&
+      (!cloned.jitter.windows || cloned.jitter.windows.length === 0)
+    ) {
+      cloned.jitter.windows = getEffectiveWindows(cloned);
+    }
     setEditingWindow(true);
-    setDraft(structuredClone(w));
+    setDraft(cloned);
+    setTimeSlotKeys(makeSlotKeys(getEffectiveTimes(cloned).length));
+    setWindowSlotKeys(makeSlotKeys(getEffectiveWindows(cloned).length));
+    resetPickerUi();
     setModalOpen(true);
+  };
+
+  const openDuplicate = (w: ScheduleWindow) => {
+    const cloned = structuredClone(w);
+    cloned.id = `win-${Date.now().toString(36)}`;
+    cloned.label = `${w.label}${t("schedules.duplicateSuffix")}`;
+    if (!cloned.times || cloned.times.length === 0) {
+      cloned.times = [cloned.time || "09:00"];
+    }
+    if (
+      getTriggerMode(cloned) === "window" &&
+      (!cloned.jitter.windows || cloned.jitter.windows.length === 0)
+    ) {
+      cloned.jitter.windows = getEffectiveWindows(cloned);
+    }
+    setEditingWindow(false);
+    setDraft(cloned);
+    setTimeSlotKeys(makeSlotKeys(getEffectiveTimes(cloned).length));
+    setWindowSlotKeys(makeSlotKeys(getEffectiveWindows(cloned).length));
+    resetPickerUi();
+    setModalOpen(true);
+  };
+
+  const setDraftTriggerMode = (mode: TriggerMode) => {
+    if (!draft) return;
+    const prevMode = getTriggerMode(draft);
+    if (mode === "off" || mode === "offset") {
+      const times =
+        prevMode === "window"
+          ? getEffectiveWindows(draft).map((item) => item.start)
+          : getEffectiveTimes(draft);
+      setTimeSlotKeys(makeSlotKeys(times.length));
+      setDraft({
+        ...draft,
+        time: times[0] ?? "09:00",
+        times,
+        jitter: {
+          ...draft.jitter,
+          enabled: mode === "offset",
+          mode,
+        },
+      });
+    } else {
+      const existingWindows =
+        Array.isArray(draft.jitter.windows) && draft.jitter.windows.length > 0
+          ? draft.jitter.windows
+          : null;
+      const isLegacyDefault =
+        draft.jitter.windowStart === "00:00" && draft.jitter.windowEnd === "00:10";
+      const curTimes = getEffectiveTimes(draft);
+      let nextWindows: TimeWindowRange[];
+      if (existingWindows) {
+        nextWindows = existingWindows;
+      } else if (
+        !isLegacyDefault &&
+        HHMM_RE.test(draft.jitter.windowStart) &&
+        HHMM_RE.test(draft.jitter.windowEnd) &&
+        curTimes.length <= 1 &&
+        curTimes[0] === draft.jitter.windowStart
+      ) {
+        nextWindows = [{ start: draft.jitter.windowStart, end: draft.jitter.windowEnd }];
+      } else {
+        nextWindows = curTimes.map((tVal) => {
+          const start = HHMM_RE.test(tVal) ? tVal : "09:00";
+          return { start, end: addMinutesHHMM(start, 30) };
+        });
+      }
+      const first = nextWindows[0] ?? { start: "09:00", end: "09:30" };
+      setWindowSlotKeys(makeSlotKeys(nextWindows.length));
+      setDraft({
+        ...draft,
+        time: first.start,
+        jitter: {
+          ...draft.jitter,
+          enabled: true,
+          mode: "window",
+          windowStart: first.start,
+          windowEnd: first.end,
+          windows: nextWindows,
+        },
+      });
+    }
+  };
+
+  const updateDraftTimeAt = (index: number, value: string) => {
+    if (!draft) return;
+    const next = [...getEffectiveTimes(draft)];
+    next[index] = value;
+    setDraft({
+      ...draft,
+      time: next[0] ?? draft.time,
+      times: next,
+    });
+  };
+
+  const addDraftTime = () => {
+    if (!draft) return;
+    const cur = getEffectiveTimes(draft);
+    if (cur.length >= 12) return;
+    const next = [...cur, suggestNextTime(cur)];
+    setTimeSlotKeys((prev) => [...prev, ...makeSlotKeys(1)]);
+    setDraft({
+      ...draft,
+      time: next[0] ?? draft.time,
+      times: next,
+    });
+  };
+
+  const removeDraftTimeAt = (index: number) => {
+    if (!draft) return;
+    const cur = getEffectiveTimes(draft);
+    if (cur.length <= 1) return;
+    const next = cur.filter((_, idx) => idx !== index);
+    setTimeSlotKeys((prev) => prev.filter((_, idx) => idx !== index));
+    setDraft({
+      ...draft,
+      time: next[0] ?? "09:00",
+      times: next,
+    });
+  };
+
+  const updateDraftWindowAt = (index: number, field: "start" | "end", value: string) => {
+    if (!draft) return;
+    const next = getEffectiveWindows(draft).map((item, idx) =>
+      idx === index ? { ...item, [field]: value } : item,
+    );
+    const first = next[0] ?? { start: "09:00", end: "09:30" };
+    setDraft({
+      ...draft,
+      time: first.start,
+      jitter: {
+        ...draft.jitter,
+        windowStart: first.start,
+        windowEnd: first.end,
+        windows: next,
+      },
+    });
+  };
+
+  const addDraftWindow = () => {
+    if (!draft) return;
+    const cur = getEffectiveWindows(draft);
+    if (cur.length >= 12) return;
+    const next = [...cur, suggestNextWindow(cur)];
+    const first = next[0] ?? { start: "09:00", end: "09:30" };
+    setWindowSlotKeys((prev) => [...prev, ...makeSlotKeys(1)]);
+    setDraft({
+      ...draft,
+      time: first.start,
+      jitter: {
+        ...draft.jitter,
+        windowStart: first.start,
+        windowEnd: first.end,
+        windows: next,
+      },
+    });
+  };
+
+  const removeDraftWindowAt = (index: number) => {
+    if (!draft) return;
+    const cur = getEffectiveWindows(draft);
+    if (cur.length <= 1) return;
+    const next = cur.filter((_, idx) => idx !== index);
+    const first = next[0] ?? { start: "09:00", end: "09:30" };
+    setWindowSlotKeys((prev) => prev.filter((_, idx) => idx !== index));
+    setDraft({
+      ...draft,
+      time: first.start,
+      jitter: {
+        ...draft.jitter,
+        windowStart: first.start,
+        windowEnd: first.end,
+        windows: next,
+      },
+    });
   };
 
   const toggleDraftStep = (stepId: string) => {
@@ -243,6 +626,20 @@ export function SchedulesPage() {
       ...draft,
       steps: exists ? draft.steps.filter((s) => s !== stepId) : [...draft.steps, stepId],
     });
+  };
+
+  const toggleGroupSteps = (groupItems: ScriptTargetOption[]) => {
+    if (!draft) return;
+    const ids = groupItems.map((i) => i.id);
+    const allSelected = ids.every((id) => draft.steps.includes(id));
+    if (allSelected) {
+      const idSet = new Set(ids);
+      setDraft({ ...draft, steps: draft.steps.filter((s) => !idSet.has(s)) });
+    } else {
+      const existing = new Set(draft.steps);
+      const toAdd = ids.filter((id) => !existing.has(id));
+      setDraft({ ...draft, steps: [...draft.steps, ...toAdd] });
+    }
   };
 
   const reorderDraftStep = (fromIndex: number, toIndex: number) => {
@@ -281,6 +678,21 @@ export function SchedulesPage() {
     });
   };
 
+  const toggleGroupCollapse = (groupKey: string) => {
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupKey)) next.delete(groupKey);
+      else next.add(groupKey);
+      return next;
+    });
+  };
+
+  const copyInternalId = (id: string) => {
+    void navigator.clipboard?.writeText(id).then(() => {
+      pushToast(t("schedules.copiedIdToast"), { tone: "info" });
+    });
+  };
+
   const saveWindow = async () => {
     if (!draft || savingWindow) return;
     if (devices.length > 0 && draft.devices.length === 0) {
@@ -291,18 +703,65 @@ export function SchedulesPage() {
       pushToast(t("schedules.errNoSteps"), { tone: "danger" });
       return;
     }
-    const cleanTime = draft.time.trim();
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(cleanTime)) {
-      pushToast(t("schedules.errTimeFormat"), { tone: "danger" });
-      return;
+    const mode = getTriggerMode(draft);
+    let cleanTime = draft.time.trim();
+    let cleanTimes: string[] | undefined;
+    let cleanWindows: TimeWindowRange[] | undefined;
+
+    if (mode === "window") {
+      const rawWindows = getEffectiveWindows(draft).map((item) => ({
+        start: item.start.trim(),
+        end: item.end.trim(),
+      }));
+      for (const item of rawWindows) {
+        if (!HHMM_RE.test(item.start) || !HHMM_RE.test(item.end)) {
+          pushToast(t("schedules.errWindowFormat"), { tone: "danger" });
+          return;
+        }
+      }
+      const seen = new Set<string>();
+      const deduped: TimeWindowRange[] = [];
+      for (const item of rawWindows) {
+        const key = `${item.start}-${item.end}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          deduped.push(item);
+        }
+      }
+      deduped.sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
+      cleanWindows = deduped;
+      cleanTime = deduped[0]?.start ?? "09:00";
+      cleanTimes = undefined;
+    } else {
+      const rawTimes = getEffectiveTimes(draft).map((item) => item.trim());
+      for (const item of rawTimes) {
+        if (!HHMM_RE.test(item)) {
+          pushToast(t("schedules.errTimeFormat"), { tone: "danger" });
+          return;
+        }
+      }
+      const deduped = Array.from(new Set(rawTimes)).sort();
+      cleanTimes = deduped;
+      cleanTime = deduped[0] ?? "09:00";
     }
+
     setSavingWindow(true);
     try {
       const win: ScheduleWindow = {
         ...draft,
-        id: draft.id.trim(),
-        label: draft.label.trim() || draft.id.trim(),
+        id: draft.id.trim() || `win-${Date.now().toString(36)}`,
+        label: draft.label.trim() || t("schedules.defaultLabel"),
         time: cleanTime,
+        times: cleanTimes,
+        jitter:
+          mode === "window" && cleanWindows
+            ? {
+                ...draft.jitter,
+                windowStart: cleanWindows[0]?.start ?? "09:00",
+                windowEnd: cleanWindows[0]?.end ?? "09:30",
+                windows: cleanWindows,
+              }
+            : draft.jitter,
       };
       await api.saveSchedule(win);
       pushToast(t("schedules.savedToast"), { tone: "success" });
@@ -336,6 +795,15 @@ export function SchedulesPage() {
   };
 
   const visiblePatrols = patrols;
+  const draftMode = draft ? getTriggerMode(draft) : "offset";
+  const draftTimes = draft ? getEffectiveTimes(draft) : ["09:00"];
+  const draftWindows = draft ? getEffectiveWindows(draft) : [{ start: "09:00", end: "09:30" }];
+  const crossDayWindows =
+    draft && draftMode === "window"
+      ? draftWindows.filter(
+          (item) => HHMM_RE.test(item.start) && HHMM_RE.test(item.end) && item.end < item.start,
+        )
+      : [];
 
   return (
     <>
@@ -368,6 +836,24 @@ export function SchedulesPage() {
               {windows.map((w) => {
                 const pv = previewByWindowId.get(w.id);
                 const perDev = pv ? pv.perDevice : [];
+                const mode = getTriggerMode(w);
+                const slots = getEffectiveTimes(w);
+                const winRanges = getEffectiveWindows(w);
+                const jitterSummary =
+                  mode === "window"
+                    ? winRanges.length > 1
+                      ? t("schedules.windowsSummaryTag", { count: winRanges.length })
+                      : t("schedules.windowSummaryTag", {
+                          start: winRanges[0]?.start ?? w.jitter.windowStart,
+                          end: winRanges[0]?.end ?? w.jitter.windowEnd,
+                        })
+                    : mode === "offset"
+                      ? t("schedules.offsetSummaryTag", {
+                          min: w.jitter.offsetMin,
+                          max: w.jitter.offsetMax,
+                        })
+                      : t("schedules.jitterOffTag");
+
                 return (
                   <div
                     key={w.id}
@@ -381,10 +867,20 @@ export function SchedulesPage() {
                     <div className="pl-between" style={{ flexWrap: "wrap", gap: 8 }}>
                       <div className="pl-row" style={{ flexWrap: "wrap" }}>
                         <strong>{w.label}</strong>
-                        <Badge tone="amber">{w.time}</Badge>
+                        {mode === "window"
+                          ? winRanges.map((win) => (
+                              <Badge key={`${win.start}-${win.end}`} tone="amber">
+                                {win.start}–{win.end}
+                              </Badge>
+                            ))
+                          : slots.map((slot) => (
+                              <Badge key={slot} tone="amber">
+                                {slot}
+                              </Badge>
+                            ))}
                         {!w.enabled && <Badge tone="warn">{t("schedules.disabledBadge")}</Badge>}
                       </div>
-                      <div className="pl-row">
+                      <div className="pl-row" style={{ flexShrink: 0, flexWrap: "nowrap" }}>
                         <ToggleSwitch
                           checked={w.enabled}
                           ariaLabel={
@@ -394,6 +890,9 @@ export function SchedulesPage() {
                           }
                           onChange={(next) => void toggleWindowEnabled(w, next)}
                         />
+                        <Button size="sm" onClick={() => openDuplicate(w)}>
+                          <Copy size={12} /> {t("schedules.duplicateBtn")}
+                        </Button>
                         <Button size="sm" onClick={() => openEdit(w)}>
                           <Edit3 size={12} /> {t("common.edit")}
                         </Button>
@@ -460,6 +959,7 @@ export function SchedulesPage() {
                         <Button
                           size="sm"
                           variant="danger"
+                          iconOnly
                           aria-label={t("schedules.deleteAria")}
                           onClick={() => setConfirmDeleteWindow(w)}
                         >
@@ -482,9 +982,7 @@ export function SchedulesPage() {
                           ? w.devices.map((id) => deviceNameMap.get(id) ?? id).join(", ")
                           : t("schedules.allEnabledDevices")}
                         {" · "}
-                        {w.jitter.enabled
-                          ? t("schedules.jitterEnabledTag")
-                          : t("schedules.jitterOffTag")}
+                        {jitterSummary}
                       </span>
                       {w.enabled && perDev.length > 0 && (
                         <span className="tabular">
@@ -660,6 +1158,7 @@ export function SchedulesPage() {
 
       <Modal
         open={modalOpen}
+        size="lg"
         title={
           editingWindow
             ? t("schedules.modalEditTitle", { label: draft?.label ?? "" })
@@ -681,8 +1180,9 @@ export function SchedulesPage() {
       >
         {draft && (
           <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-            <div className="pl-grid pl-grid-2">
-              <label className="pl-field">
+            {/* 计划名称 + 启用开关 */}
+            <div className="pl-row" style={{ alignItems: "flex-end", gap: 12 }}>
+              <label className="pl-field" style={{ flex: 1 }}>
                 <span className="pl-label">{t("schedules.fieldName")}</span>
                 <input
                   className="pl-input"
@@ -691,26 +1191,165 @@ export function SchedulesPage() {
                   placeholder={t("schedules.fieldNamePlaceholder")}
                 />
               </label>
-              <label className="pl-field">
-                <span className="pl-label">{t("schedules.fieldTime")}</span>
-                <input
-                  type="time"
-                  className="pl-input mono"
-                  value={draft.time}
-                  onChange={(e) => setDraft({ ...draft, time: e.target.value })}
+              <div
+                className="pl-row"
+                style={{ minHeight: 38, gap: 8, paddingBottom: 1, flexShrink: 0 }}
+              >
+                <span style={{ fontSize: 13, fontWeight: 500 }}>{t("schedules.fieldEnable")}</span>
+                <ToggleSwitch
+                  checked={draft.enabled}
+                  ariaLabel={t("schedules.fieldEnable")}
+                  onChange={(next) => setDraft({ ...draft, enabled: next })}
                 />
-              </label>
+              </div>
             </div>
 
-            <div className="pl-between">
-              <span style={{ fontSize: 13.5, fontWeight: 500 }}>{t("schedules.fieldEnable")}</span>
-              <ToggleSwitch
-                checked={draft.enabled}
-                ariaLabel={t("schedules.fieldEnable")}
-                onChange={(next) => setDraft({ ...draft, enabled: next })}
-              />
+            {/* 统一触发时间区（固定时间 / 固定+偏移 / 时间段内随机） */}
+            <div className="pl-schedule-trigger-box">
+              <div className="pl-between" style={{ gap: 8 }}>
+                <span
+                  className="pl-label"
+                  style={{ color: "var(--text-primary)", fontWeight: 600 }}
+                >
+                  {t("schedules.triggerMode")}
+                </span>
+                <SegmentedControl<TriggerMode>
+                  value={draftMode}
+                  ariaLabel={t("schedules.triggerMode")}
+                  onChange={setDraftTriggerMode}
+                  options={[
+                    { value: "off", label: t("schedules.modeFixed") },
+                    { value: "offset", label: t("schedules.modeOffset") },
+                    { value: "window", label: t("schedules.modeWindow") },
+                  ]}
+                />
+              </div>
+
+              {draftMode === "window" ? (
+                <>
+                  <div className="pl-field">
+                    <span className="pl-label">{t("schedules.fieldWindows")}</span>
+                    <div className="pl-schedule-time-list">
+                      {draftWindows.map((win, idx) => (
+                        <div
+                          key={windowSlotKeys[idx] ?? `win-${win.start}-${win.end}`}
+                          className="pl-schedule-time-pill"
+                        >
+                          <TimeInput
+                            ariaLabel={t("schedules.fieldWindowStart")}
+                            value={win.start}
+                            onChange={(val) => updateDraftWindowAt(idx, "start", val)}
+                          />
+                          <span className="muted" style={{ fontSize: 12 }}>
+                            ~
+                          </span>
+                          <TimeInput
+                            ariaLabel={t("schedules.fieldWindowEnd")}
+                            value={win.end}
+                            onChange={(val) => updateDraftWindowAt(idx, "end", val)}
+                          />
+                          {draftWindows.length > 1 && (
+                            <button
+                              type="button"
+                              className="pl-sortable-chip-remove"
+                              aria-label={t("schedules.removeWindowAria", {
+                                start: win.start,
+                                end: win.end,
+                              })}
+                              onClick={() => removeDraftWindowAt(idx)}
+                            >
+                              <X size={12} />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                      {draftWindows.length < 12 && (
+                        <Button size="sm" onClick={addDraftWindow}>
+                          <Plus size={12} /> {t("schedules.addWindowBtn")}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  {crossDayWindows.map((win) => (
+                    <div key={`${win.start}-${win.end}`} className="pl-schedule-warn-note">
+                      {t("schedules.windowCrossDayHint", {
+                        start: win.start,
+                        end: win.end,
+                      })}
+                    </div>
+                  ))}
+                </>
+              ) : (
+                <>
+                  <div className="pl-field">
+                    <span className="pl-label">{t("schedules.fieldTimes")}</span>
+                    <div className="pl-schedule-time-list">
+                      {draftTimes.map((timeVal, idx) => (
+                        <div
+                          key={timeSlotKeys[idx] ?? `time-${timeVal}`}
+                          className="pl-schedule-time-pill"
+                        >
+                          <TimeInput
+                            ariaLabel={t("schedules.fieldTimes")}
+                            value={timeVal}
+                            onChange={(val) => updateDraftTimeAt(idx, val)}
+                          />
+                          {draftTimes.length > 1 && (
+                            <button
+                              type="button"
+                              className="pl-sortable-chip-remove"
+                              aria-label={t("schedules.removeTimeAria", { time: timeVal })}
+                              onClick={() => removeDraftTimeAt(idx)}
+                            >
+                              <X size={12} />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                      {draftTimes.length < 12 && (
+                        <Button size="sm" onClick={addDraftTime}>
+                          <Plus size={12} /> {t("schedules.addTimeBtn")}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  {draftMode === "offset" && (
+                    <div className="pl-grid pl-grid-2">
+                      <label className="pl-field">
+                        <span className="pl-label">{t("schedules.fieldOffsetMin")}</span>
+                        <input
+                          type="number"
+                          className="pl-input mono"
+                          value={draft.jitter.offsetMin}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              jitter: { ...draft.jitter, offsetMin: Number(e.target.value) || 0 },
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="pl-field">
+                        <span className="pl-label">{t("schedules.fieldOffsetMax")}</span>
+                        <input
+                          type="number"
+                          className="pl-input mono"
+                          value={draft.jitter.offsetMax}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              jitter: { ...draft.jitter, offsetMax: Number(e.target.value) || 0 },
+                            })
+                          }
+                        />
+                      </label>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
 
+            {/* 执行设备 */}
             {devices.length > 0 && (
               <div className="pl-field">
                 <span className="pl-label">{t("schedules.fieldDevices")}</span>
@@ -728,6 +1367,7 @@ export function SchedulesPage() {
               </div>
             )}
 
+            {/* 双栏脚本任务选择器：左栏分组勾选 + 右栏拖拽队列 */}
             <div className="pl-field">
               <span className="pl-label">
                 {t("schedules.fieldSteps", { count: draft.steps.length })}
@@ -737,143 +1377,264 @@ export function SchedulesPage() {
                   {t("schedules.noInstalledScripts")}
                 </div>
               ) : (
-                <div className="pl-row" style={{ flexWrap: "wrap" }}>
-                  {availableTargetOptions.map((opt) => (
-                    <FilterChip
-                      key={opt.id}
-                      active={draft.steps.includes(opt.id)}
-                      onClick={() => toggleDraftStep(opt.id)}
-                    >
-                      {opt.label}
-                      {formatPlatformTag(opt.platforms)}
-                    </FilterChip>
-                  ))}
-                </div>
-              )}
+                <div className="pl-schedule-picker">
+                  {/* 左栏：可选脚本库 */}
+                  <div className="pl-schedule-picker-pane">
+                    <div className="pl-schedule-picker-head">
+                      <span style={{ fontSize: 12.5, fontWeight: 600 }}>
+                        {t("schedules.pickerLibraryTitle", {
+                          count: availableTargetOptions.length,
+                        })}
+                      </span>
+                    </div>
+                    <div className="pl-schedule-picker-toolbar">
+                      <div style={{ position: "relative", flex: 1, minWidth: 0 }}>
+                        <Search
+                          size={13}
+                          className="muted"
+                          style={{
+                            position: "absolute",
+                            left: 8,
+                            top: "50%",
+                            transform: "translateY(-50%)",
+                            pointerEvents: "none",
+                          }}
+                        />
+                        <input
+                          className="pl-input"
+                          style={{ paddingLeft: 26 }}
+                          value={scriptSearch}
+                          onChange={(e) => setScriptSearch(e.target.value)}
+                          placeholder={t("schedules.pickerSearchPlaceholder")}
+                        />
+                      </div>
+                      {appFilterOptions.length > 1 && (
+                        <select
+                          className="pl-select"
+                          style={{ width: "auto", maxWidth: 128 }}
+                          value={scriptAppFilter}
+                          onChange={(e) => setScriptAppFilter(e.target.value)}
+                        >
+                          <option value="">{t("schedules.pickerAllApps")}</option>
+                          {appFilterOptions.map((opt) => (
+                            <option key={opt.key} value={opt.key}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                    <div className="pl-schedule-picker-body">
+                      {groupedScriptOptions.length === 0 ? (
+                        <div
+                          className="muted"
+                          style={{ fontSize: 12, padding: "12px 6px", textAlign: "center" }}
+                        >
+                          {t("schedules.pickerNoMatch")}
+                        </div>
+                      ) : (
+                        groupedScriptOptions.map((group) => {
+                          const collapsed = collapsedGroups.has(group.groupKey);
+                          const selectedCount = group.items.filter((i) =>
+                            draft.steps.includes(i.id),
+                          ).length;
+                          const allSelected =
+                            group.items.length > 0 && selectedCount === group.items.length;
+                          return (
+                            <div key={group.groupKey} className="pl-schedule-group">
+                              <div className="pl-schedule-group-head">
+                                <button
+                                  type="button"
+                                  className="pl-schedule-group-toggle"
+                                  aria-expanded={!collapsed}
+                                  onClick={() => toggleGroupCollapse(group.groupKey)}
+                                >
+                                  {collapsed ? (
+                                    <ChevronRight size={13} style={{ flexShrink: 0 }} />
+                                  ) : (
+                                    <ChevronDown size={13} style={{ flexShrink: 0 }} />
+                                  )}
+                                  <span className="truncate">{group.groupTitle}</span>
+                                  <span
+                                    className="muted tabular"
+                                    style={{ fontSize: 11, fontWeight: 400 }}
+                                  >
+                                    ({selectedCount}/{group.items.length})
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="pl-btn pl-btn-ghost pl-btn-sm"
+                                  style={{
+                                    height: 22,
+                                    minHeight: 22,
+                                    padding: "0 6px",
+                                    fontSize: 11,
+                                  }}
+                                  onClick={() => toggleGroupSteps(group.items)}
+                                >
+                                  {allSelected
+                                    ? t("schedules.pickerClearGroup")
+                                    : t("schedules.pickerSelectAll")}
+                                </button>
+                              </div>
+                              {!collapsed && (
+                                <div className="pl-schedule-group-items">
+                                  {group.items.map((opt) => {
+                                    const selected = draft.steps.includes(opt.id);
+                                    const incompatible =
+                                      selectedDevicePlatforms.size > 0 &&
+                                      Boolean(opt.platforms && opt.platforms.length > 0) &&
+                                      !opt.platforms?.some((p) => selectedDevicePlatforms.has(p));
+                                    return (
+                                      <button
+                                        key={opt.id}
+                                        type="button"
+                                        className="pl-schedule-item-row"
+                                        data-selected={selected || undefined}
+                                        data-incompatible={incompatible || undefined}
+                                        onClick={() => toggleDraftStep(opt.id)}
+                                      >
+                                        <span className="pl-schedule-item-check" aria-hidden="true">
+                                          {selected && <Check size={11} strokeWidth={3} />}
+                                        </span>
+                                        <span className="truncate" style={{ flex: 1 }}>
+                                          {opt.shortLabel}
+                                        </span>
+                                        {incompatible && opt.platforms && (
+                                          <Badge tone="warn">
+                                            {t("schedules.pickerIncompatibleHint", {
+                                              platforms: opt.platforms
+                                                .map((p) => formatPlatform(p))
+                                                .join("/"),
+                                            })}
+                                          </Badge>
+                                        )}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
 
-              {draft.steps.length > 0 && (
-                <div style={{ marginTop: 8 }}>
-                  <SortableChips
-                    items={draft.steps.map((stepId) => ({
-                      id: stepId,
-                      label: targetLabelMap.get(stepId) ?? stepId,
-                    }))}
-                    onReorder={reorderDraftStep}
-                    onRemove={toggleDraftStep}
-                  />
+                  {/* 右栏：已选执行队列（拖拽排序） */}
+                  <div className="pl-schedule-picker-pane">
+                    <div className="pl-schedule-picker-head">
+                      <span style={{ fontSize: 12.5, fontWeight: 600 }}>
+                        {t("schedules.pickerQueueTitle", { count: draft.steps.length })}
+                      </span>
+                      <div className="pl-row" style={{ gap: 6 }}>
+                        {draft.steps.length > 1 && (
+                          <span className="muted" style={{ fontSize: 11 }}>
+                            {t("schedules.pickerDragHint")}
+                          </span>
+                        )}
+                        {draft.steps.length > 0 && (
+                          <button
+                            type="button"
+                            className="pl-btn pl-btn-ghost pl-btn-sm"
+                            style={{ height: 22, minHeight: 22, padding: "0 6px", fontSize: 11 }}
+                            onClick={() => setDraft({ ...draft, steps: [] })}
+                          >
+                            {t("schedules.pickerClearAll")}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="pl-schedule-picker-body">
+                      {draft.steps.length === 0 ? (
+                        <div
+                          className="muted"
+                          style={{ fontSize: 12, padding: "24px 8px", textAlign: "center" }}
+                        >
+                          {t("schedules.pickerQueueEmpty")}
+                        </div>
+                      ) : (
+                        draft.steps.map((stepId, idx) => {
+                          const opt = targetOptionMap.get(stepId);
+                          const isDragging = dragIndex === idx;
+                          const dropPos =
+                            dropTarget && dropTarget.index === idx ? dropTarget.pos : undefined;
+                          return (
+                            <div
+                              key={stepId}
+                              draggable
+                              className="pl-schedule-queue-item"
+                              data-dragging={isDragging || undefined}
+                              data-drop={dropPos}
+                              onDragStart={(e) => {
+                                setDragIndex(idx);
+                                e.dataTransfer.effectAllowed = "move";
+                                e.dataTransfer.setData("text/plain", String(idx));
+                              }}
+                              onDragOver={(e) => {
+                                e.preventDefault();
+                                if (dragIndex === null || dragIndex === idx) return;
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                const pos =
+                                  e.clientY - rect.top < rect.height / 2 ? "before" : "after";
+                                setDropTarget({ index: idx, pos });
+                              }}
+                              onDrop={(e) => {
+                                e.preventDefault();
+                                if (dragIndex === null || !dropTarget) return;
+                                let targetIdx = dropTarget.index;
+                                if (dropTarget.pos === "after") targetIdx += 1;
+                                if (dragIndex < targetIdx) targetIdx -= 1;
+                                reorderDraftStep(dragIndex, targetIdx);
+                                setDragIndex(null);
+                                setDropTarget(null);
+                              }}
+                              onDragEnd={() => {
+                                setDragIndex(null);
+                                setDropTarget(null);
+                              }}
+                            >
+                              <GripVertical size={13} className="muted pl-drag-handle" />
+                              <span className="pl-schedule-queue-idx tabular">{idx + 1}</span>
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div
+                                  className="truncate"
+                                  style={{ fontSize: 12.5, fontWeight: 500 }}
+                                >
+                                  {opt?.shortLabel ?? stepId}
+                                </div>
+                                {opt && opt.groupTitle !== opt.shortLabel && (
+                                  <div className="muted truncate" style={{ fontSize: 11 }}>
+                                    {opt.groupTitle}
+                                  </div>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                className="pl-sortable-chip-remove"
+                                aria-label={t("common.remove")}
+                                onClick={() => toggleDraftStep(stepId)}
+                              >
+                                <X size={13} />
+                              </button>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
 
+            {/* 高级调度策略（整齐 2×2 网格） */}
             <CollapsibleSection
               title={t("schedules.advancedTitle")}
               subtitle={t("schedules.advancedSubtitle")}
               defaultOpen={false}
             >
-              <label className="pl-field">
-                <span className="pl-label">{t("schedules.fieldId")}</span>
-                <input
-                  className="pl-input mono"
-                  disabled={editingWindow}
-                  value={draft.id}
-                  onChange={(e) => setDraft({ ...draft, id: e.target.value })}
-                />
-              </label>
-
-              <div className="pl-grid pl-grid-3">
-                <label className="pl-field">
-                  <span className="pl-label">{t("schedules.fieldJitter")}</span>
-                  <select
-                    className="pl-select"
-                    value={draft.jitter.enabled ? draft.jitter.mode : "off"}
-                    onChange={(e) => {
-                      const mode = e.target.value;
-                      if (mode === "off") {
-                        setDraft({
-                          ...draft,
-                          jitter: { ...draft.jitter, enabled: false, mode: "off" },
-                        });
-                      } else {
-                        setDraft({
-                          ...draft,
-                          jitter: {
-                            ...draft.jitter,
-                            enabled: true,
-                            mode: mode as ScheduleWindow["jitter"]["mode"],
-                          },
-                        });
-                      }
-                    }}
-                  >
-                    <option value="offset">{t("schedules.jitterOffset")}</option>
-                    <option value="window">{t("schedules.jitterWindow")}</option>
-                    <option value="off">{t("schedules.jitterOff")}</option>
-                  </select>
-                </label>
-                {draft.jitter.enabled && draft.jitter.mode === "offset" && (
-                  <>
-                    <label className="pl-field">
-                      <span className="pl-label">{t("schedules.fieldOffsetMin")}</span>
-                      <input
-                        type="number"
-                        className="pl-input mono"
-                        value={draft.jitter.offsetMin}
-                        onChange={(e) =>
-                          setDraft({
-                            ...draft,
-                            jitter: { ...draft.jitter, offsetMin: Number(e.target.value) || 0 },
-                          })
-                        }
-                      />
-                    </label>
-                    <label className="pl-field">
-                      <span className="pl-label">{t("schedules.fieldOffsetMax")}</span>
-                      <input
-                        type="number"
-                        className="pl-input mono"
-                        value={draft.jitter.offsetMax}
-                        onChange={(e) =>
-                          setDraft({
-                            ...draft,
-                            jitter: { ...draft.jitter, offsetMax: Number(e.target.value) || 0 },
-                          })
-                        }
-                      />
-                    </label>
-                  </>
-                )}
-                {draft.jitter.enabled && draft.jitter.mode === "window" && (
-                  <>
-                    <label className="pl-field">
-                      <span className="pl-label">{t("schedules.fieldWindowStart")}</span>
-                      <input
-                        type="time"
-                        className="pl-input mono"
-                        value={draft.jitter.windowStart}
-                        onChange={(e) =>
-                          setDraft({
-                            ...draft,
-                            jitter: { ...draft.jitter, windowStart: e.target.value },
-                          })
-                        }
-                      />
-                    </label>
-                    <label className="pl-field">
-                      <span className="pl-label">{t("schedules.fieldWindowEnd")}</span>
-                      <input
-                        type="time"
-                        className="pl-input mono"
-                        value={draft.jitter.windowEnd}
-                        onChange={(e) =>
-                          setDraft({
-                            ...draft,
-                            jitter: { ...draft.jitter, windowEnd: e.target.value },
-                          })
-                        }
-                      />
-                    </label>
-                  </>
-                )}
+              <div className="pl-grid pl-grid-2">
                 <label className="pl-field">
                   <span className="pl-label">{t("schedules.fieldStagger")}</span>
                   <input
@@ -953,8 +1714,15 @@ export function SchedulesPage() {
               </div>
 
               {availableTaskKinds.length > 0 && (
-                <div className="pl-field">
-                  <span className="pl-label">{t("schedules.fieldTaskKinds")}</span>
+                <CollapsibleSection
+                  title={t("schedules.taskKindsTitle")}
+                  subtitle={
+                    draft.taskKinds.length === 0
+                      ? t("schedules.taskKindsAll")
+                      : t("schedules.taskKindsSelected", { count: draft.taskKinds.length })
+                  }
+                  defaultOpen={draft.taskKinds.length > 0}
+                >
                   <div className="pl-row" style={{ flexWrap: "wrap" }}>
                     {availableTaskKinds.map((tk) => (
                       <FilterChip
@@ -966,9 +1734,27 @@ export function SchedulesPage() {
                       </FilterChip>
                     ))}
                   </div>
-                </div>
+                </CollapsibleSection>
               )}
             </CollapsibleSection>
+
+            {/* 编辑态底部只读内部 ID + 复制按钮 */}
+            {editingWindow && (
+              <div className="pl-id-meta">
+                <span className="pl-id-meta-val mono">
+                  <span>{t("schedules.internalIdLabel")}:</span>
+                  <span>{draft.id}</span>
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  style={{ height: 24, minHeight: 24, padding: "0 8px", fontSize: 11.5 }}
+                  onClick={() => copyInternalId(draft.id)}
+                >
+                  <Copy size={11} /> {t("schedules.copyIdBtn")}
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </Modal>
