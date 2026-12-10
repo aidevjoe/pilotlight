@@ -53,7 +53,7 @@ export default defineScript({
 
 - 将脚本仓库根目录的 `.env.example` 复制为 `.env.local`（已被 Git 忽略）并配置：
   - `PILOT_URL`：Pilotlight 控制面地址（未设置时默认 `http://127.0.0.1:8765`）
-  - `PILOT_TOKEN`：在控制台 **设置 → 安全 → API 访问令牌** 创建的 Bearer Token（关闭鉴权时可留空）
+  - `PILOT_TOKEN`：在控制台 **设置 → 安全组件 → API 访问令牌** 创建的 Bearer Token（关闭鉴权时可留空）
 - CLI 命令行参数（`--url`、`--token`）与已导出的 Shell 环境变量始终优先于 `.env.local`。
 - 发布新版本至 GitHub Release 时，运行 `npm run release -- scripts/<id> patch --push`（或运行 `npm run release -- --check` 校验已变更脚本是否已递增 `manifest.json` 版本号）。
 

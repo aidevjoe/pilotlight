@@ -36,7 +36,7 @@ export default defineScript({
   - `ctx.screen.scrollUntil(matcher, { direction?: "down", maxSwipes?: 5, distance?: 0.5, settleMs?: 400, source?, region? })`：逐步滚动直到目标元素出现。
 - **视觉图标匹配（无文字图标与半透明按钮）**：
   - `ctx.screen.findImage(template, opts?)` / `findAllImages` / `waitImage`：多尺度模板匹配，支持包内相对路径（如 `"assets/close.png"`）或 `Uint8Array`。透明 PNG 自动启用 `mask` 模式；无抠图时可使用 `mode: "edge"` 做边缘梯度匹配。
-  - `ctx.screen.findIcon(query, opts?)` / `findAllIcons` / `waitIcon`：宿主机本地 ONNX（OmniParser + MobileCLIP）语义图标检测（如 `"close"`、`"back"`、`"play"`）或参考图匹配。模型可在 **设置 → 文字识别 → 视觉图标模型** 下载。
+  - `ctx.screen.findIcon(query, opts?)` / `findAllIcons` / `waitIcon`：宿主机本地 ONNX（OmniParser + MobileCLIP）语义图标检测（如 `"close"`、`"back"`、`"play"`）或参考图匹配。模型可在 **设置 → 视觉识别 → 端侧视觉图标模型（ONNX）** 下载。
 
 ## 3. 设备操控与跨平台原语（`ctx.device`）
 

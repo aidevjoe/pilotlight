@@ -68,6 +68,9 @@ const SCRCPY_PRESETS = {
 
 type QualityPresetKey = keyof typeof SCRCPY_PRESETS | "custom";
 
+const DOCKER_CLI_UPGRADE_COMMAND =
+  "docker pull ghcr.io/aidevjoe/pilotlight:latest && docker rm -f pilotlight && docker run -d --name pilotlight --restart unless-stopped -p 8765:8765 -v pilotlight_data:/data/runtime ghcr.io/aidevjoe/pilotlight:latest";
+
 /** 内置测试图：随 Web 产物一起分发，测试连接时无需设备或手动上传。 */
 const OCR_TEST_SAMPLE_URL = "/ocr-sample.png";
 let ocrTestSampleBase64: string | null = null;
@@ -609,6 +612,7 @@ export function SettingsPage({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [customQualitySelected, setCustomQualitySelected] = useState(false);
+  const [dockerUpgradeMode, setDockerUpgradeMode] = useState<"compose" | "cli">("compose");
   const [pendingNav, setPendingNav] = useState<{ tab: NavTab; subTab: string | null } | null>(null);
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
 
@@ -2521,53 +2525,83 @@ export function SettingsPage({
                         <pre className="pl-update-notes mono">{updateInfo.releaseNotes}</pre>
                       )}
 
-                      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                        <div className="pl-row" style={{ gap: 6 }}>
-                          <span className="secondary" style={{ fontSize: 12, fontWeight: 500 }}>
-                            {t("settings.about.upgradeCommand")}
-                          </span>
-                          <Badge tone="neutral">
-                            {updateInfo.deployMode === "docker"
-                              ? t("settings.about.deployDocker")
-                              : t("settings.about.deploySource")}
-                          </Badge>
-                          {isCurrentLatestIgnored && (
-                            <Badge tone="neutral">
-                              {t("settings.about.ignoredVersion", {
-                                version: updateInfo.latestVersion,
-                              })}
-                            </Badge>
-                          )}
-                        </div>
-                        <div className="pl-update-cmd">
-                          <code
-                            className="mono"
-                            style={{
-                              flex: 1,
-                              minWidth: 0,
-                              overflowX: "auto",
-                              whiteSpace: "nowrap",
-                            }}
-                          >
-                            {updateInfo.upgradeCommand}
-                          </code>
-                          <Button
-                            size="sm"
-                            onClick={() =>
-                              void navigator.clipboard
-                                ?.writeText(updateInfo.upgradeCommand)
-                                .then(() =>
-                                  pushToast(t("settings.about.commandCopied"), {
-                                    tone: "success",
-                                  }),
-                                )
-                                .catch(() => pushToast(t("common.copyFailed"), { tone: "warn" }))
-                            }
-                          >
-                            <Copy size={12} /> {t("settings.about.copyCommand")}
-                          </Button>
-                        </div>
-                      </div>
+                      {(() => {
+                        const displayedUpgradeCommand =
+                          updateInfo.deployMode === "docker" && dockerUpgradeMode === "cli"
+                            ? DOCKER_CLI_UPGRADE_COMMAND
+                            : updateInfo.upgradeCommand;
+                        return (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                            <div className="pl-between" style={{ gap: 8, flexWrap: "wrap" }}>
+                              <div className="pl-row" style={{ gap: 6 }}>
+                                <span
+                                  className="secondary"
+                                  style={{ fontSize: 12, fontWeight: 500 }}
+                                >
+                                  {t("settings.about.upgradeCommand")}
+                                </span>
+                                {updateInfo.deployMode !== "docker" && (
+                                  <Badge tone="neutral">{t("settings.about.deploySource")}</Badge>
+                                )}
+                                {isCurrentLatestIgnored && (
+                                  <Badge tone="neutral">
+                                    {t("settings.about.ignoredVersion", {
+                                      version: updateInfo.latestVersion,
+                                    })}
+                                  </Badge>
+                                )}
+                              </div>
+                              {updateInfo.deployMode === "docker" && (
+                                <SegmentedControl<"compose" | "cli">
+                                  ariaLabel={t("settings.about.deployModeAria")}
+                                  value={dockerUpgradeMode}
+                                  onChange={setDockerUpgradeMode}
+                                  options={[
+                                    {
+                                      value: "compose",
+                                      label: t("settings.about.deployDockerCompose"),
+                                    },
+                                    {
+                                      value: "cli",
+                                      label: t("settings.about.deployDockerCli"),
+                                    },
+                                  ]}
+                                />
+                              )}
+                            </div>
+                            <div className="pl-update-cmd">
+                              <code
+                                className="mono"
+                                style={{
+                                  flex: 1,
+                                  minWidth: 0,
+                                  overflowX: "auto",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                {displayedUpgradeCommand}
+                              </code>
+                              <Button
+                                size="sm"
+                                onClick={() =>
+                                  void navigator.clipboard
+                                    ?.writeText(displayedUpgradeCommand)
+                                    .then(() =>
+                                      pushToast(t("settings.about.commandCopied"), {
+                                        tone: "success",
+                                      }),
+                                    )
+                                    .catch(() =>
+                                      pushToast(t("common.copyFailed"), { tone: "warn" }),
+                                    )
+                                }
+                              >
+                                <Copy size={12} /> {t("settings.about.copyCommand")}
+                              </Button>
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
                 </Card>

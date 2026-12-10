@@ -30,7 +30,7 @@ npm run release -- scripts/your.name patch  # 升级版本号并校验打包（�
 仅本地 Mock 试跑（`dev:run`）或构建打包时**无需任何配置**。如需连接运行中的 Pilotlight 服务进行真机采样（`dev:inspect`）或热推演练（`dev:push`），将根目录的 `.env.example` 复制为 `.env.local`（已被 `.gitignore` 忽略）并按需填写：
 
 - `PILOT_URL`：Pilotlight 控制面地址（不填默认 `http://127.0.0.1:8765`）
-- `PILOT_TOKEN`：在控制台 **设置 → 安全 → API 访问令牌** 生成的 Bearer Token（未开启鉴权可留空）
+- `PILOT_TOKEN`：在控制台 **设置 → 安全组件 → API 访问令牌** 生成的 Bearer Token（未开启鉴权可留空）
 
 ## 发布与订阅
 

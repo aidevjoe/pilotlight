@@ -2,7 +2,7 @@
 
 [English](ocr-setup.md) | **简体中文**
 
-Pilotlight 支持为 **Android** 与 **iOS** 分别独立配置 OCR 后端，可在 **设置 → 文字识别（OCR）** 中自由切换 **端侧 OCR** 与 **HTTP OCR API 服务**。
+Pilotlight 支持为 **Android** 与 **iOS** 分别独立配置 OCR 后端，可在 **设置 → 视觉识别** 中自由切换 **端侧 OCR** 与 **HTTP OCR API 服务**。
 
 ## 1. 后端方案对比
 
@@ -43,7 +43,7 @@ npm run ocr:vision
 curl -s http://localhost:8766/healthz
 ```
 
-随后进入 **设置 → 文字识别（OCR）**：
+随后进入 **设置 → 视觉识别**：
 
 1. 将目标平台的 OCR 后端切换为 **OCR API 服务**。
 2. 协议/服务商选择 **nodes 协议**。

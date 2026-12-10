@@ -411,7 +411,7 @@ if (closeBtn) {
       "ctx.screen.findIcon(query: BuiltinIconLabel | string | Uint8Array, options?: IconFindOptions) => Promise<IconMatchResult | null>\nctx.screen.findAllIcons(query?, options?) => Promise<IconMatchResult[]>\nctx.screen.waitIcon(query, options?) => Promise<IconMatchResult | null>",
     permission: "device.read",
     summary:
-      "基于宿主机本地 ONNX（OmniParser 图标定位 + MobileCLIP 开放语义编码），免截模板直接按语义（如 'close'、'back'、'play'、'mute'）或参考图识别跨 App 通用图标。需先在「系统设置 → 端侧视觉图标模型」中一键下载模型。",
+      "基于宿主机本地 ONNX（OmniParser 图标定位 + MobileCLIP 开放语义编码），免截模板直接按语义（如 'close'、'back'、'play'、'mute'）或参考图识别跨 App 通用图标。需先在「设置 → 视觉识别 → 端侧视觉图标模型」中一键下载模型。",
     params: [
       {
         name: "query",

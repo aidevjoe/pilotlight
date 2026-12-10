@@ -2,7 +2,7 @@
 
 **English** | [简体中文](ocr-setup.zh-CN.md)
 
-Pilotlight lets you configure OCR backends independently for **Android** and **iOS**, switching between **on-device OCR** and **HTTP OCR APIs** under **Settings → Text Recognition (OCR)**.
+Pilotlight lets you configure OCR backends independently for **Android** and **iOS**, switching between **on-device OCR** and **HTTP OCR APIs** under **Settings → Vision & OCR**.
 
 ## 1. Backend Comparison
 
@@ -43,7 +43,7 @@ npm run ocr:vision
 curl -s http://localhost:8766/healthz
 ```
 
-Then in **Settings → Text Recognition (OCR)**:
+Then in **Settings → Vision & OCR**:
 
 1. Switch the target platform's OCR backend to **OCR API Service**.
 2. Select the **nodes protocol** provider.

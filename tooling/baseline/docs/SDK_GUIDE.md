@@ -34,7 +34,7 @@ export default defineScript({
   - `ctx.screen.scrollUntil(matcher, { direction?: "down", maxSwipes?: 5, distance?: 0.5, settleMs?: 400, source?, region? })`: Scroll incrementally until the target appears.
 - **Visual icon matching (textless icons & translucent buttons)**:
   - `ctx.screen.findImage(template, opts?)` / `findAllImages` / `waitImage`: Multi-scale template matching using package-relative paths (e.g., `"assets/close.png"`) or `Uint8Array`. Transparent PNGs automatically use `mask` mode; use `mode: "edge"` for gradient-based matching without cutouts.
-  - `ctx.screen.findIcon(query, opts?)` / `findAllIcons` / `waitIcon`: Host-side local ONNX (OmniParser + MobileCLIP) semantic icon detection (`"close"`, `"back"`, `"play"`, etc.) or reference image matching. Download models under **Settings → Text Recognition → Vision Icon Models**.
+  - `ctx.screen.findIcon(query, opts?)` / `findAllIcons` / `waitIcon`: Host-side local ONNX (OmniParser + MobileCLIP) semantic icon detection (`"close"`, `"back"`, `"play"`, etc.) or reference image matching. Download models under **Settings → Vision & OCR → Local Vision Icon Models (ONNX)**.
 
 ## 3. Device Control & Cross-Platform Primitives (`ctx.device`)
 

@@ -81,7 +81,7 @@ Android Scrcpy 实时投屏依赖浏览器 **WebCodecs（`VideoDecoder`）** 做
 
 ## 4. 鉴权与安全模型
 
-- **双轨鉴权**：浏览器会话使用 `HttpOnly; SameSite=Lax` Cookie（HTTPS 下附加 `Secure`，14 天滑动过期）。外部自动化调用可在 **设置 → 安全 → API 访问令牌** 中签发 `Bearer` Token。
+- **双轨鉴权**：浏览器会话使用 `HttpOnly; SameSite=Lax` Cookie（HTTPS 下附加 `Secure`，14 天滑动过期）。外部自动化调用可在 **设置 → 安全组件 → API 访问令牌** 中签发 `Bearer` Token。
 - **CSRF 防护**：基于 Cookie 的状态变更请求会校验同源请求头。
 - **防爆破限流**：同一 IP 在 5 分钟内连续 5 次登录失败会触发 `HTTP 429` 冷却。
 - **脚本市场安全**：内置 SSRF 防护默认拦截私网、回环及链路本地地址（默认放行解析至 `198.18.0.0/15` 代理 Fake-IP 的公网域名，除非显式开启 `PILOT_BLOCK_PROXY_FAKE_IP=1`），并在安装前展示高风险权限审计。
