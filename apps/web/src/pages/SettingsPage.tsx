@@ -1030,6 +1030,18 @@ export function SettingsPage({
                         />
                       }
                     />
+                    <SettingRow
+                      title={t("settings.about.autoCheckTitle")}
+                      description={t("settings.about.autoCheckDesc")}
+                      badge={<Badge tone="neutral">{t("common.instantEffect")}</Badge>}
+                      control={
+                        <ToggleSwitch
+                          ariaLabel={t("settings.about.autoCheckTitle")}
+                          checked={autoCheckUpdates}
+                          onChange={setAutoCheckUpdates}
+                        />
+                      }
+                    />
                   </div>
                 </Card>
 
@@ -2558,21 +2570,6 @@ export function SettingsPage({
                       </div>
                     </div>
                   )}
-
-                  <div className="pl-setting-list">
-                    <SettingRow
-                      title={t("settings.about.autoCheckTitle")}
-                      description={t("settings.about.autoCheckDesc")}
-                      badge={<Badge tone="neutral">{t("common.instantEffect")}</Badge>}
-                      control={
-                        <ToggleSwitch
-                          ariaLabel={t("settings.about.autoCheckTitle")}
-                          checked={autoCheckUpdates}
-                          onChange={setAutoCheckUpdates}
-                        />
-                      }
-                    />
-                  </div>
                 </Card>
               </>
             ) : null}

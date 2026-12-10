@@ -30,7 +30,7 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.section.security.title": "Security & Assets",
   "settings.section.security.subtitle":
     "Manage admin password, API tokens, external webhooks, and core asset integrity checks",
-  "settings.section.about.label": "About & Updates",
+  "settings.section.about.label": "About",
   "settings.section.about.title": "About Pilotlight",
   "settings.section.about.subtitle": "View project details, repository links, and software updates",
   "settings.dirtyBarAria": "Unsaved settings bar",
@@ -368,9 +368,9 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.about.restoreVersion": "Restore badge",
   "settings.about.ignoredToast": "Dismissed update badge for v{version}",
   "settings.about.restoredToast": "Update badge restored",
-  "settings.about.autoCheckTitle": "Automatically check for updates on startup",
+  "settings.about.autoCheckTitle": "Automatically check for updates",
   "settings.about.autoCheckDesc":
-    "Silently checks GitHub Releases on launch (6-hour server cache) and shows a subtle dot in the sidebar when a new version is out",
+    "Silently checks GitHub Releases when opening or refreshing the console (6-hour server cache) and shows a subtle dot in the sidebar when a new version is out",
   "settings.about.checkUpToDateToast": "You are up to date (v{version})",
   "settings.about.checkFoundToast": "New version v{version} is available",
   "settings.about.checkNoReleaseToast": "No official GitHub Release published yet",

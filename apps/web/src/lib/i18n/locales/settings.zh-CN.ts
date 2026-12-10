@@ -25,7 +25,7 @@ export const settingsZhCN = {
   "settings.section.security.title": "安全与组件",
   "settings.section.security.subtitle":
     "管理管理员登录密码、API 访问令牌、Webhook 外部触发及端侧核心组件校验",
-  "settings.section.about.label": "关于与更新",
+  "settings.section.about.label": "关于",
   "settings.section.about.title": "关于 Pilotlight",
   "settings.section.about.subtitle": "查看项目信息、开源仓库与版本更新状态",
   "settings.dirtyBarAria": "未保存设置提示",
@@ -343,9 +343,9 @@ export const settingsZhCN = {
   "settings.about.restoreVersion": "恢复提醒",
   "settings.about.ignoredToast": "已忽略 v{version} 的更新红点提醒",
   "settings.about.restoredToast": "已恢复新版本提醒",
-  "settings.about.autoCheckTitle": "启动时自动检查更新",
+  "settings.about.autoCheckTitle": "自动检查更新",
   "settings.about.autoCheckDesc":
-    "打开控制台后静默检测 GitHub 最新版本（服务端 6 小时缓存），有新版本时在侧边栏显示轻量提示点",
+    "打开或刷新控制台时静默检测 GitHub 最新版本（服务端 6 小时缓存），有新版本时在侧边栏显示轻量提示点",
   "settings.about.checkUpToDateToast": "当前已是最新版本 v{version}",
   "settings.about.checkFoundToast": "发现新版本 v{version}",
   "settings.about.checkNoReleaseToast": "仓库暂未发布正式 Release",

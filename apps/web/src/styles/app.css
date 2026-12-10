@@ -4183,6 +4183,10 @@ button {
   outline-offset: 2px;
 }
 
+.pl-settings-nav-item:focus:not(:focus-visible) {
+  outline: none;
+}
+
 /* ---------- Live Screen X-Ray Overlay & HUD ---------- */
 .pl-xray-overlay {
   position: absolute;
