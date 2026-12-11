@@ -134,9 +134,9 @@ See [Script Development](docs/script-development.md) for Headless mode (`ctx.env
 | `packages/contracts` | Zero-dependency shared domain types (devices, runs, screens, config, logs, notifications) |
 | `packages/storage` | Node 24 `node:sqlite` persistence layer (WAL + `IMMEDIATE` transactions) and migrations |
 | `packages/u2-client` | Custom `u2.jar` JSON-RPC 2.0 client and Android UI selector / XPath engine |
-| `packages/device-gateway` | Multi-platform device adapter (Android + iOS), Scrcpy 5.0 casting, OCR clients, asset verification |
-| `packages/core` | `AutomationSession`, `ScreenReader`, `HumanLike`, queue scheduler, notification routing |
-| `packages/script-sdk` | User-facing script SDK (`defineScript` and generated `.d.ts` definitions) |
+| `packages/device-gateway` | Multi-platform device adapter (Android + iOS), Scrcpy 5.0 casting, OCR clients, asset verification, and device runtime (`AutomationSession`, `ScreenReader`, `HumanLike`) |
+| `packages/core` | Target-agnostic scheduling & Cron evaluation, queue scheduler, notification routing |
+| `packages/script-sdk` | User-facing script SDK (`defineScript`, `defineHeadlessScript`, `defineDeviceScript`, and generated `.d.ts` definitions) |
 | `packages/script-runner` | Safe archive extraction, `esbuild` bundling, L2 subprocess sandbox, capability gateway |
 | `packages/script-market` | Local, HTTPS `index.json`, and GitHub script source resolvers with SSRF & permission checks |
 | `apps/server` | Control plane (REST API, SSE streams, WebSocket casting, auth middleware, PWA hosting) |

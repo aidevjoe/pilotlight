@@ -8,12 +8,16 @@
 flowchart LR
   Web["Web / PWA 控制台 (apps/web)"] <-->|"REST / SSE / WS"| Server["控制面服务 (apps/server)"]
   CLI["CLI 工具 (apps/cli)"] --> Server
-  Server --> Core["核心引擎与 Cron/恢复调度 (packages/core)"]
+  Server --> Core["目标无关核心层 (packages/core)"]
   Server --> Storage["SQLite WAL + 环境变量中心 (packages/storage)"]
   Server --> Market["脚本市场 (packages/script-market)"]
-  Core --> Runner["L2 子进程沙箱 (packages/script-runner)"]
-  Runner -->|"真机 RPC (CapabilityGateway)"| Gateway["设备网关 (packages/device-gateway)"]
-  Runner -->|"无设备与沙箱能力"| SandboxCaps["HTTP (CookieJar/SSRF) · Env (脱敏) · Crypto · KV · Notify"]
+  Server --> RuntimeReg["TargetRuntimeRegistry (headless + 可选 device)"]
+  RuntimeReg --> HeadlessRT["HeadlessTargetRuntime"]
+  RuntimeReg -.->|"可选 DeviceModule (PILOT_MODE=full)"| DeviceRT["DeviceTargetRuntime"]
+  HeadlessRT --> Runner["L2 子进程沙箱 (packages/script-runner)"]
+  DeviceRT --> Runner
+  DeviceRT --> Gateway["设备网关与运行时 (packages/device-gateway)"]
+  Runner -->|"沙箱基础能力"| SandboxCaps["HTTP (CookieJar/SSRF) · Env (脱敏) · Crypto · KV · Notify"]
   Gateway --> Android["Android (ADB + Scrcpy + u2.jar + PP-OCRv6 tiny)"]
   Gateway --> iOS["iOS (Swipt gRPC-Web + 原生 OCR)"]
 ```
@@ -22,23 +26,24 @@ flowchart LR
 
 | 包 / 应用 | 职责说明 |
 | --- | --- |
-| `packages/contracts` | 零依赖共享领域类型契约（设备、无设备运行、窗口/间隔/Cron 计划、跨模态恢复、环境变量、日志、通知） |
-| `packages/storage` | 基于 Node 24 内置 `node:sqlite` 的统一持久化层（WAL + `IMMEDIATE` 事务），含多账号 `env_vars` 凭据表 |
+| `packages/contracts` | 零依赖共享领域类型契约（`ExecutionTargetRef`、`TargetKind`、`ScheduleDefinition`、`RunRecord`、`LogEvent`、跨模态恢复、环境变量、通知及可选设备契约） |
+| `packages/storage` | 基于 Node 24 内置 `node:sqlite`（WAL + `IMMEDIATE` 事务）的目标无关持久化层，以统一的 `target_kind` / `target_id` 建模 `schedules`、`schedule_states`、`patrol_states`、`runs`、`run_events`、`webhooks`、`script_target_bindings` 与多账号 `env_vars` |
 | `packages/u2-client` | `u2.jar` JSON-RPC 2.0 客户端与 Android 控件选择器 / XPath 引擎 |
-| `packages/device-gateway` | `CompositePlatformAdapter` 双平台并发驱动（Android ADB/Scrcpy/u2 + iOS Swipt + OCR 抽象 + 资产 SHA-256 校验） |
-| `packages/core` | `AutomationSession`、`ScreenReader`、`HumanLike`、`QueueScheduler`（窗口/间隔/Cron 调度与跨模态恢复）、`NotificationService` |
-| `packages/script-sdk` | 用户脚本开发 SDK（`defineScript`、`ctx.device`、`ctx.screen`、`ctx.http`、`ctx.env`、`ctx.crypto` 与自动生成的 `SDK_DTS`） |
+| `packages/device-gateway` | `CompositePlatformAdapter` 双平台并发驱动（Android ADB/Scrcpy/u2 + iOS Swipt + OCR 抽象 + 资产 SHA-256 校验）以及设备运行时引擎（`AutomationSession`、`ScreenReader`、`HumanLike`、`TemplateMatcher`） |
+| `packages/core` | 纯目标无关编排核心（时间窗口/间隔/Cron 调度计算、`QueueScheduler`、`NotificationService`），与设备层零耦合 |
+| `packages/script-sdk` | 用户脚本开发 SDK（`defineScript`、`defineHeadlessScript`、`defineDeviceScript`、`ctx.device`、`ctx.screen`、`ctx.http`、`ctx.env`、`ctx.crypto` 与自动生成的 `SDK_DTS`） |
 | `packages/script-runner` | 安全解压、`esbuild` 打包、多版本回滚、`L2SubprocessDriver`（真机与无设备双模）与 `CapabilityGateway` |
 | `packages/script-market` | 本地目录、远程 HTTPS `index.json` 与 GitHub 源解析，内置 SSRF 防护、SHA-256 校验与风险审计 |
-| `apps/server` | 控制面服务（WS 实时投屏、SSE 决策/日志流、REST CRUD、真机/无设备运行与跨模态恢复、Session + Token 双轨鉴权、静态 PWA 托管） |
-| `apps/web` | 桌面 + 移动端自适应 PWA 控制台（暗黑/浅色双主题、`⌘K` 命令面板、支持 SDK 补全/Lint/快速修复与分栏片段调试的在线编辑器） |
-| `apps/cli` | 运维命令行（`doctor`、`assets:verify`、`auth:reset-password`、`devices:scan`、`run` [真机 / `--headless`]、`logs`、`status`） |
+| `apps/server` | 目标无关控制面服务（`TargetRuntimeRegistry`、`RunManager`、`QueueManager`、`RecoveryOrchestrator`，仅在 `PILOT_MODE !== "headless"` 时实例化并挂载可选 `DeviceModule`，提供 REST/SSE/WS、Session + Token 双轨鉴权与静态 PWA 托管） |
+| `apps/web` | 桌面 + 移动端自适应 PWA 控制台（暗黑/浅色双主题、`⌘K` 命令面板、支持 SDK 补全/Lint/快速修复与分栏片段调试的在线编辑器、基于后端能力自适应展示的无头/完整界面） |
+| `apps/cli` | 运维命令行（`doctor`、`assets:verify`、`auth:reset-password`、`devices:scan`、`run` [`--target` / `--headless`]、`logs`、`status`） |
 
-## 执行模式与跨模态恢复
+## 目标无关执行架构与跨模态恢复
 
-- **真机模式（`android` / `ios`）**：将 `CapabilityGateway` 桥接至 `DeviceGateway`，提供控件树、离线 OCR、模板找图与拟人输入能力。
-- **无设备模式（`headless`）**：无需绑定物理手机，直接在同一个 L2 `--permission` 子进程中运行（`ctx.run.targetType === "headless"`）。脚本可使用 `ctx.http`、`ctx.env`、`ctx.crypto`、`ctx.store` 与 `ctx.notify`；调用 `ctx.device.*` 或 `ctx.screen.*` 会立即抛出 `UNSUPPORTED_IN_HEADLESS`。
-- **跨模态自动恢复**：当无设备定时计划或运行返回 `status: "blocked"`（例如 Cookie 过期或触发登录验证）时，控制面可自动调度已配置的真机恢复脚本（最多重试 3 次），刷新凭据后再重试当前无设备步骤。
+- **统一执行目标模型（`ExecutionTargetRef`）**：单次运行、排队队列、定时计划、冷却巡检、Webhook 与运行日志均统一使用 `{ targetKind: "headless" | "device", targetId: string }`（默认无头目标池为 `"headless:default"`）寻址。
+- **可插拔 `DeviceModule` 与 `TargetRuntime`**：控制面始终注册 `HeadlessTargetRuntime`。在 `PILOT_MODE=full`（默认）下，实例化并挂载 `DeviceModule` 并注册 `DeviceTargetRuntime`（将 `CapabilityGateway` 桥接至 `packages/device-gateway`）；在 `PILOT_MODE=headless` 下，`DeviceModule` 不会被实例化或启动，设备专属接口返回 `501`，无需任何 ADB / Scrcpy / OCR 运行时资产。
+- **无设备模式（`headless`）**：无需绑定物理手机，直接在同一个 L2 `--permission` 子进程中运行（`ctx.run.targetKind === "headless"`、`ctx.run.targetId === "headless:default"`）。使用 `defineHeadlessScript` 定义脚本时会在编译期移除 `ctx.device`、`ctx.screen` 与 `ctx.waitForHuman`；运行期误调也会立即抛出 `UNSUPPORTED_IN_HEADLESS`。
+- **跨模态自动恢复（`RecoveryOrchestrator`）**：当无设备定时计划或运行返回 `status: "blocked"`（例如 Cookie 过期或触发登录验证）时，在设备运行时可用的前提下，`RecoveryOrchestrator` 可自动调度已配置的真机恢复脚本（最多重试 3 次），刷新凭据后再重试当前无设备步骤。
 
 ## 安全边界
 

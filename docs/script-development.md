@@ -54,14 +54,15 @@ Every script must declare required capabilities in `manifest.json`. Undeclared c
 For protocol, webhook, or monitoring tasks that only rely on HTTP (`ctx.http`), environment credentials (`ctx.env`), local crypto (`ctx.crypto`), KV storage, or notifications, declare `"platforms": ["headless"]` in `manifest.json` to run and schedule directly in the L2 sandbox without binding any physical device:
 
 ```ts
-import { defineScript } from "@pilot/script-sdk";
+import { defineHeadlessScript } from "@pilot/script-sdk";
 
-export default defineScript<{ envName?: string }>({
+export default defineHeadlessScript<{ envName?: string }>({
   async run(ctx) {
     const accounts = await ctx.env.list(ctx.params.envName || "API_TOKEN");
     const requestId = ctx.crypto.randomUUID();
     ctx.log.info("Headless run started", {
-      targetType: ctx.run.targetType,
+      targetKind: ctx.run.targetKind,
+      targetId: ctx.run.targetId,
       accountCount: accounts.length,
       requestId,
     });

@@ -134,9 +134,9 @@ export default defineScript({
 | `packages/contracts` | 零运行时依赖的共享领域契约（设备、任务、屏幕、配置、日志、通知） |
 | `packages/storage` | Node 24 内置 `node:sqlite`（WAL + `IMMEDIATE` 事务）存储层与数据库迁移 |
 | `packages/u2-client` | 自研 `u2.jar` JSON-RPC 2.0 客户端与 Android 控件选择 / XPath 引擎 |
-| `packages/device-gateway` | `CompositePlatformAdapter` 双平台并发驱动、Scrcpy 5.0 投屏、端侧 OCR 与资产校验 |
-| `packages/core` | `AutomationSession` 会话引擎、`ScreenReader`、`HumanLike`、队列调度与通知路由 |
-| `packages/script-sdk` | 用户脚本开发 SDK（`defineScript`、`SDK_DTS` 完整类型定义） |
+| `packages/device-gateway` | `CompositePlatformAdapter` 双平台并发驱动、Scrcpy 5.0 投屏、端侧 OCR、资产校验及设备运行时（`AutomationSession`、`ScreenReader`、`HumanLike`） |
+| `packages/core` | 目标无关的 Cron/窗口/间隔调度计算、队列调度与通知路由 |
+| `packages/script-sdk` | 用户脚本开发 SDK（`defineScript`、`defineHeadlessScript`、`defineDeviceScript` 与 `SDK_DTS` 完整类型定义） |
 | `packages/script-runner` | 安全解压、`esbuild` 打包、多版本回滚、`L2SubprocessDriver` 沙箱与权限门禁 |
 | `packages/script-market` | 本地目录 / HTTPS `index.json` / GitHub 源解析、SHA-256 校验与 SSRF / 权限审计 |
 | `apps/server` | 统一控制面（REST API、SSE 决策/日志流、WebSocket 投屏、鉴权拦截与 PWA 托管） |

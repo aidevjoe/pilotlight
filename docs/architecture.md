@@ -8,12 +8,16 @@
 flowchart LR
   Web["Web / PWA Console (apps/web)"] <-->|"REST / SSE / WS"| Server["Control Plane (apps/server)"]
   CLI["CLI (apps/cli)"] --> Server
-  Server --> Core["Core Engine & Cron/Recovery Scheduler (packages/core)"]
+  Server --> Core["Target-Agnostic Core (packages/core)"]
   Server --> Storage["SQLite WAL + Env Center (packages/storage)"]
   Server --> Market["Script Market (packages/script-market)"]
-  Core --> Runner["L2 Subprocess Sandbox (packages/script-runner)"]
-  Runner -->|"Device RPC (CapabilityGateway)"| Gateway["Device Gateway (packages/device-gateway)"]
-  Runner -->|"Headless & Sandbox Capabilities"| SandboxCaps["HTTP (CookieJar/SSRF) · Env (Redacted) · Crypto · KV · Notify"]
+  Server --> RuntimeReg["TargetRuntimeRegistry (headless + optional device)"]
+  RuntimeReg --> HeadlessRT["HeadlessTargetRuntime"]
+  RuntimeReg -.->|"Optional DeviceModule (PILOT_MODE=full)"| DeviceRT["DeviceTargetRuntime"]
+  HeadlessRT --> Runner["L2 Subprocess Sandbox (packages/script-runner)"]
+  DeviceRT --> Runner
+  DeviceRT --> Gateway["Device Gateway & Runtime (packages/device-gateway)"]
+  Runner -->|"Sandbox Capabilities"| SandboxCaps["HTTP (CookieJar/SSRF) · Env (Redacted) · Crypto · KV · Notify"]
   Gateway --> Android["Android (ADB + Scrcpy + u2.jar + PP-OCRv6 tiny)"]
   Gateway --> iOS["iOS (Swipt gRPC-Web + Native OCR)"]
 ```
@@ -22,23 +26,24 @@ flowchart LR
 
 | Package / App | Responsibility |
 | --- | --- |
-| `packages/contracts` | Zero-dependency shared domain types (devices, headless runs, window/interval/cron schedules, recovery, env vars, logs, notifications) |
-| `packages/storage` | Unified persistence layer built on Node 24's built-in `node:sqlite` (WAL + `IMMEDIATE` transactions), including multi-account `env_vars` credentials |
+| `packages/contracts` | Zero-dependency shared domain types (`ExecutionTargetRef`, `TargetKind`, `ScheduleDefinition`, `RunRecord`, `LogEvent`, recovery, env vars, notifications, and optional device contracts) |
+| `packages/storage` | Unified target-first persistence layer built on Node 24's built-in `node:sqlite` (WAL + `IMMEDIATE` transactions), with unified `target_kind` / `target_id` tables (`schedules`, `schedule_states`, `patrol_states`, `runs`, `run_events`, `webhooks`, `script_target_bindings`) and multi-account `env_vars` |
 | `packages/u2-client` | `u2.jar` JSON-RPC 2.0 client and Android UI selector / XPath engine |
-| `packages/device-gateway` | `CompositePlatformAdapter` dual-platform concurrency (Android ADB/Scrcpy/u2 + iOS Swipt + OCR abstraction + asset SHA-256 verification) |
-| `packages/core` | `AutomationSession`, `ScreenReader`, `HumanLike`, `QueueScheduler` (window/interval/cron + cross-modal recovery), `NotificationService` |
-| `packages/script-sdk` | User script SDK (`defineScript`, `ctx.device`, `ctx.screen`, `ctx.http`, `ctx.env`, `ctx.crypto`, and generated `SDK_DTS` type definitions) |
+| `packages/device-gateway` | `CompositePlatformAdapter` dual-platform concurrency (Android ADB/Scrcpy/u2 + iOS Swipt + OCR abstraction + asset SHA-256 verification) and device runtime engine (`AutomationSession`, `ScreenReader`, `HumanLike`, `TemplateMatcher`) |
+| `packages/core` | Pure target-agnostic orchestration primitives (schedule & Cron evaluation, `QueueScheduler`, `NotificationService`) with zero device-layer dependencies |
+| `packages/script-sdk` | User script SDK (`defineScript`, `defineHeadlessScript`, `defineDeviceScript`, `ctx.device`, `ctx.screen`, `ctx.http`, `ctx.env`, `ctx.crypto`, and generated `SDK_DTS` type definitions) |
 | `packages/script-runner` | Safe archive extraction, `esbuild` bundling, multi-version rollback, `L2SubprocessDriver` (device & headless modes), and `CapabilityGateway` |
 | `packages/script-market` | Local folder, remote HTTPS `index.json`, and GitHub source resolution with SSRF protection, SHA-256 verification, and risk auditing |
-| `apps/server` | Control plane (WS live casting, SSE decision/log streams, REST CRUD, headless/device runs & cross-modal recovery, Session + Token dual auth, static PWA hosting) |
-| `apps/web` | Responsive desktop + mobile PWA console (dark/light themes, `⌘K` command palette, upgraded CodeMirror editor with SDK autocomplete/lint/Quick Fix & live snippet eval) |
-| `apps/cli` | Operations CLI (`doctor`, `assets:verify`, `auth:reset-password`, `devices:scan`, `run` [device / `--headless`], `logs`, `status`) |
+| `apps/server` | Target-agnostic control plane (`TargetRuntimeRegistry`, `RunManager`, `QueueManager`, `RecoveryOrchestrator`, pluggable `DeviceModule` instantiated and mounted only when `PILOT_MODE !== "headless"`, REST/SSE/WS, Session + Token auth, PWA hosting) |
+| `apps/web` | Responsive desktop + mobile PWA console (dark/light themes, `⌘K` command palette, upgraded CodeMirror editor with SDK autocomplete/lint/Quick Fix & live snippet eval, capability-driven headless/full UI) |
+| `apps/cli` | Operations CLI (`doctor`, `assets:verify`, `auth:reset-password`, `devices:scan`, `run` [`--target` / `--headless`], `logs`, `status`) |
 
-## Execution Modes & Cross-Modal Recovery
+## Target-Agnostic Execution & Cross-Modal Recovery
 
-- **Device Mode (`android` / `ios`)**: Bridges `CapabilityGateway` to `DeviceGateway` for UI hierarchy, offline OCR, template image matching, and human-like input.
-- **Headless Mode (`headless`)**: Runs inside the same L2 `--permission` subprocess without attaching a physical device (`ctx.run.targetType === "headless"`). Scripts use `ctx.http`, `ctx.env`, `ctx.crypto`, `ctx.store`, and `ctx.notify`; calling `ctx.device.*` or `ctx.screen.*` fails immediately with `UNSUPPORTED_IN_HEADLESS`.
-- **Cross-Modal Recovery**: When a headless schedule or run returns `status: "blocked"` (e.g., an expired cookie or login challenge), the control plane can automatically dispatch a configured physical-device recovery script (up to 3 attempts) and retry the headless step once credentials are refreshed.
+- **Unified Target Model (`ExecutionTargetRef`)**: Runs, queues, schedules, cooldown patrols, webhooks, and logs all address targets uniformly via `{ targetKind: "headless" | "device", targetId: string }` (with `"headless:default"` as the default headless pool).
+- **Pluggable `DeviceModule` & `TargetRuntime`**: The control plane always registers `HeadlessTargetRuntime`. In `PILOT_MODE=full` (default), it instantiates and mounts `DeviceModule` and registers `DeviceTargetRuntime` (bridging `CapabilityGateway` to `packages/device-gateway`). In `PILOT_MODE=headless`, `DeviceModule` is never instantiated or started—device routes return `501`, and zero ADB/Scrcpy/OCR assets are required.
+- **Headless Mode (`headless`)**: Runs inside the same L2 `--permission` subprocess without attaching a physical device (`ctx.run.targetKind === "headless"`, `ctx.run.targetId === "headless:default"`). Authoring with `defineHeadlessScript` removes `ctx.device`, `ctx.screen`, and `ctx.waitForHuman` at compile time, while runtime calls fail immediately with `UNSUPPORTED_IN_HEADLESS`.
+- **Cross-Modal Recovery (`RecoveryOrchestrator`)**: When a headless schedule or run returns `status: "blocked"` (e.g., an expired cookie or login challenge), `RecoveryOrchestrator` can automatically dispatch a configured physical-device recovery script (up to 3 attempts when the device runtime is active) and retry the headless step once credentials are refreshed.
 
 ## Security Boundaries
 

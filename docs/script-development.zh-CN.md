@@ -54,14 +54,15 @@ export default defineScript({
 对于仅依赖 HTTP 接口、环境变量凭据（`ctx.env`）、本地加解密（`ctx.crypto`）、KV 存储或通知的协议类/巡检类任务，可在 `manifest.json` 中声明 `"platforms": ["headless"]`，无需连接任何物理手机即可在 L2 沙箱中独立运行与定时调度：
 
 ```ts
-import { defineScript } from "@pilot/script-sdk";
+import { defineHeadlessScript } from "@pilot/script-sdk";
 
-export default defineScript<{ envName?: string }>({
+export default defineHeadlessScript<{ envName?: string }>({
   async run(ctx) {
     const accounts = await ctx.env.list(ctx.params.envName || "API_TOKEN");
     const requestId = ctx.crypto.randomUUID();
     ctx.log.info("Headless run started", {
-      targetType: ctx.run.targetType,
+      targetKind: ctx.run.targetKind,
+      targetId: ctx.run.targetId,
       accountCount: accounts.length,
       requestId,
     });
