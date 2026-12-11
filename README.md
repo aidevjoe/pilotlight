@@ -12,9 +12,9 @@
   </p>
 </div>
 
-**Pilotlight** is a self-hosted, multi-device (**Android + iOS**) automation console and script orchestration platform. Manage multiple real devices from your browser, control screens in real time, orchestrate task queues and schedules, and run cross-platform TypeScript/JavaScript automation scripts inside a built-in sandbox.
+**Pilotlight** is a self-hosted **multi-device (Android + iOS) and Headless (no-device)** automation console and script orchestration platform. Manage real phones from your browser, control screens in real time, run device-free HTTP/protocol tasks, manage multi-account credentials, and orchestrate TypeScript/JavaScript automation scripts inside a built-in sandbox.
 
-Whether you are automating daily multi-device workflows, running mobile UI regression checks, or remotely supervising real phones, Pilotlight brings everything together in a single lightweight web console.
+Whether you are automating daily multi-device workflows, running mobile UI regression checks, or hosting lightweight scheduled API/protocol patrols on a NAS or server without any phone attached, Pilotlight brings everything together in a single web console.
 
 
 ## Screenshots
@@ -35,24 +35,25 @@ Whether you are automating daily multi-device workflows, running mobile UI regre
 - **Direct Browser Control**: Stream low-latency live screens in the desktop or mobile PWA console and interact with taps, swipes, text input, and system keys.
 - **Live Screen Inspector**: Inspect the foreground app, UI hierarchy, and OCR text coordinates in real time to author and debug scripts faster.
 
-### Script Orchestration & Multi-Device Concurrency
-- **Single Runs & Batch Queues**: Trigger individual scripts on demand or drag-and-drop multiple scripts/sub-tasks into ordered or randomized batch queues.
-- **Parallel Execution & Auto-Queueing**: Dispatch tasks across multiple selected devices concurrently; busy devices automatically queue incoming runs with one-click cancel or stop.
-- **Parameterized Runs**: Define JSON parameter schemas per script so users can configure inputs via a form with saved defaults.
+### Script Orchestration, Headless Mode & Multi-Device Concurrency
+- **Device & Headless (No-Device) Execution**: Run scripts across physical Android/iOS devices or declare `"platforms": ["headless"]` to execute HTTP, API, and patrol scripts directly in the L2 sandbox without attaching any phone.
+- **Single Runs, Batch Queues & Parallel Dispatch**: Trigger individual scripts or drag-and-drop ordered/randomized batch queues across multiple targets concurrently, with automatic queueing, cancel/stop, and JSON-schema parameter forms.
+- **Env & Multi-Account Credential Center**: Store multi-account tokens, cookies, and secrets with drag-and-drop ordering, health status tracking (`active` / `expired` / `invalid`), and automatic secret redaction in logs via `ctx.env`.
 
-### Schedules & Background Cooldown Patrols
-- **Windowed Schedules**: Run scripts or batch queues automatically on custom schedules and time windows with retries and graceful shutdown.
-- **Per-Device Cooldown Patrols**: Opt individual devices into background cooldown patrols so eligible tasks run automatically when ready without hogging idle devices.
+### Flexible Schedules, Cooldown Patrols & Cross-Modal Recovery
+- **Window, Interval & Cron Scheduling**: Trigger device or headless scripts on randomized daily/weekly/monthly time windows, fixed intervals (`1..10080` min), or standard 5/6-field Cron expressions (including `@hourly`/`@daily`/`@weekly`/`@monthly` macros).
+- **Cross-Modal Recovery**: When a headless script returns `status: "blocked"` (such as an expired session), automatically dispatch a physical-device recovery script and retry the headless step once credentials are refreshed.
+- **Background Cooldown Patrols**: Opt devices or headless scripts into background cooldown patrols so eligible tasks run automatically when ready.
 
 ### Built-In Script Workbench & Marketplace
 - **Multi-Source Marketplace**: Subscribe to local folders, remote HTTPS `index.json` registries, or GitHub Releases for one-click install and upgrades, or upload ZIP packages directly.
-- **In-Browser Code Editor**: Author multi-file TypeScript/JavaScript scripts, install starter templates, run dry-runs, export ZIP projects, and download SDK `.d.ts` definitions.
+- **Upgraded In-Browser Code Editor**: Author multi-file TypeScript/JavaScript scripts with `@pilot/script-sdk` (`ctx.*`) & JSON Schema autocomplete, real-time syntax/sandbox/permission lint with one-click Quick Fix, code folding, multi-cursor editing, split-pane live snippet debugging (device or headless), 6 starter templates, and ZIP export.
 - **Version History & Rollback**: Automatically retains recent installed versions with timestamps and SHA-256 hashes for one-click rollback or cleanup.
 
-### Smart Screen Recognition, Monitoring & Alerts
-- **UI Tree + Offline OCR + Icon Matching**: Locate elements by text, node attributes, or template icons instead of fragile hardcoded coordinates across different screen sizes.
-- **Live Monitor & Run History**: Watch step-by-step decision logs and screen evidence as scripts execute, with full run history and duration metrics.
-- **Flexible Notifications**: Send run summaries or failure alerts via webhooks and notification channels with quiet hours and cooldown throttling.
+### Screen Recognition, HTTP/Crypto SDK & Monitoring
+- **UI Tree + Offline OCR + Icon Matching**: Locate elements by text, node attributes, template images, or local semantic icon labels instead of fragile hardcoded coordinates across different screen sizes.
+- **Built-In HTTP Sessions & Local Crypto**: Use `ctx.http` (`getJson`, `postJson`, `postForm`, `postMultipart`, `createSession` with `CookieJar` & retries) and zero-permission `ctx.crypto` (MD5/SHA/HMAC/AES/RSA/UUID) natively inside the sandbox.
+- **Live Monitor & Flexible Notifications**: Watch step-by-step decision logs and screen evidence in real time, and push run summaries or failure alerts via webhooks and notification channels with quiet hours and cooldown throttling.
 
 ## Quick Start
 
@@ -66,7 +67,7 @@ docker run -d --name pilotlight --restart unless-stopped \
   ghcr.io/aidevjoe/pilotlight:latest
 ```
 
-> Set `-e TZ=<your-timezone>` (e.g., `Asia/Shanghai` or `America/New_York`) so daily schedules and quiet hours match your local clock. On Linux hosts connecting to LAN wireless ADB or Swipt iOS devices, replace `-p 8765:8765` with `--network host`. Note that accessing the console over plain `http://<LAN-IP>:8765` falls back from WebCodecs Scrcpy streaming to screenshot polling because browsers restrict `VideoDecoder` to secure contexts (`https://` or `localhost`); use Tailscale Serve or Caddy HTTPS for full LAN casting—see [Deployment & Security](docs/deployment.md).
+> Set `-e TZ=<your-timezone>` (e.g., `Asia/Shanghai` or `America/New_York`) so schedules and quiet hours match your local clock. **Running Headless-only scripts requires no physical phone, USB passthrough, or `--network host`**—just start the container and go. On Linux hosts connecting to LAN wireless ADB or Swipt iOS devices, replace `-p 8765:8765` with `--network host`. Note that accessing the console over plain `http://<LAN-IP>:8765` falls back from WebCodecs Scrcpy streaming to screenshot polling because browsers restrict `VideoDecoder` to secure contexts (`https://` or `localhost`); use Tailscale Serve or Caddy HTTPS for full LAN casting—see [Deployment & Security](docs/deployment.md).
 
 ### Local Setup
 
@@ -86,7 +87,7 @@ Open `http://localhost:8765` in your browser to complete the first-time admin se
 
 ## Example Script (`@pilot/script-sdk`)
 
-Write one TypeScript script that runs across both Android and iOS:
+Write one TypeScript script for Android & iOS devices, or target `headless` mode without a phone:
 
 ```ts
 import { defineScript } from "@pilot/script-sdk";
@@ -106,12 +107,12 @@ export default defineScript({
 });
 ```
 
-See [Script Development](docs/script-development.md) for the full SDK reference, permissions model, and standalone script repo toolchain.
+See [Script Development](docs/script-development.md) for Headless mode (`ctx.env`, `ctx.http.createSession`, `ctx.crypto`, cross-modal recovery), permissions, and the standalone script repo toolchain.
 
 ## Technical Highlights & Architecture
 
-- **Unified Device Layer**: Controls Android via custom `u2.jar` JSON-RPC 2.0 + Scrcpy 5.0 and iOS via [Swipt](https://github.com/swipt-automation/swipt) gRPC-Web + native Vision OCR.
-- **L2 Sandbox & Capability Gateway**: Bundles scripts with `esbuild` and executes them in isolated Node.js `--permission` subprocesses with explicit capability grants, rate limiting, outbound network controls, and `SIGKILL` termination. ZIP imports enforce Zip-Slip, symlink, size-bomb, and SSRF checks.
+- **Unified Device & Headless Runtime**: Controls Android via custom `u2.jar` JSON-RPC 2.0 + Scrcpy 5.0, iOS via [Swipt](https://github.com/swipt-automation/swipt) gRPC-Web + native Vision OCR, and Headless scripts directly inside the L2 sandbox without physical devices.
+- **L2 Sandbox & Capability Gateway**: Bundles scripts with `esbuild` and executes them in isolated Node.js `--permission` subprocesses with explicit capability grants (`device.*`, `ocr.read`, `kv.rw`, `env.read`, `env.status`, `http.outbound`, `notify.send`), automatic secret redaction, rate limiting, SSRF-hardened outbound HTTP, and `SIGKILL` termination.
 - **Pluggable OCR Backends**: Ships with an offline Android on-device OCR service powered by **ONNX Runtime Android + PP-OCRv6 tiny** (zero GMS / ML Kit dependencies), plus macOS Apple Vision OCR and HTTP adapters for PaddleOCR, RapidOCR, Umi-OCR, and custom OCR APIs.
 - **Zero External Database**: Uses Node 24's built-in `node:sqlite` (WAL mode) with single-admin `HttpOnly` Session Cookie + API Bearer Token authentication, CSRF origin checks, and brute-force rate limiting.
 
@@ -130,7 +131,7 @@ See [Script Development](docs/script-development.md) for the full SDK reference,
 | `packages/script-market` | Local, HTTPS `index.json`, and GitHub script source resolvers with SSRF & permission checks |
 | `apps/server` | Control plane (REST API, SSE streams, WebSocket casting, auth middleware, PWA hosting) |
 | `apps/web` | Responsive desktop + mobile PWA console |
-| `apps/cli` | Operations CLI (`doctor`, `assets:verify`, `auth:reset-password`, `devices:scan`, `status`) |
+| `apps/cli` | Operations CLI (`doctor`, `assets:verify`, `auth:reset-password`, `devices:scan`, `run` [device / `--headless`], `logs`, `status`) |
 | `services/android-agent` | Android device-side agent (`io.pilotlight.agent`: offline PP-OCRv6 tiny OCR + wireless ADB auto-enable) |
 | `services/vision-ocr` | Native macOS Apple Vision HTTP OCR server (single Swift binary) |
 | `tooling/` | Scaffold and build toolchain for standalone script repositories, synced via `npm run check:sync` |

@@ -8,7 +8,7 @@ Pilotlight stays generic and business-agnostic; all task-specific automations ar
 
 | Workflow | Best For | Key Steps |
 | --- | --- | --- |
-| **1. In-Browser Code Editor** | Quick single-file scripts and prototyping | **Scripts → My Scripts → New Script** → pick a template → Save & Dry-Run → export ZIP anytime |
+| **1. In-Browser Code Editor** | Quick device or headless scripts and interactive debugging | **Scripts → My Scripts → New Script** (SDK `ctx.*` & JSON Schema autocomplete, real-time lint & one-click Quick Fix, folding, multi-cursor, split-pane live snippet eval) → Save & Dry-Run → export ZIP anytime |
 | **2. Standalone Script Repo (`@pilotlight-dev/script-toolchain`)** | Multi-entry suites, Git version control, team workflows | `npx @pilotlight-dev/script-toolchain init my-scripts` → `npm run build` (`dist/index.json` + `.zip`) → add local folder source in Marketplace |
 | **3. Public / Private Marketplace Source** | Sharing or syncing scripts across hosts | Push a `v*` tag to run `pilot-scripts build --flat` and attach to GitHub Release → paste the GitHub repo URL in Marketplace for one-click install/upgrade with SHA-256 verification |
 
@@ -44,12 +44,40 @@ Every script must declare required capabilities in `manifest.json`. Undeclared c
 - `device.shell`: Execute controlled device shell commands (high risk)
 - `ocr.read`: Run OCR text and coordinate recognition
 - `kv.rw`: Read/write script-scoped persistent KV storage (automatically isolated in memory during dry-run)
+- `env.read`: Read enabled credentials/environment variables via `ctx.env.get` / `ctx.env.list` (high risk; values are automatically redacted from logs)
+- `env.status`: Report credential validity status (`active` / `expired` / `invalid`) back to the Env Center via `ctx.env.markStatus`
 - `notify.send`: Send alerts/summaries through configured notification channels and quiet-hour rules
-- `http.outbound`: Make controlled outbound HTTP requests with DNS pinning and SSRF blocking (high risk)
+- `http.outbound`: Make controlled outbound HTTP requests with DNS pinning and SSRF blocking, including `198.18.0.0/15` proxy Fake-IP ranges by default (high risk; set `PILOT_BLOCK_PROXY_FAKE_IP=false` only in trusted local proxy TUN environments)
 
-## Live Device Debugging & Releasing
+## Headless (No-Device) Mode
 
-Script repositories created with `npx @pilotlight-dev/script-toolchain init` work completely offline for mock runs (`npm run dev:run`) and packaging (`npm run check`). When connecting to a running Pilotlight server for live device inspection (`npm run dev:inspect`), hot-push dry runs (`npm run dev:push`), or SDK type sync (`npm run sync:sdk`):
+For protocol, webhook, or monitoring tasks that only rely on HTTP (`ctx.http`), environment credentials (`ctx.env`), local crypto (`ctx.crypto`), KV storage, or notifications, declare `"platforms": ["headless"]` in `manifest.json` to run and schedule directly in the L2 sandbox without binding any physical device:
+
+```ts
+import { defineScript } from "@pilot/script-sdk";
+
+export default defineScript<{ envName?: string }>({
+  async run(ctx) {
+    const accounts = await ctx.env.list(ctx.params.envName || "API_TOKEN");
+    const requestId = ctx.crypto.randomUUID();
+    ctx.log.info("Headless run started", {
+      targetType: ctx.run.targetType,
+      accountCount: accounts.length,
+      requestId,
+    });
+    return { status: "done", summary: `Checked ${accounts.length} credential(s)` };
+  },
+});
+```
+
+- Calling `ctx.device.*` or `ctx.screen.*` during a headless run throws `UNSUPPORTED_IN_HEADLESS`.
+- **HTTP Sessions & Local Crypto**: Use `ctx.http.createSession()` for automatic in-memory `CookieJar` management, default headers, and exponential-backoff retries (`http.outbound`), and `ctx.crypto` (`md5`, `sha1`, `sha256`, `sha512`, `hmac`, `aesEncrypt`/`aesDecrypt`, `rsaEncrypt`, `randomUUID`, `randomBytes`) with zero extra permissions.
+- **Cross-Modal Recovery**: When a headless script detects an expired session or login wall, return `{ status: "blocked", recovery: { scriptId: "..." } }` and enable **Cross-Modal Recovery** on the schedule so Pilotlight automatically runs a physical-device recovery script (up to 3 attempts) and retries the headless step.
+- **Built-in Starters & CLI**: Install `headless-protocol-starter` or `headless-health-monitor` from **Scripts → Developer Tools**, or use the toolchain/CLI directly: `npm run new -- alice.api-patrol --headless`, `npm run dev:run -- scripts/api-patrol --headless`, `npm run dev:push -- scripts/api-patrol --headless --dry-run`, and `npm run cli -- run --headless --script <id>`.
+
+## Debugging & Releasing
+
+Script repositories created with `npx @pilotlight-dev/script-toolchain init` work completely offline for mock runs (`npm run dev:run`, including `--headless`) and packaging (`npm run check`). When connecting to a running Pilotlight server for live device inspection (`npm run dev:inspect`), hot-push dry runs (`npm run dev:push -- --device <id>` or `--headless`), or SDK type sync (`npm run sync:sdk`):
 
 - Copy `.env.example` to `.env.local` (ignored by Git) in your script repository root and configure:
   - `PILOT_URL`: Pilotlight control plane URL (defaults to `http://127.0.0.1:8765` if unset)

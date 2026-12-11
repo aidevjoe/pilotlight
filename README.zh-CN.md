@@ -12,9 +12,9 @@
   </p>
 </div>
 
-**Pilotlight** 是一个自托管的多设备（**Android + iOS**）自动化控制台与脚本编排平台。打开浏览器即可统一管理多台真机、实时投屏控机、编排自动化任务队列与定时计划，并通过内置沙箱安全运行跨平台 TypeScript/JavaScript 脚本。
+**Pilotlight** 是一个自托管的 **多设备（Android + iOS）与无设备（Headless）** 自动化控制台与脚本编排平台。打开浏览器即可统一管理多台真机、实时投屏控机、免手机运行 HTTP 协议与巡检脚本、集中管理多账号环境变量凭据，并在内置沙箱中安全编排 TypeScript/JavaScript 自动化任务。
 
-无论是多台手机的日常自动化、App 流程回归测试，还是远程真机看护与批量巡检，Pilotlight 都能让你用一个轻量 Web 指挥台搞定。
+无论是多台手机的日常自动化、App 流程回归测试，还是在 NAS / 服务器上零设备定时运行接口巡检与协议脚本，Pilotlight 都能让你用一个轻量 Web 指挥台搞定。
 
 
 ## 界面预览
@@ -35,24 +35,25 @@
 - **浏览器直接控机**：内置低延迟实时投屏，可在桌面或手机浏览器（PWA）中直接点击、滑动、输入文字、按返回/主页键。
 - **实时画面检查**：随时抓屏查看当前前台应用、控件树与 OCR 识别出的文字节点坐标，方便编写和排查脚本。
 
-### 脚本编排与多设备并发执行
-- **单步运行与批量队列**：可一键执行单个脚本，也可勾选多个脚本或子任务拖拽排序，按固定顺序或随机顺序批量执行。
-- **多机并发与自动排队**：同时勾选多台设备并发下发任务；设备忙碌时新任务自动进入待执行队列，随时可一键中止或移出队列。
-- **参数化运行**：支持脚本声明参数 Schema，运行前通过表单可视化调整参数并自动记忆上次配置。
+### 脚本编排、无设备模式与多目标并发
+- **真机 + 无设备（Headless）双模运行**：既可驱动物理 Android/iOS 真机，也可声明 `"platforms": ["headless"]` 在 L2 沙箱中免手机独立运行 HTTP 协议、Webhook 与巡检脚本。
+- **单步运行、批量队列与并发排队**：支持单步执行或拖拽编排有序/随机批量队列，跨多目标并发下发、忙碌自动排队、一键中止以及基于 JSON Schema 的可视化参数表单。
+- **环境变量与多账号凭据中心**：集中托管多账号 Cookie、Token 与密钥，支持启停、拖拽排序、健康状态追踪（`active` / `expired` / `invalid`），并通过 `ctx.env` 在日志中自动脱敏。
 
-### 定时计划与后台冷却巡检
-- **时间窗口定时调度**：按自定义时间窗口和周期自动触发脚本或批量任务队列，支持失败重试与优雅退出。
-- **设备级冷却自动巡检**：支持按设备单独勾选开启后台冷却巡检，任务冷却到期后自动执行，互不干扰。
+### 多模式定时计划、冷却巡检与跨模态恢复
+- **时间窗口、固定间隔与 Cron 调度**：支持真机与无设备任务的每日/按周/按月随机抖动窗口、固定间隔（`1..10080` 分钟，可选生效时段）以及 5/6 位 Cron 表达式（支持 `@hourly`/`@daily`/`@weekly`/`@monthly` 宏）。
+- **跨模态自动恢复（Headless → 真机联动）**：无设备脚本返回 `status: "blocked"`（如 Cookie 过期）时，可自动调度真机恢复脚本刷新凭据并重试当前无设备步骤。
+- **后台冷却巡检**：支持按设备或无设备脚本开启冷却巡检，任务冷却到期后自动触发执行。
 
 ### 在线脚本工作台与脚本市场
 - **多来源脚本市场**：支持订阅本地目录、远程 HTTPS `index.json` 与 GitHub Release 脚本源，一键安装与更新，也支持直接上传 ZIP 安装包。
-- **内置代码编辑器**：直接在浏览器里编写多文件 TS/JS 脚本、导入官方示例模板、一键试跑演练、导出 ZIP 工程或下载 SDK 类型声明。
+- **增强型浏览器代码编辑器**：支持多文件 TS/JS 编辑、`@pilot/script-sdk`（`ctx.*`）与 `manifest.json` JSON Schema 智能补全、实时语法/沙箱/缺失权限 Lint 与一键快速修复、代码折叠、多选光标、分栏实时片段调试（支持真机与无设备模式）、6 套官方起步模板以及 ZIP 工程导出。
 - **版本管理与回滚**：自动保留最近安装的历史版本与安装时间，支持一键回滚到任意旧版本或清理历史版本。
 
-### 屏幕理解、运行监控与通知告警
-- **控件树 + 离线 OCR + 视觉找图**：脚本可直接按文本、控件属性或图标模板定位元素，无需写死分辨率坐标，换机型也能稳定运行。
-- **全链路运行记录与实时监控**：实时查看每一步的执行日志、决策依据与现场画面证据，完整留存历史执行记录与耗时统计。
-- **灵活的消息通知**：任务完成或异常时支持通过 Webhook 等渠道推送告警，支持免打扰时段与通知冷却规则。
+### 屏幕理解、HTTP/加密 SDK 与运行监控
+- **控件树 + 离线 OCR + 视觉找图**：脚本可直接按文本、控件属性、模板图或端侧语义图标定位元素，无需写死分辨率坐标，换机型也能稳定运行。
+- **内置 HTTP 会话与本地密码学工具**：沙箱原生提供 `ctx.http`（`getJson`、`postJson`、`postForm`、`postMultipart`、带内存 `CookieJar` 与重试的 `createSession`）及免权限 `ctx.crypto`（MD5/SHA/HMAC/AES/RSA/UUID）。
+- **全链路运行记录与灵活通知**：实时查看每一步执行日志、决策依据与画面证据，支持通过 Webhook 等渠道推送告警、免打扰时段与通知冷却。
 
 ## 快速开始
 
@@ -66,7 +67,7 @@ docker run -d --name pilotlight --restart unless-stopped \
   ghcr.io/aidevjoe/pilotlight:latest
 ```
 
-> 请按需将 `-e TZ=Asia/Shanghai` 设为你的本地时区，以确保每日定时计划与静默时段按本地时间触发。Linux 宿主机如需直连局域网无线 ADB / Swipt iOS 设备，将 `-p 8765:8765` 替换为 `--network host` 即可。若通过局域网其他设备访问后台，Android Scrcpy 实时投屏需在 HTTPS 安全上下文下启用 WebCodecs（直接用 `http://<局域网IP>:8765` 会自动降级为截图轮询），推荐使用 Tailscale Serve 或 Caddy 配置局域网 HTTPS，详见 [部署与安全运维指南](docs/deployment.zh-CN.md)。
+> 请按需将 `-e TZ=Asia/Shanghai` 设为你的本地时区，以确保定时计划与静默时段按本地时间触发。**仅运行无设备（Headless）脚本时无需任何物理手机、USB 透传或 `--network host`**，直接启动容器即可使用。Linux 宿主机如需直连局域网无线 ADB / Swipt iOS 设备，将 `-p 8765:8765` 替换为 `--network host` 即可。若通过局域网其他设备访问后台，Android Scrcpy 实时投屏需在 HTTPS 安全上下文下启用 WebCodecs（直接用 `http://<局域网IP>:8765` 会自动降级为截图轮询），推荐使用 Tailscale Serve 或 Caddy 配置局域网 HTTPS，详见 [部署与安全运维指南](docs/deployment.zh-CN.md)。
 
 ### 本地源码运行
 
@@ -86,7 +87,7 @@ npm run server
 
 ## 脚本开发示例
 
-使用 `@pilot/script-sdk` 编写一套跨 Android / iOS 的自动化脚本：
+使用 `@pilot/script-sdk` 编写跨 Android / iOS 真机脚本，或免设备运行 `headless` 协议脚本：
 
 ```ts
 import { defineScript } from "@pilot/script-sdk";
@@ -106,12 +107,12 @@ export default defineScript({
 });
 ```
 
-在控制台 **「脚本中心」→「我的脚本 / 开发工具」** 中可一键导入示例模板、下载 `pilot-script-sdk.d.ts` 类型声明、在线编辑编译或上传 ZIP 安装包。完整 API 与工程脚手架见 [脚本开发指南](docs/script-development.zh-CN.md)。
+在控制台 **「脚本中心」→「我的脚本 / 开发工具」** 中可一键导入真机或无设备起步模板、下载 `pilot-script-sdk.d.ts` 类型声明、在线编辑调试或上传 ZIP 安装包。无设备模式（`ctx.env`、`ctx.http.createSession`、`ctx.crypto` 与跨模态恢复）及完整 API 见 [脚本开发指南](docs/script-development.zh-CN.md)。
 
 ## 技术亮点与架构
 
-- **统一设备驱动层**：Android 基于自研 `u2.jar` JSON-RPC 2.0 与 Scrcpy 5.0；iOS 基于 [Swipt](https://github.com/swipt-automation/swipt) gRPC-Web 与原生 Vision OCR。
-- **L2 隔离沙箱与能力门禁**：脚本通过 `esbuild` 打包并在 Node.js `--permission` 独立子进程中受限运行，内置权限白名单、调用限流、网络出口管控与 `SIGKILL` 强制中止；ZIP 安装前执行防 Zip-Slip / 符号链接 / 体积炸弹与 SSRF 审计。
+- **统一设备驱动与无设备运行时**：Android 基于自研 `u2.jar` JSON-RPC 2.0 与 Scrcpy 5.0；iOS 基于 [Swipt](https://github.com/swipt-automation/swipt) gRPC-Web 与原生 Vision OCR；无设备（Headless）脚本可免手机直接在 L2 沙箱中执行。
+- **L2 隔离沙箱与能力门禁**：脚本通过 `esbuild` 打包并在 Node.js `--permission` 独立子进程中受限运行，内置权限白名单（`device.*`、`ocr.read`、`kv.rw`、`env.read`、`env.status`、`http.outbound`、`notify.send`）、凭据自动脱敏、调用限流、SSRF 出站管控与 `SIGKILL` 强制中止。
 - **可插拔 OCR 后端**：Android 内置纯离线 **ONNX Runtime + PP-OCRv6 tiny** 端侧助手（零 GMS / ML Kit 依赖），同时支持 macOS Apple Vision OCR 及 PaddleOCR / RapidOCR / Umi-OCR 等 HTTP OCR 服务。
 - **零外部数据库依赖**：基于 Node 24 内置 `node:sqlite`（WAL 模式）持久化，开箱支持单管理员 `HttpOnly` Session Cookie + API Bearer Token 双轨鉴权与 CSRF / 防爆破保护。
 
@@ -130,7 +131,7 @@ export default defineScript({
 | `packages/script-market` | 本地目录 / HTTPS `index.json` / GitHub 源解析、SHA-256 校验与 SSRF / 权限审计 |
 | `apps/server` | 统一控制面（REST API、SSE 决策/日志流、WebSocket 投屏、鉴权拦截与 PWA 托管） |
 | `apps/web` | 桌面 + 移动端 PWA Web 指挥台（暗黑/日间双主题、`⌘K` 快速跳转） |
-| `apps/cli` | 运维命令行（`doctor` / `assets:verify` / `auth:reset-password` / `devices:scan` / `status`） |
+| `apps/cli` | 运维命令行（`doctor` / `assets:verify` / `auth:reset-password` / `devices:scan` / `run` [真机 / `--headless`] / `logs` / `status`） |
 | `services/android-agent` | Android 端侧常驻助手源码（`io.pilotlight.agent`，含 PP-OCRv6 tiny 离线 OCR 与无线 ADB 自动开启） |
 | `services/vision-ocr` | macOS 本机 Apple Vision OCR 服务（单文件 Swift 实现） |
 | `tooling/` | 独立业务脚本仓库的脚手架与构建工具链，随主仓同仓维护并通过 `npm run check:sync` 与 SDK 契约强同步 |

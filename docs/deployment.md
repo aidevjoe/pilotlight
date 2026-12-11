@@ -29,9 +29,10 @@ docker compose up -d
 
 ### Networking & Device Connectivity
 
+- **Headless-only (NAS / server) deployments**: If you only run Headless (`"platforms": ["headless"]`) HTTP, protocol, or monitoring scripts, neither USB passthrough nor `network_mode: host` is needed—standard `-p 8765:8765` port mapping is sufficient.
 - **LAN console access**: `docker run -p 8765:8765` binds all host interfaces so LAN devices can reach `http://<host-ip>:8765`. `docker-compose.yml` defaults to `127.0.0.1:8765:8765` (localhost only); change to `8765:8765` or `network_mode: host` if LAN access is needed.
 - **LAN Android / iOS devices**: On Linux hosts, enable `network_mode: host` (or forward `ADB_SERVER_SOCKET` to share the host ADB server) so the container can discover wireless ADB and Swipt iOS devices directly.
-- **Mounting runtime assets**: You can mount a pre-verified host `./assets` directory read-only to `/app/assets` inside the container.
+- **Mounting runtime assets**: You can mount a pre-verified host `./assets` directory read-only to `/app/assets` inside the container (only required for Android device control and OCR).
 
 ## 2. Environment Variables
 
@@ -43,7 +44,7 @@ All runtime settings can be injected via environment variables (see `docker-comp
 | `PILOT_PORT` | `8765` | Server listen port |
 | `PILOT_RUNTIME_DIR` | `.runtime` (`/data/runtime` in Docker) | Persistence directory for SQLite DB, installed scripts, and run logs |
 | `TZ` | Host timezone (`UTC` in Docker) | IANA timezone (e.g., `Asia/Shanghai`, `America/New_York`) used for daily schedules and quiet hours; after changing `TZ` in Docker, toggle or re-save existing schedules to recalculate cached next-run times |
-| `PILOT_REQUIRE_AUTH` | `true` | Enforce login authentication; when `false`, only enforces auth once an admin or API token exists |
+| `PILOT_REQUIRE_AUTH` | `true` | Enforce login authentication; when `false`, enforces auth once an admin account is initialized |
 | `PILOT_ADMIN_USER` | `admin` | Username for non-interactive first-boot admin initialization |
 | `PILOT_ADMIN_PASSWORD` | Empty | Password for non-interactive first-boot admin initialization (at least 8 characters); ignored if an admin already exists |
 | `PILOT_AUTH_DISABLED` | `false` | Set to `true` to completely disable authentication (**never enable on public or untrusted networks**) |
@@ -58,7 +59,7 @@ All runtime settings can be injected via environment variables (see `docker-comp
 | `PILOT_DEPLOY_MODE` | Auto-detected | Set to `docker` so the About page displays Docker upgrade commands instead of source commands |
 | `PILOT_CONSOLE_URL` | `http://127.0.0.1:8765` | Control plane base URL used by `scripts/logs.sh` |
 | `PILOT_MARKET_ALLOW_PRIVATE_NETWORKS` | `false` | Set to `1` to allow script market sources on private/LAN networks (disabled by default for SSRF protection) |
-| `PILOT_BLOCK_PROXY_FAKE_IP` | `false` | Set to `1` to block public domains that resolve to `198.18.0.0/15` (proxy TUN Fake-IP range) |
+| `PILOT_BLOCK_PROXY_FAKE_IP` | `true` | Blocks public domains resolving to `198.18.0.0/15` (proxy TUN Fake-IP range) by default for strict SSRF protection. Set to `false` (or `0`) only in trusted local proxy TUN environments if needed. |
 
 ## 3. LAN HTTPS & Reverse Proxy (WebCodecs / WebSocket / SSE)
 
@@ -82,10 +83,10 @@ When terminating HTTPS with Nginx or Caddy, make sure to:
 
 ## 4. Authentication & Security Model
 
-- **Dual-track auth**: Browser sessions use `HttpOnly; SameSite=Lax` cookies (`Secure` on HTTPS, 14-day sliding expiration). External automations can mint `Bearer` tokens under **Settings → Security → API Access Tokens**.
+- **Dual-track auth**: The browser console uses admin username/password login with `HttpOnly; SameSite=Lax` session cookies (`Secure` on HTTPS, 14-day sliding expiration). External automations, scripts, and CLI tools can mint `Bearer` tokens under **Settings → Security → API Access Tokens** and authenticate via the `Authorization: Bearer <token>` header.
 - **CSRF protection**: Cookie-authenticated state-changing requests validate same-origin headers.
 - **Brute-force rate limiting**: 5 consecutive failed logins from the same IP within 5 minutes trigger an `HTTP 429` cooldown.
-- **Marketplace security**: Built-in SSRF protection blocks private, loopback, and link-local hosts by default (while allowing public domains resolving to `198.18.0.0/15` proxy Fake-IPs unless `PILOT_BLOCK_PROXY_FAKE_IP=1` is set), and surfaces high-risk permission audits before installation.
+- **Outbound & Marketplace security**: Built-in SSRF protection strictly blocks private, loopback, link-local, and `198.18.0.0/15` proxy TUN Fake-IP ranges by default. In trusted local proxy TUN environments where public domains resolve to Fake-IPs, you can opt out by setting `PILOT_BLOCK_PROXY_FAKE_IP=false` (never disable in public, multi-tenant, or untrusted-script deployments). High-risk permissions (including `http.outbound` and `env.read`) are audited before script installation.
 
 ### Resetting a Forgotten Admin Password
 

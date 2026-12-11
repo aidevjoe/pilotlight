@@ -29,9 +29,10 @@ docker compose up -d
 
 ### 网络与设备连通性
 
+- **纯无设备（NAS / 服务器）部署**：若仅运行无设备（`"platforms": ["headless"]`）的 HTTP 接口、协议或巡检脚本，无需 USB 透传也无需 `network_mode: host`，直接使用常规 `-p 8765:8765` 端口映射即可。
 - **局域网访问控制台**：`docker run -p 8765:8765` 会绑定宿主机所有网卡，局域网设备可通过 `http://<host-ip>:8765` 访问。`docker-compose.yml` 默认绑定 `127.0.0.1:8765:8765`（仅本机）；如需局域网访问，请改为 `8765:8765` 或 `network_mode: host`。
 - **局域网 Android / iOS 设备**：在 Linux 宿主机上建议启用 `network_mode: host`（或转发 `ADB_SERVER_SOCKET` 复用宿主机 ADB 服务），以便容器直接发现无线 ADB 与 Swipt iOS 设备。
-- **挂载运行时资产**：可将宿主机已校验的 `./assets` 目录以只读方式挂载至容器内 `/app/assets`。
+- **挂载运行时资产**：可将宿主机已校验的 `./assets` 目录以只读方式挂载至容器内 `/app/assets`（仅 Android 控机与端侧 OCR 需要）。
 
 ## 2. 环境变量
 
@@ -43,7 +44,7 @@ docker compose up -d
 | `PILOT_PORT` | `8765` | 服务监听端口 |
 | `PILOT_RUNTIME_DIR` | `.runtime`（Docker 中为 `/data/runtime`） | SQLite 数据库、已安装脚本与运行日志的持久化目录 |
 | `TZ` | 宿主机时区（Docker 中默认为 `UTC`） | IANA 时区（如 `Asia/Shanghai`、`America/New_York`），决定每日定时计划触发时间与静默时段；修改 `TZ` 重启后，对已有计划重新保存或开关一次即可刷新缓存的下次触发时间 |
-| `PILOT_REQUIRE_AUTH` | `true` | 是否强制登录鉴权；设为 `false` 时仅在已存在管理员或 API Token 后才强制鉴权 |
+| `PILOT_REQUIRE_AUTH` | `true` | 是否强制登录鉴权；设为 `false` 时仅在已初始化管理员账号后才强制鉴权 |
 | `PILOT_ADMIN_USER` | `admin` | 首次启动非交互式初始化的管理员用户名 |
 | `PILOT_ADMIN_PASSWORD` | 空 | 首次启动非交互式初始化的管理员密码（至少 8 位）；若管理员已存在则忽略 |
 | `PILOT_AUTH_DISABLED` | `false` | 设为 `true` 完全关闭鉴权（**严禁在公网或不可信网络启用**） |
@@ -58,7 +59,7 @@ docker compose up -d
 | `PILOT_DEPLOY_MODE` | 自动检测 | 设为 `docker` 可让「关于」页面显示 Docker 升级命令而非源码升级命令 |
 | `PILOT_CONSOLE_URL` | `http://127.0.0.1:8765` | `scripts/logs.sh` 使用的控制面根地址 |
 | `PILOT_MARKET_ALLOW_PRIVATE_NETWORKS` | `false` | 设为 `1` 允许订阅内网/局域网脚本市场源（默认关闭以防 SSRF） |
-| `PILOT_BLOCK_PROXY_FAKE_IP` | `false` | 设为 `1` 拦截解析到 `198.18.0.0/15`（代理 TUN Fake-IP 段）的公网域名 |
+| `PILOT_BLOCK_PROXY_FAKE_IP` | `true` | 默认严格拦截解析到 `198.18.0.0/15`（代理 TUN Fake-IP 段）的公网域名以加强 SSRF 防护；仅在受信任的本地代理 TUN 环境下如需放行，可显式设为 `false`（或 `0`）关闭。 |
 
 ## 3. 局域网 HTTPS 与反向代理（WebCodecs / WebSocket / SSE）
 
@@ -82,10 +83,10 @@ Android Scrcpy 实时投屏依赖浏览器 **WebCodecs（`VideoDecoder`）** 做
 
 ## 4. 鉴权与安全模型
 
-- **双轨鉴权**：浏览器会话使用 `HttpOnly; SameSite=Lax` Cookie（HTTPS 下附加 `Secure`，14 天滑动过期）。外部自动化调用可在 **设置 → 安全组件 → API 访问令牌** 中签发 `Bearer` Token。
+- **双轨鉴权**：浏览器控制台使用管理员账号密码 + `HttpOnly; SameSite=Lax` Session Cookie（HTTPS 下附加 `Secure`，14 天滑动过期）；外部自动化、脚本与 CLI 可在 **设置 → 安全组件 → API 访问令牌** 中签发 `Bearer` Token，并通过 `Authorization: Bearer <token>` 请求头调用 API。
 - **CSRF 防护**：基于 Cookie 的状态变更请求会校验同源请求头。
 - **防爆破限流**：同一 IP 在 5 分钟内连续 5 次登录失败会触发 `HTTP 429` 冷却。
-- **脚本市场安全**：内置 SSRF 防护默认拦截私网、回环及链路本地地址（默认放行解析至 `198.18.0.0/15` 代理 Fake-IP 的公网域名，除非显式开启 `PILOT_BLOCK_PROXY_FAKE_IP=1`），并在安装前展示高风险权限审计。
+- **出站与脚本市场安全**：内置 SSRF 防护默认严格拦截私网、回环、链路本地及 `198.18.0.0/15` 代理 TUN Fake-IP 网段。在受信任的本地代理 TUN 环境下，如需放行解析到 Fake-IP 的公网域名，可显式设置 `PILOT_BLOCK_PROXY_FAKE_IP=false` 关闭（公网、多租户或运行第三方不可信脚本的环境中切勿关闭）。安装脚本前会自动展示高风险权限（含 `http.outbound`、`env.read` 等）审计提示。
 
 ### 忘记管理员密码如何重置
 

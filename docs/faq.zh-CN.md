@@ -26,7 +26,7 @@ npm run assets:fetch
 ## 5. 脚本市场源为空或提示找不到 `index.json`
 - **本地目录源**：会扫描 `index.json` 或有效脚本 `.zip` 包。请指向构建输出目录（如 `dist/`），而非脚本源码根目录。
 - **GitHub 仓库源**：Pilotlight 会依次探测最新 GitHub Release 的 `index.json`、GitHub Pages 以及 `main/dist/index.json`。仅推送 Git Tag 不会自动生成 Release，请确保已创建包含 `index.json` 与 `.zip` 附件的 GitHub Release。
-- **本地代理 / TUN 模式**：解析到 `198.18.0.0/15` Fake-IP 的公网域名默认放行。如订阅自建内网/局域网源，请使用 `PILOT_MARKET_ALLOW_PRIVATE_NETWORKS=1` 启动 Pilotlight。
+- **本地代理 / TUN 模式**：出于 SSRF 防护，解析到 `198.18.0.0/15` Fake-IP 的公网域名默认会被拦截。若在受信任的本地代理 TUN 环境下使用，请携带 `PILOT_BLOCK_PROXY_FAKE_IP=false` 启动 Pilotlight。如订阅自建内网/局域网源，请使用 `PILOT_MARKET_ALLOW_PRIVATE_NETWORKS=1` 启动。
 
 ## 6. 忘记管理员密码
 在宿主机或容器内执行重置命令（所有现有会话会立即失效）：
@@ -37,3 +37,10 @@ npm run cli -- auth:reset-password --password NewPassword123
 
 ## 7. 为什么局域网 HTTP 访问时 Android 投屏会降级为截图轮询？
 Android Scrcpy 实时视频流依赖浏览器 **WebCodecs（`VideoDecoder`）**，浏览器仅在安全上下文（`https://` 或 `http://localhost` / `127.0.0.1`）中开放该能力。通过 `http://<LAN-IP>:8765` 访问时会自动降级为截图轮询。如需在局域网其他设备上获得低延迟视频投屏，请参考 [部署与安全运维指南 — 局域网 HTTPS 与反向代理](deployment.zh-CN.md#3-局域网-https-与反向代理webcodecs--websocket--sse) 配置 HTTPS（推荐使用 Tailscale Serve 或 Caddy Auto-HTTPS）。
+
+## 8. 没有 Android / iOS 手机可以运行 Pilotlight 吗（无设备 Headless 模式）？
+可以。在脚本 `manifest.json` 中声明 `"platforms": ["headless"]`（或在控制台新建脚本时选择 **无设备模式**），即可无需连接任何物理手机，直接在 L2 沙箱中运行和定时调度 HTTP 接口、协议与巡检任务：
+
+- 纯无设备部署不需要安装 ADB、拉取 Android 二进制资产、配置 USB 透传或开启 Docker `network_mode: host`。
+- 无设备脚本可完整使用 `ctx.http`（含内存 `CookieJar` 会话与自动重试）、`ctx.env`（多账号凭据管理与日志自动脱敏）、`ctx.crypto`、`ctx.store` 与 `ctx.notify`，并支持时间窗口、固定间隔与 Cron 定时调度。
+- 在无设备运行中调用 `ctx.device.*` 或 `ctx.screen.*` 会抛出 `UNSUPPORTED_IN_HEADLESS`。如果协议脚本在 Cookie 过期或风控时需要借助真机刷新凭据，可返回 `{ status: "blocked" }` 并在定时计划中配置 **跨模态恢复**，自动调度真机恢复脚本并在完成后重试。

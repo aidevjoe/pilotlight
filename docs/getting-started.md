@@ -2,20 +2,20 @@
 
 **English** | [简体中文](getting-started.zh-CN.md)
 
-This guide walks you through running Pilotlight locally, connecting Android and iOS devices, and executing your first automation script.
+This guide walks you through running Pilotlight locally, connecting Android and iOS devices (or running in **Headless** mode with no phone attached), and executing your first automation script.
 
 ## 1. Prerequisites
 
 | Component | Version | Notes |
 | --- | --- | --- |
-| **Node.js** | `>= 24.0.0` | Required for built-in `node:sqlite` and `--permission` sandboxing (see `.nvmrc`) |
-| **ADB (`android-platform-tools`)** | Latest stable | Required for Android devices (macOS: `brew install android-platform-tools`) |
+| **Node.js** | `>= 24.0.0` | Required for built-in `node:sqlite` and `--permission` sandboxing (see `.nvmrc`); sufficient on its own for Headless (no-device) scripts |
+| **ADB (`android-platform-tools`, Optional)** | Latest stable | Only required for Android devices (macOS: `brew install android-platform-tools`); not needed for Headless or iOS-only usage |
 | **iOS Device (Optional)** | [Swipt](https://github.com/swipt-automation/swipt) agent | iOS automation communicates with Swipt over gRPC-Web; Xcode is not required |
 | **macOS Apple Vision OCR (Optional)** | macOS 10.15+ | Only needed if using the local macOS Apple Vision OCR server |
 
 ## 2. Install Dependencies & Fetch Runtime Assets
 
-Android device control and on-device OCR rely on three runtime binary assets (`u2.jar`, `scrcpy-server`, `android-agent.apk`). To keep the Git repository lightweight, binaries are not committed to source control and are downloaded with SHA-256 verification before first run:
+Android device control and on-device OCR rely on three runtime binary assets (`u2.jar`, `scrcpy-server`, `android-agent.apk`). If you only run Headless (no-device) scripts, you can skip `npm run assets:fetch`. To keep the Git repository lightweight, binaries are not committed to source control and are downloaded with SHA-256 verification before first Android run:
 
 ```bash
 # Clone the repository
@@ -67,7 +67,9 @@ When opening `http://localhost:8765` for the first time, you will be guided thro
 2. Submit to establish an `HttpOnly` session cookie and enter the console.
 3. For temporary local-only debugging on a trusted machine, you can set `PILOT_AUTH_DISABLED=true` before starting the server.
 
-## 5. Connect Devices
+## 5. Connect Devices (Optional for Headless Mode)
+
+> If you only want to run HTTP, protocol, or webhook patrol scripts, you can skip device setup and jump directly to **Run Your First Script** below using Headless mode.
 
 ### Android Devices
 
@@ -85,19 +87,27 @@ When opening `http://localhost:8765` for the first time, you will be guided thro
 ## 6. Run Your First Script
 
 1. Open **Scripts → My Scripts** in the console.
-2. Click **New Script**, or switch to **Developer Tools** to install a built-in starter template.
-3. Select one or more target devices and click **Run** to watch real-time execution logs.
+2. Click **New Script** (choose **Device** or **Headless** mode), or switch to **Developer Tools** to install one of the 6 built-in starter templates (e.g., `hello-device` for phones, or `headless-protocol-starter` / `headless-health-monitor` without any device).
+3. If your script reads credentials or tokens, add them under **Env Vars** so they are injected via `ctx.env` with automatic log redaction.
+4. Select target devices (or run directly in Headless mode) and click **Run** to watch real-time execution logs, or schedule it under **Schedules** (Window, Interval, or Cron).
 
-See [Script Development](script-development.md) for the SDK API, permission model, and standalone script repository toolchain.
+See [Script Development](script-development.md) for the SDK API, permission model, Headless mode, and standalone script repository toolchain.
 
 ## 7. Common CLI Commands
 
 ```bash
-# Environment and dependency diagnostics
-npm run cli -- doctor
+# Live device & OCR diagnostics
+npm run cli -- doctor --device <id-or-addr>
 
 # Scan connected devices
 npm run cli -- devices:scan
+
+# Run a script on a device or in Headless (no-device) mode
+npm run cli -- run --device <id> --script <scriptId>
+npm run cli -- run --headless --script <scriptId>
+
+# Query execution logs (supports --headless, --device, --run, --grep)
+npm run cli -- logs --headless --limit 100
 
 # Verify binary assets in assets/
 npm run cli -- assets:verify

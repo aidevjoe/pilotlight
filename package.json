@@ -36,7 +36,7 @@
     "typescript": "^5.8.0",
     "vitest": "^3.2.0"
   },
-  "description": "Multi-device (Android + iOS) automation & sandboxed script platform with L2 isolation, script market, real-time casting, and PWA control console",
+  "description": "Self-hosted Android, iOS & Headless (no-device) automation platform with L2 sandboxed TypeScript scripts, Cron/interval scheduling, credential management, Scrcpy 5.0 live casting, offline PP-OCRv6 tiny OCR, and a PWA control console.",
   "license": "Apache-2.0",
   "author": "Joe <aidevjoe@gmail.com>",
   "homepage": "https://github.com/aidevjoe/pilotlight",
@@ -50,7 +50,9 @@
   "keywords": [
     "android",
     "ios",
+    "headless",
     "automation",
+    "cron",
     "scrcpy",
     "uiautomator2",
     "ocr",
