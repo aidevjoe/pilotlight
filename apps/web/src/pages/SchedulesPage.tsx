@@ -25,6 +25,7 @@ import {
 export function SchedulesPage() {
   const { t } = useI18n();
   const {
+    status,
     devices,
     activeDeviceId,
     activeRuns,
@@ -35,6 +36,7 @@ export function SchedulesPage() {
     notifyRunStarted,
     refreshStatus,
   } = useAppStore();
+  const isHeadlessMode = status?.mode === "headless";
 
   const [windows, setWindows] = useState<ScheduleWindow[]>([]);
   const [preview, setPreview] = useState<SchedulePreviewItem[]>([]);
@@ -152,16 +154,19 @@ export function SchedulesPage() {
   useEffect(() => {
     if (!scheduleDraftSteps || loading) return;
     const next = makeDefaultDraft(
-      devices,
+      isHeadlessMode ? [] : devices,
       availableTargetOptions,
       t("schedules.defaultLabel"),
-      scheduleDraftSteps,
+      isHeadlessMode
+        ? { steps: scheduleDraftSteps.steps, targetType: "headless" }
+        : scheduleDraftSteps,
     );
     openModalWithDraft(next, false);
     clearScheduleDraftSteps();
   }, [
     scheduleDraftSteps,
     loading,
+    isHeadlessMode,
     devices,
     availableTargetOptions,
     clearScheduleDraftSteps,
@@ -185,9 +190,12 @@ export function SchedulesPage() {
   );
 
   const openNew = () => {
-    const next = makeDefaultDraft(devices, availableTargetOptions, t("schedules.defaultLabel"), {
-      deviceId: activeDeviceId || undefined,
-    });
+    const next = makeDefaultDraft(
+      isHeadlessMode ? [] : devices,
+      availableTargetOptions,
+      t("schedules.defaultLabel"),
+      isHeadlessMode ? { targetType: "headless" } : { deviceId: activeDeviceId || undefined },
+    );
     openModalWithDraft(next, false);
   };
 
@@ -328,6 +336,7 @@ export function SchedulesPage() {
                   deviceNameMap={deviceNameMap}
                   targetLabelMap={targetLabelMap}
                   isTriggering={busyActionKey === `trigger:${w.id}`}
+                  isHeadlessMode={isHeadlessMode}
                   onToggleEnabled={(win, next) => void toggleWindowEnabled(win, next)}
                   onDuplicate={openDuplicate}
                   onEdit={openEdit}
@@ -345,6 +354,7 @@ export function SchedulesPage() {
         deviceNameMap={deviceNameMap}
         targetLabelMap={targetLabelMap}
         busyActionKey={busyActionKey}
+        isHeadlessMode={isHeadlessMode}
         setBusyActionKey={setBusyActionKey}
         onRequestResetAll={() => setConfirmResetAll(true)}
         onReload={load}
@@ -355,7 +365,7 @@ export function SchedulesPage() {
         editing={editingWindow}
         initialDraft={initialDraft}
         sessionKey={modalSessionKey}
-        devices={devices}
+        devices={isHeadlessMode ? [] : devices}
         deviceMap={deviceMap}
         availableTargetOptions={availableTargetOptions}
         targetOptionMap={targetOptionMap}

@@ -58,6 +58,7 @@ import { useScriptEditorState } from "./scripts/useScriptEditorState.js";
 export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSection } = {}) {
   const { t } = useI18n();
   const {
+    status,
     devices,
     activeDeviceId,
     resolveTargetDeviceId,
@@ -219,21 +220,34 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
     }
   }, [activeDeviceId, devices]);
 
+  const isHeadlessMode = status?.mode === "headless";
+  const availableDevices = useMemo(
+    () => (isHeadlessMode ? [] : devices),
+    [isHeadlessMode, devices],
+  );
+
   const effectiveDeviceIds = useMemo(() => {
-    const valid = selectedDeviceIds.filter((id) => devices.some((d) => d.deviceId === id));
+    if (isHeadlessMode) return [];
+    const valid = selectedDeviceIds.filter((id) => availableDevices.some((d) => d.deviceId === id));
     if (valid.length > 0 || deviceSelectionTouched) {
       return valid;
     }
     const fallback = resolveTargetDeviceId();
     return fallback ? [fallback] : [];
-  }, [selectedDeviceIds, deviceSelectionTouched, devices, resolveTargetDeviceId]);
+  }, [
+    isHeadlessMode,
+    selectedDeviceIds,
+    deviceSelectionTouched,
+    availableDevices,
+    resolveTargetDeviceId,
+  ]);
 
   const effectiveDevices = useMemo(
     () =>
       effectiveDeviceIds
-        .map((id) => devices.find((d) => d.deviceId === id))
+        .map((id) => availableDevices.find((d) => d.deviceId === id))
         .filter((d): d is FleetDeviceItem => Boolean(d)),
-    [effectiveDeviceIds, devices],
+    [effectiveDeviceIds, availableDevices],
   );
 
   const { openEditor, editorModalProps } = useScriptEditorState({
@@ -251,7 +265,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
 
   const selectAllDevices = () => {
     setDeviceSelectionTouched(true);
-    setSelectedDeviceIds(devices.map((d) => d.deviceId));
+    setSelectedDeviceIds(availableDevices.map((d) => d.deviceId));
   };
 
   const detailScript = useMemo(
@@ -305,11 +319,11 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
       }
     }
     return {
-      hasPatrolScripts: hasHeadless || hasDevice,
+      hasPatrolScripts: isHeadlessMode ? hasHeadless : hasHeadless || hasDevice,
       hasHeadlessPatrolScripts: hasHeadless,
-      hasDevicePatrolScripts: hasDevice,
+      hasDevicePatrolScripts: isHeadlessMode ? false : hasDevice,
     };
-  }, [scripts]);
+  }, [scripts, isHeadlessMode]);
 
   const filteredScripts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -387,10 +401,11 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
     batchAllHeadlessOnly || (batchAllSupportHeadless && batchEligibleDevices.length === 0);
 
   const toggleSelectTarget = (targetId: string, label: string, plats?: ScriptPlatformItem[]) => {
-    const hasCompatible =
-      effectiveDevices.length === 0 ||
-      supportsHeadless(plats) ||
-      effectiveDevices.some((dev) => supportsDevicePlatform(plats, dev));
+    const hasCompatible = isHeadlessMode
+      ? supportsHeadless(plats)
+      : effectiveDevices.length === 0 ||
+        supportsHeadless(plats) ||
+        effectiveDevices.some((dev) => supportsDevicePlatform(plats, dev));
     if (!selectedSet.has(targetId) && !hasCompatible) {
       pushToast(t("scripts.toast.unsupportedPlatform", { label }), { tone: "danger" });
       return;
@@ -586,6 +601,10 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
     const targetPlats = entry ? (entry.platforms ?? sc.platforms) : sc.platforms;
     const headlessOnly = isHeadlessOnly(targetPlats);
     const canHeadless = supportsHeadless(targetPlats);
+    if (isHeadlessMode && !canHeadless) {
+      pushToast(t("scripts.card.fullModeOnlyTitle"), { tone: "warn" });
+      return;
+    }
     const compatibleDevices = headlessOnly
       ? []
       : effectiveDevices.filter((dev) => supportsDevicePlatform(targetPlats, dev));
@@ -608,8 +627,10 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
         ? [HEADLESS_TARGET_ID]
         : compatibleDevices.length > 0
           ? compatibleDevices.map((d) => d.deviceId)
-          : devices.length > 0
-            ? devices.filter((d) => supportsDevicePlatform(targetPlats, d)).map((d) => d.deviceId)
+          : availableDevices.length > 0
+            ? availableDevices
+                .filter((d) => supportsDevicePlatform(targetPlats, d))
+                .map((d) => d.deviceId)
             : canHeadless
               ? [HEADLESS_TARGET_ID]
               : [];
@@ -667,7 +688,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
     if (!paramRunModal) return;
     const runHeadless =
       paramRunDeviceIds.includes(HEADLESS_TARGET_ID) && supportsHeadless(paramRunModal.platforms);
-    const targetDevs = devices.filter(
+    const targetDevs = availableDevices.filter(
       (d) =>
         paramRunDeviceIds.includes(d.deviceId) &&
         supportsDevicePlatform(paramRunModal.platforms, d),
@@ -1152,36 +1173,38 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                 />
               </div>
 
-              <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
-                <span className="muted" style={{ fontSize: 12.5 }}>
-                  {t("scripts.page.targetDevicesLabel", {
-                    selected: effectiveDevices.length,
-                    total: devices.length,
-                  })}
-                </span>
-                {devices.length === 0 ? (
+              {!isHeadlessMode && (
+                <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
                   <span className="muted" style={{ fontSize: 12.5 }}>
-                    {t("scripts.page.noRegisteredDevicesHeadless")}
+                    {t("scripts.page.targetDevicesLabel", {
+                      selected: effectiveDevices.length,
+                      total: devices.length,
+                    })}
                   </span>
-                ) : (
-                  <>
-                    {devices.map((d) => (
-                      <FilterChip
-                        key={d.deviceId}
-                        active={effectiveDeviceIds.includes(d.deviceId)}
-                        onClick={() => toggleTargetDevice(d.deviceId)}
-                      >
-                        {d.name} · {formatPlatform(d.platform)}
-                      </FilterChip>
-                    ))}
-                    {devices.length > 1 && effectiveDeviceIds.length < devices.length && (
-                      <FilterChip active={false} onClick={selectAllDevices}>
-                        {t("scripts.page.selectAll")}
-                      </FilterChip>
-                    )}
-                  </>
-                )}
-              </div>
+                  {devices.length === 0 ? (
+                    <span className="muted" style={{ fontSize: 12.5 }}>
+                      {t("scripts.page.noRegisteredDevicesHeadless")}
+                    </span>
+                  ) : (
+                    <>
+                      {devices.map((d) => (
+                        <FilterChip
+                          key={d.deviceId}
+                          active={effectiveDeviceIds.includes(d.deviceId)}
+                          onClick={() => toggleTargetDevice(d.deviceId)}
+                        >
+                          {d.name} · {formatPlatform(d.platform)}
+                        </FilterChip>
+                      ))}
+                      {devices.length > 1 && effectiveDeviceIds.length < devices.length && (
+                        <FilterChip active={false} onClick={selectAllDevices}>
+                          {t("scripts.page.selectAll")}
+                        </FilterChip>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           </Card>
 
@@ -1233,8 +1256,9 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                       <ScriptCard
                         key={sc.scriptId}
                         script={sc}
-                        devices={devices}
+                        devices={availableDevices}
                         effectiveDevices={effectiveDevices}
+                        isHeadlessMode={isHeadlessMode}
                         expanded={expandedBundles[sc.scriptId] ?? false}
                         selectedSet={selectedSet}
                         pendingUpdate={scriptUpdates[sc.scriptId]}
@@ -1327,7 +1351,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
 
       <ScriptDetailDrawer
         script={detailScript}
-        devices={devices}
+        devices={availableDevices}
         rollingBackKey={rollingBackKey}
         exportingScriptId={exportingScriptId}
         onClose={() => setDetailScriptId(null)}
@@ -1495,7 +1519,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
 
       <ScriptParamRunModal
         modal={paramRunModal}
-        devices={devices}
+        devices={availableDevices}
         deviceIds={paramRunDeviceIds}
         values={paramRunValues}
         running={paramRunning}

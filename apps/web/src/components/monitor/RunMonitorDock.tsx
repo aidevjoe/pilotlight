@@ -140,6 +140,7 @@ export function RunMonitorDock() {
     refreshStatus,
   } = useAppStore();
 
+  const isHeadlessMode = status?.mode === "headless";
   const activeRuns = status?.activeRuns ?? [];
   const dockDialogRef = useRef<HTMLDialogElement | null>(null);
   const [pinnedRunId, setPinnedRunId] = useState<string | null>(null);
@@ -305,6 +306,7 @@ export function RunMonitorDock() {
   const isHeadlessDisplay = Boolean(
     displayRun && (displayRun.targetType === "headless" || !displayRun.deviceId),
   );
+  const hideDeviceStage = isHeadlessMode || isHeadlessDisplay;
 
   const displayIntervention = useMemo(
     () =>
@@ -346,7 +348,7 @@ export function RunMonitorDock() {
     return devices.find((d) => d.deviceId === displayRun.deviceId) ?? null;
   }, [devices, displayRun]);
 
-  const activeDeviceId = isHeadlessDisplay ? null : displayRun?.deviceId || null;
+  const activeDeviceId = hideDeviceStage ? null : displayRun?.deviceId || null;
   const activePlatform = selectedDevice?.platform ?? "android";
 
   useEffect(() => {
@@ -515,7 +517,7 @@ export function RunMonitorDock() {
                       <History size={12} /> {t("monitor.viewFullHistory")}
                     </Button>
                   ))}
-                {activeDeviceId && (
+                {status?.mode !== "headless" && activeDeviceId && (
                   <Button
                     size="sm"
                     variant="ghost"
@@ -619,11 +621,11 @@ export function RunMonitorDock() {
 
                 <div
                   className="pl-monitor-grid"
-                  style={isHeadlessDisplay ? { gridTemplateColumns: "1fr" } : undefined}
+                  style={hideDeviceStage ? { gridTemplateColumns: "1fr" } : undefined}
                 >
                   {/* 左栏：人工接管（无设备或当前任务等待干预）+ 步骤进度 + 等高自适应决策日志 */}
                   <section className="pl-monitor-left" aria-label={t("monitor.leftPaneAria")}>
-                    {displayIntervention && isHeadlessDisplay && (
+                    {displayIntervention && hideDeviceStage && (
                       <div className="pl-human-banner" role="alert">
                         <div className="pl-between" style={{ gap: 8, flexWrap: "wrap" }}>
                           <div className="pl-row" style={{ gap: 6 }}>
@@ -729,6 +731,7 @@ export function RunMonitorDock() {
                         compact
                       />
                     ) : (
+                      !isHeadlessMode &&
                       activeDeviceId && (
                         <DeviceQueuePanel
                           deviceId={activeDeviceId}
@@ -795,8 +798,8 @@ export function RunMonitorDock() {
                     </div>
                   </section>
 
-                  {/* 右栏：设备实时投屏与共享操控台（headless 无设备任务不渲染物理投屏） */}
-                  {!isHeadlessDisplay && (
+                  {/* 右栏：设备实时投屏与共享操控台（headless 模式或无设备任务不渲染物理投屏） */}
+                  {!hideDeviceStage && (
                     <section className="pl-monitor-stage-card" aria-label={t("monitor.stageAria")}>
                       <header className="pl-stage-header">
                         <div className="pl-stage-identity">

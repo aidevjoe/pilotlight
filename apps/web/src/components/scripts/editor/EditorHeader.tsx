@@ -10,6 +10,7 @@ export interface EditorHeaderProps {
   version: string;
   scriptLang: "ts" | "js";
   isHeadlessOnly: boolean;
+  isHeadlessMode?: boolean;
   isDirty: boolean;
   activeTab: EditorTab;
   fileCount: number;
@@ -31,6 +32,7 @@ export function EditorHeader({
   version,
   scriptLang,
   isHeadlessOnly,
+  isHeadlessMode,
   isDirty,
   activeTab,
   fileCount,
@@ -67,7 +69,7 @@ export function EditorHeader({
           </button>
         </span>
         <Badge tone="neutral">{scriptLang === "js" ? "JavaScript" : "TypeScript"}</Badge>
-        {!editingExisting && onApplyScriptMode && (
+        {!editingExisting && !isHeadlessMode && onApplyScriptMode && (
           <SegmentedControl<"device" | "headless">
             value={isHeadlessOnly ? "headless" : "device"}
             onChange={onApplyScriptMode}
@@ -115,7 +117,7 @@ export function EditorHeader({
             {hasParams ? t("scripts.editor.tabParamsConfigured") : ""}
           </button>
         </div>
-        {isHeadlessOnly ? (
+        {isHeadlessOnly || isHeadlessMode ? (
           <Badge tone="info">{t("schedules.headlessBadge")}</Badge>
         ) : (
           <Button

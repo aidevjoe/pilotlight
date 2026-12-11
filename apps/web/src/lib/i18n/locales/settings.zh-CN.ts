@@ -14,8 +14,7 @@ export const settingsZhCN = {
     "管理 Android Scrcpy 实时流、物理屏看护与 iOS Swipt 投屏解锁策略",
   "settings.section.recognition.label": "视觉识别",
   "settings.section.recognition.title": "视觉识别",
-  "settings.section.recognition.subtitle":
-    "配置跨平台文字识别 (OCR) 后端与本地端侧视觉图标模型 (ONNX)",
+  "settings.section.recognition.subtitle": "配置跨平台文字识别 (OCR) 后端",
   "settings.section.notifications.label": "消息通知",
   "settings.section.notifications.title": "消息通知",
   "settings.section.notifications.subtitle": "管理告警推送渠道、事件路由规则与投递历史",
@@ -26,6 +25,8 @@ export const settingsZhCN = {
   "settings.section.security.title": "安全组件",
   "settings.section.security.subtitle":
     "管理管理员登录密码、API 访问令牌、Webhook 外部触发及端侧核心组件校验",
+  "settings.section.security.subtitleHeadless":
+    "管理管理员登录密码、API 访问令牌与 Webhook 外部触发",
   "settings.section.about.label": "关于",
   "settings.section.about.title": "关于 Pilotlight",
   "settings.section.about.subtitle": "查看项目信息、开源仓库与版本更新状态",
@@ -168,36 +169,6 @@ export const settingsZhCN = {
   "settings.ocr.warningCount": "（{count} 条）",
   "settings.ocr.connFailed": "连接失败 · {code}",
 
-  // 端侧视觉模型 (VisionModelsCard)
-  "vision.cardTitle": "端侧视觉图标模型（ONNX）",
-  "vision.mirrorHfMirror": "下载源：HF-Mirror（国内）",
-  "vision.mirrorHuggingFace": "下载源：HuggingFace 官方",
-  "vision.descPrefix": "供脚本",
-  "vision.descSuffix":
-    "在宿主机本地离线运行（macOS / Linux Docker 通用，懒加载且空闲 5 分钟自动释放内存）。",
-  "vision.localDirTitle": "本地持久化目录：{dir}",
-  "vision.localPersistent": "本地持久化",
-  "vision.downloading": "下载中 {progress}%",
-  "vision.ready": "已就绪 · {size}",
-  "vision.notInstalled": "未安装（约 {mb} MB）",
-  "vision.lastError": "上次下载错误：{error}",
-  "vision.downloadBtn": "一键下载",
-  "vision.redownloadBtn": "重新下载",
-  "vision.loadFailed": "加载视觉模型列表失败",
-  "vision.downloadDone": "视觉模型下载完成",
-  "vision.downloadFailed": "视觉模型下载失败",
-  "vision.deleteDone": "已删除本地模型文件",
-  "vision.deleteFailed": "删除模型失败",
-  "vision.confirmDeleteTitle": "删除模型「{name}」？",
-  "vision.confirmDeleteMsg": "将从本地目录删除 {filename}，后续脚本调用 findIcon() 需重新下载。",
-  "vision.defaultFilename": "模型文件",
-  "vision.model.iconDetect.name": "UI 图标定位模型（OmniParser YOLO ONNX）",
-  "vision.model.iconDetect.desc":
-    "类别无关的移动端/桌面端 UI 图标框检测器，负责定位半透明关闭按钮、返回箭头、浮窗角标等任意图标位置。",
-  "vision.model.iconEmbed.name": "开放语义图标编码器（MobileCLIP-S0 ONNX）",
-  "vision.model.iconEmbed.desc":
-    "提取候选图标视觉向量，用于零样本语义匹配（如 close / back / play）及抗换色/抗缩放的参考图匹配。",
-
   // 运行数据
   "settings.runtime.retentionCard": "历史数据保留",
   "settings.runtime.pruneNow": "立即清理过期记录",
@@ -276,6 +247,9 @@ export const settingsZhCN = {
   "settings.security.assetsCard": "端侧核心组件校验 (SHA-256)",
   "settings.security.assetOk": "校验通过",
   "settings.security.assetMissing": "缺失",
+  "settings.security.assetOptional": "按需 / 未安装",
+  "settings.security.assetsOptionalHint":
+    "当前未登记 Android 设备，设备端二进制资产为按需项，不影响无头脚本运行；接入 Android 设备时执行 npm run setup:android 或 npm run assets:fetch 即可。",
   "settings.security.assetReportFailed": "无法获取组件报告",
 
   // Webhook 设置
@@ -343,6 +317,7 @@ export const settingsZhCN = {
 
   // 关于
   "settings.about.projectCard": "项目信息",
+  "settings.about.modeHeadless": "Headless 模式",
   "settings.about.desc":
     "开源自托管的多设备（Android / iOS）与 Headless 自动化沙盒脚本平台，支持实时投屏操控、视觉识别、脚本市场与定时调度。",
   "settings.about.repoBtn": "GitHub 仓库",

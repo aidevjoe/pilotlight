@@ -29,6 +29,7 @@ export interface ScriptCardProps {
   script: ScriptListItem;
   devices: FleetDeviceItem[];
   effectiveDevices: FleetDeviceItem[];
+  isHeadlessMode?: boolean;
   expanded: boolean;
   selectedSet: Set<string>;
   pendingUpdate?: ScriptUpdateItem;
@@ -59,6 +60,7 @@ export function ScriptCard({
   script: sc,
   devices,
   effectiveDevices,
+  isHeadlessMode = false,
   expanded,
   selectedSet,
   pendingUpdate,
@@ -83,14 +85,20 @@ export function ScriptCard({
   const compatibleDevices = effectiveDevices.filter((dev) =>
     supportsDevicePlatform(sc.platforms, dev),
   );
-  const compatible =
-    effectiveDevices.length === 0 || compatibleDevices.length > 0 || supportsHeadless(sc.platforms);
+  const compatible = isHeadlessMode
+    ? supportsHeadless(sc.platforms)
+    : effectiveDevices.length === 0 ||
+      compatibleDevices.length > 0 ||
+      supportsHeadless(sc.platforms);
   const cardRunDeviceIds =
     isHeadlessOnly(sc.platforms) ||
     (compatibleDevices.length === 0 && supportsHeadless(sc.platforms))
       ? [HEADLESS_TARGET_ID]
       : compatibleDevices.map((d) => d.deviceId);
-  const boundCount = sc.targetDevices?.length ?? 0;
+  const effectiveBoundTargets = isHeadlessMode
+    ? (sc.targetDevices ?? []).filter((id) => id === HEADLESS_TARGET_ID)
+    : (sc.targetDevices ?? []);
+  const boundCount = effectiveBoundTargets.length;
   const hasCooldownMode =
     sc.triggerMode === "cooldown" ||
     sc.triggerMode === "hybrid" ||
@@ -134,7 +142,7 @@ export function ScriptCard({
             {summarizePlatforms(sc.platforms, t("scripts.page.allPlatforms"))}
           </Badge>
           <Badge tone={modeMeta.tone}>{modeMeta.label}</Badge>
-          {boundCount > 0 ? (
+          {isHeadlessMode && !isSuite && !compatible ? null : boundCount > 0 ? (
             <button
               type="button"
               onClick={() => onOpenDetail(sc.scriptId)}
@@ -149,10 +157,10 @@ export function ScriptCard({
               <Badge tone="info">
                 {t("scripts.card.autoPatrolPrefix")}
                 {boundCount === 1
-                  ? sc.targetDevices?.[0] === HEADLESS_TARGET_ID
+                  ? effectiveBoundTargets[0] === HEADLESS_TARGET_ID
                     ? t("schedules.headlessBadge")
-                    : (devices.find((d) => d.deviceId === sc.targetDevices?.[0])?.name ??
-                      sc.targetDevices?.[0])
+                    : (devices.find((d) => d.deviceId === effectiveBoundTargets[0])?.name ??
+                      effectiveBoundTargets[0])
                   : t("scripts.card.deviceCount", { count: boundCount })}
               </Badge>
             </button>
@@ -185,6 +193,11 @@ export function ScriptCard({
               <Badge tone="neutral">{t("scripts.card.autoPatrolDisabled")}</Badge>
             </button>
           ) : null}
+          {isHeadlessMode && !isSuite && !compatible && (
+            <span title={t("scripts.card.fullModeOnlyTitle")}>
+              <Badge tone="warn">{t("scripts.card.fullModeOnlyBadge")}</Badge>
+            </span>
+          )}
           {rootRunState && rootRunState.queuedCount > 0 && (
             <Badge tone="info">
               {rootRunState.queuedCount > 1
@@ -255,6 +268,9 @@ export function ScriptCard({
                 <Button
                   size="sm"
                   variant="primary"
+                  title={
+                    isHeadlessMode && !compatible ? t("scripts.card.fullModeOnlyTitle") : undefined
+                  }
                   disabled={
                     (effectiveDevices.length === 0 &&
                       !supportsHeadless(sc.platforms) &&
@@ -312,10 +328,11 @@ export function ScriptCard({
             const entryCompatibleDevices = effectiveDevices.filter((dev) =>
               supportsDevicePlatform(entryPlats, dev),
             );
-            const entryCompatible =
-              effectiveDevices.length === 0 ||
-              entryCompatibleDevices.length > 0 ||
-              supportsHeadless(entryPlats);
+            const entryCompatible = isHeadlessMode
+              ? supportsHeadless(entryPlats)
+              : effectiveDevices.length === 0 ||
+                entryCompatibleDevices.length > 0 ||
+                supportsHeadless(entryPlats);
             const entryRunDeviceIds =
               isHeadlessOnly(entryPlats) ||
               (entryCompatibleDevices.length === 0 && supportsHeadless(entryPlats))
@@ -354,6 +371,11 @@ export function ScriptCard({
                     <strong title={entry.name}>{entry.name}</strong>
                   </label>
                   <div className="pl-entry-card-badges">
+                    {isHeadlessMode && !entryCompatible && (
+                      <span title={t("scripts.card.fullModeOnlyTitle")}>
+                        <Badge tone="warn">{t("scripts.card.fullModeOnlyBadge")}</Badge>
+                      </span>
+                    )}
                     {st.queuedCount > 0 && (
                       <Badge tone="info" dot>
                         <span className="tabular">
@@ -424,6 +446,11 @@ export function ScriptCard({
                       <Button
                         size="sm"
                         variant="primary"
+                        title={
+                          isHeadlessMode && !entryCompatible
+                            ? t("scripts.card.fullModeOnlyTitle")
+                            : undefined
+                        }
                         disabled={
                           (effectiveDevices.length === 0 &&
                             !supportsHeadless(entryPlats) &&

@@ -24,8 +24,10 @@ export function GeneralSection({ config, loading, onChangeConfig }: GeneralSecti
     setShowScriptOverlay,
     autoCheckUpdates,
     setAutoCheckUpdates,
+    status,
   } = useAppStore();
   const { preference, setPreference, t } = useI18n();
+  const isHeadlessMode = status?.mode === "headless";
 
   return (
     <>
@@ -79,18 +81,20 @@ export function GeneralSection({ config, loading, onChangeConfig }: GeneralSecti
               />
             }
           />
-          <SettingRow
-            title={t("settings.general.scriptOverlayTitle")}
-            description={t("settings.general.scriptOverlayDesc")}
-            badge={<Badge tone="neutral">{t("common.instantEffect")}</Badge>}
-            control={
-              <ToggleSwitch
-                ariaLabel={t("settings.general.scriptOverlayTitle")}
-                checked={showScriptOverlay}
-                onChange={setShowScriptOverlay}
-              />
-            }
-          />
+          {!isHeadlessMode && (
+            <SettingRow
+              title={t("settings.general.scriptOverlayTitle")}
+              description={t("settings.general.scriptOverlayDesc")}
+              badge={<Badge tone="neutral">{t("common.instantEffect")}</Badge>}
+              control={
+                <ToggleSwitch
+                  ariaLabel={t("settings.general.scriptOverlayTitle")}
+                  checked={showScriptOverlay}
+                  onChange={setShowScriptOverlay}
+                />
+              }
+            />
+          )}
           <SettingRow
             title={t("settings.about.autoCheckTitle")}
             description={t("settings.about.autoCheckDesc")}

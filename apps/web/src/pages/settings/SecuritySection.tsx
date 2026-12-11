@@ -17,8 +17,10 @@ export interface SecuritySectionProps {
 
 export function SecuritySection({ assets, tokens, authRequired, onReload }: SecuritySectionProps) {
   const { authState, refreshAuthState, logout } = useAuth();
-  const { pushToast } = useAppStore();
+  const { pushToast, status } = useAppStore();
   const { t, formatDateTime } = useI18n();
+  const isHeadlessMode = status?.mode === "headless" || assets?.mode === "headless";
+  const assetsRequired = assets?.required ?? !isHeadlessMode;
 
   const [newTokenName, setNewTokenName] = useState("");
   const [creatingToken, setCreatingToken] = useState(false);
@@ -368,42 +370,51 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
 
       <WebhookSettingsCard />
 
-      <Card
-        title={
-          <span className="pl-row">
-            <ShieldCheck size={16} /> {t("settings.security.assetsCard")}
-          </span>
-        }
-      >
-        {assets ? (
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <div className="muted mono" style={{ fontSize: 12 }}>
-              {assets.assetsDir}
-            </div>
-            {assets.items.map((a) => (
-              <div
-                key={a.id}
-                className="pl-between"
-                style={{ padding: 8, borderRadius: 8, background: "var(--bg-elevated)" }}
-              >
-                <div>
-                  <strong>{a.filename}</strong>{" "}
-                  <span className="muted mono" style={{ fontSize: 12 }}>
-                    v{a.version}
-                  </span>
-                </div>
-                <Badge tone={a.ok ? "success" : "danger"}>
-                  {a.ok
-                    ? t("settings.security.assetOk")
-                    : (a.reason ?? t("settings.security.assetMissing"))}
-                </Badge>
+      {!isHeadlessMode && (
+        <Card
+          title={
+            <span className="pl-row">
+              <ShieldCheck size={16} /> {t("settings.security.assetsCard")}
+            </span>
+          }
+        >
+          {assets ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <div className="muted mono" style={{ fontSize: 12 }}>
+                {assets.assetsDir}
               </div>
-            ))}
-          </div>
-        ) : (
-          <div className="muted">{t("settings.security.assetReportFailed")}</div>
-        )}
-      </Card>
+              {assets.items.map((a) => (
+                <div
+                  key={a.id}
+                  className="pl-between"
+                  style={{ padding: 8, borderRadius: 8, background: "var(--bg-elevated)" }}
+                >
+                  <div>
+                    <strong>{a.filename}</strong>{" "}
+                    <span className="muted mono" style={{ fontSize: 12 }}>
+                      v{a.version}
+                    </span>
+                  </div>
+                  <Badge tone={a.ok ? "success" : assetsRequired ? "danger" : "neutral"}>
+                    {a.ok
+                      ? t("settings.security.assetOk")
+                      : assetsRequired
+                        ? (a.reason ?? t("settings.security.assetMissing"))
+                        : t("settings.security.assetOptional")}
+                  </Badge>
+                </div>
+              ))}
+              {!assetsRequired && assets.items.some((a) => !a.ok) && (
+                <p className="pl-help-text" style={{ margin: 0 }}>
+                  {t("settings.security.assetsOptionalHint")}
+                </p>
+              )}
+            </div>
+          ) : (
+            <div className="muted">{t("settings.security.assetReportFailed")}</div>
+          )}
+        </Card>
+      )}
 
       <ConfirmDialog
         open={Boolean(confirmDeleteToken)}

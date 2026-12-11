@@ -392,50 +392,6 @@ if (closeBtn) {
 }`,
   },
   {
-    id: "screen.findIcon",
-    category: "screen",
-    title: "ctx.screen.findIcon / findAllIcons / waitIcon — Local ONNX Semantic Icon Detection",
-    signature:
-      "ctx.screen.findIcon(query: BuiltinIconLabel | string | Uint8Array, options?: IconFindOptions) => Promise<IconMatchResult | null>\nctx.screen.findAllIcons(query?, options?) => Promise<IconMatchResult[]>\nctx.screen.waitIcon(query, options?) => Promise<IconMatchResult | null>",
-    permission: "device.read",
-    summary:
-      "Powered by host-local ONNX models (OmniParser icon detector + MobileCLIP open-vocabulary encoder). Detects common cross-app icons by semantic label (e.g. 'close', 'back', 'play', 'mute') or reference image without cropping templates. Download the models first under Settings → Vision & OCR.",
-    params: [
-      {
-        name: "query",
-        type: "BuiltinIconLabel | string | Uint8Array",
-        required: "Required (findIcon/waitIcon)",
-        requiredFlag: true,
-        desc: "Semantic label (e.g. 'close' / 'back' / 'search' / 'play') or reference icon bytes.",
-      },
-      {
-        name: "options.threshold / semanticThreshold",
-        type: "number",
-        required: "Optional",
-        defaultVal: "0.45 / 0.22",
-        desc: "Bounding-box detection confidence and semantic similarity thresholds.",
-      },
-      {
-        name: "options.region",
-        type: "[x1, y1, x2, y2]",
-        required: "Optional",
-        desc: "0–1 normalized search region (crops before inference, greatly improving small-icon recall).",
-      },
-    ],
-    returns: [
-      {
-        field: "IconMatchResult",
-        type: "{ label, bounds, center, score, detectScore }",
-        desc: "Matched icon label, logical coordinates, and confidence scores.",
-      },
-    ],
-    example: `const xBtn = await ctx.screen.findIcon("close", {
-  region: [0.2, 0.15, 0.8, 0.75],
-  threshold: 0.45,
-});
-if (xBtn) await ctx.device.click(xBtn.center.x, xBtn.center.y);`,
-  },
-  {
     id: "screen.hierarchy",
     category: "screen",
     title: "ctx.screen.hierarchy() — Raw UI Hierarchy XML",

@@ -11,6 +11,7 @@ export interface ScheduleWindowCardProps {
   deviceNameMap: ReadonlyMap<string, string>;
   targetLabelMap: ReadonlyMap<string, string>;
   isTriggering: boolean;
+  isHeadlessMode?: boolean;
   onToggleEnabled: (w: ScheduleWindow, next: boolean) => void;
   onDuplicate: (w: ScheduleWindow) => void;
   onEdit: (w: ScheduleWindow) => void;
@@ -24,6 +25,7 @@ export function ScheduleWindowCard({
   deviceNameMap,
   targetLabelMap,
   isTriggering,
+  isHeadlessMode = false,
   onToggleEnabled,
   onDuplicate,
   onEdit,
@@ -34,6 +36,7 @@ export function ScheduleWindowCard({
   const perDev = preview ? preview.perDevice : [];
   const schedType: ScheduleType = w.scheduleType ?? "window";
   const isHeadless = w.targetType === "headless";
+  const deviceOnlyBlocked = Boolean(isHeadlessMode && !isHeadless);
   const mode = getTriggerMode(w);
   const slots = getEffectiveTimes(w);
   const winRanges = getEffectiveWindows(w);
@@ -75,7 +78,12 @@ export function ScheduleWindowCard({
         <div className="pl-row" style={{ flexWrap: "wrap" }}>
           <strong>{w.label}</strong>
           {isHeadless && <Badge tone="info">{t("schedules.headlessBadge")}</Badge>}
-          {isHeadless && w.recovery?.enabled && w.recovery.recoveryStep && (
+          {deviceOnlyBlocked && (
+            <span title={t("schedules.fullModeOnlyRunTitle")}>
+              <Badge tone="warn">{t("schedules.fullModeOnlyBadge")}</Badge>
+            </span>
+          )}
+          {isHeadless && !isHeadlessMode && w.recovery?.enabled && w.recovery.recoveryStep && (
             <Badge tone="success">{t("schedules.recoveryBadge")}</Badge>
           )}
           {schedType === "cron" ? (
@@ -87,14 +95,14 @@ export function ScheduleWindowCard({
               })}
             </Badge>
           ) : mode === "window" ? (
-            winRanges.map((win) => (
-              <Badge key={`${win.start}-${win.end}`} tone="amber">
+            winRanges.map((win, idx) => (
+              <Badge key={`${idx}-${win.start}-${win.end}`} tone="amber">
                 {win.start}–{win.end}
               </Badge>
             ))
           ) : (
-            slots.map((slot) => (
-              <Badge key={slot} tone="amber">
+            slots.map((slot, idx) => (
+              <Badge key={`${idx}-${slot}`} tone="amber">
                 {slot}
               </Badge>
             ))
@@ -117,7 +125,12 @@ export function ScheduleWindowCard({
           <Button size="sm" onClick={() => onEdit(w)}>
             <Edit3 size={12} /> {t("common.edit")}
           </Button>
-          <Button size="sm" disabled={isTriggering} onClick={() => onTrigger(w)}>
+          <Button
+            size="sm"
+            disabled={isTriggering || deviceOnlyBlocked}
+            title={deviceOnlyBlocked ? t("schedules.fullModeOnlyRunTitle") : undefined}
+            onClick={() => onTrigger(w)}
+          >
             <Play size={12} /> {isTriggering ? t("common.processing") : t("schedules.runNow")}
           </Button>
           <Button

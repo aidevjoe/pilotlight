@@ -57,7 +57,8 @@ export function ScheduleFormModal({
   onSaved,
 }: ScheduleFormModalProps) {
   const { t } = useI18n();
-  const { pushToast } = useAppStore();
+  const { status, pushToast } = useAppStore();
+  const isHeadlessMode = status?.mode === "headless";
 
   const [draft, setDraft] = useState<ScheduleWindow | null>(initialDraft);
   const [savingWindow, setSavingWindow] = useState(false);
@@ -347,56 +348,58 @@ export function ScheduleFormModal({
             </div>
           </div>
 
-          {/* 运行目标：实体设备 / 无设备 (Headless) */}
-          <div className="pl-between" style={{ gap: 8 }}>
-            <span className="pl-label" style={{ color: "var(--text-primary)", fontWeight: 600 }}>
-              {t("schedules.targetTypeLabel")}
-            </span>
-            <SegmentedControl<RunTargetType>
-              value={draft.targetType ?? "device"}
-              ariaLabel={t("schedules.targetTypeLabel")}
-              onChange={(nextTarget) => {
-                const nextDevices =
-                  nextTarget === "headless"
-                    ? []
-                    : draft.devices.length > 0
-                      ? draft.devices
-                      : devices.filter((d) => d.enabled).map((d) => d.deviceId);
-                const nextPlatforms = getDevicePlatformsForIds(nextDevices);
-                const nextSteps = draft.steps.filter((id) =>
-                  isTargetOptionCompatible(targetOptionMap.get(id), nextTarget, nextPlatforms),
-                );
-                const removedCount = draft.steps.length - nextSteps.length;
-                if (removedCount > 0) {
-                  pushToast(t("schedules.removedIncompatibleSteps", { count: removedCount }), {
-                    tone: "info",
+          {/* 运行目标：实体设备 / 无设备 (Headless)；纯无头模式下仅在编辑遗留设备计划时展示切换 */}
+          {(!isHeadlessMode || (editing && (draft.targetType ?? "device") === "device")) && (
+            <div className="pl-between" style={{ gap: 8 }}>
+              <span className="pl-label" style={{ color: "var(--text-primary)", fontWeight: 600 }}>
+                {t("schedules.targetTypeLabel")}
+              </span>
+              <SegmentedControl<RunTargetType>
+                value={draft.targetType ?? "device"}
+                ariaLabel={t("schedules.targetTypeLabel")}
+                onChange={(nextTarget) => {
+                  const nextDevices =
+                    nextTarget === "headless"
+                      ? []
+                      : draft.devices.length > 0
+                        ? draft.devices
+                        : devices.filter((d) => d.enabled).map((d) => d.deviceId);
+                  const nextPlatforms = getDevicePlatformsForIds(nextDevices);
+                  const nextSteps = draft.steps.filter((id) =>
+                    isTargetOptionCompatible(targetOptionMap.get(id), nextTarget, nextPlatforms),
+                  );
+                  const removedCount = draft.steps.length - nextSteps.length;
+                  if (removedCount > 0) {
+                    pushToast(t("schedules.removedIncompatibleSteps", { count: removedCount }), {
+                      tone: "info",
+                    });
+                  }
+                  setDraft({
+                    ...draft,
+                    targetType: nextTarget,
+                    devices: nextDevices,
+                    steps: nextSteps,
+                    ...(nextTarget === "device" ? { recovery: undefined } : {}),
                   });
-                }
-                setDraft({
-                  ...draft,
-                  targetType: nextTarget,
-                  devices: nextDevices,
-                  steps: nextSteps,
-                  ...(nextTarget === "device" ? { recovery: undefined } : {}),
-                });
-              }}
-              options={[
-                { value: "device", label: t("schedules.targetDevice") },
-                { value: "headless", label: t("schedules.targetHeadless") },
-              ]}
-            />
-          </div>
+                }}
+                options={[
+                  { value: "device", label: t("schedules.targetDevice") },
+                  { value: "headless", label: t("schedules.targetHeadless") },
+                ]}
+              />
+            </div>
+          )}
 
           {/* 统一触发调度区（时间点/窗口 | 固定间隔 | Cron 表达式） */}
           <ScheduleTriggerSection
-            key={sessionKey}
+            key={`trigger-${sessionKey}`}
             open={open}
             draft={draft}
             onChangeDraft={setDraft}
           />
 
           {/* 执行设备（仅实体设备模式展示） */}
-          {(draft.targetType ?? "device") === "device" && devices.length > 0 && (
+          {!isHeadlessMode && (draft.targetType ?? "device") === "device" && devices.length > 0 && (
             <div className="pl-field">
               <span className="pl-label">{t("schedules.fieldDevices")}</span>
               <div className="pl-row" style={{ flexWrap: "wrap" }}>
@@ -415,7 +418,7 @@ export function ScheduleFormModal({
 
           {/* 双栏脚本任务选择器：左栏分组勾选 + 右栏拖拽队列 */}
           <ScheduleScriptPicker
-            key={sessionKey}
+            key={`picker-${sessionKey}`}
             steps={draft.steps}
             targetType={draft.targetType ?? "device"}
             availableTargetOptions={availableTargetOptions}
@@ -424,8 +427,8 @@ export function ScheduleFormModal({
             onChangeSteps={(nextSteps) => setDraft({ ...draft, steps: nextSteps })}
           />
 
-          {/* 异常时真机接管恢复 */}
-          {(draft.targetType ?? "device") === "headless" && (
+          {/* 异常时真机接管恢复（仅完整模式展示） */}
+          {!isHeadlessMode && (draft.targetType ?? "device") === "headless" && (
             <div className="pl-schedule-trigger-box">
               <div className="pl-between" style={{ gap: 12, alignItems: "center" }}>
                 <div style={{ minWidth: 0, flex: 1 }}>
@@ -540,32 +543,34 @@ export function ScheduleFormModal({
             </div>
           )}
 
-          {/* 高级调度策略（整齐 2×2 网格） */}
+          {/* 高级调度策略 */}
           <CollapsibleSection
             title={t("schedules.advancedTitle")}
             subtitle={t("schedules.advancedSubtitle")}
             defaultOpen={false}
           >
             <div className="pl-grid pl-grid-2">
-              <label className="pl-field">
-                <span className="pl-label">{t("schedules.fieldStagger")}</span>
-                <input
-                  type="number"
-                  className="pl-input mono"
-                  value={draft.jitter.staggerSeconds}
-                  onChange={(e) => {
-                    const sec = Math.max(0, Number(e.target.value) || 0);
-                    setDraft({
-                      ...draft,
-                      jitter: {
-                        ...draft.jitter,
-                        deviceStagger: sec > 0,
-                        staggerSeconds: sec,
-                      },
-                    });
-                  }}
-                />
-              </label>
+              {!isHeadlessMode && (draft.targetType ?? "device") === "device" && (
+                <label className="pl-field">
+                  <span className="pl-label">{t("schedules.fieldStagger")}</span>
+                  <input
+                    type="number"
+                    className="pl-input mono"
+                    value={draft.jitter.staggerSeconds}
+                    onChange={(e) => {
+                      const sec = Math.max(0, Number(e.target.value) || 0);
+                      setDraft({
+                        ...draft,
+                        jitter: {
+                          ...draft.jitter,
+                          deviceStagger: sec > 0,
+                          staggerSeconds: sec,
+                        },
+                      });
+                    }}
+                  />
+                </label>
+              )}
               <label className="pl-field">
                 <span className="pl-label">{t("schedules.fieldOverlap")}</span>
                 <select

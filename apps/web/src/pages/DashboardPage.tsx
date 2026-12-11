@@ -137,9 +137,9 @@ export function DashboardPage() {
     }
     return ids;
   }, [queuedRuns]);
+  const isHeadlessMode = status?.mode === "headless";
   const activeRunCount = status?.activeRuns.length ?? 0;
   const expiredEnvCount = status?.env?.expiredCount ?? 0;
-  const headlessStatus = status?.headless;
 
   return (
     <>
@@ -186,7 +186,9 @@ export function DashboardPage() {
         !devicesLoading &&
         !quickStartDismissed &&
         ((status?.scripts.count ?? 0) === 0 ||
-          (devices.length === 0 && runs.length === 0 && scheduleCount === 0)) && (
+          ((isHeadlessMode || devices.length === 0) &&
+            runs.length === 0 &&
+            scheduleCount === 0)) && (
           <Card
             title={t("dashboard.quickStart")}
             action={
@@ -202,27 +204,29 @@ export function DashboardPage() {
               </Button>
             }
           >
-            <div className="pl-grid pl-grid-3">
-              <div className="pl-onboard-step">
-                <div className="pl-between">
-                  <strong>{t("dashboard.step1Title")}</strong>
-                  <Badge tone={devices.length > 0 ? "success" : "amber"} dot>
-                    {devices.length > 0
-                      ? t("dashboard.step1Ready", { count: devices.length })
-                      : t("dashboard.step1Pending")}
-                  </Badge>
+            <div className={isHeadlessMode ? "pl-grid pl-grid-2" : "pl-grid pl-grid-3"}>
+              {!isHeadlessMode && (
+                <div className="pl-onboard-step">
+                  <div className="pl-between">
+                    <strong>{t("dashboard.step1Title")}</strong>
+                    <Badge tone={devices.length > 0 ? "success" : "amber"} dot>
+                      {devices.length > 0
+                        ? t("dashboard.step1Ready", { count: devices.length })
+                        : t("dashboard.step1Pending")}
+                    </Badge>
+                  </div>
+                  <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
+                    {t("dashboard.step1Desc")}
+                  </p>
+                  <Button
+                    size="sm"
+                    variant={devices.length === 0 ? "primary" : "default"}
+                    onClick={() => navigate("devices")}
+                  >
+                    {t("dashboard.step1Action")}
+                  </Button>
                 </div>
-                <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
-                  {t("dashboard.step1Desc")}
-                </p>
-                <Button
-                  size="sm"
-                  variant={devices.length === 0 ? "primary" : "default"}
-                  onClick={() => navigate("devices")}
-                >
-                  {t("dashboard.step1Action")}
-                </Button>
-              </div>
+              )}
 
               <div className="pl-onboard-step">
                 <div className="pl-between">
@@ -266,28 +270,30 @@ export function DashboardPage() {
           </Card>
         )}
 
-      <div className="pl-grid pl-grid-kpi">
-        <Card className="pl-kpi-card">
-          <div className="pl-kpi-head">
-            <span className="pl-kpi-label">{t("dashboard.kpiDevices")}</span>
-            <span className="pl-kpi-icon" data-tone="success">
-              <Smartphone size={14} />
-            </span>
-          </div>
-          <div className="pl-kpi-val">{status?.devices.persistedCount ?? devices.length}</div>
-          <div className="pl-kpi-foot">
-            <Badge tone={busyCount > 0 ? "amber" : "success"} dot pulse={busyCount > 0}>
-              {busyCount > 0
-                ? t("dashboard.kpiDevicesBusy", { count: busyCount })
-                : t("dashboard.kpiDevicesIdle")}
-            </Badge>
-            {errorCount > 0 && (
-              <Badge tone="danger" dot>
-                {t("dashboard.kpiDevicesError", { count: errorCount })}
+      <div className={isHeadlessMode ? "pl-grid pl-grid-3" : "pl-grid pl-grid-kpi"}>
+        {!isHeadlessMode && (
+          <Card className="pl-kpi-card">
+            <div className="pl-kpi-head">
+              <span className="pl-kpi-label">{t("dashboard.kpiDevices")}</span>
+              <span className="pl-kpi-icon" data-tone="success">
+                <Smartphone size={14} />
+              </span>
+            </div>
+            <div className="pl-kpi-val">{status?.devices.persistedCount ?? devices.length}</div>
+            <div className="pl-kpi-foot">
+              <Badge tone={busyCount > 0 ? "amber" : "success"} dot pulse={busyCount > 0}>
+                {busyCount > 0
+                  ? t("dashboard.kpiDevicesBusy", { count: busyCount })
+                  : t("dashboard.kpiDevicesIdle")}
               </Badge>
-            )}
-          </div>
-        </Card>
+              {errorCount > 0 && (
+                <Badge tone="danger" dot>
+                  {t("dashboard.kpiDevicesError", { count: errorCount })}
+                </Badge>
+              )}
+            </div>
+          </Card>
+        )}
 
         <Card className="pl-kpi-card">
           <div className="pl-kpi-head">
@@ -301,15 +307,6 @@ export function DashboardPage() {
             <Button size="sm" onClick={() => openMonitor()}>
               <Activity size={12} /> {t("dashboard.kpiLiveMonitor")}
             </Button>
-            {headlessStatus &&
-              (devices.length === 0 ||
-                headlessStatus.activeCount > 0 ||
-                headlessStatus.queuedCount > 0) && (
-                <Badge tone="info">
-                  {t("schedules.headlessBadge")} {headlessStatus.activeCount}/
-                  {headlessStatus.maxConcurrency}
-                </Badge>
-              )}
             {queuedRuns.length > 0 && (
               <Badge tone="info" dot>
                 {t("dashboard.kpiQueued", { count: queuedRuns.length })}
@@ -428,26 +425,28 @@ export function DashboardPage() {
         </Card>
       )}
 
-      <FleetBatchPanel
-        devices={devices}
-        totalDeviceCount={devices.length}
-        devicesLoading={devicesLoading}
-        activeRuns={activeRuns}
-        queuedRuns={queuedRuns}
-        recentRuns={runs}
-        onRefresh={async () => {
-          await Promise.all([refreshStatus(), refreshDevices(), load()]);
-        }}
-        onOpenMonitor={(runId) => openMonitor(runId)}
-        onOpenDevice={(deviceId) => navigate("devices", deviceId)}
-        onOpenRunForDevice={(deviceId) => {
-          setActiveDeviceId(deviceId);
-          navigate("automation", "installed");
-        }}
-        onOpenDevicesPage={() => setTab("devices")}
-        onOpenScriptsPage={() => navigate("automation", "installed")}
-        onNotify={pushToast}
-      />
+      {!isHeadlessMode && (
+        <FleetBatchPanel
+          devices={devices}
+          totalDeviceCount={devices.length}
+          devicesLoading={devicesLoading}
+          activeRuns={activeRuns}
+          queuedRuns={queuedRuns}
+          recentRuns={runs}
+          onRefresh={async () => {
+            await Promise.all([refreshStatus(), refreshDevices(), load()]);
+          }}
+          onOpenMonitor={(runId) => openMonitor(runId)}
+          onOpenDevice={(deviceId) => navigate("devices", deviceId)}
+          onOpenRunForDevice={(deviceId) => {
+            setActiveDeviceId(deviceId);
+            navigate("automation", "installed");
+          }}
+          onOpenDevicesPage={() => setTab("devices")}
+          onOpenScriptsPage={() => navigate("automation", "installed")}
+          onNotify={pushToast}
+        />
+      )}
 
       <Card
         title={t("dashboard.recentRunsTitle")}

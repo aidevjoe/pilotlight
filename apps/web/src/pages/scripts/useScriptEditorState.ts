@@ -34,7 +34,9 @@ export function useScriptEditorState({
   onReload: () => Promise<void>;
 }) {
   const { t } = useI18n();
-  const { devices, navigate, openMonitor, pushToast, refreshStatus } = useAppStore();
+  const { status, devices, navigate, openMonitor, pushToast, refreshStatus } = useAppStore();
+  const isHeadlessMode = status?.mode === "headless";
+  const runnableDevices = useMemo(() => (isHeadlessMode ? [] : devices), [isHeadlessMode, devices]);
   const permissionOptions = useMemo(() => buildPermissionOptions(t), [t]);
 
   const [editorOpen, setEditorOpen] = useState(false);
@@ -121,7 +123,7 @@ export function useScriptEditorState({
           setLoadingEditorFiles(false);
         });
     } else {
-      const defaultHeadless = devices.length === 0;
+      const defaultHeadless = isHeadlessMode || devices.length === 0;
       setEditingExisting(false);
       setLoadingEditorFiles(false);
       setScriptId(`custom.script_${Date.now().toString(36)}`);
@@ -159,9 +161,13 @@ export function useScriptEditorState({
   };
 
   const handleApplyScriptMode = (mode: "device" | "headless") => {
-    const nextPlatforms: ScriptPlatformItem[] = mode === "headless" ? ["headless"] : ["android"];
+    const effectiveMode = isHeadlessMode ? "headless" : mode;
+    const nextPlatforms: ScriptPlatformItem[] =
+      effectiveMode === "headless" ? ["headless"] : ["android"];
     const nextPerms =
-      mode === "headless" ? ["http.outbound", "kv.rw", "env.read"] : ["device.read", "ocr.read"];
+      effectiveMode === "headless"
+        ? ["http.outbound", "kv.rw", "env.read"]
+        : ["device.read", "ocr.read"];
     const deviceTpl = buildDefaultScriptTemplate(t).trim();
     const headlessTpl = buildDefaultHeadlessTemplate(t).trim();
     setPlatforms(nextPlatforms);
@@ -174,7 +180,9 @@ export function useScriptEditorState({
           return {
             ...f,
             content:
-              mode === "headless" ? buildDefaultHeadlessTemplate(t) : buildDefaultScriptTemplate(t),
+              effectiveMode === "headless"
+                ? buildDefaultHeadlessTemplate(t)
+                : buildDefaultScriptTemplate(t),
           };
         }
         return f;
@@ -335,7 +343,7 @@ export function useScriptEditorState({
           ? []
           : [
               ...effectiveDevices.filter((d) => supportsDevicePlatform(platforms, d)),
-              ...devices.filter((d) => supportsDevicePlatform(platforms, d)),
+              ...runnableDevices.filter((d) => supportsDevicePlatform(platforms, d)),
             ];
         const compatibleDevice =
           compatibleCandidates.find((d) => d.connectionStatus === "online") ??
@@ -394,7 +402,8 @@ export function useScriptEditorState({
       loadingFiles: loadingEditorFiles,
       saving: savingEditor,
       canDryRun:
-        (!isHeadlessOnly(platforms) && devices.some((d) => supportsDevicePlatform(platforms, d))) ||
+        (!isHeadlessOnly(platforms) &&
+          runnableDevices.some((d) => supportsDevicePlatform(platforms, d))) ||
         supportsHeadless(platforms),
       editorError,
       scriptId,
@@ -414,6 +423,11 @@ export function useScriptEditorState({
       onAddFile: handleAddEditorFile,
       onDeleteFile: handleDeleteEditorFile,
       assets: editorAssets,
+      onAssetsChanged: (targetScriptId: string, nextAssets: ScriptEditorAsset[]) => {
+        if (targetScriptId === scriptId) {
+          setEditorAssets(nextAssets);
+        }
+      },
       description,
       onDescriptionChange: setDescription,
       timeoutMs,

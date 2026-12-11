@@ -14,7 +14,6 @@ import {
   FilterChip,
   Modal,
   PageHeader,
-  Skeleton,
   TimeInput,
   ToggleSwitch,
 } from "../components/ui/index.js";
@@ -104,7 +103,8 @@ function summarizeChannelTarget(ch: NotificationChannelConfig, t: TranslateFn): 
 
 export function NotificationsPage() {
   const { t, formatTime } = useI18n();
-  const { pushToast } = useAppStore();
+  const { status, pushToast } = useAppStore();
+  const isHeadlessMode = status?.mode === "headless";
   const [channels, setChannels] = useState<NotificationChannelConfig[]>([]);
   const [rules, setRules] = useState<NotificationRuleItem[]>([]);
   const [devices, setDevices] = useState<FleetDeviceItem[]>([]);
@@ -113,6 +113,9 @@ export function NotificationsPage() {
   const [savingChannel, setSavingChannel] = useState(false);
   const [savingRule, setSavingRule] = useState(false);
   const [testingChannelId, setTestingChannelId] = useState<string | null>(null);
+  const [deletingLogId, setDeletingLogId] = useState<number | null>(null);
+  const [clearingLogs, setClearingLogs] = useState(false);
+  const [confirmClearLogs, setConfirmClearLogs] = useState(false);
 
   // 推送渠道弹窗状态
   const [chModal, setChModal] = useState(false);
@@ -135,6 +138,7 @@ export function NotificationsPage() {
   const [barkDeviceKey, setBarkDeviceKey] = useState("");
   const [barkGroup, setBarkGroup] = useState("");
   const [barkSound, setBarkSound] = useState("");
+  const [barkIcon, setBarkIcon] = useState("");
 
   // 飞书 / 钉钉 / 企微 参数
   const [botWebhookUrl, setBotWebhookUrl] = useState("");
@@ -169,7 +173,7 @@ export function NotificationsPage() {
         api.listChannels(),
         api.listNotifyRules(),
         api.listNotifyLogs(50),
-        api.listDevices(),
+        isHeadlessMode ? Promise.resolve({ items: [] as FleetDeviceItem[] }) : api.listDevices(),
       ]);
       setChannels(cRes.items);
       setRules(rRes.items);
@@ -180,7 +184,17 @@ export function NotificationsPage() {
     } finally {
       setLoading(false);
     }
-  }, [pushToast, t]);
+  }, [isHeadlessMode, pushToast, t]);
+
+  const visibleRuleEvents = useMemo(
+    () =>
+      isHeadlessMode
+        ? COMMON_RULE_EVENTS.filter(
+            (ev) => !["device.offline", "recovery.skipped", "asset.invalid"].includes(ev.id),
+          )
+        : COMMON_RULE_EVENTS,
+    [isHeadlessMode],
+  );
 
   useEffect(() => {
     void load();
@@ -191,6 +205,7 @@ export function NotificationsPage() {
     setBarkDeviceKey("");
     setBarkGroup("Pilotlight");
     setBarkSound("");
+    setBarkIcon("");
     setBotWebhookUrl("");
     setBotSecret("");
     setTgBotToken("");
@@ -230,6 +245,7 @@ export function NotificationsPage() {
       setBarkDeviceKey(strVal(cfg, "deviceKey"));
       setBarkGroup(strVal(cfg, "group"));
       setBarkSound(strVal(cfg, "sound"));
+      setBarkIcon(strVal(cfg, "icon"));
     } else if (ch.type === "feishu" || ch.type === "dingtalk" || ch.type === "wecom") {
       setBotWebhookUrl(strVal(cfg, "webhookUrl"));
       setBotSecret(strVal(cfg, "secret"));
@@ -253,9 +269,23 @@ export function NotificationsPage() {
       const rawKey = barkDeviceKey.trim();
       const group = barkGroup.trim();
       const sound = barkSound.trim();
+      const icon = barkIcon.trim();
+      if (icon) {
+        let validIcon = false;
+        try {
+          const parsed = new URL(icon);
+          validIcon = parsed.protocol === "http:" || parsed.protocol === "https:";
+        } catch {
+          validIcon = false;
+        }
+        if (!validIcon) {
+          throw new Error(t("notify.errBarkIconUrl"));
+        }
+      }
       const extra: Record<string, unknown> = {};
       if (group) extra.group = group;
       if (sound) extra.sound = sound;
+      if (icon) extra.icon = icon;
 
       if (rawKey || (editingChannel && editingSecretFlags.hasDeviceKey)) {
         return {
@@ -464,6 +494,40 @@ export function NotificationsPage() {
     }
   };
 
+  const deleteLog = async (logId: number) => {
+    if (deletingLogId !== null || clearingLogs) return;
+    setDeletingLogId(logId);
+    try {
+      await api.deleteNotifyLog(logId);
+      setLogs((prev) => prev.filter((item) => item.id !== logId));
+      pushToast(t("notify.logDeleted"), { tone: "info" });
+    } catch (err) {
+      pushToast(t("notify.logDeleteFailed"), {
+        tone: "danger",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setDeletingLogId(null);
+    }
+  };
+
+  const clearAllLogs = async () => {
+    if (clearingLogs) return;
+    setClearingLogs(true);
+    try {
+      const res = await api.clearNotifyLogs();
+      setLogs([]);
+      pushToast(t("notify.logsCleared", { count: res.deleted }), { tone: "info" });
+    } catch (err) {
+      pushToast(t("notify.logsClearFailed"), {
+        tone: "danger",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setClearingLogs(false);
+    }
+  };
+
   const channelMap = useMemo(() => new Map(channels.map((ch) => [ch.channelId, ch])), [channels]);
 
   const selectedEventSet = new Set(
@@ -491,9 +555,109 @@ export function NotificationsPage() {
       />
 
       {loading ? (
-        <Card>
-          <Skeleton rows={4} />
-        </Card>
+        <>
+          <Card title={t("notify.channelsCardTitle", { count: 0 })}>
+            <div className="pl-skeleton-list" aria-busy="true">
+              {[0, 1].map((idx) => (
+                <div key={`sk-ch-${idx}`} className="pl-skeleton-item">
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 8,
+                      flex: 1,
+                      minWidth: 180,
+                    }}
+                  >
+                    <div className="pl-row" style={{ gap: 8 }}>
+                      <div
+                        className="pl-skeleton"
+                        style={{ width: idx === 0 ? 128 : 104, height: 16 }}
+                      />
+                      <div
+                        className="pl-skeleton"
+                        style={{ width: 52, height: 20, borderRadius: 999 }}
+                      />
+                    </div>
+                    <div
+                      className="pl-skeleton"
+                      style={{ width: idx === 0 ? "58%" : "46%", height: 13 }}
+                    />
+                  </div>
+                  <div className="pl-row" style={{ flexShrink: 0 }}>
+                    <div
+                      className="pl-skeleton"
+                      style={{ width: 40, height: 22, borderRadius: 999 }}
+                    />
+                    <div
+                      className="pl-skeleton"
+                      style={{ width: 62, height: 30, borderRadius: 8 }}
+                    />
+                    <div
+                      className="pl-skeleton"
+                      style={{ width: 62, height: 30, borderRadius: 8 }}
+                    />
+                    <div
+                      className="pl-skeleton"
+                      style={{ width: 30, height: 30, borderRadius: 8 }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Card>
+
+          <Card title={t("notify.rulesCardTitle", { count: 0 })}>
+            <div className="pl-skeleton-list" aria-busy="true">
+              {[0, 1].map((idx) => (
+                <div key={`sk-rule-${idx}`} className="pl-skeleton-item">
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 8,
+                      flex: 1,
+                      minWidth: 180,
+                    }}
+                  >
+                    <div className="pl-row" style={{ gap: 8 }}>
+                      <div
+                        className="pl-skeleton"
+                        style={{ width: idx === 0 ? 140 : 116, height: 16 }}
+                      />
+                      <div
+                        className="pl-skeleton"
+                        style={{ width: 68, height: 20, borderRadius: 999 }}
+                      />
+                      <div
+                        className="pl-skeleton"
+                        style={{ width: 96, height: 20, borderRadius: 999 }}
+                      />
+                    </div>
+                    <div
+                      className="pl-skeleton"
+                      style={{ width: idx === 0 ? "68%" : "52%", height: 13 }}
+                    />
+                  </div>
+                  <div className="pl-row" style={{ flexShrink: 0 }}>
+                    <div
+                      className="pl-skeleton"
+                      style={{ width: 40, height: 22, borderRadius: 999 }}
+                    />
+                    <div
+                      className="pl-skeleton"
+                      style={{ width: 62, height: 30, borderRadius: 8 }}
+                    />
+                    <div
+                      className="pl-skeleton"
+                      style={{ width: 30, height: 30, borderRadius: 8 }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Card>
+        </>
       ) : (
         <>
           <Card title={t("notify.channelsCardTitle", { count: channels.length })}>
@@ -562,7 +726,13 @@ export function NotificationsPage() {
                                   detail: err instanceof Error ? err.message : String(err),
                                 }),
                               )
-                              .finally(() => setTestingChannelId(null));
+                              .finally(() => {
+                                setTestingChannelId(null);
+                                void api
+                                  .listNotifyLogs(50)
+                                  .then((r) => setLogs(r.items))
+                                  .catch(() => {});
+                              });
                           }}
                         >
                           <Send size={12} />{" "}
@@ -672,8 +842,44 @@ export function NotificationsPage() {
         </>
       )}
 
-      <Card title={t("notify.logsCardTitle")}>
-        {logs.length === 0 ? (
+      <Card
+        title={t("notify.logsCardTitle")}
+        action={
+          !loading && logs.length > 0 ? (
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={clearingLogs}
+              onClick={() => setConfirmClearLogs(true)}
+            >
+              <Trash2 size={12} />{" "}
+              {clearingLogs ? t("notify.clearingLogsBtn") : t("notify.clearLogsBtn")}
+            </Button>
+          ) : undefined
+        }
+      >
+        {loading ? (
+          <div className="pl-skeleton-table" aria-busy="true">
+            <div className="pl-skeleton-table-row pl-skeleton-table-head">
+              <div className="pl-skeleton" style={{ width: "42%", height: 12 }} />
+              <div className="pl-skeleton" style={{ width: "48%", height: 12 }} />
+              <div className="pl-skeleton" style={{ width: 42, height: 12 }} />
+              <div className="pl-skeleton" style={{ width: 42, height: 12 }} />
+              <div className="pl-skeleton" style={{ width: 64, height: 12 }} />
+              <div className="pl-skeleton" style={{ width: 24, height: 12 }} />
+            </div>
+            {[0, 1, 2, 3].map((idx) => (
+              <div key={`sk-log-${idx}`} className="pl-skeleton-table-row">
+                <div className="pl-skeleton" style={{ width: `${78 - idx * 8}%`, height: 14 }} />
+                <div className="pl-skeleton" style={{ width: "72%", height: 14 }} />
+                <div className="pl-skeleton" style={{ width: 48, height: 20, borderRadius: 999 }} />
+                <div className="pl-skeleton" style={{ width: 52, height: 20, borderRadius: 999 }} />
+                <div className="pl-skeleton" style={{ width: 92, height: 13 }} />
+                <div className="pl-skeleton" style={{ width: 28, height: 28, borderRadius: 7 }} />
+              </div>
+            ))}
+          </div>
+        ) : logs.length === 0 ? (
           <EmptyState title={t("notify.logsEmpty")} />
         ) : (
           <div className="pl-table-wrap">
@@ -685,6 +891,7 @@ export function NotificationsPage() {
                   <th>{t("notify.colSeverity")}</th>
                   <th>{t("notify.colStatus")}</th>
                   <th>{t("notify.colTime")}</th>
+                  <th style={{ textAlign: "right" }}>{t("notify.colActions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -715,6 +922,18 @@ export function NotificationsPage() {
                         <Badge tone={st.tone}>{st.label}</Badge>
                       </td>
                       <td className="tabular muted">{formatTime(l.createdAt)}</td>
+                      <td style={{ textAlign: "right" }}>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          iconOnly
+                          disabled={deletingLogId === l.id || clearingLogs}
+                          aria-label={t("notify.deleteLogAria")}
+                          onClick={() => void deleteLog(l.id)}
+                        >
+                          <Trash2 size={12} />
+                        </Button>
+                      </td>
                     </tr>
                   );
                 })}
@@ -824,6 +1043,39 @@ export function NotificationsPage() {
                   onChange={(e) => setBarkSound(e.target.value)}
                 />
               </label>
+            </div>
+            <div className="pl-field">
+              <div className="pl-between">
+                <span className="pl-label">{t("notify.fieldBarkIcon")}</span>
+                {barkIcon.trim() && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    style={{ height: 22, minHeight: 22, padding: "0 6px", fontSize: 11.5 }}
+                    onClick={() => setBarkIcon("")}
+                  >
+                    {t("notify.barkIconResetBtn")}
+                  </Button>
+                )}
+              </div>
+              <input
+                className="pl-input mono"
+                placeholder={t("notify.fieldBarkIconPlaceholder")}
+                value={barkIcon}
+                onChange={(e) => setBarkIcon(e.target.value)}
+              />
+              {!barkIcon.trim() && (
+                <div className="pl-notify-icon-preview">
+                  <img src="/icon-192.png" alt="Pilotlight" />
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <Badge tone="amber">{t("notify.barkIconDefaultBadge")}</Badge>
+                    <p className="pl-help-text" style={{ marginTop: 3 }}>
+                      {t("notify.fieldBarkIconHint")}
+                    </p>
+                  </div>
+                </div>
+              )}
+              {barkIcon.trim() && <p className="pl-help-text">{t("notify.fieldBarkIconHint")}</p>}
             </div>
           </>
         )}
@@ -986,7 +1238,7 @@ export function NotificationsPage() {
         <div className="pl-field">
           <span className="pl-label">{t("notify.fieldCommonEvents")}</span>
           <div className="pl-row" style={{ flexWrap: "wrap" }}>
-            {COMMON_RULE_EVENTS.map((ev) => (
+            {visibleRuleEvents.map((ev) => (
               <FilterChip
                 key={ev.id}
                 active={selectedEventSet.has(ev.id)}
@@ -1078,38 +1330,54 @@ export function NotificationsPage() {
             </div>
           </div>
         )}
-        <div className="pl-field">
-          <span className="pl-label">{t("notify.fieldLimitDevices")}</span>
-          <div className="pl-row" style={{ flexWrap: "wrap" }}>
-            <FilterChip
-              active={ruleDeviceIds.includes(HEADLESS_TARGET_ID)}
-              onClick={() =>
-                setRuleDeviceIds((prev) =>
-                  prev.includes(HEADLESS_TARGET_ID)
-                    ? prev.filter((id) => id !== HEADLESS_TARGET_ID)
-                    : [...prev, HEADLESS_TARGET_ID],
-                )
-              }
-            >
-              {t("schedules.headlessBadge")}
-            </FilterChip>
-            {devices.map((dev) => (
+        {(!isHeadlessMode || ruleDeviceIds.length > 0) && (
+          <div className="pl-field">
+            <span className="pl-label">{t("notify.fieldLimitDevices")}</span>
+            <div className="pl-row" style={{ flexWrap: "wrap" }}>
               <FilterChip
-                key={dev.deviceId}
-                active={ruleDeviceIds.includes(dev.deviceId)}
+                active={ruleDeviceIds.includes(HEADLESS_TARGET_ID)}
                 onClick={() =>
                   setRuleDeviceIds((prev) =>
-                    prev.includes(dev.deviceId)
-                      ? prev.filter((id) => id !== dev.deviceId)
-                      : [...prev, dev.deviceId],
+                    prev.includes(HEADLESS_TARGET_ID)
+                      ? prev.filter((id) => id !== HEADLESS_TARGET_ID)
+                      : [...prev, HEADLESS_TARGET_ID],
                   )
                 }
               >
-                {dev.name} ({dev.platform})
+                {t("schedules.headlessBadge")}
               </FilterChip>
-            ))}
+              {!isHeadlessMode
+                ? devices.map((dev) => (
+                    <FilterChip
+                      key={dev.deviceId}
+                      active={ruleDeviceIds.includes(dev.deviceId)}
+                      onClick={() =>
+                        setRuleDeviceIds((prev) =>
+                          prev.includes(dev.deviceId)
+                            ? prev.filter((id) => id !== dev.deviceId)
+                            : [...prev, dev.deviceId],
+                        )
+                      }
+                    >
+                      {dev.name} ({dev.platform})
+                    </FilterChip>
+                  ))
+                : ruleDeviceIds
+                    .filter((id) => id !== HEADLESS_TARGET_ID)
+                    .map((legacyId) => (
+                      <FilterChip
+                        key={legacyId}
+                        active
+                        onClick={() =>
+                          setRuleDeviceIds((prev) => prev.filter((id) => id !== legacyId))
+                        }
+                      >
+                        {legacyId}
+                      </FilterChip>
+                    ))}
+            </div>
           </div>
-        </div>
+        )}
         {editingRule && (
           <div className="pl-id-meta">
             <span className="pl-id-meta-val mono">
@@ -1182,6 +1450,16 @@ export function NotificationsPage() {
             );
         }}
         onClose={() => setConfirmDeleteRule(null)}
+      />
+
+      <ConfirmDialog
+        open={confirmClearLogs}
+        title={t("notify.confirmClearLogsTitle")}
+        message={t("notify.confirmClearLogsMsg")}
+        danger
+        confirmLabel={t("notify.confirmClearLogsBtn")}
+        onConfirm={() => void clearAllLogs()}
+        onClose={() => setConfirmClearLogs(false)}
       />
     </>
   );

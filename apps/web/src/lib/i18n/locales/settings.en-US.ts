@@ -16,8 +16,7 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
     "Manage Android Scrcpy streaming, physical screen guard, and iOS Swipt casting policies",
   "settings.section.recognition.label": "Vision & OCR",
   "settings.section.recognition.title": "Vision & OCR",
-  "settings.section.recognition.subtitle":
-    "Configure cross-platform OCR backends and local ONNX vision icon models",
+  "settings.section.recognition.subtitle": "Configure cross-platform OCR backends",
   "settings.section.notifications.label": "Notifications",
   "settings.section.notifications.title": "Notifications",
   "settings.section.notifications.subtitle":
@@ -30,6 +29,8 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.section.security.title": "Security",
   "settings.section.security.subtitle":
     "Manage admin password, API tokens, external webhooks, and core asset integrity checks",
+  "settings.section.security.subtitleHeadless":
+    "Manage admin password, API tokens, and external webhooks",
   "settings.section.about.label": "About",
   "settings.section.about.title": "About Pilotlight",
   "settings.section.about.subtitle": "View project details, repository links, and software updates",
@@ -188,37 +189,6 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.ocr.warningCount": " ({count})",
   "settings.ocr.connFailed": "Connection failed · {code}",
 
-  // VisionModelsCard
-  "vision.cardTitle": "Local Vision Icon Models (ONNX)",
-  "vision.mirrorHfMirror": "Mirror: HF-Mirror (CN)",
-  "vision.mirrorHuggingFace": "Mirror: HuggingFace Official",
-  "vision.descPrefix": "Powers",
-  "vision.descSuffix":
-    "locally offline on the host (macOS / Linux Docker, lazy-loaded and released after 5 min idle).",
-  "vision.localDirTitle": "Local persistent directory: {dir}",
-  "vision.localPersistent": "Local Storage",
-  "vision.downloading": "Downloading {progress}%",
-  "vision.ready": "Ready · {size}",
-  "vision.notInstalled": "Not installed (~{mb} MB)",
-  "vision.lastError": "Last download error: {error}",
-  "vision.downloadBtn": "Download",
-  "vision.redownloadBtn": "Re-download",
-  "vision.loadFailed": "Failed to load vision models",
-  "vision.downloadDone": "Vision model downloaded",
-  "vision.downloadFailed": "Failed to download vision model",
-  "vision.deleteDone": "Local model file deleted",
-  "vision.deleteFailed": "Failed to delete model",
-  "vision.confirmDeleteTitle": 'Delete model "{name}"?',
-  "vision.confirmDeleteMsg":
-    "This will remove {filename} from local storage. Future findIcon() calls will require re-downloading it.",
-  "vision.defaultFilename": "model file",
-  "vision.model.iconDetect.name": "UI Icon Detector (OmniParser YOLO ONNX)",
-  "vision.model.iconDetect.desc":
-    "Class-agnostic mobile/desktop UI icon bounding-box detector for locating translucent close buttons, back arrows, floating badges, and other icons.",
-  "vision.model.iconEmbed.name": "Open-Vocabulary Icon Encoder (MobileCLIP-S0 ONNX)",
-  "vision.model.iconEmbed.desc":
-    "Extracts visual embeddings of candidate icons for zero-shot semantic matching (e.g. close / back / play) and color/scale-invariant reference matching.",
-
   // Runtime & Data
   "settings.runtime.retentionCard": "History Retention",
   "settings.runtime.pruneNow": "Prune expired now",
@@ -300,6 +270,9 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.security.assetsCard": "Core Asset Integrity (SHA-256)",
   "settings.security.assetOk": "Verified",
   "settings.security.assetMissing": "Missing",
+  "settings.security.assetOptional": "Optional",
+  "settings.security.assetsOptionalHint":
+    "No Android devices registered yet. Device binaries are optional and do not affect headless scripts; run npm run setup:android or npm run assets:fetch when connecting Android devices.",
   "settings.security.assetReportFailed": "Unable to load asset report",
 
   // Webhook settings
@@ -369,6 +342,7 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
 
   // About
   "settings.about.projectCard": "Project Info",
+  "settings.about.modeHeadless": "Headless",
   "settings.about.desc":
     "Open-source, self-hosted Android, iOS, and Headless automation platform with sandboxed scripts, live casting, vision/OCR, script market, and scheduling.",
   "settings.about.repoBtn": "GitHub Repo",

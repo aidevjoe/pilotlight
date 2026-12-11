@@ -261,7 +261,8 @@ describe("@pilot/web console app", () => {
     });
     expect(container.textContent).toContain("192.168.1.100:5555");
     expect(container.textContent).toContain("快捷运行 (Meizu 20)");
-    expect(container.textContent).toContain("实时运行日志");
+    expect(container.textContent).toContain("运行日志");
+    expect(container.textContent).toContain("Logcat");
 
     // Navigate to Schedules workspace
     const schedulesBtn = Array.from(
@@ -1789,5 +1790,163 @@ describe("@pilot/web console app", () => {
 
     expect(container.textContent).toContain("已安装脚本");
     expect(protectedCalls).toBeGreaterThan(0);
+  });
+
+  it("hides device/casting/recognition/device-assets UI in PILOT_MODE=headless", async () => {
+    let assetsRequests = 0;
+    const customFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/auth/state")) {
+        return openAuthStateResponse();
+      }
+      if (url.startsWith("/api/status")) {
+        return new Response(
+          JSON.stringify({
+            version: "0.3.0",
+            mode: "headless",
+            node: "v24.21.0",
+            dbPath: ":memory:",
+            sseSubscribers: 1,
+            activeRuns: [],
+            queuedRuns: [],
+            devices: { persistedCount: 0, activeLeases: 0 },
+            scripts: { count: 0 },
+            headless: { activeCount: 0, queuedCount: 0, maxConcurrency: 4 },
+            assets: { dir: "/app/assets", allValid: false, required: false },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/assets")) {
+        assetsRequests += 1;
+        return new Response(
+          JSON.stringify({
+            assetsDir: "/app/assets",
+            mode: "headless",
+            required: false,
+            allValid: false,
+            items: [
+              {
+                id: "u2",
+                filename: "u2.jar",
+                version: "1.0.0",
+                expectedSha256: "abc",
+                expectedSize: 100,
+                ok: false,
+                reason: "missing",
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/config")) {
+        return new Response(
+          JSON.stringify({
+            version: 4,
+            ocr: {
+              mode: "device",
+              provider: "native",
+              platform: { android: "inherit", ios: "inherit" },
+              jpegQuality: 80,
+              api: {
+                url: "",
+                headers: {},
+                timeoutMs: 8000,
+                coordSpace: "auto",
+                maxResponseBytes: 16777216,
+                hasApiKey: false,
+                hasAppCode: false,
+                hasSecretKey: false,
+              },
+            },
+            scrcpy: {
+              mode: "on_demand",
+              preconnectLeadSeconds: 180,
+              releaseIdleSeconds: 600,
+              policyIntervalSeconds: 2,
+              idleReleaseDelaySeconds: 60,
+              manualHoldTtlSeconds: 600,
+              deviceLeaseCountsAsHold: true,
+              maxSize: 960,
+              maxFps: 24,
+              videoBitRate: 2_000_000,
+              iFrameInterval: 4,
+              clipboardSync: true,
+              turnScreenOffOnConnect: true,
+              powerOffOnClose: true,
+              autoUnlock: true,
+              screenGuard: true,
+              screenGuardInterval: 5,
+              screenGuardHold: 30,
+            },
+            iosCast: { mode: "poll", autoUnlock: true, autoLockAfterRun: true },
+            console: { host: "127.0.0.1", port: 8765 },
+            patrol: { enabled: true },
+            headless: { maxConcurrency: 4 },
+            scriptGateway: {
+              maxCallsPerSecond: 120,
+              maxCallsTotal: 5000,
+              maxLogEntries: 5000,
+              httpMaxTimeoutMs: 60_000,
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/auth/tokens")) {
+        return new Response(JSON.stringify({ authRequired: false, items: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    });
+    globalThis.fetch = customFetch as unknown as typeof fetch;
+
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    // Sidebar hides 设备控台 and shows Headless badge
+    expect(container.querySelector(".pl-sidebar")?.textContent).not.toContain("设备控台");
+    expect(container.querySelector(".pl-sidebar")?.textContent).toContain("Headless");
+    // Dashboard omits step 1 device onboarding
+    expect(container.textContent).not.toContain("1. 连接首台设备");
+    expect(container.textContent).toContain("2. 安装或导入脚本");
+
+    // Settings hides 设备投屏 & 视觉识别
+    const settingsBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
+    ).find((b) => b.textContent?.includes("设置"));
+    await act(async () => {
+      settingsBtn?.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(container.querySelector(".pl-settings-nav")?.textContent).not.toContain("设备投屏");
+    expect(container.querySelector(".pl-settings-nav")?.textContent).not.toContain("视觉识别");
+    expect(container.textContent).not.toContain("脚本手势轨迹");
+
+    // Security section hides device asset integrity card and skips /api/assets in headless mode
+    const securitySubTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
+      b.textContent?.includes("安全组件"),
+    ) as HTMLButtonElement | undefined;
+    await act(async () => {
+      securitySubTab?.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(container.textContent).not.toContain("端侧核心组件校验");
+    expect(container.textContent).not.toContain("u2.jar");
+    expect(assetsRequests).toBe(0);
+
+    // About card displays Headless mode badge
+    const aboutSubTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
+      b.textContent?.includes("关于"),
+    ) as HTMLButtonElement | undefined;
+    await act(async () => {
+      aboutSubTab?.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(container.textContent).toContain("Headless 模式");
   });
 });

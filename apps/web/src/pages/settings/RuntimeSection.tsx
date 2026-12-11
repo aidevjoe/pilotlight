@@ -13,8 +13,9 @@ export interface RuntimeSectionProps {
 }
 
 export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) {
-  const { pushToast } = useAppStore();
+  const { pushToast, status } = useAppStore();
   const { t } = useI18n();
+  const isHeadlessMode = status?.mode === "headless";
   const [pruningHistory, setPruningHistory] = useState(false);
 
   return (
@@ -122,72 +123,74 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
         </div>
       </Card>
 
-      <Card title={t("settings.runtime.watchdogCard")}>
-        <div className="pl-setting-list">
-          <SettingRow
-            title={t("settings.runtime.watchdogToggle")}
-            description={t("settings.runtime.watchdogToggleDesc")}
-            control={
-              <ToggleSwitch
-                ariaLabel={t("settings.runtime.watchdogToggle")}
-                checked={config.watchdog?.enabled ?? true}
-                onChange={(checked) =>
+      {!isHeadlessMode && (
+        <Card title={t("settings.runtime.watchdogCard")}>
+          <div className="pl-setting-list">
+            <SettingRow
+              title={t("settings.runtime.watchdogToggle")}
+              description={t("settings.runtime.watchdogToggleDesc")}
+              control={
+                <ToggleSwitch
+                  ariaLabel={t("settings.runtime.watchdogToggle")}
+                  checked={config.watchdog?.enabled ?? true}
+                  onChange={(checked) =>
+                    onChangeConfig({
+                      ...config,
+                      watchdog: {
+                        maxStaleScreenSeconds: config.watchdog?.maxStaleScreenSeconds ?? 300,
+                        action: config.watchdog?.action ?? "warn",
+                        enabled: checked,
+                      },
+                    })
+                  }
+                />
+              }
+            />
+          </div>
+          <div className="pl-grid pl-grid-2">
+            <label className="pl-field">
+              <span className="pl-label">{t("settings.runtime.staleTimeout")}</span>
+              <input
+                type="number"
+                min={15}
+                max={7200}
+                className="pl-input mono"
+                value={config.watchdog?.maxStaleScreenSeconds ?? 300}
+                onChange={(e) =>
                   onChangeConfig({
                     ...config,
                     watchdog: {
-                      maxStaleScreenSeconds: config.watchdog?.maxStaleScreenSeconds ?? 300,
+                      enabled: config.watchdog?.enabled ?? true,
                       action: config.watchdog?.action ?? "warn",
-                      enabled: checked,
+                      maxStaleScreenSeconds: Math.max(15, Number(e.target.value) || 300),
                     },
                   })
                 }
               />
-            }
-          />
-        </div>
-        <div className="pl-grid pl-grid-2">
-          <label className="pl-field">
-            <span className="pl-label">{t("settings.runtime.staleTimeout")}</span>
-            <input
-              type="number"
-              min={15}
-              max={7200}
-              className="pl-input mono"
-              value={config.watchdog?.maxStaleScreenSeconds ?? 300}
-              onChange={(e) =>
-                onChangeConfig({
-                  ...config,
-                  watchdog: {
-                    enabled: config.watchdog?.enabled ?? true,
-                    action: config.watchdog?.action ?? "warn",
-                    maxStaleScreenSeconds: Math.max(15, Number(e.target.value) || 300),
-                  },
-                })
-              }
-            />
-          </label>
-          <label className="pl-field">
-            <span className="pl-label">{t("settings.runtime.watchdogAction")}</span>
-            <select
-              className="pl-select"
-              value={config.watchdog?.action ?? "warn"}
-              onChange={(e) =>
-                onChangeConfig({
-                  ...config,
-                  watchdog: {
-                    enabled: config.watchdog?.enabled ?? true,
-                    maxStaleScreenSeconds: config.watchdog?.maxStaleScreenSeconds ?? 300,
-                    action: e.target.value as "warn" | "stop",
-                  },
-                })
-              }
-            >
-              <option value="warn">{t("settings.runtime.actionWarn")}</option>
-              <option value="stop">{t("settings.runtime.actionStop")}</option>
-            </select>
-          </label>
-        </div>
-      </Card>
+            </label>
+            <label className="pl-field">
+              <span className="pl-label">{t("settings.runtime.watchdogAction")}</span>
+              <select
+                className="pl-select"
+                value={config.watchdog?.action ?? "warn"}
+                onChange={(e) =>
+                  onChangeConfig({
+                    ...config,
+                    watchdog: {
+                      enabled: config.watchdog?.enabled ?? true,
+                      maxStaleScreenSeconds: config.watchdog?.maxStaleScreenSeconds ?? 300,
+                      action: e.target.value as "warn" | "stop",
+                    },
+                  })
+                }
+              >
+                <option value="warn">{t("settings.runtime.actionWarn")}</option>
+                <option value="stop">{t("settings.runtime.actionStop")}</option>
+              </select>
+            </label>
+          </div>
+        </Card>
+      )}
 
       <Card title={t("settings.runtime.gatewayCard")}>
         <p className="pl-help-text">{t("settings.runtime.gatewayDesc")}</p>

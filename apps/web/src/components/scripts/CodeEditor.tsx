@@ -215,6 +215,7 @@ export interface CodeEditorProps {
   filePath?: string;
   permissions?: readonly string[];
   assets?: readonly string[];
+  isHeadless?: boolean;
   externalError?: string | null;
   onQuickAddPermission?: (permission: string) => void;
   onRunSnippetShortcut?: () => void;
@@ -237,6 +238,7 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
     filePath,
     permissions,
     assets,
+    isHeadless,
     externalError,
     onQuickAddPermission,
     onRunSnippetShortcut,
@@ -270,6 +272,7 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
   const filePathRef = useRef(filePath);
   const permissionsRef = useRef(permissions);
   const assetsRef = useRef(assets);
+  const isHeadlessRef = useRef(isHeadless);
   const externalErrorRef = useRef(externalError);
   const initialLanguageRef = useRef(language);
   const initialWordWrapRef = useRef(wordWrap);
@@ -280,6 +283,7 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
   filePathRef.current = filePath;
   permissionsRef.current = permissions;
   assetsRef.current = assets;
+  isHeadlessRef.current = isHeadless;
   externalErrorRef.current = externalError;
   onChangeRef.current = onChange;
   onRunShortcutRef.current = onRunSnippetShortcut;
@@ -364,6 +368,7 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
       assets: assetsRef.current,
       filePath: filePathRef.current,
       locale: localeRef.current,
+      isHeadless: isHeadlessRef.current,
       externalError: externalErrorRef.current,
       onQuickAddPermission: onQuickAddPermRef.current
         ? (perm) => onQuickAddPermRef.current?.(perm)
@@ -517,6 +522,7 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
       assets: assetsRef.current,
       filePath: filePathRef.current,
       locale: localeRef.current,
+      isHeadless: isHeadlessRef.current,
       externalError: externalErrorRef.current,
       onQuickAddPermission: onQuickAddPermRef.current
         ? (perm) => onQuickAddPermRef.current?.(perm)
@@ -531,8 +537,8 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
     forceLinting(view);
   }, [language]);
 
-  // 权限白名单、编译错误、当前文件路径或语言切换后立即重跑静态诊断
-  const lintTriggerSig = `${permissions ? permissions.join(",") : ""}|${externalError ?? ""}|${filePath ?? ""}|${locale}`;
+  // 权限白名单、编译错误、当前文件路径、模式或语言切换后立即重跑静态诊断
+  const lintTriggerSig = `${permissions ? permissions.join(",") : ""}|${externalError ?? ""}|${filePath ?? ""}|${locale}|${Boolean(isHeadless)}`;
   const prevLintTriggerSigRef = useRef(lintTriggerSig);
   useEffect(() => {
     if (prevLintTriggerSigRef.current === lintTriggerSig) return;

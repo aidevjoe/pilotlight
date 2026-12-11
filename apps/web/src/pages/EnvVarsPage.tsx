@@ -582,8 +582,8 @@ export function EnvVarsPage() {
                                 <strong style={{ fontSize: 13.5, fontWeight: 600 }}>
                                   {item.remark || t("env.row.defaultRemark", { index: idx + 1 })}
                                 </strong>
-                                {item.tags.map((tag) => (
-                                  <Badge key={tag} tone="neutral">
+                                {item.tags.map((tag, tagIdx) => (
+                                  <Badge key={`${tagIdx}-${tag}`} tone="neutral">
                                     {tag}
                                   </Badge>
                                 ))}

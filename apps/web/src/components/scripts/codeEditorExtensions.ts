@@ -15,9 +15,19 @@ export interface PilotEditorContext {
   assets?: readonly string[];
   filePath?: string;
   locale: string;
+  isHeadless?: boolean;
   externalError?: string | null;
   onQuickAddPermission?: (permission: string) => void;
 }
+
+const HEADLESS_EXCLUDED_CTX_MEMBERS = new Set(["screen", "device", "waitForHuman"]);
+const HEADLESS_EXCLUDED_TOP_LEVEL = new Set(["matchesNode", "isPointInNormalizedRegion"]);
+const DEVICE_ONLY_PERMISSIONS = new Set([
+  "device.read",
+  "device.input",
+  "device.shell",
+  "ocr.read",
+]);
 
 interface SdkMemberSpec {
   label: string;
@@ -31,29 +41,14 @@ interface SdkMemberSpec {
   boost?: number;
 }
 
-const BUILTIN_ICON_LABELS = [
-  "close",
-  "back",
-  "search",
-  "play",
-  "pause",
-  "mute",
-  "share",
-  "more",
-  "settings",
-  "check",
-  "add",
-  "delete",
-] as const;
-
 const CTX_ROOT_MEMBERS: readonly SdkMemberSpec[] = [
   {
     label: "screen",
     type: "property",
     detailZh: "ScreenApi · 读屏 / OCR / 找图",
     detailEn: "ScreenApi · UI tree / OCR / vision",
-    infoZh: "读取控件树与 OCR、查找点击节点、等待元素、找图与端侧图标识别。",
-    infoEn: "Read UI tree & OCR, find/click nodes, wait for elements, match templates & icons.",
+    infoZh: "读取控件树与 OCR、查找点击节点、等待元素与模板找图。",
+    infoEn: "Read UI tree & OCR, find/click nodes, wait for elements & match templates.",
     permission: "device.read",
     boost: 90,
   },
@@ -307,36 +302,6 @@ const CTX_SCREEN_MEMBERS: readonly SdkMemberSpec[] = [
     detailEn: "device.read · wait for template image",
     infoZh: "轮询等待模板图出现，超时返回 null。",
     infoEn: "Poll until template image appears on screen.",
-    permission: "device.read",
-  },
-  {
-    label: "findIcon",
-    type: "method",
-    snippet: 'findIcon("${1:close}", { threshold: ${2:0.45} })',
-    detailZh: "device.read · 端侧语义图标检测",
-    detailEn: "device.read · local semantic icon detect",
-    infoZh: "使用本地 ONNX 模型按语义标签（如 close/back）或参考图检测通用图标。",
-    infoEn: "Detect common UI icons by semantic label (e.g. close/back) via local ONNX.",
-    permission: "device.read",
-  },
-  {
-    label: "findAllIcons",
-    type: "method",
-    snippet: 'findAllIcons("${1:close}", { threshold: ${2:0.45} })',
-    detailZh: "device.read · 列出全部检测图标",
-    detailEn: "device.read · list all detected icons",
-    infoZh: "列出当前屏幕中检测到的全部图标（可选按语义标签过滤）。",
-    infoEn: "List all detected icons on screen (optionally filtered by query).",
-    permission: "device.read",
-  },
-  {
-    label: "waitIcon",
-    type: "method",
-    snippet: 'waitIcon("${1:close}", { timeoutMs: ${2:5000} })',
-    detailZh: "device.read · 等待语义图标出现",
-    detailEn: "device.read · wait for semantic icon",
-    infoZh: "轮询等待目标语义图标出现，超时返回 null。",
-    infoEn: "Poll until the semantic icon appears on screen.",
     permission: "device.read",
   },
   {
@@ -1140,50 +1105,36 @@ function isInsideCommentOrString(state: EditorState, pos: number): boolean {
 }
 
 /**
- * Pilotlight SDK (`ctx.*`) + 脚本静态资源路径 + 端侧语义图标补全源。
+ * Pilotlight SDK (`ctx.*`) + 脚本静态资源路径补全源。
  */
 export function createPilotCompletionSource(getContext: () => PilotEditorContext) {
   return (context: CompletionContext): CompletionResult | null => {
     const ctxData = getContext();
     const isZh = ctxData.locale === "zh-CN";
+    const isHeadless = Boolean(ctxData.isHeadless);
     const perms = ctxData.permissions ? new Set(ctxData.permissions) : null;
 
     // 1. ctx.screen.findImage("...") / findAllImages / waitImage -> 补全静态图片资源路径
-    const assetMatch = context.matchBefore(
-      /\b(?:findImage|findAllImages|waitImage)\s*\(\s*["']([^"'\\]*)$/,
-    );
-    if (assetMatch) {
-      const assets = (ctxData.assets ?? []).filter((p) => /\.(png|jpe?g|webp)$/i.test(p));
-      if (assets.length > 0) {
-        const prefixLen =
-          assetMatch.text.length - (assetMatch.text.match(/["']([^"'\\]*)$/)?.[1]?.length ?? 0);
-        return {
-          from: assetMatch.from + prefixLen,
-          options: assets.map((assetPath) => ({
-            label: assetPath,
-            type: "text",
-            detail: isZh ? "脚本图片资源" : "Script image asset",
-            boost: 95,
-          })),
-        };
+    if (!isHeadless) {
+      const assetMatch = context.matchBefore(
+        /\b(?:findImage|findAllImages|waitImage)\s*\(\s*["']([^"'\\]*)$/,
+      );
+      if (assetMatch) {
+        const assets = (ctxData.assets ?? []).filter((p) => /\.(png|jpe?g|webp)$/i.test(p));
+        if (assets.length > 0) {
+          const prefixLen =
+            assetMatch.text.length - (assetMatch.text.match(/["']([^"'\\]*)$/)?.[1]?.length ?? 0);
+          return {
+            from: assetMatch.from + prefixLen,
+            options: assets.map((assetPath) => ({
+              label: assetPath,
+              type: "text",
+              detail: isZh ? "脚本图片资源" : "Script image asset",
+              boost: 95,
+            })),
+          };
+        }
       }
-    }
-
-    // 2. ctx.screen.findIcon("...") / findAllIcons / waitIcon -> 补全内置语义图标标签
-    const iconMatch = context.matchBefore(
-      /\b(?:findIcon|findAllIcons|waitIcon)\s*\(\s*["']([a-zA-Z]*)$/,
-    );
-    if (iconMatch) {
-      const typed = iconMatch.text.match(/["']([a-zA-Z]*)$/)?.[1] ?? "";
-      return {
-        from: iconMatch.to - typed.length,
-        options: BUILTIN_ICON_LABELS.map((label) => ({
-          label,
-          type: "keyword",
-          detail: isZh ? "BuiltinIconLabel" : "BuiltinIconLabel",
-          boost: 95,
-        })),
-      };
     }
 
     // 注释或普通字符串内不触发代码成员补全
@@ -1198,8 +1149,18 @@ export function createPilotCompletionSource(getContext: () => PilotEditorContext
     if (memberMatch) {
       const lastDot = memberMatch.text.lastIndexOf(".");
       const chain = memberMatch.text.slice(0, lastDot);
-      const specs = MEMBER_MAP[chain];
-      if (!specs) return null;
+      if (
+        isHeadless &&
+        (chain === "ctx.screen" || chain === "ctx.device" || chain.startsWith("ctx.device."))
+      ) {
+        return null;
+      }
+      const rawSpecs = MEMBER_MAP[chain];
+      if (!rawSpecs) return null;
+      const specs =
+        isHeadless && chain === "ctx"
+          ? rawSpecs.filter((spec) => !HEADLESS_EXCLUDED_CTX_MEMBERS.has(spec.label))
+          : rawSpecs;
       return {
         from: memberMatch.from + lastDot + 1,
         validFor: /^[A-Za-z_$]*$/,
@@ -1220,17 +1181,24 @@ export function createPilotCompletionSource(getContext: () => PilotEditorContext
     const typed = word?.text ?? "";
     if (!context.explicit && typed.length < 2) return null;
 
+    const visibleTopLevel = isHeadless
+      ? TOP_LEVEL_SNIPPETS.filter((spec) => !HEADLESS_EXCLUDED_TOP_LEVEL.has(spec.label))
+      : TOP_LEVEL_SNIPPETS;
     const options: Completion[] = [
       {
         label: "ctx",
         type: "variable",
         detail: isZh ? "ScriptContext · 脚本上下文" : "ScriptContext · script context",
-        info: isZh
-          ? "Pilotlight 脚本运行时上下文，提供 screen/device/http/store/env/log/notify/crypto 等能力。"
-          : "Pilotlight runtime context exposing screen, device, http, store, env, log, notify & crypto.",
+        info: isHeadless
+          ? isZh
+            ? "Pilotlight 无头模式脚本运行时上下文，提供 http/store/env/log/notify/crypto 等能力。"
+            : "Pilotlight headless runtime context exposing http, store, env, log, notify & crypto."
+          : isZh
+            ? "Pilotlight 脚本运行时上下文，提供 screen/device/http/store/env/log/notify/crypto 等能力。"
+            : "Pilotlight runtime context exposing screen, device, http, store, env, log, notify & crypto.",
         boost: 90,
       },
-      ...TOP_LEVEL_SNIPPETS.map((spec) => toCompletion(spec, isZh, false)),
+      ...visibleTopLevel.map((spec) => toCompletion(spec, isZh, false)),
     ];
 
     return {
@@ -1331,7 +1299,7 @@ const PERMISSION_RULES: readonly PermissionRule[] = [
   },
   {
     pattern:
-      /\bctx\.screen\.(?:read|find|findAll|click|waitFor|waitAndClick|waitGone|waitAny|scrollUntil|findImage|findAllImages|waitImage|findIcon|findAllIcons|waitIcon|hierarchy)\s*\(/g,
+      /\bctx\.screen\.(?:read|find|findAll|click|waitFor|waitAndClick|waitGone|waitAny|scrollUntil|findImage|findAllImages|waitImage|hierarchy)\s*\(/g,
     permission: "device.read",
   },
   {
@@ -1500,11 +1468,30 @@ export function collectPilotScriptDiagnostics(
     });
   }
 
+  // 3.5 无头模式（Headless）下禁止依赖真机屏幕/设备的 API 提醒
+  if (ctxData.isHeadless) {
+    const deviceApiRe = /\bctx\.(?:screen|device|waitForHuman)\b/g;
+    for (const match of text.matchAll(deviceApiRe)) {
+      const idx = match.index ?? -1;
+      if (idx < 0 || isInsideCommentOrString(state, idx)) continue;
+      diagnostics.push({
+        from: idx,
+        to: idx + match[0].length,
+        severity: "warning",
+        source: "headless",
+        message: isZh
+          ? `无头（Headless）模式不支持 ${match[0]}，该调用仅在连接真机的完整模式下可用`
+          : `${match[0]} is unavailable in Headless mode and requires Full Mode with a connected device`,
+      });
+    }
+  }
+
   // 4. 权限白名单静态提醒（附带一键添加权限 Quick Fix）
   if (ctxData.permissions) {
     const permSet = new Set(ctxData.permissions);
     const seenMissingOnSpan = new Set<string>();
     for (const rule of PERMISSION_RULES) {
+      if (ctxData.isHeadless && DEVICE_ONLY_PERMISSIONS.has(rule.permission)) continue;
       if (permSet.has(rule.permission)) continue;
       rule.pattern.lastIndex = 0;
       for (const match of text.matchAll(rule.pattern)) {

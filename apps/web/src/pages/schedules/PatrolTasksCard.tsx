@@ -13,6 +13,7 @@ export interface PatrolTasksCardProps {
   deviceNameMap: ReadonlyMap<string, string>;
   targetLabelMap: ReadonlyMap<string, string>;
   busyActionKey: string | null;
+  isHeadlessMode?: boolean;
   setBusyActionKey: (key: string | null) => void;
   onRequestResetAll: () => void;
   onReload: () => Promise<void>;
@@ -23,6 +24,7 @@ export function PatrolTasksCard({
   deviceNameMap,
   targetLabelMap,
   busyActionKey,
+  isHeadlessMode = false,
   setBusyActionKey,
   onRequestResetAll,
   onReload,
@@ -71,6 +73,7 @@ export function PatrolTasksCard({
                 const displayName = targetLabelMap.get(p.activityId);
                 const st = formatPatrolState(p.state);
                 const isHeadlessPatrol = p.deviceId === HEADLESS_TARGET_ID;
+                const deviceOnlyBlocked = Boolean(isHeadlessMode && !isHeadlessPatrol);
                 const runKey = `patrol:${p.deviceId}:${p.activityId}`;
                 const resetKey = `reset:${p.deviceId}:${p.activityId}`;
                 return (
@@ -79,7 +82,14 @@ export function PatrolTasksCard({
                       {isHeadlessPatrol ? (
                         <Badge tone="info">{t("schedules.headlessBadge")}</Badge>
                       ) : (
-                        (deviceNameMap.get(p.deviceId) ?? p.deviceId)
+                        <span className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                          <span>{deviceNameMap.get(p.deviceId) ?? p.deviceId}</span>
+                          {deviceOnlyBlocked && (
+                            <span title={t("schedules.fullModeOnlyRunTitle")}>
+                              <Badge tone="warn">{t("schedules.fullModeOnlyBadge")}</Badge>
+                            </span>
+                          )}
+                        </span>
                       )}
                     </td>
                     <td>
@@ -102,7 +112,10 @@ export function PatrolTasksCard({
                         <Button
                           size="sm"
                           variant="primary"
-                          disabled={busyActionKey === runKey}
+                          disabled={busyActionKey === runKey || deviceOnlyBlocked}
+                          title={
+                            deviceOnlyBlocked ? t("schedules.fullModeOnlyRunTitle") : undefined
+                          }
                           onClick={() => {
                             if (busyActionKey) return;
                             setBusyActionKey(runKey);

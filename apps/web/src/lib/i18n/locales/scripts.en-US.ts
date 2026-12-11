@@ -95,6 +95,9 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.editor.insertedSnippet": "Inserted snippet into editor",
   "scripts.editor.noDebugDevice": "No debug device available",
   "scripts.editor.noDebugDeviceDetail": "Connect a device first before running code snippets",
+  "scripts.editor.noDebugHeadlessTitle": "Headless platform is not enabled",
+  "scripts.editor.noDebugHeadlessDetail":
+    "Enable the Headless platform in Info & Permissions before running snippets",
   "scripts.editor.emptySnippet": "Select a code snippet or place the cursor on a line to run",
   "scripts.editor.evalDoneToast": "Snippet finished ({durationMs}ms)",
   "scripts.editor.evalFailToast": "Snippet failed",
@@ -133,6 +136,8 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.editor.fieldDescription": "Description (optional)",
   "scripts.editor.placeholderDescription": "Briefly describe what this script does",
   "scripts.editor.fieldPlatforms": "Supported Platforms (none selected = all)",
+  "scripts.editor.platformsHeadlessHint":
+    "Headless mode is active; only scripts supporting the Headless platform can run.",
   "scripts.editor.fieldPermissions": "Permissions ({count} selected)",
   "scripts.editor.presetReadonly": "Minimal Read-only",
   "scripts.editor.presetStandard": "Standard Automation",
@@ -160,6 +165,8 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.editor.footerPermissions": " · {count} permission(s)",
   "scripts.editor.dryRunNoDeviceTitle":
     "Add a compatible device first, or enable the Headless platform in Info & Permissions",
+  "scripts.editor.dryRunHeadlessIncompatibleTitle":
+    "Headless mode is active — enable the Headless platform in Info & Permissions to dry-run",
   "scripts.editor.saveAndDryRunTitle": "Save and run a dry run",
   "scripts.editor.processing": "Working...",
   "scripts.editor.saveAndDryRun": "Save & Dry Run",
@@ -173,8 +180,8 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   // ScriptsPage — Permissions
   "scripts.perm.deviceRead.label": "Read Device & Screen",
   "scripts.perm.deviceRead.desc": "Read screen size, foreground app, screenshots, and UI tree",
-  "scripts.perm.ocrRead.label": "OCR & Icon Recognition",
-  "scripts.perm.ocrRead.desc": "Invoke OCR and template / vision icon matching",
+  "scripts.perm.ocrRead.label": "OCR & Template Matching",
+  "scripts.perm.ocrRead.desc": "Invoke OCR and template image matching",
   "scripts.perm.deviceInput.label": "Touch & Input Simulation",
   "scripts.perm.deviceInput.desc": "Perform tap, swipe, key press, and text input",
   "scripts.perm.kvRw.label": "Private Script Storage",
@@ -250,6 +257,9 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.card.queuedMulti": "Queued ({count})",
   "scripts.card.queuedPos": "Queue #{pos}",
   "scripts.card.disabled": "Disabled",
+  "scripts.card.fullModeOnlyBadge": "Full Mode Only",
+  "scripts.card.fullModeOnlyTitle":
+    "This script requires a physical device and cannot run in Headless mode",
   "scripts.card.removeFromQueueTitle": "Remove from queue",
   "scripts.card.adjustParamsTitle": "Configure run parameters",
   "scripts.card.adjustParamsAria": "Configure parameters for {name}",

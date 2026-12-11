@@ -9,7 +9,8 @@ import { useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
 
 export function WebhookSettingsCard() {
-  const { pushToast } = useAppStore();
+  const { status, pushToast } = useAppStore();
+  const isHeadlessMode = status?.mode === "headless";
   const { t, formatDateTime } = useI18n();
   const [items, setItems] = useState<WebhookItem[]>([]);
   const [scripts, setScripts] = useState<ScriptListItem[]>([]);
@@ -21,7 +22,9 @@ export function WebhookSettingsCard() {
   const [showForm, setShowForm] = useState(false);
   const [name, setName] = useState("");
   const [targetType, setTargetType] = useState<"script" | "schedule">("script");
-  const [runTargetType, setRunTargetType] = useState<"device" | "headless">("device");
+  const [runTargetType, setRunTargetType] = useState<"device" | "headless">(
+    isHeadlessMode ? "headless" : "device",
+  );
   const [targetId, setTargetId] = useState("");
   const [deviceId, setDeviceId] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<WebhookItem | null>(null);
@@ -48,6 +51,11 @@ export function WebhookSettingsCard() {
         : undefined,
     [editingWebhook, scripts],
   );
+  const selectableDevices = useMemo(
+    () => (isHeadlessMode ? [] : devices),
+    [isHeadlessMode, devices],
+  );
+
   const editAllowedRunTargets = useMemo(() => {
     if (editingWebhook?.targetType === "schedule" && editBoundSchedule) {
       const isSchedHeadless = editBoundSchedule.targetType === "headless";
@@ -55,14 +63,17 @@ export function WebhookSettingsCard() {
     }
     if (editingWebhook?.targetType === "script" && editBoundScript) {
       const plats = editBoundScript.platforms;
-      if (!plats || plats.length === 0) return { device: true, headless: true };
+      if (!plats || plats.length === 0) {
+        return { device: !isHeadlessMode, headless: true };
+      }
+      const allowsHeadless = plats.includes("headless");
       return {
-        device: plats.some((p) => p !== "headless"),
-        headless: plats.includes("headless"),
+        device: isHeadlessMode && allowsHeadless ? false : plats.some((p) => p !== "headless"),
+        headless: allowsHeadless,
       };
     }
-    return { device: true, headless: true };
-  }, [editingWebhook, editBoundSchedule, editBoundScript]);
+    return { device: !isHeadlessMode, headless: true };
+  }, [editingWebhook, editBoundSchedule, editBoundScript, isHeadlessMode]);
 
   const editCompatibleDevices = useMemo(() => {
     if (
@@ -71,10 +82,10 @@ export function WebhookSettingsCard() {
       editBoundScript.platforms.length > 0
     ) {
       const plats = editBoundScript.platforms;
-      return devices.filter((d) => plats.includes(d.platform));
+      return selectableDevices.filter((d) => plats.includes(d.platform));
     }
-    return devices;
-  }, [editingWebhook, editBoundScript, devices]);
+    return selectableDevices;
+  }, [editingWebhook, editBoundScript, selectableDevices]);
 
   const openEditWebhook = (wh: WebhookItem) => {
     const boundSchedule =
@@ -91,13 +102,15 @@ export function WebhookSettingsCard() {
     } else if (wh.targetType === "script" && boundScript?.platforms?.length) {
       const allowsDevice = boundScript.platforms.some((p) => p !== "headless");
       const allowsHeadless = boundScript.platforms.includes("headless");
-      if (allowsHeadless && !allowsDevice) effectiveTarget = "headless";
+      if (allowsHeadless && (!allowsDevice || isHeadlessMode)) effectiveTarget = "headless";
       else if (allowsDevice && !allowsHeadless) effectiveTarget = "device";
+    } else if (isHeadlessMode && wh.targetType === "script") {
+      effectiveTarget = "headless";
     }
     const compatDevs =
       wh.targetType === "script" && boundScript?.platforms?.length
-        ? devices.filter((d) => boundScript.platforms?.includes(d.platform))
-        : devices;
+        ? selectableDevices.filter((d) => boundScript.platforms?.includes(d.platform))
+        : selectableDevices;
     const nextDev =
       wh.deviceId && compatDevs.some((d) => d.deviceId === wh.deviceId)
         ? wh.deviceId
@@ -115,7 +128,7 @@ export function WebhookSettingsCard() {
         api.listWebhooks(),
         api.listScripts(),
         api.listSchedules(),
-        api.listDevices(),
+        isHeadlessMode ? Promise.resolve({ items: [] as FleetDeviceItem[] }) : api.listDevices(),
       ]);
       setItems(whRes.items);
       setScripts(scRes.items);
@@ -129,7 +142,7 @@ export function WebhookSettingsCard() {
     } finally {
       setLoading(false);
     }
-  }, [pushToast, t]);
+  }, [isHeadlessMode, pushToast, t]);
 
   useEffect(() => {
     void loadAll();
@@ -186,14 +199,17 @@ export function WebhookSettingsCard() {
     }
     if (targetType === "script" && selectedScript) {
       const plats = selectedScript.platforms;
-      if (!plats || plats.length === 0) return { device: true, headless: true };
+      if (!plats || plats.length === 0) {
+        return { device: !isHeadlessMode, headless: true };
+      }
+      const allowsHeadless = plats.includes("headless");
       return {
-        device: plats.some((p) => p !== "headless"),
-        headless: plats.includes("headless"),
+        device: isHeadlessMode && allowsHeadless ? false : plats.some((p) => p !== "headless"),
+        headless: allowsHeadless,
       };
     }
-    return { device: true, headless: true };
-  }, [targetType, selectedScript, selectedSchedule]);
+    return { device: !isHeadlessMode, headless: true };
+  }, [targetType, selectedScript, selectedSchedule, isHeadlessMode]);
 
   const compatibleDevices = useMemo(() => {
     if (
@@ -202,10 +218,10 @@ export function WebhookSettingsCard() {
       selectedScript.platforms.length > 0
     ) {
       const plats = selectedScript.platforms;
-      return devices.filter((d) => plats.includes(d.platform));
+      return selectableDevices.filter((d) => plats.includes(d.platform));
     }
-    return devices;
-  }, [targetType, selectedScript, devices]);
+    return selectableDevices;
+  }, [targetType, selectedScript, selectableDevices]);
 
   useEffect(() => {
     if (targetOptions.length > 0 && !targetOptions.some((o) => o.id === targetId)) {

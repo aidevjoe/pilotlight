@@ -1,6 +1,7 @@
 import { Check, Copy, FileCode2, Search, ShieldAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { type StaticMessageKey, useI18n } from "../../lib/i18n/index.js";
+import { useAppStore } from "../../lib/store.js";
 import { Badge, Button, Card, FilterChip } from "../ui/index.js";
 
 export interface ParamRow {
@@ -402,49 +403,6 @@ if (task) await ctx.device.click(task.center.x, task.center.y);`,
 if (closeBtn) {
   await ctx.device.click(closeBtn.center.x, closeBtn.center.y);
 }`,
-  },
-  {
-    id: "screen.findIcon",
-    category: "screen",
-    title: "ctx.screen.findIcon / findAllIcons / waitIcon — 端侧 ONNX 通用图标语义检测",
-    signature:
-      "ctx.screen.findIcon(query: BuiltinIconLabel | string | Uint8Array, options?: IconFindOptions) => Promise<IconMatchResult | null>\nctx.screen.findAllIcons(query?, options?) => Promise<IconMatchResult[]>\nctx.screen.waitIcon(query, options?) => Promise<IconMatchResult | null>",
-    permission: "device.read",
-    summary:
-      "基于宿主机本地 ONNX（OmniParser 图标定位 + MobileCLIP 开放语义编码），免截模板直接按语义（如 'close'、'back'、'play'、'mute'）或参考图识别跨 App 通用图标。需先在「设置 → 视觉识别 → 端侧视觉图标模型」中一键下载模型。",
-    params: [
-      {
-        name: "query",
-        type: "BuiltinIconLabel | string | Uint8Array",
-        required: "必填 (findIcon/waitIcon)",
-        desc: "语义标签（如 'close' / 'back' / 'search' / 'play'）或参考图标字节。",
-      },
-      {
-        name: "options.threshold / semanticThreshold",
-        type: "number",
-        required: "可选",
-        defaultVal: "0.45 / 0.22",
-        desc: "检测框置信度与语义相似度阈值。",
-      },
-      {
-        name: "options.region",
-        type: "[x1, y1, x2, y2]",
-        required: "可选",
-        desc: "0~1 归一化搜索区域（先裁切再送模型，显著提高小图标召回率）。",
-      },
-    ],
-    returns: [
-      {
-        field: "IconMatchResult",
-        type: "{ label, bounds, center, score, detectScore }",
-        desc: "命中的图标标签、逻辑坐标与置信度。",
-      },
-    ],
-    example: `const xBtn = await ctx.screen.findIcon("close", {
-  region: [0.2, 0.15, 0.8, 0.75],
-  threshold: 0.45,
-});
-if (xBtn) await ctx.device.click(xBtn.center.x, xBtn.center.y);`,
   },
   {
     id: "screen.hierarchy",
@@ -1094,10 +1052,26 @@ export function ScriptApiDocs({
   onCopySuccess: (msg: string) => void;
 }) {
   const { t, locale } = useI18n();
+  const { status } = useAppStore();
+  const isHeadlessMode = status?.mode === "headless";
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [enDocs, setEnDocs] = useState<EnDocsModule | null>(cachedEnDocs);
+
+  const visibleCategories = useMemo(
+    () =>
+      isHeadlessMode
+        ? API_CATEGORIES.filter((c) => c.id !== "device" && c.id !== "screen")
+        : API_CATEGORIES,
+    [isHeadlessMode],
+  );
+
+  useEffect(() => {
+    if (isHeadlessMode && (category === "device" || category === "screen")) {
+      setCategory("all");
+    }
+  }, [isHeadlessMode, category]);
 
   useEffect(() => {
     if (locale !== "en-US" || cachedEnDocs) return;
@@ -1122,13 +1096,21 @@ export function ScriptApiDocs({
   const filteredDocs = useMemo(() => {
     const q = search.trim().toLowerCase();
     return activeDocs.filter((doc) => {
+      if (
+        isHeadlessMode &&
+        (doc.category === "device" ||
+          doc.category === "screen" ||
+          doc.id === "runtime.waitForHuman")
+      ) {
+        return false;
+      }
       if (category !== "all" && doc.category !== category) return false;
       if (!q) return true;
       const hay =
         `${doc.title} ${doc.signature} ${doc.summary} ${doc.permission ?? ""} ${doc.params.map((p) => p.name + p.desc).join(" ")}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [activeDocs, category, search]);
+  }, [activeDocs, category, isHeadlessMode, search]);
 
   const copyText = (id: string, text: string) => {
     void navigator.clipboard?.writeText(text);
@@ -1173,7 +1155,7 @@ export function ScriptApiDocs({
                 className="pl-row"
                 style={{ flexWrap: "wrap", gap: 6, minHeight: 38, alignItems: "center" }}
               >
-                {API_CATEGORIES.map((cat) => (
+                {visibleCategories.map((cat) => (
                   <FilterChip
                     key={cat.id}
                     active={category === cat.id}

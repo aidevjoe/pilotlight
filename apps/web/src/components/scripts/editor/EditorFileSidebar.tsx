@@ -16,6 +16,7 @@ export interface EditorFileSidebarProps {
   visibleAssets: ScriptEditorAsset[];
   editingExisting: boolean;
   scriptId: string;
+  isHeadless?: boolean;
   onSelectFile: (path: string) => void;
   onAddFile: (path: string) => string | null;
   onDeleteFile: (path: string) => void;
@@ -32,6 +33,7 @@ export function EditorFileSidebar({
   visibleAssets,
   editingExisting,
   scriptId,
+  isHeadless = false,
   onSelectFile,
   onAddFile,
   onDeleteFile,
@@ -233,7 +235,7 @@ export function EditorFileSidebar({
                     {formatFileSize(asset.sizeBytes)}
                   </div>
                 </div>
-                {isImage && (
+                {isImage && !isHeadless && (
                   <button
                     type="button"
                     className="pl-console-mini-icon"

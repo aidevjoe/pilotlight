@@ -485,8 +485,8 @@ export function ScheduleTriggerSection({
                   )}
                 </div>
               </div>
-              {crossDayWindows.map((win) => (
-                <div key={`${win.start}-${win.end}`} className="pl-schedule-warn-note">
+              {crossDayWindows.map((win, idx) => (
+                <div key={`${idx}-${win.start}-${win.end}`} className="pl-schedule-warn-note">
                   {t("schedules.windowCrossDayHint", {
                     start: win.start,
                     end: win.end,

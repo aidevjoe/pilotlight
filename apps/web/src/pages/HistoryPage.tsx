@@ -24,7 +24,9 @@ import { useAppStore } from "../lib/store.js";
 type DrawerTab = "overview" | "replay" | "steps" | "logs";
 
 export function HistoryPage() {
-  const { devices, subTab, pushToast, notifyRunStarted, refreshStatus, navigate } = useAppStore();
+  const { status, devices, subTab, pushToast, notifyRunStarted, refreshStatus, navigate } =
+    useAppStore();
+  const isHeadlessMode = status?.mode === "headless";
   const { t, formatDateTime } = useI18n();
 
   const [runs, setRuns] = useState<RunSummaryItem[]>([]);
@@ -83,6 +85,12 @@ export function HistoryPage() {
     },
     [activeRunId, grep, includeMachine, levels, pushToast, t],
   );
+
+  useEffect(() => {
+    if (isHeadlessMode && deviceFilter && deviceFilter !== HEADLESS_TARGET_ID) {
+      setDeviceFilter("");
+    }
+  }, [isHeadlessMode, deviceFilter]);
 
   useEffect(() => {
     void loadRuns();
@@ -159,7 +167,8 @@ export function HistoryPage() {
   };
 
   const canRerun = Boolean(
-    (activeRun?.summary.steps && activeRun.summary.steps.length > 0) || activeRun?.scriptId,
+    ((activeRun?.summary.steps && activeRun.summary.steps.length > 0) || activeRun?.scriptId) &&
+      (!isHeadlessMode || (activeRun ? isHeadlessRun(activeRun) : false)),
   );
 
   const handleRerun = async () => {
@@ -272,11 +281,12 @@ export function HistoryPage() {
           >
             <option value="">{t("history.allDevices")}</option>
             <option value={HEADLESS_TARGET_ID}>{t("history.headlessOnly")}</option>
-            {devices.map((d) => (
-              <option key={d.deviceId} value={d.deviceId}>
-                {d.name}
-              </option>
-            ))}
+            {!isHeadlessMode &&
+              devices.map((d) => (
+                <option key={d.deviceId} value={d.deviceId}>
+                  {d.name}
+                </option>
+              ))}
           </select>
           <select
             className="pl-select"
@@ -405,7 +415,7 @@ export function HistoryPage() {
                 ]}
               />
               <div className="pl-row">
-                {!isHeadlessRun(activeRun) && (
+                {!isHeadlessMode && !isHeadlessRun(activeRun) && (
                   <Button
                     size="sm"
                     onClick={() => {

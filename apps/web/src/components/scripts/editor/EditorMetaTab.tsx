@@ -7,6 +7,7 @@ import { DEVICE_ONLY_PERMISSIONS, type PermissionOptionItem } from "./helpers.js
 export interface EditorMetaTabProps {
   editingExisting: boolean;
   isHeadlessOnly: boolean;
+  isHeadlessMode?: boolean;
   scriptId: string;
   onScriptIdChange: (v: string) => void;
   scriptName: string;
@@ -44,6 +45,7 @@ export interface EditorMetaTabProps {
 export function EditorMetaTab({
   editingExisting,
   isHeadlessOnly,
+  isHeadlessMode,
   scriptId,
   onScriptIdChange,
   scriptName,
@@ -78,6 +80,7 @@ export function EditorMetaTab({
   permissionOptions,
 }: EditorMetaTabProps) {
   const { t } = useI18n();
+  const headlessContext = isHeadlessOnly || Boolean(isHeadlessMode);
 
   return (
     <div className="pl-editor-scroll-pane">
@@ -193,7 +196,7 @@ export function EditorMetaTab({
             onChange={(e) => onTargetAppNameChange(e.target.value)}
           />
         </label>
-        {!isHeadlessOnly && (
+        {!headlessContext && (
           <>
             <label className="pl-field">
               <span className="pl-label">{t("scripts.editor.fieldAndroidPkg")}</span>
@@ -230,21 +233,38 @@ export function EditorMetaTab({
       <div className="pl-field">
         <span className="pl-label">{t("scripts.editor.fieldPlatforms")}</span>
         <div className="pl-row">
-          {(["android", "ios", "headless"] as const).map((plat) => (
-            <label key={plat} className="pl-row" style={{ cursor: "pointer" }}>
-              <input
-                type="checkbox"
-                checked={platforms.includes(plat)}
-                onChange={(e) =>
-                  onPlatformsChange(
-                    e.target.checked ? [...platforms, plat] : platforms.filter((x) => x !== plat),
-                  )
-                }
-              />
-              <span>{formatPlatform(plat)}</span>
-            </label>
-          ))}
+          {(["android", "ios", "headless"] as const).map((plat) => {
+            const checked = platforms.includes(plat);
+            const disabledInHeadless = Boolean(isHeadlessMode) && plat !== "headless" && !checked;
+            return (
+              <label
+                key={plat}
+                className="pl-row"
+                style={{
+                  cursor: disabledInHeadless ? "not-allowed" : "pointer",
+                  opacity: disabledInHeadless ? 0.52 : 1,
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  disabled={disabledInHeadless}
+                  onChange={(e) =>
+                    onPlatformsChange(
+                      e.target.checked ? [...platforms, plat] : platforms.filter((x) => x !== plat),
+                    )
+                  }
+                />
+                <span>{formatPlatform(plat)}</span>
+              </label>
+            );
+          })}
         </div>
+        {isHeadlessMode && platforms.length > 0 && !platforms.includes("headless") && (
+          <span className="muted" style={{ fontSize: 12, color: "var(--status-warn)" }}>
+            {t("scripts.editor.platformsHeadlessHint")}
+          </span>
+        )}
       </div>
 
       <div className="pl-field">
@@ -253,22 +273,26 @@ export function EditorMetaTab({
             {t("scripts.editor.fieldPermissions", { count: permissions.length })}
           </span>
           <div className="pl-row" style={{ gap: 6 }}>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => onPermissionsChange(["device.read", "ocr.read"])}
-            >
-              {t("scripts.editor.presetReadonly")}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() =>
-                onPermissionsChange(["device.read", "ocr.read", "device.input", "kv.rw"])
-              }
-            >
-              {t("scripts.editor.presetStandard")}
-            </Button>
+            {!headlessContext && (
+              <>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => onPermissionsChange(["device.read", "ocr.read"])}
+                >
+                  {t("scripts.editor.presetReadonly")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    onPermissionsChange(["device.read", "ocr.read", "device.input", "kv.rw"])
+                  }
+                >
+                  {t("scripts.editor.presetStandard")}
+                </Button>
+              </>
+            )}
             <Button
               size="sm"
               variant="ghost"
@@ -283,7 +307,8 @@ export function EditorMetaTab({
         <div className="pl-grid pl-grid-2" style={{ gap: 8 }}>
           {permissionOptions.map((perm) => {
             const checked = permissions.includes(perm.id);
-            const isDeviceOnlyPerm = isHeadlessOnly && DEVICE_ONLY_PERMISSIONS.has(perm.id);
+            const isDeviceOnlyPerm = headlessContext && DEVICE_ONLY_PERMISSIONS.has(perm.id);
+            const disabledInHeadless = Boolean(isHeadlessMode) && isDeviceOnlyPerm && !checked;
             return (
               <label
                 key={perm.id}
@@ -298,12 +323,13 @@ export function EditorMetaTab({
                     : "1px solid var(--border-subtle)",
                   background: checked ? "var(--accent-soft)" : "var(--bg-elevated)",
                   opacity: isDeviceOnlyPerm && !checked ? 0.58 : 1,
-                  cursor: "pointer",
+                  cursor: disabledInHeadless ? "not-allowed" : "pointer",
                 }}
               >
                 <input
                   type="checkbox"
                   checked={checked}
+                  disabled={disabledInHeadless}
                   style={{ marginTop: 3 }}
                   onChange={(e) =>
                     onPermissionsChange(

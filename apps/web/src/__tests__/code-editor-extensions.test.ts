@@ -70,7 +70,7 @@ describe("codeEditorExtensions", () => {
       expect(appRes?.options.map((o) => o.label)).toEqual(["start", "stop", "openUrl", "waitFor"]);
     });
 
-    it("completes image asset paths inside findImage and icon labels inside findIcon", () => {
+    it("completes image asset paths inside findImage", () => {
       const ctxData: PilotEditorContext = {
         locale: "zh-CN",
         assets: ["assets/checkin.png", "assets/popup.webp", "notes/readme.txt"],
@@ -84,11 +84,6 @@ describe("codeEditorExtensions", () => {
         "assets/checkin.png",
         "assets/popup.webp",
       ]);
-
-      const iconDoc = 'await ctx.screen.findIcon("cl';
-      const iconState = createTsState(iconDoc);
-      const iconRes = source(new CompletionContext(iconState, iconDoc.length, false));
-      expect(iconRes?.options.map((o) => o.label)).toContain("close");
     });
 
     it("suppresses SDK member completion inside comments", () => {
@@ -97,6 +92,55 @@ describe("codeEditorExtensions", () => {
       const source = createPilotCompletionSource(() => ({ locale: "zh-CN" }));
       const result = source(new CompletionContext(state, doc.length, false));
       expect(result).toBeNull();
+    });
+
+    it("filters device/screen completions when isHeadless is true", () => {
+      const ctxData: PilotEditorContext = {
+        locale: "zh-CN",
+        permissions: ["http.outbound"],
+        assets: ["assets/checkin.png"],
+        isHeadless: true,
+      };
+      const source = createPilotCompletionSource(() => ctxData);
+
+      const rootState = createTsState("ctx.");
+      const rootRes = source(new CompletionContext(rootState, rootState.doc.length, false));
+      const rootLabels = rootRes?.options.map((o) => o.label) ?? [];
+      expect(rootLabels).not.toContain("screen");
+      expect(rootLabels).not.toContain("device");
+      expect(rootLabels).not.toContain("waitForHuman");
+      expect(rootLabels).toContain("http");
+      expect(rootLabels).toContain("store");
+      expect(rootLabels).toContain("env");
+      expect(rootLabels).toContain("log");
+      expect(rootLabels).toContain("notify");
+      expect(rootLabels).toContain("crypto");
+      expect(rootLabels).toContain("sleep");
+      expect(rootLabels).toContain("run");
+      expect(rootLabels).toContain("signal");
+
+      const screenState = createTsState("await ctx.screen.");
+      expect(source(new CompletionContext(screenState, screenState.doc.length, false))).toBeNull();
+
+      const deviceState = createTsState("await ctx.device.");
+      expect(source(new CompletionContext(deviceState, deviceState.doc.length, false))).toBeNull();
+
+      const deviceAppState = createTsState("await ctx.device.app.");
+      expect(
+        source(new CompletionContext(deviceAppState, deviceAppState.doc.length, false)),
+      ).toBeNull();
+
+      const imgDoc = 'await ctx.screen.findImage("assets/';
+      const imgState = createTsState(imgDoc);
+      expect(source(new CompletionContext(imgState, imgDoc.length, false))).toBeNull();
+
+      const topState = createTsState("m");
+      const topRes = source(new CompletionContext(topState, topState.doc.length, true));
+      const topLabels = topRes?.options.map((o) => o.label) ?? [];
+      expect(topLabels).not.toContain("matchesNode");
+      expect(topLabels).not.toContain("isPointInNormalizedRegion");
+      expect(topLabels).toContain("ctx");
+      expect(topLabels).toContain("defineScript");
     });
   });
 
@@ -172,6 +216,33 @@ describe("codeEditorExtensions", () => {
       expect(httpDiag?.actions?.[0]?.name).toBe("添加 http.outbound");
       httpDiag?.actions?.[0]?.apply({} as EditorView, httpDiag.from, httpDiag.to);
       expect(onQuickAddPermission).toHaveBeenCalledWith("http.outbound");
+    });
+
+    it("warns on device/screen/waitForHuman APIs and skips device-only permission fixes in headless mode", () => {
+      const doc = [
+        'await ctx.http.getJson("https://example.com");',
+        'await ctx.screen.find({ textContains: "ok" }, { source: "ocr" });',
+        'await ctx.device.shell("echo hi");',
+        'await ctx.waitForHuman({ title: "captcha" });',
+      ].join("\n");
+      const state = createTsState(doc);
+      const diags = collectPilotScriptDiagnostics(state, {
+        locale: "zh-CN",
+        permissions: [],
+        isHeadless: true,
+      });
+
+      const headlessDiags = diags.filter((d) => d.source === "headless");
+      expect(headlessDiags).toHaveLength(3);
+      expect(headlessDiags.every((d) => d.severity === "warning")).toBe(true);
+
+      const permDiags = diags.filter((d) => d.source === "permissions");
+      const permMsgs = permDiags.map((d) => d.message);
+      expect(permMsgs.some((m) => m.includes("http.outbound"))).toBe(true);
+      expect(permMsgs.some((m) => m.includes("device.read"))).toBe(false);
+      expect(permMsgs.some((m) => m.includes("device.input"))).toBe(false);
+      expect(permMsgs.some((m) => m.includes("device.shell"))).toBe(false);
+      expect(permMsgs.some((m) => m.includes("ocr.read"))).toBe(false);
     });
   });
 

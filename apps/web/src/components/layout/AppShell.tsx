@@ -223,10 +223,15 @@ export function AppShell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const currentItem = NAV_ITEMS.find((i) => i.id === tab) ?? NAV_ITEMS[0];
-  const primaryNav = NAV_ITEMS.filter((i) => !i.pinnedBottom);
-  const pinnedNav = NAV_ITEMS.filter((i) => i.pinnedBottom);
-  const mobilePrimary = NAV_ITEMS.filter((i) => i.mobilePrimary);
+  const isHeadlessMode = status?.mode === "headless";
+  const visibleNavItems = useMemo(
+    () => (isHeadlessMode ? NAV_ITEMS.filter((i) => i.id !== "devices") : NAV_ITEMS),
+    [isHeadlessMode],
+  );
+  const currentItem = visibleNavItems.find((i) => i.id === tab) ?? visibleNavItems[0];
+  const primaryNav = visibleNavItems.filter((i) => !i.pinnedBottom);
+  const pinnedNav = visibleNavItems.filter((i) => i.pinnedBottom);
+  const mobilePrimary = visibleNavItems.filter((i) => i.mobilePrimary);
   const hasScriptUpdates = Object.keys(scriptUpdates).length > 0;
   const expiredEnvCount = status?.env?.expiredCount ?? 0;
   const activeRunCount = status?.activeRuns.length ?? 0;
@@ -242,13 +247,19 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const quickJumpItems = useMemo(
     () =>
-      QUICK_JUMP_ITEMS.map((item) => ({
+      QUICK_JUMP_ITEMS.filter(
+        (item) =>
+          !isHeadlessMode ||
+          (item.id !== "devices" &&
+            item.id !== "settings.casting" &&
+            item.id !== "settings.recognition"),
+      ).map((item) => ({
         id: item.id,
         label: t(item.labelKey),
         hint: item.hint,
         onSelect: () => navigate(item.tab, item.subTab),
       })),
-    [t, navigate],
+    [t, navigate, isHeadlessMode],
   );
 
   return (
@@ -258,7 +269,18 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="pl-brand-inline">
             <img src="/logo.svg" alt="Pilotlight Logo" />
             <div>
-              <div style={{ fontSize: 15 }}>Pilotlight</div>
+              <div className="pl-row" style={{ gap: 6 }}>
+                <span style={{ fontSize: 15 }}>Pilotlight</span>
+                {isHeadlessMode && (
+                  <span
+                    className="pl-badge"
+                    data-tone="info"
+                    style={{ fontSize: 10, padding: "1px 6px", lineHeight: 1.4 }}
+                  >
+                    {t("schedules.headlessBadge")}
+                  </span>
+                )}
+              </div>
               <div className="muted" style={{ fontSize: 11, fontWeight: 400 }}>
                 {t("app.subtitle")}
               </div>
@@ -356,6 +378,15 @@ export function AppShell({ children }: { children: ReactNode }) {
             <div className="pl-brand-inline pl-mobile-only">
               <img src="/logo.svg" alt="Pilotlight Logo" />
               <span>Pilotlight</span>
+              {isHeadlessMode && (
+                <span
+                  className="pl-badge"
+                  data-tone="info"
+                  style={{ fontSize: 10, padding: "1px 6px", lineHeight: 1.4 }}
+                >
+                  {t("schedules.headlessBadge")}
+                </span>
+              )}
             </div>
             <span className="secondary pl-desktop-only" style={{ fontWeight: 600 }}>
               {currentItem ? t(currentItem.labelKey) : ""}

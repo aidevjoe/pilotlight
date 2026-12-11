@@ -90,6 +90,9 @@ export const scriptsZhCN = {
   "scripts.editor.insertedSnippet": "已插入代码片段到编辑器",
   "scripts.editor.noDebugDevice": "暂无可用的调试设备",
   "scripts.editor.noDebugDeviceDetail": "请先连接一台设备后再试跑代码片段",
+  "scripts.editor.noDebugHeadlessTitle": "当前脚本未启用 Headless 平台",
+  "scripts.editor.noDebugHeadlessDetail":
+    "请在「基础信息与权限」中勾选「Headless」平台后再试跑代码片段",
   "scripts.editor.emptySnippet": "请先选中代码片段或将光标放在要试跑的代码行上",
   "scripts.editor.evalDoneToast": "片段试跑完成（{durationMs}ms）",
   "scripts.editor.evalFailToast": "片段试跑失败",
@@ -128,6 +131,8 @@ export const scriptsZhCN = {
   "scripts.editor.fieldDescription": "脚本描述（可选）",
   "scripts.editor.placeholderDescription": "简述脚本用途与注意事项",
   "scripts.editor.fieldPlatforms": "支持运行平台（全不选 = 不限平台）",
+  "scripts.editor.platformsHeadlessHint":
+    "当前为 Headless 模式，仅支持运行包含「Headless」平台的脚本。",
   "scripts.editor.fieldPermissions": "权限白名单（已选 {count} 项）",
   "scripts.editor.presetReadonly": "最小只读",
   "scripts.editor.presetStandard": "常规自动化",
@@ -154,6 +159,8 @@ export const scriptsZhCN = {
   "scripts.editor.footerPermissions": " · 已选 {count} 项权限",
   "scripts.editor.dryRunNoDeviceTitle":
     "请先添加兼容平台设备，或在「基础信息与权限」中勾选「Headless」平台",
+  "scripts.editor.dryRunHeadlessIncompatibleTitle":
+    "当前处于 Headless 模式，请在「基础信息与权限」中勾选「Headless」平台后再演练",
   "scripts.editor.saveAndDryRunTitle": "保存并执行演练",
   "scripts.editor.processing": "处理中...",
   "scripts.editor.saveAndDryRun": "保存并演练",
@@ -166,8 +173,8 @@ export const scriptsZhCN = {
   // ScriptsPage — Permissions
   "scripts.perm.deviceRead.label": "读取设备与画面",
   "scripts.perm.deviceRead.desc": "读取屏幕尺寸、前台应用、截图与控件树",
-  "scripts.perm.ocrRead.label": "文字与图标识别",
-  "scripts.perm.ocrRead.desc": "调用 OCR 与模板/视觉图标识别能力",
+  "scripts.perm.ocrRead.label": "文字与模板找图",
+  "scripts.perm.ocrRead.desc": "调用 OCR 与模板找图能力",
   "scripts.perm.deviceInput.label": "模拟触控与输入",
   "scripts.perm.deviceInput.desc": "执行点击、滑动、按键与文本输入操作",
   "scripts.perm.kvRw.label": "脚本私有存储",
@@ -237,6 +244,8 @@ export const scriptsZhCN = {
   "scripts.card.queuedMulti": "排队 {count} 台",
   "scripts.card.queuedPos": "队列 #{pos}",
   "scripts.card.disabled": "已停用",
+  "scripts.card.fullModeOnlyBadge": "仅完整模式",
+  "scripts.card.fullModeOnlyTitle": "该脚本依赖物理设备，当前 Headless 模式下不可运行",
   "scripts.card.removeFromQueueTitle": "点击移出队列",
   "scripts.card.adjustParamsTitle": "调整运行参数",
   "scripts.card.adjustParamsAria": "调整 {name} 参数",

@@ -482,7 +482,15 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const isHeadlessModeRef = useRef(false);
+  isHeadlessModeRef.current = status?.mode === "headless";
+
   const refreshDevices = useCallback(async () => {
+    if (isHeadlessModeRef.current) {
+      setDevices([]);
+      setDevicesLoading(false);
+      return;
+    }
     try {
       const res = await api.listDevices();
       setDevices(res.items);
@@ -799,6 +807,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const refreshStatus = useCallback(async () => {
     try {
       const next = await api.getStatus();
+      isHeadlessModeRef.current = next.mode === "headless";
       setStatus(next);
       setUpdateInfo((prev) => {
         if (prev && next.version && prev.currentVersion !== next.version) {
@@ -813,7 +822,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         ...next.activeRuns.map((r) => `a:${r.deviceId}:${r.runId}`),
         ...(next.queuedRuns ?? []).map((r) => `q:${r.deviceId}:${r.runId}:${r.queuePosition}`),
       ].join("|");
-      if (lastRunSignatureRef.current !== "" && lastRunSignatureRef.current !== nextSignature) {
+      if (
+        !isHeadlessModeRef.current &&
+        lastRunSignatureRef.current !== "" &&
+        lastRunSignatureRef.current !== nextSignature
+      ) {
         void refreshDevices();
       }
       lastRunSignatureRef.current = nextSignature;
@@ -885,7 +898,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         return evt.status === "waiting" ? [...rest, evt] : rest;
       });
       if (evt.status === "waiting") {
-        const isHeadlessIntervention = !evt.deviceId || evt.deviceId === HEADLESS_TARGET_ID;
+        const isHeadlessIntervention =
+          isHeadlessModeRef.current || !evt.deviceId || evt.deviceId === HEADLESS_TARGET_ID;
         pushToast(`${evt.title || translate("store.needIntervention")}`, {
           tone: "warn",
           detail: evt.message,
@@ -912,7 +926,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     }
     sseRefreshTimerRef.current = window.setTimeout(() => {
       sseRefreshTimerRef.current = null;
-      void Promise.all([refreshStatus(), refreshDevices()]);
+      if (isHeadlessModeRef.current) {
+        void refreshStatus();
+      } else {
+        void Promise.all([refreshStatus(), refreshDevices()]);
+      }
     }, 80);
   }, [refreshDevices, refreshStatus]);
 

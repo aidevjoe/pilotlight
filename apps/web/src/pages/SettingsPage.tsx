@@ -1,7 +1,7 @@
 import type { AppConfigView } from "@pilot/contracts";
 import { RotateCcw, Save } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
-import { Button, Card, ConfirmDialog, Skeleton } from "../components/ui/index.js";
+import { Button, Card, ConfirmDialog } from "../components/ui/index.js";
 import { type AuthTokenItem, api } from "../lib/api/client.js";
 import type { AssetCheckReport } from "../lib/api/types.js";
 import { useI18n } from "../lib/i18n/index.js";
@@ -35,8 +35,9 @@ export function SettingsPage({
   section?: SettingsSection;
   notificationsView?: ReactNode;
 } = {}) {
-  const { pushToast, navigate, registerBeforeNavigate, hasVisibleUpdate } = useAppStore();
+  const { pushToast, navigate, registerBeforeNavigate, hasVisibleUpdate, status } = useAppStore();
   const { t } = useI18n();
+  const isHeadlessMode = status?.mode === "headless";
 
   const [config, setConfig] = useState<AppConfigView | null>(null);
   const [savedConfig, setSavedConfig] = useState<AppConfigView | null>(null);
@@ -57,7 +58,7 @@ export function SettingsPage({
     try {
       const [cfg, ast, tok] = await Promise.all([
         api.getConfig(),
-        api.getAssets(),
+        isHeadlessMode ? Promise.resolve(null) : api.getAssets(),
         api.listTokens(),
       ]);
       const headersStr = JSON.stringify(cfg.ocr.api.headers, null, 2);
@@ -73,7 +74,7 @@ export function SettingsPage({
     } finally {
       setLoading(false);
     }
-  }, [pushToast, t]);
+  }, [isHeadlessMode, pushToast, t]);
 
   useEffect(() => {
     void load();
@@ -192,13 +193,23 @@ export function SettingsPage({
     }
   };
 
+  const visibleNavGroups = useMemo(
+    () =>
+      SETTINGS_NAV_GROUPS.map((group) => ({
+        ...group,
+        items: isHeadlessMode
+          ? group.items.filter((item) => item.id !== "casting" && item.id !== "recognition")
+          : group.items,
+      })).filter((group) => group.items.length > 0),
+    [isHeadlessMode],
+  );
   const meta = SECTION_META[section];
 
   return (
     <div className="pl-settings-shell">
       {/* 左侧分组目录（窄屏自动折叠为横向胶囊栏） */}
       <nav className="pl-settings-nav" role="tablist" aria-label={t("settings.navAria")}>
-        {SETTINGS_NAV_GROUPS.map((group) => (
+        {visibleNavGroups.map((group) => (
           <div key={group.labelKey} className="pl-settings-nav-group">
             <div className="pl-settings-nav-group-label">{t(group.labelKey)}</div>
             {group.items.map((item) => {
@@ -239,14 +250,42 @@ export function SettingsPage({
             <header className="pl-page-head" style={{ minHeight: 0 }}>
               <div className="pl-page-head-text">
                 <h1 className="pl-page-title">{t(meta.titleKey)}</h1>
-                <p className="pl-page-sub">{t(meta.subtitleKey)}</p>
+                <p className="pl-page-sub">
+                  {section === "security" && isHeadlessMode
+                    ? t("settings.section.security.subtitleHeadless")
+                    : t(meta.subtitleKey)}
+                </p>
               </div>
             </header>
 
             {loading && section !== "about" && section !== "general" && section !== "security" ? (
-              <Card>
-                <Skeleton rows={4} />
-              </Card>
+              <>
+                {[0, 1].map((cardIdx) => (
+                  <Card key={`sk-set-card-${cardIdx}`}>
+                    <div className="pl-skeleton" style={{ width: 156, height: 18 }} />
+                    <div className="pl-setting-list" aria-busy="true">
+                      {[0, 1, 2].map((rowIdx) => (
+                        <div key={`sk-set-row-${cardIdx}-${rowIdx}`} className="pl-setting-row">
+                          <div className="pl-setting-row-info">
+                            <div
+                              className="pl-skeleton"
+                              style={{ width: `${34 + rowIdx * 8}%`, height: 15 }}
+                            />
+                            <div
+                              className="pl-skeleton"
+                              style={{ width: `${62 - rowIdx * 6}%`, height: 12, marginTop: 4 }}
+                            />
+                          </div>
+                          <div
+                            className="pl-skeleton"
+                            style={{ width: 120, height: 32, borderRadius: 8, flexShrink: 0 }}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </Card>
+                ))}
+              </>
             ) : section === "general" ? (
               <GeneralSection config={config} loading={loading} onChangeConfig={setConfig} />
             ) : section === "casting" && config ? (

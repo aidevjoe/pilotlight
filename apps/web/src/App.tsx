@@ -37,9 +37,47 @@ const SettingsPage = lazy(() =>
 
 function PageFallback() {
   return (
-    <Card>
-      <Skeleton rows={4} />
-    </Card>
+    <div className="pl-skeleton-page" aria-busy="true">
+      <div className="pl-skeleton-page-head">
+        <div style={{ display: "flex", flexDirection: "column", gap: 8, flex: "1 1 240px" }}>
+          <div className="pl-skeleton" style={{ width: 168, height: 26 }} />
+          <div className="pl-skeleton" style={{ width: "min(360px, 85%)", height: 14 }} />
+        </div>
+        <div className="pl-row">
+          <div className="pl-skeleton" style={{ width: 96, height: 36, borderRadius: 8 }} />
+          <div className="pl-skeleton" style={{ width: 104, height: 36, borderRadius: 8 }} />
+        </div>
+      </div>
+      <Card>
+        <div className="pl-skeleton" style={{ width: 180, height: 18 }} />
+        <div className="pl-skeleton-list">
+          <div className="pl-skeleton-item">
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, flex: 1 }}>
+              <div className="pl-skeleton" style={{ width: "38%", height: 16 }} />
+              <div className="pl-skeleton" style={{ width: "62%", height: 13 }} />
+            </div>
+            <div className="pl-row" style={{ flexShrink: 0 }}>
+              <div className="pl-skeleton" style={{ width: 40, height: 22, borderRadius: 999 }} />
+              <div className="pl-skeleton" style={{ width: 64, height: 30, borderRadius: 8 }} />
+            </div>
+          </div>
+          <div className="pl-skeleton-item">
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, flex: 1 }}>
+              <div className="pl-skeleton" style={{ width: "32%", height: 16 }} />
+              <div className="pl-skeleton" style={{ width: "54%", height: 13 }} />
+            </div>
+            <div className="pl-row" style={{ flexShrink: 0 }}>
+              <div className="pl-skeleton" style={{ width: 40, height: 22, borderRadius: 999 }} />
+              <div className="pl-skeleton" style={{ width: 64, height: 30, borderRadius: 8 }} />
+            </div>
+          </div>
+        </div>
+      </Card>
+      <Card>
+        <div className="pl-skeleton" style={{ width: 150, height: 18 }} />
+        <Skeleton rows={4} />
+      </Card>
+    </div>
   );
 }
 
@@ -68,7 +106,8 @@ function AutomationWorkspace() {
 }
 
 function SettingsWorkspace() {
-  const { subTab } = useAppStore();
+  const { subTab, status } = useAppStore();
+  const isHeadlessMode = status?.mode === "headless";
   const validSections = [
     "general",
     "casting",
@@ -78,9 +117,13 @@ function SettingsWorkspace() {
     "security",
     "about",
   ] as const;
-  const active = validSections.includes(subTab as (typeof validSections)[number])
+  const rawActive = validSections.includes(subTab as (typeof validSections)[number])
     ? (subTab as (typeof validSections)[number])
     : "general";
+  const active =
+    isHeadlessMode && (rawActive === "casting" || rawActive === "recognition")
+      ? "general"
+      : rawActive;
   return (
     <Suspense fallback={<PageFallback />}>
       <SettingsPage
@@ -98,14 +141,17 @@ function SettingsWorkspace() {
 }
 
 function ActivePage() {
-  const { tab } = useAppStore();
+  const { tab, status } = useAppStore();
+  const isHeadlessMode = status?.mode === "headless";
   let page: ReactNode;
   switch (tab) {
     case "dashboard":
       page = <DashboardPage />;
       break;
     case "devices":
-      page = (
+      page = isHeadlessMode ? (
+        <DashboardPage />
+      ) : (
         <Suspense fallback={<PageFallback />}>
           <DevicesPage />
         </Suspense>
@@ -142,27 +188,54 @@ function ActivePage() {
   return <ErrorBoundary resetKey={tab}>{page}</ErrorBoundary>;
 }
 
+function ShellBootFallback() {
+  return (
+    <div className="pl-shell" aria-busy="true">
+      <aside className="pl-sidebar">
+        <div className="pl-row" style={{ gap: 10, padding: "2px 8px" }}>
+          <div className="pl-skeleton" style={{ width: 28, height: 28, borderRadius: 7 }} />
+          <div className="pl-skeleton" style={{ width: 92, height: 18 }} />
+        </div>
+        <div className="pl-nav-list" style={{ gap: 6 }}>
+          {[0, 1, 2, 3, 4, 5].map((idx) => (
+            <div
+              key={`sk-nav-${idx}`}
+              className="pl-skeleton"
+              style={{ width: "100%", height: 36, borderRadius: 8 }}
+            />
+          ))}
+        </div>
+        <div className="pl-sidebar-footer">
+          <div className="pl-skeleton" style={{ width: 64, height: 14 }} />
+          <div className="pl-skeleton" style={{ width: 48, height: 14 }} />
+        </div>
+      </aside>
+      <div className="pl-main-wrap">
+        <header className="pl-topbar">
+          <div className="pl-row" style={{ gap: 8 }}>
+            <div className="pl-skeleton" style={{ width: 28, height: 28, borderRadius: 7 }} />
+            <div className="pl-skeleton" style={{ width: 88, height: 16 }} />
+          </div>
+          <div className="pl-topbar-actions">
+            <div className="pl-skeleton" style={{ width: 140, height: 32, borderRadius: 999 }} />
+            <div className="pl-skeleton" style={{ width: 84, height: 32, borderRadius: 999 }} />
+            <div className="pl-skeleton" style={{ width: 32, height: 32, borderRadius: 999 }} />
+          </div>
+        </header>
+        <main className="pl-content">
+          <PageFallback />
+        </main>
+      </div>
+    </div>
+  );
+}
+
 function AuthGate() {
   const { authState, refreshAuthState } = useAuth();
   const { t } = useI18n();
 
   if (!authState.loaded) {
-    return (
-      <div
-        style={{
-          minHeight: "100dvh",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          padding: 20,
-          background: "var(--bg-canvas)",
-        }}
-      >
-        <div className="pl-card" style={{ width: "min(360px, 100%)", padding: 24 }}>
-          <Skeleton rows={3} />
-        </div>
-      </div>
-    );
+    return <ShellBootFallback />;
   }
 
   if (authState.error) {

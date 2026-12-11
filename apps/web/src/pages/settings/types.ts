@@ -29,6 +29,9 @@ export interface OcrSecretsDraft {
 export const DOCKER_CLI_UPGRADE_COMMAND =
   "docker pull ghcr.io/aidevjoe/pilotlight:latest && docker rm -f pilotlight && docker run -d --name pilotlight --restart unless-stopped -p 8765:8765 -v pilotlight_data:/data/runtime ghcr.io/aidevjoe/pilotlight:latest";
 
+export const DOCKER_CLI_HEADLESS_UPGRADE_COMMAND =
+  "docker pull ghcr.io/aidevjoe/pilotlight:headless && docker rm -f pilotlight && docker run -d --name pilotlight --restart unless-stopped -p 8765:8765 -v pilotlight_data:/data/runtime ghcr.io/aidevjoe/pilotlight:headless";
+
 /** 内置测试图：随 Web 产物一起分发，测试连接时无需设备或手动上传。 */
 const OCR_TEST_SAMPLE_URL = "/ocr-sample.png";
 let ocrTestSampleBase64: string | null = null;

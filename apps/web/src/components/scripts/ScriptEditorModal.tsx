@@ -58,6 +58,7 @@ export interface ScriptEditorModalProps {
   onAddFile: (path: string) => string | null;
   onDeleteFile: (path: string) => void;
   assets: ScriptEditorAsset[];
+  onAssetsChanged?: (scriptId: string, assets: ScriptEditorAsset[]) => void;
   description: string;
   onDescriptionChange: (v: string) => void;
   timeoutMs: string;
@@ -114,6 +115,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
     onAddFile,
     onDeleteFile,
     assets,
+    onAssetsChanged,
     description,
     onDescriptionChange,
     timeoutMs,
@@ -145,7 +147,8 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
   } = props;
 
   const { t } = useI18n();
-  const { devices, activeDeviceId, pushToast } = useAppStore();
+  const { status, devices, activeDeviceId, pushToast } = useAppStore();
+  const isHeadlessMode = status?.mode === "headless";
   const [activeTab, setActiveTab] = useState<EditorTab>("code");
   const [fullscreen, setFullscreen] = useState(false);
   const [splitDebug, setSplitDebug] = useState(false);
@@ -189,17 +192,17 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
   );
 
   useEffect(() => {
-    if (isHeadlessOnly && splitDebug) {
+    if ((isHeadlessOnly || isHeadlessMode) && splitDebug) {
       setSplitDebug(false);
     }
-  }, [isHeadlessOnly, splitDebug]);
+  }, [isHeadlessOnly, isHeadlessMode, splitDebug]);
 
   const compatibleDebugDevices = useMemo(
     () =>
-      isHeadlessOnly
+      isHeadlessOnly || isHeadlessMode
         ? []
         : devices.filter((d) => platforms.length === 0 || platforms.includes(d.platform)),
-    [devices, isHeadlessOnly, platforms],
+    [devices, isHeadlessOnly, isHeadlessMode, platforms],
   );
 
   const debugDevice = useMemo(() => {
@@ -214,17 +217,17 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
   }, [compatibleDebugDevices, debugDeviceId, activeDeviceId]);
 
   const useHeadlessEval = useMemo(() => {
+    if (isHeadlessMode) return canHeadlessEval;
     if (isHeadlessOnly) return true;
     if (splitDebug) return false;
     if (debugDeviceId === HEADLESS_DEBUG_TARGET) return true;
     if (!debugDevice && canHeadlessEval) return true;
     return false;
-  }, [isHeadlessOnly, splitDebug, debugDeviceId, debugDevice, canHeadlessEval]);
+  }, [isHeadlessMode, isHeadlessOnly, splitDebug, debugDeviceId, debugDevice, canHeadlessEval]);
 
-  const canRunSnippet = useHeadlessEval || Boolean(debugDevice);
-  const exampleParamsSchema = isHeadlessOnly
-    ? EXAMPLE_HEADLESS_PARAMS_SCHEMA
-    : EXAMPLE_PARAMS_SCHEMA;
+  const canRunSnippet = isHeadlessMode ? canHeadlessEval : useHeadlessEval || Boolean(debugDevice);
+  const exampleParamsSchema =
+    isHeadlessOnly || isHeadlessMode ? EXAMPLE_HEADLESS_PARAMS_SCHEMA : EXAMPLE_PARAMS_SCHEMA;
 
   const visibleAssets = useMemo(
     () => assets.filter((a) => !deletedAssets.includes(a.path)),
@@ -348,6 +351,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
   const activeFileLang = activeFile ? inferCodeLanguage(activeFile.path, scriptLang) : scriptLang;
 
   const handleToggleSplitDebug = useCallback(() => {
+    if (isHeadlessMode || isHeadlessOnly) return;
     setSplitDebug((prev) => {
       const next = !prev;
       if (next) {
@@ -363,7 +367,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
       }
       return next;
     });
-  }, [activeDeviceId, debugDeviceId, devices]);
+  }, [activeDeviceId, debugDeviceId, devices, isHeadlessMode, isHeadlessOnly]);
 
   const handleInsertSnippet = useCallback(
     (snippet: string, label?: string) => {
@@ -378,6 +382,17 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
       }
     },
     [activeTab, pushToast, t],
+  );
+
+  const handleAssetsChanged = useCallback(
+    (targetScriptId: string, nextAssets: ScriptEditorAsset[]) => {
+      if (targetScriptId === scriptId) {
+        const nextPaths = new Set(nextAssets.map((a) => a.path));
+        setDeletedAssets((prev) => prev.filter((p) => !nextPaths.has(p)));
+      }
+      onAssetsChanged?.(targetScriptId, nextAssets);
+    },
+    [onAssetsChanged, scriptId],
   );
 
   const handleQuickAddPermission = useCallback(
@@ -395,10 +410,17 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
     async (overrideCode?: string) => {
       if (evalRunning) return;
       if (!canRunSnippet) {
-        pushToast(t("scripts.editor.noDebugDevice"), {
-          tone: "warn",
-          detail: t("scripts.editor.noDebugDeviceDetail"),
-        });
+        pushToast(
+          isHeadlessMode
+            ? t("scripts.editor.noDebugHeadlessTitle")
+            : t("scripts.editor.noDebugDevice"),
+          {
+            tone: "warn",
+            detail: isHeadlessMode
+              ? t("scripts.editor.noDebugHeadlessDetail")
+              : t("scripts.editor.noDebugDeviceDetail"),
+          },
+        );
         return;
       }
       const snippet = (
@@ -464,6 +486,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
       editingExisting,
       evalDryRun,
       evalRunning,
+      isHeadlessMode,
       paramsJson,
       permissions,
       pushToast,
@@ -528,6 +551,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
           version={version}
           scriptLang={scriptLang}
           isHeadlessOnly={isHeadlessOnly}
+          isHeadlessMode={isHeadlessMode}
           isDirty={isDirty}
           activeTab={activeTab}
           fileCount={files.length}
@@ -582,6 +606,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                       visibleAssets={visibleAssets}
                       editingExisting={editingExisting}
                       scriptId={scriptId}
+                      isHeadless={isHeadlessOnly || isHeadlessMode}
                       onSelectFile={onSelectFile}
                       onAddFile={onAddFile}
                       onDeleteFile={onDeleteFile}
@@ -626,6 +651,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                         {activeFileLang !== "json" && (
                           <>
                             {!splitDebug &&
+                              !isHeadlessMode &&
                               (compatibleDebugDevices.length > 0 || canHeadlessEval) && (
                                 <select
                                   className="pl-select pl-editor-device-select"
@@ -673,7 +699,11 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                               size="sm"
                               className="pl-btn-accent-soft"
                               disabled={evalRunning || !canRunSnippet}
-                              title={t("scripts.editor.runSnippetTitle")}
+                              title={
+                                !canRunSnippet && isHeadlessMode
+                                  ? t("scripts.editor.noDebugHeadlessTitle")
+                                  : t("scripts.editor.runSnippetTitle")
+                              }
                               onClick={() => void handleRunSnippet()}
                             >
                               <Zap size={12} />
@@ -753,6 +783,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                           filePath={activeFile.path}
                           permissions={permissions}
                           assets={visibleAssetPaths}
+                          isHeadless={isHeadlessOnly || isHeadlessMode}
                           externalError={editorError}
                           onQuickAddPermission={handleQuickAddPermission}
                           onRunSnippetShortcut={() => void handleRunSnippet()}
@@ -797,7 +828,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                 </div>
               </div>
 
-              {splitDebug && (
+              {splitDebug && !isHeadlessMode && !isHeadlessOnly && (
                 <EditorSplitDebugPane
                   active={open && splitDebug}
                   devices={devices}
@@ -806,6 +837,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                   scriptId={scriptId}
                   onSelectDevice={setDebugDeviceId}
                   onInsertCode={handleInsertSnippet}
+                  onAssetsChanged={handleAssetsChanged}
                   onNotify={pushToast}
                 />
               )}
@@ -816,6 +848,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
             <EditorMetaTab
               editingExisting={editingExisting}
               isHeadlessOnly={isHeadlessOnly}
+              isHeadlessMode={isHeadlessMode}
               scriptId={scriptId}
               onScriptIdChange={onScriptIdChange}
               scriptName={scriptName}
@@ -878,7 +911,9 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
               disabled={saving || !canDryRun}
               title={
                 !canDryRun
-                  ? t("scripts.editor.dryRunNoDeviceTitle")
+                  ? isHeadlessMode
+                    ? t("scripts.editor.dryRunHeadlessIncompatibleTitle")
+                    : t("scripts.editor.dryRunNoDeviceTitle")
                   : t("scripts.editor.saveAndDryRunTitle")
               }
               onClick={() => onSave({ dryRun: true })}

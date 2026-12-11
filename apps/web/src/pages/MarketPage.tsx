@@ -79,7 +79,8 @@ let marketPageCache: {
 
 export function MarketPage() {
   const { t } = useI18n();
-  const { pushToast, navigate, clearScriptUpdate } = useAppStore();
+  const { status, pushToast, navigate, clearScriptUpdate } = useAppStore();
+  const isHeadlessMode = status?.mode === "headless";
   const [sources, setSources] = useState<MarketSourceItem[]>(() => marketPageCache?.sources ?? []);
   const [hits, setHits] = useState<MarketSearchHitItem[]>(() => marketPageCache?.hits ?? []);
   const [installedScripts, setInstalledScripts] = useState<ScriptListItem[]>(
@@ -87,7 +88,10 @@ export function MarketPage() {
   );
   const [query, setQuery] = useState("");
   const [maxRisk, setMaxRisk] = useState("");
-  const [platformFilter, setPlatformFilter] = useState<"" | "android" | "ios" | "headless">("");
+  const [platformFilter, setPlatformFilter] = useState<"" | "android" | "ios" | "headless">(() =>
+    isHeadlessMode ? "headless" : "",
+  );
+  const [platformFilterTouched, setPlatformFilterTouched] = useState(false);
   const [sourcesLoading, setSourcesLoading] = useState(() => marketPageCache === null);
   const [hitsLoading, setHitsLoading] = useState(() => marketPageCache === null);
   const [refreshing, setRefreshing] = useState(false);
@@ -207,6 +211,12 @@ export function MarketPage() {
       return true;
     });
   }, [hits, maxRisk, platformFilter, query]);
+
+  useEffect(() => {
+    if (isHeadlessMode && !platformFilterTouched) {
+      setPlatformFilter("headless");
+    }
+  }, [isHeadlessMode, platformFilterTouched]);
 
   useEffect(() => {
     void load();
@@ -433,13 +443,18 @@ export function MarketPage() {
             <select
               className="pl-select pl-market-risk-select"
               value={platformFilter}
-              onChange={(e) =>
-                setPlatformFilter(e.target.value as "" | "android" | "ios" | "headless")
-              }
+              onChange={(e) => {
+                setPlatformFilterTouched(true);
+                setPlatformFilter(e.target.value as "" | "android" | "ios" | "headless");
+              }}
             >
               <option value="">{t("market.platformAll")}</option>
-              <option value="android">Android</option>
-              <option value="ios">iOS</option>
+              {!isHeadlessMode && (
+                <>
+                  <option value="android">Android</option>
+                  <option value="ios">iOS</option>
+                </>
+              )}
               <option value="headless">{t("schedules.headlessBadge")}</option>
             </select>
             <select
@@ -526,12 +541,19 @@ export function MarketPage() {
                   ),
                 });
               }
+              const isIncompatibleHeadless =
+                isHeadlessMode && platforms.length > 0 && !platforms.includes("headless");
               return (
                 <div key={hitKey} className="pl-market-pkg-card">
                   <div className="pl-market-pkg-head">
                     <div className="pl-market-pkg-title-group">
                       <strong className="pl-market-pkg-name">{hit.entry.name}</strong>
                       <span className="pl-market-pkg-ver mono">v{hit.entry.version}</span>
+                      {isIncompatibleHeadless && (
+                        <span title={t("market.fullModeOnlyHint")}>
+                          <Badge tone="warn">{t("market.fullModeOnlyBadge")}</Badge>
+                        </span>
+                      )}
                     </div>
                     {installed && isUpgrade ? (
                       <Badge tone="info">

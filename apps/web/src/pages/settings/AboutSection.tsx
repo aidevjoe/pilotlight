@@ -5,7 +5,7 @@ import { Badge, Button, Card } from "../../components/ui/index.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
 import { APP_VERSION } from "../../lib/version.js";
-import { DOCKER_CLI_UPGRADE_COMMAND } from "./types.js";
+import { DOCKER_CLI_HEADLESS_UPGRADE_COMMAND, DOCKER_CLI_UPGRADE_COMMAND } from "./types.js";
 
 export function AboutSection() {
   const {
@@ -44,6 +44,7 @@ export function AboutSection() {
     }
   };
 
+  const isHeadlessMode = status?.mode === "headless";
   const currentVersion = status?.version ?? updateInfo?.currentVersion ?? APP_VERSION;
   const repoUrl = updateInfo?.repoUrl ?? "https://github.com/aidevjoe/pilotlight";
   const releasesUrl = updateInfo?.releasesUrl ?? `${repoUrl}/releases`;
@@ -64,6 +65,7 @@ export function AboutSection() {
               <Badge tone="amber">
                 <span className="mono">v{currentVersion}</span>
               </Badge>
+              {isHeadlessMode && <Badge tone="info">{t("settings.about.modeHeadless")}</Badge>}
               <Badge tone="neutral">{projectLicense}</Badge>
             </div>
             <p className="pl-help-text" style={{ fontSize: 13 }}>
@@ -219,7 +221,9 @@ export function AboutSection() {
             {(() => {
               const displayedUpgradeCommand =
                 updateInfo.deployMode === "docker" && dockerUpgradeMode === "cli"
-                  ? DOCKER_CLI_UPGRADE_COMMAND
+                  ? isHeadlessMode
+                    ? DOCKER_CLI_HEADLESS_UPGRADE_COMMAND
+                    : DOCKER_CLI_UPGRADE_COMMAND
                   : updateInfo.upgradeCommand;
               return (
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>

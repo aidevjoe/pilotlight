@@ -3,6 +3,7 @@ import { ScriptApiDocs } from "../../components/scripts/ScriptApiDocs.js";
 import { Badge, Button, Card } from "../../components/ui/index.js";
 import type { ScriptListItem, ScriptTemplateItem } from "../../lib/api/client.js";
 import { useI18n } from "../../lib/i18n/index.js";
+import { useAppStore } from "../../lib/store.js";
 
 export interface ScriptDevSectionProps {
   templates: ScriptTemplateItem[];
@@ -26,6 +27,16 @@ export function ScriptDevSection({
   onCopySuccess,
 }: ScriptDevSectionProps) {
   const { t } = useI18n();
+  const { status } = useAppStore();
+  const isHeadlessMode = status?.mode === "headless";
+  const visibleTemplates = isHeadlessMode
+    ? templates.filter(
+        (tpl) =>
+          !tpl.manifest.platforms ||
+          tpl.manifest.platforms.length === 0 ||
+          tpl.manifest.platforms.includes("headless"),
+      )
+    : templates;
 
   const tplKeyMap: Record<string, { name: string; desc: string }> = {
     "hello-device": {
@@ -58,7 +69,7 @@ export function ScriptDevSection({
     <>
       <Card title={t("scripts.dev.templatesCardTitle")}>
         <div className="pl-grid pl-grid-2" style={{ alignItems: "stretch" }}>
-          {templates.map((tpl) => {
+          {visibleTemplates.map((tpl) => {
             const localized = tplKeyMap[tpl.id];
             const tplName = localized?.name ?? tpl.manifest.name;
             const tplDesc = localized?.desc ?? tpl.manifest.description ?? tpl.id;
