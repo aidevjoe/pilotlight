@@ -1,0 +1,16 @@
+.git
+.gitignore
+.github
+.runtime
+.workbuddy
+.vscode
+.idea
+node_modules
+**/node_modules
+**/dist
+coverage
+.env
+.env.*
+*.log
+.DS_Store
+Thumbs.db

@@ -41,11 +41,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build, sync check, and lint
+      - name: Build, sync check, lint, and test
         run: |
           npm run build
           npm run check:sync
           npm run lint
+          npm run test
 
       - name: Configure npm token fallback (if NPM_TOKEN secret is set)
         if: ${{ env.NPM_TOKEN != '' }}
