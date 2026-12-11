@@ -9,7 +9,7 @@ function parseRegionParam(raw: unknown): NormalizedRegion | undefined {
   if (typeof raw !== "string" || !raw.trim()) return undefined;
   const parts = raw.split(",").map((s) => Number(s.trim()));
   if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) {
-    throw new Error(`region 参数格式错误（应为 x1,y1,x2,y2）: ${raw}`);
+    throw new Error(`Invalid region parameter (expected x1,y1,x2,y2): ${raw}`);
   }
   return [parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? 0, parts[3] ?? 0];
 }
@@ -37,7 +37,7 @@ export const compareTemplateModes = defineScript<{
     const grayscale = ctx.params.grayscale ?? true;
 
     const dev = await ctx.device.info();
-    ctx.log.info("开始模板匹配多模式对比", {
+    ctx.log.info("Starting multi-mode template match comparison", {
       device: `${dev.name ?? dev.deviceId} (${dev.platform} ${dev.width}×${dev.height})`,
       templatePath,
       region,
@@ -73,7 +73,7 @@ export const compareTemplateModes = defineScript<{
       });
       const elapsedMs = Date.now() - t0;
       comparison.push({ mode: item.mode, threshold: item.threshold, hit, elapsedMs });
-      ctx.log.info(`[${item.mode}] ${hit ? "命中" : "未命中"} (${elapsedMs}ms)`, {
+      ctx.log.info(`[${item.mode}] ${hit ? "hit" : "miss"} (${elapsedMs}ms)`, {
         score: hit?.score,
         center: hit?.center,
         bounds: hit?.bounds,
@@ -85,15 +85,19 @@ export const compareTemplateModes = defineScript<{
     }
 
     if (bestHit && ctx.params.clickBest) {
-      ctx.log.act("点击最佳命中坐标", `模式 ${bestHit.mode} 得分 ${bestHit.score}`, bestHit.center);
+      ctx.log.act(
+        "Tapping best match",
+        `mode=${bestHit.mode} score=${bestHit.score}`,
+        bestHit.center,
+      );
       await ctx.device.click(bestHit.center.x, bestHit.center.y);
     }
 
     return {
       status: bestHit ? "done" : "skipped",
       summary: bestHit
-        ? `最佳命中：${bestHit.mode} 模式（得分 ${bestHit.score}，坐标 ${bestHit.center.x},${bestHit.center.y}）`
-        : "三种模式均未命中，可调低阈值或放大 region 重试",
+        ? `Best match: ${bestHit.mode} mode (score ${bestHit.score} @ ${bestHit.center.x},${bestHit.center.y})`
+        : "No match across all three modes; try lowering thresholds or widening region",
       data: { comparison, bestHit },
     };
   },
@@ -129,10 +133,14 @@ export const findImageSingle = defineScript<{
     }
     const elapsedMs = Date.now() - t0;
 
-    ctx.log.info(`${action} 完成（${elapsedMs}ms，命中 ${hits.length} 个）`, { hits });
+    ctx.log.info(`${action} finished (${elapsedMs}ms, ${hits.length} hit(s))`, { hits });
 
     if (hits[0] && ctx.params.clickBest) {
-      ctx.log.act("点击首个命中图标", `${action} 得分 ${hits[0].score}`, hits[0].center);
+      ctx.log.act(
+        "Tapping first matched icon",
+        `${action} score=${hits[0].score}`,
+        hits[0].center,
+      );
       await ctx.device.click(hits[0].center.x, hits[0].center.y);
     }
 
@@ -140,8 +148,8 @@ export const findImageSingle = defineScript<{
       status: hits.length > 0 ? "done" : "skipped",
       summary:
         hits.length > 0
-          ? `${action} 命中 ${hits.length} 个（最高分 ${hits[0]?.score}，耗时 ${elapsedMs}ms）`
-          : `${action} 未命中（耗时 ${elapsedMs}ms）`,
+          ? `${action} found ${hits.length} hit(s) (top score ${hits[0]?.score}, ${elapsedMs}ms)`
+          : `${action} found no matches (${elapsedMs}ms)`,
       data: { action, elapsedMs, hits },
     };
   },
@@ -169,7 +177,7 @@ export const findIconOnnx = defineScript<{
     });
     const elapsedMs = Date.now() - t0;
 
-    ctx.log.info(`端侧 ONNX 检测完成（${elapsedMs}ms，命中 ${hits.length} 个）`, {
+    ctx.log.info(`On-device ONNX detection finished (${elapsedMs}ms, ${hits.length} hit(s))`, {
       query: query ?? "*",
       region,
       hits,
@@ -177,7 +185,7 @@ export const findIconOnnx = defineScript<{
 
     if (hits[0] && ctx.params.clickBest) {
       ctx.log.act(
-        "点击首个检测到的图标",
+        "Tapping first detected icon",
         `label=${hits[0].label}, score=${hits[0].score}`,
         hits[0].center,
       );
@@ -188,8 +196,8 @@ export const findIconOnnx = defineScript<{
       status: hits.length > 0 ? "done" : "skipped",
       summary:
         hits.length > 0
-          ? `检测到 ${hits.length} 个图标（首个 ${hits[0]?.label} @ ${hits[0]?.center.x},${hits[0]?.center.y}，耗时 ${elapsedMs}ms）`
-          : `未检测到符合条件的图标（耗时 ${elapsedMs}ms）`,
+          ? `Detected ${hits.length} icon(s) (first ${hits[0]?.label} @ ${hits[0]?.center.x},${hits[0]?.center.y}, ${elapsedMs}ms)`
+          : `No matching icons detected (${elapsedMs}ms)`,
       data: { query: query ?? "*", elapsedMs, hits },
     };
   },

@@ -2,29 +2,32 @@
 name: pilotlight-script-dev
 description: >-
   Guide AI agents through the full lifecycle of developing, inspecting on real devices,
-  mocking, packaging, hot-pushing, and debugging Pilotlight automation scripts using @pilot/script-sdk.
+  mocking, packaging, hot-pushing, and debugging Pilotlight automation scripts (device and headless)
+  using @pilot/script-sdk.
 ---
 
 # Pilotlight 脚本开发工作流 Skill
 
-用于基于 **Pilotlight L2 沙箱平台** 与 `@pilot/script-sdk` 快速开发、调试、打包并上线移动端自动化脚本。
+用于基于 **Pilotlight L2 沙箱平台** 与 `@pilot/script-sdk` 快速开发、调试、打包并上线移动端自动化及无设备（Headless）协议脚本。
 
-> 运行任何真机命令前，优先使用内置工具 [`scripts/pilot-dev.mjs`](./scripts/pilot-dev.mjs)（支持 `PILOT_URL` / `PILOT_TOKEN` 环境变量，默认连接 `http://127.0.0.1:8765`）。
+> 运行任何联调命令前，优先使用内置工具 [`scripts/pilot-dev.mjs`](./scripts/pilot-dev.mjs)（支持 `PILOT_URL` / `PILOT_TOKEN` 环境变量，默认连接 `http://127.0.0.1:8765`）。
 
 ---
 
 ## 6 阶段开发闭环
 
 ### 第 1 步：需求收敛与形态选型
-1. 明确目标 App、目标平台（`android` / `ios`）与调度模式（`manual` / `queue` / `cooldown` / `hybrid`）。
+1. 明确目标平台（`android` / `ios` / `headless`）与调度模式（`manual` / `queue` / `cooldown` / `hybrid`）：
+   - **真机脚本**（`android` / `ios`）：需要操控 App UI、控件树或 OCR 识别。
+   - **无设备脚本**（`headless`）：仅使用 `ctx.http`、`ctx.env`、`ctx.crypto`、`ctx.store`、`ctx.notify`，无需绑定物理设备。
 2. 判断脚本形态：
-   - **独立单任务**：使用单文件骨架（`npm run new -- <author>.<name>`）。
-   - **同一 App 多任务 / 共用登录与弹窗逻辑**：使用多入口套件（`npm run new -- <author>.<app>-suite --suite`），按 `targetApp` 归组并在 `entries[]` 暴露独立子任务。
+   - **独立单任务**：使用单文件骨架（`npm run new -- <author>.<name>` 或加 `--headless`）。
+   - **多任务共用公共代码**：使用多入口套件（`npm run new -- <author>.<app>-suite --suite`，无设备套件加 `--headless`），在 `entries[]` 暴露独立子任务。
 3. **副作用分层**：
    - 平台级 dry-run（控制台「试运行」/ `pilot-dev.mjs push --dry-run`）由运行时统一处理**物理动作**与 **KV 落盘**，`ctx.notify` 记录日志不下发。
-   - `manifest.json -> params` 里的 `"dryRun": { "type": "boolean", ... }` 是**业务语义开关**（例如"演练时只规划不下单"），用于高风险脚本（下单、签到消耗、转账、修改账号状态）表达演练意图。平台 dry-run 时若调用方未显式传值，会将其置为 `true`；页面驱动的脚本可在"定位到关键元素"处收敛。
+   - `manifest.json -> params` 里的 `"dryRun": { "type": "boolean", ... }` 是**业务语义开关**（例如"演练时只规划不下单"），用于高风险脚本（下单、签到消耗、转账、修改账号状态）表达演练意图。平台 dry-run 时若调用方未显式传值，会将其置为 `true`。
 
-### 第 2 步：真机页面采证（先看清再写代码）
+### 第 2 步：真机页面采证（仅真机脚本；无设备脚本跳过此步）
 1. 列出在线设备并确认目标设备**当前未被占用**（`lease` 必须为空闲）：
    ```bash
    node .agents/skills/pilotlight-script-dev/scripts/pilot-dev.mjs devices
@@ -43,23 +46,30 @@ description: >-
 1. 若还没有脚本仓库，先用 `pilot-scripts init <仓库名>` 建仓（一步完成建目录、复制模板、安装依赖并安装本 Skill）；已进入仓库后跳过此步。工具链升级后用 `pilot-scripts skill:install` 刷新本 Skill。
 2. 运行脚手架：
    ```bash
+   # 真机脚本
    npm run new -- <author>.<name> [--suite] [--mode manual|queue|cooldown|hybrid] [--platforms android,ios]
+   # 无设备（Headless）脚本
+   npm run new -- <author>.<name> --headless [--suite] [--mode manual|queue|cooldown|hybrid]
    ```
 3. 按需精简 `permissions`（只声明实际调用的最小权限集），详情见 [`references/manifest-guide.md`](./references/manifest-guide.md)。
-4. 将可变配置（如 `maxTasks`、`keyword`、`dryRun`）写入 `manifest.json`（或单条 `entry`）的 `params` JSON Schema，控制台会自动渲染表单并记住用户输入。
+4. 将可变配置（如 `maxTasks`、`keyword`、`envName`、`dryRun`）写入 `manifest.json`（或单条 `entry`）的 `params` JSON Schema（可配 `placeholder` 提示），控制台会自动渲染表单并记住用户输入。
 
 ### 第 4 步：遵循平台规范编写代码
 编码细节与常见坑位见 [`references/sdk-cheatsheet.md`](./references/sdk-cheatsheet.md) 与 [`references/patterns-and-pitfalls.md`](./references/patterns-and-pitfalls.md)，核心铁律：
-- **以页面状态机驱动，不用固定延迟与绝对坐标**：优先使用 `ctx.screen.waitFor` / `find` 拿到 `node.center`，跨分辨率自适应点击。
+- **真机脚本以页面状态机驱动，不用固定延迟与绝对坐标**：优先使用 `ctx.screen.waitFor` / `find` 拿到 `node.center`，跨分辨率自适应点击。
+- **无设备脚本严禁调用 `ctx.device.*` / `ctx.screen.*`**：Headless 运行时调用会直接抛出 `UNSUPPORTED_IN_HEADLESS`；敏感凭据通过 `ctx.env.get/list` 读取（日志自动脱敏），失效时调用 `ctx.env.markStatus` 回写，并可在 `status: "blocked"` 返回 `recovery` 触发实体设备恢复。
 - **所有循环必须设双保险**：每次迭代检查 `if (ctx.signal.aborted) return { status: "skipped", reason: "已取消" };` 并设置最大轮次/次数上限。
-- **有依据的动作必须留痕**：关键判定用 `ctx.log.decide(结论, 原因)`，关键点击/操作用 `ctx.log.act(动作, 原因, 坐标)`。
+- **有依据的动作必须留痕**：关键判定用 `ctx.log.decide(结论, 原因)`，关键动作/请求用 `ctx.log.act(动作, 原因, 元数据)`。
 - **冷却任务规范返回 `ScriptRunOutcome`**：返回 `nextRunAfterSec` 或 `nextRunAt` + `status` (`"waiting" | "claimed" | "blocked"`)。
-- **严格遵守 L2 沙箱边界**：不要引入第三方 npm 运行时依赖或访问宿主本地文件；外网请求必须声明 `"http.outbound"` 并调用 `ctx.http.fetch()`（沙箱内全局 `fetch` 已禁用）。
+- **严格遵守 L2 沙箱边界**：不要引入第三方 npm 运行时依赖或访问宿主本地文件；外网请求必须声明 `"http.outbound"` 并调用 `ctx.http.*`（沙箱内全局 `fetch` 已禁用）。
 
 ### 第 5 步：零真机 Mock 与静态门禁
-1. 用 Mock 屏幕文本遍历核心分支：
+1. 本地模拟遍历核心分支：
    ```bash
+   # 真机脚本 Mock 试跑
    npm run dev:run -- scripts/<folder> --texts "立即签到,跳过" --params '{"dryRun":true}'
+   # 无设备脚本 Mock 试跑（自动拦截 ctx.device / ctx.screen 误用）
+   npm run dev:run -- scripts/<folder> --headless --env '{"API_TOKEN":"demo"}' --dry-run
    # 多入口套件通过 --entry 指定子任务 id 或 exportName
    npm run dev:run -- scripts/<folder> --entry <entryExport> --texts "15分后可领"
    ```
@@ -68,21 +78,23 @@ description: >-
    npm run check
    ```
 
-### 第 6 步：真机一键热推送与日志闭环调试
+### 第 6 步：一键热推送与日志闭环调试
 1. 单包编译 ZIP、覆盖安装、触发运行并自动拉取带现场证据的决策日志：
    ```bash
-   node .agents/skills/pilotlight-script-dev/scripts/pilot-dev.mjs push scripts/<folder> --device <deviceId> --dry-run
-   # 或快捷命令：npm run dev:push -- scripts/<folder> --device <deviceId> --dry-run
+   # 真机推送演练
+   npm run dev:push -- scripts/<folder> --device <deviceId> --dry-run
+   # 无设备（Headless）推送演练（纯 headless 脚本可省略 --headless）
+   npm run dev:push -- scripts/<folder> --headless --dry-run
    ```
 2. 若异常或跑偏：
    - 可立即调用 `stop <runId>` 终止；
-   - 查看 `logs <runId> --evidence` 中每一帧的 `· 判定 / · 动作｜因为…` 与证据快照修正逻辑，确认无误后再去掉 `--dry-run` 做实机验收。
+   - 查看 `logs <runId> --evidence` 中每一帧的 `· 判定 / · 动作｜因为…` 与证据快照修正逻辑，确认无误后再去掉 `--dry-run` 做实机/生产验收。
 
 ---
 
 ## 参考资料索引
 
-- [`scripts/pilot-dev.mjs`](./scripts/pilot-dev.mjs)：真机设备枚举、同源 `inspect` 抓帧、热推送与日志追踪 CLI
+- [`scripts/pilot-dev.mjs`](./scripts/pilot-dev.mjs)：设备枚举、同源 `inspect` 抓帧、真机/Headless 热推送与日志追踪 CLI
 - [`references/sdk-cheatsheet.md`](./references/sdk-cheatsheet.md)：`@pilot/script-sdk` API 与 `ScriptRunOutcome` 速查
-- [`references/manifest-guide.md`](./references/manifest-guide.md)：`manifest.json` 规范、7 项权限分级与 `params` / `entries[]` 指南
-- [`references/patterns-and-pitfalls.md`](./references/patterns-and-pitfalls.md)：Canvas 强 OCR、弹窗清理、冷却解析、双端适配与避坑清单
+- [`references/manifest-guide.md`](./references/manifest-guide.md)：`manifest.json` 规范、9 项权限分级与 `params` / `entries[]` 指南
+- [`references/patterns-and-pitfalls.md`](./references/patterns-and-pitfalls.md)：Canvas 强 OCR、弹窗清理、冷却解析、Headless 协议脚本与避坑清单

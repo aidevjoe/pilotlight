@@ -10,37 +10,37 @@ export const bubblePatrol = defineScript<BubblePatrolParams>({
     const fallbackCooldownSec = ctx.params.fallbackCooldownSec ?? 600;
 
     const snap = await ensureDemoAppForeground(ctx);
-    const bubble = snap.nodes.find((n) => n.text.includes("领气泡") || n.text.includes("领取"));
+    const bubble = snap.nodes.find((n) => /collect|claim/i.test(n.text));
 
     if (bubble) {
-      // 试运行时平台会跳过物理点击
-      ctx.log.act(`点击奖励气泡「${bubble.text}」`, "气泡已就绪", bubble.center);
+      // Physical taps are automatically skipped during platform dry runs
+      ctx.log.act(`Tapping reward bubble "${bubble.text}"`, "Bubble is ready", bubble.center);
       await ctx.device.click(bubble.center.x, bubble.center.y);
       await ctx.sleep(500);
 
       return {
         status: "claimed",
         nextRunAfterSec: fallbackCooldownSec,
-        summary: `已收割气泡「${bubble.text}」，${fallbackCooldownSec} 秒后再次巡检`,
+        summary: `Collected bubble "${bubble.text}"; next patrol in ${fallbackCooldownSec}s`,
         data: { text: bubble.text },
       };
     }
 
-    if (snap.nodes.some((n) => n.text.includes("明日再来"))) {
+    if (snap.nodes.some((n) => /come back tomorrow/i.test(n.text))) {
       const tomorrow = new Date();
       tomorrow.setDate(tomorrow.getDate() + 1);
       tomorrow.setHours(8, 0, 0, 0);
       return {
         status: "waiting",
         nextRunAt: tomorrow.getTime(),
-        reason: "今日气泡奖励已全部收完，预约明日 08:00",
+        reason: "All bubbles collected for today; scheduled for tomorrow at 08:00",
       };
     }
 
     return {
       status: "waiting",
       nextRunAfterSec: fallbackCooldownSec,
-      reason: `未检测到可领气泡，${fallbackCooldownSec} 秒后再查`,
+      reason: `No claimable bubble detected; rechecking in ${fallbackCooldownSec}s`,
     };
   },
 });

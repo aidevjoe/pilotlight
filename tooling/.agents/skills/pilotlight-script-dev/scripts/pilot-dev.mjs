@@ -123,8 +123,8 @@ function printHelp() {
   inspect <deviceId> [--source auto|tree|ocr|full] [--out <file>] [--no-screenshot]
       抓取真机画面及与 ctx.screen.read() 同源的控件/OCR 节点。
 
-  push <scriptDir> --device <deviceId> [--entry <entryId>] [--params '<json>'] [--dry-run] [--no-wait] [--force] [--timeout 120]
-      编译打包单个脚本为 ZIP，热覆盖安装到 Pilotlight 并立即在目标设备上运行；默认等待运行结束并输出决策日志。
+  push <scriptDir> (--device <deviceId> | --headless) [--entry <entryId>] [--params '<json>'] [--dry-run] [--no-wait] [--force] [--timeout 120]
+      编译打包单个脚本为 ZIP，热覆盖安装到 Pilotlight 并立即运行（支持真机 --device 或无设备 --headless，纯 headless 脚本可省略）；默认等待运行结束并输出决策日志。
 
   logs <runId> [--evidence] [--limit 200]
       查看指定运行的决策日志（--evidence 包含控件/OCR 现场证据）。
@@ -239,8 +239,9 @@ async function cmdPush(baseUrl, token, scriptDirArg, flags) {
     throw new Error("缺少 <scriptDir>");
   }
   const deviceId = typeof flags.get("device") === "string" ? flags.get("device").trim() : "";
-  if (!deviceId) {
-    throw new Error("请通过 --device <deviceId> 指定目标真机设备");
+  const headlessFlag = Boolean(flags.get("headless"));
+  if (headlessFlag && deviceId) {
+    throw new Error("参数冲突：--headless 与 --device 不能同时指定");
   }
   const scriptDir = path.resolve(process.cwd(), scriptDirArg);
   const manifestPath = path.join(scriptDir, "manifest.json");
@@ -253,16 +254,44 @@ async function cmdPush(baseUrl, token, scriptDirArg, flags) {
     throw new Error(`入口文件不存在: ${entryFile}`);
   }
 
-  // 检查目标设备是否可用且未被其他任务占用
-  const devList = await apiFetch(baseUrl, token, "/api/devices");
-  const targetDev = (devList.json?.items ?? []).find((d) => d.deviceId === deviceId);
-  if (!targetDev) {
-    throw new Error(`服务端未登记设备: ${deviceId}`);
+  const entryId = typeof flags.get("entry") === "string" ? flags.get("entry").trim() : undefined;
+  const matchedEntry =
+    entryId && Array.isArray(manifest.entries)
+      ? manifest.entries.find((e) => e.id === entryId || e.exportName === entryId)
+      : undefined;
+  const effectivePlatforms = matchedEntry?.platforms ?? manifest.platforms;
+  const isHeadlessOnly =
+    Array.isArray(effectivePlatforms) &&
+    effectivePlatforms.length === 1 &&
+    effectivePlatforms[0] === "headless";
+  const isHeadless = headlessFlag || (!deviceId && isHeadlessOnly);
+
+  if (!isHeadless && !deviceId) {
+    throw new Error("请通过 --device <deviceId> 指定目标真机设备，或对无设备脚本使用 --headless");
   }
-  if (targetDev.lease && !flags.get("force")) {
+  if (
+    isHeadless &&
+    Array.isArray(effectivePlatforms) &&
+    effectivePlatforms.length > 0 &&
+    !effectivePlatforms.includes("headless")
+  ) {
     throw new Error(
-      `设备 ${deviceId} 正被 ${targetDev.lease.ownerLabel} (run=${targetDev.lease.runId}) 占用。请等待其结束，或加 --force 强制提交。`,
+      `当前脚本声明的 platforms (${effectivePlatforms.join(", ")}) 不支持 headless 无设备模式`,
     );
+  }
+
+  if (!isHeadless) {
+    // 检查目标设备是否可用且未被其他任务占用
+    const devList = await apiFetch(baseUrl, token, "/api/devices");
+    const targetDev = (devList.json?.items ?? []).find((d) => d.deviceId === deviceId);
+    if (!targetDev) {
+      throw new Error(`服务端未登记设备: ${deviceId}`);
+    }
+    if (targetDev.lease && !flags.get("force")) {
+      throw new Error(
+        `设备 ${deviceId} 正被 ${targetDev.lease.ownerLabel} (run=${targetDev.lease.runId}) 占用。请等待其结束，或加 --force 强制提交。`,
+      );
+    }
   }
 
   const built = await esbuild.build({
@@ -313,7 +342,6 @@ async function cmdPush(baseUrl, token, scriptDirArg, flags) {
     `[push] ${upgraded ? "覆盖升级" : "新安装"} ${manifest.id}@${manifest.version} -> ${baseUrl} (ZIP=${(zipBuf.byteLength / 1024).toFixed(1)} KiB)`,
   );
 
-  const entryId = typeof flags.get("entry") === "string" ? flags.get("entry").trim() : undefined;
   const rawParams = typeof flags.get("params") === "string" ? flags.get("params") : "{}";
   const parsedParams = JSON.parse(rawParams);
   const dryRun = Boolean(flags.get("dry-run")) || parsedParams.dryRun === true;
@@ -321,14 +349,17 @@ async function cmdPush(baseUrl, token, scriptDirArg, flags) {
   const runRes = await apiFetch(baseUrl, token, `/api/scripts/${encodeURIComponent(manifest.id)}/run`, {
     method: "POST",
     body: JSON.stringify({
-      deviceId,
+      targetType: isHeadless ? "headless" : "device",
+      ...(isHeadless ? {} : { deviceId }),
       entryId,
       dryRun,
       params: parsedParams,
     }),
   });
   const runId = runRes.json?.item?.runId;
-  console.log(`[run]  已下发执行: runId=${runId} device=${deviceId}${entryId ? ` entry=${entryId}` : ""}${dryRun ? " [dry-run]" : ""}`);
+  console.log(
+    `[run]  已下发${isHeadless ? "无设备" : ""}执行: runId=${runId} ${isHeadless ? "target=headless" : `device=${deviceId}`}${entryId ? ` entry=${entryId}` : ""}${dryRun ? " [dry-run]" : ""}`,
+  );
 
   if (flags.get("no-wait") || !runId) {
     return;

@@ -19,8 +19,10 @@ dist/                  打包产物（由 build 生成）
 
 ```bash
 npm install
-npm run new -- your.name                    # 新建脚本骨架
+npm run new -- your.name                    # 新建真机脚本骨架
+npm run new -- your.api-task --headless     # 新建无设备（Headless）脚本骨架
 npm run dev:run -- scripts/your.name --texts "文本1,文本2"
+npm run dev:run -- scripts/api-task --headless --env '{"API_TOKEN":"demo"}'
 npm run check                               # 校验 + 类型检查 + 打包
 npm run release -- scripts/your.name patch  # 升级版本号并校验打包（加 --push 自动打标推送）
 ```

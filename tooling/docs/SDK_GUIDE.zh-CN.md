@@ -90,7 +90,7 @@ return {
 ## 6. 取消信号、KV 存储、运行元数据与通知
 
 - **可取消休眠与中止信号**：使用 `await ctx.sleep(ms)` 或 `await ctx.sleepRandom(minMs, maxMs)`，并在长循环中检查 `if (ctx.signal.aborted) return { status: "skipped", reason: "已取消" };`。
-- **运行元数据**：`ctx.run` 暴露只读的 `{ runId, entryId?, dryRun, startedAt }`。
+- **运行元数据**：`ctx.run` 暴露只读的 `{ runId, entryId?, dryRun, targetType?, startedAt }`，可通过 `ctx.run.targetType === "headless"` 区分无设备运行与真机运行。
 - **脚本隔离 KV 存储（支持 TTL 与前缀列举）**：`await ctx.store.get(k)` / `set(k, v, { ttlSec? })` / `delete(k)` / `list(prefix?)`，按 `scriptId` 隔离。
 - **消息通知**：`await ctx.notify.send({ title, body, level: "warn" })`，按已配置的通知渠道与免打扰规则路由。
 
@@ -106,26 +106,37 @@ return {
 
 若 `manifest.json` 定义了布尔型 `params.dryRun` 且调用方未显式传值，平台演练模式会自动将其默认为 `true`。
 
-## 7. 受控出站 HTTP（`ctx.http`）
+## 7. 受控出站 HTTP、环境变量与本地加解密（`ctx.http` / `ctx.env` / `ctx.crypto`）
 
 L2 沙箱内禁用全局 `fetch`。请在 `manifest.json` 的 `permissions` 中声明 `"http.outbound"` 并调用经宿主机审计的网关接口：
 
 ```ts
-// JSON 辅助方法：自动设置 JSON 头、校验 2xx 并解析响应
-const data = await ctx.http.postJson<{ ok: boolean }>(
-  "https://api.example.com/status",
-  { deviceId: (await ctx.device.info()).deviceId, runId: ctx.run.runId },
-  { timeoutMs: 8000 },
+// CookieJar 会话 + 自动重试 + JSON 辅助方法
+const session = ctx.http.createSession({ baseUrl: "https://api.example.com" });
+const data = await session.postJson<{ ok: boolean }>(
+  "/status",
+  { runId: ctx.run.runId, targetType: ctx.run.targetType },
+  { timeoutMs: 8000, retries: 1 },
 );
 ctx.log.info("API response", data);
 
 // 底层 fetch，适合自定义状态码或非 JSON 响应体
 const res = await ctx.http.fetch("https://api.example.com/raw", {
-  timeoutMs: 8000, // 最大 30_000 ms，响应上限 2 MiB，仅支持 http/https
+  timeoutMs: 8000, // 默认 30_000 ms，默认上限 60_000 ms（可配置至 300_000 ms），响应上限 2 MiB，仅支持 http/https
 });
 ```
 
 安全护栏：
 - `getJson` / `postJson` 在非 2xx 或非法 JSON 时抛出异常；`fetch` 返回 `{ status, ok, headers, text }`。
 - 仅允许 `http` 与 `https`；默认拦截回环、私网、链路本地及云元数据地址（并在每一跳重定向时重新校验）。
-- 默认超时 10 秒（上限 30 秒）；响应体超过 2 MiB 会抛出 `RESPONSE_TOO_LARGE`。
+- 默认超时 30 秒；单次请求超时上限默认 60 秒，可在 **设置 → 运行数据 → 脚本能力网关限制** 中调整至最高 300 秒（超出范围时自动钳制并输出 `warn` 日志）；响应体超过 2 MiB 会抛出 `RESPONSE_TOO_LARGE`。
+
+- **环境变量与多账号凭据（`ctx.env`）**：声明 `"env.read"` 后可调用 `await ctx.env.get(name)` / `await ctx.env.list(name)`（读取的值会在日志中自动脱敏）；声明 `"env.status"` 后可在接口返回 `401/403` 时调用 `await ctx.env.markStatus(entry.id, "expired", "...")` 回写失效状态。
+- **零权限本地加解密（`ctx.crypto`）**：内置 `md5` / `sha1` / `sha256` / `sha512` / `hmac` / `aesEncrypt` / `aesDecrypt` / `rsaEncrypt` / `randomUUID` / `randomBytes`，在沙箱内同步执行，无需申请额外权限。
+
+## 8. 无设备（Headless）模式
+
+当脚本仅依赖 HTTP 协议、环境变量凭据、加解密、KV 存储或消息通知时，可在 `manifest.json` 中声明 `"platforms": ["headless"]`，无需绑定物理 Android/iOS 设备即可独立运行、定时调度或冷却巡检：
+
+- **禁止调用设备/屏幕 API**：在 Headless 运行中调用 `ctx.device.*` 或 `ctx.screen.*` 会立即抛出 `UNSUPPORTED_IN_HEADLESS` 错误；本地运行 `npm run dev:run -- scripts/<dir> --headless` 也会复现该拦截以便提前排查。
+- **跨模态实体设备恢复**：当无设备脚本因凭据失效返回 `status: "blocked"` 时，可在返回值中附加 `recovery: { scriptId, entryId?, deviceId?, retryAfterRecovery: true }`，引导平台自动调用真机登录刷新脚本并在恢复后重试。

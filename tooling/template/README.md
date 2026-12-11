@@ -19,8 +19,10 @@ This repository was scaffolded with `pilot-scripts init <name>`. If you cloned i
 
 ```bash
 npm install
-npm run new -- your.name                    # Create a new script skeleton
+npm run new -- your.name                    # Create a new device script skeleton
+npm run new -- your.api-task --headless     # Create a new headless (no-device) script skeleton
 npm run dev:run -- scripts/your.name --texts "Text 1,Text 2"
+npm run dev:run -- scripts/api-task --headless --env '{"API_TOKEN":"demo"}'
 npm run check                               # Validate + typecheck + bundle
 npm run release -- scripts/your.name patch  # Bump version, verify & flat-build (add --push to tag & push)
 ```

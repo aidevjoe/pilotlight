@@ -15,7 +15,7 @@ Every script directory must contain a `manifest.json` describing the script's id
 | `permissions` | Yes | `ScriptPermission[]` | Declared capabilities enforced by the Pilotlight sandbox and surfaced to users during installation |
 | `author` | No | `string` | Author identifier |
 | `description` | No | `string` | Short description of what the script does |
-| `platforms` | No | `("android" \| "ios")[]` | Supported platforms; omit to allow scheduling on both Android and iOS |
+| `platforms` | No | `("android" \| "ios" \| "headless")[]` | Supported platforms (`headless` runs without physical devices); omit to allow scheduling on all platforms |
 | `triggerMode` | No | `"manual" \| "queue" \| "cooldown" \| "hybrid"` | Default scheduling mode (see below) |
 | `targetApp` | No | `{ id, name, androidPkg?, iosBundleId? }` | Target app metadata used to group scripts in the console |
 | `tags` | No | `string[]` | Searchable tags in the marketplace |
@@ -40,6 +40,8 @@ Every script directory must contain a `manifest.json` describing the script's id
 | `device.read` | Low | Read device resolution, foreground app, UI hierarchy, and screenshots |
 | `ocr.read` | Low | Run on-device or API OCR text recognition (`ctx.screen.read`) |
 | `kv.rw` | Low | Read/write script-isolated persistent KV storage (`ctx.store`) |
+| `env.read` | Medium | Read enabled credentials/environment variables (`ctx.env.get` / `ctx.env.list`; auto-redacted in logs) |
+| `env.status` | Medium | Report credential status back to the Env Center (`ctx.env.markStatus`) |
 | `notify.send` | Medium | Send alerts through configured notification channels (`ctx.notify.send`) |
 | `device.input` | Medium | Tap, swipe, back, home, input text, and start/stop apps |
 | `http.outbound` | High | Make controlled outbound HTTP requests (`ctx.http.fetch`) |
@@ -48,6 +50,8 @@ Every script directory must contain a `manifest.json` describing the script's id
 > **Best practice**: Follow least privilege—only request permissions the script actually invokes. For example, reading the screen and tapping does not require `device.shell`.
 
 ## `params` Form Schema Example
+
+Each property under `params.properties` supports `type`, `title`, `description`, `placeholder` (shown as input hint for `string` / `number` / `integer` fields), `default`, `enum`, `minimum`, `maximum`, `minLength`, and `maxLength`:
 
 ```json
 {
@@ -58,6 +62,7 @@ Every script directory must contain a `manifest.json` describing the script's id
         "type": "integer",
         "title": "Max tasks per run",
         "description": "Prevents overly long loops",
+        "placeholder": "10",
         "default": 10,
         "minimum": 1,
         "maximum": 100
@@ -65,6 +70,7 @@ Every script directory must contain a `manifest.json` describing the script's id
       "keyword": {
         "type": "string",
         "title": "Target button text",
+        "placeholder": "e.g. Claim Now",
         "default": "Claim Now"
       },
       "dryRun": {

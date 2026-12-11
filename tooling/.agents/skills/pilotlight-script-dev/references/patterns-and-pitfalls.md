@@ -47,6 +47,11 @@ await ctx.device.click(btn.center.x, btn.center.y);
 - `ctx.device.shell()` 仅支持 Android；双端脚本不要依赖 Shell，只用 `click` / `swipe` / `back` / `inputText` / `app.start`。
 
 ## 6. L2 沙箱禁区提醒
-1. **全局 `fetch` 已禁用**：需要调用 Webhook/接口时必须声明 `"http.outbound"` 并使用 `ctx.http.fetch`。
+1. **全局 `fetch` 已禁用**：需要调用 Webhook/接口时必须声明 `"http.outbound"` 并使用 `ctx.http.fetch` / `ctx.http.createSession`。
 2. **禁止第三方 npm 运行时依赖**：包体内的相对路径 `.ts` 模块会由 `esbuild` 内联，外部 npm 包不会打入，且无法读取宿主文件系统。
 3. **淡入弹窗稳定性**：弹层常出现标题早于按钮几百毫秒，若刚检测到弹窗标题未找到按钮，先 `await ctx.sleep(400)` 重读一帧再点。
+
+## 7. 无设备（Headless）协议脚本注意事项
+1. **不要触碰设备 API**：`platforms: ["headless"]` 脚本在无设备模式下运行，调用 `ctx.device.*` 或 `ctx.screen.*` 会直接抛出 `UNSUPPORTED_IN_HEADLESS`。若同一脚本同时兼容真机与无设备，可通过 `ctx.run.targetType === "headless"` 分支处理。
+2. **凭据读取与状态回写**：多账号 Cookie/Token 统一放环境变量中心，通过 `ctx.env.list("MY_TOKEN")` 读取（日志自动脱敏）；接口返回 `401/403` 时调用 `ctx.env.markStatus(entry.id, "expired", reason)` 标红，并可在 `status: "blocked"` 中返回 `recovery` 触发实体设备登录刷新脚本。
+3. **本地模拟提前校验**：运行 `npm run dev:run -- scripts/<dir> --headless --env '{"API_TOKEN":"demo"}'` 会在本地同步拦截 `ctx.device` / `ctx.screen` 误用，并用真实 Node `crypto` 执行 `ctx.crypto.*`。

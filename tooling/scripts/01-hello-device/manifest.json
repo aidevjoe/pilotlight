@@ -1,11 +1,11 @@
 {
   "id": "example.hello-device",
-  "name": "01 · 入门示例：设备探测与屏幕读取",
+  "name": "01 · Starter: Device Probe & Screen Read",
   "version": "1.0.0",
   "entry": "index.ts",
   "author": "pilotlight",
-  "description": "最简单文件脚本示例：读取设备平台信息、混合识别屏幕文本、写入独立 KV 存储并输出结构化决策日志。",
-  "tags": ["入门", "单文件", "模板"],
+  "description": "Minimal single-file script example: reads device platform info, performs hybrid screen text recognition, persists state to isolated KV storage, and emits structured decision logs.",
+  "tags": ["starter", "single-file", "template"],
   "triggerMode": "manual",
   "platforms": ["android", "ios"],
   "permissions": ["device.read", "ocr.read", "kv.rw"],
@@ -15,8 +15,9 @@
     "properties": {
       "greeting": {
         "type": "string",
-        "title": "问候语",
-        "description": "可自定义并展示在返回摘要与日志中的文本",
+        "title": "Greeting Message",
+        "description": "Custom text shown in logs and the returned summary",
+        "placeholder": "e.g. Hello Pilotlight",
         "default": "Hello Pilotlight"
       }
     }

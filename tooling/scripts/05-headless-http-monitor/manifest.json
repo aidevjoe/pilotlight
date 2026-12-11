@@ -1,0 +1,52 @@
+{
+  "id": "example.headless-http-monitor",
+  "name": "05 · Headless: Credential & HTTP Patrol",
+  "version": "1.0.0",
+  "entry": "index.ts",
+  "author": "pilotlight",
+  "description": "No-device (headless) example script: reads multi-account credentials via ctx.env, signs requests with ctx.crypto, calls external APIs via ctx.http.createSession, persists state with KV TTL, and emits cross-modal device recovery hints when credentials expire.",
+  "tags": ["headless", "http", "env", "cooldown", "example"],
+  "triggerMode": "cooldown",
+  "platforms": ["headless"],
+  "permissions": ["env.read", "env.status", "http.outbound", "kv.rw", "notify.send"],
+  "timeoutMs": 30000,
+  "params": {
+    "type": "object",
+    "properties": {
+      "envName": {
+        "type": "string",
+        "title": "Credential Env Var Name",
+        "description": "Multi-account environment variable name configured in Env Center",
+        "placeholder": "e.g. API_TOKEN",
+        "default": "API_TOKEN"
+      },
+      "endpointUrl": {
+        "type": "string",
+        "title": "Target Endpoint URL",
+        "description": "Leave empty to run a safe local signing & KV dry run without network requests",
+        "placeholder": "https://api.example.com/v1/status",
+        "default": ""
+      },
+      "cooldownSec": {
+        "type": "integer",
+        "title": "Next Patrol Interval (sec)",
+        "description": "Relative cooldown interval returned in ScriptRunOutcome",
+        "default": 900,
+        "minimum": 60,
+        "maximum": 86400
+      },
+      "recoveryScriptId": {
+        "type": "string",
+        "title": "Device Recovery Script ID (optional)",
+        "description": "Physical-device script triggered when credentials expire",
+        "placeholder": "e.g. acme.refresh-login",
+        "default": ""
+      },
+      "dryRun": {
+        "type": "boolean",
+        "title": "Dry Run (skip outbound requests)",
+        "default": false
+      }
+    }
+  }
+}

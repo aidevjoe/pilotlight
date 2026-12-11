@@ -11,10 +11,12 @@ const VALID_PERMISSIONS = new Set([
   "device.shell",
   "ocr.read",
   "kv.rw",
+  "env.read",
+  "env.status",
   "notify.send",
   "http.outbound",
 ]);
-const VALID_PLATFORMS = new Set(["android", "ios"]);
+const VALID_PLATFORMS = new Set(["android", "ios", "headless"]);
 const VALID_MODES = new Set(["manual", "queue", "cooldown", "hybrid"]);
 const ID_RE = /^[a-z0-9][a-z0-9._-]*$/;
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.-]+)?$/;
@@ -96,7 +98,7 @@ for (const dir of dirs) {
 
   if (m.platforms !== undefined) {
     if (!Array.isArray(m.platforms) || m.platforms.length === 0) {
-      fail(manifestPath, "platforms 必须为非空数组（android / ios）");
+      fail(manifestPath, "platforms 必须为非空数组（android / ios / headless）");
     } else {
       for (const p of m.platforms) {
         if (!VALID_PLATFORMS.has(p)) {

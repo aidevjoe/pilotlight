@@ -27,8 +27,10 @@ export default defineScript<{ dryRun?: boolean }>({
 | `ctx.run` | 只读运行元信息：`{ runId, entryId?, dryRun, startedAt }` | 无 |
 | `ctx.log` | `debug` / `info` / `warn` / `error` / `act` / `decide` 结构化决策日志 | 无 |
 | `ctx.store` | 脚本隔离持久化 KV（`get` / `set(k, v, { ttlSec? })` / `delete` / `list(prefix?)`） | `kv.rw` |
+| `ctx.env` | 结构化环境变量与多账号凭据（`get` / `list` / `markStatus`，读后日志自动脱敏） | `env.read` / `env.status` |
 | `ctx.notify` | 通过控制面渠道与规则发送告警通知（`send`） | `notify.send` |
-| `ctx.http` | 受控外网代理 `fetch` / `getJson` / `postJson`（全局 `fetch` 已禁用） | `http.outbound` |
+| `ctx.http` | 受控外网代理 `fetch` / `getJson` / `postJson` / `postForm` / `postMultipart` / `createSession`（CookieJar + 重试 + 二进制） | `http.outbound` |
+| `ctx.crypto` | 零权限本地加解密：`md5` / `sha1` / `sha256` / `sha512` / `hmac` / `aesEncrypt` / `aesDecrypt` / `rsaEncrypt` / `randomUUID` / `randomBytes` | 无 |
 | `ctx.params` | 运行时传入的参数对象（由 `manifest.json` 的 `params` 渲染表单或命令行指定） | 无 |
 
 ---
@@ -62,27 +64,31 @@ export default defineScript<{ dryRun?: boolean }>({
 ### 人机协作接管 `ctx.waitForHuman`
 - `const res = await ctx.waitForHuman("请完成滑块验证", { title?: "需要人工协助", timeoutMs?: 300000, notify?: true })` → `{ resumed, action: "continue" | "abort" | "timeout", waitedMs, note? }`
 
-### 存储与运行信息 `ctx.store` / `ctx.run`
+### 存储、环境变量与运行信息 `ctx.store` / `ctx.env` / `ctx.run`
 - `await ctx.store.set("daily_lock", true, { ttlSec: 3600 })` — 自动过期 TTL（dry-run 内存层同样生效）
 - `await ctx.store.list("task:")` — 按前缀列出所有未过期键值对象
-- `ctx.run` → `{ runId, entryId?, dryRun, startedAt }`
+- `await ctx.env.get("API_KEY")` / `await ctx.env.list("MY_COOKIE")` — 读取同名多条已启用凭据（自动对后续日志脱敏）
+- `await ctx.env.markStatus(entry.id, "expired", "401 Unauthorized")` — 回写凭据失效状态并在控制台标红
+- `ctx.run` → `{ runId, entryId?, dryRun, targetType?, startedAt }`
 
 ### 决策日志 `ctx.log`
 - `ctx.log.decide(decision, reason, meta?)` → 记录状态判定及依据（`· 判定 <结论>｜因为<原因>`）
 - `ctx.log.act(action, reason, meta?)` → 记录执行动作及依据（`· <动作>｜因为<原因>`）
 - `ctx.log.debug / info / warn / error(msg, meta?)`
 
-### 受控外网 `ctx.http`
+### 受控外网 `ctx.http` 与内置加解密 `ctx.crypto`
 ```ts
-// 快捷 JSON 请求（自动加 Accept/Content-Type，非 2xx 自动抛错并解析 JSON）
-const data = await ctx.http.postJson<{ ok: boolean }>(
-  "https://api.example.com/hook",
-  { runId: ctx.run.runId, ping: true },
-  { timeoutMs: 8000 },
-);
+// 1. CookieJar 会话 + Form/Multipart + 指数退避重试 + 二进制下载
+const session = ctx.http.createSession({ baseUrl: "https://api.example.com" });
+await session.postForm("/login", { user: "alice" }, { retries: 2 });
+const data = await session.postJson<{ ok: boolean }>("/hook", { runId: ctx.run.runId });
+const img = await session.fetch("/captcha.png", { responseType: "bytes" });
 
-// 底层 fetch（需精细处理状态码或非 JSON 文本时使用）
-const res = await ctx.http.fetch("https://api.example.com/raw", { timeoutMs: 8000 });
+// 2. 零权限本地加解密（无 RPC 配额消耗）
+const sign = ctx.crypto.hmac("sha256", "secret", `${Date.now()}:${ctx.crypto.randomUUID()}`);
+const enc = ctx.crypto.aesEncrypt("hi", ctx.crypto.sha256("k").slice(0, 32), {
+  algorithm: "aes-256-gcm",
+});
 ```
 单次超时上限 `30_000ms`，响应体上限 2 MiB（超限抛 `RESPONSE_TOO_LARGE`），仅支持 `http/https`，私网/回环地址会被拒绝。
 
@@ -98,5 +104,7 @@ return {
   reason: "15分钟后再查",
   summary: "本次未就绪，已预约冷却",
   data: { checked: true },
+  // 无设备脚本返回 blocked 时可声明跨模态实体设备恢复提示：
+  // recovery: { scriptId: "acme.login-refresh", entryId: "refresh", deviceId: "dev-1", retryAfterRecovery: true },
 };
 ```

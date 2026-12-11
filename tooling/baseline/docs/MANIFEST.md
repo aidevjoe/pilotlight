@@ -47,6 +47,8 @@ Every script directory must contain a `manifest.json` describing the script's id
 
 ## `params` Form Schema Example
 
+Each property under `params.properties` supports `type`, `title`, `description`, `placeholder` (shown as input hint for `string` / `number` / `integer` fields), `default`, `enum`, `minimum`, `maximum`, `minLength`, and `maxLength`:
+
 ```json
 {
   "params": {
@@ -56,6 +58,7 @@ Every script directory must contain a `manifest.json` describing the script's id
         "type": "integer",
         "title": "Max tasks per run",
         "description": "Prevents overly long loops",
+        "placeholder": "10",
         "default": 10,
         "minimum": 1,
         "maximum": 100
@@ -63,6 +66,7 @@ Every script directory must contain a `manifest.json` describing the script's id
       "keyword": {
         "type": "string",
         "title": "Target button text",
+        "placeholder": "e.g. Claim Now",
         "default": "Claim Now"
       },
       "dryRun": {

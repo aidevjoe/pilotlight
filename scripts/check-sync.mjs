@@ -10,12 +10,7 @@ const scriptsRepoRoot = path.resolve(pilotRoot, "tooling");
 const isHook = process.argv.includes("--hook");
 
 // Internal tuning/override env vars that do not need to be listed in docs/deployment.md
-const INTERNAL_ENV_VARS = new Set([
-  "PILOT_HUMAN_LIKE",
-  "PILOT_READ_TIMEOUT",
-  "PILOT_SWIPT_DEVICE",
-  "PILOT_WEB_DIST_DIR",
-]);
+const INTERNAL_ENV_VARS = new Set(["PILOT_HUMAN_LIKE", "PILOT_READ_TIMEOUT", "PILOT_WEB_DIST_DIR"]);
 
 const FORBIDDEN_DOC_PATTERNS = [
   {
@@ -74,6 +69,13 @@ function parseScriptPermissions(typesSrc) {
   const blockMatch = /export type ScriptPermission\s*=\s*([\s\S]*?);/.exec(typesSrc);
   if (!blockMatch?.[1]) return [];
   const matches = [...blockMatch[1].matchAll(/"([a-z0-9_.]+)"/g)];
+  return [...new Set(matches.map((m) => m[1]))];
+}
+
+function parseScriptPlatforms(typesSrc) {
+  const blockMatch = /export type ScriptPlatform\s*=\s*([\s\S]*?);/.exec(typesSrc);
+  if (!blockMatch?.[1]) return [];
+  const matches = [...blockMatch[1].matchAll(/"([a-z0-9_-]+)"/g)];
   return [...new Set(matches.map((m) => m[1]))];
 }
 
@@ -440,10 +442,14 @@ async function runSyncChecks() {
   const webDocsSrc = readText(webDocsPath);
 
   const permissions = parseScriptPermissions(typesSrc);
+  const platforms = parseScriptPlatforms(typesSrc);
   const contextProps = parseContextProps(typesSrc);
 
   if (permissions.length === 0) {
     issues.push("未能从 packages/script-sdk/src/types.ts 解析 ScriptPermission 列表");
+  }
+  if (platforms.length === 0) {
+    issues.push("未能从 packages/script-sdk/src/types.ts 解析 ScriptPlatform 列表");
   }
   for (const perm of permissions) {
     if (!dtsSrc.includes(`"${perm}"`) && !dtsSrc.includes(perm)) {
@@ -495,12 +501,28 @@ async function runSyncChecks() {
       }
     }
 
+    const newScriptPath = path.join(scriptsRepoRoot, "tools/new-script.mjs");
+    const runLocalPath = path.join(scriptsRepoRoot, "tools/run-local.mjs");
     for (const file of [validatePath, manifestDocPath, manifestDocZhPath, skillManifestPath]) {
       if (!fs.existsSync(file)) continue;
       const content = readText(file);
       for (const perm of permissions) {
         if (!content.includes(perm)) {
           issues.push(`${path.relative(path.dirname(pilotRoot), file)} 缺少权限说明 "${perm}"`);
+        }
+      }
+      for (const platform of platforms) {
+        if (!content.includes(platform)) {
+          issues.push(`${path.relative(path.dirname(pilotRoot), file)} 缺少平台说明 "${platform}"`);
+        }
+      }
+    }
+    for (const file of [newScriptPath, runLocalPath]) {
+      if (!fs.existsSync(file)) continue;
+      const content = readText(file);
+      for (const platform of platforms) {
+        if (!content.includes(`"${platform}"`)) {
+          issues.push(`${path.relative(path.dirname(pilotRoot), file)} 未支持平台 "${platform}"`);
         }
       }
     }

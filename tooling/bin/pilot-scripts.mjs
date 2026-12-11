@@ -90,9 +90,9 @@ if (!command || command === "--help" || command === "-h" || !commands[command]) 
   new             新建脚本 / 多入口套件
   validate        校验所有 manifest.json
   build           校验并打包 ZIP + 市场索引（支持 --flat、--base-url <url>）
-  dev:run         零真机本地模拟试跑
+  dev:run         零真机本地模拟试跑（支持真机 Mock 与 --headless 无设备模式）
   dev:inspect     真机读屏取样
-  dev:push        推送到设备并运行
+  dev:push        推送到真机或 --headless 无设备模式并运行
   release         升级脚本版本号、校验打包并打标签（支持 --check、--push）
   sync-sdk        从运行中的平台同步 SDK 类型声明
   skill:install   把脚本开发 Skill 安装到当前仓库

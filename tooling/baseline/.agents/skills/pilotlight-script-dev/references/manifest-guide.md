@@ -16,7 +16,7 @@
 | `targetApp` | 否 | `{ id, name, androidPkg?, iosBundleId? }` | 所属目标 App 分组信息 |
 | `tags` | 否 | `string[]` | 市场搜索标签 |
 | `timeoutMs` | 否 | `number` | 单次运行超时（毫秒） |
-| `params` | 否 | `ScriptParamsSchema` | 动态参数 JSON Schema（支持入口级覆盖） |
+| `params` | 否 | `ScriptParamsSchema` | 动态参数 JSON Schema（支持入口级覆盖；属性支持 `title`/`description`/`placeholder`/`default`/`enum`/`minimum`/`maximum`/`minLength`/`maxLength`） |
 | `taskKinds` | 否 | `{ id: string; label: string }[]` | 细粒度子分类过滤选项 |
 | `entries` | 否 | `ScriptEntryDescriptor[]` | 多入口套件子任务声明 |
 

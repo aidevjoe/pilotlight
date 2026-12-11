@@ -3,7 +3,7 @@ import { ensureDemoAppForeground } from "../common/navigation.js";
 
 interface DailyCheckinParams extends Record<string, unknown> {
   maxTasks?: number;
-  /** Pilotlight 在按 taskKinds 过滤执行时可能注入此数组 */
+  /** Injected by Pilotlight when filtering execution by taskKinds */
   taskKinds?: string[];
 }
 
@@ -15,22 +15,26 @@ export const dailyCheckin = defineScript<DailyCheckinParams>({
     const snap = await ensureDemoAppForeground(ctx);
     const doneSteps: string[] = [];
 
-    // 1. 每日签到类型
+    // 1. Daily check-in task kind
     if (!allowedKinds || allowedKinds.has("sign")) {
-      const signBtn = snap.nodes.find((n) => n.text.includes("签到"));
+      const signBtn = snap.nodes.find((n) => /check in|sign in/i.test(n.text));
       if (signBtn && doneSteps.length < maxTasks) {
-        ctx.log.act(`点击「${signBtn.text}」`, "执行每日签到任务", signBtn.center);
+        ctx.log.act(`Tapping "${signBtn.text}"`, "Executing daily check-in task", signBtn.center);
         await ctx.device.click(signBtn.center.x, signBtn.center.y);
         await ctx.sleep(500);
         doneSteps.push("sign");
       }
     }
 
-    // 2. 浏览任务类型
+    // 2. Browse task kind
     if (!allowedKinds || allowedKinds.has("browse")) {
-      const browseBtn = snap.nodes.find((n) => n.text.includes("去浏览") || n.text.includes("逛一逛"));
+      const browseBtn = snap.nodes.find((n) => /browse|explore/i.test(n.text));
       if (browseBtn && doneSteps.length < maxTasks) {
-        ctx.log.act(`点击「${browseBtn.text}」并模拟浏览滑动`, "执行浏览任务", browseBtn.center);
+        ctx.log.act(
+          `Tapping "${browseBtn.text}" and simulating browse scroll`,
+          "Executing browse task",
+          browseBtn.center,
+        );
         await ctx.device.click(browseBtn.center.x, browseBtn.center.y);
         await ctx.sleep(600);
         await ctx.device.swipe(540, 1700, 540, 700, 0.5);
@@ -49,8 +53,8 @@ export const dailyCheckin = defineScript<DailyCheckinParams>({
       status: "done",
       summary:
         doneSteps.length > 0
-          ? `完成 ${doneSteps.length} 项任务 (${doneSteps.join("、")})`
-          : "当前页面暂无可执行的签到/浏览任务",
+          ? `Completed ${doneSteps.length} task(s) (${doneSteps.join(", ")})`
+          : "No runnable check-in or browse tasks found on current screen",
       data: { doneSteps },
     };
   },

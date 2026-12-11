@@ -11,12 +11,12 @@
 | `permissions` | 是 | `ScriptPermission[]` | L2 沙箱权限白名单（最小权限原则） |
 | `author` | 否 | `string` | 作者标识 |
 | `description` | 否 | `string` | 脚本说明 |
-| `platforms` | 否 | `("android" \| "ios")[]` | 支持设备平台（缺省则双端可见） |
+| `platforms` | 否 | `("android" \| "ios" \| "headless")[]` | 支持设备平台（含无设备 `headless` 模式；缺省则全平台可见） |
 | `triggerMode` | 否 | `"manual" \| "queue" \| "cooldown" \| "hybrid"` | 默认触发与调度模式 |
 | `targetApp` | 否 | `{ id, name, androidPkg?, iosBundleId? }` | 所属目标 App 分组信息 |
 | `tags` | 否 | `string[]` | 市场搜索标签 |
 | `timeoutMs` | 否 | `number` | 单次运行超时（毫秒） |
-| `params` | 否 | `ScriptParamsSchema` | 动态参数 JSON Schema（支持入口级覆盖） |
+| `params` | 否 | `ScriptParamsSchema` | 动态参数 JSON Schema（支持入口级覆盖；属性支持 `title`/`description`/`placeholder`/`default`/`enum`/`minimum`/`maximum`/`minLength`/`maxLength`） |
 | `taskKinds` | 否 | `{ id: string; label: string }[]` | 细粒度子分类过滤选项 |
 | `entries` | 否 | `ScriptEntryDescriptor[]` | 多入口套件子任务声明 |
 
@@ -29,6 +29,8 @@
 | `device.read` | 低 | 设备信息、屏幕尺寸、前台应用、控件树与截图读取 |
 | `ocr.read` | 低 | 端侧 OCR 文字识别（`source` 为 `"ocr"` / `"full"` 时必需） |
 | `kv.rw` | 低 | 读写当前脚本隔离命名空间的 KV (`ctx.store`) |
+| `env.read` | 中 | 读取环境变量与多账号凭据 (`ctx.env.get` / `ctx.env.list`，日志自动脱敏) |
+| `env.status` | 中 | 回写凭据有效/失效状态 (`ctx.env.markStatus`) |
 | `notify.send` | 中 | 调用通知中心发送告警推送 (`ctx.notify.send`) |
 | `device.input` | 中 | 点击、滑动、返回、桌面、文本输入、App 启停 |
 | `http.outbound` | 高 | 通过 `ctx.http.fetch` 发起 http/https 外网请求 |

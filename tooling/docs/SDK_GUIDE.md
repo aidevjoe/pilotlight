@@ -90,7 +90,7 @@ Status semantics:
 ## 6. Cancellation, KV Storage, Run Metadata & Notifications
 
 - **Cancellable sleep & abort signal**: Use `await ctx.sleep(ms)` or `await ctx.sleepRandom(minMs, maxMs)`, and check `if (ctx.signal.aborted) return { status: "skipped", reason: "Cancelled" };` in long loops.
-- **Run metadata**: `ctx.run` exposes read-only `{ runId, entryId?, dryRun, startedAt }`.
+- **Run metadata**: `ctx.run` exposes read-only `{ runId, entryId?, dryRun, targetType?, startedAt }`. Check `ctx.run.targetType === "headless"` to distinguish no-device runs from device runs.
 - **Isolated KV store (with TTL & prefix listing)**: `await ctx.store.get(k)` / `set(k, v, { ttlSec? })` / `delete(k)` / `list(prefix?)`, scoped per `scriptId`.
 - **Notifications**: `await ctx.notify.send({ title, body, level: "warn" })`, routed through configured channels and quiet-hour rules.
 
@@ -106,26 +106,37 @@ Status semantics:
 
 If `manifest.json` defines a boolean `params.dryRun` field and the caller did not pass an explicit value, platform dry-runs automatically default it to `true`.
 
-## 7. Controlled Outbound HTTP (`ctx.http`)
+## 7. Controlled Outbound HTTP, Env Credentials & Crypto (`ctx.http` / `ctx.env` / `ctx.crypto`)
 
 Global `fetch` is disabled inside the L2 sandbox. Declare `"http.outbound"` in `manifest.json` `permissions` and call the audited host gateway:
 
 ```ts
-// JSON helper: sets JSON headers, asserts 2xx, and parses JSON
-const data = await ctx.http.postJson<{ ok: boolean }>(
-  "https://api.example.com/status",
-  { deviceId: (await ctx.device.info()).deviceId, runId: ctx.run.runId },
-  { timeoutMs: 8000 },
+// CookieJar session + retries + JSON helpers
+const session = ctx.http.createSession({ baseUrl: "https://api.example.com" });
+const data = await session.postJson<{ ok: boolean }>(
+  "/status",
+  { runId: ctx.run.runId, targetType: ctx.run.targetType },
+  { timeoutMs: 8000, retries: 1 },
 );
 ctx.log.info("API response", data);
 
 // Low-level fetch for custom status codes or non-JSON bodies
 const res = await ctx.http.fetch("https://api.example.com/raw", {
-  timeoutMs: 8000, // Max 30_000 ms, response cap 2 MiB, http/https only
+  timeoutMs: 8000, // Default 30_000 ms, default cap 60_000 ms (configurable up to 300_000 ms), response cap 2 MiB, http/https only
 });
 ```
 
 Guardrails:
 - `getJson` / `postJson` throw on non-2xx or invalid JSON; `fetch` returns `{ status, ok, headers, text }`.
 - Only `http` and `https` are allowed; loopback, private, link-local, and cloud metadata addresses are blocked (and re-verified on every redirect hop).
-- Default timeout is 10s (max 30s); responses exceeding 2 MiB throw `RESPONSE_TOO_LARGE`.
+- Default timeout is 30s; the per-request ceiling defaults to 60s and can be adjusted up to 300s under **Settings → Runtime & Data → Script Gateway Quotas** (out-of-range values are clamped with a `warn` log). Responses exceeding 2 MiB throw `RESPONSE_TOO_LARGE`.
+
+- **Environment variables & multi-account credentials (`ctx.env`)**: Declare `"env.read"` to call `await ctx.env.get(name)` / `await ctx.env.list(name)` (read values are automatically redacted in logs); declare `"env.status"` to call `await ctx.env.markStatus(entry.id, "expired", "...")` when an API returns `401/403`.
+- **Zero-permission local crypto (`ctx.crypto`)**: Built-in `md5`, `sha1`, `sha256`, `sha512`, `hmac`, `aesEncrypt`, `aesDecrypt`, `rsaEncrypt`, `randomUUID`, and `randomBytes` run locally in the sandbox without extra permissions.
+
+## 8. Headless (No-Device) Mode
+
+When a script relies only on HTTP protocols, environment credentials, crypto, KV storage, or notifications, declare `"platforms": ["headless"]` in `manifest.json` to run, schedule, or patrol independently without binding any physical Android/iOS device:
+
+- **Device & screen APIs are unavailable**: Calling `ctx.device.*` or `ctx.screen.*` during a headless run throws `UNSUPPORTED_IN_HEADLESS`. Running `npm run dev:run -- scripts/<dir> --headless` enforces the same guard locally so accidental device calls are caught early.
+- **Cross-modal device recovery**: When a headless script returns `status: "blocked"` due to expired credentials, attach `recovery: { scriptId, entryId?, deviceId?, retryAfterRecovery: true }` so Pilotlight can trigger a physical-device login refresh script and retry automatically.

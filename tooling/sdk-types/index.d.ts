@@ -5,12 +5,15 @@ export type ScriptPermission =
   | "ocr.read"
   | "kv.rw"
   | "notify.send"
-  | "http.outbound";
+  | "http.outbound"
+  | "env.read"
+  | "env.status";
 
 export interface ScriptParamPropertySchema {
   type: "string" | "number" | "integer" | "boolean" | "array" | "object";
   title?: string;
   description?: string;
+  placeholder?: string;
   default?: unknown;
   enum?: readonly unknown[];
   minimum?: number;
@@ -28,7 +31,8 @@ export interface ScriptParamsSchema {
 }
 
 export type ScriptTriggerMode = "manual" | "queue" | "cooldown" | "hybrid";
-export type ScriptPlatform = "android" | "ios";
+export type ScriptPlatform = "android" | "ios" | "headless";
+export type ScriptRunTargetType = "device" | "headless";
 
 export interface ScriptTaskKindOption {
   id: string;
@@ -55,6 +59,14 @@ export interface ScriptEntryDescriptor {
   params?: ScriptParamsSchema;
 }
 
+export interface ScriptRunRecoveryHint {
+  scriptId?: string;
+  entryId?: string;
+  deviceId?: string;
+  retryAfterRecovery?: boolean;
+  params?: Record<string, unknown>;
+}
+
 export interface ScriptRunOutcome {
   status?: "done" | "waiting" | "claimed" | "blocked" | "skipped";
   nextRunAt?: number;
@@ -62,6 +74,7 @@ export interface ScriptRunOutcome {
   reason?: string;
   summary?: string;
   data?: Record<string, unknown>;
+  recovery?: ScriptRunRecoveryHint;
 }
 
 export interface ScriptManifest {
@@ -340,8 +353,19 @@ export interface NotifyApi {
 export interface HttpRequestOptions {
   method?: string;
   headers?: Record<string, string>;
-  body?: string;
+  body?: string | Uint8Array;
   timeoutMs?: number;
+  responseType?: "text" | "bytes";
+  retries?: number;
+  retryDelayMs?: number;
+  followRedirects?: boolean;
+}
+
+export interface HttpMultipartPart {
+  name: string;
+  value: string | Uint8Array;
+  filename?: string;
+  contentType?: string;
 }
 
 export interface HttpResponse {
@@ -349,6 +373,45 @@ export interface HttpResponse {
   ok: boolean;
   headers: Record<string, string>;
   text: string;
+  setCookies?: string[];
+  bytes?: Uint8Array;
+  finalUrl?: string;
+}
+
+export interface HttpSessionOptions {
+  headers?: Record<string, string>;
+  cookies?: string | Record<string, string>;
+  baseUrl?: string;
+  timeoutMs?: number;
+  retries?: number;
+  retryDelayMs?: number;
+}
+
+export interface HttpSessionApi {
+  fetch(url: string, options?: HttpRequestOptions): Promise<HttpResponse>;
+  getJson<T = unknown>(
+    url: string,
+    options?: Omit<HttpRequestOptions, "method" | "body">,
+  ): Promise<T>;
+  postJson<T = unknown>(
+    url: string,
+    body: unknown,
+    options?: Omit<HttpRequestOptions, "method" | "body">,
+  ): Promise<T>;
+  postForm(
+    url: string,
+    fields: Record<string, string | number | boolean>,
+    options?: Omit<HttpRequestOptions, "method" | "body">,
+  ): Promise<HttpResponse>;
+  postMultipart(
+    url: string,
+    parts: readonly HttpMultipartPart[],
+    options?: Omit<HttpRequestOptions, "method" | "body">,
+  ): Promise<HttpResponse>;
+  getCookies(url?: string): Record<string, string>;
+  getCookieHeader(url?: string): string;
+  setCookie(url: string, cookie: string): void;
+  clearCookies(): void;
 }
 
 export interface HttpApi {
@@ -362,6 +425,82 @@ export interface HttpApi {
     body: unknown,
     options?: Omit<HttpRequestOptions, "method" | "body">,
   ): Promise<T>;
+  postForm(
+    url: string,
+    fields: Record<string, string | number | boolean>,
+    options?: Omit<HttpRequestOptions, "method" | "body">,
+  ): Promise<HttpResponse>;
+  postMultipart(
+    url: string,
+    parts: readonly HttpMultipartPart[],
+    options?: Omit<HttpRequestOptions, "method" | "body">,
+  ): Promise<HttpResponse>;
+  createSession(options?: HttpSessionOptions): HttpSessionApi;
+}
+
+export type CryptoHashAlgorithm = "md5" | "sha1" | "sha256" | "sha512";
+export type CryptoEncoding = "hex" | "base64";
+export type AesAlgorithm =
+  | "aes-128-cbc"
+  | "aes-256-cbc"
+  | "aes-128-ecb"
+  | "aes-256-ecb"
+  | "aes-128-gcm"
+  | "aes-256-gcm";
+
+export interface AesEncryptOptions {
+  algorithm?: AesAlgorithm;
+  iv?: string | Uint8Array;
+  outputEncoding?: CryptoEncoding;
+}
+
+export interface AesEncryptResult {
+  ciphertext: string;
+  iv?: string;
+  authTag?: string;
+}
+
+export interface AesDecryptOptions {
+  algorithm?: AesAlgorithm;
+  iv?: string | Uint8Array;
+  authTag?: string | Uint8Array;
+  inputEncoding?: CryptoEncoding;
+}
+
+export interface RsaEncryptOptions {
+  padding?: "pkcs1" | "oaep";
+  oaepHash?: "sha1" | "sha256";
+  outputEncoding?: CryptoEncoding;
+}
+
+export interface ScriptCryptoApi {
+  md5(data: string | Uint8Array, encoding?: CryptoEncoding): string;
+  sha1(data: string | Uint8Array, encoding?: CryptoEncoding): string;
+  sha256(data: string | Uint8Array, encoding?: CryptoEncoding): string;
+  sha512(data: string | Uint8Array, encoding?: CryptoEncoding): string;
+  hmac(
+    algorithm: CryptoHashAlgorithm,
+    key: string | Uint8Array,
+    data: string | Uint8Array,
+    encoding?: CryptoEncoding,
+  ): string;
+  aesEncrypt(
+    plaintext: string | Uint8Array,
+    key: string | Uint8Array,
+    options?: AesEncryptOptions,
+  ): AesEncryptResult;
+  aesDecrypt(
+    ciphertext: string,
+    key: string | Uint8Array,
+    options?: AesDecryptOptions,
+  ): string;
+  rsaEncrypt(
+    plaintext: string | Uint8Array,
+    publicKeyPem: string,
+    options?: RsaEncryptOptions,
+  ): string;
+  randomUUID(): string;
+  randomBytes(size: number, encoding?: CryptoEncoding): string;
 }
 
 export interface ScriptRunInfo {
@@ -369,6 +508,7 @@ export interface ScriptRunInfo {
   readonly entryId?: string;
   readonly dryRun: boolean;
   readonly startedAt: number;
+  readonly targetType?: ScriptRunTargetType;
 }
 
 export interface HumanInterventionOptions {
@@ -384,6 +524,22 @@ export interface HumanInterventionResult {
   waitedMs: number;
 }
 
+export type ScriptEnvStatus = "active" | "expired" | "invalid";
+
+export interface ScriptEnvEntry {
+  readonly id: string;
+  readonly name: string;
+  readonly value: string;
+  readonly remark?: string;
+  readonly status: ScriptEnvStatus;
+}
+
+export interface ScriptEnvApi {
+  get(name: string): Promise<string | undefined>;
+  list(name: string): Promise<ScriptEnvEntry[]>;
+  markStatus(id: string, status: ScriptEnvStatus, message?: string): Promise<void>;
+}
+
 export interface ScriptContext<TParams extends Record<string, unknown> = Record<string, unknown>> {
   readonly device: DeviceApi;
   readonly screen: ScreenApi;
@@ -397,8 +553,10 @@ export interface ScriptContext<TParams extends Record<string, unknown> = Record<
   readonly run: ScriptRunInfo;
   readonly log: ScriptLogApi;
   readonly store: ScriptStoreApi;
+  readonly env: ScriptEnvApi;
   readonly notify: NotifyApi;
   readonly http: HttpApi;
+  readonly crypto: ScriptCryptoApi;
   readonly params: Readonly<TParams>;
 }
 

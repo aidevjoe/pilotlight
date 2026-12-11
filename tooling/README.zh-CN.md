@@ -15,11 +15,14 @@ npx @pilotlight-dev/script-toolchain init my-scripts
 cd my-scripts
 ```
 
-生成单个脚本或多入口 App 套件：
+生成单个脚本、无设备（Headless）脚本或多入口 App 套件：
 
 ```bash
-# 单文件脚本
+# 单文件脚本（真机）
 npm run new -- alice.daily-sign
+
+# 无设备（Headless）协议/巡检脚本
+npm run new -- alice.api-monitor --headless --mode cooldown
 
 # 多入口套件（同 App 多任务共用公共代码）
 npm run new -- alice.myshop-suite --suite --platforms android,ios
@@ -37,13 +40,13 @@ npx @pilotlight-dev/script-toolchain adopt --apply
 | 命令 | 说明 |
 | --- | --- |
 | `pilot-scripts init <name>` | 新建脚本仓库、安装依赖并安装 Agent Skill |
-| `pilot-scripts new <id>` | 生成单脚本或 `--suite` 多入口套件骨架 |
+| `pilot-scripts new <id>` | 生成单脚本、`--headless` 无设备脚本或 `--suite` 多入口套件骨架 |
 | `pilot-scripts validate` | 校验所有 `scripts/*/manifest.json` 字段与权限声明 |
 | `pilot-scripts build` | 用 `esbuild` 打包单文件 `index.mjs`、生成 ZIP、计算 SHA-256 并输出 `dist/index.json` |
 | `pilot-scripts build --flat` | 扁平输出 `dist/index.json` 与 `dist/*.zip`，用于 GitHub Release 附件 |
-| `pilot-scripts dev:run` | 零真机本地模拟试跑（注入 Mock 屏幕文本与设备信息） |
+| `pilot-scripts dev:run` | 零真机本地模拟试跑（支持真机 Mock 与 `--headless` 无设备模式） |
 | `pilot-scripts dev:inspect` | 从运行中的 Pilotlight 抓取真机控件树与 OCR 合并节点 |
-| `pilot-scripts dev:push` | 编译、推送并在真机上演练执行，自动拉取决策日志 |
+| `pilot-scripts dev:push` | 编译、推送并在真机（`--device`）或无设备模式（`--headless`）下演练执行，自动拉取决策日志 |
 | `pilot-scripts release` | 升级脚本 `manifest.json` 版本号、校验打包并打标签发布（支持 `--check`、`--push`） |
 | `pilot-scripts sync-sdk` | 从运行中的 Pilotlight 同步最新 `@pilot/script-sdk` 类型声明 |
 | `pilot-scripts skill:install` | 安装或刷新内置 AI Agent 开发 Skill（`.agents/skills/pilotlight-script-dev`） |
@@ -53,12 +56,14 @@ npx @pilotlight-dev/script-toolchain adopt --apply
 ## 本地调试与校验
 
 ```bash
-# 零真机 Mock 试跑
+# 零真机 Mock 试跑（真机脚本 / 无设备脚本）
 npm run dev:run -- scripts/daily-sign --texts "每日签到,确定" --params '{"dryRun":true}'
+npm run dev:run -- scripts/api-monitor --headless --env '{"API_TOKEN":"demo"}'
 
 # 真机采样与一键热推演练（需 Pilotlight 服务运行中）
 npm run dev:inspect -- android:m20 --ocr auto
 npm run dev:push -- scripts/daily-sign --device android:m20 --dry-run
+npm run dev:push -- scripts/api-monitor --headless --dry-run
 
 # 全量校验 + TypeScript 类型检查 + 打包
 npm run check

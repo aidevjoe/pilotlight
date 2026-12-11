@@ -1,11 +1,11 @@
 {
   "id": "example.cooldown-patrol",
-  "name": "02 · 进阶示例：冷却巡检与异常处理",
+  "name": "02 · Advanced: Cooldown Patrol & Error Handling",
   "version": "1.0.0",
   "entry": "index.ts",
   "author": "pilotlight",
-  "description": "演示 Canvas 强制 OCR、正则解析倒计时返回动态冷却时间、今日完成预约明日以及风控验证告警。",
-  "tags": ["巡检", "冷却调度", "通知告警"],
+  "description": "Demonstrates full-screen OCR for Canvas pages, regex countdown parsing for dynamic cooldown scheduling, next-day scheduling when daily limits are reached, and captcha alerts.",
+  "tags": ["patrol", "cooldown", "alerts"],
   "triggerMode": "cooldown",
   "platforms": ["android", "ios"],
   "permissions": ["device.read", "device.input", "ocr.read", "kv.rw", "notify.send"],
@@ -15,12 +15,14 @@
     "properties": {
       "targetText": {
         "type": "string",
-        "title": "目标按钮关键字",
-        "default": "领取"
+        "title": "Target Button Keyword",
+        "placeholder": "e.g. Claim",
+        "default": "Claim"
       },
       "cooldownSec": {
         "type": "integer",
-        "title": "默认冷却秒数",
+        "title": "Fallback Cooldown (sec)",
+        "placeholder": "900",
         "default": 900,
         "minimum": 30,
         "maximum": 86400

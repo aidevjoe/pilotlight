@@ -6,13 +6,13 @@ interface PatrolParams extends Record<string, unknown> {
 }
 
 /**
- * 从页面文本中解析倒计时，支持两类常见格式：
- * - "15分后可领" / "3分钟后"
+ * Parse a countdown from on-screen text, supporting common formats:
+ * - "15 min" / "3 minutes"
  * - "05:30" / "00:12:45"
  */
 function parseCooldownSeconds(texts: string[]): number | undefined {
   for (const text of texts) {
-    const minMatch = text.match(/(\d+)\s*分(?:钟)?(?:后)?/);
+    const minMatch = text.match(/(\d+)\s*(?:min(?:ute)?s?|m)\b/i);
     if (minMatch) {
       return Math.max(30, Number(minMatch[1]) * 60);
     }
@@ -30,7 +30,7 @@ function parseCooldownSeconds(texts: string[]): number | undefined {
   return undefined;
 }
 
-/** 计算明天早上 08:05 的时间戳，用于"今日已完成"场景预约次日重启。 */
+/** Compute tomorrow at 08:05 local time to reschedule once daily rewards are exhausted. */
 function tomorrowMorningAt805(): number {
   const d = new Date();
   d.setDate(d.getDate() + 1);
@@ -39,60 +39,69 @@ function tomorrowMorningAt805(): number {
 }
 
 /**
- * 示例 02：冷却巡检与异常处理
+ * Example 02: Cooldown patrol and error handling
  *
- * 核心模式：
- * 1. `source: "full"` 读取自绘 Canvas 页面；
- * 2. 遇到滑块/验证码立即发通知并返回 `status: "blocked"`；
- * 3. 解析页面倒计时并通过 `nextRunAfterSec` / `nextRunAt` 告知调度器何时再次唤醒；
- * 4. 严格尊重 `ctx.signal.aborted`，响应用户手动停止或超时。
+ * Key patterns:
+ * 1. Use `source: "full"` to read custom-rendered Canvas screens;
+ * 2. Send a notification and return `status: "blocked"` on captcha/security prompts;
+ * 3. Parse on-screen countdowns and return `nextRunAfterSec` / `nextRunAt` for dynamic scheduling;
+ * 4. Respect `ctx.signal.aborted` for prompt cancellation and timeouts.
  */
 export default defineScript<PatrolParams>({
   async run(ctx) {
     if (ctx.signal.aborted) {
-      return { status: "skipped", reason: "任务在启动前已被取消" };
+      return { status: "skipped", reason: "Task was cancelled before starting" };
     }
 
-    const targetText = ctx.params.targetText ?? "领取";
+    const targetText = ctx.params.targetText ?? "Claim";
     const fallbackCooldownSec = ctx.params.cooldownSec ?? 900;
 
-    // 自绘 Canvas 页面控件树常只有骨架，强制整页 OCR 最稳妥
+    // Custom Canvas screens often have sparse UI trees; full-page OCR is most reliable
     const snap = await ctx.screen.read({ source: "full" });
     const texts = snap.nodes.map((n) => n.text.trim()).filter(Boolean);
-    ctx.log.debug("冷却巡检扫描屏幕完成", { pkg: snap.packageName, textCount: texts.length });
+    ctx.log.debug("Cooldown patrol screen scan completed", {
+      pkg: snap.packageName,
+      textCount: texts.length,
+    });
 
-    // 分支 A：检测到安全验证 / 异常弹窗，通知人工介入并阻塞
-    if (texts.some((t) => t.includes("滑块") || t.includes("安全验证") || t.includes("验证码"))) {
-      ctx.log.decide("暂停当前巡检", "检测到安全验证弹窗，需人工处理", { texts });
+    // Branch A: Security verification / captcha detected — alert operator and block
+    if (
+      texts.some((t) => /captcha|verify|security check|slide to verify/i.test(t))
+    ) {
+      ctx.log.decide(
+        "Pausing patrol",
+        "Detected security verification prompt; manual intervention required",
+        { texts },
+      );
       await ctx.notify.send({
-        title: "脚本遇到安全验证",
-        body: `应用 ${snap.packageName} 出现安全验证，请打开实时投屏处理后恢复`,
+        title: "Security Verification Required",
+        body: `App ${snap.packageName} triggered a verification prompt. Open live cast to resolve and resume.`,
         level: "warn",
       });
       return {
         status: "blocked",
-        reason: "遇到安全验证弹窗，已发送告警等待人工介入",
+        reason: "Security verification detected; alert sent for manual intervention",
       };
     }
 
-    // 分支 B：今日额度已领完，预约次日 08:05
-    if (texts.some((t) => t.includes("明日再来") || t.includes("今日已领完"))) {
+    // Branch B: Daily quota exhausted — schedule for tomorrow at 08:05
+    if (texts.some((t) => /come back tomorrow|claimed today|daily limit/i.test(t))) {
       const nextRunAt = tomorrowMorningAt805();
-      ctx.log.decide("结束今日巡检", "页面提示今日份额已领完", {
+      ctx.log.decide("Finished patrol for today", "Daily quota exhausted on screen", {
         nextRunAt: new Date(nextRunAt).toISOString(),
       });
       return {
         status: "claimed",
         nextRunAt,
-        reason: "今日份额已领完，已预约明日 08:05 再试",
+        reason: "Daily quota exhausted; scheduled next run for tomorrow at 08:05",
       };
     }
 
-    // 分支 C：找到目标奖励按钮，执行点击并进入下一轮冷却
+    // Branch C: Target reward button found — tap it and enter next cooldown
     const targetNode = snap.nodes.find((n) => n.text.includes(targetText));
     if (targetNode) {
-      // 物理动作与 KV 落盘由平台 dry-run 统一处理
-      ctx.log.act(`点击「${targetNode.text}」`, "满足可领取条件", targetNode.center);
+      // Physical input and KV persistence are handled centrally by platform dry-run mode
+      ctx.log.act(`Tapping "${targetNode.text}"`, "Reward is ready to claim", targetNode.center);
       await ctx.device.click(targetNode.center.x, targetNode.center.y);
       await ctx.sleep(800);
 
@@ -104,23 +113,28 @@ export default defineScript<PatrolParams>({
       return {
         status: "claimed",
         nextRunAfterSec: fallbackCooldownSec,
-        summary: `已处理「${targetNode.text}」，今日累计 ${count} 次`,
+        summary: `Claimed "${targetNode.text}" (${count} today)`,
         data: { claimedText: targetNode.text, todayCount: count },
       };
     }
 
-    // 分支 D：未找到可点按钮，尝试解析倒计时；解析不到则回退默认冷却秒数
+    // Branch D: No claimable button found — parse countdown or fall back to default cooldown
     const parsedSec = parseCooldownSeconds(texts);
     const waitSec = parsedSec ?? fallbackCooldownSec;
-    ctx.log.decide(`进入冷却等待 ${waitSec} 秒`, parsedSec ? "页面识别到倒计时文本" : "未发现可领按钮，采用默认冷却", {
-      parsedSec,
-      waitSec,
-    });
+    ctx.log.decide(
+      `Entering cooldown for ${waitSec}s`,
+      parsedSec
+        ? "Parsed countdown text from screen"
+        : "No claimable button found; using fallback cooldown",
+      { parsedSec, waitSec },
+    );
 
     return {
       status: "waiting",
       nextRunAfterSec: waitSec,
-      reason: parsedSec ? `倒计时中，${waitSec} 秒后重试` : `暂无可领奖励，${waitSec} 秒后重查`,
+      reason: parsedSec
+        ? `Countdown active; retrying in ${waitSec}s`
+        : `No claimable reward yet; rechecking in ${waitSec}s`,
     };
   },
 });

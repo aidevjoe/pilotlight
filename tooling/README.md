@@ -15,11 +15,14 @@ npx @pilotlight-dev/script-toolchain init my-scripts
 cd my-scripts
 ```
 
-Generate your first script or multi-entry app suite:
+Generate your first script, headless script, or multi-entry app suite:
 
 ```bash
-# Single-entry script
+# Single-entry device script
 npm run new -- alice.daily-sign
+
+# Headless (no-device) protocol/patrol script
+npm run new -- alice.api-monitor --headless --mode cooldown
 
 # Multi-entry suite sharing common utilities
 npm run new -- alice.myshop-suite --suite --platforms android,ios
@@ -32,13 +35,13 @@ All commands are exposed via the `pilot-scripts` binary and wired into the gener
 | Command | Description |
 | --- | --- |
 | `pilot-scripts init <name>` | Scaffold a new script repository, install dependencies, and install the Agent Skill |
-| `pilot-scripts new <id>` | Generate a single script or `--suite` multi-entry skeleton |
+| `pilot-scripts new <id>` | Generate a single script, `--headless` no-device script, or `--suite` multi-entry skeleton |
 | `pilot-scripts validate` | Validate every `scripts/*/manifest.json` against the Pilotlight schema |
 | `pilot-scripts build` | Bundle scripts with `esbuild`, package ZIP archives, compute SHA-256, and generate `dist/index.json` |
 | `pilot-scripts build --flat` | Output `dist/index.json` and `dist/*.zip` flatly for GitHub Releases |
-| `pilot-scripts dev:run` | Run a script locally with mocked device/screen OCR nodes (no phone required) |
+| `pilot-scripts dev:run` | Run a script locally with mocked device/screen nodes or in `--headless` mode (no phone required) |
 | `pilot-scripts dev:inspect` | Capture live UI hierarchy and OCR nodes from a device connected to Pilotlight |
-| `pilot-scripts dev:push` | Bundle, push, and dry-run a script on a connected device via Pilotlight |
+| `pilot-scripts dev:push` | Bundle, push, and dry-run a script on a connected device (`--device`) or in `--headless` mode via Pilotlight |
 | `pilot-scripts release` | Bump a script's `manifest.json` version, run checks/flat-build, and tag/push for GitHub Releases (`--check`, `--push`) |
 | `pilot-scripts sync-sdk` | Pull the latest `@pilot/script-sdk` type declarations from a running Pilotlight server |
 | `pilot-scripts skill:install` | Install or refresh the bundled AI Agent Skill (`.agents/skills/pilotlight-script-dev`) |
@@ -48,12 +51,14 @@ All commands are exposed via the `pilot-scripts` binary and wired into the gener
 ## Local Development & Verification
 
 ```bash
-# Zero-device mock run
+# Zero-device mock run (device script or headless script)
 npm run dev:run -- scripts/daily-sign --texts "Sign In,Confirm" --params '{"dryRun":true}'
+npm run dev:run -- scripts/api-monitor --headless --env '{"API_TOKEN":"demo"}'
 
 # Live device inspection & hot-push dry run (requires running Pilotlight server)
 npm run dev:inspect -- android:m20 --ocr auto
 npm run dev:push -- scripts/daily-sign --device android:m20 --dry-run
+npm run dev:push -- scripts/api-monitor --headless --dry-run
 
 # Full validation + TypeScript check + bundle
 npm run check

@@ -15,7 +15,7 @@
 | `permissions` | 是 | `ScriptPermission[]` | 声明所需能力，由 Pilotlight 沙箱强制校验并在安装时展示给用户 |
 | `author` | 否 | `string` | 作者标识 |
 | `description` | 否 | `string` | 脚本功能简述 |
-| `platforms` | 否 | `("android" \| "ios")[]` | 支持的平台；省略表示同时支持 Android 与 iOS 调度 |
+| `platforms` | 否 | `("android" \| "ios" \| "headless")[]` | 支持的平台（`headless` 表示无物理设备独立运行）；省略表示同时支持全部平台调度 |
 | `triggerMode` | 否 | `"manual" \| "queue" \| "cooldown" \| "hybrid"` | 默认调度模式（见下表） |
 | `targetApp` | 否 | `{ id, name, androidPkg?, iosBundleId? }` | 目标应用元数据，用于在控制台中按应用分组展示脚本 |
 | `tags` | 否 | `string[]` | 脚本市场可搜索标签 |
@@ -40,6 +40,8 @@
 | `device.read` | 低 | 读取设备分辨率、前台应用、控件树与截屏 |
 | `ocr.read` | 低 | 调用端侧或 API OCR 文字识别（`ctx.screen.read`） |
 | `kv.rw` | 低 | 读写脚本隔离的持久化 KV 存储（`ctx.store`） |
+| `env.read` | 中 | 读取已启用的凭据与环境变量（`ctx.env.get` / `ctx.env.list`，日志自动脱敏） |
+| `env.status` | 中 | 向环境变量中心回写凭据状态（`ctx.env.markStatus`） |
 | `notify.send` | 中 | 通过已配置的通知渠道发送告警（`ctx.notify.send`） |
 | `device.input` | 中 | 点击、滑动、返回、回到桌面、文本输入与启停应用 |
 | `http.outbound` | 高 | 发起受控的出站 HTTP 请求（`ctx.http.fetch`） |
@@ -48,6 +50,8 @@
 > **最佳实践**：遵循最小权限原则——只申请脚本实际调用的能力。例如仅读屏和点击不需要申请 `device.shell`。
 
 ## `params` 参数表单 Schema 示例
+
+`params.properties` 下每个字段支持 `type`、`title`、`description`、`placeholder`（用于 `string` / `number` / `integer` 输入框占位提示）、`default`、`enum`、`minimum`、`maximum`、`minLength`、`maxLength`：
 
 ```json
 {
@@ -58,6 +62,7 @@
         "type": "integer",
         "title": "单次最大任务数",
         "description": "避免循环执行过久",
+        "placeholder": "10",
         "default": 10,
         "minimum": 1,
         "maximum": 100
@@ -65,6 +70,7 @@
       "keyword": {
         "type": "string",
         "title": "目标按钮文本",
+        "placeholder": "例如：立即领取",
         "default": "立即领取"
       },
       "dryRun": {
