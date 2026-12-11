@@ -1,0 +1,674 @@
+import type {
+  DevicePlatform,
+  RunTargetType,
+  ScheduleType,
+  ScheduleWindow,
+  TimeWindowRange,
+} from "@pilot/contracts";
+import { Copy } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Button,
+  CollapsibleSection,
+  FilterChip,
+  Modal,
+  SegmentedControl,
+  ToggleSwitch,
+} from "../../components/ui/index.js";
+import { type ScriptTaskKindItem, api } from "../../lib/api/client.js";
+import type { FleetDeviceItem } from "../../lib/api/types.js";
+import { useI18n } from "../../lib/i18n/index.js";
+import { formatPlatform } from "../../lib/labels.js";
+import { useAppStore } from "../../lib/store.js";
+import { ScheduleScriptPicker } from "./ScheduleScriptPicker.js";
+import { ScheduleTriggerSection } from "./ScheduleTriggerSection.js";
+import {
+  HHMM_RE,
+  type ScriptTargetOption,
+  getEffectiveTimes,
+  getEffectiveWindows,
+  getTriggerMode,
+  isTargetOptionCompatible,
+} from "./helpers.js";
+
+export interface ScheduleFormModalProps {
+  open: boolean;
+  editing: boolean;
+  initialDraft: ScheduleWindow | null;
+  sessionKey: number;
+  devices: FleetDeviceItem[];
+  deviceMap: ReadonlyMap<string, FleetDeviceItem>;
+  availableTargetOptions: ScriptTargetOption[];
+  targetOptionMap: ReadonlyMap<string, ScriptTargetOption>;
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+}
+
+export function ScheduleFormModal({
+  open,
+  editing,
+  initialDraft,
+  sessionKey,
+  devices,
+  deviceMap,
+  availableTargetOptions,
+  targetOptionMap,
+  onClose,
+  onSaved,
+}: ScheduleFormModalProps) {
+  const { t } = useI18n();
+  const { pushToast } = useAppStore();
+
+  const [draft, setDraft] = useState<ScheduleWindow | null>(initialDraft);
+  const [savingWindow, setSavingWindow] = useState(false);
+
+  useEffect(() => {
+    if (!open || !initialDraft) return;
+    setDraft(initialDraft);
+  }, [open, initialDraft]);
+
+  const deviceRecoveryOptions = useMemo(
+    () =>
+      availableTargetOptions.filter(
+        (opt) =>
+          !opt.platforms ||
+          opt.platforms.length === 0 ||
+          opt.platforms.some((p) => p !== "headless"),
+      ),
+    [availableTargetOptions],
+  );
+
+  const selectedDevicePlatforms = useMemo<Set<DevicePlatform>>(() => {
+    const set = new Set<DevicePlatform>();
+    for (const devId of draft?.devices ?? []) {
+      const dev = deviceMap.get(devId);
+      if (dev) set.add(dev.platform);
+    }
+    return set;
+  }, [draft?.devices, deviceMap]);
+
+  const availableTaskKinds = useMemo<ScriptTaskKindItem[]>(() => {
+    const selectedSteps = draft?.steps ?? [];
+    const kindMap = new Map<string, string>();
+    for (const stepId of selectedSteps) {
+      const opt = targetOptionMap.get(stepId);
+      for (const tk of opt?.taskKinds ?? []) {
+        if (!kindMap.has(tk.id)) {
+          kindMap.set(tk.id, tk.label);
+        }
+      }
+    }
+    for (const selectedId of draft?.taskKinds ?? []) {
+      if (!kindMap.has(selectedId)) {
+        kindMap.set(selectedId, selectedId);
+      }
+    }
+    return Array.from(kindMap.entries()).map(([id, label]) => ({ id, label }));
+  }, [draft?.steps, draft?.taskKinds, targetOptionMap]);
+
+  const getDevicePlatformsForIds = useCallback(
+    (deviceIds: string[]) => {
+      const set = new Set<DevicePlatform>();
+      for (const devId of deviceIds) {
+        const dev = deviceMap.get(devId);
+        if (dev) set.add(dev.platform);
+      }
+      return set;
+    },
+    [deviceMap],
+  );
+
+  const toggleDraftDevice = (deviceId: string) => {
+    if (!draft) return;
+    const exists = draft.devices.includes(deviceId);
+    const nextDevices = exists
+      ? draft.devices.filter((d) => d !== deviceId)
+      : [...draft.devices, deviceId];
+    const targetType: RunTargetType = draft.targetType ?? "device";
+    const nextPlatforms = getDevicePlatformsForIds(nextDevices);
+    const nextSteps = draft.steps.filter((id) =>
+      isTargetOptionCompatible(targetOptionMap.get(id), targetType, nextPlatforms),
+    );
+    const removedCount = draft.steps.length - nextSteps.length;
+    if (removedCount > 0) {
+      pushToast(t("schedules.removedIncompatibleSteps", { count: removedCount }), { tone: "info" });
+    }
+    setDraft({
+      ...draft,
+      devices: nextDevices,
+      steps: nextSteps,
+    });
+  };
+
+  const toggleDraftTaskKind = (kind: string) => {
+    if (!draft) return;
+    const exists = draft.taskKinds.includes(kind);
+    setDraft({
+      ...draft,
+      taskKinds: exists ? draft.taskKinds.filter((k) => k !== kind) : [...draft.taskKinds, kind],
+    });
+  };
+
+  const copyInternalId = (id: string) => {
+    void navigator.clipboard?.writeText(id).then(() => {
+      pushToast(t("schedules.copiedIdToast"), { tone: "info" });
+    });
+  };
+
+  const saveWindow = async () => {
+    if (!draft || savingWindow) return;
+    const targetType: RunTargetType = draft.targetType ?? "device";
+    const scheduleType: ScheduleType = draft.scheduleType ?? "window";
+    if (targetType === "device" && devices.length > 0 && draft.devices.length === 0) {
+      pushToast(t("schedules.errNoDevice"), { tone: "danger" });
+      return;
+    }
+    if (draft.steps.length === 0) {
+      pushToast(t("schedules.errNoSteps"), { tone: "danger" });
+      return;
+    }
+    const hasIncompatibleStep = draft.steps.some(
+      (stepId) =>
+        !isTargetOptionCompatible(targetOptionMap.get(stepId), targetType, selectedDevicePlatforms),
+    );
+    if (hasIncompatibleStep) {
+      pushToast(t("schedules.errIncompatibleSteps"), { tone: "danger" });
+      return;
+    }
+    const mode = getTriggerMode(draft);
+    let cleanTime = draft.time.trim() || "09:00";
+    let cleanTimes: string[] | undefined;
+    let cleanWindows: TimeWindowRange[] | undefined;
+    let cleanIntervalMinutes: number | undefined;
+    let cleanIntervalWindow: TimeWindowRange | undefined;
+    let cleanCronExpr: string | undefined;
+
+    if (scheduleType === "interval") {
+      const mins = Math.floor(Number(draft.intervalMinutes ?? 0));
+      if (!Number.isFinite(mins) || mins < 1 || mins > 10_080) {
+        pushToast(t("schedules.errIntervalMinutes"), { tone: "danger" });
+        return;
+      }
+      cleanIntervalMinutes = mins;
+      const ws = draft.intervalWindow?.start?.trim() ?? "";
+      const we = draft.intervalWindow?.end?.trim() ?? "";
+      if (ws || we) {
+        if (!HHMM_RE.test(ws) || !HHMM_RE.test(we)) {
+          pushToast(t("schedules.errWindowFormat"), { tone: "danger" });
+          return;
+        }
+        cleanIntervalWindow = { start: ws, end: we };
+      }
+      cleanTime = cleanIntervalWindow?.start ?? "00:00";
+      cleanTimes = undefined;
+    } else if (scheduleType === "cron") {
+      cleanCronExpr = (draft.cronExpr ?? "").trim();
+      if (!cleanCronExpr) {
+        pushToast(t("schedules.errCronRequired"), { tone: "danger" });
+        return;
+      }
+      cleanTime = "00:00";
+      cleanTimes = undefined;
+    } else if (mode === "window") {
+      const rawWindows = getEffectiveWindows(draft).map((item) => ({
+        start: item.start.trim(),
+        end: item.end.trim(),
+      }));
+      for (const item of rawWindows) {
+        if (!HHMM_RE.test(item.start) || !HHMM_RE.test(item.end)) {
+          pushToast(t("schedules.errWindowFormat"), { tone: "danger" });
+          return;
+        }
+      }
+      const seen = new Set<string>();
+      const deduped: TimeWindowRange[] = [];
+      for (const item of rawWindows) {
+        const key = `${item.start}-${item.end}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          deduped.push(item);
+        }
+      }
+      deduped.sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
+      cleanWindows = deduped;
+      cleanTime = deduped[0]?.start ?? "09:00";
+      cleanTimes = undefined;
+    } else {
+      const rawTimes = getEffectiveTimes(draft).map((item) => item.trim());
+      for (const item of rawTimes) {
+        if (!HHMM_RE.test(item)) {
+          pushToast(t("schedules.errTimeFormat"), { tone: "danger" });
+          return;
+        }
+      }
+      const deduped = Array.from(new Set(rawTimes)).sort();
+      cleanTimes = deduped;
+      cleanTime = deduped[0] ?? "09:00";
+    }
+
+    let cleanRecovery: ScheduleWindow["recovery"];
+    if (targetType === "headless" && draft.recovery?.enabled) {
+      const recoveryStep = draft.recovery.recoveryStep.trim();
+      if (!recoveryStep) {
+        pushToast(t("schedules.errRecoveryStep"), { tone: "danger" });
+        return;
+      }
+      cleanRecovery = {
+        enabled: true,
+        recoveryStep,
+        deviceId: draft.recovery.deviceId?.trim() || undefined,
+        retryAfterRecovery: draft.recovery.retryAfterRecovery !== false,
+        maxAttempts: draft.recovery.maxAttempts ?? 1,
+      };
+    }
+
+    setSavingWindow(true);
+    try {
+      const win: ScheduleWindow = {
+        ...draft,
+        id: draft.id.trim() || `win-${Date.now().toString(36)}`,
+        label: draft.label.trim() || t("schedules.defaultLabel"),
+        scheduleType,
+        targetType,
+        time: cleanTime,
+        times: cleanTimes,
+        intervalMinutes: cleanIntervalMinutes,
+        intervalWindow: cleanIntervalWindow,
+        cronExpr: cleanCronExpr,
+        devices: targetType === "headless" ? [] : draft.devices,
+        recovery: cleanRecovery,
+        jitter:
+          scheduleType === "window" && mode === "window" && cleanWindows
+            ? {
+                ...draft.jitter,
+                windowStart: cleanWindows[0]?.start ?? "09:00",
+                windowEnd: cleanWindows[0]?.end ?? "09:30",
+                windows: cleanWindows,
+              }
+            : draft.jitter,
+      };
+      await api.saveSchedule(win);
+      pushToast(t("schedules.savedToast"), { tone: "success" });
+      onClose();
+      await onSaved();
+    } catch (err) {
+      pushToast(t("schedules.saveFailed"), { tone: "danger", detail: String(err) });
+    } finally {
+      setSavingWindow(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      size="lg"
+      title={
+        editing
+          ? t("schedules.modalEditTitle", { label: draft?.label ?? "" })
+          : t("schedules.modalNewTitle")
+      }
+      onClose={() => {
+        if (!savingWindow) onClose();
+      }}
+      footer={
+        <>
+          <Button disabled={savingWindow} onClick={onClose}>
+            {t("common.cancel")}
+          </Button>
+          <Button variant="primary" disabled={savingWindow} onClick={() => void saveWindow()}>
+            {savingWindow ? t("common.saving") : t("schedules.savePlanBtn")}
+          </Button>
+        </>
+      }
+    >
+      {draft && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          {/* 计划名称 + 启用开关 */}
+          <div className="pl-row" style={{ alignItems: "flex-end", gap: 12 }}>
+            <label className="pl-field" style={{ flex: 1 }}>
+              <span className="pl-label">{t("schedules.fieldName")}</span>
+              <input
+                className="pl-input"
+                value={draft.label}
+                onChange={(e) => setDraft({ ...draft, label: e.target.value })}
+                placeholder={t("schedules.fieldNamePlaceholder")}
+              />
+            </label>
+            <div
+              className="pl-row"
+              style={{ minHeight: 38, gap: 8, paddingBottom: 1, flexShrink: 0 }}
+            >
+              <span style={{ fontSize: 13, fontWeight: 500 }}>{t("schedules.fieldEnable")}</span>
+              <ToggleSwitch
+                checked={draft.enabled}
+                ariaLabel={t("schedules.fieldEnable")}
+                onChange={(next) => setDraft({ ...draft, enabled: next })}
+              />
+            </div>
+          </div>
+
+          {/* 运行目标：实体设备 / 无设备 (Headless) */}
+          <div className="pl-between" style={{ gap: 8 }}>
+            <span className="pl-label" style={{ color: "var(--text-primary)", fontWeight: 600 }}>
+              {t("schedules.targetTypeLabel")}
+            </span>
+            <SegmentedControl<RunTargetType>
+              value={draft.targetType ?? "device"}
+              ariaLabel={t("schedules.targetTypeLabel")}
+              onChange={(nextTarget) => {
+                const nextDevices =
+                  nextTarget === "headless"
+                    ? []
+                    : draft.devices.length > 0
+                      ? draft.devices
+                      : devices.filter((d) => d.enabled).map((d) => d.deviceId);
+                const nextPlatforms = getDevicePlatformsForIds(nextDevices);
+                const nextSteps = draft.steps.filter((id) =>
+                  isTargetOptionCompatible(targetOptionMap.get(id), nextTarget, nextPlatforms),
+                );
+                const removedCount = draft.steps.length - nextSteps.length;
+                if (removedCount > 0) {
+                  pushToast(t("schedules.removedIncompatibleSteps", { count: removedCount }), {
+                    tone: "info",
+                  });
+                }
+                setDraft({
+                  ...draft,
+                  targetType: nextTarget,
+                  devices: nextDevices,
+                  steps: nextSteps,
+                  ...(nextTarget === "device" ? { recovery: undefined } : {}),
+                });
+              }}
+              options={[
+                { value: "device", label: t("schedules.targetDevice") },
+                { value: "headless", label: t("schedules.targetHeadless") },
+              ]}
+            />
+          </div>
+
+          {/* 统一触发调度区（时间点/窗口 | 固定间隔 | Cron 表达式） */}
+          <ScheduleTriggerSection
+            key={sessionKey}
+            open={open}
+            draft={draft}
+            onChangeDraft={setDraft}
+          />
+
+          {/* 执行设备（仅实体设备模式展示） */}
+          {(draft.targetType ?? "device") === "device" && devices.length > 0 && (
+            <div className="pl-field">
+              <span className="pl-label">{t("schedules.fieldDevices")}</span>
+              <div className="pl-row" style={{ flexWrap: "wrap" }}>
+                {devices.map((dev) => (
+                  <FilterChip
+                    key={dev.deviceId}
+                    active={draft.devices.includes(dev.deviceId)}
+                    onClick={() => toggleDraftDevice(dev.deviceId)}
+                  >
+                    {dev.name} ({formatPlatform(dev.platform)})
+                  </FilterChip>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 双栏脚本任务选择器：左栏分组勾选 + 右栏拖拽队列 */}
+          <ScheduleScriptPicker
+            key={sessionKey}
+            steps={draft.steps}
+            targetType={draft.targetType ?? "device"}
+            availableTargetOptions={availableTargetOptions}
+            targetOptionMap={targetOptionMap}
+            selectedDevicePlatforms={selectedDevicePlatforms}
+            onChangeSteps={(nextSteps) => setDraft({ ...draft, steps: nextSteps })}
+          />
+
+          {/* 异常时真机接管恢复 */}
+          {(draft.targetType ?? "device") === "headless" && (
+            <div className="pl-schedule-trigger-box">
+              <div className="pl-between" style={{ gap: 12, alignItems: "center" }}>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: 13.5, fontWeight: 600 }}>
+                    {t("schedules.recoveryTitle")}
+                  </div>
+                  <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                    {t("schedules.recoverySubtitle")}
+                  </div>
+                </div>
+                <ToggleSwitch
+                  checked={Boolean(draft.recovery?.enabled)}
+                  ariaLabel={t("schedules.recoveryEnable")}
+                  onChange={(next) =>
+                    setDraft({
+                      ...draft,
+                      recovery: next
+                        ? {
+                            enabled: true,
+                            recoveryStep:
+                              draft.recovery?.recoveryStep || deviceRecoveryOptions[0]?.id || "",
+                            deviceId: draft.recovery?.deviceId,
+                            retryAfterRecovery: draft.recovery?.retryAfterRecovery ?? true,
+                            maxAttempts: draft.recovery?.maxAttempts ?? 1,
+                          }
+                        : undefined,
+                    })
+                  }
+                />
+              </div>
+              {draft.recovery?.enabled &&
+                (() => {
+                  const rec = draft.recovery;
+                  return (
+                    <div
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 10,
+                        marginTop: 12,
+                        paddingTop: 12,
+                        borderTop: "1px solid var(--border-subtle)",
+                      }}
+                    >
+                      <div className="pl-grid pl-grid-2">
+                        <label className="pl-field">
+                          <span className="pl-label">{t("schedules.recoveryScript")}</span>
+                          <select
+                            className="pl-select"
+                            value={rec.recoveryStep}
+                            onChange={(e) =>
+                              setDraft({
+                                ...draft,
+                                recovery: {
+                                  ...rec,
+                                  recoveryStep: e.target.value,
+                                },
+                              })
+                            }
+                          >
+                            <option value="">{t("schedules.recoveryScriptPlaceholder")}</option>
+                            {deviceRecoveryOptions.map((opt) => (
+                              <option key={opt.id} value={opt.id}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="pl-field">
+                          <span className="pl-label">{t("schedules.recoveryDevice")}</span>
+                          <select
+                            className="pl-select"
+                            value={rec.deviceId ?? ""}
+                            onChange={(e) =>
+                              setDraft({
+                                ...draft,
+                                recovery: {
+                                  ...rec,
+                                  deviceId: e.target.value || undefined,
+                                },
+                              })
+                            }
+                          >
+                            <option value="">{t("schedules.recoveryAutoDevice")}</option>
+                            {devices.map((dev) => (
+                              <option key={dev.deviceId} value={dev.deviceId}>
+                                {dev.name} ({formatPlatform(dev.platform)})
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                      <div className="pl-between">
+                        <span style={{ fontSize: 13 }}>{t("schedules.recoveryRetry")}</span>
+                        <ToggleSwitch
+                          checked={rec.retryAfterRecovery !== false}
+                          ariaLabel={t("schedules.recoveryRetry")}
+                          onChange={(next) =>
+                            setDraft({
+                              ...draft,
+                              recovery: {
+                                ...rec,
+                                retryAfterRecovery: next,
+                              },
+                            })
+                          }
+                        />
+                      </div>
+                    </div>
+                  );
+                })()}
+            </div>
+          )}
+
+          {/* 高级调度策略（整齐 2×2 网格） */}
+          <CollapsibleSection
+            title={t("schedules.advancedTitle")}
+            subtitle={t("schedules.advancedSubtitle")}
+            defaultOpen={false}
+          >
+            <div className="pl-grid pl-grid-2">
+              <label className="pl-field">
+                <span className="pl-label">{t("schedules.fieldStagger")}</span>
+                <input
+                  type="number"
+                  className="pl-input mono"
+                  value={draft.jitter.staggerSeconds}
+                  onChange={(e) => {
+                    const sec = Math.max(0, Number(e.target.value) || 0);
+                    setDraft({
+                      ...draft,
+                      jitter: {
+                        ...draft.jitter,
+                        deviceStagger: sec > 0,
+                        staggerSeconds: sec,
+                      },
+                    });
+                  }}
+                />
+              </label>
+              <label className="pl-field">
+                <span className="pl-label">{t("schedules.fieldOverlap")}</span>
+                <select
+                  className="pl-select"
+                  value={draft.overlap}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      overlap: e.target.value as ScheduleWindow["overlap"],
+                    })
+                  }
+                >
+                  <option value="skip">{t("schedules.overlapSkip")}</option>
+                  <option value="queue">{t("schedules.overlapQueue")}</option>
+                </select>
+              </label>
+              <label className="pl-field">
+                <span className="pl-label">{t("schedules.fieldTimeout")}</span>
+                <input
+                  type="number"
+                  className="pl-input mono"
+                  value={draft.taskTimeoutSeconds}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      taskTimeoutSeconds: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                />
+              </label>
+              <label className="pl-field">
+                <span className="pl-label">{t("schedules.fieldRetryLimit")}</span>
+                <input
+                  type="number"
+                  className="pl-input mono"
+                  min={0}
+                  max={10}
+                  value={draft.retryLimit}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      retryLimit: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                />
+              </label>
+            </div>
+
+            <div className="pl-between">
+              <span style={{ fontSize: 13 }}>
+                {t("schedules.fieldCatchup", { seconds: draft.catchupWindowSeconds })}
+              </span>
+              <ToggleSwitch
+                checked={draft.catchup}
+                ariaLabel={t("schedules.fieldCatchupAria")}
+                onChange={(next) => setDraft({ ...draft, catchup: next })}
+              />
+            </div>
+
+            {availableTaskKinds.length > 0 && (
+              <CollapsibleSection
+                title={t("schedules.taskKindsTitle")}
+                subtitle={
+                  draft.taskKinds.length === 0
+                    ? t("schedules.taskKindsAll")
+                    : t("schedules.taskKindsSelected", { count: draft.taskKinds.length })
+                }
+                defaultOpen={draft.taskKinds.length > 0}
+              >
+                <div className="pl-row" style={{ flexWrap: "wrap" }}>
+                  {availableTaskKinds.map((tk) => (
+                    <FilterChip
+                      key={tk.id}
+                      active={draft.taskKinds.includes(tk.id)}
+                      onClick={() => toggleDraftTaskKind(tk.id)}
+                    >
+                      {tk.label}
+                    </FilterChip>
+                  ))}
+                </div>
+              </CollapsibleSection>
+            )}
+          </CollapsibleSection>
+
+          {/* 编辑态底部只读内部 ID + 复制按钮 */}
+          {editing && (
+            <div className="pl-id-meta">
+              <span className="pl-id-meta-val mono">
+                <span>{t("schedules.internalIdLabel")}:</span>
+                <span>{draft.id}</span>
+              </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                style={{ height: 24, minHeight: 24, padding: "0 8px", fontSize: 11.5 }}
+                onClick={() => copyInternalId(draft.id)}
+              >
+                <Copy size={11} /> {t("schedules.copyIdBtn")}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+}

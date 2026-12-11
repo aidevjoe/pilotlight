@@ -11,13 +11,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, getStoredToken } from "../../lib/api/client.js";
+import { api } from "../../lib/api/client.js";
 import type {
   DeviceInspectPayload,
   DeviceTemplateMatchPayload,
   RecordedUserGesture,
   ScrcpyScreenSummary,
 } from "../../lib/api/types.js";
+import { subscribeDeviceAction } from "../../lib/device-action-bus.js";
 import { type TranslateFn, useI18n } from "../../lib/i18n/index.js";
 import { ScrcpyWebCodecsPlayer } from "../../lib/scrcpy-player.js";
 import { useShowScriptOverlay } from "../../lib/store.js";
@@ -506,9 +507,8 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
         scriptTimersRef.current.add(id);
       };
 
-      const onAction = (rawEvent: Event) => {
+      const unsubscribe = subscribeDeviceAction((evt) => {
         if (document.visibilityState === "hidden") return;
-        const evt = (rawEvent as CustomEvent<DeviceActionEvent>).detail;
         if (!evt || evt.deviceId !== deviceId) return;
 
         refreshOverlayBox();
@@ -531,11 +531,10 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
         scheduleTimer(() => {
           setScriptPill((prev) => (prev?.id === id ? null : prev));
         }, 1400);
-      };
+      });
 
-      window.addEventListener("pilot:device-action", onAction);
       return () => {
-        window.removeEventListener("pilot:device-action", onAction);
+        unsubscribe();
         clearAll();
       };
     }, [active, deviceId, showScriptOverlay, refreshOverlayBox]);
@@ -730,10 +729,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
     const captureScreenshot = useCallback(async () => {
       const url = api.screenshotUrl(deviceId);
       try {
-        const headers: Record<string, string> = {};
-        const token = getStoredToken();
-        if (token) headers.Authorization = `Bearer ${token}`;
-        const res = await fetch(url, { headers });
+        const res = await fetch(url, { credentials: "same-origin" });
         if (!res.ok) {
           throw new Error(`HTTP ${res.status}`);
         }

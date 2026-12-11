@@ -3,6 +3,7 @@ import {
   Code2,
   ExternalLink,
   History,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   Moon,
@@ -13,10 +14,12 @@ import {
   Sun,
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { useAuth } from "../../lib/auth-context.js";
 import { type StaticMessageKey, useI18n } from "../../lib/i18n/index.js";
 import { type NavTab, useAppStore } from "../../lib/store.js";
+import { APP_VERSION } from "../../lib/version.js";
 import { RunMonitorDock } from "../monitor/RunMonitorDock.js";
-import { Button, CommandPalette, ConfirmDialog, Modal, ToastHost } from "../ui/index.js";
+import { Button, CommandPalette, ConfirmDialog, ToastHost } from "../ui/index.js";
 
 interface NavItemDef {
   id: NavTab;
@@ -55,6 +58,12 @@ const NAV_ITEMS: NavItemDef[] = [
     shortLabelKey: "nav.schedulesShort",
     icon: <CalendarClock size={18} />,
     mobilePrimary: true,
+  },
+  {
+    id: "env",
+    labelKey: "nav.env",
+    shortLabelKey: "nav.envShort",
+    icon: <KeyRound size={18} />,
   },
   {
     id: "history",
@@ -115,6 +124,12 @@ const QUICK_JUMP_ITEMS: QuickJumpItem[] = [
     hint: "schedules / cooldown",
     tab: "schedules",
   },
+  {
+    id: "env",
+    labelKey: "quickJump.env",
+    hint: "env / cookie / token / credentials",
+    tab: "env",
+  },
   { id: "history", labelKey: "quickJump.history", hint: "history / logs", tab: "history" },
   {
     id: "settings.general",
@@ -169,6 +184,7 @@ const QUICK_JUMP_ITEMS: QuickJumpItem[] = [
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { t } = useI18n();
+  const { authState, logout } = useAuth();
   const {
     tab,
     setTab,
@@ -179,19 +195,14 @@ export function AppShell({ children }: { children: ReactNode }) {
     queuedRuns,
     sseConnected,
     toasts,
+    pushToast,
     dismissToast,
-    authState,
-    logout,
-    authPromptOpen,
-    setAuthPromptOpen,
-    saveAuthToken,
     openMonitor,
     updateInfo,
     hasVisibleUpdate,
     scriptUpdates,
   } = useAppStore();
   const [cmdOpen, setCmdOpen] = useState(false);
-  const [tokenInput, setTokenInput] = useState("");
   const [isStandalone, setIsStandalone] = useState(false);
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
 
@@ -217,6 +228,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pinnedNav = NAV_ITEMS.filter((i) => i.pinnedBottom);
   const mobilePrimary = NAV_ITEMS.filter((i) => i.mobilePrimary);
   const hasScriptUpdates = Object.keys(scriptUpdates).length > 0;
+  const expiredEnvCount = status?.env?.expiredCount ?? 0;
   const activeRunCount = status?.activeRuns.length ?? 0;
   const queuedRunCount = queuedRuns.length;
   const runPillLabel =
@@ -276,6 +288,21 @@ export function AppShell({ children }: { children: ReactNode }) {
               {item.id === "automation" && hasScriptUpdates && (
                 <span className="pl-update-dot" style={{ marginLeft: "auto" }} aria-hidden="true" />
               )}
+              {item.id === "env" && expiredEnvCount > 0 && (
+                <span
+                  className="pl-badge"
+                  data-tone="danger"
+                  style={{
+                    marginLeft: "auto",
+                    fontSize: 10.5,
+                    padding: "1px 6px",
+                    lineHeight: 1.4,
+                  }}
+                  title={t("nav.envExpiredTitle", { count: expiredEnvCount })}
+                >
+                  {expiredEnvCount}
+                </span>
+              )}
             </button>
           ))}
           <div className="pl-nav-divider" />
@@ -307,7 +334,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 : t("nav.sidebarVersionTitle")
             }
           >
-            <span>v{status?.version ?? updateInfo?.currentVersion ?? "0.1.0"}</span>
+            <span>v{status?.version ?? updateInfo?.currentVersion ?? APP_VERSION}</span>
             {hasVisibleUpdate && <span className="pl-update-dot" aria-hidden="true" />}
           </button>
           <a
@@ -428,30 +455,6 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} items={quickJumpItems} />
 
-      <Modal
-        open={authPromptOpen}
-        title={t("tokenModal.title")}
-        onClose={() => setAuthPromptOpen(false)}
-        footer={
-          <>
-            <Button onClick={() => setAuthPromptOpen(false)}>{t("common.cancel")}</Button>
-            <Button variant="primary" onClick={() => void saveAuthToken(tokenInput)}>
-              {t("tokenModal.saveAndReconnect")}
-            </Button>
-          </>
-        }
-      >
-        <p className="secondary" style={{ margin: 0 }}>
-          {t("tokenModal.desc")}
-        </p>
-        <input
-          className="pl-input mono"
-          placeholder="plt_..."
-          value={tokenInput}
-          onChange={(e) => setTokenInput(e.target.value)}
-        />
-      </Modal>
-
       <ConfirmDialog
         open={confirmLogoutOpen}
         title={t("nav.logoutConfirmTitle")}
@@ -460,7 +463,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         confirmLabel={t("nav.logout")}
         onConfirm={() => {
           setConfirmLogoutOpen(false);
-          void logout();
+          void logout().then(() => pushToast(t("store.loggedOut"), { tone: "info" }));
         }}
         onClose={() => setConfirmLogoutOpen(false)}
       />

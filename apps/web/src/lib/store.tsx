@@ -1,14 +1,19 @@
-import type { DeviceActionEvent, HumanInterventionEvent, LogEvent } from "@pilot/contracts";
+import {
+  type DeviceActionEvent,
+  HEADLESS_TARGET_ID,
+  type HumanInterventionEvent,
+} from "@pilot/contracts";
 import {
   type ReactNode,
   createContext,
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
-import { api, getStoredToken, setStoredToken } from "./api/client.js";
+import { api } from "./api/client.js";
 import type {
   ActiveRunItem,
   FleetDeviceItem,
@@ -16,7 +21,10 @@ import type {
   StatusPayload,
   UpdateCheckPayload,
 } from "./api/types.js";
+import { useAuth } from "./auth-context.js";
+import { emitDeviceAction } from "./device-action-bus.js";
 import { translate } from "./i18n/index.js";
+import { useLogsActions } from "./logs-context.js";
 import { compareSemver } from "./semver.js";
 import { useSseLogStream } from "./sse.js";
 
@@ -31,6 +39,14 @@ function pendingKey(scope: RunScope, deviceId: string): string {
   return `${scope.scriptId}\u0000${scope.entryId ?? ""}\u0000${deviceId}`;
 }
 
+/** 归一化运行实例的目标标识（无设备任务映射为 HEADLESS_TARGET_ID，与后端契约一致）。 */
+function resolveRunTargetKey(run: {
+  deviceId: string;
+  targetType?: "device" | "headless";
+}): string {
+  return run.targetType === "headless" || !run.deviceId ? HEADLESS_TARGET_ID : run.deviceId;
+}
+
 /** 按作用域筛出正在运行的实例；entryId 精确匹配（undefined 只匹配 undefined）。 */
 export function findScopeRuns(activeRuns: ActiveRunItem[], scope: RunScope): ActiveRunItem[] {
   const devices = new Set(scope.deviceIds);
@@ -38,7 +54,7 @@ export function findScopeRuns(activeRuns: ActiveRunItem[], scope: RunScope): Act
     (run) =>
       run.scriptId === scope.scriptId &&
       (run.entryId ?? undefined) === (scope.entryId ?? undefined) &&
-      devices.has(run.deviceId),
+      devices.has(resolveRunTargetKey(run)),
   );
 }
 
@@ -68,7 +84,7 @@ export function findScopeQueuedRuns(queuedRuns: QueuedRunItem[], scope: RunScope
     (run) =>
       run.scriptId === scope.scriptId &&
       (run.entryId ?? undefined) === (scope.entryId ?? undefined) &&
-      devices.has(run.deviceId),
+      devices.has(resolveRunTargetKey(run)),
   );
 }
 
@@ -119,7 +135,14 @@ export function cancelQueueButtonLabel(opts: {
     : translate("common.cancel");
 }
 
-export type NavTab = "dashboard" | "devices" | "automation" | "schedules" | "history" | "settings";
+export type NavTab =
+  | "dashboard"
+  | "devices"
+  | "automation"
+  | "schedules"
+  | "env"
+  | "history"
+  | "settings";
 
 export type ThemePreference = "dark" | "light" | "system";
 
@@ -138,6 +161,7 @@ export interface ScheduleDraftHandoff {
   steps: string[];
   deviceId?: string;
   deviceIds?: string[];
+  targetType?: "device" | "headless";
 }
 
 export interface ScriptUpdateItem {
@@ -151,28 +175,6 @@ export interface ScriptUpdateItem {
   sensitivePermissions: string[];
   author?: string;
 }
-
-export interface AuthState {
-  loaded: boolean;
-  authRequired: boolean;
-  authDisabled: boolean;
-  hasAdmin: boolean;
-  hasTokens: boolean;
-  needsSetup: boolean;
-  authenticated: boolean;
-  username: string | null;
-}
-
-const INITIAL_AUTH_STATE: AuthState = {
-  loaded: false,
-  authRequired: false,
-  authDisabled: false,
-  hasAdmin: false,
-  hasTokens: false,
-  needsSetup: false,
-  authenticated: true,
-  username: null,
-};
 
 export type BeforeNavigateGuard = (nextTab: NavTab, nextSubTab: string | null) => boolean;
 
@@ -198,8 +200,6 @@ interface AppStoreValue {
     reason?: string,
   ) => Promise<{ stopped: number; failed: number }>;
   sseConnected: boolean;
-  liveLogs: LogEvent[];
-  clearLiveLogs: () => void;
   refreshStatus: () => Promise<void>;
   devices: FleetDeviceItem[];
   devicesLoading: boolean;
@@ -208,7 +208,11 @@ interface AppStoreValue {
   setActiveDeviceId: (id: string) => void;
   resolveTargetDeviceId: () => string;
   scheduleDraftSteps: ScheduleDraftHandoff | null;
-  openScheduleWithSteps: (steps: string[], deviceIds?: string | string[]) => void;
+  openScheduleWithSteps: (
+    steps: string[],
+    deviceIds?: string | string[],
+    opts?: { targetType?: "device" | "headless" },
+  ) => void;
   clearScheduleDraftSteps: () => void;
   toasts: ToastItem[];
   pushToast: (
@@ -220,14 +224,12 @@ interface AppStoreValue {
     title: string,
     runId?: string,
     detail?: string,
-    opts?: { status?: "running" | "queued"; queuePosition?: number },
+    opts?: {
+      status?: "running" | "queued";
+      queuePosition?: number;
+      targetType?: "device" | "headless";
+    },
   ) => void;
-  authState: AuthState;
-  refreshAuthState: () => Promise<void>;
-  logout: () => Promise<void>;
-  authPromptOpen: boolean;
-  setAuthPromptOpen: (open: boolean) => void;
-  saveAuthToken: (token: string) => Promise<void>;
   monitorOpen: boolean;
   monitorRunId: string | null;
   openMonitor: (runId?: string) => void;
@@ -254,10 +256,11 @@ const AppStoreContext = createContext<AppStoreValue | null>(null);
 
 const AUTO_OPEN_MONITOR_KEY = "pilot.autoOpenMonitor";
 const SHOW_SCRIPT_OVERLAY_KEY = "pilot.showScriptOverlay";
-const AUTO_CHECK_UPDATES_KEY = "pilot.autoCheckUpdates";
-const IGNORED_UPDATE_VERSION_KEY = "pilot.ignoredUpdateVersion";
 const UPDATE_INFO_CACHE_KEY = "pilot.updateInfoCache";
 const ACTIVE_DEVICE_KEY = "pilot.activeDeviceId";
+
+const EMPTY_ACTIVE_RUNS: ActiveRunItem[] = [];
+const EMPTY_QUEUED_RUNS: QueuedRunItem[] = [];
 
 function resolveInitialUpdateInfo(): UpdateCheckPayload | null {
   try {
@@ -323,17 +326,12 @@ function resolveInitialTheme(): ThemePreference {
 function normalizeTab(raw: string | undefined): NavTab {
   switch (raw) {
     case "devices":
-      return "devices";
     case "automation":
-    case "tasks":
-    case "scripts":
-      return "automation";
     case "schedules":
-      return "schedules";
+    case "env":
     case "history":
-      return "history";
     case "settings":
-      return "settings";
+      return raw;
     default:
       return "dashboard";
   }
@@ -348,8 +346,7 @@ function parseLocationHash(): { tab: NavTab; subTab: string | null } {
     return { tab: "dashboard", subTab: null };
   }
   const parts = raw.split("/").filter(Boolean);
-  const rawTab = parts[0];
-  const tab = normalizeTab(rawTab);
+  const tab = normalizeTab(parts[0]);
   let sub: string | null = null;
   if (parts[1]) {
     try {
@@ -357,15 +354,6 @@ function parseLocationHash(): { tab: NavTab; subTab: string | null } {
     } catch {
       sub = parts[1];
     }
-  }
-  if (rawTab === "tasks" && sub === "schedules") {
-    return { tab: "schedules", subTab: null };
-  }
-  if (rawTab === "scripts" && (sub === "templates" || sub === "docs")) {
-    return { tab: "automation", subTab: "dev" };
-  }
-  if (rawTab === "settings" && sub === "system") {
-    return { tab: "settings", subTab: "general" };
   }
   return { tab, subTab: sub };
 }
@@ -404,6 +392,9 @@ function applyThemeToDom(pref: ThemePreference): "dark" | "light" {
 }
 
 export function AppStoreProvider({ children }: { children: ReactNode }) {
+  const { canFetchProtected } = useAuth();
+  const { appendLiveLog } = useLogsActions();
+
   const initialRoute = parseLocationHash();
   const [tab, setTabState] = useState<NavTab>(initialRoute.tab);
   const [subTab, setSubTab] = useState<string | null>(initialRoute.subTab);
@@ -418,12 +409,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [devicesLoading, setDevicesLoading] = useState(true);
   const [activeDeviceId, setActiveDeviceIdState] = useState<string>(resolveInitialActiveDevice);
   const [scheduleDraftSteps, setScheduleDraftSteps] = useState<ScheduleDraftHandoff | null>(null);
-  const [liveLogs, setLiveLogs] = useState<LogEvent[]>([]);
   const [activeInterventions, setActiveInterventions] = useState<HumanInterventionEvent[]>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const [authState, setAuthState] = useState<AuthState>(INITIAL_AUTH_STATE);
-  const authStateRef = useRef<AuthState>(INITIAL_AUTH_STATE);
-  const [authPromptOpen, setAuthPromptOpen] = useState(false);
   const [monitorOpen, setMonitorOpen] = useState(false);
   const [monitorRunId, setMonitorRunId] = useState<string | null>(null);
   const [autoOpenMonitor, setAutoOpenMonitorState] = useState<boolean>(() =>
@@ -432,16 +419,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [showScriptOverlay, setShowScriptOverlayState] = useState<boolean>(() =>
     resolveBoolPreference(SHOW_SCRIPT_OVERLAY_KEY, true),
   );
-  const [autoCheckUpdates, setAutoCheckUpdatesState] = useState<boolean>(() =>
-    resolveBoolPreference(AUTO_CHECK_UPDATES_KEY, true),
-  );
-  const [ignoredUpdateVersion, setIgnoredUpdateVersionState] = useState<string>(() => {
-    try {
-      return localStorage.getItem(IGNORED_UPDATE_VERSION_KEY) ?? "";
-    } catch {
-      return "";
-    }
-  });
+  const [autoCheckUpdates, setAutoCheckUpdatesState] = useState<boolean>(true);
+  const [ignoredUpdateVersion, setIgnoredUpdateVersionState] = useState<string>("");
+  const [consoleConfigLoaded, setConsoleConfigLoaded] = useState<boolean>(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckPayload | null>(resolveInitialUpdateInfo);
   const [updateChecking, setUpdateChecking] = useState(false);
   const [scriptUpdates, setScriptUpdates] = useState<Record<string, ScriptUpdateItem>>({});
@@ -532,7 +512,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   }, [activeDeviceId, devices]);
 
   const openScheduleWithSteps = useCallback(
-    (steps: string[], deviceIds?: string | string[]) => {
+    (
+      steps: string[],
+      deviceIds?: string | string[],
+      opts?: { targetType?: "device" | "headless" },
+    ) => {
       const normalized = Array.isArray(deviceIds)
         ? deviceIds.filter(Boolean)
         : deviceIds
@@ -542,6 +526,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         steps,
         deviceId: normalized?.[0],
         deviceIds: normalized,
+        targetType: opts?.targetType,
       });
       navigate("schedules");
     },
@@ -596,28 +581,36 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const setAutoCheckUpdates = useCallback((next: boolean) => {
-    setAutoCheckUpdatesState(next);
-    try {
-      localStorage.setItem(AUTO_CHECK_UPDATES_KEY, next ? "true" : "false");
-    } catch {
-      // ignore
-    }
-  }, []);
+  const setAutoCheckUpdates = useCallback(
+    (next: boolean) => {
+      let prev = true;
+      setAutoCheckUpdatesState((cur) => {
+        prev = cur;
+        return next;
+      });
+      void api.saveConfig({ console: { autoCheckUpdates: next } }).catch((err) => {
+        setAutoCheckUpdatesState(prev);
+        pushToast(translate("settings.saveFailed"), { tone: "danger", detail: String(err) });
+      });
+    },
+    [pushToast],
+  );
 
-  const setIgnoredUpdateVersion = useCallback((version: string) => {
-    const clean = version.trim();
-    setIgnoredUpdateVersionState(clean);
-    try {
-      if (clean) {
-        localStorage.setItem(IGNORED_UPDATE_VERSION_KEY, clean);
-      } else {
-        localStorage.removeItem(IGNORED_UPDATE_VERSION_KEY);
-      }
-    } catch {
-      // ignore
-    }
-  }, []);
+  const setIgnoredUpdateVersion = useCallback(
+    (version: string) => {
+      const clean = version.trim();
+      let prev = "";
+      setIgnoredUpdateVersionState((cur) => {
+        prev = cur;
+        return clean;
+      });
+      void api.saveConfig({ console: { ignoredUpdateVersion: clean } }).catch((err) => {
+        setIgnoredUpdateVersionState(prev);
+        pushToast(translate("settings.saveFailed"), { tone: "danger", detail: String(err) });
+      });
+    },
+    [pushToast],
+  );
 
   const checkForUpdates = useCallback(async (force = false) => {
     setUpdateChecking(true);
@@ -689,12 +682,13 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const openMonitor = useCallback((runId?: string) => {
-    if (runId) setMonitorRunId(runId);
+    setMonitorRunId(runId ?? null);
     setMonitorOpen(true);
   }, []);
 
   const closeMonitor = useCallback(() => {
     setMonitorOpen(false);
+    setMonitorRunId(null);
   }, []);
 
   const notifyRunStarted = useCallback(
@@ -702,7 +696,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       title: string,
       runId?: string,
       detail?: string,
-      opts?: { status?: "running" | "queued"; queuePosition?: number },
+      opts?: {
+        status?: "running" | "queued";
+        queuePosition?: number;
+        targetType?: "device" | "headless";
+      },
     ) => {
       if (opts?.status === "queued") {
         const posText = opts.queuePosition
@@ -722,11 +720,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         openMonitor(runId);
         return;
       }
+      const isHeadless = opts?.targetType === "headless";
       pushToast(title, {
         tone: "success",
         detail,
         action: {
-          label: translate("store.viewScreen"),
+          label: translate(isHeadless ? "store.viewLogs" : "store.viewScreen"),
           onClick: () => openMonitor(runId),
         },
       });
@@ -745,25 +744,54 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     return () => mq.removeEventListener?.("change", onChange);
   }, [theme]);
 
-  const isLockedOut =
-    authState.needsSetup ||
-    (authState.authRequired && authState.hasAdmin && !authState.authenticated);
-  const canFetchProtected = authState.loaded && !isLockedOut;
-
   useEffect(() => {
     if (!canFetchProtected) return;
     void refreshDevices();
+    let cancelled = false;
+    void api
+      .getConfig()
+      .then((cfg) => {
+        if (cancelled) return;
+        if (typeof cfg?.console?.autoCheckUpdates === "boolean") {
+          setAutoCheckUpdatesState(cfg.console.autoCheckUpdates);
+        }
+        if (typeof cfg?.console?.ignoredUpdateVersion === "string") {
+          setIgnoredUpdateVersionState(cfg.console.ignoredUpdateVersion);
+        }
+      })
+      .catch(() => {
+        // 忽略未提供 /api/config 或短暂网络异常
+      })
+      .finally(() => {
+        if (!cancelled) setConsoleConfigLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [canFetchProtected, refreshDevices]);
 
   useEffect(() => {
-    if (!canFetchProtected || !autoCheckUpdates || autoUpdateCheckedRef.current) return;
+    if (
+      !canFetchProtected ||
+      !consoleConfigLoaded ||
+      !autoCheckUpdates ||
+      autoUpdateCheckedRef.current
+    ) {
+      return;
+    }
     const timer = window.setTimeout(() => {
       autoUpdateCheckedRef.current = true;
       void checkForUpdates(false);
       void checkScriptUpdates(false);
     }, 2500);
     return () => window.clearTimeout(timer);
-  }, [canFetchProtected, autoCheckUpdates, checkForUpdates, checkScriptUpdates]);
+  }, [
+    canFetchProtected,
+    consoleConfigLoaded,
+    autoCheckUpdates,
+    checkForUpdates,
+    checkScriptUpdates,
+  ]);
 
   const lastRunSignatureRef = useRef<string>("");
   const sseRefreshTimerRef = useRef<number | null>(null);
@@ -781,7 +809,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       });
       setActiveInterventions(next.activeInterventions ?? []);
       setStatusError(null);
-      // 运行中或排队中的任务集合发生变化时同步刷新设备租约列表，避免设备卡片滞后
       const nextSignature = [
         ...next.activeRuns.map((r) => `a:${r.deviceId}:${r.runId}`),
         ...(next.queuedRuns ?? []).map((r) => `q:${r.deviceId}:${r.runId}:${r.queuePosition}`),
@@ -790,15 +817,23 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         void refreshDevices();
       }
       lastRunSignatureRef.current = nextSignature;
-      // 服务端已能返回该实例（运行中或排队中）时，乐观 pending 即可交棒给真实状态
       setPendingRunKeys((prev) => {
         if (prev.size === 0) return prev;
         const keys = new Set(prev);
+        const deleteForRun = (run: {
+          scriptId?: string;
+          entryId?: string;
+          deviceId: string;
+          targetType?: "device" | "headless";
+        }) => {
+          const targetKey = resolveRunTargetKey(run);
+          keys.delete(`${run.scriptId ?? ""}\u0000${run.entryId ?? ""}\u0000${targetKey}`);
+        };
         for (const run of next.activeRuns) {
-          keys.delete(`${run.scriptId ?? ""}\u0000${run.entryId ?? ""}\u0000${run.deviceId}`);
+          deleteForRun(run);
         }
         for (const run of next.queuedRuns ?? []) {
-          keys.delete(`${run.scriptId ?? ""}\u0000${run.entryId ?? ""}\u0000${run.deviceId}`);
+          deleteForRun(run);
         }
         return keys.size === prev.size ? prev : keys;
       });
@@ -839,93 +874,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [refreshStatus],
   );
 
-  const refreshAuthState = useCallback(async () => {
-    try {
-      const res = await api.getAuthState();
-      const isValidShape = res && typeof res.authRequired === "boolean";
-      const next: AuthState = isValidShape
-        ? { ...res, loaded: true }
-        : { ...INITIAL_AUTH_STATE, loaded: true };
-      authStateRef.current = next;
-      setAuthState(next);
-      if (next.authenticated || next.hasAdmin || next.needsSetup) {
-        setAuthPromptOpen(false);
-      }
-    } catch {
-      // 兼容旧后端或未 mock /api/auth/state 的测试环境
-      const next: AuthState = { ...INITIAL_AUTH_STATE, loaded: true };
-      authStateRef.current = next;
-      setAuthState(next);
-    }
-  }, []);
-
-  useEffect(() => {
-    void refreshAuthState();
-  }, [refreshAuthState]);
-
-  const hasActiveRuns =
-    (status?.activeRuns.length ?? 0) > 0 || (status?.queuedRuns?.length ?? 0) > 0;
-  useEffect(() => {
-    if (!canFetchProtected) return;
-    const isPageHidden = () => typeof document !== "undefined" && document.hidden;
-    if (!isPageHidden()) {
-      void refreshStatus();
-    }
-    const timer = window.setInterval(
-      () => {
-        if (!isPageHidden()) {
-          void refreshStatus();
-        }
-      },
-      hasActiveRuns ? 2000 : 5000,
-    );
-    const onVisibilityChange = () => {
-      if (!isPageHidden()) {
-        void refreshStatus();
-      }
-    };
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", onVisibilityChange);
-    }
-    return () => {
-      window.clearInterval(timer);
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", onVisibilityChange);
-      }
-    };
-  }, [refreshStatus, hasActiveRuns, canFetchProtected]);
-
-  useEffect(() => {
-    const onUnauth = () => {
-      const cur = authStateRef.current;
-      if (!cur.loaded) {
-        return;
-      }
-      if (cur.hasAdmin || cur.needsSetup) {
-        setAuthPromptOpen(false);
-        setAuthState((prev) => {
-          const next = { ...prev, authenticated: false };
-          authStateRef.current = next;
-          return next;
-        });
-        return;
-      }
-      setAuthPromptOpen(true);
-    };
-    window.addEventListener("pilot:unauthorized", onUnauth);
-    return () => window.removeEventListener("pilot:unauthorized", onUnauth);
-  }, []);
-
-  const onSseLog = useCallback((evt: LogEvent) => {
-    setLiveLogs((prev) => [...prev.slice(-199), evt]);
-  }, []);
-
   const onSseDeviceAction = useCallback((evt: DeviceActionEvent) => {
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(
-        new CustomEvent<DeviceActionEvent>("pilot:device-action", { detail: evt }),
-      );
-    }
+    emitDeviceAction(evt);
   }, []);
 
   const onSseHumanIntervention = useCallback(
@@ -935,20 +885,25 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         return evt.status === "waiting" ? [...rest, evt] : rest;
       });
       if (evt.status === "waiting") {
+        const isHeadlessIntervention = !evt.deviceId || evt.deviceId === HEADLESS_TARGET_ID;
         pushToast(`${evt.title || translate("store.needIntervention")}`, {
           tone: "warn",
           detail: evt.message,
           action: {
             label: translate("store.goHandle"),
             onClick: () => {
-              setActiveDeviceId(evt.deviceId);
-              navigate("devices", evt.deviceId);
+              if (isHeadlessIntervention) {
+                openMonitor(evt.runId);
+              } else {
+                setActiveDeviceId(evt.deviceId);
+                navigate("devices", evt.deviceId);
+              }
             },
           },
         });
       }
     },
-    [navigate, pushToast, setActiveDeviceId],
+    [navigate, openMonitor, pushToast, setActiveDeviceId],
   );
 
   const onSseRunUpdated = useCallback(() => {
@@ -971,107 +926,171 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const sseConnected = useSseLogStream({
     enabled: typeof EventSource !== "undefined" && canFetchProtected,
-    onLog: onSseLog,
+    onLog: appendLiveLog,
     onRunUpdated: onSseRunUpdated,
     onDeviceAction: onSseDeviceAction,
     onHumanIntervention: onSseHumanIntervention,
   });
 
-  const logout = useCallback(async () => {
-    try {
-      await api.logout();
-    } catch {
-      // ignore network error and force refresh
+  const hasActiveRuns =
+    (status?.activeRuns.length ?? 0) > 0 || (status?.queuedRuns?.length ?? 0) > 0;
+
+  // SSE 建连期间依赖服务端事件推送驱动即时刷新，大幅降低兜底轮询频率；断连时回退为高频轮询。
+  const pollIntervalMs = sseConnected
+    ? hasActiveRuns
+      ? 10_000
+      : 30_000
+    : hasActiveRuns
+      ? 2_000
+      : 5_000;
+
+  useEffect(() => {
+    if (!canFetchProtected) return;
+    const isPageHidden = () => typeof document !== "undefined" && document.hidden;
+    if (!isPageHidden()) {
+      void refreshStatus();
     }
-    await refreshAuthState();
-    pushToast(translate("store.loggedOut"), { tone: "info" });
-  }, [refreshAuthState, pushToast]);
+    const timer = window.setInterval(() => {
+      if (!isPageHidden()) {
+        void refreshStatus();
+      }
+    }, pollIntervalMs);
+    const onVisibilityChange = () => {
+      if (!isPageHidden()) {
+        void refreshStatus();
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+    return () => {
+      window.clearInterval(timer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+    };
+  }, [refreshStatus, pollIntervalMs, canFetchProtected]);
 
-  const saveAuthToken = useCallback(
-    async (token: string) => {
-      setStoredToken(token);
-      setAuthPromptOpen(false);
-      await Promise.all([refreshAuthState(), refreshStatus(), refreshDevices()]);
-      pushToast(
-        getStoredToken() ? translate("store.tokenUpdated") : translate("store.tokenCleared"),
-        { tone: "success" },
-      );
-    },
-    [refreshAuthState, refreshDevices, refreshStatus, pushToast],
+  const activeRuns = status?.activeRuns ?? EMPTY_ACTIVE_RUNS;
+  const queuedRuns = status?.queuedRuns ?? EMPTY_QUEUED_RUNS;
+  const hasVisibleUpdate = Boolean(
+    updateInfo?.hasUpdate &&
+      updateInfo.latestVersion &&
+      updateInfo.latestVersion !== ignoredUpdateVersion,
   );
 
-  return (
-    <AppStoreContext.Provider
-      value={{
-        tab,
-        subTab,
-        setTab,
-        navigate,
-        registerBeforeNavigate,
-        theme,
-        resolvedTheme,
-        setTheme,
-        status,
-        statusError,
-        activeRuns: status?.activeRuns ?? [],
-        queuedRuns: status?.queuedRuns ?? [],
-        activeInterventions,
-        isRunPending,
-        markRunsPending,
-        clearRunsPending,
-        stopScopeRuns,
-        sseConnected,
-        liveLogs,
-        clearLiveLogs: () => setLiveLogs([]),
-        refreshStatus,
-        devices,
-        devicesLoading,
-        refreshDevices,
-        activeDeviceId,
-        setActiveDeviceId,
-        resolveTargetDeviceId,
-        scheduleDraftSteps,
-        openScheduleWithSteps,
-        clearScheduleDraftSteps,
-        toasts,
-        pushToast,
-        dismissToast,
-        notifyRunStarted,
-        authState,
-        refreshAuthState,
-        logout,
-        authPromptOpen,
-        setAuthPromptOpen,
-        saveAuthToken,
-        monitorOpen,
-        monitorRunId,
-        openMonitor,
-        closeMonitor,
-        autoOpenMonitor,
-        setAutoOpenMonitor,
-        showScriptOverlay,
-        setShowScriptOverlay,
-        autoCheckUpdates,
-        setAutoCheckUpdates,
-        ignoredUpdateVersion,
-        setIgnoredUpdateVersion,
-        updateInfo,
-        updateChecking,
-        hasVisibleUpdate: Boolean(
-          updateInfo?.hasUpdate &&
-            updateInfo.latestVersion &&
-            updateInfo.latestVersion !== ignoredUpdateVersion,
-        ),
-        checkForUpdates,
-        scriptUpdates,
-        scriptUpdateChecking,
-        checkScriptUpdates,
-        clearScriptUpdate,
-      }}
-    >
-      {children}
-    </AppStoreContext.Provider>
+  const contextValue = useMemo<AppStoreValue>(
+    () => ({
+      tab,
+      subTab,
+      setTab,
+      navigate,
+      registerBeforeNavigate,
+      theme,
+      resolvedTheme,
+      setTheme,
+      status,
+      statusError,
+      activeRuns,
+      queuedRuns,
+      activeInterventions,
+      isRunPending,
+      markRunsPending,
+      clearRunsPending,
+      stopScopeRuns,
+      sseConnected,
+      refreshStatus,
+      devices,
+      devicesLoading,
+      refreshDevices,
+      activeDeviceId,
+      setActiveDeviceId,
+      resolveTargetDeviceId,
+      scheduleDraftSteps,
+      openScheduleWithSteps,
+      clearScheduleDraftSteps,
+      toasts,
+      pushToast,
+      dismissToast,
+      notifyRunStarted,
+      monitorOpen,
+      monitorRunId,
+      openMonitor,
+      closeMonitor,
+      autoOpenMonitor,
+      setAutoOpenMonitor,
+      showScriptOverlay,
+      setShowScriptOverlay,
+      autoCheckUpdates,
+      setAutoCheckUpdates,
+      ignoredUpdateVersion,
+      setIgnoredUpdateVersion,
+      updateInfo,
+      updateChecking,
+      hasVisibleUpdate,
+      checkForUpdates,
+      scriptUpdates,
+      scriptUpdateChecking,
+      checkScriptUpdates,
+      clearScriptUpdate,
+    }),
+    [
+      tab,
+      subTab,
+      setTab,
+      navigate,
+      registerBeforeNavigate,
+      theme,
+      resolvedTheme,
+      setTheme,
+      status,
+      statusError,
+      activeRuns,
+      queuedRuns,
+      activeInterventions,
+      isRunPending,
+      markRunsPending,
+      clearRunsPending,
+      stopScopeRuns,
+      sseConnected,
+      refreshStatus,
+      devices,
+      devicesLoading,
+      refreshDevices,
+      activeDeviceId,
+      setActiveDeviceId,
+      resolveTargetDeviceId,
+      scheduleDraftSteps,
+      openScheduleWithSteps,
+      clearScheduleDraftSteps,
+      toasts,
+      pushToast,
+      dismissToast,
+      notifyRunStarted,
+      monitorOpen,
+      monitorRunId,
+      openMonitor,
+      closeMonitor,
+      autoOpenMonitor,
+      setAutoOpenMonitor,
+      showScriptOverlay,
+      setShowScriptOverlay,
+      autoCheckUpdates,
+      setAutoCheckUpdates,
+      ignoredUpdateVersion,
+      setIgnoredUpdateVersion,
+      updateInfo,
+      updateChecking,
+      hasVisibleUpdate,
+      checkForUpdates,
+      scriptUpdates,
+      scriptUpdateChecking,
+      checkScriptUpdates,
+      clearScriptUpdate,
+    ],
   );
+
+  return <AppStoreContext.Provider value={contextValue}>{children}</AppStoreContext.Provider>;
 }
 
 export function useAppStore(): AppStoreValue {

@@ -19,6 +19,21 @@ class MockEventSource {
   close() {}
 }
 
+function openAuthStateResponse(): Response {
+  return new Response(
+    JSON.stringify({
+      authRequired: false,
+      authDisabled: false,
+      hasAdmin: false,
+      hasTokens: false,
+      needsSetup: false,
+      authenticated: true,
+      username: null,
+    }),
+    { status: 200 },
+  );
+}
+
 describe("@pilot/web console app", () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -158,6 +173,7 @@ describe("@pilot/web console app", () => {
               maxCallsPerSecond: 120,
               maxCallsTotal: 5000,
               maxLogEntries: 5000,
+              httpMaxTimeoutMs: 60_000,
             },
           }),
           { status: 200 },
@@ -168,8 +184,22 @@ describe("@pilot/web console app", () => {
           status: 200,
         });
       }
+      if (url.startsWith("/api/auth/state")) {
+        return new Response(
+          JSON.stringify({
+            authRequired: true,
+            authDisabled: false,
+            hasAdmin: true,
+            hasTokens: false,
+            needsSetup: false,
+            authenticated: true,
+            username: "admin",
+          }),
+          { status: 200 },
+        );
+      }
       if (url.startsWith("/api/auth/tokens")) {
-        return new Response(JSON.stringify({ authRequired: false, items: [] }), { status: 200 });
+        return new Response(JSON.stringify({ authRequired: true, items: [] }), { status: 200 });
       }
       return new Response(JSON.stringify({ items: [] }), { status: 200 });
     });
@@ -185,7 +215,7 @@ describe("@pilot/web console app", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders dashboard KPIs, navigates across 6 workspaces & sub-tabs, toggles theme, and handles 401 token prompt", async () => {
+  it("renders dashboard KPIs, navigates across 6 workspaces & sub-tabs, toggles theme, and returns to login on 401", async () => {
     await act(async () => {
       root.render(<App />);
     });
@@ -290,8 +320,8 @@ describe("@pilot/web console app", () => {
       castingSubTab?.click();
       await new Promise((r) => setTimeout(r, 20));
     });
-    expect(container.textContent).toContain("投屏连接及执行任务前自动解锁 iPhone");
-    expect(container.textContent).toContain("任务执行结束后自动锁屏息屏");
+    expect(container.textContent).toContain("自动解锁");
+    expect(container.textContent).toContain("结束后自动锁屏");
     expect(container.textContent).toContain("Swipt App");
 
     const recognitionSubTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
@@ -340,11 +370,11 @@ describe("@pilot/web console app", () => {
     });
     expect(document.documentElement.dataset.theme).not.toBe(prevTheme);
 
-    // 401 event opens token modal
+    // 401 event returns to admin login screen
     await act(async () => {
       window.dispatchEvent(new CustomEvent("pilot:unauthorized"));
     });
-    expect(container.textContent).toContain("需要 API 访问令牌");
+    expect(container.textContent).toContain("登录 Pilotlight 控制台");
   });
 
   it("toggles visible theme on the very first click when theme preference is system and OS prefers dark", async () => {
@@ -401,6 +431,9 @@ describe("@pilot/web console app", () => {
     let activeNow = true;
     const customFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/auth/state")) {
+        return openAuthStateResponse();
+      }
       if (url.startsWith("/api/status")) {
         return new Response(
           JSON.stringify({
@@ -475,7 +508,13 @@ describe("@pilot/web console app", () => {
                     maxSteps: {
                       type: "integer",
                       title: "最大步数",
+                      placeholder: "5",
                       default: 5,
+                    },
+                    keyword: {
+                      type: "string",
+                      title: "关键词",
+                      placeholder: "例如：签到",
                     },
                     dryRun: {
                       type: "boolean",
@@ -702,6 +741,8 @@ describe("@pilot/web console app", () => {
     expect(container.textContent).toContain("配置参数并运行");
     expect(container.textContent).toContain("最大步数");
     expect(container.textContent).toContain("仅演练");
+    expect(container.querySelector('input[type="number"]')?.getAttribute("placeholder")).toBe("5");
+    expect(container.querySelector('input[placeholder="例如：签到"]')).toBeTruthy();
     expect(container.textContent).toContain("执行目标设备（可多选");
     expect(container.textContent).toContain("仅保存参数");
 
@@ -770,6 +811,9 @@ describe("@pilot/web console app", () => {
 
     const customFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/auth/state")) {
+        return openAuthStateResponse();
+      }
       if (url.includes("/swipt/state")) {
         return new Response(
           JSON.stringify({
@@ -982,7 +1026,12 @@ describe("@pilot/web console app", () => {
               port: 8765,
             },
             patrol: { enabled: true },
-            scriptGateway: { maxCallsPerSecond: 120, maxCallsTotal: 5000, maxLogEntries: 5000 },
+            scriptGateway: {
+              maxCallsPerSecond: 120,
+              maxCallsTotal: 5000,
+              maxLogEntries: 5000,
+              httpMaxTimeoutMs: 60_000,
+            },
           }),
           { status: 200 },
         );
@@ -1201,5 +1250,544 @@ describe("@pilot/web console app", () => {
       touchToggle?.click();
     });
     expect(dockDialog?.textContent).toContain("防误触");
+  });
+
+  it("shows confirmation dialog before installing or reinstalling a dev template", async () => {
+    let installed = false;
+    const installCalls: string[] = [];
+
+    const customFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/auth/state")) {
+        return openAuthStateResponse();
+      }
+      if (url.startsWith("/api/status")) {
+        return new Response(
+          JSON.stringify({
+            version: "0.1.0",
+            node: "v24.21.0",
+            dbPath: ":memory:",
+            sseSubscribers: 1,
+            activeRuns: [],
+            devices: { persistedCount: 0, activeLeases: 0 },
+            scripts: { count: installed ? 1 : 0 },
+            assets: { dir: "/assets", allValid: true },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/scripts/templates/install" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body ?? "{}")) as { templateId?: string };
+        if (body.templateId) installCalls.push(body.templateId);
+        installed = true;
+        return new Response(
+          JSON.stringify({
+            item: {
+              scriptId: "hello-device",
+              name: "Hello Device",
+              version: "1.0.0",
+              runtime: "L2-subprocess",
+              sourceCode: "",
+              manifest: {
+                scriptId: "hello-device",
+                name: "Hello Device",
+                version: "1.0.0",
+                entry: "index.ts",
+                permissions: ["device.read"],
+              },
+              enabled: true,
+              createdAt: 1,
+              updatedAt: 1,
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/scripts/templates")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "hello-device",
+                manifest: {
+                  id: "hello-device",
+                  name: "Hello Device",
+                  version: "1.0.0",
+                  permissions: ["device.read"],
+                },
+                entrySource: "",
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/scripts") {
+        return new Response(
+          JSON.stringify({
+            items: installed
+              ? [
+                  {
+                    scriptId: "hello-device",
+                    name: "Hello Device",
+                    version: "1.0.0",
+                    runtime: "L2-subprocess",
+                    sourceCode: "",
+                    manifest: {
+                      scriptId: "hello-device",
+                      name: "Hello Device",
+                      version: "1.0.0",
+                      entry: "index.ts",
+                      permissions: ["device.read"],
+                    },
+                    enabled: true,
+                    createdAt: 1,
+                    updatedAt: 1,
+                  },
+                ]
+              : [],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/config")) {
+        return new Response(
+          JSON.stringify({
+            version: 4,
+            ocr: {
+              mode: "device",
+              provider: "native",
+              platform: { android: "inherit", ios: "inherit" },
+              jpegQuality: 80,
+              api: {
+                url: "",
+                headers: {},
+                timeoutMs: 8000,
+                coordSpace: "auto",
+                maxResponseBytes: 16777216,
+                hasApiKey: false,
+                hasAppCode: false,
+                hasSecretKey: false,
+              },
+            },
+            scrcpy: {
+              mode: "on_demand",
+              preconnectLeadSeconds: 180,
+              releaseIdleSeconds: 600,
+              policyIntervalSeconds: 2,
+              idleReleaseDelaySeconds: 60,
+              manualHoldTtlSeconds: 600,
+              deviceLeaseCountsAsHold: true,
+              maxSize: 960,
+              maxFps: 24,
+              videoBitRate: 2_000_000,
+              iFrameInterval: 4,
+              clipboardSync: true,
+              turnScreenOffOnConnect: true,
+              powerOffOnClose: true,
+              autoUnlock: true,
+              screenGuard: true,
+              screenGuardInterval: 5,
+              screenGuardHold: 30,
+            },
+            iosCast: { mode: "poll", autoUnlock: true, autoLockAfterRun: true },
+            console: { host: "127.0.0.1", port: 8765 },
+            patrol: { enabled: true },
+            scriptGateway: {
+              maxCallsPerSecond: 120,
+              maxCallsTotal: 5000,
+              maxLogEntries: 5000,
+              httpMaxTimeoutMs: 60_000,
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/assets")) {
+        return new Response(JSON.stringify({ assetsDir: "/assets", allValid: true, items: [] }), {
+          status: 200,
+        });
+      }
+      if (url.startsWith("/api/auth/tokens")) {
+        return new Response(JSON.stringify({ authRequired: false, items: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    });
+    globalThis.fetch = customFetch as unknown as typeof fetch;
+
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    // 进入脚本中心 -> 开发工具
+    const scriptsBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
+    ).find((b) => b.textContent?.includes("脚本中心"));
+    await act(async () => {
+      scriptsBtn?.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    const devTabBtn = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
+      b.textContent?.includes("开发工具"),
+    ) as HTMLButtonElement | undefined;
+    await act(async () => {
+      devTabBtn?.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    // 首次点击「安装模板」应弹出二次确认弹窗，未确认前不发起安装请求
+    const installBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("安装模板"),
+    );
+    expect(installBtn).toBeDefined();
+    await act(async () => {
+      installBtn?.click();
+    });
+    expect(installCalls).toHaveLength(0);
+    expect(container.textContent).toContain("确认安装示例模板？");
+    expect(container.textContent).toContain("device.read");
+
+    // 点击「确认安装」后才真正调用接口
+    const confirmBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "确认安装",
+    );
+    expect(confirmBtn).toBeDefined();
+    await act(async () => {
+      confirmBtn?.click();
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    expect(installCalls).toEqual(["hello-device"]);
+
+    // 切回开发工具后，已安装的模板显示「已安装」与「重新安装」，点击弹出覆盖确认弹窗
+    const devTabBtn2 = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
+      b.textContent?.includes("开发工具"),
+    ) as HTMLButtonElement | undefined;
+    await act(async () => {
+      devTabBtn2?.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(container.textContent).toContain("已安装");
+    const reinstallBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("重新安装"),
+    );
+    expect(reinstallBtn).toBeDefined();
+    await act(async () => {
+      reinstallBtn?.click();
+    });
+    expect(installCalls).toHaveLength(1);
+    expect(container.textContent).toContain("确认覆盖安装示例模板？");
+  });
+
+  it("0 设备环境下编写新脚本默认启用 Headless 模式并支持切换设备/无设备模板", async () => {
+    const customFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/auth/state")) {
+        return openAuthStateResponse();
+      }
+      if (url.startsWith("/api/status")) {
+        return new Response(
+          JSON.stringify({
+            version: "0.3.0",
+            node: "v24.21.0",
+            dbPath: ":memory:",
+            sseSubscribers: 1,
+            activeRuns: [],
+            queuedRuns: [],
+            devices: { persistedCount: 0, activeLeases: 0 },
+            scripts: { count: 0 },
+            headless: { activeCount: 0, queuedCount: 0, maxConcurrency: 4 },
+            assets: { dir: "/assets", allValid: true },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/devices")) {
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }
+      if (url.startsWith("/api/scripts")) {
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }
+      if (url.startsWith("/api/runs")) {
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }
+      if (url.startsWith("/api/schedules")) {
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    });
+    globalThis.fetch = customFetch as unknown as typeof fetch;
+
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    // 进入脚本中心
+    const scriptsBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
+    ).find((b) => b.textContent?.includes("脚本中心"));
+    await act(async () => {
+      scriptsBtn?.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    // 0 设备时目标设备提示应明确说明 Headless 脚本可直接运行
+    expect(container.textContent).toContain("暂无已登记设备（Headless 脚本可直接运行）");
+
+    // 打开「编写新脚本」弹窗
+    const newScriptBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("编写新脚本"),
+    );
+    expect(newScriptBtn).toBeDefined();
+    await act(async () => {
+      newScriptBtn?.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    // 默认应为 Headless 模式：无「分屏联调」按钮，「保存并试运行」可用
+    expect(container.textContent).toContain("Headless");
+    expect(
+      Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("分屏联调"),
+      ),
+    ).toBeUndefined();
+    const dryRunBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("保存并演练"),
+    ) as HTMLButtonElement | undefined;
+    expect(dryRunBtn).toBeDefined();
+    expect(dryRunBtn?.disabled).toBe(false);
+
+    // 切换到「基础信息与权限」标签页：隐藏 Android 包名 / iOS Bundle ID，显示无设备推荐权限与仅设备标记
+    const metaTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
+      b.textContent?.includes("基础信息与权限"),
+    ) as HTMLButtonElement | undefined;
+    await act(async () => {
+      metaTab?.click();
+    });
+    expect(container.textContent).not.toContain("Android 包名");
+    expect(container.textContent).not.toContain("iOS Bundle ID");
+    expect(container.textContent).toContain("Headless 协议");
+    expect(container.textContent).toContain("仅 Device");
+
+    // 切换为「设备脚本」模式：恢复「分屏联调」按钮与 Android 包名字段，0 设备下「保存并试运行」变为禁用
+    const deviceModeBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Device",
+    );
+    expect(deviceModeBtn).toBeDefined();
+    await act(async () => {
+      deviceModeBtn?.click();
+    });
+    expect(container.textContent).toContain("Android 包名");
+    expect(
+      Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("分屏联调"),
+      ),
+    ).toBeDefined();
+    const dryRunBtnAfter = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("保存并演练"),
+    ) as HTMLButtonElement | undefined;
+    expect(dryRunBtnAfter?.disabled).toBe(true);
+  });
+
+  it("0 设备环境下 Headless 脚本支持自动巡检展示、立即巡检、批量执行与查看日志提示", async () => {
+    const patrolBodies: unknown[] = [];
+    const runBodies: unknown[] = [];
+    const customFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = init?.method ?? "GET";
+      if (url.startsWith("/api/auth/state")) {
+        return openAuthStateResponse();
+      }
+      if (url.startsWith("/api/status")) {
+        return new Response(
+          JSON.stringify({
+            version: "0.3.0",
+            node: "v24.21.0",
+            dbPath: ":memory:",
+            sseSubscribers: 1,
+            activeRuns: [],
+            queuedRuns: [],
+            devices: { persistedCount: 0, activeLeases: 0 },
+            scripts: { count: 1 },
+            headless: { activeCount: 0, queuedCount: 0, maxConcurrency: 4 },
+            assets: { dir: "/assets", allValid: true },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/devices")) {
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }
+      if (url === "/api/scripts" && method === "GET") {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                scriptId: "headless.monitor",
+                name: "接口监控告警",
+                version: "1.0.0",
+                sourceCode: "",
+                manifest: {
+                  id: "headless.monitor",
+                  name: "接口监控告警",
+                  version: "1.0.0",
+                  entry: "index.ts",
+                  permissions: ["http.outbound", "kv.rw"],
+                },
+                platforms: ["headless"],
+                triggerMode: "cooldown",
+                enabled: true,
+                createdAt: 1,
+                updatedAt: 1,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/runs/patrol" && method === "POST") {
+        patrolBodies.push(JSON.parse(String(init?.body ?? "{}")));
+        return new Response(
+          JSON.stringify({
+            item: { runId: "run_patrol_headless_1", status: "running", targetType: "headless" },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/runs/start" && method === "POST") {
+        runBodies.push(JSON.parse(String(init?.body ?? "{}")));
+        return new Response(
+          JSON.stringify({
+            item: { runId: "run_batch_headless_1", status: "running", targetType: "headless" },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/runs")) {
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }
+      if (url.startsWith("/api/schedules")) {
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    });
+    globalThis.fetch = customFetch as unknown as typeof fetch;
+
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    // 进入脚本中心
+    const scriptsBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
+    ).find((b) => b.textContent?.includes("脚本中心"));
+    await act(async () => {
+      scriptsBtn?.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    // 纯 Headless 冷却脚本应展示「自动巡检：Headless」而非「未启用自动巡检」
+    expect(container.textContent).toContain("自动巡检：Headless");
+    expect(container.textContent).not.toContain("未启用自动巡检");
+
+    // 点击顶部「立即巡检」应发起 targetType: "headless" 请求，且 Toast 按钮为「查看日志」而非「查看画面」
+    const patrolBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("立即巡检"),
+    );
+    expect(patrolBtn).toBeDefined();
+    await act(async () => {
+      patrolBtn?.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(patrolBodies).toEqual([{ targetType: "headless" }]);
+    expect(container.textContent).toContain("查看日志");
+    expect(container.textContent).not.toContain("查看画面");
+
+    // 勾选脚本并通过批量栏「立即执行」应发起 targetType: "headless" 批量队列
+    const selectCheckbox = container.querySelector<HTMLInputElement>(
+      'input[type="checkbox"][aria-label*="接口监控告警"]',
+    );
+    expect(selectCheckbox).not.toBeNull();
+    await act(async () => {
+      selectCheckbox?.click();
+    });
+    const batchRunBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("立即批量执行"),
+    ) as HTMLButtonElement | undefined;
+    expect(batchRunBtn).toBeDefined();
+    expect(batchRunBtn?.disabled).toBe(false);
+    await act(async () => {
+      batchRunBtn?.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(runBodies).toHaveLength(1);
+    expect(runBodies[0]).toMatchObject({
+      targetType: "headless",
+      steps: [{ activityId: "script:headless.monitor" }],
+    });
+  });
+
+  it("fails closed when /api/auth/state is unreachable and recovers on retry", async () => {
+    let authAvailable = false;
+    let protectedCalls = 0;
+    const customFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/auth/state")) {
+        if (!authAvailable) {
+          return new Response(JSON.stringify({ error: "service unavailable" }), { status: 503 });
+        }
+        return openAuthStateResponse();
+      }
+      protectedCalls += 1;
+      if (url.startsWith("/api/status")) {
+        return new Response(
+          JSON.stringify({
+            version: "0.3.0",
+            node: "v24.21.0",
+            dbPath: ":memory:",
+            sseSubscribers: 1,
+            activeRuns: [],
+            devices: { persistedCount: 0, activeLeases: 0 },
+            scripts: { count: 0 },
+            assets: { dir: "/assets", allValid: true },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    });
+    globalThis.fetch = customFetch as unknown as typeof fetch;
+
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    expect(container.textContent).toContain("无法验证控制台鉴权状态");
+    expect(container.textContent).not.toContain("已安装脚本");
+    expect(protectedCalls).toBe(0);
+
+    authAvailable = true;
+    const retryBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("重新检查"),
+    );
+    expect(retryBtn).toBeDefined();
+    await act(async () => {
+      retryBtn?.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    expect(container.textContent).toContain("已安装脚本");
+    expect(protectedCalls).toBeGreaterThan(0);
   });
 });

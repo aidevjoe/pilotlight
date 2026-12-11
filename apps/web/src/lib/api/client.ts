@@ -27,6 +27,8 @@ import type {
   DeviceScreenStatePayload,
   DeviceTemplateMatchPayload,
   EnsureOcrPayload,
+  EnvVarItem,
+  EnvVarStatus,
   FleetDeviceItem,
   HumanInterventionEvent,
   IosSwiptStatePayload,
@@ -43,29 +45,6 @@ import type {
   WebhookItem,
 } from "./types.js";
 
-const TOKEN_STORAGE_KEY = "pilot.token";
-
-export function getStoredToken(): string {
-  try {
-    return localStorage.getItem(TOKEN_STORAGE_KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
-
-export function setStoredToken(token: string): void {
-  try {
-    const clean = token.trim();
-    if (clean) {
-      localStorage.setItem(TOKEN_STORAGE_KEY, clean);
-    } else {
-      localStorage.removeItem(TOKEN_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
@@ -79,10 +58,6 @@ export class ApiError extends Error {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
-  const token = getStoredToken();
-  if (token && !headers.has("Authorization")) {
-    headers.set("Authorization", `Bearer ${token}`);
-  }
   if (init?.body && typeof init.body === "string" && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
@@ -134,7 +109,7 @@ export interface ScriptTargetAppItem {
   iosBundleId?: string;
 }
 
-export type ScriptPlatformItem = "android" | "ios";
+export type ScriptPlatformItem = "android" | "ios" | "headless";
 
 export interface ScriptTaskKindItem {
   id: string;
@@ -152,6 +127,7 @@ export interface ScriptEntryItem {
   platforms?: ScriptPlatformItem[];
   taskKinds?: ScriptTaskKindItem[];
   params?: ScriptParamsSchema;
+  savedParams?: Record<string, unknown>;
   enabled: boolean;
 }
 
@@ -167,6 +143,7 @@ export interface ScriptListItem extends ScriptRecord {
   targetDevices?: string[];
   taskKinds?: ScriptTaskKindItem[];
   params?: ScriptParamsSchema;
+  savedParams?: Record<string, unknown>;
   entries?: ScriptEntryItem[];
   permissions?: string[];
   versions?: Array<{
@@ -236,7 +213,6 @@ export interface NotificationRuleItem {
 export interface AuthTokenItem {
   tokenId: string;
   name: string;
-  role: "admin" | "operator" | "viewer";
   enabled: boolean;
   createdAt: number;
   lastUsedAt?: number;
@@ -246,13 +222,21 @@ export interface SchedulePreviewItem {
   windowId: string;
   label: string;
   enabled: boolean;
+  scheduleType?: "window" | "interval" | "cron";
+  targetType?: "device" | "headless";
   time: string;
   times?: string[];
+  daysOfWeek?: number[];
+  daysOfMonth?: number[];
+  intervalMinutes?: number;
+  intervalWindow?: { start: string; end: string };
+  cronExpr?: string;
   jitter: ScheduleWindow["jitter"];
   perDevice: Array<{
     deviceId: string;
     nextFireAt: number;
     lastFiredAt: number | null;
+    upcomingFires?: number[];
   }>;
 }
 
@@ -369,14 +353,9 @@ export const api = {
   screenshotUrl: (deviceId: string) =>
     `/api/devices/${encodeURIComponent(deviceId)}/screenshot?t=${Date.now()}`,
   fetchScreenshotBlob: async (deviceId: string): Promise<{ blob: Blob; mime: string }> => {
-    const headers = new Headers();
-    const token = getStoredToken();
-    if (token) {
-      headers.set("Authorization", `Bearer ${token}`);
-    }
     const res = await fetch(
       `/api/devices/${encodeURIComponent(deviceId)}/screenshot?t=${Date.now()}`,
-      { credentials: "same-origin", headers },
+      { credentials: "same-origin" },
     );
     if (res.status === 401 && typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("pilot:unauthorized"));
@@ -447,8 +426,6 @@ export const api = {
     ),
   uploadDeviceFile: async (deviceId: string, file: File): Promise<DeviceFileUploadPayload> => {
     const headers = new Headers();
-    const token = getStoredToken();
-    if (token) headers.set("Authorization", `Bearer ${token}`);
     headers.set("X-File-Name", encodeURIComponent(file.name));
     headers.set("Content-Type", file.type || "application/octet-stream");
     const res = await fetch(`/api/devices/${encodeURIComponent(deviceId)}/files/upload`, {
@@ -478,16 +455,25 @@ export const api = {
   },
 
   // Runs & Logs
-  listRuns: (limit = 50, deviceId?: string) => {
+  listRuns: (limit = 50, deviceId?: string, targetType?: "device" | "headless") => {
     const q = new URLSearchParams({ limit: String(limit) });
     if (deviceId) q.set("deviceId", deviceId);
+    if (targetType) q.set("targetType", targetType);
     return request<{ items: RunSummaryItem[] }>(`/api/runs?${q.toString()}`);
   },
+  getRun: (runId: string) =>
+    request<{ item: RunSummaryItem }>(`/api/runs/${encodeURIComponent(runId)}`),
   getRunFailureSnapshot: (runId: string) =>
     request<RunFailureSnapshotPayload>(`/api/runs/${encodeURIComponent(runId)}/failure-snapshot`),
   runFailureSnapshotImageUrl: (runId: string) =>
     `/api/runs/${encodeURIComponent(runId)}/failure-snapshot/image`,
-  clearRuns: () => request<{ ok: boolean }>("/api/runs", { method: "DELETE" }),
+  clearRuns: (opts?: { deviceId?: string; targetType?: "device" | "headless" }) => {
+    const q = new URLSearchParams();
+    if (opts?.deviceId) q.set("deviceId", opts.deviceId);
+    if (opts?.targetType) q.set("targetType", opts.targetType);
+    const qs = q.toString();
+    return request<{ ok: boolean }>(`/api/runs${qs ? `?${qs}` : ""}`, { method: "DELETE" });
+  },
   listActiveRuns: () =>
     request<{ items: StatusPayload["activeRuns"]; queued?: QueuedRunItem[] }>("/api/runs/active"),
   listHumanInterventions: () =>
@@ -500,15 +486,35 @@ export const api = {
         body: JSON.stringify({ action, note }),
       },
     ),
-  listQueuedRuns: (deviceId?: string) => {
-    const q = deviceId ? `?deviceId=${encodeURIComponent(deviceId)}` : "";
-    return request<{ items: QueuedRunItem[] }>(`/api/runs/queue${q}`);
+  listQueuedRuns: (opts?: string | { deviceId?: string; targetType?: "device" | "headless" }) => {
+    const q = new URLSearchParams();
+    if (typeof opts === "string") {
+      if (opts) q.set("deviceId", opts);
+    } else if (opts) {
+      if (opts.deviceId) q.set("deviceId", opts.deviceId);
+      if (opts.targetType) q.set("targetType", opts.targetType);
+    }
+    const qs = q.toString();
+    return request<{ items: QueuedRunItem[] }>(`/api/runs/queue${qs ? `?${qs}` : ""}`);
   },
-  clearRunQueue: (deviceId?: string) => {
-    const q = deviceId ? `?deviceId=${encodeURIComponent(deviceId)}` : "";
-    return request<{ ok: boolean; cleared: number; runIds: string[] }>(`/api/runs/queue${q}`, {
-      method: "DELETE",
-    });
+  clearRunQueue: (opts?: string | { deviceId?: string; targetType?: "device" | "headless" }) => {
+    const q = new URLSearchParams();
+    if (typeof opts === "string") {
+      if (opts) q.set("deviceId", opts);
+    } else if (opts) {
+      if (opts.targetType === "headless") {
+        q.set("targetType", "headless");
+      } else if (opts.deviceId) {
+        q.set("deviceId", opts.deviceId);
+      }
+    }
+    const qs = q.toString();
+    return request<{ ok: boolean; cleared: number; runIds: string[] }>(
+      `/api/runs/queue${qs ? `?${qs}` : ""}`,
+      {
+        method: "DELETE",
+      },
+    );
   },
   reorderQueuedRun: (runId: string, targetIndex: number) =>
     request<{ ok: boolean; deviceId?: string; items: QueuedRunItem[] }>(
@@ -519,7 +525,8 @@ export const api = {
       },
     ),
   startRun: (input: {
-    deviceId: string;
+    targetType?: "device" | "headless";
+    deviceId?: string;
     steps?: PipelineStep[];
     activityId?: string;
     label?: string;
@@ -530,7 +537,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify(input),
     }),
-  startPatrol: (input: { deviceId: string; activityIds?: string[]; dryRun?: boolean }) =>
+  startPatrol: (input: {
+    targetType?: "device" | "headless";
+    deviceId?: string;
+    activityIds?: string[];
+    dryRun?: boolean;
+  }) =>
     request<{ item: StatusPayload["activeRuns"][number] }>("/api/runs/patrol", {
       method: "POST",
       body: JSON.stringify(input),
@@ -543,6 +555,7 @@ export const api = {
   queryLogs: (opts?: {
     runId?: string;
     deviceId?: string;
+    targetType?: "device" | "headless";
     grep?: string;
     levels?: string;
     limit?: number;
@@ -551,6 +564,7 @@ export const api = {
     const q = new URLSearchParams();
     if (opts?.runId) q.set("runId", opts.runId);
     if (opts?.deviceId) q.set("deviceId", opts.deviceId);
+    if (opts?.targetType) q.set("targetType", opts.targetType);
     if (opts?.grep) q.set("grep", opts.grep);
     if (opts?.levels) q.set("levels", opts.levels);
     if (opts?.limit) q.set("limit", String(opts.limit));
@@ -560,6 +574,7 @@ export const api = {
   getLogTailText: async (opts?: {
     runId?: string;
     deviceId?: string;
+    targetType?: "device" | "headless";
     grep?: string;
     levels?: string;
     sinceSeq?: number;
@@ -569,17 +584,14 @@ export const api = {
     const q = new URLSearchParams();
     if (opts?.runId) q.set("runId", opts.runId);
     if (opts?.deviceId) q.set("deviceId", opts.deviceId);
+    if (opts?.targetType) q.set("targetType", opts.targetType);
     if (opts?.grep) q.set("grep", opts.grep);
     if (opts?.levels) q.set("levels", opts.levels);
     if (opts?.sinceSeq !== undefined) q.set("sinceSeq", String(opts.sinceSeq));
     if (opts?.limit) q.set("limit", String(opts.limit));
     if (opts?.evidence) q.set("evidence", "1");
-    const headers: Record<string, string> = {};
-    const token = getStoredToken();
-    if (token) headers.Authorization = `Bearer ${token}`;
     const res = await fetch(`/api/logs/tail?${q.toString()}`, {
       credentials: "same-origin",
-      headers,
     });
     if (res.status === 401 && typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("pilot:unauthorized"));
@@ -589,7 +601,13 @@ export const api = {
     }
     return res.text();
   },
-  clearLogs: () => request<{ ok: boolean }>("/api/logs", { method: "DELETE" }),
+  clearLogs: (opts?: { deviceId?: string; targetType?: "device" | "headless" }) => {
+    const q = new URLSearchParams();
+    if (opts?.deviceId) q.set("deviceId", opts.deviceId);
+    if (opts?.targetType) q.set("targetType", opts.targetType);
+    const qs = q.toString();
+    return request<{ ok: boolean }>(`/api/logs${qs ? `?${qs}` : ""}`, { method: "DELETE" });
+  },
 
   // Schedules & Patrols
   listSchedules: () => request<{ items: ScheduleWindow[] }>("/api/schedules"),
@@ -608,26 +626,35 @@ export const api = {
       body: JSON.stringify({ deviceId }),
     }),
   previewSchedules: () => request<{ items: SchedulePreviewItem[] }>("/api/schedules/preview"),
+  previewCron: (cronExpr: string, count = 5) =>
+    request<{ ok: boolean; fires: number[]; error: string | null }>("/api/schedules/cron-preview", {
+      method: "POST",
+      body: JSON.stringify({ cronExpr, count }),
+    }),
   listPatrols: (deviceId?: string) =>
     request<{ items: PatrolEntryState[] }>(
       deviceId ? `/api/patrols?deviceId=${encodeURIComponent(deviceId)}` : "/api/patrols",
     ),
-  resetPatrols: (deviceId: string, activityId?: string) =>
-    request("/api/patrols/reset", {
+  resetPatrols: (deviceId?: string, activityId?: string) =>
+    request<{
+      ok: boolean;
+      deviceId: string | null;
+      activityId: string | null;
+      resetCount: number;
+    }>("/api/patrols/reset", {
       method: "POST",
-      body: JSON.stringify({ deviceId, activityId }),
+      body: JSON.stringify({
+        ...(deviceId ? { deviceId } : {}),
+        ...(activityId ? { activityId } : {}),
+      }),
     }),
 
   // Scripts
   listScripts: () => request<{ items: ScriptListItem[] }>("/api/scripts"),
   listTemplates: () => request<{ items: ScriptTemplateItem[] }>("/api/scripts/templates"),
   getSdkDts: async () => {
-    const headers: Record<string, string> = {};
-    const token = getStoredToken();
-    if (token) headers.Authorization = `Bearer ${token}`;
     const res = await fetch("/api/scripts/sdk.d.ts", {
       credentials: "same-origin",
-      headers,
     });
     if (res.status === 401 && typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("pilot:unauthorized"));
@@ -677,12 +704,8 @@ export const api = {
       assets: Array<{ path: string; sizeBytes: number }>;
     }>(`/api/scripts/${encodeURIComponent(scriptId)}/files`),
   exportScriptZip: async (scriptId: string): Promise<{ blob: Blob; filename: string }> => {
-    const headers: Record<string, string> = {};
-    const token = getStoredToken();
-    if (token) headers.Authorization = `Bearer ${token}`;
     const res = await fetch(`/api/scripts/${encodeURIComponent(scriptId)}/export`, {
       credentials: "same-origin",
-      headers,
     });
     if (res.status === 401 && typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("pilot:unauthorized"));
@@ -735,7 +758,8 @@ export const api = {
   runScript: (
     scriptId: string,
     input: {
-      deviceId: string;
+      targetType?: "device" | "headless";
+      deviceId?: string;
       entryId?: string;
       dryRun?: boolean;
       params?: Record<string, unknown>;
@@ -753,6 +777,17 @@ export const api = {
       {
         method: "POST",
         body: JSON.stringify({ deviceIds }),
+      },
+    ),
+  saveScriptParams: (
+    scriptId: string,
+    input: { entryId?: string; params: Record<string, unknown> | null },
+  ) =>
+    request<{ scriptId: string; entryId?: string; savedParams?: Record<string, unknown> }>(
+      `/api/scripts/${encodeURIComponent(scriptId)}/params`,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
       },
     ),
   deleteScript: (scriptId: string) =>
@@ -921,10 +956,10 @@ export const api = {
       body: JSON.stringify({ currentPassword, newPassword }),
     }),
   listTokens: () => request<{ authRequired: boolean; items: AuthTokenItem[] }>("/api/auth/tokens"),
-  createToken: (name: string, role: AuthTokenItem["role"] = "admin") =>
+  createToken: (name: string) =>
     request<{ token: string; record: AuthTokenItem }>("/api/auth/tokens", {
       method: "POST",
-      body: JSON.stringify({ name, role }),
+      body: JSON.stringify({ name }),
     }),
   deleteToken: (tokenId: string) =>
     request<{ deleted: boolean }>(`/api/auth/tokens/${encodeURIComponent(tokenId)}`, {
@@ -984,9 +1019,8 @@ export const api = {
     if (opts?.tail) q.set("tail", String(opts.tail));
     if (opts?.packageName) q.set("packageName", opts.packageName);
     if (opts?.pid) q.set("pid", opts.pid);
-    const token = getStoredToken();
-    if (token) q.set("token", token);
-    return `/api/devices/${encodeURIComponent(deviceId)}/logcat/stream?${q.toString()}`;
+    const qs = q.toString();
+    return `/api/devices/${encodeURIComponent(deviceId)}/logcat/stream${qs ? `?${qs}` : ""}`;
   },
   clearDeviceLogcat: (deviceId: string) =>
     request<{ ok: boolean }>(`/api/devices/${encodeURIComponent(deviceId)}/logcat/clear`, {
@@ -998,10 +1032,11 @@ export const api = {
   createWebhook: (input: {
     name: string;
     targetType: "script" | "schedule";
+    runTargetType?: "device" | "headless";
     scriptId?: string;
     entryId?: string;
     scheduleWindowId?: string;
-    deviceId: string;
+    deviceId?: string;
     defaultParams?: Record<string, unknown>;
     enabled?: boolean;
   }) =>
@@ -1014,6 +1049,7 @@ export const api = {
     patch: Partial<{
       name: string;
       enabled: boolean;
+      runTargetType: "device" | "headless";
       deviceId: string;
       defaultParams: Record<string, unknown>;
     }>,
@@ -1045,5 +1081,83 @@ export const api = {
     request<DeviceEvalSnippetPayload>(`/api/devices/${encodeURIComponent(deviceId)}/eval-snippet`, {
       method: "POST",
       body: JSON.stringify(body),
+    }),
+  evalHeadlessSnippet: (body: {
+    code: string;
+    language?: "ts" | "js";
+    scriptId?: string;
+    permissions?: string[];
+    timeoutMs?: number;
+    dryRun?: boolean;
+    params?: Record<string, unknown>;
+  }) =>
+    request<DeviceEvalSnippetPayload>("/api/runs/eval-snippet", {
+      method: "POST",
+      body: JSON.stringify({ targetType: "headless", ...body }),
+    }),
+
+  // Env Vars & Credentials Center
+  listEnvVars: (opts?: {
+    name?: string;
+    status?: EnvVarStatus;
+    enabled?: boolean;
+    search?: string;
+  }) => {
+    const q = new URLSearchParams();
+    if (opts?.name) q.set("name", opts.name);
+    if (opts?.status) q.set("status", opts.status);
+    if (opts?.enabled !== undefined) q.set("enabled", String(opts.enabled));
+    if (opts?.search) q.set("search", opts.search);
+    const qs = q.toString();
+    return request<{ items: EnvVarItem[] }>(`/api/env${qs ? `?${qs}` : ""}`);
+  },
+  revealEnvVar: (id: string) =>
+    request<{ id: string; value: string }>(`/api/env/${encodeURIComponent(id)}/reveal`),
+  createEnvVar: (input: {
+    name: string;
+    value: string;
+    remark?: string;
+    tags?: string[];
+    enabled?: boolean;
+  }) =>
+    request<{ item: EnvVarItem }>("/api/env", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  updateEnvVar: (
+    id: string,
+    patch: Partial<{
+      name: string;
+      value: string;
+      remark: string;
+      tags: string[];
+      enabled: boolean;
+      sortOrder: number;
+      status: EnvVarStatus;
+      statusMessage: string;
+    }>,
+  ) =>
+    request<{ item: EnvVarItem }>(`/api/env/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  deleteEnvVar: (id: string) =>
+    request<{ deleted: boolean; id: string }>(`/api/env/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  batchToggleEnvVars: (ids: string[], enabled: boolean) =>
+    request<{ updated: number }>("/api/env/batch-toggle", {
+      method: "POST",
+      body: JSON.stringify({ ids, enabled }),
+    }),
+  reorderEnvVars: (name: string, orderedIds: string[]) =>
+    request<{ items: EnvVarItem[] }>("/api/env/reorder", {
+      method: "POST",
+      body: JSON.stringify({ name, orderedIds }),
+    }),
+  resetEnvVarStatus: (ids: string[]) =>
+    request<{ updated: number }>("/api/env/reset-status", {
+      method: "POST",
+      body: JSON.stringify({ ids }),
     }),
 };

@@ -4,6 +4,10 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   // CodeEditor
   "scripts.codeEditor.ariaLabel": "Script source editor",
   "scripts.editor.defaultTemplateLog": "Device probe completed",
+  "scripts.editor.defaultHeadlessTemplateLog": "Headless task completed",
+  "scripts.editor.modeSwitchAria": "New script execution mode",
+  "scripts.editor.modeDevice": "Device",
+  "scripts.editor.modeHeadless": "Headless",
 
   // ScriptEditorModal
   "scripts.editor.backdropAria": "Close script editor backdrop",
@@ -47,6 +51,8 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.editor.codePaneAria": "Code editor pane",
   "scripts.editor.mainEntryBadge": "Main Entry",
   "scripts.editor.dryRunTitle": "Log intended actions without touching the device",
+  "scripts.editor.dryRunHeadlessTitle":
+    "Dry run: skip KV writes, notifications, and credential status updates",
   "scripts.editor.dryRunLabel": "Dry Run",
   "scripts.editor.runSnippetTitle":
     "Run selected snippet (or current line if no selection), shortcut Cmd/Ctrl+Enter",
@@ -74,8 +80,13 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.editor.emptyOutputHint":
     "Finished with no return value or logs (if you selected a function declaration, include a call statement)",
   "scripts.editor.statusCursor": "Ln {line}, Col {col}",
+  "scripts.editor.statusCursors": "{count} cursors",
   "scripts.editor.statusSelected": "{count} selected",
   "scripts.editor.statusLines": "{count} lines",
+  "scripts.editor.statusDiagnosticsTitle": "Open diagnostics panel (⌘⇧M)",
+  "scripts.editor.statusErrors": "{count} error(s)",
+  "scripts.editor.statusWarnings": "{count} warning(s)",
+  "scripts.editor.quickAddedPermission": 'Added permission "{permission}"',
   "scripts.editor.shortcutSave": "Save",
   "scripts.editor.shortcutFind": "Find",
   "scripts.editor.shortcutRun": "Run",
@@ -125,20 +136,31 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.editor.fieldPermissions": "Permissions ({count} selected)",
   "scripts.editor.presetReadonly": "Minimal Read-only",
   "scripts.editor.presetStandard": "Standard Automation",
+  "scripts.editor.presetHeadless": "Headless Protocol",
+  "scripts.editor.permDeviceOnly": "Device only",
 
   // ScriptEditorModal — Params tab & Footer & Discard dialog
   "scripts.editor.paramsAria": "Run parameters Schema editor",
   "scripts.editor.paramsTitle": "Run Parameters Schema (JSON Schema)",
   "scripts.editor.paramsHint":
     "Leave empty for no parameters; when configured, a parameter form is rendered on run and remembers your last values.",
+  "scripts.editor.insertExampleParams": "Insert Example",
   "scripts.editor.formatJson": "Format JSON",
   "scripts.editor.clearParams": "Clear",
   "scripts.editor.paramsCodeAria": "Run parameters Schema (JSON)",
+  "scripts.editor.paramsPreviewTitle": "Live Form Preview",
+  "scripts.editor.paramsPreviewEmptyTitle": "No run parameters configured",
+  "scripts.editor.paramsPreviewEmptyHint":
+    "Supports string, integer, number, boolean, and enum fields. Insert an example schema below to get started quickly.",
+  "scripts.editor.paramsPreviewInvalid": "Invalid JSON Schema",
+  "scripts.editor.paramsPreviewNoFields":
+    "Valid JSON, but no fields are defined under properties yet.",
   "scripts.editor.footerFiles": "{count} source file(s)",
   "scripts.editor.footerAssets": " · {count} asset(s)",
   "scripts.editor.footerPermissions": " · {count} permission(s)",
-  "scripts.editor.dryRunNoDeviceTitle": "Add at least one device first",
-  "scripts.editor.saveAndDryRunTitle": "Save and run a dry run on a compatible device",
+  "scripts.editor.dryRunNoDeviceTitle":
+    "Add a compatible device first, or enable the Headless platform in Info & Permissions",
+  "scripts.editor.saveAndDryRunTitle": "Save and run a dry run",
   "scripts.editor.processing": "Working...",
   "scripts.editor.saveAndDryRun": "Save & Dry Run",
   "scripts.editor.compiling": "Building...",
@@ -163,6 +185,10 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.perm.deviceShell.desc": "Execute custom shell commands on the device",
   "scripts.perm.httpOutbound.label": "Outbound HTTP Requests",
   "scripts.perm.httpOutbound.desc": "Call external HTTP services via ctx.http.fetch",
+  "scripts.perm.envRead.label": "Read Env Vars & Credentials",
+  "scripts.perm.envRead.desc": "Read managed cookies, tokens, and secrets via ctx.env.get / list",
+  "scripts.perm.envStatus.label": "Update Credential Status",
+  "scripts.perm.envStatus.desc": "Mark credentials as expired or invalid via ctx.env.markStatus",
   "scripts.perm.riskNormal": "Normal",
   "scripts.perm.riskAction": "Action",
   "scripts.perm.riskHigh": "High Risk",
@@ -196,6 +222,8 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.page.filterCooldown": "Cooldown Patrol",
   "scripts.page.targetDevicesLabel": "Target devices ({selected}/{total}):",
   "scripts.page.noRegisteredDevices": "No registered devices",
+  "scripts.page.noRegisteredDevicesHeadless":
+    "No registered devices (Headless scripts can run directly)",
   "scripts.page.selectAll": "Select All",
   "scripts.page.allPlatforms": "All Platforms",
   "scripts.page.generalGroup": "General Scripts",
@@ -216,6 +244,9 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.card.autoPatrolDisabledTitle":
     "No devices selected for auto-patrol — click to configure",
   "scripts.card.autoPatrolDisabled": "Auto Patrol Off",
+  "scripts.card.autoPatrolHeadless": "Auto Patrol: Headless",
+  "scripts.card.autoPatrolHeadlessTitle":
+    "Pure Headless cooldown scripts do not require device bindings and auto-patrol in the background once triggered",
   "scripts.card.queuedMulti": "Queued ({count})",
   "scripts.card.queuedPos": "Queue #{pos}",
   "scripts.card.disabled": "Disabled",
@@ -248,6 +279,8 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   // ScriptsPage — Dev Templates
   "scripts.dev.templatesCardTitle": "Starter Templates (One-Click Install)",
   "scripts.dev.installTemplate": "Install Template",
+  "scripts.dev.reinstallTemplate": "Reinstall",
+  "scripts.dev.installedBadge": "Installed",
   "scripts.dev.templateInstalled": 'Installed template "{name}"',
   "scripts.dev.templateInstallFailed": "Failed to install template",
   "scripts.dev.tpl.helloDevice.name": "Device & Screen Health Check",
@@ -262,6 +295,12 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.dev.tpl.scheduledNotifyCheck.name": "Scheduled Patrol & Deduplicated Alerts",
   "scripts.dev.tpl.scheduledNotifyCheck.desc":
     "Scans the current screen for keywords, tracks run counts in isolated KV storage with time-window alert deduplication, and returns waiting cooldown on miss.",
+  "scripts.dev.tpl.headlessProtocolStarter.name": "Headless Protocol Starter",
+  "scripts.dev.tpl.headlessProtocolStarter.desc":
+    "Runs without a physical device: demonstrates multi-account ctx.env reads and status updates, ctx.crypto signing, ctx.http.createSession requests, and blocked cross-modal device recovery hints.",
+  "scripts.dev.tpl.headlessHealthMonitor.name": "Headless Endpoint Health Monitor",
+  "scripts.dev.tpl.headlessHealthMonitor.desc":
+    "Device-free background patrol example: periodically probes HTTP endpoint availability or content digest changes with isolated KV alert deduplication and dynamic cooldown.",
 
   // ScriptsPage — Detail Drawer
   "scripts.detail.title": "Script Details · {name}",
@@ -272,6 +311,9 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.detail.patrolDevices": "Background Auto-Patrol Devices",
   "scripts.detail.patrolHint":
     "Background cooldown patrol runs only on selected devices; if none are selected, the script only runs manually.",
+  "scripts.detail.patrolHeadlessHint":
+    "Pure Headless scripts do not require device bindings; cooldown patrol runs automatically in the background once triggered, or can be driven by schedules.",
+  "scripts.detail.patrolNoCompatibleDevices": "No compatible registered devices for this platform",
   "scripts.detail.versionsHeader": "Installed Versions & Rollback ({count}, keeps latest 3)",
   "scripts.detail.pruneOldVersions": "Prune Old Versions",
   "scripts.detail.activeVersion": "Active",
@@ -294,11 +336,20 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.confirm.pruneMessage":
     "Only the active version will be kept; older versions will be removed permanently.",
   "scripts.confirm.pruneConfirm": "Prune",
+  "scripts.confirm.installTemplateTitle": "Install starter template?",
+  "scripts.confirm.installTemplateMessage":
+    'This will install "{name}" (v{version}) into your Script Library. Permissions: {perms}.',
+  "scripts.confirm.installTemplateConfirm": "Install",
+  "scripts.confirm.installTemplateOverwriteTitle": "Overwrite installed template?",
+  "scripts.confirm.installTemplateOverwriteMessage":
+    '"{existingName}" (v{existingVersion}) is already installed. Reinstalling "{name}" (v{version}) will replace the active version while keeping toggle states. Permissions: {perms}.',
+  "scripts.confirm.installTemplateOverwriteConfirm": "Overwrite & Install",
   "scripts.paramModal.title": "Configure & Run · {name}",
   "scripts.paramModal.resetDefault": "Reset Defaults",
   "scripts.paramModal.saveOnly": "Save Only",
   "scripts.paramModal.savedToast": "Run parameters saved",
   "scripts.paramModal.runMultiLabel": "Run Now ({count})",
+  "scripts.paramModal.runMultiTargetsLabel": "Run Now ({count} targets)",
   "scripts.paramModal.cancelQueue": "Cancel Queue",
   "scripts.paramModal.targetDevicesLabel": "Target devices (multi-select, applies to this run)",
   "scripts.paramModal.noCompatibleDevices": "No compatible registered devices for this platform",

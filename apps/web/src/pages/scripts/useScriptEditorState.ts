@@ -1,0 +1,447 @@
+import { useMemo, useState } from "react";
+import type {
+  ScriptEditorAsset,
+  ScriptEditorFile,
+} from "../../components/scripts/ScriptEditorModal.js";
+import {
+  type ScriptParamsSchema,
+  buildDefaultScriptParams,
+} from "../../components/scripts/ScriptParamsForm.js";
+import {
+  type ScriptListItem,
+  type ScriptPlatformItem,
+  type ScriptTriggerModeItem,
+  api,
+} from "../../lib/api/client.js";
+import type { FleetDeviceItem } from "../../lib/api/types.js";
+import { useI18n } from "../../lib/i18n/index.js";
+import { useAppStore } from "../../lib/store.js";
+import {
+  buildDefaultHeadlessTemplate,
+  buildDefaultScriptTemplate,
+  buildPermissionOptions,
+  bumpPatchVersion,
+  isHeadlessOnly,
+  supportsDevicePlatform,
+  supportsHeadless,
+} from "./helpers.js";
+
+export function useScriptEditorState({
+  effectiveDevices,
+  onReload,
+}: {
+  effectiveDevices: FleetDeviceItem[];
+  onReload: () => Promise<void>;
+}) {
+  const { t } = useI18n();
+  const { devices, navigate, openMonitor, pushToast, refreshStatus } = useAppStore();
+  const permissionOptions = useMemo(() => buildPermissionOptions(t), [t]);
+
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingExisting, setEditingExisting] = useState(false);
+  const [scriptId, setScriptId] = useState("");
+  const [scriptName, setScriptName] = useState("");
+  const [version, setVersion] = useState("1.0.0");
+  const [scriptLang, setScriptLang] = useState<"ts" | "js">("ts");
+  const [description, setDescription] = useState("");
+  const [timeoutMs, setTimeoutMs] = useState("30000");
+  const [author, setAuthor] = useState("");
+  const [authorUrl, setAuthorUrl] = useState("");
+  const [repository, setRepository] = useState("");
+  const [targetAppName, setTargetAppName] = useState("");
+  const [targetAppPkg, setTargetAppPkg] = useState("");
+  const [targetAppIosBundleId, setTargetAppIosBundleId] = useState("");
+  const [tags, setTags] = useState<string[]>([]);
+  const [paramsJson, setParamsJson] = useState("");
+  const [triggerMode, setTriggerMode] = useState<ScriptTriggerModeItem>("manual");
+  const [platforms, setPlatforms] = useState<ScriptPlatformItem[]>(["android"]);
+  const [permissions, setPermissions] = useState<string[]>(["device.read", "ocr.read"]);
+  const [entryPath, setEntryPath] = useState("index.ts");
+  const [editorFiles, setEditorFiles] = useState<ScriptEditorFile[]>(() => [
+    { path: "index.ts", content: buildDefaultScriptTemplate(t) },
+  ]);
+  const [activeFilePath, setActiveFilePath] = useState("index.ts");
+  const [editorAssets, setEditorAssets] = useState<ScriptEditorAsset[]>([]);
+  const [loadingEditorFiles, setLoadingEditorFiles] = useState(false);
+  const [editorError, setEditorError] = useState<string | null>(null);
+  const [savingEditor, setSavingEditor] = useState(false);
+
+  const openEditor = (existing?: ScriptListItem) => {
+    setEditorError(null);
+    setSavingEditor(false);
+    if (existing) {
+      const resolvedEntry = existing.manifest.entry || "index.ts";
+      const isJs = /\.(?:js|mjs)$/i.test(resolvedEntry);
+      const fallbackContent = existing.sourceCode || buildDefaultScriptTemplate(t);
+      setEditingExisting(true);
+      setScriptId(existing.scriptId);
+      setScriptName(existing.name);
+      setVersion(existing.version);
+      setScriptLang(isJs ? "js" : "ts");
+      setEntryPath(resolvedEntry);
+      setEditorFiles([{ path: resolvedEntry, content: fallbackContent }]);
+      setActiveFilePath(resolvedEntry);
+      setEditorAssets([]);
+      setDescription(existing.description ?? existing.manifest.description ?? "");
+      setTimeoutMs(String(existing.manifest.timeoutMs ?? 30_000));
+      setAuthor(existing.author ?? "");
+      setAuthorUrl(existing.authorUrl ?? "");
+      setRepository(existing.repository ?? "");
+      setTargetAppName(existing.targetApp?.name ?? "");
+      setTargetAppPkg(existing.targetApp?.androidPkg ?? "");
+      setTargetAppIosBundleId(existing.targetApp?.iosBundleId ?? "");
+      setTags([...(existing.tags ?? [])]);
+      setParamsJson(existing.params ? JSON.stringify(existing.params, null, 2) : "");
+      setTriggerMode(existing.triggerMode ?? "manual");
+      setPlatforms(existing.platforms ?? []);
+      setPermissions([...(existing.permissions ?? existing.manifest.permissions)]);
+      setEditorOpen(true);
+
+      setLoadingEditorFiles(true);
+      void api
+        .getScriptFiles(existing.scriptId)
+        .then((res) => {
+          const nextEntry = res.entry || resolvedEntry;
+          setEntryPath(nextEntry);
+          setScriptLang(/\.(?:js|mjs)$/i.test(nextEntry) ? "js" : "ts");
+          if (res.files.length > 0) {
+            setEditorFiles(res.files);
+            setActiveFilePath(
+              res.files.some((f) => f.path === nextEntry)
+                ? nextEntry
+                : (res.files[0]?.path ?? nextEntry),
+            );
+          }
+          setEditorAssets(res.assets ?? []);
+        })
+        .catch(() => {
+          // 读取失败时保留已展示的单文件回退内容
+        })
+        .finally(() => {
+          setLoadingEditorFiles(false);
+        });
+    } else {
+      const defaultHeadless = devices.length === 0;
+      setEditingExisting(false);
+      setLoadingEditorFiles(false);
+      setScriptId(`custom.script_${Date.now().toString(36)}`);
+      setScriptName(t("scripts.toast.newScriptDefaultName"));
+      setVersion("1.0.0");
+      setScriptLang("ts");
+      setEntryPath("index.ts");
+      setEditorFiles([
+        {
+          path: "index.ts",
+          content: defaultHeadless
+            ? buildDefaultHeadlessTemplate(t)
+            : buildDefaultScriptTemplate(t),
+        },
+      ]);
+      setActiveFilePath("index.ts");
+      setEditorAssets([]);
+      setDescription("");
+      setTimeoutMs("30000");
+      setAuthor("me");
+      setAuthorUrl("");
+      setRepository("");
+      setTargetAppName("");
+      setTargetAppPkg("");
+      setTargetAppIosBundleId("");
+      setTags([]);
+      setParamsJson("");
+      setTriggerMode("manual");
+      setPlatforms(defaultHeadless ? ["headless"] : ["android"]);
+      setPermissions(
+        defaultHeadless ? ["http.outbound", "kv.rw", "env.read"] : ["device.read", "ocr.read"],
+      );
+      setEditorOpen(true);
+    }
+  };
+
+  const handleApplyScriptMode = (mode: "device" | "headless") => {
+    const nextPlatforms: ScriptPlatformItem[] = mode === "headless" ? ["headless"] : ["android"];
+    const nextPerms =
+      mode === "headless" ? ["http.outbound", "kv.rw", "env.read"] : ["device.read", "ocr.read"];
+    const deviceTpl = buildDefaultScriptTemplate(t).trim();
+    const headlessTpl = buildDefaultHeadlessTemplate(t).trim();
+    setPlatforms(nextPlatforms);
+    setPermissions(nextPerms);
+    setEditorFiles((prev) =>
+      prev.map((f) => {
+        if (f.path !== entryPath) return f;
+        const cur = f.content.trim();
+        if (!cur || cur === deviceTpl || cur === headlessTpl) {
+          return {
+            ...f,
+            content:
+              mode === "headless" ? buildDefaultHeadlessTemplate(t) : buildDefaultScriptTemplate(t),
+          };
+        }
+        return f;
+      }),
+    );
+  };
+
+  const handleScriptLangChange = (nextLang: "ts" | "js") => {
+    setScriptLang(nextLang);
+    const oldEntry = entryPath;
+    const nextEntry = oldEntry.replace(/\.(?:ts|mts|js|mjs)$/i, nextLang === "js" ? ".js" : ".ts");
+    const finalEntry =
+      nextEntry === oldEntry ? (nextLang === "js" ? "index.js" : "index.ts") : nextEntry;
+    if (finalEntry === oldEntry) return;
+    setEntryPath(finalEntry);
+    setEditorFiles((prev) =>
+      prev.map((f) => {
+        if (f.path !== oldEntry) return f;
+        return { path: finalEntry, content: f.content };
+      }),
+    );
+    if (activeFilePath === oldEntry) {
+      setActiveFilePath(finalEntry);
+    }
+  };
+
+  const handleUpdateFileContent = (path: string, content: string) => {
+    setEditorFiles((prev) => prev.map((f) => (f.path === path ? { ...f, content } : f)));
+  };
+
+  const handleAddEditorFile = (rawPath: string): string | null => {
+    const clean = rawPath.trim().replace(/\\/g, "/");
+    if (!clean) return t("scripts.toast.errEmptyFile");
+    if (
+      clean.startsWith("/") ||
+      clean.endsWith("/") ||
+      clean.split("/").some((p) => !p || p === "." || p === "..")
+    ) {
+      return t("scripts.toast.errInvalidPath");
+    }
+    if (clean === "manifest.json" || clean === "bundle.mjs" || clean === ".pilot-install.json") {
+      return t("scripts.toast.errReservedFile");
+    }
+    if (!/\.(?:ts|mts|cts|js|mjs|cjs|json|md|txt|ya?ml)$/i.test(clean)) {
+      return t("scripts.toast.errUnsupportedExt");
+    }
+    if (editorFiles.some((f) => f.path === clean)) {
+      return t("scripts.toast.errFileExists", { path: clean });
+    }
+    const defaultBody = /\.json$/i.test(clean) ? "{\n  \n}\n" : `// ${clean}\n`;
+    setEditorFiles((prev) => [...prev, { path: clean, content: defaultBody }]);
+    setActiveFilePath(clean);
+    return null;
+  };
+
+  const handleDeleteEditorFile = (path: string) => {
+    if (path === entryPath) return;
+    setEditorFiles((prev) => {
+      const next = prev.filter((f) => f.path !== path);
+      if (activeFilePath === path) {
+        setActiveFilePath(next[0]?.path ?? entryPath);
+      }
+      return next;
+    });
+  };
+
+  const handleFormatParamsJson = () => {
+    const raw = paramsJson.trim();
+    if (!raw) return;
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      setParamsJson(JSON.stringify(parsed, null, 2));
+      setEditorError(null);
+    } catch (err) {
+      setEditorError(
+        t("scripts.toast.errFormatParams", {
+          detail: err instanceof Error ? err.message : String(err),
+        }),
+      );
+    }
+  };
+
+  const saveScript = async (opts?: { dryRun?: boolean }) => {
+    setEditorError(null);
+    const parsedTimeout = Number(timeoutMs.trim());
+    if (!Number.isFinite(parsedTimeout) || parsedTimeout < 1000 || parsedTimeout > 3_600_000) {
+      setEditorError(t("scripts.toast.errTimeoutRange"));
+      return;
+    }
+
+    let parsedParams: ScriptParamsSchema | undefined;
+    const rawParams = paramsJson.trim();
+    if (rawParams) {
+      try {
+        const obj = JSON.parse(rawParams) as unknown;
+        if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+          setEditorError(t("scripts.toast.errParamsObject"));
+          return;
+        }
+        parsedParams = obj as ScriptParamsSchema;
+      } catch (err) {
+        setEditorError(
+          t("scripts.toast.errParamsInvalid", {
+            detail: err instanceof Error ? err.message : String(err),
+          }),
+        );
+        return;
+      }
+    }
+
+    const cleanId = scriptId.trim();
+    const cleanName = scriptName.trim() || cleanId;
+    const cleanAppName = targetAppName.trim();
+    const cleanAndroidPkg = targetAppPkg.trim();
+    const cleanIosBundleId = targetAppIosBundleId.trim();
+    const targetApp =
+      cleanAppName || cleanAndroidPkg || cleanIosBundleId
+        ? {
+            id:
+              (cleanAppName || cleanAndroidPkg || cleanIosBundleId)
+                .toLowerCase()
+                .replace(/[^a-z0-9._-]+/g, "") || "custom-app",
+            name: cleanAppName || cleanAndroidPkg || cleanIosBundleId,
+            androidPkg: cleanAndroidPkg || undefined,
+            iosBundleId: cleanIosBundleId || undefined,
+          }
+        : undefined;
+
+    const entryFileObj = editorFiles.find((f) => f.path === entryPath) ?? editorFiles[0];
+    const resolvedEntry = entryFileObj?.path ?? entryPath;
+    const entrySource = entryFileObj?.content ?? "";
+
+    setSavingEditor(true);
+    try {
+      const saved = await api.saveScript({
+        scriptId: cleanId,
+        name: cleanName,
+        version: version.trim() || "1.0.0",
+        entry: resolvedEntry,
+        runtime: "L2-subprocess",
+        sourceCode: entrySource,
+        files: editorFiles,
+        description: description.trim() || undefined,
+        timeoutMs: Math.round(parsedTimeout),
+        author: author.trim() || undefined,
+        authorUrl: authorUrl.trim() || undefined,
+        repository: repository.trim() || undefined,
+        targetApp,
+        tags: tags.length > 0 ? tags : undefined,
+        triggerMode,
+        platforms: platforms.length > 0 ? platforms : undefined,
+        permissions,
+        params: parsedParams,
+      });
+
+      if (opts?.dryRun) {
+        const compatibleCandidates = isHeadlessOnly(platforms)
+          ? []
+          : [
+              ...effectiveDevices.filter((d) => supportsDevicePlatform(platforms, d)),
+              ...devices.filter((d) => supportsDevicePlatform(platforms, d)),
+            ];
+        const compatibleDevice =
+          compatibleCandidates.find((d) => d.connectionStatus === "online") ??
+          (supportsHeadless(platforms) ? undefined : compatibleCandidates[0]);
+        const useHeadlessDryRun = !compatibleDevice && supportsHeadless(platforms);
+        if (!compatibleDevice && !useHeadlessDryRun) {
+          pushToast(t("scripts.toast.savedNoDryRunDevice"), { tone: "warn" });
+          setEditorOpen(false);
+          navigate("automation", "installed");
+          await onReload();
+          return;
+        }
+        const dryParams = parsedParams ? buildDefaultScriptParams(parsedParams) : undefined;
+        const runRes = await api.runScript(saved.item.scriptId, {
+          ...(useHeadlessDryRun || !compatibleDevice
+            ? { targetType: "headless" as const }
+            : { deviceId: compatibleDevice.deviceId }),
+          dryRun: true,
+          ...(dryParams ? { params: dryParams } : {}),
+        });
+        pushToast(t("scripts.toast.savedAndDryRun", { name: cleanName }), {
+          tone: "success",
+          detail:
+            useHeadlessDryRun || !compatibleDevice
+              ? t("schedules.headlessBadge")
+              : compatibleDevice.name,
+        });
+        setEditorOpen(false);
+        navigate("automation", "installed");
+        await Promise.all([onReload(), refreshStatus()]);
+        if (runRes.item?.runId) {
+          openMonitor(runRes.item.runId);
+        }
+        return;
+      }
+
+      pushToast(t("scripts.toast.saved"), { tone: "success" });
+      setEditorOpen(false);
+      navigate("automation", "installed");
+      await onReload();
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      setEditorError(detail);
+      pushToast(t("scripts.toast.saveFailed"), { tone: "danger", detail });
+    } finally {
+      setSavingEditor(false);
+    }
+  };
+
+  return {
+    openEditor,
+    editorModalProps: {
+      open: editorOpen,
+      onClose: () => setEditorOpen(false),
+      editingExisting,
+      loadingFiles: loadingEditorFiles,
+      saving: savingEditor,
+      canDryRun:
+        (!isHeadlessOnly(platforms) && devices.some((d) => supportsDevicePlatform(platforms, d))) ||
+        supportsHeadless(platforms),
+      editorError,
+      scriptId,
+      onScriptIdChange: setScriptId,
+      scriptName,
+      onScriptNameChange: setScriptName,
+      version,
+      onVersionChange: setVersion,
+      onBumpVersion: () => setVersion((v) => bumpPatchVersion(v)),
+      scriptLang,
+      onScriptLangChange: handleScriptLangChange,
+      entryPath,
+      files: editorFiles,
+      activeFilePath,
+      onSelectFile: setActiveFilePath,
+      onUpdateFileContent: handleUpdateFileContent,
+      onAddFile: handleAddEditorFile,
+      onDeleteFile: handleDeleteEditorFile,
+      assets: editorAssets,
+      description,
+      onDescriptionChange: setDescription,
+      timeoutMs,
+      onTimeoutMsChange: setTimeoutMs,
+      author,
+      onAuthorChange: setAuthor,
+      authorUrl,
+      onAuthorUrlChange: setAuthorUrl,
+      repository,
+      onRepositoryChange: setRepository,
+      targetAppName,
+      onTargetAppNameChange: setTargetAppName,
+      targetAppPkg,
+      onTargetAppPkgChange: setTargetAppPkg,
+      targetAppIosBundleId,
+      onTargetAppIosBundleIdChange: setTargetAppIosBundleId,
+      triggerMode,
+      onTriggerModeChange: setTriggerMode,
+      platforms,
+      onPlatformsChange: setPlatforms,
+      permissions,
+      onPermissionsChange: setPermissions,
+      permissionOptions,
+      paramsJson,
+      onParamsJsonChange: setParamsJson,
+      onFormatParamsJson: handleFormatParamsJson,
+      onApplyScriptMode: handleApplyScriptMode,
+      onSave: (opts?: { dryRun?: boolean }) => void saveScript(opts),
+    },
+  };
+}

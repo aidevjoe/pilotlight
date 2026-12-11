@@ -307,6 +307,9 @@ export function useDialogLayer(
         return;
       }
       if (e.key === "Escape") {
+        if (e.defaultPrevented) {
+          return;
+        }
         e.preventDefault();
         onCloseRef.current();
         return;

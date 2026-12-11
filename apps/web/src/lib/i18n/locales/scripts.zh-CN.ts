@@ -2,6 +2,10 @@ export const scriptsZhCN = {
   // CodeEditor
   "scripts.codeEditor.ariaLabel": "脚本源码编辑器",
   "scripts.editor.defaultTemplateLog": "设备探测完成",
+  "scripts.editor.defaultHeadlessTemplateLog": "Headless 任务执行完成",
+  "scripts.editor.modeSwitchAria": "新建脚本运行模式",
+  "scripts.editor.modeDevice": "Device",
+  "scripts.editor.modeHeadless": "Headless",
 
   // ScriptEditorModal
   "scripts.editor.backdropAria": "关闭脚本编辑器遮罩",
@@ -44,6 +48,7 @@ export const scriptsZhCN = {
   "scripts.editor.codePaneAria": "代码编辑区",
   "scripts.editor.mainEntryBadge": "主入口",
   "scripts.editor.dryRunTitle": "仅记录意图而不实际点击设备",
+  "scripts.editor.dryRunHeadlessTitle": "演练模式：跳过 KV 写入、通知发送与凭据状态回写",
   "scripts.editor.dryRunLabel": "演练",
   "scripts.editor.runSnippetTitle":
     "试跑当前选中的代码片段（无选区则试跑光标所在行），快捷键 Cmd/Ctrl+Enter",
@@ -70,8 +75,13 @@ export const scriptsZhCN = {
   "scripts.editor.emptyOutputHint":
     "执行完成，但未产生返回值或日志（若仅选中了函数声明，请附带调用语句再试跑）",
   "scripts.editor.statusCursor": "第 {line} 行，第 {col} 列",
+  "scripts.editor.statusCursors": "{count} 个光标",
   "scripts.editor.statusSelected": "已选 {count} 字符",
   "scripts.editor.statusLines": "共 {count} 行",
+  "scripts.editor.statusDiagnosticsTitle": "点击打开代码诊断面板 (⌘⇧M)",
+  "scripts.editor.statusErrors": "{count} 错误",
+  "scripts.editor.statusWarnings": "{count} 警告",
+  "scripts.editor.quickAddedPermission": "已添加权限「{permission}」",
   "scripts.editor.shortcutSave": "保存",
   "scripts.editor.shortcutFind": "查找",
   "scripts.editor.shortcutRun": "试跑",
@@ -121,20 +131,30 @@ export const scriptsZhCN = {
   "scripts.editor.fieldPermissions": "权限白名单（已选 {count} 项）",
   "scripts.editor.presetReadonly": "最小只读",
   "scripts.editor.presetStandard": "常规自动化",
+  "scripts.editor.presetHeadless": "Headless 协议",
+  "scripts.editor.permDeviceOnly": "仅 Device",
 
   // ScriptEditorModal — Params tab & Footer & Discard dialog
   "scripts.editor.paramsAria": "运行参数 Schema 编辑器",
   "scripts.editor.paramsTitle": "运行参数 Schema (JSON Schema)",
   "scripts.editor.paramsHint":
     "留空表示无参数；配置后运行脚本时将自动渲染参数表单并支持记住上次填写值。",
+  "scripts.editor.insertExampleParams": "插入示例模板",
   "scripts.editor.formatJson": "格式化 JSON",
   "scripts.editor.clearParams": "清空",
   "scripts.editor.paramsCodeAria": "运行参数 Schema (JSON)",
+  "scripts.editor.paramsPreviewTitle": "表单实时预览",
+  "scripts.editor.paramsPreviewEmptyTitle": "暂未配置运行参数",
+  "scripts.editor.paramsPreviewEmptyHint":
+    "支持 string、integer、number、boolean 与 enum 字段类型；点击下方按钮可快速插入示例 Schema 进行修改。",
+  "scripts.editor.paramsPreviewInvalid": "JSON Schema 语法错误",
+  "scripts.editor.paramsPreviewNoFields": "已解析 JSON，但尚未在 properties 中定义任何参数字段。",
   "scripts.editor.footerFiles": "共 {count} 个源码文件",
   "scripts.editor.footerAssets": " · {count} 个静态资源",
   "scripts.editor.footerPermissions": " · 已选 {count} 项权限",
-  "scripts.editor.dryRunNoDeviceTitle": "请先添加至少一台设备",
-  "scripts.editor.saveAndDryRunTitle": "保存并在兼容设备上执行演练",
+  "scripts.editor.dryRunNoDeviceTitle":
+    "请先添加兼容平台设备，或在「基础信息与权限」中勾选「Headless」平台",
+  "scripts.editor.saveAndDryRunTitle": "保存并执行演练",
   "scripts.editor.processing": "处理中...",
   "scripts.editor.saveAndDryRun": "保存并演练",
   "scripts.editor.compiling": "编译中...",
@@ -158,6 +178,10 @@ export const scriptsZhCN = {
   "scripts.perm.deviceShell.desc": "在设备上执行自定义 Shell 命令",
   "scripts.perm.httpOutbound.label": "发起外部网络请求",
   "scripts.perm.httpOutbound.desc": "通过 ctx.http.fetch 访问外部 HTTP 服务",
+  "scripts.perm.envRead.label": "读取环境变量与凭据",
+  "scripts.perm.envRead.desc": "通过 ctx.env.get / list 读取托管的 Cookie、Token 等敏感凭据",
+  "scripts.perm.envStatus.label": "回写凭据健康状态",
+  "scripts.perm.envStatus.desc": "通过 ctx.env.markStatus 标记账号 Cookie 过期或失效",
   "scripts.perm.riskNormal": "常规",
   "scripts.perm.riskAction": "操作",
   "scripts.perm.riskHigh": "敏感高风险",
@@ -188,6 +212,7 @@ export const scriptsZhCN = {
   "scripts.page.filterCooldown": "自动冷却",
   "scripts.page.targetDevicesLabel": "执行目标设备 ({selected}/{total}):",
   "scripts.page.noRegisteredDevices": "暂无已登记设备",
+  "scripts.page.noRegisteredDevicesHeadless": "暂无已登记设备（Headless 脚本可直接运行）",
   "scripts.page.selectAll": "全选",
   "scripts.page.allPlatforms": "全平台",
   "scripts.page.generalGroup": "通用脚本",
@@ -206,6 +231,9 @@ export const scriptsZhCN = {
   "scripts.card.deviceCount": "{count} 台设备",
   "scripts.card.autoPatrolDisabledTitle": "未勾选设备时不会自动巡检，点击去勾选",
   "scripts.card.autoPatrolDisabled": "未启用自动巡检",
+  "scripts.card.autoPatrolHeadless": "自动巡检：Headless",
+  "scripts.card.autoPatrolHeadlessTitle":
+    "纯 Headless 冷却脚本无需绑定设备，首次触发或进入冷却后将由后台自动巡检",
   "scripts.card.queuedMulti": "排队 {count} 台",
   "scripts.card.queuedPos": "队列 #{pos}",
   "scripts.card.disabled": "已停用",
@@ -238,6 +266,8 @@ export const scriptsZhCN = {
   // ScriptsPage — Dev Templates
   "scripts.dev.templatesCardTitle": "入门示例模板（一键安装到脚本库）",
   "scripts.dev.installTemplate": "安装模板",
+  "scripts.dev.reinstallTemplate": "重新安装",
+  "scripts.dev.installedBadge": "已安装",
   "scripts.dev.templateInstalled": "已安装模板「{name}」",
   "scripts.dev.templateInstallFailed": "模板安装失败",
   "scripts.dev.tpl.helloDevice.name": "设备与屏幕体检示例",
@@ -252,6 +282,12 @@ export const scriptsZhCN = {
   "scripts.dev.tpl.scheduledNotifyCheck.name": "定时巡检与去重告警示例",
   "scripts.dev.tpl.scheduledNotifyCheck.desc":
     "在当前屏幕扫描关键词，通过隔离 KV 累计巡检次数并按时间窗口去重发送告警，未命中时返回 waiting 并进入冷却。",
+  "scripts.dev.tpl.headlessProtocolStarter.name": "Headless 协议脚本起步示例",
+  "scripts.dev.tpl.headlessProtocolStarter.desc":
+    "无需物理设备即可运行：演示 ctx.env 多账号读取与状态回写、ctx.crypto 签名、ctx.http.createSession 会话请求以及 blocked 跨模态真机恢复提示。",
+  "scripts.dev.tpl.headlessHealthMonitor.name": "Headless 接口监控与变更告警",
+  "scripts.dev.tpl.headlessHealthMonitor.desc":
+    "无需物理设备的常驻巡检示例：定时探测 HTTP 接口可用性或内容指纹变更，结合隔离 KV 做去重告警与动态冷却。",
 
   // ScriptsPage — Detail Drawer
   "scripts.detail.title": "脚本详情 · {name}",
@@ -262,6 +298,9 @@ export const scriptsZhCN = {
   "scripts.detail.patrolDevices": "后台自动巡检设备",
   "scripts.detail.patrolHint":
     "仅对勾选的设备自动触发后台冷却巡检；全部不选时不会后台自动执行（仅支持手动运行）。",
+  "scripts.detail.patrolHeadlessHint":
+    "纯 Headless 脚本无需绑定设备；触发进入冷却后将由后台自动巡检，也可通过定时计划周期触发。",
+  "scripts.detail.patrolNoCompatibleDevices": "暂无兼容该脚本平台的已登记设备",
   "scripts.detail.versionsHeader": "安装版本与回滚 ({count}，自动保留最近 3 个)",
   "scripts.detail.pruneOldVersions": "清理全部旧版本",
   "scripts.detail.activeVersion": "当前激活",
@@ -283,11 +322,20 @@ export const scriptsZhCN = {
   "scripts.confirm.pruneTitle": "清理「{name}」全部旧版本？",
   "scripts.confirm.pruneMessage": "仅保留当前激活版本，其余历史版本将被移除且无法回滚。",
   "scripts.confirm.pruneConfirm": "确认清理",
+  "scripts.confirm.installTemplateTitle": "确认安装示例模板？",
+  "scripts.confirm.installTemplateMessage":
+    "将安装「{name}」(v{version}) 到自动化脚本库。所需权限：{perms}。",
+  "scripts.confirm.installTemplateConfirm": "确认安装",
+  "scripts.confirm.installTemplateOverwriteTitle": "确认覆盖安装示例模板？",
+  "scripts.confirm.installTemplateOverwriteMessage":
+    "脚本库中已安装「{existingName}」(v{existingVersion})。重新安装「{name}」(v{version}) 将覆盖当前激活版本并保留开关状态。所需权限：{perms}。",
+  "scripts.confirm.installTemplateOverwriteConfirm": "确认覆盖安装",
   "scripts.paramModal.title": "配置参数并运行 · {name}",
   "scripts.paramModal.resetDefault": "恢复默认",
   "scripts.paramModal.saveOnly": "仅保存参数",
   "scripts.paramModal.savedToast": "运行参数已保存",
   "scripts.paramModal.runMultiLabel": "立即运行 ({count} 台)",
+  "scripts.paramModal.runMultiTargetsLabel": "立即运行 ({count} 个目标)",
   "scripts.paramModal.cancelQueue": "取消排队",
   "scripts.paramModal.targetDevicesLabel": "执行目标设备（可多选，仅本次手动运行生效）",
   "scripts.paramModal.noCompatibleDevices": "暂无兼容该脚本平台的已登记设备",

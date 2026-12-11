@@ -61,7 +61,9 @@ export function formatTriggerMode(mode?: string): { label: string; tone: BadgeTo
 }
 
 export function formatPlatform(platform: string): string {
-  return platform === "ios" ? "iOS" : "Android";
+  if (platform === "ios") return "iOS";
+  if (platform === "headless") return translate("schedules.headlessBadge");
+  return "Android";
 }
 
 export function formatDuration(ms?: number): string {
@@ -79,4 +81,21 @@ export function formatDuration(ms?: number): string {
 export function formatTimeShort(ts?: number): string {
   if (!ts) return "—";
   return formatLocaleTime(ts);
+}
+
+export function isHeadlessTarget(item: {
+  targetType?: string;
+  deviceId?: string;
+}): boolean {
+  return item.targetType === "headless" || !item.deviceId || item.deviceId === "headless";
+}
+
+export function formatRunTarget(
+  item: { targetType?: string; deviceId?: string },
+  deviceNameMap: ReadonlyMap<string, string>,
+  headlessLabel = translate("schedules.headlessBadge"),
+): string {
+  if (isHeadlessTarget(item)) return headlessLabel;
+  const id = item.deviceId ?? "";
+  return deviceNameMap.get(id) ?? id;
 }

@@ -4,6 +4,7 @@ export interface ScriptParamPropertySchema {
   type: "string" | "number" | "integer" | "boolean";
   title?: string;
   description?: string;
+  placeholder?: string;
   default?: unknown;
   enum?: Array<string | number>;
   minimum?: number;
@@ -51,32 +52,15 @@ export function buildDefaultScriptParams(schema?: ScriptParamsSchema): Record<st
   return out;
 }
 
-const STORAGE_PREFIX = "pilot.scriptParams:";
-
-export function loadSavedScriptParams(
-  storageKey: string,
+export function resolveScriptParams(
   schema?: ScriptParamsSchema,
+  savedParams?: Record<string, unknown>,
 ): Record<string, unknown> {
   const defaults = buildDefaultScriptParams(schema);
-  try {
-    const raw = localStorage.getItem(`${STORAGE_PREFIX}${storageKey}`);
-    if (!raw) return defaults;
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return defaults;
-    }
-    return { ...defaults, ...(parsed as Record<string, unknown>) };
-  } catch {
+  if (!savedParams || typeof savedParams !== "object" || Array.isArray(savedParams)) {
     return defaults;
   }
-}
-
-export function saveScriptParams(storageKey: string, params: Record<string, unknown>): void {
-  try {
-    localStorage.setItem(`${STORAGE_PREFIX}${storageKey}`, JSON.stringify(params));
-  } catch {
-    // 忽略浏览器存储配额限制
-  }
+  return { ...defaults, ...savedParams };
 }
 
 export function ScriptParamsForm({
@@ -194,6 +178,7 @@ export function ScriptParamsForm({
                 type="number"
                 className="pl-input mono"
                 value={numVal}
+                placeholder={prop.placeholder}
                 min={prop.minimum}
                 max={prop.maximum}
                 step={prop.type === "integer" ? 1 : "any"}
@@ -233,6 +218,7 @@ export function ScriptParamsForm({
               type="text"
               className="pl-input"
               value={typeof cur === "string" ? cur : cur === undefined ? "" : String(cur)}
+              placeholder={prop.placeholder}
               onChange={(e) => updateField(key, e.target.value)}
             />
             {prop.description && (

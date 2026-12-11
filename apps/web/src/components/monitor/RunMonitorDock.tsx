@@ -1,7 +1,17 @@
 import type { AppConfig, LogEvent } from "@pilot/contracts";
-import { Activity, ClipboardCopy, History, Smartphone, Square, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "../../lib/api/client.js";
+import {
+  Activity,
+  CheckCircle2,
+  ClipboardCopy,
+  Hand,
+  History,
+  Smartphone,
+  Square,
+  X,
+  XCircle,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ApiError, api } from "../../lib/api/client.js";
 import type {
   ActiveRunItem,
   ActiveRunStepItem,
@@ -10,6 +20,7 @@ import type {
   ScrcpyScreenSummary,
 } from "../../lib/api/types.js";
 import { type TranslateFn, useI18n } from "../../lib/i18n/index.js";
+import { useLiveLogs } from "../../lib/logs-context.js";
 import { useAppStore } from "../../lib/store.js";
 import { DeviceScreenConsole } from "../device/DeviceScreenConsole.js";
 import {
@@ -18,7 +29,7 @@ import {
   type LogLevelFilter,
   matchesLogLevelFilter,
 } from "../logs/LiveLogViewer.js";
-import { Badge, Button, EmptyState, FilterChip } from "../ui/index.js";
+import { Badge, Button, EmptyState, FilterChip, useDialogLayer } from "../ui/index.js";
 import { DeviceQueuePanel } from "./DeviceQueuePanel.js";
 
 function formatElapsed(startedAt: number, nowMs: number): string {
@@ -114,11 +125,11 @@ function summarizeRunStep(
 
 export function RunMonitorDock() {
   const { t } = useI18n();
+  const { liveLogs, clearLiveLogs } = useLiveLogs();
   const {
     status,
     queuedRuns,
-    liveLogs,
-    clearLiveLogs,
+    activeInterventions,
     devices,
     navigate,
     monitorOpen,
@@ -130,8 +141,10 @@ export function RunMonitorDock() {
   } = useAppStore();
 
   const activeRuns = status?.activeRuns ?? [];
+  const dockDialogRef = useRef<HTMLDialogElement | null>(null);
   const [pinnedRunId, setPinnedRunId] = useState<string | null>(null);
   const [finishedRun, setFinishedRun] = useState<RunSummaryItem | null>(null);
+  const [missingRunId, setMissingRunId] = useState<string | null>(null);
   const [persistedLogs, setPersistedLogs] = useState<LogEvent[]>([]);
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -141,9 +154,10 @@ export function RunMonitorDock() {
   const [screenSummary, setScreenSummary] = useState<ScrcpyScreenSummary | null>(null);
   const [iosPowerState, setIosPowerState] = useState<IosSwiptStatePayload | null>(null);
   const [stoppingRunId, setStoppingRunId] = useState<string | null>(null);
+  const [interventionBusy, setInterventionBusy] = useState(false);
   const [wasMonitorOpen, setWasMonitorOpen] = useState(false);
 
-  // 无运行中任务时关闭实时监视舱，同步清空日志与现场状态，避免下次运行其他脚本时闪现上次日志
+  // 关闭实时监视舱时清空固定目标；无运行中任务时同步清空日志与现场状态，避免下次运行其他脚本时闪现上次日志
   useEffect(() => {
     if (monitorOpen) {
       setWasMonitorOpen(true);
@@ -151,8 +165,9 @@ export function RunMonitorDock() {
     }
     if (wasMonitorOpen) {
       setWasMonitorOpen(false);
+      setPinnedRunId(null);
+      setMissingRunId(null);
       if (activeRuns.length === 0) {
-        setPinnedRunId(null);
         setFinishedRun(null);
         setPersistedLogs([]);
         clearLiveLogs();
@@ -163,21 +178,25 @@ export function RunMonitorDock() {
   useEffect(() => {
     if (monitorRunId) {
       setPinnedRunId(monitorRunId);
+      setMissingRunId(null);
     }
   }, [monitorRunId]);
 
-  const selectedActiveRun: ActiveRunItem | null = useMemo(
-    () =>
-      activeRuns.find((r) => r.runId === (monitorRunId ?? pinnedRunId)) ??
-      (activeRuns.length > 0 ? (activeRuns[0] ?? null) : null),
-    [activeRuns, monitorRunId, pinnedRunId],
-  );
+  const requestedRunId = monitorRunId ?? pinnedRunId;
+
+  const selectedActiveRun: ActiveRunItem | null = useMemo(() => {
+    if (requestedRunId) {
+      return activeRuns.find((r) => r.runId === requestedRunId) ?? null;
+    }
+    return activeRuns.length > 0 ? (activeRuns[0] ?? null) : null;
+  }, [activeRuns, requestedRunId]);
 
   // 当有新活动任务被选中时锁定 pinnedRunId，并在任务结束后保留现场结果与日志
   useEffect(() => {
     if (selectedActiveRun) {
       setPinnedRunId(selectedActiveRun.runId);
       setFinishedRun(null);
+      setMissingRunId(null);
       setPersistedLogs([]);
     }
   }, [selectedActiveRun]);
@@ -185,43 +204,74 @@ export function RunMonitorDock() {
   useEffect(() => {
     if (!monitorOpen || selectedActiveRun) return;
     let cancelled = false;
-    void api
-      .listRuns(15)
-      .then(async (res) => {
+    const loadRunAndLogs = async () => {
+      try {
+        if (requestedRunId) {
+          let matched: RunSummaryItem | null = null;
+          try {
+            const res = await api.getRun(requestedRunId);
+            if (res?.item) {
+              matched = res.item;
+            } else {
+              const listRes = await api.listRuns(15);
+              matched = listRes.items.find((r) => r.runId === requestedRunId) ?? null;
+            }
+          } catch (err) {
+            if (err instanceof ApiError && err.status === 404) {
+              matched = null;
+            } else {
+              throw err;
+            }
+          }
+          if (cancelled) return;
+          setFinishedRun(matched);
+          if (!matched) {
+            setPersistedLogs([]);
+            setMissingRunId(requestedRunId);
+            return;
+          }
+          setMissingRunId(null);
+          const logsRes = await api
+            .queryLogs({ runId: matched.runId, limit: 150, includeMachine: true })
+            .catch(() => ({ items: [] as LogEvent[] }));
+          if (!cancelled) {
+            setPersistedLogs(logsRes.items);
+          }
+          return;
+        }
+
+        const res = await api.listRuns(15);
         if (cancelled) return;
-        const targetId = monitorRunId ?? pinnedRunId;
-        const matched =
-          (targetId ? res.items.find((r) => r.runId === targetId) : undefined) ??
-          res.items[0] ??
-          null;
+        const matched = res.items[0] ?? null;
         setFinishedRun(matched);
+        setMissingRunId(null);
         if (!matched) {
           setPersistedLogs([]);
           return;
         }
-        if (!pinnedRunId) {
-          setPinnedRunId(matched.runId);
-        }
+        setPinnedRunId(matched.runId);
         const logsRes = await api
           .queryLogs({ runId: matched.runId, limit: 150, includeMachine: true })
           .catch(() => ({ items: [] as LogEvent[] }));
         if (!cancelled) {
           setPersistedLogs(logsRes.items);
         }
-      })
-      .catch(() => {
+      } catch {
         // 忽略后台拉取异常
-      });
+      }
+    };
+    void loadRunAndLogs();
     return () => {
       cancelled = true;
     };
-  }, [monitorOpen, selectedActiveRun, monitorRunId, pinnedRunId]);
+  }, [monitorOpen, selectedActiveRun, requestedRunId]);
 
   const displayRun = useMemo(() => {
     if (selectedActiveRun) {
       return {
         kind: "active" as const,
         runId: selectedActiveRun.runId,
+        targetType: selectedActiveRun.targetType,
         deviceId: selectedActiveRun.deviceId,
         runKind: selectedActiveRun.runKind,
         label: selectedActiveRun.label,
@@ -237,6 +287,7 @@ export function RunMonitorDock() {
       return {
         kind: "finished" as const,
         runId: finishedRun.runId,
+        targetType: finishedRun.targetType,
         deviceId: finishedRun.deviceId,
         runKind: finishedRun.runKind,
         label: finishedRun.label,
@@ -251,12 +302,51 @@ export function RunMonitorDock() {
     return null;
   }, [selectedActiveRun, finishedRun]);
 
+  const isHeadlessDisplay = Boolean(
+    displayRun && (displayRun.targetType === "headless" || !displayRun.deviceId),
+  );
+
+  const displayIntervention = useMemo(
+    () =>
+      displayRun?.kind === "active"
+        ? (activeInterventions.find(
+            (it) => it.runId === displayRun.runId && it.status === "waiting",
+          ) ?? null)
+        : null,
+    [activeInterventions, displayRun],
+  );
+
+  const handleResolveIntervention = useCallback(
+    async (action: "continue" | "abort") => {
+      if (!displayIntervention || interventionBusy) return;
+      setInterventionBusy(true);
+      try {
+        await api.resumeHumanIntervention(displayIntervention.runId, action);
+        pushToast(
+          action === "continue"
+            ? t("devices.console.interventionResumed")
+            : t("devices.console.interventionAborted"),
+          { tone: action === "continue" ? "success" : "info" },
+        );
+        await refreshStatus();
+      } catch (err) {
+        pushToast(t("devices.console.actionFailed"), {
+          tone: "danger",
+          detail: err instanceof Error ? err.message : String(err),
+        });
+      } finally {
+        setInterventionBusy(false);
+      }
+    },
+    [displayIntervention, interventionBusy, pushToast, refreshStatus, t],
+  );
+
   const selectedDevice = useMemo(() => {
-    if (!displayRun) return null;
+    if (!displayRun || !displayRun.deviceId) return null;
     return devices.find((d) => d.deviceId === displayRun.deviceId) ?? null;
   }, [devices, displayRun]);
 
-  const activeDeviceId = displayRun?.deviceId ?? null;
+  const activeDeviceId = isHeadlessDisplay ? null : displayRun?.deviceId || null;
   const activePlatform = selectedDevice?.platform ?? "android";
 
   useEffect(() => {
@@ -281,20 +371,8 @@ export function RunMonitorDock() {
     return () => window.clearInterval(id);
   }, [monitorOpen, selectedActiveRun]);
 
-  // Esc 关闭监视舱，并在打开期间锁定背景滚动
-  useEffect(() => {
-    if (!monitorOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") closeMonitor();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [monitorOpen, closeMonitor]);
+  // 接入全局弹窗层级栈，统一管理 body 滚动锁、栈顶 Esc 关闭与焦点循环
+  useDialogLayer(monitorOpen, dockDialogRef, closeMonitor);
 
   // 打开监视舱时同步 iOS 投屏配置
   useEffect(() => {
@@ -359,7 +437,8 @@ export function RunMonitorDock() {
         limit: 120,
       });
       const stepSummary = summarizeRunStep(displayRun, t);
-      const header = `# Pilotlight Run Diagnostic\nrunId: ${displayRun.runId}\ndeviceId: ${displayRun.deviceId}\nlabel: ${displayRun.label}\nstatus: ${displayRun.status}\nstep: ${stepSummary}\n\n`;
+      const targetLabel = isHeadlessDisplay ? "headless" : displayRun.deviceId;
+      const header = `# Pilotlight Run Diagnostic\nrunId: ${displayRun.runId}\ntarget: ${targetLabel}\nlabel: ${displayRun.label}\nstatus: ${displayRun.status}\nstep: ${stepSummary}\n\n`;
       await navigator.clipboard.writeText(header + text);
       pushToast(t("monitor.diagCopied"), { tone: "success" });
     } catch (err) {
@@ -368,7 +447,7 @@ export function RunMonitorDock() {
         detail: err instanceof Error ? err.message : String(err),
       });
     }
-  }, [displayRun, pushToast, t]);
+  }, [displayRun, isHeadlessDisplay, pushToast, t]);
 
   const resolvedStreamStatus = streamStatus ?? t("monitor.statusConnecting");
   const isStreamConnected = resolvedStreamStatus === t("monitor.statusConnected");
@@ -387,10 +466,13 @@ export function RunMonitorDock() {
             style={{ position: "absolute", inset: 0, background: "transparent", border: 0 }}
           />
           <dialog
+            ref={dockDialogRef}
             open
+            tabIndex={-1}
+            aria-modal="true"
             className="pl-modal pl-monitor-modal"
             aria-label={t("monitor.liveMonitor")}
-            style={{ position: "relative", margin: 0, color: "inherit" }}
+            style={{ position: "relative", margin: 0, color: "inherit", outline: "none" }}
           >
             <header className="pl-monitor-header">
               <div className="pl-row" style={{ gap: 8 }}>
@@ -457,7 +539,29 @@ export function RunMonitorDock() {
             </header>
 
             {!displayRun ? (
-              <EmptyState title={t("monitor.emptyTitle")} detail={t("monitor.emptyDetail")} />
+              missingRunId ? (
+                <EmptyState
+                  title={t("monitor.notFoundTitle")}
+                  detail={t("monitor.notFoundDetail", { runId: missingRunId })}
+                  action={
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={() => {
+                        setPinnedRunId(null);
+                        setMissingRunId(null);
+                        openMonitor();
+                      }}
+                    >
+                      {activeRuns.length > 0
+                        ? t("monitor.switchToActiveRun")
+                        : t("monitor.viewLatestRun")}
+                    </Button>
+                  }
+                />
+              ) : (
+                <EmptyState title={t("monitor.emptyTitle")} detail={t("monitor.emptyDetail")} />
+              )
             ) : (
               <>
                 {activeRuns.length > 1 && (
@@ -469,8 +573,11 @@ export function RunMonitorDock() {
                         variant={run.runId === displayRun.runId ? "primary" : "default"}
                         onClick={() => openMonitor(run.runId)}
                       >
-                        {devices.find((d) => d.deviceId === run.deviceId)?.name ?? run.deviceId} ·{" "}
-                        {run.label}
+                        {run.targetType === "headless" || !run.deviceId
+                          ? t("schedules.headlessBadge")
+                          : (devices.find((d) => d.deviceId === run.deviceId)?.name ??
+                            run.deviceId)}{" "}
+                        · {run.label}
                       </Button>
                     ))}
                   </div>
@@ -482,13 +589,18 @@ export function RunMonitorDock() {
                       {runOutcomeMeta(displayRun.status, t).label}
                     </Badge>
                     <Badge tone="info">{formatRunKind(displayRun.runKind, t)}</Badge>
+                    {isHeadlessDisplay && <Badge tone="info">{t("schedules.headlessBadge")}</Badge>}
                     {displayRun.dryRun && <Badge tone="warn">{t("monitor.dryRunTag")}</Badge>}
                     <strong className="pl-monitor-runbar-label" title={displayRun.label}>
                       {displayRun.label}
                     </strong>
                   </div>
                   <div className="pl-monitor-runbar-meta">
-                    <span className="mono">{selectedDevice?.name ?? displayRun.deviceId}</span>
+                    <span className="mono">
+                      {isHeadlessDisplay
+                        ? t("schedules.headlessBadge")
+                        : (selectedDevice?.name ?? displayRun.deviceId)}
+                    </span>
                     <span>·</span>
                     <span className="tabular">
                       {displayRun.kind === "active"
@@ -505,9 +617,48 @@ export function RunMonitorDock() {
                   </div>
                 </div>
 
-                <div className="pl-monitor-grid">
-                  {/* 左栏：步骤进度（多步才展开时间线）+ 等高自适应决策日志 */}
+                <div
+                  className="pl-monitor-grid"
+                  style={isHeadlessDisplay ? { gridTemplateColumns: "1fr" } : undefined}
+                >
+                  {/* 左栏：人工接管（无设备或当前任务等待干预）+ 步骤进度 + 等高自适应决策日志 */}
                   <section className="pl-monitor-left" aria-label={t("monitor.leftPaneAria")}>
+                    {displayIntervention && isHeadlessDisplay && (
+                      <div className="pl-human-banner" role="alert">
+                        <div className="pl-between" style={{ gap: 8, flexWrap: "wrap" }}>
+                          <div className="pl-row" style={{ gap: 6 }}>
+                            <Hand size={14} />
+                            <strong>
+                              {displayIntervention.title || t("devices.console.humanTitleFallback")}
+                            </strong>
+                            <Badge tone="warn" dot pulse>
+                              {t("devices.console.humanRemaining", {
+                                time: formatElapsed(nowMs, displayIntervention.expiresAt),
+                              })}
+                            </Badge>
+                          </div>
+                        </div>
+                        <div className="pl-human-banner-msg">{displayIntervention.message}</div>
+                        <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            disabled={interventionBusy}
+                            onClick={() => void handleResolveIntervention("continue")}
+                          >
+                            <CheckCircle2 size={13} /> {t("devices.console.humanContinue")}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            disabled={interventionBusy}
+                            onClick={() => void handleResolveIntervention("abort")}
+                          >
+                            <XCircle size={13} /> {t("devices.console.humanAbort")}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
                     {displayRun.steps && displayRun.steps.length > 1 ? (
                       <div>
                         <div className="pl-between" style={{ marginBottom: 6 }}>
@@ -570,12 +721,22 @@ export function RunMonitorDock() {
                       )
                     )}
 
-                    {activeDeviceId && (
+                    {isHeadlessDisplay ? (
                       <DeviceQueuePanel
-                        deviceId={activeDeviceId}
-                        deviceName={selectedDevice?.name}
+                        deviceId=""
+                        targetType="headless"
+                        deviceName={t("schedules.headlessBadge")}
                         compact
                       />
+                    ) : (
+                      activeDeviceId && (
+                        <DeviceQueuePanel
+                          deviceId={activeDeviceId}
+                          targetType="device"
+                          deviceName={selectedDevice?.name}
+                          compact
+                        />
+                      )
                     )}
 
                     <div className="pl-monitor-logs-wrap">
@@ -634,68 +795,72 @@ export function RunMonitorDock() {
                     </div>
                   </section>
 
-                  {/* 右栏：设备实时投屏与共享操控台（与工作台保持一致的卡片头部与画面容器） */}
-                  <section className="pl-monitor-stage-card" aria-label={t("monitor.stageAria")}>
-                    <header className="pl-stage-header">
-                      <div className="pl-stage-identity">
-                        <strong className="pl-stage-title">
-                          {selectedDevice?.name ?? activeDeviceId ?? t("monitor.stageAria")}
-                        </strong>
-                        <Badge tone={isStreamConnected ? "success" : "amber"}>
-                          {activePlatform === "ios" && iosCastMode === "off"
-                            ? t("monitor.iosCastOff")
-                            : resolvedStreamStatus}
-                        </Badge>
-                        {activePlatform === "android" &&
-                          screenSummary &&
-                          screenSummary.screenOn !== null && (
-                            <Badge tone={screenSummary.screenOn === false ? "success" : "neutral"}>
-                              {screenSummary.screenOn === false
-                                ? t("monitor.physicalScreenOff")
-                                : t("monitor.physicalScreenOn")}
-                              {screenSummary.guardEnabled ? ` · ${t("monitor.guarding")}` : ""}
-                            </Badge>
-                          )}
-                        {activePlatform === "ios" && iosPowerState && (
-                          <Badge
-                            tone={
-                              !iosPowerState.isAwake ||
+                  {/* 右栏：设备实时投屏与共享操控台（headless 无设备任务不渲染物理投屏） */}
+                  {!isHeadlessDisplay && (
+                    <section className="pl-monitor-stage-card" aria-label={t("monitor.stageAria")}>
+                      <header className="pl-stage-header">
+                        <div className="pl-stage-identity">
+                          <strong className="pl-stage-title">
+                            {selectedDevice?.name ?? activeDeviceId ?? t("monitor.stageAria")}
+                          </strong>
+                          <Badge tone={isStreamConnected ? "success" : "amber"}>
+                            {activePlatform === "ios" && iosCastMode === "off"
+                              ? t("monitor.iosCastOff")
+                              : resolvedStreamStatus}
+                          </Badge>
+                          {activePlatform === "android" &&
+                            screenSummary &&
+                            screenSummary.screenOn !== null && (
+                              <Badge
+                                tone={screenSummary.screenOn === false ? "success" : "neutral"}
+                              >
+                                {screenSummary.screenOn === false
+                                  ? t("monitor.physicalScreenOff")
+                                  : t("monitor.physicalScreenOn")}
+                                {screenSummary.guardEnabled ? ` · ${t("monitor.guarding")}` : ""}
+                              </Badge>
+                            )}
+                          {activePlatform === "ios" && iosPowerState && (
+                            <Badge
+                              tone={
+                                !iosPowerState.isAwake ||
+                                iosPowerState.locked ||
+                                iosPowerState.manualLocked
+                                  ? "warn"
+                                  : "success"
+                              }
+                            >
+                              {!iosPowerState.isAwake ||
                               iosPowerState.locked ||
                               iosPowerState.manualLocked
-                                ? "warn"
-                                : "success"
-                            }
-                          >
-                            {!iosPowerState.isAwake ||
-                            iosPowerState.locked ||
-                            iosPowerState.manualLocked
-                              ? iosPowerState.manualLocked
-                                ? t("monitor.iosManualLocked")
-                                : t("monitor.iosLocked")
-                              : t("monitor.iosUnlocked")}
-                          </Badge>
-                        )}
-                      </div>
-                    </header>
-                    <DeviceScreenConsole
-                      deviceId={activeDeviceId ?? ""}
-                      platform={activePlatform}
-                      active={monitorOpen && Boolean(activeDeviceId)}
-                      variant="dock"
-                      iosCastMode={iosCastMode}
-                      iosAutoUnlock={iosAutoUnlock}
-                      hasActiveRun={displayRun.kind === "active"}
-                      stageClassName="pl-screen-stage pl-monitor-screen-stage"
-                      onStatusChange={setStreamStatus}
-                      onScreenSummaryChange={setScreenSummary}
-                      onIosPowerChange={setIosPowerState}
-                      onOpenSettings={() => {
-                        closeMonitor();
-                        navigate("settings", "casting");
-                      }}
-                      onNotify={pushToast}
-                    />
-                  </section>
+                                ? iosPowerState.manualLocked
+                                  ? t("monitor.iosManualLocked")
+                                  : t("monitor.iosLocked")
+                                : t("monitor.iosUnlocked")}
+                            </Badge>
+                          )}
+                        </div>
+                      </header>
+                      <DeviceScreenConsole
+                        deviceId={activeDeviceId ?? ""}
+                        platform={activePlatform}
+                        active={monitorOpen && Boolean(activeDeviceId)}
+                        variant="dock"
+                        iosCastMode={iosCastMode}
+                        iosAutoUnlock={iosAutoUnlock}
+                        hasActiveRun={displayRun.kind === "active"}
+                        stageClassName="pl-screen-stage pl-monitor-screen-stage"
+                        onStatusChange={setStreamStatus}
+                        onScreenSummaryChange={setScreenSummary}
+                        onIosPowerChange={setIosPowerState}
+                        onOpenSettings={() => {
+                          closeMonitor();
+                          navigate("settings", "casting");
+                        }}
+                        onNotify={pushToast}
+                      />
+                    </section>
+                  )}
                 </div>
               </>
             )}

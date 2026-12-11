@@ -1,0 +1,239 @@
+import type { LogEvent } from "@pilot/contracts";
+import { Activity, Check, ChevronDown, ClipboardCopy, Eraser } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  LOG_LEVEL_FILTER_OPTIONS,
+  LiveLogViewer,
+  type LogLevelFilter,
+  matchesLogLevelFilter,
+} from "../../components/logs/LiveLogViewer.js";
+import { DeviceQueuePanel } from "../../components/monitor/DeviceQueuePanel.js";
+import { Card } from "../../components/ui/index.js";
+import { api } from "../../lib/api/client.js";
+import type { ActiveRunItem, FleetDeviceItem, RunSummaryItem } from "../../lib/api/types.js";
+import { useI18n } from "../../lib/i18n/index.js";
+import { useLiveLogs } from "../../lib/logs-context.js";
+import { useAppStore } from "../../lib/store.js";
+import { formatRunElapsed } from "./types.js";
+
+interface DeviceLogsColumnProps {
+  selectedDev: FleetDeviceItem;
+  deviceActiveRun: ActiveRunItem | null;
+}
+
+export function DeviceLogsColumn({ selectedDev, deviceActiveRun }: DeviceLogsColumnProps) {
+  const { t, locale } = useI18n();
+  const { liveLogs } = useLiveLogs();
+  const { pushToast } = useAppStore();
+
+  const [lastDeviceRun, setLastDeviceRun] = useState<RunSummaryItem | null>(null);
+  const [persistedDeviceLogs, setPersistedDeviceLogs] = useState<LogEvent[]>([]);
+  const [logClearedAt, setLogClearedAt] = useState(0);
+  const [logLevelFilter, setLogLevelFilter] = useState<LogLevelFilter>("standard");
+  const [logLevelMenuOpen, setLogLevelMenuOpen] = useState(false);
+  const logLevelMenuRef = useRef<HTMLDivElement | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!logLevelMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (logLevelMenuRef.current && !logLevelMenuRef.current.contains(e.target as Node)) {
+        setLogLevelMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setLogLevelMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [logLevelMenuOpen]);
+
+  useEffect(() => {
+    if (!deviceActiveRun) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [deviceActiveRun]);
+
+  useEffect(() => {
+    if (!selectedDev.deviceId) return;
+    setLogClearedAt(0);
+  }, [selectedDev.deviceId]);
+
+  const activeRunIdForDevice = deviceActiveRun?.runId ?? null;
+  useEffect(() => {
+    if (activeRunIdForDevice) {
+      setLastDeviceRun(null);
+      return;
+    }
+    let cancelled = false;
+    void api
+      .listRuns(3, selectedDev.deviceId)
+      .then(async (res) => {
+        if (cancelled) return;
+        const latest = res.items[0] ?? null;
+        setLastDeviceRun(latest);
+        if (!latest) {
+          setPersistedDeviceLogs([]);
+          return;
+        }
+        const logsRes = await api
+          .queryLogs({
+            runId: latest.runId,
+            deviceId: selectedDev.deviceId,
+            limit: 100,
+            includeMachine: true,
+          })
+          .catch(() => ({ items: [] as LogEvent[] }));
+        if (!cancelled) {
+          setPersistedDeviceLogs(logsRes.items);
+        }
+      })
+      .catch(() => {
+        // 忽略后台拉取失败
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedDev.deviceId, activeRunIdForDevice]);
+
+  const deviceLogRows = useMemo(() => {
+    const sseForDevice = liveLogs.filter((evt) => evt.deviceId === selectedDev.deviceId);
+    const seen = new Set<string>();
+    const combined: LogEvent[] = [];
+    for (const evt of [...persistedDeviceLogs, ...sseForDevice]) {
+      if (evt.ts <= logClearedAt) continue;
+      if (!matchesLogLevelFilter(evt, logLevelFilter)) continue;
+      const key = `${evt.seq ?? ""}:${evt.ts}:${evt.line}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        combined.push(evt);
+      }
+    }
+    return combined.slice(-120);
+  }, [selectedDev.deviceId, liveLogs, persistedDeviceLogs, logClearedAt, logLevelFilter]);
+
+  return (
+    <div className="pl-device-logs-col">
+      <Card
+        title={
+          <span className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
+            <Activity size={15} />
+            <span>{t("devices.logs.title")}</span>
+          </span>
+        }
+        action={
+          <div className="pl-stage-icon-group">
+            <div className="pl-toolbox-wrap" ref={logLevelMenuRef}>
+              <button
+                type="button"
+                className="pl-stage-icon-btn pl-stage-pill-select-btn"
+                data-active={logLevelMenuOpen || logLevelFilter !== "standard" ? "true" : undefined}
+                aria-haspopup="menu"
+                aria-expanded={logLevelMenuOpen}
+                aria-label={t("devices.logs.levelFilterAria")}
+                title={t("devices.logs.levelFilterAria")}
+                onClick={() => setLogLevelMenuOpen((v) => !v)}
+              >
+                <span>
+                  {t(
+                    LOG_LEVEL_FILTER_OPTIONS.find((o) => o.value === logLevelFilter)?.labelKey ??
+                      "logs.filter.standard",
+                  )}
+                </span>
+                <ChevronDown size={12} />
+              </button>
+              {logLevelMenuOpen && (
+                <div className="pl-toolbox-menu" role="menu" style={{ minWidth: 140 }}>
+                  {LOG_LEVEL_FILTER_OPTIONS.map((opt) => {
+                    const active = opt.value === logLevelFilter;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        className="pl-toolbox-item"
+                        data-active={active ? "true" : undefined}
+                        onClick={() => {
+                          setLogLevelFilter(opt.value);
+                          setLogLevelMenuOpen(false);
+                        }}
+                      >
+                        <span style={{ flex: 1 }}>{t(opt.labelKey)}</span>
+                        {active && <Check size={13} aria-hidden="true" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              className="pl-stage-icon-btn"
+              title={t("devices.logs.copyBtn")}
+              aria-label={t("devices.logs.copyBtn")}
+              onClick={() => {
+                const text = deviceLogRows
+                  .map(
+                    (evt) =>
+                      `[${new Date(evt.ts).toLocaleTimeString(locale, { hour12: false })}] ${evt.line}`,
+                  )
+                  .join("\n");
+                if (!text) return;
+                void navigator.clipboard
+                  ?.writeText(text)
+                  .then(() => pushToast(t("devices.logs.copiedToast"), { tone: "success" }))
+                  .catch(() => {});
+              }}
+            >
+              <ClipboardCopy size={14} />
+            </button>
+            <button
+              type="button"
+              className="pl-stage-icon-btn"
+              title={t("devices.logs.clearBtn")}
+              aria-label={t("devices.logs.clearBtn")}
+              onClick={() => setLogClearedAt(Date.now())}
+            >
+              <Eraser size={14} />
+            </button>
+          </div>
+        }
+      >
+        {(deviceActiveRun || lastDeviceRun) && (
+          <div className="pl-log-run-banner" title={deviceActiveRun?.label ?? lastDeviceRun?.label}>
+            {deviceActiveRun
+              ? `${deviceActiveRun.label} · ${formatRunElapsed(deviceActiveRun.startedAt, nowMs)}`
+              : `${lastDeviceRun?.label ?? ""}${
+                  lastDeviceRun?.finishedAt
+                    ? t("devices.logs.elapsedPrefix", {
+                        time: formatRunElapsed(lastDeviceRun.startedAt, lastDeviceRun.finishedAt),
+                      })
+                    : ""
+                }`}
+          </div>
+        )}
+        <DeviceQueuePanel
+          deviceId={selectedDev.deviceId}
+          deviceName={selectedDev.name}
+          compact
+          collapsible
+        />
+        <LiveLogViewer
+          logs={deviceLogRows}
+          showDetails={logLevelFilter === "debug"}
+          hideRedundantScriptTag
+          fillHeight
+          minHeight={360}
+          maxHeight="58dvh"
+          ariaLabel={t("devices.logs.viewerAria")}
+          emptyText={deviceActiveRun ? t("devices.logs.emptyRunning") : t("devices.logs.emptyIdle")}
+        />
+      </Card>
+    </div>
+  );
+}

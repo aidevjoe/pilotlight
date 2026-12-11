@@ -186,6 +186,7 @@ export interface RunStepSummary {
 export interface RunSummaryItem {
   runId: string;
   deviceId: string;
+  targetType?: "device" | "headless";
   runKind: string;
   label: string;
   status: "queued" | "running" | "success" | "failed" | "stopped";
@@ -202,6 +203,12 @@ export interface RunSummaryItem {
     reason?: string;
     steps?: RunStepSummary[];
     hasFailureSnapshot?: boolean;
+    recoveryRuns?: Array<{
+      runId: string;
+      deviceId: string;
+      target: string;
+      status: string;
+    }>;
   };
 }
 
@@ -274,6 +281,7 @@ export interface ActiveRunStepItem {
 export interface ActiveRunItem {
   runId: string;
   deviceId: string;
+  targetType?: "device" | "headless";
   runKind: string;
   label: string;
   dryRun: boolean;
@@ -292,6 +300,7 @@ export interface ActiveRunItem {
 export interface QueuedRunItem {
   runId: string;
   deviceId: string;
+  targetType?: "device" | "headless";
   runKind: string;
   label: string;
   dryRun: boolean;
@@ -340,6 +349,15 @@ export interface StatusPayload {
     dir: string;
     allValid: boolean;
   };
+  headless?: {
+    activeCount: number;
+    queuedCount: number;
+    maxConcurrency: number;
+  };
+  env?: {
+    totalCount: number;
+    expiredCount: number;
+  };
 }
 
 // ---- 扩展视图类型 ----
@@ -365,23 +383,6 @@ export interface MarketScript {
   size: number;
   updatedAt: number;
   platforms: DevicePlatform[];
-}
-
-export type NotifyRuleEvent =
-  | "run.failed"
-  | "run.finished"
-  | "device.offline"
-  | "patrol.blocked"
-  | "asset.invalid";
-
-export interface NotifyRule {
-  id: string;
-  name: string;
-  enabled: boolean;
-  events: NotifyRuleEvent[];
-  minSeverity: "info" | "warn" | "error" | "critical";
-  channelIds: string[];
-  quietHours?: { start: string; end: string };
 }
 
 export interface TemplateMatchHitItem {
@@ -420,6 +421,7 @@ export interface WebhookItem {
   name: string;
   secret: string;
   targetType: "script" | "schedule";
+  runTargetType?: "device" | "headless";
   scriptId?: string;
   entryId?: string;
   scheduleWindowId?: string;
@@ -468,4 +470,21 @@ export interface UpdateCheckPayload {
   issuesUrl: string;
   license: string;
   error?: string;
+}
+
+export type EnvVarStatus = "active" | "expired" | "invalid";
+
+export interface EnvVarItem {
+  id: string;
+  name: string;
+  value: string;
+  masked?: boolean;
+  remark: string;
+  tags: string[];
+  enabled: boolean;
+  sortOrder: number;
+  status: EnvVarStatus;
+  statusMessage: string;
+  createdAt: number;
+  updatedAt: number;
 }

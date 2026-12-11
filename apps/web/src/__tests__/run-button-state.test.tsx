@@ -10,6 +10,21 @@ class MockEventSource {
   close() {}
 }
 
+function openAuthStateResponse(): Response {
+  return new Response(
+    JSON.stringify({
+      authRequired: false,
+      authDisabled: false,
+      hasAdmin: false,
+      hasTokens: false,
+      needsSetup: false,
+      authenticated: true,
+      username: null,
+    }),
+    { status: 200 },
+  );
+}
+
 describe("script run button reflects active runs", () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -36,6 +51,9 @@ describe("script run button reflects active runs", () => {
   function setupMockFetch(stopCalls: string[] = []) {
     const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/auth/state")) {
+        return openAuthStateResponse();
+      }
       if (url.startsWith("/api/status")) {
         return new Response(
           JSON.stringify({
@@ -171,6 +189,9 @@ describe("script run button reflects active runs", () => {
     const stopCalls: string[] = [];
     const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/auth/state")) {
+        return openAuthStateResponse();
+      }
       if (url.startsWith("/api/status")) {
         return new Response(
           JSON.stringify({

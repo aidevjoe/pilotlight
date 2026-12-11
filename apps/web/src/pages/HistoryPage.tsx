@@ -1,4 +1,4 @@
-import type { LogEvent } from "@pilot/contracts";
+import { HEADLESS_TARGET_ID, type LogEvent } from "@pilot/contracts";
 import { Camera, ClipboardCopy, Eye, Play, RefreshCw, Search, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { FailureReplayCard } from "../components/history/FailureReplayCard.js";
@@ -51,7 +51,10 @@ export function HistoryPage() {
     async (manual = false) => {
       if (manual) setRefreshing(true);
       try {
-        const res = await api.listRuns(80, deviceFilter || undefined);
+        const res =
+          deviceFilter === HEADLESS_TARGET_ID
+            ? await api.listRuns(80, undefined, "headless")
+            : await api.listRuns(80, deviceFilter || undefined);
         setRuns(res.items);
       } catch (err) {
         pushToast(t("history.loadFailed"), { tone: "danger", detail: String(err) });
@@ -107,23 +110,36 @@ export function HistoryPage() {
     return () => window.clearTimeout(timer);
   }, [activeRunId, grep, loadLogs]);
 
+  const isHeadlessRun = useCallback(
+    (r: RunSummaryItem) => r.targetType === "headless" || !r.deviceId,
+    [],
+  );
+
+  const formatRunTarget = useCallback(
+    (r: RunSummaryItem) =>
+      isHeadlessRun(r)
+        ? t("schedules.headlessBadge")
+        : (deviceNameMap.get(r.deviceId) ?? r.deviceId),
+    [deviceNameMap, isHeadlessRun, t],
+  );
+
   const filteredRuns = useMemo(() => {
     const q = runSearch.trim().toLowerCase();
     return runs.filter((r) => {
       if (statusFilter !== "all" && r.status !== statusFilter) return false;
       if (q) {
-        const devName = (deviceNameMap.get(r.deviceId) ?? "").toLowerCase();
+        const targetName = formatRunTarget(r).toLowerCase();
         if (
           !r.label.toLowerCase().includes(q) &&
           !r.deviceId.toLowerCase().includes(q) &&
-          !devName.includes(q)
+          !targetName.includes(q)
         ) {
           return false;
         }
       }
       return true;
     });
-  }, [deviceNameMap, runSearch, runs, statusFilter]);
+  }, [formatRunTarget, runSearch, runs, statusFilter]);
 
   const copyDiagnosticLogs = async () => {
     if (!activeRunId) return;
@@ -150,15 +166,23 @@ export function HistoryPage() {
     if (!activeRun || !canRerun) return;
     setRetrying(true);
     try {
+      const headless = isHeadlessRun(activeRun);
       const steps = activeRun.summary.steps ?? [];
       let submitted:
         | { runId?: string; status?: "running" | "queued"; queuePosition?: number }
         | undefined;
       if (activeRun.runKind === "patrol" && steps.length > 0) {
-        const res = await api.startPatrol({
-          deviceId: activeRun.deviceId,
-          activityIds: steps.map((s) => s.activityId),
-        });
+        const res = await api.startPatrol(
+          headless
+            ? {
+                targetType: "headless",
+                activityIds: steps.map((s) => s.activityId),
+              }
+            : {
+                deviceId: activeRun.deviceId,
+                activityIds: steps.map((s) => s.activityId),
+              },
+        );
         submitted = res.item;
       } else if (activeRun.runKind === "script" || activeRun.scriptId) {
         let scriptId = activeRun.scriptId ?? "";
@@ -173,14 +197,16 @@ export function HistoryPage() {
         if (!scriptId) {
           throw new Error(t("history.missingScriptId"));
         }
-        const res = await api.runScript(scriptId, {
-          deviceId: activeRun.deviceId,
-          entryId,
-        });
+        const res = await api.runScript(
+          scriptId,
+          headless
+            ? { targetType: "headless", entryId }
+            : { deviceId: activeRun.deviceId, entryId },
+        );
         submitted = res.item;
       } else {
         const res = await api.startRun({
-          deviceId: activeRun.deviceId,
+          ...(headless ? { targetType: "headless" as const } : { deviceId: activeRun.deviceId }),
           steps: steps.map((s) => ({ activityId: s.activityId, label: s.label })),
           label: activeRun.label,
         });
@@ -193,8 +219,12 @@ export function HistoryPage() {
           ? t("history.requeuedToast", { label: activeRun.label })
           : t("history.reranToast", { label: activeRun.label }),
         submitted?.runId,
-        deviceNameMap.get(activeRun.deviceId) ?? activeRun.deviceId,
-        { status: submitted?.status, queuePosition: submitted?.queuePosition },
+        formatRunTarget(activeRun),
+        {
+          status: submitted?.status,
+          queuePosition: submitted?.queuePosition,
+          targetType: headless ? "headless" : "device",
+        },
       );
       await Promise.all([refreshStatus(), loadRuns()]);
     } catch (err) {
@@ -241,6 +271,7 @@ export function HistoryPage() {
             onChange={(e) => setDeviceFilter(e.target.value)}
           >
             <option value="">{t("history.allDevices")}</option>
+            <option value={HEADLESS_TARGET_ID}>{t("history.headlessOnly")}</option>
             {devices.map((d) => (
               <option key={d.deviceId} value={d.deviceId}>
                 {d.name}
@@ -303,7 +334,7 @@ export function HistoryPage() {
                       }}
                     >
                       <td>{r.label}</td>
-                      <td>{deviceNameMap.get(r.deviceId) ?? r.deviceId}</td>
+                      <td>{formatRunTarget(r)}</td>
                       <td>{formatRunKind(r.runKind)}</td>
                       <td>
                         <div className="pl-row" style={{ gap: 6 }}>
@@ -374,16 +405,18 @@ export function HistoryPage() {
                 ]}
               />
               <div className="pl-row">
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    const devId = activeRun.deviceId;
-                    setActiveRun(null);
-                    navigate("devices", devId);
-                  }}
-                >
-                  <Eye size={12} /> {t("history.viewDeviceScreen")}
-                </Button>
+                {!isHeadlessRun(activeRun) && (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      const devId = activeRun.deviceId;
+                      setActiveRun(null);
+                      navigate("devices", devId);
+                    }}
+                  >
+                    <Eye size={12} /> {t("history.viewDeviceScreen")}
+                  </Button>
+                )}
                 {canRerun && (
                   <Button
                     size="sm"
@@ -431,7 +464,7 @@ export function HistoryPage() {
                       {t("history.metaDevice")}
                     </div>
                     <div style={{ fontWeight: 600, fontSize: 13 }}>
-                      {deviceNameMap.get(activeRun.deviceId) ?? activeRun.deviceId}
+                      {formatRunTarget(activeRun)}
                     </div>
                   </div>
                   <div style={{ padding: 10, borderRadius: 8, background: "var(--bg-elevated)" }}>
@@ -494,6 +527,47 @@ export function HistoryPage() {
                         </li>
                       ))}
                     </ul>
+                  </div>
+                )}
+
+                {activeRun.summary.recoveryRuns && activeRun.summary.recoveryRuns.length > 0 && (
+                  <div
+                    style={{
+                      padding: 10,
+                      borderRadius: 8,
+                      background: "var(--bg-elevated)",
+                      border: "1px solid var(--border-subtle)",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 6,
+                    }}
+                  >
+                    <strong>{t("history.recoveryRunsLabel")}</strong>
+                    {activeRun.summary.recoveryRuns.map((rec) => {
+                      const recTone = formatRunStatus(rec.status);
+                      return (
+                        <div
+                          key={rec.runId}
+                          className="pl-between"
+                          style={{ fontSize: 12.5, gap: 8 }}
+                        >
+                          <div className="pl-row" style={{ gap: 6 }}>
+                            <Badge tone={recTone.tone}>{recTone.label}</Badge>
+                            <span className="mono">{rec.target}</span>
+                            <span className="muted">
+                              ({deviceNameMap.get(rec.deviceId) ?? rec.deviceId})
+                            </span>
+                          </div>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => navigate("history", rec.runId)}
+                          >
+                            {t("history.viewRecoveryRun")}
+                          </Button>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -604,7 +678,13 @@ export function HistoryPage() {
         confirmLabel={t("history.confirmClearBtn")}
         onConfirm={() =>
           void api
-            .clearRuns()
+            .clearRuns(
+              deviceFilter === HEADLESS_TARGET_ID
+                ? { targetType: "headless" }
+                : deviceFilter
+                  ? { deviceId: deviceFilter }
+                  : undefined,
+            )
             .then(() => {
               pushToast(t("history.clearedToast"), { tone: "info" });
               return loadRuns();

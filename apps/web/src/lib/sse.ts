@@ -1,6 +1,5 @@
 import type { DeviceActionEvent, HumanInterventionEvent, LogEvent } from "@pilot/contracts";
 import { useEffect, useState } from "react";
-import { getStoredToken } from "./api/client.js";
 
 export function useSseLogStream(options: {
   enabled: boolean;
@@ -21,10 +20,8 @@ export function useSseLogStream(options: {
     const q = new URLSearchParams();
     if (options.deviceId) q.set("deviceId", options.deviceId);
     if (options.runId) q.set("runId", options.runId);
-    // 浏览器 EventSource 无法附带 Authorization 头，仅 Token 鉴权模式下通过 query 携带
-    const token = getStoredToken();
-    if (token) q.set("token", token);
-    const source = new EventSource(`/api/events/stream?${q.toString()}`);
+    const qs = q.toString();
+    const source = new EventSource(`/api/events/stream${qs ? `?${qs}` : ""}`);
 
     source.addEventListener("connected", () => setConnected(true));
     source.addEventListener("log", (ev) => {

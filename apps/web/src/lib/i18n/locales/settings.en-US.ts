@@ -69,14 +69,14 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.general.themeLight": "Light",
   "settings.general.themeDark": "Dark",
   "settings.general.themeSystem": "System",
-  "settings.general.autoMonitorTitle": "Auto-open Live Monitor on script start",
+  "settings.general.autoMonitorTitle": "Auto-open Live Monitor",
   "settings.general.autoMonitorDesc":
     "Immediately open the live log and screen monitor dock when a run starts",
-  "settings.general.scriptOverlayTitle": "Show script gesture overlay on screen",
+  "settings.general.scriptOverlayTitle": "Script Gesture Overlay",
   "settings.general.scriptOverlayDesc":
     "Overlay tap ripples, swipe trails, and key hints on the cast screen during script runs to distinguish from manual input",
   "settings.general.patrolCardTitle": "Background Scheduling",
-  "settings.general.patrolTitle": "Enable background cooldown auto-patrol",
+  "settings.general.patrolTitle": "Cooldown Auto-Patrol",
   "settings.general.patrolDesc":
     "Automatically wake devices and re-run cooldown scripts at their next scheduled time",
 
@@ -107,19 +107,20 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.casting.maxFps": "Max Frame Rate (FPS)",
   "settings.casting.bitRate": "Video Bitrate (Mbps)",
   "settings.casting.iFrameInterval": "Keyframe Interval (sec)",
-  "settings.casting.autoUnlock": "Auto swipe-up unlock before connect/run",
-  "settings.casting.autoUnlockDesc": "For Android devices without a lock-screen PIN/password",
-  "settings.casting.turnScreenOff": "Turn off physical screen while casting",
+  "settings.casting.autoUnlock": "Auto Swipe-up Unlock",
+  "settings.casting.autoUnlockDesc":
+    "Swipes up to unlock before connecting or running; for Android devices without a lock-screen PIN/password",
+  "settings.casting.turnScreenOff": "Screen Off While Casting",
   "settings.casting.turnScreenOffDesc":
     "Saves OLED power while Scrcpy stay_awake keeps the device awake in the background",
-  "settings.casting.powerOffOnClose": "Lock & turn off screen after disconnect",
+  "settings.casting.powerOffOnClose": "Auto-lock on Disconnect",
   "settings.casting.powerOffOnCloseDesc":
     "Automatically turns off the display when casting closes to prevent overheating",
-  "settings.casting.screenGuard": "Background screen-off guard",
+  "settings.casting.screenGuard": "Screen-off Guard",
   "settings.casting.screenGuardDesc":
     "Automatically turns the physical screen back off if woken by notifications or accidental touches",
   "settings.casting.screenGuardAria": "Enable background screen-off guard",
-  "settings.casting.clipboardSync": "Two-way clipboard sync",
+  "settings.casting.clipboardSync": "Two-way Clipboard Sync",
   "settings.casting.clipboardSyncDesc":
     "Automatically sync copy/paste between the browser and phone during casting",
   "settings.casting.clipboardSyncAria": "Enable two-way clipboard sync",
@@ -130,16 +131,16 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.casting.guardHold": "Manual Wake Hold (sec)",
   "settings.casting.guardInterval": "Guard Check Interval (sec)",
   "settings.casting.iosCard": "iOS Casting & Unlock (Swipt)",
-  "settings.casting.iosMode": "iOS Casting Mode",
+  "settings.casting.iosMode": "Casting Mode",
   "settings.casting.iosModeDesc":
     "Screenshot polling uses minimal resources; Real-time MJPEG is best for live interaction",
   "settings.casting.iosModePoll": "Screenshot Polling",
   "settings.casting.iosModeRealtime": "Real-time Stream",
   "settings.casting.iosModeOff": "Off",
-  "settings.casting.iosAutoUnlock": "Auto-unlock iPhone before connect/run",
+  "settings.casting.iosAutoUnlock": "Auto-unlock",
   "settings.casting.iosAutoUnlockDesc":
-    'Requires enabling "Auto Unlock" inside the Swipt app settings on your iPhone',
-  "settings.casting.iosAutoLock": "Auto-lock iPhone after run finishes",
+    'Unlocks iPhone before connecting or running; requires enabling "Auto Unlock" in Swipt settings',
+  "settings.casting.iosAutoLock": "Auto-lock After Run",
   "settings.casting.iosAutoLockDesc":
     "Automatically locks the iPhone when the queue is idle and no manual viewer is active",
   "settings.casting.iosTip":
@@ -223,25 +224,30 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.runtime.pruneNow": "Prune expired now",
   "settings.runtime.pruneDone": "Pruned {runs} run(s) and {events} log event(s)",
   "settings.runtime.pruneFailed": "Prune failed",
-  "settings.runtime.retentionToggle": "Auto-prune SQLite run history and logs",
+  "settings.runtime.retentionToggle": "Auto-prune Old Records",
   "settings.runtime.retentionToggleDesc":
     "Periodically trims old records by age and max count to keep the database compact",
   "settings.runtime.keepDays": "Keep Days",
   "settings.runtime.maxRuns": "Max Runs to Keep",
   "settings.runtime.watchdogCard": "Stale-Screen Watchdog",
-  "settings.runtime.watchdogToggle": "Enable stale-screen watchdog",
+  "settings.runtime.watchdogToggle": "Stale-screen Detection",
   "settings.runtime.watchdogToggleDesc":
     "Alerts or aborts stalled tasks when the screen remains unchanged past the threshold",
   "settings.runtime.staleTimeout": "Stale Timeout (sec)",
   "settings.runtime.watchdogAction": "On Trigger Action",
   "settings.runtime.actionWarn": "Send alert notification only",
   "settings.runtime.actionStop": "Alert and auto-abort task",
+  "settings.runtime.headlessCard": "Headless Concurrency",
+  "settings.runtime.headlessDesc":
+    "Limit concurrent Headless protocol/HTTP script executions; excess runs queue automatically.",
+  "settings.runtime.headlessMaxConcurrency": "Max Concurrency (1-64)",
   "settings.runtime.gatewayCard": "Script Gateway Quotas",
   "settings.runtime.gatewayDesc":
-    "Limits device call rate and persisted log count per run. Once the log limit is reached, a truncation note is stored while live logs continue streaming.",
+    "Limits device call rate, per-request HTTP timeout ceiling, and persisted log count per run. Once the log limit is reached, a truncation note is stored while live logs continue streaming.",
   "settings.runtime.maxCallsPerSec": "Max Calls / Second",
   "settings.runtime.maxCallsTotal": "Max Total Calls / Run",
   "settings.runtime.maxLogEntries": "Max Persisted Logs / Run",
+  "settings.runtime.httpMaxTimeoutMs": "Max HTTP Request Timeout (ms)",
 
   // Security
   "settings.security.adminCard": "Admin Login Security",
@@ -269,6 +275,9 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
     "Admin password updated; sessions on other devices have been invalidated",
   "settings.security.passwordFailed": "Failed to change password",
   "settings.security.tokenCard": "API Access Tokens ({status})",
+  "settings.security.tokenUsageDesc":
+    "For external CLI, scripts, and integrations via the Authorization: Bearer HTTP header.",
+  "settings.security.tokenRequiresAdmin": "Enable Admin Login above before generating API tokens.",
   "settings.security.authEnabled": "Auth enabled",
   "settings.security.authDisabled": "Auth disabled",
   "settings.security.tokenNamePlaceholder": "Token label (e.g., macbook-cli)",
@@ -308,7 +317,9 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.webhook.targetScript": "Target Script",
   "settings.webhook.targetSchedule": "Target Schedule Queue",
   "settings.webhook.noTargets": "No targets available",
-  "settings.webhook.defaultDevice": "Default Device (overridable via deviceId)",
+  "settings.webhook.runTargetType": "Execution Target",
+  "settings.webhook.runTargetDevice": "Device",
+  "settings.webhook.defaultDevice": "Default Device",
   "settings.webhook.noDevices": "No registered devices",
   "settings.webhook.empty": "No webhook triggers created yet",
   "settings.webhook.badgeScript": "Script",
@@ -335,11 +346,31 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
     "External shortcuts or systems calling this URL will receive 404. This cannot be undone.",
   "settings.webhook.deleted": 'Deleted webhook "{name}"',
   "settings.webhook.deleteFailed": "Delete failed",
+  "settings.webhook.unboundDevice": "No device bound",
+  "settings.webhook.editAria": "Edit webhook {name}",
+  "settings.webhook.editTitle": 'Edit webhook "{name}"',
+  "settings.webhook.updated": 'Updated webhook "{name}"',
+  "settings.webhook.updateFailed": "Failed to update webhook",
+  "settings.webhook.hintScheduleHeadlessOnly":
+    "Locked to Headless because the selected schedule runs headless.",
+  "settings.webhook.hintScheduleDeviceOnly":
+    "Locked to Device because the selected schedule targets devices.",
+  "settings.webhook.hintScriptHeadlessOnly":
+    "Locked to Headless because the selected script only supports headless execution.",
+  "settings.webhook.hintScriptDeviceOnly":
+    "Locked to Device because the selected script only supports device platforms.",
+  "settings.webhook.hintNoCompatibleDeviceAutoHeadless":
+    "Switched to Headless by default because no registered device matches this script's platforms.",
+  "settings.webhook.targetMismatchBadge": "Target mismatch",
+  "settings.webhook.targetMismatchTitle":
+    "Webhook is stored as {stored}, but the bound schedule targets {expected}. Edit and save to sync.",
+  "settings.webhook.editTargetSyncedNotice":
+    "This webhook was saved as {stored}, which conflicts with its bound target. Adjusted to {expected}; save to apply.",
 
   // About
   "settings.about.projectCard": "Project Info",
   "settings.about.desc":
-    "Open-source, self-hosted multi-device (Android / iOS) automation and sandboxed script platform with live casting, vision/OCR, script market, and scheduling.",
+    "Open-source, self-hosted Android, iOS, and Headless automation platform with sandboxed scripts, live casting, vision/OCR, script market, and scheduling.",
   "settings.about.repoBtn": "GitHub Repo",
   "settings.about.releasesBtn": "Releases",
   "settings.about.issuesBtn": "Report Issue",
@@ -371,7 +402,7 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.about.restoreVersion": "Restore badge",
   "settings.about.ignoredToast": "Dismissed update badge for v{version}",
   "settings.about.restoredToast": "Update badge restored",
-  "settings.about.autoCheckTitle": "Automatically check for updates",
+  "settings.about.autoCheckTitle": "Auto-check Updates",
   "settings.about.autoCheckDesc":
     "Silently checks GitHub Releases when opening or refreshing the console (6-hour server cache) and shows a subtle dot in the sidebar when a new version is out",
   "settings.about.checkUpToDateToast": "You are up to date (v{version})",

@@ -33,6 +33,7 @@ export interface FleetBatchPanelProps {
   onOpenDevice: (deviceId: string) => void;
   onOpenRunForDevice?: (deviceId: string) => void;
   onOpenDevicesPage?: () => void;
+  onOpenScriptsPage?: () => void;
   onNotify: (
     title: string,
     opts?: { tone?: "info" | "success" | "danger" | "warn"; detail?: string },
@@ -61,6 +62,7 @@ export function FleetBatchPanel({
   onOpenDevice,
   onOpenRunForDevice,
   onOpenDevicesPage,
+  onOpenScriptsPage,
   onNotify,
 }: FleetBatchPanelProps) {
   const { t, formatTime } = useI18n();
@@ -288,10 +290,25 @@ export function FleetBatchPanel({
           title={t("fleetBatch.emptyTitle")}
           detail={t("fleetBatch.emptyDetail")}
           action={
-            onOpenDevicesPage ? (
-              <Button variant="primary" onClick={onOpenDevicesPage}>
-                {t("fleetBatch.addDevice")}
-              </Button>
+            onOpenDevicesPage || onOpenScriptsPage ? (
+              <div
+                className="pl-row"
+                style={{ gap: 8, flexWrap: "wrap", justifyContent: "center" }}
+              >
+                {onOpenScriptsPage && (
+                  <Button variant="primary" onClick={onOpenScriptsPage}>
+                    {t("fleetBatch.runHeadlessScripts")}
+                  </Button>
+                )}
+                {onOpenDevicesPage && (
+                  <Button
+                    variant={onOpenScriptsPage ? "default" : "primary"}
+                    onClick={onOpenDevicesPage}
+                  >
+                    {t("fleetBatch.addDevice")}
+                  </Button>
+                )}
+              </div>
             ) : undefined
           }
         />

@@ -17,6 +17,7 @@ import { Badge, Button, ConfirmDialog } from "../ui/index.js";
 
 export interface DeviceQueuePanelProps {
   deviceId: string;
+  targetType?: "device" | "headless";
   deviceName?: string;
   items?: QueuedRunItem[];
   compact?: boolean;
@@ -25,6 +26,7 @@ export interface DeviceQueuePanelProps {
 
 export function DeviceQueuePanel({
   deviceId,
+  targetType,
   deviceName,
   items: itemsProp,
   compact = false,
@@ -39,7 +41,14 @@ export function DeviceQueuePanel({
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
 
-  const items = itemsProp ?? queuedRuns.filter((r) => r.deviceId === deviceId);
+  const isHeadless = targetType === "headless" || !deviceId;
+  const items =
+    itemsProp ??
+    queuedRuns.filter((r) =>
+      isHeadless
+        ? r.targetType === "headless" || !r.deviceId
+        : r.targetType !== "headless" && r.deviceId === deviceId,
+    );
   if (items.length === 0) {
     return null;
   }
@@ -49,6 +58,9 @@ export function DeviceQueuePanel({
       ? ` for "${deviceName}"`
       : `「${deviceName}」`
     : "";
+
+  // 无障碍标签需区分设备队列与服务端(headless)队列，避免读屏用户听到错误的"设备"限定。
+  const sectionAriaLabel = t(isHeadless ? "queue.sectionAriaHeadless" : "queue.sectionAria");
 
   const draggingIndex = draggingId ? items.findIndex((x) => x.runId === draggingId) : -1;
 
@@ -86,7 +98,7 @@ export function DeviceQueuePanel({
   const handleClear = async () => {
     setClearing(true);
     try {
-      const res = await api.clearRunQueue(deviceId);
+      const res = await api.clearRunQueue(isHeadless ? { targetType: "headless" } : { deviceId });
       pushToast(t("queue.clearedToast", { device: deviceQualifier, count: res.cleared }), {
         tone: "info",
       });
@@ -105,7 +117,7 @@ export function DeviceQueuePanel({
     const nextItem = items[0];
     return (
       <section
-        aria-label={t("queue.sectionAria")}
+        aria-label={sectionAriaLabel}
         className="pl-between"
         style={{
           padding: "5px 10px",
@@ -154,7 +166,7 @@ export function DeviceQueuePanel({
 
   return (
     <section
-      aria-label={t("queue.sectionAria")}
+      aria-label={sectionAriaLabel}
       style={{
         padding: compact ? 8 : 10,
         borderRadius: 10,

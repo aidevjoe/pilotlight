@@ -87,6 +87,7 @@ export function MarketPage() {
   );
   const [query, setQuery] = useState("");
   const [maxRisk, setMaxRisk] = useState("");
+  const [platformFilter, setPlatformFilter] = useState<"" | "android" | "ios" | "headless">("");
   const [sourcesLoading, setSourcesLoading] = useState(() => marketPageCache === null);
   const [hitsLoading, setHitsLoading] = useState(() => marketPageCache === null);
   const [refreshing, setRefreshing] = useState(false);
@@ -199,9 +200,13 @@ export function MarketPage() {
       if (maxRisk && (RISK_ORDER[hit.audit.riskLevel] ?? 99) > maxRiskRank) {
         return false;
       }
+      if (platformFilter) {
+        const plats = hit.entry.platforms ?? [];
+        if (!plats.includes(platformFilter)) return false;
+      }
       return true;
     });
-  }, [hits, maxRisk, query]);
+  }, [hits, maxRisk, platformFilter, query]);
 
   useEffect(() => {
     void load();
@@ -427,6 +432,18 @@ export function MarketPage() {
             </div>
             <select
               className="pl-select pl-market-risk-select"
+              value={platformFilter}
+              onChange={(e) =>
+                setPlatformFilter(e.target.value as "" | "android" | "ios" | "headless")
+              }
+            >
+              <option value="">{t("market.platformAll")}</option>
+              <option value="android">Android</option>
+              <option value="ios">iOS</option>
+              <option value="headless">{t("schedules.headlessBadge")}</option>
+            </select>
+            <select
+              className="pl-select pl-market-risk-select"
               value={maxRisk}
               onChange={(e) => setMaxRisk(e.target.value)}
             >
@@ -542,7 +559,11 @@ export function MarketPage() {
                         <span className="pl-market-pkg-platforms">
                           {platforms.map((p) => (
                             <span key={p} className="pl-market-platform-chip" data-platform={p}>
-                              {p === "ios" ? "iOS" : "Android"}
+                              {p === "ios"
+                                ? "iOS"
+                                : p === "headless"
+                                  ? t("schedules.headlessBadge")
+                                  : "Android"}
                             </span>
                           ))}
                         </span>

@@ -1,4 +1,15 @@
-import { Activity, CalendarClock, Code2, Play, RefreshCw, Smartphone, Square } from "lucide-react";
+import {
+  Activity,
+  AlertTriangle,
+  CalendarClock,
+  Code2,
+  KeyRound,
+  Play,
+  RefreshCw,
+  Smartphone,
+  Square,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { FleetBatchPanel } from "../components/dashboard/FleetBatchPanel.js";
 import { DeviceQueuePanel } from "../components/monitor/DeviceQueuePanel.js";
@@ -6,7 +17,14 @@ import { Badge, Button, Card, EmptyState, PageHeader, Skeleton } from "../compon
 import { api } from "../lib/api/client.js";
 import type { RunSummaryItem } from "../lib/api/types.js";
 import { useI18n } from "../lib/i18n/index.js";
-import { formatDuration, formatRunKind, formatRunStatus, formatTimeShort } from "../lib/labels.js";
+import {
+  formatDuration,
+  formatRunKind,
+  formatRunStatus,
+  formatRunTarget,
+  formatTimeShort,
+  isHeadlessTarget,
+} from "../lib/labels.js";
 import { useAppStore } from "../lib/store.js";
 
 export function DashboardPage() {
@@ -31,6 +49,22 @@ export function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [stoppingRunId, setStoppingRunId] = useState<string | null>(null);
+  const [quickStartDismissed, setQuickStartDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("pilot.quickStartDismissed") === "1";
+    } catch {
+      return false;
+    }
+  });
+
+  const dismissQuickStart = () => {
+    setQuickStartDismissed(true);
+    try {
+      localStorage.setItem("pilot.quickStartDismissed", "1");
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const load = useCallback(async () => {
     try {
@@ -89,9 +123,14 @@ export function DashboardPage() {
       ).length,
     [devices, activeRuns],
   );
+  const queuedHeadlessRuns = useMemo(
+    () => queuedRuns.filter((run) => isHeadlessTarget(run)),
+    [queuedRuns],
+  );
   const queuedDeviceIds = useMemo(() => {
     const ids: string[] = [];
     for (const run of queuedRuns) {
+      if (isHeadlessTarget(run)) continue;
       if (!ids.includes(run.deviceId)) {
         ids.push(run.deviceId);
       }
@@ -99,6 +138,8 @@ export function DashboardPage() {
     return ids;
   }, [queuedRuns]);
   const activeRunCount = status?.activeRuns.length ?? 0;
+  const expiredEnvCount = status?.env?.expiredCount ?? 0;
+  const headlessStatus = status?.headless;
 
   return (
     <>
@@ -125,10 +166,42 @@ export function DashboardPage() {
         }
       />
 
+      {expiredEnvCount > 0 && (
+        <Card>
+          <div className="pl-between" style={{ flexWrap: "wrap", gap: 10 }}>
+            <div className="pl-row" style={{ gap: 8 }}>
+              <AlertTriangle size={16} style={{ color: "var(--status-danger)", flexShrink: 0 }} />
+              <span style={{ fontSize: 13.5, fontWeight: 500 }}>
+                {t("dashboard.envExpiredAlert", { count: expiredEnvCount })}
+              </span>
+            </div>
+            <Button size="sm" variant="danger" onClick={() => setTab("env")}>
+              <KeyRound size={12} /> {t("dashboard.envExpiredAction")}
+            </Button>
+          </div>
+        </Card>
+      )}
+
       {!loading &&
         !devicesLoading &&
-        (devices.length === 0 || (status?.scripts.count ?? 0) === 0) && (
-          <Card title={t("dashboard.quickStart")}>
+        !quickStartDismissed &&
+        ((status?.scripts.count ?? 0) === 0 ||
+          (devices.length === 0 && runs.length === 0 && scheduleCount === 0)) && (
+          <Card
+            title={t("dashboard.quickStart")}
+            action={
+              <Button
+                size="sm"
+                variant="ghost"
+                iconOnly
+                title={t("common.close")}
+                aria-label={t("common.close")}
+                onClick={dismissQuickStart}
+              >
+                <X size={14} />
+              </Button>
+            }
+          >
             <div className="pl-grid pl-grid-3">
               <div className="pl-onboard-step">
                 <div className="pl-between">
@@ -228,6 +301,15 @@ export function DashboardPage() {
             <Button size="sm" onClick={() => openMonitor()}>
               <Activity size={12} /> {t("dashboard.kpiLiveMonitor")}
             </Button>
+            {headlessStatus &&
+              (devices.length === 0 ||
+                headlessStatus.activeCount > 0 ||
+                headlessStatus.queuedCount > 0) && (
+                <Badge tone="info">
+                  {t("schedules.headlessBadge")} {headlessStatus.activeCount}/
+                  {headlessStatus.maxConcurrency}
+                </Badge>
+              )}
             {queuedRuns.length > 0 && (
               <Badge tone="info" dot>
                 {t("dashboard.kpiQueued", { count: queuedRuns.length })}
@@ -270,31 +352,37 @@ export function DashboardPage() {
       {status && status.activeRuns.length > 0 && (
         <Card title={t("dashboard.activeRunsTitle", { count: status.activeRuns.length })}>
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {status.activeRuns.map((run) => (
-              <div key={run.runId} className="pl-active-run-row">
-                <div>
-                  <div style={{ fontWeight: 600 }}>{run.label}</div>
-                  <div className="muted" style={{ fontSize: 12 }}>
-                    {deviceNameMap.get(run.deviceId) ?? run.deviceId} · {formatRunKind(run.runKind)}{" "}
-                    · {t("dashboard.startedAt", { time: formatTimeShort(run.startedAt) })}
+            {status.activeRuns.map((run) => {
+              const headless = isHeadlessTarget(run);
+              return (
+                <div key={run.runId} className="pl-active-run-row">
+                  <div>
+                    <div className="pl-row" style={{ gap: 6 }}>
+                      <span style={{ fontWeight: 600 }}>{run.label}</span>
+                      {headless && <Badge tone="info">{t("schedules.headlessBadge")}</Badge>}
+                    </div>
+                    <div className="muted" style={{ fontSize: 12 }}>
+                      {formatRunTarget(run, deviceNameMap)} · {formatRunKind(run.runKind)} ·{" "}
+                      {t("dashboard.startedAt", { time: formatTimeShort(run.startedAt) })}
+                    </div>
+                  </div>
+                  <div className="pl-row">
+                    <Button size="sm" variant="primary" onClick={() => openMonitor(run.runId)}>
+                      <Activity size={12} /> {t("dashboard.kpiLiveMonitor")}
+                    </Button>
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      disabled={stoppingRunId === run.runId}
+                      onClick={() => void handleStop(run.runId)}
+                    >
+                      <Square size={12} />{" "}
+                      {stoppingRunId === run.runId ? t("common.stopping") : t("common.stop")}
+                    </Button>
                   </div>
                 </div>
-                <div className="pl-row">
-                  <Button size="sm" variant="primary" onClick={() => openMonitor(run.runId)}>
-                    <Activity size={12} /> {t("dashboard.kpiLiveMonitor")}
-                  </Button>
-                  <Button
-                    variant="danger"
-                    size="sm"
-                    disabled={stoppingRunId === run.runId}
-                    onClick={() => void handleStop(run.runId)}
-                  >
-                    <Square size={12} />{" "}
-                    {stoppingRunId === run.runId ? t("common.stopping") : t("common.stop")}
-                  </Button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </Card>
       )}
@@ -302,16 +390,37 @@ export function DashboardPage() {
       {queuedRuns.length > 0 && (
         <Card title={t("dashboard.queuedRunsTitle", { count: queuedRuns.length })}>
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            {queuedHeadlessRuns.length > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <div className="pl-row" style={{ gap: 6 }}>
+                  <Badge tone="info">{t("schedules.headlessBadge")}</Badge>
+                </div>
+                <DeviceQueuePanel
+                  deviceId=""
+                  targetType="headless"
+                  deviceName={t("schedules.headlessBadge")}
+                  items={queuedHeadlessRuns}
+                  compact
+                />
+              </div>
+            )}
             {queuedDeviceIds.map((devId) => {
               const devName = deviceNameMap.get(devId) ?? devId;
+              const showHeader =
+                queuedDeviceIds.length + (queuedHeadlessRuns.length > 0 ? 1 : 0) > 1;
               return (
                 <div key={devId} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  {queuedDeviceIds.length > 1 && (
+                  {showHeader && (
                     <div className="muted" style={{ fontSize: 12, fontWeight: 600 }}>
                       {devName}
                     </div>
                   )}
-                  <DeviceQueuePanel deviceId={devId} deviceName={devName} compact />
+                  <DeviceQueuePanel
+                    deviceId={devId}
+                    targetType="device"
+                    deviceName={devName}
+                    compact
+                  />
                 </div>
               );
             })}
@@ -336,6 +445,7 @@ export function DashboardPage() {
           navigate("automation", "installed");
         }}
         onOpenDevicesPage={() => setTab("devices")}
+        onOpenScriptsPage={() => navigate("automation", "installed")}
         onNotify={pushToast}
       />
 
@@ -383,7 +493,13 @@ export function DashboardPage() {
                       }}
                     >
                       <td>{r.label}</td>
-                      <td>{deviceNameMap.get(r.deviceId) ?? r.deviceId}</td>
+                      <td>
+                        {isHeadlessTarget(r) ? (
+                          <Badge tone="info">{t("schedules.headlessBadge")}</Badge>
+                        ) : (
+                          formatRunTarget(r, deviceNameMap)
+                        )}
+                      </td>
                       <td>{formatRunKind(r.runKind)}</td>
                       <td>
                         <Badge tone={st.tone} dot pulse={r.status === "running"}>

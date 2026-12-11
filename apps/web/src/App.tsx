@@ -1,14 +1,20 @@
+import { RefreshCw, ShieldAlert } from "lucide-react";
 import { type ReactNode, Suspense, lazy } from "react";
 import { AuthScreen } from "./components/auth/AuthScreen.js";
 import { AppShell } from "./components/layout/AppShell.js";
 import { ErrorBoundary } from "./components/ui/ErrorBoundary.js";
-import { Card, Skeleton, Tabs } from "./components/ui/index.js";
+import { Button, Card, Skeleton, Tabs } from "./components/ui/index.js";
+import { AuthProvider, useAuth } from "./lib/auth-context.js";
 import { I18nProvider, useI18n } from "./lib/i18n/index.js";
+import { LogsProvider } from "./lib/logs-context.js";
 import { AppStoreProvider, useAppStore } from "./lib/store.js";
 import { DashboardPage } from "./pages/DashboardPage.js";
 
 const DevicesPage = lazy(() =>
   import("./pages/DevicesPage.js").then((m) => ({ default: m.DevicesPage })),
+);
+const EnvVarsPage = lazy(() =>
+  import("./pages/EnvVarsPage.js").then((m) => ({ default: m.EnvVarsPage })),
 );
 const HistoryPage = lazy(() =>
   import("./pages/HistoryPage.js").then((m) => ({ default: m.HistoryPage })),
@@ -115,6 +121,13 @@ function ActivePage() {
         </Suspense>
       );
       break;
+    case "env":
+      page = (
+        <Suspense fallback={<PageFallback />}>
+          <EnvVarsPage />
+        </Suspense>
+      );
+      break;
     case "history":
       page = (
         <Suspense fallback={<PageFallback />}>
@@ -130,10 +143,82 @@ function ActivePage() {
 }
 
 function AuthGate() {
-  const { authState } = useAppStore();
+  const { authState, refreshAuthState } = useAuth();
+  const { t } = useI18n();
+
+  if (!authState.loaded) {
+    return (
+      <div
+        style={{
+          minHeight: "100dvh",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          padding: 20,
+          background: "var(--bg-canvas)",
+        }}
+      >
+        <div className="pl-card" style={{ width: "min(360px, 100%)", padding: 24 }}>
+          <Skeleton rows={3} />
+        </div>
+      </div>
+    );
+  }
+
+  if (authState.error) {
+    return (
+      <div
+        style={{
+          minHeight: "100dvh",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          padding: 20,
+          background: "var(--bg-canvas)",
+        }}
+      >
+        <div
+          className="pl-card"
+          role="alert"
+          style={{
+            width: "min(420px, 100%)",
+            padding: 28,
+            gap: 14,
+            boxShadow: "var(--shadow-lg)",
+          }}
+        >
+          <div className="pl-row" style={{ gap: 10 }}>
+            <ShieldAlert size={20} style={{ color: "var(--status-danger)", flexShrink: 0 }} />
+            <h1 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
+              {t("auth.stateErrorTitle")}
+            </h1>
+          </div>
+          <p className="muted" style={{ margin: 0, fontSize: 13, lineHeight: 1.5 }}>
+            {t("auth.stateErrorDesc")}
+          </p>
+          <div
+            className="mono"
+            style={{
+              padding: "8px 10px",
+              borderRadius: 8,
+              fontSize: 12,
+              background: "var(--status-danger-soft)",
+              color: "var(--status-danger)",
+              wordBreak: "break-word",
+            }}
+          >
+            {authState.error}
+          </div>
+          <Button variant="primary" onClick={() => void refreshAuthState()}>
+            <RefreshCw size={14} /> {t("auth.retry")}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
   const mustShowAuthScreen =
-    authState.needsSetup ||
-    (authState.authRequired && authState.hasAdmin && !authState.authenticated);
+    authState.needsSetup || (authState.authRequired && !authState.authenticated);
   if (mustShowAuthScreen) {
     return <AuthScreen />;
   }
@@ -147,9 +232,13 @@ function AuthGate() {
 export function App() {
   return (
     <I18nProvider>
-      <AppStoreProvider>
-        <AuthGate />
-      </AppStoreProvider>
+      <AuthProvider>
+        <LogsProvider>
+          <AppStoreProvider>
+            <AuthGate />
+          </AppStoreProvider>
+        </LogsProvider>
+      </AuthProvider>
     </I18nProvider>
   );
 }

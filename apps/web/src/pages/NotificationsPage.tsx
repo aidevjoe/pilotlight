@@ -1,4 +1,8 @@
-import type { NotificationChannelConfig, NotificationDeliveryLog } from "@pilot/contracts";
+import {
+  HEADLESS_TARGET_ID,
+  type NotificationChannelConfig,
+  type NotificationDeliveryLog,
+} from "@pilot/contracts";
 import { Copy, Edit3, Plus, Send, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -25,6 +29,7 @@ const COMMON_RULE_EVENTS: ReadonlyArray<{ id: string; labelKey: StaticMessageKey
   { id: "patrol.blocked", labelKey: "notify.event.patrolBlocked" },
   { id: "device.offline", labelKey: "notify.event.deviceOffline" },
   { id: "script.notify", labelKey: "notify.event.scriptNotify" },
+  { id: "recovery.skipped", labelKey: "notify.event.recoverySkipped" },
   { id: "asset.invalid", labelKey: "notify.event.assetInvalid" },
 ];
 
@@ -371,7 +376,7 @@ export function NotificationsPage() {
     setQuietStart(rule.quietStart ?? "");
     setQuietEnd(rule.quietEnd ?? "");
     setRuleChannelIds(rule.channelIds ?? []);
-    setRuleDeviceIds(rule.deviceIds ?? []);
+    setRuleDeviceIds([...(rule.deviceIds ?? [])]);
     setRuleModal(true);
   };
 
@@ -1073,28 +1078,38 @@ export function NotificationsPage() {
             </div>
           </div>
         )}
-        {devices.length > 0 && (
-          <div className="pl-field">
-            <span className="pl-label">{t("notify.fieldLimitDevices")}</span>
-            <div className="pl-row" style={{ flexWrap: "wrap" }}>
-              {devices.map((dev) => (
-                <FilterChip
-                  key={dev.deviceId}
-                  active={ruleDeviceIds.includes(dev.deviceId)}
-                  onClick={() =>
-                    setRuleDeviceIds((prev) =>
-                      prev.includes(dev.deviceId)
-                        ? prev.filter((id) => id !== dev.deviceId)
-                        : [...prev, dev.deviceId],
-                    )
-                  }
-                >
-                  {dev.name} ({dev.platform})
-                </FilterChip>
-              ))}
-            </div>
+        <div className="pl-field">
+          <span className="pl-label">{t("notify.fieldLimitDevices")}</span>
+          <div className="pl-row" style={{ flexWrap: "wrap" }}>
+            <FilterChip
+              active={ruleDeviceIds.includes(HEADLESS_TARGET_ID)}
+              onClick={() =>
+                setRuleDeviceIds((prev) =>
+                  prev.includes(HEADLESS_TARGET_ID)
+                    ? prev.filter((id) => id !== HEADLESS_TARGET_ID)
+                    : [...prev, HEADLESS_TARGET_ID],
+                )
+              }
+            >
+              {t("schedules.headlessBadge")}
+            </FilterChip>
+            {devices.map((dev) => (
+              <FilterChip
+                key={dev.deviceId}
+                active={ruleDeviceIds.includes(dev.deviceId)}
+                onClick={() =>
+                  setRuleDeviceIds((prev) =>
+                    prev.includes(dev.deviceId)
+                      ? prev.filter((id) => id !== dev.deviceId)
+                      : [...prev, dev.deviceId],
+                  )
+                }
+              >
+                {dev.name} ({dev.platform})
+              </FilterChip>
+            ))}
           </div>
-        )}
+        </div>
         {editingRule && (
           <div className="pl-id-meta">
             <span className="pl-id-meta-val mono">

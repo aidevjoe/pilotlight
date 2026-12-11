@@ -1,8 +1,9 @@
 import type { DeviceActionEvent, HumanInterventionEvent } from "@pilot/contracts";
 import { AlertTriangle, CheckSquare, ExternalLink, RefreshCw, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { api, getStoredToken } from "../../lib/api/client.js";
+import { api } from "../../lib/api/client.js";
 import type { ActiveRunItem, FleetDeviceItem } from "../../lib/api/types.js";
+import { subscribeDeviceAction } from "../../lib/device-action-bus.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { formatPlatform } from "../../lib/labels.js";
 import { Badge, Button, EmptyState } from "../ui/index.js";
@@ -150,12 +151,9 @@ function DeviceWallTile({
       controller?.abort();
       controller = new AbortController();
       try {
-        const headers: Record<string, string> = {};
-        const token = getStoredToken();
-        if (token) headers.Authorization = `Bearer ${token}`;
         const url = api.screenshotUrl(device.deviceId);
         const res = await fetch(`${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`, {
-          headers,
+          credentials: "same-origin",
           signal: controller.signal,
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -192,9 +190,8 @@ function DeviceWallTile({
   // 叠加当前设备的实时脚本手势
   useEffect(() => {
     const timers = new Set<number>();
-    const onAction = (rawEvent: Event) => {
+    const unsubscribe = subscribeDeviceAction((evt) => {
       if (document.visibilityState === "hidden") return;
-      const evt = (rawEvent as CustomEvent<DeviceActionEvent>).detail;
       if (!evt || evt.deviceId !== device.deviceId) return;
       if (evt.kind !== "click" && evt.kind !== "swipe" && evt.kind !== "swipe_points") return;
       const id = ++seqRef.current;
@@ -204,10 +201,9 @@ function DeviceWallTile({
         setGestures((prev) => prev.filter((item) => item.id !== id));
       }, 950);
       timers.add(timerId);
-    };
-    window.addEventListener("pilot:device-action", onAction);
+    });
     return () => {
-      window.removeEventListener("pilot:device-action", onAction);
+      unsubscribe();
       for (const timerId of timers) window.clearTimeout(timerId);
       timers.clear();
     };

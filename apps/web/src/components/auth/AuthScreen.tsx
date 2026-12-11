@@ -1,6 +1,7 @@
 import { Eye, EyeOff, KeyRound, ShieldCheck } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { ApiError, api } from "../../lib/api/client.js";
+import { useAuth } from "../../lib/auth-context.js";
 import { type TranslateFn, useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
 import { Button } from "../ui/index.js";
@@ -29,7 +30,8 @@ function formatLockoutText(
  */
 export function AuthScreen() {
   const { t, formatTime } = useI18n();
-  const { authState, refreshAuthState, refreshStatus, refreshDevices, pushToast } = useAppStore();
+  const { authState, refreshAuthState } = useAuth();
+  const { refreshStatus, refreshDevices, pushToast } = useAppStore();
   const isSetup = authState.needsSetup || !authState.hasAdmin;
 
   const [username, setUsername] = useState("admin");

@@ -1,4 +1,4 @@
-import { api, getStoredToken } from "./api/client.js";
+import { api } from "./api/client.js";
 import { translate } from "./i18n/index.js";
 
 export interface SwiptViewerHandle {
@@ -38,8 +38,6 @@ export function startSwiptViewer(
 
   if (streamMode === "realtime") {
     const q = new URLSearchParams({ intervalMs: String(Math.max(120, intervalMs)) });
-    const token = getStoredToken();
-    if (token) q.set("token", token);
     img.onload = () => {
       options.onFrame?.(img.naturalWidth || 390, img.naturalHeight || 844);
     };
@@ -79,10 +77,7 @@ export function startSwiptViewer(
   const poll = async () => {
     if (disposed) return;
     try {
-      const headers: Record<string, string> = {};
-      const token = getStoredToken();
-      if (token) headers.Authorization = `Bearer ${token}`;
-      const res = await fetch(`${frameUrl}?t=${Date.now()}`, { headers });
+      const res = await fetch(`${frameUrl}?t=${Date.now()}`, { credentials: "same-origin" });
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }

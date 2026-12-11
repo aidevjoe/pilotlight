@@ -1,7 +1,7 @@
 import type { DeviceActionEvent } from "@pilot/contracts";
 import { AlertCircle, Camera, Download, Eye, EyeOff, Layers } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
-import { ApiError, api, getStoredToken } from "../../lib/api/client.js";
+import { ApiError, api } from "../../lib/api/client.js";
 import type { RunFailureSnapshotPayload } from "../../lib/api/types.js";
 import { translate, useI18n } from "../../lib/i18n/index.js";
 import { Badge, Button, EmptyState, Skeleton } from "../ui/index.js";
@@ -120,10 +120,7 @@ export function FailureReplayCard({ runId, onNotify }: FailureReplayCardProps) {
         if (cancelled) return;
         setSnapshot(meta);
 
-        const headers: Record<string, string> = {};
-        const token = getStoredToken();
-        if (token) headers.Authorization = `Bearer ${token}`;
-        const res = await fetch(meta.imageUrl, { credentials: "same-origin", headers });
+        const res = await fetch(meta.imageUrl, { credentials: "same-origin" });
         if (!res.ok) {
           throw new Error(translate("replay.imgLoadFailed", { status: res.status }));
         }
