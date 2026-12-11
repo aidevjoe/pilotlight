@@ -119,8 +119,8 @@ export function FleetBatchPanel({
   const latestRunByDevice = useMemo(() => {
     const map = new Map<string, RunSummaryItem>();
     for (const r of recentRuns) {
-      if (!map.has(r.deviceId)) {
-        map.set(r.deviceId, r);
+      if (r.targetKind === "device" && !map.has(r.targetId)) {
+        map.set(r.targetId, r);
       }
     }
     return map;
@@ -167,11 +167,12 @@ export function FleetBatchPanel({
         compatibleDevices.map((dev) =>
           target.scriptId
             ? api.runScript(target.scriptId, {
-                deviceId: dev.deviceId,
+                targetKind: "device",
+                targetId: dev.deviceId,
                 entryId: target.entryId,
                 dryRun,
               })
-            : api.startRun({ deviceId: dev.deviceId, dryRun }),
+            : api.startRun({ targetKind: "device", targetId: dev.deviceId, dryRun }),
         ),
       );
       let okCount = 0;
@@ -217,7 +218,11 @@ export function FleetBatchPanel({
     setBusy(true);
     try {
       const results = await Promise.all(
-        selectedIds.map((deviceId) => api.clearRunQueue(deviceId).catch(() => ({ cleared: 0 }))),
+        selectedIds.map((deviceId) =>
+          api
+            .clearRunQueue({ targetKind: "device", targetId: deviceId })
+            .catch(() => ({ cleared: 0 })),
+        ),
       );
       const cleared = results.reduce((acc, r) => acc + (r.cleared ?? 0), 0);
       await onRefresh();
@@ -341,8 +346,12 @@ export function FleetBatchPanel({
             </thead>
             <tbody>
               {devices.map((dev) => {
-                const active = activeRuns.find((r) => r.deviceId === dev.deviceId);
-                const qCount = queuedRuns.filter((r) => r.deviceId === dev.deviceId).length;
+                const active = activeRuns.find(
+                  (r) => r.targetKind === "device" && r.targetId === dev.deviceId,
+                );
+                const qCount = queuedRuns.filter(
+                  (r) => r.targetKind === "device" && r.targetId === dev.deviceId,
+                ).length;
                 const last = latestRunByDevice.get(dev.deviceId);
                 const lastSt = last ? formatRunStatus(last.status) : null;
                 const runningLabel = active?.label ?? dev.lease?.ownerLabel ?? null;

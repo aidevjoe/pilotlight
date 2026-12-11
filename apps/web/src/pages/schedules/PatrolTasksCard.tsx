@@ -1,4 +1,8 @@
-import { HEADLESS_TARGET_ID, type PatrolEntryState } from "@pilot/contracts";
+import {
+  DEFAULT_HEADLESS_POOL_ID,
+  type PatrolEntryState,
+  isHeadlessTargetId,
+} from "@pilot/contracts";
 import { RefreshCw, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Badge, Button, Card, EmptyState } from "../../components/ui/index.js";
@@ -72,18 +76,19 @@ export function PatrolTasksCard({
               {patrols.map((p) => {
                 const displayName = targetLabelMap.get(p.activityId);
                 const st = formatPatrolState(p.state);
-                const isHeadlessPatrol = p.deviceId === HEADLESS_TARGET_ID;
+                const isHeadlessPatrol =
+                  p.targetKind === "headless" || isHeadlessTargetId(p.targetId);
                 const deviceOnlyBlocked = Boolean(isHeadlessMode && !isHeadlessPatrol);
-                const runKey = `patrol:${p.deviceId}:${p.activityId}`;
-                const resetKey = `reset:${p.deviceId}:${p.activityId}`;
+                const runKey = `patrol:${p.targetId}:${p.activityId}`;
+                const resetKey = `reset:${p.targetId}:${p.activityId}`;
                 return (
-                  <tr key={`${p.deviceId}-${p.activityId}`}>
+                  <tr key={`${p.targetId}-${p.activityId}`}>
                     <td>
                       {isHeadlessPatrol ? (
                         <Badge tone="info">{t("schedules.headlessBadge")}</Badge>
                       ) : (
                         <span className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
-                          <span>{deviceNameMap.get(p.deviceId) ?? p.deviceId}</span>
+                          <span>{deviceNameMap.get(p.targetId) ?? p.targetId}</span>
                           {deviceOnlyBlocked && (
                             <span title={t("schedules.fullModeOnlyRunTitle")}>
                               <Badge tone="warn">{t("schedules.fullModeOnlyBadge")}</Badge>
@@ -123,11 +128,13 @@ export function PatrolTasksCard({
                               .startPatrol(
                                 isHeadlessPatrol
                                   ? {
-                                      targetType: "headless",
+                                      targetKind: "headless",
+                                      targetId: p.targetId || DEFAULT_HEADLESS_POOL_ID,
                                       activityIds: [p.activityId],
                                     }
                                   : {
-                                      deviceId: p.deviceId,
+                                      targetKind: "device",
+                                      targetId: p.targetId,
                                       activityIds: [p.activityId],
                                     },
                               )
@@ -139,8 +146,8 @@ export function PatrolTasksCard({
                                   res.item?.runId,
                                   isHeadlessPatrol
                                     ? t("schedules.headlessBadge")
-                                    : (deviceNameMap.get(p.deviceId) ?? p.deviceId),
-                                  { targetType: isHeadlessPatrol ? "headless" : "device" },
+                                    : (deviceNameMap.get(p.targetId) ?? p.targetId),
+                                  { targetKind: isHeadlessPatrol ? "headless" : "device" },
                                 );
                                 return refreshStatus();
                               })
@@ -165,7 +172,7 @@ export function PatrolTasksCard({
                             if (busyActionKey) return;
                             setBusyActionKey(resetKey);
                             void api
-                              .resetPatrols(p.deviceId, p.activityId)
+                              .resetPatrols(p.targetId, p.activityId)
                               .then(() => {
                                 pushToast(
                                   t("schedules.patrolResetToast", {

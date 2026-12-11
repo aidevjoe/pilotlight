@@ -1,3 +1,4 @@
+import { isHeadlessTargetId } from "@pilot/contracts";
 import { formatLocaleTime, translate } from "./i18n/index.js";
 
 export type BadgeTone = "neutral" | "success" | "warn" | "danger" | "info" | "amber";
@@ -84,18 +85,18 @@ export function formatTimeShort(ts?: number): string {
 }
 
 export function isHeadlessTarget(item: {
-  targetType?: string;
-  deviceId?: string;
+  targetKind?: string;
+  targetId?: string;
 }): boolean {
-  return item.targetType === "headless" || !item.deviceId || item.deviceId === "headless";
+  return item.targetKind === "headless" || !item.targetId || isHeadlessTargetId(item.targetId);
 }
 
 export function formatRunTarget(
-  item: { targetType?: string; deviceId?: string },
+  item: { targetKind?: string; targetId?: string },
   deviceNameMap: ReadonlyMap<string, string>,
   headlessLabel = translate("schedules.headlessBadge"),
 ): string {
   if (isHeadlessTarget(item)) return headlessLabel;
-  const id = item.deviceId ?? "";
+  const id = item.targetId ?? "";
   return deviceNameMap.get(id) ?? id;
 }

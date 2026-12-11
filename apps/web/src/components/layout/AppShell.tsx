@@ -192,6 +192,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     resolvedTheme,
     setTheme,
     status,
+    isHeadlessMode,
     queuedRuns,
     sseConnected,
     toasts,
@@ -223,7 +224,6 @@ export function AppShell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const isHeadlessMode = status?.mode === "headless";
   const visibleNavItems = useMemo(
     () => (isHeadlessMode ? NAV_ITEMS.filter((i) => i.id !== "devices") : NAV_ITEMS),
     [isHeadlessMode],

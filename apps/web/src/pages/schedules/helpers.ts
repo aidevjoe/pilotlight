@@ -1,7 +1,7 @@
 import type {
   DevicePlatform,
-  RunTargetType,
-  ScheduleWindow,
+  ScheduleDefinition,
+  TargetKind,
   TimeWindowRange,
 } from "@pilot/contracts";
 import type { ScriptPlatformItem, ScriptTaskKindItem } from "../../lib/api/client.js";
@@ -46,7 +46,7 @@ export function addMinutesHHMM(hhmm: string, deltaMinutes: number): string {
   return `${hh}:${mm}`;
 }
 
-export function getTriggerMode(w: ScheduleWindow): TriggerMode {
+export function getTriggerMode(w: ScheduleDefinition): TriggerMode {
   if (!w.jitter.enabled || w.jitter.mode === "off") return "off";
   return w.jitter.mode === "window" ? "window" : "offset";
 }
@@ -57,14 +57,14 @@ export function parseMinutesHHMM(hhmm: string): number | null {
   return Number(m[1]) * 60 + Number(m[2]);
 }
 
-export function getEffectiveTimes(w: ScheduleWindow): string[] {
+export function getEffectiveTimes(w: ScheduleDefinition): string[] {
   if (Array.isArray(w.times) && w.times.length > 0) {
     return w.times;
   }
   return [w.time || "09:00"];
 }
 
-export function getEffectiveWindows(w: ScheduleWindow): TimeWindowRange[] {
+export function getEffectiveWindows(w: ScheduleDefinition): TimeWindowRange[] {
   if (Array.isArray(w.jitter.windows) && w.jitter.windows.length > 0) {
     return w.jitter.windows;
   }
@@ -102,12 +102,12 @@ export function suggestNextWindow(existing: TimeWindowRange[]): TimeWindowRange 
 
 export function isTargetOptionCompatible(
   opt: Pick<ScriptTargetOption, "platforms"> | undefined,
-  targetType: RunTargetType,
+  targetKind: TargetKind,
   devicePlatforms: ReadonlySet<DevicePlatform>,
 ): boolean {
   const plats = opt?.platforms;
   if (!plats || plats.length === 0) return true;
-  if (targetType === "headless") {
+  if (targetKind === "headless") {
     return plats.includes("headless");
   }
   const deviceOnlyPlats = plats.filter((p) => p !== "headless");
@@ -122,29 +122,29 @@ export function makeDefaultDraft(
   defaultLabel: string,
   preset?: {
     steps?: string[];
-    deviceId?: string;
-    deviceIds?: string[];
-    targetType?: RunTargetType;
+    targetId?: string;
+    targetIds?: string[];
+    targetKind?: TargetKind;
   },
-): ScheduleWindow {
-  const defaultDevices =
-    preset?.deviceIds && preset.deviceIds.length > 0
-      ? preset.deviceIds
-      : preset?.deviceId
-        ? [preset.deviceId]
+): ScheduleDefinition {
+  const defaultTargets =
+    preset?.targetIds && preset.targetIds.length > 0
+      ? preset.targetIds
+      : preset?.targetId
+        ? [preset.targetId]
         : devices.filter((d) => d.enabled).map((d) => d.deviceId);
-  const targetType: RunTargetType =
-    preset?.targetType ?? (defaultDevices.length === 0 ? "headless" : "device");
-  const effectiveDevices = targetType === "headless" ? [] : defaultDevices;
+  const targetKind: TargetKind =
+    preset?.targetKind ?? (defaultTargets.length === 0 ? "headless" : "device");
+  const effectiveTargetIds = targetKind === "headless" ? [] : defaultTargets;
   const defaultDevicePlatforms = new Set<DevicePlatform>(
-    devices.filter((d) => effectiveDevices.includes(d.deviceId)).map((d) => d.platform),
+    devices.filter((d) => effectiveTargetIds.includes(d.deviceId)).map((d) => d.platform),
   );
   return {
-    id: `win-${Date.now().toString(36)}`,
+    id: `sched-${Date.now().toString(36)}`,
     label: defaultLabel,
     enabled: true,
     scheduleType: "window",
-    targetType,
+    targetKind,
     time: "09:00",
     times: ["09:00"],
     jitter: {
@@ -168,10 +168,10 @@ export function makeDefaultDraft(
       preset?.steps && preset.steps.length > 0
         ? preset.steps
         : availableTargetOptions
-            .filter((o) => isTargetOptionCompatible(o, targetType, defaultDevicePlatforms))
+            .filter((o) => isTargetOptionCompatible(o, targetKind, defaultDevicePlatforms))
             .slice(0, 3)
             .map((o) => o.id),
-    devices: effectiveDevices,
+    targetIds: effectiveTargetIds,
     taskKinds: [],
   };
 }

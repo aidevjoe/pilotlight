@@ -4,10 +4,11 @@ export const API_DOCS_EN: ApiMethodDoc[] = [
   {
     id: "defineScript",
     category: "lifecycle",
-    title: "defineScript(definition) — Define Script Entry",
-    signature: "defineScript<TParams, TResult>({ meta?, run(ctx) }) => ScriptDefinition",
+    title: "defineScript / defineHeadlessScript / defineDeviceScript — Define Script Entry",
+    signature:
+      "defineScript<TParams, TResult>({ meta?, run(ctx) }) => ScriptDefinition\ndefineHeadlessScript<TParams, TResult>({ meta?, run(ctx: HeadlessScriptContext<TParams>) }) => ScriptDefinition\ndefineDeviceScript<TParams, TResult>({ meta?, run(ctx: DeviceScriptContext<TParams>) }) => ScriptDefinition",
     summary:
-      "Every @pilot/script-sdk script must be defined with defineScript. Single-task scripts use export default; multi-entry suites can export multiple named constants referenced via manifest.json entries[].exportName.",
+      "Every @pilot/script-sdk script must be defined with defineScript, defineHeadlessScript (headless-only, omits device/screen/waitForHuman at compile time), or defineDeviceScript. Single-task scripts use export default; multi-entry suites export named constants referenced via manifest.json entries[].exportName.",
     params: [
       {
         name: "meta",
@@ -639,9 +640,9 @@ ctx.log.info("Battery status", { exitCode: res.exitCode, out: res.stdout });`,
     category: "runtime",
     title: "ctx.sleep / ctx.sleepRandom / ctx.signal / ctx.run — Pacing & Run Metadata",
     signature:
-      "ctx.sleep(ms: number) => Promise<void>\nctx.sleepRandom(minMs: number, maxMs: number) => Promise<void>\nctx.signal: AbortSignal\nctx.run: { readonly runId: string; readonly entryId?: string; readonly dryRun: boolean; readonly targetType?: 'device' | 'headless'; readonly startedAt: number }",
+      "ctx.sleep(ms: number) => Promise<void>\nctx.sleepRandom(minMs: number, maxMs: number) => Promise<void>\nctx.signal: AbortSignal\nctx.run: { readonly runId: string; readonly entryId?: string; readonly dryRun: boolean; readonly targetKind?: 'device' | 'headless'; readonly targetId?: string; readonly startedAt: number }",
     summary:
-      "Always use ctx.sleep or ctx.sleepRandom (randomized jitter for human-like pacing) instead of raw setTimeout inside the sandbox, and check ctx.signal.aborted in loops. ctx.run exposes read-only metadata for the active run (including targetType: 'device' | 'headless').",
+      "Always use ctx.sleep or ctx.sleepRandom (randomized jitter for human-like pacing) instead of raw setTimeout inside the sandbox, and check ctx.signal.aborted in loops. ctx.run exposes read-only metadata for the active run (including targetKind: 'device' | 'headless' and targetId).",
     params: [
       {
         name: "ms",

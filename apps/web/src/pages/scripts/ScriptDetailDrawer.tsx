@@ -1,4 +1,4 @@
-import { HEADLESS_TARGET_ID } from "@pilot/contracts";
+import { DEFAULT_HEADLESS_POOL_ID } from "@pilot/contracts";
 import { Download, ExternalLink, FileCode2, History, RotateCcw, Trash2 } from "lucide-react";
 import { Badge, Button, Drawer, FilterChip } from "../../components/ui/index.js";
 import type { ScriptListItem } from "../../lib/api/client.js";
@@ -167,8 +167,10 @@ export function ScriptDetailDrawer({
                         <>
                           {canBindHeadless && (
                             <FilterChip
-                              active={current.includes(HEADLESS_TARGET_ID)}
-                              onClick={() => onTogglePatrolTarget(detailScript, HEADLESS_TARGET_ID)}
+                              active={current.includes(DEFAULT_HEADLESS_POOL_ID)}
+                              onClick={() =>
+                                onTogglePatrolTarget(detailScript, DEFAULT_HEADLESS_POOL_ID)
+                              }
                             >
                               {t("schedules.headlessBadge")}
                             </FilterChip>

@@ -106,8 +106,7 @@ function AutomationWorkspace() {
 }
 
 function SettingsWorkspace() {
-  const { subTab, status } = useAppStore();
-  const isHeadlessMode = status?.mode === "headless";
+  const { subTab, isHeadlessMode, statusLoaded } = useAppStore();
   const validSections = [
     "general",
     "casting",
@@ -120,6 +119,9 @@ function SettingsWorkspace() {
   const rawActive = validSections.includes(subTab as (typeof validSections)[number])
     ? (subTab as (typeof validSections)[number])
     : "general";
+  if (!statusLoaded && (rawActive === "casting" || rawActive === "recognition")) {
+    return <PageFallback />;
+  }
   const active =
     isHeadlessMode && (rawActive === "casting" || rawActive === "recognition")
       ? "general"
@@ -141,15 +143,16 @@ function SettingsWorkspace() {
 }
 
 function ActivePage() {
-  const { tab, status } = useAppStore();
-  const isHeadlessMode = status?.mode === "headless";
+  const { tab, isHeadlessMode, statusLoaded } = useAppStore();
   let page: ReactNode;
   switch (tab) {
     case "dashboard":
       page = <DashboardPage />;
       break;
     case "devices":
-      page = isHeadlessMode ? (
+      page = !statusLoaded ? (
+        <PageFallback />
+      ) : isHeadlessMode ? (
         <DashboardPage />
       ) : (
         <Suspense fallback={<PageFallback />}>

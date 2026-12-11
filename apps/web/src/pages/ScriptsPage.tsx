@@ -1,4 +1,4 @@
-import { HEADLESS_TARGET_ID } from "@pilot/contracts";
+import { DEFAULT_HEADLESS_POOL_ID } from "@pilot/contracts";
 import { Compass, FileCode2, Plus, RefreshCw, Upload } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ScriptEditorModal } from "../components/scripts/ScriptEditorModal.js";
@@ -58,7 +58,7 @@ import { useScriptEditorState } from "./scripts/useScriptEditorState.js";
 export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSection } = {}) {
   const { t } = useI18n();
   const {
-    status,
+    isHeadlessMode,
     devices,
     activeDeviceId,
     resolveTargetDeviceId,
@@ -141,7 +141,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
         label: runButtonLabel({
           runningCount,
           pending,
-          deviceCount: Math.max(scope.deviceIds.length, runningCount),
+          deviceCount: Math.max(scope.targetIds.length, runningCount),
           baseLabel: baseLabel ?? t("common.run"),
         }),
         stopLabel: stopButtonLabel(runningCount),
@@ -220,7 +220,6 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
     }
   }, [activeDeviceId, devices]);
 
-  const isHeadlessMode = status?.mode === "headless";
   const availableDevices = useMemo(
     () => (isHeadlessMode ? [] : devices),
     [isHeadlessMode, devices],
@@ -465,10 +464,10 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
     displayName: string,
     opts?: { entryId?: string; params?: Record<string, unknown> },
   ) => {
-    const scope = {
+    const scope: RunScope = {
       scriptId: scriptIdVal,
       entryId: opts?.entryId,
-      deviceIds: targetDevices.map((d) => d.deviceId),
+      targetIds: targetDevices.map((d) => d.deviceId),
     };
     markRunsPending(scope);
     try {
@@ -476,7 +475,8 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
         targetDevices.map((dev) =>
           api
             .runScript(scriptIdVal, {
-              deviceId: dev.deviceId,
+              targetKind: "device",
+              targetId: dev.deviceId,
               entryId: opts?.entryId,
               ...(opts?.params ? { params: opts.params } : {}),
             })
@@ -555,15 +555,16 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
     displayName: string,
     opts?: { entryId?: string; params?: Record<string, unknown> },
   ) => {
-    const scope = {
+    const scope: RunScope = {
       scriptId: scriptIdVal,
       entryId: opts?.entryId,
-      deviceIds: [HEADLESS_TARGET_ID],
+      targetIds: [DEFAULT_HEADLESS_POOL_ID],
     };
     markRunsPending(scope);
     try {
       const res = await api.runScript(scriptIdVal, {
-        targetType: "headless",
+        targetKind: "headless",
+        targetId: DEFAULT_HEADLESS_POOL_ID,
         entryId: opts?.entryId,
         ...(opts?.params ? { params: opts.params } : {}),
       });
@@ -577,7 +578,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
         {
           status: res.item?.status,
           queuePosition: res.item?.queuePosition,
-          targetType: "headless",
+          targetKind: "headless",
         },
       );
       await refreshStatus();
@@ -624,7 +625,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
 
     if (needsModal && schema) {
       const initialIds = headlessOnly
-        ? [HEADLESS_TARGET_ID]
+        ? [DEFAULT_HEADLESS_POOL_ID]
         : compatibleDevices.length > 0
           ? compatibleDevices.map((d) => d.deviceId)
           : availableDevices.length > 0
@@ -632,7 +633,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                 .filter((d) => supportsDevicePlatform(targetPlats, d))
                 .map((d) => d.deviceId)
             : canHeadless
-              ? [HEADLESS_TARGET_ID]
+              ? [DEFAULT_HEADLESS_POOL_ID]
               : [];
       setParamRunDeviceIds(initialIds);
       setParamRunValues(savedParams ?? buildDefaultScriptParams(schema));
@@ -687,7 +688,8 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
   const confirmParameterizedRun = async () => {
     if (!paramRunModal) return;
     const runHeadless =
-      paramRunDeviceIds.includes(HEADLESS_TARGET_ID) && supportsHeadless(paramRunModal.platforms);
+      paramRunDeviceIds.includes(DEFAULT_HEADLESS_POOL_ID) &&
+      supportsHeadless(paramRunModal.platforms);
     const targetDevs = availableDevices.filter(
       (d) =>
         paramRunDeviceIds.includes(d.deviceId) &&
@@ -728,7 +730,8 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
       setBatchRunning(true);
       try {
         const res = await api.startRun({
-          targetType: "headless",
+          targetKind: "headless",
+          targetId: DEFAULT_HEADLESS_POOL_ID,
           steps: selectedOrder.map((activityId) => ({ activityId })),
           dryRun: false,
           orderMode: batchOrderMode,
@@ -744,7 +747,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
           {
             status: res.item?.status,
             queuePosition: res.item?.queuePosition,
-            targetType: "headless",
+            targetKind: "headless",
           },
         );
         await refreshStatus();
@@ -778,7 +781,8 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
         eligibleDevices.map((dev) =>
           api
             .startRun({
-              deviceId: dev.deviceId,
+              targetKind: "device",
+              targetId: dev.deviceId,
               steps: selectedOrder.map((activityId) => ({ activityId })),
               dryRun: false,
               orderMode: batchOrderMode,
@@ -861,7 +865,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
     const tasks: Array<
       () => Promise<{
         targetLabel: string;
-        targetType: "device" | "headless";
+        targetKind: "device" | "headless";
         runId?: string;
         status?: "running" | "queued";
         queuePosition?: number;
@@ -870,9 +874,9 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
     if (hasDevicePatrolScripts) {
       for (const dev of effectiveDevices) {
         tasks.push(() =>
-          api.startPatrol({ deviceId: dev.deviceId }).then((res) => ({
+          api.startPatrol({ targetKind: "device", targetId: dev.deviceId }).then((res) => ({
             targetLabel: dev.name,
-            targetType: "device" as const,
+            targetKind: "device" as const,
             runId: res.item?.runId,
             status: res.item?.status,
             queuePosition: res.item?.queuePosition,
@@ -882,13 +886,15 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
     }
     if (hasHeadlessPatrolScripts) {
       tasks.push(() =>
-        api.startPatrol({ targetType: "headless" }).then((res) => ({
-          targetLabel: t("schedules.headlessBadge"),
-          targetType: "headless" as const,
-          runId: res.item?.runId,
-          status: res.item?.status,
-          queuePosition: res.item?.queuePosition,
-        })),
+        api
+          .startPatrol({ targetKind: "headless", targetId: DEFAULT_HEADLESS_POOL_ID })
+          .then((res) => ({
+            targetLabel: t("schedules.headlessBadge"),
+            targetKind: "headless" as const,
+            runId: res.item?.runId,
+            status: res.item?.status,
+            queuePosition: res.item?.queuePosition,
+          })),
       );
     }
     if (tasks.length === 0) {
@@ -915,7 +921,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
           {
             status: first.status,
             queuePosition: first.queuePosition,
-            targetType: first.targetType,
+            targetKind: first.targetKind,
           },
         );
       } else {
@@ -1328,7 +1334,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                     : effectiveDeviceIds.length > 0
                       ? effectiveDeviceIds
                       : undefined,
-                canRunBatchHeadless ? { targetType: "headless" } : undefined,
+                canRunBatchHeadless ? { targetKind: "headless" } : undefined,
               )
             }
             onLaunch={() => void launchBatchQueue()}

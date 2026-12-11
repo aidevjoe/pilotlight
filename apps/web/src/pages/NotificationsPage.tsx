@@ -1,5 +1,5 @@
 import {
-  HEADLESS_TARGET_ID,
+  DEFAULT_HEADLESS_POOL_ID,
   type NotificationChannelConfig,
   type NotificationDeliveryLog,
 } from "@pilot/contracts";
@@ -18,7 +18,6 @@ import {
   ToggleSwitch,
 } from "../components/ui/index.js";
 import { type NotificationRuleItem, api } from "../lib/api/client.js";
-import type { FleetDeviceItem } from "../lib/api/types.js";
 import { type StaticMessageKey, type TranslateFn, useI18n } from "../lib/i18n/index.js";
 import { useAppStore } from "../lib/store.js";
 
@@ -103,11 +102,9 @@ function summarizeChannelTarget(ch: NotificationChannelConfig, t: TranslateFn): 
 
 export function NotificationsPage() {
   const { t, formatTime } = useI18n();
-  const { status, pushToast } = useAppStore();
-  const isHeadlessMode = status?.mode === "headless";
+  const { devices, isHeadlessMode, pushToast } = useAppStore();
   const [channels, setChannels] = useState<NotificationChannelConfig[]>([]);
   const [rules, setRules] = useState<NotificationRuleItem[]>([]);
-  const [devices, setDevices] = useState<FleetDeviceItem[]>([]);
   const [logs, setLogs] = useState<NotificationDeliveryLog[]>([]);
   const [loading, setLoading] = useState(true);
   const [savingChannel, setSavingChannel] = useState(false);
@@ -165,26 +162,24 @@ export function NotificationsPage() {
   const [quietStart, setQuietStart] = useState("23:30");
   const [quietEnd, setQuietEnd] = useState("07:30");
   const [ruleChannelIds, setRuleChannelIds] = useState<string[]>([]);
-  const [ruleDeviceIds, setRuleDeviceIds] = useState<string[]>([]);
+  const [ruleTargetIds, setRuleTargetIds] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     try {
-      const [cRes, rRes, lRes, dRes] = await Promise.all([
+      const [cRes, rRes, lRes] = await Promise.all([
         api.listChannels(),
         api.listNotifyRules(),
         api.listNotifyLogs(50),
-        isHeadlessMode ? Promise.resolve({ items: [] as FleetDeviceItem[] }) : api.listDevices(),
       ]);
       setChannels(cRes.items);
       setRules(rRes.items);
       setLogs(lRes.items);
-      setDevices(dRes.items);
     } catch (err) {
       pushToast(t("notify.loadFailed"), { tone: "danger", detail: String(err) });
     } finally {
       setLoading(false);
     }
-  }, [isHeadlessMode, pushToast, t]);
+  }, [pushToast, t]);
 
   const visibleRuleEvents = useMemo(
     () =>
@@ -391,7 +386,7 @@ export function NotificationsPage() {
     setQuietStart("23:30");
     setQuietEnd("07:30");
     setRuleChannelIds([]);
-    setRuleDeviceIds([]);
+    setRuleTargetIds([]);
     setRuleModal(true);
   };
 
@@ -406,7 +401,7 @@ export function NotificationsPage() {
     setQuietStart(rule.quietStart ?? "");
     setQuietEnd(rule.quietEnd ?? "");
     setRuleChannelIds(rule.channelIds ?? []);
-    setRuleDeviceIds([...(rule.deviceIds ?? [])]);
+    setRuleTargetIds([...(rule.targetIds ?? [])]);
     setRuleModal(true);
   };
 
@@ -433,7 +428,7 @@ export function NotificationsPage() {
           .map((s) => s.trim())
           .filter(Boolean),
         minSeverity,
-        deviceIds: ruleDeviceIds,
+        targetIds: ruleTargetIds,
         channelIds: ruleChannelIds,
         cooldownSeconds,
         quietStart: quietStart.trim() || undefined,
@@ -805,8 +800,8 @@ export function NotificationsPage() {
                           {r.channelIds.length > 0
                             ? ` · ${t("notify.ruleSummaryChannels", { count: r.channelIds.length })}`
                             : ""}
-                          {r.deviceIds.length > 0
-                            ? ` · ${t("notify.ruleSummaryDevices", { count: r.deviceIds.length })}`
+                          {r.targetIds.length > 0
+                            ? ` · ${t("notify.ruleSummaryDevices", { count: r.targetIds.length })}`
                             : ""}
                         </div>
                       </div>
@@ -1330,17 +1325,17 @@ export function NotificationsPage() {
             </div>
           </div>
         )}
-        {(!isHeadlessMode || ruleDeviceIds.length > 0) && (
+        {(!isHeadlessMode || ruleTargetIds.length > 0) && (
           <div className="pl-field">
             <span className="pl-label">{t("notify.fieldLimitDevices")}</span>
             <div className="pl-row" style={{ flexWrap: "wrap" }}>
               <FilterChip
-                active={ruleDeviceIds.includes(HEADLESS_TARGET_ID)}
+                active={ruleTargetIds.includes(DEFAULT_HEADLESS_POOL_ID)}
                 onClick={() =>
-                  setRuleDeviceIds((prev) =>
-                    prev.includes(HEADLESS_TARGET_ID)
-                      ? prev.filter((id) => id !== HEADLESS_TARGET_ID)
-                      : [...prev, HEADLESS_TARGET_ID],
+                  setRuleTargetIds((prev) =>
+                    prev.includes(DEFAULT_HEADLESS_POOL_ID)
+                      ? prev.filter((id) => id !== DEFAULT_HEADLESS_POOL_ID)
+                      : [...prev, DEFAULT_HEADLESS_POOL_ID],
                   )
                 }
               >
@@ -1350,9 +1345,9 @@ export function NotificationsPage() {
                 ? devices.map((dev) => (
                     <FilterChip
                       key={dev.deviceId}
-                      active={ruleDeviceIds.includes(dev.deviceId)}
+                      active={ruleTargetIds.includes(dev.deviceId)}
                       onClick={() =>
-                        setRuleDeviceIds((prev) =>
+                        setRuleTargetIds((prev) =>
                           prev.includes(dev.deviceId)
                             ? prev.filter((id) => id !== dev.deviceId)
                             : [...prev, dev.deviceId],
@@ -1362,14 +1357,14 @@ export function NotificationsPage() {
                       {dev.name} ({dev.platform})
                     </FilterChip>
                   ))
-                : ruleDeviceIds
-                    .filter((id) => id !== HEADLESS_TARGET_ID)
+                : ruleTargetIds
+                    .filter((id) => id !== DEFAULT_HEADLESS_POOL_ID)
                     .map((legacyId) => (
                       <FilterChip
                         key={legacyId}
                         active
                         onClick={() =>
-                          setRuleDeviceIds((prev) => prev.filter((id) => id !== legacyId))
+                          setRuleTargetIds((prev) => prev.filter((id) => id !== legacyId))
                         }
                       >
                         {legacyId}

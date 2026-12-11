@@ -24,10 +24,9 @@ export function GeneralSection({ config, loading, onChangeConfig }: GeneralSecti
     setShowScriptOverlay,
     autoCheckUpdates,
     setAutoCheckUpdates,
-    status,
+    isHeadlessMode,
   } = useAppStore();
   const { preference, setPreference, t } = useI18n();
-  const isHeadlessMode = status?.mode === "headless";
 
   return (
     <>

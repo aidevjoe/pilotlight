@@ -1,4 +1,4 @@
-import type { DevicePlatform, RunTargetType } from "@pilot/contracts";
+import type { DevicePlatform, TargetKind } from "@pilot/contracts";
 import { Check, ChevronDown, ChevronRight, GripVertical, Search, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Badge } from "../../components/ui/index.js";
@@ -8,7 +8,7 @@ import { type ScriptTargetOption, isTargetOptionCompatible } from "./helpers.js"
 
 export interface ScheduleScriptPickerProps {
   steps: string[];
-  targetType: RunTargetType;
+  targetKind: TargetKind;
   availableTargetOptions: ScriptTargetOption[];
   targetOptionMap: ReadonlyMap<string, ScriptTargetOption>;
   selectedDevicePlatforms: ReadonlySet<DevicePlatform>;
@@ -17,7 +17,7 @@ export interface ScheduleScriptPickerProps {
 
 export function ScheduleScriptPicker({
   steps,
-  targetType,
+  targetKind,
   availableTargetOptions,
   targetOptionMap,
   selectedDevicePlatforms,
@@ -83,7 +83,7 @@ export function ScheduleScriptPicker({
     const exists = steps.includes(stepId);
     if (!exists) {
       if (
-        !isTargetOptionCompatible(targetOptionMap.get(stepId), targetType, selectedDevicePlatforms)
+        !isTargetOptionCompatible(targetOptionMap.get(stepId), targetKind, selectedDevicePlatforms)
       )
         return;
     }
@@ -92,7 +92,7 @@ export function ScheduleScriptPicker({
 
   const toggleGroupSteps = (groupItems: ScriptTargetOption[]) => {
     const compatibleIds = groupItems
-      .filter((i) => isTargetOptionCompatible(i, targetType, selectedDevicePlatforms))
+      .filter((i) => isTargetOptionCompatible(i, targetKind, selectedDevicePlatforms))
       .map((i) => i.id);
     const selectedInGroup = groupItems.filter((i) => steps.includes(i.id)).map((i) => i.id);
     const allCompatibleSelected =
@@ -192,7 +192,7 @@ export function ScheduleScriptPicker({
                   const collapsed = collapsedGroups.has(group.groupKey);
                   const selectedCount = group.items.filter((i) => steps.includes(i.id)).length;
                   const compatibleItems = group.items.filter((i) =>
-                    isTargetOptionCompatible(i, targetType, selectedDevicePlatforms),
+                    isTargetOptionCompatible(i, targetKind, selectedDevicePlatforms),
                   );
                   const allCompatibleSelected =
                     compatibleItems.length > 0 &&
@@ -242,7 +242,7 @@ export function ScheduleScriptPicker({
                             const selected = steps.includes(opt.id);
                             const incompatible = !isTargetOptionCompatible(
                               opt,
-                              targetType,
+                              targetKind,
                               selectedDevicePlatforms,
                             );
                             return (

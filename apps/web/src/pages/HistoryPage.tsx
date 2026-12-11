@@ -1,4 +1,4 @@
-import { HEADLESS_TARGET_ID, type LogEvent } from "@pilot/contracts";
+import { DEFAULT_HEADLESS_POOL_ID, type LogEvent, isHeadlessTargetId } from "@pilot/contracts";
 import { Camera, ClipboardCopy, Eye, Play, RefreshCw, Search, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { FailureReplayCard } from "../components/history/FailureReplayCard.js";
@@ -24,9 +24,8 @@ import { useAppStore } from "../lib/store.js";
 type DrawerTab = "overview" | "replay" | "steps" | "logs";
 
 export function HistoryPage() {
-  const { status, devices, subTab, pushToast, notifyRunStarted, refreshStatus, navigate } =
+  const { isHeadlessMode, devices, subTab, pushToast, notifyRunStarted, refreshStatus, navigate } =
     useAppStore();
-  const isHeadlessMode = status?.mode === "headless";
   const { t, formatDateTime } = useI18n();
 
   const [runs, setRuns] = useState<RunSummaryItem[]>([]);
@@ -54,7 +53,7 @@ export function HistoryPage() {
       if (manual) setRefreshing(true);
       try {
         const res =
-          deviceFilter === HEADLESS_TARGET_ID
+          deviceFilter === DEFAULT_HEADLESS_POOL_ID
             ? await api.listRuns(80, undefined, "headless")
             : await api.listRuns(80, deviceFilter || undefined);
         setRuns(res.items);
@@ -87,7 +86,7 @@ export function HistoryPage() {
   );
 
   useEffect(() => {
-    if (isHeadlessMode && deviceFilter && deviceFilter !== HEADLESS_TARGET_ID) {
+    if (isHeadlessMode && deviceFilter && deviceFilter !== DEFAULT_HEADLESS_POOL_ID) {
       setDeviceFilter("");
     }
   }, [isHeadlessMode, deviceFilter]);
@@ -119,7 +118,7 @@ export function HistoryPage() {
   }, [activeRunId, grep, loadLogs]);
 
   const isHeadlessRun = useCallback(
-    (r: RunSummaryItem) => r.targetType === "headless" || !r.deviceId,
+    (r: RunSummaryItem) => r.targetKind === "headless" || isHeadlessTargetId(r.targetId),
     [],
   );
 
@@ -127,7 +126,7 @@ export function HistoryPage() {
     (r: RunSummaryItem) =>
       isHeadlessRun(r)
         ? t("schedules.headlessBadge")
-        : (deviceNameMap.get(r.deviceId) ?? r.deviceId),
+        : (deviceNameMap.get(r.targetId) ?? r.targetId),
     [deviceNameMap, isHeadlessRun, t],
   );
 
@@ -139,7 +138,7 @@ export function HistoryPage() {
         const targetName = formatRunTarget(r).toLowerCase();
         if (
           !r.label.toLowerCase().includes(q) &&
-          !r.deviceId.toLowerCase().includes(q) &&
+          !r.targetId.toLowerCase().includes(q) &&
           !targetName.includes(q)
         ) {
           return false;
@@ -184,11 +183,13 @@ export function HistoryPage() {
         const res = await api.startPatrol(
           headless
             ? {
-                targetType: "headless",
+                targetKind: "headless",
+                targetId: activeRun.targetId || DEFAULT_HEADLESS_POOL_ID,
                 activityIds: steps.map((s) => s.activityId),
               }
             : {
-                deviceId: activeRun.deviceId,
+                targetKind: "device",
+                targetId: activeRun.targetId,
                 activityIds: steps.map((s) => s.activityId),
               },
         );
@@ -209,13 +210,22 @@ export function HistoryPage() {
         const res = await api.runScript(
           scriptId,
           headless
-            ? { targetType: "headless", entryId }
-            : { deviceId: activeRun.deviceId, entryId },
+            ? {
+                targetKind: "headless",
+                targetId: activeRun.targetId || DEFAULT_HEADLESS_POOL_ID,
+                entryId,
+              }
+            : { targetKind: "device", targetId: activeRun.targetId, entryId },
         );
         submitted = res.item;
       } else {
         const res = await api.startRun({
-          ...(headless ? { targetType: "headless" as const } : { deviceId: activeRun.deviceId }),
+          ...(headless
+            ? {
+                targetKind: "headless" as const,
+                targetId: activeRun.targetId || DEFAULT_HEADLESS_POOL_ID,
+              }
+            : { targetKind: "device" as const, targetId: activeRun.targetId }),
           steps: steps.map((s) => ({ activityId: s.activityId, label: s.label })),
           label: activeRun.label,
         });
@@ -232,7 +242,7 @@ export function HistoryPage() {
         {
           status: submitted?.status,
           queuePosition: submitted?.queuePosition,
-          targetType: headless ? "headless" : "device",
+          targetKind: headless ? "headless" : "device",
         },
       );
       await Promise.all([refreshStatus(), loadRuns()]);
@@ -280,7 +290,7 @@ export function HistoryPage() {
             onChange={(e) => setDeviceFilter(e.target.value)}
           >
             <option value="">{t("history.allDevices")}</option>
-            <option value={HEADLESS_TARGET_ID}>{t("history.headlessOnly")}</option>
+            <option value={DEFAULT_HEADLESS_POOL_ID}>{t("history.headlessOnly")}</option>
             {!isHeadlessMode &&
               devices.map((d) => (
                 <option key={d.deviceId} value={d.deviceId}>
@@ -419,7 +429,7 @@ export function HistoryPage() {
                   <Button
                     size="sm"
                     onClick={() => {
-                      const devId = activeRun.deviceId;
+                      const devId = activeRun.targetId;
                       setActiveRun(null);
                       navigate("devices", devId);
                     }}
@@ -689,10 +699,10 @@ export function HistoryPage() {
         onConfirm={() =>
           void api
             .clearRuns(
-              deviceFilter === HEADLESS_TARGET_ID
-                ? { targetType: "headless" }
+              deviceFilter === DEFAULT_HEADLESS_POOL_ID
+                ? { targetKind: "headless" }
                 : deviceFilter
-                  ? { deviceId: deviceFilter }
+                  ? { targetId: deviceFilter }
                   : undefined,
             )
             .then(() => {

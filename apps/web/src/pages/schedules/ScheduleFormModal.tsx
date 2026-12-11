@@ -1,8 +1,8 @@
 import type {
   DevicePlatform,
-  RunTargetType,
+  ScheduleDefinition,
   ScheduleType,
-  ScheduleWindow,
+  TargetKind,
   TimeWindowRange,
 } from "@pilot/contracts";
 import { Copy } from "lucide-react";
@@ -34,7 +34,7 @@ import {
 export interface ScheduleFormModalProps {
   open: boolean;
   editing: boolean;
-  initialDraft: ScheduleWindow | null;
+  initialDraft: ScheduleDefinition | null;
   sessionKey: number;
   devices: FleetDeviceItem[];
   deviceMap: ReadonlyMap<string, FleetDeviceItem>;
@@ -57,10 +57,9 @@ export function ScheduleFormModal({
   onSaved,
 }: ScheduleFormModalProps) {
   const { t } = useI18n();
-  const { status, pushToast } = useAppStore();
-  const isHeadlessMode = status?.mode === "headless";
+  const { isHeadlessMode, pushToast } = useAppStore();
 
-  const [draft, setDraft] = useState<ScheduleWindow | null>(initialDraft);
+  const [draft, setDraft] = useState<ScheduleDefinition | null>(initialDraft);
   const [savingWindow, setSavingWindow] = useState(false);
 
   useEffect(() => {
@@ -81,12 +80,12 @@ export function ScheduleFormModal({
 
   const selectedDevicePlatforms = useMemo<Set<DevicePlatform>>(() => {
     const set = new Set<DevicePlatform>();
-    for (const devId of draft?.devices ?? []) {
+    for (const devId of draft?.targetIds ?? []) {
       const dev = deviceMap.get(devId);
       if (dev) set.add(dev.platform);
     }
     return set;
-  }, [draft?.devices, deviceMap]);
+  }, [draft?.targetIds, deviceMap]);
 
   const availableTaskKinds = useMemo<ScriptTaskKindItem[]>(() => {
     const selectedSteps = draft?.steps ?? [];
@@ -121,14 +120,14 @@ export function ScheduleFormModal({
 
   const toggleDraftDevice = (deviceId: string) => {
     if (!draft) return;
-    const exists = draft.devices.includes(deviceId);
-    const nextDevices = exists
-      ? draft.devices.filter((d) => d !== deviceId)
-      : [...draft.devices, deviceId];
-    const targetType: RunTargetType = draft.targetType ?? "device";
-    const nextPlatforms = getDevicePlatformsForIds(nextDevices);
+    const exists = draft.targetIds.includes(deviceId);
+    const nextTargetIds = exists
+      ? draft.targetIds.filter((d) => d !== deviceId)
+      : [...draft.targetIds, deviceId];
+    const targetKind: TargetKind = draft.targetKind ?? "device";
+    const nextPlatforms = getDevicePlatformsForIds(nextTargetIds);
     const nextSteps = draft.steps.filter((id) =>
-      isTargetOptionCompatible(targetOptionMap.get(id), targetType, nextPlatforms),
+      isTargetOptionCompatible(targetOptionMap.get(id), targetKind, nextPlatforms),
     );
     const removedCount = draft.steps.length - nextSteps.length;
     if (removedCount > 0) {
@@ -136,7 +135,7 @@ export function ScheduleFormModal({
     }
     setDraft({
       ...draft,
-      devices: nextDevices,
+      targetIds: nextTargetIds,
       steps: nextSteps,
     });
   };
@@ -158,9 +157,9 @@ export function ScheduleFormModal({
 
   const saveWindow = async () => {
     if (!draft || savingWindow) return;
-    const targetType: RunTargetType = draft.targetType ?? "device";
+    const targetKind: TargetKind = draft.targetKind ?? "device";
     const scheduleType: ScheduleType = draft.scheduleType ?? "window";
-    if (targetType === "device" && devices.length > 0 && draft.devices.length === 0) {
+    if (targetKind === "device" && devices.length > 0 && draft.targetIds.length === 0) {
       pushToast(t("schedules.errNoDevice"), { tone: "danger" });
       return;
     }
@@ -170,7 +169,7 @@ export function ScheduleFormModal({
     }
     const hasIncompatibleStep = draft.steps.some(
       (stepId) =>
-        !isTargetOptionCompatible(targetOptionMap.get(stepId), targetType, selectedDevicePlatforms),
+        !isTargetOptionCompatible(targetOptionMap.get(stepId), targetKind, selectedDevicePlatforms),
     );
     if (hasIncompatibleStep) {
       pushToast(t("schedules.errIncompatibleSteps"), { tone: "danger" });
@@ -247,8 +246,8 @@ export function ScheduleFormModal({
       cleanTime = deduped[0] ?? "09:00";
     }
 
-    let cleanRecovery: ScheduleWindow["recovery"];
-    if (targetType === "headless" && draft.recovery?.enabled) {
+    let cleanRecovery: ScheduleDefinition["recovery"];
+    if (targetKind === "headless" && draft.recovery?.enabled) {
       const recoveryStep = draft.recovery.recoveryStep.trim();
       if (!recoveryStep) {
         pushToast(t("schedules.errRecoveryStep"), { tone: "danger" });
@@ -265,18 +264,18 @@ export function ScheduleFormModal({
 
     setSavingWindow(true);
     try {
-      const win: ScheduleWindow = {
+      const win: ScheduleDefinition = {
         ...draft,
-        id: draft.id.trim() || `win-${Date.now().toString(36)}`,
+        id: draft.id.trim() || `sched-${Date.now().toString(36)}`,
         label: draft.label.trim() || t("schedules.defaultLabel"),
         scheduleType,
-        targetType,
+        targetKind,
         time: cleanTime,
         times: cleanTimes,
         intervalMinutes: cleanIntervalMinutes,
         intervalWindow: cleanIntervalWindow,
         cronExpr: cleanCronExpr,
-        devices: targetType === "headless" ? [] : draft.devices,
+        targetIds: targetKind === "headless" ? [] : draft.targetIds,
         recovery: cleanRecovery,
         jitter:
           scheduleType === "window" && mode === "window" && cleanWindows
@@ -349,22 +348,22 @@ export function ScheduleFormModal({
           </div>
 
           {/* 运行目标：实体设备 / 无设备 (Headless)；纯无头模式下仅在编辑遗留设备计划时展示切换 */}
-          {(!isHeadlessMode || (editing && (draft.targetType ?? "device") === "device")) && (
+          {(!isHeadlessMode || (editing && (draft.targetKind ?? "device") === "device")) && (
             <div className="pl-between" style={{ gap: 8 }}>
               <span className="pl-label" style={{ color: "var(--text-primary)", fontWeight: 600 }}>
                 {t("schedules.targetTypeLabel")}
               </span>
-              <SegmentedControl<RunTargetType>
-                value={draft.targetType ?? "device"}
+              <SegmentedControl<TargetKind>
+                value={draft.targetKind ?? "device"}
                 ariaLabel={t("schedules.targetTypeLabel")}
                 onChange={(nextTarget) => {
-                  const nextDevices =
+                  const nextTargetIds =
                     nextTarget === "headless"
                       ? []
-                      : draft.devices.length > 0
-                        ? draft.devices
+                      : draft.targetIds.length > 0
+                        ? draft.targetIds
                         : devices.filter((d) => d.enabled).map((d) => d.deviceId);
-                  const nextPlatforms = getDevicePlatformsForIds(nextDevices);
+                  const nextPlatforms = getDevicePlatformsForIds(nextTargetIds);
                   const nextSteps = draft.steps.filter((id) =>
                     isTargetOptionCompatible(targetOptionMap.get(id), nextTarget, nextPlatforms),
                   );
@@ -376,8 +375,8 @@ export function ScheduleFormModal({
                   }
                   setDraft({
                     ...draft,
-                    targetType: nextTarget,
-                    devices: nextDevices,
+                    targetKind: nextTarget,
+                    targetIds: nextTargetIds,
                     steps: nextSteps,
                     ...(nextTarget === "device" ? { recovery: undefined } : {}),
                   });
@@ -399,14 +398,14 @@ export function ScheduleFormModal({
           />
 
           {/* 执行设备（仅实体设备模式展示） */}
-          {!isHeadlessMode && (draft.targetType ?? "device") === "device" && devices.length > 0 && (
+          {!isHeadlessMode && (draft.targetKind ?? "device") === "device" && devices.length > 0 && (
             <div className="pl-field">
               <span className="pl-label">{t("schedules.fieldDevices")}</span>
               <div className="pl-row" style={{ flexWrap: "wrap" }}>
                 {devices.map((dev) => (
                   <FilterChip
                     key={dev.deviceId}
-                    active={draft.devices.includes(dev.deviceId)}
+                    active={draft.targetIds.includes(dev.deviceId)}
                     onClick={() => toggleDraftDevice(dev.deviceId)}
                   >
                     {dev.name} ({formatPlatform(dev.platform)})
@@ -420,7 +419,7 @@ export function ScheduleFormModal({
           <ScheduleScriptPicker
             key={`picker-${sessionKey}`}
             steps={draft.steps}
-            targetType={draft.targetType ?? "device"}
+            targetKind={draft.targetKind ?? "device"}
             availableTargetOptions={availableTargetOptions}
             targetOptionMap={targetOptionMap}
             selectedDevicePlatforms={selectedDevicePlatforms}
@@ -428,7 +427,7 @@ export function ScheduleFormModal({
           />
 
           {/* 异常时真机接管恢复（仅完整模式展示） */}
-          {!isHeadlessMode && (draft.targetType ?? "device") === "headless" && (
+          {!isHeadlessMode && (draft.targetKind ?? "device") === "headless" && (
             <div className="pl-schedule-trigger-box">
               <div className="pl-between" style={{ gap: 12, alignItems: "center" }}>
                 <div style={{ minWidth: 0, flex: 1 }}>
@@ -550,7 +549,7 @@ export function ScheduleFormModal({
             defaultOpen={false}
           >
             <div className="pl-grid pl-grid-2">
-              {!isHeadlessMode && (draft.targetType ?? "device") === "device" && (
+              {!isHeadlessMode && (draft.targetKind ?? "device") === "device" && (
                 <label className="pl-field">
                   <span className="pl-label">{t("schedules.fieldStagger")}</span>
                   <input
@@ -579,7 +578,7 @@ export function ScheduleFormModal({
                   onChange={(e) =>
                     setDraft({
                       ...draft,
-                      overlap: e.target.value as ScheduleWindow["overlap"],
+                      overlap: e.target.value as ScheduleDefinition["overlap"],
                     })
                   }
                 >

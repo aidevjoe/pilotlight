@@ -121,9 +121,9 @@ export default defineScript({
 
 export function buildDefaultHeadlessTemplate(t: TranslateFn): string {
   const logMsg = JSON.stringify(t("scripts.editor.defaultHeadlessTemplateLog"));
-  return `import { defineScript } from "@pilot/script-sdk";
+  return `import { defineHeadlessScript } from "@pilot/script-sdk";
 
-export default defineScript({
+export default defineHeadlessScript({
   async run(ctx) {
     const url = (await ctx.env.get("MONITOR_URL")) || "https://httpbin.org/get";
     const res = await ctx.http.fetch(url, { timeoutMs: 10000 });

@@ -1,7 +1,9 @@
 import {
+  DEFAULT_HEADLESS_POOL_ID,
   type DeviceActionEvent,
-  HEADLESS_TARGET_ID,
   type HumanInterventionEvent,
+  type TargetKind,
+  isHeadlessTargetId,
 } from "@pilot/contracts";
 import {
   type ReactNode,
@@ -28,33 +30,38 @@ import { useLogsActions } from "./logs-context.js";
 import { compareSemver } from "./semver.js";
 import { useSseLogStream } from "./sse.js";
 
-/** 运行态查询的作用域：脚本 + 入口 + 设备集合。 */
+/** 运行态查询的作用域：脚本 + 入口 + 目标集合（物理设备 ID 或默认 Headless 执行池 ID）。 */
 export interface RunScope {
   scriptId: string;
   entryId?: string;
-  deviceIds: string[];
+  targetIds: string[];
 }
 
-function pendingKey(scope: RunScope, deviceId: string): string {
-  return `${scope.scriptId}\u0000${scope.entryId ?? ""}\u0000${deviceId}`;
+function pendingKey(scope: RunScope, targetId: string): string {
+  return `${scope.scriptId}\u0000${scope.entryId ?? ""}\u0000${targetId}`;
 }
 
-/** 归一化运行实例的目标标识（无设备任务映射为 HEADLESS_TARGET_ID，与后端契约一致）。 */
+/** 归一化运行实例的目标标识（无设备任务映射为 DEFAULT_HEADLESS_POOL_ID，与后端契约一致）。 */
 function resolveRunTargetKey(run: {
-  deviceId: string;
-  targetType?: "device" | "headless";
+  targetKind?: TargetKind;
+  targetId?: string;
 }): string {
-  return run.targetType === "headless" || !run.deviceId ? HEADLESS_TARGET_ID : run.deviceId;
+  if (run.targetKind === "headless" || !run.targetId || isHeadlessTargetId(run.targetId)) {
+    return run.targetId && isHeadlessTargetId(run.targetId)
+      ? run.targetId
+      : DEFAULT_HEADLESS_POOL_ID;
+  }
+  return run.targetId;
 }
 
 /** 按作用域筛出正在运行的实例；entryId 精确匹配（undefined 只匹配 undefined）。 */
 export function findScopeRuns(activeRuns: ActiveRunItem[], scope: RunScope): ActiveRunItem[] {
-  const devices = new Set(scope.deviceIds);
+  const targets = new Set(scope.targetIds);
   return activeRuns.filter(
     (run) =>
       run.scriptId === scope.scriptId &&
       (run.entryId ?? undefined) === (scope.entryId ?? undefined) &&
-      devices.has(resolveRunTargetKey(run)),
+      targets.has(resolveRunTargetKey(run)),
   );
 }
 
@@ -63,9 +70,9 @@ export function countScopeRuns(activeRuns: ActiveRunItem[], scope: RunScope): nu
 }
 
 /**
- * 自动化页按「脚本 + 入口」跨所有设备汇总运行实例。
- * 与 findScopeRuns 的区别：不按当前 UI 选中的设备过滤——运行实例是按启动时的设备创建的，
- * 用户之后改选设备也不应影响停止范围，否则会漏停。
+ * 自动化页按「脚本 + 入口」跨所有目标汇总运行实例。
+ * 与 findScopeRuns 的区别：不按当前 UI 选中的目标过滤——运行实例是按启动时的目标创建的，
+ * 用户之后改选目标也不应影响停止范围，否则会漏停。
  */
 export function findAllScriptRuns(
   activeRuns: ActiveRunItem[],
@@ -79,16 +86,16 @@ export function findAllScriptRuns(
 
 /** 按作用域筛出排队中的实例。 */
 export function findScopeQueuedRuns(queuedRuns: QueuedRunItem[], scope: RunScope): QueuedRunItem[] {
-  const devices = new Set(scope.deviceIds);
+  const targets = new Set(scope.targetIds);
   return queuedRuns.filter(
     (run) =>
       run.scriptId === scope.scriptId &&
       (run.entryId ?? undefined) === (scope.entryId ?? undefined) &&
-      devices.has(resolveRunTargetKey(run)),
+      targets.has(resolveRunTargetKey(run)),
   );
 }
 
-/** 跨所有设备汇总某脚本入口的排队实例。 */
+/** 跨所有目标汇总某脚本入口的排队实例。 */
 export function findAllScriptQueuedRuns(
   queuedRuns: QueuedRunItem[],
   scriptId: string,
@@ -159,9 +166,8 @@ export interface ToastItem {
 
 export interface ScheduleDraftHandoff {
   steps: string[];
-  deviceId?: string;
-  deviceIds?: string[];
-  targetType?: "device" | "headless";
+  targetIds?: string[];
+  targetKind?: TargetKind;
 }
 
 export interface ScriptUpdateItem {
@@ -188,6 +194,8 @@ interface AppStoreValue {
   resolvedTheme: "dark" | "light";
   setTheme: (next: ThemePreference) => void;
   status: StatusPayload | null;
+  statusLoaded: boolean;
+  isHeadlessMode: boolean;
   statusError: string | null;
   activeRuns: ActiveRunItem[];
   queuedRuns: QueuedRunItem[];
@@ -210,8 +218,8 @@ interface AppStoreValue {
   scheduleDraftSteps: ScheduleDraftHandoff | null;
   openScheduleWithSteps: (
     steps: string[],
-    deviceIds?: string | string[],
-    opts?: { targetType?: "device" | "headless" },
+    targetIds?: string | string[],
+    opts?: { targetKind?: TargetKind },
   ) => void;
   clearScheduleDraftSteps: () => void;
   toasts: ToastItem[];
@@ -227,7 +235,7 @@ interface AppStoreValue {
     opts?: {
       status?: "running" | "queued";
       queuePosition?: number;
-      targetType?: "device" | "headless";
+      targetKind?: TargetKind;
     },
   ) => void;
   monitorOpen: boolean;
@@ -482,13 +490,19 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const statusLoaded = status !== null;
+  const isHeadlessMode = status?.mode === "headless" || status?.devices?.enabled === false;
   const isHeadlessModeRef = useRef(false);
-  isHeadlessModeRef.current = status?.mode === "headless";
+  isHeadlessModeRef.current = isHeadlessMode;
+  const initialDevicesSyncedRef = useRef(false);
 
   const refreshDevices = useCallback(async () => {
     if (isHeadlessModeRef.current) {
       setDevices([]);
       setDevicesLoading(false);
+      return;
+    }
+    if (!initialDevicesSyncedRef.current) {
       return;
     }
     try {
@@ -520,21 +534,16 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   }, [activeDeviceId, devices]);
 
   const openScheduleWithSteps = useCallback(
-    (
-      steps: string[],
-      deviceIds?: string | string[],
-      opts?: { targetType?: "device" | "headless" },
-    ) => {
-      const normalized = Array.isArray(deviceIds)
-        ? deviceIds.filter(Boolean)
-        : deviceIds
-          ? [deviceIds]
+    (steps: string[], targetIds?: string | string[], opts?: { targetKind?: TargetKind }) => {
+      const normalized = Array.isArray(targetIds)
+        ? targetIds.filter(Boolean)
+        : targetIds
+          ? [targetIds]
           : undefined;
       setScheduleDraftSteps({
         steps,
-        deviceId: normalized?.[0],
-        deviceIds: normalized,
-        targetType: opts?.targetType,
+        targetIds: normalized,
+        targetKind: opts?.targetKind,
       });
       navigate("schedules");
     },
@@ -707,7 +716,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       opts?: {
         status?: "running" | "queued";
         queuePosition?: number;
-        targetType?: "device" | "headless";
+        targetKind?: TargetKind;
       },
     ) => {
       if (opts?.status === "queued") {
@@ -728,7 +737,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         openMonitor(runId);
         return;
       }
-      const isHeadless = opts?.targetType === "headless";
+      const isHeadless = opts?.targetKind === "headless";
       pushToast(title, {
         tone: "success",
         detail,
@@ -753,8 +762,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   }, [theme]);
 
   useEffect(() => {
-    if (!canFetchProtected) return;
-    void refreshDevices();
+    if (!canFetchProtected) {
+      initialDevicesSyncedRef.current = false;
+      return;
+    }
     let cancelled = false;
     void api
       .getConfig()
@@ -776,7 +787,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [canFetchProtected, refreshDevices]);
+  }, [canFetchProtected]);
 
   useEffect(() => {
     if (
@@ -807,7 +818,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const refreshStatus = useCallback(async () => {
     try {
       const next = await api.getStatus();
-      isHeadlessModeRef.current = next.mode === "headless";
+      const headless = next.mode === "headless" || next.devices?.enabled === false;
+      isHeadlessModeRef.current = headless;
       setStatus(next);
       setUpdateInfo((prev) => {
         if (prev && next.version && prev.currentVersion !== next.version) {
@@ -819,11 +831,21 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       setActiveInterventions(next.activeInterventions ?? []);
       setStatusError(null);
       const nextSignature = [
-        ...next.activeRuns.map((r) => `a:${r.deviceId}:${r.runId}`),
-        ...(next.queuedRuns ?? []).map((r) => `q:${r.deviceId}:${r.runId}:${r.queuePosition}`),
+        ...next.activeRuns.map((r) => `a:${r.targetKind}:${r.targetId}:${r.runId}`),
+        ...(next.queuedRuns ?? []).map(
+          (r) => `q:${r.targetKind}:${r.targetId}:${r.runId}:${r.queuePosition}`,
+        ),
       ].join("|");
-      if (
-        !isHeadlessModeRef.current &&
+      if (!initialDevicesSyncedRef.current) {
+        initialDevicesSyncedRef.current = true;
+        if (headless) {
+          setDevices([]);
+          setDevicesLoading(false);
+        } else {
+          void refreshDevices();
+        }
+      } else if (
+        !headless &&
         lastRunSignatureRef.current !== "" &&
         lastRunSignatureRef.current !== nextSignature
       ) {
@@ -836,8 +858,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         const deleteForRun = (run: {
           scriptId?: string;
           entryId?: string;
-          deviceId: string;
-          targetType?: "device" | "headless";
+          targetKind?: TargetKind;
+          targetId?: string;
         }) => {
           const targetKey = resolveRunTargetKey(run);
           keys.delete(`${run.scriptId ?? ""}\u0000${run.entryId ?? ""}\u0000${targetKey}`);
@@ -852,18 +874,21 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       });
     } catch (err) {
       setStatusError(err instanceof Error ? err.message : String(err));
+      if (!initialDevicesSyncedRef.current) {
+        setDevicesLoading(false);
+      }
     }
   }, [refreshDevices]);
 
   const isRunPending = useCallback(
-    (scope: RunScope) => scope.deviceIds.some((id) => pendingRunKeys.has(pendingKey(scope, id))),
+    (scope: RunScope) => scope.targetIds.some((id) => pendingRunKeys.has(pendingKey(scope, id))),
     [pendingRunKeys],
   );
 
   const markRunsPending = useCallback((scope: RunScope) => {
     setPendingRunKeys((prev) => {
       const keys = new Set(prev);
-      for (const id of scope.deviceIds) keys.add(pendingKey(scope, id));
+      for (const id of scope.targetIds) keys.add(pendingKey(scope, id));
       return keys;
     });
   }, []);
@@ -872,7 +897,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     setPendingRunKeys((prev) => {
       if (prev.size === 0) return prev;
       const keys = new Set(prev);
-      for (const id of scope.deviceIds) keys.delete(pendingKey(scope, id));
+      for (const id of scope.targetIds) keys.delete(pendingKey(scope, id));
       return keys.size === prev.size ? prev : keys;
     });
   }, []);
@@ -899,7 +924,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       });
       if (evt.status === "waiting") {
         const isHeadlessIntervention =
-          isHeadlessModeRef.current || !evt.deviceId || evt.deviceId === HEADLESS_TARGET_ID;
+          isHeadlessModeRef.current || !evt.deviceId || isHeadlessTargetId(evt.deviceId);
         pushToast(`${evt.title || translate("store.needIntervention")}`, {
           tone: "warn",
           detail: evt.message,
@@ -926,7 +951,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     }
     sseRefreshTimerRef.current = window.setTimeout(() => {
       sseRefreshTimerRef.current = null;
-      if (isHeadlessModeRef.current) {
+      if (isHeadlessModeRef.current || !initialDevicesSyncedRef.current) {
         void refreshStatus();
       } else {
         void Promise.all([refreshStatus(), refreshDevices()]);
@@ -1008,6 +1033,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       resolvedTheme,
       setTheme,
       status,
+      statusLoaded,
+      isHeadlessMode,
       statusError,
       activeRuns,
       queuedRuns,
@@ -1062,6 +1089,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       resolvedTheme,
       setTheme,
       status,
+      statusLoaded,
+      isHeadlessMode,
       statusError,
       activeRuns,
       queuedRuns,

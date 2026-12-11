@@ -11,6 +11,7 @@ export function AboutSection() {
   const {
     pushToast,
     status,
+    isHeadlessMode,
     ignoredUpdateVersion,
     setIgnoredUpdateVersion,
     updateInfo,
@@ -44,7 +45,6 @@ export function AboutSection() {
     }
   };
 
-  const isHeadlessMode = status?.mode === "headless";
   const currentVersion = status?.version ?? updateInfo?.currentVersion ?? APP_VERSION;
   const repoUrl = updateInfo?.repoUrl ?? "https://github.com/aidevjoe/pilotlight";
   const releasesUrl = updateInfo?.releasesUrl ?? `${repoUrl}/releases`;

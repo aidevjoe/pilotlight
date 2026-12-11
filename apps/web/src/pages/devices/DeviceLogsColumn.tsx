@@ -8,7 +8,7 @@ import {
   type LogLevelFilter,
   matchesLogLevelFilter,
 } from "../../components/logs/LiveLogViewer.js";
-import { DeviceQueuePanel } from "../../components/monitor/DeviceQueuePanel.js";
+import { ExecutionQueuePanel } from "../../components/monitor/ExecutionQueuePanel.js";
 import { Card } from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
 import type { ActiveRunItem, FleetDeviceItem, RunSummaryItem } from "../../lib/api/types.js";
@@ -84,7 +84,7 @@ export function DeviceLogsColumn({
     }
     let cancelled = false;
     void api
-      .listRuns(3, selectedDev.deviceId)
+      .listRuns(3, selectedDev.deviceId, "device")
       .then(async (res) => {
         if (cancelled) return;
         const latest = res.items[0] ?? null;
@@ -96,7 +96,8 @@ export function DeviceLogsColumn({
         const logsRes = await api
           .queryLogs({
             runId: latest.runId,
-            deviceId: selectedDev.deviceId,
+            targetKind: "device",
+            targetId: selectedDev.deviceId,
             limit: 100,
             includeMachine: true,
           })
@@ -114,7 +115,9 @@ export function DeviceLogsColumn({
   }, [selectedDev.deviceId, activeRunIdForDevice]);
 
   const deviceLogRows = useMemo(() => {
-    const sseForDevice = liveLogs.filter((evt) => evt.deviceId === selectedDev.deviceId);
+    const sseForDevice = liveLogs.filter(
+      (evt) => evt.targetKind !== "headless" && evt.targetId === selectedDev.deviceId,
+    );
     const seen = new Set<string>();
     const combined: LogEvent[] = [];
     for (const evt of [...persistedDeviceLogs, ...sseForDevice]) {
@@ -277,9 +280,10 @@ export function DeviceLogsColumn({
                     }`}
               </div>
             )}
-            <DeviceQueuePanel
-              deviceId={selectedDev.deviceId}
-              deviceName={selectedDev.name}
+            <ExecutionQueuePanel
+              targetKind="device"
+              targetId={selectedDev.deviceId}
+              targetName={selectedDev.name}
               compact
               collapsible
             />

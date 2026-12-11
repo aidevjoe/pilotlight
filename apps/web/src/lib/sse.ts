@@ -1,9 +1,15 @@
-import type { DeviceActionEvent, HumanInterventionEvent, LogEvent } from "@pilot/contracts";
+import type {
+  DeviceActionEvent,
+  HumanInterventionEvent,
+  LogEvent,
+  TargetKind,
+} from "@pilot/contracts";
 import { useEffect, useState } from "react";
 
 export function useSseLogStream(options: {
   enabled: boolean;
-  deviceId?: string;
+  targetKind?: TargetKind;
+  targetId?: string;
   runId?: string;
   onLog: (evt: LogEvent) => void;
   onRunUpdated?: () => void;
@@ -18,7 +24,8 @@ export function useSseLogStream(options: {
       return;
     }
     const q = new URLSearchParams();
-    if (options.deviceId) q.set("deviceId", options.deviceId);
+    if (options.targetKind) q.set("targetKind", options.targetKind);
+    if (options.targetId) q.set("targetId", options.targetId);
     if (options.runId) q.set("runId", options.runId);
     const qs = q.toString();
     const source = new EventSource(`/api/events/stream${qs ? `?${qs}` : ""}`);
@@ -63,7 +70,8 @@ export function useSseLogStream(options: {
     };
   }, [
     options.enabled,
-    options.deviceId,
+    options.targetKind,
+    options.targetId,
     options.runId,
     options.onLog,
     options.onRunUpdated,

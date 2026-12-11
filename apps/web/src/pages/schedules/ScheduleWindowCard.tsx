@@ -1,4 +1,4 @@
-import type { ScheduleType, ScheduleWindow } from "@pilot/contracts";
+import type { ScheduleDefinition, ScheduleType } from "@pilot/contracts";
 import { Copy, Edit3, Play, Trash2 } from "lucide-react";
 import { Badge, Button, ToggleSwitch } from "../../components/ui/index.js";
 import type { SchedulePreviewItem } from "../../lib/api/client.js";
@@ -6,17 +6,17 @@ import { useI18n } from "../../lib/i18n/index.js";
 import { getEffectiveTimes, getEffectiveWindows, getTriggerMode } from "./helpers.js";
 
 export interface ScheduleWindowCardProps {
-  window: ScheduleWindow;
+  window: ScheduleDefinition;
   preview?: SchedulePreviewItem;
   deviceNameMap: ReadonlyMap<string, string>;
   targetLabelMap: ReadonlyMap<string, string>;
   isTriggering: boolean;
   isHeadlessMode?: boolean;
-  onToggleEnabled: (w: ScheduleWindow, next: boolean) => void;
-  onDuplicate: (w: ScheduleWindow) => void;
-  onEdit: (w: ScheduleWindow) => void;
-  onTrigger: (w: ScheduleWindow) => void;
-  onDelete: (w: ScheduleWindow) => void;
+  onToggleEnabled: (w: ScheduleDefinition, next: boolean) => void;
+  onDuplicate: (w: ScheduleDefinition) => void;
+  onEdit: (w: ScheduleDefinition) => void;
+  onTrigger: (w: ScheduleDefinition) => void;
+  onDelete: (w: ScheduleDefinition) => void;
 }
 
 export function ScheduleWindowCard({
@@ -33,9 +33,9 @@ export function ScheduleWindowCard({
   onDelete,
 }: ScheduleWindowCardProps) {
   const { t, formatDateTime } = useI18n();
-  const perDev = preview ? preview.perDevice : [];
+  const perTarget = preview ? preview.perTarget : [];
   const schedType: ScheduleType = w.scheduleType ?? "window";
-  const isHeadless = w.targetType === "headless";
+  const isHeadless = w.targetKind === "headless";
   const deviceOnlyBlocked = Boolean(isHeadlessMode && !isHeadless);
   const mode = getTriggerMode(w);
   const slots = getEffectiveTimes(w);
@@ -155,25 +155,27 @@ export function ScheduleWindowCard({
           ) : (
             <>
               {t("schedules.devicesPrefix")}
-              {w.devices.length > 0
-                ? w.devices.map((id) => deviceNameMap.get(id) ?? id).join(", ")
+              {w.targetIds.length > 0
+                ? w.targetIds.map((id) => deviceNameMap.get(id) ?? id).join(", ")
                 : t("schedules.allEnabledDevices")}
             </>
           )}
           {" · "}
           {jitterSummary}
         </span>
-        {w.enabled && perDev.length > 0 && (
+        {w.enabled && perTarget.length > 0 && (
           <span className="tabular">
             {t("schedules.nextFirePrefix")}
-            {perDev
+            {perTarget
               .slice(0, 2)
               .map(
-                (pd) =>
-                  `${!isHeadless && perDev.length > 1 ? `${deviceNameMap.get(pd.deviceId) ?? pd.deviceId} ` : ""}${formatDateTime(pd.nextFireAt)}`,
+                (pt) =>
+                  `${!isHeadless && perTarget.length > 1 ? `${deviceNameMap.get(pt.targetId) ?? pt.targetId} ` : ""}${formatDateTime(pt.nextFireAt)}`,
               )
               .join(" / ")}
-            {perDev.length > 2 ? t("schedules.moreDevicesSuffix", { count: perDev.length }) : ""}
+            {perTarget.length > 2
+              ? t("schedules.moreDevicesSuffix", { count: perTarget.length })
+              : ""}
           </span>
         )}
       </div>

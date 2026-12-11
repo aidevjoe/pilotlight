@@ -1,3 +1,4 @@
+import { DEFAULT_HEADLESS_POOL_ID, type TargetKind, isHeadlessTargetId } from "@pilot/contracts";
 import {
   ArrowUpToLine,
   ChevronDown,
@@ -15,23 +16,23 @@ import { formatRunKind } from "../../lib/labels.js";
 import { useAppStore } from "../../lib/store.js";
 import { Badge, Button, ConfirmDialog } from "../ui/index.js";
 
-export interface DeviceQueuePanelProps {
-  deviceId: string;
-  targetType?: "device" | "headless";
-  deviceName?: string;
+export interface ExecutionQueuePanelProps {
+  targetKind: TargetKind;
+  targetId: string;
+  targetName?: string;
   items?: QueuedRunItem[];
   compact?: boolean;
   collapsible?: boolean;
 }
 
-export function DeviceQueuePanel({
-  deviceId,
-  targetType,
-  deviceName,
+export function ExecutionQueuePanel({
+  targetKind,
+  targetId,
+  targetName,
   items: itemsProp,
   compact = false,
   collapsible = false,
-}: DeviceQueuePanelProps) {
+}: ExecutionQueuePanelProps) {
   const { queuedRuns, pushToast, refreshStatus } = useAppStore();
   const { t, locale } = useI18n();
   const [expanded, setExpanded] = useState(!collapsible);
@@ -41,22 +42,23 @@ export function DeviceQueuePanel({
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
 
-  const isHeadless = targetType === "headless" || !deviceId;
+  const isHeadless = targetKind === "headless" || !targetId || isHeadlessTargetId(targetId);
+  const normalizedTargetId = isHeadless ? targetId || DEFAULT_HEADLESS_POOL_ID : targetId;
   const items =
     itemsProp ??
     queuedRuns.filter((r) =>
       isHeadless
-        ? r.targetType === "headless" || !r.deviceId
-        : r.targetType !== "headless" && r.deviceId === deviceId,
+        ? r.targetKind === "headless" || isHeadlessTargetId(r.targetId)
+        : r.targetKind === "device" && r.targetId === normalizedTargetId,
     );
   if (items.length === 0) {
     return null;
   }
 
-  const deviceQualifier = deviceName
+  const targetQualifier = targetName
     ? locale === "en-US"
-      ? ` for "${deviceName}"`
-      : `「${deviceName}」`
+      ? ` for "${targetName}"`
+      : `「${targetName}」`
     : "";
 
   // 无障碍标签需区分设备队列与服务端(headless)队列，避免读屏用户听到错误的"设备"限定。
@@ -98,8 +100,12 @@ export function DeviceQueuePanel({
   const handleClear = async () => {
     setClearing(true);
     try {
-      const res = await api.clearRunQueue(isHeadless ? { targetType: "headless" } : { deviceId });
-      pushToast(t("queue.clearedToast", { device: deviceQualifier, count: res.cleared }), {
+      const res = await api.clearRunQueue(
+        isHeadless
+          ? { targetKind: "headless", targetId: normalizedTargetId }
+          : { targetKind: "device", targetId: normalizedTargetId },
+      );
+      pushToast(t("queue.clearedToast", { device: targetQualifier, count: res.cleared }), {
         tone: "info",
       });
       await refreshStatus();
@@ -309,7 +315,7 @@ export function DeviceQueuePanel({
 
       <ConfirmDialog
         open={confirmClearOpen}
-        title={t("queue.confirmClearTitle", { device: deviceQualifier })}
+        title={t("queue.confirmClearTitle", { device: targetQualifier })}
         message={t("queue.confirmClearMsg", { count: items.length })}
         danger
         confirmLabel={t("queue.confirmClearBtn")}

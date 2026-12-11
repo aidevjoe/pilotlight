@@ -12,12 +12,13 @@ import {
 function makeRun(
   runId: string,
   scriptId: string | undefined,
-  deviceId: string,
+  targetId: string,
   entryId?: string,
 ): ActiveRunItem {
   return {
     runId,
-    deviceId,
+    targetKind: "device",
+    targetId,
     runKind: "script",
     label: runId,
     dryRun: false,
@@ -36,31 +37,31 @@ describe("script run button state", () => {
     makeRun("r5", undefined, "android:m20"),
   ];
 
-  it("matches by script, entry and device scope", () => {
-    expect(countScopeRuns(runs, { scriptId: "demo.param", deviceIds: ["android:m20"] })).toBe(1);
+  it("matches by script, entry and target scope", () => {
+    expect(countScopeRuns(runs, { scriptId: "demo.param", targetIds: ["android:m20"] })).toBe(1);
     expect(
-      countScopeRuns(runs, { scriptId: "demo.param", deviceIds: ["android:m20", "ios:jp"] }),
+      countScopeRuns(runs, { scriptId: "demo.param", targetIds: ["android:m20", "ios:jp"] }),
     ).toBe(2);
     expect(
       countScopeRuns(runs, {
         scriptId: "demo.param",
         entryId: "sign-in",
-        deviceIds: ["android:m20"],
+        targetIds: ["android:m20"],
       }),
     ).toBe(1);
     expect(
       countScopeRuns(runs, {
         scriptId: "demo.param",
         entryId: "other-entry",
-        deviceIds: ["android:m20"],
+        targetIds: ["android:m20"],
       }),
     ).toBe(0);
-    expect(countScopeRuns(runs, { scriptId: "missing", deviceIds: ["android:m20"] })).toBe(0);
+    expect(countScopeRuns(runs, { scriptId: "missing", targetIds: ["android:m20"] })).toBe(0);
   });
 
   it("returns run ids for stopping the exact scope", () => {
     expect(
-      findScopeRuns(runs, { scriptId: "demo.param", deviceIds: ["android:m20"] }).map(
+      findScopeRuns(runs, { scriptId: "demo.param", targetIds: ["android:m20"] }).map(
         (r) => r.runId,
       ),
     ).toEqual(["r1"]);
@@ -68,24 +69,24 @@ describe("script run button state", () => {
       findScopeRuns(runs, {
         scriptId: "demo.param",
         entryId: "sign-in",
-        deviceIds: ["android:m20"],
+        targetIds: ["android:m20"],
       }).map((r) => r.runId),
     ).toEqual(["r3"]);
     expect(
       findScopeRuns(runs, {
         scriptId: "demo.param",
-        deviceIds: ["android:m20", "ios:jp"],
+        targetIds: ["android:m20", "ios:jp"],
       }).map((r) => r.runId),
     ).toEqual(["r1", "r2"]);
   });
 
-  it("aggregates all devices for a script entry regardless of current selection", () => {
+  it("aggregates all targets for a script entry regardless of current selection", () => {
     const all = findAllScriptRuns(runs, "demo.param");
     expect(all.map((r) => r.runId)).toEqual(["r1", "r2"]);
     const byEntry = findAllScriptRuns(runs, "demo.param", "sign-in");
     expect(byEntry.map((r) => r.runId)).toEqual(["r3"]);
     // 当前 UI 只选中一台设备时，findScopeRuns 仍只返回一台；自动化停止不能用它
-    expect(findScopeRuns(runs, { scriptId: "demo.param", deviceIds: ["android:m20"] }).length).toBe(
+    expect(findScopeRuns(runs, { scriptId: "demo.param", targetIds: ["android:m20"] }).length).toBe(
       1,
     );
     expect(findAllScriptRuns(runs, "demo.param").length).toBe(2);

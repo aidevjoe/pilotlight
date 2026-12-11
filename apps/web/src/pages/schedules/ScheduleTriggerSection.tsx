@@ -1,4 +1,4 @@
-import type { ScheduleType, ScheduleWindow, TimeWindowRange } from "@pilot/contracts";
+import type { ScheduleDefinition, ScheduleType, TimeWindowRange } from "@pilot/contracts";
 import { Plus, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -26,8 +26,8 @@ import {
 
 export interface ScheduleTriggerSectionProps {
   open: boolean;
-  draft: ScheduleWindow;
-  onChangeDraft: (next: ScheduleWindow) => void;
+  draft: ScheduleDefinition;
+  onChangeDraft: (next: ScheduleDefinition) => void;
 }
 
 export function ScheduleTriggerSection({

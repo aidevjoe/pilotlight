@@ -85,8 +85,12 @@ export function DeviceListRail({
         <div className="pl-device-list-col" aria-label={t("devices.list.aria")}>
           {devices.map((dev) => {
             const isSelected = selectedDev?.deviceId === dev.deviceId;
-            const devActiveRun = activeRuns.find((r) => r.deviceId === dev.deviceId);
-            const devQueuedCount = queuedRuns.filter((r) => r.deviceId === dev.deviceId).length;
+            const devActiveRun = activeRuns.find(
+              (r) => r.targetKind === "device" && r.targetId === dev.deviceId,
+            );
+            const devQueuedCount = queuedRuns.filter(
+              (r) => r.targetKind === "device" && r.targetId === dev.deviceId,
+            ).length;
             const devIntervention = activeInterventions.find(
               (item) => item.deviceId === dev.deviceId && item.status === "waiting",
             );

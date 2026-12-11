@@ -1,52 +1,50 @@
-import type { ScheduleWindow } from "@pilot/contracts";
+import {
+  DEFAULT_HEADLESS_POOL_ID,
+  type ScheduleDefinition,
+  type TargetKind,
+} from "@pilot/contracts";
 import { Copy, Pencil, Plus, RefreshCw, Trash2, Webhook } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ToggleSwitch } from "../../components/settings/SettingsControls.js";
 import { Badge, Button, Card, ConfirmDialog, Modal, Skeleton } from "../../components/ui/index.js";
 import { type ScriptListItem, api } from "../../lib/api/client.js";
-import type { FleetDeviceItem, WebhookItem } from "../../lib/api/types.js";
+import type { WebhookItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
 
 export function WebhookSettingsCard() {
-  const { status, pushToast } = useAppStore();
-  const isHeadlessMode = status?.mode === "headless";
+  const { devices, isHeadlessMode, pushToast } = useAppStore();
   const { t, formatDateTime } = useI18n();
   const [items, setItems] = useState<WebhookItem[]>([]);
   const [scripts, setScripts] = useState<ScriptListItem[]>([]);
-  const [schedules, setSchedules] = useState<ScheduleWindow[]>([]);
-  const [devices, setDevices] = useState<FleetDeviceItem[]>([]);
+  const [schedules, setSchedules] = useState<ScheduleDefinition[]>([]);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [rotatingWebhookId, setRotatingWebhookId] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [name, setName] = useState("");
-  const [targetType, setTargetType] = useState<"script" | "schedule">("script");
-  const [runTargetType, setRunTargetType] = useState<"device" | "headless">(
-    isHeadlessMode ? "headless" : "device",
-  );
-  const [targetId, setTargetId] = useState("");
+  const [actionKind, setActionKind] = useState<"script" | "schedule">("script");
+  const [targetKind, setTargetKind] = useState<TargetKind>(isHeadlessMode ? "headless" : "device");
+  const [actionTargetId, setActionTargetId] = useState("");
   const [deviceId, setDeviceId] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<WebhookItem | null>(null);
   const [editingWebhook, setEditingWebhook] = useState<WebhookItem | null>(null);
   const [editName, setEditName] = useState("");
-  const [editRunTargetType, setEditRunTargetType] = useState<"device" | "headless">("device");
+  const [editTargetKind, setEditTargetKind] = useState<TargetKind>("device");
   const [editDeviceId, setEditDeviceId] = useState("");
-  const [editTargetAdjustedFrom, setEditTargetAdjustedFrom] = useState<
-    "device" | "headless" | null
-  >(null);
+  const [editTargetAdjustedFrom, setEditTargetAdjustedFrom] = useState<TargetKind | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
 
   const editBoundSchedule = useMemo(
     () =>
-      editingWebhook?.targetType === "schedule"
-        ? schedules.find((s) => s.id === editingWebhook.scheduleWindowId)
+      editingWebhook?.actionKind === "schedule"
+        ? schedules.find((s) => s.id === editingWebhook.scheduleId)
         : undefined,
     [editingWebhook, schedules],
   );
   const editBoundScript = useMemo(
     () =>
-      editingWebhook?.targetType === "script"
+      editingWebhook?.actionKind === "script"
         ? scripts.find((s) => s.scriptId === editingWebhook.scriptId)
         : undefined,
     [editingWebhook, scripts],
@@ -57,11 +55,11 @@ export function WebhookSettingsCard() {
   );
 
   const editAllowedRunTargets = useMemo(() => {
-    if (editingWebhook?.targetType === "schedule" && editBoundSchedule) {
-      const isSchedHeadless = editBoundSchedule.targetType === "headless";
+    if (editingWebhook?.actionKind === "schedule" && editBoundSchedule) {
+      const isSchedHeadless = editBoundSchedule.targetKind === "headless";
       return { device: !isSchedHeadless, headless: isSchedHeadless };
     }
-    if (editingWebhook?.targetType === "script" && editBoundScript) {
+    if (editingWebhook?.actionKind === "script" && editBoundScript) {
       const plats = editBoundScript.platforms;
       if (!plats || plats.length === 0) {
         return { device: !isHeadlessMode, headless: true };
@@ -77,7 +75,7 @@ export function WebhookSettingsCard() {
 
   const editCompatibleDevices = useMemo(() => {
     if (
-      editingWebhook?.targetType === "script" &&
+      editingWebhook?.actionKind === "script" &&
       editBoundScript?.platforms &&
       editBoundScript.platforms.length > 0
     ) {
@@ -89,51 +87,48 @@ export function WebhookSettingsCard() {
 
   const openEditWebhook = (wh: WebhookItem) => {
     const boundSchedule =
-      wh.targetType === "schedule"
-        ? schedules.find((s) => s.id === wh.scheduleWindowId)
-        : undefined;
+      wh.actionKind === "schedule" ? schedules.find((s) => s.id === wh.scheduleId) : undefined;
     const boundScript =
-      wh.targetType === "script" ? scripts.find((s) => s.scriptId === wh.scriptId) : undefined;
-    const storedTarget: "device" | "headless" =
-      wh.runTargetType === "headless" ? "headless" : "device";
-    let effectiveTarget: "device" | "headless" = storedTarget;
-    if (wh.targetType === "schedule" && boundSchedule) {
-      effectiveTarget = boundSchedule.targetType === "headless" ? "headless" : "device";
-    } else if (wh.targetType === "script" && boundScript?.platforms?.length) {
+      wh.actionKind === "script" ? scripts.find((s) => s.scriptId === wh.scriptId) : undefined;
+    const storedTarget: TargetKind = wh.targetKind === "headless" ? "headless" : "device";
+    let effectiveTarget: TargetKind = storedTarget;
+    if (wh.actionKind === "schedule" && boundSchedule) {
+      effectiveTarget = boundSchedule.targetKind === "headless" ? "headless" : "device";
+    } else if (wh.actionKind === "script" && boundScript?.platforms?.length) {
       const allowsDevice = boundScript.platforms.some((p) => p !== "headless");
       const allowsHeadless = boundScript.platforms.includes("headless");
       if (allowsHeadless && (!allowsDevice || isHeadlessMode)) effectiveTarget = "headless";
       else if (allowsDevice && !allowsHeadless) effectiveTarget = "device";
-    } else if (isHeadlessMode && wh.targetType === "script") {
+    } else if (isHeadlessMode && wh.actionKind === "script") {
       effectiveTarget = "headless";
     }
     const compatDevs =
-      wh.targetType === "script" && boundScript?.platforms?.length
+      wh.actionKind === "script" && boundScript?.platforms?.length
         ? selectableDevices.filter((d) => boundScript.platforms?.includes(d.platform))
         : selectableDevices;
     const nextDev =
-      wh.deviceId && compatDevs.some((d) => d.deviceId === wh.deviceId)
-        ? wh.deviceId
+      wh.targetKind === "device" &&
+      wh.targetId &&
+      compatDevs.some((d) => d.deviceId === wh.targetId)
+        ? wh.targetId
         : (compatDevs[0]?.deviceId ?? "");
     setEditingWebhook(wh);
     setEditName(wh.name);
-    setEditRunTargetType(effectiveTarget);
+    setEditTargetKind(effectiveTarget);
     setEditTargetAdjustedFrom(effectiveTarget !== storedTarget ? storedTarget : null);
     setEditDeviceId(nextDev);
   };
 
   const loadAll = useCallback(async () => {
     try {
-      const [whRes, scRes, schRes, devRes] = await Promise.all([
+      const [whRes, scRes, schRes] = await Promise.all([
         api.listWebhooks(),
         api.listScripts(),
         api.listSchedules(),
-        isHeadlessMode ? Promise.resolve({ items: [] as FleetDeviceItem[] }) : api.listDevices(),
       ]);
       setItems(whRes.items);
       setScripts(scRes.items);
       setSchedules(schRes.items);
-      setDevices(devRes.items);
     } catch (err) {
       pushToast(t("settings.webhook.loadFailed"), {
         tone: "danger",
@@ -142,7 +137,7 @@ export function WebhookSettingsCard() {
     } finally {
       setLoading(false);
     }
-  }, [isHeadlessMode, pushToast, t]);
+  }, [pushToast, t]);
 
   useEffect(() => {
     void loadAll();
@@ -151,7 +146,7 @@ export function WebhookSettingsCard() {
   const handleSaveEdit = async () => {
     if (!editingWebhook) return;
     const cleanName = editName.trim();
-    if (!cleanName || (editRunTargetType === "device" && !editDeviceId)) {
+    if (!cleanName || (editTargetKind === "device" && !editDeviceId)) {
       pushToast(t("settings.webhook.requiredWarn"), { tone: "warn" });
       return;
     }
@@ -159,8 +154,8 @@ export function WebhookSettingsCard() {
     try {
       await api.updateWebhook(editingWebhook.webhookId, {
         name: cleanName,
-        runTargetType: editRunTargetType,
-        deviceId: editRunTargetType === "headless" ? "" : editDeviceId,
+        targetKind: editTargetKind,
+        targetId: editTargetKind === "headless" ? DEFAULT_HEADLESS_POOL_ID : editDeviceId,
       });
       pushToast(t("settings.webhook.updated", { name: cleanName }), { tone: "success" });
       setEditingWebhook(null);
@@ -177,27 +172,28 @@ export function WebhookSettingsCard() {
 
   const targetOptions = useMemo(
     () =>
-      targetType === "script"
+      actionKind === "script"
         ? scripts.map((s) => ({ id: s.scriptId, label: `${s.name} (${s.scriptId})` }))
         : schedules.map((s) => ({ id: s.id, label: `${s.label} (${s.id})` })),
-    [targetType, scripts, schedules],
+    [actionKind, scripts, schedules],
   );
 
   const selectedScript = useMemo(
-    () => (targetType === "script" ? scripts.find((s) => s.scriptId === targetId) : undefined),
-    [targetType, scripts, targetId],
+    () =>
+      actionKind === "script" ? scripts.find((s) => s.scriptId === actionTargetId) : undefined,
+    [actionKind, scripts, actionTargetId],
   );
   const selectedSchedule = useMemo(
-    () => (targetType === "schedule" ? schedules.find((s) => s.id === targetId) : undefined),
-    [targetType, schedules, targetId],
+    () => (actionKind === "schedule" ? schedules.find((s) => s.id === actionTargetId) : undefined),
+    [actionKind, schedules, actionTargetId],
   );
 
   const allowedRunTargets = useMemo(() => {
-    if (targetType === "schedule" && selectedSchedule) {
-      const isSchedHeadless = selectedSchedule.targetType === "headless";
+    if (actionKind === "schedule" && selectedSchedule) {
+      const isSchedHeadless = selectedSchedule.targetKind === "headless";
       return { device: !isSchedHeadless, headless: isSchedHeadless };
     }
-    if (targetType === "script" && selectedScript) {
+    if (actionKind === "script" && selectedScript) {
       const plats = selectedScript.platforms;
       if (!plats || plats.length === 0) {
         return { device: !isHeadlessMode, headless: true };
@@ -209,11 +205,11 @@ export function WebhookSettingsCard() {
       };
     }
     return { device: !isHeadlessMode, headless: true };
-  }, [targetType, selectedScript, selectedSchedule, isHeadlessMode]);
+  }, [actionKind, selectedScript, selectedSchedule, isHeadlessMode]);
 
   const compatibleDevices = useMemo(() => {
     if (
-      targetType === "script" &&
+      actionKind === "script" &&
       selectedScript?.platforms &&
       selectedScript.platforms.length > 0
     ) {
@@ -221,40 +217,36 @@ export function WebhookSettingsCard() {
       return selectableDevices.filter((d) => plats.includes(d.platform));
     }
     return selectableDevices;
-  }, [targetType, selectedScript, selectableDevices]);
+  }, [actionKind, selectedScript, selectableDevices]);
 
   useEffect(() => {
-    if (targetOptions.length > 0 && !targetOptions.some((o) => o.id === targetId)) {
-      setTargetId(targetOptions[0]?.id ?? "");
+    if (targetOptions.length > 0 && !targetOptions.some((o) => o.id === actionTargetId)) {
+      setActionTargetId(targetOptions[0]?.id ?? "");
     }
-  }, [targetOptions, targetId]);
+  }, [targetOptions, actionTargetId]);
 
   useEffect(() => {
     if (allowedRunTargets.headless && !allowedRunTargets.device) {
-      if (runTargetType !== "headless") setRunTargetType("headless");
+      if (targetKind !== "headless") setTargetKind("headless");
       return;
     }
     if (allowedRunTargets.device && !allowedRunTargets.headless) {
-      if (runTargetType !== "device") setRunTargetType("device");
+      if (targetKind !== "device") setTargetKind("device");
       return;
     }
-    if (
-      allowedRunTargets.headless &&
-      compatibleDevices.length === 0 &&
-      runTargetType === "device"
-    ) {
-      setRunTargetType("headless");
+    if (allowedRunTargets.headless && compatibleDevices.length === 0 && targetKind === "device") {
+      setTargetKind("headless");
     }
-  }, [allowedRunTargets, compatibleDevices.length, runTargetType]);
+  }, [allowedRunTargets, compatibleDevices.length, targetKind]);
 
   const runTargetAutoHint = useMemo(() => {
     if (allowedRunTargets.headless && !allowedRunTargets.device) {
-      return targetType === "schedule"
+      return actionKind === "schedule"
         ? t("settings.webhook.hintScheduleHeadlessOnly")
         : t("settings.webhook.hintScriptHeadlessOnly");
     }
     if (allowedRunTargets.device && !allowedRunTargets.headless) {
-      return targetType === "schedule"
+      return actionKind === "schedule"
         ? t("settings.webhook.hintScheduleDeviceOnly")
         : t("settings.webhook.hintScriptDeviceOnly");
     }
@@ -262,12 +254,12 @@ export function WebhookSettingsCard() {
       allowedRunTargets.headless &&
       allowedRunTargets.device &&
       compatibleDevices.length === 0 &&
-      runTargetType === "headless"
+      targetKind === "headless"
     ) {
       return t("settings.webhook.hintNoCompatibleDeviceAutoHeadless");
     }
     return null;
-  }, [allowedRunTargets, compatibleDevices.length, runTargetType, targetType, t]);
+  }, [allowedRunTargets, compatibleDevices.length, targetKind, actionKind, t]);
 
   const editTargetHint = useMemo(() => {
     if (!editingWebhook) return null;
@@ -277,7 +269,7 @@ export function WebhookSettingsCard() {
           ? t("schedules.headlessBadge")
           : t("settings.webhook.runTargetDevice");
       const expectedLabel =
-        editRunTargetType === "headless"
+        editTargetKind === "headless"
           ? t("schedules.headlessBadge")
           : t("settings.webhook.runTargetDevice");
       return t("settings.webhook.editTargetSyncedNotice", {
@@ -286,17 +278,17 @@ export function WebhookSettingsCard() {
       });
     }
     if (editAllowedRunTargets.headless && !editAllowedRunTargets.device) {
-      return editingWebhook.targetType === "schedule"
+      return editingWebhook.actionKind === "schedule"
         ? t("settings.webhook.hintScheduleHeadlessOnly")
         : t("settings.webhook.hintScriptHeadlessOnly");
     }
     if (editAllowedRunTargets.device && !editAllowedRunTargets.headless) {
-      return editingWebhook.targetType === "schedule"
+      return editingWebhook.actionKind === "schedule"
         ? t("settings.webhook.hintScheduleDeviceOnly")
         : t("settings.webhook.hintScriptDeviceOnly");
     }
     return null;
-  }, [editingWebhook, editTargetAdjustedFrom, editRunTargetType, editAllowedRunTargets, t]);
+  }, [editingWebhook, editTargetAdjustedFrom, editTargetKind, editAllowedRunTargets, t]);
 
   useEffect(() => {
     if (compatibleDevices.length === 0) {
@@ -312,7 +304,7 @@ export function WebhookSettingsCard() {
     `${window.location.origin}/api/webhooks/trigger/${encodeURIComponent(secret)}`;
 
   const handleCreate = async () => {
-    if (!name.trim() || !targetId || (runTargetType === "device" && !deviceId)) {
+    if (!name.trim() || !actionTargetId || (targetKind === "device" && !deviceId)) {
       pushToast(t("settings.webhook.requiredWarn"), { tone: "warn" });
       return;
     }
@@ -320,11 +312,11 @@ export function WebhookSettingsCard() {
     try {
       await api.createWebhook({
         name: name.trim(),
-        targetType,
-        runTargetType,
-        scriptId: targetType === "script" ? targetId : undefined,
-        scheduleWindowId: targetType === "schedule" ? targetId : undefined,
-        deviceId: runTargetType === "headless" ? "" : deviceId,
+        actionKind,
+        targetKind,
+        targetId: targetKind === "headless" ? DEFAULT_HEADLESS_POOL_ID : deviceId,
+        scriptId: actionKind === "script" ? actionTargetId : undefined,
+        scheduleId: actionKind === "schedule" ? actionTargetId : undefined,
       });
       setName("");
       setShowForm(false);
@@ -362,7 +354,7 @@ export function WebhookSettingsCard() {
       }
     >
       <p className="pl-help-text">
-        {t("settings.webhook.descBefore")} <code className="mono">deviceId</code>,{" "}
+        {t("settings.webhook.descBefore")} <code className="mono">targetId</code>,{" "}
         <code className="mono">params</code> {t("settings.webhook.descAnd")}{" "}
         <code className="mono">waitSec</code> {t("settings.webhook.descAfter")}
       </p>
@@ -393,8 +385,8 @@ export function WebhookSettingsCard() {
               <span className="pl-label">{t("settings.webhook.targetType")}</span>
               <select
                 className="pl-select"
-                value={targetType}
-                onChange={(e) => setTargetType(e.target.value as "script" | "schedule")}
+                value={actionKind}
+                onChange={(e) => setActionKind(e.target.value as "script" | "schedule")}
               >
                 <option value="script">{t("settings.webhook.typeScript")}</option>
                 <option value="schedule">{t("settings.webhook.typeSchedule")}</option>
@@ -402,14 +394,14 @@ export function WebhookSettingsCard() {
             </label>
             <label className="pl-field">
               <span className="pl-label">
-                {targetType === "script"
+                {actionKind === "script"
                   ? t("settings.webhook.targetScript")
                   : t("settings.webhook.targetSchedule")}
               </span>
               <select
                 className="pl-select"
-                value={targetId}
-                onChange={(e) => setTargetId(e.target.value)}
+                value={actionTargetId}
+                onChange={(e) => setActionTargetId(e.target.value)}
               >
                 {targetOptions.length === 0 ? (
                   <option value="">{t("settings.webhook.noTargets")}</option>
@@ -426,9 +418,9 @@ export function WebhookSettingsCard() {
               <span className="pl-label">{t("settings.webhook.runTargetType")}</span>
               <select
                 className="pl-select"
-                value={runTargetType}
+                value={targetKind}
                 disabled={!(allowedRunTargets.device && allowedRunTargets.headless)}
-                onChange={(e) => setRunTargetType(e.target.value as "device" | "headless")}
+                onChange={(e) => setTargetKind(e.target.value as TargetKind)}
               >
                 {allowedRunTargets.device && (
                   <option value="device">{t("settings.webhook.runTargetDevice")}</option>
@@ -439,7 +431,7 @@ export function WebhookSettingsCard() {
               </select>
               {runTargetAutoHint && <span className="pl-help-text">{runTargetAutoHint}</span>}
             </label>
-            {runTargetType === "device" && (
+            {targetKind === "device" && (
               <label className="pl-field">
                 <span className="pl-label">{t("settings.webhook.defaultDevice")}</span>
                 <select
@@ -468,7 +460,10 @@ export function WebhookSettingsCard() {
               size="sm"
               variant="primary"
               disabled={
-                creating || !name.trim() || !targetId || (runTargetType === "device" && !deviceId)
+                creating ||
+                !name.trim() ||
+                !actionTargetId ||
+                (targetKind === "device" && !deviceId)
               }
               onClick={() => void handleCreate()}
             >
@@ -490,40 +485,40 @@ export function WebhookSettingsCard() {
             const url = buildTriggerUrl(wh.secret);
             const curlCmd = `curl -X POST ${JSON.stringify(url)} -H "Content-Type: application/json" -d '{"waitSec":0}'`;
             const boundSchedule =
-              wh.targetType === "schedule"
-                ? schedules.find((s) => s.id === wh.scheduleWindowId)
+              wh.actionKind === "schedule"
+                ? schedules.find((s) => s.id === wh.scheduleId)
                 : undefined;
             const targetLabel =
-              wh.targetType === "script"
+              wh.actionKind === "script"
                 ? (scripts.find((s) => s.scriptId === wh.scriptId)?.name ?? wh.scriptId ?? "-")
-                : (boundSchedule?.label ?? wh.scheduleWindowId ?? "-");
-            const storedTargetType: "device" | "headless" =
-              wh.runTargetType === "headless" ? "headless" : "device";
-            const scheduleTargetType: "device" | "headless" | undefined = boundSchedule
-              ? boundSchedule.targetType === "headless"
+                : (boundSchedule?.label ?? wh.scheduleId ?? "-");
+            const storedTargetKind: TargetKind =
+              wh.targetKind === "headless" ? "headless" : "device";
+            const scheduleTargetKind: TargetKind | undefined = boundSchedule
+              ? boundSchedule.targetKind === "headless"
                 ? "headless"
                 : "device"
               : undefined;
             const hasTargetMismatch = Boolean(
-              scheduleTargetType && storedTargetType !== scheduleTargetType,
+              scheduleTargetKind && storedTargetKind !== scheduleTargetKind,
             );
-            const isHeadlessWh = scheduleTargetType
-              ? scheduleTargetType === "headless"
-              : storedTargetType === "headless";
-            const isUnboundDeviceWh = !isHeadlessWh && !wh.deviceId;
+            const isHeadlessWh = scheduleTargetKind
+              ? scheduleTargetKind === "headless"
+              : storedTargetKind === "headless";
+            const isUnboundDeviceWh = !isHeadlessWh && !wh.targetId;
             const devLabel = isHeadlessWh
               ? t("schedules.headlessBadge")
               : isUnboundDeviceWh
                 ? t("settings.webhook.unboundDevice")
-                : (devices.find((d) => d.deviceId === wh.deviceId)?.name ?? wh.deviceId);
+                : (devices.find((d) => d.deviceId === wh.targetId)?.name ?? wh.targetId);
             const mismatchTitle = hasTargetMismatch
               ? t("settings.webhook.targetMismatchTitle", {
                   stored:
-                    storedTargetType === "headless"
+                    storedTargetKind === "headless"
                       ? t("schedules.headlessBadge")
                       : t("settings.webhook.runTargetDevice"),
                   expected:
-                    scheduleTargetType === "headless"
+                    scheduleTargetKind === "headless"
                       ? t("schedules.headlessBadge")
                       : t("settings.webhook.runTargetDevice"),
                 })
@@ -537,7 +532,7 @@ export function WebhookSettingsCard() {
                       {wh.enabled ? t("common.enable") : t("common.disabled")}
                     </Badge>
                     <Badge tone="info">
-                      {wh.targetType === "script"
+                      {wh.actionKind === "script"
                         ? t("settings.webhook.badgeScript")
                         : t("settings.webhook.badgeSchedule")}{" "}
                       · {targetLabel}
@@ -697,7 +692,7 @@ export function WebhookSettingsCard() {
             <Button
               variant="primary"
               disabled={
-                savingEdit || !editName.trim() || (editRunTargetType === "device" && !editDeviceId)
+                savingEdit || !editName.trim() || (editTargetKind === "device" && !editDeviceId)
               }
               onClick={() => void handleSaveEdit()}
             >
@@ -719,9 +714,9 @@ export function WebhookSettingsCard() {
             <span className="pl-label">{t("settings.webhook.runTargetType")}</span>
             <select
               className="pl-select"
-              value={editRunTargetType}
+              value={editTargetKind}
               disabled={!(editAllowedRunTargets.device && editAllowedRunTargets.headless)}
-              onChange={(e) => setEditRunTargetType(e.target.value as "device" | "headless")}
+              onChange={(e) => setEditTargetKind(e.target.value as TargetKind)}
             >
               {editAllowedRunTargets.device && (
                 <option value="device">{t("settings.webhook.runTargetDevice")}</option>
@@ -739,7 +734,7 @@ export function WebhookSettingsCard() {
               </span>
             )}
           </label>
-          {editRunTargetType === "device" && (
+          {editTargetKind === "device" && (
             <label className="pl-field">
               <span className="pl-label">{t("settings.webhook.defaultDevice")}</span>
               <select

@@ -9,8 +9,9 @@ import type {
   OcrWarning,
   PatrolEntryState,
   PipelineStep,
-  ScheduleWindow,
+  ScheduleDefinition,
   ScriptRecord,
+  TargetKind,
 } from "@pilot/contracts";
 import type { ScriptParamsSchema } from "../../components/scripts/ScriptParamsForm.js";
 import { translate } from "../i18n/index.js";
@@ -203,7 +204,7 @@ export interface NotificationRuleItem {
   enabled: boolean;
   events: string[];
   minSeverity: "info" | "warn" | "error" | "critical";
-  deviceIds: string[];
+  targetIds: string[];
   channelIds: string[];
   cooldownSeconds: number;
   quietStart?: string;
@@ -220,11 +221,11 @@ export interface AuthTokenItem {
 }
 
 export interface SchedulePreviewItem {
-  windowId: string;
+  scheduleId: string;
   label: string;
   enabled: boolean;
   scheduleType?: "window" | "interval" | "cron";
-  targetType?: "device" | "headless";
+  targetKind: TargetKind;
   time: string;
   times?: string[];
   daysOfWeek?: number[];
@@ -232,9 +233,10 @@ export interface SchedulePreviewItem {
   intervalMinutes?: number;
   intervalWindow?: { start: string; end: string };
   cronExpr?: string;
-  jitter: ScheduleWindow["jitter"];
-  perDevice: Array<{
-    deviceId: string;
+  jitter: ScheduleDefinition["jitter"];
+  perTarget: Array<{
+    targetKind: TargetKind;
+    targetId: string;
     nextFireAt: number;
     lastFiredAt: number | null;
     upcomingFires?: number[];
@@ -455,10 +457,10 @@ export const api = {
   },
 
   // Runs & Logs
-  listRuns: (limit = 50, deviceId?: string, targetType?: "device" | "headless") => {
+  listRuns: (limit = 50, targetId?: string, targetKind?: TargetKind) => {
     const q = new URLSearchParams({ limit: String(limit) });
-    if (deviceId) q.set("deviceId", deviceId);
-    if (targetType) q.set("targetType", targetType);
+    if (targetId) q.set("targetId", targetId);
+    if (targetKind) q.set("targetKind", targetKind);
     return request<{ items: RunSummaryItem[] }>(`/api/runs?${q.toString()}`);
   },
   getRun: (runId: string) =>
@@ -467,10 +469,10 @@ export const api = {
     request<RunFailureSnapshotPayload>(`/api/runs/${encodeURIComponent(runId)}/failure-snapshot`),
   runFailureSnapshotImageUrl: (runId: string) =>
     `/api/runs/${encodeURIComponent(runId)}/failure-snapshot/image`,
-  clearRuns: (opts?: { deviceId?: string; targetType?: "device" | "headless" }) => {
+  clearRuns: (opts?: { targetId?: string; targetKind?: TargetKind }) => {
     const q = new URLSearchParams();
-    if (opts?.deviceId) q.set("deviceId", opts.deviceId);
-    if (opts?.targetType) q.set("targetType", opts.targetType);
+    if (opts?.targetId) q.set("targetId", opts.targetId);
+    if (opts?.targetKind) q.set("targetKind", opts.targetKind);
     const qs = q.toString();
     return request<{ ok: boolean }>(`/api/runs${qs ? `?${qs}` : ""}`, { method: "DELETE" });
   },
@@ -486,27 +488,24 @@ export const api = {
         body: JSON.stringify({ action, note }),
       },
     ),
-  listQueuedRuns: (opts?: string | { deviceId?: string; targetType?: "device" | "headless" }) => {
+  listQueuedRuns: (opts?: string | { targetId?: string; targetKind?: TargetKind }) => {
     const q = new URLSearchParams();
     if (typeof opts === "string") {
-      if (opts) q.set("deviceId", opts);
+      if (opts) q.set("targetId", opts);
     } else if (opts) {
-      if (opts.deviceId) q.set("deviceId", opts.deviceId);
-      if (opts.targetType) q.set("targetType", opts.targetType);
+      if (opts.targetId) q.set("targetId", opts.targetId);
+      if (opts.targetKind) q.set("targetKind", opts.targetKind);
     }
     const qs = q.toString();
     return request<{ items: QueuedRunItem[] }>(`/api/runs/queue${qs ? `?${qs}` : ""}`);
   },
-  clearRunQueue: (opts?: string | { deviceId?: string; targetType?: "device" | "headless" }) => {
+  clearRunQueue: (opts?: string | { targetId?: string; targetKind?: TargetKind }) => {
     const q = new URLSearchParams();
     if (typeof opts === "string") {
-      if (opts) q.set("deviceId", opts);
+      if (opts) q.set("targetId", opts);
     } else if (opts) {
-      if (opts.targetType === "headless") {
-        q.set("targetType", "headless");
-      } else if (opts.deviceId) {
-        q.set("deviceId", opts.deviceId);
-      }
+      if (opts.targetKind) q.set("targetKind", opts.targetKind);
+      if (opts.targetId) q.set("targetId", opts.targetId);
     }
     const qs = q.toString();
     return request<{ ok: boolean; cleared: number; runIds: string[] }>(
@@ -517,32 +516,38 @@ export const api = {
     );
   },
   reorderQueuedRun: (runId: string, targetIndex: number) =>
-    request<{ ok: boolean; deviceId?: string; items: QueuedRunItem[] }>(
+    request<{ ok: boolean; targetKind?: TargetKind; targetId?: string; items: QueuedRunItem[] }>(
       `/api/runs/${encodeURIComponent(runId)}/reorder`,
       {
         method: "POST",
         body: JSON.stringify({ targetIndex }),
       },
     ),
-  startRun: (input: {
-    targetType?: "device" | "headless";
-    deviceId?: string;
-    steps?: PipelineStep[];
-    activityId?: string;
-    label?: string;
-    dryRun?: boolean;
-    orderMode?: string;
-  }) =>
+  startRun: (
+    input: (
+      | { targetKind: "headless"; targetId?: string }
+      | { targetKind: "device"; targetId: string }
+    ) & {
+      steps?: PipelineStep[];
+      activityId?: string;
+      label?: string;
+      dryRun?: boolean;
+      orderMode?: string;
+    },
+  ) =>
     request<{ item: StatusPayload["activeRuns"][number] }>("/api/runs/start", {
       method: "POST",
       body: JSON.stringify(input),
     }),
-  startPatrol: (input: {
-    targetType?: "device" | "headless";
-    deviceId?: string;
-    activityIds?: string[];
-    dryRun?: boolean;
-  }) =>
+  startPatrol: (
+    input: (
+      | { targetKind: "headless"; targetId?: string }
+      | { targetKind: "device"; targetId: string }
+    ) & {
+      activityIds?: string[];
+      dryRun?: boolean;
+    },
+  ) =>
     request<{ item: StatusPayload["activeRuns"][number] }>("/api/runs/patrol", {
       method: "POST",
       body: JSON.stringify(input),
@@ -554,8 +559,8 @@ export const api = {
     }),
   queryLogs: (opts?: {
     runId?: string;
-    deviceId?: string;
-    targetType?: "device" | "headless";
+    targetId?: string;
+    targetKind?: TargetKind;
     grep?: string;
     levels?: string;
     limit?: number;
@@ -563,8 +568,8 @@ export const api = {
   }) => {
     const q = new URLSearchParams();
     if (opts?.runId) q.set("runId", opts.runId);
-    if (opts?.deviceId) q.set("deviceId", opts.deviceId);
-    if (opts?.targetType) q.set("targetType", opts.targetType);
+    if (opts?.targetId) q.set("targetId", opts.targetId);
+    if (opts?.targetKind) q.set("targetKind", opts.targetKind);
     if (opts?.grep) q.set("grep", opts.grep);
     if (opts?.levels) q.set("levels", opts.levels);
     if (opts?.limit) q.set("limit", String(opts.limit));
@@ -573,8 +578,8 @@ export const api = {
   },
   getLogTailText: async (opts?: {
     runId?: string;
-    deviceId?: string;
-    targetType?: "device" | "headless";
+    targetId?: string;
+    targetKind?: TargetKind;
     grep?: string;
     levels?: string;
     sinceSeq?: number;
@@ -583,8 +588,8 @@ export const api = {
   }) => {
     const q = new URLSearchParams();
     if (opts?.runId) q.set("runId", opts.runId);
-    if (opts?.deviceId) q.set("deviceId", opts.deviceId);
-    if (opts?.targetType) q.set("targetType", opts.targetType);
+    if (opts?.targetId) q.set("targetId", opts.targetId);
+    if (opts?.targetKind) q.set("targetKind", opts.targetKind);
     if (opts?.grep) q.set("grep", opts.grep);
     if (opts?.levels) q.set("levels", opts.levels);
     if (opts?.sinceSeq !== undefined) q.set("sinceSeq", String(opts.sinceSeq));
@@ -601,29 +606,29 @@ export const api = {
     }
     return res.text();
   },
-  clearLogs: (opts?: { deviceId?: string; targetType?: "device" | "headless" }) => {
+  clearLogs: (opts?: { targetId?: string; targetKind?: TargetKind }) => {
     const q = new URLSearchParams();
-    if (opts?.deviceId) q.set("deviceId", opts.deviceId);
-    if (opts?.targetType) q.set("targetType", opts.targetType);
+    if (opts?.targetId) q.set("targetId", opts.targetId);
+    if (opts?.targetKind) q.set("targetKind", opts.targetKind);
     const qs = q.toString();
     return request<{ ok: boolean }>(`/api/logs${qs ? `?${qs}` : ""}`, { method: "DELETE" });
   },
 
   // Schedules & Patrols
-  listSchedules: () => request<{ items: ScheduleWindow[] }>("/api/schedules"),
-  saveSchedule: (win: ScheduleWindow) =>
-    request<{ item: ScheduleWindow }>("/api/schedules", {
+  listSchedules: () => request<{ items: ScheduleDefinition[] }>("/api/schedules"),
+  saveSchedule: (schedule: ScheduleDefinition) =>
+    request<{ item: ScheduleDefinition }>("/api/schedules", {
       method: "POST",
-      body: JSON.stringify(win),
+      body: JSON.stringify(schedule),
     }),
-  deleteSchedule: (windowId: string) =>
-    request<{ deleted: boolean }>(`/api/schedules/${encodeURIComponent(windowId)}`, {
+  deleteSchedule: (scheduleId: string) =>
+    request<{ deleted: boolean }>(`/api/schedules/${encodeURIComponent(scheduleId)}`, {
       method: "DELETE",
     }),
-  triggerSchedule: (windowId: string, deviceId?: string) =>
-    request(`/api/schedules/${encodeURIComponent(windowId)}/trigger`, {
+  triggerSchedule: (scheduleId: string, targetId?: string) =>
+    request(`/api/schedules/${encodeURIComponent(scheduleId)}/trigger`, {
       method: "POST",
-      body: JSON.stringify({ deviceId }),
+      body: JSON.stringify({ targetId }),
     }),
   previewSchedules: () => request<{ items: SchedulePreviewItem[] }>("/api/schedules/preview"),
   previewCron: (cronExpr: string, count = 5) =>
@@ -631,20 +636,27 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ cronExpr, count }),
     }),
-  listPatrols: (deviceId?: string) =>
-    request<{ items: PatrolEntryState[] }>(
-      deviceId ? `/api/patrols?deviceId=${encodeURIComponent(deviceId)}` : "/api/patrols",
-    ),
-  resetPatrols: (deviceId?: string, activityId?: string) =>
+  listPatrols: (opts?: string | { targetKind?: TargetKind; targetId?: string }) => {
+    const q = new URLSearchParams();
+    if (typeof opts === "string") {
+      if (opts) q.set("targetId", opts);
+    } else if (opts) {
+      if (opts.targetKind) q.set("targetKind", opts.targetKind);
+      if (opts.targetId) q.set("targetId", opts.targetId);
+    }
+    const qs = q.toString();
+    return request<{ items: PatrolEntryState[] }>(`/api/patrols${qs ? `?${qs}` : ""}`);
+  },
+  resetPatrols: (targetId?: string, activityId?: string) =>
     request<{
       ok: boolean;
-      deviceId: string | null;
+      targetId: string | null;
       activityId: string | null;
       resetCount: number;
     }>("/api/patrols/reset", {
       method: "POST",
       body: JSON.stringify({
-        ...(deviceId ? { deviceId } : {}),
+        ...(targetId ? { targetId } : {}),
         ...(activityId ? { activityId } : {}),
       }),
     }),
@@ -757,9 +769,10 @@ export const api = {
     ),
   runScript: (
     scriptId: string,
-    input: {
-      targetType?: "device" | "headless";
-      deviceId?: string;
+    input: (
+      | { targetKind: "headless"; targetId?: string }
+      | { targetKind: "device"; targetId: string }
+    ) & {
       entryId?: string;
       dryRun?: boolean;
       params?: Record<string, unknown>;
@@ -1006,12 +1019,12 @@ export const api = {
   listWebhooks: () => request<{ items: WebhookItem[] }>("/api/webhooks"),
   createWebhook: (input: {
     name: string;
-    targetType: "script" | "schedule";
-    runTargetType?: "device" | "headless";
+    actionKind: "script" | "schedule";
+    targetKind: TargetKind;
+    targetId: string;
     scriptId?: string;
     entryId?: string;
-    scheduleWindowId?: string;
-    deviceId?: string;
+    scheduleId?: string;
     defaultParams?: Record<string, unknown>;
     enabled?: boolean;
   }) =>
@@ -1024,8 +1037,8 @@ export const api = {
     patch: Partial<{
       name: string;
       enabled: boolean;
-      runTargetType: "device" | "headless";
-      deviceId: string;
+      targetKind: TargetKind;
+      targetId: string;
       defaultParams: Record<string, unknown>;
     }>,
   ) =>
@@ -1068,7 +1081,7 @@ export const api = {
   }) =>
     request<DeviceEvalSnippetPayload>("/api/runs/eval-snippet", {
       method: "POST",
-      body: JSON.stringify({ targetType: "headless", ...body }),
+      body: JSON.stringify({ targetKind: "headless", ...body }),
     }),
 
   // Env Vars & Credentials Center

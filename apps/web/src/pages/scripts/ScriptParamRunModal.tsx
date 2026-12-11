@@ -1,4 +1,4 @@
-import { HEADLESS_TARGET_ID } from "@pilot/contracts";
+import { DEFAULT_HEADLESS_POOL_ID } from "@pilot/contracts";
 import { Play, Square, X } from "lucide-react";
 import { ScriptParamsForm } from "../../components/scripts/ScriptParamsForm.js";
 import { Button, FilterChip, Modal } from "../../components/ui/index.js";
@@ -59,10 +59,10 @@ export function ScriptParamRunModal({
     {
       scriptId: paramRunModal?.scriptId ?? "",
       entryId: paramRunModal?.entryId,
-      deviceIds: paramRunDeviceIds,
+      targetIds: paramRunDeviceIds,
     },
     paramRunDeviceIds.length > 1
-      ? paramRunDeviceIds.includes(HEADLESS_TARGET_ID)
+      ? paramRunDeviceIds.includes(DEFAULT_HEADLESS_POOL_ID)
         ? t("scripts.paramModal.runMultiTargetsLabel", {
             count: paramRunDeviceIds.length,
           })
@@ -132,15 +132,15 @@ export function ScriptParamRunModal({
                 );
               }
               const allTargetIds = [
-                ...(canHeadless ? [HEADLESS_TARGET_ID] : []),
+                ...(canHeadless ? [DEFAULT_HEADLESS_POOL_ID] : []),
                 ...eligible.map((d) => d.deviceId),
               ];
               return (
                 <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
                   {canHeadless && (
                     <FilterChip
-                      active={paramRunDeviceIds.includes(HEADLESS_TARGET_ID)}
-                      onClick={() => onToggleTargetId(HEADLESS_TARGET_ID)}
+                      active={paramRunDeviceIds.includes(DEFAULT_HEADLESS_POOL_ID)}
+                      onClick={() => onToggleTargetId(DEFAULT_HEADLESS_POOL_ID)}
                     >
                       {t("schedules.headlessBadge")}
                     </FilterChip>

@@ -147,8 +147,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
   } = props;
 
   const { t } = useI18n();
-  const { status, devices, activeDeviceId, pushToast } = useAppStore();
-  const isHeadlessMode = status?.mode === "headless";
+  const { isHeadlessMode, devices, activeDeviceId, pushToast } = useAppStore();
   const [activeTab, setActiveTab] = useState<EditorTab>("code");
   const [fullscreen, setFullscreen] = useState(false);
   const [splitDebug, setSplitDebug] = useState(false);

@@ -173,8 +173,8 @@ const CTX_ROOT_MEMBERS: readonly SdkMemberSpec[] = [
     type: "property",
     detailZh: "ScriptRunInfo · 本次运行元信息",
     detailEn: "ScriptRunInfo · current run metadata",
-    infoZh: "包含 runId、entryId、dryRun、startedAt 与 targetType。",
-    infoEn: "Contains runId, entryId, dryRun, startedAt, and targetType.",
+    infoZh: "包含 runId、entryId、dryRun、startedAt、targetKind 与 targetId。",
+    infoEn: "Contains runId, entryId, dryRun, startedAt, targetKind, and targetId.",
     boost: 46,
   },
 ];
@@ -900,12 +900,20 @@ const CTX_RUN_MEMBERS: readonly SdkMemberSpec[] = [
     infoEn: "Unix timestamp in ms when this run started.",
   },
   {
-    label: "targetType",
+    label: "targetKind",
     type: "property",
     detailZh: '"device" | "headless" | undefined',
     detailEn: '"device" | "headless" | undefined',
     infoZh: "当前运行目标类型（真机设备或无设备 Headless）。",
-    infoEn: "Execution target type: device or headless.",
+    infoEn: "Execution target kind: device or headless.",
+  },
+  {
+    label: "targetId",
+    type: "property",
+    detailZh: "string | undefined · 目标 ID",
+    detailEn: "string | undefined · target ID",
+    infoZh: "当前运行目标 ID（设备 ID 或 headless:default）。",
+    infoEn: "Active execution target ID (device ID or headless:default).",
   },
 ];
 
@@ -950,11 +958,33 @@ const TOP_LEVEL_SNIPPETS: readonly SdkMemberSpec[] = [
     type: "function",
     snippet:
       'defineScript({\n  async run(ctx) {\n    ${1:// 脚本逻辑}\n    return { status: "done", summary: "${2:执行完成}" };\n  },\n})',
-    detailZh: "@pilot/script-sdk · 定义脚本入口",
+    detailZh: "@pilot/script-sdk · 定义通用脚本入口",
     detailEn: "@pilot/script-sdk · define script entry",
     infoZh: "定义 Pilotlight 自动化脚本入口。",
     infoEn: "Define a Pilotlight automation script entry.",
     boost: 80,
+  },
+  {
+    label: "defineHeadlessScript",
+    type: "function",
+    snippet:
+      'defineHeadlessScript({\n  async run(ctx) {\n    ${1:// 无头脚本逻辑}\n    return { status: "done", summary: "${2:执行完成}" };\n  },\n})',
+    detailZh: "@pilot/script-sdk · 定义纯无头脚本",
+    detailEn: "@pilot/script-sdk · define headless script",
+    infoZh: "定义仅运行在 Headless 池的脚本（编译期排除 device/screen）。",
+    infoEn: "Define a headless-only script (omits device/screen at compile time).",
+    boost: 78,
+  },
+  {
+    label: "defineDeviceScript",
+    type: "function",
+    snippet:
+      'defineDeviceScript({\n  async run(ctx) {\n    ${1:// 设备自动化逻辑}\n    return { status: "done", summary: "${2:执行完成}" };\n  },\n})',
+    detailZh: "@pilot/script-sdk · 定义设备脚本",
+    detailEn: "@pilot/script-sdk · define device script",
+    infoZh: "定义需要真机屏幕与触控能力的设备脚本。",
+    infoEn: "Define a device script with full screen & device APIs.",
+    boost: 76,
   },
   {
     label: "matchesNode",

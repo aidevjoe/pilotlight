@@ -1,3 +1,4 @@
+import { DEFAULT_HEADLESS_POOL_ID } from "@pilot/contracts";
 import {
   Activity,
   AlertTriangle,
@@ -12,7 +13,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { FleetBatchPanel } from "../components/dashboard/FleetBatchPanel.js";
-import { DeviceQueuePanel } from "../components/monitor/DeviceQueuePanel.js";
+import { ExecutionQueuePanel } from "../components/monitor/ExecutionQueuePanel.js";
 import { Badge, Button, Card, EmptyState, PageHeader, Skeleton } from "../components/ui/index.js";
 import { api } from "../lib/api/client.js";
 import type { RunSummaryItem } from "../lib/api/types.js";
@@ -31,6 +32,7 @@ export function DashboardPage() {
   const { t } = useI18n();
   const {
     status,
+    isHeadlessMode,
     activeRuns,
     queuedRuns,
     devices,
@@ -109,8 +111,11 @@ export function DashboardPage() {
 
   const busyCount = useMemo(
     () =>
-      devices.filter((d) => Boolean(d.lease) || activeRuns.some((r) => r.deviceId === d.deviceId))
-        .length,
+      devices.filter(
+        (d) =>
+          Boolean(d.lease) ||
+          activeRuns.some((r) => r.targetKind === "device" && r.targetId === d.deviceId),
+      ).length,
     [devices, activeRuns],
   );
   const errorCount = useMemo(
@@ -119,7 +124,7 @@ export function DashboardPage() {
         (d) =>
           d.connectionStatus === "error" &&
           !d.lease &&
-          !activeRuns.some((r) => r.deviceId === d.deviceId),
+          !activeRuns.some((r) => r.targetKind === "device" && r.targetId === d.deviceId),
       ).length,
     [devices, activeRuns],
   );
@@ -131,13 +136,12 @@ export function DashboardPage() {
     const ids: string[] = [];
     for (const run of queuedRuns) {
       if (isHeadlessTarget(run)) continue;
-      if (!ids.includes(run.deviceId)) {
-        ids.push(run.deviceId);
+      if (!ids.includes(run.targetId)) {
+        ids.push(run.targetId);
       }
     }
     return ids;
   }, [queuedRuns]);
-  const isHeadlessMode = status?.mode === "headless";
   const activeRunCount = status?.activeRuns.length ?? 0;
   const expiredEnvCount = status?.env?.expiredCount ?? 0;
 
@@ -392,10 +396,10 @@ export function DashboardPage() {
                 <div className="pl-row" style={{ gap: 6 }}>
                   <Badge tone="info">{t("schedules.headlessBadge")}</Badge>
                 </div>
-                <DeviceQueuePanel
-                  deviceId=""
-                  targetType="headless"
-                  deviceName={t("schedules.headlessBadge")}
+                <ExecutionQueuePanel
+                  targetId={DEFAULT_HEADLESS_POOL_ID}
+                  targetKind="headless"
+                  targetName={t("schedules.headlessBadge")}
                   items={queuedHeadlessRuns}
                   compact
                 />
@@ -412,10 +416,10 @@ export function DashboardPage() {
                       {devName}
                     </div>
                   )}
-                  <DeviceQueuePanel
-                    deviceId={devId}
-                    targetType="device"
-                    deviceName={devName}
+                  <ExecutionQueuePanel
+                    targetId={devId}
+                    targetKind="device"
+                    targetName={devName}
                     compact
                   />
                 </div>

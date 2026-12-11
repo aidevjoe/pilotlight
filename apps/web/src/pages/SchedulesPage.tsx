@@ -1,4 +1,8 @@
-import { HEADLESS_TARGET_ID, type PatrolEntryState, type ScheduleWindow } from "@pilot/contracts";
+import {
+  type PatrolEntryState,
+  type ScheduleDefinition,
+  isHeadlessTargetId,
+} from "@pilot/contracts";
 import { CalendarClock, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -25,7 +29,7 @@ import {
 export function SchedulesPage() {
   const { t } = useI18n();
   const {
-    status,
+    isHeadlessMode,
     devices,
     activeDeviceId,
     activeRuns,
@@ -36,9 +40,8 @@ export function SchedulesPage() {
     notifyRunStarted,
     refreshStatus,
   } = useAppStore();
-  const isHeadlessMode = status?.mode === "headless";
 
-  const [windows, setWindows] = useState<ScheduleWindow[]>([]);
+  const [windows, setWindows] = useState<ScheduleDefinition[]>([]);
   const [preview, setPreview] = useState<SchedulePreviewItem[]>([]);
   const [patrols, setPatrols] = useState<PatrolEntryState[]>([]);
   const [scripts, setScripts] = useState<ScriptListItem[]>([]);
@@ -46,10 +49,10 @@ export function SchedulesPage() {
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingWindow, setEditingWindow] = useState(false);
-  const [initialDraft, setInitialDraft] = useState<ScheduleWindow | null>(null);
+  const [initialDraft, setInitialDraft] = useState<ScheduleDefinition | null>(null);
   const [modalSessionKey, setModalSessionKey] = useState(0);
   const [busyActionKey, setBusyActionKey] = useState<string | null>(null);
-  const [confirmDeleteWindow, setConfirmDeleteWindow] = useState<ScheduleWindow | null>(null);
+  const [confirmDeleteWindow, setConfirmDeleteWindow] = useState<ScheduleDefinition | null>(null);
   const [confirmResetAll, setConfirmResetAll] = useState(false);
 
   const load = useCallback(async () => {
@@ -143,7 +146,7 @@ export function SchedulesPage() {
     return list;
   }, [scripts, t]);
 
-  const openModalWithDraft = useCallback((nextDraft: ScheduleWindow, editing: boolean) => {
+  const openModalWithDraft = useCallback((nextDraft: ScheduleDefinition, editing: boolean) => {
     setEditingWindow(editing);
     setInitialDraft(nextDraft);
     setModalSessionKey((k) => k + 1);
@@ -158,7 +161,7 @@ export function SchedulesPage() {
       availableTargetOptions,
       t("schedules.defaultLabel"),
       isHeadlessMode
-        ? { steps: scheduleDraftSteps.steps, targetType: "headless" }
+        ? { steps: scheduleDraftSteps.steps, targetKind: "headless" }
         : scheduleDraftSteps,
     );
     openModalWithDraft(next, false);
@@ -184,8 +187,8 @@ export function SchedulesPage() {
     [availableTargetOptions],
   );
 
-  const previewByWindowId = useMemo(
-    () => new Map(preview.map((item) => [item.windowId, item])),
+  const previewByScheduleId = useMemo(
+    () => new Map(preview.map((item) => [item.scheduleId, item])),
     [preview],
   );
 
@@ -194,12 +197,12 @@ export function SchedulesPage() {
       isHeadlessMode ? [] : devices,
       availableTargetOptions,
       t("schedules.defaultLabel"),
-      isHeadlessMode ? { targetType: "headless" } : { deviceId: activeDeviceId || undefined },
+      isHeadlessMode ? { targetKind: "headless" } : { targetId: activeDeviceId || undefined },
     );
     openModalWithDraft(next, false);
   };
 
-  const openEdit = (w: ScheduleWindow) => {
+  const openEdit = (w: ScheduleDefinition) => {
     const cloned = structuredClone(w);
     if (!cloned.times || cloned.times.length === 0) {
       cloned.times = [cloned.time || "09:00"];
@@ -213,9 +216,9 @@ export function SchedulesPage() {
     openModalWithDraft(cloned, true);
   };
 
-  const openDuplicate = (w: ScheduleWindow) => {
+  const openDuplicate = (w: ScheduleDefinition) => {
     const cloned = structuredClone(w);
-    cloned.id = `win-${Date.now().toString(36)}`;
+    cloned.id = `sched-${Date.now().toString(36)}`;
     cloned.label = `${w.label}${t("schedules.duplicateSuffix")}`;
     if (!cloned.times || cloned.times.length === 0) {
       cloned.times = [cloned.time || "09:00"];
@@ -229,7 +232,7 @@ export function SchedulesPage() {
     openModalWithDraft(cloned, false);
   };
 
-  const toggleWindowEnabled = async (w: ScheduleWindow, next: boolean) => {
+  const toggleWindowEnabled = async (w: ScheduleDefinition, next: boolean) => {
     try {
       await api.saveSchedule({ ...w, enabled: next });
       pushToast(
@@ -244,10 +247,10 @@ export function SchedulesPage() {
     }
   };
 
-  const triggerWindow = (w: ScheduleWindow) => {
+  const triggerWindow = (w: ScheduleDefinition) => {
     const triggerKey = `trigger:${w.id}`;
     if (busyActionKey) return;
-    const isHeadless = w.targetType === "headless";
+    const isHeadless = w.targetKind === "headless";
     setBusyActionKey(triggerKey);
     void api
       .triggerSchedule(w.id)
@@ -255,7 +258,7 @@ export function SchedulesPage() {
         const payload = res as {
           item?: { runId?: string };
           items?: Array<{ runId?: string }>;
-          errors?: Array<{ deviceId: string; error: string }>;
+          errors?: Array<{ targetId: string; error: string }>;
         } | null;
         const count = payload?.items?.length ?? (payload?.item ? 1 : 0);
         if (count > 1) {
@@ -272,9 +275,9 @@ export function SchedulesPage() {
                       count: payload.errors.length,
                       devices: payload.errors
                         .map((e) =>
-                          !e.deviceId || e.deviceId === HEADLESS_TARGET_ID
+                          !e.targetId || isHeadlessTargetId(e.targetId)
                             ? t("schedules.headlessBadge")
-                            : (deviceNameMap.get(e.deviceId) ?? e.deviceId),
+                            : (deviceNameMap.get(e.targetId) ?? e.targetId),
                         )
                         .join(", "),
                     })
@@ -286,7 +289,7 @@ export function SchedulesPage() {
             t("schedules.triggeredNowToast", { label: w.label }),
             payload?.item?.runId,
             undefined,
-            { targetType: isHeadless ? "headless" : "device" },
+            { targetKind: isHeadless ? "headless" : "device" },
           );
         }
         return refreshStatus();
@@ -332,7 +335,7 @@ export function SchedulesPage() {
                 <ScheduleWindowCard
                   key={w.id}
                   window={w}
-                  preview={previewByWindowId.get(w.id)}
+                  preview={previewByScheduleId.get(w.id)}
                   deviceNameMap={deviceNameMap}
                   targetLabelMap={targetLabelMap}
                   isTriggering={busyActionKey === `trigger:${w.id}`}

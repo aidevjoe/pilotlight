@@ -472,7 +472,9 @@ export function DeviceWallView({
 
       <div className="pl-wall-grid">
         {devices.map((dev) => {
-          const activeRun = activeRuns.find((r) => r.deviceId === dev.deviceId);
+          const activeRun = activeRuns.find(
+            (r) => r.targetKind === "device" && r.targetId === dev.deviceId,
+          );
           const intervention = activeInterventions.find(
             (item) => item.deviceId === dev.deviceId && item.status === "waiting",
           );

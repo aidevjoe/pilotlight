@@ -446,7 +446,8 @@ describe("@pilot/web console app", () => {
               ? [
                   {
                     runId: "run-keep-1",
-                    deviceId: "android:m20",
+                    targetKind: "device",
+                    targetId: "android:m20",
                     runKind: "script",
                     label: "脚本：参数示例脚本",
                     dryRun: false,
@@ -887,7 +888,8 @@ describe("@pilot/web console app", () => {
             activeRuns: [
               {
                 runId: "run-ios-1",
-                deviceId: "ios:joes",
+                targetKind: "device",
+                targetId: "ios:joes",
                 runKind: "script",
                 label: "脚本：iOS 示例脚本",
                 dryRun: false,
@@ -1655,7 +1657,12 @@ describe("@pilot/web console app", () => {
         patrolBodies.push(JSON.parse(String(init?.body ?? "{}")));
         return new Response(
           JSON.stringify({
-            item: { runId: "run_patrol_headless_1", status: "running", targetType: "headless" },
+            item: {
+              runId: "run_patrol_headless_1",
+              status: "running",
+              targetKind: "headless",
+              targetId: "headless:default",
+            },
           }),
           { status: 200 },
         );
@@ -1664,7 +1671,12 @@ describe("@pilot/web console app", () => {
         runBodies.push(JSON.parse(String(init?.body ?? "{}")));
         return new Response(
           JSON.stringify({
-            item: { runId: "run_batch_headless_1", status: "running", targetType: "headless" },
+            item: {
+              runId: "run_batch_headless_1",
+              status: "running",
+              targetKind: "headless",
+              targetId: "headless:default",
+            },
           }),
           { status: 200 },
         );
@@ -1699,7 +1711,7 @@ describe("@pilot/web console app", () => {
     expect(container.textContent).toContain("自动巡检：Headless");
     expect(container.textContent).not.toContain("未启用自动巡检");
 
-    // 点击顶部「立即巡检」应发起 targetType: "headless" 请求，且 Toast 按钮为「查看日志」而非「查看画面」
+    // 点击顶部「立即巡检」应发起 targetKind: "headless" 请求，且 Toast 按钮为「查看日志」而非「查看画面」
     const patrolBtn = Array.from(container.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("立即巡检"),
     );
@@ -1708,11 +1720,11 @@ describe("@pilot/web console app", () => {
       patrolBtn?.click();
       await new Promise((r) => setTimeout(r, 30));
     });
-    expect(patrolBodies).toEqual([{ targetType: "headless" }]);
+    expect(patrolBodies).toEqual([{ targetKind: "headless", targetId: "headless:default" }]);
     expect(container.textContent).toContain("查看日志");
     expect(container.textContent).not.toContain("查看画面");
 
-    // 勾选脚本并通过批量栏「立即执行」应发起 targetType: "headless" 批量队列
+    // 勾选脚本并通过批量栏「立即执行」应发起 targetKind: "headless" 批量队列
     const selectCheckbox = container.querySelector<HTMLInputElement>(
       'input[type="checkbox"][aria-label*="接口监控告警"]',
     );
@@ -1731,7 +1743,8 @@ describe("@pilot/web console app", () => {
     });
     expect(runBodies).toHaveLength(1);
     expect(runBodies[0]).toMatchObject({
-      targetType: "headless",
+      targetKind: "headless",
+      targetId: "headless:default",
       steps: [{ activityId: "script:headless.monitor" }],
     });
   });
@@ -1792,12 +1805,17 @@ describe("@pilot/web console app", () => {
     expect(protectedCalls).toBeGreaterThan(0);
   });
 
-  it("hides device/casting/recognition/device-assets UI in PILOT_MODE=headless", async () => {
+  it("hides device/casting/recognition/device-assets UI in PILOT_MODE=headless and makes zero /api/devices or /api/assets requests", async () => {
     let assetsRequests = 0;
+    let devicesRequests = 0;
     const customFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url.startsWith("/api/auth/state")) {
         return openAuthStateResponse();
+      }
+      if (url.startsWith("/api/devices")) {
+        devicesRequests += 1;
+        return new Response(JSON.stringify({ error: "DEVICE_MODULE_DISABLED" }), { status: 501 });
       }
       if (url.startsWith("/api/status")) {
         return new Response(
@@ -1809,7 +1827,7 @@ describe("@pilot/web console app", () => {
             sseSubscribers: 1,
             activeRuns: [],
             queuedRuns: [],
-            devices: { persistedCount: 0, activeLeases: 0 },
+            devices: { enabled: false, persistedCount: 0, activeLeases: 0 },
             scripts: { count: 0 },
             headless: { activeCount: 0, queuedCount: 0, maxConcurrency: 4 },
             assets: { dir: "/app/assets", allValid: false, required: false },
@@ -1939,6 +1957,16 @@ describe("@pilot/web console app", () => {
     expect(container.textContent).not.toContain("u2.jar");
     expect(assetsRequests).toBe(0);
 
+    // Notifications section (uses store devices) also makes zero /api/devices requests
+    const notifySubTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
+      b.textContent?.includes("消息通知"),
+    ) as HTMLButtonElement | undefined;
+    await act(async () => {
+      notifySubTab?.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(container.textContent).toContain("消息推送");
+
     // About card displays Headless mode badge
     const aboutSubTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
       b.textContent?.includes("关于"),
@@ -1948,5 +1976,139 @@ describe("@pilot/web console app", () => {
       await new Promise((r) => setTimeout(r, 20));
     });
     expect(container.textContent).toContain("Headless 模式");
+    expect(devicesRequests).toBe(0);
+    expect(assetsRequests).toBe(0);
+  });
+
+  it("avoids /api/devices and /api/assets requests on direct #/devices and #/settings/security deep links in PILOT_MODE=headless", async () => {
+    let devicesRequests = 0;
+    let assetsRequests = 0;
+    const customFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("/api/auth/state")) {
+        return openAuthStateResponse();
+      }
+      if (url.startsWith("/api/devices")) {
+        devicesRequests += 1;
+        return new Response(JSON.stringify({ error: "DEVICE_MODULE_DISABLED" }), { status: 501 });
+      }
+      if (url.startsWith("/api/assets")) {
+        assetsRequests += 1;
+        return new Response(
+          JSON.stringify({
+            assetsDir: "/app/assets",
+            mode: "headless",
+            required: false,
+            allValid: true,
+            items: [],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/status")) {
+        return new Response(
+          JSON.stringify({
+            version: "0.3.0",
+            mode: "headless",
+            node: "v24.21.0",
+            dbPath: ":memory:",
+            sseSubscribers: 1,
+            activeRuns: [],
+            queuedRuns: [],
+            devices: { enabled: false, persistedCount: 0, activeLeases: 0 },
+            scripts: { count: 0 },
+            headless: { activeCount: 0, queuedCount: 0, maxConcurrency: 4 },
+            assets: { dir: "/app/assets", allValid: true, required: false },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/config")) {
+        return new Response(
+          JSON.stringify({
+            version: 4,
+            ocr: {
+              mode: "device",
+              provider: "native",
+              platform: { android: "inherit", ios: "inherit" },
+              jpegQuality: 80,
+              api: {
+                url: "",
+                headers: {},
+                timeoutMs: 8000,
+                coordSpace: "auto",
+                maxResponseBytes: 16777216,
+                hasApiKey: false,
+                hasAppCode: false,
+                hasSecretKey: false,
+              },
+            },
+            scrcpy: {
+              mode: "on_demand",
+              preconnectLeadSeconds: 180,
+              releaseIdleSeconds: 600,
+              policyIntervalSeconds: 2,
+              idleReleaseDelaySeconds: 60,
+              manualHoldTtlSeconds: 600,
+              deviceLeaseCountsAsHold: true,
+              maxSize: 960,
+              maxFps: 24,
+              videoBitRate: 2_000_000,
+              iFrameInterval: 4,
+              clipboardSync: true,
+              turnScreenOffOnConnect: true,
+              powerOffOnClose: true,
+              autoUnlock: true,
+              screenGuard: true,
+              screenGuardInterval: 5,
+              screenGuardHold: 30,
+            },
+            iosCast: { mode: "poll", autoUnlock: true, autoLockAfterRun: true },
+            console: { host: "127.0.0.1", port: 8765 },
+            patrol: { enabled: true },
+            headless: { maxConcurrency: 4 },
+            scriptGateway: {
+              maxCallsPerSecond: 120,
+              maxCallsTotal: 5000,
+              maxLogEntries: 5000,
+              httpMaxTimeoutMs: 60_000,
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith("/api/auth/tokens")) {
+        return new Response(JSON.stringify({ authRequired: false, items: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    });
+    globalThis.fetch = customFetch as unknown as typeof fetch;
+
+    // Direct deep link to #/devices falls back to Dashboard without hitting /api/devices
+    window.location.hash = "#/devices";
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    expect(container.textContent).toContain("已安装脚本");
+    expect(devicesRequests).toBe(0);
+
+    // Direct deep link to #/settings/security skips /api/devices and /api/assets
+    await act(async () => {
+      root.unmount();
+    });
+    root = createRoot(container);
+    window.location.hash = "#/settings/security";
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    expect(container.textContent).not.toContain("端侧核心组件校验");
+    expect(devicesRequests).toBe(0);
+    expect(assetsRequests).toBe(0);
   });
 });

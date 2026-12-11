@@ -1,4 +1,4 @@
-import { HEADLESS_TARGET_ID } from "@pilot/contracts";
+import { DEFAULT_HEADLESS_POOL_ID, isHeadlessTargetId } from "@pilot/contracts";
 import {
   ArrowUpCircle,
   ChevronDown,
@@ -90,13 +90,13 @@ export function ScriptCard({
     : effectiveDevices.length === 0 ||
       compatibleDevices.length > 0 ||
       supportsHeadless(sc.platforms);
-  const cardRunDeviceIds =
+  const cardRunTargetIds =
     isHeadlessOnly(sc.platforms) ||
     (compatibleDevices.length === 0 && supportsHeadless(sc.platforms))
-      ? [HEADLESS_TARGET_ID]
+      ? [DEFAULT_HEADLESS_POOL_ID]
       : compatibleDevices.map((d) => d.deviceId);
   const effectiveBoundTargets = isHeadlessMode
-    ? (sc.targetDevices ?? []).filter((id) => id === HEADLESS_TARGET_ID)
+    ? (sc.targetDevices ?? []).filter((id) => isHeadlessTargetId(id))
     : (sc.targetDevices ?? []);
   const boundCount = effectiveBoundTargets.length;
   const hasCooldownMode =
@@ -108,7 +108,7 @@ export function ScriptCard({
     });
 
   const rootRunState = !isSuite
-    ? runState({ scriptId: sc.scriptId, deviceIds: cardRunDeviceIds })
+    ? runState({ scriptId: sc.scriptId, targetIds: cardRunTargetIds })
     : null;
   const rootKey = `script:${sc.scriptId}`;
 
@@ -157,7 +157,7 @@ export function ScriptCard({
               <Badge tone="info">
                 {t("scripts.card.autoPatrolPrefix")}
                 {boundCount === 1
-                  ? effectiveBoundTargets[0] === HEADLESS_TARGET_ID
+                  ? isHeadlessTargetId(effectiveBoundTargets[0] ?? "")
                     ? t("schedules.headlessBadge")
                     : (devices.find((d) => d.deviceId === effectiveBoundTargets[0])?.name ??
                       effectiveBoundTargets[0])
@@ -333,15 +333,15 @@ export function ScriptCard({
               : effectiveDevices.length === 0 ||
                 entryCompatibleDevices.length > 0 ||
                 supportsHeadless(entryPlats);
-            const entryRunDeviceIds =
+            const entryRunTargetIds =
               isHeadlessOnly(entryPlats) ||
               (entryCompatibleDevices.length === 0 && supportsHeadless(entryPlats))
-                ? [HEADLESS_TARGET_ID]
+                ? [DEFAULT_HEADLESS_POOL_ID]
                 : entryCompatibleDevices.map((d) => d.deviceId);
             const st = runState({
               scriptId: sc.scriptId,
               entryId: entry.id,
-              deviceIds: entryRunDeviceIds,
+              targetIds: entryRunTargetIds,
             });
             const key = `entry:${sc.scriptId}:${entry.id}`;
             const displayName = `${sc.name} · ${entry.name}`;

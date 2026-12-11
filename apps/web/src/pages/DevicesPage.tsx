@@ -132,7 +132,11 @@ export function DevicesPage() {
 
   const deviceActiveRun = useMemo(() => {
     if (!selectedDev) return null;
-    return status?.activeRuns.find((r) => r.deviceId === selectedDev.deviceId) ?? null;
+    return (
+      status?.activeRuns.find(
+        (r) => r.targetKind === "device" && r.targetId === selectedDev.deviceId,
+      ) ?? null
+    );
   }, [selectedDev, status?.activeRuns]);
 
   const selectDevice = useCallback(
@@ -247,7 +251,7 @@ export function DevicesPage() {
       const scope: RunScope = {
         scriptId: item.scriptId,
         entryId: item.entryId,
-        deviceIds: [selectedDev.deviceId],
+        targetIds: [selectedDev.deviceId],
       };
       const scopeRuns = findScopeRuns(activeRuns, scope);
       const scopeQueued = findScopeQueuedRuns(queuedRuns, scope);
@@ -317,12 +321,13 @@ export function DevicesPage() {
     const scope: RunScope = {
       scriptId: item.scriptId,
       entryId: item.entryId,
-      deviceIds: [selectedDev.deviceId],
+      targetIds: [selectedDev.deviceId],
     };
     markRunsPending(scope);
     try {
       const res = await api.runScript(item.scriptId, {
-        deviceId: selectedDev.deviceId,
+        targetKind: "device",
+        targetId: selectedDev.deviceId,
         entryId: item.entryId,
         ...(params ? { params } : {}),
       });

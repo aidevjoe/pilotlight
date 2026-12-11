@@ -79,8 +79,7 @@ let marketPageCache: {
 
 export function MarketPage() {
   const { t } = useI18n();
-  const { status, pushToast, navigate, clearScriptUpdate } = useAppStore();
-  const isHeadlessMode = status?.mode === "headless";
+  const { isHeadlessMode, pushToast, navigate, clearScriptUpdate } = useAppStore();
   const [sources, setSources] = useState<MarketSourceItem[]>(() => marketPageCache?.sources ?? []);
   const [hits, setHits] = useState<MarketSearchHitItem[]>(() => marketPageCache?.hits ?? []);
   const [installedScripts, setInstalledScripts] = useState<ScriptListItem[]>(

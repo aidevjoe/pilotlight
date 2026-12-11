@@ -1,3 +1,4 @@
+import { DEFAULT_HEADLESS_POOL_ID } from "@pilot/contracts";
 import { useMemo, useState } from "react";
 import type {
   ScriptEditorAsset,
@@ -34,8 +35,8 @@ export function useScriptEditorState({
   onReload: () => Promise<void>;
 }) {
   const { t } = useI18n();
-  const { status, devices, navigate, openMonitor, pushToast, refreshStatus } = useAppStore();
-  const isHeadlessMode = status?.mode === "headless";
+  const { isHeadlessMode, devices, navigate, openMonitor, pushToast, refreshStatus } =
+    useAppStore();
   const runnableDevices = useMemo(() => (isHeadlessMode ? [] : devices), [isHeadlessMode, devices]);
   const permissionOptions = useMemo(() => buildPermissionOptions(t), [t]);
 
@@ -359,8 +360,8 @@ export function useScriptEditorState({
         const dryParams = parsedParams ? buildDefaultScriptParams(parsedParams) : undefined;
         const runRes = await api.runScript(saved.item.scriptId, {
           ...(useHeadlessDryRun || !compatibleDevice
-            ? { targetType: "headless" as const }
-            : { deviceId: compatibleDevice.deviceId }),
+            ? { targetKind: "headless" as const, targetId: DEFAULT_HEADLESS_POOL_ID }
+            : { targetKind: "device" as const, targetId: compatibleDevice.deviceId }),
           dryRun: true,
           ...(dryParams ? { params: dryParams } : {}),
         });

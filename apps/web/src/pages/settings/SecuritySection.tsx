@@ -17,9 +17,9 @@ export interface SecuritySectionProps {
 
 export function SecuritySection({ assets, tokens, authRequired, onReload }: SecuritySectionProps) {
   const { authState, refreshAuthState, logout } = useAuth();
-  const { pushToast, status } = useAppStore();
+  const { pushToast, isHeadlessMode: storeHeadlessMode } = useAppStore();
   const { t, formatDateTime } = useI18n();
-  const isHeadlessMode = status?.mode === "headless" || assets?.mode === "headless";
+  const isHeadlessMode = storeHeadlessMode || assets?.mode === "headless";
   const assetsRequired = assets?.required ?? !isHeadlessMode;
 
   const [newTokenName, setNewTokenName] = useState("");

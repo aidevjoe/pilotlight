@@ -1,19 +1,12 @@
 import type {
-  AppConfig,
   DeviceActionEvent,
   DeviceLeaseRecord,
   DevicePlatform,
   DeviceRecord,
   HumanInterventionEvent,
-  LogEvent,
-  NotificationChannelConfig,
-  NotificationDeliveryLog,
   OcrEngineInfo,
   OcrWarning,
-  PatrolEntryState,
-  PipelineStep,
-  ScheduleWindow,
-  ScriptRecord,
+  TargetKind,
 } from "@pilot/contracts";
 
 export type { HumanInterventionEvent };
@@ -185,8 +178,8 @@ export interface RunStepSummary {
 
 export interface RunSummaryItem {
   runId: string;
-  deviceId: string;
-  targetType?: "device" | "headless";
+  targetKind: TargetKind;
+  targetId: string;
   runKind: string;
   label: string;
   status: "queued" | "running" | "success" | "failed" | "stopped";
@@ -270,8 +263,8 @@ export interface ActiveRunStepItem {
 
 export interface ActiveRunItem {
   runId: string;
-  deviceId: string;
-  targetType?: "device" | "headless";
+  targetKind: TargetKind;
+  targetId: string;
   runKind: string;
   label: string;
   dryRun: boolean;
@@ -289,8 +282,8 @@ export interface ActiveRunItem {
 
 export interface QueuedRunItem {
   runId: string;
-  deviceId: string;
-  targetType?: "device" | "headless";
+  targetKind: TargetKind;
+  targetId: string;
   runKind: string;
   label: string;
   dryRun: boolean;
@@ -331,6 +324,7 @@ export interface StatusPayload {
   queuedRuns?: QueuedRunItem[];
   activeInterventions?: HumanInterventionEvent[];
   devices: {
+    enabled?: boolean;
     persistedCount: number;
     activeLeases: number;
     activeSlots?: ActiveSlot[];
@@ -414,12 +408,12 @@ export interface WebhookItem {
   webhookId: string;
   name: string;
   secret: string;
-  targetType: "script" | "schedule";
-  runTargetType?: "device" | "headless";
+  actionKind: "script" | "schedule";
+  targetKind: TargetKind;
+  targetId: string;
   scriptId?: string;
   entryId?: string;
-  scheduleWindowId?: string;
-  deviceId: string;
+  scheduleId?: string;
   defaultParams: Record<string, unknown>;
   enabled: boolean;
   triggerCount: number;

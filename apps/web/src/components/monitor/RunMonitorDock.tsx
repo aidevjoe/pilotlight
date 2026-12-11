@@ -1,4 +1,4 @@
-import type { AppConfig, LogEvent } from "@pilot/contracts";
+import { type AppConfig, DEFAULT_HEADLESS_POOL_ID, type LogEvent } from "@pilot/contracts";
 import {
   Activity,
   CheckCircle2,
@@ -30,7 +30,7 @@ import {
   matchesLogLevelFilter,
 } from "../logs/LiveLogViewer.js";
 import { Badge, Button, EmptyState, FilterChip, useDialogLayer } from "../ui/index.js";
-import { DeviceQueuePanel } from "./DeviceQueuePanel.js";
+import { ExecutionQueuePanel } from "./ExecutionQueuePanel.js";
 
 function formatElapsed(startedAt: number, nowMs: number): string {
   const sec = Math.max(0, Math.floor((nowMs - startedAt) / 1000));
@@ -128,6 +128,7 @@ export function RunMonitorDock() {
   const { liveLogs, clearLiveLogs } = useLiveLogs();
   const {
     status,
+    isHeadlessMode,
     queuedRuns,
     activeInterventions,
     devices,
@@ -140,7 +141,6 @@ export function RunMonitorDock() {
     refreshStatus,
   } = useAppStore();
 
-  const isHeadlessMode = status?.mode === "headless";
   const activeRuns = status?.activeRuns ?? [];
   const dockDialogRef = useRef<HTMLDialogElement | null>(null);
   const [pinnedRunId, setPinnedRunId] = useState<string | null>(null);
@@ -272,8 +272,8 @@ export function RunMonitorDock() {
       return {
         kind: "active" as const,
         runId: selectedActiveRun.runId,
-        targetType: selectedActiveRun.targetType,
-        deviceId: selectedActiveRun.deviceId,
+        targetKind: selectedActiveRun.targetKind,
+        targetId: selectedActiveRun.targetId,
         runKind: selectedActiveRun.runKind,
         label: selectedActiveRun.label,
         dryRun: selectedActiveRun.dryRun,
@@ -288,8 +288,8 @@ export function RunMonitorDock() {
       return {
         kind: "finished" as const,
         runId: finishedRun.runId,
-        targetType: finishedRun.targetType,
-        deviceId: finishedRun.deviceId,
+        targetKind: finishedRun.targetKind,
+        targetId: finishedRun.targetId,
         runKind: finishedRun.runKind,
         label: finishedRun.label,
         dryRun: false,
@@ -304,7 +304,7 @@ export function RunMonitorDock() {
   }, [selectedActiveRun, finishedRun]);
 
   const isHeadlessDisplay = Boolean(
-    displayRun && (displayRun.targetType === "headless" || !displayRun.deviceId),
+    displayRun && (displayRun.targetKind === "headless" || !displayRun.targetId),
   );
   const hideDeviceStage = isHeadlessMode || isHeadlessDisplay;
 
@@ -344,11 +344,12 @@ export function RunMonitorDock() {
   );
 
   const selectedDevice = useMemo(() => {
-    if (!displayRun || !displayRun.deviceId) return null;
-    return devices.find((d) => d.deviceId === displayRun.deviceId) ?? null;
+    if (!displayRun || displayRun.targetKind !== "device" || !displayRun.targetId) return null;
+    return devices.find((d) => d.deviceId === displayRun.targetId) ?? null;
   }, [devices, displayRun]);
 
-  const activeDeviceId = hideDeviceStage ? null : displayRun?.deviceId || null;
+  const activeDeviceId =
+    hideDeviceStage || displayRun?.targetKind !== "device" ? null : displayRun.targetId || null;
   const activePlatform = selectedDevice?.platform ?? "android";
 
   useEffect(() => {
@@ -439,7 +440,9 @@ export function RunMonitorDock() {
         limit: 120,
       });
       const stepSummary = summarizeRunStep(displayRun, t);
-      const targetLabel = isHeadlessDisplay ? "headless" : displayRun.deviceId;
+      const targetLabel = isHeadlessDisplay
+        ? displayRun.targetId || DEFAULT_HEADLESS_POOL_ID
+        : displayRun.targetId;
       const header = `# Pilotlight Run Diagnostic\nrunId: ${displayRun.runId}\ntarget: ${targetLabel}\nlabel: ${displayRun.label}\nstatus: ${displayRun.status}\nstep: ${stepSummary}\n\n`;
       await navigator.clipboard.writeText(header + text);
       pushToast(t("monitor.diagCopied"), { tone: "success" });
@@ -517,7 +520,7 @@ export function RunMonitorDock() {
                       <History size={12} /> {t("monitor.viewFullHistory")}
                     </Button>
                   ))}
-                {status?.mode !== "headless" && activeDeviceId && (
+                {!isHeadlessMode && activeDeviceId && (
                   <Button
                     size="sm"
                     variant="ghost"
@@ -575,10 +578,10 @@ export function RunMonitorDock() {
                         variant={run.runId === displayRun.runId ? "primary" : "default"}
                         onClick={() => openMonitor(run.runId)}
                       >
-                        {run.targetType === "headless" || !run.deviceId
+                        {run.targetKind === "headless" || !run.targetId
                           ? t("schedules.headlessBadge")
-                          : (devices.find((d) => d.deviceId === run.deviceId)?.name ??
-                            run.deviceId)}{" "}
+                          : (devices.find((d) => d.deviceId === run.targetId)?.name ??
+                            run.targetId)}{" "}
                         · {run.label}
                       </Button>
                     ))}
@@ -601,7 +604,7 @@ export function RunMonitorDock() {
                     <span className="mono">
                       {isHeadlessDisplay
                         ? t("schedules.headlessBadge")
-                        : (selectedDevice?.name ?? displayRun.deviceId)}
+                        : (selectedDevice?.name ?? displayRun.targetId)}
                     </span>
                     <span>·</span>
                     <span className="tabular">
@@ -724,19 +727,19 @@ export function RunMonitorDock() {
                     )}
 
                     {isHeadlessDisplay ? (
-                      <DeviceQueuePanel
-                        deviceId=""
-                        targetType="headless"
-                        deviceName={t("schedules.headlessBadge")}
+                      <ExecutionQueuePanel
+                        targetKind="headless"
+                        targetId={displayRun.targetId || DEFAULT_HEADLESS_POOL_ID}
+                        targetName={t("schedules.headlessBadge")}
                         compact
                       />
                     ) : (
                       !isHeadlessMode &&
                       activeDeviceId && (
-                        <DeviceQueuePanel
-                          deviceId={activeDeviceId}
-                          targetType="device"
-                          deviceName={selectedDevice?.name}
+                        <ExecutionQueuePanel
+                          targetKind="device"
+                          targetId={activeDeviceId}
+                          targetName={selectedDevice?.name}
                           compact
                         />
                       )

@@ -27,8 +27,7 @@ export function ScriptDevSection({
   onCopySuccess,
 }: ScriptDevSectionProps) {
   const { t } = useI18n();
-  const { status } = useAppStore();
-  const isHeadlessMode = status?.mode === "headless";
+  const { isHeadlessMode } = useAppStore();
   const visibleTemplates = isHeadlessMode
     ? templates.filter(
         (tpl) =>

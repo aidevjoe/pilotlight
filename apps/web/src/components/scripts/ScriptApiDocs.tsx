@@ -48,10 +48,11 @@ const API_DOCS: ApiMethodDoc[] = [
   {
     id: "defineScript",
     category: "lifecycle",
-    title: "defineScript(definition) — 定义脚本入口",
-    signature: "defineScript<TParams, TResult>({ meta?, run(ctx) }) => ScriptDefinition",
+    title: "defineScript / defineHeadlessScript / defineDeviceScript — 定义脚本入口",
+    signature:
+      "defineScript<TParams, TResult>({ meta?, run(ctx) }) => ScriptDefinition\ndefineHeadlessScript<TParams, TResult>({ meta?, run(ctx: HeadlessScriptContext<TParams>) }) => ScriptDefinition\ndefineDeviceScript<TParams, TResult>({ meta?, run(ctx: DeviceScriptContext<TParams>) }) => ScriptDefinition",
     summary:
-      "所有 @pilot/script-sdk 脚本必须通过 defineScript 定义。单任务脚本需 export default；多任务套件可导出多个命名常量并在 manifest.json 的 entries[].exportName 中引用。",
+      "所有 @pilot/script-sdk 脚本必须通过 defineScript / defineHeadlessScript / defineDeviceScript 定义。推荐纯无头脚本使用 defineHeadlessScript（编译期剔除 device/screen/waitForHuman）、设备脚本使用 defineDeviceScript；单任务脚本需 export default，多任务套件可导出多个命名常量并在 manifest.json 的 entries[].exportName 中引用。",
     params: [
       {
         name: "meta",
@@ -626,9 +627,9 @@ ctx.log.info("电池状态", { exitCode: res.exitCode, out: res.stdout });`,
     category: "runtime",
     title: "ctx.sleep / ctx.sleepRandom / ctx.signal / ctx.run — 节奏控制与运行元信息",
     signature:
-      "ctx.sleep(ms: number) => Promise<void>\nctx.sleepRandom(minMs: number, maxMs: number) => Promise<void>\nctx.signal: AbortSignal\nctx.run: { readonly runId: string; readonly entryId?: string; readonly dryRun: boolean; readonly targetType?: 'device' | 'headless'; readonly startedAt: number }",
+      "ctx.sleep(ms: number) => Promise<void>\nctx.sleepRandom(minMs: number, maxMs: number) => Promise<void>\nctx.signal: AbortSignal\nctx.run: { readonly runId: string; readonly entryId?: string; readonly dryRun: boolean; readonly targetKind?: 'device' | 'headless'; readonly targetId?: string; readonly startedAt: number }",
     summary:
-      "沙箱中请务必用 ctx.sleep 或 ctx.sleepRandom（随机区间抖动，模拟自然人工节奏）替代原生 setTimeout，并在循环中检查 ctx.signal.aborted。ctx.run 提供本次运行的只读元信息（含 runId、entryId、dryRun、targetType、startedAt）。",
+      "沙箱中请务必用 ctx.sleep 或 ctx.sleepRandom（随机区间抖动，模拟自然人工节奏）替代原生 setTimeout，并在循环中检查 ctx.signal.aborted。ctx.run 提供本次运行的只读元信息（含 runId、entryId、dryRun、targetKind、targetId、startedAt）。",
     params: [
       { name: "ms", type: "number", required: "必填 (sleep)", desc: "固定等待毫秒数（>0）。" },
       {
@@ -1052,8 +1053,7 @@ export function ScriptApiDocs({
   onCopySuccess: (msg: string) => void;
 }) {
   const { t, locale } = useI18n();
-  const { status } = useAppStore();
-  const isHeadlessMode = status?.mode === "headless";
+  const { isHeadlessMode } = useAppStore();
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
   const [copiedId, setCopiedId] = useState<string | null>(null);

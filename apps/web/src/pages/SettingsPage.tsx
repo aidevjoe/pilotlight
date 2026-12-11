@@ -35,9 +35,15 @@ export function SettingsPage({
   section?: SettingsSection;
   notificationsView?: ReactNode;
 } = {}) {
-  const { pushToast, navigate, registerBeforeNavigate, hasVisibleUpdate, status } = useAppStore();
+  const {
+    pushToast,
+    navigate,
+    registerBeforeNavigate,
+    hasVisibleUpdate,
+    isHeadlessMode,
+    statusLoaded,
+  } = useAppStore();
   const { t } = useI18n();
-  const isHeadlessMode = status?.mode === "headless";
 
   const [config, setConfig] = useState<AppConfigView | null>(null);
   const [savedConfig, setSavedConfig] = useState<AppConfigView | null>(null);
@@ -54,19 +60,26 @@ export function SettingsPage({
   const [ocrHeadersText, setOcrHeadersText] = useState("{}");
   const [ocrSecrets, setOcrSecrets] = useState<OcrSecretsDraft>(EMPTY_OCR_SECRETS);
 
+  const loadAssets = useCallback(async () => {
+    if (!statusLoaded || isHeadlessMode) {
+      setAssets(null);
+      return;
+    }
+    try {
+      setAssets(await api.getAssets());
+    } catch {
+      setAssets(null);
+    }
+  }, [isHeadlessMode, statusLoaded]);
+
   const load = useCallback(async () => {
     try {
-      const [cfg, ast, tok] = await Promise.all([
-        api.getConfig(),
-        isHeadlessMode ? Promise.resolve(null) : api.getAssets(),
-        api.listTokens(),
-      ]);
+      const [cfg, tok] = await Promise.all([api.getConfig(), api.listTokens()]);
       const headersStr = JSON.stringify(cfg.ocr.api.headers, null, 2);
       setConfig(cfg);
       setSavedConfig(cfg);
       setOcrHeadersText(headersStr);
       setSavedHeadersText(headersStr);
-      setAssets(ast);
       setTokens(tok.items);
       setAuthRequired(tok.authRequired);
     } catch (err) {
@@ -74,11 +87,19 @@ export function SettingsPage({
     } finally {
       setLoading(false);
     }
-  }, [isHeadlessMode, pushToast, t]);
+  }, [pushToast, t]);
+
+  const reloadAll = useCallback(async () => {
+    await Promise.all([load(), loadAssets()]);
+  }, [load, loadAssets]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    void loadAssets();
+  }, [loadAssets]);
 
   const isDirty = useMemo(() => {
     if (!config || !savedConfig) return false;
@@ -312,7 +333,7 @@ export function SettingsPage({
                 assets={assets}
                 tokens={tokens}
                 authRequired={authRequired}
-                onReload={load}
+                onReload={reloadAll}
               />
             ) : section === "about" ? (
               <AboutSection />

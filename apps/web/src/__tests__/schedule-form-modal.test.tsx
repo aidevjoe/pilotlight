@@ -9,7 +9,9 @@ const mockPushToast = vi.fn();
 
 vi.mock("../lib/store.js", () => ({
   useAppStore: () => ({
-    status: { mode: "headless" },
+    status: { mode: "headless", devices: { enabled: false, persistedCount: 0, activeLeases: 0 } },
+    statusLoaded: true,
+    isHeadlessMode: true,
     pushToast: mockPushToast,
   }),
 }));
@@ -47,7 +49,7 @@ describe("ScheduleFormModal headless mode rendering", () => {
       },
     ];
     const initialDraft = makeDefaultDraft([], options, "每日自动任务", {
-      targetType: "headless",
+      targetKind: "headless",
     });
 
     await act(async () => {

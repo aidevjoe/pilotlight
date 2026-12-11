@@ -13,9 +13,8 @@ export interface RuntimeSectionProps {
 }
 
 export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) {
-  const { pushToast, status } = useAppStore();
+  const { pushToast, isHeadlessMode } = useAppStore();
   const { t } = useI18n();
-  const isHeadlessMode = status?.mode === "headless";
   const [pruningHistory, setPruningHistory] = useState(false);
 
   return (
