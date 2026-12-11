@@ -23,7 +23,7 @@ export function extractHostFromAddr(transportAddr: string): string {
     }
   }
   throw new Error(
-    `Cannot derive IP from device address ${transportAddr}; on-device OCR requires network ADB (e.g. 192.168.1.10:5555)`,
+    `Cannot derive IP from device address ${transportAddr}; on-device OCR requires network ADB (e.g. 192.168.1.100:5555)`,
   );
 }
 
@@ -165,6 +165,26 @@ export class OcrServiceManager {
     );
     if (installRes.combined.includes("FAILURE") || installRes.combined.includes("Error")) {
       throw new Error(`Failed to install Pilotlight Agent: ${installRes.combined.slice(0, 400)}`);
+    }
+    // 开机自启（BootReceiver / 辅助功能兜底）依赖 WRITE_SECURE_SETTINGS，
+    // 普通 pm install 不会授予该权限，必须显式 pm grant，否则重启后无线调试
+    // 不会被恢复，端口上报服务也不会拉起。
+    const grantRes = await this.executor.run(
+      [
+        "-s",
+        transportAddr,
+        "shell",
+        "pm",
+        "grant",
+        OCR_PACKAGE,
+        "android.permission.WRITE_SECURE_SETTINGS",
+      ],
+      10_000,
+    );
+    if (grantRes.exitCode !== 0 || /failed|error/i.test(grantRes.combined)) {
+      console.warn(
+        `[ocr] Failed to grant WRITE_SECURE_SETTINGS (boot self-heal may be unavailable on this ROM): ${grantRes.combined.slice(0, 400)}`,
+      );
     }
     this.verifiedHashes.set(deviceId, await this.localSha256());
   }

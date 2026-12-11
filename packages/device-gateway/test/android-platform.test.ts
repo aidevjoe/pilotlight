@@ -26,8 +26,8 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
           exitCode: 0,
           stdout: [
             "List of devices attached",
-            "192.168.0.12:5555      device product:m20 model:MEIZU_20 transport_id:1",
-            "192.168.0.15:37111     offline transport_id:2",
+            "192.168.1.100:5555      device product:demo model:DEMO_PHONE transport_id:1",
+            "192.168.1.101:37111     offline transport_id:2",
             "ABC123                 unauthorized usb:1-1",
           ].join("\n"),
           stderr: "",
@@ -39,7 +39,7 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
     const all = await adapter.scanDevices();
     expect(all).toHaveLength(3);
     expect(all[0]).toMatchObject({
-      transportAddr: "192.168.0.12:5555",
+      transportAddr: "192.168.1.100:5555",
       state: "online",
       platform: "android",
     });
@@ -65,18 +65,18 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
       }),
     });
 
-    expect(await adapter.probeStableKey("192.168.0.12:5555")).toBe("android:a1b2c3d4e5f6");
+    expect(await adapter.probeStableKey("192.168.1.100:5555")).toBe("android:a1b2c3d4e5f6");
   });
 
   it("recovers drifted wireless debugging port via 18082 reporter", async () => {
     const calls: string[] = [];
     const adapter = new AndroidPlatformAdapter({
       waitOnlineMs: 50,
-      queryReportedPort: async (host) => (host === "192.168.0.12" ? 41999 : 0),
+      queryReportedPort: async (host) => (host === "192.168.1.100" ? 41999 : 0),
       executor: createMockExecutor((args) => {
         const joined = args.join(" ");
         calls.push(joined);
-        if (joined === "connect 192.168.0.12:5555") {
+        if (joined === "connect 192.168.1.100:5555") {
           return {
             exitCode: 1,
             stdout: "",
@@ -84,22 +84,22 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
             combined: "Connection refused",
           };
         }
-        if (joined === "-s 192.168.0.12:5555 get-state") {
+        if (joined === "-s 192.168.1.100:5555 get-state") {
           return { exitCode: 1, stdout: "", stderr: "offline", combined: "offline" };
         }
-        if (joined === "connect 192.168.0.12:41999") {
+        if (joined === "connect 192.168.1.100:41999") {
           return { exitCode: 0, stdout: "connected", stderr: "", combined: "connected" };
         }
-        if (joined === "-s 192.168.0.12:41999 get-state") {
+        if (joined === "-s 192.168.1.100:41999 get-state") {
           return { exitCode: 0, stdout: "device\n", stderr: "", combined: "device" };
         }
         return { exitCode: 1, stdout: "", stderr: "", combined: "" };
       }),
     });
 
-    const result = await adapter.ensureConnected("192.168.0.12:5555");
-    expect(result).toEqual({ transportAddr: "192.168.0.12:41999", state: "online" });
-    expect(calls).toContain("connect 192.168.0.12:41999");
+    const result = await adapter.ensureConnected("192.168.1.100:5555");
+    expect(result).toEqual({ transportAddr: "192.168.1.100:41999", state: "online" });
+    expect(calls).toContain("connect 192.168.1.100:41999");
   });
 
   it("recovers fixed port via another online channel on same host using adb tcpip", async () => {
@@ -112,12 +112,12 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
         if (joined === "devices -l") {
           return {
             exitCode: 0,
-            stdout: "List of devices attached\n192.168.0.12:38888 device\n",
+            stdout: "List of devices attached\n192.168.1.100:38888 device\n",
             stderr: "",
             combined: "",
           };
         }
-        if (joined === "-s 192.168.0.12:38888 tcpip 5555") {
+        if (joined === "-s 192.168.1.100:38888 tcpip 5555") {
           tcpipTriggered = true;
           return {
             exitCode: 0,
@@ -126,7 +126,7 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
             combined: "",
           };
         }
-        if (joined === "connect 192.168.0.12:5555") {
+        if (joined === "connect 192.168.1.100:5555") {
           return tcpipTriggered
             ? { exitCode: 0, stdout: "connected", stderr: "", combined: "connected" }
             : {
@@ -136,7 +136,7 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
                 combined: "Connection refused",
               };
         }
-        if (joined === "-s 192.168.0.12:5555 get-state") {
+        if (joined === "-s 192.168.1.100:5555 get-state") {
           return tcpipTriggered
             ? { exitCode: 0, stdout: "device\n", stderr: "", combined: "device" }
             : { exitCode: 1, stdout: "", stderr: "offline", combined: "offline" };
@@ -145,9 +145,9 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
       }),
     });
 
-    const result = await adapter.ensureConnected("192.168.0.12:5555");
+    const result = await adapter.ensureConnected("192.168.1.100:5555");
     expect(tcpipTriggered).toBe(true);
-    expect(result).toEqual({ transportAddr: "192.168.0.12:5555", state: "online" });
+    expect(result).toEqual({ transportAddr: "192.168.1.100:5555", state: "online" });
   });
 
   it("parses Flyme/Android power & keyguard state safely via readPowerState", async () => {
@@ -257,22 +257,22 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
       waitOnlineMs: 20,
       executor: createMockExecutor((args) => {
         const joined = args.join(" ");
-        if (joined === "connect 192.168.0.20:5555") {
+        if (joined === "connect 192.168.1.100:5555") {
           return {
             exitCode: 0,
-            stdout: "connected to 192.168.0.20:5555",
+            stdout: "connected to 192.168.1.100:5555",
             stderr: "",
             combined: "",
           };
         }
-        if (joined === "-s 192.168.0.20:5555 get-state") {
+        if (joined === "-s 192.168.1.100:5555 get-state") {
           return { exitCode: 0, stdout: "device\n", stderr: "", combined: "device" };
         }
         if (joined === "devices -l") {
           return {
             exitCode: 0,
             stdout:
-              "List of devices attached\n192.168.0.20:5555 device product:m20 model:MEIZU_20 transport_id:1\n",
+              "List of devices attached\n192.168.1.100:5555 device product:demo model:DEMO_PHONE transport_id:1\n",
             stderr: "",
             combined: "",
           };
@@ -281,24 +281,24 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
       }),
     });
 
-    const onlineRes = await onlineAdapter.probeDevice("192.168.0.20:5555");
+    const onlineRes = await onlineAdapter.probeDevice("192.168.1.100:5555");
     expect(onlineRes.ok).toBe(true);
     expect(onlineRes.state).toBe("online");
-    expect(onlineRes.suggestedName).toBe("MEIZU 20");
+    expect(onlineRes.suggestedName).toBe("DEMO PHONE");
 
     const unauthAdapter = new AndroidPlatformAdapter({
       waitOnlineMs: 20,
       executor: createMockExecutor((args) => {
         const joined = args.join(" ");
-        if (joined === "connect 192.168.0.21:5555") {
+        if (joined === "connect 192.168.1.101:5555") {
           return {
             exitCode: 0,
-            stdout: "connected to 192.168.0.21:5555",
+            stdout: "connected to 192.168.1.101:5555",
             stderr: "",
             combined: "",
           };
         }
-        if (joined === "-s 192.168.0.21:5555 get-state") {
+        if (joined === "-s 192.168.1.101:5555 get-state") {
           return {
             exitCode: 1,
             stdout: "",
@@ -310,7 +310,7 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
       }),
     });
 
-    const unauthRes = await unauthAdapter.probeDevice("192.168.0.21:5555");
+    const unauthRes = await unauthAdapter.probeDevice("192.168.1.101:5555");
     expect(unauthRes.ok).toBe(false);
     expect(unauthRes.state).toBe("unauthorized");
     expect(unauthRes.message).toContain("Allow");
@@ -319,22 +319,22 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
       waitOnlineMs: 20,
       executor: createMockExecutor((args) => {
         const joined = args.join(" ");
-        if (joined === "connect 192.168.0.22:5555") {
+        if (joined === "connect 192.168.1.102:5555") {
           return {
             exitCode: 1,
             stdout: "",
-            stderr: "failed to connect to 192.168.0.22:5555",
-            combined: "failed to connect to 192.168.0.22:5555",
+            stderr: "failed to connect to 192.168.1.102:5555",
+            combined: "failed to connect to 192.168.1.102:5555",
           };
         }
-        if (joined === "-s 192.168.0.22:5555 get-state") {
+        if (joined === "-s 192.168.1.102:5555 get-state") {
           return { exitCode: 1, stdout: "", stderr: "offline", combined: "offline" };
         }
         return { exitCode: 1, stdout: "", stderr: "", combined: "" };
       }),
     });
 
-    const offlineRes = await offlineAdapter.probeDevice("192.168.0.22:5555");
+    const offlineRes = await offlineAdapter.probeDevice("192.168.1.102:5555");
     expect(offlineRes.ok).toBe(false);
     expect(offlineRes.state).toBe("offline");
   });
@@ -342,12 +342,12 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
   it("pairs Android 11+ wireless debugging via adb pair", async () => {
     const adapter = new AndroidPlatformAdapter({
       executor: createMockExecutor((args) => {
-        if (args[0] === "pair" && args[1] === "192.168.0.20:37123" && args[2] === "123456") {
+        if (args[0] === "pair" && args[1] === "192.168.1.100:37123" && args[2] === "123456") {
           return {
             exitCode: 0,
-            stdout: "Successfully paired to 192.168.0.20:37123 [guid=adb-xxx]",
+            stdout: "Successfully paired to 192.168.1.100:37123 [guid=adb-xxx]",
             stderr: "",
-            combined: "Successfully paired to 192.168.0.20:37123 [guid=adb-xxx]",
+            combined: "Successfully paired to 192.168.1.100:37123 [guid=adb-xxx]",
           };
         }
         return {
@@ -359,10 +359,10 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
       }),
     });
 
-    const okRes = await adapter.pairDevice("192.168.0.20:37123", "123456");
+    const okRes = await adapter.pairDevice("192.168.1.100:37123", "123456");
     expect(okRes.ok).toBe(true);
 
-    const failRes = await adapter.pairDevice("192.168.0.20:37123", "000000");
+    const failRes = await adapter.pairDevice("192.168.1.100:37123", "000000");
     expect(failRes.ok).toBe(false);
   });
 });

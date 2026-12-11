@@ -252,34 +252,19 @@ describe("@pilot/device-gateway OCR", () => {
     expect(hits).toBe(1);
   });
 
-  it("rejects reserved online providers with an explicit error", () => {
+  it("rejects unsupported OCR providers with an explicit error", () => {
     expect(() =>
       createOcrBackend({
         config: {
           ...DEFAULT_APP_CONFIG.ocr,
           mode: "api",
-          provider: "baidu",
+          provider: "unknown" as never,
           platform: { android: "inherit", ios: "inherit" },
           api: { ...DEFAULT_APP_CONFIG.ocr.api, url: "https://example.com/ocr" },
         },
         platform: "android",
       }),
     ).toThrowError(OcrError);
-
-    try {
-      createOcrBackend({
-        config: {
-          ...DEFAULT_APP_CONFIG.ocr,
-          mode: "api",
-          provider: "aliyun",
-          api: { ...DEFAULT_APP_CONFIG.ocr.api, url: "https://example.com/ocr" },
-        },
-        platform: "android",
-      });
-    } catch (error) {
-      expect((error as OcrError).code).toBe("PROVIDER_NOT_IMPLEMENTED");
-      expect((error as OcrError).message).toContain("Aliyun");
-    }
   });
 
   it("refuses to build an api backend when no service url is configured", () => {
@@ -309,5 +294,74 @@ describe("@pilot/device-gateway OCR", () => {
       host: "127.0.0.1",
     });
     expect(backend.name).toBe("http:native");
+  });
+
+  it("absorbs idle TCP RST (ECONNRESET) without uncaughtException and reconnects on next call", async () => {
+    let connectionCount = 0;
+    const serverSockets: net.Socket[] = [];
+
+    const tcpServer = net.createServer((socket) => {
+      connectionCount += 1;
+      const myConn = connectionCount;
+      serverSockets.push(socket);
+      let buf = Buffer.alloc(0);
+
+      socket.on("data", (chunk) => {
+        buf = Buffer.concat([buf, chunk]);
+        while (buf.byteLength >= 4) {
+          const len = buf.readUInt32BE(0);
+          if (buf.byteLength < 4 + len) {
+            break;
+          }
+          buf = buf.subarray(4 + len);
+          const payload = Buffer.from(
+            JSON.stringify({
+              nodes: [{ text: `ocr-conn-${myConn}`, bounds: [0, 0, 50, 20], score: 0.98 }],
+            }),
+            "utf8",
+          );
+          const header = Buffer.allocUnsafe(4);
+          header.writeUInt32BE(payload.byteLength, 0);
+          socket.write(Buffer.concat([header, payload]));
+        }
+      });
+    });
+
+    await new Promise<void>((resolve) => tcpServer.listen(0, "127.0.0.1", resolve));
+    const port = (tcpServer.address() as net.AddressInfo).port;
+    closables.push(async () => {
+      for (const s of serverSockets) {
+        s.destroy();
+      }
+      await new Promise<void>((resolve) => tcpServer.close(() => resolve()));
+    });
+
+    const uncaught: Error[] = [];
+    const onUncaught = (err: Error) => {
+      uncaught.push(err);
+    };
+    process.on("uncaughtException", onUncaught);
+
+    const client = new TcpOcrClient({ host: "127.0.0.1", port, timeoutMs: 2_000 });
+    closables.push(async () => client.close());
+
+    try {
+      const first = await client.recognize(Uint8Array.from([1, 2, 3]));
+      expect(first.nodes[0]?.text).toBe("ocr-conn-1");
+      expect(serverSockets).toHaveLength(1);
+
+      // Force a TCP RST (SO_LINGER=0) while the client socket sits idle between calls
+      serverSockets[0]?.resetAndDestroy();
+      await new Promise((resolve) => setTimeout(resolve, 60));
+
+      expect(uncaught).toEqual([]);
+
+      const second = await client.recognize(Uint8Array.from([4, 5, 6]));
+      expect(second.nodes[0]?.text).toBe("ocr-conn-2");
+      expect(connectionCount).toBe(2);
+      expect(uncaught).toEqual([]);
+    } finally {
+      process.off("uncaughtException", onUncaught);
+    }
   });
 });

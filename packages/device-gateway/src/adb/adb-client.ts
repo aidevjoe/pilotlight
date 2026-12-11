@@ -2,6 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
 import { promisify } from "node:util";
+import { DeviceConnectionError } from "@pilot/contracts";
 import type { U2AdbBridge, U2SpawnedProcess } from "@pilot/u2-client";
 import { type Adb, AdbServerClient } from "@yume-chan/adb";
 import { AdbServerNodeTcpConnector } from "@yume-chan/adb-server-node-tcp";
@@ -186,6 +187,17 @@ export class TangoAdbSession {
   }
 }
 
+const ADB_TRANSPORT_FAILURE_RE =
+  /device\s+'[^']*'\s+not\s+found|device\s+offline|device\s+unauthorized|no\s+devices\/emulators\s+found|closed|cannot\s+connect|failed\s+to\s+connect|protocol\s+fault/i;
+
+function buildAdbError(serial: string, action: string, combined: string, exitCode?: number): Error {
+  const msg = `${action} failed${exitCode !== undefined ? ` (${exitCode})` : ""}: ${combined}`;
+  if (ADB_TRANSPORT_FAILURE_RE.test(combined)) {
+    return new DeviceConnectionError(serial || "adb", msg);
+  }
+  return new Error(msg);
+}
+
 export function createU2AdbBridge(
   serial: string,
   executor: AdbExecutor = new AdbCliRunner(),
@@ -198,7 +210,7 @@ export function createU2AdbBridge(
     async shell(command: string, timeoutMs = 15_000): Promise<string> {
       const res = await executor.run(withSerial(["shell", command]), timeoutMs);
       if (res.exitCode !== 0 && !res.stdout) {
-        throw new Error(`adb shell failed (${res.exitCode}): ${res.combined}`);
+        throw buildAdbError(serial, "adb shell", res.combined, res.exitCode);
       }
       return res.stdout;
     },
@@ -223,7 +235,7 @@ export function createU2AdbBridge(
       }
       const res = await executor.run(withSerial(["push", localPath, remotePath]), 30_000);
       if (res.exitCode !== 0) {
-        throw new Error(`adb push failed: ${res.combined}`);
+        throw buildAdbError(serial, "adb push", res.combined);
       }
     },
 
@@ -233,7 +245,7 @@ export function createU2AdbBridge(
         10_000,
       );
       if (res.exitCode !== 0) {
-        throw new Error(`adb forward failed: ${res.combined}`);
+        throw buildAdbError(serial, "adb forward", res.combined);
       }
     },
 

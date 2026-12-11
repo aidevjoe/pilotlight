@@ -1,5 +1,3 @@
-import type { OcrProvider } from "@pilot/contracts";
-
 /** OCR 统一的失败分类，便于上层决定是否重试、以及在界面上给出可操作提示。 */
 export type OcrErrorCode =
   | "AUTH_FAILED"
@@ -9,8 +7,7 @@ export type OcrErrorCode =
   | "NETWORK"
   | "INVALID_RESPONSE"
   | "UNSUPPORTED"
-  | "CANCELLED"
-  | "PROVIDER_NOT_IMPLEMENTED";
+  | "CANCELLED";
 
 const RETRYABLE: ReadonlySet<OcrErrorCode> = new Set<OcrErrorCode>([
   "TIMEOUT",
@@ -107,14 +104,4 @@ export function toOcrError(error: unknown, context = "OCR"): OcrError {
     });
   }
   return new OcrError("INVALID_RESPONSE", `${context} failed: ${String(error)}`);
-}
-
-/** 在线商用 API 的保留位：明确告知未接入，而不是静默退回端侧。 */
-export function providerNotImplemented(provider: OcrProvider): OcrError {
-  const label =
-    provider === "baidu" ? "Baidu OCR" : provider === "aliyun" ? "Aliyun OCR" : String(provider);
-  return new OcrError(
-    "PROVIDER_NOT_IMPLEMENTED",
-    `${label} online API is not yet supported; use a self-hosted/open-source OCR service or on-device OCR`,
-  );
 }

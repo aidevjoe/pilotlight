@@ -1,9 +1,10 @@
 import path from "node:path";
-import type {
-  DeviceAdapter,
-  DeviceConnectionState,
-  PlatformAdapter,
-  ScannedDevice,
+import {
+  type DeviceAdapter,
+  type DeviceConnectionState,
+  DeviceOfflineError,
+  type PlatformAdapter,
+  type ScannedDevice,
 } from "@pilot/contracts";
 import { U2Client } from "@pilot/u2-client";
 import {
@@ -249,7 +250,8 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
       return { transportAddr: addr, state: "online" };
     }
     if (state === "unauthorized") {
-      throw new Error(
+      throw new DeviceOfflineError(
+        addr,
         `Device ${addr} is not authorized for ADB; please accept the debugging prompt on the phone`,
       );
     }
@@ -288,7 +290,8 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
       }
     }
 
-    throw new Error(
+    throw new DeviceOfflineError(
+      addr,
       `Device ${addr} is currently ${state}; please make sure it is online and wireless debugging is enabled`,
     );
   }
@@ -378,6 +381,29 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
           "Debugging connection initiated; tap Allow on the phone (check Always allow from this computer)",
         rawOutput: connectMsg || undefined,
       };
+    }
+
+    // 与 ensureConnected 共用回退：重启后无线调试端口变成随机数，
+    // 固定 5555 会 Connection refused。先问设备的 18082 上报服务拿当前端口，
+    // 必要时再通过同机另一条在线通道执行 adb tcpip 恢复固定端口。
+    if (netMatch?.[1]) {
+      try {
+        const resolved = await this.ensureConnected(addr);
+        if (resolved.state === "online") {
+          return {
+            ok: true,
+            state: "online",
+            resolvedAddr: resolved.transportAddr,
+            message:
+              resolved.transportAddr === addr
+                ? "Connected; device is authorized and online"
+                : `Connected via recovered address ${resolved.transportAddr}`,
+            rawOutput: connectMsg || undefined,
+          };
+        }
+      } catch {
+        // 保留下面的原始错误信息，避免掩盖真正的连接原因。
+      }
     }
 
     return {

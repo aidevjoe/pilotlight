@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { MtkError } from "@pilot/contracts";
 
 export const SWIPT_API_LEVEL = 4;
 export const SWIPT_DEFAULT_TIMEOUT_MS = 30_000;
@@ -15,9 +16,9 @@ export function resolveSwiptConfigPath(): string {
   return path.join(os.homedir(), ".config", "swipt", "devices.json");
 }
 
-export class SwiptError extends Error {
-  constructor(message: string) {
-    super(message);
+export class SwiptError extends MtkError {
+  constructor(message: string, code = "SWIPT_ERROR", cause?: unknown) {
+    super(code, message, undefined, cause);
     this.name = "SwiptError";
   }
 }
@@ -216,7 +217,7 @@ export function resolveSwiptTarget(
   serial?: string,
   configPath = resolveSwiptConfigPath(),
 ): SwiptTarget {
-  let raw = (serial ?? process.env.PILOT_SWIPT_DEVICE ?? "").trim();
+  let raw = (serial ?? "").trim();
   let matchedName: string | undefined;
 
   if (!raw) {
@@ -224,7 +225,7 @@ export function resolveSwiptTarget(
     const entries = Object.entries(stored);
     if (entries.length === 0) {
       throw new SwiptError(
-        `Swipt device not found: ${configPath} is unreadable or empty; set PILOT_SWIPT_DEVICE`,
+        `Swipt device not found: ${configPath} is unreadable or empty; pass a Swipt device address or name`,
       );
     }
     const [firstName, firstVal] = entries[0] ?? ["", ""];
@@ -322,7 +323,11 @@ export class SwiptClient {
         throw error;
       }
       const msg = error instanceof Error ? error.message : String(error);
-      throw new SwiptError(`Swipt API unreachable: ${this.baseUrl} (${msg})`);
+      throw new SwiptError(
+        `Swipt API unreachable: ${this.baseUrl} (${msg})`,
+        "DEVICE_CONNECTION_ERROR",
+        error,
+      );
     } finally {
       clearTimeout(timer);
     }
@@ -450,7 +455,11 @@ export class SwiptClient {
         return;
       }
       const msg = error instanceof Error ? error.message : String(error);
-      throw new SwiptError(`Swipt API unreachable: ${this.baseUrl} (${msg})`);
+      throw new SwiptError(
+        `Swipt API unreachable: ${this.baseUrl} (${msg})`,
+        "DEVICE_CONNECTION_ERROR",
+        error,
+      );
     } finally {
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", onAbort);

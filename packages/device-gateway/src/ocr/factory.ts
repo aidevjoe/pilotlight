@@ -1,5 +1,5 @@
 import type { OcrBackend, OcrConfig, OcrMode, OcrPlatform } from "@pilot/contracts";
-import { OcrError, providerNotImplemented } from "./errors.js";
+import { OcrError } from "./errors.js";
 import { HttpOcrClient, TcpOcrClient } from "./ocr-client.js";
 import { OCR_TCP_PORT } from "./ocr-service-manager.js";
 
@@ -34,9 +34,6 @@ export function createOcrBackend(options: CreateOcrBackendOptions): OcrBackend {
   const mode = resolveOcrMode(config, platform);
 
   if (mode === "api") {
-    if (config.provider === "baidu" || config.provider === "aliyun") {
-      throw providerNotImplemented(config.provider);
-    }
     if (!config.api.url.trim()) {
       throw new OcrError(
         "UNSUPPORTED",

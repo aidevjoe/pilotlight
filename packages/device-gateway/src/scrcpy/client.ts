@@ -129,6 +129,10 @@ export class ScrcpyClient implements ScrcpyClientContract {
   private recentServerLogs: string[] = [];
   private videoSock?: net.Socket;
   private controlSock?: net.Socket;
+  private readonly handoffErrorGuards = new WeakMap<
+    net.Socket,
+    { listener: (err: Error) => void; error?: Error }
+  >();
   private forwardPort?: number;
   private sequence = 0n;
   private firstFrameSent = false;
@@ -303,6 +307,17 @@ export class ScrcpyClient implements ScrcpyClientContract {
       const { sock: videoSock, initialData } = await this.acceptVideo(port);
       this.videoSock = videoSock;
       this.controlSock = await this.connectTunnel(port);
+      const videoHandoffErr = this.handoffErrorGuards.get(videoSock)?.error;
+      if (videoHandoffErr) {
+        throw videoHandoffErr;
+      }
+      if (videoSock.destroyed) {
+        throw new Error("scrcpy video socket closed before control channel connected");
+      }
+      const controlHandoffErr = this.handoffErrorGuards.get(this.controlSock)?.error;
+      if (controlHandoffErr) {
+        throw controlHandoffErr;
+      }
       this.startLoops(this.videoSock, initialData, this.controlSock);
     } catch (error) {
       await this.stop();
@@ -448,6 +463,31 @@ export class ScrcpyClient implements ScrcpyClientContract {
     }
   }
 
+  private attachHandoffErrorGuard(sock: net.Socket): void {
+    if (this.handoffErrorGuards.has(sock)) {
+      return;
+    }
+    const state: { listener: (err: Error) => void; error?: Error } = {
+      listener: (err: Error) => {
+        state.error = err;
+        if (!sock.destroyed) {
+          sock.destroy();
+        }
+      },
+    };
+    this.handoffErrorGuards.set(sock, state);
+    sock.on("error", state.listener);
+  }
+
+  private detachHandoffErrorGuard(sock: net.Socket): void {
+    const state = this.handoffErrorGuards.get(sock);
+    if (!state) {
+      return;
+    }
+    sock.off("error", state.listener);
+    this.handoffErrorGuards.delete(sock);
+  }
+
   private async acceptVideo(port: number): Promise<{ sock: net.Socket; initialData: Buffer }> {
     const deadline = Date.now() + this.config.connectTimeoutMs;
     let lastError: Error | undefined;
@@ -471,6 +511,8 @@ export class ScrcpyClient implements ScrcpyClientContract {
                 return;
               }
               settled = true;
+              s.off("close", onClose);
+              s.off("data", onData);
               s.destroy();
               reject(new Error("video dummy handshake timeout"));
             }, 1_000);
@@ -509,13 +551,15 @@ export class ScrcpyClient implements ScrcpyClientContract {
                 return;
               }
               settled = true;
+              // Keep an error listener attached across the handoff window before startLoops()
+              this.attachHandoffErrorGuard(s);
               // 收到首批数据后立即暂停 socket，保留完整 initialData 到 control 连上后再一起解析，避免建连期间丢帧
               s.pause();
               cleanup();
               resolve({ sock: s, initialData: chunk });
             };
 
-            s.once("error", onError);
+            s.on("error", onError);
             s.once("close", onClose);
             s.once("data", onData);
           },
@@ -541,18 +585,35 @@ export class ScrcpyClient implements ScrcpyClientContract {
           const s = net.createConnection({ host: "127.0.0.1", port });
           s.setNoDelay(true);
           s.setKeepAlive(true, 10_000);
+          let settled = false;
+          const onError = (err: Error) => {
+            if (settled) {
+              return;
+            }
+            settled = true;
+            clearTimeout(timer);
+            s.destroy();
+            reject(err);
+          };
           const timer = setTimeout(() => {
+            if (settled) {
+              return;
+            }
+            settled = true;
             s.destroy();
             reject(new Error("connect timeout"));
           }, 2_000);
+          s.on("error", onError);
           s.once("connect", () => {
+            if (settled) {
+              s.destroy();
+              return;
+            }
+            settled = true;
             clearTimeout(timer);
-            s.removeAllListeners("error");
+            this.attachHandoffErrorGuard(s);
+            s.off("error", onError);
             resolve(s);
-          });
-          s.once("error", (err) => {
-            clearTimeout(timer);
-            reject(err);
           });
         });
       } catch (error) {
@@ -611,6 +672,7 @@ export class ScrcpyClient implements ScrcpyClientContract {
         void this.stop();
       }
     });
+    this.detachHandoffErrorGuard(videoSock);
 
     const msgReader = new ScrcpyDeviceMessageReader();
     controlSock.on("data", (chunk: Buffer) => {
@@ -636,6 +698,7 @@ export class ScrcpyClient implements ScrcpyClientContract {
         void this.stop();
       }
     });
+    this.detachHandoffErrorGuard(controlSock);
 
     // 先处理建连握手阶段收到的首块数据，再恢复 socket 接收流
     if (initialData.byteLength > 0) {

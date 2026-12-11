@@ -156,21 +156,57 @@ export class TcpOcrClient implements OcrBackend {
   private async connect(): Promise<net.Socket> {
     return await new Promise<net.Socket>((resolve, reject) => {
       const socket = net.createConnection({ host: this.host, port: this.port });
+      let settled = false;
+
+      const onConnectError = (err: NodeJS.ErrnoException) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        if (!socket.destroyed) {
+          socket.destroy();
+        }
+        reject(new TransientOcrError(err.message, err.code, err));
+      };
+
       const timer = setTimeout(() => {
+        if (settled) {
+          return;
+        }
+        settled = true;
         socket.destroy();
         reject(
           new TransientOcrError(`Connection to ${this.host}:${this.port} timed out`, "ETIMEDOUT"),
         );
       }, this.timeoutMs);
 
+      socket.on("error", onConnectError);
       socket.once("connect", () => {
+        if (settled) {
+          socket.destroy();
+          return;
+        }
+        settled = true;
         clearTimeout(timer);
-        socket.removeAllListeners("error");
+        // Attach persistent idle-socket error/close guards BEFORE removing the connect-phase
+        // error handler so an asynchronous TCP RST (ECONNRESET) while idle never bubbles up as
+        // an uncaughtException and crashes the control plane.
+        socket.on("error", () => {
+          if (this.sock === socket) {
+            this.sock = undefined;
+          }
+          if (!socket.destroyed) {
+            socket.destroy();
+          }
+        });
+        socket.once("close", () => {
+          if (this.sock === socket) {
+            this.sock = undefined;
+          }
+        });
+        socket.off("error", onConnectError);
         resolve(socket);
-      });
-      socket.once("error", (err: NodeJS.ErrnoException) => {
-        clearTimeout(timer);
-        reject(new TransientOcrError(err.message, err.code, err));
       });
     });
   }

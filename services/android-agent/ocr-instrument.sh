@@ -10,12 +10,12 @@
 #   ./ocr-instrument.sh status <device>  # 查询状态
 #   ./ocr-instrument.sh url <device>     # 输出容器可用的 OCR 地址
 #
-# <device> 为 adb 设备串号或 IP:5555，默认 192.168.1.10:5555。
+# <device> 为 adb 设备串号或 IP:5555，默认 192.168.1.100:5555。
 # 容器侧直连 http://<设备IP>:18080/ocr，无需 adb forward。
 
 PKG=io.pilotlight.agent
 INSTRUMENTATION="$PKG/.OcrInstrumentation"
-DEVICE="${2:-192.168.1.10:5555}"
+DEVICE="${2:-192.168.1.100:5555}"
 DEVICE_IP="${DEVICE%%:*}"
 PORT=18080
 URL="http://$DEVICE_IP:$PORT/ocr"

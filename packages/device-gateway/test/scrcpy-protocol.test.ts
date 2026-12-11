@@ -139,7 +139,7 @@ describe("@pilot/device-gateway Scrcpy 5.0 protocol", () => {
         // 第1条连接是 video socket：将 dummy + device_meta + codec + session_meta + config + key + delta 合包发出
         const dummy = Buffer.from([0x00]);
         const deviceMeta = Buffer.alloc(SCRCPY_DEVICE_META_LEN, 0);
-        Buffer.from("meizu_20_test").copy(deviceMeta);
+        Buffer.from("demo_phone_test").copy(deviceMeta);
 
         const sessionMeta = Buffer.allocUnsafe(12);
         sessionMeta.writeInt32BE(-0x80000000, 0);
@@ -191,7 +191,7 @@ describe("@pilot/device-gateway Scrcpy 5.0 protocol", () => {
       },
       spawn: () => ({
         stdout: (async function* () {
-          yield "[server] INFO: Device: meizu\n";
+          yield "[server] INFO: Device: demo_phone\n";
         })(),
         exited: new Promise<number | null>((resolve) => {
           resolveExited = resolve;
@@ -323,5 +323,102 @@ describe("@pilot/device-gateway Scrcpy 5.0 protocol", () => {
     await expect(client.start()).rejects.toThrow(/Device 192\.168\.1\.100:5555 is not connected/);
     expect(calls.some((c) => c[0] === "connect" && c[1] === "192.168.1.100:5555")).toBe(true);
     expect(calls.some((c) => c.includes("push"))).toBe(false);
+  });
+
+  it("handles video socket TCP RST during control-channel handoff without uncaughtException", async () => {
+    const serverSockets: net.Socket[] = [];
+    let forwardPort = 0;
+    let forwardPortRedirect = 0;
+    let resolveExited: ((code: number | null) => void) | undefined;
+
+    const tcpServer = net.createServer((sock) => {
+      serverSockets.push(sock);
+      if (serverSockets.length === 1) {
+        // Send dummy byte so acceptVideo resolves, then reset the video socket while control connects
+        sock.write(Buffer.from([0x00]));
+        setTimeout(() => {
+          sock.resetAndDestroy();
+        }, 15);
+      } else {
+        // Delay control socket slightly so the video socket RST lands during the handoff window
+        sock.on("error", () => {});
+      }
+    });
+
+    await new Promise<void>((resolve) => tcpServer.listen(0, "127.0.0.1", resolve));
+    const addr = tcpServer.address();
+    forwardPort = typeof addr === "object" && addr ? addr.port : 0;
+
+    const origCreateConnection = net.createConnection;
+    let controlAttempts = 0;
+    const connectSpy = (options: net.NetConnectOpts | string, ...rest: unknown[]) => {
+      if (
+        typeof options === "object" &&
+        "port" in options &&
+        options.port === forwardPortRedirect
+      ) {
+        controlAttempts += 1;
+        if (controlAttempts === 2) {
+          // Wait briefly before connecting control socket so videoSock RST arrives mid-handoff
+          const sock = new net.Socket();
+          setTimeout(() => {
+            sock.connect({ host: "127.0.0.1", port: forwardPort });
+          }, 50);
+          return sock;
+        }
+        return origCreateConnection({ ...options, port: forwardPort }, ...(rest as []));
+      }
+      return origCreateConnection(options as net.NetConnectOpts, ...(rest as []));
+    };
+    (net as { createConnection: typeof net.createConnection }).createConnection =
+      connectSpy as typeof net.createConnection;
+
+    const uncaught: Error[] = [];
+    const onUncaught = (err: Error) => uncaught.push(err);
+    process.on("uncaughtException", onUncaught);
+
+    const mockExecutor: AdbExecutor = {
+      run: async (args) => {
+        if (args.includes("forward") && args.some((a) => a.startsWith("tcp:"))) {
+          const tcpArg = args.find((a) => a.startsWith("tcp:"));
+          forwardPortRedirect = Number(tcpArg?.slice(4) ?? 0);
+        }
+        return { exitCode: 0, stdout: "", stderr: "", combined: "" };
+      },
+      spawn: () => ({
+        stdout: (async function* () {})(),
+        exited: new Promise<number | null>((resolve) => {
+          resolveExited = resolve;
+        }),
+        kill: async () => {
+          resolveExited?.(0);
+        },
+      }),
+    };
+
+    const client = new ScrcpyClient(
+      {
+        deviceId: "android:test-handoff-rst",
+        transportAddr: "127.0.0.1:5555",
+        serverPath: "/dev/null",
+        connectTimeoutMs: 2_000,
+      },
+      {},
+      mockExecutor,
+    );
+
+    try {
+      await expect(client.start()).rejects.toThrow();
+      expect(uncaught).toEqual([]);
+    } finally {
+      process.off("uncaughtException", onUncaught);
+      (net as { createConnection: typeof net.createConnection }).createConnection =
+        origCreateConnection;
+      await client.stop();
+      for (const s of serverSockets) {
+        s.destroy();
+      }
+      await new Promise<void>((resolve) => tcpServer.close(() => resolve()));
+    }
   });
 });
