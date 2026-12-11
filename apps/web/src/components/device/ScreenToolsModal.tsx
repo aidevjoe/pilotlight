@@ -1,29 +1,40 @@
 import {
   Check,
+  CheckCircle2,
   Copy,
   Crop,
   Crosshair,
   Download,
+  Image as ImageIcon,
   MousePointerClick,
   RefreshCw,
+  Save,
   Search,
   Sparkles,
+  Trash2,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../../lib/api/client.js";
+import { type ScriptListItem, api } from "../../lib/api/client.js";
 import type {
   DeviceInspectPayload,
+  DeviceTemplateMatchPayload,
   InspectNodeItem,
-  InspectVisionIconItem,
+  ScriptAssetItem,
 } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
-import { Badge, Button, FilterChip } from "../ui/index.js";
+import { AssetThumbPreview } from "../ui/AssetThumbPreview.js";
+import { Badge, Button, FilterChip, useDialogLayer } from "../ui/index.js";
+
+export type ScreenToolsMode = "elements" | "coords" | "template";
 
 export interface ScreenToolsModalProps {
   deviceId: string;
   open: boolean;
-  initialTab?: "inspect" | "crop";
+  initialMode?: ScreenToolsMode;
+  defaultScriptId?: string;
+  onInsertCode?: (snippet: string, label?: string) => void;
+  onAssetsChanged?: (scriptId: string, assets: ScriptAssetItem[]) => void;
   onClose: () => void;
   onNotify?: (
     title: string,
@@ -38,11 +49,7 @@ interface SelectionRect {
   y2: number;
 }
 
-type InspectSubMode = "elements" | "coords";
-
-type PickedTarget =
-  | { kind: "node"; index: number; node: InspectNodeItem }
-  | { kind: "vision"; index: number; icon: InspectVisionIconItem };
+type PickedTarget = { kind: "node"; index: number; node: InspectNodeItem };
 
 type CoordPick =
   | { kind: "tap"; x: number; y: number }
@@ -80,29 +87,6 @@ export function buildMatcherSnippet(
   return `await ctx.screen.${method}({ ${fields.join(", ")} }${srcOpt});`;
 }
 
-export function buildVisionSnippet(
-  icon: InspectVisionIconItem,
-  width: number,
-  height: number,
-): string {
-  const [l, t, r, b] = icon.bounds;
-  const pad = 0.06;
-  const region =
-    width > 0 && height > 0
-      ? [
-          Number(Math.max(0, l / width - pad).toFixed(3)),
-          Number(Math.max(0, t / height - pad).toFixed(3)),
-          Number(Math.min(1, r / width + pad).toFixed(3)),
-          Number(Math.min(1, b / height + pad).toFixed(3)),
-        ]
-      : null;
-  const regionArg = region ? `, { region: [${region.join(", ")}] }` : "";
-  return `const hit = await ctx.screen.findIcon(${JSON.stringify(icon.label)}${regionArg});
-if (hit) {
-  await ctx.device.click(hit.center.x, hit.center.y);
-}`;
-}
-
 function buildSwipeArrow(x1: number, y1: number, x2: number, y2: number, size: number): string {
   const angle = Math.atan2(y2 - y1, x2 - x1);
   const spread = Math.PI / 5.5;
@@ -113,32 +97,50 @@ function buildSwipeArrow(x1: number, y1: number, x2: number, y2: number, size: n
   return `M ${p1x.toFixed(1)} ${p1y.toFixed(1)} L ${x2.toFixed(1)} ${y2.toFixed(1)} L ${p2x.toFixed(1)} ${p2y.toFixed(1)}`;
 }
 
+function formatSize(bytes: number): string {
+  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
+}
+
+function suggestAssetFilename(raw?: string): string {
+  const slug = (raw ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 28);
+  return `${slug || "template_icon"}.png`;
+}
+
 export function ScreenToolsModal({
   deviceId,
   open,
-  initialTab = "inspect",
+  initialMode = "elements",
+  defaultScriptId,
+  onInsertCode,
+  onAssetsChanged,
   onClose,
   onNotify,
 }: ScreenToolsModalProps) {
   const { t } = useI18n();
-  const [tab, setTab] = useState<"inspect" | "crop">(initialTab);
-  const [inspectMode, setInspectMode] = useState<InspectSubMode>("elements");
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  useDialogLayer(open, dialogRef, onClose);
+
+  const [mode, setMode] = useState<ScreenToolsMode>(initialMode);
   const [source, setSource] = useState<"auto" | "full" | "ocr" | "tree">("full");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<DeviceInspectPayload | null>(null);
   const [imgEl, setImgEl] = useState<HTMLImageElement | null>(null);
 
-  // Inspector state
+  // Element inspector state
   const [pickedTarget, setPickedTarget] = useState<PickedTarget | null>(null);
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const [filterText, setFilterText] = useState("");
   const [showUiLayer, setShowUiLayer] = useState(true);
   const [showOcrLayer, setShowOcrLayer] = useState(true);
-  const [showVisionLayer, setShowVisionLayer] = useState(true);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  // Raw coordinate / swipe picker state
+  // Coordinate / swipe picker state
   const [coordPick, setCoordPick] = useState<CoordPick | null>(null);
   const [coordDraft, setCoordDraft] = useState<{
     x1: number;
@@ -149,16 +151,29 @@ export function ScreenToolsModal({
   const inspectSvgRef = useRef<SVGSVGElement | null>(null);
   const coordDraggingRef = useRef(false);
 
-  // Crop state
+  // Unified template crop & asset state
   const [selection, setSelection] = useState<SelectionRect | null>(null);
   const [dragging, setDragging] = useState(false);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const stageCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [filename, setFilename] = useState("close-btn.png");
-  const [maskEnabled, setMaskEnabled] = useState(true);
+  const [assetName, setAssetName] = useState("close_ad.png");
+  const [maskEnabled, setMaskEnabled] = useState(false);
   const [maskPolarity, setMaskPolarity] = useState<"bright" | "dark">("bright");
   const [maskThreshold, setMaskThreshold] = useState(205);
+  const [threshold, setThreshold] = useState(0.85);
+  const [matchMode, setMatchMode] = useState<"auto" | "pixel" | "edge" | "mask">("auto");
+  const [useRoi, setUseRoi] = useState(false);
+  const [matchResult, setMatchResult] = useState<DeviceTemplateMatchPayload | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  // Script asset management
+  const [scripts, setScripts] = useState<ScriptListItem[]>([]);
+  const [selectedScriptId, setSelectedScriptId] = useState(defaultScriptId || "");
+  const [assets, setAssets] = useState<ScriptAssetItem[]>([]);
+  const [loadingAssets, setLoadingAssets] = useState(false);
+  const [assetNonce, setAssetNonce] = useState(0);
 
   const imgSrc = useMemo(() => {
     if (!data?.screenshotBase64 || !data.screenshotMime) return null;
@@ -182,11 +197,11 @@ export function ScreenToolsModal({
       setCoordPick(null);
       setCoordDraft(null);
       setSelection(null);
+      setMatchResult(null);
       try {
         const res = await api.inspectDevice(deviceId, {
           source: reqSource,
           includeScreenshot: true,
-          includeVision: true,
         });
         setData(res);
       } catch (err) {
@@ -198,26 +213,55 @@ export function ScreenToolsModal({
     [deviceId, source],
   );
 
+  // Capture once when modal opens; sync initialMode without re-capturing on mode switches
+  const wasOpenRef = useRef(false);
   useEffect(() => {
-    if (open) {
-      setTab(initialTab);
+    if (open && !wasOpenRef.current) {
+      wasOpenRef.current = true;
+      setMode(initialMode);
       void runCapture(source);
+    } else if (!open) {
+      wasOpenRef.current = false;
     }
-  }, [open, initialTab, runCapture, source]);
+  }, [open, initialMode, runCapture, source]);
+
+  // Load scripts list when modal opens
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    void api
+      .listScripts()
+      .then((res) => {
+        if (cancelled) return;
+        setScripts(res.items);
+        setSelectedScriptId((prev) => defaultScriptId || prev || res.items[0]?.scriptId || "");
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, defaultScriptId]);
+
+  const refreshAssets = useCallback(async (sid: string) => {
+    if (!sid) {
+      setAssets([]);
+      return;
+    }
+    setLoadingAssets(true);
+    try {
+      const res = await api.listScriptAssets(sid);
+      setAssets(res.assets);
+    } catch {
+      setAssets([]);
+    } finally {
+      setLoadingAssets(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!open) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [open, onClose]);
+    void refreshAssets(selectedScriptId);
+  }, [open, selectedScriptId, refreshAssets]);
 
   useEffect(() => {
     if (!imgSrc) {
@@ -239,7 +283,7 @@ export function ScreenToolsModal({
   }, [imgSrc]);
 
   useEffect(() => {
-    if (tab !== "crop") return;
+    if (mode !== "template") return;
     const canvas = stageCanvasRef.current;
     if (!canvas || !imgEl || naturalSize.width === 0) return;
     canvas.width = naturalSize.width;
@@ -266,7 +310,7 @@ export function ScreenToolsModal({
       ctx.lineWidth = Math.max(2, Math.round(canvas.width / 360));
       ctx.strokeRect(sx, sy, sw, sh);
     }
-  }, [tab, imgEl, naturalSize, selection]);
+  }, [mode, imgEl, naturalSize, selection]);
 
   const normalizedSelection = useMemo(() => {
     if (!selection || naturalSize.width === 0 || naturalSize.height === 0) return null;
@@ -279,7 +323,7 @@ export function ScreenToolsModal({
   }, [selection, naturalSize]);
 
   useEffect(() => {
-    if (tab !== "crop") return;
+    if (mode !== "template") return;
     const preview = previewCanvasRef.current;
     if (!preview || !imgEl || !normalizedSelection) return;
     const { x, y, w, h } = normalizedSelection;
@@ -303,7 +347,7 @@ export function ScreenToolsModal({
       }
       ctx.putImageData(imgData, 0, 0);
     }
-  }, [tab, imgEl, normalizedSelection, maskEnabled, maskPolarity, maskThreshold]);
+  }, [mode, imgEl, normalizedSelection, maskEnabled, maskPolarity, maskThreshold]);
 
   const filteredNodes = useMemo(() => {
     const nodes = data?.nodes ?? [];
@@ -320,21 +364,18 @@ export function ScreenToolsModal({
       });
   }, [data, filterText, showUiLayer, showOcrLayer]);
 
-  const filteredVisionIcons = useMemo(() => {
-    if (!showVisionLayer) return [];
-    const icons = data?.visionIcons ?? [];
-    const q = filterText.trim().toLowerCase();
-    return icons
-      .map((icon, index) => ({ icon, index }))
-      .filter(({ icon }) => {
-        if (!q) return true;
-        return icon.label.toLowerCase().includes(q) || "icon".includes(q);
-      });
-  }, [data, filterText, showVisionLayer]);
+  const normalizedAssetPath = useMemo(() => {
+    const clean = assetName.trim().replace(/^\/+/, "");
+    if (!clean) return "assets/icon.png";
+    const withExt = /\.(?:png|jpe?g|webp)$/i.test(clean) ? clean : `${clean}.png`;
+    return withExt.includes("/") ? withExt : `assets/${withExt}`;
+  }, [assetName]);
 
-  const paddedRegion = useMemo(() => {
-    if (!normalizedSelection || naturalSize.width === 0 || naturalSize.height === 0) return null;
-    const pad = 0.06;
+  const paddedRegion = useMemo<[number, number, number, number] | undefined>(() => {
+    if (!normalizedSelection || naturalSize.width === 0 || naturalSize.height === 0) {
+      return undefined;
+    }
+    const pad = 0.08;
     const rx1 = Math.max(0, normalizedSelection.x / naturalSize.width - pad);
     const ry1 = Math.max(0, normalizedSelection.y / naturalSize.height - pad);
     const rx2 = Math.min(
@@ -350,30 +391,61 @@ export function ScreenToolsModal({
       Number(ry1.toFixed(3)),
       Number(rx2.toFixed(3)),
       Number(ry2.toFixed(3)),
-    ] as const;
+    ];
   }, [normalizedSelection, naturalSize]);
 
-  const cropCodeSnippet = useMemo(() => {
-    const cleanName = (filename.trim() || "icon.png").replace(/^assets\//, "");
-    const regionLine = paddedRegion ? `  region: [${paddedRegion.join(", ")}],\n` : "";
-    const mode = maskEnabled ? "mask" : "edge";
-    const threshold = maskEnabled ? 0.82 : 0.68;
-    return `const hit = await ctx.screen.findImage("assets/${cleanName}", {
-  mode: "${mode}",
-  threshold: ${threshold},
-${regionLine}  templateBaseWidth: ${naturalSize.width || 1080},
-});
-if (hit) {
-  await ctx.device.click(hit.center.x, hit.center.y);
-}`;
-  }, [filename, maskEnabled, paddedRegion, naturalSize.width]);
+  const activeRegion = useRoi ? paddedRegion : undefined;
 
-  const copyText = (key: string, text: string, label?: string) => {
-    void navigator.clipboard?.writeText(text);
-    setCopiedKey(key);
-    onNotify?.(label ?? t("devices.tools.copiedDefault"), { tone: "success" });
-    window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1400);
-  };
+  const buildTemplateSnippet = useCallback(
+    (relPath: string, opts?: { region?: [number, number, number, number] }) => {
+      const lines: string[] = [`  threshold: ${threshold},`];
+      if (matchMode !== "auto") {
+        lines.push(`  mode: ${JSON.stringify(matchMode)},`);
+      }
+      if (opts?.region) {
+        lines.push(`  region: [${opts.region.join(", ")}],`);
+      }
+      if (naturalSize.width > 0) {
+        lines.push(`  templateBaseWidth: ${naturalSize.width},`);
+      }
+      return `const hit = await ctx.screen.findImage(${JSON.stringify(relPath)}, {\n${lines.join("\n")}\n});\nif (hit) {\n  await ctx.device.click(hit.center.x, hit.center.y);\n}`;
+    },
+    [matchMode, threshold, naturalSize.width],
+  );
+
+  const cropCodeSnippet = useMemo(
+    () => buildTemplateSnippet(normalizedAssetPath, { region: activeRegion }),
+    [buildTemplateSnippet, normalizedAssetPath, activeRegion],
+  );
+
+  const deliverCode = useCallback(
+    (key: string, text: string, opts?: { label?: string; toast?: string }) => {
+      void navigator.clipboard?.writeText(text);
+      setCopiedKey(key);
+      if (onInsertCode) {
+        onInsertCode(text, opts?.label);
+      } else {
+        onNotify?.(opts?.toast ?? t("devices.tools.copiedDefault"), { tone: "success" });
+      }
+      window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1400);
+    },
+    [onInsertCode, onNotify, t],
+  );
+
+  const handleCutTemplateFromBounds = useCallback(
+    (bounds: [number, number, number, number], rawLabel?: string) => {
+      setSelection({
+        x1: bounds[0],
+        y1: bounds[1],
+        x2: bounds[2],
+        y2: bounds[3],
+      });
+      setAssetName(suggestAssetFilename(rawLabel));
+      setMatchResult(null);
+      setMode("template");
+    },
+    [],
+  );
 
   const handleDownloadFullScreenshot = () => {
     if (!imgSrc) return;
@@ -395,13 +467,131 @@ if (hit) {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = filename.trim().endsWith(".png")
-        ? filename.trim()
-        : `${filename.trim() || "icon"}.png`;
+      const base = assetName.trim().split("/").pop() || "icon.png";
+      a.download = base.endsWith(".png") ? base : `${base}.png`;
       a.click();
       URL.revokeObjectURL(url);
       onNotify?.(t("devices.tools.savedCropToast"), { tone: "success", detail: a.download });
     }, "image/png");
+  };
+
+  const getCropDataUrl = (): string | null => {
+    const preview = previewCanvasRef.current;
+    if (!preview || !normalizedSelection) return null;
+    return preview.toDataURL("image/png");
+  };
+
+  const handleTestCrop = async () => {
+    const dataUrl = getCropDataUrl();
+    if (!dataUrl || testing) return;
+    setTesting(true);
+    try {
+      const res = await api.matchDeviceTemplate(deviceId, {
+        imageBase64: dataUrl,
+        threshold,
+        mode: matchMode,
+        region: activeRegion,
+      });
+      setMatchResult(res);
+      const topScore = res.hits[0]?.score ?? 0;
+      onNotify?.(
+        res.hits.length > 0
+          ? t("devices.template.testHit", {
+              count: res.hits.length,
+              score: (topScore * 100).toFixed(1),
+              ms: res.elapsedMs,
+            })
+          : t("devices.template.testMiss", { ms: res.elapsedMs }),
+        { tone: res.hits.length > 0 ? "success" : "info" },
+      );
+    } catch (err) {
+      onNotify?.(t("devices.template.testFailed"), {
+        tone: "danger",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleSaveAsset = async () => {
+    const dataUrl = getCropDataUrl();
+    if (!dataUrl || !selectedScriptId || saving) return;
+    setSaving(true);
+    try {
+      const res = await api.uploadScriptAsset(selectedScriptId, {
+        assetPath: normalizedAssetPath,
+        imageBase64: dataUrl,
+      });
+      setAssets(res.assets);
+      setAssetNonce((n) => n + 1);
+      onAssetsChanged?.(selectedScriptId, res.assets);
+      const snippet = buildTemplateSnippet(res.path, { region: activeRegion });
+      void navigator.clipboard?.writeText(snippet);
+      if (onInsertCode) {
+        onInsertCode(snippet, res.path);
+      } else {
+        onNotify?.(t("devices.template.savedToast", { path: res.path }), {
+          tone: "success",
+          detail: snippet,
+        });
+      }
+    } catch (err) {
+      onNotify?.(t("devices.template.saveFailed"), {
+        tone: "danger",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleTestAsset = async (assetPath: string) => {
+    if (!selectedScriptId || testing) return;
+    setTesting(true);
+    try {
+      const res = await api.matchDeviceTemplate(deviceId, {
+        scriptId: selectedScriptId,
+        assetPath,
+        threshold,
+        mode: matchMode,
+      });
+      setMatchResult(res);
+      const topScore = res.hits[0]?.score ?? 0;
+      onNotify?.(
+        res.hits.length > 0
+          ? t("devices.template.assetHit", {
+              path: assetPath,
+              count: res.hits.length,
+              score: (topScore * 100).toFixed(1),
+              ms: res.elapsedMs,
+            })
+          : t("devices.template.assetMiss", { path: assetPath, ms: res.elapsedMs }),
+        { tone: res.hits.length > 0 ? "success" : "info" },
+      );
+    } catch (err) {
+      onNotify?.(t("devices.template.assetTestFailed"), {
+        tone: "danger",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleDeleteAsset = async (assetPath: string) => {
+    if (!selectedScriptId) return;
+    try {
+      const res = await api.deleteScriptAsset(selectedScriptId, assetPath);
+      setAssets(res.assets);
+      onAssetsChanged?.(selectedScriptId, res.assets);
+      onNotify?.(t("devices.template.deletedToast", { path: assetPath }), { tone: "info" });
+    } catch (err) {
+      onNotify?.(t("devices.template.deleteFailed"), {
+        tone: "danger",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
   };
 
   const mapPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -414,7 +604,7 @@ if (hit) {
   };
 
   const mapSvgPointer = (e: React.PointerEvent<SVGSVGElement>) => {
-    const svg = inspectSvgRef.current;
+    const svg = e.currentTarget;
     if (!svg || !data) return { x: 0, y: 0 };
     const rect = svg.getBoundingClientRect();
     const rx = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
@@ -428,25 +618,31 @@ if (hit) {
 
   return (
     <dialog
+      ref={dialogRef}
       open
+      tabIndex={-1}
+      aria-modal="true"
       className="pl-screen-tools-dialog"
       aria-label={t("devices.tools.dialogAria")}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
       onKeyDown={(e) => {
-        if (e.key === "Escape") onClose();
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          onClose();
+        }
       }}
     >
       <div className="pl-screen-tools-card">
-        {/* 顶栏：双模式 Tab + 包名快捷复制 + 统一高度操作按钮 */}
+        {/* 顶栏：统一三模式切换（元素拾取 / 坐标滑动 / 模板切图与资产）+ 包名 + 采集控制 */}
         <div className="pl-screen-tools-header">
           <div className="pl-screen-tools-meta">
             <div className="pl-tabs" style={{ padding: 3 }}>
               <button
                 type="button"
                 className="pl-tab"
-                data-active={tab === "inspect"}
+                data-active={mode === "elements"}
                 style={{
                   minHeight: 28,
                   padding: "3px 10px",
@@ -455,14 +651,14 @@ if (hit) {
                   alignItems: "center",
                   gap: 5,
                 }}
-                onClick={() => setTab("inspect")}
+                onClick={() => setMode("elements")}
               >
                 <Crosshair size={13} /> {t("devices.tools.tabInspect")}
               </button>
               <button
                 type="button"
                 className="pl-tab"
-                data-active={tab === "crop"}
+                data-active={mode === "coords"}
                 style={{
                   minHeight: 28,
                   padding: "3px 10px",
@@ -471,9 +667,25 @@ if (hit) {
                   alignItems: "center",
                   gap: 5,
                 }}
-                onClick={() => setTab("crop")}
+                onClick={() => setMode("coords")}
               >
-                <Crop size={13} /> {t("devices.tools.tabCrop")}
+                <MousePointerClick size={13} /> {t("devices.tools.tabCoords")}
+              </button>
+              <button
+                type="button"
+                className="pl-tab"
+                data-active={mode === "template"}
+                style={{
+                  minHeight: 28,
+                  padding: "3px 10px",
+                  fontSize: 12.5,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 5,
+                }}
+                onClick={() => setMode("template")}
+              >
+                <Crop size={13} /> {t("devices.tools.tabTemplate")}
               </button>
             </div>
             {data && (
@@ -482,10 +694,7 @@ if (hit) {
                   width: data.width,
                   height: data.height,
                   nodes: data.nodeCount,
-                })}
-                {data.visionIcons && data.visionIcons.length > 0
-                  ? t("devices.tools.statsIcons", { count: data.visionIcons.length })
-                  : ""}{" "}
+                })}{" "}
                 · {data.latencyMs}ms
               </Badge>
             )}
@@ -496,10 +705,10 @@ if (hit) {
                 style={{ fontSize: 11.5, padding: "3px 8px", cursor: "pointer" }}
                 title={t("devices.tools.copyStartAppTitle")}
                 onClick={() =>
-                  copyText(
+                  deliverCode(
                     "pkg",
                     `await ctx.device.app.start(${JSON.stringify(data.packageName)});`,
-                    t("devices.tools.copiedStartApp"),
+                    { label: data.packageName, toast: t("devices.tools.copiedStartApp") },
                   )
                 }
               >
@@ -510,11 +719,15 @@ if (hit) {
           </div>
 
           <div className="pl-screen-tools-actions">
-            {tab === "inspect" && (
+            {mode === "elements" && (
               <select
                 className="pl-select pl-screen-tools-select"
                 value={source}
-                onChange={(e) => setSource(e.target.value as "auto" | "full" | "ocr" | "tree")}
+                onChange={(e) => {
+                  const next = e.target.value as "auto" | "full" | "ocr" | "tree";
+                  setSource(next);
+                  void runCapture(next);
+                }}
               >
                 <option value="full">{t("devices.tools.sourceFull")}</option>
                 <option value="auto">{t("devices.tools.sourceAuto")}</option>
@@ -549,31 +762,15 @@ if (hit) {
 
         {error && <div style={{ color: "var(--status-danger)", fontSize: 13 }}>{error}</div>}
 
-        {tab === "inspect" ? (
+        {mode === "elements" || mode === "coords" ? (
           <div className="pl-screen-tools-grid">
-            {/* 左侧：截图 + 可点击节点叠加框 / 坐标滑动取点画布 */}
+            {/* 左侧：原分辨率截图 + 元素叠加层 / 坐标取点层 */}
             <div className="pl-screen-tools-stage">
               <div
                 className="pl-between"
                 style={{ width: "100%", fontSize: 12, flexWrap: "wrap", gap: 6 }}
               >
-                <div className="pl-row" style={{ gap: 6 }}>
-                  <Button
-                    size="sm"
-                    variant={inspectMode === "elements" ? "primary" : "default"}
-                    onClick={() => setInspectMode("elements")}
-                  >
-                    <Crosshair size={12} /> {t("devices.tools.modeElements")}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant={inspectMode === "coords" ? "primary" : "default"}
-                    onClick={() => setInspectMode("coords")}
-                  >
-                    <MousePointerClick size={12} /> {t("devices.tools.modeCoords")}
-                  </Button>
-                </div>
-                {inspectMode === "elements" ? (
+                {mode === "elements" ? (
                   <span className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
                     <FilterChip active={showUiLayer} onClick={() => setShowUiLayer((v) => !v)}>
                       {t("devices.tools.layerUi")}
@@ -581,14 +778,6 @@ if (hit) {
                     <FilterChip active={showOcrLayer} onClick={() => setShowOcrLayer((v) => !v)}>
                       {t("devices.tools.layerOcr")}
                     </FilterChip>
-                    {(data?.visionIcons?.length ?? 0) > 0 && (
-                      <FilterChip
-                        active={showVisionLayer}
-                        onClick={() => setShowVisionLayer((v) => !v)}
-                      >
-                        {t("devices.tools.layerVision", { count: data?.visionIcons?.length ?? 0 })}
-                      </FilterChip>
-                    )}
                   </span>
                 ) : (
                   <span className="muted">{t("devices.tools.coordsHint")}</span>
@@ -614,24 +803,36 @@ if (hit) {
                       inset: 0,
                       width: "100%",
                       height: "100%",
-                      cursor: inspectMode === "coords" ? "crosshair" : "default",
-                      touchAction: inspectMode === "coords" ? "none" : undefined,
+                      cursor: mode === "coords" ? "crosshair" : "default",
+                      touchAction: mode === "coords" ? "none" : undefined,
                     }}
                     onPointerDown={(e) => {
-                      if (inspectMode !== "coords") return;
+                      if (mode !== "coords") return;
                       e.preventDefault();
+                      try {
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                      } catch {
+                        // ignore
+                      }
                       const pt = mapSvgPointer(e);
                       coordDraggingRef.current = true;
                       setCoordDraft({ x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y });
                     }}
                     onPointerMove={(e) => {
-                      if (inspectMode !== "coords" || !coordDraggingRef.current) return;
+                      if (mode !== "coords" || !coordDraggingRef.current) return;
                       const pt = mapSvgPointer(e);
                       setCoordDraft((prev) => (prev ? { ...prev, x2: pt.x, y2: pt.y } : null));
                     }}
                     onPointerUp={(e) => {
-                      if (inspectMode !== "coords" || !coordDraggingRef.current) return;
+                      if (mode !== "coords" || !coordDraggingRef.current) return;
                       coordDraggingRef.current = false;
+                      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                        try {
+                          e.currentTarget.releasePointerCapture(e.pointerId);
+                        } catch {
+                          // ignore
+                        }
+                      }
                       const pt = mapSvgPointer(e);
                       setCoordDraft((prev) => {
                         if (!prev) return null;
@@ -650,7 +851,7 @@ if (hit) {
                         return null;
                       });
                     }}
-                    onPointerLeave={() => {
+                    onPointerCancel={() => {
                       if (coordDraggingRef.current) {
                         coordDraggingRef.current = false;
                         setCoordDraft(null);
@@ -658,98 +859,52 @@ if (hit) {
                     }}
                   >
                     <title>{t("devices.tools.svgTitle")}</title>
-                    {inspectMode === "elements" && (
-                      <>
-                        {filteredNodes.map(({ node, index }) => {
-                          const [l, top, r, b] = node.bounds;
-                          const w = Math.max(2, r - l);
-                          const h = Math.max(2, b - top);
-                          const key = `node-${index}`;
-                          const isSelected =
-                            pickedTarget?.kind === "node" && pickedTarget.index === index;
-                          const isHovered = hoveredKey === key;
-                          const stroke = isSelected
-                            ? "#10b981"
-                            : node.source === "ocr"
-                              ? "#f59e0b"
-                              : "#3b82f6";
-                          return (
-                            <rect
-                              key={`${key}-${l}-${top}`}
-                              x={l}
-                              y={top}
-                              width={w}
-                              height={h}
-                              fill={
-                                isSelected
-                                  ? "rgba(16, 185, 129, 0.24)"
-                                  : isHovered
-                                    ? "rgba(59, 130, 246, 0.18)"
-                                    : "transparent"
+                    {mode === "elements" &&
+                      filteredNodes.map(({ node, index }) => {
+                        const [l, top, r, b] = node.bounds;
+                        const w = Math.max(2, r - l);
+                        const h = Math.max(2, b - top);
+                        const key = `node-${index}`;
+                        const isSelected =
+                          pickedTarget?.kind === "node" && pickedTarget.index === index;
+                        const isHovered = hoveredKey === key;
+                        const stroke = isSelected
+                          ? "#10b981"
+                          : node.source === "ocr"
+                            ? "#f59e0b"
+                            : "#3b82f6";
+                        return (
+                          <rect
+                            key={`${key}-${l}-${top}`}
+                            x={l}
+                            y={top}
+                            width={w}
+                            height={h}
+                            fill={
+                              isSelected
+                                ? "rgba(16, 185, 129, 0.24)"
+                                : isHovered
+                                  ? "rgba(59, 130, 246, 0.18)"
+                                  : "transparent"
+                            }
+                            stroke={stroke}
+                            strokeWidth={isSelected ? 5 : isHovered ? 3.5 : 2}
+                            style={{ cursor: "pointer" }}
+                            tabIndex={0}
+                            onMouseEnter={() => setHoveredKey(key)}
+                            onMouseLeave={() => setHoveredKey((cur) => (cur === key ? null : cur))}
+                            onClick={() => setPickedTarget({ kind: "node", index, node })}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                setPickedTarget({ kind: "node", index, node });
                               }
-                              stroke={stroke}
-                              strokeWidth={isSelected ? 5 : isHovered ? 3.5 : 2}
-                              style={{ cursor: "pointer" }}
-                              tabIndex={0}
-                              onMouseEnter={() => setHoveredKey(key)}
-                              onMouseLeave={() =>
-                                setHoveredKey((cur) => (cur === key ? null : cur))
-                              }
-                              onClick={() => setPickedTarget({ kind: "node", index, node })}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter" || e.key === " ") {
-                                  e.preventDefault();
-                                  setPickedTarget({ kind: "node", index, node });
-                                }
-                              }}
-                            />
-                          );
-                        })}
-                        {filteredVisionIcons.map(({ icon, index }) => {
-                          const [l, top, r, b] = icon.bounds;
-                          const w = Math.max(2, r - l);
-                          const h = Math.max(2, b - top);
-                          const key = `vision-${index}`;
-                          const isSelected =
-                            pickedTarget?.kind === "vision" && pickedTarget.index === index;
-                          const isHovered = hoveredKey === key;
-                          return (
-                            <rect
-                              key={`${key}-${l}-${top}`}
-                              x={l}
-                              y={top}
-                              width={w}
-                              height={h}
-                              fill={
-                                isSelected
-                                  ? "rgba(168, 85, 247, 0.28)"
-                                  : isHovered
-                                    ? "rgba(168, 85, 247, 0.18)"
-                                    : "rgba(168, 85, 247, 0.06)"
-                              }
-                              stroke={isSelected ? "#10b981" : "#a855f7"}
-                              strokeDasharray={isSelected ? undefined : "8 4"}
-                              strokeWidth={isSelected ? 5 : isHovered ? 3.5 : 2.2}
-                              style={{ cursor: "pointer" }}
-                              tabIndex={0}
-                              onMouseEnter={() => setHoveredKey(key)}
-                              onMouseLeave={() =>
-                                setHoveredKey((cur) => (cur === key ? null : cur))
-                              }
-                              onClick={() => setPickedTarget({ kind: "vision", index, icon })}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter" || e.key === " ") {
-                                  e.preventDefault();
-                                  setPickedTarget({ kind: "vision", index, icon });
-                                }
-                              }}
-                            />
-                          );
-                        })}
-                      </>
-                    )}
+                            }}
+                          />
+                        );
+                      })}
 
-                    {inspectMode === "coords" && (
+                    {mode === "coords" && (
                       <>
                         {coordDraft && (
                           <g>
@@ -855,19 +1010,8 @@ if (hit) {
 
             {/* 右侧：节点/图标详情或坐标滑动代码生成器 */}
             <div className="pl-screen-tools-panel">
-              {inspectMode === "coords" && data ? (
-                <div
-                  style={{
-                    padding: 14,
-                    borderRadius: 10,
-                    background: "var(--bg-elevated, #f8fafc)",
-                    border: "1px solid var(--border-subtle, #e2e8f0)",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 10,
-                    fontSize: 12.5,
-                  }}
-                >
+              {mode === "coords" && data ? (
+                <div className="pl-studio-card">
                   <div className="pl-between">
                     <strong>{t("devices.tools.coordsPanelTitle")}</strong>
                     <Badge tone="info">
@@ -903,10 +1047,10 @@ if (hit) {
                           size="sm"
                           variant="primary"
                           onClick={() =>
-                            copyText(
+                            deliverCode(
                               "coord-click",
                               `await ctx.device.click(${coordPick.x}, ${coordPick.y});`,
-                              t("devices.tools.copiedClick"),
+                              { toast: t("devices.tools.copiedClick") },
                             )
                           }
                         >
@@ -916,10 +1060,10 @@ if (hit) {
                         <Button
                           size="sm"
                           onClick={() =>
-                            copyText(
+                            deliverCode(
                               "coord-ratio",
                               `const { width, height } = await ctx.device.size();\nawait ctx.device.click(Math.round(width * ${(coordPick.x / Math.max(1, data.width)).toFixed(3)}), Math.round(height * ${(coordPick.y / Math.max(1, data.height)).toFixed(3)}));`,
-                              t("devices.tools.copiedRatioClick"),
+                              { toast: t("devices.tools.copiedRatioClick") },
                             )
                           }
                         >
@@ -955,10 +1099,10 @@ if (hit) {
                           size="sm"
                           variant="primary"
                           onClick={() =>
-                            copyText(
+                            deliverCode(
                               "coord-swipe",
                               `await ctx.device.swipe(${coordPick.x1}, ${coordPick.y1}, ${coordPick.x2}, ${coordPick.y2}, 0.4);`,
-                              t("devices.tools.copiedSwipe"),
+                              { toast: t("devices.tools.copiedSwipe") },
                             )
                           }
                         >
@@ -968,10 +1112,10 @@ if (hit) {
                         <Button
                           size="sm"
                           onClick={() =>
-                            copyText(
+                            deliverCode(
                               "coord-swipe-ratio",
                               `const { width, height } = await ctx.device.size();\nawait ctx.device.swipe(Math.round(width * ${(coordPick.x1 / Math.max(1, data.width)).toFixed(3)}), Math.round(height * ${(coordPick.y1 / Math.max(1, data.height)).toFixed(3)}), Math.round(width * ${(coordPick.x2 / Math.max(1, data.width)).toFixed(3)}), Math.round(height * ${(coordPick.y2 / Math.max(1, data.height)).toFixed(3)}), 0.4);`,
-                              t("devices.tools.copiedRatioSwipe"),
+                              { toast: t("devices.tools.copiedRatioSwipe") },
                             )
                           }
                         >
@@ -1010,158 +1154,113 @@ if (hit) {
                   </div>
 
                   {pickedTarget && data ? (
-                    pickedTarget.kind === "node" ? (
-                      <div
-                        style={{
-                          padding: 12,
-                          borderRadius: 10,
-                          background: "var(--bg-elevated, #f8fafc)",
-                          border: "1px solid var(--border-subtle, #e2e8f0)",
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 8,
-                          fontSize: 12.5,
-                        }}
-                      >
-                        <div className="pl-between">
-                          <strong>
-                            {t("devices.tools.selectedNode", { index: pickedTarget.index })}
-                          </strong>
-                          <Badge tone={pickedTarget.node.source === "ocr" ? "amber" : "info"}>
-                            {pickedTarget.node.source}
-                            {pickedTarget.node.score !== undefined
-                              ? ` · ${pickedTarget.node.score.toFixed(2)}`
-                              : ""}
-                          </Badge>
+                    <div className="pl-studio-card">
+                      <div className="pl-between">
+                        <strong>
+                          {t("devices.tools.selectedNode", { index: pickedTarget.index })}
+                        </strong>
+                        <Badge tone={pickedTarget.node.source === "ocr" ? "amber" : "info"}>
+                          {pickedTarget.node.source}
+                          {pickedTarget.node.score !== undefined
+                            ? ` · ${pickedTarget.node.score.toFixed(2)}`
+                            : ""}
+                        </Badge>
+                      </div>
+                      <div>
+                        <span className="muted">{t("devices.tools.textLabel")}</span>
+                        <span className="mono">
+                          {pickedTarget.node.text || t("devices.tools.emptyText")}
+                        </span>
+                      </div>
+                      <div className="mono" style={{ fontSize: 11.5 }}>
+                        center: ({pickedTarget.node.center.x}, {pickedTarget.node.center.y}) ·
+                        bounds: [{pickedTarget.node.bounds.join(", ")}]
+                      </div>
+                      {pickedTarget.node.resourceId && (
+                        <div className="mono" style={{ fontSize: 11.5, wordBreak: "break-all" }}>
+                          resourceId: {pickedTarget.node.resourceId}
                         </div>
-                        <div>
-                          <span className="muted">{t("devices.tools.textLabel")}</span>
-                          <span className="mono">
-                            {pickedTarget.node.text || t("devices.tools.emptyText")}
-                          </span>
+                      )}
+                      {pickedTarget.node.contentDesc && (
+                        <div className="mono" style={{ fontSize: 11.5, wordBreak: "break-all" }}>
+                          contentDesc: {pickedTarget.node.contentDesc}
                         </div>
-                        <div className="mono" style={{ fontSize: 11.5 }}>
-                          center: ({pickedTarget.node.center.x}, {pickedTarget.node.center.y}) ·
-                          bounds: [{pickedTarget.node.bounds.join(", ")}]
-                        </div>
-                        {pickedTarget.node.resourceId && (
-                          <div className="mono" style={{ fontSize: 11.5, wordBreak: "break-all" }}>
-                            resourceId: {pickedTarget.node.resourceId}
-                          </div>
-                        )}
-                        {pickedTarget.node.contentDesc && (
-                          <div className="mono" style={{ fontSize: 11.5, wordBreak: "break-all" }}>
-                            contentDesc: {pickedTarget.node.contentDesc}
-                          </div>
-                        )}
-                        <div className="pl-row" style={{ gap: 6, flexWrap: "wrap", marginTop: 4 }}>
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            onClick={() =>
-                              copyText(
+                      )}
+                      <div className="pl-row" style={{ gap: 6, flexWrap: "wrap", marginTop: 4 }}>
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={() =>
+                            deliverCode(
+                              "click",
+                              buildMatcherSnippet(
+                                pickedTarget.node,
+                                data.width,
+                                data.height,
                                 "click",
-                                buildMatcherSnippet(
-                                  pickedTarget.node,
-                                  data.width,
-                                  data.height,
-                                  "click",
-                                ),
-                              )
-                            }
-                          >
-                            {copiedKey === "click" ? <Check size={12} /> : <Copy size={12} />}{" "}
-                            {t("devices.tools.copyClick")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            onClick={() =>
-                              copyText(
+                              ),
+                              {
+                                label:
+                                  pickedTarget.node.text ||
+                                  pickedTarget.node.contentDesc ||
+                                  pickedTarget.node.resourceId,
+                              },
+                            )
+                          }
+                        >
+                          {copiedKey === "click" ? <Check size={12} /> : <Copy size={12} />}{" "}
+                          {t("devices.tools.copyClick")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            deliverCode(
+                              "find",
+                              buildMatcherSnippet(
+                                pickedTarget.node,
+                                data.width,
+                                data.height,
                                 "find",
-                                buildMatcherSnippet(
-                                  pickedTarget.node,
-                                  data.width,
-                                  data.height,
-                                  "find",
-                                ),
-                              )
-                            }
-                          >
-                            {copiedKey === "find" ? <Check size={12} /> : <Copy size={12} />}{" "}
-                            {t("devices.tools.copyFind")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            onClick={() =>
-                              copyText(
-                                "xy",
-                                `await ctx.device.click(${pickedTarget.node.center.x}, ${pickedTarget.node.center.y});`,
-                              )
-                            }
-                          >
-                            {copiedKey === "xy" ? <Check size={12} /> : <Copy size={12} />}{" "}
-                            {t("devices.tools.copyXY")}
-                          </Button>
-                        </div>
+                              ),
+                              {
+                                label:
+                                  pickedTarget.node.text ||
+                                  pickedTarget.node.contentDesc ||
+                                  pickedTarget.node.resourceId,
+                              },
+                            )
+                          }
+                        >
+                          {copiedKey === "find" ? <Check size={12} /> : <Copy size={12} />}{" "}
+                          {t("devices.tools.copyFind")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            deliverCode(
+                              "xy",
+                              `await ctx.device.click(${pickedTarget.node.center.x}, ${pickedTarget.node.center.y});`,
+                            )
+                          }
+                        >
+                          {copiedKey === "xy" ? <Check size={12} /> : <Copy size={12} />}{" "}
+                          {t("devices.tools.copyXY")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            handleCutTemplateFromBounds(
+                              pickedTarget.node.bounds,
+                              pickedTarget.node.text ||
+                                pickedTarget.node.contentDesc ||
+                                pickedTarget.node.resourceId?.split("/").pop(),
+                            )
+                          }
+                        >
+                          <Crop size={12} /> {t("devices.tools.cutTemplateFromSelection")}
+                        </Button>
                       </div>
-                    ) : (
-                      <div
-                        style={{
-                          padding: 12,
-                          borderRadius: 10,
-                          background: "var(--bg-elevated, #f8fafc)",
-                          border: "1px solid rgba(168, 85, 247, 0.4)",
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 8,
-                          fontSize: 12.5,
-                        }}
-                      >
-                        <div className="pl-between">
-                          <strong>
-                            {t("devices.tools.selectedVision", { index: pickedTarget.index })}
-                          </strong>
-                          <Badge tone="info">ONNX · {pickedTarget.icon.score.toFixed(2)}</Badge>
-                        </div>
-                        <div>
-                          <span className="muted">{t("devices.tools.categoryLabel")}</span>
-                          <span className="mono">{pickedTarget.icon.label}</span>
-                        </div>
-                        <div className="mono" style={{ fontSize: 11.5 }}>
-                          center: ({pickedTarget.icon.center.x}, {pickedTarget.icon.center.y}) ·
-                          bounds: [{pickedTarget.icon.bounds.join(", ")}]
-                        </div>
-                        <div className="pl-row" style={{ gap: 6, flexWrap: "wrap", marginTop: 4 }}>
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            onClick={() =>
-                              copyText(
-                                "vision-find",
-                                buildVisionSnippet(pickedTarget.icon, data.width, data.height),
-                                t("devices.tools.copiedFindIcon"),
-                              )
-                            }
-                          >
-                            {copiedKey === "vision-find" ? <Check size={12} /> : <Copy size={12} />}{" "}
-                            {t("devices.tools.copyFindIcon")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            onClick={() =>
-                              copyText(
-                                "vision-xy",
-                                `await ctx.device.click(${pickedTarget.icon.center.x}, ${pickedTarget.icon.center.y});`,
-                                t("devices.tools.copiedIconXY"),
-                              )
-                            }
-                          >
-                            {copiedKey === "vision-xy" ? <Check size={12} /> : <Copy size={12} />}{" "}
-                            {t("devices.tools.copyIconXY")}
-                          </Button>
-                        </div>
-                      </div>
-                    )
+                    </div>
                   ) : (
                     <div
                       className="muted"
@@ -1178,57 +1277,15 @@ if (hit) {
 
                   <div
                     style={{
-                      maxHeight: "38vh",
+                      flex: 1,
+                      minHeight: 160,
+                      maxHeight: "42vh",
                       overflow: "auto",
                       display: "flex",
                       flexDirection: "column",
                       gap: 4,
                     }}
                   >
-                    {filteredVisionIcons.map(({ icon, index }) => {
-                      const key = `vision-${index}`;
-                      const isSelected =
-                        pickedTarget?.kind === "vision" && pickedTarget.index === index;
-                      return (
-                        <button
-                          key={key}
-                          type="button"
-                          onClick={() => setPickedTarget({ kind: "vision", index, icon })}
-                          onMouseEnter={() => setHoveredKey(key)}
-                          onMouseLeave={() => setHoveredKey((cur) => (cur === key ? null : cur))}
-                          style={{
-                            textAlign: "left",
-                            padding: "6px 8px",
-                            borderRadius: 7,
-                            border: isSelected
-                              ? "1px solid #10b981"
-                              : "1px solid rgba(168, 85, 247, 0.35)",
-                            background: isSelected
-                              ? "rgba(16, 185, 129, 0.1)"
-                              : "rgba(168, 85, 247, 0.05)",
-                            cursor: "pointer",
-                            display: "flex",
-                            justifyContent: "space-between",
-                            alignItems: "center",
-                            gap: 8,
-                            fontSize: 12,
-                          }}
-                        >
-                          <span
-                            style={{
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              whiteSpace: "nowrap",
-                            }}
-                          >
-                            {t("devices.tools.iconBadge")} {icon.label} ({icon.score.toFixed(2)})
-                          </span>
-                          <span className="muted mono" style={{ fontSize: 11, flexShrink: 0 }}>
-                            ({icon.center.x},{icon.center.y})
-                          </span>
-                        </button>
-                      );
-                    })}
                     {filteredNodes.slice(0, 120).map(({ node, index }) => {
                       const key = `node-${index}`;
                       const isSelected =
@@ -1282,39 +1339,136 @@ if (hit) {
             </div>
           </div>
         ) : (
-          /* 图标切图模式（复用同一张已采集截图，零额外截屏耗时） */
+          /* 统一模板切图与脚本资产模式（与元素拾取共享同一张原分辨率定格图） */
           <div className="pl-screen-tools-grid pl-screen-tools-grid--crop">
             <div className="pl-screen-tools-stage">
-              <div className="muted" style={{ fontSize: 12, alignSelf: "flex-start" }}>
-                {t("devices.tools.cropGuide")}
+              <div
+                className="pl-between"
+                style={{ width: "100%", fontSize: 12, flexWrap: "wrap", gap: 6 }}
+              >
+                <span className="muted">{t("devices.tools.cropGuide")}</span>
+                {matchResult && (
+                  <div className="pl-row" style={{ gap: 6 }}>
+                    <Badge tone={matchResult.hits.length > 0 ? "success" : "neutral"}>
+                      {t("devices.template.matchBadge", {
+                        count: matchResult.hits.length,
+                        ms: matchResult.elapsedMs,
+                      })}
+                    </Badge>
+                    <Button size="sm" variant="ghost" onClick={() => setMatchResult(null)}>
+                      {t("devices.template.clearOverlay")}
+                    </Button>
+                  </div>
+                )}
               </div>
+
               {loading ? (
                 <div className="muted" style={{ padding: "100px 0", fontSize: 13 }}>
                   {t("devices.tools.loadingCrop")}
                 </div>
               ) : imgEl ? (
-                <canvas
-                  ref={stageCanvasRef}
-                  className="pl-screen-tools-media pl-screen-tools-media--crop"
-                  onPointerDown={(e) => {
-                    const pt = mapPointer(e);
-                    dragStartRef.current = pt;
-                    setDragging(true);
-                    setSelection({ x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y });
-                  }}
-                  onPointerMove={(e) => {
-                    if (!dragging || !dragStartRef.current) return;
-                    const pt = mapPointer(e);
-                    setSelection({
-                      x1: dragStartRef.current.x,
-                      y1: dragStartRef.current.y,
-                      x2: pt.x,
-                      y2: pt.y,
-                    });
-                  }}
-                  onPointerUp={() => setDragging(false)}
-                  onPointerLeave={() => setDragging(false)}
-                />
+                <div className="pl-screen-tools-media-wrap">
+                  <canvas
+                    ref={stageCanvasRef}
+                    className="pl-screen-tools-media pl-screen-tools-media--crop"
+                    onPointerDown={(e) => {
+                      if (e.pointerType === "mouse" && e.button !== 0) return;
+                      e.preventDefault();
+                      try {
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                      } catch {
+                        // ignore
+                      }
+                      const pt = mapPointer(e);
+                      dragStartRef.current = pt;
+                      setDragging(true);
+                      setMatchResult(null);
+                      setSelection({ x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y });
+                    }}
+                    onPointerMove={(e) => {
+                      if (!dragging || !dragStartRef.current) return;
+                      const pt = mapPointer(e);
+                      setSelection({
+                        x1: dragStartRef.current.x,
+                        y1: dragStartRef.current.y,
+                        x2: pt.x,
+                        y2: pt.y,
+                      });
+                    }}
+                    onPointerUp={(e) => {
+                      setDragging(false);
+                      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                        try {
+                          e.currentTarget.releasePointerCapture(e.pointerId);
+                        } catch {
+                          // ignore
+                        }
+                      }
+                    }}
+                    onPointerCancel={() => setDragging(false)}
+                  />
+                  {matchResult && matchResult.hits.length > 0 && (
+                    <svg
+                      className="pl-studio-match-overlay"
+                      viewBox={`0 0 ${matchResult.width} ${matchResult.height}`}
+                      aria-hidden="true"
+                    >
+                      {matchResult.hits.map((hit, idx) => {
+                        const [l, top, r, b] = hit.bounds;
+                        const w = Math.max(4, r - l);
+                        const h = Math.max(4, b - top);
+                        const unit = Math.max(1, matchResult.width / 360);
+                        const labelText = `#${idx + 1} ${(hit.score * 100).toFixed(1)}%`;
+                        const badgeH = 16 * unit;
+                        const badgeW = Math.max(54 * unit, labelText.length * 7.2 * unit);
+                        const badgeY =
+                          top > badgeH + 4 * unit ? top - badgeH - 2 * unit : b + 2 * unit;
+                        return (
+                          <g key={`${l}-${top}-${r}-${b}-${hit.score.toFixed(4)}`}>
+                            <rect
+                              x={l}
+                              y={top}
+                              width={w}
+                              height={h}
+                              fill="rgba(16, 185, 129, 0.18)"
+                              stroke="#10b981"
+                              strokeWidth={2.4 * unit}
+                              strokeDasharray={`${5 * unit} ${3 * unit}`}
+                            />
+                            <circle
+                              cx={hit.center.x}
+                              cy={hit.center.y}
+                              r={3.5 * unit}
+                              fill="#10b981"
+                              stroke="#ffffff"
+                              strokeWidth={1.2 * unit}
+                            />
+                            <rect
+                              x={l}
+                              y={badgeY}
+                              width={badgeW}
+                              height={badgeH}
+                              rx={3 * unit}
+                              fill="rgba(15, 23, 42, 0.88)"
+                              stroke="#10b981"
+                              strokeWidth={1 * unit}
+                            />
+                            <text
+                              x={l + 5 * unit}
+                              y={badgeY + badgeH * 0.72}
+                              fill="#34d399"
+                              fontSize={10 * unit}
+                              fontWeight={700}
+                              fontFamily="monospace"
+                            >
+                              {labelText}
+                            </text>
+                          </g>
+                        );
+                      })}
+                    </svg>
+                  )}
+                </div>
               ) : (
                 <div className="muted" style={{ padding: "80px 0", fontSize: 13 }}>
                   {t("devices.tools.noCropFrame")}
@@ -1322,36 +1476,100 @@ if (hit) {
               )}
             </div>
 
-            <div className="pl-screen-tools-panel" style={{ gap: 12 }}>
-              <div
-                style={{
-                  padding: 12,
-                  borderRadius: 10,
-                  background: "var(--bg-elevated, #f8fafc)",
-                  border: "1px solid var(--border-subtle, #e2e8f0)",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 10,
-                }}
-              >
+            <div className="pl-screen-tools-panel" style={{ gap: 10 }}>
+              {/* 目标脚本与匹配参数 */}
+              <div className="pl-studio-card">
+                <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
+                  <label className="pl-row" style={{ gap: 6, fontSize: 12, flex: "1 1 200px" }}>
+                    <span className="muted" style={{ flexShrink: 0 }}>
+                      {t("devices.template.targetScript")}
+                    </span>
+                    <select
+                      className="pl-select"
+                      style={{ height: 28, fontSize: 12, flex: 1, minWidth: 130 }}
+                      value={selectedScriptId}
+                      onChange={(e) => setSelectedScriptId(e.target.value)}
+                    >
+                      {scripts.length === 0 ? (
+                        <option value="">{t("devices.template.noScripts")}</option>
+                      ) : (
+                        scripts.map((s) => (
+                          <option key={s.scriptId} value={s.scriptId}>
+                            {s.name} ({s.scriptId})
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  </label>
+                  <select
+                    className="pl-select"
+                    style={{ height: 28, fontSize: 12, width: 104 }}
+                    value={matchMode}
+                    onChange={(e) =>
+                      setMatchMode(e.target.value as "auto" | "pixel" | "edge" | "mask")
+                    }
+                    title={t("devices.template.modeTitle")}
+                  >
+                    <option value="auto">{t("devices.template.modeAuto")}</option>
+                    <option value="pixel">{t("devices.template.modePixel")}</option>
+                    <option value="edge">{t("devices.template.modeEdge")}</option>
+                    <option value="mask">{t("devices.template.modeMask")}</option>
+                  </select>
+                </div>
+
+                <label className="pl-row" style={{ gap: 8, fontSize: 12 }}>
+                  <span className="muted" style={{ flexShrink: 0 }}>
+                    {t("devices.template.threshold")}
+                  </span>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={0.98}
+                    step={0.01}
+                    value={threshold}
+                    onChange={(e) => setThreshold(Number(e.target.value))}
+                    style={{ flex: 1 }}
+                  />
+                  <span className="mono tabular" style={{ width: 34, textAlign: "right" }}>
+                    {threshold.toFixed(2)}
+                  </span>
+                </label>
+              </div>
+
+              {/* 裁剪预览 + 透明遮罩 + 实测与保存 */}
+              <div className="pl-studio-card">
                 <div className="pl-between">
                   <strong style={{ fontSize: 13 }}>{t("devices.tools.cropPreviewTitle")}</strong>
-                  {normalizedSelection && (
-                    <span className="muted mono" style={{ fontSize: 11.5 }}>
-                      {normalizedSelection.w}×{normalizedSelection.h}px
-                    </span>
-                  )}
+                  <div className="pl-row" style={{ gap: 6 }}>
+                    {normalizedSelection && (
+                      <span className="muted mono tabular" style={{ fontSize: 11.5 }}>
+                        {normalizedSelection.w}×{normalizedSelection.h}px
+                      </span>
+                    )}
+                    {normalizedSelection && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setSelection(null);
+                          setMatchResult(null);
+                        }}
+                      >
+                        {t("devices.template.reselect")}
+                      </Button>
+                    )}
+                  </div>
                 </div>
                 <div
                   style={{
-                    minHeight: 110,
+                    minHeight: 96,
                     borderRadius: 8,
                     background: CHECKERBOARD_BG,
                     border: "1px dashed var(--border-subtle, #cbd5e1)",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    padding: 12,
+                    padding: 10,
                   }}
                 >
                   {normalizedSelection ? (
@@ -1359,11 +1577,11 @@ if (hit) {
                       ref={previewCanvasRef}
                       style={{
                         maxWidth: "100%",
-                        maxHeight: 140,
+                        maxHeight: 120,
                         imageRendering: "pixelated",
                         transform:
-                          normalizedSelection.w < 64 && normalizedSelection.h < 64
-                            ? "scale(1.8)"
+                          normalizedSelection.w < 56 && normalizedSelection.h < 56
+                            ? "scale(1.6)"
                             : undefined,
                       }}
                     />
@@ -1379,7 +1597,7 @@ if (hit) {
                     display: "flex",
                     alignItems: "center",
                     gap: 8,
-                    fontSize: 13,
+                    fontSize: 12.5,
                     cursor: "pointer",
                     fontWeight: 500,
                   }}
@@ -1387,14 +1605,22 @@ if (hit) {
                   <input
                     type="checkbox"
                     checked={maskEnabled}
-                    onChange={(e) => setMaskEnabled(e.target.checked)}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setMaskEnabled(next);
+                      if (next && matchMode === "auto") {
+                        setMatchMode("mask");
+                      } else if (!next && matchMode === "mask") {
+                        setMatchMode("auto");
+                      }
+                    }}
                   />
                   <Sparkles size={13} />
                   {t("devices.tools.maskToggle")}
                 </label>
 
                 {maskEnabled && (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 8, paddingLeft: 4 }}>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6, paddingLeft: 4 }}>
                     <div className="pl-row" style={{ gap: 6 }}>
                       <Button
                         size="sm"
@@ -1412,7 +1638,7 @@ if (hit) {
                       </Button>
                     </div>
                     <label
-                      style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}
+                      style={{ display: "flex", flexDirection: "column", gap: 3, fontSize: 12 }}
                     >
                       <div className="pl-between">
                         <span className="muted">{t("devices.tools.maskThreshold")}</span>
@@ -1429,53 +1655,191 @@ if (hit) {
                   </div>
                 )}
 
-                <label className="pl-field" style={{ margin: 0 }}>
-                  <span className="pl-label">{t("devices.tools.templateFilenameLabel")}</span>
+                <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
                   <input
                     className="pl-input mono"
-                    value={filename}
-                    onChange={(e) => setFilename(e.target.value)}
-                    placeholder="close-btn.png"
+                    style={{ flex: "1 1 150px", height: 28, fontSize: 12 }}
+                    value={assetName}
+                    onChange={(e) => setAssetName(e.target.value)}
+                    placeholder={t("devices.template.filenamePlaceholder")}
+                    aria-label={t("devices.template.filenameAria")}
                   />
-                </label>
+                  <label className="pl-row" style={{ gap: 4, fontSize: 12, cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={useRoi}
+                      onChange={(e) => setUseRoi(e.target.checked)}
+                    />
+                    <span>{t("devices.template.useRoi")}</span>
+                  </label>
+                </div>
 
-                <div className="pl-row" style={{ gap: 8 }}>
+                <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                  <Button
+                    size="sm"
+                    disabled={!normalizedSelection || testing}
+                    onClick={() => void handleTestCrop()}
+                  >
+                    <Search size={12} />{" "}
+                    {testing ? t("devices.template.matching") : t("devices.template.testMatch")}
+                  </Button>
                   <Button
                     size="sm"
                     variant="primary"
-                    disabled={!normalizedSelection}
-                    onClick={handleDownloadCropPng}
-                    style={{ flex: 1 }}
+                    disabled={!normalizedSelection || !selectedScriptId || saving}
+                    onClick={() => void handleSaveAsset()}
                   >
-                    <Download size={13} /> {t("devices.tools.downloadPng")}
+                    <Save size={12} />{" "}
+                    {saving
+                      ? t("devices.template.saving")
+                      : t("devices.template.saveAs", { path: normalizedAssetPath })}
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={!normalizedSelection}
+                    title={t("devices.tools.downloadPng")}
+                    onClick={handleDownloadCropPng}
+                  >
+                    <Download size={12} />
                   </Button>
                   <Button
                     size="sm"
                     disabled={!normalizedSelection}
                     onClick={() =>
-                      copyText("crop", cropCodeSnippet, t("devices.tools.copiedCropCode"))
+                      deliverCode("crop", cropCodeSnippet, {
+                        label: normalizedAssetPath,
+                        toast: t("devices.tools.copiedCropCode"),
+                      })
                     }
-                    style={{ flex: 1 }}
                   >
-                    {copiedKey === "crop" ? <Check size={13} /> : <Copy size={13} />}
+                    {copiedKey === "crop" ? <Check size={12} /> : <Copy size={12} />}
                     {copiedKey === "crop"
                       ? t("devices.tools.copied")
                       : t("devices.tools.copyMatchCode")}
                   </Button>
                 </div>
+
+                {normalizedSelection && (
+                  <pre
+                    className="pl-log-box mono"
+                    style={{ margin: 0, whiteSpace: "pre-wrap", fontSize: 11, maxHeight: 110 }}
+                  >
+                    {cropCodeSnippet}
+                  </pre>
+                )}
               </div>
 
-              <div>
-                <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
-                  {t("devices.tools.cropSnippetHeader")}
+              {/* 已有脚本图片资产列表 */}
+              {selectedScriptId && (
+                <div className="pl-studio-card">
+                  <div className="pl-between" style={{ gap: 6 }}>
+                    <strong style={{ fontSize: 12.5 }}>
+                      {t("devices.template.assetsHeader", { count: assets.length })}
+                    </strong>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={loadingAssets}
+                      onClick={() => {
+                        setAssetNonce((n) => n + 1);
+                        void refreshAssets(selectedScriptId);
+                      }}
+                    >
+                      <RefreshCw size={11} />
+                    </Button>
+                  </div>
+                  {assets.length === 0 ? (
+                    <div className="muted" style={{ fontSize: 11.5 }}>
+                      {t("devices.template.noAssets")}
+                    </div>
+                  ) : (
+                    <div className="pl-template-asset-grid pl-studio-asset-grid">
+                      {assets.map((asset) => {
+                        const isImage = /\.(?:png|jpe?g|webp)$/i.test(asset.path);
+                        const imgUrl = `${api.getScriptAssetUrl(selectedScriptId, asset.path)}&v=${assetNonce}`;
+                        return (
+                          <div key={asset.path} className="pl-template-asset-item">
+                            {isImage ? (
+                              <AssetThumbPreview
+                                className="pl-template-asset-thumb"
+                                src={imgUrl}
+                                alt={asset.path}
+                                label={asset.path}
+                                sizeText={formatSize(asset.sizeBytes)}
+                              />
+                            ) : (
+                              <div
+                                className="pl-template-asset-thumb"
+                                style={{ cursor: "default" }}
+                              >
+                                <ImageIcon size={14} className="muted" />
+                              </div>
+                            )}
+                            <div className="pl-template-asset-meta">
+                              <span className="pl-template-asset-name mono" title={asset.path}>
+                                {asset.path}
+                              </span>
+                              <span className="pl-template-asset-size muted">
+                                {formatSize(asset.sizeBytes)}
+                              </span>
+                            </div>
+                            <div className="pl-template-asset-actions">
+                              {isImage && (
+                                <button
+                                  type="button"
+                                  className="pl-console-mini-icon"
+                                  title={t("devices.template.testAssetTitle")}
+                                  aria-label={t("devices.template.testAssetAria", {
+                                    path: asset.path,
+                                  })}
+                                  disabled={testing}
+                                  onClick={() => void handleTestAsset(asset.path)}
+                                >
+                                  <CheckCircle2 size={13} />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="pl-console-mini-icon"
+                                title={t("devices.template.copyCodeTitle")}
+                                aria-label={t("devices.template.copyCodeAria", {
+                                  path: asset.path,
+                                })}
+                                onClick={() => {
+                                  const code = buildTemplateSnippet(asset.path);
+                                  deliverCode(`asset-${asset.path}`, code, {
+                                    label: asset.path,
+                                    toast: t("devices.template.copiedCodeToast", {
+                                      path: asset.path,
+                                    }),
+                                  });
+                                }}
+                              >
+                                {copiedKey === `asset-${asset.path}` ? (
+                                  <Check size={13} />
+                                ) : (
+                                  <Copy size={13} />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                className="pl-console-mini-icon"
+                                title={t("devices.template.deleteAssetTitle")}
+                                aria-label={t("devices.template.deleteAssetAria", {
+                                  path: asset.path,
+                                })}
+                                onClick={() => void handleDeleteAsset(asset.path)}
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-                <pre
-                  className="pl-log-box mono"
-                  style={{ margin: 0, whiteSpace: "pre-wrap", fontSize: 11.5, maxHeight: 180 }}
-                >
-                  {cropCodeSnippet}
-                </pre>
-              </div>
+              )}
             </div>
           </div>
         )}

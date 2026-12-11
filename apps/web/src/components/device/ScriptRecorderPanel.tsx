@@ -27,7 +27,8 @@ export interface ScriptRecorderPanelProps {
   onToggleSmartLookup: () => void;
   onRemoveStep: (id: number) => void;
   onClearSteps: () => void;
-  onClose: () => void;
+  onClose?: () => void;
+  inDrawer?: boolean;
   onScriptSaved?: (scriptId: string) => void;
   onNotify?: (
     title: string,
@@ -175,6 +176,7 @@ export function ScriptRecorderPanel({
   onRemoveStep,
   onClearSteps,
   onClose,
+  inDrawer = false,
   onScriptSaved,
   onNotify,
 }: ScriptRecorderPanelProps) {
@@ -250,7 +252,10 @@ export function ScriptRecorderPanel({
   };
 
   return (
-    <div className="pl-recorder-panel" aria-label={t("devices.recorder.panelAria")}>
+    <div
+      className={`pl-recorder-panel${inDrawer ? " pl-recorder-panel--drawer" : ""}`}
+      aria-label={t("devices.recorder.panelAria")}
+    >
       <div className="pl-recorder-head">
         <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
           <span className="pl-recorder-dot" data-active={recording ? "true" : undefined} />
@@ -284,14 +289,16 @@ export function ScriptRecorderPanel({
               ? t("devices.recorder.smartLookupOn")
               : t("devices.recorder.smartLookupOff")}
           </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            title={t("devices.recorder.closeTitle")}
-            onClick={onClose}
-          >
-            <X size={12} />
-          </Button>
+          {!inDrawer && onClose && (
+            <Button
+              size="sm"
+              variant="ghost"
+              title={t("devices.recorder.closeTitle")}
+              onClick={onClose}
+            >
+              <X size={12} />
+            </Button>
+          )}
         </div>
       </div>
 

@@ -418,11 +418,15 @@ export function Drawer({
   title,
   onClose,
   children,
+  elevated = false,
+  wide = false,
 }: {
   open: boolean;
   title: string;
   onClose: () => void;
   children: ReactNode;
+  elevated?: boolean;
+  wide?: boolean;
 }) {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -430,7 +434,11 @@ export function Drawer({
 
   if (!open) return null;
   return (
-    <div className="pl-drawer-backdrop">
+    <div
+      className={
+        elevated ? "pl-drawer-backdrop pl-drawer-backdrop--elevated" : "pl-drawer-backdrop"
+      }
+    >
       <button
         type="button"
         aria-label={t("ui.closeDrawerBackdrop")}
@@ -442,7 +450,7 @@ export function Drawer({
         open
         tabIndex={-1}
         aria-modal="true"
-        className="pl-drawer"
+        className={wide ? "pl-drawer pl-drawer--wide" : "pl-drawer"}
         aria-label={title}
         style={{ position: "relative", margin: 0, color: "inherit", outline: "none" }}
       >
@@ -524,7 +532,7 @@ export function EmptyState({
 export function Skeleton({ rows = 3 }: { rows?: number }) {
   const keys = Array.from({ length: rows }, (_, idx) => `sk-${rows}-${idx}`);
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 10, width: "100%" }}>
       {keys.map((k, idx) => (
         <div key={k} className="pl-skeleton" style={{ width: idx === rows - 1 ? "65%" : "100%" }} />
       ))}

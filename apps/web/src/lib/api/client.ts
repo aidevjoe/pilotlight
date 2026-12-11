@@ -95,6 +95,7 @@ export interface ScriptTemplateItem {
     version: string;
     description?: string;
     permissions: string[];
+    platforms?: ScriptPlatformItem[];
     timeoutMs?: number;
   };
   entrySource: string;
@@ -331,7 +332,6 @@ export const api = {
     opts?: {
       source?: "auto" | "tree" | "ocr" | "full";
       includeScreenshot?: boolean;
-      includeVision?: boolean;
     },
   ) =>
     request<DeviceInspectPayload>(`/api/devices/${encodeURIComponent(deviceId)}/inspect`, {
@@ -880,38 +880,13 @@ export const api = {
     }),
   listNotifyLogs: (limit = 100) =>
     request<{ items: NotificationDeliveryLog[] }>(`/api/notifications/logs?limit=${limit}`),
-
-  // Vision Models (Layer 2 ONNX Icon Detection)
-  listVisionModels: () =>
-    request<{
-      models: Array<{
-        id: "icon-detect" | "icon-embed";
-        name: string;
-        description: string;
-        filename: string;
-        approxSizeMb: number;
-        installed: boolean;
-        source: "runtime" | "assets" | "missing";
-        filePath?: string;
-        sizeBytes?: number;
-        downloading: boolean;
-        progress: number;
-        error?: string;
-      }>;
-      modelsDir: string;
-    }>("/api/vision/models"),
-  downloadVisionModel: (input: {
-    id: "icon-detect" | "icon-embed";
-    mirror?: "hf-mirror" | "huggingface";
-    customUrl?: string;
-    expectedSha256?: string;
-  }) =>
-    request<{ ok: boolean }>("/api/vision/models/download", {
-      method: "POST",
-      body: JSON.stringify(input),
-    }),
-  deleteVisionModel: (id: "icon-detect" | "icon-embed") =>
-    request<{ ok: boolean; deleted: boolean }>(`/api/vision/models/${encodeURIComponent(id)}`, {
+  deleteNotifyLog: (id: number) =>
+    request<{ deleted: boolean; id: number }>(
+      `/api/notifications/logs/${encodeURIComponent(String(id))}`,
+      { method: "DELETE" },
+    ),
+  clearNotifyLogs: () =>
+    request<{ ok: boolean; deleted: number }>("/api/notifications/logs", {
       method: "DELETE",
     }),
 

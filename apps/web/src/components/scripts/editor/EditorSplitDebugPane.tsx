@@ -1,9 +1,14 @@
 import type { AppConfigView } from "@pilot/contracts";
-import { useEffect, useState } from "react";
+import { CircleDot, Compass, Crop, Crosshair, ScanSearch, Terminal } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../../../lib/api/client.js";
-import type { FleetDeviceItem } from "../../../lib/api/types.js";
+import type { FleetDeviceItem, ScriptAssetItem } from "../../../lib/api/types.js";
 import { useI18n } from "../../../lib/i18n/index.js";
-import { DeviceScreenConsole } from "../../device/DeviceScreenConsole.js";
+import {
+  type ConsoleToolboxState,
+  DeviceScreenConsole,
+  type DeviceScreenConsoleHandle,
+} from "../../device/DeviceScreenConsole.js";
 
 export interface EditorSplitDebugPaneProps {
   active: boolean;
@@ -13,6 +18,7 @@ export interface EditorSplitDebugPaneProps {
   scriptId: string;
   onSelectDevice: (deviceId: string) => void;
   onInsertCode: (snippet: string, label?: string) => void;
+  onAssetsChanged?: (scriptId: string, assets: ScriptAssetItem[]) => void;
   onNotify: (
     msg: string,
     opts?: { tone?: "info" | "success" | "warn" | "danger"; detail?: string },
@@ -27,10 +33,20 @@ export function EditorSplitDebugPane({
   scriptId,
   onSelectDevice,
   onInsertCode,
+  onAssetsChanged,
   onNotify,
 }: EditorSplitDebugPaneProps) {
   const { t } = useI18n();
   const [appConfig, setAppConfig] = useState<AppConfigView | null>(null);
+  const consoleRef = useRef<DeviceScreenConsoleHandle | null>(null);
+  const [toolboxState, setToolboxState] = useState<ConsoleToolboxState>({
+    recording: false,
+    recorderOpen: false,
+    probeOpen: false,
+    xrayActive: false,
+    xrayLoading: false,
+    logcatOpen: false,
+  });
 
   useEffect(() => {
     if (!active) return;
@@ -78,8 +94,89 @@ export function EditorSplitDebugPane({
           </select>
         </div>
       </div>
+
+      {debugDevice && (
+        <div
+          className="pl-editor-debug-tools"
+          role="toolbar"
+          aria-label={t("devices.toolbox.title")}
+        >
+          <button
+            type="button"
+            className="pl-editor-debug-tool-btn"
+            title={t("devices.toolbox.inspect")}
+            onClick={() => consoleRef.current?.openTools("elements")}
+          >
+            <Crosshair size={12} />
+            <span>{t("devices.tools.tabInspect")}</span>
+          </button>
+          <button
+            type="button"
+            className="pl-editor-debug-tool-btn"
+            title={t("devices.toolbox.template")}
+            onClick={() => consoleRef.current?.openTools("template")}
+          >
+            <Crop size={12} />
+            <span>{t("devices.toolbox.template")}</span>
+          </button>
+          <button
+            type="button"
+            className="pl-editor-debug-tool-btn"
+            data-active={toolboxState.xrayActive ? "true" : undefined}
+            disabled={toolboxState.xrayLoading}
+            title={t("devices.toolbox.xray")}
+            onClick={() => consoleRef.current?.toggleXray()}
+          >
+            <ScanSearch size={12} />
+            <span>X-Ray</span>
+          </button>
+          <button
+            type="button"
+            className="pl-editor-debug-tool-btn"
+            data-active={toolboxState.recording || toolboxState.recorderOpen ? "true" : undefined}
+            title={
+              toolboxState.recording ? t("devices.toolbox.recordStop") : t("devices.toolbox.record")
+            }
+            onClick={() => consoleRef.current?.toggleRecorder()}
+          >
+            <CircleDot
+              size={12}
+              style={toolboxState.recording ? { color: "var(--status-danger)" } : undefined}
+            />
+            <span>
+              {toolboxState.recording
+                ? t("devices.toolbox.recordStop")
+                : t("devices.toolbox.record")}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="pl-editor-debug-tool-btn"
+            data-active={toolboxState.probeOpen ? "true" : undefined}
+            title={t("devices.toolbox.probe")}
+            onClick={() => consoleRef.current?.toggleProbe()}
+          >
+            <Compass size={12} />
+            <span>{t("devices.toolbox.probe")}</span>
+          </button>
+          {debugDevice.platform === "android" && (
+            <button
+              type="button"
+              className="pl-editor-debug-tool-btn"
+              data-active={toolboxState.logcatOpen ? "true" : undefined}
+              title={t("devices.toolbox.logcat")}
+              onClick={() => consoleRef.current?.toggleLogcat()}
+            >
+              <Terminal size={12} />
+              <span>Logcat</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {debugDevice ? (
         <DeviceScreenConsole
+          ref={consoleRef}
           deviceId={debugDevice.deviceId}
           platform={debugDevice.platform}
           active={active}
@@ -88,7 +185,9 @@ export function EditorSplitDebugPane({
           iosAutoUnlock={appConfig?.iosCast.autoUnlock ?? true}
           clipboardSyncEnabled={appConfig?.scrcpy.clipboardSync ?? true}
           defaultScriptId={editingExisting ? scriptId : undefined}
+          onToolboxStateChange={setToolboxState}
           onInsertCode={onInsertCode}
+          onAssetsChanged={onAssetsChanged}
           onNotify={onNotify}
         />
       ) : (

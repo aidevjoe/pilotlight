@@ -10,14 +10,20 @@ const MAX_LINES = 1200;
 
 export interface DeviceLogcatPanelProps {
   deviceId: string;
-  onClose: () => void;
+  embedded?: boolean;
+  onClose?: () => void;
   onNotify?: (
     title: string,
     opts?: { tone?: "info" | "success" | "danger"; detail?: string },
   ) => void;
 }
 
-export function DeviceLogcatPanel({ deviceId, onClose, onNotify }: DeviceLogcatPanelProps) {
+export function DeviceLogcatPanel({
+  deviceId,
+  embedded = false,
+  onClose,
+  onNotify,
+}: DeviceLogcatPanelProps) {
   const { t } = useI18n();
   const [level, setLevel] = useState<(typeof LEVELS)[number]>("I");
   const [foregroundOnly, setForegroundOnly] = useState(false);
@@ -170,11 +176,18 @@ export function DeviceLogcatPanel({ deviceId, onClose, onNotify }: DeviceLogcatP
   };
 
   return (
-    <div className="pl-logcat-panel" aria-label={t("devices.logcat.panelAria")}>
+    <div
+      className={embedded ? "pl-logcat-panel pl-logcat-panel--embedded" : "pl-logcat-panel"}
+      aria-label={t("devices.logcat.panelAria")}
+    >
       <div className="pl-between" style={{ gap: 6 }}>
         <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
-          <Terminal size={13} style={{ color: "var(--accent-primary)", flexShrink: 0 }} />
-          <strong style={{ fontSize: 12.5 }}>{t("devices.logcat.title")}</strong>
+          {!embedded && (
+            <>
+              <Terminal size={13} style={{ color: "var(--accent-primary)", flexShrink: 0 }} />
+              <strong style={{ fontSize: 12.5 }}>{t("devices.logcat.title")}</strong>
+            </>
+          )}
           <Badge
             tone={status === "connected" ? "success" : status === "error" ? "danger" : "neutral"}
             dot
@@ -224,9 +237,11 @@ export function DeviceLogcatPanel({ deviceId, onClose, onNotify }: DeviceLogcatP
           >
             <Trash2 size={11} />
           </Button>
-          <Button size="sm" variant="ghost" onClick={onClose}>
-            <X size={12} />
-          </Button>
+          {!embedded && onClose && (
+            <Button size="sm" variant="ghost" onClick={onClose}>
+              <X size={12} />
+            </Button>
+          )}
         </div>
       </div>
 

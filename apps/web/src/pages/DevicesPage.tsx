@@ -9,14 +9,7 @@ import {
   hasScriptParams,
   resolveScriptParams,
 } from "../components/scripts/ScriptParamsForm.js";
-import {
-  Button,
-  Card,
-  ConfirmDialog,
-  EmptyState,
-  PageHeader,
-  Skeleton,
-} from "../components/ui/index.js";
+import { Button, Card, ConfirmDialog, EmptyState, PageHeader } from "../components/ui/index.js";
 import { type ScriptListItem, api } from "../lib/api/client.js";
 import type { FleetDeviceItem, ScannedDeviceItem } from "../lib/api/types.js";
 import { useI18n } from "../lib/i18n/index.js";
@@ -31,7 +24,7 @@ import {
 } from "../lib/store.js";
 import { DeviceFormModal, type DeviceFormTarget } from "./devices/DeviceFormModal.js";
 import { DeviceListRail } from "./devices/DeviceListRail.js";
-import { DeviceLogsColumn } from "./devices/DeviceLogsColumn.js";
+import { DeviceLogsColumn, type DeviceLogsTab } from "./devices/DeviceLogsColumn.js";
 import { DeviceParamRunModal } from "./devices/DeviceParamRunModal.js";
 import { DeviceScanModal } from "./devices/DeviceScanModal.js";
 import { DeviceStageColumn } from "./devices/DeviceStageColumn.js";
@@ -75,6 +68,7 @@ export function DevicesPage() {
 
   const [selectedId, setSelectedId] = useState<string>("");
   const [streamPaused, setStreamPaused] = useState(false);
+  const [logsTab, setLogsTab] = useState<DeviceLogsTab>("run");
   const screenConsoleRef = useRef<DeviceScreenConsoleHandle | null>(null);
 
   const [formTarget, setFormTarget] = useState<DeviceFormTarget | null>(null);
@@ -129,6 +123,12 @@ export function DevicesPage() {
     () => devices.find((d) => d.deviceId === selectedId) ?? null,
     [devices, selectedId],
   );
+
+  useEffect(() => {
+    if (selectedDev?.platform !== "android" && logsTab === "logcat") {
+      setLogsTab("run");
+    }
+  }, [selectedDev?.platform, logsTab]);
 
   const deviceActiveRun = useMemo(() => {
     if (!selectedDev) return null;
@@ -450,9 +450,103 @@ export function DevicesPage() {
       />
 
       {devicesLoading ? (
-        <Card>
-          <Skeleton rows={4} />
-        </Card>
+        <div className="pl-split-workbench" aria-busy="true">
+          <div className="pl-workbench-rail">
+            <Card className="pl-device-list-card">
+              <div className="pl-between">
+                <div className="pl-skeleton" style={{ width: 96, height: 16 }} />
+                <div className="pl-row" style={{ gap: 6 }}>
+                  <div className="pl-skeleton" style={{ width: 54, height: 28, borderRadius: 7 }} />
+                  <div className="pl-skeleton" style={{ width: 28, height: 28, borderRadius: 7 }} />
+                </div>
+              </div>
+              <div className="pl-device-list-col">
+                {[0, 1].map((idx) => (
+                  <div key={`sk-dev-${idx}`} className="pl-skeleton-item">
+                    <div style={{ display: "flex", flexDirection: "column", gap: 7, flex: 1 }}>
+                      <div
+                        className="pl-skeleton"
+                        style={{ width: idx === 0 ? "64%" : "52%", height: 15 }}
+                      />
+                      <div
+                        className="pl-skeleton"
+                        style={{ width: idx === 0 ? "82%" : "70%", height: 12 }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Card>
+            <Card className="pl-quickrun-card">
+              <div className="pl-between">
+                <div className="pl-skeleton" style={{ width: 112, height: 16 }} />
+                <div className="pl-skeleton" style={{ width: 52, height: 22, borderRadius: 999 }} />
+              </div>
+              <div className="pl-skeleton-list">
+                {[0, 1, 2].map((idx) => (
+                  <div key={`sk-qr-${idx}`} className="pl-skeleton-item">
+                    <div style={{ display: "flex", flexDirection: "column", gap: 6, flex: 1 }}>
+                      <div
+                        className="pl-skeleton"
+                        style={{ width: `${68 - idx * 10}%`, height: 14 }}
+                      />
+                      <div className="pl-skeleton" style={{ width: "44%", height: 11 }} />
+                    </div>
+                    <div
+                      className="pl-skeleton"
+                      style={{ width: 56, height: 28, borderRadius: 7 }}
+                    />
+                  </div>
+                ))}
+              </div>
+            </Card>
+          </div>
+          <div className="pl-device-stage-col">
+            <Card>
+              <div className="pl-stage-header">
+                <div className="pl-row" style={{ gap: 8 }}>
+                  <div className="pl-skeleton" style={{ width: 120, height: 18 }} />
+                  <div
+                    className="pl-skeleton"
+                    style={{ width: 56, height: 20, borderRadius: 999 }}
+                  />
+                </div>
+                <div
+                  className="pl-skeleton"
+                  style={{ width: 132, height: 30, borderRadius: 999 }}
+                />
+              </div>
+              <div className="pl-screen-stage">
+                <div className="pl-skeleton pl-skeleton-phone-screen" />
+              </div>
+              <div
+                className="pl-skeleton"
+                style={{ width: "100%", height: 36, borderRadius: 10 }}
+              />
+            </Card>
+          </div>
+          <div className="pl-device-logs-col">
+            <Card>
+              <div className="pl-between">
+                <div className="pl-skeleton" style={{ width: 116, height: 16 }} />
+                <div className="pl-row" style={{ gap: 6 }}>
+                  <div className="pl-skeleton" style={{ width: 64, height: 28, borderRadius: 7 }} />
+                  <div className="pl-skeleton" style={{ width: 64, height: 28, borderRadius: 7 }} />
+                </div>
+              </div>
+              <div className="pl-skeleton" style={{ width: "100%", height: 34, borderRadius: 8 }} />
+              <div className="pl-skeleton-log-box">
+                {[0, 1, 2, 3, 4, 5, 6].map((idx) => (
+                  <div
+                    key={`sk-dlog-${idx}`}
+                    className="pl-skeleton"
+                    style={{ width: `${92 - (idx % 3) * 14}%`, height: 13 }}
+                  />
+                ))}
+              </div>
+            </Card>
+          </div>
+        </div>
       ) : devices.length === 0 ? (
         <Card>
           <EmptyState
@@ -521,6 +615,8 @@ export function DevicesPage() {
               hasActiveRun={Boolean(deviceActiveRun)}
               syncTargetIds={syncTargetIds}
               streamPaused={streamPaused}
+              logcatActive={logsTab === "logcat"}
+              onToggleLogcat={() => setLogsTab((prev) => (prev === "logcat" ? "run" : "logcat"))}
               screenConsoleRef={screenConsoleRef}
               onPausedChange={setStreamPaused}
               onToggleSyncTarget={toggleSyncTarget}
@@ -531,7 +627,12 @@ export function DevicesPage() {
           )}
 
           {selectedDev && (
-            <DeviceLogsColumn selectedDev={selectedDev} deviceActiveRun={deviceActiveRun} />
+            <DeviceLogsColumn
+              selectedDev={selectedDev}
+              deviceActiveRun={deviceActiveRun}
+              activeTab={logsTab}
+              onTabChange={setLogsTab}
+            />
           )}
         </div>
       )}

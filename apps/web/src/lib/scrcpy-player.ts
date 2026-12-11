@@ -148,6 +148,63 @@ type WorkerOutMessage =
   | { type: "clipboard_ack" }
   | { type: "screen_state"; state: ScrcpyScreenSummary };
 
+function parseCssPx(value: string | undefined): number {
+  const n = Number.parseFloat(value ?? "");
+  return Number.isFinite(n) ? n : 0;
+}
+
+/**
+ * 计算视频/图片内容在元素内的真实渲染矩形（视口坐标），
+ * 自动扣除 CSS border/padding 与 object-fit: contain 留黑边，避免点击坐标与叠加层偏移。
+ */
+export function computeMediaContentClientRect(
+  el: HTMLElement,
+  mediaWidth: number,
+  mediaHeight: number,
+): { left: number; top: number; width: number; height: number } {
+  const rect = el.getBoundingClientRect();
+  const style = typeof window !== "undefined" ? window.getComputedStyle(el) : null;
+  const insetLeft =
+    (el.clientLeft || parseCssPx(style?.borderLeftWidth)) + parseCssPx(style?.paddingLeft);
+  const insetRight = parseCssPx(style?.borderRightWidth) + parseCssPx(style?.paddingRight);
+  const insetTop =
+    (el.clientTop || parseCssPx(style?.borderTopWidth)) + parseCssPx(style?.paddingTop);
+  const insetBottom = parseCssPx(style?.borderBottomWidth) + parseCssPx(style?.paddingBottom);
+  const innerWidth = Math.max(0, rect.width - insetLeft - insetRight);
+  const innerHeight = Math.max(0, rect.height - insetTop - insetBottom);
+  const baseLeft = rect.left + insetLeft;
+  const baseTop = rect.top + insetTop;
+
+  if (innerWidth <= 0 || innerHeight <= 0 || mediaWidth <= 0 || mediaHeight <= 0) {
+    return { left: baseLeft, top: baseTop, width: innerWidth, height: innerHeight };
+  }
+  const fit = style?.objectFit || "contain";
+  if (fit === "fill") {
+    return { left: baseLeft, top: baseTop, width: innerWidth, height: innerHeight };
+  }
+  const mediaRatio = mediaWidth / mediaHeight;
+  const boxRatio = innerWidth / innerHeight;
+  if (Math.abs(mediaRatio - boxRatio) < 0.005) {
+    return { left: baseLeft, top: baseTop, width: innerWidth, height: innerHeight };
+  }
+  if (boxRatio > mediaRatio) {
+    const renderW = innerHeight * mediaRatio;
+    return {
+      left: baseLeft + (innerWidth - renderW) / 2,
+      top: baseTop,
+      width: renderW,
+      height: innerHeight,
+    };
+  }
+  const renderH = innerWidth / mediaRatio;
+  return {
+    left: baseLeft,
+    top: baseTop + (innerHeight - renderH) / 2,
+    width: innerWidth,
+    height: renderH,
+  };
+}
+
 export class ScrcpyWebCodecsPlayer {
   private worker?: Worker;
   private ws?: WebSocket;
@@ -498,7 +555,7 @@ export class ScrcpyWebCodecsPlayer {
   }
 
   /**
-   * 计算视频内容在 canvas 元素内的真实渲染区域，避免 object-fit: contain 留黑边时点击偏移。
+   * 计算视频内容在 canvas 元素内的真实渲染区域，自动扣除边框与 object-fit: contain 黑边。
    */
   private getContentRect(canvas: HTMLCanvasElement): {
     left: number;
@@ -506,36 +563,7 @@ export class ScrcpyWebCodecsPlayer {
     width: number;
     height: number;
   } {
-    const rect = canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0 || this.width <= 0 || this.height <= 0) {
-      return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
-    }
-    const fit =
-      typeof window !== "undefined" ? window.getComputedStyle(canvas).objectFit : "contain";
-    if (fit === "fill") {
-      return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
-    }
-    const videoRatio = this.width / this.height;
-    const boxRatio = rect.width / rect.height;
-    if (Math.abs(videoRatio - boxRatio) < 0.005) {
-      return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
-    }
-    if (boxRatio > videoRatio) {
-      const renderW = rect.height * videoRatio;
-      return {
-        left: rect.left + (rect.width - renderW) / 2,
-        top: rect.top,
-        width: renderW,
-        height: rect.height,
-      };
-    }
-    const renderH = rect.width / videoRatio;
-    return {
-      left: rect.left,
-      top: rect.top + (rect.height - renderH) / 2,
-      width: rect.width,
-      height: renderH,
-    };
+    return computeMediaContentClientRect(canvas, this.width, this.height);
   }
 
   private mapClientToDevice(

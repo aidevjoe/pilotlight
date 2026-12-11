@@ -1,6 +1,5 @@
 import type { AppConfigView } from "@pilot/contracts";
 import { useState } from "react";
-import { VisionModelsCard } from "../../components/settings/VisionModelsCard.js";
 import { Badge, Button, Card } from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
 import type { OcrTestResult } from "../../lib/api/types.js";
@@ -378,8 +377,6 @@ export function RecognitionSection({
           </div>
         ) : null}
       </Card>
-
-      <VisionModelsCard onNotify={pushToast} />
     </>
   );
 }

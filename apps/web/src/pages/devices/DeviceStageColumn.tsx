@@ -22,7 +22,7 @@ import {
   type DeviceScreenConsoleHandle,
 } from "../../components/device/DeviceScreenConsole.js";
 import { HAS_WEBCODECS } from "../../components/device/DeviceScreenPlayer.js";
-import { Badge, Button, Card } from "../../components/ui/index.js";
+import { Badge, Button, Card, Drawer } from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
 import type {
   DeviceHealthPayload,
@@ -41,8 +41,10 @@ interface DeviceStageColumnProps {
   hasActiveRun: boolean;
   syncTargetIds: string[];
   streamPaused: boolean;
+  logcatActive?: boolean;
   screenConsoleRef: RefObject<DeviceScreenConsoleHandle | null>;
   onPausedChange: (paused: boolean) => void;
+  onToggleLogcat?: () => void;
   onToggleSyncTarget: (id: string) => void;
   onClearSyncTargets: () => void;
   onOpenCastingSettings: () => void;
@@ -57,8 +59,10 @@ export function DeviceStageColumn({
   hasActiveRun,
   syncTargetIds,
   streamPaused,
+  logcatActive,
   screenConsoleRef,
   onPausedChange,
+  onToggleLogcat,
   onToggleSyncTarget,
   onClearSyncTargets,
   onOpenCastingSettings,
@@ -86,18 +90,17 @@ export function DeviceStageColumn({
     probeOpen: false,
     xrayActive: false,
     xrayLoading: false,
-    templatePickerOpen: false,
     logcatOpen: false,
   });
 
   const iosCastDisabled = selectedDev.platform === "ios" && appConfig?.iosCast?.mode === "off";
+  const effectiveLogcatOpen = Boolean(logcatActive ?? toolboxState.logcatOpen);
   const hasActiveTool =
     toolboxState.recording ||
     toolboxState.recorderOpen ||
     toolboxState.probeOpen ||
     toolboxState.xrayActive ||
-    toolboxState.templatePickerOpen ||
-    toolboxState.logcatOpen ||
+    effectiveLogcatOpen ||
     diagOpen;
 
   useEffect(() => {
@@ -274,11 +277,23 @@ export function DeviceStageColumn({
                       className="pl-toolbox-item"
                       onClick={() => {
                         setToolboxOpen(false);
-                        screenConsoleRef.current?.openTools();
+                        screenConsoleRef.current?.openTools("elements");
                       }}
                     >
                       <Crosshair size={14} />
                       <span>{t("devices.toolbox.inspect")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="pl-toolbox-item"
+                      onClick={() => {
+                        setToolboxOpen(false);
+                        screenConsoleRef.current?.openTools("template");
+                      }}
+                    >
+                      <Crop size={14} />
+                      <span>{t("devices.toolbox.template")}</span>
                     </button>
                     <button
                       type="button"
@@ -321,6 +336,7 @@ export function DeviceStageColumn({
                       <Camera size={14} />
                       <span>{t("devices.toolbox.screenshot")}</span>
                     </button>
+                    <div className="pl-toolbox-divider" aria-hidden="true" />
                     <button
                       type="button"
                       role="menuitem"
@@ -357,25 +373,6 @@ export function DeviceStageColumn({
                       type="button"
                       role="menuitem"
                       className="pl-toolbox-item"
-                      disabled={streamPaused}
-                      data-active={toolboxState.probeOpen ? "true" : undefined}
-                      onClick={() => {
-                        setToolboxOpen(false);
-                        screenConsoleRef.current?.toggleProbe();
-                      }}
-                    >
-                      <Compass size={14} />
-                      <span>{t("devices.toolbox.probe")}</span>
-                      {toolboxState.probeOpen && (
-                        <span className="pl-toolbox-item-badge">
-                          {t("devices.toolbox.activeTag")}
-                        </span>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="pl-toolbox-item"
                       disabled={streamPaused || toolboxState.xrayLoading}
                       data-active={toolboxState.xrayActive ? "true" : undefined}
                       onClick={() => {
@@ -396,15 +393,15 @@ export function DeviceStageColumn({
                       role="menuitem"
                       className="pl-toolbox-item"
                       disabled={streamPaused}
-                      data-active={toolboxState.templatePickerOpen ? "true" : undefined}
+                      data-active={toolboxState.probeOpen ? "true" : undefined}
                       onClick={() => {
                         setToolboxOpen(false);
-                        screenConsoleRef.current?.toggleTemplatePicker();
+                        screenConsoleRef.current?.toggleProbe();
                       }}
                     >
-                      <Crop size={14} />
-                      <span>{t("devices.toolbox.template")}</span>
-                      {toolboxState.templatePickerOpen && (
+                      <Compass size={14} />
+                      <span>{t("devices.toolbox.probe")}</span>
+                      {toolboxState.probeOpen && (
                         <span className="pl-toolbox-item-badge">
                           {t("devices.toolbox.activeTag")}
                         </span>
@@ -415,16 +412,19 @@ export function DeviceStageColumn({
                         type="button"
                         role="menuitem"
                         className="pl-toolbox-item"
-                        disabled={streamPaused}
-                        data-active={toolboxState.logcatOpen ? "true" : undefined}
+                        data-active={effectiveLogcatOpen ? "true" : undefined}
                         onClick={() => {
                           setToolboxOpen(false);
-                          screenConsoleRef.current?.toggleLogcat();
+                          if (onToggleLogcat) {
+                            onToggleLogcat();
+                          } else {
+                            screenConsoleRef.current?.toggleLogcat();
+                          }
                         }}
                       >
                         <Terminal size={14} />
                         <span>{t("devices.toolbox.logcat")}</span>
-                        {toolboxState.logcatOpen && (
+                        {effectiveLogcatOpen && (
                           <span className="pl-toolbox-item-badge">
                             {t("devices.toolbox.activeTag")}
                           </span>
@@ -467,134 +467,6 @@ export function DeviceStageColumn({
             </div>
           </div>
         </header>
-
-        {diagOpen && (
-          <div
-            style={{
-              padding: 10,
-              borderRadius: 8,
-              background: "var(--bg-elevated)",
-              border: "1px solid var(--border-subtle)",
-              display: "flex",
-              flexDirection: "column",
-              gap: 8,
-            }}
-          >
-            <div className="pl-between" style={{ flexWrap: "wrap", gap: 8 }}>
-              <div className="pl-row" style={{ flexWrap: "wrap" }}>
-                <span className="muted mono" style={{ fontSize: 12 }}>
-                  {selectedDev.deviceId} · {selectedDev.transportAddr}
-                </span>
-                {selectedHealth && (
-                  <>
-                    <Badge
-                      tone={
-                        selectedHealth.adbState === "online"
-                          ? "success"
-                          : selectedHealth.adbState === "unauthorized"
-                            ? "warn"
-                            : "danger"
-                      }
-                    >
-                      {t("devices.diag.connLabel")}
-                      {selectedHealth.adbState === "online"
-                        ? t("devices.diag.online")
-                        : selectedHealth.adbState === "unauthorized"
-                          ? t("devices.diag.unauthorized")
-                          : selectedHealth.adbState === "offline"
-                            ? t("devices.diag.offline")
-                            : selectedHealth.adbState}
-                    </Badge>
-                    <Badge tone={selectedHealth.ocrOk ? "success" : "danger"}>
-                      {t("devices.diag.ocrLabel")}
-                      {selectedHealth.ocrOk
-                        ? `${selectedHealth.ocrLatencyMs}ms`
-                        : t("devices.diag.offline")}
-                    </Badge>
-                  </>
-                )}
-              </div>
-              <div className="pl-row" style={{ flexWrap: "wrap" }}>
-                <Button
-                  size="sm"
-                  disabled={diagBusy !== null}
-                  onClick={() => void checkHealth(selectedDev.deviceId)}
-                >
-                  <HeartPulse size={12} />{" "}
-                  {diagBusy === "health" ? t("common.processing") : t("devices.diag.checkConn")}
-                </Button>
-                <Button
-                  size="sm"
-                  disabled={diagBusy !== null}
-                  onClick={() => void runOcrTest(selectedDev.deviceId)}
-                >
-                  <Search size={12} />{" "}
-                  {diagBusy === "ocrTest" ? t("common.processing") : t("devices.diag.testOcr")}
-                </Button>
-                {selectedDev.platform === "android" && (
-                  <>
-                    <Button
-                      size="sm"
-                      disabled={diagBusy !== null}
-                      onClick={() => {
-                        if (diagBusy) return;
-                        setDiagBusy("ensureOcr");
-                        void api
-                          .ensureDeviceOcr(selectedDev.deviceId, false)
-                          .then(() => pushToast(t("devices.diag.ocrReady"), { tone: "success" }))
-                          .catch((e) =>
-                            pushToast(t("devices.diag.ocrStartFailed"), {
-                              tone: "danger",
-                              detail: String(e),
-                            }),
-                          )
-                          .finally(() => setDiagBusy(null));
-                      }}
-                    >
-                      <Sparkles size={12} />{" "}
-                      {diagBusy === "ensureOcr"
-                        ? t("common.processing")
-                        : t("devices.diag.ensureOcr")}
-                    </Button>
-                    <Button
-                      size="sm"
-                      disabled={diagBusy !== null}
-                      onClick={() => {
-                        if (diagBusy) return;
-                        setDiagBusy("updateOcr");
-                        void api
-                          .ensureDeviceOcr(selectedDev.deviceId, true)
-                          .then((res) =>
-                            pushToast(t("devices.diag.ocrUpdated"), {
-                              tone: "success",
-                              detail: res.host,
-                            }),
-                          )
-                          .catch((e) =>
-                            pushToast(t("devices.diag.ocrRestartFailed"), {
-                              tone: "danger",
-                              detail: String(e),
-                            }),
-                          )
-                          .finally(() => setDiagBusy(null));
-                      }}
-                    >
-                      <RefreshCw size={12} />{" "}
-                      {diagBusy === "updateOcr"
-                        ? t("common.processing")
-                        : t("devices.diag.updateOcr")}
-                    </Button>
-                  </>
-                )}
-              </div>
-            </div>
-            {ocrResult && (
-              <pre className="pl-log-box" style={{ whiteSpace: "pre-wrap", margin: 0 }}>
-                {ocrResult}
-              </pre>
-            )}
-          </div>
-        )}
 
         {selectedDev.platform === "android" && !HAS_WEBCODECS && (
           <p className="muted" style={{ margin: 0, fontSize: 12 }}>
@@ -649,6 +521,8 @@ export function DeviceStageColumn({
           holdScrcpy
           hasActiveRun={hasActiveRun}
           syncTargetIds={syncTargetIds}
+          externalLogcatOpen={logcatActive}
+          onToggleExternalLogcat={onToggleLogcat}
           onStatusChange={setStreamStatus}
           onPausedChange={onPausedChange}
           onToolboxStateChange={setToolboxState}
@@ -660,6 +534,125 @@ export function DeviceStageColumn({
           onNotify={pushToast}
         />
       </Card>
+
+      <Drawer
+        open={diagOpen}
+        title={t("devices.stage.diagExpandTitle")}
+        elevated
+        onClose={() => setDiagOpen(false)}
+      >
+        <div className="pl-diag-drawer-body">
+          <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
+            <span className="muted mono" style={{ fontSize: 12 }}>
+              {selectedDev.deviceId} · {selectedDev.transportAddr}
+            </span>
+            {selectedHealth && (
+              <>
+                <Badge
+                  tone={
+                    selectedHealth.adbState === "online"
+                      ? "success"
+                      : selectedHealth.adbState === "unauthorized"
+                        ? "warn"
+                        : "danger"
+                  }
+                >
+                  {t("devices.diag.connLabel")}
+                  {selectedHealth.adbState === "online"
+                    ? t("devices.diag.online")
+                    : selectedHealth.adbState === "unauthorized"
+                      ? t("devices.diag.unauthorized")
+                      : selectedHealth.adbState === "offline"
+                        ? t("devices.diag.offline")
+                        : selectedHealth.adbState}
+                </Badge>
+                <Badge tone={selectedHealth.ocrOk ? "success" : "danger"}>
+                  {t("devices.diag.ocrLabel")}
+                  {selectedHealth.ocrOk
+                    ? `${selectedHealth.ocrLatencyMs}ms`
+                    : t("devices.diag.offline")}
+                </Badge>
+              </>
+            )}
+          </div>
+
+          <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
+            <Button
+              size="sm"
+              disabled={diagBusy !== null}
+              onClick={() => void checkHealth(selectedDev.deviceId)}
+            >
+              <HeartPulse size={12} />{" "}
+              {diagBusy === "health" ? t("common.processing") : t("devices.diag.checkConn")}
+            </Button>
+            <Button
+              size="sm"
+              disabled={diagBusy !== null}
+              onClick={() => void runOcrTest(selectedDev.deviceId)}
+            >
+              <Search size={12} />{" "}
+              {diagBusy === "ocrTest" ? t("common.processing") : t("devices.diag.testOcr")}
+            </Button>
+            {selectedDev.platform === "android" && (
+              <>
+                <Button
+                  size="sm"
+                  disabled={diagBusy !== null}
+                  onClick={() => {
+                    if (diagBusy) return;
+                    setDiagBusy("ensureOcr");
+                    void api
+                      .ensureDeviceOcr(selectedDev.deviceId, false)
+                      .then(() => pushToast(t("devices.diag.ocrReady"), { tone: "success" }))
+                      .catch((e) =>
+                        pushToast(t("devices.diag.ocrStartFailed"), {
+                          tone: "danger",
+                          detail: String(e),
+                        }),
+                      )
+                      .finally(() => setDiagBusy(null));
+                  }}
+                >
+                  <Sparkles size={12} />{" "}
+                  {diagBusy === "ensureOcr" ? t("common.processing") : t("devices.diag.ensureOcr")}
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={diagBusy !== null}
+                  onClick={() => {
+                    if (diagBusy) return;
+                    setDiagBusy("updateOcr");
+                    void api
+                      .ensureDeviceOcr(selectedDev.deviceId, true)
+                      .then((res) =>
+                        pushToast(t("devices.diag.ocrUpdated"), {
+                          tone: "success",
+                          detail: res.host,
+                        }),
+                      )
+                      .catch((e) =>
+                        pushToast(t("devices.diag.ocrRestartFailed"), {
+                          tone: "danger",
+                          detail: String(e),
+                        }),
+                      )
+                      .finally(() => setDiagBusy(null));
+                  }}
+                >
+                  <RefreshCw size={12} />{" "}
+                  {diagBusy === "updateOcr" ? t("common.processing") : t("devices.diag.updateOcr")}
+                </Button>
+              </>
+            )}
+          </div>
+
+          {ocrResult && (
+            <pre className="pl-log-box" style={{ whiteSpace: "pre-wrap", margin: 0 }}>
+              {ocrResult}
+            </pre>
+          )}
+        </div>
+      </Drawer>
     </div>
   );
 }

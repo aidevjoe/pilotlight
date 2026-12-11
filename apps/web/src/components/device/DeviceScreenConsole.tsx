@@ -5,14 +5,16 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Compass,
+  Circle,
   Copy,
+  Crop,
   Crosshair,
   Expand,
   ExternalLink,
   Hand,
   Home,
   Layers,
+  ListChecks,
   Lock,
   Maximize2,
   Minimize2,
@@ -22,6 +24,7 @@ import {
   RefreshCw,
   ScanSearch,
   ShieldAlert,
+  Square,
   Sun,
   Undo2,
   Unlock,
@@ -43,23 +46,22 @@ import { api } from "../../lib/api/client.js";
 import type {
   DeviceForegroundPayload,
   DeviceInspectPayload,
-  DeviceTemplateMatchPayload,
   IosSwiptStatePayload,
   RecordedUserGesture,
   ScrcpyScreenSummary,
+  ScriptAssetItem,
 } from "../../lib/api/types.js";
 import { type TranslateFn, useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
-import { Badge, Button, EmptyState } from "../ui/index.js";
+import { Badge, Button, Drawer, EmptyState } from "../ui/index.js";
 import { DeviceLogcatPanel } from "./DeviceLogcatPanel.js";
 import {
   DeviceScreenPlayer,
   type DeviceScreenPlayerHandle,
   HAS_WEBCODECS,
 } from "./DeviceScreenPlayer.js";
-import { ScreenToolsModal } from "./ScreenToolsModal.js";
+import { ScreenToolsModal, type ScreenToolsMode } from "./ScreenToolsModal.js";
 import { type RecordedStep, ScriptRecorderPanel } from "./ScriptRecorderPanel.js";
-import { type TemplateCropCapture, TemplatePickerPanel } from "./TemplatePickerPanel.js";
 
 export interface ConsoleToolboxState {
   recording: boolean;
@@ -67,16 +69,15 @@ export interface ConsoleToolboxState {
   probeOpen: boolean;
   xrayActive: boolean;
   xrayLoading: boolean;
-  templatePickerOpen: boolean;
   logcatOpen: boolean;
 }
 
 export interface DeviceScreenConsoleHandle {
-  openTools: () => void;
+  openTools: (mode?: ScreenToolsMode) => void;
   toggleRecorder: () => void;
+  openRecorderDrawer: () => void;
   toggleProbe: () => void;
   toggleXray: () => void;
-  toggleTemplatePicker: () => void;
   toggleLogcat: () => void;
   enterFullscreen: () => void;
   togglePause: () => void;
@@ -97,6 +98,9 @@ export interface DeviceScreenConsoleProps {
   syncTargetIds?: string[];
   stageClassName?: string;
   maxHeight?: string | number;
+  /** 若宿主页面在独立侧栏承载 Logcat（如设备控台右侧日志列），可注入外部切换回调避免重复渲染抽屉。 */
+  externalLogcatOpen?: boolean;
+  onToggleExternalLogcat?: () => void;
   onStatusChange?: (status: string) => void;
   onPausedChange?: (paused: boolean) => void;
   onToolboxStateChange?: (state: ConsoleToolboxState) => void;
@@ -108,6 +112,7 @@ export interface DeviceScreenConsoleProps {
   onScriptCreated?: (scriptId: string) => void;
   defaultScriptId?: string;
   onInsertCode?: (snippet: string, label?: string) => void;
+  onAssetsChanged?: (scriptId: string, assets: ScriptAssetItem[]) => void;
   onNotify?: (
     title: string,
     opts?: { tone?: "info" | "success" | "danger"; detail?: string },
@@ -161,8 +166,8 @@ function formatCountdown(ms: number): string {
 
 /**
  * 共享的设备实时投屏与操控台组件。
- * 同时承载「设备控台」与「实时运行监视舱」，确保两者具备一致的触控交互、
- * iOS/Android 单按钮锁屏状态切换、手操录制、人机协作接管、拖拽安装与前台探针能力。
+ * 同时承载「设备控台」「脚本编辑器分屏调试」与「实时运行监视舱」，
+ * 所有调试辅助工具均以模态弹窗、右侧抽屉或无挤压浮层呈现，确保设备投屏区域高度稳定不偏移。
  */
 const FULLSCREEN_STRETCH_STORAGE_KEY = "pilotlight.screen.fullscreenStretch";
 
@@ -189,6 +194,8 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       syncTargetIds = [],
       stageClassName,
       maxHeight,
+      externalLogcatOpen,
+      onToggleExternalLogcat,
       onStatusChange,
       onPausedChange,
       onToolboxStateChange,
@@ -199,6 +206,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       onScriptCreated,
       defaultScriptId,
       onInsertCode,
+      onAssetsChanged,
       onNotify,
     },
     ref,
@@ -243,23 +251,24 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
     const [streamError, setStreamError] = useState<string | null>(null);
     const [reconnectNonce, setReconnectNonce] = useState(0);
     const [toolsOpen, setToolsOpen] = useState(false);
+    const [toolsInitialMode, setToolsInitialMode] = useState<ScreenToolsMode>("elements");
     const [xrayData, setXrayData] = useState<DeviceInspectPayload | null>(null);
     const [xrayLoading, setXrayLoading] = useState(false);
     const [iosStreamMode, setIosStreamMode] = useState<"poll" | "realtime">(() =>
       iosCastMode === "realtime" ? "realtime" : "poll",
     );
 
-    // 功能 2：手操录制状态
-    const [recorderOpen, setRecorderOpen] = useState(false);
+    // 手操录制状态（浮层状态胶囊 + 右侧抽屉查看/保存）
+    const [recorderDrawerOpen, setRecorderDrawerOpen] = useState(false);
     const [recording, setRecording] = useState(false);
     const [smartLookup, setSmartLookup] = useState(true);
     const [recordedSteps, setRecordedSteps] = useState<RecordedStep[]>([]);
 
-    // 功能 3：人机协作接管状态
+    // 人机协作接管状态
     const [interventionBusy, setInterventionBusy] = useState(false);
     const [nowMs, setNowMs] = useState(() => Date.now());
 
-    // 功能 6：拖拽传文件 / 安装 APK + 前台探针 & DeepLink
+    // 拖拽传文件 / 安装 APK + 前台探针 & DeepLink 抽屉 + Logcat 回退抽屉
     const [draggingFile, setDraggingFile] = useState(false);
     const [uploadingFileName, setUploadingFileName] = useState<string | null>(null);
     const [probeOpen, setProbeOpen] = useState(false);
@@ -267,10 +276,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
     const [foregroundInfo, setForegroundInfo] = useState<DeviceForegroundPayload | null>(null);
     const [deepLinkUrl, setDeepLinkUrl] = useState("");
     const [openingUrl, setOpeningUrl] = useState(false);
-    const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
-    const [cropCapture, setCropCapture] = useState<TemplateCropCapture | null>(null);
-    const [templateMatchResult, setTemplateMatchResult] =
-      useState<DeviceTemplateMatchPayload | null>(null);
     const [logcatOpen, setLogcatOpen] = useState(false);
 
     const onStatusChangeRef = useRef(onStatusChange);
@@ -347,11 +352,9 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       setXrayData(null);
       setForegroundInfo(null);
       setProbeOpen(false);
-      setTemplatePickerOpen(false);
-      setCropCapture(null);
-      setTemplateMatchResult(null);
       setLogcatOpen(false);
       setRecording(false);
+      setRecorderDrawerOpen(false);
       setRecordedSteps([]);
       lastRecordedTsRef.current = 0;
       recordInspectCacheRef.current = null;
@@ -383,7 +386,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
         const res = await api.inspectDevice(deviceId, {
           source: "full",
           includeScreenshot: false,
-          includeVision: true,
         });
         setXrayData(res);
       } catch (err) {
@@ -407,16 +409,19 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
     const handleXrayPick = useCallback(
       (info: { label: string; snippet: string }) => {
         void navigator.clipboard?.writeText(info.snippet);
-        onInsertCode?.(info.snippet, info.label);
-        onNotify?.(t("devices.console.xrayCopied", { label: info.label }), {
-          tone: "success",
-          detail: info.snippet,
-        });
+        if (onInsertCode) {
+          onInsertCode(info.snippet, info.label);
+        } else {
+          onNotify?.(t("devices.console.xrayCopied", { label: info.label }), {
+            tone: "success",
+            detail: info.snippet,
+          });
+        }
       },
       [onInsertCode, onNotify, t],
     );
 
-    // 统一处理用户在投屏画面的真实操作：驱动手操录制（功能 2）与一控多群控广播（功能 4）
+    // 统一处理用户在投屏画面的真实操作：驱动手操录制与一控多群控广播
     const activeSyncTargets = useMemo(
       () => syncTargetIds.filter((id) => id && id !== deviceId),
       [syncTargetIds, deviceId],
@@ -435,7 +440,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
         });
     }, [deviceId]);
 
-    // 开启录制 + 语义反查时，预先缓存当前画面控件树，确保点击时反查的是「点击前」的界面
     useEffect(() => {
       if (!recording || !smartLookup || !deviceId) {
         if (recordInspectTimerRef.current !== null) {
@@ -483,7 +487,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       (gesture: RecordedUserGesture) => {
         onUserGesture?.(gesture);
 
-        // 功能 4：一控多归一化手势同步广播
+        // 一控多归一化手势同步广播
         if (activeSyncTargets.length > 0) {
           const { ts: _ts, ...payloadGesture } = gesture;
           void api
@@ -496,7 +500,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
             });
         }
 
-        // 功能 2：手操录制
+        // 手操录制
         if (recording) {
           const now = gesture.ts || Date.now();
           const prevTs = lastRecordedTsRef.current;
@@ -566,7 +570,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
             }
           }
 
-          // 每次操作后等待界面动画稳定，再刷新预缓存以供下一次点击使用
           if (smartLookup) {
             if (recordInspectTimerRef.current !== null) {
               window.clearTimeout(recordInspectTimerRef.current);
@@ -590,9 +593,9 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
     );
 
     const handleToggleRecorder = useCallback(() => {
-      if (!recorderOpen) {
-        setRecorderOpen(true);
+      if (!recording) {
         setRecording(true);
+        setRecorderDrawerOpen(false);
         setInteractiveEnabled(true);
         setXrayData(null);
         lastRecordedTsRef.current = 0;
@@ -600,15 +603,14 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
           tone: "info",
           detail: t("devices.console.recStartedDetail"),
         });
-      } else if (recording) {
-        setRecording(false);
-        onNotify?.(t("devices.console.recStopped"), { tone: "info" });
       } else {
-        setRecorderOpen(false);
+        setRecording(false);
+        setRecorderDrawerOpen(true);
+        onNotify?.(t("devices.console.recStopped"), { tone: "info" });
       }
-    }, [recorderOpen, recording, onNotify, t]);
+    }, [recording, onNotify, t]);
 
-    // 功能 6：前台页面探针与 DeepLink 启动
+    // 前台页面探针与 DeepLink 启动
     const fetchForeground = useCallback(async () => {
       if (!deviceId) return;
       setProbeLoading(true);
@@ -635,6 +637,14 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       });
     }, [fetchForeground]);
 
+    const handleToggleLogcat = useCallback(() => {
+      if (onToggleExternalLogcat) {
+        onToggleExternalLogcat();
+        return;
+      }
+      setLogcatOpen((v) => !v);
+    }, [onToggleExternalLogcat]);
+
     const handleOpenDeepLink = useCallback(async () => {
       const target = deepLinkUrl.trim();
       if (!target || openingUrl) return;
@@ -655,7 +665,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       }
     }, [deepLinkUrl, deviceId, foregroundInfo?.packageName, onNotify, openingUrl, t]);
 
-    // 功能 6：拖拽直装 APK / 推送文件
+    // 拖拽直装 APK / 推送文件
     const handleDragEnter = useCallback(
       (e: DragEvent<HTMLDivElement>) => {
         if (platform !== "android" || !e.dataTransfer?.types.includes("Files")) return;
@@ -1048,49 +1058,54 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       });
     }, [clampAnchoredPos]);
 
+    const effectiveLogcatOpen = onToggleExternalLogcat ? Boolean(externalLogcatOpen) : logcatOpen;
+
     useEffect(() => {
       onToolboxStateChange?.({
         recording,
-        recorderOpen,
+        recorderOpen: recorderDrawerOpen,
         probeOpen,
         xrayActive: Boolean(xrayData),
         xrayLoading,
-        templatePickerOpen,
-        logcatOpen,
+        logcatOpen: effectiveLogcatOpen,
       });
     }, [
       onToolboxStateChange,
       recording,
-      recorderOpen,
+      recorderDrawerOpen,
       probeOpen,
       xrayData,
       xrayLoading,
-      templatePickerOpen,
-      logcatOpen,
+      effectiveLogcatOpen,
     ]);
+
+    const openToolsWithMode = useCallback((initial: ScreenToolsMode = "elements") => {
+      setToolsInitialMode(initial);
+      setToolsOpen(true);
+    }, []);
 
     useImperativeHandle(
       ref,
       () => ({
-        openTools: () => setToolsOpen(true),
+        openTools: openToolsWithMode,
         toggleRecorder: () => handleToggleRecorder(),
+        openRecorderDrawer: () => setRecorderDrawerOpen(true),
         toggleProbe: () => handleToggleProbe(),
         toggleXray: () => handleToggleXray(),
-        toggleTemplatePicker: () => {
-          setTemplatePickerOpen((v) => {
-            const next = !v;
-            if (next) setXrayData(null);
-            else setTemplateMatchResult(null);
-            return next;
-          });
-        },
-        toggleLogcat: () => setLogcatOpen((v) => !v),
+        toggleLogcat: () => handleToggleLogcat(),
         enterFullscreen: () => {
           void enterFullscreen();
         },
         togglePause: () => setPaused((v) => !v),
       }),
-      [enterFullscreen, handleToggleRecorder, handleToggleProbe, handleToggleXray],
+      [
+        openToolsWithMode,
+        enterFullscreen,
+        handleToggleRecorder,
+        handleToggleProbe,
+        handleToggleXray,
+        handleToggleLogcat,
+      ],
     );
 
     if (iosCastDisabled) {
@@ -1125,7 +1140,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
         onDragLeave={handleDragLeave}
         onDrop={(e) => void handleDrop(e)}
       >
-        {/* 功能 3：人机协作接管顶部横幅 */}
+        {/* 人机协作接管顶部横幅 */}
         {deviceIntervention && (
           <div className="pl-human-banner" role="alert" aria-live="assertive">
             <div className="pl-human-banner-head">
@@ -1166,7 +1181,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
           </div>
         )}
 
-        {/* 功能 4：一控多群控激活提示条 */}
+        {/* 一控多群控激活提示条 */}
         {activeSyncTargets.length > 0 && !fullscreen && (
           <div className="pl-sync-active-pill">
             <Radio size={12} />
@@ -1185,7 +1200,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
               deviceId={deviceId}
               platform={platform}
               active={active}
-              interactive={interactiveEnabled && !xrayData && !templatePickerOpen}
+              interactive={interactiveEnabled && !xrayData}
               holdScrcpy={holdScrcpy}
               clipboardSync={clipboardSyncEnabled}
               iosStreamMode={iosStreamMode}
@@ -1193,12 +1208,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
               stageClassName={stageClassName}
               maxHeight={fullscreen ? undefined : maxHeight}
               inspectOverlay={xrayData}
-              cropMode={templatePickerOpen && !fullscreen}
-              onCropCapture={(cap) => {
-                setCropCapture(cap);
-                setTemplateMatchResult(null);
-              }}
-              templateMatchOverlay={templateMatchResult}
               onInspectPick={handleXrayPick}
               onUserGesture={handleUserGesture}
               onStatusChange={handleStreamStatus}
@@ -1219,7 +1228,98 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
             />
           )}
 
-          {/* 功能 6：拖拽直装 APK / 传文件浮层 */}
+          {/* 实时透视悬浮胶囊（覆盖在画面顶部边缘，不挤压设备 UI 高度） */}
+          {!paused && !fullscreen && (xrayData || xrayLoading) && (
+            <output className="pl-stage-float-pill pl-xray-float-pill" aria-live="polite">
+              <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
+                <ScanSearch size={13} style={{ color: "var(--accent-primary)", flexShrink: 0 }} />
+                {xrayLoading ? (
+                  <span>{t("devices.console.xrayLoading")}</span>
+                ) : (
+                  <span
+                    style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                  >
+                    <strong>{t("devices.console.xrayTitle")}</strong>
+                    <span className="muted" style={{ marginLeft: 5 }}>
+                      {t("devices.console.xrayStats", { nodes: xrayData?.nodes.length ?? 0 })}
+                    </span>
+                  </span>
+                )}
+              </div>
+              <div className="pl-row" style={{ gap: 2, flexShrink: 0 }}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={xrayLoading}
+                  title={t("devices.console.refresh")}
+                  onClick={() => void refreshXray()}
+                >
+                  <RefreshCw size={11} />
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  title={t("devices.console.close")}
+                  onClick={() => setXrayData(null)}
+                >
+                  <X size={12} />
+                </Button>
+              </div>
+            </output>
+          )}
+
+          {/* 手操录制悬浮胶囊（覆盖在画面底部边缘，不挤压画面，点击「查看步骤」展开抽屉保存） */}
+          {!paused && !fullscreen && (recording || recordedSteps.length > 0) && (
+            <output className="pl-stage-float-pill pl-recorder-float-pill">
+              <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
+                <span className="pl-recorder-dot" data-active={recording ? "true" : undefined} />
+                <span style={{ fontWeight: 600, whiteSpace: "nowrap" }}>
+                  {recording
+                    ? t("devices.recorder.titleRecording")
+                    : t("devices.recorder.titleIdle")}
+                </span>
+                <Badge tone={recording ? "danger" : "neutral"}>
+                  {t("devices.recorder.stepCount", { count: recordedSteps.length })}
+                </Badge>
+              </div>
+              <div className="pl-row" style={{ gap: 4, flexShrink: 0 }}>
+                <Button
+                  size="sm"
+                  variant={recording ? "danger" : "primary"}
+                  onClick={handleToggleRecorder}
+                >
+                  {recording ? (
+                    <>
+                      <Square size={10} /> {t("devices.recorder.stopBtn")}
+                    </>
+                  ) : (
+                    <>
+                      <Circle size={10} /> {t("devices.recorder.resumeBtn")}
+                    </>
+                  )}
+                </Button>
+                <Button size="sm" onClick={() => setRecorderDrawerOpen(true)}>
+                  <ListChecks size={11} /> {t("devices.recorder.viewStepsBtn")}
+                </Button>
+                {!recording && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    title={t("devices.recorder.closeTitle")}
+                    onClick={() => {
+                      setRecorderDrawerOpen(false);
+                      setRecordedSteps([]);
+                      lastRecordedTsRef.current = 0;
+                    }}
+                  >
+                    <X size={12} />
+                  </Button>
+                )}
+              </div>
+            </output>
+          )}
+
+          {/* 拖拽直装 APK / 传文件浮层 */}
           {(draggingFile || uploadingFileName) && platform === "android" && (
             <div className="pl-drop-overlay" aria-live="polite">
               <Upload size={26} />
@@ -1236,40 +1336,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
             </div>
           )}
         </div>
-
-        {!paused && !fullscreen && (xrayData || xrayLoading) && (
-          <output className="pl-xray-hud" aria-live="polite">
-            <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
-              <ScanSearch size={13} style={{ color: "var(--accent-primary)", flexShrink: 0 }} />
-              {xrayLoading ? (
-                <span>{t("devices.console.xrayLoading")}</span>
-              ) : (
-                <span
-                  style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-                >
-                  <strong>{t("devices.console.xrayTitle")}</strong>
-                  <span className="muted" style={{ marginLeft: 6 }}>
-                    {t("devices.console.xrayStats", { nodes: xrayData?.nodes.length ?? 0 })}
-                    {xrayData?.visionIcons?.length
-                      ? t("devices.console.xrayVisionCount", {
-                          count: xrayData.visionIcons.length,
-                        })
-                      : ""}
-                    {t("devices.console.xrayTip")}
-                  </span>
-                </span>
-              )}
-            </div>
-            <div className="pl-row" style={{ gap: 4, flexShrink: 0 }}>
-              <Button size="sm" disabled={xrayLoading} onClick={() => void refreshXray()}>
-                <RefreshCw size={11} /> {t("devices.console.refresh")}
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => setXrayData(null)}>
-                <X size={12} /> {t("devices.console.close")}
-              </Button>
-            </div>
-          </output>
-        )}
 
         {fullscreen && (
           <div
@@ -1598,9 +1664,19 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                     className="pl-console-mini-icon"
                     title={t("devices.console.toolsTitle")}
                     aria-label={t("devices.console.toolsAria")}
-                    onClick={() => setToolsOpen(true)}
+                    onClick={() => openToolsWithMode("elements")}
                   >
                     <Crosshair size={13} />
+                  </button>
+
+                  <button
+                    type="button"
+                    className="pl-console-mini-icon"
+                    title={t("devices.console.templateTitle")}
+                    aria-label={t("devices.console.templateAria")}
+                    onClick={() => openToolsWithMode("template")}
+                  >
+                    <Crop size={13} />
                   </button>
                   {!paused && (
                     <button
@@ -1619,62 +1695,44 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
           </div>
         </div>
 
-        {/* 可视化框选截图标找图 & 脚本图片资产面板 */}
-        {templatePickerOpen && !fullscreen && (
-          <TemplatePickerPanel
-            deviceId={deviceId}
-            defaultScriptId={defaultScriptId}
-            cropCapture={cropCapture}
-            matchResult={templateMatchResult}
-            onMatchResult={setTemplateMatchResult}
-            onClearCrop={() => {
-              setCropCapture(null);
-              setTemplateMatchResult(null);
-            }}
-            onClose={() => {
-              setTemplatePickerOpen(false);
-              setTemplateMatchResult(null);
-            }}
-            onInsertCode={onInsertCode}
-            onNotify={onNotify}
-          />
-        )}
-
-        {/* Android 实时 Logcat 过滤面板 */}
-        {logcatOpen && platform === "android" && !fullscreen && (
-          <DeviceLogcatPanel
-            deviceId={deviceId}
+        {/* Android 实时 Logcat 抽屉（仅在宿主未接管 Logcat 侧栏时启用，如编辑器分屏调试） */}
+        {!onToggleExternalLogcat && (
+          <Drawer
+            open={logcatOpen && platform === "android" && !fullscreen}
+            title={t("devices.logcat.title")}
+            elevated
+            wide
             onClose={() => setLogcatOpen(false)}
-            onNotify={onNotify}
-          />
+          >
+            <DeviceLogcatPanel deviceId={deviceId} embedded onNotify={onNotify} />
+          </Drawer>
         )}
 
-        {/* 功能 6：前台页面探针 & DeepLink 启动面板 */}
-        {probeOpen && !fullscreen && (
-          <div className="pl-probe-panel" aria-label={t("devices.console.probeAria")}>
-            <div className="pl-between" style={{ gap: 6 }}>
-              <div className="pl-row" style={{ gap: 6 }}>
-                <Compass size={13} style={{ color: "var(--accent-primary)" }} />
-                <strong style={{ fontSize: 12.5 }}>{t("devices.console.probeHeading")}</strong>
-              </div>
-              <div className="pl-row" style={{ gap: 4 }}>
-                <Button size="sm" disabled={probeLoading} onClick={() => void fetchForeground()}>
-                  <RefreshCw size={11} /> {t("devices.console.refresh")}
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => setProbeOpen(false)}>
-                  <X size={12} />
-                </Button>
-              </div>
+        {/* 前台页面探针 & DeepLink 启动抽屉 */}
+        <Drawer
+          open={probeOpen && !fullscreen}
+          title={t("devices.console.probeHeading")}
+          elevated
+          onClose={() => setProbeOpen(false)}
+        >
+          <div className="pl-probe-drawer-body" aria-label={t("devices.console.probeAria")}>
+            <div className="pl-between" style={{ gap: 8 }}>
+              <span className="muted" style={{ fontSize: 12 }}>
+                {deviceId}
+              </span>
+              <Button size="sm" disabled={probeLoading} onClick={() => void fetchForeground()}>
+                <RefreshCw size={12} /> {t("devices.console.refresh")}
+              </Button>
             </div>
 
             {probeLoading && !foregroundInfo ? (
-              <div className="muted" style={{ fontSize: 12 }}>
+              <div className="muted" style={{ fontSize: 12.5 }}>
                 {t("devices.console.probeLoading")}
               </div>
             ) : foregroundInfo ? (
               <div className="pl-probe-fields">
                 <div className="pl-probe-row">
-                  <span className="muted" style={{ fontSize: 11.5, width: 64, flexShrink: 0 }}>
+                  <span className="muted" style={{ fontSize: 12, width: 64, flexShrink: 0 }}>
                     {t("devices.console.probePackage")}
                   </span>
                   <code className="mono pl-probe-val">
@@ -1693,13 +1751,13 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                         });
                       }}
                     >
-                      <Copy size={11} />
+                      <Copy size={12} />
                     </Button>
                   )}
                 </div>
                 {foregroundInfo.activity && (
                   <div className="pl-probe-row">
-                    <span className="muted" style={{ fontSize: 11.5, width: 64, flexShrink: 0 }}>
+                    <span className="muted" style={{ fontSize: 12, width: 64, flexShrink: 0 }}>
                       Activity
                     </span>
                     <code className="mono pl-probe-val">{foregroundInfo.activity}</code>
@@ -1716,62 +1774,76 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                         });
                       }}
                     >
-                      <Copy size={11} />
+                      <Copy size={12} />
                     </Button>
                   </div>
                 )}
                 {foregroundInfo.packageName && (
-                  <div className="pl-row" style={{ gap: 6, marginTop: 2 }}>
+                  <div className="pl-row" style={{ gap: 6, marginTop: 4 }}>
                     <Button
                       size="sm"
                       onClick={() => {
                         const code = `await ctx.device.app.start(${JSON.stringify(foregroundInfo.packageName)});`;
                         void navigator.clipboard?.writeText(code);
-                        onNotify?.(t("devices.console.copiedStartAppToast"), {
-                          tone: "success",
-                          detail: code,
-                        });
+                        if (onInsertCode) {
+                          onInsertCode(code, foregroundInfo.packageName);
+                        } else {
+                          onNotify?.(t("devices.console.copiedStartAppToast"), {
+                            tone: "success",
+                            detail: code,
+                          });
+                        }
                       }}
                     >
-                      <Copy size={11} /> {t("devices.console.copyStartAppBtn")}
+                      <Copy size={12} /> {t("devices.console.copyStartAppBtn")}
                     </Button>
                   </div>
                 )}
               </div>
             ) : null}
 
-            <div className="pl-row" style={{ gap: 6 }}>
-              <input
-                className="pl-input mono"
-                style={{ flex: 1, height: 28, fontSize: 12 }}
-                value={deepLinkUrl}
-                onChange={(e) => setDeepLinkUrl(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void handleOpenDeepLink();
-                }}
-                placeholder={t("devices.console.deepLinkPlaceholder")}
-                aria-label={t("devices.console.deepLinkAria")}
-              />
-              <Button
-                size="sm"
-                variant="primary"
-                disabled={openingUrl || !deepLinkUrl.trim()}
-                onClick={() => void handleOpenDeepLink()}
-              >
-                <ExternalLink size={12} /> {t("devices.console.openUrlBtn")}
-              </Button>
+            <div className="pl-probe-deeplink">
+              <div style={{ fontSize: 12.5, fontWeight: 600 }}>DeepLink / URL</div>
+              <div className="pl-row" style={{ gap: 6 }}>
+                <input
+                  className="pl-input mono"
+                  style={{ flex: 1, height: 32, fontSize: 12 }}
+                  value={deepLinkUrl}
+                  onChange={(e) => setDeepLinkUrl(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void handleOpenDeepLink();
+                  }}
+                  placeholder={t("devices.console.deepLinkPlaceholder")}
+                  aria-label={t("devices.console.deepLinkAria")}
+                />
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={openingUrl || !deepLinkUrl.trim()}
+                  onClick={() => void handleOpenDeepLink()}
+                >
+                  <ExternalLink size={12} /> {t("devices.console.openUrlBtn")}
+                </Button>
+              </div>
             </div>
           </div>
-        )}
+        </Drawer>
 
-        {/* 功能 2：手操录制面板 */}
-        {(recorderOpen || recordedSteps.length > 0) && !fullscreen && (
+        {/* 手操录制步骤查看 / 代码预览 / 保存抽屉 */}
+        <Drawer
+          open={recorderDrawerOpen && !fullscreen}
+          title={t("devices.recorder.panelAria")}
+          elevated
+          wide
+          onClose={() => setRecorderDrawerOpen(false)}
+        >
           <ScriptRecorderPanel
             deviceId={deviceId}
             platform={platform}
             recording={recording}
             smartLookup={smartLookup}
             steps={recordedSteps}
+            inDrawer
             onToggleRecording={() => {
               setRecording((v) => {
                 const next = !v;
@@ -1779,6 +1851,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                 if (next) {
                   setInteractiveEnabled(true);
                   setXrayData(null);
+                  setRecorderDrawerOpen(false);
                 }
                 return next;
               });
@@ -1789,22 +1862,23 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
               setRecordedSteps([]);
               lastRecordedTsRef.current = 0;
             }}
-            onClose={() => {
-              setRecording(false);
-              setRecorderOpen(false);
-              setRecordedSteps([]);
-            }}
             onScriptSaved={(scriptId) => {
               setRecording(false);
+              setRecorderDrawerOpen(false);
               onScriptCreated?.(scriptId);
             }}
             onNotify={onNotify}
           />
-        )}
+        </Drawer>
 
+        {/* 统一画面工作室弹窗：元素拾取 / 坐标滑动 / 模板切图与资产 */}
         <ScreenToolsModal
           deviceId={deviceId}
           open={toolsOpen}
+          initialMode={toolsInitialMode}
+          defaultScriptId={defaultScriptId}
+          onInsertCode={onInsertCode}
+          onAssetsChanged={onAssetsChanged}
           onClose={() => setToolsOpen(false)}
           onNotify={onNotify}
         />

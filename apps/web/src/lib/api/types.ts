@@ -236,13 +236,6 @@ export interface InspectNodeItem {
   clickable?: boolean;
 }
 
-export interface InspectVisionIconItem {
-  label: string;
-  bounds: [number, number, number, number];
-  center: { x: number; y: number };
-  score: number;
-}
-
 export interface DeviceInspectPayload {
   ok: boolean;
   deviceId: string;
@@ -257,9 +250,6 @@ export interface DeviceInspectPayload {
   latencyMs: number;
   nodeCount: number;
   nodes: InspectNodeItem[];
-  visionAvailable?: boolean;
-  visionLatencyMs?: number;
-  visionIcons?: InspectVisionIconItem[];
   engine?: OcrEngineInfo;
   unpositionedText?: string[];
   warnings?: OcrWarning[];
@@ -316,6 +306,8 @@ export interface QueuedRunItem {
 export interface AssetCheckReport {
   assetsDir: string;
   allValid: boolean;
+  mode?: "full" | "headless";
+  required?: boolean;
   items: Array<{
     id: string;
     filename: string;
@@ -331,6 +323,7 @@ export interface AssetCheckReport {
 
 export interface StatusPayload {
   version: string;
+  mode?: "full" | "headless";
   node: string;
   dbPath: string;
   sseSubscribers: number;
@@ -348,6 +341,7 @@ export interface StatusPayload {
   assets: {
     dir: string;
     allValid: boolean;
+    required?: boolean;
   };
   headless?: {
     activeCount: number;
