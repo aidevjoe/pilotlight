@@ -1,4 +1,4 @@
-import type { ClaimState, PatrolEntryState } from "@pilot/contracts";
+import type { ClaimState, PatrolEntryState, TargetKind } from "@pilot/contracts";
 import type {
   ScriptManifest,
   ScriptParamsSchema,
@@ -142,7 +142,8 @@ export function extractCooldownOutcome(
 }
 
 export function buildScriptPatrolEntry(input: {
-  deviceId: string;
+  targetKind: TargetKind;
+  targetId: string;
   activityId: string;
   outcome: ExtractedCooldownOutcome;
   previous?: PatrolEntryState;
@@ -152,7 +153,8 @@ export function buildScriptPatrolEntry(input: {
   const dayKey = new Date(nowMs).toISOString().slice(0, 10);
   const prevStreak = input.previous?.failStreak ?? 0;
   return {
-    deviceId: input.deviceId,
+    targetKind: input.targetKind,
+    targetId: input.targetId,
     activityId: input.activityId,
     state: input.outcome.state,
     reason: input.outcome.reason,

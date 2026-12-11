@@ -83,9 +83,10 @@ export async function routeSystemRequests(
       queuedRuns,
       activeInterventions,
       devices: {
+        enabled: Boolean(ctx.deviceModule),
         persistedCount: ctx.deviceRepo.list().length,
         activeLeases: ctx.leaseRepo.listActive().length,
-        activeSlots: ctx.gateway.listSlots().map((slot) => ({
+        activeSlots: (ctx.deviceModule?.gateway.listSlots() ?? []).map((slot) => ({
           deviceId: slot.deviceId,
           platform: slot.platform,
           transportAddr: slot.transportAddr,
@@ -94,8 +95,8 @@ export async function routeSystemRequests(
         })),
       },
       headless: {
-        activeCount: activeRuns.filter((r) => r.targetType === "headless").length,
-        queuedCount: queuedRuns.filter((r) => r.targetType === "headless").length,
+        activeCount: activeRuns.filter((r) => r.targetKind === "headless").length,
+        queuedCount: queuedRuns.filter((r) => r.targetKind === "headless").length,
         maxConcurrency: cfg.headless?.maxConcurrency ?? 4,
       },
       env: {

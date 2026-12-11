@@ -4,8 +4,7 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import type { DeviceAdapter, PlatformAdapter } from "@pilot/contracts";
-import { AutomationSession } from "@pilot/core";
-import { resolveDefaultAssetsDir } from "@pilot/device-gateway";
+import { AutomationSession, resolveDefaultAssetsDir } from "@pilot/device-gateway";
 import { afterEach, describe, expect, it } from "vitest";
 import { SchedulerDaemon } from "../src/execution/scheduler-daemon.js";
 import {
@@ -417,7 +416,11 @@ describe("@pilot/server control plane", () => {
     const startRes = await fetch(`${baseUrl}/api/runs/start`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ deviceId: "android:runner", activityId: "script:demo.checkin" }),
+      body: JSON.stringify({
+        targetKind: "device",
+        targetId: "android:runner",
+        activityId: "script:demo.checkin",
+      }),
     });
     expect(startRes.status).toBe(202);
     const startJson = (await startRes.json()) as { item: { runId: string } };
@@ -427,7 +430,11 @@ describe("@pilot/server control plane", () => {
     const patrolRes = await fetch(`${baseUrl}/api/runs/patrol`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ deviceId: "android:runner", activityIds: ["script:demo.checkin"] }),
+      body: JSON.stringify({
+        targetKind: "device",
+        targetId: "android:runner",
+        activityIds: ["script:demo.checkin"],
+      }),
     });
     expect(patrolRes.status).toBe(202);
     const patrolJson = (await patrolRes.json()) as { item: { runId: string } };
@@ -448,7 +455,11 @@ describe("@pilot/server control plane", () => {
     const scriptRes = await fetch(`${baseUrl}/api/runs/script`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ deviceId: "android:runner", scriptId: "custom.smoke" }),
+      body: JSON.stringify({
+        targetKind: "device",
+        targetId: "android:runner",
+        scriptId: "custom.smoke",
+      }),
     });
     expect(scriptRes.status).toBe(202);
     const scriptJson = (await scriptRes.json()) as { item: { runId: string } };
@@ -546,7 +557,7 @@ describe("@pilot/server control plane", () => {
         retryLimit: 0,
         retryDelaySeconds: 10,
         steps: ["script:demo.checkin"],
-        devices: ["android:runner"],
+        targetIds: ["android:runner"],
         taskKinds: [],
       }),
     });
@@ -562,7 +573,8 @@ describe("@pilot/server control plane", () => {
 
     // 5. POST /api/patrols/reset & DELETE /api/logs & DELETE /api/runs
     inst.context.patrolRepo.saveEntry({
-      deviceId: "android:runner",
+      targetKind: "device",
+      targetId: "android:runner",
       activityId: "demo.patrol",
       state: "blocked",
       reason: "fail",
@@ -573,15 +585,22 @@ describe("@pilot/server control plane", () => {
     const resetRes = await fetch(`${baseUrl}/api/patrols/reset`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ deviceId: "android:runner", activityId: "demo.patrol" }),
+      body: JSON.stringify({
+        targetKind: "device",
+        targetId: "android:runner",
+        activityId: "demo.patrol",
+      }),
     });
     expect(resetRes.status).toBe(200);
     expect(((await resetRes.json()) as { resetCount: number }).resetCount).toBe(1);
     expect(inst.context.patrolRepo.getEntry("android:runner", "demo.patrol")?.failStreak).toBe(0);
 
-    const delLogsRes = await fetch(`${baseUrl}/api/logs?deviceId=android%3Arunner`, {
-      method: "DELETE",
-    });
+    const delLogsRes = await fetch(
+      `${baseUrl}/api/logs?targetKind=device&targetId=android%3Arunner`,
+      {
+        method: "DELETE",
+      },
+    );
     expect(delLogsRes.status).toBe(200);
     const delRunsRes = await fetch(`${baseUrl}/api/runs`, { method: "DELETE" });
     expect(delRunsRes.status).toBe(200);
@@ -847,7 +866,7 @@ describe("@pilot/server control plane", () => {
     const emptyPatrol = await fetch(`${baseUrl}/api/runs/patrol`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ deviceId: "ios:auto-lock-demo" }),
+      body: JSON.stringify({ targetKind: "device", targetId: "ios:auto-lock-demo" }),
     });
     expect(emptyPatrol.status).toBe(400);
 
@@ -898,7 +917,7 @@ describe("@pilot/server control plane", () => {
       const r = await fetch(`${baseUrl}/api/scripts/ios.smoke/run`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ deviceId: "ios:auto-lock-demo" }),
+        body: JSON.stringify({ targetKind: "device", targetId: "ios:auto-lock-demo" }),
       });
       expect(r.status).toBe(202);
       const { item } = (await r.json()) as { item: { runId: string } };
@@ -908,12 +927,12 @@ describe("@pilot/server control plane", () => {
     expect(lockCalls - lockBeforeRuns).toBe(2);
 
     // 4. 设备正在投屏中时，任务结束不应自动锁屏
-    inst.context.markDeviceCastActivity("ios:auto-lock-demo");
+    inst.context.deviceModule?.markDeviceCastActivity("ios:auto-lock-demo");
     const lockWhileCastingBefore = lockCalls;
     const castRunRes = await fetch(`${baseUrl}/api/scripts/ios.smoke/run`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ deviceId: "ios:auto-lock-demo" }),
+      body: JSON.stringify({ targetKind: "device", targetId: "ios:auto-lock-demo" }),
     });
     expect(castRunRes.status).toBe(202);
     const castRunData = (await castRunRes.json()) as { item: { runId: string } };
@@ -935,7 +954,7 @@ describe("@pilot/server control plane", () => {
     const runAfterManualLock = await fetch(`${baseUrl}/api/scripts/ios.smoke/run`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ deviceId: "ios:auto-lock-demo" }),
+      body: JSON.stringify({ targetKind: "device", targetId: "ios:auto-lock-demo" }),
     });
     expect(runAfterManualLock.status).toBe(202);
     const runAfterData = (await runAfterManualLock.json()) as { item: { runId: string } };
@@ -945,7 +964,9 @@ describe("@pilot/server control plane", () => {
 
   it("SessionDeviceHandle recovers and retries once when device locks mid-run", async () => {
     const { SessionDeviceHandle } = await import("../src/scripts/session-device-handle.js");
-    const { AutomationSession, HumanLike, RunControl, TraceLogger } = await import("@pilot/core");
+    const { RunControl } = await import("@pilot/contracts");
+    const { TraceLogger } = await import("@pilot/core");
+    const { AutomationSession, HumanLike } = await import("@pilot/device-gateway");
 
     let locked = false;
     let clickAttempts = 0;
@@ -988,7 +1009,11 @@ describe("@pilot/server control plane", () => {
           nodes: [],
         }),
       },
-      trace: new TraceLogger({ runId: "run-mid-lock", deviceId: fakeDevice.deviceId }),
+      trace: new TraceLogger({
+        runId: "run-mid-lock",
+        targetKind: "device",
+        targetId: fakeDevice.deviceId,
+      }),
       control: new RunControl(),
       humanLike: new HumanLike({ enabled: false }),
       kv: {
@@ -1080,28 +1105,32 @@ describe("@pilot/server error mapping & input hardening", () => {
     const cases: Array<{ path: string; payload: unknown; label: string }> = [
       {
         path: "/api/runs/start",
-        payload: { deviceId: "dev-x", steps: "abc" },
+        payload: { targetKind: "device", targetId: "dev-x", steps: "abc" },
         label: "steps 字符串",
       },
       {
         path: "/api/runs/start",
-        payload: { deviceId: "dev-x", steps: { a: 1 } },
+        payload: { targetKind: "device", targetId: "dev-x", steps: { a: 1 } },
         label: "steps 对象",
       },
       {
         path: "/api/runs/start",
-        payload: { deviceId: "dev-x", steps: [{ activityId: 42 }] },
+        payload: { targetKind: "device", targetId: "dev-x", steps: [{ activityId: 42 }] },
         label: "activityId 数字",
       },
-      { path: "/api/runs/start", payload: { deviceId: { a: 1 } }, label: "deviceId 对象" },
+      {
+        path: "/api/runs/start",
+        payload: { targetKind: "device", targetId: { a: 1 } },
+        label: "targetId 对象",
+      },
       {
         path: "/api/runs/script",
-        payload: { deviceId: "dev-x", scriptId: {} },
+        payload: { targetKind: "device", targetId: "dev-x", scriptId: {} },
         label: "scriptId 对象",
       },
       {
         path: "/api/runs/patrol",
-        payload: { deviceId: "dev-x", activityIds: "abc" },
+        payload: { targetKind: "device", targetId: "dev-x", activityIds: "abc" },
         label: "activityIds 字符串",
       },
       {
@@ -1477,7 +1506,8 @@ describe("@pilot/server script lifecycle consistency", () => {
     // 直接写入运行记录，模拟两个脚本各自跑过
     inst.context.runRepo.createRun({
       runId: "run-a",
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       runKind: "script",
       label: "A",
       scriptId: "script-a",
@@ -1485,14 +1515,16 @@ describe("@pilot/server script lifecycle consistency", () => {
     });
     inst.context.runRepo.createRun({
       runId: "run-b",
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       runKind: "script",
       label: "B",
       scriptId: "script-b",
     });
     inst.context.runRepo.createRun({
       runId: "run-mixed",
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       runKind: "queue",
       label: "跨脚本队列",
     });
@@ -1533,7 +1565,8 @@ describe("@pilot/server history retention", () => {
       const runId = `run-prune-${i}`;
       runRepo.createRun({
         runId,
-        deviceId: "dev-1",
+        targetKind: "device",
+        targetId: "dev-1",
         runKind: "script",
         label: `r${i}`,
         startedAt: 1_000 + i,
@@ -1541,7 +1574,8 @@ describe("@pilot/server history retention", () => {
       runRepo.finishRun(runId, "success", {});
       runRepo.appendEvent({
         runId,
-        deviceId: "dev-1",
+        targetKind: "device",
+        targetId: "dev-1",
         ts: 1_000 + i,
         level: "info",
         phase: "finish",
@@ -1550,10 +1584,7 @@ describe("@pilot/server history retention", () => {
     }
 
     const daemon = new SchedulerDaemon({
-      deviceRepo: inst.context.deviceRepo,
-      leaseRepo: inst.context.leaseRepo,
       scheduleRepo: inst.context.scheduleRepo,
-      patrolRepo: inst.context.patrolRepo,
       runRepo,
       configRepo: inst.context.configRepo,
       runManager: inst.context.runManager,
@@ -1803,7 +1834,7 @@ describe("@pilot/server admin login & session auth", () => {
         enabled: true,
         time: "09:00",
         steps: [],
-        devices: ["dev-cleanup"],
+        targetIds: ["dev-cleanup"],
       }),
     });
     expect(csrfBlocked.status).toBe(401);
@@ -1839,7 +1870,7 @@ describe("@pilot/server admin login & session auth", () => {
         retryLimit: 0,
         retryDelaySeconds: 30,
         steps: ["script:demo.pkg"],
-        devices: ["dev-cleanup"],
+        targetIds: ["dev-cleanup"],
         taskKinds: [],
       }),
     });
@@ -1847,18 +1878,20 @@ describe("@pilot/server admin login & session auth", () => {
 
     // Seed schedule state & patrol state & script_target_devices for dev-cleanup
     inst.context.scheduleRepo.saveState({
-      windowId: "win-reset",
-      deviceId: "dev-cleanup",
+      scheduleId: "win-reset",
+      targetKind: "device",
+      targetId: "dev-cleanup",
       nextFireAt: Date.now() + 3_600_000,
       history: [],
     });
     inst.context.patrolRepo.saveEntry({
-      deviceId: "dev-cleanup",
+      targetKind: "device",
+      targetId: "dev-cleanup",
       activityId: "script:demo.pkg",
       state: "cooldown",
       reason: "cooling",
       nextRunAt: Date.now() + 60_000,
-      consecutiveFailures: 0,
+      failStreak: 0,
       updatedAt: Date.now(),
     });
     inst.context.scriptRepo.upsert({
@@ -1880,11 +1913,7 @@ describe("@pilot/server admin login & session auth", () => {
     // Edit time from 09:00 -> 10:30: nextFireAt must be reset to 0
     const editWin = await fetch(`${baseUrl}/api/schedules`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Cookie: cookie,
-        Origin: baseUrl,
-      },
+      headers: { "Content-Type": "application/json", Cookie: cookie, Origin: baseUrl },
       body: JSON.stringify({
         id: "win-reset",
         label: "Reset Test",
@@ -1908,7 +1937,7 @@ describe("@pilot/server admin login & session auth", () => {
         retryLimit: 0,
         retryDelaySeconds: 30,
         steps: ["script:demo.pkg"],
-        devices: ["dev-cleanup"],
+        targetIds: ["dev-cleanup"],
         taskKinds: [],
       }),
     });

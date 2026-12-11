@@ -276,7 +276,7 @@ describe("@pilot/server P3 realtime (Policy, WS Scrcpy, SSE)", () => {
 
     const sseData = await new Promise<string>((resolve, reject) => {
       const req = http.get(
-        `http://${inst.address.host}:${inst.address.port}/api/events/stream?deviceId=dev-sse`,
+        `http://${inst.address.host}:${inst.address.port}/api/events/stream?targetKind=device&targetId=dev-sse`,
         (res) => {
           let collected = "";
           res.on("data", (chunk: Buffer) => {
@@ -285,7 +285,8 @@ describe("@pilot/server P3 realtime (Policy, WS Scrcpy, SSE)", () => {
               inst.context.eventBus.emit("log", {
                 seq: 1,
                 ts: Date.now(),
-                deviceId: "dev-sse",
+                targetKind: "device",
+                targetId: "dev-sse",
                 runId: "r-sse",
                 level: "decide",
                 phase: "decide",
@@ -535,7 +536,7 @@ describe("@pilot/server P3 realtime (Policy, WS Scrcpy, SSE)", () => {
       ws.once("error", reject);
     });
     await new Promise((r) => setTimeout(r, 60));
-    expect(inst.context.scrcpyHub.isStreamRunning("dev-idle-1")).toBe(true);
+    expect(inst.context.deviceModule?.scrcpyHub.isStreamRunning("dev-idle-1")).toBe(true);
     expect(stopCalls).toBe(0);
 
     // 关闭控制台 WS，不手动调用 /scrcpy/status，策略定时器应自动在空闲延时后断开连接
@@ -545,7 +546,7 @@ describe("@pilot/server P3 realtime (Policy, WS Scrcpy, SSE)", () => {
       await new Promise((r) => setTimeout(r, 50));
     }
     expect(stopCalls).toBeGreaterThanOrEqual(1);
-    expect(inst.context.scrcpyHub.isStreamRunning("dev-idle-1")).toBe(false);
+    expect(inst.context.deviceModule?.scrcpyHub.isStreamRunning("dev-idle-1")).toBe(false);
   });
 
   it("handles ECONNRESET on scrcpy WebSocket subscribers and raw TCP resets without crashing", async () => {

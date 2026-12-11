@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { AutomationSession, RunControl, TypedEventBus } from "@pilot/core";
-import { CompositePlatformAdapter, DeviceGateway } from "@pilot/device-gateway";
+import { RunControl } from "@pilot/contracts";
+import { TypedEventBus } from "@pilot/core";
+import { AutomationSession, CompositePlatformAdapter, DeviceGateway } from "@pilot/device-gateway";
 import { ScriptInstaller, createZipBuffer } from "@pilot/script-runner";
 import {
   ConfigRepository,
@@ -18,7 +19,11 @@ import {
   SqliteDatabase,
 } from "@pilot/storage";
 import { describe, expect, it } from "vitest";
+import { DeviceSessionManager } from "../src/execution/device-session.js";
+import { HumanInterventionManager } from "../src/execution/intervention-manager.js";
 import { RunManager } from "../src/execution/run-manager.js";
+import { DeviceTargetRuntime } from "../src/execution/runtime/device-runtime.js";
+import { TargetRuntimeRegistry } from "../src/execution/runtime/registry.js";
 import { SchedulerDaemon } from "../src/execution/scheduler-daemon.js";
 
 interface Harness {
@@ -213,7 +218,8 @@ describe("@pilot/server RunManager lease handling", () => {
     const h = buildHarness({ tryAcquire: () => ({ acquired: false }) });
 
     const summary = await h.runManager.startQueueRun({
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       activityId: "script:s1",
       label: "探测",
     });
@@ -222,7 +228,9 @@ describe("@pilot/server RunManager lease handling", () => {
 
     // DB 已落终态
     expect(h.runRepo.getRun(summary.runId)?.status).toBe("failed");
-    expect(h.runRepo.getRun(summary.runId)?.summary.reason).toBe("Failed to acquire device lease");
+    expect(h.runRepo.getRun(summary.runId)?.summary.reason).toBe(
+      "Failed to acquire execution lease",
+    );
 
     // 关键：必须收到终态事件，否则前端永久显示「运行中」
     const statuses = h.events.filter((e) => e.runId === summary.runId).map((e) => e.status);
@@ -237,13 +245,15 @@ describe("@pilot/server RunManager lease handling", () => {
     const h = buildHarness({ tryAcquire: () => ({ acquired: false }) });
 
     const patrol = await h.runManager.startPatrolRun({
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       activityIds: ["script:s1"],
     });
     await h.runManager.waitForRun(patrol.runId);
 
     const script = await h.runManager.startScriptRun({
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       scriptId: "s1",
     });
     await h.runManager.waitForRun(script.runId);
@@ -267,7 +277,8 @@ describe("@pilot/server RunManager lease handling", () => {
     });
 
     const summary = await h.runManager.startScriptRun({
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       scriptId: "s1",
     });
     await h.runManager.waitForRun(summary.runId);
@@ -292,7 +303,8 @@ describe("@pilot/server RunManager lease handling", () => {
     const h = buildHarness({ driverDelayMs: 10_000 });
 
     const summary = await h.runManager.startScriptRun({
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       scriptId: "s1",
     });
     // 等驱动真正进入运行后再停止，确保命中 abort → SIGKILL 路径
@@ -323,7 +335,8 @@ describe("@pilot/server RunManager lease handling", () => {
     });
 
     const summary = await h.runManager.startScriptRun({
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       scriptId: "s1",
     });
     await h.runManager.waitForRun(summary.runId);
@@ -348,7 +361,8 @@ describe("@pilot/server RunManager lease handling", () => {
     });
 
     const summary = await h.runManager.startScriptRun({
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       scriptId: "s1",
     });
     await h.runManager.waitForRun(summary.runId);
@@ -366,7 +380,8 @@ describe("@pilot/server RunManager lease handling", () => {
     const h = buildHarness({ driverDelayMs: 10 });
 
     const scriptRun = await h.runManager.startScriptRun({
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       scriptId: "s1",
       entryId: "daily",
     });
@@ -410,7 +425,8 @@ describe("@pilot/server RunManager lease handling", () => {
     });
 
     const summary = await h.runManager.startScriptRun({
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       scriptId: "s1",
       entryId: "daily",
     });
@@ -547,7 +563,11 @@ describe("@pilot/server RunManager crash containment", () => {
     // L2SubprocessDriver 在 fs.realpathSync 处抛 ENOENT。
     const h = buildHarness({ driverThrows: true });
 
-    const summary = await h.runManager.startScriptRun({ deviceId: "dev-1", scriptId: "s1" });
+    const summary = await h.runManager.startScriptRun({
+      targetKind: "device",
+      targetId: "dev-1",
+      scriptId: "s1",
+    });
     // 修复前这里会抛未处理拒绝并终止整个进程；现在必须正常收束
     await h.runManager.waitForRun(summary.runId);
     await new Promise((r) => setTimeout(r, 30));
@@ -584,17 +604,20 @@ describe("@pilot/server RunManager device task queue", () => {
     });
 
     const r1 = await h.runManager.startScriptRun({
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       scriptId: "s1",
       params: { tag: "first" },
     });
     const r2 = await h.runManager.startScriptRun({
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       scriptId: "s1",
       params: { tag: "second" },
     });
     const r3 = await h.runManager.startScriptRun({
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       scriptId: "s1",
       params: { tag: "third" },
     });
@@ -604,7 +627,9 @@ describe("@pilot/server RunManager device task queue", () => {
     expect(r2.queuePosition).toBe(1);
     expect(r3.status).toBe("queued");
     expect(r3.queuePosition).toBe(2);
-    expect(h.runManager.listQueuedRuns("dev-1").map((q) => q.runId)).toEqual([r2.runId, r3.runId]);
+    expect(
+      h.runManager.listQueuedRuns({ targetKind: "device", targetId: "dev-1" }).map((q) => q.runId),
+    ).toEqual([r2.runId, r3.runId]);
 
     await Promise.all([
       h.runManager.waitForRun(r1.runId),
@@ -616,7 +641,9 @@ describe("@pilot/server RunManager device task queue", () => {
     expect(h.runRepo.getRun(r1.runId)?.status).toBe("success");
     expect(h.runRepo.getRun(r2.runId)?.status).toBe("success");
     expect(h.runRepo.getRun(r3.runId)?.status).toBe("success");
-    expect(h.runManager.listQueuedRuns("dev-1")).toHaveLength(0);
+    expect(h.runManager.listQueuedRuns({ targetKind: "device", targetId: "dev-1" })).toHaveLength(
+      0,
+    );
     h.db.close();
   });
 
@@ -630,12 +657,14 @@ describe("@pilot/server RunManager device task queue", () => {
     });
 
     const r1 = await h.runManager.startScriptRun({
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       scriptId: "s1",
       params: { tag: "first" },
     });
     const r2 = await h.runManager.startScriptRun({
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       scriptId: "s1",
       params: { tag: "second" },
     });
@@ -662,22 +691,26 @@ describe("@pilot/server RunManager device task queue", () => {
     });
 
     const r1 = await h.runManager.startScriptRun({
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       scriptId: "s1",
       params: { tag: "r1" },
     });
     const r2 = await h.runManager.startScriptRun({
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       scriptId: "s1",
       params: { tag: "r2" },
     });
     const r3 = await h.runManager.startScriptRun({
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       scriptId: "s1",
       params: { tag: "r3" },
     });
     const r4 = await h.runManager.startScriptRun({
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       scriptId: "s1",
       params: { tag: "r4" },
     });
@@ -691,7 +724,9 @@ describe("@pilot/server RunManager device task queue", () => {
     const removed = h.runManager.stopRun(r2.runId, "移出队列");
     expect(removed.stopped).toBe(true);
     expect(h.runRepo.getRun(r2.runId)?.status).toBe("stopped");
-    expect(h.runManager.listQueuedRuns("dev-1").map((q) => q.runId)).toEqual([r4.runId, r3.runId]);
+    expect(
+      h.runManager.listQueuedRuns({ targetKind: "device", targetId: "dev-1" }).map((q) => q.runId),
+    ).toEqual([r4.runId, r3.runId]);
 
     await Promise.all([
       h.runManager.waitForRun(r1.runId),
@@ -706,22 +741,39 @@ describe("@pilot/server RunManager device task queue", () => {
   it("clears queued runs without stopping the active run, honors busyPolicy=reject and queue cap", async () => {
     const h = buildHarness({ driverDelayMs: 60, maxDeviceQueueSize: 1 });
 
-    const r1 = await h.runManager.startScriptRun({ deviceId: "dev-1", scriptId: "s1" });
+    const r1 = await h.runManager.startScriptRun({
+      targetKind: "device",
+      targetId: "dev-1",
+      scriptId: "s1",
+    });
     // busyPolicy=reject 直接报错
     await expect(
-      h.runManager.startScriptRun({ deviceId: "dev-1", scriptId: "s1", busyPolicy: "reject" }),
+      h.runManager.startScriptRun({
+        targetKind: "device",
+        targetId: "dev-1",
+        scriptId: "s1",
+        busyPolicy: "reject",
+      }),
     ).rejects.toThrow(/is busy/);
 
-    const r2 = await h.runManager.startScriptRun({ deviceId: "dev-1", scriptId: "s1" });
+    const r2 = await h.runManager.startScriptRun({
+      targetKind: "device",
+      targetId: "dev-1",
+      scriptId: "s1",
+    });
     expect(r2.status).toBe("queued");
 
     // 超过上限报错
     await expect(
-      h.runManager.startScriptRun({ deviceId: "dev-1", scriptId: "s1" }),
+      h.runManager.startScriptRun({
+        targetKind: "device",
+        targetId: "dev-1",
+        scriptId: "s1",
+      }),
     ).rejects.toThrow(/queue is full/);
 
     // 清空队列只停排队项，不停运行中任务
-    const cleared = h.runManager.clearDeviceQueue("dev-1");
+    const cleared = h.runManager.clearQueue("device", "dev-1");
     expect(cleared.cleared).toBe(1);
     expect(h.runRepo.getRun(r2.runId)?.status).toBe("stopped");
 
@@ -780,7 +832,8 @@ describe("@pilot/server RunManager device task queue", () => {
     });
 
     const summary = await runManager.startScriptRun({
-      deviceId: "ios:iphone",
+      targetKind: "device",
+      targetId: "ios:iphone",
       scriptId: "s1",
     });
     await runManager.waitForRun(summary.runId);
@@ -799,9 +852,9 @@ describe("@pilot/server SchedulerDaemon offline backoff & pre-flight probe", () 
     const deviceRepo = new DeviceRepository(db);
     const leaseRepo = new LeaseRepository(db);
     const scheduleRepo = new ScheduleRepository(db);
-    const patrolRepo = new PatrolRepository(db);
     const runRepo = new RunRepository(db);
     const configRepo = new ConfigRepository(db);
+    const eventBus = new TypedEventBus();
 
     deviceRepo.upsert({
       deviceId: "ios:iphone",
@@ -828,35 +881,54 @@ describe("@pilot/server SchedulerDaemon offline backoff & pre-flight probe", () 
       nextRetryAt: 61_000,
     };
 
+    const registry = new TargetRuntimeRegistry();
+    registry.register(
+      new DeviceTargetRuntime({
+        deviceRepo,
+        leaseRepo,
+        configRepo,
+        eventBus,
+        deviceSessions: new DeviceSessionManager({
+          deviceRepo,
+          leaseRepo,
+          configRepo,
+          runRepo,
+          gateway: new DeviceGateway(),
+          platformAdapter: new CompositePlatformAdapter(),
+          eventBus,
+        }),
+        interventions: new HumanInterventionManager(deviceRepo, eventBus),
+        getDeviceConnectionState: () => connState,
+        probeDeviceReachable: async () => {
+          probeCalls += 1;
+          if (probeResult) {
+            connState = { status: "online", updatedAt: 120_000 };
+            return { ok: true };
+          }
+          connState = {
+            status: "error",
+            lastError: "Swipt API 不可达",
+            updatedAt: 61_000,
+            nextRetryAt: 181_000,
+          };
+          return { ok: false, error: "Swipt API 不可达" };
+        },
+      }),
+    );
+
     const daemon = new SchedulerDaemon({
-      deviceRepo,
-      leaseRepo,
       scheduleRepo,
-      patrolRepo,
       runRepo,
       configRepo,
+      runtimeRegistry: registry,
       runManager: {
-        listDuePatrolTargetsForDevice: () => ["script:s1"],
+        runtimeRegistry: registry,
+        listDuePatrolTargets: () => ["script:s1"],
         startPatrolRun: async () => {
           patrolStartCalls += 1;
           return { runId: "patrol-1" } as never;
         },
       } as never,
-      getDeviceConnectionState: () => connState,
-      probeDeviceReachable: async () => {
-        probeCalls += 1;
-        if (probeResult) {
-          connState = { status: "online", updatedAt: 120_000 };
-          return { ok: true };
-        }
-        connState = {
-          status: "error",
-          lastError: "Swipt API 不可达",
-          updatedAt: 61_000,
-          nextRetryAt: 181_000,
-        };
-        return { ok: false, error: "Swipt API 不可达" };
-      },
     });
 
     // 1. 退避窗口内：既不探活，也不启动巡检（卡片稳定保持连接异常）

@@ -119,7 +119,11 @@ export async function routeOcrRequests(
     if (!rec) {
       throw new ValidationError(`Unregistered device: ${deviceId}`);
     }
-    const slot = ctx.gateway.getSlot(deviceId);
+    const dm = ctx.deviceModule;
+    if (!dm) {
+      throw new ValidationError("Device module is disabled in headless mode");
+    }
+    const slot = dm.gateway.getSlot(deviceId);
     if (!slot) {
       throw new ValidationError(
         `Device ${deviceId} is not connected; cannot capture test screenshot`,

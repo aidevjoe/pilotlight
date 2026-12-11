@@ -13,21 +13,23 @@ import {
   assertDevicePlatform,
   ensureConnectedSlot,
   probeTcpEndpoint,
+  requireDeviceModule,
   resolveAndroidAdapter,
 } from "./helpers.js";
 
 export const devicesCrudRouter = new Router()
   .get("/api/devices", ({ res, ctx }) => {
+    const dm = requireDeviceModule(ctx);
     const devices = ctx.deviceRepo.list();
     const leases = new Map(ctx.leaseRepo.listActive().map((l) => [l.deviceId, l]));
     sendJson(res, 200, {
       items: devices.map((d) => {
-        const conn = ctx.getDeviceConnectionState(d.deviceId);
+        const conn = dm.getDeviceConnectionState(d.deviceId);
         return {
           ...d,
           lease: leases.get(d.deviceId) ?? null,
-          scrcpyRunning: ctx.scrcpyHub.isStreamRunning(d.deviceId),
-          scrcpyViewers: ctx.scrcpyHub.getViewerCount(d.deviceId),
+          scrcpyRunning: dm.scrcpyHub.isStreamRunning(d.deviceId),
+          scrcpyViewers: dm.scrcpyHub.getViewerCount(d.deviceId),
           connectionStatus: conn?.status ?? "unknown",
           lastError: conn?.status === "error" ? conn.lastError : undefined,
           lastErrorAt: conn?.status === "error" ? conn.updatedAt : undefined,
@@ -35,11 +37,12 @@ export const devicesCrudRouter = new Router()
           consecutiveFailures: conn?.status === "error" ? conn.consecutiveFailures : undefined,
         };
       }),
-      slots: ctx.gateway.listSlots(),
+      slots: dm.gateway.listSlots(),
     });
   })
   .get("/api/devices/scan", async ({ res, ctx }) => {
-    const scanned = await ctx.platformAdapter.scanDevices();
+    const dm = requireDeviceModule(ctx);
+    const scanned = await dm.platformAdapter.scanDevices();
     sendJson(res, 200, {
       items: scanned.map((dev) => {
         const modelMatch = /model:([^\s]+)/.exec(dev.info);
@@ -55,6 +58,7 @@ export const devicesCrudRouter = new Router()
     });
   })
   .post("/api/devices/probe", async ({ req, res, ctx }) => {
+    const dm = requireDeviceModule(ctx);
     const started = Date.now();
     const body = await readJsonBody<Record<string, unknown>>(req);
     const platform = assertDevicePlatform(body.platform, "android");
@@ -97,7 +101,7 @@ export const devicesCrudRouter = new Router()
       });
       return;
     }
-    const scanned = await ctx.platformAdapter.scanDevices().catch(() => []);
+    const scanned = await dm.platformAdapter.scanDevices().catch(() => []);
     const found = scanned.find((d) => d.transportAddr === transportAddr);
     const state = found?.state ?? "offline";
     const modelMatch = found ? /model:([^\s]+)/.exec(found.info) : null;
@@ -132,6 +136,7 @@ export const devicesCrudRouter = new Router()
   })
   // 一控多群控同步：将主控机产生的归一化手势并发广播到多台目标设备（自动按各设备分辨率映射）
   .post("/api/devices/broadcast-gesture", async ({ req, res, ctx }) => {
+    const dm = requireDeviceModule(ctx);
     const body = await readJsonBody<{
       targetDeviceIds?: unknown;
       gesture?: {
@@ -164,7 +169,7 @@ export const devicesCrudRouter = new Router()
     const results = await Promise.all(
       targetDeviceIds.map(async (deviceId) => {
         try {
-          ctx.markDeviceCastActivity(deviceId);
+          dm.markDeviceCastActivity(deviceId);
           const { slot } = await ensureConnectedSlot(ctx, deviceId);
           const size = await slot.adapter.getDisplaySize();
           const w = Math.max(1, size.width);
@@ -249,6 +254,7 @@ export const devicesCrudRouter = new Router()
     sendJson(res, 200, { ok: true, results });
   })
   .post("/api/devices", async ({ req, res, ctx }) => {
+    const dm = requireDeviceModule(ctx);
     const body = await readJsonBody<Record<string, unknown>>(req);
     const deviceId = assertStringField(body.deviceId, "deviceId", 128);
     const transportAddr = assertStringField(body.transportAddr, "transportAddr", 256);
@@ -260,10 +266,10 @@ export const devicesCrudRouter = new Router()
       hardwareSerial: assertOptionalStringField(body.hardwareSerial, "hardwareSerial", 128),
       enabled: assertOptionalBooleanField(body.enabled, "enabled") ?? true,
     });
-    if (ctx.mode !== "headless" && saved.enabled && saved.platform === "android") {
-      ctx.getPolicy(saved.deviceId).evaluate();
+    if (saved.enabled && saved.platform === "android") {
+      dm.getPolicy(saved.deviceId).evaluate();
     } else {
-      ctx.disposePolicy(saved.deviceId);
+      dm.disposePolicy(saved.deviceId);
     }
     sendJson(res, 200, { item: saved });
   })
@@ -277,6 +283,7 @@ export const devicesCrudRouter = new Router()
     sendJson(res, 200, { items: ctx.leaseRepo.listActive() });
   })
   .get("/api/devices/:id/health", async ({ res, ctx, params }) => {
+    const dm = requireDeviceModule(ctx);
     const deviceId = params.id ?? "";
     const rec = ctx.deviceRepo.getById(deviceId);
     if (!rec) {
@@ -287,7 +294,7 @@ export const devicesCrudRouter = new Router()
       let iosState: "online" | "offline" = "offline";
       let iosError: string | undefined;
       try {
-        const scanned = await ctx.platformAdapter.scanDevices();
+        const scanned = await dm.platformAdapter.scanDevices();
         const found = scanned.find(
           (d) => d.platform === "ios" && d.transportAddr === rec.transportAddr,
         );
@@ -301,9 +308,9 @@ export const devicesCrudRouter = new Router()
         iosError = err instanceof Error ? err.message : String(err);
       }
       if (iosState === "online") {
-        ctx.reportDeviceConnectionOk(deviceId);
+        dm.reportDeviceConnectionOk(deviceId);
       } else {
-        ctx.reportDeviceConnectionError(
+        dm.reportDeviceConnectionError(
           deviceId,
           iosError || `Swipt API unreachable: ${rec.transportAddr}`,
         );
@@ -329,21 +336,21 @@ export const devicesCrudRouter = new Router()
       : rec.transportAddr;
 
     const [adbState, ocrProbe] = await Promise.all([
-      ctx.platformAdapter
+      dm.platformAdapter
         .scanDevices()
         .then((list) => list.find((d) => d.transportAddr === rec.transportAddr)?.state ?? "offline")
         .catch(() => "unknown" as const),
       probeTcpEndpoint(host, OCR_TCP_PORT, 2_000),
     ]);
     if (adbState === "online") {
-      ctx.reportDeviceConnectionOk(deviceId);
+      dm.reportDeviceConnectionOk(deviceId);
     } else if (adbState === "unauthorized") {
-      ctx.reportDeviceConnectionError(
+      dm.reportDeviceConnectionError(
         deviceId,
         `Device is unauthorized for ADB debugging; tap Allow on the phone (${rec.transportAddr})`,
       );
     } else if (adbState === "offline") {
-      ctx.reportDeviceConnectionError(deviceId, `ADB device offline (${rec.transportAddr})`);
+      dm.reportDeviceConnectionError(deviceId, `ADB device offline (${rec.transportAddr})`);
     }
 
     sendJson(res, 200, {
@@ -357,7 +364,7 @@ export const devicesCrudRouter = new Router()
       ocrLatencyMs: ocrProbe.latencyMs,
       ocrError: ocrProbe.error,
       lease: ctx.leaseRepo.getOwner(deviceId) ?? null,
-      scrcpyRunning: ctx.scrcpyHub.isStreamRunning(deviceId),
+      scrcpyRunning: dm.scrcpyHub.isStreamRunning(deviceId),
     });
   })
   .post("/api/devices/:id/connect", async ({ res, ctx, params }) => {
@@ -371,6 +378,7 @@ export const devicesCrudRouter = new Router()
     });
   })
   .put("/api/devices/:id", async ({ req, res, ctx, params }) => {
+    const dm = requireDeviceModule(ctx);
     const deviceId = params.id ?? "";
     if (!deviceId) {
       throw new ValidationError("Invalid device ID");
@@ -397,33 +405,34 @@ export const devicesCrudRouter = new Router()
       enabled: assertOptionalBooleanField(body.enabled, "enabled") ?? existing.enabled,
     });
     if (saved.transportAddr !== existing.transportAddr) {
-      ctx.clearDeviceConnectionState(deviceId);
+      dm.clearDeviceConnectionState(deviceId);
     }
     if (!saved.enabled) {
-      ctx.runManager.clearDeviceQueue(deviceId, "Device disabled; queued runs cancelled");
+      ctx.runManager.clearQueue("device", deviceId, "Device disabled; queued runs cancelled");
     }
-    if (ctx.mode !== "headless" && saved.enabled && saved.platform === "android") {
-      ctx.getPolicy(saved.deviceId).evaluate();
+    if (saved.enabled && saved.platform === "android") {
+      dm.getPolicy(saved.deviceId).evaluate();
     } else {
-      ctx.disposePolicy(saved.deviceId);
+      dm.disposePolicy(saved.deviceId);
     }
     sendJson(res, 200, { item: saved });
   })
   .delete("/api/devices/:id", async ({ res, ctx, params }) => {
+    const dm = requireDeviceModule(ctx);
     const deviceId = params.id ?? "";
     if (!deviceId) {
       throw new ValidationError("Invalid device ID");
     }
-    ctx.runManager.stopDeviceRuns(deviceId, "Device removed; active runs aborted");
-    ctx.runManager.clearDeviceQueue(deviceId, "Device removed; queued runs cancelled");
-    ctx.patrolRepo.deleteByDevice(deviceId);
-    ctx.scheduleRepo.deleteStatesForDevice(deviceId);
+    ctx.runManager.stopTargetRuns("device", deviceId, "Device removed; active runs aborted");
+    ctx.runManager.clearQueue("device", deviceId, "Device removed; queued runs cancelled");
+    ctx.patrolRepo.deleteByTarget(deviceId);
+    ctx.scheduleRepo.deleteStatesForTarget(deviceId);
     ctx.scriptMetaRepo.removeTargetFromAllScripts(deviceId);
     const refCleanup = cleanupDeviceReferences(ctx, deviceId);
-    ctx.disposePolicy(deviceId);
+    dm.disposePolicy(deviceId);
     const deleted = ctx.deviceRepo.delete(deviceId);
-    await ctx.gateway.unregister(deviceId);
-    ctx.runManager.invalidateDeviceCache(deviceId);
-    ctx.clearDeviceConnectionState(deviceId);
+    await dm.gateway.unregister(deviceId);
+    dm.invalidateDeviceCache(deviceId);
+    dm.clearDeviceConnectionState(deviceId);
     sendJson(res, 200, { deleted, deviceId, ...refCleanup });
   });

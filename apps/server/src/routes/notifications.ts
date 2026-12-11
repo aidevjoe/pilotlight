@@ -126,7 +126,7 @@ const notificationRouter = new Router()
       enabled?: boolean;
       events?: string[];
       minSeverity?: "info" | "warn" | "error" | "critical";
-      deviceIds?: string[];
+      targetIds?: string[];
       channelIds?: string[];
       cooldownSeconds?: number;
       quietStart?: string;
@@ -157,7 +157,7 @@ const notificationRouter = new Router()
       enabled: body.enabled ?? true,
       events,
       minSeverity: body.minSeverity ?? "info",
-      deviceIds: body.deviceIds ?? [],
+      targetIds: body.targetIds ?? [],
       channelIds: body.channelIds ?? [],
       cooldownSeconds: body.cooldownSeconds ?? 60,
       quietStart: body.quietStart ?? body.quietHours?.start,

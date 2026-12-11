@@ -1,15 +1,13 @@
 import type {
-  DevicePlatform,
-  DeviceRecord,
-  HEADLESS_TARGET_ID,
   LeaseManagerContract,
   LiveStepProgress,
   PlatformAdapter,
-  RunTargetType,
+  RunControl,
+  TargetKind,
   TraceLoggerContract,
 } from "@pilot/contracts";
-import type { AutomationSession, RunControl, TypedEventBus } from "@pilot/core";
-import type { DeviceGateway, OcrServiceManager } from "@pilot/device-gateway";
+import type { TypedEventBus } from "@pilot/core";
+import type { AutomationSession, DeviceGateway, OcrServiceManager } from "@pilot/device-gateway";
 import type { L2SubprocessDriver, ScriptInstaller } from "@pilot/script-runner";
 import type {
   ConfigRepository,
@@ -23,6 +21,9 @@ import type {
   ScriptRepository,
   ScriptVersionRepository,
 } from "@pilot/storage";
+import type { DeviceSessionManager } from "./device-session.js";
+import type { HumanInterventionManager } from "./intervention-manager.js";
+import type { TargetRuntimeRegistry } from "./runtime/registry.js";
 
 export type RunKind = "queue" | "patrol" | "script";
 export type BusyPolicy = "queue" | "reject";
@@ -50,8 +51,8 @@ export type SessionFactory = (
 
 export interface ActiveRunSummary {
   runId: string;
-  targetType: RunTargetType;
-  deviceId: string;
+  targetKind: TargetKind;
+  targetId: string;
   runKind: RunKind;
   label: string;
   dryRun: boolean;
@@ -69,8 +70,8 @@ export interface ActiveRunSummary {
 
 export interface QueuedRunSummary {
   runId: string;
-  targetType: RunTargetType;
-  deviceId: string;
+  targetKind: TargetKind;
+  targetId: string;
   runKind: RunKind;
   label: string;
   dryRun: boolean;
@@ -90,8 +91,8 @@ export interface ActiveRunHandle extends ActiveRunSummary {
 
 export interface QueuedRunHandle {
   runId: string;
-  targetType: RunTargetType;
-  deviceId: string;
+  targetKind: TargetKind;
+  targetId: string;
   runKind: RunKind;
   label: string;
   dryRun: boolean;
@@ -103,19 +104,6 @@ export interface QueuedRunHandle {
   donePromise: Promise<void>;
   resolveDone: () => void;
 }
-
-export type ExecutionTarget =
-  | {
-      targetType: "device";
-      deviceId: string;
-      platform: DevicePlatform;
-      deviceRec: DeviceRecord;
-    }
-  | {
-      targetType: "headless";
-      deviceId: typeof HEADLESS_TARGET_ID;
-      platform: "headless";
-    };
 
 export interface RecoveryRunRecord {
   runId: string;
@@ -134,8 +122,6 @@ export interface ScriptExecutionResult {
 }
 
 export interface RunManagerOptions {
-  deviceRepo: DeviceRepository;
-  leaseRepo: LeaseManagerContract;
   configRepo: ConfigRepository;
   patrolRepo: PatrolRepository;
   runRepo: RunRepository;
@@ -147,22 +133,24 @@ export interface RunManagerOptions {
   scriptInstaller?: ScriptInstaller;
   scriptDriver?: L2SubprocessDriver;
   notificationRepo: NotificationRepository;
-  gateway: DeviceGateway;
-  platformAdapter: PlatformAdapter;
-  ocrManager?: OcrServiceManager;
   eventBus: TypedEventBus;
+  /** 目标运行时注册表（生产环境由控制面按 mode 注入；测试也可省略由构造器按需装配）。 */
+  runtimeRegistry?: TargetRuntimeRegistry;
+  /** 可选设备依赖（仅在 full 模式或设备单测中提供；纯 headless 模式可完全省略）。 */
+  deviceRepo?: DeviceRepository;
+  leaseRepo?: LeaseManagerContract;
+  gateway?: DeviceGateway;
+  platformAdapter?: PlatformAdapter;
+  ocrManager?: OcrServiceManager;
+  deviceSessions?: DeviceSessionManager;
+  interventions?: HumanInterventionManager;
   mode?: "full" | "headless";
   sessionFactory?: SessionFactory;
   isDeviceCasting?: (deviceId: string) => boolean;
-  /**
-   * 平台层统一的文本输入通道（Android 需要；iOS Swipt adapter 自带实现）。
-   * 脚本层无需感知平台差异。
-   */
   textInput?: (deviceId: string, text: string) => Promise<void>;
   onDeviceStateChange?: (deviceId: string) => void;
   onDeviceConnectionOk?: (deviceId: string) => void;
   onDeviceConnectionError?: (deviceId: string, error: string) => void;
-  /** 租约续期间隔（毫秒），默认 TTL/3；测试可调小以加速验证。 */
   leaseHeartbeatIntervalMs?: number;
   /** 单台设备待执行队列上限，默认 20。 */
   maxDeviceQueueSize?: number;

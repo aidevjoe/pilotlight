@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { HEADLESS_TARGET_ID } from "@pilot/contracts";
+import { DEFAULT_HEADLESS_POOL_ID, type TargetKind } from "@pilot/contracts";
 import { TypedEventBus } from "@pilot/core";
 import { CompositePlatformAdapter, DeviceGateway } from "@pilot/device-gateway";
 import { L2SubprocessDriver, ScriptInstaller, createZipBuffer } from "@pilot/script-runner";
@@ -83,12 +83,14 @@ function buildHeadlessHarness(
   });
 
   const eventBus = new TypedEventBus();
-  const events: Array<{ runId: string; status: string; deviceId: string }> = [];
+  const events: Array<{ runId: string; status: string; targetKind: TargetKind; targetId: string }> =
+    [];
   eventBus.on("run:updated", (payload) => {
     events.push({
       runId: payload.runId,
       status: payload.status,
-      deviceId: payload.deviceId,
+      targetKind: payload.targetKind,
+      targetId: payload.targetId,
     });
   });
 
@@ -183,26 +185,26 @@ function buildHeadlessHarness(
 }
 
 describe("@pilot/server headless execution", () => {
-  it("runs a headless script without any registered physical devices and persists targetType='headless'", async () => {
+  it("runs a headless script without any registered physical devices and persists targetKind='headless'", async () => {
     const h = buildHeadlessHarness({ driverDelayMs: 15 });
     try {
       const summary = await h.runManager.startScriptRun({
-        targetType: "headless",
+        targetKind: "headless",
         scriptId: "hl.job",
       });
-      expect(summary.targetType).toBe("headless");
-      expect(summary.deviceId).toBe(HEADLESS_TARGET_ID);
+      expect(summary.targetKind).toBe("headless");
+      expect(summary.targetId).toBe(DEFAULT_HEADLESS_POOL_ID);
       expect(summary.status).toBe("running");
 
       await h.runManager.waitForRun(summary.runId);
       const record = h.runRepo.getRun(summary.runId);
       expect(record?.status).toBe("success");
-      expect(record?.targetType).toBe("headless");
-      expect(record?.deviceId).toBe(HEADLESS_TARGET_ID);
-      expect(h.runRepo.listRuns({ targetType: "headless" }).map((r) => r.runId)).toContain(
+      expect(record?.targetKind).toBe("headless");
+      expect(record?.targetId).toBe(DEFAULT_HEADLESS_POOL_ID);
+      expect(h.runRepo.listRuns({ targetKind: "headless" }).map((r) => r.runId)).toContain(
         summary.runId,
       );
-      expect(h.runRepo.listRuns({ targetType: "device" })).toHaveLength(0);
+      expect(h.runRepo.listRuns({ targetKind: "device" })).toHaveLength(0);
     } finally {
       h.cleanup();
     }
@@ -219,22 +221,22 @@ describe("@pilot/server headless execution", () => {
     });
     try {
       const r1 = await h.runManager.startScriptRun({
-        targetType: "headless",
+        targetKind: "headless",
         scriptId: "hl.job",
         params: { tag: "t1" },
       });
       const r2 = await h.runManager.startScriptRun({
-        targetType: "headless",
+        targetKind: "headless",
         scriptId: "hl.job",
         params: { tag: "t2" },
       });
       const r3 = await h.runManager.startScriptRun({
-        targetType: "headless",
+        targetKind: "headless",
         scriptId: "hl.job",
         params: { tag: "t3" },
       });
       const r4 = await h.runManager.startScriptRun({
-        targetType: "headless",
+        targetKind: "headless",
         scriptId: "hl.job",
         params: { tag: "t4" },
       });
@@ -245,7 +247,7 @@ describe("@pilot/server headless execution", () => {
       expect(r3.queuePosition).toBe(1);
       expect(r4.status).toBe("queued");
       expect(r4.queuePosition).toBe(2);
-      expect(h.runManager.listQueuedRuns(undefined, "headless").map((q) => q.runId)).toEqual([
+      expect(h.runManager.listQueuedRuns({ targetKind: "headless" }).map((q) => q.runId)).toEqual([
         r3.runId,
         r4.runId,
       ]);
@@ -259,7 +261,7 @@ describe("@pilot/server headless execution", () => {
 
       expect(h.getPeakConcurrency()).toBe(2);
       expect(startedTags).toEqual(["t1", "t2", "t3", "t4"]);
-      expect(h.runManager.listQueuedRuns(undefined, "headless")).toHaveLength(0);
+      expect(h.runManager.listQueuedRuns({ targetKind: "headless" })).toHaveLength(0);
     } finally {
       h.cleanup();
     }
@@ -269,12 +271,12 @@ describe("@pilot/server headless execution", () => {
     const h = buildHeadlessHarness({ maxConcurrency: 1, driverDelayMs: 120 });
     try {
       const r1 = await h.runManager.startQueueRun({
-        targetType: "headless",
+        targetKind: "headless",
         steps: [{ activityId: "script:hl.job", label: "Step 1" }],
         label: "Headless Queue",
       });
       const r2 = await h.runManager.startScriptRun({
-        targetType: "headless",
+        targetKind: "headless",
         scriptId: "hl.job",
       });
 
@@ -316,7 +318,7 @@ describe("@pilot/server headless execution", () => {
 
       await expect(
         h.runManager.startScriptRun({
-          targetType: "headless",
+          targetKind: "headless",
           scriptId: "android.only",
         }),
       ).rejects.toThrow(/only supports \[android\], not headless/);
@@ -329,8 +331,8 @@ describe("@pilot/server headless execution", () => {
     const h = buildHeadlessHarness({ useRealDriver: true });
     try {
       const okRes = await h.runManager.runSnippetEval({
-        targetType: "headless",
-        code: `await ctx.store.set("k", "v"); return { val: await ctx.store.get("k"), mode: ctx.run.targetType };`,
+        targetKind: "headless",
+        code: `await ctx.store.set("k", "v"); return { val: await ctx.store.get("k"), mode: ctx.run.targetKind };`,
         language: "ts",
         permissions: ["kv.rw"],
       });
@@ -338,7 +340,7 @@ describe("@pilot/server headless execution", () => {
       expect(okRes.output).toEqual({ val: "v", mode: "headless" });
 
       const errRes = await h.runManager.runSnippetEval({
-        targetType: "headless",
+        targetKind: "headless",
         code: "return await ctx.device.size();",
         language: "ts",
         permissions: ["device.read"],
@@ -377,20 +379,20 @@ describe("@pilot/server headless execution", () => {
         on: () => {},
       }) as never;
 
-    hub.subscribe(makeReq("/api/events?deviceId=dev-1"), makeRes(devChunks));
+    hub.subscribe(makeReq("/api/events?targetKind=device&targetId=dev-1"), makeRes(devChunks));
     hub.subscribe(makeReq("/api/events"), makeRes(globalChunks));
 
     bus.emit("run:updated", {
       runId: "hl-run-1",
-      deviceId: HEADLESS_TARGET_ID,
+      targetKind: "headless",
+      targetId: DEFAULT_HEADLESS_POOL_ID,
       status: "running",
-      ts: Date.now(),
     });
     bus.emit("run:updated", {
       runId: "dev-run-1",
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       status: "running",
-      ts: Date.now(),
     });
 
     const devText = devChunks.join("");
@@ -446,7 +448,7 @@ describe("@pilot/server headless execution", () => {
       });
 
       const summary = await h.runManager.startScriptRun({
-        targetType: "headless",
+        targetKind: "headless",
         scriptId: "hl.blocked",
       });
       await h.runManager.waitForRun(summary.runId);
@@ -458,7 +460,7 @@ describe("@pilot/server headless execution", () => {
     }
   });
 
-  it("supports PILOT_MODE=headless without assets/manifest.json and skips device scheduling", async () => {
+  it("supports PILOT_MODE=headless without assets/manifest.json and skips device subsystem", async () => {
     expect(resolveRuntimeMode("headless")).toBe("headless");
     expect(resolveRuntimeMode(" HEADLESS ")).toBe("headless");
     expect(resolveRuntimeMode("full")).toBe("full");
@@ -483,14 +485,20 @@ describe("@pilot/server headless execution", () => {
       enableBackgroundSchedulers: false,
     });
     try {
+      expect(cp.context.deviceModule).toBeUndefined();
+      expect(cp.context.runtimeRegistry.has("device")).toBe(false);
+      expect(cp.context.runtimeRegistry.has("headless")).toBe(true);
+
       const baseUrl = `http://127.0.0.1:${cp.address.port}`;
       const statusRes = await fetch(`${baseUrl}/api/status`);
       expect(statusRes.status).toBe(200);
       const statusBody = (await statusRes.json()) as {
         mode: string;
+        devices: { enabled: boolean };
         assets: { dir: string; allValid: boolean; required: boolean };
       };
       expect(statusBody.mode).toBe("headless");
+      expect(statusBody.devices.enabled).toBe(false);
       expect(statusBody.assets).toEqual({
         dir: emptyAssetsDir,
         allValid: true,
@@ -510,7 +518,7 @@ describe("@pilot/server headless execution", () => {
       expect(assetsBody.allValid).toBe(true);
       expect(assetsBody.items).toEqual([]);
 
-      // Even if a device and an enabled device schedule exist in DB, headless mode skips polling devices
+      // Even if a device and an enabled device schedule exist in DB, headless mode has no device runtime and skips them
       cp.context.deviceRepo.upsert({
         deviceId: "android:dummy",
         platform: "android",
@@ -518,10 +526,11 @@ describe("@pilot/server headless execution", () => {
         transportAddr: "192.168.1.100:5555",
         enabled: true,
       });
-      cp.context.scheduleRepo.upsertWindow({
+      cp.context.scheduleRepo.upsertSchedule({
         id: "dev-win-1",
         label: "Device Window",
-        targetType: "device",
+        targetKind: "device",
+        targetIds: [],
         enabled: true,
         scheduleType: "interval",
         intervalMinutes: 1,
@@ -537,10 +546,6 @@ describe("@pilot/server headless execution", () => {
         "[pilotlight] Local access: http://127.0.0.1:8765",
         "[pilotlight] LAN access: http://lan.local:8765",
       ]);
-
-      // Headless mode never activates Scrcpy policies even when devices exist in DB
-      await cp.context.getPolicy("android:dummy").evaluate();
-      expect(cp.context.scrcpyHub.listRunningDeviceIds()).toEqual([]);
 
       // Headless mode rejects WebSocket upgrades cleanly with 404
       let upgradeResponse = "";
@@ -644,12 +649,188 @@ describe("@pilot/server headless execution", () => {
       });
 
       const blockedRun = await cp.context.runManager.startScriptRun({
-        targetType: "headless",
+        targetKind: "headless",
         scriptId: "hl.blocked.rec",
       });
       await cp.context.runManager.waitForRun(blockedRun.runId);
       expect(cp.context.runRepo.getRun(blockedRun.runId)?.status).toBe("failed");
-      expect(cp.context.runRepo.listRuns({ targetType: "device" })).toHaveLength(0);
+      expect(cp.context.runRepo.listRuns({ targetKind: "device" })).toHaveLength(0);
+
+      // Device-only & OCR endpoints explicitly return 501 DEVICE_MODULE_DISABLED in headless mode
+      for (const [method, endpoint] of [
+        ["GET", "/api/devices"],
+        ["GET", "/api/devices/scan"],
+        ["GET", "/api/leases"],
+        ["POST", "/api/ocr/test"],
+      ] as const) {
+        const disabledRes = await fetch(`${baseUrl}${endpoint}`, {
+          method,
+          ...(method === "POST"
+            ? { headers: { "Content-Type": "application/json" }, body: "{}" }
+            : {}),
+        });
+        expect(disabledRes.status).toBe(501);
+        const disabledBody = (await disabledRes.json()) as { error: string };
+        expect(disabledBody.error).toBe("DEVICE_MODULE_DISABLED");
+      }
+
+      // Custom headless pool targetIds (headless:pool-*) are preserved across script run, open trigger, queue clear, and webhooks
+      const poolZip = createZipBuffer([
+        {
+          name: "manifest.json",
+          content: JSON.stringify({
+            id: "hl.pool.echo",
+            name: "Headless Pool Echo",
+            version: "1.0.0",
+            entry: "index.ts",
+            platforms: ["headless"],
+            permissions: [],
+          }),
+        },
+        {
+          name: "index.ts",
+          content: `export default { async run(ctx) { if (ctx.params?.delayMs) await ctx.sleep(Number(ctx.params.delayMs)); return { status: "done", targetId: ctx.run.targetId }; } };`,
+        },
+      ]);
+      const poolInstalled = await cp.context.scriptInstaller.installZip(poolZip, {
+        activate: true,
+      });
+      cp.context.scriptRepo.upsert({
+        scriptId: poolInstalled.id,
+        name: poolInstalled.manifest.name,
+        version: poolInstalled.version,
+        runtime: "L2-subprocess",
+        sourceCode: "",
+        manifest: poolInstalled.manifest,
+        enabled: true,
+      });
+      cp.context.scriptVersionRepo.upsertVersion({
+        scriptId: poolInstalled.id,
+        version: poolInstalled.version,
+        manifest: poolInstalled.manifest as unknown as Record<string, unknown>,
+        installDir: poolInstalled.installDir,
+        bundlePath: poolInstalled.bundlePath,
+        packageSha256: poolInstalled.packageSha256,
+        bundleSha256: poolInstalled.bundleSha256,
+        isActive: true,
+        installedAt: poolInstalled.installedAt,
+      });
+
+      const scriptRunRes = await fetch(`${baseUrl}/api/scripts/hl.pool.echo/run`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetId: "headless:pool-2" }),
+      });
+      expect(scriptRunRes.status).toBe(202);
+      const scriptRunBody = (await scriptRunRes.json()) as {
+        item: { runId: string; targetKind: string; targetId: string };
+      };
+      expect(scriptRunBody.item.targetKind).toBe("headless");
+      expect(scriptRunBody.item.targetId).toBe("headless:pool-2");
+      await cp.context.runManager.waitForRun(scriptRunBody.item.runId);
+
+      const openTriggerRes = await fetch(`${baseUrl}/api/open/runs/trigger`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scriptId: "hl.pool.echo", targetId: "headless:pool-2" }),
+      });
+      expect(openTriggerRes.status).toBe(202);
+      const openTriggerBody = (await openTriggerRes.json()) as {
+        item: { runId: string; targetKind: string; targetId: string };
+      };
+      expect(openTriggerBody.item.targetKind).toBe("headless");
+      expect(openTriggerBody.item.targetId).toBe("headless:pool-2");
+      await cp.context.runManager.waitForRun(openTriggerBody.item.runId);
+
+      // Device target without targetId fails validation (400) instead of coercing "undefined"
+      const invalidOpenRes = await fetch(`${baseUrl}/api/open/runs/trigger`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scriptId: "hl.pool.echo", targetKind: "device" }),
+      });
+      expect(invalidOpenRes.status).toBe(400);
+
+      // Queue clear with only targetId=headless:pool-2 targets the headless queue
+      const cfg = cp.context.configRepo.getConfig();
+      cp.context.configRepo.saveConfig({ ...cfg, headless: { maxConcurrency: 1 } });
+      const activePoolRun = await cp.context.runManager.startScriptRun({
+        targetKind: "headless",
+        targetId: "headless:pool-2",
+        scriptId: "hl.pool.echo",
+        params: { delayMs: 400 },
+      });
+      const queuedPoolRun = await cp.context.runManager.startScriptRun({
+        targetKind: "headless",
+        targetId: "headless:pool-2",
+        scriptId: "hl.pool.echo",
+      });
+      expect(queuedPoolRun.status).toBe("queued");
+
+      const clearQueueRes = await fetch(
+        `${baseUrl}/api/runs/queue?targetId=${encodeURIComponent("headless:pool-2")}`,
+        { method: "DELETE" },
+      );
+      expect(clearQueueRes.status).toBe(200);
+      expect(
+        cp.context.runManager.listQueuedRuns({
+          targetKind: "headless",
+          targetId: "headless:pool-2",
+        }),
+      ).toHaveLength(0);
+      cp.context.runManager.stopRun(activePoolRun.runId, "cleanup");
+      await cp.context.runManager.waitForRun(activePoolRun.runId);
+
+      // Webhook CRUD + trigger preserves custom headless:pool-* targetId
+      const createWhRes = await fetch(`${baseUrl}/api/webhooks`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "Pool 2 Hook",
+          actionKind: "script",
+          scriptId: "hl.pool.echo",
+          targetKind: "headless",
+          targetId: "headless:pool-2",
+        }),
+      });
+      expect(createWhRes.status).toBe(200);
+      const createWhBody = (await createWhRes.json()) as {
+        item: { webhookId: string; secret: string; targetKind: string; targetId: string };
+      };
+      expect(createWhBody.item.targetKind).toBe("headless");
+      expect(createWhBody.item.targetId).toBe("headless:pool-2");
+
+      const patchWhRes = await fetch(
+        `${baseUrl}/api/webhooks/${encodeURIComponent(createWhBody.item.webhookId)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ targetId: "headless:pool-3" }),
+        },
+      );
+      expect(patchWhRes.status).toBe(200);
+      const patchWhBody = (await patchWhRes.json()) as {
+        item: { targetKind: string; targetId: string };
+      };
+      expect(patchWhBody.item.targetKind).toBe("headless");
+      expect(patchWhBody.item.targetId).toBe("headless:pool-3");
+
+      const triggerWhRes = await fetch(
+        `${baseUrl}/api/webhooks/trigger/${encodeURIComponent(createWhBody.item.secret)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ targetId: "headless:pool-4" }),
+        },
+      );
+      expect(triggerWhRes.status).toBe(202);
+      const triggerWhBody = (await triggerWhRes.json()) as {
+        runId: string;
+        targetKind: string;
+        targetId: string;
+      };
+      expect(triggerWhBody.targetKind).toBe("headless");
+      expect(triggerWhBody.targetId).toBe("headless:pool-4");
+      await cp.context.runManager.waitForRun(triggerWhBody.runId);
     } finally {
       await cp.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });

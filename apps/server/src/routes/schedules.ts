@@ -1,12 +1,14 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
-  HEADLESS_TARGET_ID,
+  DEFAULT_HEADLESS_POOL_ID,
   type JitterConfig,
-  type RunTargetType,
+  type ScheduleDefinition,
   type ScheduleType,
-  type ScheduleWindow,
+  type TargetKind,
   type TimeWindowRange,
   ValidationError,
+  deviceTarget,
+  headlessTarget,
 } from "@pilot/contracts";
 import { QueueScheduler, previewCronFires, validateCron } from "@pilot/core";
 import { cleanupScheduleReferences } from "../cleanup-references.js";
@@ -77,7 +79,7 @@ export async function routeScheduleRequests(
   const pathname = url.pathname;
 
   if (method === "GET" && pathname === "/api/schedules") {
-    sendJson(res, 200, { items: ctx.scheduleRepo.listWindows() });
+    sendJson(res, 200, { items: ctx.scheduleRepo.listSchedules() });
     return true;
   }
 
@@ -97,22 +99,23 @@ export async function routeScheduleRequests(
   }
 
   if (method === "GET" && pathname === "/api/schedules/preview") {
-    const windows = ctx.scheduleRepo.listWindows();
+    const schedules = ctx.scheduleRepo.listSchedules();
     const devices = ctx.deviceRepo.list();
     const deviceIds = devices.map((d) => d.deviceId);
     const nowMs = Date.now();
-    const items = windows.map((win) => {
-      const isHeadless = win.targetType === "headless";
-      const targetDevices = isHeadless
-        ? [HEADLESS_TARGET_ID]
-        : win.devices.length > 0
-          ? win.devices
+    const items = schedules.map((schedule) => {
+      const isHeadless = schedule.targetKind === "headless";
+      const targetIds = isHeadless
+        ? [DEFAULT_HEADLESS_POOL_ID]
+        : schedule.targetIds.length > 0
+          ? schedule.targetIds
           : deviceIds;
-      const perDevice = targetDevices.map((deviceId) => {
-        const st = ctx.scheduleRepo.getState(win.id, deviceId);
+      const perTarget = targetIds.map((targetId) => {
+        const st = ctx.scheduleRepo.getState(schedule.id, targetId);
+        const target = isHeadless ? headlessTarget(targetId) : deviceTarget(targetId);
         const sched = new QueueScheduler({
-          deviceId,
-          deviceIds: isHeadless ? [HEADLESS_TARGET_ID] : deviceIds,
+          target,
+          targetIds: isHeadless ? [DEFAULT_HEADLESS_POOL_ID] : deviceIds,
           scheduleRepo: ctx.scheduleRepo,
           onTrigger: async () => "skipped" as const,
         });
@@ -120,35 +123,36 @@ export async function routeScheduleRequests(
         let upcomingFires: number[] = [];
         try {
           if (nextFireAt === null) {
-            nextFireAt = sched.previewNextFireMs(win, nowMs);
+            nextFireAt = sched.previewNextFireMs(schedule, nowMs);
           }
-          upcomingFires = sched.previewUpcomingFires(win, 5, nowMs);
+          upcomingFires = sched.previewUpcomingFires(schedule, 5, nowMs);
         } catch {
           nextFireAt = null;
           upcomingFires = [];
         }
         return {
-          deviceId,
+          targetKind: schedule.targetKind,
+          targetId,
           nextFireAt,
           lastFiredAt: st?.lastFiredAt ?? null,
           upcomingFires,
         };
       });
       return {
-        windowId: win.id,
-        label: win.label,
-        enabled: win.enabled,
-        scheduleType: win.scheduleType ?? "window",
-        targetType: win.targetType ?? "device",
-        time: win.time,
-        times: win.times,
-        daysOfWeek: win.daysOfWeek,
-        daysOfMonth: win.daysOfMonth,
-        intervalMinutes: win.intervalMinutes,
-        intervalWindow: win.intervalWindow,
-        cronExpr: win.cronExpr,
-        jitter: win.jitter,
-        perDevice,
+        scheduleId: schedule.id,
+        label: schedule.label,
+        enabled: schedule.enabled,
+        scheduleType: schedule.scheduleType,
+        targetKind: schedule.targetKind,
+        time: schedule.time,
+        times: schedule.times,
+        daysOfWeek: schedule.daysOfWeek,
+        daysOfMonth: schedule.daysOfMonth,
+        intervalMinutes: schedule.intervalMinutes,
+        intervalWindow: schedule.intervalWindow,
+        cronExpr: schedule.cronExpr,
+        jitter: schedule.jitter,
+        perTarget,
       };
     });
     sendJson(res, 200, { items });
@@ -158,7 +162,7 @@ export async function routeScheduleRequests(
   if (method === "POST" && pathname === "/api/schedules") {
     const raw = await readJsonBody<Record<string, unknown>>(req);
     const rawId = assertOptionalStringField(raw.id, "id", 128);
-    const id = rawId || `win-${Date.now().toString(36)}`;
+    const id = rawId || `sched-${Date.now().toString(36)}`;
 
     const rawScheduleType = assertOptionalStringField(raw.scheduleType, "scheduleType", 16);
     const scheduleType: ScheduleType = (rawScheduleType ?? "window") as ScheduleType;
@@ -166,16 +170,18 @@ export async function routeScheduleRequests(
       throw new ValidationError('Field scheduleType must be "window", "interval", or "cron"');
     }
 
-    const rawTargetType = assertOptionalStringField(raw.targetType, "targetType", 16);
-    const targetType: RunTargetType = (rawTargetType ?? "device") as RunTargetType;
-    if (targetType !== "device" && targetType !== "headless") {
-      throw new ValidationError('Field targetType must be "device" or "headless"');
+    const rawTargetKind = assertOptionalStringField(raw.targetKind, "targetKind", 16);
+    const targetKind: TargetKind = (rawTargetKind ?? "device") as TargetKind;
+    if (targetKind !== "device" && targetKind !== "headless") {
+      throw new ValidationError('Field targetKind must be "device" or "headless"');
     }
 
     const daysOfWeek = parseOptionalIntArray(raw.daysOfWeek, "daysOfWeek", 0, 6, 7);
     const daysOfMonth = parseOptionalIntArray(raw.daysOfMonth, "daysOfMonth", 1, 31, 31);
 
-    const rawJitter = (raw.jitter as ScheduleWindow["jitter"] | undefined) ?? { ...DEFAULT_JITTER };
+    const rawJitter = (raw.jitter as ScheduleDefinition["jitter"] | undefined) ?? {
+      ...DEFAULT_JITTER,
+    };
     let time = assertOptionalStringField(raw.time, "time", 16) ?? "00:00";
     let times: string[] | undefined;
     let normalizedJitter: JitterConfig = rawJitter;
@@ -289,20 +295,20 @@ export async function routeScheduleRequests(
 
     const steps = assertOptionalStringArray(raw.steps, "steps", 200) ?? [];
     if (steps.length === 0) {
-      throw new ValidationError("Schedule window must include at least one step");
+      throw new ValidationError("Schedule must include at least one step");
     }
-    const devices =
-      targetType === "headless"
+    const targetIds =
+      targetKind === "headless"
         ? []
-        : (assertOptionalStringArray(raw.devices, "devices", 200) ?? []);
+        : (assertOptionalStringArray(raw.targetIds, "targetIds", 200) ?? []);
     const taskKinds = assertOptionalStringArray(raw.taskKinds, "taskKinds", 64) ?? [];
     const parsedRecovery =
-      targetType === "headless" ? parseOptionalRecovery(raw.recovery) : undefined;
+      targetKind === "headless" ? parseOptionalRecovery(raw.recovery) : undefined;
     const recovery =
       parsedRecovery && (parsedRecovery.enabled || parsedRecovery.recoveryStep)
         ? parsedRecovery
         : undefined;
-    const prev = ctx.scheduleRepo.listWindows().find((w) => w.id === id);
+    const prev = ctx.scheduleRepo.getSchedule(id);
     const rawOverlap = assertOptionalStringField(raw.overlap, "overlap", 16);
     const overlap =
       rawOverlap !== undefined
@@ -387,12 +393,13 @@ export async function routeScheduleRequests(
           ? Math.floor(normalizedJitter.staggerSeconds)
           : 0,
     };
-    const saved = ctx.scheduleRepo.upsertWindow({
+    const saved = ctx.scheduleRepo.upsertSchedule({
       id,
       label: assertOptionalStringField(raw.label, "label", 128) || id,
       enabled: assertOptionalBooleanField(raw.enabled, "enabled") ?? true,
       scheduleType,
-      targetType,
+      targetKind,
+      targetIds,
       time,
       times,
       daysOfWeek,
@@ -408,14 +415,13 @@ export async function routeScheduleRequests(
       retryLimit,
       retryDelaySeconds,
       steps,
-      devices,
       taskKinds,
       recovery,
     });
     if (
       prev &&
-      ((prev.scheduleType ?? "window") !== (saved.scheduleType ?? "window") ||
-        (prev.targetType ?? "device") !== (saved.targetType ?? "device") ||
+      (prev.scheduleType !== saved.scheduleType ||
+        prev.targetKind !== saved.targetKind ||
         prev.time !== saved.time ||
         JSON.stringify(prev.times ?? [prev.time]) !== JSON.stringify(saved.times ?? [saved.time]) ||
         JSON.stringify(prev.daysOfWeek ?? null) !== JSON.stringify(saved.daysOfWeek ?? null) ||
@@ -428,12 +434,12 @@ export async function routeScheduleRequests(
         prev.catchup !== saved.catchup ||
         prev.catchupWindowSeconds !== saved.catchupWindowSeconds ||
         JSON.stringify(prev.jitter) !== JSON.stringify(saved.jitter) ||
-        JSON.stringify(prev.devices) !== JSON.stringify(saved.devices))
+        JSON.stringify(prev.targetIds) !== JSON.stringify(saved.targetIds))
     ) {
-      ctx.scheduleRepo.resetNextFireForWindow(
+      ctx.scheduleRepo.resetNextFireForSchedule(
         saved.id,
-        saved.targetType === "headless" ? [HEADLESS_TARGET_ID] : saved.devices,
-        saved.targetType === "headless" ? undefined : [HEADLESS_TARGET_ID],
+        saved.targetKind === "headless" ? [DEFAULT_HEADLESS_POOL_ID] : saved.targetIds,
+        saved.targetKind === "headless" ? undefined : [DEFAULT_HEADLESS_POOL_ID],
       );
     }
     sendJson(res, 200, { item: saved });
@@ -441,56 +447,58 @@ export async function routeScheduleRequests(
   }
 
   if (method === "DELETE" && pathname.startsWith("/api/schedules/")) {
-    const windowId = safeDecodeURIComponent(pathname.slice("/api/schedules/".length)).trim();
-    if (!windowId) {
-      throw new ValidationError("Schedule window id cannot be empty");
+    const scheduleId = safeDecodeURIComponent(pathname.slice("/api/schedules/".length)).trim();
+    if (!scheduleId) {
+      throw new ValidationError("Schedule id cannot be empty");
     }
-    const deleted = ctx.scheduleRepo.deleteWindow(windowId);
-    const refCleanup = cleanupScheduleReferences(ctx, windowId);
-    sendJson(res, 200, { deleted, windowId, ...refCleanup });
+    const deleted = ctx.scheduleRepo.deleteSchedule(scheduleId);
+    const refCleanup = cleanupScheduleReferences(ctx, scheduleId);
+    sendJson(res, 200, { deleted, scheduleId, ...refCleanup });
     return true;
   }
 
   const scheduleTriggerMatch = /^\/api\/schedules\/([^/]+)\/trigger$/.exec(pathname);
   if (method === "POST" && scheduleTriggerMatch?.[1]) {
-    const windowId = safeDecodeURIComponent(scheduleTriggerMatch[1]).trim();
-    const win = ctx.scheduleRepo.listWindows().find((w) => w.id === windowId);
-    if (!win) {
-      throw new ValidationError(`Schedule window not found: ${windowId}`);
+    const scheduleId = safeDecodeURIComponent(scheduleTriggerMatch[1]).trim();
+    const schedule = ctx.scheduleRepo.getSchedule(scheduleId);
+    if (!schedule) {
+      throw new ValidationError(`Schedule not found: ${scheduleId}`);
     }
-    const body = await readJsonBody<{ deviceId?: string; dryRun?: boolean }>(req).catch(() => ({
-      deviceId: undefined,
+    const body = await readJsonBody<{ targetId?: string; dryRun?: boolean }>(req).catch(() => ({
+      targetId: undefined,
       dryRun: undefined,
     }));
-    const steps = win.steps.map((activityId) => ({ activityId }));
+    const steps = schedule.steps.map((activityId) => ({ activityId }));
 
-    if (win.targetType === "headless") {
+    if (schedule.targetKind === "headless") {
       const item = await ctx.runManager.startQueueRun({
-        targetType: "headless",
+        targetKind: "headless",
+        targetId: body.targetId?.trim() || DEFAULT_HEADLESS_POOL_ID,
         steps,
-        label: win.label || win.id,
+        label: schedule.label || schedule.id,
         dryRun: body.dryRun,
-        allowedTaskKinds: win.taskKinds.length > 0 ? win.taskKinds : undefined,
-        taskTimeoutSeconds: win.taskTimeoutSeconds,
-        retryLimit: win.retryLimit,
-        retryDelaySeconds: win.retryDelaySeconds,
-        recovery: win.recovery,
+        allowedTaskKinds: schedule.taskKinds.length > 0 ? schedule.taskKinds : undefined,
+        taskTimeoutSeconds: schedule.taskTimeoutSeconds,
+        retryLimit: schedule.retryLimit,
+        retryDelaySeconds: schedule.retryDelaySeconds,
+        recovery: schedule.recovery,
       });
       sendJson(res, 202, { item, items: [item], errors: [] });
       return true;
     }
 
-    const explicitDeviceId = body.deviceId?.trim();
-    if (explicitDeviceId) {
+    const explicitTargetId = body.targetId?.trim();
+    if (explicitTargetId) {
       const item = await ctx.runManager.startQueueRun({
-        deviceId: explicitDeviceId,
+        targetKind: "device",
+        targetId: explicitTargetId,
         steps,
-        label: win.label || win.id,
+        label: schedule.label || schedule.id,
         dryRun: body.dryRun,
-        allowedTaskKinds: win.taskKinds.length > 0 ? win.taskKinds : undefined,
-        taskTimeoutSeconds: win.taskTimeoutSeconds,
-        retryLimit: win.retryLimit,
-        retryDelaySeconds: win.retryDelaySeconds,
+        allowedTaskKinds: schedule.taskKinds.length > 0 ? schedule.taskKinds : undefined,
+        taskTimeoutSeconds: schedule.taskTimeoutSeconds,
+        retryLimit: schedule.retryLimit,
+        retryDelaySeconds: schedule.retryDelaySeconds,
       });
       sendJson(res, 202, { item, items: [item], errors: [] });
       return true;
@@ -500,38 +508,39 @@ export async function routeScheduleRequests(
       .list()
       .filter((d) => d.enabled)
       .map((d) => d.deviceId);
-    const targetDeviceIds = win.devices.length > 0 ? win.devices : enabledIds;
-    if (targetDeviceIds.length === 0) {
+    const targetIds = schedule.targetIds.length > 0 ? schedule.targetIds : enabledIds;
+    if (targetIds.length === 0) {
       throw new ValidationError(
-        "Schedule window specifies no devices and no enabled devices are available",
+        "Schedule specifies no targets and no enabled devices are available",
       );
     }
 
     const items = [];
-    const errors: Array<{ deviceId: string; error: string }> = [];
-    for (const devId of targetDeviceIds) {
+    const errors: Array<{ targetId: string; error: string }> = [];
+    for (const targetId of targetIds) {
       try {
         const started = await ctx.runManager.startQueueRun({
-          deviceId: devId,
+          targetKind: "device",
+          targetId,
           steps,
-          label: win.label || win.id,
+          label: schedule.label || schedule.id,
           dryRun: body.dryRun,
-          allowedTaskKinds: win.taskKinds.length > 0 ? win.taskKinds : undefined,
-          taskTimeoutSeconds: win.taskTimeoutSeconds,
-          retryLimit: win.retryLimit,
-          retryDelaySeconds: win.retryDelaySeconds,
+          allowedTaskKinds: schedule.taskKinds.length > 0 ? schedule.taskKinds : undefined,
+          taskTimeoutSeconds: schedule.taskTimeoutSeconds,
+          retryLimit: schedule.retryLimit,
+          retryDelaySeconds: schedule.retryDelaySeconds,
         });
         items.push(started);
       } catch (err) {
         errors.push({
-          deviceId: devId,
+          targetId,
           error: err instanceof Error ? err.message : String(err),
         });
       }
     }
     if (items.length === 0) {
       throw new ValidationError(
-        errors[0]?.error ?? "Failed to start schedule window on all target devices",
+        errors[0]?.error ?? "Failed to start schedule on all target devices",
       );
     }
     sendJson(res, 202, { item: items[0], items, errors });
@@ -539,30 +548,35 @@ export async function routeScheduleRequests(
   }
 
   if (method === "GET" && pathname === "/api/patrols") {
-    const deviceId = url.searchParams.get("deviceId")?.trim();
-    const items = deviceId ? ctx.patrolRepo.listByDevice(deviceId) : ctx.patrolRepo.listAll();
+    const targetId = url.searchParams.get("targetId")?.trim();
+    const rawKind = url.searchParams.get("targetKind")?.trim();
+    const targetKind: TargetKind | undefined =
+      rawKind === "device" || rawKind === "headless" ? rawKind : undefined;
+    const items = targetId
+      ? ctx.patrolRepo.listByTarget(targetId)
+      : ctx.patrolRepo.listAll(targetKind);
     sendJson(res, 200, { items });
     return true;
   }
 
   if (method === "POST" && pathname === "/api/patrols/reset") {
     const body = await readJsonBody<Record<string, unknown>>(req);
-    const deviceId = assertOptionalStringField(body.deviceId, "deviceId", 128);
+    const targetId = assertOptionalStringField(body.targetId, "targetId", 128);
     const activityId = assertOptionalStringField(body.activityId, "activityId", 256);
-    if (activityId && !deviceId) {
-      throw new ValidationError("Field deviceId is required when activityId is specified");
+    if (activityId && !targetId) {
+      throw new ValidationError("Field targetId is required when activityId is specified");
     }
     const resetCount =
-      deviceId && activityId
-        ? ctx.patrolRepo.resetEntry(deviceId, activityId)
+      targetId && activityId
+        ? ctx.patrolRepo.resetEntry(targetId, activityId)
           ? 1
           : 0
-        : deviceId
-          ? ctx.patrolRepo.resetDevice(deviceId)
+        : targetId
+          ? ctx.patrolRepo.resetTarget(targetId)
           : ctx.patrolRepo.resetAll();
     sendJson(res, 200, {
       ok: true,
-      deviceId: deviceId ?? null,
+      targetId: targetId ?? null,
       activityId: activityId ?? null,
       resetCount,
     });

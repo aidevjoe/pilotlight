@@ -1,5 +1,10 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { HEADLESS_TARGET_ID, type RunTargetType, ValidationError } from "@pilot/contracts";
+import {
+  DEFAULT_HEADLESS_POOL_ID,
+  type TargetKind,
+  ValidationError,
+  isHeadlessTargetId,
+} from "@pilot/contracts";
 import type { EnvVarRecord, EnvVarStatus } from "@pilot/storage";
 import type { ControlPlaneContext } from "../context.js";
 import {
@@ -67,11 +72,11 @@ function parseOptionalTags(raw: unknown): string[] | undefined {
   return raw.map((t) => String(t).trim()).filter(Boolean);
 }
 
-function parseTargetType(raw: unknown): RunTargetType | undefined {
+function parseTargetKind(raw: unknown): TargetKind | undefined {
   if (raw === undefined || raw === null || raw === "") return undefined;
   const s = String(raw);
   if (s === "device" || s === "headless") return s;
-  throw new ValidationError(`Invalid targetType: ${s} (expected "device" or "headless")`);
+  throw new ValidationError(`Invalid targetKind: ${s} (expected "device" or "headless")`);
 }
 
 export async function routeEnvRequests(
@@ -247,19 +252,22 @@ export async function routeEnvRequests(
   if (method === "POST" && pathname === "/api/open/runs/trigger") {
     const body = await readJsonBody<Record<string, unknown>>(req);
     const scriptId = assertStringField(body.scriptId, "scriptId");
-    const rawDeviceId = assertOptionalStringField(body.deviceId, "deviceId");
+    const rawTargetId = assertOptionalStringField(body.targetId, "targetId", 128)?.trim();
     const entryId = assertOptionalStringField(body.entryId, "entryId");
     const params = assertOptionalPlainObject(body.params, "params");
     const busyPolicy =
       body.busyPolicy === "queue" || body.busyPolicy === "reject" ? body.busyPolicy : undefined;
-    const targetType =
-      parseTargetType(body.targetType) ??
-      (!rawDeviceId || rawDeviceId === HEADLESS_TARGET_ID ? "headless" : "device");
-    const deviceId = targetType === "headless" ? undefined : rawDeviceId;
-    const recovery = targetType === "headless" ? parseOptionalRecovery(body.recovery) : undefined;
+    const targetKind =
+      parseTargetKind(body.targetKind) ??
+      (!rawTargetId || isHeadlessTargetId(rawTargetId) ? "headless" : "device");
+    const targetId =
+      targetKind === "headless"
+        ? rawTargetId || DEFAULT_HEADLESS_POOL_ID
+        : assertStringField(body.targetId, "targetId", 128).trim();
+    const recovery = targetKind === "headless" ? parseOptionalRecovery(body.recovery) : undefined;
     const item = await ctx.runManager.startScriptRun({
-      targetType,
-      deviceId,
+      targetKind,
+      targetId,
       scriptId,
       entryId,
       dryRun: Boolean(body.dryRun),

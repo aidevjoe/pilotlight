@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { HEADLESS_TARGET_ID } from "@pilot/contracts";
+import { DEFAULT_HEADLESS_POOL_ID } from "@pilot/contracts";
 import { CompositePlatformAdapter, resolveDefaultAssetsDir } from "@pilot/device-gateway";
 import { createZipBuffer } from "@pilot/script-runner";
 import { afterEach, describe, expect, it } from "vitest";
@@ -126,49 +126,54 @@ describe("@pilot/server unified scheduling (headless + interval + cron)", () => 
         label: "Every 10m Headless",
         enabled: true,
         scheduleType: "cron",
-        targetType: "headless",
+        targetKind: "headless",
         cronExpr: "*/10 * * * *",
         catchup: false,
         catchupWindowSeconds: 0,
         overlap: "queue",
         steps: ["script:acme.headless-cron"],
-        devices: [],
+        targetIds: [],
         taskKinds: [],
       }),
     });
     expect(createRes.status).toBe(200);
     const { item: saved } = (await createRes.json()) as {
-      item: { id: string; scheduleType: string; targetType: string; cronExpr: string };
+      item: { id: string; scheduleType: string; targetKind: string; cronExpr: string };
     };
     expect(saved.scheduleType).toBe("cron");
-    expect(saved.targetType).toBe("headless");
+    expect(saved.targetKind).toBe("headless");
     expect(saved.cronExpr).toBe("*/10 * * * *");
 
-    // Preview returns HEADLESS_TARGET_ID with upcomingFires
+    // Preview returns DEFAULT_HEADLESS_POOL_ID with upcomingFires
     const previewRes = await fetch(`${baseUrl}/api/schedules/preview`);
     expect(previewRes.status).toBe(200);
     const previewBody = (await previewRes.json()) as {
       items: Array<{
-        windowId: string;
-        targetType: string;
+        scheduleId: string;
+        targetKind: string;
         scheduleType: string;
-        perDevice: Array<{ deviceId: string; nextFireAt: number; upcomingFires: number[] }>;
+        perTarget: Array<{
+          targetKind: string;
+          targetId: string;
+          nextFireAt: number;
+          upcomingFires: number[];
+        }>;
       }>;
     };
     expect(previewBody.items).toHaveLength(1);
-    expect(previewBody.items[0]?.targetType).toBe("headless");
-    expect(previewBody.items[0]?.perDevice[0]?.deviceId).toBe(HEADLESS_TARGET_ID);
-    expect(previewBody.items[0]?.perDevice[0]?.upcomingFires).toHaveLength(5);
+    expect(previewBody.items[0]?.targetKind).toBe("headless");
+    expect(previewBody.items[0]?.perTarget[0]?.targetId).toBe(DEFAULT_HEADLESS_POOL_ID);
+    expect(previewBody.items[0]?.perTarget[0]?.upcomingFires).toHaveLength(5);
 
-    // Manual trigger works without deviceId
+    // Manual trigger works without targetId
     const trigRes = await fetch(`${baseUrl}/api/schedules/headless-cron-1/trigger`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({}),
     });
     expect(trigRes.status).toBe(202);
-    const trigBody = (await trigRes.json()) as { item: { runId: string; targetType: string } };
-    expect(trigBody.item.targetType).toBe("headless");
+    const trigBody = (await trigRes.json()) as { item: { runId: string; targetKind: string } };
+    expect(trigBody.item.targetKind).toBe("headless");
     await srv.context.runManager.waitForRun(trigBody.item.runId);
     expect(srv.context.kvRepo.get("script:acme.headless-cron", "runs")).toBe(1);
 
@@ -199,7 +204,7 @@ describe("@pilot/server unified scheduling (headless + interval + cron)", () => 
         label: "Every 30m Workdays",
         enabled: true,
         scheduleType: "interval",
-        targetType: "headless",
+        targetKind: "headless",
         intervalMinutes: 30,
         intervalWindow: { start: "09:00", end: "18:00" },
         daysOfWeek: [1, 2, 3, 4, 5],
@@ -207,7 +212,7 @@ describe("@pilot/server unified scheduling (headless + interval + cron)", () => 
         catchupWindowSeconds: 0,
         overlap: "skip",
         steps: ["script:acme.headless-cron"],
-        devices: [],
+        targetIds: [],
         taskKinds: [],
       }),
     });

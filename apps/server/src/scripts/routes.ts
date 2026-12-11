@@ -9,11 +9,12 @@ import {
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import {
-  HEADLESS_TARGET_ID,
-  type RunTargetType,
+  DEFAULT_HEADLESS_POOL_ID,
   type ScriptRecord,
   type StoredScriptManifest,
+  type TargetKind,
   ValidationError,
+  isHeadlessTargetId,
 } from "@pilot/contracts";
 import {
   BUILTIN_TEMPLATES,
@@ -461,23 +462,25 @@ const scriptRouter = new Router()
       return;
     }
     const body = await readJsonBody<Record<string, unknown>>(req);
-    const targetTypeRaw = assertOptionalStringField(body.targetType, "targetType", 16);
-    if (targetTypeRaw && targetTypeRaw !== "device" && targetTypeRaw !== "headless") {
+    const targetKindRaw = assertOptionalStringField(body.targetKind, "targetKind", 16);
+    if (targetKindRaw && targetKindRaw !== "device" && targetKindRaw !== "headless") {
       throw new ValidationError(
-        `Invalid targetType: ${targetTypeRaw} (expected "device" or "headless")`,
+        `Invalid targetKind: ${targetKindRaw} (expected "device" or "headless")`,
       );
     }
-    const rawDeviceId = assertOptionalStringField(body.deviceId, "deviceId", 128);
-    const targetType: RunTargetType =
-      (targetTypeRaw as RunTargetType | undefined) ??
-      (rawDeviceId === HEADLESS_TARGET_ID ? "headless" : "device");
-    const deviceId =
-      targetType === "headless" ? undefined : assertStringField(body.deviceId, "deviceId", 128);
+    const rawTargetId = assertOptionalStringField(body.targetId, "targetId", 128)?.trim();
+    const targetKind: TargetKind =
+      (targetKindRaw as TargetKind | undefined) ??
+      (rawTargetId && isHeadlessTargetId(rawTargetId) ? "headless" : "device");
+    const targetId =
+      targetKind === "headless"
+        ? rawTargetId || DEFAULT_HEADLESS_POOL_ID
+        : assertStringField(body.targetId, "targetId", 128).trim();
     const busyPolicyRaw = assertOptionalStringField(body.busyPolicy, "busyPolicy", 16);
-    const recovery = targetType === "headless" ? parseOptionalRecovery(body.recovery) : undefined;
+    const recovery = targetKind === "headless" ? parseOptionalRecovery(body.recovery) : undefined;
     const item = await ctx.runManager.startScriptRun({
-      targetType,
-      deviceId,
+      targetKind,
+      targetId,
       scriptId,
       entryId: assertOptionalStringField(body.entryId, "entryId", 128),
       dryRun: assertOptionalBooleanField(body.dryRun, "dryRun"),

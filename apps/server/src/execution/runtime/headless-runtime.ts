@@ -1,0 +1,145 @@
+import {
+  DEFAULT_HEADLESS_POOL_ID,
+  type ExecutionTargetRef,
+  type PatrolEntryState,
+  headlessTarget,
+} from "@pilot/contracts";
+import type { TypedEventBus } from "@pilot/core";
+import type { ScriptPermission } from "@pilot/script-sdk";
+import type { ConfigRepository } from "@pilot/storage";
+import { TraceLogHandle, TraceNotifyHandle } from "../../scripts/session-device-handle.js";
+import type {
+  ResolvedExecutionTarget,
+  RunExecutionLease,
+  SnippetExecutionLease,
+  TargetRuntime,
+} from "./types.js";
+
+export interface HeadlessTargetRuntimeOptions {
+  configRepo: ConfigRepository;
+  eventBus: TypedEventBus;
+}
+
+/**
+ * Headless 执行池运行时：
+ * - 无物理设备、无租约、无锁屏/截图/人工接管；
+ * - 并发上限由 `config.headless.maxConcurrency` 动态决定（1..64）。
+ */
+export class HeadlessTargetRuntime implements TargetRuntime {
+  readonly kind = "headless" as const;
+
+  constructor(private readonly opts: HeadlessTargetRuntimeOptions) {}
+
+  getMaxConcurrency(): number {
+    const raw = this.opts.configRepo.getConfig().headless?.maxConcurrency ?? 4;
+    return Math.max(1, Math.min(64, Math.floor(raw) || 4));
+  }
+
+  getMaxQueueSize(baseQueueSize: number): number {
+    return Math.max(baseQueueSize, this.getMaxConcurrency() * 4);
+  }
+
+  getDefaultSnippetPermissions(): ScriptPermission[] {
+    return ["http.outbound", "kv.rw", "notify.send"];
+  }
+
+  resolveTarget(targetId?: string): ResolvedExecutionTarget {
+    const normalized = targetId?.trim() || DEFAULT_HEADLESS_POOL_ID;
+    return {
+      kind: "headless",
+      id: normalized,
+      platform: "headless",
+      displayName: normalized === DEFAULT_HEADLESS_POOL_ID ? "Headless Pool" : normalized,
+    };
+  }
+
+  listSchedulableTargets(): ExecutionTargetRef[] {
+    return [headlessTarget()];
+  }
+
+  isTargetBusy(
+    _targetId: string,
+    activeCount: number,
+    queuedCount: number,
+  ): { busy: boolean; reason?: string } {
+    const maxConcurrency = this.getMaxConcurrency();
+    if (activeCount >= maxConcurrency || queuedCount > 0) {
+      return {
+        busy: true,
+        reason: `Headless concurrency limit reached (${maxConcurrency}); try again later`,
+      };
+    }
+    return { busy: false };
+  }
+
+  isBlockedForDrain(_targetId: string): boolean {
+    return false;
+  }
+
+  validateQueuedTarget(_targetId: string): { valid: boolean; cancelReason?: string } {
+    return { valid: true };
+  }
+
+  async ensureReadyForBackgroundTask(_targetId: string, _nowMs: number): Promise<boolean> {
+    return true;
+  }
+
+  isPatrolEntryDue(input: {
+    targetId: string;
+    scriptId: string;
+    existing?: PatrolEntryState;
+    boundDevices: readonly string[];
+    nowMs: number;
+  }): boolean {
+    return Boolean(input.existing && (input.existing.nextRunAt ?? 0) <= input.nowMs);
+  }
+
+  notifyTargetStateChanged(_targetId: string): void {
+    // Headless pool does not maintain per-device Scrcpy or transport state.
+  }
+
+  async onRunCrash(): Promise<{ hasFailureSnapshot: boolean }> {
+    return { hasFailureSnapshot: false };
+  }
+
+  acquireRunLease(input: {
+    runId: string;
+    target: ResolvedExecutionTarget;
+  }): RunExecutionLease {
+    const targetId = input.target.id;
+    return {
+      isLeaseLost: () => false,
+      prepareSession: async () => undefined,
+      createStepSession: () => undefined,
+      createCapabilities: async ({ runId, scriptId, entryId, runMode, trace }) => ({
+        notify: new TraceNotifyHandle(
+          trace,
+          (evt) => this.opts.eventBus.emit("notification:emit", evt),
+          { runId, targetKind: "headless", targetId },
+          runMode,
+        ),
+        logger: new TraceLogHandle(trace, { scriptId, entryId }),
+      }),
+      captureFailureSnapshot: async () => false,
+      finalizeAfterRun: async () => undefined,
+      release: () => undefined,
+    };
+  }
+
+  acquireSnippetLease(input: {
+    target: ResolvedExecutionTarget;
+  }): SnippetExecutionLease {
+    const targetId = input.target.id;
+    return {
+      createCapabilities: async ({ evalRunId, runMode, trace }) => ({
+        notify: new TraceNotifyHandle(
+          trace,
+          (evt) => this.opts.eventBus.emit("notification:emit", evt),
+          { runId: evalRunId, targetKind: "headless", targetId },
+          runMode,
+        ),
+      }),
+      release: () => undefined,
+    };
+  }
+}

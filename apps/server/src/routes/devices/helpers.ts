@@ -9,6 +9,7 @@ import {
   resolveOcrMode,
 } from "@pilot/device-gateway";
 import type { ControlPlaneContext } from "../../context.js";
+import type { DeviceModule } from "../../device/device-module.js";
 
 export const MAX_SWIPT_STREAMS = 16;
 export const MAX_LOGCAT_STREAMS = 8;
@@ -16,6 +17,13 @@ export const MAX_LOGCAT_STREAMS = 8;
 let activeSwiptStreamCount = 0;
 export const activeDeviceStreamCleanups = new Set<() => void>();
 export const activeLogcatCleanups = new Set<() => void>();
+
+export function requireDeviceModule(ctx: ControlPlaneContext): DeviceModule {
+  if (!ctx.deviceModule) {
+    throw new ValidationError("Device module is disabled in headless mode");
+  }
+  return ctx.deviceModule;
+}
 
 export function tryAcquireSwiptStreamSlot(): boolean {
   if (activeSwiptStreamCount >= MAX_SWIPT_STREAMS) {
@@ -65,14 +73,18 @@ export function assertFiniteCoord(value: unknown, field: string): number {
 export function resolveAndroidAdapter(
   ctx: ControlPlaneContext,
 ): AndroidPlatformAdapter | undefined {
-  if (ctx.platformAdapter instanceof AndroidPlatformAdapter) {
-    return ctx.platformAdapter;
+  const dm = ctx.deviceModule;
+  if (!dm) {
+    return undefined;
+  }
+  if (dm.platformAdapter instanceof AndroidPlatformAdapter) {
+    return dm.platformAdapter;
   }
   if (
-    ctx.platformAdapter instanceof CompositePlatformAdapter &&
-    ctx.platformAdapter.android instanceof AndroidPlatformAdapter
+    dm.platformAdapter instanceof CompositePlatformAdapter &&
+    dm.platformAdapter.android instanceof AndroidPlatformAdapter
   ) {
-    return ctx.platformAdapter.android;
+    return dm.platformAdapter.android;
   }
   return undefined;
 }
@@ -115,6 +127,7 @@ export async function resolveSwiptIosDevice(
   ctx: ControlPlaneContext,
   deviceId: string,
 ): Promise<SwiptIOSDevice> {
+  const dm = requireDeviceModule(ctx);
   const rec = ctx.deviceRepo.getById(deviceId);
   if (!rec) {
     throw new ValidationError(`Unregistered device: ${deviceId}`);
@@ -124,26 +137,26 @@ export async function resolveSwiptIosDevice(
       `Device ${deviceId} uses platform ${rec.platform} and does not support Swipt casting`,
     );
   }
-  const slot = ctx.gateway.getSlot(deviceId);
+  const slot = dm.gateway.getSlot(deviceId);
   if (slot?.adapter instanceof SwiptIOSDevice) {
     return slot.adapter;
   }
-  let adapter: Awaited<ReturnType<ControlPlaneContext["platformAdapter"]["connect"]>>;
+  let adapter: Awaited<ReturnType<DeviceModule["platformAdapter"]["connect"]>>;
   try {
     adapter =
-      ctx.platformAdapter instanceof CompositePlatformAdapter
-        ? await ctx.platformAdapter.connect(rec.deviceId, rec.transportAddr, "ios")
-        : await ctx.platformAdapter.connect(rec.deviceId, rec.transportAddr);
+      dm.platformAdapter instanceof CompositePlatformAdapter
+        ? await dm.platformAdapter.connect(rec.deviceId, rec.transportAddr, "ios")
+        : await dm.platformAdapter.connect(rec.deviceId, rec.transportAddr);
   } catch (err) {
-    ctx.reportDeviceConnectionError(deviceId, err);
+    dm.reportDeviceConnectionError(deviceId, err);
     throw err;
   }
   if (!(adapter instanceof SwiptIOSDevice)) {
     throw new ValidationError(`Device ${deviceId} adapter is not SwiptIOSDevice`);
   }
-  ctx.gateway.registerAdapter(adapter, { ocr: adapter.ocrBackend() });
-  ctx.runManager.invalidateDeviceCache(deviceId);
-  ctx.reportDeviceConnectionOk(deviceId);
+  dm.gateway.registerAdapter(adapter, { ocr: adapter.ocrBackend() });
+  dm.invalidateDeviceCache(deviceId);
+  dm.reportDeviceConnectionOk(deviceId);
   return adapter;
 }
 
@@ -155,26 +168,27 @@ export async function ensureConnectedSlot(
   rec: NonNullable<ReturnType<ControlPlaneContext["deviceRepo"]["getById"]>>;
   slot: DeviceSlot;
 }> {
+  const dm = requireDeviceModule(ctx);
   const rec = ctx.deviceRepo.getById(deviceId);
   if (!rec) {
     throw new ValidationError(`Unregistered device: ${deviceId}`);
   }
-  let slot = ctx.gateway.getSlot(deviceId);
+  let slot = dm.gateway.getSlot(deviceId);
   if (forceReconnect || !slot || slot.transportAddr !== rec.transportAddr) {
-    let adapter: Awaited<ReturnType<ControlPlaneContext["platformAdapter"]["connect"]>>;
+    let adapter: Awaited<ReturnType<DeviceModule["platformAdapter"]["connect"]>>;
     try {
       adapter =
-        ctx.platformAdapter instanceof CompositePlatformAdapter
-          ? await ctx.platformAdapter.connect(rec.deviceId, rec.transportAddr, rec.platform)
-          : await ctx.platformAdapter.connect(rec.deviceId, rec.transportAddr);
+        dm.platformAdapter instanceof CompositePlatformAdapter
+          ? await dm.platformAdapter.connect(rec.deviceId, rec.transportAddr, rec.platform)
+          : await dm.platformAdapter.connect(rec.deviceId, rec.transportAddr);
     } catch (err) {
-      ctx.reportDeviceConnectionError(deviceId, err);
+      dm.reportDeviceConnectionError(deviceId, err);
       throw err;
     }
-    slot = ctx.gateway.registerAdapter(adapter);
-    // 新 adapter 已替换旧连接，RunManager 缓存的 device/screen 必须同步作废
-    ctx.runManager.invalidateDeviceCache(deviceId);
-    ctx.reportDeviceConnectionOk(deviceId);
+    slot = dm.gateway.registerAdapter(adapter);
+    // 新 adapter 已替换旧连接，DeviceModule 缓存的 device/screen 必须同步作废
+    dm.invalidateDeviceCache(deviceId);
+    dm.reportDeviceConnectionOk(deviceId);
   }
   return { rec, slot };
 }

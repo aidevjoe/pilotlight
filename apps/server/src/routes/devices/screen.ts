@@ -13,6 +13,7 @@ import {
   assertFiniteCoord,
   ensureConnectedSlot,
   releaseSwiptStreamSlot,
+  requireDeviceModule,
   resolveAndroidAdapter,
   resolveSwiptIosDevice,
   tryAcquireSwiptStreamSlot,
@@ -41,17 +42,18 @@ function resolveSwiptTargetId(ctx: ControlPlaneContext, rawId: string): string {
 }
 
 async function handleScreenshot({ res, ctx, url, params }: RouteContext): Promise<void> {
+  const dm = requireDeviceModule(ctx);
   const deviceId = params.id ?? "";
-  ctx.markDeviceCastActivity(deviceId);
+  dm.markDeviceCastActivity(deviceId);
   const { slot } = await ensureConnectedSlot(ctx, deviceId);
   let img: Uint8Array;
   try {
     img = await slot.adapter.screenshot();
   } catch (err) {
-    ctx.reportDeviceConnectionError(deviceId, err);
+    dm.reportDeviceConnectionError(deviceId, err);
     throw err;
   }
-  ctx.reportDeviceConnectionOk(deviceId);
+  dm.reportDeviceConnectionOk(deviceId);
   const isJpeg = img[0] === 0xff && img[1] === 0xd8;
   if (url.searchParams.get("format") === "json") {
     sendJson(res, 200, {
@@ -72,6 +74,7 @@ async function handleScreenshot({ res, ctx, url, params }: RouteContext): Promis
 export const devicesScreenRouter = new Router()
   // ---------- Scrcpy 投屏与息屏控制 ----------
   .post("/api/devices/:id/scrcpy/screen", async ({ req, res, ctx, params }) => {
+    const dm = requireDeviceModule(ctx);
     const deviceId = params.id ?? "";
     const rec = ctx.deviceRepo.getById(deviceId);
     if (!rec) {
@@ -79,7 +82,7 @@ export const devicesScreenRouter = new Router()
     }
     const body = await readJsonBody<{ on?: boolean }>(req);
     try {
-      const summary = await ctx.scrcpyHub.setDeviceDisplayPower(deviceId, Boolean(body.on));
+      const summary = await dm.scrcpyHub.setDeviceDisplayPower(deviceId, Boolean(body.on));
       sendJson(res, 200, { ok: true, deviceId, ...summary });
     } catch (err) {
       sendJson(res, 409, {
@@ -89,12 +92,13 @@ export const devicesScreenRouter = new Router()
     }
   })
   .get("/api/devices/:id/scrcpy/screen-state", async ({ res, ctx, params }) => {
+    const dm = requireDeviceModule(ctx);
     const deviceId = params.id ?? "";
     const rec = ctx.deviceRepo.getById(deviceId);
     if (!rec) {
       throw new ValidationError(`Unregistered device: ${deviceId}`);
     }
-    const guardSummary = ctx.scrcpyHub.getScreenSummary(deviceId);
+    const guardSummary = dm.scrcpyHub.getScreenSummary(deviceId);
     const androidAdapter = resolveAndroidAdapter(ctx);
     if (rec.platform === "android" && androidAdapter) {
       const state = await androidAdapter.readPowerState(rec.transportAddr);
@@ -109,36 +113,40 @@ export const devicesScreenRouter = new Router()
     sendJson(res, 200, { supported: false, deviceId, ...guardSummary });
   })
   .get("/api/devices/:id/scrcpy/status", ({ res, ctx, params }) => {
+    const dm = requireDeviceModule(ctx);
     const deviceId = params.id ?? "";
-    const policy = ctx.getPolicy(deviceId);
+    const policy = dm.getPolicy(deviceId);
     sendJson(res, 200, {
       ...policy.evaluate(),
-      running: ctx.scrcpyHub.isStreamRunning(deviceId),
-      viewers: ctx.scrcpyHub.getViewerCount(deviceId),
+      running: dm.scrcpyHub.isStreamRunning(deviceId),
+      viewers: dm.scrcpyHub.getViewerCount(deviceId),
     });
   })
   .post("/api/devices/:id/scrcpy/hold", async ({ req, res, ctx, params }) => {
+    const dm = requireDeviceModule(ctx);
     const deviceId = params.id ?? "";
-    const policy = ctx.getPolicy(deviceId);
+    const policy = dm.getPolicy(deviceId);
     const body = await readJsonBody<{ ttlSeconds?: number }>(req);
     sendJson(res, 200, policy.acquireManualHold(body.ttlSeconds));
   })
   .post("/api/devices/:id/scrcpy/release", ({ res, ctx, params }) => {
+    const dm = requireDeviceModule(ctx);
     const deviceId = params.id ?? "";
-    const policy = ctx.getPolicy(deviceId);
+    const policy = dm.getPolicy(deviceId);
     sendJson(res, 200, policy.releaseManualHold());
   })
   // ---------- Swipt iOS 投屏、解锁与输入 ----------
   .get("/api/devices/:id/swipt/state", async ({ res, ctx, url, params }) => {
+    const dm = requireDeviceModule(ctx);
     const deviceId = params.id ?? "";
     const iosDevice = await resolveSwiptIosDevice(ctx, deviceId);
     const force = url.searchParams.get("force") === "1";
     try {
       const state = await iosDevice.readPowerState({ force });
-      ctx.reportDeviceConnectionOk(deviceId);
+      dm.reportDeviceConnectionOk(deviceId);
       sendJson(res, 200, { supported: true, deviceId, ...state });
     } catch (err) {
-      ctx.reportDeviceConnectionError(deviceId, err);
+      dm.reportDeviceConnectionError(deviceId, err);
       sendJson(res, 200, {
         supported: true,
         deviceId,
@@ -179,9 +187,10 @@ export const devicesScreenRouter = new Router()
   })
   .get("/api/devices/:id/swipt/frame", async ({ res, ctx, params }) => {
     if (!assertIosCastEnabled(ctx, res)) return;
+    const dm = requireDeviceModule(ctx);
     const requestedId = resolveSwiptTargetId(ctx, params.id ?? "");
     const iosDevice = await resolveSwiptIosDevice(ctx, requestedId);
-    ctx.markDeviceCastActivity(requestedId);
+    dm.markDeviceCastActivity(requestedId);
     const autoUnlock =
       ctx.configRepo.getConfig().iosCast.autoUnlock !== false && !iosDevice.isManualLocked();
     let frame: Uint8Array;
@@ -196,15 +205,15 @@ export const devicesScreenRouter = new Router()
         if (resUnlock.wasLocked && resUnlock.unlocked) {
           frame = await iosDevice.screenshotFrame({ autoUnlock: false });
         } else {
-          ctx.reportDeviceConnectionError(requestedId, err);
+          dm.reportDeviceConnectionError(requestedId, err);
           throw err;
         }
       } else {
-        ctx.reportDeviceConnectionError(requestedId, err);
+        dm.reportDeviceConnectionError(requestedId, err);
         throw err;
       }
     }
-    ctx.reportDeviceConnectionOk(requestedId);
+    dm.reportDeviceConnectionOk(requestedId);
     const isJpeg = frame[0] === 0xff && frame[1] === 0xd8;
     res.statusCode = 200;
     applySecurityHeaders(res);
@@ -214,6 +223,7 @@ export const devicesScreenRouter = new Router()
   })
   .get("/api/devices/:id/swipt/stream", async ({ req, res, ctx, url, params }) => {
     if (!assertIosCastEnabled(ctx, res)) return;
+    const dm = requireDeviceModule(ctx);
     const requestedId = resolveSwiptTargetId(ctx, params.id ?? "");
     const iosDevice = await resolveSwiptIosDevice(ctx, requestedId);
     if (!tryAcquireSwiptStreamSlot()) {
@@ -224,7 +234,7 @@ export const devicesScreenRouter = new Router()
       return;
     }
     let released = false;
-    const releaseCast = ctx.beginDeviceCastStream(requestedId);
+    const releaseCast = dm.beginDeviceCastStream(requestedId);
     let closed = false;
     const closeStream = () => {
       closed = true;
@@ -259,7 +269,7 @@ export const devicesScreenRouter = new Router()
       const intervalMs = Math.max(80, Math.min(5000, intervalRaw));
       while (!closed && !res.destroyed && !res.writableEnded) {
         try {
-          ctx.markDeviceCastActivity(requestedId);
+          dm.markDeviceCastActivity(requestedId);
           const autoUnlock =
             ctx.configRepo.getConfig().iosCast.autoUnlock !== false && !iosDevice.isManualLocked();
           let frame: Uint8Array;
@@ -285,7 +295,7 @@ export const devicesScreenRouter = new Router()
           }
           const isJpeg = frame[0] === 0xff && frame[1] === 0xd8;
           const mime = isJpeg ? "image/jpeg" : "image/png";
-          ctx.reportDeviceConnectionOk(requestedId);
+          dm.reportDeviceConnectionOk(requestedId);
           const header = `--${boundary}\r\nContent-Type: ${mime}\r\nContent-Length: ${frame.byteLength}\r\n\r\n`;
           const ok1 = res.write(header);
           const ok2 = res.write(Buffer.from(frame));
@@ -304,7 +314,7 @@ export const devicesScreenRouter = new Router()
             });
           }
         } catch (streamErr) {
-          ctx.reportDeviceConnectionError(requestedId, streamErr);
+          dm.reportDeviceConnectionError(requestedId, streamErr);
           break;
         }
         if (closed || res.destroyed || res.writableEnded) {
@@ -318,9 +328,10 @@ export const devicesScreenRouter = new Router()
   })
   .post("/api/devices/:id/swipt/input", async ({ req, res, ctx, params }) => {
     if (!assertIosCastEnabled(ctx, res)) return;
+    const dm = requireDeviceModule(ctx);
     const requestedId = resolveSwiptTargetId(ctx, params.id ?? "");
     const iosDevice = await resolveSwiptIosDevice(ctx, requestedId);
-    ctx.markDeviceCastActivity(requestedId);
+    dm.markDeviceCastActivity(requestedId);
     const body = await readJsonBody<{
       kind?: string;
       x?: number;
@@ -359,8 +370,9 @@ export const devicesScreenRouter = new Router()
   .get("/api/devices/:id/screenshot", handleScreenshot)
   .post("/api/devices/:id/screenshot", handleScreenshot)
   .post("/api/devices/:id/input", async ({ req, res, ctx, params }) => {
+    const dm = requireDeviceModule(ctx);
     const deviceId = params.id ?? "";
-    ctx.markDeviceCastActivity(deviceId);
+    dm.markDeviceCastActivity(deviceId);
     const { slot } = await ensureConnectedSlot(ctx, deviceId);
     const body = await readJsonBody<{
       kind?: string;

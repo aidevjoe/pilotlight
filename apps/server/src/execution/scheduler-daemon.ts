@@ -1,15 +1,13 @@
-import { HEADLESS_TARGET_ID } from "@pilot/contracts";
+import type { ExecutionTargetRef, TargetKind } from "@pilot/contracts";
 import { QueueScheduler } from "@pilot/core";
 import type {
   AdminAuthRepository,
   ConfigRepository,
-  DeviceRepository,
-  LeaseRepository,
-  PatrolRepository,
   RunRepository,
   ScheduleRepository,
 } from "@pilot/storage";
 import type { RunManager } from "./run-manager.js";
+import type { TargetRuntimeRegistry } from "./runtime/registry.js";
 
 const SCHEDULE_TICK_MS = 15_000;
 const PATROL_TICK_MS = 20_000;
@@ -17,41 +15,32 @@ const PATROL_TICK_MS = 20_000;
 const HISTORY_PRUNE_TICK_MS = 60 * 60 * 1000;
 const DEFAULT_MAX_RUNS_KEPT = 300;
 
-export interface SchedulerDeviceConnectionState {
-  status: "unknown" | "online" | "error";
-  lastError?: string;
-  updatedAt: number;
-  consecutiveFailures?: number;
-  nextRetryAt?: number;
-}
-
 export interface SchedulerDaemonOptions {
-  deviceRepo: DeviceRepository;
-  leaseRepo: LeaseRepository;
   scheduleRepo: ScheduleRepository;
-  patrolRepo: PatrolRepository;
   runRepo: RunRepository;
   configRepo: ConfigRepository;
   adminAuthRepo?: AdminAuthRepository;
   runManager: RunManager;
-  mode?: "full" | "headless";
-  getDeviceConnectionState?: (deviceId: string) => SchedulerDeviceConnectionState | undefined;
-  probeDeviceReachable?: (deviceId: string) => Promise<{ ok: boolean; error?: string }>;
+  runtimeRegistry?: TargetRuntimeRegistry;
   /** 保留的 run 条数上限（含 run_events 级联删除），默认 300。 */
   maxRunsKept?: number;
   /** 历史清理间隔（毫秒），测试可调小。 */
   historyPruneIntervalMs?: number;
 }
 
+function plannerKey(target: ExecutionTargetRef): string {
+  return `${target.kind}\0${target.id}`;
+}
+
 /**
- * 控制面后台调度守护：
- * 1. 按设备（以及独立的 Headless 执行池）维护 QueueScheduler 实例，周期轮询并按时间窗/固定间隔/Cron 策略触发任务；
- * 2. 当全局巡检总开关开启且设备空闲时，周期检查到期的常驻巡检入口并触发。
+ * 完全目标无关的后台调度守护：
+ * 遍历 `TargetRuntimeRegistry` 中已注册的运行时（headless 模式下仅含 HeadlessTargetRuntime，
+ * full 模式下含 HeadlessTargetRuntime + DeviceTargetRuntime），统一驱动定时调度与冷却巡检。
  */
 export class SchedulerDaemon {
   private readonly opts: SchedulerDaemonOptions;
-  private readonly devicePlanners = new Map<string, QueueScheduler>();
-  private headlessPlanner?: QueueScheduler;
+  private readonly registry: TargetRuntimeRegistry;
+  private readonly planners = new Map<string, QueueScheduler>();
   private scheduleTimer?: NodeJS.Timeout;
   private patrolTimer?: NodeJS.Timeout;
   private pruneTimer?: NodeJS.Timeout;
@@ -60,6 +49,7 @@ export class SchedulerDaemon {
 
   constructor(opts: SchedulerDaemonOptions) {
     this.opts = opts;
+    this.registry = opts.runtimeRegistry ?? opts.runManager.runtimeRegistry;
   }
 
   start(): void {
@@ -117,8 +107,7 @@ export class SchedulerDaemon {
       clearInterval(this.pruneTimer);
       this.pruneTimer = undefined;
     }
-    this.devicePlanners.clear();
-    this.headlessPlanner = undefined;
+    this.planners.clear();
   }
 
   /**
@@ -144,107 +133,58 @@ export class SchedulerDaemon {
     return this.opts.runRepo.pruneHistory({ keepDays, maxRuns: maxKeep }).deletedRuns;
   }
 
-  /**
-   * 离线/异常设备的后台调度守门：
-   * - 处于退避窗口内：直接跳过，避免每 20s 反复创建任务导致卡片闪烁与历史刷屏；
-   * - 退避到期：先做轻量静默探活，仅确认恢复在线后才真正发起任务。
-   */
-  private async ensureDeviceReadyForBackgroundTask(
-    deviceId: string,
-    nowMs: number,
-  ): Promise<boolean> {
-    const conn = this.opts.getDeviceConnectionState?.(deviceId);
-    if (!conn || conn.status !== "error") {
-      return true;
+  private getPlanner(target: ExecutionTargetRef, allTargetIds: string[]): QueueScheduler {
+    const key = plannerKey(target);
+    let planner = this.planners.get(key);
+    if (planner) {
+      planner.updateTargetIds(allTargetIds);
+      return planner;
     }
-    if (conn.nextRetryAt && nowMs < conn.nextRetryAt) {
-      return false;
-    }
-    if (!this.opts.probeDeviceReachable) {
-      return true;
-    }
-    const probe = await this.opts.probeDeviceReachable(deviceId).catch(() => ({ ok: false }));
-    return probe.ok;
-  }
-
-  private getHeadlessPlanner(): QueueScheduler {
-    if (this.headlessPlanner) {
-      return this.headlessPlanner;
-    }
-    this.headlessPlanner = new QueueScheduler({
-      deviceId: HEADLESS_TARGET_ID,
-      deviceIds: [HEADLESS_TARGET_ID],
+    const runtime = this.registry.require(target.kind);
+    planner = new QueueScheduler({
+      target,
+      targetIds: allTargetIds,
       scheduleRepo: this.opts.scheduleRepo,
       onTrigger: async (trigger) => {
+        const allowQueue = trigger.schedule.overlap === "queue";
+        if (!allowQueue && runtime.isBlockedForDrain(target.id)) {
+          return "busy";
+        }
+        if (!(await runtime.ensureReadyForBackgroundTask(target.id, Date.now()))) {
+          return "skipped";
+        }
         try {
-          const steps = trigger.window.steps.map((activityId) => ({ activityId }));
+          const steps = trigger.schedule.steps.map((activityId) => ({ activityId }));
           await this.opts.runManager.startQueueRun({
-            targetType: "headless",
+            targetKind: target.kind,
+            targetId: target.id,
             steps,
-            label: trigger.window.label || trigger.window.id,
+            label: trigger.schedule.label || trigger.schedule.id,
             allowedTaskKinds:
-              trigger.window.taskKinds.length > 0 ? trigger.window.taskKinds : undefined,
-            taskTimeoutSeconds: trigger.window.taskTimeoutSeconds,
-            retryLimit: trigger.window.retryLimit,
-            retryDelaySeconds: trigger.window.retryDelaySeconds,
-            busyPolicy: trigger.window.overlap === "queue" ? "queue" : "reject",
-            recovery: trigger.window.recovery,
+              trigger.schedule.taskKinds.length > 0 ? trigger.schedule.taskKinds : undefined,
+            taskTimeoutSeconds: trigger.schedule.taskTimeoutSeconds,
+            retryLimit: trigger.schedule.retryLimit,
+            retryDelaySeconds: trigger.schedule.retryDelaySeconds,
+            busyPolicy: allowQueue ? "queue" : "reject",
+            recovery: trigger.schedule.recovery,
           });
           return "fired";
         } catch (error) {
           const msg = error instanceof Error ? error.message : String(error);
-          if (msg.toLowerCase().includes("concurrency limit")) {
+          if (
+            msg.toLowerCase().includes("concurrency limit") ||
+            msg.toLowerCase().includes("is busy")
+          ) {
             return "busy";
           }
-          console.error(`[scheduler] Failed to start headless window ${trigger.window.id}: ${msg}`);
-          return "skipped";
-        }
-      },
-    });
-    return this.headlessPlanner;
-  }
-
-  private getPlanner(deviceId: string, allDeviceIds: string[]): QueueScheduler {
-    let planner = this.devicePlanners.get(deviceId);
-    if (planner) {
-      planner.updateDeviceIds(allDeviceIds);
-      return planner;
-    }
-    planner = new QueueScheduler({
-      deviceId,
-      deviceIds: allDeviceIds,
-      scheduleRepo: this.opts.scheduleRepo,
-      onTrigger: async (trigger) => {
-        const allowQueue = trigger.window.overlap === "queue";
-        if (!allowQueue && this.opts.leaseRepo.getOwner(deviceId)) {
-          return "busy";
-        }
-        if (!(await this.ensureDeviceReadyForBackgroundTask(deviceId, Date.now()))) {
-          return "skipped";
-        }
-        try {
-          const steps = trigger.window.steps.map((activityId) => ({ activityId }));
-          await this.opts.runManager.startQueueRun({
-            deviceId,
-            steps,
-            label: trigger.window.label || trigger.window.id,
-            allowedTaskKinds:
-              trigger.window.taskKinds.length > 0 ? trigger.window.taskKinds : undefined,
-            taskTimeoutSeconds: trigger.window.taskTimeoutSeconds,
-            retryLimit: trigger.window.retryLimit,
-            retryDelaySeconds: trigger.window.retryDelaySeconds,
-            busyPolicy: allowQueue ? "queue" : "reject",
-          });
-          return "fired";
-        } catch (error) {
           console.error(
-            `[scheduler] Failed to start window ${trigger.window.id} on ${deviceId}: ${error instanceof Error ? error.message : String(error)}`,
+            `[scheduler] Failed to start schedule ${trigger.schedule.id} on ${target.kind}:${target.id}: ${msg}`,
           );
           return "skipped";
         }
       },
     });
-    this.devicePlanners.set(deviceId, planner);
+    this.planners.set(key, planner);
     return planner;
   }
 
@@ -256,37 +196,26 @@ export class SchedulerDaemon {
     let triggered = 0;
 
     try {
-      const windows = this.opts.scheduleRepo.listWindows({ enabledOnly: true });
-      if (windows.length === 0) {
+      const schedules = this.opts.scheduleRepo.listSchedules({ enabledOnly: true });
+      if (schedules.length === 0) {
         return 0;
       }
 
-      if (windows.some((w) => w.targetType === "headless")) {
-        try {
-          const headlessRes = await this.getHeadlessPlanner().poll(nowMs);
-          triggered += headlessRes.length;
-        } catch (error) {
-          console.error(
-            `[scheduler] Poll failed for headless pool: ${error instanceof Error ? error.message : String(error)}`,
-          );
+      const activeKinds = new Set<TargetKind>(schedules.map((s) => s.targetKind));
+      for (const runtime of this.registry.list()) {
+        if (!activeKinds.has(runtime.kind)) {
+          continue;
         }
-      }
-
-      if (
-        this.opts.mode !== "headless" &&
-        windows.some((w) => (w.targetType ?? "device") === "device")
-      ) {
-        const devices = this.opts.deviceRepo.list().filter((d) => d.enabled);
-        const allDeviceIds = devices.map((d) => d.deviceId);
-
-        for (const dev of devices) {
+        const targets = runtime.listSchedulableTargets();
+        const allTargetIds = targets.map((t) => t.id);
+        for (const target of targets) {
           try {
-            const planner = this.getPlanner(dev.deviceId, allDeviceIds);
+            const planner = this.getPlanner(target, allTargetIds);
             const res = await planner.poll(nowMs);
             triggered += res.length;
           } catch (error) {
             console.error(
-              `[scheduler] Poll failed for device ${dev.deviceId}: ${error instanceof Error ? error.message : String(error)}`,
+              `[scheduler] Poll failed for ${target.kind}:${target.id}: ${error instanceof Error ? error.message : String(error)}`,
             );
           }
         }
@@ -311,47 +240,29 @@ export class SchedulerDaemon {
         return 0;
       }
 
-      if (typeof this.opts.runManager.listDuePatrolTargetsForHeadless === "function") {
-        try {
-          const dueHeadlessIds = this.opts.runManager.listDuePatrolTargetsForHeadless(nowMs);
-          if (dueHeadlessIds.length > 0) {
-            await this.opts.runManager.startPatrolRun({
-              targetType: "headless",
-              activityIds: dueHeadlessIds,
-              busyPolicy: "reject",
-            });
-            triggered += 1;
-          }
-        } catch (error) {
-          console.error(
-            `[patrol-daemon] Patrol poll failed for headless pool: ${error instanceof Error ? error.message : String(error)}`,
-          );
-        }
-      }
-
-      if (this.opts.mode !== "headless") {
-        const devices = this.opts.deviceRepo.list().filter((d) => d.enabled);
-        for (const dev of devices) {
+      for (const runtime of this.registry.list()) {
+        for (const target of runtime.listSchedulableTargets()) {
           try {
-            if (this.opts.leaseRepo.getOwner(dev.deviceId)) {
+            if (runtime.isBlockedForDrain(target.id)) {
               continue;
             }
-            const dueIds = this.opts.runManager.listDuePatrolTargetsForDevice(dev.deviceId, nowMs);
+            const dueIds = this.opts.runManager.listDuePatrolTargets(target, nowMs);
             if (dueIds.length === 0) {
               continue;
             }
-            if (!(await this.ensureDeviceReadyForBackgroundTask(dev.deviceId, nowMs))) {
+            if (!(await runtime.ensureReadyForBackgroundTask(target.id, nowMs))) {
               continue;
             }
             await this.opts.runManager.startPatrolRun({
-              deviceId: dev.deviceId,
+              targetKind: target.kind,
+              targetId: target.id,
               activityIds: dueIds,
               busyPolicy: "reject",
             });
             triggered += 1;
           } catch (error) {
             console.error(
-              `[patrol-daemon] Patrol poll failed for device ${dev.deviceId}: ${error instanceof Error ? error.message : String(error)}`,
+              `[patrol-daemon] Patrol poll failed for ${target.kind}:${target.id}: ${error instanceof Error ? error.message : String(error)}`,
             );
           }
         }

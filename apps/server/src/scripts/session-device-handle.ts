@@ -4,11 +4,11 @@ import type {
   NotificationEvent,
   NotificationSeverity,
   ScreenReaderContract,
+  TargetKind,
   TextNode,
   TraceLoggerContract,
 } from "@pilot/contracts";
-import type { AutomationSession } from "@pilot/core";
-import { AdbCliRunner, SwiptIOSDevice } from "@pilot/device-gateway";
+import { AdbCliRunner, type AutomationSession, SwiptIOSDevice } from "@pilot/device-gateway";
 import type {
   DeviceHandle,
   EnvHandle,
@@ -674,7 +674,7 @@ export class TraceNotifyHandle implements NotifyHandle {
   constructor(
     private readonly trace: TraceLoggerContract,
     private readonly emitNotification: (event: NotificationEvent) => void,
-    private readonly context: { runId: string; deviceId?: string },
+    private readonly context: { runId: string; targetKind?: TargetKind; targetId?: string },
     private readonly runMode: RunMode = "live",
   ) {}
 
@@ -694,7 +694,8 @@ export class TraceNotifyHandle implements NotifyHandle {
       body: message.body,
       severity,
       runId: this.context.runId,
-      ...(this.context.deviceId ? { deviceId: this.context.deviceId } : {}),
+      ...(this.context.targetKind ? { targetKind: this.context.targetKind } : {}),
+      ...(this.context.targetId ? { targetId: this.context.targetId } : {}),
       ts: Date.now(),
       metadata: { eventType: "script.notify" },
     });

@@ -1,4 +1,4 @@
-import type { AutomationSession } from "@pilot/core";
+import type { AutomationSession } from "@pilot/device-gateway";
 import type { KvRepository } from "@pilot/storage";
 import { describe, expect, it } from "vitest";
 import { KvStoreHandle, SessionNotifyHandle } from "../src/scripts/session-device-handle.js";

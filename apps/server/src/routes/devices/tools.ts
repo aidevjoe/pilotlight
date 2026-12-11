@@ -1,15 +1,16 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { ValidationError } from "@pilot/contracts";
-import { ScreenReader, parseUiHierarchy } from "@pilot/core";
 import {
   type AdbLogcatLevel,
+  ScreenReader,
   adbClearLogcat,
   adbGetForegroundInfo,
   adbGetPidOfPackage,
   adbInstallApk,
   adbPushFile,
   parseLogcatLine,
+  parseUiHierarchy,
   spawnAdbLogcat,
 } from "@pilot/device-gateway";
 import { matchTemplateImage } from "@pilot/script-runner";
@@ -32,6 +33,7 @@ import {
   activeDeviceStreamCleanups,
   activeLogcatCleanups,
   ensureConnectedSlot,
+  requireDeviceModule,
   resolveDeviceOcrBackend,
 } from "./helpers.js";
 
@@ -95,6 +97,7 @@ async function resolveImageBytesFromRequest(
 export const devicesToolsRouter = new Router()
   // ---------- 设备 OCR 诊断与恢复 ----------
   .post("/api/devices/:id/ocr/ensure", async ({ req, res, ctx, params }) => {
+    const dm = requireDeviceModule(ctx);
     const deviceId = params.id ?? "";
     const rec = ctx.deviceRepo.getById(deviceId);
     if (!rec) {
@@ -110,14 +113,14 @@ export const devicesToolsRouter = new Router()
     }));
     const restarted = Boolean(body.forceRestart);
     const host = restarted
-      ? await ctx.ocrManager.restart(rec.deviceId, rec.transportAddr)
-      : await ctx.ocrManager.ensureRunning(rec.deviceId, rec.transportAddr);
-    const sha256 = await ctx.ocrManager.localSha256().catch(() => "");
+      ? await dm.ocrManager.restart(rec.deviceId, rec.transportAddr)
+      : await dm.ocrManager.ensureRunning(rec.deviceId, rec.transportAddr);
+    const sha256 = await dm.ocrManager.localSha256().catch(() => "");
     sendJson(res, 200, {
       ok: true,
       deviceId,
       host,
-      port: ctx.ocrManager.tcpPort,
+      port: dm.ocrManager.tcpPort,
       restarted,
       sha256,
     });
@@ -535,7 +538,8 @@ export const devicesToolsRouter = new Router()
         : undefined;
 
     const result = await ctx.runManager.runSnippetEval({
-      deviceId,
+      targetKind: "device",
+      targetId: deviceId,
       code,
       language,
       scriptId,

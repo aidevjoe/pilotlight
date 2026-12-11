@@ -124,7 +124,8 @@ export class HumanInterventionManager {
         title: `${title} · ${devName}`,
         body: `${input.message}\nOpen live cast: ${deepLink}`,
         severity: "warn",
-        deviceId: input.deviceId,
+        targetKind: "device",
+        targetId: input.deviceId,
         runId: input.runId,
         ts: now,
         metadata: {

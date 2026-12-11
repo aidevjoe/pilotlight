@@ -2,7 +2,11 @@ import fs, { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import type { DeviceAdapter, PlatformAdapter } from "@pilot/contracts";
+import {
+  DEFAULT_HEADLESS_POOL_ID,
+  type DeviceAdapter,
+  type PlatformAdapter,
+} from "@pilot/contracts";
 import { resolveDefaultAssetsDir } from "@pilot/device-gateway";
 import { type MarketIndex, computeSha256 } from "@pilot/script-market";
 import { createZipBuffer } from "@pilot/script-runner";
@@ -115,7 +119,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
     const runRes = await fetch(`${baseUrl}/api/scripts/hello-device/run`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ deviceId: "dev-1", dryRun: true }),
+      body: JSON.stringify({ targetKind: "device", targetId: "dev-1", dryRun: true }),
     });
     expect(runRes.status).toBe(202);
     const { item: startedRun } = (await runRes.json()) as { item: { runId: string } };
@@ -183,7 +187,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
     const longRun = await fetch(`${baseUrl}/api/scripts/custom.rollback-demo/run`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ deviceId: "dev-1" }),
+      body: JSON.stringify({ targetKind: "device", targetId: "dev-1" }),
     });
     const longJson = (await longRun.json()) as { item: { runId: string } };
     const cancelRes = await fetch(`${baseUrl}/api/scripts/runs/${longJson.item.runId}/cancel`, {
@@ -659,7 +663,12 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
     const runBlocked = await fetch(`${baseUrl}/api/scripts/acme.demo-pack/run`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ deviceId: "dev-multi", entryId: "task-b", dryRun: true }),
+      body: JSON.stringify({
+        targetKind: "device",
+        targetId: "dev-multi",
+        entryId: "task-b",
+        dryRun: true,
+      }),
     });
     expect(runBlocked.status).toBe(400);
 
@@ -675,14 +684,19 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
     const runA = await fetch(`${baseUrl}/api/scripts/acme.demo-pack/run`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ deviceId: "dev-multi", entryId: "task-a", dryRun: false }),
+      body: JSON.stringify({
+        targetKind: "device",
+        targetId: "dev-multi",
+        entryId: "task-a",
+        dryRun: false,
+      }),
     });
     expect(runA.status).toBe(202);
     const { item: runARec } = (await runA.json()) as { item: { runId: string } };
     await inst.context.runManager.waitForRun(runARec.runId);
 
     const patrolsJson = (await (
-      await fetch(`${baseUrl}/api/patrols?deviceId=dev-multi`)
+      await fetch(`${baseUrl}/api/patrols?targetKind=device&targetId=dev-multi`)
     ).json()) as {
       items: Array<{
         activityId: string;
@@ -703,13 +717,18 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
     const dryRunA = await fetch(`${baseUrl}/api/scripts/acme.demo-pack/run`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ deviceId: "dev-multi", entryId: "task-a", dryRun: true }),
+      body: JSON.stringify({
+        targetKind: "device",
+        targetId: "dev-multi",
+        entryId: "task-a",
+        dryRun: true,
+      }),
     });
     expect(dryRunA.status).toBe(202);
     const { item: dryRunARec } = (await dryRunA.json()) as { item: { runId: string } };
     await inst.context.runManager.waitForRun(dryRunARec.runId);
     const patrolsAfterDryRun = (await (
-      await fetch(`${baseUrl}/api/patrols?deviceId=dev-multi`)
+      await fetch(`${baseUrl}/api/patrols?targetKind=device&targetId=dev-multi`)
     ).json()) as { items: Array<{ activityId: string; nextRunAt?: number }> };
     expect(
       patrolsAfterDryRun.items.find((p) => p.activityId === "script:acme.demo-pack:task-a")
@@ -721,7 +740,8 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        deviceId: "dev-multi",
+        targetKind: "device",
+        targetId: "dev-multi",
         steps: [{ activityId: "script:acme.demo-pack:task-b" }],
         dryRun: true,
       }),
@@ -738,7 +758,8 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        deviceId: "dev-multi",
+        targetKind: "device",
+        targetId: "dev-multi",
         activityIds: ["script:acme.demo-pack:task-a"],
         dryRun: true,
       }),
@@ -822,7 +843,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
     const badDirect = await fetch(`${baseUrl}/api/scripts/acme.ios-only/run`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ deviceId: "android:u1", dryRun: true }),
+      body: JSON.stringify({ targetKind: "device", targetId: "android:u1", dryRun: true }),
     });
     expect(badDirect.status).toBe(400);
 
@@ -830,7 +851,8 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        deviceId: "android:u1",
+        targetKind: "device",
+        targetId: "android:u1",
         steps: [{ activityId: "script:acme.ios-only" }],
         dryRun: true,
       }),
@@ -922,16 +944,17 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
     });
 
     // 未绑定设备且未手动运行过的冷却脚本，不应私自抢跑任何空闲设备
-    expect(inst.context.runManager.listDuePatrolTargetsForDevice("android:u1")).not.toContain(
-      "script:acme.auto-cooldown",
-    );
-    expect(inst.context.runManager.listDuePatrolTargetsForDevice("ios:u1")).not.toContain(
-      "script:acme.auto-cooldown",
-    );
+    expect(
+      inst.context.runManager.listDuePatrolTargets({ kind: "device", id: "android:u1" }),
+    ).not.toContain("script:acme.auto-cooldown");
+    expect(
+      inst.context.runManager.listDuePatrolTargets({ kind: "device", id: "ios:u1" }),
+    ).not.toContain("script:acme.auto-cooldown");
 
     // 即使某台设备历史上留下过已到期的 patrol_states 记录，只要脚本未显式绑定该设备，也不得后台自动巡检
     inst.context.patrolRepo.saveEntry({
-      deviceId: "android:u1",
+      targetKind: "device",
+      targetId: "android:u1",
       activityId: "script:acme.auto-cooldown",
       state: "waiting",
       reason: "历史手动运行残留",
@@ -940,9 +963,9 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
       failStreak: 0,
       dayKey: "2026-12-05",
     });
-    expect(inst.context.runManager.listDuePatrolTargetsForDevice("android:u1")).not.toContain(
-      "script:acme.auto-cooldown",
-    );
+    expect(
+      inst.context.runManager.listDuePatrolTargets({ kind: "device", id: "android:u1" }),
+    ).not.toContain("script:acme.auto-cooldown");
 
     // 显式绑定目标设备后，仅允许在已绑定且平台匹配的设备上自动巡检
     const bindRes = await fetch(`${baseUrl}/api/scripts/acme.auto-cooldown/devices`, {
@@ -951,8 +974,14 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
       body: JSON.stringify({ deviceIds: ["android:u1", "ios:u1"] }),
     });
     expect(bindRes.status).toBe(200);
-    const androidDue = inst.context.runManager.listDuePatrolTargetsForDevice("android:u1");
-    const iosDue = inst.context.runManager.listDuePatrolTargetsForDevice("ios:u1");
+    const androidDue = inst.context.runManager.listDuePatrolTargets({
+      kind: "device",
+      id: "android:u1",
+    });
+    const iosDue = inst.context.runManager.listDuePatrolTargets({
+      kind: "device",
+      id: "ios:u1",
+    });
     expect(androidDue).toContain("script:acme.auto-cooldown");
     expect(iosDue).not.toContain("script:acme.auto-cooldown");
 
@@ -985,18 +1014,18 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ deviceIds: ["ios:u1"] }),
     });
-    expect(inst.context.runManager.listDuePatrolTargetsForDevice("ios:u1")).toContain(
-      "script:acme.cross-cooldown",
-    );
-    expect(inst.context.runManager.listDuePatrolTargetsForDevice("android:u1")).not.toContain(
-      "script:acme.cross-cooldown",
-    );
+    expect(
+      inst.context.runManager.listDuePatrolTargets({ kind: "device", id: "ios:u1" }),
+    ).toContain("script:acme.cross-cooldown");
+    expect(
+      inst.context.runManager.listDuePatrolTargets({ kind: "device", id: "android:u1" }),
+    ).not.toContain("script:acme.cross-cooldown");
 
     const delRes = await fetch(`${baseUrl}/api/scripts/acme.auto-cooldown`, { method: "DELETE" });
     expect(delRes.status).toBe(200);
-    expect(inst.context.runManager.listDuePatrolTargetsForDevice("android:u1")).not.toContain(
-      "script:acme.auto-cooldown",
-    );
+    expect(
+      inst.context.runManager.listDuePatrolTargets({ kind: "device", id: "android:u1" }),
+    ).not.toContain("script:acme.auto-cooldown");
   });
 
   it("dry-run 不落 KV、不写巡检调度", async () => {
@@ -1079,7 +1108,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
     const runRes = await fetch(`${baseUrl}/api/scripts/acme.dry-check/run`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ deviceId: "dev-dry", dryRun: true }),
+      body: JSON.stringify({ targetKind: "device", targetId: "dev-dry", dryRun: true }),
     });
     if (runRes.status !== 202) {
       throw new Error(`dry-run 启动失败: ${runRes.status} ${await runRes.text()}`);
@@ -1180,7 +1209,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
     const run1Res = await fetch(`${baseUrl}/api/scripts/acme.saved-params/run`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ targetType: "headless" }),
+      body: JSON.stringify({ targetKind: "headless" }),
     });
     expect(run1Res.status).toBe(202);
     const { item: run1 } = (await run1Res.json()) as { item: { runId: string } };
@@ -1198,7 +1227,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
     const run2Res = await fetch(`${baseUrl}/api/scripts/acme.saved-params/run`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ targetType: "headless", params: { retries: 9 } }),
+      body: JSON.stringify({ targetKind: "headless", params: { retries: 9 } }),
     });
     expect(run2Res.status).toBe(202);
     const { item: run2 } = (await run2Res.json()) as { item: { runId: string } };
@@ -1305,7 +1334,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
         enabled: true,
         time: "09:00",
         steps: ["script:acme.script-a"],
-        devices: ["dev-a"],
+        targetIds: ["dev-a"],
       },
       {
         id: "win-mixed-scripts",
@@ -1313,13 +1342,13 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
         enabled: true,
         time: "10:00",
         steps: ["script:acme.script-a:entry1", "script:acme.script-b"],
-        devices: ["dev-a"],
+        targetIds: ["dev-a"],
       },
       {
         id: "win-headless-recovery",
         label: "Headless Recovery",
         enabled: true,
-        targetType: "headless",
+        targetKind: "headless",
         time: "11:00",
         steps: ["script:acme.script-b"],
         recovery: {
@@ -1334,7 +1363,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
         enabled: true,
         time: "12:00",
         steps: ["script:acme.script-b"],
-        devices: ["dev-a", "dev-b"],
+        targetIds: ["dev-a", "dev-b"],
       },
     ]) {
       const res = await fetch(`${baseUrl}/api/schedules`, {
@@ -1348,26 +1377,26 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
     // 创建 Webhook：绑定 script-a、绑定 dev-a、绑定 win-multi-dev
     const whScript = inst.context.webhookRepo.create({
       name: "Script A Hook",
-      targetType: "script",
-      runTargetType: "headless",
+      actionKind: "script",
+      targetKind: "headless",
       scriptId: "acme.script-a",
-      deviceId: "headless",
+      targetId: DEFAULT_HEADLESS_POOL_ID,
       enabled: true,
     });
     const whDevice = inst.context.webhookRepo.create({
       name: "Device A Hook",
-      targetType: "script",
-      runTargetType: "device",
+      actionKind: "script",
+      targetKind: "device",
       scriptId: "acme.script-b",
-      deviceId: "dev-a",
+      targetId: "dev-a",
       enabled: true,
     });
     const whSchedule = inst.context.webhookRepo.create({
       name: "Schedule Hook",
-      targetType: "schedule",
-      runTargetType: "device",
-      scheduleWindowId: "win-multi-dev",
-      deviceId: "dev-b",
+      actionKind: "schedule",
+      targetKind: "device",
+      scheduleId: "win-multi-dev",
+      targetId: "dev-b",
       enabled: true,
     });
 
@@ -1378,7 +1407,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
       enabled: true,
       events: ["run.failed"],
       minSeverity: "error",
-      deviceIds: ["dev-a"],
+      targetIds: ["dev-a"],
       channelIds: [],
       cooldownSeconds: 60,
     });
@@ -1388,7 +1417,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
       enabled: true,
       events: ["run.failed"],
       minSeverity: "error",
-      deviceIds: ["dev-a", "dev-b"],
+      targetIds: ["dev-a", "dev-b"],
       channelIds: [],
       cooldownSeconds: 60,
     });
@@ -1410,7 +1439,9 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
     expect(inst.context.kvRepo.listByNamespace("script:acme.script-b")).toEqual({ keepMe: true });
 
     // 校验调度清理结果
-    const winsAfterScript = new Map(inst.context.scheduleRepo.listWindows().map((w) => [w.id, w]));
+    const winsAfterScript = new Map(
+      inst.context.scheduleRepo.listSchedules().map((w) => [w.id, w]),
+    );
     expect(winsAfterScript.get("win-only-script-a")?.steps).toEqual([]);
     expect(winsAfterScript.get("win-only-script-a")?.enabled).toBe(false);
     expect(winsAfterScript.get("win-mixed-scripts")?.steps).toEqual(["script:acme.script-b"]);
@@ -1434,28 +1465,28 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
     expect(delDevJson.disabledWebhooks).toBe(1);
     expect(delDevJson.updatedNotificationRules).toBe(2);
 
-    const winsAfterDev = new Map(inst.context.scheduleRepo.listWindows().map((w) => [w.id, w]));
+    const winsAfterDev = new Map(inst.context.scheduleRepo.listSchedules().map((w) => [w.id, w]));
     // 原本显式限定 dev-a 的调度，清空后必须停用，避免语义变成“全部设备”
-    expect(winsAfterDev.get("win-mixed-scripts")?.devices).toEqual([]);
+    expect(winsAfterDev.get("win-mixed-scripts")?.targetIds).toEqual([]);
     expect(winsAfterDev.get("win-mixed-scripts")?.enabled).toBe(false);
     // 原本限定 dev-a + dev-b 的调度，仅移除 dev-a，保持启用
-    expect(winsAfterDev.get("win-multi-dev")?.devices).toEqual(["dev-b"]);
+    expect(winsAfterDev.get("win-multi-dev")?.targetIds).toEqual(["dev-b"]);
     expect(winsAfterDev.get("win-multi-dev")?.enabled).toBe(true);
     // 无设备调度的恢复设备 ID 被清空
     expect(winsAfterDev.get("win-headless-recovery")?.recovery?.deviceId).toBeUndefined();
 
-    // 绑定 dev-a 的 Webhook 被清空 deviceId 并停用
+    // 绑定 dev-a 的 Webhook 被清空 targetId 并停用
     const whDevAfter = inst.context.webhookRepo.getById(whDevice.webhookId);
     expect(whDevAfter?.enabled).toBe(false);
-    expect(whDevAfter?.deviceId).toBe("");
+    expect(whDevAfter?.targetId).toBe("");
 
     // 通知规则：仅限定 dev-a 的规则清空后停用；多设备规则仅移除 dev-a 并保持启用
     const rulesAfterDev = new Map(
       inst.context.notificationRuleRepo.list().map((r) => [r.ruleId, r]),
     );
-    expect(rulesAfterDev.get("rule-only-dev-a")?.deviceIds).toEqual([]);
+    expect(rulesAfterDev.get("rule-only-dev-a")?.targetIds).toEqual([]);
     expect(rulesAfterDev.get("rule-only-dev-a")?.enabled).toBe(false);
-    expect(rulesAfterDev.get("rule-both-devs")?.deviceIds).toEqual(["dev-b"]);
+    expect(rulesAfterDev.get("rule-both-devs")?.targetIds).toEqual(["dev-b"]);
     expect(rulesAfterDev.get("rule-both-devs")?.enabled).toBe(true);
 
     // --- 3) 删除调度窗口 win-multi-dev ---

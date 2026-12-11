@@ -3,7 +3,7 @@ import { networkInterfaces } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { type PlatformAdapter, ValidationError } from "@pilot/contracts";
-import { CompositePlatformAdapter, resolveDefaultAssetsDir } from "@pilot/device-gateway";
+import { resolveDefaultAssetsDir } from "@pilot/device-gateway";
 import {
   ManifestValidationError,
   ScriptInstallError,
@@ -21,10 +21,15 @@ import { PayloadTooLargeError, resolveWebDistDir, sendJson } from "./http-utils.
 import type { ScrcpyClientFactory } from "./realtime/ws-scrcpy.js";
 import { routeHttpRequest } from "./routes.js";
 import { checkRequestAuth } from "./routes/auth.js";
-import { disposeActiveDeviceStreams } from "./routes/devices.js";
 
 export * from "./context.js";
+export * from "./device/device-module.js";
+export * from "./execution/recovery-orchestrator.js";
 export * from "./execution/run-manager.js";
+export * from "./execution/runtime/device-runtime.js";
+export * from "./execution/runtime/headless-runtime.js";
+export * from "./execution/runtime/registry.js";
+export * from "./execution/runtime/types.js";
 export * from "./http-utils.js";
 export * from "./realtime/scrcpy-policy.js";
 export * from "./realtime/sse-hub.js";
@@ -72,11 +77,6 @@ export interface HttpErrorPayload {
   message: string;
 }
 
-/**
- * 把内部错误类型映射为 HTTP 状态码。
- * 之前只有 `ValidationError` 会被识别为 400，其余（含用户上传坏包、非法 manifest、
- * 畸形 URI 编码）一律落到 500，导致用户输入错误与真实服务端故障无法区分。
- */
 export function toHttpError(error: unknown): HttpErrorPayload {
   const message = error instanceof Error ? error.message : String(error);
 
@@ -138,7 +138,7 @@ export async function startControlPlane(
     db,
     runtimeDir,
     mode,
-    platformAdapter: options.platformAdapter ?? new CompositePlatformAdapter(),
+    platformAdapter: options.platformAdapter,
     assetsDir,
     webDistDir,
     scrcpyClientFactory: options.scrcpyClientFactory,
@@ -169,7 +169,6 @@ export async function startControlPlane(
   const server = createServer((req, res) => {
     routeHttpRequest(req, res, context).catch((error) => {
       if (res.headersSent) {
-        // 响应已开始（SSE / MJPEG 流等），只能中断连接
         res.end();
         return;
       }
@@ -208,14 +207,14 @@ export async function startControlPlane(
         socket.destroy();
         return;
       }
-      if (context.mode === "headless") {
+      if (!context.deviceModule) {
         if (socket.writable) {
           socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
         }
         socket.destroy();
         return;
       }
-      if (!context.scrcpyHub.handleUpgrade(req, socket, head)) {
+      if (!context.deviceModule.handleUpgrade(req, socket, head)) {
         socket.destroy();
       }
     } catch (error) {
@@ -242,9 +241,7 @@ export async function startControlPlane(
 
   if (options.enableBackgroundSchedulers !== false) {
     context.schedulerDaemon.start();
-    if (context.mode !== "headless") {
-      context.startAllPolicies();
-    }
+    context.deviceModule?.start();
   }
 
   return {
@@ -254,11 +251,8 @@ export async function startControlPlane(
     async close() {
       context.schedulerDaemon.stop();
       await context.runManager.stopAll();
-      context.disposeAllPolicies();
-      disposeActiveDeviceStreams();
+      await context.deviceModule?.close();
       context.sseHub.closeAll();
-      await context.scrcpyHub.close();
-      await context.gateway.disposeAll();
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
       });
@@ -282,11 +276,6 @@ export function listLanIpv4Addresses(): string[] {
   return addresses;
 }
 
-/**
- * 格式化控制面启动日志。
- * 浏览器会把 http://0.0.0.0:<port> 判定为非安全上下文并隐藏 WebCodecs (VideoDecoder)，
- * 因此监听通配地址时不打印 0.0.0.0 链接，改为输出推荐的 127.0.0.1 与局域网访问地址。
- */
 export function formatStartupSummary(
   host: string,
   port: number,
@@ -360,8 +349,6 @@ if (isEntrypoint) {
   process.on("unhandledRejection", (reason) => handleFatalError("unhandledRejection", reason));
   process.on("uncaughtException", (error) => handleFatalError("uncaughtException", error));
 
-  // 直接启动服务时默认开启鉴权（首次访问将引导初始化管理员密码），
-  // 如需在纯本机调试时跳过登录，可设置 PILOT_AUTH_DISABLED=true 或 PILOT_REQUIRE_AUTH=false。
   const envRequireAuthRaw = process.env.PILOT_REQUIRE_AUTH?.trim().toLowerCase();
   const requireAuth = envRequireAuthRaw ? ["1", "true", "yes"].includes(envRequireAuthRaw) : true;
   instance = await startControlPlane({ requireAuth });

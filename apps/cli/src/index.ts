@@ -1,18 +1,26 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { LOG_LEVELS, type LogLevel, type ScannedDevice } from "@pilot/contracts";
-import { NotificationService, ScreenReader } from "@pilot/core";
+import {
+  DEFAULT_HEADLESS_POOL_ID,
+  LOG_LEVELS,
+  type LogLevel,
+  type ScannedDevice,
+  type TargetKind,
+  isHeadlessTargetId,
+} from "@pilot/contracts";
+import { NotificationService } from "@pilot/core";
 import {
   AndroidPlatformAdapter,
   CompositePlatformAdapter,
   DeviceGateway,
   OCR_TCP_PORT,
   OcrServiceManager,
+  ScreenReader,
   TcpOcrClient,
   resolveDefaultAssetsDir,
   verifyAssets,
 } from "@pilot/device-gateway";
-import { createControlPlaneContext } from "@pilot/server";
+import { createControlPlaneContext, resolveRuntimeMode } from "@pilot/server";
 import {
   AdminAuthRepository,
   DeviceRepository,
@@ -50,24 +58,40 @@ Usage:
   pilot auth:reset-password (--password <newPass> | --password-stdin) [--username <name>] [--db <path>]
   pilot devices:scan  [--db <path>]
   pilot doctor        --device <id-or-addr> [--db <path>] [--assets-dir <dir>]
-  pilot logs          [--db <path>] [--run <id>] [--device <id>] [--headless] [--level <a,b>] [--grep <text>] [--since <seq>] [--limit <n>] [--evidence]
+  pilot logs          [--db <path>] [--run <id>] [--target <id> | --device <id> | --headless] [--level <a,b>] [--grep <text>] [--since <seq>] [--limit <n>] [--evidence]
   pilot notify:test   --channel <id> [--message <text>] [--db <path>]
-  pilot run           (--device <id> | --headless) [--script <scriptId[:entryId]>] [--dry-run] [--db <path>]
+  pilot run           (--target <id> | --device <id> | --headless) [--script <scriptId[:entryId]>] [--dry-run] [--db <path>]
   pilot status        [--db <path>] [--assets-dir <dir>]`);
 }
 
 async function cmdRun(args: string[]): Promise<number> {
-  const deviceId = readFlag(args, "--device");
+  const targetFlag = readFlag(args, "--target")?.trim();
+  const deviceId = readFlag(args, "--device")?.trim();
   const headless = hasFlag(args, "--headless");
-  if (headless && deviceId) {
-    console.error("Conflicting arguments: --headless and --device cannot be used together");
+  const specifiedCount = Number(Boolean(targetFlag)) + Number(Boolean(deviceId)) + Number(headless);
+  if (specifiedCount > 1) {
+    console.error(
+      "Conflicting arguments: --target, --device, and --headless cannot be used together",
+    );
     return 2;
   }
-  if (!headless && !deviceId) {
-    console.error("Missing required argument: --device <id> or --headless");
+  if (specifiedCount === 0) {
+    console.error("Missing required argument: --target <id>, --device <id>, or --headless");
     return 2;
   }
-  const targetType = headless ? "headless" : "device";
+  let targetKind: TargetKind;
+  let targetId: string;
+  if (targetFlag) {
+    targetKind = isHeadlessTargetId(targetFlag) ? "headless" : "device";
+    targetId = targetFlag;
+  } else if (headless) {
+    targetKind = "headless";
+    targetId = DEFAULT_HEADLESS_POOL_ID;
+  } else {
+    targetKind = "device";
+    targetId = deviceId as string;
+  }
+  const isHeadlessRun = targetKind === "headless";
   const scriptTargetRaw = readFlag(args, "--script");
   const dryRun = hasFlag(args, "--dry-run");
   const dbPath = readFlag(args, "--db") ?? defaultDbPath();
@@ -78,8 +102,9 @@ async function cmdRun(args: string[]): Promise<number> {
   try {
     ctx = createControlPlaneContext({
       db,
+      mode: isHeadlessRun ? "headless" : "full",
       runtimeDir: path.dirname(path.resolve(dbPath)),
-      platformAdapter: new CompositePlatformAdapter(),
+      ...(isHeadlessRun ? {} : { platformAdapter: new CompositePlatformAdapter() }),
       assetsDir,
     });
     const unsubscribe = ctx.eventBus.on("log", (evt) => {
@@ -94,8 +119,8 @@ async function cmdRun(args: string[]): Promise<number> {
         const scriptId = colonIdx >= 0 ? cleanTarget.slice(0, colonIdx) : cleanTarget;
         const entryId = colonIdx >= 0 ? cleanTarget.slice(colonIdx + 1) : undefined;
         const summary = await ctx.runManager.startScriptRun({
-          targetType,
-          deviceId: headless ? undefined : deviceId,
+          targetKind,
+          targetId,
           scriptId,
           entryId,
           dryRun,
@@ -103,8 +128,8 @@ async function cmdRun(args: string[]): Promise<number> {
         runId = summary.runId;
       } else {
         const summary = await ctx.runManager.startQueueRun({
-          targetType,
-          deviceId: headless ? undefined : deviceId,
+          targetKind,
+          targetId,
           dryRun,
         });
         runId = summary.runId;
@@ -120,7 +145,7 @@ async function cmdRun(args: string[]): Promise<number> {
       unsubscribe();
     }
   } finally {
-    await ctx?.gateway.disposeAll();
+    await ctx?.deviceModule?.close();
     db.close();
   }
 }
@@ -209,8 +234,26 @@ async function cmdDevicesScan(args: string[]): Promise<number> {
 function cmdLogs(args: string[]): number {
   const dbPath = readFlag(args, "--db") ?? defaultDbPath();
   const runId = readFlag(args, "--run");
+  const targetFlag = readFlag(args, "--target")?.trim();
+  const deviceId = readFlag(args, "--device")?.trim();
   const headless = hasFlag(args, "--headless");
-  const deviceId = headless ? undefined : readFlag(args, "--device");
+  const specifiedCount = Number(Boolean(targetFlag)) + Number(Boolean(deviceId)) + Number(headless);
+  if (specifiedCount > 1) {
+    console.error(
+      "Conflicting arguments: --target, --device, and --headless cannot be used together",
+    );
+    return 2;
+  }
+  const targetKind: TargetKind | undefined = targetFlag
+    ? isHeadlessTargetId(targetFlag)
+      ? "headless"
+      : "device"
+    : headless
+      ? "headless"
+      : deviceId
+        ? "device"
+        : undefined;
+  const targetId = targetFlag ?? (headless ? undefined : deviceId);
   const grep = readFlag(args, "--grep");
   const levelsArg = readFlag(args, "--level");
   const sinceRaw = readFlag(args, "--since");
@@ -231,8 +274,8 @@ function cmdLogs(args: string[]): number {
     const runRepo = new RunRepository(db);
     const items = runRepo.queryEvents({
       runId,
-      deviceId,
-      targetType: headless ? "headless" : undefined,
+      targetKind,
+      targetId,
       grep,
       levels,
       sinceSeq: sinceSeq !== undefined && Number.isFinite(sinceSeq) ? sinceSeq : undefined,
@@ -285,6 +328,7 @@ async function cmdNotifyTest(args: string[]): Promise<number> {
 }
 
 async function cmdStatus(args: string[]): Promise<number> {
+  const mode = resolveRuntimeMode(process.env.PILOT_MODE);
   const dbPath = readFlag(args, "--db") ?? defaultDbPath();
   const assetsDir = readFlag(args, "--assets-dir") ?? resolveDefaultAssetsDir();
   const db = new SqliteDatabase(dbPath);
@@ -292,13 +336,18 @@ async function cmdStatus(args: string[]): Promise<number> {
     const deviceRepo = new DeviceRepository(db);
     const devices = deviceRepo.list();
     const scripts = new ScriptRepository(db).list();
-    const assetReport = await verifyAssets(assetsDir);
 
     console.log("=== pilotlight status ===");
+    console.log(`Mode               : ${mode}`);
     console.log(`Node version       : ${process.version}`);
     console.log(`SQLite database    : ${dbPath}`);
     console.log(`Registered devices : ${devices.length}`);
     console.log(`Installed scripts  : ${scripts.length}`);
+    if (mode === "headless") {
+      console.log("Device assets      : skipped (headless mode)");
+      return 0;
+    }
+    const assetReport = await verifyAssets(assetsDir);
     console.log(
       `Device assets      : ${assetReport.allValid ? "all valid" : "issues detected"} (${assetReport.items.length} items)`,
     );

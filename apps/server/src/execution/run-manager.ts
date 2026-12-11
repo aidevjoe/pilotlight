@@ -1,20 +1,26 @@
 import { randomUUID } from "node:crypto";
 import {
-  HEADLESS_TARGET_ID,
+  type ExecutionTargetRef,
   type HumanInterventionEvent,
   type LiveStepProgress,
   type PipelineStep,
-  type RunTargetType,
+  RunControl,
   type ScheduleRecoveryConfig,
+  type TargetKind,
   type TraceLoggerContract,
   ValidationError,
-  isDeviceConnectionError,
 } from "@pilot/contracts";
-import { AutomationSession, RunControl, TraceLogger, planQueueOrder } from "@pilot/core";
+import { TraceLogger, planQueueOrder } from "@pilot/core";
+import type { AutomationSession } from "@pilot/device-gateway";
 import { formatScriptTargetId, parseScriptTargetId } from "../scripts/script-entries.js";
 import { DeviceSessionManager } from "./device-session.js";
 import { HumanInterventionManager } from "./intervention-manager.js";
 import { ExecutionQueueManager } from "./queue-manager.js";
+import { RecoveryOrchestrator } from "./recovery-orchestrator.js";
+import { DeviceTargetRuntime } from "./runtime/device-runtime.js";
+import { HeadlessTargetRuntime } from "./runtime/headless-runtime.js";
+import { TargetRuntimeRegistry } from "./runtime/registry.js";
+import type { ResolvedExecutionTarget, RunExecutionLease } from "./runtime/types.js";
 import { ScriptExecutor } from "./script-executor.js";
 import {
   type SnippetEvalInput,
@@ -27,8 +33,6 @@ import {
   type ActiveRunSummary,
   type BusyPolicy,
   DEFAULT_MAX_DEVICE_QUEUE_SIZE,
-  type ExecutionTarget,
-  LEASE_TTL_MS,
   type QueuedRunSummary,
   type RecoveryRunRecord,
   type RunKind,
@@ -68,27 +72,113 @@ async function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
 
 export class RunManager {
   private readonly opts: RunManagerOptions;
-  private readonly interventions: HumanInterventionManager;
+  readonly runtimeRegistry: TargetRuntimeRegistry;
+  private readonly interventions?: HumanInterventionManager;
+  private readonly deviceSessions?: DeviceSessionManager;
   private readonly queues: ExecutionQueueManager;
-  private readonly deviceSessions: DeviceSessionManager;
   private readonly scripts: ScriptExecutor;
+  private readonly recovery?: RecoveryOrchestrator;
 
   constructor(opts: RunManagerOptions) {
     this.opts = opts;
-    this.interventions = new HumanInterventionManager(opts.deviceRepo, opts.eventBus);
-    this.queues = new ExecutionQueueManager(opts, (runId, targetType, deviceId, error) =>
-      this.onRunCrash(runId, targetType, deviceId, error),
+
+    if (opts.runtimeRegistry) {
+      this.runtimeRegistry = opts.runtimeRegistry;
+      this.deviceSessions = opts.deviceSessions;
+      this.interventions = opts.interventions;
+    } else {
+      const registry = new TargetRuntimeRegistry();
+      registry.register(
+        new HeadlessTargetRuntime({
+          configRepo: opts.configRepo,
+          eventBus: opts.eventBus,
+        }),
+      );
+      if (
+        opts.mode !== "headless" &&
+        opts.deviceRepo &&
+        opts.leaseRepo &&
+        opts.gateway &&
+        opts.platformAdapter
+      ) {
+        this.deviceSessions =
+          opts.deviceSessions ??
+          new DeviceSessionManager({
+            deviceRepo: opts.deviceRepo,
+            leaseRepo: opts.leaseRepo,
+            configRepo: opts.configRepo,
+            runRepo: opts.runRepo,
+            gateway: opts.gateway,
+            platformAdapter: opts.platformAdapter,
+            ocrManager: opts.ocrManager,
+            eventBus: opts.eventBus,
+            sessionFactory: opts.sessionFactory,
+            isDeviceCasting: opts.isDeviceCasting,
+            onDeviceConnectionOk: opts.onDeviceConnectionOk,
+            onDeviceConnectionError: opts.onDeviceConnectionError,
+            leaseHeartbeatIntervalMs: opts.leaseHeartbeatIntervalMs,
+          });
+        this.interventions =
+          opts.interventions ?? new HumanInterventionManager(opts.deviceRepo, opts.eventBus);
+        registry.register(
+          new DeviceTargetRuntime({
+            deviceRepo: opts.deviceRepo,
+            leaseRepo: opts.leaseRepo,
+            configRepo: opts.configRepo,
+            eventBus: opts.eventBus,
+            deviceSessions: this.deviceSessions,
+            interventions: this.interventions,
+            textInput: opts.textInput,
+            onDeviceStateChange: opts.onDeviceStateChange,
+            onDeviceConnectionError: opts.onDeviceConnectionError,
+          }),
+        );
+      }
+      this.runtimeRegistry = registry;
+    }
+
+    this.queues = new ExecutionQueueManager(
+      {
+        runRepo: opts.runRepo,
+        eventBus: opts.eventBus,
+        runtimeRegistry: this.runtimeRegistry,
+        maxDeviceQueueSize: opts.maxDeviceQueueSize,
+      },
+      (runId, targetKind, targetId, error) => this.onRunCrash(runId, targetKind, targetId, error),
     );
-    this.deviceSessions = new DeviceSessionManager(opts, (deviceId) =>
-      this.queues.hasQueued(deviceId),
-    );
-    this.scripts = new ScriptExecutor(opts, this.deviceSessions, this.interventions);
+
+    this.scripts = new ScriptExecutor({
+      configRepo: opts.configRepo,
+      patrolRepo: opts.patrolRepo,
+      scriptRepo: opts.scriptRepo,
+      scriptVersionRepo: opts.scriptVersionRepo,
+      scriptMetaRepo: opts.scriptMetaRepo,
+      kvRepo: opts.kvRepo,
+      envRepo: opts.envRepo,
+      scriptInstaller: opts.scriptInstaller,
+      scriptDriver: opts.scriptDriver,
+      runtimeRegistry: this.runtimeRegistry,
+    });
+
+    if (opts.deviceRepo) {
+      this.recovery = new RecoveryOrchestrator({
+        deviceRepo: opts.deviceRepo,
+        runRepo: opts.runRepo,
+        eventBus: opts.eventBus,
+        hasDeviceRuntime: () => this.runtimeRegistry.has("device"),
+        isDeviceConnected: opts.gateway
+          ? (deviceId) => opts.gateway?.getSlot(deviceId) !== undefined
+          : undefined,
+        resolveScriptPlatforms: (scriptId, entryId) =>
+          this.scripts.resolveAndValidateScriptTarget(scriptId, entryId).manifest?.platforms,
+      });
+    }
   }
 
   // ── Human Intervention ──────────────────────────────────────────────────────
 
   listActiveInterventions(): HumanInterventionEvent[] {
-    return this.interventions.listActive();
+    return this.interventions?.listActive() ?? [];
   }
 
   resolveHumanIntervention(
@@ -96,6 +186,9 @@ export class RunManager {
     action: "continue" | "abort",
     note?: string,
   ): { ok: boolean; event?: HumanInterventionEvent } {
+    if (!this.interventions) {
+      return { ok: false };
+    }
     return this.interventions.resolve(runId, action, note, (reason) => {
       const active = this.queues.getActiveHandle(runId);
       active?.control.stop(reason, "user");
@@ -109,51 +202,51 @@ export class RunManager {
   }
 
   invalidateDeviceCache(deviceId?: string): void {
-    this.deviceSessions.invalidateDeviceCache(deviceId);
+    this.deviceSessions?.invalidateDeviceCache(deviceId);
   }
 
   // ── Active / Queued Run Queries & Controls ─────────────────────────────────
 
-  listActiveRuns(): ActiveRunSummary[] {
-    return this.queues.listActive();
+  listActiveRuns(filter?: { targetKind?: TargetKind; targetId?: string }): ActiveRunSummary[] {
+    return this.queues.listActive(filter);
   }
 
   getActiveRun(runId: string): ActiveRunSummary | undefined {
     return this.queues.getActive(runId);
   }
 
-  listQueuedRuns(deviceId?: string, targetType?: RunTargetType): QueuedRunSummary[] {
-    return this.queues.listQueued(deviceId, targetType);
+  listQueuedRuns(filter?: { targetKind?: TargetKind; targetId?: string }): QueuedRunSummary[] {
+    return this.queues.listQueued(filter);
   }
 
   getQueuedRun(runId: string): QueuedRunSummary | undefined {
     return this.queues.getQueued(runId);
   }
 
-  hasQueuedRuns(deviceId: string): boolean {
-    return this.queues.hasQueued(deviceId);
+  hasQueuedRuns(targetKind: TargetKind, targetId: string): boolean {
+    return this.queues.hasQueued(targetKind, targetId);
   }
 
   reorderQueuedRun(
     runId: string,
     targetIndex: number,
-  ): { ok: boolean; deviceId?: string; items: QueuedRunSummary[] } {
+  ): { ok: boolean; targetKind?: TargetKind; targetId?: string; items: QueuedRunSummary[] } {
     return this.queues.reorder(runId, targetIndex);
   }
 
-  clearDeviceQueue(
-    deviceId: string,
-    reason = "Device queue cleared",
+  clearQueue(
+    targetKind: TargetKind,
+    targetId: string,
+    reason?: string,
   ): { cleared: number; runIds: string[] } {
-    return this.queues.clearQueue(deviceId, reason);
+    return this.queues.clearQueue(targetKind, targetId, reason);
   }
 
-  clearHeadlessQueue(reason = "Headless queue cleared"): { cleared: number; runIds: string[] } {
-    return this.queues.clearQueue(HEADLESS_TARGET_ID, reason);
-  }
-
-  clearDeviceQueues(reason = "Device queues cleared"): { cleared: number; runIds: string[] } {
-    return this.queues.clearDeviceQueues(reason);
+  clearQueuesByKind(
+    targetKind: TargetKind,
+    reason?: string,
+  ): { cleared: number; runIds: string[] } {
+    return this.queues.clearQueuesByKind(targetKind, reason);
   }
 
   clearAllQueues(reason = "All queues cleared"): { cleared: number; runIds: string[] } {
@@ -171,11 +264,12 @@ export class RunManager {
     return this.queues.stopRun(runId, reason);
   }
 
-  async stopDeviceRuns(
-    deviceId: string,
-    reason = "Device removed",
+  async stopTargetRuns(
+    targetKind: TargetKind,
+    targetId: string,
+    reason = "Target removed",
   ): Promise<{ stoppedActive: number; clearedQueued: number }> {
-    return this.queues.stopDeviceRuns(deviceId, reason);
+    return this.queues.stopTargetRuns(targetKind, targetId, reason);
   }
 
   async stopAll(): Promise<void> {
@@ -184,87 +278,111 @@ export class RunManager {
 
   // ── Patrol Due Queries ─────────────────────────────────────────────────────
 
-  listDuePatrolTargetsForHeadless(nowMs = Date.now()): string[] {
-    return this.scripts.listDuePatrolTargetsForHeadless(nowMs);
-  }
-
-  listDuePatrolTargetsForDevice(deviceId: string, nowMs = Date.now()): string[] {
-    return this.scripts.listDuePatrolTargetsForDevice(deviceId, nowMs);
+  listDuePatrolTargets(target: ExecutionTargetRef, nowMs = Date.now()): string[] {
+    return this.scripts.listDuePatrolTargets(target, nowMs);
   }
 
   // ── Internal Lifecycle Helpers ─────────────────────────────────────────────
 
   private resolveExecutionTarget(
-    targetType: RunTargetType | undefined,
-    deviceId: string | undefined,
-    missingDeviceMessage: string,
-  ): ExecutionTarget {
-    const resolvedType: RunTargetType = targetType ?? (deviceId ? "device" : "headless");
-    if (resolvedType === "headless") {
-      return {
-        targetType: "headless",
-        deviceId: HEADLESS_TARGET_ID,
-        platform: "headless",
-      };
-    }
-    if (!deviceId) {
-      throw new ValidationError(missingDeviceMessage);
-    }
-    const deviceRec = this.deviceSessions.getDeviceOrThrow(deviceId);
-    return {
-      targetType: "device",
-      deviceId,
-      platform: deviceRec.platform,
-      deviceRec,
-    };
+    targetKind: TargetKind | undefined,
+    targetId: string | undefined,
+  ): ResolvedExecutionTarget {
+    const resolvedKind: TargetKind = targetKind ?? (targetId ? "device" : "headless");
+    const runtime = this.runtimeRegistry.require(resolvedKind);
+    return runtime.resolveTarget(targetId);
   }
 
-  private getRecoveryHooks() {
-    return {
-      startDeviceScriptRun: (input: {
-        deviceId: string;
-        scriptId: string;
-        entryId?: string;
-        params?: Record<string, unknown>;
-        busyPolicy: BusyPolicy;
-      }) =>
-        this.startScriptRun({
-          targetType: "device",
-          deviceId: input.deviceId,
+  private async executeStepScript(input: {
+    runId: string;
+    target: ResolvedExecutionTarget;
+    lease: RunExecutionLease;
+    scriptId: string;
+    entryId?: string;
+    dryRun: boolean;
+    session?: AutomationSession;
+    control: RunControl;
+    trace: TraceLoggerContract;
+    params?: Record<string, unknown>;
+    timeoutMsOverride?: number;
+    recovery?: ScheduleRecoveryConfig;
+    recoveryBudget?: { remaining: number };
+  }) {
+    const runOnce = () =>
+      this.scripts.executeInline({
+        runId: input.runId,
+        target: input.target,
+        lease: input.lease,
+        scriptId: input.scriptId,
+        entryId: input.entryId,
+        dryRun: input.dryRun,
+        session: input.session,
+        control: input.control,
+        trace: input.trace,
+        params: input.params,
+        timeoutMsOverride: input.timeoutMsOverride,
+      });
+
+    if (input.target.kind === "headless" && this.recovery) {
+      return this.recovery.executeWithRecovery(
+        {
+          runId: input.runId,
+          targetId: input.target.id,
           scriptId: input.scriptId,
           entryId: input.entryId,
-          dryRun: false,
-          params: input.params,
-          busyPolicy: input.busyPolicy,
-        }),
-      waitForRun: (runId: string) => this.waitForRun(runId),
-      stopRun: (runId: string, reason: string) => {
-        this.stopRun(runId, reason);
-      },
-    };
+          dryRun: input.dryRun,
+          control: input.control,
+          trace: input.trace,
+          recovery: input.recovery,
+          recoveryBudget: input.recoveryBudget,
+        },
+        {
+          executeAttempt: runOnce,
+          startDeviceScriptRun: (recInput) =>
+            this.startScriptRun({
+              targetKind: "device",
+              targetId: recInput.deviceId,
+              scriptId: recInput.scriptId,
+              entryId: recInput.entryId,
+              dryRun: false,
+              params: recInput.params,
+              busyPolicy: recInput.busyPolicy,
+            }),
+          waitForRun: (runId) => this.waitForRun(runId),
+          stopRun: (runId, reason) => {
+            this.stopRun(runId, reason);
+          },
+        },
+      );
+    }
+
+    return runOnce();
   }
 
-  private failRunBeforeExecution(runId: string, target: ExecutionTarget, reason: string): void {
+  private failRunBeforeExecution(
+    runId: string,
+    target: ResolvedExecutionTarget,
+    reason: string,
+  ): void {
     this.opts.runRepo.finishRun(runId, "failed", { reason });
     this.queues.deleteActive(runId);
     this.opts.eventBus.emit("run:updated", {
       runId,
-      deviceId: target.deviceId,
+      targetKind: target.kind,
+      targetId: target.id,
       status: "failed",
     });
-    if (target.targetType === "device") {
-      this.opts.onDeviceStateChange?.(target.deviceId);
-    }
-    this.queues.drain(target.targetType, target.deviceId);
+    this.runtimeRegistry.get(target.kind)?.notifyTargetStateChanged(target.id);
+    this.queues.drain(target.kind, target.id);
   }
 
   private onRunCrash(
     runId: string,
-    targetType: RunTargetType,
-    deviceId: string,
+    targetKind: TargetKind,
+    targetId: string,
     error: unknown,
   ): void {
-    void this.handleRunCrash(runId, targetType, deviceId, error);
+    void this.handleRunCrash(runId, targetKind, targetId, error);
   }
 
   /**
@@ -273,41 +391,31 @@ export class RunManager {
    */
   private async handleRunCrash(
     runId: string,
-    targetType: RunTargetType,
-    deviceId: string,
+    targetKind: TargetKind,
+    targetId: string,
     error: unknown,
   ): Promise<void> {
     const message = error instanceof Error ? error.message : String(error);
-    const isDevice = targetType === "device";
     console.error(
-      `[pilotlight] ${isDevice ? "Run" : "Headless run"} ${runId} terminated with runtime error: ${message}`,
+      `[pilotlight] Run ${runId} (${targetKind}:${targetId}) terminated with runtime error: ${message}`,
     );
-    const isConnErr = isDevice && isDeviceConnectionError(error);
-    if (isConnErr) {
-      this.opts.onDeviceConnectionError?.(deviceId, message);
-    }
+    const runtime = this.runtimeRegistry.get(targetKind);
     try {
       const current = this.opts.runRepo.getRun(runId);
+      const crashResult = runtime
+        ? await runtime
+            .onRunCrash(runId, targetId, error)
+            .catch(() => ({ hasFailureSnapshot: false }))
+        : { hasFailureSnapshot: false };
       if (!current || current.status === "running" || current.status === "queued") {
-        const adapter = isDevice ? this.deviceSessions.getCachedAdapter(deviceId) : undefined;
-        const hasFailureSnapshot =
-          isDevice && !isConnErr && adapter
-            ? await this.deviceSessions
-                .captureFailureSnapshotIfNeeded({
-                  runId,
-                  deviceId,
-                  device: adapter,
-                  errorMessage: `Uncaught runtime error: ${message}`,
-                })
-                .catch(() => false)
-            : false;
         this.opts.runRepo.finishRun(runId, "failed", {
           reason: `Uncaught runtime error: ${message}`,
-          ...(hasFailureSnapshot ? { hasFailureSnapshot: true } : {}),
+          ...(crashResult.hasFailureSnapshot ? { hasFailureSnapshot: true } : {}),
         });
         this.opts.eventBus.emit("run:updated", {
           runId,
-          deviceId,
+          targetKind,
+          targetId,
           status: "failed",
         });
       }
@@ -316,25 +424,19 @@ export class RunManager {
         `[pilotlight] Failed to persist terminal failure state for run ${runId}: ${inner instanceof Error ? inner.message : String(inner)}`,
       );
     } finally {
-      if (isDevice) {
-        this.interventions.abortForRun(runId, "Run finished");
-        this.deviceSessions.clearRunActions(runId);
-      }
       this.queues.deleteActive(runId);
-      if (isDevice) {
-        this.opts.onDeviceStateChange?.(deviceId);
-      }
-      this.queues.drain(targetType, deviceId);
+      runtime?.notifyTargetStateChanged(targetId);
+      this.queues.drain(targetKind, targetId);
     }
   }
 
   /**
-   * 统一封装设备与 Headless 任务的生命周期：
-   * 租约申请与心跳 -> 设备会话初始化 -> 执行体 -> 终态落库 -> 释放租约、锁屏与队列派发。
+   * 统一的目标无关运行生命周期：
+   * TargetRuntime 租约 -> 会话准备 -> 执行体 -> 终态落库 -> 释放租约与队列派发。
    */
   private launchManagedRun(input: {
     runId: string;
-    target: ExecutionTarget;
+    target: ResolvedExecutionTarget;
     runKind: RunKind;
     label: string;
     dryRun: boolean;
@@ -346,24 +448,26 @@ export class RunManager {
     skipOcrEnsure?: boolean;
     execute: (ctx: {
       handle: ActiveRunHandle;
+      lease: RunExecutionLease;
       control: RunControl;
       trace: TraceLoggerContract;
       session?: AutomationSession;
-      isLeaseLost: () => boolean;
     }) => Promise<void>;
   }): ActiveRunHandle {
     const { runId, target, runKind, label, dryRun, startedAt, steps } = input;
+    const runtime = this.runtimeRegistry.require(target.kind);
     const control = new RunControl();
     const trace = new TraceLogger({
       runId,
-      deviceId: target.deviceId,
+      targetKind: target.kind,
+      targetId: target.id,
       runRepo: this.opts.runRepo,
       eventBus: this.opts.eventBus,
     });
     const handle: ActiveRunHandle = {
       runId,
-      targetType: target.targetType,
-      deviceId: target.deviceId,
+      targetKind: target.kind,
+      targetId: target.id,
       runKind,
       label,
       dryRun,
@@ -379,72 +483,48 @@ export class RunManager {
     this.queues.registerActive(handle);
 
     handle.promise = (async () => {
-      let leaseToken: string | undefined;
-      let leaseLost = false;
-      let stopHeartbeat: (() => void) | undefined;
-      let session: AutomationSession | undefined;
-
-      if (target.targetType === "device") {
-        const lease = this.opts.leaseRepo.tryAcquire({
-          deviceId: target.deviceId,
-          ownerLabel: label,
-          ttlMs: LEASE_TTL_MS,
-        });
-        if (!lease.acquired || !lease.lease) {
-          this.failRunBeforeExecution(runId, target, "Failed to acquire device lease");
-          return;
-        }
-        leaseToken = lease.lease.leaseToken;
-        stopHeartbeat = this.deviceSessions.startLeaseHeartbeat(
-          target.deviceId,
-          leaseToken,
-          control,
-          () => {
-            leaseLost = true;
-          },
-        );
-        this.opts.onDeviceStateChange?.(target.deviceId);
+      const lease = runtime.acquireRunLease({
+        runId,
+        target,
+        label,
+        control,
+      });
+      if (!lease) {
+        this.failRunBeforeExecution(runId, target, "Failed to acquire execution lease");
+        return;
       }
 
+      let session: AutomationSession | undefined;
       try {
-        if (target.targetType === "device") {
-          session = await this.deviceSessions.resolveDeviceSession({
-            deviceId: target.deviceId,
-            runId,
-            activityId: input.firstActivityId,
-            dryRun,
-            skipOcrEnsure: input.skipOcrEnsure,
-            trace,
-            control,
-          });
-        }
+        session = await lease.prepareSession({
+          runId,
+          activityId: input.firstActivityId,
+          dryRun,
+          skipOcrEnsure: input.skipOcrEnsure,
+          trace,
+          control,
+        });
 
         await input.execute({
           handle,
+          lease,
           control,
           trace,
           session,
-          isLeaseLost: () => leaseLost,
         });
       } finally {
-        stopHeartbeat?.();
-        if (target.targetType === "device" && leaseToken) {
-          this.opts.leaseRepo.release(target.deviceId, leaseToken);
-        }
-        if (target.targetType === "device" && session) {
-          await this.deviceSessions.finalizeDeviceAfterRun(target.deviceId, session.device, trace);
-        }
-        if (target.targetType === "device") {
-          this.interventions.abortForRun(runId, "Run finished");
-          this.deviceSessions.clearRunActions(runId);
-        }
+        lease.release(runId);
+        await lease.finalizeAfterRun({
+          runId,
+          session,
+          trace,
+          hasQueuedRuns: this.queues.hasQueued(target.kind, target.id),
+        });
         this.queues.deleteActive(runId);
-        if (target.targetType === "device") {
-          this.opts.onDeviceStateChange?.(target.deviceId);
-        }
-        this.queues.drain(target.targetType, target.deviceId);
+        runtime.notifyTargetStateChanged(target.id);
+        this.queues.drain(target.kind, target.id);
       }
-    })().catch((error) => this.onRunCrash(runId, target.targetType, target.deviceId, error));
+    })().catch((error) => this.onRunCrash(runId, target.kind, target.id, error));
 
     return handle;
   }
@@ -452,8 +532,8 @@ export class RunManager {
   // ── Public Run Entrypoints ─────────────────────────────────────────────────
 
   async startQueueRun(input: {
-    targetType?: RunTargetType;
-    deviceId?: string;
+    targetKind?: TargetKind;
+    targetId?: string;
     steps?: PipelineStep[];
     activityId?: string;
     label?: string;
@@ -466,11 +546,7 @@ export class RunManager {
     busyPolicy?: BusyPolicy;
     recovery?: ScheduleRecoveryConfig;
   }): Promise<ActiveRunSummary> {
-    const target = this.resolveExecutionTarget(
-      input.targetType,
-      input.deviceId,
-      "deviceId is required for device runs",
-    );
+    const target = this.resolveExecutionTarget(input.targetKind, input.targetId);
 
     let steps = input.steps ?? [];
     if (steps.length === 0 && input.activityId) {
@@ -486,7 +562,7 @@ export class RunManager {
     }
     if (steps.length === 0) {
       throw new ValidationError(
-        target.targetType === "headless"
+        target.kind === "headless"
           ? "No runnable default headless queue scripts; select scripts or add them to the queue first"
           : "No runnable default queue scripts on this device; select scripts or add them to the queue first",
       );
@@ -538,7 +614,7 @@ export class RunManager {
         ? (stepLabels.get(plannedSteps[0]?.activityId ?? "") ??
           plannedSteps[0]?.activityId ??
           "Single step")
-        : target.targetType === "headless"
+        : target.kind === "headless"
           ? `Headless queue (${plannedSteps.length} item(s))`
           : `Task queue (${plannedSteps.length} item(s))`);
     const runId = `run-${Date.now()}-${randomUUID().slice(0, 6)}`;
@@ -553,8 +629,8 @@ export class RunManager {
 
     return this.queues.submitOrEnqueue({
       runId,
-      targetType: target.targetType,
-      deviceId: target.deviceId,
+      targetKind: target.kind,
+      targetId: target.id,
       runKind: "queue",
       label,
       dryRun,
@@ -574,7 +650,7 @@ export class RunManager {
           scriptId: attribution.scriptId,
           entryId: attribution.entryId,
           firstActivityId: plannedSteps[0]?.activityId ?? "",
-          execute: async ({ handle, control, trace, session, isLeaseLost }) => {
+          execute: async ({ handle, lease, control, trace, session }) => {
             let completedCount = 0;
             let failedCount = 0;
             const errors: string[] = [];
@@ -620,21 +696,9 @@ export class RunManager {
               }
 
               const stepSession =
-                target.targetType === "device" && session
-                  ? idx === 0
-                    ? session
-                    : new AutomationSession({
-                        deviceId: target.deviceId,
-                        runId,
-                        device: session.device,
-                        screen: session.screen,
-                        trace,
-                        control,
-                        dryRun,
-                        humanLike: session.humanLike,
-                        kv: session.kv,
-                      })
-                  : undefined;
+                idx === 0
+                  ? session
+                  : lease.createStepSession(session, { runId, dryRun, trace, control });
 
               const stepStart = Date.now();
               let stepSucceeded = false;
@@ -653,35 +717,21 @@ export class RunManager {
                   if (control.shouldStop) break;
                 }
                 try {
-                  const stepRes =
-                    target.targetType === "headless"
-                      ? await this.scripts.executeHeadlessWithRecovery(
-                          {
-                            runId,
-                            scriptId: scriptTarget.scriptId,
-                            entryId: scriptTarget.entryId,
-                            dryRun,
-                            control,
-                            trace,
-                            params: step.params,
-                            timeoutMsOverride,
-                            recovery: input.recovery,
-                            recoveryBudget,
-                          },
-                          this.getRecoveryHooks(),
-                        )
-                      : await this.scripts.executeInline({
-                          runId,
-                          deviceId: target.deviceId,
-                          scriptId: scriptTarget.scriptId,
-                          entryId: scriptTarget.entryId,
-                          dryRun,
-                          session: stepSession,
-                          control,
-                          trace,
-                          params: step.params,
-                          timeoutMsOverride,
-                        });
+                  const stepRes = await this.executeStepScript({
+                    runId,
+                    target,
+                    lease,
+                    scriptId: scriptTarget.scriptId,
+                    entryId: scriptTarget.entryId,
+                    dryRun,
+                    session: stepSession,
+                    control,
+                    trace,
+                    params: step.params,
+                    timeoutMsOverride,
+                    recovery: input.recovery,
+                    recoveryBudget,
+                  });
                   if (stepRes.recoveryRuns?.length) {
                     allRecoveryRuns.push(...stepRes.recoveryRuns);
                   }
@@ -720,9 +770,10 @@ export class RunManager {
                   title: `Step failed: ${stepLabels.get(step.activityId) ?? step.activityId}`,
                   body: errText,
                   severity: "error",
-                  deviceId: target.deviceId,
+                  targetKind: target.kind,
+                  targetId: target.id,
                   runId,
-                  dedupKey: `run.failed:${step.activityId}:${target.deviceId}`,
+                  dedupKey: `run.failed:${step.activityId}:${target.id}`,
                   metadata: {
                     eventType: "run.failed",
                     scriptId: scriptTarget.scriptId,
@@ -733,7 +784,7 @@ export class RunManager {
               }
             }
 
-            const leaseLost = isLeaseLost();
+            const leaseLost = lease.isLeaseLost();
             const status = leaseLost
               ? "failed"
               : control.shouldStop
@@ -749,15 +800,10 @@ export class RunManager {
                   ? (errors[0] ?? "Some steps failed")
                   : "Queue completed";
             const hasFailureSnapshot =
-              target.targetType === "device" &&
-              status === "failed" &&
-              !dryRun &&
-              !control.stoppedByUser &&
-              session
-                ? await this.deviceSessions.captureFailureSnapshotIfNeeded({
+              status === "failed" && !dryRun && !control.stoppedByUser
+                ? await lease.captureFailureSnapshot({
                     runId,
-                    deviceId: target.deviceId,
-                    device: session.device,
+                    session,
                     errorMessage: reason,
                   })
                 : false;
@@ -773,7 +819,8 @@ export class RunManager {
             });
             this.opts.eventBus.emit("run:updated", {
               runId,
-              deviceId: target.deviceId,
+              targetKind: target.kind,
+              targetId: target.id,
               status,
             });
           },
@@ -782,29 +829,25 @@ export class RunManager {
   }
 
   async startPatrolRun(input: {
-    targetType?: RunTargetType;
-    deviceId?: string;
+    targetKind?: TargetKind;
+    targetId?: string;
     activityIds?: string[];
     dryRun?: boolean;
     busyPolicy?: BusyPolicy;
   }): Promise<ActiveRunSummary> {
-    const target = this.resolveExecutionTarget(
-      input.targetType,
-      input.deviceId,
-      "deviceId is required for device patrol runs",
-    );
+    const target = this.resolveExecutionTarget(input.targetKind, input.targetId);
 
     const targetIds =
       input.activityIds && input.activityIds.length > 0
         ? input.activityIds
         : this.scripts.collectEnabledPatrolScriptIds(
             target.platform,
-            target.targetType === "device" ? target.deviceId : undefined,
+            target.kind === "device" ? target.id : undefined,
           );
 
     if (targetIds.length === 0) {
       throw new ValidationError(
-        target.targetType === "headless"
+        target.kind === "headless"
           ? "No runnable headless patrol scripts; install and enable a cooldown or hybrid headless script first"
           : "No runnable patrol scripts on this device; install and enable a cooldown or hybrid script first",
       );
@@ -826,7 +869,7 @@ export class RunManager {
 
     const dryRun = input.dryRun ?? false;
     const label =
-      target.targetType === "headless"
+      target.kind === "headless"
         ? `Headless patrol (${targetIds.length} item(s))`
         : `Patrol (${targetIds.length} item(s))`;
     const runId = `patrol-${Date.now()}-${randomUUID().slice(0, 6)}`;
@@ -841,8 +884,8 @@ export class RunManager {
 
     return this.queues.submitOrEnqueue({
       runId,
-      targetType: target.targetType,
-      deviceId: target.deviceId,
+      targetKind: target.kind,
+      targetId: target.id,
       runKind: "patrol",
       label,
       dryRun,
@@ -862,7 +905,7 @@ export class RunManager {
           scriptId: patrolAttribution.scriptId,
           entryId: patrolAttribution.entryId,
           firstActivityId: targetIds[0] ?? "",
-          execute: async ({ handle, control, trace, session, isLeaseLost }) => {
+          execute: async ({ handle, lease, control, trace, session }) => {
             let claimedCount = 0;
             const errors: string[] = [];
             const allRecoveryRuns: RecoveryRunRecord[] = [];
@@ -878,29 +921,17 @@ export class RunManager {
 
               try {
                 if (scriptTarget) {
-                  const res =
-                    target.targetType === "headless"
-                      ? await this.scripts.executeHeadlessWithRecovery(
-                          {
-                            runId,
-                            scriptId: scriptTarget.scriptId,
-                            entryId: scriptTarget.entryId,
-                            dryRun,
-                            control,
-                            trace,
-                          },
-                          this.getRecoveryHooks(),
-                        )
-                      : await this.scripts.executeInline({
-                          runId,
-                          deviceId: target.deviceId,
-                          scriptId: scriptTarget.scriptId,
-                          entryId: scriptTarget.entryId,
-                          dryRun,
-                          session,
-                          control,
-                          trace,
-                        });
+                  const res = await this.executeStepScript({
+                    runId,
+                    target,
+                    lease,
+                    scriptId: scriptTarget.scriptId,
+                    entryId: scriptTarget.entryId,
+                    dryRun,
+                    session,
+                    control,
+                    trace,
+                  });
                   if (res.recoveryRuns && res.recoveryRuns.length > 0) {
                     allRecoveryRuns.push(...res.recoveryRuns);
                   }
@@ -926,7 +957,7 @@ export class RunManager {
               }
             }
 
-            const leaseLost = isLeaseLost();
+            const leaseLost = lease.isLeaseLost();
             const status = leaseLost
               ? "failed"
               : control.shouldStop
@@ -935,15 +966,10 @@ export class RunManager {
                   ? "failed"
                   : "success";
             const hasFailureSnapshot =
-              target.targetType === "device" &&
-              status === "failed" &&
-              !dryRun &&
-              !control.stoppedByUser &&
-              session
-                ? await this.deviceSessions.captureFailureSnapshotIfNeeded({
+              status === "failed" && !dryRun && !control.stoppedByUser
+                ? await lease.captureFailureSnapshot({
                     runId,
-                    deviceId: target.deviceId,
-                    device: session.device,
+                    session,
                     errorMessage:
                       errors[0] ?? (leaseLost ? "Device lease lost; run aborted" : undefined),
                   })
@@ -960,7 +986,8 @@ export class RunManager {
             });
             this.opts.eventBus.emit("run:updated", {
               runId,
-              deviceId: target.deviceId,
+              targetKind: target.kind,
+              targetId: target.id,
               status,
             });
           },
@@ -969,8 +996,8 @@ export class RunManager {
   }
 
   async startScriptRun(input: {
-    targetType?: RunTargetType;
-    deviceId?: string;
+    targetKind?: TargetKind;
+    targetId?: string;
     scriptId: string;
     entryId?: string;
     dryRun?: boolean;
@@ -980,11 +1007,7 @@ export class RunManager {
   }): Promise<ActiveRunSummary> {
     const resolved = this.scripts.resolveAndValidateScriptTarget(input.scriptId, input.entryId);
     const { script, activeVersion } = resolved;
-    const target = this.resolveExecutionTarget(
-      input.targetType,
-      input.deviceId,
-      "deviceId is required for device runs",
-    );
+    const target = this.resolveExecutionTarget(input.targetKind, input.targetId);
     this.scripts.assertPlatformSupported(target.platform, resolved);
 
     const dryRun = input.dryRun ?? false;
@@ -1005,8 +1028,8 @@ export class RunManager {
 
     return this.queues.submitOrEnqueue({
       runId,
-      targetType: target.targetType,
-      deviceId: target.deviceId,
+      targetKind: target.kind,
+      targetId: target.id,
       runKind: "script",
       label,
       dryRun,
@@ -1028,35 +1051,22 @@ export class RunManager {
           entryId: input.entryId,
           firstActivityId: activityId,
           skipOcrEnsure: !needsOcr,
-          execute: async ({ control, trace, session, isLeaseLost }) => {
-            const res =
-              target.targetType === "headless"
-                ? await this.scripts.executeHeadlessWithRecovery(
-                    {
-                      runId,
-                      scriptId: script.scriptId,
-                      entryId: input.entryId,
-                      dryRun,
-                      control,
-                      trace,
-                      params: input.params,
-                      recovery: input.recovery,
-                    },
-                    this.getRecoveryHooks(),
-                  )
-                : await this.scripts.executeInline({
-                    runId,
-                    deviceId: target.deviceId,
-                    scriptId: script.scriptId,
-                    entryId: input.entryId,
-                    dryRun,
-                    session,
-                    control,
-                    trace,
-                    params: input.params,
-                  });
+          execute: async ({ lease, control, trace, session }) => {
+            const res = await this.executeStepScript({
+              runId,
+              target,
+              lease,
+              scriptId: script.scriptId,
+              entryId: input.entryId,
+              dryRun,
+              session,
+              control,
+              trace,
+              params: input.params,
+              recovery: input.recovery,
+            });
 
-            const leaseLost = isLeaseLost();
+            const leaseLost = lease.isLeaseLost();
             const status = leaseLost
               ? "failed"
               : control.shouldStop
@@ -1075,9 +1085,10 @@ export class RunManager {
                 title: `Script failed: ${resolved.displayName}`,
                 body: res.error ?? "Unknown error",
                 severity: "error",
-                deviceId: target.deviceId,
+                targetKind: target.kind,
+                targetId: target.id,
                 runId,
-                dedupKey: `run.failed:${activityId}:${target.deviceId}`,
+                dedupKey: `run.failed:${activityId}:${target.id}`,
                 metadata: {
                   eventType: "run.failed",
                   scriptId: script.scriptId,
@@ -1088,15 +1099,10 @@ export class RunManager {
             }
 
             const hasFailureSnapshot =
-              target.targetType === "device" &&
-              status === "failed" &&
-              !dryRun &&
-              !stoppedByUser &&
-              session
-                ? await this.deviceSessions.captureFailureSnapshotIfNeeded({
+              status === "failed" && !dryRun && !stoppedByUser
+                ? await lease.captureFailureSnapshot({
                     runId,
-                    deviceId: target.deviceId,
-                    device: session.device,
+                    session,
                     errorMessage:
                       res.error ?? (leaseLost ? "Device lease lost; run aborted" : undefined),
                   })
@@ -1119,7 +1125,8 @@ export class RunManager {
             });
             this.opts.eventBus.emit("run:updated", {
               runId,
-              deviceId: target.deviceId,
+              targetKind: target.kind,
+              targetId: target.id,
               status,
             });
           },
@@ -1129,6 +1136,6 @@ export class RunManager {
   }
 
   async runSnippetEval(input: SnippetEvalInput): Promise<SnippetEvalResult> {
-    return executeSnippetEval(this.opts, this.deviceSessions, this.queues, input);
+    return executeSnippetEval(this.opts, this.runtimeRegistry, this.queues, input);
   }
 }

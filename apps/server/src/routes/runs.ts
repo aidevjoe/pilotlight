@@ -1,11 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
-  HEADLESS_TARGET_ID,
+  DEFAULT_HEADLESS_POOL_ID,
   LOG_LEVELS,
   type LogLevel,
   type PipelineStep,
-  type RunTargetType,
+  type TargetKind,
   ValidationError,
+  isHeadlessTargetId,
 } from "@pilot/contracts";
 import type { ScriptPermission } from "@pilot/script-sdk";
 import type { ControlPlaneContext } from "../context.js";
@@ -33,11 +34,32 @@ function parseLogLevels(raw: string | undefined): LogLevel[] | undefined {
     .filter((s) => VALID_LOG_LEVELS.has(s)) as LogLevel[];
 }
 
-function parseOptionalTargetType(raw: string | null | undefined): RunTargetType | undefined {
+function parseOptionalTargetKind(raw: string | null | undefined): TargetKind | undefined {
   const val = raw?.trim();
   if (!val) return undefined;
   if (val === "device" || val === "headless") return val;
-  throw new ValidationError(`Invalid targetType: ${val} (expected "device" or "headless")`);
+  throw new ValidationError(`Invalid targetKind: ${val} (expected "device" or "headless")`);
+}
+
+function resolveBodyTarget(
+  body: Record<string, unknown>,
+  defaultKind: TargetKind,
+): {
+  targetKind: TargetKind;
+  targetId?: string;
+} {
+  const explicitKind = parseOptionalTargetKind(
+    assertOptionalStringField(body.targetKind, "targetKind", 16),
+  );
+  const rawTargetId = assertOptionalStringField(body.targetId, "targetId", 128)?.trim();
+  const targetKind: TargetKind =
+    explicitKind ??
+    (rawTargetId ? (isHeadlessTargetId(rawTargetId) ? "headless" : "device") : defaultKind);
+  if (targetKind === "headless") {
+    return { targetKind: "headless", targetId: rawTargetId || DEFAULT_HEADLESS_POOL_ID };
+  }
+  const targetId = assertStringField(body.targetId, "targetId", 128).trim();
+  return { targetKind: "device", targetId };
 }
 
 export async function routeRunRequests(
@@ -50,18 +72,18 @@ export async function routeRunRequests(
   const pathname = url.pathname;
 
   if (method === "GET" && pathname === "/api/runs") {
-    const deviceId = url.searchParams.get("deviceId")?.trim() || undefined;
-    const targetType = parseOptionalTargetType(url.searchParams.get("targetType"));
+    const targetKind = parseOptionalTargetKind(url.searchParams.get("targetKind"));
+    const targetId = url.searchParams.get("targetId")?.trim() || undefined;
     const limitRaw = Number(url.searchParams.get("limit") ?? 50);
     const limit = Number.isFinite(limitRaw) ? limitRaw : 50;
-    sendJson(res, 200, { items: ctx.runRepo.listRuns({ deviceId, targetType, limit }) });
+    sendJson(res, 200, { items: ctx.runRepo.listRuns({ targetKind, targetId, limit }) });
     return true;
   }
 
   if (method === "DELETE" && pathname === "/api/runs") {
-    const deviceId = url.searchParams.get("deviceId")?.trim() || undefined;
-    const targetType = parseOptionalTargetType(url.searchParams.get("targetType"));
-    const result = ctx.runRepo.clearRuns(deviceId, targetType);
+    const targetKind = parseOptionalTargetKind(url.searchParams.get("targetKind"));
+    const targetId = url.searchParams.get("targetId")?.trim() || undefined;
+    const result = ctx.runRepo.clearRuns({ targetKind, targetId });
     sendJson(res, 200, { ok: true, ...result });
     return true;
   }
@@ -75,22 +97,25 @@ export async function routeRunRequests(
   }
 
   if (method === "GET" && pathname === "/api/runs/queue") {
-    const deviceId = url.searchParams.get("deviceId")?.trim() || undefined;
-    const targetType = parseOptionalTargetType(url.searchParams.get("targetType"));
-    sendJson(res, 200, { items: ctx.runManager.listQueuedRuns(deviceId, targetType) });
+    const targetKind = parseOptionalTargetKind(url.searchParams.get("targetKind"));
+    const targetId = url.searchParams.get("targetId")?.trim() || undefined;
+    sendJson(res, 200, { items: ctx.runManager.listQueuedRuns({ targetKind, targetId }) });
     return true;
   }
 
   if (method === "DELETE" && pathname === "/api/runs/queue") {
-    const deviceId = url.searchParams.get("deviceId")?.trim() || undefined;
-    const targetType = parseOptionalTargetType(url.searchParams.get("targetType"));
+    const targetKind = parseOptionalTargetKind(url.searchParams.get("targetKind"));
+    const targetId = url.searchParams.get("targetId")?.trim() || undefined;
     const result =
-      targetType === "headless"
-        ? ctx.runManager.clearHeadlessQueue()
-        : deviceId
-          ? ctx.runManager.clearDeviceQueue(deviceId)
-          : targetType === "device"
-            ? ctx.runManager.clearDeviceQueues()
+      targetKind && targetId
+        ? ctx.runManager.clearQueue(targetKind, targetId)
+        : targetKind
+          ? ctx.runManager.clearQueuesByKind(targetKind)
+          : targetId
+            ? ctx.runManager.clearQueue(
+                isHeadlessTargetId(targetId) ? "headless" : "device",
+                targetId,
+              )
             : ctx.runManager.clearAllQueues();
     sendJson(res, 200, { ok: true, ...result });
     return true;
@@ -154,14 +179,7 @@ export async function routeRunRequests(
 
   if (method === "POST" && pathname === "/api/runs/start") {
     const body = await readJsonBody<Record<string, unknown>>(req);
-    const explicitTargetType = parseOptionalTargetType(
-      assertOptionalStringField(body.targetType, "targetType", 16),
-    );
-    const rawDeviceId = assertOptionalStringField(body.deviceId, "deviceId", 128);
-    const targetType: RunTargetType =
-      explicitTargetType ?? (rawDeviceId === HEADLESS_TARGET_ID ? "headless" : "device");
-    const deviceId =
-      targetType === "headless" ? undefined : assertStringField(body.deviceId, "deviceId", 128);
+    const { targetKind, targetId } = resolveBodyTarget(body, "device");
     const rawSteps = assertOptionalObjectArray(body.steps, "steps", 200);
     const steps: PipelineStep[] | undefined = rawSteps?.map((step, idx) => {
       const params = assertOptionalPlainObject(step.params, `steps[${idx}].params`);
@@ -174,8 +192,8 @@ export async function routeRunRequests(
     const busyPolicyRaw = assertOptionalStringField(body.busyPolicy, "busyPolicy", 16);
     const busyPolicy = busyPolicyRaw === "reject" ? "reject" : "queue";
     const item = await ctx.runManager.startQueueRun({
-      targetType,
-      deviceId,
+      targetKind,
+      targetId,
       steps,
       activityId: assertOptionalStringField(body.activityId, "activityId", 200),
       label: assertOptionalStringField(body.label, "label", 200),
@@ -183,7 +201,7 @@ export async function routeRunRequests(
       orderMode: assertOptionalStringField(body.orderMode, "orderMode", 32),
       allowedTaskKinds: assertOptionalStringArray(body.allowedTaskKinds, "allowedTaskKinds", 64),
       busyPolicy,
-      recovery: targetType === "headless" ? parseOptionalRecovery(body.recovery) : undefined,
+      recovery: targetKind === "headless" ? parseOptionalRecovery(body.recovery) : undefined,
     });
     sendJson(res, 202, { item });
     return true;
@@ -191,19 +209,12 @@ export async function routeRunRequests(
 
   if (method === "POST" && pathname === "/api/runs/patrol") {
     const body = await readJsonBody<Record<string, unknown>>(req);
-    const explicitTargetType = parseOptionalTargetType(
-      assertOptionalStringField(body.targetType, "targetType", 16),
-    );
-    const rawDeviceId = assertOptionalStringField(body.deviceId, "deviceId", 128);
-    const targetType: RunTargetType =
-      explicitTargetType ?? (rawDeviceId === HEADLESS_TARGET_ID ? "headless" : "device");
-    const deviceId =
-      targetType === "headless" ? undefined : assertStringField(body.deviceId, "deviceId", 128);
+    const { targetKind, targetId } = resolveBodyTarget(body, "device");
     const busyPolicyRaw = assertOptionalStringField(body.busyPolicy, "busyPolicy", 16);
     const busyPolicy = busyPolicyRaw === "reject" ? "reject" : "queue";
     const item = await ctx.runManager.startPatrolRun({
-      targetType,
-      deviceId,
+      targetKind,
+      targetId,
       activityIds: assertOptionalStringArray(body.activityIds, "activityIds", 200),
       dryRun: assertOptionalBooleanField(body.dryRun, "dryRun"),
       busyPolicy,
@@ -214,25 +225,18 @@ export async function routeRunRequests(
 
   if (method === "POST" && pathname === "/api/runs/script") {
     const body = await readJsonBody<Record<string, unknown>>(req);
-    const explicitTargetType = parseOptionalTargetType(
-      assertOptionalStringField(body.targetType, "targetType", 16),
-    );
-    const rawDeviceId = assertOptionalStringField(body.deviceId, "deviceId", 128);
-    const targetType: RunTargetType =
-      explicitTargetType ?? (rawDeviceId === HEADLESS_TARGET_ID ? "headless" : "device");
-    const deviceId =
-      targetType === "headless" ? undefined : assertStringField(body.deviceId, "deviceId", 128);
+    const { targetKind, targetId } = resolveBodyTarget(body, "device");
     const busyPolicyRaw = assertOptionalStringField(body.busyPolicy, "busyPolicy", 16);
     const busyPolicy = busyPolicyRaw === "reject" ? "reject" : "queue";
     const item = await ctx.runManager.startScriptRun({
-      targetType,
-      deviceId,
+      targetKind,
+      targetId,
       scriptId: assertStringField(body.scriptId, "scriptId", 128),
       entryId: assertOptionalStringField(body.entryId, "entryId", 128),
       dryRun: assertOptionalBooleanField(body.dryRun, "dryRun"),
       params: assertOptionalPlainObject(body.params, "params"),
       busyPolicy,
-      recovery: targetType === "headless" ? parseOptionalRecovery(body.recovery) : undefined,
+      recovery: targetKind === "headless" ? parseOptionalRecovery(body.recovery) : undefined,
     });
     sendJson(res, 202, { item });
     return true;
@@ -240,15 +244,7 @@ export async function routeRunRequests(
 
   if (method === "POST" && pathname === "/api/runs/eval-snippet") {
     const body = await readJsonBody<Record<string, unknown>>(req);
-    const explicitTargetType = parseOptionalTargetType(
-      assertOptionalStringField(body.targetType, "targetType", 16),
-    );
-    const rawDeviceId = assertOptionalStringField(body.deviceId, "deviceId", 128);
-    const targetType: RunTargetType =
-      explicitTargetType ??
-      (rawDeviceId && rawDeviceId !== HEADLESS_TARGET_ID ? "device" : "headless");
-    const deviceId =
-      targetType === "device" ? assertStringField(body.deviceId, "deviceId", 128) : undefined;
+    const { targetKind, targetId } = resolveBodyTarget(body, "headless");
     const code = assertStringField(body.code, "code", 64_000);
     const languageRaw = assertOptionalStringField(body.language, "language", 8);
     const language = languageRaw === "js" ? "js" : "ts";
@@ -262,8 +258,8 @@ export async function routeRunRequests(
     const params = assertOptionalPlainObject(body.params, "params");
 
     const result = await ctx.runManager.runSnippetEval({
-      targetType,
-      deviceId,
+      targetKind,
+      targetId,
       code,
       language,
       scriptId,
@@ -334,11 +330,8 @@ export async function routeRunRequests(
 
   if (method === "GET" && pathname === "/api/logs") {
     const runId = url.searchParams.get("runId")?.trim() || undefined;
-    const rawDeviceId = url.searchParams.get("deviceId")?.trim() || undefined;
-    const explicitTargetType = parseOptionalTargetType(url.searchParams.get("targetType"));
-    const targetType: RunTargetType | undefined =
-      explicitTargetType ?? (rawDeviceId === HEADLESS_TARGET_ID ? "headless" : undefined);
-    const deviceId = targetType === "headless" ? undefined : rawDeviceId;
+    const targetKind = parseOptionalTargetKind(url.searchParams.get("targetKind"));
+    const targetId = url.searchParams.get("targetId")?.trim() || undefined;
     const grep = url.searchParams.get("grep")?.trim() || undefined;
     const levels = parseLogLevels(url.searchParams.get("levels")?.trim());
     const sinceRaw = url.searchParams.get("sinceSeq");
@@ -351,8 +344,8 @@ export async function routeRunRequests(
 
     const items = ctx.runRepo.queryEvents({
       runId,
-      deviceId,
-      targetType,
+      targetKind,
+      targetId,
       grep,
       levels,
       sinceSeq: sinceSeq !== undefined && Number.isFinite(sinceSeq) ? sinceSeq : undefined,
@@ -365,11 +358,8 @@ export async function routeRunRequests(
 
   if (method === "GET" && pathname === "/api/logs/tail") {
     const runId = url.searchParams.get("runId")?.trim() || undefined;
-    const rawDeviceId = url.searchParams.get("deviceId")?.trim() || undefined;
-    const explicitTargetType = parseOptionalTargetType(url.searchParams.get("targetType"));
-    const targetType: RunTargetType | undefined =
-      explicitTargetType ?? (rawDeviceId === HEADLESS_TARGET_ID ? "headless" : undefined);
-    const deviceId = targetType === "headless" ? undefined : rawDeviceId;
+    const targetKind = parseOptionalTargetKind(url.searchParams.get("targetKind"));
+    const targetId = url.searchParams.get("targetId")?.trim() || undefined;
     const grep = url.searchParams.get("grep")?.trim() || undefined;
     const levels = parseLogLevels(url.searchParams.get("levels")?.trim());
     const sinceRaw = url.searchParams.get("sinceSeq");
@@ -383,8 +373,8 @@ export async function routeRunRequests(
 
     const items = ctx.runRepo.queryEvents({
       runId,
-      deviceId,
-      targetType,
+      targetKind,
+      targetId,
       grep,
       levels,
       sinceSeq,
@@ -419,16 +409,13 @@ export async function routeRunRequests(
   }
 
   if (method === "DELETE" && pathname === "/api/logs") {
-    const rawDeviceParam = url.searchParams.get("deviceId");
-    if (rawDeviceParam !== null && rawDeviceParam.trim() === "") {
-      throw new ValidationError("deviceId cannot be empty");
+    const rawTargetParam = url.searchParams.get("targetId");
+    if (rawTargetParam !== null && rawTargetParam.trim() === "") {
+      throw new ValidationError("targetId cannot be empty");
     }
-    const rawDeviceId = rawDeviceParam?.trim() || undefined;
-    const explicitTargetType = parseOptionalTargetType(url.searchParams.get("targetType"));
-    const targetType: RunTargetType | undefined =
-      explicitTargetType ?? (rawDeviceId === HEADLESS_TARGET_ID ? "headless" : undefined);
-    const deviceId = targetType === "headless" ? undefined : rawDeviceId;
-    const deletedEvents = ctx.runRepo.clearEvents(deviceId, targetType);
+    const targetId = rawTargetParam?.trim() || undefined;
+    const targetKind = parseOptionalTargetKind(url.searchParams.get("targetKind"));
+    const deletedEvents = ctx.runRepo.clearEvents({ targetKind, targetId });
     sendJson(res, 200, { ok: true, deletedEvents });
     return true;
   }

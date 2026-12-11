@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DEFAULT_HEADLESS_POOL_ID } from "@pilot/contracts";
 import { CompositePlatformAdapter, resolveDefaultAssetsDir } from "@pilot/device-gateway";
 import { createZipBuffer } from "@pilot/script-runner";
 import { afterEach, describe, expect, it } from "vitest";
@@ -205,11 +206,11 @@ describe("@pilot/server env & OpenAPI endpoints", () => {
     const trigRes = await fetch(`${baseUrl}/api/open/runs/trigger`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ targetType: "headless", scriptId: "acme.env-openapi" }),
+      body: JSON.stringify({ targetKind: "headless", scriptId: "acme.env-openapi" }),
     });
     expect(trigRes.status).toBe(202);
-    const { item } = (await trigRes.json()) as { item: { runId: string; targetType: string } };
-    expect(item.targetType).toBe("headless");
+    const { item } = (await trigRes.json()) as { item: { runId: string; targetKind: string } };
+    expect(item.targetKind).toBe("headless");
 
     await srv.context.runManager.waitForRun(item.runId);
 
@@ -295,16 +296,17 @@ describe("@pilot/server env & OpenAPI endpoints", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         name: "Headless Trigger",
-        runTargetType: "headless",
-        targetType: "script",
+        actionKind: "script",
+        targetKind: "headless",
         scriptId: "acme.wh-headless",
       }),
     });
     expect(createWhRes.status).toBe(200);
     const { item: wh } = (await createWhRes.json()) as {
-      item: { webhookId: string; secret: string; runTargetType: string };
+      item: { webhookId: string; secret: string; actionKind: string; targetKind: string };
     };
-    expect(wh.runTargetType).toBe("headless");
+    expect(wh.actionKind).toBe("script");
+    expect(wh.targetKind).toBe("headless");
 
     const triggerRes = await fetch(`${baseUrl}/api/webhooks/trigger/${wh.secret}`, {
       method: "POST",
@@ -315,14 +317,16 @@ describe("@pilot/server env & OpenAPI endpoints", () => {
     const triggerBody = (await triggerRes.json()) as {
       ok: boolean;
       runId: string;
-      deviceId: string;
+      targetKind: string;
+      targetId: string;
     };
     expect(triggerBody.ok).toBe(true);
-    expect(triggerBody.deviceId).toBe("headless");
+    expect(triggerBody.targetKind).toBe("headless");
+    expect(triggerBody.targetId).toBe(DEFAULT_HEADLESS_POOL_ID);
 
     await srv.context.runManager.waitForRun(triggerBody.runId);
     const runRec = srv.context.runRepo.getRun(triggerBody.runId);
     expect(runRec?.status).toBe("success");
-    expect(runRec?.targetType).toBe("headless");
+    expect(runRec?.targetKind).toBe("headless");
   });
 });

@@ -2,24 +2,49 @@ import {
   type DeviceActionEvent,
   type DeviceAdapter,
   type DeviceRecord,
+  type LeaseManagerContract,
+  type PlatformAdapter,
+  type RunControl,
   type ScreenReaderContract,
   type TraceLoggerContract,
   ValidationError,
 } from "@pilot/contracts";
-import { AutomationSession, HumanLike, type RunControl, ScreenReader } from "@pilot/core";
+import type { TypedEventBus } from "@pilot/core";
 import {
   AndroidPlatformAdapter,
+  AutomationSession,
   CompositePlatformAdapter,
+  type DeviceGateway,
+  HumanLike,
+  type OcrServiceManager,
+  ScreenReader,
   SwiptIOSDevice,
   createOcrBackend,
   resolveOcrMode,
 } from "@pilot/device-gateway";
+import type { ConfigRepository, DeviceRepository, RunRepository } from "@pilot/storage";
 import {
   LEASE_HEARTBEAT_INTERVAL_MS,
   LEASE_TTL_MS,
-  type RunManagerOptions,
+  type SessionFactory,
   type SessionFactoryInput,
 } from "./types.js";
+
+export interface DeviceSessionManagerOptions {
+  deviceRepo: DeviceRepository;
+  leaseRepo: LeaseManagerContract;
+  configRepo: ConfigRepository;
+  runRepo: RunRepository;
+  gateway: DeviceGateway;
+  platformAdapter: PlatformAdapter;
+  ocrManager?: OcrServiceManager;
+  eventBus: TypedEventBus;
+  sessionFactory?: SessionFactory;
+  isDeviceCasting?: (deviceId: string) => boolean;
+  onDeviceConnectionOk?: (deviceId: string) => void;
+  onDeviceConnectionError?: (deviceId: string, error: string) => void;
+  leaseHeartbeatIntervalMs?: number;
+}
 
 /**
  * 物理设备会话、租约续期、自动解锁/锁屏与失败现场快照管理器。
@@ -31,10 +56,7 @@ export class DeviceSessionManager {
   >();
   private readonly runRecentActions = new Map<string, DeviceActionEvent[]>();
 
-  constructor(
-    private readonly opts: RunManagerOptions,
-    private readonly hasQueuedRuns: (deviceId: string) => boolean,
-  ) {}
+  constructor(private readonly opts: DeviceSessionManagerOptions) {}
 
   getDeviceOrThrow(deviceId: string): DeviceRecord {
     const rec = this.opts.deviceRepo.getById(deviceId);
@@ -242,8 +264,9 @@ export class DeviceSessionManager {
     deviceId: string,
     adapter: DeviceAdapter,
     trace: TraceLoggerContract,
+    hasQueuedRuns: boolean,
   ): Promise<void> {
-    if (this.hasQueuedRuns(deviceId)) {
+    if (hasQueuedRuns) {
       return;
     }
     const cfg = this.opts.configRepo.getConfig();
@@ -384,7 +407,8 @@ export class DeviceSessionManager {
       notifyFn: async (evt) => {
         this.opts.eventBus.emit("notification:emit", {
           ...evt,
-          deviceId: input.deviceId,
+          targetKind: "device",
+          targetId: input.deviceId,
           runId: input.runId,
           ts: Date.now(),
         });

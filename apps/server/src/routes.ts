@@ -17,6 +17,16 @@ import { routeSystemRequests } from "./routes/system.js";
 import { routePublicWebhookTrigger, routeWebhookManagementRequests } from "./routes/webhooks.js";
 import { routeScriptPlatformRequests } from "./scripts/routes.js";
 
+function isDeviceOnlyApiPath(pathname: string): boolean {
+  return (
+    pathname === "/api/devices" ||
+    pathname.startsWith("/api/devices/") ||
+    pathname === "/api/leases" ||
+    pathname === "/api/ocr" ||
+    pathname.startsWith("/api/ocr/")
+  );
+}
+
 export async function routeHttpRequest(
   req: IncomingMessage,
   res: ServerResponse,
@@ -58,6 +68,14 @@ export async function routeHttpRequest(
     }
   }
 
+  if (!ctx.deviceModule && isDeviceOnlyApiPath(pathname)) {
+    sendJson(res, 501, {
+      error: "DEVICE_MODULE_DISABLED",
+      message: "Device module is disabled in headless mode",
+    });
+    return;
+  }
+
   const handlers = [
     routeProtectedAuthRequests,
     routeWebhookManagementRequests,
@@ -65,8 +83,7 @@ export async function routeHttpRequest(
     routeScriptPlatformRequests,
     routeMarketRequests,
     routeSystemRequests,
-    routeOcrRequests,
-    routeDeviceRequests,
+    ...(ctx.deviceModule ? [routeOcrRequests, routeDeviceRequests] : []),
     routeScheduleRequests,
     routeRunRequests,
     routeNotificationRequests,

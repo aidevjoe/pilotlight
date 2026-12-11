@@ -1,9 +1,7 @@
-import {
-  HEADLESS_TARGET_ID,
-  type LiveStepProgress,
-  type RunTargetType,
-  ValidationError,
-} from "@pilot/contracts";
+import { type LiveStepProgress, type TargetKind, ValidationError } from "@pilot/contracts";
+import type { TypedEventBus } from "@pilot/core";
+import type { RunRepository } from "@pilot/storage";
+import type { TargetRuntimeRegistry } from "./runtime/registry.js";
 import {
   type ActiveRunHandle,
   type ActiveRunSummary,
@@ -12,32 +10,40 @@ import {
   type QueuedRunHandle,
   type QueuedRunSummary,
   type RunKind,
-  type RunManagerOptions,
 } from "./types.js";
 
+function queueKey(targetKind: TargetKind, targetId: string): string {
+  return `${targetKind}\0${targetId}`;
+}
+
+export interface ExecutionQueueManagerOptions {
+  runRepo: RunRepository;
+  eventBus: TypedEventBus;
+  runtimeRegistry: TargetRuntimeRegistry;
+  maxDeviceQueueSize?: number;
+}
+
 /**
- * 统一的并发与待执行队列调度器：
- * - 物理设备队列以 `deviceId` 为键，最大并发 = 1，同时校验设备租约与启用状态；
- * - Headless 执行池以 `HEADLESS_TARGET_ID` (`"headless"`) 为键，最大并发取自配置
- *   `headless.maxConcurrency`（默认 4，范围 1~64）。
+ * 完全目标无关的并发与待执行队列调度器：
+ * 并发上限、繁忙判定、队列容量与出队守门全部委托给 `TargetRuntimeRegistry`。
  */
 export class ExecutionQueueManager {
   private readonly activeRuns = new Map<string, ActiveRunHandle>();
   private readonly queues = new Map<string, QueuedRunHandle[]>();
   private readonly queuedRunsById = new Map<string, QueuedRunHandle>();
   private readonly drainingTargets = new Set<string>();
-  private readonly maxDeviceQueueSize: number;
+  private readonly baseQueueSize: number;
 
   constructor(
-    private readonly opts: RunManagerOptions,
+    private readonly opts: ExecutionQueueManagerOptions,
     private readonly onCrash: (
       runId: string,
-      targetType: RunTargetType,
-      deviceId: string,
+      targetKind: TargetKind,
+      targetId: string,
       error: unknown,
     ) => void,
   ) {
-    this.maxDeviceQueueSize = Math.max(
+    this.baseQueueSize = Math.max(
       1,
       Math.floor(opts.maxDeviceQueueSize ?? DEFAULT_MAX_DEVICE_QUEUE_SIZE) ||
         DEFAULT_MAX_DEVICE_QUEUE_SIZE,
@@ -56,11 +62,15 @@ export class ExecutionQueueManager {
     return this.activeRuns.get(runId);
   }
 
-  listActive(): ActiveRunSummary[] {
-    return Array.from(this.activeRuns.values()).map(({ control: _c, promise: _p, ...summary }) => ({
-      ...summary,
-      status: "running",
-    }));
+  listActive(filter?: { targetKind?: TargetKind; targetId?: string }): ActiveRunSummary[] {
+    const out: ActiveRunSummary[] = [];
+    for (const item of this.activeRuns.values()) {
+      if (filter?.targetKind && item.targetKind !== filter.targetKind) continue;
+      if (filter?.targetId && item.targetId !== filter.targetId) continue;
+      const { control: _c, promise: _p, ...summary } = item;
+      out.push({ ...summary, status: "running" });
+    }
+    return out;
   }
 
   getActive(runId: string): ActiveRunSummary | undefined {
@@ -78,8 +88,8 @@ export class ExecutionQueueManager {
       if (!item) continue;
       out.push({
         runId: item.runId,
-        targetType: item.targetType,
-        deviceId: item.deviceId,
+        targetKind: item.targetKind,
+        targetId: item.targetId,
         runKind: item.runKind,
         label: item.label,
         dryRun: item.dryRun,
@@ -92,34 +102,21 @@ export class ExecutionQueueManager {
     }
   }
 
-  listQueued(deviceId?: string, targetType?: RunTargetType): QueuedRunSummary[] {
+  listQueued(filter?: { targetKind?: TargetKind; targetId?: string }): QueuedRunSummary[] {
     const result: QueuedRunSummary[] = [];
-
-    if (targetType === "headless") {
-      if (!deviceId || deviceId === HEADLESS_TARGET_ID) {
-        this.mapQueueItems(this.queues.get(HEADLESS_TARGET_ID) ?? [], result);
-      }
+    if (filter?.targetKind && filter?.targetId) {
+      this.mapQueueItems(
+        this.queues.get(queueKey(filter.targetKind, filter.targetId)) ?? [],
+        result,
+      );
       return result;
     }
-
-    if (deviceId) {
-      if (targetType === "device" && deviceId === HEADLESS_TARGET_ID) {
-        return result;
-      }
-      this.mapQueueItems(this.queues.get(deviceId) ?? [], result);
-      return result;
-    }
-
-    for (const [key, queue] of this.queues.entries()) {
-      if (targetType === "device" && key === HEADLESS_TARGET_ID) {
-        continue;
-      }
-      if (key !== HEADLESS_TARGET_ID) {
-        this.mapQueueItems(queue, result);
-      }
-    }
-    if (targetType !== "device") {
-      this.mapQueueItems(this.queues.get(HEADLESS_TARGET_ID) ?? [], result);
+    for (const queue of this.queues.values()) {
+      const first = queue[0];
+      if (!first) continue;
+      if (filter?.targetKind && first.targetKind !== filter.targetKind) continue;
+      if (filter?.targetId && first.targetId !== filter.targetId) continue;
+      this.mapQueueItems(queue, result);
     }
     return result;
   }
@@ -129,15 +126,15 @@ export class ExecutionQueueManager {
     if (!item) {
       return undefined;
     }
-    const queue = this.queues.get(item.deviceId) ?? [];
+    const queue = this.queues.get(queueKey(item.targetKind, item.targetId)) ?? [];
     const idx = queue.findIndex((q) => q.runId === runId);
     if (idx < 0) {
       return undefined;
     }
     return {
       runId: item.runId,
-      targetType: item.targetType,
-      deviceId: item.deviceId,
+      targetKind: item.targetKind,
+      targetId: item.targetId,
       runKind: item.runKind,
       label: item.label,
       dryRun: item.dryRun,
@@ -149,55 +146,38 @@ export class ExecutionQueueManager {
     };
   }
 
-  hasQueued(targetKey: string): boolean {
-    const queue = this.queues.get(targetKey);
+  hasQueued(targetKind: TargetKind, targetId: string): boolean {
+    const queue = this.queues.get(queueKey(targetKind, targetId));
     return Boolean(queue && queue.length > 0);
   }
 
-  private getMaxConcurrency(targetType: RunTargetType): number {
-    if (targetType === "headless") {
-      const raw = this.opts.configRepo.getConfig().headless?.maxConcurrency ?? 4;
-      return Math.max(1, Math.min(64, Math.floor(raw) || 4));
-    }
-    return 1;
-  }
-
-  private countActiveForTarget(targetType: RunTargetType, targetKey: string): number {
+  countActiveForTarget(targetKind: TargetKind, targetId: string): number {
     let count = 0;
     for (const run of this.activeRuns.values()) {
-      if (run.targetType === targetType && run.deviceId === targetKey) {
+      if (run.targetKind === targetKind && run.targetId === targetId) {
         count += 1;
       }
     }
     return count;
   }
 
-  isDeviceBusy(deviceId: string): { busy: boolean; ownerLabel?: string } {
-    for (const run of this.activeRuns.values()) {
-      if (run.targetType === "device" && run.deviceId === deviceId) {
-        return { busy: true, ownerLabel: run.label };
-      }
-    }
-    const queued = this.queues.get(deviceId);
-    if (queued && queued.length > 0) {
-      return { busy: true, ownerLabel: `Queued (${queued.length} item(s))` };
-    }
-    const activeLease = this.opts.leaseRepo.getOwner(deviceId);
-    if (activeLease) {
-      return { busy: true, ownerLabel: activeLease.ownerLabel };
-    }
-    return { busy: false };
+  isTargetBusy(targetKind: TargetKind, targetId: string): { busy: boolean; reason?: string } {
+    const runtime = this.opts.runtimeRegistry.require(targetKind);
+    const activeCount = this.countActiveForTarget(targetKind, targetId);
+    const queuedCount = this.queues.get(queueKey(targetKind, targetId))?.length ?? 0;
+    return runtime.isTargetBusy(targetId, activeCount, queuedCount);
   }
 
   reorder(
     runId: string,
     targetIndex: number,
-  ): { ok: boolean; deviceId?: string; items: QueuedRunSummary[] } {
+  ): { ok: boolean; targetKind?: TargetKind; targetId?: string; items: QueuedRunSummary[] } {
     const item = this.queuedRunsById.get(runId);
     if (!item) {
       return { ok: false, items: [] };
     }
-    const queue = this.queues.get(item.deviceId);
+    const key = queueKey(item.targetKind, item.targetId);
+    const queue = this.queues.get(key);
     if (!queue) {
       return { ok: false, items: [] };
     }
@@ -211,30 +191,28 @@ export class ExecutionQueueManager {
       if (moved) {
         queue.splice(clamped, 0, moved);
       }
-      if (item.targetType === "device") {
-        this.opts.onDeviceStateChange?.(item.deviceId);
-      }
+      this.opts.runtimeRegistry.get(item.targetKind)?.notifyTargetStateChanged(item.targetId);
     }
     return {
       ok: true,
-      deviceId: item.targetType === "device" ? item.deviceId : undefined,
-      items:
-        item.targetType === "headless"
-          ? this.listQueued(undefined, "headless")
-          : this.listQueued(item.deviceId),
+      targetKind: item.targetKind,
+      targetId: item.targetId,
+      items: this.listQueued({ targetKind: item.targetKind, targetId: item.targetId }),
     };
   }
 
   clearQueue(
-    targetKey: string,
-    reason = targetKey === HEADLESS_TARGET_ID ? "Headless queue cleared" : "Device queue cleared",
+    targetKind: TargetKind,
+    targetId: string,
+    reason = `${targetKind === "headless" ? "Headless" : "Device"} queue cleared`,
   ): { cleared: number; runIds: string[] } {
-    const queue = this.queues.get(targetKey);
+    const key = queueKey(targetKind, targetId);
+    const queue = this.queues.get(key);
     if (!queue || queue.length === 0) {
       return { cleared: 0, runIds: [] };
     }
     const removed = queue.splice(0, queue.length);
-    this.queues.delete(targetKey);
+    this.queues.delete(key);
     const runIds: string[] = [];
     for (const item of removed) {
       this.queuedRunsById.delete(item.runId);
@@ -242,36 +220,41 @@ export class ExecutionQueueManager {
       this.opts.runRepo.finishRun(item.runId, "stopped", { reason });
       this.opts.eventBus.emit("run:updated", {
         runId: item.runId,
-        deviceId: item.deviceId,
+        targetKind: item.targetKind,
+        targetId: item.targetId,
         status: "stopped",
       });
       item.resolveDone();
     }
-    if (targetKey !== HEADLESS_TARGET_ID) {
-      this.opts.onDeviceStateChange?.(targetKey);
-    }
+    this.opts.runtimeRegistry.get(targetKind)?.notifyTargetStateChanged(targetId);
     return { cleared: runIds.length, runIds };
   }
 
-  clearDeviceQueues(reason = "Device queues cleared"): { cleared: number; runIds: string[] } {
+  clearQueuesByKind(
+    targetKind: TargetKind,
+    reason = `${targetKind === "headless" ? "Headless" : "Device"} queues cleared`,
+  ): { cleared: number; runIds: string[] } {
     const allRunIds: string[] = [];
-    for (const key of Array.from(this.queues.keys())) {
-      if (key === HEADLESS_TARGET_ID) {
+    for (const queue of Array.from(this.queues.values())) {
+      const first = queue[0];
+      if (!first || first.targetKind !== targetKind) {
         continue;
       }
-      const res = this.clearQueue(key, reason);
+      const res = this.clearQueue(first.targetKind, first.targetId, reason);
       allRunIds.push(...res.runIds);
     }
     return { cleared: allRunIds.length, runIds: allRunIds };
   }
 
   clearAllQueues(reason = "All queues cleared"): { cleared: number; runIds: string[] } {
-    const dev = this.clearDeviceQueues(reason);
-    const headless = this.clearQueue(HEADLESS_TARGET_ID, reason);
-    return {
-      cleared: dev.cleared + headless.cleared,
-      runIds: [...dev.runIds, ...headless.runIds],
-    };
+    const allRunIds: string[] = [];
+    for (const queue of Array.from(this.queues.values())) {
+      const first = queue[0];
+      if (!first) continue;
+      const res = this.clearQueue(first.targetKind, first.targetId, reason);
+      allRunIds.push(...res.runIds);
+    }
+    return { cleared: allRunIds.length, runIds: allRunIds };
   }
 
   async waitForRun(runId: string): Promise<void> {
@@ -301,27 +284,27 @@ export class ExecutionQueueManager {
     }
     const queued = this.queuedRunsById.get(runId);
     if (queued) {
-      const queue = this.queues.get(queued.deviceId);
+      const key = queueKey(queued.targetKind, queued.targetId);
+      const queue = this.queues.get(key);
       if (queue) {
         const idx = queue.findIndex((q) => q.runId === runId);
         if (idx >= 0) {
           queue.splice(idx, 1);
         }
         if (queue.length === 0) {
-          this.queues.delete(queued.deviceId);
+          this.queues.delete(key);
         }
       }
       this.queuedRunsById.delete(runId);
       this.opts.runRepo.finishRun(runId, "stopped", { reason });
       this.opts.eventBus.emit("run:updated", {
         runId,
-        deviceId: queued.deviceId,
+        targetKind: queued.targetKind,
+        targetId: queued.targetId,
         status: "stopped",
       });
       queued.resolveDone();
-      if (queued.targetType === "device") {
-        this.opts.onDeviceStateChange?.(queued.deviceId);
-      }
+      this.opts.runtimeRegistry.get(queued.targetKind)?.notifyTargetStateChanged(queued.targetId);
       return { stopped: true, runId, reason };
     }
     return {
@@ -331,13 +314,14 @@ export class ExecutionQueueManager {
     };
   }
 
-  async stopDeviceRuns(
-    deviceId: string,
-    reason = "Device removed",
+  async stopTargetRuns(
+    targetKind: TargetKind,
+    targetId: string,
+    reason = "Target removed",
   ): Promise<{ stoppedActive: number; clearedQueued: number }> {
-    const cleared = this.clearQueue(deviceId, reason);
+    const cleared = this.clearQueue(targetKind, targetId, reason);
     const handles = Array.from(this.activeRuns.values()).filter(
-      (h) => h.targetType === "device" && h.deviceId === deviceId,
+      (h) => h.targetKind === targetKind && h.targetId === targetId,
     );
     for (const handle of handles) {
       handle.control.stop(reason, "user");
@@ -359,8 +343,8 @@ export class ExecutionQueueManager {
 
   submitOrEnqueue(input: {
     runId: string;
-    targetType: RunTargetType;
-    deviceId: string;
+    targetKind: TargetKind;
+    targetId: string;
     runKind: RunKind;
     label: string;
     dryRun: boolean;
@@ -370,41 +354,24 @@ export class ExecutionQueueManager {
     busyPolicy: BusyPolicy;
     launch: (startedAt: number) => ActiveRunHandle;
   }): ActiveRunSummary {
-    const targetKey = input.targetType === "headless" ? HEADLESS_TARGET_ID : input.deviceId;
-    const maxConcurrency = this.getMaxConcurrency(input.targetType);
-    const existingQueue = this.queues.get(targetKey);
+    const runtime = this.opts.runtimeRegistry.require(input.targetKind);
+    const key = queueKey(input.targetKind, input.targetId);
+    const existingQueue = this.queues.get(key);
+    const busyState = this.isTargetBusy(input.targetKind, input.targetId);
 
-    let isBusy = false;
-    let busyErrorMsg = "";
-    if (input.targetType === "headless") {
-      isBusy =
-        this.countActiveForTarget("headless", HEADLESS_TARGET_ID) >= maxConcurrency ||
-        (existingQueue?.length ?? 0) > 0;
-      busyErrorMsg = `Headless concurrency limit reached (${maxConcurrency}); try again later`;
-    } else {
-      const busyState = this.isDeviceBusy(targetKey);
-      isBusy = busyState.busy;
-      busyErrorMsg = `Device ${targetKey} is busy (${busyState.ownerLabel ?? "running"})`;
-    }
-
-    if (isBusy) {
+    if (busyState.busy) {
       if (input.busyPolicy === "reject") {
-        throw new ValidationError(busyErrorMsg);
+        throw new ValidationError(busyState.reason ?? `Target ${input.targetId} is busy`);
       }
       let queue = existingQueue;
       if (!queue) {
         queue = [];
-        this.queues.set(targetKey, queue);
+        this.queues.set(key, queue);
       }
-      const maxQueueSize =
-        input.targetType === "headless"
-          ? Math.max(this.maxDeviceQueueSize, maxConcurrency * 4)
-          : this.maxDeviceQueueSize;
+      const maxQueueSize = runtime.getMaxQueueSize(this.baseQueueSize);
       if (queue.length >= maxQueueSize) {
         throw new ValidationError(
-          input.targetType === "headless"
-            ? `Headless queue is full (limit: ${maxQueueSize})`
-            : `Device ${targetKey} queue is full (limit: ${maxQueueSize})`,
+          `Target ${input.targetId} queue is full (limit: ${maxQueueSize})`,
         );
       }
 
@@ -415,8 +382,8 @@ export class ExecutionQueueManager {
       });
       const queuedHandle: QueuedRunHandle = {
         runId: input.runId,
-        targetType: input.targetType,
-        deviceId: targetKey,
+        targetKind: input.targetKind,
+        targetId: input.targetId,
         runKind: input.runKind,
         label: input.label,
         dryRun: input.dryRun,
@@ -434,8 +401,8 @@ export class ExecutionQueueManager {
 
       this.opts.runRepo.createRun({
         runId: input.runId,
-        targetType: input.targetType,
-        deviceId: targetKey,
+        targetKind: input.targetKind,
+        targetId: input.targetId,
         runKind: input.runKind,
         label: input.label,
         status: "queued",
@@ -445,17 +412,16 @@ export class ExecutionQueueManager {
       });
       this.opts.eventBus.emit("run:updated", {
         runId: input.runId,
-        deviceId: targetKey,
+        targetKind: input.targetKind,
+        targetId: input.targetId,
         status: "queued",
       });
-      if (input.targetType === "device") {
-        this.opts.onDeviceStateChange?.(targetKey);
-      }
+      runtime.notifyTargetStateChanged(input.targetId);
 
       return {
         runId: input.runId,
-        targetType: input.targetType,
-        deviceId: targetKey,
+        targetKind: input.targetKind,
+        targetId: input.targetId,
         runKind: input.runKind,
         label: input.label,
         dryRun: input.dryRun,
@@ -473,8 +439,8 @@ export class ExecutionQueueManager {
     const startedAt = Date.now();
     this.opts.runRepo.createRun({
       runId: input.runId,
-      targetType: input.targetType,
-      deviceId: targetKey,
+      targetKind: input.targetKind,
+      targetId: input.targetId,
       runKind: input.runKind,
       label: input.label,
       status: "running",
@@ -484,15 +450,16 @@ export class ExecutionQueueManager {
     });
     this.opts.eventBus.emit("run:updated", {
       runId: input.runId,
-      deviceId: targetKey,
+      targetKind: input.targetKind,
+      targetId: input.targetId,
       status: "running",
     });
 
     const handle = input.launch(startedAt);
     return {
       runId: handle.runId,
-      targetType: handle.targetType,
-      deviceId: handle.deviceId,
+      targetKind: handle.targetKind,
+      targetId: handle.targetId,
       runKind: handle.runKind,
       label: handle.label,
       dryRun: handle.dryRun,
@@ -505,78 +472,77 @@ export class ExecutionQueueManager {
     };
   }
 
-  drain(targetType: RunTargetType, targetKey: string): void {
-    if (this.drainingTargets.has(targetKey)) {
+  drain(targetKind: TargetKind, targetId: string): void {
+    const key = queueKey(targetKind, targetId);
+    if (this.drainingTargets.has(key)) {
       return;
     }
-    const queue = this.queues.get(targetKey);
+    const queue = this.queues.get(key);
     if (!queue || queue.length === 0) {
       return;
     }
-    if (targetType === "device" && this.opts.leaseRepo.getOwner(targetKey)) {
+    const runtime = this.opts.runtimeRegistry.get(targetKind);
+    if (!runtime || runtime.isBlockedForDrain(targetId)) {
       return;
     }
-    const maxConcurrency = this.getMaxConcurrency(targetType);
-    if (this.countActiveForTarget(targetType, targetKey) >= maxConcurrency) {
+    const maxConcurrency = runtime.getMaxConcurrency();
+    if (this.countActiveForTarget(targetKind, targetId) >= maxConcurrency) {
       return;
     }
 
-    this.drainingTargets.add(targetKey);
+    this.drainingTargets.add(key);
     try {
-      while (
-        queue.length > 0 &&
-        this.countActiveForTarget(targetType, targetKey) < maxConcurrency
-      ) {
+      while (queue.length > 0 && this.countActiveForTarget(targetKind, targetId) < maxConcurrency) {
         const next = queue.shift();
         if (!next) {
           break;
         }
         this.queuedRunsById.delete(next.runId);
         if (queue.length === 0) {
-          this.queues.delete(targetKey);
+          this.queues.delete(key);
         }
 
-        if (targetType === "device") {
-          const dev = this.opts.deviceRepo.getById(targetKey);
-          if (!dev || !dev.enabled) {
-            this.opts.runRepo.finishRun(next.runId, "stopped", {
-              reason: "Device disabled or removed; queued run cancelled",
-            });
-            this.opts.eventBus.emit("run:updated", {
-              runId: next.runId,
-              deviceId: targetKey,
-              status: "stopped",
-            });
-            next.resolveDone();
-            continue;
-          }
+        const validation = runtime.validateQueuedTarget(targetId);
+        if (!validation.valid) {
+          this.opts.runRepo.finishRun(next.runId, "stopped", {
+            reason: validation.cancelReason ?? "Target unavailable; queued run cancelled",
+          });
+          this.opts.eventBus.emit("run:updated", {
+            runId: next.runId,
+            targetKind,
+            targetId,
+            status: "stopped",
+          });
+          next.resolveDone();
+          continue;
         }
 
         const startedAt = Date.now();
         this.opts.runRepo.markRunRunning(next.runId, startedAt);
         this.opts.eventBus.emit("run:updated", {
           runId: next.runId,
-          deviceId: targetKey,
+          targetKind,
+          targetId,
           status: "running",
         });
 
         try {
           const handle = next.launch(startedAt);
           void handle.promise.finally(() => next.resolveDone());
-          if (targetType === "device") {
-            this.opts.onDeviceStateChange?.(targetKey);
+          runtime.notifyTargetStateChanged(targetId);
+          if (maxConcurrency === 1) {
             return;
           }
         } catch (error) {
-          this.onCrash(next.runId, targetType, targetKey, error);
+          this.onCrash(next.runId, targetKind, targetId, error);
           next.resolveDone();
-          if (targetType === "device") {
+          if (maxConcurrency === 1) {
             return;
           }
         }
       }
     } finally {
-      this.drainingTargets.delete(targetKey);
+      this.drainingTargets.delete(key);
     }
   }
 }

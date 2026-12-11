@@ -18,7 +18,7 @@ export interface ScheduleCleanupSummary {
 
 /**
  * 卸载脚本时清理孤儿引用：
- * - 从定时调度窗口移除指向该脚本的步骤与恢复步骤；若原本有步骤但清空为 0，自动停用调度，防止静默回退到默认队列。
+ * - 从定时调度移除指向该脚本的步骤与恢复步骤；若原本有步骤但清空为 0，自动停用调度，防止静默回退到默认队列。
  * - 将绑定该脚本的 Webhook 置为停用（保留 URL / Secret 与历史记录，方便重新安装后重新启用或改绑）。
  */
 export function cleanupScriptReferences(
@@ -26,18 +26,20 @@ export function cleanupScriptReferences(
   scriptId: string,
 ): ScriptCleanupSummary {
   let updatedSchedules = 0;
-  for (const win of ctx.scheduleRepo.listWindows()) {
-    const nextSteps = win.steps.filter((step) => parseScriptTargetId(step)?.scriptId !== scriptId);
-    const stepsChanged = nextSteps.length !== win.steps.length;
+  for (const schedule of ctx.scheduleRepo.listSchedules()) {
+    const nextSteps = schedule.steps.filter(
+      (step) => parseScriptTargetId(step)?.scriptId !== scriptId,
+    );
+    const stepsChanged = nextSteps.length !== schedule.steps.length;
 
-    let nextRecovery = win.recovery;
+    let nextRecovery = schedule.recovery;
     let recoveryChanged = false;
     if (
-      win.recovery?.recoveryStep &&
-      parseScriptTargetId(win.recovery.recoveryStep)?.scriptId === scriptId
+      schedule.recovery?.recoveryStep &&
+      parseScriptTargetId(schedule.recovery.recoveryStep)?.scriptId === scriptId
     ) {
       nextRecovery = {
-        ...win.recovery,
+        ...schedule.recovery,
         enabled: false,
         recoveryStep: "",
       };
@@ -48,10 +50,10 @@ export function cleanupScriptReferences(
       continue;
     }
 
-    const emptiedSteps = win.steps.length > 0 && nextSteps.length === 0;
-    const nextEnabled = emptiedSteps ? false : win.enabled;
-    ctx.scheduleRepo.upsertWindow({
-      ...win,
+    const emptiedSteps = schedule.steps.length > 0 && nextSteps.length === 0;
+    const nextEnabled = emptiedSteps ? false : schedule.enabled;
+    ctx.scheduleRepo.upsertSchedule({
+      ...schedule,
       steps: nextSteps,
       recovery: nextRecovery,
       enabled: nextEnabled,
@@ -61,7 +63,7 @@ export function cleanupScriptReferences(
 
   let disabledWebhooks = 0;
   for (const wh of ctx.webhookRepo.list()) {
-    if (wh.targetType === "script" && wh.scriptId === scriptId && wh.enabled) {
+    if (wh.actionKind === "script" && wh.scriptId === scriptId && wh.enabled) {
       ctx.webhookRepo.update(wh.webhookId, { enabled: false });
       disabledWebhooks += 1;
     }
@@ -72,40 +74,45 @@ export function cleanupScriptReferences(
 
 /**
  * 删除设备时清理孤儿引用：
- * - 从定时调度窗口移除该设备；若原本显式限定了设备列表但清空为 0（空数组语义为“全部设备”），自动停用调度，防止范围意外扩大。
+ * - 从定时调度移除该设备；若原本显式限定了设备列表但清空为 0（空数组语义为“全部设备”），自动停用调度，防止范围意外扩大。
  * - 若无设备调度的跨模态恢复配置绑定了该恢复设备，清除其 deviceId。
- * - 将绑定该设备的 Webhook 置为停用并清空 deviceId。
- * - 从通知规则的 deviceIds 中移除该设备；若原本限定了设备但清空为 0（空数组语义为“全部设备”），自动停用规则。
+ * - 将绑定该设备的 Webhook 置为停用并清空 targetId。
+ * - 从通知规则的 targetIds 中移除该设备；若原本限定了目标但清空为 0（空数组语义为“全部目标”），自动停用规则。
  */
 export function cleanupDeviceReferences(
   ctx: ControlPlaneContext,
   deviceId: string,
 ): DeviceCleanupSummary {
   let updatedSchedules = 0;
-  for (const win of ctx.scheduleRepo.listWindows()) {
-    const nextDevices = win.devices.filter((id) => id !== deviceId);
-    const devicesChanged = nextDevices.length !== win.devices.length;
+  for (const schedule of ctx.scheduleRepo.listSchedules()) {
+    const nextTargetIds =
+      schedule.targetKind === "device"
+        ? schedule.targetIds.filter((id) => id !== deviceId)
+        : schedule.targetIds;
+    const targetsChanged = nextTargetIds.length !== schedule.targetIds.length;
 
-    let nextRecovery = win.recovery;
+    let nextRecovery = schedule.recovery;
     let recoveryChanged = false;
-    if (win.recovery?.deviceId === deviceId) {
+    if (schedule.recovery?.deviceId === deviceId) {
       nextRecovery = {
-        ...win.recovery,
+        ...schedule.recovery,
         deviceId: undefined,
       };
       recoveryChanged = true;
     }
 
-    if (!devicesChanged && !recoveryChanged) {
+    if (!targetsChanged && !recoveryChanged) {
       continue;
     }
 
-    const emptiedDevices =
-      win.targetType !== "headless" && win.devices.length > 0 && nextDevices.length === 0;
-    const nextEnabled = emptiedDevices ? false : win.enabled;
-    ctx.scheduleRepo.upsertWindow({
-      ...win,
-      devices: nextDevices,
+    const emptiedTargets =
+      schedule.targetKind === "device" &&
+      schedule.targetIds.length > 0 &&
+      nextTargetIds.length === 0;
+    const nextEnabled = emptiedTargets ? false : schedule.enabled;
+    ctx.scheduleRepo.upsertSchedule({
+      ...schedule,
+      targetIds: nextTargetIds,
       recovery: nextRecovery,
       enabled: nextEnabled,
     });
@@ -114,24 +121,24 @@ export function cleanupDeviceReferences(
 
   let disabledWebhooks = 0;
   for (const wh of ctx.webhookRepo.list()) {
-    if (wh.runTargetType !== "headless" && wh.deviceId === deviceId) {
-      ctx.webhookRepo.update(wh.webhookId, { deviceId: "", enabled: false });
+    if (wh.targetKind === "device" && wh.targetId === deviceId) {
+      ctx.webhookRepo.update(wh.webhookId, { targetId: "", enabled: false });
       disabledWebhooks += 1;
     }
   }
 
   let updatedNotificationRules = 0;
   for (const rule of ctx.notificationRuleRepo.list()) {
-    if (!rule.deviceIds.includes(deviceId)) {
+    if (!rule.targetIds.includes(deviceId)) {
       continue;
     }
-    const nextDeviceIds = rule.deviceIds.filter((id) => id !== deviceId);
-    const emptiedDevices = rule.deviceIds.length > 0 && nextDeviceIds.length === 0;
+    const nextTargetIds = rule.targetIds.filter((id) => id !== deviceId);
+    const emptiedTargets = rule.targetIds.length > 0 && nextTargetIds.length === 0;
     const { updatedAt: _ignored, ...rest } = rule;
     ctx.notificationRuleRepo.upsert({
       ...rest,
-      deviceIds: nextDeviceIds,
-      enabled: emptiedDevices ? false : rule.enabled,
+      targetIds: nextTargetIds,
+      enabled: emptiedTargets ? false : rule.enabled,
     });
     updatedNotificationRules += 1;
   }
@@ -140,15 +147,15 @@ export function cleanupDeviceReferences(
 }
 
 /**
- * 删除定时调度窗口时，将绑定该窗口的 Webhook 置为停用。
+ * 删除定时调度时，将绑定该调度的 Webhook 置为停用。
  */
 export function cleanupScheduleReferences(
   ctx: ControlPlaneContext,
-  windowId: string,
+  scheduleId: string,
 ): ScheduleCleanupSummary {
   let disabledWebhooks = 0;
   for (const wh of ctx.webhookRepo.list()) {
-    if (wh.targetType === "schedule" && wh.scheduleWindowId === windowId && wh.enabled) {
+    if (wh.actionKind === "schedule" && wh.scheduleId === scheduleId && wh.enabled) {
       ctx.webhookRepo.update(wh.webhookId, { enabled: false });
       disabledWebhooks += 1;
     }

@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { AutomationSession, TypedEventBus } from "@pilot/core";
-import { CompositePlatformAdapter, DeviceGateway } from "@pilot/device-gateway";
+import { TypedEventBus } from "@pilot/core";
+import { AutomationSession, CompositePlatformAdapter, DeviceGateway } from "@pilot/device-gateway";
 import { L2SubprocessDriver, ScriptInstaller, createZipBuffer } from "@pilot/script-runner";
 import {
   ConfigRepository,
@@ -245,7 +245,7 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
 
   it("triggers physical-device recovery from schedule recovery config and retries headless step to success", async () => {
     const run = await runManager.startScriptRun({
-      targetType: "headless",
+      targetKind: "headless",
       scriptId: "acme.hl-checkin",
       recovery: {
         enabled: true,
@@ -283,7 +283,7 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
 
   it("triggers physical-device recovery from script-returned outcome.recovery hint without schedule config", async () => {
     const run = await runManager.startScriptRun({
-      targetType: "headless",
+      targetKind: "headless",
       scriptId: "acme.hl-checkin",
       params: { useHint: true },
     });
@@ -305,7 +305,7 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
 
   it("ignores self-referential recovery target to prevent recovery loops", async () => {
     const run = await runManager.startScriptRun({
-      targetType: "headless",
+      targetKind: "headless",
       scriptId: "acme.hl-checkin",
       recovery: {
         enabled: true,

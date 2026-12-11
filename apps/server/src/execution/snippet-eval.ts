@@ -4,33 +4,25 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
-  type DeviceRecord,
-  type RunTargetType,
+  RunControl,
+  type TargetKind,
   type TraceLoggerContract,
   ValidationError,
-  isTextInputCapable,
 } from "@pilot/contracts";
-import { RunControl } from "@pilot/core";
 import { CapabilityGateway, type RunMode, compileSnippetBundle } from "@pilot/script-runner";
 import {
   ALL_SCRIPT_PERMISSIONS,
   type ScriptManifest,
   type ScriptPermission,
 } from "@pilot/script-sdk";
-import {
-  EnvVarHandle,
-  KvStoreHandle,
-  SessionDeviceHandle,
-  SessionNotifyHandle,
-  TraceNotifyHandle,
-} from "../scripts/session-device-handle.js";
-import type { DeviceSessionManager } from "./device-session.js";
+import { EnvVarHandle, KvStoreHandle } from "../scripts/session-device-handle.js";
 import type { ExecutionQueueManager } from "./queue-manager.js";
-import { LEASE_TTL_MS, type RunManagerOptions } from "./types.js";
+import type { TargetRuntimeRegistry } from "./runtime/registry.js";
+import type { RunManagerOptions } from "./types.js";
 
 export interface SnippetEvalInput {
-  targetType?: RunTargetType;
-  deviceId?: string;
+  targetKind?: TargetKind;
+  targetId?: string;
   code: string;
   language?: "ts" | "js";
   scriptId?: string;
@@ -57,32 +49,21 @@ export interface SnippetEvalResult {
 
 /**
  * IDE 分屏联调：在 L2 沙箱中即时编译并试跑一段选中代码片段，
- * 复用设备会话、租约锁、实时手势轨迹广播（device:action），但不污染任务历史表。
+ * 经由 TargetRuntime 装配目标租约与能力句柄，不污染任务历史表。
  */
 export async function executeSnippetEval(
   opts: RunManagerOptions,
-  deviceSessions: DeviceSessionManager,
+  runtimeRegistry: TargetRuntimeRegistry,
   queueManager: ExecutionQueueManager,
   input: SnippetEvalInput,
 ): Promise<SnippetEvalResult> {
-  const targetType: RunTargetType = input.targetType ?? (input.deviceId ? "device" : "headless");
   if (!opts.scriptDriver) {
     throw new ValidationError("L2 script sandbox driver is not initialized; cannot run snippet");
   }
 
-  let deviceRec: DeviceRecord | undefined;
-  if (targetType === "device") {
-    if (!input.deviceId) {
-      throw new ValidationError("deviceId is required for device snippet runs");
-    }
-    deviceRec = deviceSessions.getDeviceOrThrow(input.deviceId);
-    const busyState = queueManager.isDeviceBusy(input.deviceId);
-    if (busyState.busy) {
-      throw new ValidationError(
-        `Device ${deviceRec.name} is busy (${busyState.ownerLabel ?? "running"}); try running the snippet later`,
-      );
-    }
-  }
+  const targetKind: TargetKind = input.targetKind ?? (input.targetId ? "device" : "headless");
+  const runtime = runtimeRegistry.require(targetKind);
+  const target = runtime.resolveTarget(input.targetId);
 
   const timeoutMs = Math.max(
     1_000,
@@ -98,23 +79,14 @@ export async function executeSnippetEval(
       ? (scriptRecord.manifest.permissions.filter((p) =>
           allowedPermSet.has(p),
         ) as ScriptPermission[])
-      : targetType === "headless"
-        ? ["http.outbound", "kv.rw", "notify.send"]
-        : ["device.read", "ocr.read", "device.input"];
+      : runtime.getDefaultSnippetPermissions();
   }
 
-  let leaseToken: string | undefined;
-  if (targetType === "device" && deviceRec) {
-    const lease = opts.leaseRepo.tryAcquire({
-      deviceId: deviceRec.deviceId,
-      ownerLabel: "IDE snippet run",
-      ttlMs: Math.min(LEASE_TTL_MS, timeoutMs + 15_000),
-    });
-    if (!lease.acquired || !lease.lease) {
-      throw new ValidationError("Failed to acquire device lease; please retry later");
-    }
-    leaseToken = lease.lease.leaseToken;
-  }
+  const snippetLease = runtime.acquireSnippetLease({
+    target,
+    timeoutMs,
+    isBusy: () => queueManager.isTargetBusy(target.kind, target.id),
+  });
 
   const logs: SnippetEvalResult["logs"] = [];
   const pushLog = (
@@ -147,7 +119,6 @@ export async function executeSnippetEval(
   const control = new RunControl();
 
   try {
-    // 如果关联了已安装脚本，把图片等静态资产复制到临时沙箱目录以支持 findImage()
     if (input.scriptId && opts.scriptVersionRepo) {
       const activeVer = opts.scriptVersionRepo.getActive(input.scriptId);
       if (activeVer) {
@@ -206,59 +177,24 @@ export async function executeSnippetEval(
       timeoutMs,
     };
 
-    let deviceHandle: SessionDeviceHandle | undefined;
-    let notifyHandle: SessionNotifyHandle | TraceNotifyHandle = new TraceNotifyHandle(
-      memTrace,
-      (evt) => opts.eventBus.emit("notification:emit", evt),
-      { runId: evalRunId },
+    const capabilities = await snippetLease.createCapabilities({
+      evalRunId,
+      permissions,
+      dryRun,
       runMode,
-    );
-
-    if (targetType === "device" && deviceRec) {
-      const needsOcr = permissions.includes("ocr.read");
-      const session = await deviceSessions.resolveDeviceSession({
-        deviceId: deviceRec.deviceId,
-        runId: evalRunId,
-        activityId: "__eval_snippet",
-        dryRun,
-        skipOcrEnsure: !needsOcr,
-        trace: memTrace,
-        control,
-      });
-
-      if (opts.textInput && isTextInputCapable(session.device)) {
-        const textInputFn = opts.textInput;
-        session.device.setTextInput((text) => textInputFn(session.device.deviceId, text));
-      }
-
-      const resolvedDevice = deviceRec;
-      deviceHandle = new SessionDeviceHandle(
-        session,
-        session.device,
-        session.screen,
-        resolvedDevice.name,
-        async () =>
-          deviceSessions.ensureDeviceUnlocked(resolvedDevice, session.device, memTrace, {
-            context: "Lock screen detected during snippet run; auto-unlocked",
-          }),
-        undefined,
-        undefined,
-        (evt) => {
-          opts.eventBus.emit("device:action", evt);
-        },
-      );
-      notifyHandle = new SessionNotifyHandle(session, runMode);
-    }
+      control,
+      trace: memTrace,
+    });
 
     const gateway = new CapabilityGateway({
       manifest,
-      ...(deviceHandle ? { device: deviceHandle } : {}),
+      ...(capabilities.device ? { device: capabilities.device } : {}),
       store:
         input.scriptId && opts.kvRepo
           ? new KvStoreHandle(opts.kvRepo, input.scriptId, runMode)
           : undefined,
       env: opts.envRepo ? new EnvVarHandle(opts.envRepo, runMode, memTrace) : undefined,
-      notify: notifyHandle,
+      notify: capabilities.notify,
       logger: {
         log: (level, message, meta, reason) => pushLog(level, message, meta, reason),
       },
@@ -285,7 +221,8 @@ export async function executeSnippetEval(
       runInfo: {
         runId: evalRunId,
         dryRun,
-        targetType,
+        targetKind: target.kind,
+        targetId: target.id,
         startedAt: Date.now(),
       },
     });
@@ -299,9 +236,7 @@ export async function executeSnippetEval(
       logs,
     };
   } finally {
-    if (deviceRec && leaseToken) {
-      opts.leaseRepo.release(deviceRec.deviceId, leaseToken);
-    }
+    snippetLease.release();
     await fsp.rm(evalDir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
