@@ -355,6 +355,7 @@ export function createCodeSearchPanel(view: EditorView, getLocale: () => string)
   dom.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       e.preventDefault();
+      e.stopPropagation();
       closeSearchPanel(view);
       view.focus();
     } else if (e.key === "Enter" && e.target === searchInput) {

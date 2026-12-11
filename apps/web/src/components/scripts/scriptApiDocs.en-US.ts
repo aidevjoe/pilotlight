@@ -683,9 +683,9 @@ ctx.log.info("Battery status", { exitCode: res.exitCode, out: res.stdout });`,
     category: "runtime",
     title: "ctx.sleep / ctx.sleepRandom / ctx.signal / ctx.run — Pacing & Run Metadata",
     signature:
-      "ctx.sleep(ms: number) => Promise<void>\nctx.sleepRandom(minMs: number, maxMs: number) => Promise<void>\nctx.signal: AbortSignal\nctx.run: { readonly runId: string; readonly entryId?: string; readonly dryRun: boolean; readonly startedAt: number }",
+      "ctx.sleep(ms: number) => Promise<void>\nctx.sleepRandom(minMs: number, maxMs: number) => Promise<void>\nctx.signal: AbortSignal\nctx.run: { readonly runId: string; readonly entryId?: string; readonly dryRun: boolean; readonly targetType?: 'device' | 'headless'; readonly startedAt: number }",
     summary:
-      "Always use ctx.sleep or ctx.sleepRandom (randomized jitter for human-like pacing) instead of raw setTimeout inside the sandbox, and check ctx.signal.aborted in loops. ctx.run exposes read-only metadata for the active run.",
+      "Always use ctx.sleep or ctx.sleepRandom (randomized jitter for human-like pacing) instead of raw setTimeout inside the sandbox, and check ctx.signal.aborted in loops. ctx.run exposes read-only metadata for the active run (including targetType: 'device' | 'headless').",
     params: [
       {
         name: "ms",
@@ -840,6 +840,55 @@ await ctx.store.set(\`done:\${today}\`, true, { ttlSec: 86400 });
 const allDone = await ctx.store.list("done:");`,
   },
   {
+    id: "runtime.env",
+    category: "runtime",
+    title: "ctx.env.{get, list, markStatus} — Structured Credentials & Env Center",
+    signature:
+      "ctx.env.get(name: string) => Promise<string | undefined>\nctx.env.list(name: string) => Promise<ScriptEnvEntry[]>\nctx.env.markStatus(id: string, status: 'active' | 'expired' | 'invalid', message?: string) => Promise<void>",
+    permission: "env.read (markStatus requires env.status)",
+    summary:
+      "Reads enabled credentials from the Credentials & Env Center as structured multi-account entries (no manual newline/& splitting). Any read value (length ≥ 4) is automatically redacted as *** in run logs. Call markStatus() when a token expires so the console highlights it.",
+    params: [
+      {
+        name: "name",
+        type: "string",
+        required: "Required (get/list)",
+        requiredFlag: true,
+        desc: "Environment variable name (multiple enabled entries with the same name are returned in sort order).",
+      },
+      {
+        name: "id / status / message",
+        type: "string / ScriptEnvStatus / string?",
+        required: "Required (markStatus)",
+        requiredFlag: true,
+        desc: "Entry ID, target status ('active' | 'expired' | 'invalid'), and optional reason message.",
+      },
+    ],
+    returns: [
+      {
+        field: "get()",
+        type: "string | undefined",
+        desc: "First enabled value matching name, or undefined if none exists.",
+      },
+      {
+        field: "list()",
+        type: "ScriptEnvEntry[]",
+        desc: "All enabled entries matching name, each with id, name, value, remark?, and status.",
+      },
+    ],
+    example: `const accounts = await ctx.env.list("MY_APP_COOKIE");
+for (const acc of accounts) {
+  const res = await ctx.http.fetch("https://api.example.com/checkin", {
+    headers: { Cookie: acc.value },
+  });
+  if (res.status === 401) {
+    await ctx.env.markStatus(acc.id, "expired", "401 Cookie expired");
+    continue;
+  }
+  await ctx.env.markStatus(acc.id, "active");
+}`,
+  },
+  {
     id: "runtime.logNotify",
     category: "runtime",
     title: "ctx.log.* & ctx.notify.send — Decision Logs & Multi-Channel Alerts",
@@ -883,33 +932,34 @@ await ctx.notify.send({
   {
     id: "http.fetch",
     category: "runtime",
-    title: "ctx.http.{fetch, getJson, postJson} — Controlled Outbound HTTP",
+    title:
+      "ctx.http.{fetch, getJson, postJson, postForm, postMultipart, createSession} — Enhanced Outbound HTTP",
     signature:
-      "ctx.http.fetch(url: string, options?: HttpRequestOptions) => Promise<HttpResponse>\nctx.http.getJson<T>(url: string, options?) => Promise<T>\nctx.http.postJson<T>(url: string, body: unknown, options?) => Promise<T>",
+      "ctx.http.fetch(url: string, options?: HttpRequestOptions) => Promise<HttpResponse>\nctx.http.getJson<T>(url: string, options?) => Promise<T>\nctx.http.postJson<T>(url: string, body: unknown, options?) => Promise<T>\nctx.http.postForm(url: string, fields: Record<string, string | number | boolean>, options?) => Promise<HttpResponse>\nctx.http.postMultipart(url: string, parts: HttpMultipartPart[], options?) => Promise<HttpResponse>\nctx.http.createSession(options?: HttpSessionOptions) => HttpSessionApi",
     permission: "http.outbound",
     sensitive: true,
     summary:
-      "Global fetch is disabled inside the L2 sandbox; outbound webhook or API calls must go through ctx.http via the host audit proxy (http/https only, max 30s timeout, max 2 MiB response). Prefer getJson / postJson for automatic JSON headers, 2xx checks, and parsing.",
+      "Global fetch is disabled inside the L2 sandbox; outbound API calls must go through ctx.http via the host audit proxy (http/https only, default 30s timeout, default 60s timeout ceiling configurable up to 300s under Settings → Runtime & Data → Script Gateway Quotas, max 2 MiB response). Supports form/multipart uploads, binary responses (responseType: 'bytes'), manual redirects (followRedirects: false), exponential backoff retries (0–5), and stateful CookieJar sessions (createSession).",
     params: [
       {
         name: "url",
         type: "string",
         required: "Required",
         requiredFlag: true,
-        desc: "Target http:// or https:// URL.",
+        desc: "Target http:// or https:// URL (or relative path when using createSession with baseUrl).",
       },
       {
-        name: "body",
-        type: "unknown",
-        required: "Required (postJson)",
+        name: "body / fields / parts",
+        type: "unknown | Record<...> | HttpMultipartPart[]",
+        required: "Required (post*)",
         requiredFlag: true,
-        desc: "Any JSON-serializable request payload.",
+        desc: "JSON payload, URL-encoded form fields, or multipart segments.",
       },
       {
         name: "options",
-        type: "{ method?, headers?, body?, timeoutMs? }",
+        type: "{ method?, headers?, body?, timeoutMs?, responseType?, retries?, retryDelayMs?, followRedirects? }",
         required: "Optional",
-        desc: "Headers and timeout in ms (max 30000); fetch also supports method and string body.",
+        desc: "Request options including binary body/response, automatic retries, and redirect control. timeoutMs is the per-request timeout (default 30000ms), accepted range 100ms–httpMaxTimeoutMs (default ceiling 60000ms, configurable up to 300000ms); values outside the range are clamped with a warn log.",
       },
     ],
     returns: [
@@ -919,17 +969,76 @@ await ctx.notify.send({
         desc: "Parsed JSON response; throws on non-2xx status or invalid JSON.",
       },
       {
-        field: "fetch()",
-        type: "{ status, ok, headers, text }",
-        desc: "Raw HTTP status, headers, and UTF-8 body text.",
+        field: "fetch() / postForm() / postMultipart()",
+        type: "{ status, ok, headers, setCookies?, text, bytes?, finalUrl? }",
+        desc: "Raw HTTP status, headers, Set-Cookie headers, UTF-8 text, or binary bytes.",
+      },
+      {
+        field: "createSession()",
+        type: "HttpSessionApi",
+        desc: "Stateful HTTP session with an in-memory CookieJar (getCookies / setCookie / clearCookies).",
       },
     ],
-    example: `const reply = await ctx.http.postJson<{ ok: boolean }>(
-  "https://api.example.com/ping",
-  { runId: ctx.run.runId },
-  { timeoutMs: 8000 },
+    example: `const session = ctx.http.createSession({
+  baseUrl: "https://api.example.com",
+  headers: { "User-Agent": "Pilotlight/1.0" },
+});
+await session.postForm("/login", { user: "alice", token: "abc" }, { retries: 2 });
+const profile = await session.getJson<{ points: number }>("/me");
+ctx.log.info("Current points", profile);`,
+  },
+  {
+    id: "runtime.crypto",
+    category: "runtime",
+    title: "ctx.crypto — Zero-Permission Built-in Hashing, Signing & Encryption",
+    signature:
+      "ctx.crypto.{md5, sha1, sha256, sha512}(data, encoding?) => string\nctx.crypto.hmac(alg, key, data, encoding?) => string\nctx.crypto.aesEncrypt(plaintext, key, opts?) => { ciphertext, iv?, authTag? }\nctx.crypto.aesDecrypt(ciphertext, key, opts?) => string\nctx.crypto.rsaEncrypt(plaintext, publicKeyPem, opts?) => string\nctx.crypto.randomUUID() => string\nctx.crypto.randomBytes(size, encoding?) => string",
+    summary:
+      "Pure cryptographic helpers executed locally inside the Worker with zero extra permissions and zero host RPC quota. Covers API request signing and token encryption via hashing, HMAC, AES-128/256 (CBC/ECB/GCM), and RSA-OAEP/PKCS1 public-key encryption.",
+    params: [
+      {
+        name: "data / key",
+        type: "string | Uint8Array",
+        required: "Required",
+        requiredFlag: true,
+        desc: "Input plaintext or secret key.",
+      },
+      {
+        name: "encoding",
+        type: "'hex' | 'base64'",
+        required: "Optional",
+        defaultVal: "'hex'",
+        desc: "Output encoding format.",
+      },
+      {
+        name: "opts (aesEncrypt/aesDecrypt/rsaEncrypt)",
+        type: "AesEncryptOptions | AesDecryptOptions | RsaEncryptOptions",
+        required: "Optional",
+        desc: "Cipher options including algorithm (e.g. aes-256-gcm / aes-128-cbc), IV, authTag, and padding.",
+      },
+    ],
+    returns: [
+      {
+        field: "md5 / sha* / hmac / rsaEncrypt",
+        type: "string",
+        desc: "Encoded digest, signature, or ciphertext string.",
+      },
+      {
+        field: "aesEncrypt()",
+        type: "{ ciphertext, iv?, authTag? }",
+        desc: "Encrypted payload with IV (and authTag for GCM modes).",
+      },
+      { field: "aesDecrypt()", type: "string", desc: "Decrypted UTF-8 plaintext." },
+    ],
+    example: `const ts = String(Date.now());
+const nonce = ctx.crypto.randomUUID();
+const sign = ctx.crypto.hmac("sha256", "my-secret", \`\${ts}:\${nonce}\`);
+const enc = ctx.crypto.aesEncrypt(
+  JSON.stringify({ ts, nonce }),
+  ctx.crypto.sha256("passphrase").slice(0, 32),
+  { algorithm: "aes-256-gcm" },
 );
-ctx.log.info("Webhook response", reply);`,
+ctx.log.info("Signed payload", { sign, iv: enc.iv });`,
   },
 ];
 

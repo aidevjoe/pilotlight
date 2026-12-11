@@ -668,9 +668,9 @@ ctx.log.info("电池状态", { exitCode: res.exitCode, out: res.stdout });`,
     category: "runtime",
     title: "ctx.sleep / ctx.sleepRandom / ctx.signal / ctx.run — 节奏控制与运行元信息",
     signature:
-      "ctx.sleep(ms: number) => Promise<void>\nctx.sleepRandom(minMs: number, maxMs: number) => Promise<void>\nctx.signal: AbortSignal\nctx.run: { readonly runId: string; readonly entryId?: string; readonly dryRun: boolean; readonly startedAt: number }",
+      "ctx.sleep(ms: number) => Promise<void>\nctx.sleepRandom(minMs: number, maxMs: number) => Promise<void>\nctx.signal: AbortSignal\nctx.run: { readonly runId: string; readonly entryId?: string; readonly dryRun: boolean; readonly targetType?: 'device' | 'headless'; readonly startedAt: number }",
     summary:
-      "沙箱中请务必用 ctx.sleep 或 ctx.sleepRandom（随机区间抖动，模拟自然人工节奏）替代原生 setTimeout，并在循环中检查 ctx.signal.aborted。ctx.run 提供本次运行的只读元信息（含 runId、entryId、dryRun、startedAt）。",
+      "沙箱中请务必用 ctx.sleep 或 ctx.sleepRandom（随机区间抖动，模拟自然人工节奏）替代原生 setTimeout，并在循环中检查 ctx.signal.aborted。ctx.run 提供本次运行的只读元信息（含 runId、entryId、dryRun、targetType、startedAt）。",
     params: [
       { name: "ms", type: "number", required: "必填 (sleep)", desc: "固定等待毫秒数（>0）。" },
       {
@@ -810,6 +810,53 @@ await ctx.store.set(\`done:\${today}\`, true, { ttlSec: 86400 });
 const allDone = await ctx.store.list("done:");`,
   },
   {
+    id: "runtime.env",
+    category: "runtime",
+    title: "ctx.env.{get, list, markStatus} — 结构化环境变量与多账号凭据中心",
+    signature:
+      "ctx.env.get(name: string) => Promise<string | undefined>\nctx.env.list(name: string) => Promise<ScriptEnvEntry[]>\nctx.env.markStatus(id: string, status: 'active' | 'expired' | 'invalid', message?: string) => Promise<void>",
+    permission: "env.read（markStatus 需 env.status）",
+    summary:
+      "从「凭据与环境变量」中心读取同名多条已启用凭据（原生多账号数组，无需手动按换行或 & 拆分）。凡通过 ctx.env 读出的敏感值（长度 ≥ 4）均会在本轮运行的决策日志与控制台输出中自动脱敏为 ***。接口返回 401/失效时可调用 markStatus 回写状态并在面板标红告警。",
+    params: [
+      {
+        name: "name",
+        type: "string",
+        required: "必填 (get/list)",
+        desc: "环境变量名（同名可配置多条账号凭据，按排序顺序返回）。",
+      },
+      {
+        name: "id / status / message",
+        type: "string / ScriptEnvStatus / string?",
+        required: "必填 (markStatus)",
+        desc: "凭据条目的 id、目标状态（active/expired/invalid）以及可选原因说明。",
+      },
+    ],
+    returns: [
+      {
+        field: "get()",
+        type: "string | undefined",
+        desc: "返回同名第一条已启用变量的值；不存在则返回 undefined。",
+      },
+      {
+        field: "list()",
+        type: "ScriptEnvEntry[]",
+        desc: "返回同名全部已启用条目数组，每项含 id、name、value、remark?、status。",
+      },
+    ],
+    example: `const accounts = await ctx.env.list("MY_APP_COOKIE");
+for (const acc of accounts) {
+  const res = await ctx.http.fetch("https://api.example.com/checkin", {
+    headers: { Cookie: acc.value },
+  });
+  if (res.status === 401) {
+    await ctx.env.markStatus(acc.id, "expired", "401 Cookie 已过期");
+    continue;
+  }
+  await ctx.env.markStatus(acc.id, "active");
+}`,
+  },
+  {
     id: "runtime.logNotify",
     category: "runtime",
     title: "ctx.log.* 与 ctx.notify.send — 决策日志、调试分级与多渠道推送",
@@ -853,31 +900,32 @@ await ctx.notify.send({
   {
     id: "http.fetch",
     category: "runtime",
-    title: "ctx.http.{fetch, getJson, postJson} — 受控 HTTP 外网请求",
+    title:
+      "ctx.http.{fetch, getJson, postJson, postForm, postMultipart, createSession} — 增强型受控 HTTP",
     signature:
-      "ctx.http.fetch(url: string, options?: HttpRequestOptions) => Promise<HttpResponse>\nctx.http.getJson<T>(url: string, options?) => Promise<T>\nctx.http.postJson<T>(url: string, body: unknown, options?) => Promise<T>",
+      "ctx.http.fetch(url: string, options?: HttpRequestOptions) => Promise<HttpResponse>\nctx.http.getJson<T>(url: string, options?) => Promise<T>\nctx.http.postJson<T>(url: string, body: unknown, options?) => Promise<T>\nctx.http.postForm(url: string, fields: Record<string, string | number | boolean>, options?) => Promise<HttpResponse>\nctx.http.postMultipart(url: string, parts: HttpMultipartPart[], options?) => Promise<HttpResponse>\nctx.http.createSession(options?: HttpSessionOptions) => HttpSessionApi",
     permission: "http.outbound",
     sensitive: true,
     summary:
-      "在 L2 沙箱内全局 fetch 已被禁用，脚本需外网调用 Webhook 或 API 时必须通过 ctx.http 经宿主审计代理发起（仅支持 http/https，单次超时上限 30 秒，响应体上限 2 MiB）。推荐优先使用 getJson / postJson，自动附加 JSON 请求头、校验 2xx 状态码并反序列化。",
+      "在 L2 沙箱内全局 fetch 已被禁用，外网调用 API 必须通过 ctx.http 经宿主审计代理发起（仅支持 http/https，默认超时 30 秒，单次超时上限默认 60 秒，可在「设置 → 运行数据 → 脚本能力网关限制」调整至最高 300 秒，响应体上限 2 MiB）。支持 Form 表单、Multipart 文件上传、二进制响应（responseType: 'bytes'）、手动重定向（followRedirects: false）、指数退避重试（retries: 0~5）以及带自动 CookieJar 管理的会话实例（createSession）。",
     params: [
       {
         name: "url",
         type: "string",
         required: "必填",
-        desc: "目标 http:// 或 https:// 地址。",
+        desc: "目标 http:// 或 https:// 地址（在 createSession 中可传相对路径）。",
       },
       {
-        name: "body",
-        type: "unknown",
-        required: "必填 (postJson)",
-        desc: "任意可 JSON 序列化的请求体对象。",
+        name: "body / fields / parts",
+        type: "unknown | Record<...> | HttpMultipartPart[]",
+        required: "必填 (post*)",
+        desc: "JSON 对象、表单字段映射或 multipart 分段数组。",
       },
       {
         name: "options",
-        type: "{ method?, headers?, body?, timeoutMs? }",
+        type: "{ method?, headers?, body?, timeoutMs?, responseType?, retries?, retryDelayMs?, followRedirects? }",
         required: "可选",
-        desc: "请求头与超时毫秒数（上限 30000）；fetch 还支持 method 与字符串 body。",
+        desc: "支持二进制请求/响应（Uint8Array / responseType: 'bytes'）、自动重试与重定向控制。timeoutMs 为单次请求超时（默认 30000ms），有效区间 100~httpMaxTimeoutMs（平台默认上限 60000ms，最高可配至 300000ms）；超出区间会被自动钳制并输出 warn 日志。",
       },
     ],
     returns: [
@@ -887,17 +935,75 @@ await ctx.notify.send({
         desc: "解析后的 JSON 对象；非 2xx 状态码或无效 JSON 直接抛出错误。",
       },
       {
-        field: "fetch()",
-        type: "{ status, ok, headers, text }",
-        desc: "原始 HTTP 响应状态码、响应头与 UTF-8 文本。",
+        field: "fetch() / postForm() / postMultipart()",
+        type: "{ status, ok, headers, setCookies?, text, bytes?, finalUrl? }",
+        desc: "原始 HTTP 响应状态码、响应头、Set-Cookie 列表、文本或二进制字节。",
+      },
+      {
+        field: "createSession()",
+        type: "HttpSessionApi",
+        desc: "内置 CookieJar 的会话对象，支持自动持久化与携带 Cookie，提供 getCookies / setCookie / clearCookies。",
       },
     ],
-    example: `const reply = await ctx.http.postJson<{ ok: boolean }>(
-  "https://api.example.com/ping",
-  { runId: ctx.run.runId },
-  { timeoutMs: 8000 },
+    example: `const session = ctx.http.createSession({
+  baseUrl: "https://api.example.com",
+  headers: { "User-Agent": "Pilotlight/1.0" },
+});
+await session.postForm("/login", { user: "alice", token: "abc" }, { retries: 2 });
+const profile = await session.getJson<{ points: number }>("/me");
+ctx.log.info("当前积分", profile);`,
+  },
+  {
+    id: "runtime.crypto",
+    category: "runtime",
+    title: "ctx.crypto — 零权限内置加解密与签名工具",
+    signature:
+      "ctx.crypto.{md5, sha1, sha256, sha512}(data, encoding?) => string\nctx.crypto.hmac(alg, key, data, encoding?) => string\nctx.crypto.aesEncrypt(plaintext, key, opts?) => { ciphertext, iv?, authTag? }\nctx.crypto.aesDecrypt(ciphertext, key, opts?) => string\nctx.crypto.rsaEncrypt(plaintext, publicKeyPem, opts?) => string\nctx.crypto.randomUUID() => string\nctx.crypto.randomBytes(size, encoding?) => string",
+    summary:
+      "在 Worker 本地执行的纯密码学工具集，无需额外权限声明也不消耗宿主 RPC 配额。覆盖接口签名与 Token 加密所需的哈希、HMAC、AES-128/256（CBC/ECB/GCM）与 RSA-OAEP/PKCS1 公钥加密。",
+    params: [
+      {
+        name: "data / key",
+        type: "string | Uint8Array",
+        required: "必填",
+        desc: "待计算哈希/签名的明文或密钥。",
+      },
+      {
+        name: "encoding",
+        type: "'hex' | 'base64'",
+        required: "可选",
+        defaultVal: "'hex'",
+        desc: "输出编码格式。",
+      },
+      {
+        name: "opts (aesEncrypt/aesDecrypt/rsaEncrypt)",
+        type: "AesEncryptOptions | AesDecryptOptions | RsaEncryptOptions",
+        required: "可选",
+        desc: "指定算法（如 aes-256-gcm / aes-128-cbc）、IV、authTag 与填充模式。",
+      },
+    ],
+    returns: [
+      {
+        field: "md5 / sha* / hmac / rsaEncrypt",
+        type: "string",
+        desc: "编码后的摘要、签名或密文字符串。",
+      },
+      {
+        field: "aesEncrypt()",
+        type: "{ ciphertext, iv?, authTag? }",
+        desc: "加密结果对象，GCM 模式附带 authTag。",
+      },
+      { field: "aesDecrypt()", type: "string", desc: "解密后的 UTF-8 明文。" },
+    ],
+    example: `const ts = String(Date.now());
+const nonce = ctx.crypto.randomUUID();
+const sign = ctx.crypto.hmac("sha256", "my-secret", \`\${ts}:\${nonce}\`);
+const enc = ctx.crypto.aesEncrypt(
+  JSON.stringify({ ts, nonce }),
+  ctx.crypto.sha256("passphrase").slice(0, 32),
+  { algorithm: "aes-256-gcm" },
 );
-ctx.log.info("Webhook 响应", reply);`,
+ctx.log.info("签名完成", { sign, iv: enc.iv });`,
   },
 ];
 
@@ -1342,7 +1448,9 @@ export function ScriptApiDocs({
             <strong>{t("scripts.docs.manifestNotesTitle")}</strong>
             <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
               <li>
-                <code className="mono">platforms?: (&quot;android&quot; | &quot;ios&quot;)[]</code>
+                <code className="mono">
+                  platforms?: (&quot;android&quot; | &quot;ios&quot; | &quot;headless&quot;)[]
+                </code>
                 {t("scripts.docs.manifestNotePlatforms")}
               </li>
               <li>
