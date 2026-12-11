@@ -3,93 +3,31 @@ import {
   type DeviceKey,
   type NotificationEvent,
   type Observation,
-  type RunStopOrigin,
-  RunStoppedError,
+  RunControl,
   type ScopedKvStore,
   type ScreenReadOptions,
   type ScreenReaderContract,
   type ScreenSource,
   type SessionContext,
+  type SleepFn,
   type SwipeMode,
   TaskTimeoutError,
   type TextNode,
   type TraceLoggerContract,
+  defaultCancellableSleep,
 } from "@pilot/contracts";
 import { HumanLike } from "./humanlike.js";
 import { normalizeText } from "./observation.js";
-import { TraceLogger } from "./trace-logger.js";
 
-export class RunControl {
-  private readonly controller = new AbortController();
-  private stopReason = "";
-  private stopOrigin: RunStopOrigin | undefined;
-
-  get signal(): AbortSignal {
-    return this.controller.signal;
-  }
-
-  get shouldStop(): boolean {
-    return this.controller.signal.aborted;
-  }
-
-  get reason(): string {
-    return this.stopReason;
-  }
-
-  /** 停止来源；未停止时为 undefined。调用方应据此区分用户取消与异常中止。 */
-  get origin(): RunStopOrigin | undefined {
-    return this.stopOrigin;
-  }
-
-  get stoppedByUser(): boolean {
-    return this.stopOrigin === "user";
-  }
-
-  stop(reason = "Stopped by user", origin: RunStopOrigin = "internal"): void {
-    if (this.controller.signal.aborted) {
-      return;
-    }
-    this.stopReason = reason;
-    this.stopOrigin = origin;
-    this.controller.abort(new RunStoppedError(undefined, reason, origin));
-  }
-
-  check(runId?: string): void {
-    if (this.controller.signal.aborted) {
-      throw new RunStoppedError(
-        runId,
-        this.stopReason || "Task stopped",
-        this.stopOrigin ?? "internal",
-      );
-    }
-  }
-}
-
-export type SleepFn = (ms: number, signal?: AbortSignal) => Promise<void>;
-
-export async function defaultCancellableSleep(ms: number, signal?: AbortSignal): Promise<void> {
-  if (ms <= 0) {
-    if (signal?.aborted) {
-      throw new RunStoppedError();
-    }
-    return;
-  }
-  await new Promise<void>((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new RunStoppedError());
-      return;
-    }
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(new RunStoppedError());
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
+const NOOP_TRACE: TraceLoggerContract = {
+  debug() {},
+  act() {},
+  decide() {},
+  note() {},
+  block() {},
+  warn() {},
+  error() {},
+};
 
 export function pageTextKey(observation: Observation): string {
   return observation.nodes
@@ -120,7 +58,9 @@ export interface AutomationSessionOptions {
   screen: ScreenReaderContract;
   trace?: TraceLoggerContract;
   kv?: ScopedKvStore;
-  notifyFn?: (event: Omit<NotificationEvent, "deviceId" | "runId" | "ts">) => Promise<void>;
+  notifyFn?: (
+    event: Omit<NotificationEvent, "targetKind" | "targetId" | "runId" | "ts">,
+  ) => Promise<void>;
   control?: RunControl;
   humanLike?: HumanLike;
   dryRun?: boolean;
@@ -144,7 +84,7 @@ export class AutomationSession implements SessionContext {
   readonly dryRun: boolean;
 
   private readonly notifyFn: (
-    event: Omit<NotificationEvent, "deviceId" | "runId" | "ts">,
+    event: Omit<NotificationEvent, "targetKind" | "targetId" | "runId" | "ts">,
   ) => Promise<void>;
   private readonly sleepFn: SleepFn;
   private budgetDeadlineMs?: number;
@@ -157,8 +97,7 @@ export class AutomationSession implements SessionContext {
     this.runId = options.runId;
     this.device = options.device;
     this.screen = options.screen;
-    this.trace =
-      options.trace ?? new TraceLogger({ runId: options.runId, deviceId: options.deviceId });
+    this.trace = options.trace ?? NOOP_TRACE;
     this.kv = options.kv ?? {
       get: async () => undefined,
       set: async () => {},
@@ -224,7 +163,9 @@ export class AutomationSession implements SessionContext {
     }
   }
 
-  async notify(event: Omit<NotificationEvent, "deviceId" | "runId" | "ts">): Promise<void> {
+  async notify(
+    event: Omit<NotificationEvent, "targetKind" | "targetId" | "runId" | "ts">,
+  ): Promise<void> {
     await this.notifyFn(event);
   }
 
@@ -279,7 +220,6 @@ export class AutomationSession implements SessionContext {
     if (!obs.image || obs.image.byteLength === 0) {
       return;
     }
-    // 抽样指纹避免整图哈希开销
     const step = Math.max(1, Math.floor(obs.image.byteLength / 64));
     let acc = `${obs.image.byteLength}:`;
     for (let i = 0; i < obs.image.byteLength; i += step) {

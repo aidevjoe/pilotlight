@@ -1,4 +1,4 @@
-import type { RunTargetType } from "./task.js";
+import type { ExecutionTargetRef, TargetKind } from "./target.js";
 
 export type JitterMode = "off" | "window" | "offset";
 export type JitterGranularity = "second" | "minute";
@@ -6,9 +6,6 @@ export type OverlapPolicy = "skip" | "queue" | "concurrent";
 export type TriggerStatus = "fired" | "skipped" | "busy" | "error";
 export type FinalRunStatus = "success" | "failed" | "skipped" | "error" | "queued";
 export type ScheduleType = "window" | "interval" | "cron";
-
-/** 无设备（Headless）调度在 schedule_states 中使用的虚拟目标标识（不写入 devices 表）。 */
-export const HEADLESS_TARGET_ID = "headless";
 
 export interface TimeWindowRange {
   start: string;
@@ -42,14 +39,16 @@ export interface ScheduleRecoveryConfig {
   maxAttempts?: number;
 }
 
-export interface ScheduleWindow {
+export interface ScheduleDefinition {
   id: string;
   label: string;
   enabled: boolean;
   /** 触发模式：时间窗口（默认）、固定间隔或 Cron 表达式。 */
   scheduleType?: ScheduleType;
-  /** 执行目标类型：物理设备（默认）或无设备 Headless。 */
-  targetType?: RunTargetType;
+  /** 执行目标类型：物理设备或无设备 Headless 执行池。 */
+  targetKind: TargetKind;
+  /** 绑定的目标 ID 列表（空数组表示该 targetKind 下所有可用目标）。 */
+  targetIds: string[];
   /** 主触发时间（HH:MM）；多时间点模式下同步保存为 times[0]，按时间段随机模式下同步保存为 windowStart。 */
   time: string;
   /** 可选：每日多个触发时间点（HH:MM 数组，如 ["09:00", "21:00"]）。 */
@@ -72,7 +71,6 @@ export interface ScheduleWindow {
   retryLimit: number;
   retryDelaySeconds: number;
   steps: string[];
-  devices: string[];
   taskKinds: string[];
   /** 可选：无设备（Headless）任务遇到 blocked 时的真机恢复联动配置。 */
   recovery?: ScheduleRecoveryConfig;
@@ -89,9 +87,10 @@ export interface ScheduleHistoryRecord {
   message?: string;
 }
 
-export interface ScheduleWindowState {
-  windowId: string;
-  deviceId: string;
+export interface ScheduleState {
+  scheduleId: string;
+  targetKind: TargetKind;
+  targetId: string;
   lastDayKey?: string;
   nextFireAt?: number;
   lastFiredAt?: number;
@@ -99,8 +98,8 @@ export interface ScheduleWindowState {
 }
 
 export interface ScheduleTrigger {
-  window: ScheduleWindow;
-  deviceId: string;
+  schedule: ScheduleDefinition;
+  target: ExecutionTargetRef;
   plannedAt: number;
   catchup: boolean;
 }

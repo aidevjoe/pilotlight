@@ -3,6 +3,7 @@ import type {
   LogLevel,
   ScreenEvidenceNode,
   ScreenEvidenceSnapshot,
+  TargetKind,
   TraceLoggerContract,
   TracePhase,
 } from "@pilot/contracts";
@@ -52,14 +53,16 @@ export function decorateLogLine(text: string, level: LogLevel, phase: TracePhase
 
 export interface TraceLoggerOptions {
   runId?: string;
-  deviceId?: string;
+  targetKind?: TargetKind;
+  targetId?: string;
   runRepo?: RunRepository;
   eventBus?: TypedEventBus;
 }
 
 export class TraceLogger implements TraceLoggerContract {
   private readonly runId?: string;
-  private readonly deviceId?: string;
+  private readonly targetKind?: TargetKind;
+  private readonly targetId?: string;
   private readonly runRepo?: RunRepository;
   private readonly eventBus?: TypedEventBus;
   private frameSeq = 0;
@@ -67,7 +70,8 @@ export class TraceLogger implements TraceLoggerContract {
 
   constructor(options: TraceLoggerOptions = {}) {
     this.runId = options.runId;
-    this.deviceId = options.deviceId;
+    this.targetKind = options.targetKind;
+    this.targetId = options.targetId;
     this.runRepo = options.runRepo;
     this.eventBus = options.eventBus;
   }
@@ -137,7 +141,8 @@ export class TraceLogger implements TraceLoggerContract {
     const baseEvent: LogEvent = {
       ts: Date.now(),
       runId: this.runId,
-      deviceId: this.deviceId,
+      targetKind: this.targetKind,
+      targetId: this.targetId,
       level,
       phase,
       line: decorateLogLine(rawText, level, phase),

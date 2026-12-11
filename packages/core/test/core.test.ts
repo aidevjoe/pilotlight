@@ -1,50 +1,15 @@
-import type { TextNode } from "@pilot/contracts";
 import { RunRepository, SqliteDatabase } from "@pilot/storage";
 import { describe, expect, it } from "vitest";
-import {
-  TraceLogger,
-  TypedEventBus,
-  findAllNodes,
-  findNode,
-  looksOffline,
-  nearestTitle,
-  readImageSize,
-} from "../src/index.js";
+import { TraceLogger, TypedEventBus, planQueueOrder } from "../src/index.js";
 
 describe("@pilot/core", () => {
-  it("finds nodes and resolves nearest title", () => {
-    const titleNode: TextNode = {
-      text: "看视频60秒 (2/6)",
-      bounds: [80, 420, 520, 470],
-      source: "ocr",
-      score: 0.98,
-    };
-    const actionNode: TextNode = {
-      text: "去完成",
-      bounds: [780, 500, 960, 560],
-      source: "ui",
-      score: 1,
-    };
-    const obs = {
-      width: 1080,
-      height: 2400,
-      packageName: "com.example.app",
-      nodes: [titleNode, actionNode],
-      source: "mixed" as const,
-      capturedAt: Date.now(),
-    };
-
-    expect(findNode(obs, "  去 完 成 ", { exact: true })).toEqual(actionNode);
-    expect(findAllNodes(obs, "60秒")).toHaveLength(1);
-    expect(nearestTitle(obs.nodes, actionNode)).toBe("看视频60秒 (2/6)");
-  });
-
   it("emits 3-layer trace logs to both RunRepository and TypedEventBus", () => {
     const db = new SqliteDatabase(":memory:");
     const runRepo = new RunRepository(db);
     runRepo.createRun({
       runId: "run-001",
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       runKind: "queue",
       label: "测试",
     });
@@ -53,7 +18,13 @@ describe("@pilot/core", () => {
     const captured: string[] = [];
     bus.on("log", (evt) => captured.push(evt.line));
 
-    const logger = new TraceLogger({ runId: "run-001", deviceId: "dev-1", runRepo, eventBus: bus });
+    const logger = new TraceLogger({
+      runId: "run-001",
+      targetKind: "device",
+      targetId: "dev-1",
+      runRepo,
+      eventBus: bus,
+    });
     logger.decide("回到 com.android.systemui", "没有前置画面时不应写入伪造证据", { x: 1 });
     logger.recordScreenEvidence({
       packageName: "com.example.shop",
@@ -74,9 +45,7 @@ describe("@pilot/core", () => {
     expect(defaultVisible).toHaveLength(2);
     const stored = runRepo.queryEvents({ runId: "run-001", includeMachine: true });
     expect(stored).toHaveLength(3);
-    // 未读屏时不附带伪造 rawText 证据
     expect(stored[0]?.machine).toBeUndefined();
-    // 读屏后附带真实 OCR / 控件树快照
     const screenEv = stored[1]?.machine?.screen as {
       packageName: string;
       source: string;
@@ -93,11 +62,17 @@ describe("@pilot/core", () => {
     const runRepo = new RunRepository(db);
     runRepo.createRun({
       runId: "run-evidence",
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       runKind: "queue",
       label: "测试",
     });
-    const logger = new TraceLogger({ runId: "run-evidence", runRepo });
+    const logger = new TraceLogger({
+      runId: "run-evidence",
+      targetKind: "device",
+      targetId: "dev-1",
+      runRepo,
+    });
     const nodes = Array.from({ length: 60 }, (_, i) => ({
       text: i === 7 || i === 41 ? "   " : ` 节点 ${i} `,
       source: "ocr" as const,
@@ -128,7 +103,6 @@ describe("@pilot/core", () => {
     expect(screen.unpositionedText).toEqual(["纯文本 A", "纯文本 B"]);
     expect(screen.truncated).toBeUndefined();
 
-    // 画面变更后调用 invalidateScreenEvidence，后续决策不再附带旧帧快照
     logger.invalidateScreenEvidence();
     logger.decide("继续", "未重新读屏前的纯逻辑判断");
     const afterInvalidated = runRepo.queryEvents({ runId: "run-evidence", includeMachine: true });
@@ -137,14 +111,24 @@ describe("@pilot/core", () => {
     db.close();
   });
 
-  it("reads PNG image dimensions and detects offline errors accurately", () => {
-    const pngHeader = Buffer.from(
-      "89504e470d0a1a0a0000000d49484452000004380000092c0802000000",
-      "hex",
-    );
-    expect(readImageSize(pngHeader)).toEqual({ width: 1080, height: 2348 });
-    expect(looksOffline(new Error("device offline: adb server killed"))).toBe(true);
-    expect(looksOffline(new Error("未确认进入目标页面"))).toBe(false);
+  it("plans queue order deterministically with seed and handles single-item degradation", () => {
+    const steps = [
+      { activityId: "a" },
+      { activityId: "b" },
+      { activityId: "c" },
+      { activityId: "d" },
+    ];
+    expect(planQueueOrder(steps, { mode: "sequential" }).steps).toEqual(steps);
+
+    const p1 = planQueueOrder(steps, { mode: "random", seed: "seed-42" });
+    const p2 = planQueueOrder(steps, { mode: "random", seed: "seed-42" });
+    expect(p1.steps).toEqual(p2.steps);
+    expect(p1.steps).toHaveLength(4);
+    expect(p1.note).toContain("seed seed-42");
+
+    const single = planQueueOrder([{ activityId: "only" }], { mode: "random" });
+    expect(single.mode).toBe("sequential");
+    expect(single.note).toContain("running in order");
   });
 
   it("keeps broadcasting to remaining listeners when one listener throws", () => {
@@ -159,7 +143,8 @@ describe("@pilot/core", () => {
     expect(() =>
       bus.emit("run:updated", {
         runId: "run-1",
-        deviceId: "dev-1",
+        targetKind: "device",
+        targetId: "dev-1",
         status: "success",
       }),
     ).not.toThrow();

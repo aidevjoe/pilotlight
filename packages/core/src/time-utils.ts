@@ -34,12 +34,12 @@ export function nextWindow(options: {
   start: readonly [number, number];
   end: readonly [number, number];
   key: string;
-  deviceId?: string;
+  targetId?: string;
   graceSec?: number;
 }): number {
-  const { nowMs, start, end, key, deviceId, graceSec = 90 } = options;
+  const { nowMs, start, end, key, targetId, graceSec = 90 } = options;
   const day = dayKey(nowMs);
-  const seed = deviceId ? `${deviceId}|${key}|${day}` : `${key}|${day}`;
+  const seed = targetId ? `${targetId}|${key}|${day}` : `${key}|${day}`;
   const rng = createSeededRng(seed);
 
   let startTs = atLocalHourMinute(nowMs, start[0], start[1]);

@@ -1,7 +1,9 @@
 import {
-  HEADLESS_TARGET_ID,
-  type ScheduleWindow,
-  type ScheduleWindowState,
+  DEFAULT_HEADLESS_POOL_ID,
+  type ScheduleDefinition,
+  type ScheduleState,
+  deviceTarget,
+  headlessTarget,
 } from "@pilot/contracts";
 import type { ScheduleRepository } from "@pilot/storage";
 import { describe, expect, it } from "vitest";
@@ -13,33 +15,33 @@ import {
   validateCron,
 } from "../src/index.js";
 
-function createMemoryScheduleRepo(initialWindows: ScheduleWindow[] = []): ScheduleRepository {
-  const windows = new Map<string, ScheduleWindow>();
-  for (const w of initialWindows) {
-    windows.set(w.id, w);
+function createMemoryScheduleRepo(initialSchedules: ScheduleDefinition[] = []): ScheduleRepository {
+  const schedules = new Map<string, ScheduleDefinition>();
+  for (const s of initialSchedules) {
+    schedules.set(s.id, s);
   }
-  const states = new Map<string, ScheduleWindowState>();
-  const key = (wId: string, dId: string) => `${wId}\0${dId}`;
+  const states = new Map<string, ScheduleState>();
+  const key = (sId: string, tId: string) => `${sId}\0${tId}`;
   return {
-    upsertWindow(win: ScheduleWindow) {
-      windows.set(win.id, win);
-      return win;
+    upsertSchedule(schedule: ScheduleDefinition) {
+      schedules.set(schedule.id, schedule);
+      return schedule;
     },
-    listWindows(options?: { enabledOnly?: boolean }) {
-      const all = Array.from(windows.values());
-      return options?.enabledOnly ? all.filter((w) => w.enabled) : all;
+    listSchedules(options?: { enabledOnly?: boolean }) {
+      const all = Array.from(schedules.values());
+      return options?.enabledOnly ? all.filter((s) => s.enabled) : all;
     },
-    deleteWindow(id: string) {
-      return windows.delete(id);
+    deleteSchedule(id: string) {
+      return schedules.delete(id);
     },
-    getState(windowId: string, deviceId: string) {
-      return states.get(key(windowId, deviceId));
+    getState(scheduleId: string, targetId: string) {
+      return states.get(key(scheduleId, targetId));
     },
-    saveState(state: ScheduleWindowState) {
-      states.set(key(state.windowId, state.deviceId), structuredClone(state));
+    saveState(state: ScheduleState) {
+      states.set(key(state.scheduleId, state.targetId), structuredClone(state));
     },
-    resetNextFireForWindow() {},
-    deleteStatesForDevice() {
+    resetNextFireForSchedule() {},
+    deleteStatesForTarget() {
       return 0;
     },
     listDueStates() {
@@ -48,11 +50,13 @@ function createMemoryScheduleRepo(initialWindows: ScheduleWindow[] = []): Schedu
   } as unknown as ScheduleRepository;
 }
 
-function makeBaseWindow(overrides: Partial<ScheduleWindow> = {}): ScheduleWindow {
+function makeBaseSchedule(overrides: Partial<ScheduleDefinition> = {}): ScheduleDefinition {
   return {
     id: "win-1",
     label: "Test Window",
     enabled: true,
+    targetKind: "device",
+    targetIds: [],
     time: "08:00",
     jitter: {
       enabled: false,
@@ -69,7 +73,6 @@ function makeBaseWindow(overrides: Partial<ScheduleWindow> = {}): ScheduleWindow
     catchupWindowSeconds: 0,
     overlap: "skip",
     steps: ["script:demo"],
-    devices: [],
     taskKinds: [],
     ...overrides,
   };
@@ -138,13 +141,13 @@ describe("QueueScheduler unified scheduling modes", () => {
   it("supports daysOfWeek and daysOfMonth filtering in window mode", () => {
     // 2026-06-12 is Friday (5), 13 Sat (6), 14 Sun (0), 15 Mon (1)
     const fridayNight = new Date(2026, 5, 12, 22, 0, 0, 0).getTime();
-    const win = makeBaseWindow({
+    const win = makeBaseSchedule({
       time: "09:00",
       daysOfWeek: [1, 3, 5],
     });
     const repo = createMemoryScheduleRepo([win]);
     const sched = new QueueScheduler({
-      deviceId: "dev-1",
+      target: deviceTarget("dev-1"),
       scheduleRepo: repo,
       onTrigger: async () => "fired",
     });
@@ -155,14 +158,15 @@ describe("QueueScheduler unified scheduling modes", () => {
 
   it("supports interval mode with optional active time window", () => {
     const morning = new Date(2026, 5, 15, 7, 30, 0, 0).getTime();
-    const win = makeBaseWindow({
+    const win = makeBaseSchedule({
+      targetKind: "headless",
       scheduleType: "interval",
       intervalMinutes: 30,
       intervalWindow: { start: "08:00", end: "09:00" },
     });
     const repo = createMemoryScheduleRepo([win]);
     const sched = new QueueScheduler({
-      deviceId: HEADLESS_TARGET_ID,
+      target: headlessTarget(),
       scheduleRepo: repo,
       onTrigger: async () => "fired",
     });
@@ -176,15 +180,15 @@ describe("QueueScheduler unified scheduling modes", () => {
   });
 
   it("supports cron mode and isolates headless vs device planners", async () => {
-    const headlessWin = makeBaseWindow({
+    const headlessWin = makeBaseSchedule({
       id: "win-headless",
-      targetType: "headless",
+      targetKind: "headless",
       scheduleType: "cron",
       cronExpr: "*/10 * * * *",
     });
-    const deviceWin = makeBaseWindow({
+    const deviceWin = makeBaseSchedule({
       id: "win-device",
-      targetType: "device",
+      targetKind: "device",
       scheduleType: "cron",
       cronExpr: "*/10 * * * *",
     });
@@ -194,18 +198,18 @@ describe("QueueScheduler unified scheduling modes", () => {
     const deviceFired: string[] = [];
 
     const headlessSched = new QueueScheduler({
-      deviceId: HEADLESS_TARGET_ID,
+      target: headlessTarget(),
       scheduleRepo: repo,
       onTrigger: async (t) => {
-        headlessFired.push(t.window.id);
+        headlessFired.push(t.schedule.id);
         return "fired";
       },
     });
     const deviceSched = new QueueScheduler({
-      deviceId: "dev-1",
+      target: deviceTarget("dev-1"),
       scheduleRepo: repo,
       onTrigger: async (t) => {
-        deviceFired.push(t.window.id);
+        deviceFired.push(t.schedule.id);
         return "fired";
       },
     });
@@ -217,7 +221,7 @@ describe("QueueScheduler unified scheduling modes", () => {
     expect(headlessFired).toEqual([]);
     expect(deviceFired).toEqual([]);
 
-    // Second poll at 08:10 fires only matching targetType
+    // Second poll at 08:10 fires only matching targetKind
     const t1 = new Date(2026, 5, 15, 8, 10, 0, 0).getTime();
     await headlessSched.poll(t1);
     await deviceSched.poll(t1);
@@ -237,14 +241,15 @@ describe("QueueScheduler unified scheduling modes", () => {
   it("supports cross-midnight intervalWindow (e.g. 22:00-02:00) after midnight", () => {
     // 2026-06-15 00:15 is inside the 22:00-02:00 window that started on June 14
     const afterMidnight = new Date(2026, 5, 15, 0, 15, 0, 0).getTime();
-    const win = makeBaseWindow({
+    const win = makeBaseSchedule({
+      targetKind: "headless",
       scheduleType: "interval",
       intervalMinutes: 30,
       intervalWindow: { start: "22:00", end: "02:00" },
     });
     const repo = createMemoryScheduleRepo([win]);
     const sched = new QueueScheduler({
-      deviceId: HEADLESS_TARGET_ID,
+      target: headlessTarget(),
       scheduleRepo: repo,
       onTrigger: async () => "fired",
     });
@@ -263,8 +268,8 @@ describe("QueueScheduler unified scheduling modes", () => {
   });
 
   it("advances missed interval windows from nowMs without catchup storm", async () => {
-    const win = makeBaseWindow({
-      targetType: "headless",
+    const win = makeBaseSchedule({
+      targetKind: "headless",
       scheduleType: "interval",
       intervalMinutes: 10,
       catchup: false,
@@ -272,7 +277,7 @@ describe("QueueScheduler unified scheduling modes", () => {
     const repo = createMemoryScheduleRepo([win]);
     let triggers = 0;
     const sched = new QueueScheduler({
-      deviceId: HEADLESS_TARGET_ID,
+      target: headlessTarget(),
       scheduleRepo: repo,
       onTrigger: async () => {
         triggers += 1;
@@ -285,7 +290,7 @@ describe("QueueScheduler unified scheduling modes", () => {
     const tLater = t0 + 3 * 60 * 60 * 1000;
     await sched.poll(tLater);
     expect(triggers).toBe(0);
-    const state = repo.getState(win.id, HEADLESS_TARGET_ID);
+    const state = repo.getState(win.id, DEFAULT_HEADLESS_POOL_ID);
     expect(state?.nextFireAt).toBeGreaterThan(tLater);
   });
 });

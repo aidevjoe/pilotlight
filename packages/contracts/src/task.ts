@@ -2,13 +2,13 @@ import type { DeviceAdapter } from "./device.js";
 import type { TraceLoggerContract } from "./logging.js";
 import type { NotificationEvent } from "./notification.js";
 import type { ScreenReaderContract } from "./screen.js";
-
-export type RunTargetType = "device" | "headless";
+import type { TargetKind } from "./target.js";
 
 export type ClaimState = "claimable" | "running" | "waiting" | "blocked" | "unknown";
 
 export interface PatrolEntryState {
-  deviceId: string;
+  targetKind: TargetKind;
+  targetId: string;
   activityId: string;
   state: ClaimState;
   reason: string;
@@ -42,7 +42,7 @@ export interface SessionContext {
   readonly signal: AbortSignal;
   readonly kv: ScopedKvStore;
   readonly dryRun?: boolean;
-  notify(event: Omit<NotificationEvent, "deviceId" | "runId" | "ts">): Promise<void>;
+  notify(event: Omit<NotificationEvent, "targetKind" | "targetId" | "runId" | "ts">): Promise<void>;
   sleep(ms: number): Promise<void>;
 }
 

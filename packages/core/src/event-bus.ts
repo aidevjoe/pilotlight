@@ -1,16 +1,18 @@
 import type {
   DeviceActionEvent,
+  DeviceSlotStatus,
   HumanInterventionEvent,
   LogEvent,
   NotificationEvent,
+  TargetKind,
 } from "@pilot/contracts";
-import type { DeviceSlotStatus } from "@pilot/device-gateway";
 
-export interface MtkEventMap {
+export interface PilotEventMap {
   log: LogEvent;
   "run:updated": {
     runId: string;
-    deviceId: string;
+    targetKind: TargetKind;
+    targetId: string;
     status: "queued" | "running" | "success" | "failed" | "stopped";
   };
   "device:updated": {
@@ -26,9 +28,9 @@ export interface MtkEventMap {
 type Listener<T> = (payload: T) => void;
 
 export class TypedEventBus {
-  private readonly listeners = new Map<keyof MtkEventMap, Set<Listener<never>>>();
+  private readonly listeners = new Map<keyof PilotEventMap, Set<Listener<never>>>();
 
-  on<K extends keyof MtkEventMap>(event: K, listener: Listener<MtkEventMap[K]>): () => void {
+  on<K extends keyof PilotEventMap>(event: K, listener: Listener<PilotEventMap[K]>): () => void {
     let bucket = this.listeners.get(event);
     if (!bucket) {
       bucket = new Set();
@@ -40,14 +42,14 @@ export class TypedEventBus {
     };
   }
 
-  emit<K extends keyof MtkEventMap>(event: K, payload: MtkEventMap[K]): void {
+  emit<K extends keyof PilotEventMap>(event: K, payload: PilotEventMap[K]): void {
     const bucket = this.listeners.get(event);
     if (!bucket) {
       return;
     }
     for (const listener of bucket) {
       try {
-        (listener as Listener<MtkEventMap[K]>)(payload);
+        (listener as Listener<PilotEventMap[K]>)(payload);
       } catch (error) {
         // 单个订阅者异常不能中断同事件的其他订阅者（日志、通知、SSE 等）。
         console.error(

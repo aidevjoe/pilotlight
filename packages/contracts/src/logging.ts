@@ -1,3 +1,5 @@
+import type { TargetKind } from "./target.js";
+
 export const LOG_LEVELS = [
   "debug",
   "info",
@@ -34,7 +36,8 @@ export interface LogEvent {
   seq?: number;
   ts: number;
   runId?: string;
-  deviceId?: string;
+  targetKind?: TargetKind;
+  targetId?: string;
   level: LogLevel;
   phase: TracePhase;
   line: string;
@@ -67,8 +70,8 @@ export interface ScreenEvidenceSnapshot {
 
 export interface LogQueryFilter {
   runId?: string;
-  deviceId?: string;
-  targetType?: "device" | "headless";
+  targetKind?: TargetKind;
+  targetId?: string;
   levels?: LogLevel[];
   grep?: string;
   sinceSeq?: number;

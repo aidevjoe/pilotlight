@@ -1,5 +1,5 @@
 import {
-  HEADLESS_TARGET_ID,
+  DEFAULT_HEADLESS_POOL_ID,
   type NotificationChannelAdapter,
   type NotificationChannelConfig,
   type NotificationChannelType,
@@ -115,8 +115,9 @@ export class NotificationService implements NotificationServiceContract {
       if (SEVERITY_RANK[event.severity] < SEVERITY_RANK[rule.minSeverity]) {
         continue;
       }
-      const effectiveDeviceId = event.deviceId || HEADLESS_TARGET_ID;
-      if (rule.deviceIds.length > 0 && !rule.deviceIds.includes(effectiveDeviceId)) {
+      const effectiveTargetId =
+        event.targetId || (event.targetKind === "headless" ? DEFAULT_HEADLESS_POOL_ID : "");
+      if (rule.targetIds.length > 0 && !rule.targetIds.includes(effectiveTargetId)) {
         continue;
       }
       if (rule.events.length > 0 && eventKind && !rule.events.includes(eventKind)) {
@@ -128,7 +129,7 @@ export class NotificationService implements NotificationServiceContract {
         continue;
       }
       if (rule.cooldownSeconds > 0) {
-        const key = `${rule.ruleId}:${event.deviceId ?? "*"}:${event.dedupKey ?? event.title}`;
+        const key = `${rule.ruleId}:${event.targetId ?? "*"}:${event.dedupKey ?? event.title}`;
         const lastAt = this.ruleCooldowns.get(key) ?? 0;
         if (nowMs - lastAt < rule.cooldownSeconds * 1000) {
           suppressedByCooldown = true;

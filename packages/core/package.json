@@ -13,8 +13,7 @@
   },
   "dependencies": {
     "@pilot/contracts": "0.3.0",
-    "@pilot/storage": "0.3.0",
-    "@xmldom/xmldom": "^0.9.6"
+    "@pilot/storage": "0.3.0"
   },
   "files": ["dist"],
   "license": "Apache-2.0",

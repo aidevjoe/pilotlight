@@ -1,6 +1,11 @@
 import type { TextNode } from "@pilot/contracts";
 import { nodeCenter } from "./observation.js";
-import { type Rng, randFloat } from "./random.js";
+
+export type HumanLikeRng = () => number;
+
+function randFloat(rng: HumanLikeRng, min: number, max: number): number {
+  return min + rng() * (max - min);
+}
 
 export interface HumanLikeConfig {
   thinkMinMs: number;
@@ -38,12 +43,12 @@ export function isHumanLikeEnvEnabled(): boolean {
 export class HumanLike {
   readonly cfg: HumanLikeConfig;
   readonly enabled: boolean;
-  private readonly rng: Rng;
+  private readonly rng: HumanLikeRng;
 
   constructor(options?: {
     config?: Partial<HumanLikeConfig>;
     enabled?: boolean;
-    rng?: Rng;
+    rng?: HumanLikeRng;
   }) {
     this.cfg = { ...DEFAULT_HUMAN_LIKE_CONFIG, ...options?.config };
     this.enabled = options?.enabled ?? isHumanLikeEnvEnabled();
@@ -109,10 +114,6 @@ export class HumanLike {
 
   /**
    * 生成二阶贝塞尔弧线滑动轨迹点集（含起终点随机抖动与轻微弧线）。
-   *
-   * 轨迹按匀速推进，不使用首尾慢中间快的缓动：
-   * 用抬手瞬间的速度判定 fling，缓动会让末段速度趋近 0，手势被判成拖拽，
-   * 页面滑到一半弹回。匀速保证抬手速度与滑动均速一致，fling 正常触发。
    */
   bezierSwipe(x1: number, y1: number, x2: number, y2: number): Array<readonly [number, number]> {
     if (!this.enabled) {
@@ -140,7 +141,6 @@ export class HumanLike {
     const steps = Math.max(2, this.cfg.steps);
     const points: Array<readonly [number, number]> = [];
     for (let i = 0; i <= steps; i++) {
-      // 匀速推进：末段不能减速，否则 H5 按抬手速度判 fling 时会当成拖拽而弹回。
       const t = i / steps;
       const u = 1 - t;
       const px = u * u * sx + 2 * u * t * ctrlX + t * t * ex;

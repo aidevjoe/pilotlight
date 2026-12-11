@@ -1,11 +1,12 @@
 import type {
   DeviceAdapter,
   DevicePlatform,
+  DeviceSlotStatus,
   OcrBackend,
   ScrcpyClientContract,
 } from "@pilot/contracts";
 
-export type DeviceSlotStatus = "idle" | "busy" | "offline";
+export type { DeviceSlotStatus } from "@pilot/contracts";
 
 export interface DeviceSlot {
   readonly deviceId: string;

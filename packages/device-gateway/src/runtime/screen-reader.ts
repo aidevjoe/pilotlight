@@ -211,7 +211,6 @@ export class ScreenReader implements ScreenReaderContract {
       return full;
     }
 
-    // tree / auto：先取控件树；tree 到此为止，auto 才在节点不足时补 OCR
     const xml = await this.dumpWithTimeout(signal);
     const parsed = parseUiHierarchy(xml, size.width, size.height);
 
@@ -392,7 +391,6 @@ export class ScreenReader implements ScreenReaderContract {
     return {
       ...result,
       nodes: result.nodes.filter((node) => node.score >= minScore),
-      // 无坐标文本与有坐标节点使用同一阈值；没有分数无法判断置信度时保留文本。
       unpositioned: result.unpositioned.filter(
         (line) => line.score === undefined || line.score >= minScore,
       ),

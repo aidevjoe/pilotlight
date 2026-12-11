@@ -1,3 +1,5 @@
+import type { TargetKind } from "./target.js";
+
 export type NotificationChannelType =
   | "bark"
   | "feishu"
@@ -21,7 +23,8 @@ export interface NotificationEvent {
   title: string;
   body: string;
   severity: NotificationSeverity;
-  deviceId?: string;
+  targetKind?: TargetKind;
+  targetId?: string;
   runId?: string;
   dedupKey?: string;
   tags?: string[];
