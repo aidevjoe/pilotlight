@@ -14,6 +14,7 @@ import {
 } from "@pilot/device-gateway";
 import { matchTemplateImage } from "@pilot/script-runner";
 import type { ScriptPermission } from "@pilot/script-sdk";
+import type { ControlPlaneContext } from "../../context.js";
 import {
   applySecurityHeaders,
   assertOptionalBooleanField,
@@ -33,6 +34,63 @@ import {
   ensureConnectedSlot,
   resolveDeviceOcrBackend,
 } from "./helpers.js";
+
+function decodeBase64Image(raw: string): Uint8Array {
+  const cleaned = raw.trim().replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
+  return new Uint8Array(Buffer.from(cleaned, "base64"));
+}
+
+function parseNormalizedRegion(raw: unknown): [number, number, number, number] | undefined {
+  if (!Array.isArray(raw) || raw.length !== 4) return undefined;
+  const nums = raw.map((v) => Math.max(0, Math.min(1, Number(v) || 0)));
+  if ((nums[2] ?? 0) <= (nums[0] ?? 0) || (nums[3] ?? 0) <= (nums[1] ?? 0)) {
+    return undefined;
+  }
+  return [nums[0] ?? 0, nums[1] ?? 0, nums[2] ?? 1, nums[3] ?? 1];
+}
+
+async function resolveImageBytesFromRequest(
+  ctx: ControlPlaneContext,
+  body: { imageBase64?: string; scriptId?: string; assetPath?: string },
+): Promise<Uint8Array | null> {
+  if (typeof body.imageBase64 === "string" && body.imageBase64.trim()) {
+    return decodeBase64Image(body.imageBase64);
+  }
+  if (body.scriptId && body.assetPath) {
+    const scriptId = assertStringField(body.scriptId, "scriptId", 128).trim();
+    const assetPath = assertStringField(body.assetPath, "assetPath", 200)
+      .trim()
+      .replace(/\\/g, "/");
+    if (
+      assetPath.startsWith("/") ||
+      assetPath.split("/").some((p) => !p || p === "." || p === "..")
+    ) {
+      throw new ValidationError(`Invalid asset path: ${assetPath}`);
+    }
+    const activeVer = ctx.scriptVersionRepo.getActive(scriptId);
+    if (!activeVer) {
+      throw new ValidationError(`Script ${scriptId} has no active version`);
+    }
+    let installDir = activeVer.installDir;
+    try {
+      const onDisk = await ctx.scriptInstaller.getVersion(scriptId, activeVer.version);
+      if (onDisk?.installDir) installDir = onDisk.installDir;
+    } catch {
+      // ignore
+    }
+    const rootReal = await fs.realpath(installDir);
+    const candidate = path.resolve(rootReal, assetPath);
+    if (candidate !== rootReal && !candidate.startsWith(`${rootReal}${path.sep}`)) {
+      throw new ValidationError(`Asset path escapes script directory: ${assetPath}`);
+    }
+    const realTarget = await fs.realpath(candidate);
+    if (realTarget !== rootReal && !realTarget.startsWith(`${rootReal}${path.sep}`)) {
+      throw new ValidationError(`Asset symlink escapes script directory: ${assetPath}`);
+    }
+    return new Uint8Array(await fs.readFile(realTarget));
+  }
+  return null;
+}
 
 export const devicesToolsRouter = new Router()
   // ---------- 设备 OCR 诊断与恢复 ----------
@@ -86,72 +144,23 @@ export const devicesToolsRouter = new Router()
       latencyMs: Math.max(1, Date.now() - started),
     });
   })
-  // ---------- 页面检查器（UI 树 + OCR + ONNX 视觉）----------
+  // ---------- 页面检查器（UI 树 + OCR）----------
   .post("/api/devices/:id/inspect", async ({ req, res, ctx, params }) => {
     const deviceId = params.id ?? "";
     const started = Date.now();
     const body = await readJsonBody<{
       source?: "auto" | "tree" | "ocr" | "full";
       includeScreenshot?: boolean;
-      includeVision?: boolean;
     }>(req).catch(() => ({
       source: undefined,
       includeScreenshot: undefined,
-      includeVision: undefined,
     }));
     const source = (body.source ?? "auto") as string;
     if (source !== "auto" && source !== "tree" && source !== "ocr" && source !== "full") {
       throw new ValidationError(`Unsupported inspect source: ${source}`);
     }
     const includeScreenshot = Boolean(body.includeScreenshot);
-    const includeVision = Boolean(body.includeVision);
     const { rec, slot } = await ensureConnectedSlot(ctx, deviceId);
-
-    const runVisionDetect = async (
-      shot: Uint8Array | undefined,
-      logicalW: number,
-      logicalH: number,
-    ): Promise<{
-      visionAvailable: boolean;
-      visionLatencyMs?: number;
-      visionIcons: Array<{
-        label: string;
-        bounds: [number, number, number, number];
-        center: { x: number; y: number };
-        score: number;
-      }>;
-    }> => {
-      if (!includeVision || !ctx.iconDetector || !shot) {
-        return { visionAvailable: false, visionIcons: [] };
-      }
-      const hasModel = Boolean(
-        ctx.visionModelManager.resolveModelPath("ui-icons.onnx") ??
-          ctx.visionModelManager.resolveModelPath("omniparser-icon-detect.onnx"),
-      );
-      if (!hasModel) {
-        return { visionAvailable: false, visionIcons: [] };
-      }
-      const vStart = Date.now();
-      try {
-        const hits = await ctx.iconDetector.detectIcons(shot, undefined, {
-          threshold: 0.35,
-          maxResults: 30,
-          logicalSize: { width: logicalW, height: logicalH },
-        });
-        return {
-          visionAvailable: true,
-          visionLatencyMs: Math.max(1, Date.now() - vStart),
-          visionIcons: hits.map((h) => ({
-            label: h.label,
-            bounds: [h.bounds[0], h.bounds[1], h.bounds[2], h.bounds[3]],
-            center: h.center,
-            score: h.score,
-          })),
-        };
-      } catch {
-        return { visionAvailable: false, visionIcons: [] };
-      }
-    };
 
     if (source === "tree") {
       const size = await slot.adapter.getDisplaySize();
@@ -159,9 +168,7 @@ export const devicesToolsRouter = new Router()
       const parsed = parseUiHierarchy(xml, size.width, size.height);
       const packageName = parsed.packageName || (await slot.adapter.currentApp().catch(() => ""));
       const nodes = parsed.nodes.map(toScreenNode);
-      const image =
-        includeScreenshot || includeVision ? await slot.adapter.screenshot() : undefined;
-      const vision = await runVisionDetect(image, size.width, size.height);
+      const image = includeScreenshot ? await slot.adapter.screenshot() : undefined;
       sendJson(res, 200, {
         ok: true,
         deviceId,
@@ -176,7 +183,6 @@ export const devicesToolsRouter = new Router()
         latencyMs: Math.max(1, Date.now() - started),
         nodeCount: nodes.length,
         nodes,
-        ...(includeVision ? vision : {}),
         ...(includeScreenshot && image
           ? {
               screenshotMime: image[0] === 0xff && image[1] === 0xd8 ? "image/jpeg" : "image/png",
@@ -191,11 +197,7 @@ export const devicesToolsRouter = new Router()
     const reader = new ScreenReader(slot.adapter, ocrBackend);
     const obs = await reader.read({ source });
     const nodes = obs.nodes.map(toScreenNode);
-    const image =
-      includeScreenshot || includeVision
-        ? (obs.image ?? (await slot.adapter.screenshot()))
-        : undefined;
-    const vision = await runVisionDetect(image, obs.width, obs.height);
+    const image = includeScreenshot ? (obs.image ?? (await slot.adapter.screenshot())) : undefined;
     sendJson(res, 200, {
       ok: true,
       deviceId,
@@ -213,7 +215,6 @@ export const devicesToolsRouter = new Router()
       engine: obs.ocrEngine,
       unpositionedText: obs.unpositionedText ?? [],
       warnings: obs.ocrWarnings ?? [],
-      ...(includeVision ? vision : {}),
       ...(includeScreenshot && image
         ? {
             screenshotMime: image[0] === 0xff && image[1] === 0xd8 ? "image/jpeg" : "image/png",
@@ -335,43 +336,7 @@ export const devicesToolsRouter = new Router()
       grayscale?: boolean;
     }>(req, 8 * 1024 * 1024);
 
-    let tplBytes: Uint8Array | null = null;
-    if (typeof body.imageBase64 === "string" && body.imageBase64.trim()) {
-      const cleaned = body.imageBase64.trim().replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
-      tplBytes = new Uint8Array(Buffer.from(cleaned, "base64"));
-    } else if (body.scriptId && body.assetPath) {
-      const scriptId = assertStringField(body.scriptId, "scriptId", 128).trim();
-      const assetPath = assertStringField(body.assetPath, "assetPath", 200)
-        .trim()
-        .replace(/\\/g, "/");
-      if (
-        assetPath.startsWith("/") ||
-        assetPath.split("/").some((p) => !p || p === "." || p === "..")
-      ) {
-        throw new ValidationError(`Invalid asset path: ${assetPath}`);
-      }
-      const activeVer = ctx.scriptVersionRepo.getActive(scriptId);
-      if (!activeVer) {
-        throw new ValidationError(`Script ${scriptId} has no active version`);
-      }
-      let installDir = activeVer.installDir;
-      try {
-        const onDisk = await ctx.scriptInstaller.getVersion(scriptId, activeVer.version);
-        if (onDisk?.installDir) installDir = onDisk.installDir;
-      } catch {
-        // ignore
-      }
-      const rootReal = await fs.realpath(installDir);
-      const candidate = path.resolve(rootReal, assetPath);
-      if (candidate !== rootReal && !candidate.startsWith(`${rootReal}${path.sep}`)) {
-        throw new ValidationError(`Asset path escapes script directory: ${assetPath}`);
-      }
-      const realTarget = await fs.realpath(candidate);
-      if (realTarget !== rootReal && !realTarget.startsWith(`${rootReal}${path.sep}`)) {
-        throw new ValidationError(`Asset symlink escapes script directory: ${assetPath}`);
-      }
-      tplBytes = new Uint8Array(await fs.readFile(realTarget));
-    }
+    const tplBytes = await resolveImageBytesFromRequest(ctx, body);
     if (!tplBytes || tplBytes.byteLength < 16) {
       throw new ValidationError(
         "Missing valid template image data (imageBase64 or scriptId + assetPath)",
@@ -390,13 +355,7 @@ export const devicesToolsRouter = new Router()
       : 0.85;
     const mode =
       body.mode === "pixel" || body.mode === "edge" || body.mode === "mask" ? body.mode : "auto";
-    let region: [number, number, number, number] | undefined;
-    if (Array.isArray(body.region) && body.region.length === 4) {
-      const nums = body.region.map((v) => Math.max(0, Math.min(1, Number(v) || 0)));
-      if ((nums[2] ?? 0) > (nums[0] ?? 0) && (nums[3] ?? 0) > (nums[1] ?? 0)) {
-        region = [nums[0] ?? 0, nums[1] ?? 0, nums[2] ?? 1, nums[3] ?? 1];
-      }
-    }
+    const region = parseNormalizedRegion(body.region);
     const hits = await matchTemplateImage(shotBytes, tplBytes, {
       threshold,
       mode,

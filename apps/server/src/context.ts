@@ -11,12 +11,7 @@ import {
   SwiptClient,
 } from "@pilot/device-gateway";
 import { MarketClient } from "@pilot/script-market";
-import {
-  L2SubprocessDriver,
-  OnnxIconDetector,
-  ScriptInstaller,
-  VisionModelManager,
-} from "@pilot/script-runner";
+import { L2SubprocessDriver, ScriptInstaller } from "@pilot/script-runner";
 import {
   AdminAuthRepository,
   AuthTokenRepository,
@@ -43,6 +38,12 @@ import { type PolicyTaskTime, ScrcpyPolicyController } from "./realtime/scrcpy-p
 import { SseEventHub } from "./realtime/sse-hub.js";
 import { type ScrcpyClientFactory, ScrcpyStreamHub } from "./realtime/ws-scrcpy.js";
 
+export type PilotRuntimeMode = "full" | "headless";
+
+export function resolveRuntimeMode(raw?: string): PilotRuntimeMode {
+  return raw?.trim().toLowerCase() === "headless" ? "headless" : "full";
+}
+
 export type DeviceConnectionStatus = "unknown" | "online" | "error";
 
 export interface DeviceConnectionState {
@@ -59,6 +60,7 @@ const DEVICE_BACKOFF_STEPS_MS = [60_000, 120_000, 300_000, 900_000] as const;
 export interface ControlPlaneContext {
   db: SqliteDatabase;
   runtimeDir: string;
+  mode: PilotRuntimeMode;
   deviceRepo: DeviceRepository;
   leaseRepo: LeaseRepository;
   configRepo: ConfigRepository;
@@ -80,8 +82,6 @@ export interface ControlPlaneContext {
   notificationService: NotificationService;
   scriptInstaller: ScriptInstaller;
   scriptDriver: L2SubprocessDriver;
-  visionModelManager: VisionModelManager;
-  iconDetector: OnnxIconDetector;
   marketClient: MarketClient;
   gateway: DeviceGateway;
   platformAdapter: PlatformAdapter;
@@ -113,12 +113,14 @@ export function createControlPlaneContext(options: {
   platformAdapter: PlatformAdapter;
   assetsDir: string;
   runtimeDir?: string;
+  mode?: PilotRuntimeMode;
   webDistDir?: string;
   scrcpyClientFactory?: ScrcpyClientFactory;
   sessionFactory?: SessionFactory;
   authPolicy?: { required?: boolean; disabled?: boolean };
 }): ControlPlaneContext {
   const { db, platformAdapter, assetsDir, webDistDir } = options;
+  const mode: PilotRuntimeMode = options.mode ?? "full";
   const runtimeDir =
     options.runtimeDir ??
     (db.path === ":memory:"
@@ -161,13 +163,6 @@ export function createControlPlaneContext(options: {
   const scriptDriver = new L2SubprocessDriver({
     defaultTimeoutMs: 30_000,
     defaultMemoryLimitMb: 128,
-  });
-  const visionModelManager = new VisionModelManager({
-    runtimeModelsDir: path.join(runtimeDir, "models"),
-    assetsModelsDir: path.join(assetsDir, "models"),
-  });
-  const iconDetector = new OnnxIconDetector({
-    modelManager: visionModelManager,
   });
   const marketClient = new MarketClient({
     allowPrivateNetworks: process.env.PILOT_MARKET_ALLOW_PRIVATE_NETWORKS === "1",
@@ -401,6 +396,9 @@ export function createControlPlaneContext(options: {
     if (!controller) {
       const cfg = configRepo.getConfig();
       const isPolicySupported = () => {
+        if (mode === "headless") {
+          return false;
+        }
         const rec = deviceRepo.getById(deviceId);
         return rec ? rec.enabled && rec.platform === "android" : true;
       };
@@ -449,6 +447,9 @@ export function createControlPlaneContext(options: {
   }
 
   function startAllPolicies(): void {
+    if (mode === "headless") {
+      return;
+    }
     for (const dev of deviceRepo.list()) {
       if (dev.enabled && dev.platform === "android") {
         getPolicy(dev.deviceId).evaluate();
@@ -493,16 +494,19 @@ export function createControlPlaneContext(options: {
     envRepo,
     scriptInstaller,
     scriptDriver,
-    iconDetector,
     notificationRepo,
     gateway,
     platformAdapter,
     ocrManager,
     eventBus,
+    mode,
     sessionFactory: options.sessionFactory,
     isDeviceCasting,
     textInput,
     onDeviceStateChange: (deviceId) => {
+      if (mode === "headless") {
+        return;
+      }
       const rec = deviceRepo.getById(deviceId);
       if (policies.has(deviceId) || (rec?.enabled && rec.platform === "android")) {
         getPolicy(deviceId).evaluate();
@@ -525,6 +529,7 @@ export function createControlPlaneContext(options: {
     configRepo,
     adminAuthRepo,
     runManager,
+    mode,
     getDeviceConnectionState,
     probeDeviceReachable,
   });
@@ -532,6 +537,7 @@ export function createControlPlaneContext(options: {
   return {
     db,
     runtimeDir,
+    mode,
     deviceRepo,
     leaseRepo,
     configRepo,
@@ -553,8 +559,6 @@ export function createControlPlaneContext(options: {
     notificationService,
     scriptInstaller,
     scriptDriver,
-    visionModelManager,
-    iconDetector,
     marketClient,
     gateway,
     platformAdapter,

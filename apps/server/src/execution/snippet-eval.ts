@@ -272,7 +272,6 @@ export async function executeSnippetEval(
         maxTimeoutMs: gatewayLimits.httpMaxTimeoutMs,
       },
       scriptDir: evalDir,
-      iconDetector: opts.iconDetector,
     });
 
     const res = await opts.scriptDriver.run({

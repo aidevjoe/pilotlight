@@ -10,7 +10,7 @@ import type {
 } from "@pilot/contracts";
 import type { AutomationSession, RunControl, TypedEventBus } from "@pilot/core";
 import type { DeviceGateway, OcrServiceManager } from "@pilot/device-gateway";
-import type { L2SubprocessDriver, OnnxIconDetector, ScriptInstaller } from "@pilot/script-runner";
+import type { L2SubprocessDriver, ScriptInstaller } from "@pilot/script-runner";
 import type {
   ConfigRepository,
   DeviceRepository,
@@ -146,12 +146,12 @@ export interface RunManagerOptions {
   envRepo?: EnvRepository;
   scriptInstaller?: ScriptInstaller;
   scriptDriver?: L2SubprocessDriver;
-  iconDetector?: OnnxIconDetector;
   notificationRepo: NotificationRepository;
   gateway: DeviceGateway;
   platformAdapter: PlatformAdapter;
   ocrManager?: OcrServiceManager;
   eventBus: TypedEventBus;
+  mode?: "full" | "headless";
   sessionFactory?: SessionFactory;
   isDeviceCasting?: (deviceId: string) => boolean;
   /**

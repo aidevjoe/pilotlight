@@ -34,6 +34,7 @@ export interface SchedulerDaemonOptions {
   configRepo: ConfigRepository;
   adminAuthRepo?: AdminAuthRepository;
   runManager: RunManager;
+  mode?: "full" | "headless";
   getDeviceConnectionState?: (deviceId: string) => SchedulerDeviceConnectionState | undefined;
   probeDeviceReachable?: (deviceId: string) => Promise<{ ok: boolean; error?: string }>;
   /** 保留的 run 条数上限（含 run_events 级联删除），默认 300。 */
@@ -271,7 +272,10 @@ export class SchedulerDaemon {
         }
       }
 
-      if (windows.some((w) => (w.targetType ?? "device") === "device")) {
+      if (
+        this.opts.mode !== "headless" &&
+        windows.some((w) => (w.targetType ?? "device") === "device")
+      ) {
         const devices = this.opts.deviceRepo.list().filter((d) => d.enabled);
         const allDeviceIds = devices.map((d) => d.deviceId);
 
@@ -325,29 +329,31 @@ export class SchedulerDaemon {
         }
       }
 
-      const devices = this.opts.deviceRepo.list().filter((d) => d.enabled);
-      for (const dev of devices) {
-        try {
-          if (this.opts.leaseRepo.getOwner(dev.deviceId)) {
-            continue;
+      if (this.opts.mode !== "headless") {
+        const devices = this.opts.deviceRepo.list().filter((d) => d.enabled);
+        for (const dev of devices) {
+          try {
+            if (this.opts.leaseRepo.getOwner(dev.deviceId)) {
+              continue;
+            }
+            const dueIds = this.opts.runManager.listDuePatrolTargetsForDevice(dev.deviceId, nowMs);
+            if (dueIds.length === 0) {
+              continue;
+            }
+            if (!(await this.ensureDeviceReadyForBackgroundTask(dev.deviceId, nowMs))) {
+              continue;
+            }
+            await this.opts.runManager.startPatrolRun({
+              deviceId: dev.deviceId,
+              activityIds: dueIds,
+              busyPolicy: "reject",
+            });
+            triggered += 1;
+          } catch (error) {
+            console.error(
+              `[patrol-daemon] Patrol poll failed for device ${dev.deviceId}: ${error instanceof Error ? error.message : String(error)}`,
+            );
           }
-          const dueIds = this.opts.runManager.listDuePatrolTargetsForDevice(dev.deviceId, nowMs);
-          if (dueIds.length === 0) {
-            continue;
-          }
-          if (!(await this.ensureDeviceReadyForBackgroundTask(dev.deviceId, nowMs))) {
-            continue;
-          }
-          await this.opts.runManager.startPatrolRun({
-            deviceId: dev.deviceId,
-            activityIds: dueIds,
-            busyPolicy: "reject",
-          });
-          triggered += 1;
-        } catch (error) {
-          console.error(
-            `[patrol-daemon] Patrol poll failed for device ${dev.deviceId}: ${error instanceof Error ? error.message : String(error)}`,
-          );
         }
       }
     } finally {

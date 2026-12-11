@@ -260,7 +260,7 @@ export const devicesCrudRouter = new Router()
       hardwareSerial: assertOptionalStringField(body.hardwareSerial, "hardwareSerial", 128),
       enabled: assertOptionalBooleanField(body.enabled, "enabled") ?? true,
     });
-    if (saved.enabled && saved.platform === "android") {
+    if (ctx.mode !== "headless" && saved.enabled && saved.platform === "android") {
       ctx.getPolicy(saved.deviceId).evaluate();
     } else {
       ctx.disposePolicy(saved.deviceId);
@@ -402,7 +402,7 @@ export const devicesCrudRouter = new Router()
     if (!saved.enabled) {
       ctx.runManager.clearDeviceQueue(deviceId, "Device disabled; queued runs cancelled");
     }
-    if (saved.enabled && saved.platform === "android") {
+    if (ctx.mode !== "headless" && saved.enabled && saved.platform === "android") {
       ctx.getPolicy(saved.deviceId).evaluate();
     } else {
       ctx.disposePolicy(saved.deviceId);

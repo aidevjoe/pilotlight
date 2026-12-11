@@ -14,7 +14,6 @@ import { routeOcrRequests } from "./routes/ocr.js";
 import { routeRunRequests } from "./routes/runs.js";
 import { routeScheduleRequests } from "./routes/schedules.js";
 import { routeSystemRequests } from "./routes/system.js";
-import { routeVisionRequests } from "./routes/vision.js";
 import { routePublicWebhookTrigger, routeWebhookManagementRequests } from "./routes/webhooks.js";
 import { routeScriptPlatformRequests } from "./scripts/routes.js";
 
@@ -66,7 +65,6 @@ export async function routeHttpRequest(
     routeScriptPlatformRequests,
     routeMarketRequests,
     routeSystemRequests,
-    routeVisionRequests,
     routeOcrRequests,
     routeDeviceRequests,
     routeScheduleRequests,

@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { verifyAssets } from "@pilot/device-gateway";
 import type { DeepPartialAppConfig } from "@pilot/storage";
 import { toConfigView } from "../config-view.js";
-import type { ControlPlaneContext } from "../context.js";
+import type { ControlPlaneContext, PilotRuntimeMode } from "../context.js";
 import { readJsonBody, sendJson } from "../http-utils.js";
 import { checkForUpdates, readCurrentAppVersion } from "../update-checker.js";
 
@@ -15,15 +15,39 @@ const assetVerifyCache = new Map<
 async function getCachedAssetReport(
   assetsDir: string,
   force = false,
+  mode: PilotRuntimeMode = "full",
 ): Promise<Awaited<ReturnType<typeof verifyAssets>>> {
+  const cacheKey = `${mode}:${assetsDir}`;
   const now = Date.now();
-  const hit = assetVerifyCache.get(assetsDir);
+  const hit = assetVerifyCache.get(cacheKey);
   if (!force && hit && hit.expiresAt > now) {
     return hit.report;
   }
-  const report = await verifyAssets(assetsDir);
-  assetVerifyCache.set(assetsDir, { expiresAt: now + ASSET_VERIFY_CACHE_TTL_MS, report });
-  return report;
+  try {
+    const report = await verifyAssets(assetsDir);
+    assetVerifyCache.set(cacheKey, { expiresAt: now + ASSET_VERIFY_CACHE_TTL_MS, report });
+    return report;
+  } catch (error) {
+    // Headless 镜像或极简部署允许完全不携带 Android 设备资产目录与 manifest.json，
+    // 此时应静默返回空列表而非让 /api/status 或 /api/assets 报 500。
+    if (mode === "headless") {
+      const report: Awaited<ReturnType<typeof verifyAssets>> = {
+        assetsDir,
+        allValid: true,
+        items: [],
+      };
+      assetVerifyCache.set(cacheKey, { expiresAt: now + ASSET_VERIFY_CACHE_TTL_MS, report });
+      return report;
+    }
+    throw error;
+  }
+}
+
+function areDeviceAssetsRequired(ctx: ControlPlaneContext): boolean {
+  if (ctx.mode === "headless") {
+    return false;
+  }
+  return ctx.deviceRepo.list().some((d) => d.platform === "android");
 }
 
 export async function routeSystemRequests(
@@ -41,7 +65,8 @@ export async function routeSystemRequests(
   }
 
   if (method === "GET" && pathname === "/api/status") {
-    const assets = await getCachedAssetReport(ctx.assetsDir);
+    const assets = await getCachedAssetReport(ctx.assetsDir, false, ctx.mode);
+    const assetsRequired = areDeviceAssetsRequired(ctx);
     const activeRuns = ctx.runManager.listActiveRuns();
     const queuedRuns = ctx.runManager.listQueuedRuns();
     const activeInterventions = ctx.runManager.listActiveInterventions();
@@ -50,6 +75,7 @@ export async function routeSystemRequests(
     const expiredEnvCount = allEnvVars.filter((v) => v.status !== "active").length;
     sendJson(res, 200, {
       version: readCurrentAppVersion(),
+      mode: ctx.mode,
       node: process.version,
       dbPath: ctx.db.path,
       sseSubscribers: ctx.sseHub.subscriberCount,
@@ -82,14 +108,19 @@ export async function routeSystemRequests(
       assets: {
         dir: assets.assetsDir,
         allValid: assets.allValid,
+        required: assetsRequired,
       },
     });
     return true;
   }
 
   if (method === "GET" && pathname === "/api/assets") {
-    const report = await getCachedAssetReport(ctx.assetsDir, true);
-    sendJson(res, 200, report);
+    const report = await getCachedAssetReport(ctx.assetsDir, true, ctx.mode);
+    sendJson(res, 200, {
+      ...report,
+      mode: ctx.mode,
+      required: areDeviceAssetsRequired(ctx),
+    });
     return true;
   }
 

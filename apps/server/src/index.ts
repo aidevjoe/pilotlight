@@ -10,7 +10,12 @@ import {
   ZipSecurityError,
 } from "@pilot/script-runner";
 import { SqliteDatabase } from "@pilot/storage";
-import { type ControlPlaneContext, createControlPlaneContext } from "./context.js";
+import {
+  type ControlPlaneContext,
+  type PilotRuntimeMode,
+  createControlPlaneContext,
+  resolveRuntimeMode,
+} from "./context.js";
 import type { SessionFactory } from "./execution/run-manager.js";
 import { PayloadTooLargeError, resolveWebDistDir, sendJson } from "./http-utils.js";
 import type { ScrcpyClientFactory } from "./realtime/ws-scrcpy.js";
@@ -33,6 +38,7 @@ export interface ControlPlaneOptions {
   webDistDir?: string;
   host?: string;
   port?: number;
+  mode?: PilotRuntimeMode;
   platformAdapter?: PlatformAdapter;
   scrcpyClientFactory?: ScrcpyClientFactory;
   sessionFactory?: SessionFactory;
@@ -114,6 +120,7 @@ export async function startControlPlane(
   const webDistDir = resolveWebDistDir(options.webDistDir);
   const host = options.host ?? (process.env.PILOT_HOST?.trim() || "127.0.0.1");
   const port = options.port ?? Number(process.env.PILOT_PORT ?? 8765);
+  const mode = options.mode ?? resolveRuntimeMode(process.env.PILOT_MODE);
 
   const db = new SqliteDatabase(dbPath);
 
@@ -130,6 +137,7 @@ export async function startControlPlane(
   const context = createControlPlaneContext({
     db,
     runtimeDir,
+    mode,
     platformAdapter: options.platformAdapter ?? new CompositePlatformAdapter(),
     assetsDir,
     webDistDir,
@@ -200,6 +208,13 @@ export async function startControlPlane(
         socket.destroy();
         return;
       }
+      if (context.mode === "headless") {
+        if (socket.writable) {
+          socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
+        }
+        socket.destroy();
+        return;
+      }
       if (!context.scrcpyHub.handleUpgrade(req, socket, head)) {
         socket.destroy();
       }
@@ -227,7 +242,9 @@ export async function startControlPlane(
 
   if (options.enableBackgroundSchedulers !== false) {
     context.schedulerDaemon.start();
-    context.startAllPolicies();
+    if (context.mode !== "headless") {
+      context.startAllPolicies();
+    }
   }
 
   return {
@@ -275,14 +292,28 @@ export function formatStartupSummary(
   port: number,
   webDistDir?: string | null,
   lanIps: string[] = listLanIpv4Addresses(),
+  mode: PilotRuntimeMode = "full",
 ): string[] {
   const webSuffix = webDistDir ? ` (WebUI=${webDistDir})` : "";
+  const modeSuffix = mode === "headless" ? " [mode=headless]" : "";
   const isWildcard = host === "0.0.0.0" || host === "::";
   if (!isWildcard) {
-    return [`[pilotlight] Control plane listening on http://${host}:${port}${webSuffix}`];
+    return [
+      `[pilotlight] Control plane listening on http://${host}:${port}${webSuffix}${modeSuffix}`,
+    ];
+  }
+  if (mode === "headless") {
+    const lines = [
+      `[pilotlight] Control plane listening (bound ${host}:${port})${webSuffix}${modeSuffix}`,
+      `[pilotlight] Local access: http://127.0.0.1:${port}`,
+    ];
+    for (const ip of lanIps) {
+      lines.push(`[pilotlight] LAN access: http://${ip}:${port}`);
+    }
+    return lines;
   }
   const lines = [
-    `[pilotlight] Control plane listening (bound ${host}:${port})${webSuffix}`,
+    `[pilotlight] Control plane listening (bound ${host}:${port})${webSuffix}${modeSuffix}`,
     `[pilotlight] Local access (recommended, WebCodecs supported): http://127.0.0.1:${port}`,
   ];
   for (const ip of lanIps) {
@@ -338,6 +369,8 @@ if (isEntrypoint) {
     instance.address.host,
     instance.address.port,
     instance.context.webDistDir,
+    undefined,
+    instance.context.mode,
   )) {
     console.log(line);
   }

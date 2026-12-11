@@ -426,7 +426,6 @@ export class ScriptExecutor {
           maxTimeoutMs: gatewayLimits.httpMaxTimeoutMs,
         },
         scriptDir,
-        iconDetector: this.opts.iconDetector,
       });
 
       const savedParams = this.opts.scriptMetaRepo?.getSavedParams(
@@ -548,6 +547,9 @@ export class ScriptExecutor {
     preferredDeviceId?: string,
     requiredPlatforms?: readonly ScriptPlatform[],
   ): string | undefined {
+    if (this.opts.mode === "headless") {
+      return undefined;
+    }
     const devicePlatforms = requiredPlatforms?.filter((p) => p !== "headless");
     const matchesPlatform = (rec: DeviceRecord): boolean =>
       !devicePlatforms || devicePlatforms.length === 0 || devicePlatforms.includes(rec.platform);

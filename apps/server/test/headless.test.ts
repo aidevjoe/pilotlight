@@ -19,6 +19,7 @@ import {
 } from "@pilot/storage";
 import { describe, expect, it } from "vitest";
 import { RunManager } from "../src/execution/run-manager.js";
+import { formatStartupSummary, resolveRuntimeMode, startControlPlane } from "../src/index.js";
 import { SseEventHub } from "../src/realtime/sse-hub.js";
 
 function buildHeadlessHarness(
@@ -454,6 +455,204 @@ describe("@pilot/server headless execution", () => {
       expect(record?.status).toBe("failed");
     } finally {
       h.cleanup();
+    }
+  });
+
+  it("supports PILOT_MODE=headless without assets/manifest.json and skips device scheduling", async () => {
+    expect(resolveRuntimeMode("headless")).toBe("headless");
+    expect(resolveRuntimeMode(" HEADLESS ")).toBe("headless");
+    expect(resolveRuntimeMode("full")).toBe("full");
+    expect(resolveRuntimeMode(undefined)).toBe("full");
+    expect(formatStartupSummary("127.0.0.1", 8765, "/tmp/dist", [], "headless")).toEqual([
+      "[pilotlight] Control plane listening on http://127.0.0.1:8765 (WebUI=/tmp/dist) [mode=headless]",
+    ]);
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pilot-headless-mode-"));
+    const emptyAssetsDir = path.join(tmpDir, "empty-assets");
+    fs.mkdirSync(emptyAssetsDir, { recursive: true });
+    const runtimeDir = path.join(tmpDir, "runtime");
+    fs.mkdirSync(runtimeDir, { recursive: true });
+
+    const cp = await startControlPlane({
+      runtimeDir,
+      assetsDir: emptyAssetsDir,
+      host: "127.0.0.1",
+      port: 0,
+      mode: "headless",
+      disableAuth: true,
+      enableBackgroundSchedulers: false,
+    });
+    try {
+      const baseUrl = `http://127.0.0.1:${cp.address.port}`;
+      const statusRes = await fetch(`${baseUrl}/api/status`);
+      expect(statusRes.status).toBe(200);
+      const statusBody = (await statusRes.json()) as {
+        mode: string;
+        assets: { dir: string; allValid: boolean; required: boolean };
+      };
+      expect(statusBody.mode).toBe("headless");
+      expect(statusBody.assets).toEqual({
+        dir: emptyAssetsDir,
+        allValid: true,
+        required: false,
+      });
+
+      const assetsRes = await fetch(`${baseUrl}/api/assets`);
+      expect(assetsRes.status).toBe(200);
+      const assetsBody = (await assetsRes.json()) as {
+        mode: string;
+        required: boolean;
+        allValid: boolean;
+        items: unknown[];
+      };
+      expect(assetsBody.mode).toBe("headless");
+      expect(assetsBody.required).toBe(false);
+      expect(assetsBody.allValid).toBe(true);
+      expect(assetsBody.items).toEqual([]);
+
+      // Even if a device and an enabled device schedule exist in DB, headless mode skips polling devices
+      cp.context.deviceRepo.upsert({
+        deviceId: "android:dummy",
+        platform: "android",
+        name: "Dummy Android",
+        transportAddr: "192.168.1.100:5555",
+        enabled: true,
+      });
+      cp.context.scheduleRepo.upsertWindow({
+        id: "dev-win-1",
+        label: "Device Window",
+        targetType: "device",
+        enabled: true,
+        scheduleType: "interval",
+        intervalMinutes: 1,
+        steps: ["script:nonexistent"],
+        taskKinds: [],
+      });
+      const triggered = await cp.context.schedulerDaemon.tickSchedules(Date.now());
+      expect(triggered).toBe(0);
+
+      // Headless wildcard startup summary omits Android WebCodecs / screenshot polling hints
+      expect(formatStartupSummary("::", 8765, "/tmp/dist", ["lan.local"], "headless")).toEqual([
+        "[pilotlight] Control plane listening (bound :::8765) (WebUI=/tmp/dist) [mode=headless]",
+        "[pilotlight] Local access: http://127.0.0.1:8765",
+        "[pilotlight] LAN access: http://lan.local:8765",
+      ]);
+
+      // Headless mode never activates Scrcpy policies even when devices exist in DB
+      await cp.context.getPolicy("android:dummy").evaluate();
+      expect(cp.context.scrcpyHub.listRunningDeviceIds()).toEqual([]);
+
+      // Headless mode rejects WebSocket upgrades cleanly with 404
+      let upgradeResponse = "";
+      const fakeSocket = {
+        writable: true,
+        destroyed: false,
+        on: () => {},
+        write: (chunk: string) => {
+          upgradeResponse += chunk;
+          return true;
+        },
+        destroy: () => {
+          fakeSocket.destroyed = true;
+        },
+      };
+      cp.server.emit(
+        "upgrade",
+        { url: "/ws/scrcpy/android:dummy", headers: {} } as never,
+        fakeSocket as never,
+        Buffer.alloc(0),
+      );
+      expect(upgradeResponse).toContain("404 Not Found");
+      expect(fakeSocket.destroyed).toBe(true);
+
+      // Headless mode skips physical device recovery even when a blocked script requests recovery and a device exists
+      const recZip = createZipBuffer([
+        {
+          name: "manifest.json",
+          content: JSON.stringify({
+            id: "android.rec",
+            name: "Android Recovery",
+            version: "1.0.0",
+            entry: "index.ts",
+            platforms: ["android"],
+            permissions: [],
+          }),
+        },
+        { name: "index.ts", content: "export default { run() { return { ok: true }; } };" },
+      ]);
+      const recInstalled = await cp.context.scriptInstaller.installZip(recZip, { activate: true });
+      cp.context.scriptRepo.upsert({
+        scriptId: recInstalled.id,
+        name: recInstalled.manifest.name,
+        version: recInstalled.version,
+        runtime: "L2-subprocess",
+        sourceCode: "",
+        manifest: recInstalled.manifest,
+        enabled: true,
+      });
+      cp.context.scriptVersionRepo.upsertVersion({
+        scriptId: recInstalled.id,
+        version: recInstalled.version,
+        manifest: recInstalled.manifest as unknown as Record<string, unknown>,
+        installDir: recInstalled.installDir,
+        bundlePath: recInstalled.bundlePath,
+        packageSha256: recInstalled.packageSha256,
+        bundleSha256: recInstalled.bundleSha256,
+        isActive: true,
+        installedAt: recInstalled.installedAt,
+      });
+
+      const blockedZip = createZipBuffer([
+        {
+          name: "manifest.json",
+          content: JSON.stringify({
+            id: "hl.blocked.rec",
+            name: "Headless Blocked Recovery",
+            version: "1.0.0",
+            entry: "index.ts",
+            platforms: ["headless"],
+            permissions: [],
+          }),
+        },
+        {
+          name: "index.ts",
+          content: `export default { run() { return { status: "blocked", reason: "session expired", recovery: { scriptId: "android.rec" } }; } };`,
+        },
+      ]);
+      const blockedInstalled = await cp.context.scriptInstaller.installZip(blockedZip, {
+        activate: true,
+      });
+      cp.context.scriptRepo.upsert({
+        scriptId: blockedInstalled.id,
+        name: blockedInstalled.manifest.name,
+        version: blockedInstalled.version,
+        runtime: "L2-subprocess",
+        sourceCode: "",
+        manifest: blockedInstalled.manifest,
+        enabled: true,
+      });
+      cp.context.scriptVersionRepo.upsertVersion({
+        scriptId: blockedInstalled.id,
+        version: blockedInstalled.version,
+        manifest: blockedInstalled.manifest as unknown as Record<string, unknown>,
+        installDir: blockedInstalled.installDir,
+        bundlePath: blockedInstalled.bundlePath,
+        packageSha256: blockedInstalled.packageSha256,
+        bundleSha256: blockedInstalled.bundleSha256,
+        isActive: true,
+        installedAt: blockedInstalled.installedAt,
+      });
+
+      const blockedRun = await cp.context.runManager.startScriptRun({
+        targetType: "headless",
+        scriptId: "hl.blocked.rec",
+      });
+      await cp.context.runManager.waitForRun(blockedRun.runId);
+      expect(cp.context.runRepo.getRun(blockedRun.runId)?.status).toBe("failed");
+      expect(cp.context.runRepo.listRuns({ targetType: "device" })).toHaveLength(0);
+    } finally {
+      await cp.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });
