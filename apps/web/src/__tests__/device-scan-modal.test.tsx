@@ -1,0 +1,100 @@
+// @vitest-environment jsdom
+import "../test-setup.js";
+import { act } from "react";
+import { type Root, createRoot } from "react-dom/client";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ScannedDeviceItem } from "../lib/api/types.js";
+import { I18nProvider } from "../lib/i18n/index.js";
+import { DeviceScanModal } from "../pages/devices/DeviceScanModal.js";
+
+const scannedFixtures: ScannedDeviceItem[] = [
+  {
+    transportAddr: "http://test-iphone.local:45605",
+    state: "unauthorized",
+    platform: "ios",
+    info: "name:Test-iPhone http://test-iphone.local:45605",
+    suggestedName: "Test-iPhone",
+    resolvedDeviceId: null,
+  },
+  {
+    transportAddr: "192.168.1.100:5555",
+    state: "unauthorized",
+    platform: "android",
+    info: "model:Test_Phone",
+    suggestedName: "Test Phone",
+    resolvedDeviceId: null,
+  },
+  {
+    transportAddr: "http://offline-iphone.local:45605",
+    state: "offline",
+    platform: "ios",
+    info: "name:Offline-iPhone http://offline-iphone.local:45605",
+    suggestedName: "Offline-iPhone",
+    resolvedDeviceId: null,
+  },
+];
+
+describe("DeviceScanModal platform-aware status and title", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeAll(async () => {
+    await import("../lib/i18n/locales/en-US.js");
+  });
+
+  beforeEach(() => {
+    localStorage.setItem("pilotlight:locale", "zh-CN");
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      root?.unmount();
+    });
+    container?.remove();
+  });
+
+  async function mount(locale: "zh-CN" | "en-US"): Promise<string> {
+    localStorage.setItem("pilotlight:locale", locale);
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <DeviceScanModal
+            open
+            scanned={scannedFixtures}
+            scanning={false}
+            onRescan={vi.fn()}
+            onSelectScanned={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    return document.body.textContent ?? "";
+  }
+
+  it("shows neutral title and platform-specific unauthorized hints in zh-CN", async () => {
+    const text = await mount("zh-CN");
+    expect(text).toContain("设备扫描结果 (3)");
+    expect(text).not.toContain("在线设备扫描结果");
+    expect(text).toContain("需要 Token");
+    expect(text).toContain("http://<token>@host:port");
+    expect(text).toContain("待手机授权");
+    expect(text).toContain("允许」USB / 无线调试");
+    expect(text).toContain("离线");
+  });
+
+  it("shows neutral title and platform-specific unauthorized hints in en-US", async () => {
+    const text = await mount("en-US");
+    expect(text).toContain("Scanned Devices (3)");
+    expect(text).not.toContain("Scanned Online Devices");
+    expect(text).toContain("Token Required");
+    expect(text).toContain("http://<token>@host:port");
+    expect(text).toContain("Unauthorized");
+    expect(text).toContain("USB/Wireless debugging");
+    expect(text).toContain("Offline");
+  });
+});

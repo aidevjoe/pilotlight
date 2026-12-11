@@ -2,6 +2,7 @@ export * from "./adb/adb-client.js";
 export * from "./android-platform.js";
 export * from "./assets.js";
 export * from "./gateway.js";
+export * from "./ios/mdns-browser.js";
 export * from "./ios/swipt-client.js";
 export * from "./ios/swipt-ios.js";
 export * from "./ocr/adapters/index.js";

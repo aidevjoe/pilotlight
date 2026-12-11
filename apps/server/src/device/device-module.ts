@@ -243,14 +243,7 @@ export class DeviceModule {
     }
     if (rec.platform === "ios") {
       try {
-        const scanned = await this.platformAdapter.scanDevices().catch(() => []);
-        const found = scanned.find(
-          (d) => d.platform === "ios" && d.transportAddr === rec.transportAddr,
-        );
-        if (found?.state === "online") {
-          this.reportDeviceConnectionOk(deviceId);
-          return { ok: true };
-        }
+        // 已注册 iOS 设备直接探活，不触发全局 mDNS 发现，避免每次单机探活等待 1.5s 组播窗口
         await new SwiptClient({ serial: rec.transportAddr, timeoutMs: 2_000 }).getInfo();
         this.reportDeviceConnectionOk(deviceId);
         return { ok: true };

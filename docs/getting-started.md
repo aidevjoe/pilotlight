@@ -85,8 +85,9 @@ When opening `http://localhost:8765` for the first time, you will be guided thro
 ### iOS Devices
 
 1. Install and start [Swipt](https://github.com/swipt-automation/swipt) on your iPhone on the same LAN.
-2. Open **Devices** in the console, click **Add Device**, select iOS, and enter the device LAN address (e.g., `192.168.1.100:45605`) or mDNS hostname (`test-iphone.local`).
-3. Save to verify connectivity and enable live screen preview and Vision OCR.
+2. Open **Devices** in the console and click **Scan** to automatically discover Swipt services on the LAN via mDNS (`_swipt._tcp.local`, no local Swipt CLI config file required).
+3. You can also click **Add Device**, select iOS, and enter a full URL (`http://test-iphone.local:45605` or `http://<host>:<port>`) or bare `host:port` (`192.168.1.100:45605` / `test-iphone.local:45605`). If authentication is enabled in Swipt (`auth=1`), include the token in the URL (`http://<token>@host:port`) — Pilotlight stores it in its own database and never displays the token in scan results.
+4. Save to verify connectivity and enable live screen preview and Vision OCR.
 
 ## 6. Run Your First Script
 

@@ -85,8 +85,9 @@ npm run dev:web
 ### iOS 设备
 
 1. 在同一局域网下的 iPhone 上安装并启动 [Swipt](https://github.com/swipt-automation/swipt)。
-2. 在控制台进入 **设备管理**，点击 **添加设备**，选择 iOS 并填入设备局域网地址（例如 `192.168.1.100:45605`）或 mDNS 主机名（`test-iphone.local`）。
-3. 保存后自动校验连通性，即可启用实时投屏预览与原生 Vision OCR。
+2. 在控制台进入 **设备管理**，点击 **扫描设备** 即可通过局域网 mDNS（`_swipt._tcp.local`）自动发现 Swipt 设备（不依赖本机 Swipt CLI 配置文件）。
+3. 也可点击 **添加设备**，选择 iOS 并手填完整 URL（`http://test-iphone.local:45605` 或 `http://<host>:<port>`）或裸 `host:port`（`192.168.1.100:45605` / `test-iphone.local:45605`）。若 Swipt 开启了访问鉴权（`auth=1`），请按 `http://<token>@host:port` 格式填写，凭据保存在 Pilotlight 自身设备库中且不会在扫描结果里回显。
+4. 保存后自动校验连通性，即可启用实时投屏预览与原生 Vision OCR。
 
 ## 6. 运行第一个脚本
 

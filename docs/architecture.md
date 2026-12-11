@@ -19,7 +19,7 @@ flowchart LR
   DeviceRT --> Gateway["Device Gateway & Runtime (packages/device-gateway)"]
   Runner -->|"Sandbox Capabilities"| SandboxCaps["HTTP (CookieJar/SSRF) · Env (Redacted) · Crypto · KV · Notify"]
   Gateway --> Android["Android (ADB + Scrcpy + u2.jar + PP-OCRv6 tiny)"]
-  Gateway --> iOS["iOS (Swipt gRPC-Web + Native OCR)"]
+  Gateway --> iOS["iOS (Swipt mDNS Discovery + gRPC-Web + Native OCR)"]
 ```
 
 ## Monorepo Modules
@@ -29,7 +29,7 @@ flowchart LR
 | `packages/contracts` | Zero-dependency shared domain types (`ExecutionTargetRef`, `TargetKind`, `ScheduleDefinition`, `RunRecord`, `LogEvent`, recovery, env vars, notifications, and optional device contracts) |
 | `packages/storage` | Unified target-first persistence layer built on Node 24's built-in `node:sqlite` (WAL + `IMMEDIATE` transactions), with unified `target_kind` / `target_id` tables (`schedules`, `schedule_states`, `patrol_states`, `runs`, `run_events`, `webhooks`, `script_target_bindings`) and multi-account `env_vars` |
 | `packages/u2-client` | `u2.jar` JSON-RPC 2.0 client and Android UI selector / XPath engine |
-| `packages/device-gateway` | `CompositePlatformAdapter` dual-platform concurrency (Android ADB/Scrcpy/u2 + iOS Swipt + OCR abstraction + asset SHA-256 verification) and device runtime engine (`AutomationSession`, `ScreenReader`, `HumanLike`, `TemplateMatcher`) |
+| `packages/device-gateway` | `CompositePlatformAdapter` dual-platform concurrency (Android ADB/Scrcpy/u2 + iOS Swipt mDNS discovery/gRPC-Web + OCR abstraction + asset SHA-256 verification) and device runtime engine (`AutomationSession`, `ScreenReader`, `HumanLike`, `TemplateMatcher`) |
 | `packages/core` | Pure target-agnostic orchestration primitives (schedule & Cron evaluation, `QueueScheduler`, `NotificationService`) with zero device-layer dependencies |
 | `packages/script-sdk` | User script SDK (`defineScript`, `defineHeadlessScript`, `defineDeviceScript`, `ctx.device`, `ctx.screen`, `ctx.http`, `ctx.env`, `ctx.crypto`, and generated `SDK_DTS` type definitions) |
 | `packages/script-runner` | Safe archive extraction, `esbuild` bundling, multi-version rollback, `L2SubprocessDriver` (device & headless modes), and `CapabilityGateway` |

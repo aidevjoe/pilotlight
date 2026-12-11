@@ -1,0 +1,720 @@
+import dgram, { type Socket } from "node:dgram";
+import os from "node:os";
+
+export const MDNS_MULTICAST_ADDR = "224.0.0.251";
+export const MDNS_PORT = 5353;
+export const SWIPT_MDNS_SERVICE = "_swipt._tcp.local";
+export const DEFAULT_MDNS_BROWSE_TIMEOUT_MS = 1_500;
+
+export const DNS_TYPE_A = 1;
+export const DNS_TYPE_PTR = 12;
+export const DNS_TYPE_TXT = 16;
+export const DNS_TYPE_AAAA = 28;
+export const DNS_TYPE_SRV = 33;
+
+const DNS_CLASS_IN = 0x0001;
+const DNS_QU_BIT = 0x8000;
+
+export interface SwiptDiscoveredService {
+  /** 原始 Bonjour / DNS-SD 实例名（如 "Test-iPhone" 或 "Test iPhone"）。 */
+  instanceName: string;
+  /** 对齐 Swipt CLI `labelName` 的 slug 标识。 */
+  labelName: string;
+  /** 解析出的主机（优先 IPv4，其次 IPv6 字面量或 SRV target 主机名）。 */
+  host: string;
+  /** SRV 记录指向的 `.local` 主机名（若有）。 */
+  hostname?: string;
+  port: number;
+  /** 带 scheme 的访问地址（形如 `http://host:port`，绝不含 token）。 */
+  url: string;
+  /** TXT 记录声明 `auth=1`（需要携带 token 鉴权）。 */
+  requiresAuth: boolean;
+  /** TXT 记录中的设备 `udid`（若有）。 */
+  udid?: string;
+  /** 解析出的 TXT 键值对。 */
+  txt: Record<string, string>;
+}
+
+export interface SwiptMdnsBrowseOptions {
+  timeoutMs?: number;
+  serviceType?: string;
+  signal?: AbortSignal;
+}
+
+export type SwiptMdnsBrowser = (
+  options?: SwiptMdnsBrowseOptions,
+) => Promise<SwiptDiscoveredService[]>;
+
+export interface DnsQuestion {
+  name: string;
+  type: number;
+  unicastResponse?: boolean;
+}
+
+export type ParsedDnsRecord =
+  | {
+      type: typeof DNS_TYPE_PTR;
+      name: string;
+      labels: string[];
+      target: string;
+      targetLabels: string[];
+    }
+  | {
+      type: typeof DNS_TYPE_SRV;
+      name: string;
+      labels: string[];
+      priority: number;
+      weight: number;
+      port: number;
+      target: string;
+    }
+  | {
+      type: typeof DNS_TYPE_TXT;
+      name: string;
+      labels: string[];
+      txt: Record<string, string>;
+    }
+  | {
+      type: typeof DNS_TYPE_A;
+      name: string;
+      labels: string[];
+      address: string;
+    }
+  | {
+      type: typeof DNS_TYPE_AAAA;
+      name: string;
+      labels: string[];
+      address: string;
+    };
+
+function normalizeDnsName(name: string): string {
+  return name.trim().replace(/\.+$/, "").toLowerCase();
+}
+
+/** 对齐 Swipt CLI 的实例名 slugify，用于生成稳定可读的短标识。 */
+export function slugifySwiptLabel(name: string): string {
+  const slug = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug || "ios-device";
+}
+
+export function encodeDnsName(name: string): Buffer {
+  const trimmed = name.trim().replace(/\.+$/, "");
+  if (!trimmed) {
+    return Buffer.from([0]);
+  }
+  const labels = trimmed.split(".").filter((part) => part.length > 0);
+  const chunks: Buffer[] = [];
+  for (const label of labels) {
+    const raw = Buffer.from(label, "utf8");
+    if (raw.byteLength === 0 || raw.byteLength > 63) {
+      throw new Error(`Invalid DNS label length (${raw.byteLength}) in ${name}`);
+    }
+    chunks.push(Buffer.from([raw.byteLength]), raw);
+  }
+  chunks.push(Buffer.from([0]));
+  return Buffer.concat(chunks);
+}
+
+export function encodeDnsQuery(questions: readonly DnsQuestion[]): Buffer {
+  const header = Buffer.alloc(12);
+  header.writeUInt16BE(0, 0); // ID = 0 per RFC 6762
+  header.writeUInt16BE(0, 2); // Standard query flags
+  header.writeUInt16BE(questions.length, 4); // QDCOUNT
+  const parts: Buffer[] = [header];
+  for (const q of questions) {
+    const encodedName = encodeDnsName(q.name);
+    const meta = Buffer.alloc(4);
+    meta.writeUInt16BE(q.type, 0);
+    meta.writeUInt16BE(DNS_CLASS_IN | (q.unicastResponse ? DNS_QU_BIT : 0), 2);
+    parts.push(encodedName, meta);
+  }
+  return Buffer.concat(parts);
+}
+
+export function decodeDnsName(
+  buf: Buffer,
+  startOffset: number,
+): { name: string; labels: string[]; nextOffset: number } | undefined {
+  const labels: string[] = [];
+  let offset = startOffset;
+  let nextOffset = -1;
+  let jumps = 0;
+  const visited = new Set<number>();
+
+  while (offset < buf.byteLength) {
+    if (visited.has(offset)) {
+      return undefined;
+    }
+    visited.add(offset);
+
+    const len = buf[offset];
+    if (len === undefined) {
+      return undefined;
+    }
+    if (len === 0) {
+      if (nextOffset === -1) {
+        nextOffset = offset + 1;
+      }
+      return { name: labels.join("."), labels, nextOffset };
+    }
+    if ((len & 0xc0) === 0xc0) {
+      if (offset + 1 >= buf.byteLength) {
+        return undefined;
+      }
+      const pointer = ((len & 0x3f) << 8) | (buf[offset + 1] ?? 0);
+      if (pointer >= buf.byteLength) {
+        return undefined;
+      }
+      if (nextOffset === -1) {
+        nextOffset = offset + 2;
+      }
+      offset = pointer;
+      jumps += 1;
+      if (jumps > 32) {
+        return undefined;
+      }
+      continue;
+    }
+    if ((len & 0xc0) !== 0) {
+      return undefined;
+    }
+    const end = offset + 1 + len;
+    if (end > buf.byteLength) {
+      return undefined;
+    }
+    labels.push(buf.subarray(offset + 1, end).toString("utf8"));
+    offset = end;
+  }
+
+  return undefined;
+}
+
+function parseTxtRdata(rdata: Buffer): Record<string, string> {
+  const txt: Record<string, string> = {};
+  let pos = 0;
+  while (pos < rdata.byteLength) {
+    const len = rdata[pos] ?? 0;
+    pos += 1;
+    if (len === 0) {
+      continue;
+    }
+    if (pos + len > rdata.byteLength) {
+      break;
+    }
+    const entry = rdata.subarray(pos, pos + len).toString("utf8");
+    pos += len;
+    const eqIdx = entry.indexOf("=");
+    if (eqIdx === -1) {
+      const key = entry.trim().toLowerCase();
+      if (key) {
+        txt[key] = "";
+      }
+    } else {
+      const key = entry.slice(0, eqIdx).trim().toLowerCase();
+      const val = entry.slice(eqIdx + 1);
+      if (key) {
+        txt[key] = val;
+      }
+    }
+  }
+  return txt;
+}
+
+function formatIpv6(rdata: Buffer): string {
+  const groups: string[] = [];
+  for (let i = 0; i < 16; i += 2) {
+    groups.push(rdata.readUInt16BE(i).toString(16));
+  }
+  return groups.join(":");
+}
+
+export function parseDnsPacket(buf: Buffer): ParsedDnsRecord[] {
+  if (buf.byteLength < 12) {
+    return [];
+  }
+  const qdCount = buf.readUInt16BE(4);
+  const anCount = buf.readUInt16BE(6);
+  const nsCount = buf.readUInt16BE(8);
+  const arCount = buf.readUInt16BE(10);
+
+  let pos = 12;
+  for (let i = 0; i < qdCount; i += 1) {
+    const decoded = decodeDnsName(buf, pos);
+    if (!decoded || decoded.nextOffset + 4 > buf.byteLength) {
+      return [];
+    }
+    pos = decoded.nextOffset + 4;
+  }
+
+  const totalRr = anCount + nsCount + arCount;
+  const records: ParsedDnsRecord[] = [];
+  for (let i = 0; i < totalRr; i += 1) {
+    const owner = decodeDnsName(buf, pos);
+    if (!owner || owner.nextOffset + 10 > buf.byteLength) {
+      break;
+    }
+    const rrStart = owner.nextOffset;
+    const type = buf.readUInt16BE(rrStart);
+    const rdLength = buf.readUInt16BE(rrStart + 8);
+    const rdataStart = rrStart + 10;
+    const rdataEnd = rdataStart + rdLength;
+    if (rdataEnd > buf.byteLength) {
+      break;
+    }
+    const rdata = buf.subarray(rdataStart, rdataEnd);
+    pos = rdataEnd;
+
+    if (type === DNS_TYPE_PTR) {
+      const ptrTarget = decodeDnsName(buf, rdataStart);
+      if (ptrTarget) {
+        records.push({
+          type: DNS_TYPE_PTR,
+          name: owner.name,
+          labels: owner.labels,
+          target: ptrTarget.name,
+          targetLabels: ptrTarget.labels,
+        });
+      }
+    } else if (type === DNS_TYPE_SRV && rdLength >= 6) {
+      const priority = buf.readUInt16BE(rdataStart);
+      const weight = buf.readUInt16BE(rdataStart + 2);
+      const port = buf.readUInt16BE(rdataStart + 4);
+      const srvTarget = decodeDnsName(buf, rdataStart + 6);
+      if (srvTarget && port > 0) {
+        records.push({
+          type: DNS_TYPE_SRV,
+          name: owner.name,
+          labels: owner.labels,
+          priority,
+          weight,
+          port,
+          target: srvTarget.name,
+        });
+      }
+    } else if (type === DNS_TYPE_TXT) {
+      records.push({
+        type: DNS_TYPE_TXT,
+        name: owner.name,
+        labels: owner.labels,
+        txt: parseTxtRdata(rdata),
+      });
+    } else if (type === DNS_TYPE_A && rdLength === 4) {
+      records.push({
+        type: DNS_TYPE_A,
+        name: owner.name,
+        labels: owner.labels,
+        address: `${rdata[0]}.${rdata[1]}.${rdata[2]}.${rdata[3]}`,
+      });
+    } else if (type === DNS_TYPE_AAAA && rdLength === 16) {
+      records.push({
+        type: DNS_TYPE_AAAA,
+        name: owner.name,
+        labels: owner.labels,
+        address: formatIpv6(rdata),
+      });
+    }
+  }
+
+  return records;
+}
+
+function extractInstanceName(labels: readonly string[], serviceType: string): string {
+  const serviceLabels = normalizeDnsName(serviceType).split(".").filter(Boolean);
+  if (labels.length > serviceLabels.length) {
+    const suffix = labels.slice(labels.length - serviceLabels.length).map((s) => s.toLowerCase());
+    if (suffix.every((part, idx) => part === serviceLabels[idx])) {
+      return labels.slice(0, labels.length - serviceLabels.length).join(".");
+    }
+  }
+  return labels[0] ?? "";
+}
+
+function pickBestHost(
+  target: string,
+  aMap: Map<string, string[]>,
+  aaaaMap: Map<string, string[]>,
+): string {
+  const key = normalizeDnsName(target);
+  const v4List = aMap.get(key) ?? [];
+  const preferredV4 = v4List.find((ip) => !ip.startsWith("169.254."));
+  if (preferredV4) {
+    return preferredV4;
+  }
+  if (v4List[0]) {
+    return v4List[0];
+  }
+  const v6List = aaaaMap.get(key) ?? [];
+  const preferredV6 = v6List.find((ip) => !ip.toLowerCase().startsWith("fe80:"));
+  if (preferredV6) {
+    return `[${preferredV6}]`;
+  }
+  return target.trim().replace(/\.+$/, "");
+}
+
+function isIpv4Literal(host: string): boolean {
+  return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host);
+}
+
+/**
+ * 将一批 mDNS 资源记录（PTR / SRV / TXT / A / AAAA）归并组装为去重后的 Swipt 服务列表。
+ */
+export function collectSwiptServices(
+  records: readonly ParsedDnsRecord[],
+  serviceType = SWIPT_MDNS_SERVICE,
+): SwiptDiscoveredService[] {
+  const normalizedService = normalizeDnsName(serviceType);
+  const suffix = `.${normalizedService}`;
+
+  const instanceLabelsMap = new Map<string, string[]>();
+  const srvMap = new Map<string, { port: number; target: string; labels: string[] }>();
+  const txtMap = new Map<string, Record<string, string>>();
+  const aMap = new Map<string, string[]>();
+  const aaaaMap = new Map<string, string[]>();
+
+  for (const rec of records) {
+    if (rec.type === DNS_TYPE_PTR) {
+      if (normalizeDnsName(rec.name) === normalizedService) {
+        const instKey = normalizeDnsName(rec.target);
+        if (instKey && !instanceLabelsMap.has(instKey)) {
+          instanceLabelsMap.set(instKey, rec.targetLabels);
+        }
+      }
+    } else if (rec.type === DNS_TYPE_SRV) {
+      const key = normalizeDnsName(rec.name);
+      if (key.endsWith(suffix)) {
+        if (!instanceLabelsMap.has(key)) {
+          instanceLabelsMap.set(key, rec.labels);
+        }
+        srvMap.set(key, { port: rec.port, target: rec.target, labels: rec.labels });
+      }
+    } else if (rec.type === DNS_TYPE_TXT) {
+      const key = normalizeDnsName(rec.name);
+      const prev = txtMap.get(key) ?? {};
+      txtMap.set(key, { ...prev, ...rec.txt });
+    } else if (rec.type === DNS_TYPE_A) {
+      const key = normalizeDnsName(rec.name);
+      const list = aMap.get(key) ?? [];
+      if (!list.includes(rec.address)) {
+        list.push(rec.address);
+        aMap.set(key, list);
+      }
+    } else if (rec.type === DNS_TYPE_AAAA) {
+      const key = normalizeDnsName(rec.name);
+      const list = aaaaMap.get(key) ?? [];
+      if (!list.includes(rec.address)) {
+        list.push(rec.address);
+        aaaaMap.set(key, list);
+      }
+    }
+  }
+
+  const byKey = new Map<string, SwiptDiscoveredService>();
+  const urlToKey = new Map<string, string>();
+
+  for (const [instKey, labels] of instanceLabelsMap.entries()) {
+    const srv = srvMap.get(instKey);
+    if (!srv || srv.port <= 0) {
+      continue;
+    }
+    const host = pickBestHost(srv.target, aMap, aaaaMap);
+    if (!host) {
+      continue;
+    }
+    const instanceName = extractInstanceName(labels, serviceType) || srv.target;
+    const labelName = slugifySwiptLabel(instanceName);
+    const txt = { ...(txtMap.get(instKey) ?? {}) };
+    const authVal = (txt.auth ?? "").trim().toLowerCase();
+    const requiresAuth = authVal === "1" || authVal === "true";
+    const udid = txt.udid?.trim() || undefined;
+    const url = `http://${host}:${srv.port}`;
+    const hostname = srv.target.trim().replace(/\.+$/, "") || undefined;
+
+    const candidate: SwiptDiscoveredService = {
+      instanceName,
+      labelName,
+      host,
+      hostname,
+      port: srv.port,
+      url,
+      requiresAuth,
+      udid,
+      txt,
+    };
+
+    const dedupeKey = udid ? `udid:${udid.toLowerCase()}` : `url:${url.toLowerCase()}`;
+    const existingKey = byKey.has(dedupeKey) ? dedupeKey : urlToKey.get(url.toLowerCase());
+    if (existingKey) {
+      const prev = byKey.get(existingKey);
+      if (prev) {
+        const preferCandidateHost = isIpv4Literal(candidate.host) && !isIpv4Literal(prev.host);
+        const mergedHost = preferCandidateHost ? candidate.host : prev.host;
+        const mergedPort = preferCandidateHost ? candidate.port : prev.port;
+        const merged: SwiptDiscoveredService = {
+          instanceName: prev.instanceName || candidate.instanceName,
+          labelName: prev.labelName || candidate.labelName,
+          host: mergedHost,
+          hostname: prev.hostname ?? candidate.hostname,
+          port: mergedPort,
+          url: `http://${mergedHost}:${mergedPort}`,
+          requiresAuth: prev.requiresAuth || candidate.requiresAuth,
+          udid: prev.udid ?? candidate.udid,
+          txt: { ...prev.txt, ...candidate.txt },
+        };
+        byKey.set(existingKey, merged);
+        urlToKey.set(merged.url.toLowerCase(), existingKey);
+        continue;
+      }
+    }
+
+    byKey.set(dedupeKey, candidate);
+    urlToKey.set(url.toLowerCase(), dedupeKey);
+  }
+
+  return Array.from(byKey.values()).sort((a, b) => {
+    const byName = a.instanceName.localeCompare(b.instanceName);
+    return byName !== 0 ? byName : a.url.localeCompare(b.url);
+  });
+}
+
+function listActiveIpv4Interfaces(): string[] {
+  const interfaces = os.networkInterfaces();
+  const addrs: string[] = [];
+  for (const entries of Object.values(interfaces)) {
+    if (!entries) {
+      continue;
+    }
+    for (const info of entries) {
+      if (info.family === "IPv4" && !info.internal && info.address) {
+        if (!addrs.includes(info.address)) {
+          addrs.push(info.address);
+        }
+      }
+    }
+  }
+  return addrs;
+}
+
+function tryBindSocket(socket: Socket, port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const onError = () => {
+      socket.removeListener("listening", onListening);
+      resolve(false);
+    };
+    const onListening = () => {
+      socket.removeListener("error", onError);
+      resolve(true);
+    };
+    socket.once("error", onError);
+    socket.once("listening", onListening);
+    try {
+      socket.bind(port);
+    } catch {
+      socket.removeListener("error", onError);
+      socket.removeListener("listening", onListening);
+      resolve(false);
+    }
+  });
+}
+
+function sendPacketAcrossInterfaces(
+  socket: Socket,
+  packet: Buffer,
+  interfaces: readonly string[],
+): void {
+  if (interfaces.length === 0) {
+    try {
+      socket.send(packet, 0, packet.byteLength, MDNS_PORT, MDNS_MULTICAST_ADDR);
+    } catch {
+      // ignore send failure on restricted network
+    }
+    return;
+  }
+  for (const iface of interfaces) {
+    try {
+      socket.setMulticastInterface(iface);
+      socket.send(packet, 0, packet.byteLength, MDNS_PORT, MDNS_MULTICAST_ADDR);
+    } catch {
+      // 忽略虚拟网卡/不可达接口发送失败，继续遍历其他活跃接口
+    }
+  }
+}
+
+/**
+ * 通过纯 UDP 组播（`224.0.0.251:5353`）浏览局域网中的 `_swipt._tcp.local` 服务，
+ * 不依赖 avahi-daemon 或原生模块。
+ */
+export async function browseSwiptMdns(
+  options: SwiptMdnsBrowseOptions = {},
+): Promise<SwiptDiscoveredService[]> {
+  const timeoutMs = Math.max(100, options.timeoutMs ?? DEFAULT_MDNS_BROWSE_TIMEOUT_MS);
+  const serviceType = options.serviceType ?? SWIPT_MDNS_SERVICE;
+  const normalizedService = normalizeDnsName(serviceType);
+
+  if (options.signal?.aborted) {
+    return [];
+  }
+
+  const interfaces = listActiveIpv4Interfaces();
+  const sockets: Socket[] = [];
+  const records: ParsedDnsRecord[] = [];
+  const queriedFollowUps = new Set<string>();
+  const resolvedSrv = new Set<string>();
+  const resolvedHostA = new Set<string>();
+
+  const ephemeralSocket = dgram.createSocket({ type: "udp4", reuseAddr: true });
+  ephemeralSocket.on("error", () => {});
+  const ephemeralBound = await tryBindSocket(ephemeralSocket, 0);
+  if (ephemeralBound) {
+    sockets.push(ephemeralSocket);
+  } else {
+    try {
+      ephemeralSocket.close();
+    } catch {
+      // ignore
+    }
+  }
+
+  const multicastSocket = dgram.createSocket({ type: "udp4", reuseAddr: true });
+  multicastSocket.on("error", () => {});
+  const multicastBound = await tryBindSocket(multicastSocket, MDNS_PORT);
+  if (multicastBound) {
+    try {
+      multicastSocket.setMulticastTTL(255);
+      multicastSocket.setMulticastLoopback(true);
+    } catch {
+      // ignore
+    }
+    if (interfaces.length === 0) {
+      try {
+        multicastSocket.addMembership(MDNS_MULTICAST_ADDR);
+      } catch {
+        // ignore
+      }
+    } else {
+      for (const iface of interfaces) {
+        try {
+          multicastSocket.addMembership(MDNS_MULTICAST_ADDR, iface);
+        } catch {
+          // 某些虚拟网卡不支持组播成员加入，忽略即可
+        }
+      }
+    }
+    sockets.push(multicastSocket);
+  } else {
+    try {
+      multicastSocket.close();
+    } catch {
+      // ignore
+    }
+  }
+
+  if (sockets.length === 0) {
+    return [];
+  }
+
+  const sendQuestions = (questions: readonly DnsQuestion[]) => {
+    if (questions.length === 0) {
+      return;
+    }
+    if (ephemeralBound) {
+      const quPacket = encodeDnsQuery(questions.map((q) => ({ ...q, unicastResponse: true })));
+      sendPacketAcrossInterfaces(ephemeralSocket, quPacket, interfaces);
+    }
+    if (multicastBound) {
+      const qmPacket = encodeDnsQuery(questions.map((q) => ({ ...q, unicastResponse: false })));
+      sendPacketAcrossInterfaces(multicastSocket, qmPacket, interfaces);
+    }
+  };
+
+  const handleMessage = (msg: Buffer) => {
+    const parsed = parseDnsPacket(msg);
+    if (parsed.length === 0) {
+      return;
+    }
+    records.push(...parsed);
+
+    for (const rec of parsed) {
+      if (rec.type === DNS_TYPE_SRV) {
+        resolvedSrv.add(normalizeDnsName(rec.name));
+      } else if (rec.type === DNS_TYPE_A) {
+        resolvedHostA.add(normalizeDnsName(rec.name));
+      }
+    }
+
+    // 针对只回了 PTR 或只回了 SRV 未附带 A 的设备，立即补发单次精确查询
+    const followUps: DnsQuestion[] = [];
+    for (const rec of parsed) {
+      if (rec.type === DNS_TYPE_PTR && normalizeDnsName(rec.name) === normalizedService) {
+        const instKey = normalizeDnsName(rec.target);
+        if (instKey && !resolvedSrv.has(instKey) && !queriedFollowUps.has(`srv:${instKey}`)) {
+          queriedFollowUps.add(`srv:${instKey}`);
+          followUps.push(
+            { name: rec.target, type: DNS_TYPE_SRV },
+            { name: rec.target, type: DNS_TYPE_TXT },
+          );
+        }
+      } else if (rec.type === DNS_TYPE_SRV) {
+        const hostKey = normalizeDnsName(rec.target);
+        if (hostKey && !resolvedHostA.has(hostKey) && !queriedFollowUps.has(`a:${hostKey}`)) {
+          queriedFollowUps.add(`a:${hostKey}`);
+          followUps.push(
+            { name: rec.target, type: DNS_TYPE_A },
+            { name: rec.target, type: DNS_TYPE_AAAA },
+          );
+        }
+      }
+    }
+    if (followUps.length > 0) {
+      sendQuestions(followUps);
+    }
+  };
+
+  for (const sock of sockets) {
+    sock.on("message", handleMessage);
+  }
+
+  return await new Promise<SwiptDiscoveredService[]>((resolve) => {
+    let settled = false;
+    const initialQuestions: DnsQuestion[] = [{ name: serviceType, type: DNS_TYPE_PTR }];
+
+    const cleanupAndFinish = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      clearTimeout(finishTimer);
+      options.signal?.removeEventListener("abort", cleanupAndFinish);
+      for (const sock of sockets) {
+        sock.removeListener("message", handleMessage);
+        try {
+          sock.close();
+        } catch {
+          // ignore
+        }
+      }
+      resolve(collectSwiptServices(records, serviceType));
+    };
+
+    const retryTimer =
+      timeoutMs >= 600
+        ? setTimeout(
+            () => {
+              sendQuestions(initialQuestions);
+            },
+            Math.min(400, Math.floor(timeoutMs / 3)),
+          )
+        : undefined;
+    retryTimer?.unref?.();
+
+    const finishTimer = setTimeout(cleanupAndFinish, timeoutMs);
+    finishTimer.unref?.();
+
+    options.signal?.addEventListener("abort", cleanupAndFinish, { once: true });
+    sendQuestions(initialQuestions);
+  });
+}

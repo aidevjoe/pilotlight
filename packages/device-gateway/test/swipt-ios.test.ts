@@ -1,19 +1,28 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import os from "node:os";
-import path from "node:path";
 import type { DeviceAdapter, PlatformAdapter } from "@pilot/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   CompositePlatformAdapter,
+  DNS_TYPE_A,
+  DNS_TYPE_PTR,
+  DNS_TYPE_SRV,
+  DNS_TYPE_TXT,
   DeviceGateway,
+  SWIPT_MDNS_SERVICE,
   SwiptClient,
+  type SwiptDiscoveredService,
   SwiptIOSDevice,
   SwiptIOSPlatform,
+  collectSwiptServices,
   decodeProtobufFields,
+  encodeDnsName,
+  encodeDnsQuery,
   encodeStringField,
   encodeVarint,
   frameGrpcWeb,
+  parseDnsPacket,
+  resolveSwiptTarget,
+  slugifySwiptLabel,
 } from "../src/index.js";
 
 function grpcDataFrame(payload: Uint8Array): Buffer {
@@ -148,22 +157,36 @@ describe("Swipt iOS 适配器与双平台并发", () => {
     cleanups.push(() => new Promise<void>((r) => server.close(() => r())));
     const addr = server.address() as { port: number };
 
-    const tmpDir = mkdtempSync(path.join(os.tmpdir(), "swipt-cfg-"));
-    cleanups.push(() => rmSync(tmpDir, { recursive: true, force: true }));
-    const cfgPath = path.join(tmpDir, "swipt-devices.json");
-    writeFileSync(
-      cfgPath,
-      JSON.stringify({ "Test-iPhone": `http://secret-tok@127.0.0.1:${addr.port}` }),
-    );
+    const baseEndpoint = `http://127.0.0.1:${addr.port}`;
+    const fakeBrowser = async (): Promise<SwiptDiscoveredService[]> => [
+      {
+        instanceName: "Test-iPhone",
+        labelName: "test-iphone",
+        host: "127.0.0.1",
+        hostname: "test-iphone.local",
+        port: addr.port,
+        url: baseEndpoint,
+        requiresAuth: false,
+        udid: "UDID-TEST-001",
+        txt: { udid: "UDID-TEST-001" },
+      },
+    ];
 
-    const platform = new SwiptIOSPlatform({ configPath: cfgPath, probeTimeoutMs: 2_000 });
+    const platform = new SwiptIOSPlatform({
+      browserFactory: () => fakeBrowser,
+      probeTimeoutMs: 2_000,
+    });
     const scanned = await platform.scanDevices();
     expect(scanned).toHaveLength(1);
+    expect(scanned[0]?.transportAddr).toBe(baseEndpoint);
     expect(scanned[0]?.state).toBe("online");
     expect(scanned[0]?.platform).toBe("ios");
-    expect(authHeader).toBe("Bearer secret-tok");
+    expect(scanned[0]?.info).toContain("Test-iPhone");
+    expect(scanned[0]?.info).toContain(baseEndpoint);
+    expect(scanned[0]?.hardwareSerial).toBe("ios:UDID-TEST-001");
 
-    const device = await platform.connect("ios-test", "Test-iPhone");
+    const device = await platform.connect("ios-test", `http://secret-tok@127.0.0.1:${addr.port}`);
+    expect(authHeader).toBe("Bearer secret-tok");
     expect(device).toBeInstanceOf(SwiptIOSDevice);
     expect(await device.getDisplaySize()).toEqual({ width: 1170, height: 2532 });
 
@@ -532,5 +555,390 @@ describe("Swipt iOS 适配器与双平台并发", () => {
     expect(evalCalls.some((c) => c.includes("show(img)"))).toBe(true);
     expect(evalCalls.some((c) => c.includes("recognizeText("))).toBe(false);
     await expect(device.ocrBackend().recognize(img)).rejects.toThrow(/OCR API mode/);
+  });
+
+  it("SwiptIOSPlatform.scanDevices 通过注入 mDNS 浏览器完成发现、去重、鉴权判定与脱敏", async () => {
+    // 1. 正常在线设备
+    const onlineServer = createServer((req, res) => {
+      if (req.url === "/swipt.SystemService/GetInfo") {
+        const infoPayload = Buffer.concat([
+          encodeStringField(2, "Test-iPhone-Online"),
+          encodeStringField(5, "1.5.0"),
+        ]);
+        res.end(Buffer.concat([grpcDataFrame(infoPayload), grpcTrailerFrame(0)]));
+        return;
+      }
+      res.statusCode = 404;
+      res.end();
+    });
+    await new Promise<void>((resolve) => onlineServer.listen(0, "127.0.0.1", resolve));
+    cleanups.push(() => new Promise<void>((r) => onlineServer.close(() => r())));
+    const onlinePort = (onlineServer.address() as { port: number }).port;
+
+    // 2. HTTP 401 鉴权失败设备（TXT 未标记 auth=1 但接口要求鉴权）
+    const http401Server = createServer((_req, res) => {
+      res.statusCode = 401;
+      res.end("unauthorized");
+    });
+    await new Promise<void>((resolve) => http401Server.listen(0, "127.0.0.1", resolve));
+    cleanups.push(() => new Promise<void>((r) => http401Server.close(() => r())));
+    const http401Port = (http401Server.address() as { port: number }).port;
+
+    // 3. gRPC status 16 (UNAUTHENTICATED) 设备
+    const grpcUnauthServer = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/grpc-web+proto" });
+      res.end(grpcTrailerFrame(16));
+    });
+    await new Promise<void>((resolve) => grpcUnauthServer.listen(0, "127.0.0.1", resolve));
+    cleanups.push(() => new Promise<void>((r) => grpcUnauthServer.close(() => r())));
+    const grpcUnauthPort = (grpcUnauthServer.address() as { port: number }).port;
+
+    // 4. 不可达离线端口（auth=1 与 offline 分别使用不同端口，避免被按 URL 去重）
+    const closedServer1 = createServer();
+    await new Promise<void>((resolve) => closedServer1.listen(0, "127.0.0.1", resolve));
+    const authPort = (closedServer1.address() as { port: number }).port;
+    await new Promise<void>((resolve) => closedServer1.close(() => resolve()));
+
+    const closedServer2 = createServer();
+    await new Promise<void>((resolve) => closedServer2.listen(0, "127.0.0.1", resolve));
+    const offlinePort = (closedServer2.address() as { port: number }).port;
+    await new Promise<void>((resolve) => closedServer2.close(() => resolve()));
+
+    const leakedSecret = "super-secret-token-999";
+    let authPortProbeCount = 0;
+
+    const platform = new SwiptIOSPlatform({
+      probeTimeoutMs: 1_500,
+      browserFactory: () => async () => [
+        {
+          instanceName: "Test-iPhone-Online",
+          labelName: "test-iphone-online",
+          host: "127.0.0.1",
+          port: onlinePort,
+          // 刻意塞入带 token 的 URL，验证 scanDevices 必须脱敏绝不泄露
+          url: `http://${leakedSecret}@127.0.0.1:${onlinePort}`,
+          requiresAuth: false,
+          udid: "UDID-ONLINE",
+          txt: { udid: "UDID-ONLINE" },
+        },
+        // 重复 udid 条目，应被去重
+        {
+          instanceName: "Test-iPhone-Online",
+          labelName: "test-iphone-online",
+          host: "test-iphone.local",
+          port: onlinePort,
+          url: `http://test-iphone.local:${onlinePort}`,
+          requiresAuth: false,
+          udid: "UDID-ONLINE",
+          txt: { udid: "UDID-ONLINE" },
+        },
+        // TXT auth=1 设备：直接判 unauthorized，不调用 getInfo 探活
+        {
+          instanceName: "Test-iPhone-Auth",
+          labelName: "test-iphone-auth",
+          host: "127.0.0.1",
+          port: authPort,
+          url: `http://127.0.0.1:${authPort}`,
+          requiresAuth: true,
+          udid: "UDID-AUTH",
+          txt: { auth: "1", udid: "UDID-AUTH" },
+        },
+        // HTTP 401 -> unauthorized
+        {
+          instanceName: "Test-iPhone-401",
+          labelName: "test-iphone-401",
+          host: "127.0.0.1",
+          port: http401Port,
+          url: `http://127.0.0.1:${http401Port}`,
+          requiresAuth: false,
+          udid: "UDID-401",
+          txt: { udid: "UDID-401" },
+        },
+        // gRPC status 16 -> unauthorized
+        {
+          instanceName: "Test-iPhone-Grpc16",
+          labelName: "test-iphone-grpc16",
+          host: "127.0.0.1",
+          port: grpcUnauthPort,
+          url: `http://127.0.0.1:${grpcUnauthPort}`,
+          requiresAuth: false,
+          udid: "UDID-GRPC16",
+          txt: { udid: "UDID-GRPC16" },
+        },
+        // 探活失败 -> offline
+        {
+          instanceName: "Test-iPhone-Offline",
+          labelName: "test-iphone-offline",
+          host: "127.0.0.1",
+          port: offlinePort,
+          url: `http://127.0.0.1:${offlinePort}`,
+          requiresAuth: false,
+          udid: "UDID-OFFLINE",
+          txt: { udid: "UDID-OFFLINE" },
+        },
+      ],
+      clientFactory: (serial) => {
+        if (serial === `http://127.0.0.1:${authPort}`) {
+          authPortProbeCount += 1;
+        }
+        return new SwiptClient({ serial, timeoutMs: 1_500 });
+      },
+    });
+
+    const devices = await platform.scanDevices();
+    expect(devices).toHaveLength(5);
+
+    const bySerial = new Map(devices.map((d) => [d.hardwareSerial, d]));
+    const onlineDev = bySerial.get("ios:UDID-ONLINE");
+    expect(onlineDev?.state).toBe("online");
+    expect(onlineDev?.transportAddr).toBe(`http://127.0.0.1:${onlinePort}`);
+    expect(onlineDev?.transportAddr).not.toContain(leakedSecret);
+    expect(onlineDev?.info).not.toContain(leakedSecret);
+    expect(onlineDev?.info).toContain("Test-iPhone-Online");
+
+    const authDev = bySerial.get("ios:UDID-AUTH");
+    expect(authDev?.state).toBe("unauthorized");
+    expect(authDev?.transportAddr).toBe(`http://127.0.0.1:${authPort}`);
+
+    expect(bySerial.get("ios:UDID-401")?.state).toBe("unauthorized");
+    expect(bySerial.get("ios:UDID-GRPC16")?.state).toBe("unauthorized");
+    expect(bySerial.get("ios:UDID-OFFLINE")?.state).toBe("offline");
+    // auth=1 设备直接判 unauthorized，不发 getInfo 探活
+    expect(authPortProbeCount).toBe(0);
+    for (const d of devices) {
+      expect(d.platform).toBe("ios");
+      expect(d.transportAddr.startsWith("http://")).toBe(true);
+      expect(d.transportAddr).not.toContain("@");
+      expect(d.info).not.toContain(leakedSecret);
+    }
+  });
+
+  it("resolveSwiptTarget 支持带 scheme 与裸 host:port，拒绝非法输入且不再提及 Swipt CLI", () => {
+    const lanHost = "192.168.1.100";
+
+    expect(resolveSwiptTarget(`http://${lanHost}:45605`)).toEqual({
+      baseUrl: `http://${lanHost}:45605`,
+      token: "",
+    });
+    expect(resolveSwiptTarget("https://my%20tok@test-iphone.local:8443/")).toEqual({
+      baseUrl: "https://test-iphone.local:8443",
+      token: "my tok",
+    });
+    expect(resolveSwiptTarget(`${lanHost}:45605`)).toEqual({
+      baseUrl: `http://${lanHost}:45605`,
+      token: "",
+    });
+    expect(resolveSwiptTarget(`tok-123@${lanHost}:45605`)).toEqual({
+      baseUrl: `http://${lanHost}:45605`,
+      token: "tok-123",
+    });
+    expect(resolveSwiptTarget("test-iphone.local:45605")).toEqual({
+      baseUrl: "http://test-iphone.local:45605",
+      token: "",
+    });
+
+    for (const invalid of ["", "   ", "Test-iPhone", "ftp://test-iphone.local:21", "bad host:80"]) {
+      let caught: Error | undefined;
+      try {
+        resolveSwiptTarget(invalid);
+      } catch (err) {
+        caught = err instanceof Error ? err : new Error(String(err));
+      }
+      expect(caught).toBeDefined();
+      expect(caught?.message).not.toContain("Swipt CLI");
+    }
+
+    // 非法 URL 中即使包含凭证也不在报错信息里泄露
+    let credErr: Error | undefined;
+    try {
+      resolveSwiptTarget("ftp://secret-tok-xyz@test-iphone.local:45605");
+    } catch (err) {
+      credErr = err instanceof Error ? err : new Error(String(err));
+    }
+    expect(credErr).toBeDefined();
+    expect(credErr?.message).not.toContain("secret-tok-xyz");
+  });
+
+  it("纯 JS mDNS 编解码正确处理 RFC 1035 指针压缩、PTR/SRV/TXT/A 归并与去重", () => {
+    const queryBuf = encodeDnsQuery([
+      { name: SWIPT_MDNS_SERVICE, type: DNS_TYPE_PTR, unicastResponse: true },
+    ]);
+    expect(queryBuf.readUInt16BE(4)).toBe(1); // QDCOUNT = 1
+
+    // 构造一个包含 RFC 1035 0xc0 指针压缩的 mDNS 响应包：
+    // Header (12 bytes): ANCOUNT = 4 (PTR + SRV + TXT + A)
+    const header = Buffer.alloc(12);
+    header.writeUInt16BE(0x8400, 2); // standard response, authoritative
+    header.writeUInt16BE(4, 6); // ANCOUNT = 4
+
+    const serviceOffset = 12; // _swipt._tcp.local 起始偏移
+    const serviceName = encodeDnsName(SWIPT_MDNS_SERVICE);
+    const ptrMeta = Buffer.alloc(10);
+    ptrMeta.writeUInt16BE(DNS_TYPE_PTR, 0);
+    ptrMeta.writeUInt16BE(1, 2); // IN
+    ptrMeta.writeUInt32BE(120, 4); // TTL
+
+    const instanceLabel = Buffer.from("Test iPhone", "utf8");
+    const ptrRdata = Buffer.concat([
+      Buffer.from([instanceLabel.byteLength]),
+      instanceLabel,
+      Buffer.from([0xc0, serviceOffset]), // 指针指向 _swipt._tcp.local
+    ]);
+    ptrMeta.writeUInt16BE(ptrRdata.byteLength, 8);
+    const ptrRr = Buffer.concat([serviceName, ptrMeta, ptrRdata]);
+    const instanceOffset = serviceOffset + serviceName.byteLength + ptrMeta.byteLength;
+
+    // SRV 记录：owner 用指针指向 instanceOffset，target = test-iphone.local，port = 45605
+    const hostTarget = encodeDnsName("test-iphone.local");
+    const srvRdataHeader = Buffer.alloc(6);
+    srvRdataHeader.writeUInt16BE(0, 0);
+    srvRdataHeader.writeUInt16BE(0, 2);
+    srvRdataHeader.writeUInt16BE(45605, 4);
+    const srvRdata = Buffer.concat([srvRdataHeader, hostTarget]);
+    const srvMeta = Buffer.alloc(10);
+    srvMeta.writeUInt16BE(DNS_TYPE_SRV, 0);
+    srvMeta.writeUInt16BE(1, 2);
+    srvMeta.writeUInt32BE(120, 4);
+    srvMeta.writeUInt16BE(srvRdata.byteLength, 8);
+    const srvRr = Buffer.concat([Buffer.from([0xc0, instanceOffset]), srvMeta, srvRdata]);
+    const hostOffset = 12 + ptrRr.byteLength + 2 + 10 + 6;
+
+    // TXT 记录：auth=1, udid=UDID-MDNS-1
+    const txtAuth = Buffer.from("auth=1", "utf8");
+    const txtUdid = Buffer.from("udid=UDID-MDNS-1", "utf8");
+    const txtRdata = Buffer.concat([
+      Buffer.from([txtAuth.byteLength]),
+      txtAuth,
+      Buffer.from([txtUdid.byteLength]),
+      txtUdid,
+    ]);
+    const txtMeta = Buffer.alloc(10);
+    txtMeta.writeUInt16BE(DNS_TYPE_TXT, 0);
+    txtMeta.writeUInt16BE(1, 2);
+    txtMeta.writeUInt32BE(120, 4);
+    txtMeta.writeUInt16BE(txtRdata.byteLength, 8);
+    const txtRr = Buffer.concat([Buffer.from([0xc0, instanceOffset]), txtMeta, txtRdata]);
+
+    // A 记录：192.168.1.100（owner 用指针指向 hostOffset）
+    const aRdata = Buffer.from([192, 168, 1, 100]);
+    const aMeta = Buffer.alloc(10);
+    aMeta.writeUInt16BE(DNS_TYPE_A, 0);
+    aMeta.writeUInt16BE(1, 2);
+    aMeta.writeUInt32BE(120, 4);
+    aMeta.writeUInt16BE(4, 8);
+    const aRr = Buffer.concat([Buffer.from([0xc0, hostOffset]), aMeta, aRdata]);
+
+    const packet = Buffer.concat([header, ptrRr, srvRr, txtRr, aRr]);
+    const parsed = parseDnsPacket(packet);
+    expect(parsed).toHaveLength(4);
+
+    // 额外追加一个 link-local A 记录，确认 collectSwiptServices 优先选择常规局域网 IPv4
+    const services = collectSwiptServices([
+      {
+        type: DNS_TYPE_A,
+        name: "test-iphone.local",
+        labels: ["test-iphone", "local"],
+        address: "169.254.10.20",
+      },
+      ...parsed,
+    ]);
+    expect(services).toHaveLength(1);
+    const expectedHost = "192.168.1.100";
+    expect(services[0]).toMatchObject({
+      instanceName: "Test iPhone",
+      labelName: "test-iphone",
+      host: expectedHost,
+      hostname: "test-iphone.local",
+      port: 45605,
+      url: `http://${expectedHost}:45605`,
+      requiresAuth: true,
+      udid: "UDID-MDNS-1",
+    });
+    expect(slugifySwiptLabel("  My Test's iPhone (2) ")).toBe("my-test-s-iphone-2");
+  });
+
+  it("CompositePlatformAdapter 整合真实 SwiptIOSPlatform（注入 mDNS）与 Android 适配器", async () => {
+    const server = createServer((req, res) => {
+      if (req.url === "/swipt.SystemService/GetInfo") {
+        const infoPayload = Buffer.concat([
+          encodeStringField(2, "Test-iPhone"),
+          encodeStringField(5, "1.5.0"),
+        ]);
+        res.end(Buffer.concat([grpcDataFrame(infoPayload), grpcTrailerFrame(0)]));
+        return;
+      }
+      if (req.url === "/swipt.REPLService/Execute") {
+        const payload = encodeValuePart({ width: 390, height: 844, scale: 3 });
+        res.end(Buffer.concat([grpcDataFrame(payload), grpcTrailerFrame(0)]));
+        return;
+      }
+      res.statusCode = 404;
+      res.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    cleanups.push(() => new Promise<void>((r) => server.close(() => r())));
+    const port = (server.address() as { port: number }).port;
+
+    const fakeAndroid: PlatformAdapter = {
+      name: "fake-android",
+      platform: "android",
+      async scanDevices() {
+        return [
+          { transportAddr: "192.168.1.100:5555", state: "online", platform: "android", info: "" },
+        ];
+      },
+      async connect(deviceId, transportAddr) {
+        return {
+          name: "fake-android-device",
+          deviceId,
+          transportAddr,
+          platform: "android",
+          getDisplaySize: async () => ({ width: 1080, height: 2400 }),
+          refreshDisplaySize: async () => ({ width: 1080, height: 2400 }),
+          screenshot: async () => new Uint8Array([1]),
+          dumpHierarchy: async () => "<hierarchy/>",
+          currentApp: async () => "com.example.android",
+          click: async () => {},
+          swipe: async () => {},
+          swipePoints: async () => {},
+          back: async () => {},
+          startApp: async () => {},
+          startUrl: async () => {},
+          inputText: async () => {},
+          close: async () => {},
+        };
+      },
+    };
+
+    const realIos = new SwiptIOSPlatform({
+      browserFactory: () => async () => [
+        {
+          instanceName: "Test-iPhone",
+          labelName: "test-iphone",
+          host: "127.0.0.1",
+          port,
+          url: `http://127.0.0.1:${port}`,
+          requiresAuth: false,
+          udid: "UDID-COMP-1",
+          txt: { udid: "UDID-COMP-1" },
+        },
+      ],
+    });
+
+    const composite = new CompositePlatformAdapter({
+      android: fakeAndroid,
+      ios: realIos,
+    });
+    const scanned = await composite.scanDevices();
+    expect(scanned).toHaveLength(2);
+    expect(scanned.find((d) => d.platform === "ios")?.transportAddr).toBe(
+      `http://127.0.0.1:${port}`,
+    );
+
+    // 裸 host:port（命中已扫描的 iOS 设备）与带 scheme 的 URL 都能路由到 iOS 适配器
+    const iosByBare = await composite.connect("ios-bare", `127.0.0.1:${port}`);
+    expect(iosByBare.platform).toBe("ios");
+    const iosByUrl = await composite.connect("ios-url", `http://127.0.0.1:${port}`);
+    expect(iosByUrl.platform).toBe("ios");
   });
 });

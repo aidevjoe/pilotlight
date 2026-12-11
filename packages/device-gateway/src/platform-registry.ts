@@ -51,12 +51,18 @@ export class CompositePlatformAdapter implements PlatformAdapter {
     let platform = platformHint;
     if (!platform) {
       const addr = transportAddr.trim();
-      const looksLikeUrl = /^https?:\/\//i.test(addr);
-      if (looksLikeUrl) {
+      const looksLikeSwiptUrl = /^https?:\/\//i.test(addr) || addr.includes("@");
+      if (looksLikeSwiptUrl) {
         platform = "ios";
       } else {
         const scannedIos = await this.ios.scanDevices().catch(() => []);
-        if (scannedIos.some((d) => d.transportAddr.toLowerCase() === addr.toLowerCase())) {
+        if (
+          scannedIos.some(
+            (d) =>
+              d.transportAddr.toLowerCase() === addr.toLowerCase() ||
+              d.transportAddr.toLowerCase() === `http://${addr.toLowerCase()}`,
+          )
+        ) {
           platform = "ios";
         } else {
           platform = "android";

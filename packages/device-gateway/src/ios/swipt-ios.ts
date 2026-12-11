@@ -15,10 +15,17 @@ import {
 import { sha256Bytes } from "../bytes-hash.js";
 import { OcrError } from "../ocr/errors.js";
 import {
+  DEFAULT_MDNS_BROWSE_TIMEOUT_MS,
+  type SwiptDiscoveredService,
+  type SwiptMdnsBrowser,
+  browseSwiptMdns,
+  slugifySwiptLabel,
+} from "./mdns-browser.js";
+import {
   SwiptClient,
   SwiptError,
-  readStoredSwiptDevices,
-  resolveSwiptConfigPath,
+  resolveSwiptTarget,
+  sanitizeSwiptAddress,
 } from "./swipt-client.js";
 
 const UNLOCK_TIMEOUT_MS = 8_000;
@@ -846,60 +853,121 @@ export class SwiptIOSDevice implements DeviceAdapter {
 }
 
 export interface SwiptPlatformOptions {
-  configPath?: string;
+  browseTimeoutMs?: number;
   probeTimeoutMs?: number;
   clientFactory?: (serial: string) => SwiptClient;
+  browserFactory?: () => SwiptMdnsBrowser;
+}
+
+function normalizeDiscoveredUrl(service: SwiptDiscoveredService): string {
+  const raw =
+    service.url?.trim() ||
+    (service.host && service.port ? `http://${service.host}:${service.port}` : "");
+  if (!raw) {
+    return "";
+  }
+  try {
+    // 始终剥离任何意外混入的凭据段，确保扫描结果绝不泄露 token
+    return resolveSwiptTarget(raw).baseUrl;
+  } catch {
+    return sanitizeSwiptAddress(raw);
+  }
+}
+
+function deduplicateDiscoveredServices(
+  services: readonly SwiptDiscoveredService[],
+): Array<{ service: SwiptDiscoveredService; url: string }> {
+  const out: Array<{ service: SwiptDiscoveredService; url: string }> = [];
+  const seenByUdid = new Set<string>();
+  const seenByUrl = new Set<string>();
+
+  for (const service of services) {
+    const url = normalizeDiscoveredUrl(service);
+    if (!url) {
+      continue;
+    }
+    const urlKey = url.toLowerCase();
+    const udidKey = service.udid?.trim().toLowerCase();
+    if ((udidKey && seenByUdid.has(udidKey)) || seenByUrl.has(urlKey)) {
+      continue;
+    }
+    if (udidKey) {
+      seenByUdid.add(udidKey);
+    }
+    seenByUrl.add(urlKey);
+    out.push({ service, url });
+  }
+  return out;
 }
 
 export class SwiptIOSPlatform implements PlatformAdapter {
   readonly name = "swipt-ios";
   readonly platform = "ios" as const;
 
-  private readonly configPath?: string;
+  private readonly browseTimeoutMs: number;
   private readonly probeTimeoutMs: number;
   private readonly clientFactory: (serial: string) => SwiptClient;
+  private readonly browserFactory: () => SwiptMdnsBrowser;
 
   constructor(options: SwiptPlatformOptions = {}) {
-    this.configPath = options.configPath;
+    this.browseTimeoutMs = options.browseTimeoutMs ?? DEFAULT_MDNS_BROWSE_TIMEOUT_MS;
     this.probeTimeoutMs = options.probeTimeoutMs ?? 1_500;
+    this.browserFactory = options.browserFactory ?? (() => browseSwiptMdns);
     this.clientFactory =
       options.clientFactory ??
       ((serial) =>
         new SwiptClient({
           serial,
           timeoutMs: this.probeTimeoutMs,
-          configPath: this.configPath ?? resolveSwiptConfigPath(),
         }));
   }
 
   async scanDevices(): Promise<ScannedDevice[]> {
-    const stored = readStoredSwiptDevices(this.configPath ?? resolveSwiptConfigPath());
-    const entries = Object.entries(stored);
-    if (entries.length === 0) {
+    const browser = this.browserFactory();
+    const rawServices = await browser({ timeoutMs: this.browseTimeoutMs });
+    const discovered = deduplicateDiscoveredServices(rawServices);
+    if (discovered.length === 0) {
       return [];
     }
 
     return await Promise.all(
-      entries.map(async ([name, value]) => {
-        const rawUrl = typeof value === "string" ? value : (value?.url ?? "");
-        const endpoint = rawUrl.includes("@") ? (rawUrl.split("@").pop() ?? rawUrl) : rawUrl;
+      discovered.map(async ({ service, url }) => {
+        const endpoint = url;
+        const fallbackName = service.instanceName?.trim() || service.labelName?.trim() || "";
+        let displayName = fallbackName;
         let state: ScannedDevice["state"] = "offline";
-        let info = endpoint;
-        try {
-          const client = this.clientFactory(name);
-          const devInfo = await client.getInfo();
-          state = "online";
-          const label = devInfo.name ? `name:${devInfo.name} ` : "";
-          info = `${label}${endpoint}`.trim();
-        } catch {
-          state = "offline";
+
+        if (service.requiresAuth) {
+          state = "unauthorized";
+        } else {
+          try {
+            const client = this.clientFactory(endpoint);
+            const devInfo = await client.getInfo();
+            state = "online";
+            if (devInfo.name?.trim()) {
+              displayName = devInfo.name.trim();
+            }
+          } catch (error) {
+            state =
+              error instanceof SwiptError && error.code === "SWIPT_UNAUTHORIZED"
+                ? "unauthorized"
+                : "offline";
+          }
         }
+
+        const label = displayName ? `name:${displayName} ` : "";
+        const info = `${label}${endpoint}`.trim();
+        const serialKey =
+          service.udid?.trim() ||
+          service.labelName?.trim() ||
+          slugifySwiptLabel(displayName || endpoint);
+
         return {
-          transportAddr: name,
+          transportAddr: endpoint,
           state,
           platform: "ios" as const,
           info,
-          hardwareSerial: `ios:${name}`,
+          hardwareSerial: `ios:${serialKey}`,
         };
       }),
     );
@@ -908,7 +976,6 @@ export class SwiptIOSPlatform implements PlatformAdapter {
   async connect(deviceId: string, transportAddr: string): Promise<SwiptIOSDevice> {
     const client = new SwiptClient({
       serial: transportAddr,
-      configPath: this.configPath ?? resolveSwiptConfigPath(),
     });
     const device = new SwiptIOSDevice({
       deviceId,

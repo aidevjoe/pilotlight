@@ -88,10 +88,15 @@ export function DeviceFormModal({
             detail: `${res.resolvedAddr} · ${res.latencyMs}ms`,
           });
         } else if (res.state === "unauthorized") {
-          pushToast(t("devices.form.probeUnauthorizedToast"), {
-            tone: "warn",
-            detail: res.message,
-          });
+          pushToast(
+            targetPlatform === "ios"
+              ? t("devices.form.probeUnauthorizedToastIos")
+              : t("devices.form.probeUnauthorizedToast"),
+            {
+              tone: "warn",
+              detail: res.message,
+            },
+          );
         } else {
           pushToast(t("devices.form.probeFailedToast"), { tone: "danger", detail: res.message });
         }
@@ -137,7 +142,7 @@ export function DeviceFormModal({
       preset?.resolvedDeviceId ??
         `${nextPlatform}:${(nextAddr || "dev").replace(/[^a-zA-Z0-9._-]/g, "_")}`,
     );
-    if (preset?.state === "unauthorized" && nextAddr) {
+    if (preset?.state === "unauthorized" && nextPlatform === "android" && nextAddr) {
       void probeAddress(nextPlatform, nextAddr, false);
     }
   }, [target, probeAddress]);
@@ -372,7 +377,9 @@ export function DeviceFormModal({
                 {probeResult.state === "online"
                   ? t("devices.form.probeOnlineTitle", { ms: probeResult.latencyMs })
                   : probeResult.state === "unauthorized"
-                    ? t("devices.form.probeUnauthTitle")
+                    ? platform === "ios"
+                      ? t("devices.form.probeUnauthTitleIos")
+                      : t("devices.form.probeUnauthTitle")
                     : t("devices.form.probeFailTitle")}
               </strong>
             </div>
@@ -383,7 +390,12 @@ export function DeviceFormModal({
             )}
           </div>
           <div className="muted">{probeResult.message}</div>
-          {probeResult.state === "unauthorized" && (
+          {probeResult.state === "unauthorized" && platform === "ios" && (
+            <div style={{ fontSize: 12, lineHeight: 1.5, marginTop: 2 }}>
+              {t("devices.form.iosTokenHint")}
+            </div>
+          )}
+          {probeResult.state === "unauthorized" && platform === "android" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 2 }}>
               <div style={{ lineHeight: 1.5 }}>
                 {t("devices.form.authStep1Prefix")}

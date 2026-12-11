@@ -15,14 +15,40 @@ interface DeviceRow {
   updated_at: number;
 }
 
+function normalizeEndpointWithoutCredentials(addr: string): string {
+  const value = addr.trim();
+  if (!value) {
+    return "";
+  }
+  if (/^https?:\/\//i.test(value) || value.includes("@")) {
+    try {
+      const parsed = new URL(value.includes("://") ? value : `http://${value}`);
+      parsed.username = "";
+      parsed.password = "";
+      return parsed.toString().replace(/\/+$/, "").toLowerCase();
+    } catch {
+      return value.toLowerCase();
+    }
+  }
+  return value.toLowerCase();
+}
+
 function extractNetworkHost(addr: string): string {
   const value = addr.trim();
+  if (/^https?:\/\//i.test(value) || value.includes("@")) {
+    try {
+      const parsed = new URL(value.includes("://") ? value : `http://${value}`);
+      return parsed.hostname.toLowerCase();
+    } catch {
+      return "";
+    }
+  }
   const colonIdx = value.lastIndexOf(":");
   if (colonIdx <= 0) {
     return "";
   }
   const host = value.slice(0, colonIdx);
-  return /^[A-Za-z0-9._-]+$/.test(host) ? host : "";
+  return /^[A-Za-z0-9._-]+$/.test(host) ? host.toLowerCase() : "";
 }
 
 function mapDeviceRow(row: DeviceRow): DeviceRecord {
@@ -125,15 +151,43 @@ export class DeviceRepository {
     return rows.map(mapDeviceRow);
   }
 
-  resolveDeviceId(transportAddr: string): string | undefined {
+  resolveDeviceId(
+    transportAddr: string,
+    options?: { platform?: DevicePlatform; hardwareSerial?: string },
+  ): string | undefined {
     const addr = transportAddr.trim();
     if (!addr) {
       return undefined;
     }
-    const devices = this.list();
+    const allDevices = this.list();
+    const devices = options?.platform
+      ? allDevices.filter((dev) => dev.platform === options.platform)
+      : allDevices;
+
     for (const dev of devices) {
       if (dev.transportAddr === addr || dev.aliases.includes(addr)) {
         return dev.deviceId;
+      }
+    }
+    const serial = options?.hardwareSerial?.trim();
+    if (serial) {
+      for (const dev of devices) {
+        if (dev.hardwareSerial && dev.hardwareSerial === serial) {
+          return dev.deviceId;
+        }
+      }
+    }
+    const normalizedTarget = normalizeEndpointWithoutCredentials(addr);
+    if (normalizedTarget) {
+      for (const dev of devices) {
+        if (
+          normalizeEndpointWithoutCredentials(dev.transportAddr) === normalizedTarget ||
+          dev.aliases.some(
+            (alias) => normalizeEndpointWithoutCredentials(alias) === normalizedTarget,
+          )
+        ) {
+          return dev.deviceId;
+        }
       }
     }
     const host = extractNetworkHost(addr);

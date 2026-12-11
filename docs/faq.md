@@ -19,9 +19,11 @@ This downloads and SHA-256 verifies all assets listed in `assets/manifest.json`.
 - When deploying with Docker on Linux, use `network_mode: host` so bridged container networking does not block device connections.
 - Verify `adb devices` on the host first, then reconnect in the console.
 
-## 4. iOS device reports Swipt API unreachable
-- Ensure [Swipt](https://github.com/swipt-automation/swipt) is installed, running, and serving on the LAN.
-- Prefer a static LAN IP (e.g., `192.168.1.100:45605`) over `.local` hostnames if your router or container environment does not resolve mDNS reliably.
+## 4. iOS device not discovered or reports Swipt API unreachable
+- Ensure [Swipt](https://github.com/swipt-automation/swipt) is installed, running, and serving on the same LAN.
+- Pilotlight discovers iOS devices directly via LAN mDNS multicast (`224.0.0.251:5353`, `_swipt._tcp.local`) without reading any Swipt CLI config file. When running in Docker on Linux, enable `network_mode: host` so mDNS multicast reaches the container; bridged Docker networks block multicast discovery.
+- If Swipt has authentication enabled (`auth=1`), scan results mark the device as **Token Required** — enter the full address with token (`http://<token>@host:port`) when adding the device.
+- Prefer a static LAN IP with port (e.g., `192.168.1.100:45605` or `http://<host>:<port>`) over `.local` hostnames if your router or container environment does not resolve `.local` reliably.
 
 ## 5. Script Marketplace source is empty or reports `index.json` not found
 - **Local directory source**: Scans for `index.json` or valid script `.zip` packages. Point it at the build output folder (e.g., `dist/`) rather than the script source root.

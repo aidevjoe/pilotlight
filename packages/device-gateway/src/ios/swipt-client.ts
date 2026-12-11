@@ -1,25 +1,35 @@
-import { existsSync, readFileSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { MtkError } from "@pilot/contracts";
 
 export const SWIPT_API_LEVEL = 4;
 export const SWIPT_DEFAULT_TIMEOUT_MS = 30_000;
 
-export function resolveSwiptConfigPath(): string {
-  const runtimeDir =
-    process.env.PILOT_RUNTIME_DIR?.trim() || path.resolve(process.cwd(), ".runtime");
-  const runtimeCfg = path.join(runtimeDir, "swipt-devices.json");
-  if (existsSync(runtimeCfg)) {
-    return runtimeCfg;
-  }
-  return path.join(os.homedir(), ".config", "swipt", "devices.json");
-}
-
 export class SwiptError extends MtkError {
   constructor(message: string, code = "SWIPT_ERROR", cause?: unknown) {
     super(code, message, undefined, cause);
     this.name = "SwiptError";
+  }
+}
+
+/** 去除 URL / 地址中的 `token@` 凭据段，防止鉴权密钥出现在日志、报错或前端展示中。 */
+export function sanitizeSwiptAddress(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return "";
+  }
+  const hasScheme = trimmed.includes("://");
+  try {
+    const parsed = new URL(hasScheme ? trimmed : `http://${trimmed}`);
+    parsed.username = "";
+    parsed.password = "";
+    const normalized = parsed.toString().replace(/\/+$/, "");
+    return hasScheme ? normalized : normalized.replace(/^http:\/\//i, "");
+  } catch {
+    if (trimmed.includes("@")) {
+      const schemeMatch = /^(https?:\/\/)/i.exec(trimmed);
+      const afterAt = trimmed.split("@").pop() ?? "";
+      return `${schemeMatch?.[1] ?? ""}${afterAt}`;
+    }
+    return trimmed;
   }
 }
 
@@ -195,69 +205,50 @@ export function parseGrpcTrailers(body: Uint8Array): number {
 export interface SwiptTarget {
   baseUrl: string;
   token: string;
-  name?: string;
 }
 
-export function readStoredSwiptDevices(
-  configPath = resolveSwiptConfigPath(),
-): Record<string, string | { url?: string }> {
-  try {
-    const raw = readFileSync(configPath, "utf8");
-    const parsed = JSON.parse(raw) as unknown;
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return parsed as Record<string, string | { url?: string }>;
-    }
-    return {};
-  } catch {
-    return {};
-  }
-}
-
-export function resolveSwiptTarget(
-  serial?: string,
-  configPath = resolveSwiptConfigPath(),
-): SwiptTarget {
-  let raw = (serial ?? "").trim();
-  let matchedName: string | undefined;
-
+export function resolveSwiptTarget(serial?: string): SwiptTarget {
+  const raw = (serial ?? "").trim();
   if (!raw) {
-    const stored = readStoredSwiptDevices(configPath);
-    const entries = Object.entries(stored);
-    if (entries.length === 0) {
-      throw new SwiptError(
-        `Swipt device not found: ${configPath} is unreadable or empty; pass a Swipt device address or name`,
-      );
-    }
-    const [firstName, firstVal] = entries[0] ?? ["", ""];
-    matchedName = firstName;
-    raw = typeof firstVal === "string" ? firstVal : (firstVal?.url ?? "");
+    throw new SwiptError(
+      "Swipt device address is required (expected http(s)://host:port or host:port)",
+    );
+  }
+  if (/\s/.test(raw)) {
+    throw new SwiptError(
+      `Invalid Swipt address "${sanitizeSwiptAddress(raw)}": whitespace is not allowed`,
+    );
   }
 
-  if (!raw.includes("://")) {
-    const stored = readStoredSwiptDevices(configPath);
-    const entry = Object.entries(stored).find(([name]) => name.toLowerCase() === raw.toLowerCase());
-    if (!entry) {
-      throw new SwiptError(`Device ${JSON.stringify(raw)} not found in Swipt CLI`);
-    }
-    matchedName = entry[0];
-    raw = typeof entry[1] === "string" ? entry[1] : (entry[1]?.url ?? "");
-  }
+  const hasScheme = raw.includes("://");
+  const candidate = hasScheme ? raw : `http://${raw}`;
 
   let parsed: URL;
   try {
-    parsed = new URL(raw);
+    parsed = new URL(candidate);
   } catch {
-    const safeHint = raw.includes("@") ? raw.split("@").pop() : raw;
-    throw new SwiptError(`Invalid Swipt address: ${safeHint}`);
+    throw new SwiptError(
+      `Invalid Swipt address "${sanitizeSwiptAddress(raw)}": expected http(s)://host:port or host:port`,
+    );
   }
+
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new SwiptError(`Invalid Swipt protocol: ${parsed.protocol}`);
   }
+  if (!parsed.hostname) {
+    throw new SwiptError(`Invalid Swipt address "${sanitizeSwiptAddress(raw)}": missing host`);
+  }
+  if (!hasScheme && !parsed.port) {
+    throw new SwiptError(
+      `Invalid Swipt address "${sanitizeSwiptAddress(raw)}": bare addresses must include a port (e.g. host:port or http://host:port)`,
+    );
+  }
+
   const token = parsed.username ? decodeURIComponent(parsed.username) : "";
   parsed.username = "";
   parsed.password = "";
   const baseUrl = parsed.toString().replace(/\/+$/, "");
-  return { baseUrl, token, name: matchedName };
+  return { baseUrl, token };
 }
 
 export interface SwiptClientOptions {
@@ -265,7 +256,6 @@ export interface SwiptClientOptions {
   baseUrl?: string;
   token?: string;
   timeoutMs?: number;
-  configPath?: string;
 }
 
 export class SwiptClient {
@@ -278,7 +268,7 @@ export class SwiptClient {
       this.baseUrl = options.baseUrl.replace(/\/+$/, "");
       this.token = options.token ?? "";
     } else {
-      const target = resolveSwiptTarget(options.serial, options.configPath);
+      const target = resolveSwiptTarget(options.serial);
       this.baseUrl = target.baseUrl;
       this.token = target.token;
     }
@@ -314,6 +304,12 @@ export class SwiptClient {
         body: Buffer.from(frameGrpcWeb(body)),
         signal: controller.signal,
       });
+      if (res.status === 401 || res.status === 403) {
+        throw new SwiptError(
+          `Swipt authentication required or invalid token (HTTP ${res.status}): ${method}`,
+          "SWIPT_UNAUTHORIZED",
+        );
+      }
       if (!res.ok) {
         throw new SwiptError(`Swipt API HTTP ${res.status}：${method}`);
       }
@@ -351,6 +347,12 @@ export class SwiptClient {
       pos = end;
     }
 
+    if (status === 16 || status === 7) {
+      throw new SwiptError(
+        `Swipt authentication required or invalid token (grpc-status=${status}): ${method}`,
+        "SWIPT_UNAUTHORIZED",
+      );
+    }
     if (status !== 0) {
       throw new SwiptError(`Swipt RPC failed (grpc-status=${status}): ${method}`);
     }
@@ -406,6 +408,12 @@ export class SwiptClient {
         ),
         signal: controller.signal,
       });
+      if (res.status === 401 || res.status === 403) {
+        throw new SwiptError(
+          `Swipt authentication required or invalid token (HTTP ${res.status}): Execute`,
+          "SWIPT_UNAUTHORIZED",
+        );
+      }
       if (!res.ok) {
         throw new SwiptError(`Swipt API HTTP ${res.status}：Execute`);
       }
@@ -430,6 +438,12 @@ export class SwiptClient {
           buf = buf.subarray(5 + size);
           if (flags & 0x80) {
             const status = parseGrpcTrailers(payload);
+            if (status === 16 || status === 7) {
+              throw new SwiptError(
+                `Swipt authentication required or invalid token (grpc-status=${status})`,
+                "SWIPT_UNAUTHORIZED",
+              );
+            }
             if (status !== 0) {
               throw new SwiptError(`Swipt REPL stream failed (grpc-status=${status})`);
             }

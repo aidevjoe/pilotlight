@@ -35,7 +35,7 @@ docker compose up -d
 
 - **Headless-only (NAS / server) deployments**: If you only run Headless (`"platforms": ["headless"]`) HTTP, protocol, or monitoring scripts, use the `:headless` image (or set `PILOT_MODE=headless`). Neither USB passthrough nor `network_mode: host` is needed—standard `-p 8765:8765` port mapping is sufficient.
 - **LAN console access**: `docker run -p 8765:8765` binds all host interfaces so LAN devices can reach `http://<host-ip>:8765`. `docker-compose.yml` defaults to `127.0.0.1:8765:8765` (localhost only); change to `8765:8765` or `network_mode: host` if LAN access is needed.
-- **LAN Android / iOS devices**: On Linux hosts, enable `network_mode: host` (or forward `ADB_SERVER_SOCKET` to share the host ADB server) so the container can discover wireless ADB and Swipt iOS devices directly.
+- **LAN Android / iOS devices**: On Linux hosts, enable `network_mode: host` (or forward `ADB_SERVER_SOCKET` for Android) so the container can discover wireless ADB devices and receive LAN mDNS multicast (`224.0.0.251:5353`, `_swipt._tcp.local`) for Swipt iOS discovery directly without relying on host Swipt CLI config files or `avahi-daemon`.
 - **Mounting runtime assets**: You can mount a pre-verified host `./assets` directory read-only to `/app/assets` inside the container (only required for Android device control and OCR).
 
 ## 2. Environment Variables

@@ -73,8 +73,10 @@ export function DeviceScanModal({
                     {s.state === "online"
                       ? t("devices.diag.online")
                       : s.state === "unauthorized"
-                        ? t("devices.diag.unauthorized")
-                        : s.state}
+                        ? s.platform === "ios"
+                          ? t("devices.scan.iosTokenRequiredBadge")
+                          : t("devices.diag.unauthorized")
+                        : t("devices.diag.offline")}
                   </Badge>
                 </div>
                 <div className="muted mono" style={{ fontSize: 12 }}>
@@ -82,7 +84,9 @@ export function DeviceScanModal({
                 </div>
                 {s.state === "unauthorized" && (
                   <div style={{ fontSize: 12, color: "var(--status-warn)", marginTop: 4 }}>
-                    {t("devices.scan.unauthorizedHint")}
+                    {s.platform === "ios"
+                      ? t("devices.scan.iosUnauthorizedHint")
+                      : t("devices.scan.unauthorizedHint")}
                   </div>
                 )}
               </div>

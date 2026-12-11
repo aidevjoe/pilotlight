@@ -19,7 +19,7 @@ flowchart LR
   DeviceRT --> Gateway["设备网关与运行时 (packages/device-gateway)"]
   Runner -->|"沙箱基础能力"| SandboxCaps["HTTP (CookieJar/SSRF) · Env (脱敏) · Crypto · KV · Notify"]
   Gateway --> Android["Android (ADB + Scrcpy + u2.jar + PP-OCRv6 tiny)"]
-  Gateway --> iOS["iOS (Swipt gRPC-Web + 原生 OCR)"]
+  Gateway --> iOS["iOS (Swipt mDNS 发现 + gRPC-Web + 原生 OCR)"]
 ```
 
 ## Monorepo 模块划分
@@ -29,7 +29,7 @@ flowchart LR
 | `packages/contracts` | 零依赖共享领域类型契约（`ExecutionTargetRef`、`TargetKind`、`ScheduleDefinition`、`RunRecord`、`LogEvent`、跨模态恢复、环境变量、通知及可选设备契约） |
 | `packages/storage` | 基于 Node 24 内置 `node:sqlite`（WAL + `IMMEDIATE` 事务）的目标无关持久化层，以统一的 `target_kind` / `target_id` 建模 `schedules`、`schedule_states`、`patrol_states`、`runs`、`run_events`、`webhooks`、`script_target_bindings` 与多账号 `env_vars` |
 | `packages/u2-client` | `u2.jar` JSON-RPC 2.0 客户端与 Android 控件选择器 / XPath 引擎 |
-| `packages/device-gateway` | `CompositePlatformAdapter` 双平台并发驱动（Android ADB/Scrcpy/u2 + iOS Swipt + OCR 抽象 + 资产 SHA-256 校验）以及设备运行时引擎（`AutomationSession`、`ScreenReader`、`HumanLike`、`TemplateMatcher`） |
+| `packages/device-gateway` | `CompositePlatformAdapter` 双平台并发驱动（Android ADB/Scrcpy/u2 + iOS Swipt mDNS 发现与 gRPC-Web + OCR 抽象 + 资产 SHA-256 校验）以及设备运行时引擎（`AutomationSession`、`ScreenReader`、`HumanLike`、`TemplateMatcher`） |
 | `packages/core` | 纯目标无关编排核心（时间窗口/间隔/Cron 调度计算、`QueueScheduler`、`NotificationService`），与设备层零耦合 |
 | `packages/script-sdk` | 用户脚本开发 SDK（`defineScript`、`defineHeadlessScript`、`defineDeviceScript`、`ctx.device`、`ctx.screen`、`ctx.http`、`ctx.env`、`ctx.crypto` 与自动生成的 `SDK_DTS`） |
 | `packages/script-runner` | 安全解压、`esbuild` 打包、多版本回滚、`L2SubprocessDriver`（真机与无设备双模）与 `CapabilityGateway` |

@@ -19,9 +19,11 @@ npm run assets:fetch
 - 在 Linux 上通过 Docker 部署时，请使用 `network_mode: host`，避免容器桥接网络阻断设备连接。
 - 先在宿主机执行 `adb devices` 确认在线，再到控制台重连。
 
-## 4. iOS 设备提示 Swipt API 不可达
-- 确认手机上已安装并运行 [Swipt](https://github.com/swipt-automation/swipt)，且处于同一局域网。
-- 若路由器或容器环境对 mDNS 解析不稳定，建议填写静态局域网 IP（例如 `192.168.1.100:45605`）而非 `.local` 主机名。
+## 4. iOS 设备扫描不到或提示 Swipt API 不可达
+- 确认手机上已安装并运行 [Swipt](https://github.com/swipt-automation/swipt)，且与主机处于同一局域网。
+- Pilotlight 通过局域网 mDNS 组播（`224.0.0.251:5353`，`_swipt._tcp.local`）直接发现 iOS 设备，不依赖 Swipt CLI 本地配置文件。在 Linux 上使用 Docker 部署时，请启用 `network_mode: host` 以放通组播流量，默认桥接网络无法接收局域网 mDNS 广播。
+- 若 Swipt 开启了访问鉴权（`auth=1`），扫描结果会提示「需要 Token」，添加设备时请按 `http://<token>@host:port` 格式填写。
+- 若路由器或容器环境对 `.local` 解析不稳定，建议手填静态局域网地址与端口（如 `192.168.1.100:45605` 或 `http://<host>:<port>`）。
 
 ## 5. 脚本市场源为空或提示找不到 `index.json`
 - **本地目录源**：会扫描 `index.json` 或有效脚本 `.zip` 包。请指向构建输出目录（如 `dist/`），而非脚本源码根目录。

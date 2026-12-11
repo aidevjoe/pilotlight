@@ -99,6 +99,32 @@ describe("@pilot/storage", () => {
     const updated = repo.updateTransportAddr("android-demo-01", "192.168.1.100:45109");
     expect(updated?.transportAddr).toBe("192.168.1.100:45109");
     expect(updated?.aliases).toContain("192.168.1.100:37421");
+
+    // iOS 带 token 地址与 mDNS 扫描出的无 token 地址应能准确匹配，且按 platform 隔离不与 Android 冲突
+    const iosHost = "192.168.1.100";
+    repo.upsert({
+      deviceId: "ios:test-iphone",
+      platform: "ios",
+      name: "Test-iPhone",
+      hardwareSerial: "ios:UDID-001",
+      transportAddr: `http://secret-tok@${iosHost}:45605`,
+    });
+    expect(
+      repo.resolveDeviceId(`http://${iosHost}:45605`, {
+        platform: "ios",
+        hardwareSerial: "ios:UDID-001",
+      }),
+    ).toBe("ios:test-iphone");
+    expect(
+      repo.resolveDeviceId(`http://${iosHost}:45605`, {
+        platform: "ios",
+      }),
+    ).toBe("ios:test-iphone");
+    expect(
+      repo.resolveDeviceId("192.168.1.100:45109", {
+        platform: "android",
+      }),
+    ).toBe("android-demo-01");
     db.close();
   });
 

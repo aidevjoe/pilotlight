@@ -35,7 +35,7 @@ docker compose up -d
 
 - **纯无设备（NAS / 服务器）部署**：若仅运行无设备（`"platforms": ["headless"]`）的 HTTP 接口、协议或巡检脚本，推荐使用 `:headless` 镜像（或在完整镜像中设置 `PILOT_MODE=headless`）。无需 USB 透传也无需 `network_mode: host`，直接使用常规 `-p 8765:8765` 端口映射即可。
 - **局域网访问控制台**：`docker run -p 8765:8765` 会绑定宿主机所有网卡，局域网设备可通过 `http://<host-ip>:8765` 访问。`docker-compose.yml` 默认绑定 `127.0.0.1:8765:8765`（仅本机）；如需局域网访问，请改为 `8765:8765` 或 `network_mode: host`。
-- **局域网 Android / iOS 设备**：在 Linux 宿主机上建议启用 `network_mode: host`（或转发 `ADB_SERVER_SOCKET` 复用宿主机 ADB 服务），以便容器直接发现无线 ADB 与 Swipt iOS 设备。
+- **局域网 Android / iOS 设备**：在 Linux 宿主机上建议启用 `network_mode: host`（Android 也可转发 `ADB_SERVER_SOCKET` 复用宿主机 ADB 服务），以便容器直接连通无线 ADB 并通过局域网 mDNS 组播（`224.0.0.251:5353`，`_swipt._tcp.local`）自动发现 Swipt iOS 设备，无需挂载宿主机 Swipt CLI 配置文件或安装 `avahi-daemon`。
 - **挂载运行时资产**：可将宿主机已校验的 `./assets` 目录以只读方式挂载至容器内 `/app/assets`（仅 Android 控机与端侧 OCR 需要）。
 
 ## 2. 环境变量

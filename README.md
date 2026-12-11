@@ -31,7 +31,7 @@ Whether you are automating daily multi-device workflows, running mobile UI regre
 ## What You Can Do
 
 ### Multi-Device Management & Live Screen Control
-- **Unified Android & iOS Access**: Connect devices over USB or LAN wireless protocols with automatic discovery and health checks.
+- **Unified Android & iOS Access**: Connect devices over USB or LAN wireless protocols with automatic discovery (ADB + iOS Swipt mDNS) and health checks.
 - **Direct Browser Control**: Stream low-latency live screens in the desktop or mobile PWA console and interact with taps, swipes, text input, and system keys.
 - **Live Screen Inspector**: Inspect the foreground app, UI hierarchy, and OCR text coordinates in real time to author and debug scripts faster.
 

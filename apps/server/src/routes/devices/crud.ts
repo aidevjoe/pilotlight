@@ -1,5 +1,5 @@
 import { ValidationError } from "@pilot/contracts";
-import { OCR_TCP_PORT, SwiptClient } from "@pilot/device-gateway";
+import { OCR_TCP_PORT, SwiptClient, SwiptError, sanitizeSwiptAddress } from "@pilot/device-gateway";
 import { cleanupDeviceReferences } from "../../cleanup-references.js";
 import {
   assertOptionalBooleanField,
@@ -46,13 +46,18 @@ export const devicesCrudRouter = new Router()
     sendJson(res, 200, {
       items: scanned.map((dev) => {
         const modelMatch = /model:([^\s]+)/.exec(dev.info);
+        const iosNameMatch = /name:(.+?)(?:\s+https?:\/\/|\s*$)/.exec(dev.info);
         const suggestedName = modelMatch?.[1]
           ? modelMatch[1].replaceAll("_", " ")
-          : dev.transportAddr;
+          : iosNameMatch?.[1]?.trim() || dev.transportAddr;
         return {
           ...dev,
           suggestedName,
-          resolvedDeviceId: ctx.deviceRepo.resolveDeviceId(dev.transportAddr) ?? null,
+          resolvedDeviceId:
+            ctx.deviceRepo.resolveDeviceId(dev.transportAddr, {
+              platform: dev.platform,
+              hardwareSerial: dev.hardwareSerial,
+            }) ?? null,
         };
       }),
     });
@@ -64,6 +69,7 @@ export const devicesCrudRouter = new Router()
     const platform = assertDevicePlatform(body.platform, "android");
     const transportAddr = assertStringField(body.transportAddr, "transportAddr", 256).trim();
     if (platform === "ios") {
+      const safeAddr = sanitizeSwiptAddress(transportAddr) || transportAddr;
       try {
         const info = await new SwiptClient({ serial: transportAddr, timeoutMs: 3_000 }).getInfo();
         const suggestedName = info?.name?.trim() || undefined;
@@ -71,7 +77,7 @@ export const devicesCrudRouter = new Router()
           ok: true,
           platform: "ios",
           state: "online",
-          resolvedAddr: transportAddr,
+          resolvedAddr: safeAddr,
           suggestedName,
           latencyMs: Math.max(1, Date.now() - started),
           message: suggestedName
@@ -79,14 +85,18 @@ export const devicesCrudRouter = new Router()
             : "Connected; Swipt service is online",
         });
       } catch (err) {
+        const unauthorized = err instanceof SwiptError && err.code === "SWIPT_UNAUTHORIZED";
         sendJson(res, 200, {
           ok: false,
           platform: "ios",
-          state: "offline",
-          resolvedAddr: transportAddr,
+          state: unauthorized ? "unauthorized" : "offline",
+          resolvedAddr: safeAddr,
           latencyMs: Math.max(1, Date.now() - started),
-          message:
-            err instanceof Error ? err.message : `Swipt service unreachable (${transportAddr})`,
+          message: unauthorized
+            ? "Swipt requires a valid token; enter the address as http://<token>@host:port"
+            : err instanceof Error
+              ? err.message
+              : `Swipt service unreachable (${safeAddr})`,
         });
       }
       return;
@@ -291,20 +301,16 @@ export const devicesCrudRouter = new Router()
     }
     if (rec.platform === "ios") {
       const started = Date.now();
-      let iosState: "online" | "offline" = "offline";
+      let iosState: "online" | "offline" | "unauthorized" = "offline";
       let iosError: string | undefined;
       try {
-        const scanned = await dm.platformAdapter.scanDevices();
-        const found = scanned.find(
-          (d) => d.platform === "ios" && d.transportAddr === rec.transportAddr,
-        );
-        if (found) {
-          iosState = found.state === "online" ? "online" : "offline";
-        } else {
-          await new SwiptClient({ serial: rec.transportAddr, timeoutMs: 2_000 }).getInfo();
-          iosState = "online";
-        }
+        // 已注册 iOS 设备直接探活，不触发全局 mDNS 扫描
+        await new SwiptClient({ serial: rec.transportAddr, timeoutMs: 2_000 }).getInfo();
+        iosState = "online";
       } catch (err) {
+        if (err instanceof SwiptError && err.code === "SWIPT_UNAUTHORIZED") {
+          iosState = "unauthorized";
+        }
         iosError = err instanceof Error ? err.message : String(err);
       }
       if (iosState === "online") {
@@ -312,13 +318,13 @@ export const devicesCrudRouter = new Router()
       } else {
         dm.reportDeviceConnectionError(
           deviceId,
-          iosError || `Swipt API unreachable: ${rec.transportAddr}`,
+          iosError || `Swipt API unreachable: ${sanitizeSwiptAddress(rec.transportAddr)}`,
         );
       }
       sendJson(res, 200, {
         deviceId,
         platform: "ios",
-        transportAddr: rec.transportAddr,
+        transportAddr: sanitizeSwiptAddress(rec.transportAddr),
         adbState: iosState,
         ocrHost: "swipt-vision",
         ocrPort: 0,
