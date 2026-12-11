@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import http from "node:http";
 import net from "node:net";
 import type { AddressInfo } from "node:net";
@@ -11,6 +12,7 @@ import {
   FRAME_TYPE_KEY,
   ScrcpyPolicyController,
   type StreamableScrcpyClient,
+  isTransientSocketError,
   startControlPlane,
 } from "../src/index.js";
 import { DeviceStreamChannel } from "../src/realtime/ws-scrcpy.js";
@@ -305,7 +307,7 @@ describe("@pilot/server P3 realtime (Policy, WS Scrcpy, SSE)", () => {
     expect(sseData).toContain("SSE推送成功");
   });
 
-  it("enforces Bearer / query token authentication on WebSocket Scrcpy upgrades", async () => {
+  it("enforces Bearer header authentication and rejects query token on WebSocket Scrcpy upgrades", async () => {
     const inst = await startControlPlane({
       dbPath: ":memory:",
       host: "127.0.0.1",
@@ -336,7 +338,7 @@ describe("@pilot/server P3 realtime (Policy, WS Scrcpy, SSE)", () => {
     });
     instances.push(inst);
 
-    const created = inst.context.authTokenRepo.createToken({ name: "ws-test", role: "admin" });
+    const created = inst.context.authTokenRepo.createToken({ name: "ws-test" });
     const baseUrl = `http://${inst.address.host}:${inst.address.port}`;
     await fetch(`${baseUrl}/api/devices`, {
       method: "POST",
@@ -363,8 +365,24 @@ describe("@pilot/server P3 realtime (Policy, WS Scrcpy, SSE)", () => {
     expect(unauthStatus).toBe(401);
     unauthWs.close();
 
-    const authedWs = new WebSocket(
+    const queryTokenWs = new WebSocket(
       `ws://${inst.address.host}:${inst.address.port}/ws/scrcpy/android%3Aauth-ws?token=${encodeURIComponent(created.token)}`,
+    );
+    const queryTokenStatus = await new Promise<number>((resolve, reject) => {
+      queryTokenWs.once("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0));
+      queryTokenWs.once("open", () => reject(new Error("expected 401 for query token")));
+      queryTokenWs.once("error", () => {});
+    });
+    expect(queryTokenStatus).toBe(401);
+    queryTokenWs.close();
+
+    const authedWs = new WebSocket(
+      `ws://${inst.address.host}:${inst.address.port}/ws/scrcpy/android%3Aauth-ws`,
+      {
+        headers: {
+          Authorization: `Bearer ${created.token}`,
+        },
+      },
     );
     await new Promise<void>((resolve, reject) => {
       authedWs.once("open", () => resolve());
@@ -528,5 +546,103 @@ describe("@pilot/server P3 realtime (Policy, WS Scrcpy, SSE)", () => {
     }
     expect(stopCalls).toBeGreaterThanOrEqual(1);
     expect(inst.context.scrcpyHub.isStreamRunning("dev-idle-1")).toBe(false);
+  });
+
+  it("handles ECONNRESET on scrcpy WebSocket subscribers and raw TCP resets without crashing", async () => {
+    const viewerEvents: Array<{ deviceId: string; count: number }> = [];
+    let terminated = false;
+    const channel = new DeviceStreamChannel(
+      "dev-ws-rst",
+      (deviceId) =>
+        ({
+          deviceId,
+          running: true,
+          start: async () => {},
+          stop: async () => {},
+          resetVideo: async () => {},
+        }) as unknown as StreamableScrcpyClient,
+      (deviceId, count) => viewerEvents.push({ deviceId, count }),
+    );
+
+    const emitter = new EventEmitter();
+    const fakeWs = Object.assign(emitter, {
+      readyState: 1,
+      send: () => {},
+      ping: () => {},
+      terminate: () => {
+        terminated = true;
+      },
+    }) as unknown as WebSocket;
+
+    channel.addSubscriber(fakeWs);
+    expect(channel.viewerCount).toBe(1);
+
+    const resetErr = Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" });
+    expect(() => emitter.emit("error", resetErr)).not.toThrow();
+    expect(terminated).toBe(true);
+    expect(channel.viewerCount).toBe(0);
+    // Subsequent close event after error must not double-notify viewer count
+    emitter.emit("close");
+    expect(viewerEvents).toEqual([
+      { deviceId: "dev-ws-rst", count: 1 },
+      { deviceId: "dev-ws-rst", count: 0 },
+    ]);
+    await channel.stop();
+
+    // End-to-end abrupt TCP RST on a real WebSocket client connected to the control plane
+    const inst = await startControlPlane({
+      dbPath: ":memory:",
+      host: "127.0.0.1",
+      port: 0,
+      enableBackgroundSchedulers: false,
+      scrcpyClientFactory: (deviceId) => ({
+        deviceId,
+        running: true,
+        start: async () => {},
+        stop: async () => {},
+        injectTouch: async () => {},
+        injectScroll: async () => {},
+        injectKeycode: async () => {},
+        pressBack: async () => {},
+        pressHome: async () => {},
+        pressWakeup: async () => {},
+        setDisplayPower: async () => {},
+        resetVideo: async () => {},
+        setClipboard: async () => 1n,
+        getClipboard: async () => {},
+      }),
+    });
+    instances.push(inst);
+
+    const uncaught: Error[] = [];
+    const onUncaught = (err: Error) => uncaught.push(err);
+    process.on("uncaughtException", onUncaught);
+
+    try {
+      const ws = new WebSocket(
+        `ws://${inst.address.host}:${inst.address.port}/ws/scrcpy/dev-rst-live`,
+      );
+      await new Promise<void>((resolve, reject) => {
+        ws.once("open", () => resolve());
+        ws.once("error", reject);
+      });
+      // Force an abrupt TCP RST from the client side
+      const rawSocket = (ws as unknown as { _socket?: net.Socket })._socket;
+      expect(rawSocket).toBeDefined();
+      rawSocket?.resetAndDestroy();
+      await new Promise((r) => setTimeout(r, 60));
+
+      expect(uncaught).toEqual([]);
+      const healthRes = await fetch(`http://${inst.address.host}:${inst.address.port}/healthz`);
+      expect(healthRes.status).toBe(200);
+    } finally {
+      process.off("uncaughtException", onUncaught);
+    }
+
+    expect(isTransientSocketError(resetErr)).toBe(true);
+    expect(isTransientSocketError(Object.assign(new Error("broken pipe"), { code: "EPIPE" }))).toBe(
+      true,
+    );
+    expect(isTransientSocketError(new TypeError("boom"))).toBe(false);
   });
 });

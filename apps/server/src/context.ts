@@ -22,6 +22,7 @@ import {
   AuthTokenRepository,
   ConfigRepository,
   DeviceRepository,
+  EnvRepository,
   KvRepository,
   LeaseRepository,
   MarketSourceRepository,
@@ -30,6 +31,7 @@ import {
   PatrolRepository,
   RunRepository,
   ScheduleRepository,
+  ScriptMetaRepository,
   ScriptRepository,
   ScriptVersionRepository,
   type SqliteDatabase,
@@ -65,8 +67,10 @@ export interface ControlPlaneContext {
   runRepo: RunRepository;
   scriptRepo: ScriptRepository;
   scriptVersionRepo: ScriptVersionRepository;
+  scriptMetaRepo: ScriptMetaRepository;
   marketSourceRepo: MarketSourceRepository;
   kvRepo: KvRepository;
+  envRepo: EnvRepository;
   notificationRepo: NotificationRepository;
   notificationRuleRepo: NotificationRuleRepository;
   authTokenRepo: AuthTokenRepository;
@@ -129,8 +133,10 @@ export function createControlPlaneContext(options: {
   const runRepo = new RunRepository(db);
   const scriptRepo = new ScriptRepository(db);
   const scriptVersionRepo = new ScriptVersionRepository(db);
+  const scriptMetaRepo = new ScriptMetaRepository(db);
   const marketSourceRepo = new MarketSourceRepository(db);
   const kvRepo = new KvRepository(db);
+  const envRepo = new EnvRepository(db);
   const notificationRepo = new NotificationRepository(db);
   const notificationRuleRepo = new NotificationRuleRepository(db);
   const authTokenRepo = new AuthTokenRepository(db);
@@ -152,15 +158,6 @@ export function createControlPlaneContext(options: {
     // runtimeDir 即脚本根目录：<runtime>/scripts/<scriptId>/<version>
     runtimeDir: path.join(runtimeDir, "scripts"),
   });
-  // 兼容历史双层布局 <runtime>/scripts/scripts/<scriptId>，启动时一次性搬平
-  const layoutMigration = scriptInstaller.migrateLegacyLayout();
-  if (layoutMigration.migrated.length > 0 || layoutMigration.skipped.length > 0) {
-    const skippedNote =
-      layoutMigration.skipped.length > 0 ? `, skipped ${layoutMigration.skipped.join(", ")}` : "";
-    console.warn(
-      `[script-installer] Script layout migration: flattened ${layoutMigration.migrated.length} script(s)${skippedNote}`,
-    );
-  }
   const scriptDriver = new L2SubprocessDriver({
     defaultTimeoutMs: 30_000,
     defaultMemoryLimitMb: 128,
@@ -491,7 +488,9 @@ export function createControlPlaneContext(options: {
     runRepo,
     scriptRepo,
     scriptVersionRepo,
+    scriptMetaRepo,
     kvRepo,
+    envRepo,
     scriptInstaller,
     scriptDriver,
     iconDetector,
@@ -541,8 +540,10 @@ export function createControlPlaneContext(options: {
     runRepo,
     scriptRepo,
     scriptVersionRepo,
+    scriptMetaRepo,
     marketSourceRepo,
     kvRepo,
+    envRepo,
     notificationRepo,
     notificationRuleRepo,
     authTokenRepo,

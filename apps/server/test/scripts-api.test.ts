@@ -1104,4 +1104,367 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
     // 通知被拦下并留下可审计的日志，而不是静默丢弃
     expect(lines.some((l) => l.includes("[dry-run] Skipped notification"))).toBe(true);
   });
+
+  it("persists script savedParams on the server, merges them into runs, and cleans them on delete", async () => {
+    const tmpDir = mkdtempSync(path.join(os.tmpdir(), "pilot-saved-params-"));
+    cleanups.push(() => rmSync(tmpDir, { recursive: true, force: true }));
+    const inst = await startControlPlane({
+      dbPath: ":memory:",
+      runtimeDir: tmpDir,
+      assetsDir: resolveDefaultAssetsDir(),
+      host: "127.0.0.1",
+      port: 0,
+      enableBackgroundSchedulers: false,
+    });
+    cleanups.push(() => inst.close());
+    const baseUrl = `http://${inst.address.host}:${inst.address.port}`;
+
+    const zipBuf = createZipBuffer([
+      {
+        name: "manifest.json",
+        content: JSON.stringify({
+          id: "acme.saved-params",
+          name: "Saved Params Probe",
+          version: "1.0.0",
+          entry: "index.ts",
+          platforms: ["headless"],
+          permissions: [],
+          params: {
+            type: "object",
+            properties: {
+              endpoint: { type: "string", default: "https://default.example" },
+              retries: { type: "integer", default: 1 },
+            },
+          },
+        }),
+      },
+      {
+        name: "index.ts",
+        content: `
+          import { defineScript } from "@pilot/script-sdk";
+          export default defineScript({
+            async run(ctx) {
+              return { endpoint: ctx.params.endpoint, retries: ctx.params.retries };
+            },
+          });
+        `,
+      },
+    ]);
+
+    const installRes = await fetch(`${baseUrl}/api/scripts/install-zip`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ zipBase64: zipBuf.toString("base64") }),
+    });
+    expect(installRes.status).toBe(200);
+
+    // 保存参数到服务端 KV
+    const saveRes = await fetch(`${baseUrl}/api/scripts/acme.saved-params/params`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ params: { endpoint: "https://saved.example", retries: 5 } }),
+    });
+    expect(saveRes.status).toBe(200);
+    const saveJson = (await saveRes.json()) as { savedParams?: Record<string, unknown> };
+    expect(saveJson.savedParams).toEqual({ endpoint: "https://saved.example", retries: 5 });
+
+    // GET /api/scripts 返回 savedParams
+    const listRes = await fetch(`${baseUrl}/api/scripts`);
+    const listJson = (await listRes.json()) as {
+      items: Array<{ scriptId: string; savedParams?: Record<string, unknown> }>;
+    };
+    const found = listJson.items.find((i) => i.scriptId === "acme.saved-params");
+    expect(found?.savedParams).toEqual({ endpoint: "https://saved.example", retries: 5 });
+
+    // 运行时不传 params -> 自动使用服务端已保存参数
+    const run1Res = await fetch(`${baseUrl}/api/scripts/acme.saved-params/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetType: "headless" }),
+    });
+    expect(run1Res.status).toBe(202);
+    const { item: run1 } = (await run1Res.json()) as { item: { runId: string } };
+    await inst.context.runManager.waitForRun(run1.runId);
+    const run1Detail = (await (await fetch(`${baseUrl}/api/runs/${run1.runId}`)).json()) as {
+      item: { status: string; summary?: { output?: Record<string, unknown> } };
+    };
+    expect(run1Detail.item.status).toBe("success");
+    expect(run1Detail.item.summary?.output).toEqual({
+      endpoint: "https://saved.example",
+      retries: 5,
+    });
+
+    // 运行时传入部分 params -> 仅覆盖传入字段，其余仍保留服务端已保存参数
+    const run2Res = await fetch(`${baseUrl}/api/scripts/acme.saved-params/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetType: "headless", params: { retries: 9 } }),
+    });
+    expect(run2Res.status).toBe(202);
+    const { item: run2 } = (await run2Res.json()) as { item: { runId: string } };
+    await inst.context.runManager.waitForRun(run2.runId);
+    const run2Detail = (await (await fetch(`${baseUrl}/api/runs/${run2.runId}`)).json()) as {
+      item: { status: string; summary?: { output?: Record<string, unknown> } };
+    };
+    expect(run2Detail.item.status).toBe("success");
+    expect(run2Detail.item.summary?.output).toEqual({
+      endpoint: "https://saved.example",
+      retries: 9,
+    });
+
+    // 卸载脚本后重新安装 -> 已保存参数应已清空，回到 manifest 默认值
+    const delRes = await fetch(`${baseUrl}/api/scripts/acme.saved-params`, { method: "DELETE" });
+    expect(delRes.status).toBe(200);
+    expect(inst.context.scriptMetaRepo.getSavedParams("acme.saved-params")).toBeUndefined();
+
+    const reinstallRes = await fetch(`${baseUrl}/api/scripts/install-zip`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ zipBase64: zipBuf.toString("base64") }),
+    });
+    expect(reinstallRes.status).toBe(200);
+    const reinstallJson = (await reinstallRes.json()) as {
+      item: { savedParams?: Record<string, unknown> };
+    };
+    expect(reinstallJson.item.savedParams).toBeUndefined();
+  });
+
+  it("cleans runtime script KV and safely cleans or disables orphaned references on script, device, and schedule deletion", async () => {
+    const tmpDir = fs.realpathSync(mkdtempSync(path.join(os.tmpdir(), "pilot-cascade-cleanup-")));
+    cleanups.push(() => rmSync(tmpDir, { recursive: true, force: true }));
+
+    const inst = await startControlPlane({
+      dbPath: ":memory:",
+      runtimeDir: tmpDir,
+      assetsDir: resolveDefaultAssetsDir(),
+      host: "127.0.0.1",
+      port: 0,
+      enableBackgroundSchedulers: false,
+    });
+    cleanups.push(() => inst.close());
+    const baseUrl = `http://${inst.address.host}:${inst.address.port}`;
+
+    // 注册两台设备
+    for (const devId of ["dev-a", "dev-b"]) {
+      const res = await fetch(`${baseUrl}/api/devices`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deviceId: devId,
+          name: devId,
+          platform: "android",
+          transportAddr: `127.0.0.1:${devId === "dev-a" ? 5555 : 5556}`,
+        }),
+      });
+      expect(res.status).toBe(200);
+    }
+
+    // 安装两个脚本
+    const installScript = async (id: string) => {
+      const zip = createZipBuffer([
+        {
+          name: "manifest.json",
+          content: JSON.stringify({
+            id,
+            name: id,
+            version: "1.0.0",
+            entry: "index.ts",
+            platforms: ["android", "headless"],
+            permissions: ["kv.rw"],
+          }),
+        },
+        {
+          name: "index.ts",
+          content: `import { defineScript } from "@pilot/script-sdk"; export default defineScript(async () => ({ ok: true }));`,
+        },
+      ]);
+      const res = await fetch(`${baseUrl}/api/scripts/install-zip`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ zipBase64: zip.toString("base64") }),
+      });
+      expect(res.status).toBe(200);
+    };
+    await installScript("acme.script-a");
+    await installScript("acme.script-b");
+
+    // 写入运行时 KV（script:<id> 命名空间）
+    inst.context.kvRepo.set("script:acme.script-a", "lastHash", "abc123");
+    inst.context.kvRepo.set("script:acme.script-a", "cursor", 42);
+    inst.context.kvRepo.set("script:acme.script-b", "keepMe", true);
+
+    // 创建调度窗口：
+    // 1) win-only-script-a: 仅包含 script-a（卸载后步骤清空 -> 自动停用）
+    // 2) win-mixed-scripts: 包含 script-a 与 script-b，且仅绑定 dev-a（卸载 script-a 保留启用；删 dev-a 后设备清空 -> 自动停用）
+    // 3) win-headless-recovery: 无设备调度，recoveryStep 指向 script-a，recovery.deviceId 指向 dev-a
+    // 4) win-multi-dev: 绑定 dev-a 与 dev-b（删 dev-a 后仍剩 dev-b -> 保留启用）
+    for (const payload of [
+      {
+        id: "win-only-script-a",
+        label: "Only Script A",
+        enabled: true,
+        time: "09:00",
+        steps: ["script:acme.script-a"],
+        devices: ["dev-a"],
+      },
+      {
+        id: "win-mixed-scripts",
+        label: "Mixed Scripts",
+        enabled: true,
+        time: "10:00",
+        steps: ["script:acme.script-a:entry1", "script:acme.script-b"],
+        devices: ["dev-a"],
+      },
+      {
+        id: "win-headless-recovery",
+        label: "Headless Recovery",
+        enabled: true,
+        targetType: "headless",
+        time: "11:00",
+        steps: ["script:acme.script-b"],
+        recovery: {
+          enabled: true,
+          recoveryStep: "script:acme.script-a",
+          deviceId: "dev-a",
+        },
+      },
+      {
+        id: "win-multi-dev",
+        label: "Multi Device",
+        enabled: true,
+        time: "12:00",
+        steps: ["script:acme.script-b"],
+        devices: ["dev-a", "dev-b"],
+      },
+    ]) {
+      const res = await fetch(`${baseUrl}/api/schedules`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      expect(res.status).toBe(200);
+    }
+
+    // 创建 Webhook：绑定 script-a、绑定 dev-a、绑定 win-multi-dev
+    const whScript = inst.context.webhookRepo.create({
+      name: "Script A Hook",
+      targetType: "script",
+      runTargetType: "headless",
+      scriptId: "acme.script-a",
+      deviceId: "headless",
+      enabled: true,
+    });
+    const whDevice = inst.context.webhookRepo.create({
+      name: "Device A Hook",
+      targetType: "script",
+      runTargetType: "device",
+      scriptId: "acme.script-b",
+      deviceId: "dev-a",
+      enabled: true,
+    });
+    const whSchedule = inst.context.webhookRepo.create({
+      name: "Schedule Hook",
+      targetType: "schedule",
+      runTargetType: "device",
+      scheduleWindowId: "win-multi-dev",
+      deviceId: "dev-b",
+      enabled: true,
+    });
+
+    // 创建两条通知规则：一条仅限定 dev-a，一条限定 dev-a + dev-b
+    inst.context.notificationRuleRepo.upsert({
+      ruleId: "rule-only-dev-a",
+      name: "Only Dev A",
+      enabled: true,
+      events: ["run.failed"],
+      minSeverity: "error",
+      deviceIds: ["dev-a"],
+      channelIds: [],
+      cooldownSeconds: 60,
+    });
+    inst.context.notificationRuleRepo.upsert({
+      ruleId: "rule-both-devs",
+      name: "Both Devs",
+      enabled: true,
+      events: ["run.failed"],
+      minSeverity: "error",
+      deviceIds: ["dev-a", "dev-b"],
+      channelIds: [],
+      cooldownSeconds: 60,
+    });
+
+    // --- 1) 卸载 script-a ---
+    const delScriptRes = await fetch(`${baseUrl}/api/scripts/acme.script-a`, { method: "DELETE" });
+    expect(delScriptRes.status).toBe(200);
+    const delScriptJson = (await delScriptRes.json()) as {
+      clearedKvEntries: number;
+      updatedSchedules: number;
+      disabledWebhooks: number;
+    };
+    expect(delScriptJson.clearedKvEntries).toBe(2);
+    expect(delScriptJson.updatedSchedules).toBe(3);
+    expect(delScriptJson.disabledWebhooks).toBe(1);
+
+    // 运行时 KV 仅清理 script-a，不影响 script-b
+    expect(inst.context.kvRepo.listByNamespace("script:acme.script-a")).toEqual({});
+    expect(inst.context.kvRepo.listByNamespace("script:acme.script-b")).toEqual({ keepMe: true });
+
+    // 校验调度清理结果
+    const winsAfterScript = new Map(inst.context.scheduleRepo.listWindows().map((w) => [w.id, w]));
+    expect(winsAfterScript.get("win-only-script-a")?.steps).toEqual([]);
+    expect(winsAfterScript.get("win-only-script-a")?.enabled).toBe(false);
+    expect(winsAfterScript.get("win-mixed-scripts")?.steps).toEqual(["script:acme.script-b"]);
+    expect(winsAfterScript.get("win-mixed-scripts")?.enabled).toBe(true);
+    expect(winsAfterScript.get("win-headless-recovery")?.recovery?.recoveryStep).toBe("");
+    expect(winsAfterScript.get("win-headless-recovery")?.recovery?.enabled).toBe(false);
+    expect(winsAfterScript.get("win-headless-recovery")?.enabled).toBe(true);
+
+    // 绑定 script-a 的 Webhook 被停用，但记录保留
+    expect(inst.context.webhookRepo.getById(whScript.webhookId)?.enabled).toBe(false);
+
+    // --- 2) 删除 dev-a ---
+    const delDevRes = await fetch(`${baseUrl}/api/devices/dev-a`, { method: "DELETE" });
+    expect(delDevRes.status).toBe(200);
+    const delDevJson = (await delDevRes.json()) as {
+      updatedSchedules: number;
+      disabledWebhooks: number;
+      updatedNotificationRules: number;
+    };
+    expect(delDevJson.updatedSchedules).toBe(4);
+    expect(delDevJson.disabledWebhooks).toBe(1);
+    expect(delDevJson.updatedNotificationRules).toBe(2);
+
+    const winsAfterDev = new Map(inst.context.scheduleRepo.listWindows().map((w) => [w.id, w]));
+    // 原本显式限定 dev-a 的调度，清空后必须停用，避免语义变成“全部设备”
+    expect(winsAfterDev.get("win-mixed-scripts")?.devices).toEqual([]);
+    expect(winsAfterDev.get("win-mixed-scripts")?.enabled).toBe(false);
+    // 原本限定 dev-a + dev-b 的调度，仅移除 dev-a，保持启用
+    expect(winsAfterDev.get("win-multi-dev")?.devices).toEqual(["dev-b"]);
+    expect(winsAfterDev.get("win-multi-dev")?.enabled).toBe(true);
+    // 无设备调度的恢复设备 ID 被清空
+    expect(winsAfterDev.get("win-headless-recovery")?.recovery?.deviceId).toBeUndefined();
+
+    // 绑定 dev-a 的 Webhook 被清空 deviceId 并停用
+    const whDevAfter = inst.context.webhookRepo.getById(whDevice.webhookId);
+    expect(whDevAfter?.enabled).toBe(false);
+    expect(whDevAfter?.deviceId).toBe("");
+
+    // 通知规则：仅限定 dev-a 的规则清空后停用；多设备规则仅移除 dev-a 并保持启用
+    const rulesAfterDev = new Map(
+      inst.context.notificationRuleRepo.list().map((r) => [r.ruleId, r]),
+    );
+    expect(rulesAfterDev.get("rule-only-dev-a")?.deviceIds).toEqual([]);
+    expect(rulesAfterDev.get("rule-only-dev-a")?.enabled).toBe(false);
+    expect(rulesAfterDev.get("rule-both-devs")?.deviceIds).toEqual(["dev-b"]);
+    expect(rulesAfterDev.get("rule-both-devs")?.enabled).toBe(true);
+
+    // --- 3) 删除调度窗口 win-multi-dev ---
+    const delSchedRes = await fetch(`${baseUrl}/api/schedules/win-multi-dev`, {
+      method: "DELETE",
+    });
+    expect(delSchedRes.status).toBe(200);
+    const delSchedJson = (await delSchedRes.json()) as { disabledWebhooks: number };
+    expect(delSchedJson.disabledWebhooks).toBe(1);
+    expect(inst.context.webhookRepo.getById(whSchedule.webhookId)?.enabled).toBe(false);
+  });
 });

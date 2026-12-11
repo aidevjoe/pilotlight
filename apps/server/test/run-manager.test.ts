@@ -472,11 +472,14 @@ describe("@pilot/server RunManager device session cache", () => {
       eventBus: new TypedEventBus(),
     });
 
-    const resolve = (
+    const deviceSessions = (
       runManager as unknown as {
-        resolveDeviceSession: (input: unknown) => Promise<AutomationSession>;
+        deviceSessions: {
+          resolveDeviceSession: (input: unknown) => Promise<AutomationSession>;
+        };
       }
-    ).resolveDeviceSession.bind(runManager);
+    ).deviceSessions;
+    const resolve = deviceSessions.resolveDeviceSession.bind(deviceSessions);
 
     const sessionInput = (runId: string) => ({
       deviceId: "dev-1",

@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { ValidationError } from "@pilot/contracts";
+import { HEADLESS_TARGET_ID, type RunTargetType, ValidationError } from "@pilot/contracts";
 import type { WebhookTargetType } from "@pilot/storage";
 import type { ControlPlaneContext } from "../context.js";
 import {
@@ -101,18 +101,43 @@ export async function routePublicWebhookTrigger(
     body = await readJsonBody<Record<string, unknown>>(req);
   }
 
-  const deviceId =
-    assertOptionalStringField(body.deviceId, "deviceId", 128)?.trim() ||
-    url.searchParams.get("deviceId")?.trim() ||
-    webhook.deviceId;
+  const runTargetType: RunTargetType = webhook.runTargetType ?? "device";
 
-  const deviceRec = ctx.deviceRepo.getById(deviceId);
-  if (!deviceRec) {
-    sendJson(res, 404, {
-      error: "DEVICE_NOT_FOUND",
-      message: `Target device not found: ${deviceId}`,
-    });
-    return true;
+  let scheduleWin:
+    | ReturnType<ControlPlaneContext["scheduleRepo"]["listWindows"]>[number]
+    | undefined;
+  if (webhook.targetType === "schedule") {
+    if (!webhook.scheduleWindowId) {
+      throw new ValidationError("Webhook is not bound to a schedule window");
+    }
+    scheduleWin = ctx.scheduleRepo.listWindows().find((w) => w.id === webhook.scheduleWindowId);
+    if (!scheduleWin) {
+      sendJson(res, 404, {
+        error: "SCHEDULE_NOT_FOUND",
+        message: `Schedule window not found: ${webhook.scheduleWindowId}`,
+      });
+      return true;
+    }
+  }
+
+  const effectiveTargetType: RunTargetType =
+    webhook.targetType === "schedule" ? (scheduleWin?.targetType ?? runTargetType) : runTargetType;
+  const effectiveDeviceId =
+    effectiveTargetType === "headless"
+      ? HEADLESS_TARGET_ID
+      : assertOptionalStringField(body.deviceId, "deviceId", 128)?.trim() ||
+        url.searchParams.get("deviceId")?.trim() ||
+        webhook.deviceId;
+
+  if (effectiveTargetType === "device") {
+    const deviceRec = ctx.deviceRepo.getById(effectiveDeviceId);
+    if (!deviceRec) {
+      sendJson(res, 404, {
+        error: "DEVICE_NOT_FOUND",
+        message: `Target device not found: ${effectiveDeviceId}`,
+      });
+      return true;
+    }
   }
 
   let queryParamsObj: Record<string, unknown> = {};
@@ -138,24 +163,15 @@ export async function routePublicWebhookTrigger(
   let runId: string;
   let initialStatus = "queued";
 
-  if (webhook.targetType === "schedule") {
-    if (!webhook.scheduleWindowId) {
-      throw new ValidationError("Webhook is not bound to a schedule window");
-    }
-    const win = ctx.scheduleRepo.listWindows().find((w) => w.id === webhook.scheduleWindowId);
-    if (!win) {
-      sendJson(res, 404, {
-        error: "SCHEDULE_NOT_FOUND",
-        message: `Schedule window not found: ${webhook.scheduleWindowId}`,
-      });
-      return true;
-    }
-    const steps = win.steps.map((activityId) => ({ activityId }));
+  if (webhook.targetType === "schedule" && scheduleWin) {
+    const steps = scheduleWin.steps.map((activityId) => ({ activityId }));
     const started = await ctx.runManager.startQueueRun({
-      deviceId,
-      label: `Webhook: ${webhook.name} (${win.label})`,
+      targetType: effectiveTargetType,
+      deviceId: effectiveTargetType === "headless" ? undefined : effectiveDeviceId,
+      label: `Webhook: ${webhook.name} (${scheduleWin.label})`,
       steps,
       busyPolicy: "queue",
+      recovery: effectiveTargetType === "headless" ? scheduleWin.recovery : undefined,
     });
     runId = started.runId;
     initialStatus = started.status ?? "running";
@@ -172,7 +188,8 @@ export async function routePublicWebhookTrigger(
       return true;
     }
     const started = await ctx.runManager.startScriptRun({
-      deviceId,
+      targetType: effectiveTargetType,
+      deviceId: effectiveTargetType === "headless" ? undefined : effectiveDeviceId,
       scriptId: webhook.scriptId,
       entryId: webhook.entryId,
       params: Object.keys(mergedParams).length > 0 ? mergedParams : undefined,
@@ -191,7 +208,7 @@ export async function routePublicWebhookTrigger(
         ok: finalRun.status === "success",
         webhookId: webhook.webhookId,
         runId,
-        deviceId,
+        deviceId: effectiveDeviceId,
         status: finalRun.status,
         startedAt: finalRun.startedAt,
         finishedAt: finalRun.finishedAt,
@@ -208,7 +225,7 @@ export async function routePublicWebhookTrigger(
     ok: true,
     webhookId: webhook.webhookId,
     runId,
-    deviceId,
+    deviceId: effectiveDeviceId,
     status: initialStatus,
   });
   return true;
@@ -239,11 +256,6 @@ export async function routeWebhookManagementRequests(
       throw new ValidationError('targetType must be "script" or "schedule"');
     }
     const targetType = targetTypeRaw as WebhookTargetType;
-    const deviceId = assertStringField(body.deviceId, "deviceId", 128).trim();
-    if (!ctx.deviceRepo.getById(deviceId)) {
-      throw new ValidationError(`Unregistered device: ${deviceId}`);
-    }
-
     const scriptId = assertOptionalStringField(body.scriptId, "scriptId", 128)?.trim();
     const entryId = assertOptionalStringField(body.entryId, "entryId", 128)?.trim();
     const scheduleWindowId = assertOptionalStringField(
@@ -252,11 +264,59 @@ export async function routeWebhookManagementRequests(
       128,
     )?.trim();
 
-    if (targetType === "script" && !scriptId) {
-      throw new ValidationError("Script webhook requires scriptId");
+    let boundScript: ReturnType<ControlPlaneContext["scriptRepo"]["getById"]> | undefined;
+    let boundSchedule:
+      | ReturnType<ControlPlaneContext["scheduleRepo"]["listWindows"]>[number]
+      | undefined;
+    if (targetType === "script") {
+      if (!scriptId) {
+        throw new ValidationError("Script webhook requires scriptId");
+      }
+      boundScript = ctx.scriptRepo.getById(scriptId);
+      if (!boundScript) {
+        throw new ValidationError(`Target script not found: ${scriptId}`);
+      }
+    } else {
+      if (!scheduleWindowId) {
+        throw new ValidationError("Schedule webhook requires scheduleWindowId");
+      }
+      boundSchedule = ctx.scheduleRepo.listWindows().find((w) => w.id === scheduleWindowId);
+      if (!boundSchedule) {
+        throw new ValidationError(`Schedule window not found: ${scheduleWindowId}`);
+      }
     }
-    if (targetType === "schedule" && !scheduleWindowId) {
-      throw new ValidationError("Schedule webhook requires scheduleWindowId");
+
+    const explicitRunTargetType = assertOptionalStringField(
+      body.runTargetType,
+      "runTargetType",
+      16,
+    );
+    if (
+      explicitRunTargetType !== undefined &&
+      explicitRunTargetType !== "device" &&
+      explicitRunTargetType !== "headless"
+    ) {
+      throw new ValidationError('runTargetType must be "device" or "headless"');
+    }
+    const scriptPlatforms = (boundScript?.manifest as { platforms?: string[] } | undefined)
+      ?.platforms;
+    const inferredRunTargetType: RunTargetType =
+      targetType === "schedule"
+        ? (boundSchedule?.targetType ?? "device")
+        : Array.isArray(scriptPlatforms) &&
+            scriptPlatforms.length === 1 &&
+            scriptPlatforms[0] === "headless"
+          ? "headless"
+          : "device";
+    const runTargetType: RunTargetType =
+      (explicitRunTargetType as RunTargetType | undefined) ?? inferredRunTargetType;
+
+    let deviceId: string = HEADLESS_TARGET_ID;
+    if (runTargetType === "device") {
+      deviceId = assertStringField(body.deviceId, "deviceId", 128).trim();
+      if (!ctx.deviceRepo.getById(deviceId)) {
+        throw new ValidationError(`Unregistered device: ${deviceId}`);
+      }
     }
 
     const defaultParams = assertOptionalPlainObject(body.defaultParams, "defaultParams") ?? {};
@@ -265,6 +325,7 @@ export async function routeWebhookManagementRequests(
     const item = ctx.webhookRepo.create({
       name,
       targetType,
+      runTargetType,
       scriptId: targetType === "script" ? scriptId : undefined,
       entryId: targetType === "script" ? entryId : undefined,
       scheduleWindowId: targetType === "schedule" ? scheduleWindowId : undefined,
@@ -292,6 +353,11 @@ export async function routeWebhookManagementRequests(
   if (singleMatch?.[1]) {
     const webhookId = safeDecodeURIComponent(singleMatch[1]).trim();
     if (method === "PATCH") {
+      const existing = ctx.webhookRepo.getById(webhookId);
+      if (!existing) {
+        sendJson(res, 404, { error: "WEBHOOK_NOT_FOUND", webhookId });
+        return true;
+      }
       const body = await readJsonBody<Record<string, unknown>>(req);
       const patch: Parameters<ControlPlaneContext["webhookRepo"]["update"]>[1] = {};
       if (body.name !== undefined) {
@@ -300,12 +366,41 @@ export async function routeWebhookManagementRequests(
       if (body.enabled !== undefined) {
         patch.enabled = assertOptionalBooleanField(body.enabled, "enabled");
       }
-      if (body.deviceId !== undefined) {
-        const devId = assertStringField(body.deviceId, "deviceId", 128).trim();
-        if (!ctx.deviceRepo.getById(devId)) {
-          throw new ValidationError(`Unregistered device: ${devId}`);
+      if (body.runTargetType !== undefined) {
+        const rtt = assertStringField(body.runTargetType, "runTargetType", 16).trim();
+        if (rtt !== "device" && rtt !== "headless") {
+          throw new ValidationError('runTargetType must be "device" or "headless"');
+        }
+        patch.runTargetType = rtt;
+        if (rtt === "headless") {
+          patch.deviceId = HEADLESS_TARGET_ID;
+        }
+      }
+      if (body.deviceId !== undefined && patch.runTargetType !== "headless") {
+        const devId = assertOptionalStringField(body.deviceId, "deviceId", 128)?.trim() ?? "";
+        if (devId) {
+          if (!ctx.deviceRepo.getById(devId)) {
+            throw new ValidationError(`Unregistered device: ${devId}`);
+          }
         }
         patch.deviceId = devId;
+      }
+      const finalRunTargetType = patch.runTargetType ?? existing.runTargetType ?? "device";
+      const finalDeviceId = patch.deviceId !== undefined ? patch.deviceId : existing.deviceId;
+      const finalEnabled = patch.enabled ?? existing.enabled;
+      const boundSchedule = existing.scheduleWindowId
+        ? ctx.scheduleRepo.listWindows().find((w) => w.id === existing.scheduleWindowId)
+        : undefined;
+      const effectiveTargetType =
+        existing.targetType === "schedule" && boundSchedule?.targetType
+          ? boundSchedule.targetType
+          : finalRunTargetType;
+      if (
+        effectiveTargetType === "device" &&
+        !finalDeviceId &&
+        (finalEnabled || patch.runTargetType === "device")
+      ) {
+        throw new ValidationError('deviceId is required when runTargetType is "device"');
       }
       if (body.defaultParams !== undefined) {
         patch.defaultParams = assertOptionalPlainObject(body.defaultParams, "defaultParams") ?? {};

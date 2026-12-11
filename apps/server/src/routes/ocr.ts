@@ -25,7 +25,7 @@ interface OcrTestBody {
   imageBase64?: unknown;
 }
 
-const PROVIDERS: readonly OcrProvider[] = ["native", "custom", "baidu", "aliyun"];
+const PROVIDERS: readonly OcrProvider[] = ["native", "custom"];
 const COORD_SPACES: readonly OcrCoordSpace[] = ["auto", "pixel", "normalized"];
 
 function assertProvider(value: unknown): OcrProvider | undefined {

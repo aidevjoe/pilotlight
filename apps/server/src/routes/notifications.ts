@@ -1,21 +1,32 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { type NotificationChannelConfig, ValidationError } from "@pilot/contracts";
+import type { NotifyRuleEventType } from "@pilot/storage";
 import type { ControlPlaneContext } from "../context.js";
 import {
   assertOptionalBooleanField,
   assertOptionalPlainObject,
+  assertOptionalStringField,
   assertSafeOutboundHttpUrl,
   assertStringField,
   readJsonBody,
-  safeDecodeURIComponent,
   sendJson,
 } from "../http-utils.js";
+import { Router } from "../router.js";
 
 const SECRET_CONFIG_KEYS: ReadonlyArray<{ key: string; flag: string }> = [
   { key: "secret", flag: "hasSecret" },
   { key: "botToken", flag: "hasBotToken" },
   { key: "deviceKey", flag: "hasDeviceKey" },
 ];
+
+const VALID_NOTIFY_EVENTS = new Set<NotifyRuleEventType>([
+  "run.failed",
+  "run.finished",
+  "device.offline",
+  "patrol.blocked",
+  "asset.invalid",
+  "script.notify",
+]);
 
 /** 脱敏渠道配置中的敏感凭据，只返回 hasSecret/hasBotToken/hasDeviceKey 标记。 */
 function toChannelPublicView(ch: NotificationChannelConfig): NotificationChannelConfig {
@@ -51,23 +62,13 @@ function mergePreservedSecrets(
   return merged;
 }
 
-export async function routeNotificationRequests(
-  req: IncomingMessage,
-  res: ServerResponse,
-  ctx: ControlPlaneContext,
-  method: string,
-  url: URL,
-): Promise<boolean> {
-  const pathname = url.pathname;
-
-  if (method === "GET" && pathname === "/api/notifications/channels") {
+const notificationRouter = new Router()
+  .get("/api/notifications/channels", ({ res, ctx }) => {
     sendJson(res, 200, {
       items: ctx.notificationRepo.listChannels().map(toChannelPublicView),
     });
-    return true;
-  }
-
-  if (method === "POST" && pathname === "/api/notifications/channels") {
+  })
+  .post("/api/notifications/channels", async ({ req, res, ctx }) => {
     const body = await readJsonBody<Record<string, unknown>>(req);
     const type = body.type;
     if (typeof type !== "string" || !type.trim()) {
@@ -91,22 +92,16 @@ export async function routeNotificationRequests(
       config: mergedConfig,
     });
     sendJson(res, 200, { item: toChannelPublicView(saved) });
-    return true;
-  }
-
-  if (method === "DELETE" && pathname.startsWith("/api/notifications/channels/")) {
-    const channelId = safeDecodeURIComponent(
-      pathname.slice("/api/notifications/channels/".length),
-    ).trim();
+  })
+  .delete("/api/notifications/channels/:id*", ({ res, ctx, params }) => {
+    const channelId = params.id ?? "";
     if (!channelId) {
       throw new ValidationError("Notification channel ID cannot be empty");
     }
     const deleted = ctx.notificationRepo.deleteChannel(channelId);
     sendJson(res, 200, { deleted, channelId });
-    return true;
-  }
-
-  if (method === "POST" && pathname === "/api/notifications/test") {
+  })
+  .post("/api/notifications/test", async ({ req, res, ctx }) => {
     const body = await readJsonBody<{ channelId?: string; message?: string }>(req);
     if (!body.channelId) {
       throw new ValidationError("Missing required field: channelId");
@@ -119,8 +114,75 @@ export async function routeNotificationRequests(
         error: log.errorMessage,
       },
     });
-    return true;
-  }
+  })
+  .get("/api/notifications/rules", ({ res, ctx }) => {
+    sendJson(res, 200, { items: ctx.notificationRuleRepo.list() });
+  })
+  .post("/api/notifications/rules", async ({ req, res, ctx }) => {
+    const body = await readJsonBody<{
+      ruleId?: string;
+      id?: string;
+      name?: string;
+      enabled?: boolean;
+      events?: string[];
+      minSeverity?: "info" | "warn" | "error" | "critical";
+      deviceIds?: string[];
+      channelIds?: string[];
+      cooldownSeconds?: number;
+      quietStart?: string;
+      quietEnd?: string;
+      quietHours?: { start?: string; end?: string };
+    }>(req);
+    const ruleId =
+      assertOptionalStringField(body.ruleId, "ruleId", 128) ??
+      assertOptionalStringField(body.id, "id", 128) ??
+      "";
+    if (!ruleId || !body.name) {
+      throw new ValidationError("Notification rule is missing required fields: ruleId / name");
+    }
+    const rawEvents = body.events ?? [];
+    if (!Array.isArray(rawEvents)) {
+      throw new ValidationError("Field events must be an array");
+    }
+    const events: NotifyRuleEventType[] = [];
+    for (const ev of rawEvents) {
+      if (typeof ev !== "string" || !VALID_NOTIFY_EVENTS.has(ev as NotifyRuleEventType)) {
+        throw new ValidationError(`Invalid notification event type: ${String(ev)}`);
+      }
+      events.push(ev as NotifyRuleEventType);
+    }
+    const saved = ctx.notificationRuleRepo.upsert({
+      ruleId,
+      name: assertStringField(body.name, "name", 128),
+      enabled: body.enabled ?? true,
+      events,
+      minSeverity: body.minSeverity ?? "info",
+      deviceIds: body.deviceIds ?? [],
+      channelIds: body.channelIds ?? [],
+      cooldownSeconds: body.cooldownSeconds ?? 60,
+      quietStart: body.quietStart ?? body.quietHours?.start,
+      quietEnd: body.quietEnd ?? body.quietHours?.end,
+    });
+    sendJson(res, 200, { item: saved });
+  })
+  .delete("/api/notifications/rules/:id*", ({ res, ctx, params }) => {
+    const ruleId = params.id ?? "";
+    const deleted = ctx.notificationRuleRepo.delete(ruleId);
+    sendJson(res, 200, { deleted, ruleId });
+  })
+  .get("/api/notifications/logs", ({ res, ctx, url }) => {
+    const limit = Number(url.searchParams.get("limit") ?? 100);
+    sendJson(res, 200, {
+      items: ctx.notificationRepo.listLogs(Number.isFinite(limit) ? limit : 100),
+    });
+  });
 
-  return false;
+export function routeNotificationRequests(
+  req: IncomingMessage,
+  res: ServerResponse,
+  ctx: ControlPlaneContext,
+  method: string,
+  url: URL,
+): Promise<boolean> {
+  return notificationRouter.handle(req, res, ctx, method, url);
 }

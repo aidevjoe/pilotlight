@@ -45,6 +45,9 @@ export async function routeSystemRequests(
     const activeRuns = ctx.runManager.listActiveRuns();
     const queuedRuns = ctx.runManager.listQueuedRuns();
     const activeInterventions = ctx.runManager.listActiveInterventions();
+    const cfg = ctx.configRepo.getConfig();
+    const allEnvVars = ctx.envRepo.list();
+    const expiredEnvCount = allEnvVars.filter((v) => v.status !== "active").length;
     sendJson(res, 200, {
       version: readCurrentAppVersion(),
       node: process.version,
@@ -63,6 +66,15 @@ export async function routeSystemRequests(
           status: slot.status,
           activeRunId: slot.activeRunId,
         })),
+      },
+      headless: {
+        activeCount: activeRuns.filter((r) => r.targetType === "headless").length,
+        queuedCount: queuedRuns.filter((r) => r.targetType === "headless").length,
+        maxConcurrency: cfg.headless?.maxConcurrency ?? 4,
+      },
+      env: {
+        totalCount: allEnvVars.length,
+        expiredCount: expiredEnvCount,
       },
       scripts: {
         count: ctx.scriptRepo.list().length,
@@ -102,7 +114,7 @@ export async function routeSystemRequests(
     const retention = ctx.configRepo.getConfig().retention;
     const resData = ctx.runRepo.pruneHistory({
       keepDays: body.keepDays ?? retention?.keepDays ?? 14,
-      maxRuns: body.maxRuns ?? retention?.maxRuns ?? 500,
+      maxRuns: body.maxRuns ?? retention?.maxRuns ?? 300,
     });
     sendJson(res, 200, { ok: true, ...resData });
     return true;

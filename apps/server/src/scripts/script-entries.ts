@@ -5,80 +5,6 @@ import type {
   ScriptPlatform,
   ScriptTaskKindOption,
 } from "@pilot/script-sdk";
-import type { KvRepository } from "@pilot/storage";
-
-export const SCRIPT_ENTRY_KV_NAMESPACE = "script-entries";
-export const SCRIPT_TARGET_DEVICES_KV_NAMESPACE = "script_target_devices";
-
-export function getScriptTargetDevices(
-  kvRepo: KvRepository | undefined,
-  scriptId: string,
-): string[] {
-  if (!kvRepo) {
-    return [];
-  }
-  const raw = kvRepo.get<unknown>(SCRIPT_TARGET_DEVICES_KV_NAMESPACE, scriptId);
-  if (!Array.isArray(raw)) {
-    return [];
-  }
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const item of raw) {
-    if (typeof item !== "string") continue;
-    const id = item.trim();
-    if (id && !seen.has(id)) {
-      seen.add(id);
-      out.push(id);
-    }
-  }
-  return out;
-}
-
-export function setScriptTargetDevices(
-  kvRepo: KvRepository,
-  scriptId: string,
-  deviceIds: readonly string[],
-): string[] {
-  const seen = new Set<string>();
-  const clean: string[] = [];
-  for (const raw of deviceIds) {
-    if (typeof raw !== "string") continue;
-    const id = raw.trim();
-    if (id && !seen.has(id)) {
-      seen.add(id);
-      clean.push(id);
-    }
-  }
-  if (clean.length === 0) {
-    kvRepo.delete(SCRIPT_TARGET_DEVICES_KV_NAMESPACE, scriptId);
-    return [];
-  }
-  kvRepo.set(SCRIPT_TARGET_DEVICES_KV_NAMESPACE, scriptId, clean);
-  return clean;
-}
-
-/** 设备被删除时，从所有脚本的「后台自动巡检设备」绑定列表中清理该设备 ID。 */
-export function removeDeviceFromAllScriptTargets(
-  kvRepo: KvRepository | undefined,
-  deviceId: string,
-): number {
-  if (!kvRepo || !deviceId) {
-    return 0;
-  }
-  const all = kvRepo.listByNamespace(SCRIPT_TARGET_DEVICES_KV_NAMESPACE);
-  let updated = 0;
-  for (const [scriptId, raw] of Object.entries(all)) {
-    if (!Array.isArray(raw)) continue;
-    const filtered = raw.filter(
-      (item): item is string => typeof item === "string" && item !== deviceId,
-    );
-    if (filtered.length !== raw.length) {
-      setScriptTargetDevices(kvRepo, scriptId, filtered);
-      updated += 1;
-    }
-  }
-  return updated;
-}
 
 export interface ScriptEntryWithState {
   id: string;
@@ -89,42 +15,16 @@ export interface ScriptEntryWithState {
   platforms?: ScriptPlatform[];
   taskKinds?: ScriptTaskKindOption[];
   params?: ScriptParamsSchema;
+  savedParams?: Record<string, unknown>;
   defaultEnabled?: boolean;
   defaultInQueue?: boolean;
   enabled: boolean;
 }
 
-export function getScriptEntryEnabledMap(
-  kvRepo: KvRepository | undefined,
-  scriptId: string,
-): Record<string, boolean> {
-  if (!kvRepo) {
-    return {};
-  }
-  const raw = kvRepo.get<Record<string, boolean>>(SCRIPT_ENTRY_KV_NAMESPACE, scriptId);
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return {};
-  }
-  return raw;
-}
-
-export function setScriptEntryEnabled(
-  kvRepo: KvRepository,
-  scriptId: string,
-  entryId: string,
-  enabled: boolean,
-): Record<string, boolean> {
-  const next = {
-    ...getScriptEntryEnabledMap(kvRepo, scriptId),
-    [entryId]: enabled,
-  };
-  kvRepo.set(SCRIPT_ENTRY_KV_NAMESPACE, scriptId, next);
-  return next;
-}
-
 export function mergeScriptEntriesState(
   manifest: Partial<ScriptManifest> | undefined,
   overrides: Record<string, boolean>,
+  savedParamsMap?: Record<string, Record<string, unknown>>,
 ): ScriptEntryWithState[] {
   const list = Array.isArray(manifest?.entries) ? manifest.entries : [];
   return list.map((entry) => ({
@@ -136,6 +36,7 @@ export function mergeScriptEntriesState(
     platforms: entry.platforms ?? manifest?.platforms,
     taskKinds: entry.taskKinds ?? manifest?.taskKinds,
     params: entry.params,
+    savedParams: savedParamsMap?.[entry.id],
     defaultEnabled: entry.defaultEnabled,
     defaultInQueue: entry.defaultInQueue,
     enabled:

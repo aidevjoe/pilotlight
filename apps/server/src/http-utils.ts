@@ -1,9 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { ValidationError } from "@pilot/contracts";
+import { isLinkLocalOrMetadataIp } from "@pilot/script-runner";
 
 const MAX_BODY_BYTES = 1_000_000;
 
@@ -151,17 +153,16 @@ const MIME_TYPES: Readonly<Record<string, string>> = {
   ".ico": "image/x-icon",
 };
 
-const METADATA_HOSTS = new Set([
-  "169.254.169.254",
-  "169.254.170.2",
+const METADATA_HOSTNAMES = new Set([
   "metadata.google.internal",
   "metadata.goog",
-  "fd00:ec2::254",
-  "[fd00:ec2::254]",
+  "metadata",
+  "instance-data",
 ]);
 
 /**
- * 校验管理端外发 HTTP 目标地址：允许自托管局域网/本机服务，但阻止非 HTTP(S) 协议与云元数据地址。
+ * 校验管理端外发 HTTP 目标地址：允许自托管局域网/本机服务，但阻止非 HTTP(S) 协议、
+ * 云元数据域名以及所有 IPv4/IPv6/映射/NAT64/6to4 链路本地与元数据 IP。
  */
 export function assertSafeOutboundHttpUrl(rawUrl: string, field = "url"): string {
   const trimmed = rawUrl.trim();
@@ -174,8 +175,12 @@ export function assertSafeOutboundHttpUrl(rawUrl: string, field = "url"): string
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new ValidationError(`Field ${field} must use http:// or https://`);
   }
-  const host = parsed.hostname.toLowerCase();
-  if (METADATA_HOSTS.has(host) || host.startsWith("169.254.")) {
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+  const bareHost = host.replace(/^\[|\]$/g, "");
+  if (
+    METADATA_HOSTNAMES.has(bareHost) ||
+    (net.isIP(bareHost) !== 0 && isLinkLocalOrMetadataIp(bareHost))
+  ) {
     throw new ValidationError(
       `Field ${field} cannot point to link-local or cloud metadata address (${host})`,
     );
@@ -185,7 +190,7 @@ export function assertSafeOutboundHttpUrl(rawUrl: string, field = "url"): string
 
 const DEFAULT_CSP = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline'",
+  "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self' data:",

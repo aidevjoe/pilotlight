@@ -50,6 +50,15 @@ export interface ControlPlaneInstance {
 
 /** 安装/校验类错误中应视为「冲突」而非「请求有误」的错误码。 */
 const CONFLICT_INSTALL_CODES = new Set(["SHA256_MISMATCH", "PERMISSION_MISMATCH"]);
+const TRANSIENT_SOCKET_ERROR_CODES = new Set(["ECONNRESET", "EPIPE", "ECONNABORTED"]);
+
+export function isTransientSocketError(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  const code = (error as NodeJS.ErrnoException).code;
+  return typeof code === "string" && TRANSIENT_SOCKET_ERROR_CODES.has(code);
+}
 
 export interface HttpErrorPayload {
   statusCode: number;
@@ -164,12 +173,30 @@ export async function startControlPlane(
     });
   });
 
+  server.on("clientError", (err: NodeJS.ErrnoException, socket) => {
+    if (err.code === "ECONNRESET" || !socket.writable) {
+      socket.destroy();
+      return;
+    }
+    socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+  });
+
   server.on("upgrade", (req, socket, head) => {
+    socket.on("error", (err: NodeJS.ErrnoException) => {
+      if (err.code !== "ECONNRESET" && err.code !== "EPIPE") {
+        console.warn(`[pilotlight] WebSocket upgrade socket error: ${err.message}`);
+      }
+      if (!socket.destroyed) {
+        socket.destroy();
+      }
+    });
     try {
       const reqUrl = new URL(req.url ?? "/", "http://127.0.0.1");
       const auth = checkRequestAuth(req, reqUrl, context);
       if (!auth.ok) {
-        socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+        if (socket.writable) {
+          socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+        }
         socket.destroy();
         return;
       }
@@ -270,26 +297,8 @@ const isEntrypoint =
   process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
 
 if (isEntrypoint) {
-  // 兜底：后台任务、推送渠道等「即发即忘」的 Promise 若有漏网异常，记录但不立即杀进程
-  process.on("unhandledRejection", (reason) => {
-    const detail = reason instanceof Error ? (reason.stack ?? reason.message) : String(reason);
-    console.error(`[pilotlight] Unhandled promise rejection: ${detail}`);
-  });
-
-  // 直接启动服务时默认开启鉴权（首次访问将引导初始化管理员密码），
-  // 如需在纯本机调试时跳过登录，可设置 PILOT_AUTH_DISABLED=true 或 PILOT_REQUIRE_AUTH=false。
-  const envRequireAuthRaw = process.env.PILOT_REQUIRE_AUTH?.trim().toLowerCase();
-  const requireAuth = envRequireAuthRaw ? ["1", "true", "yes"].includes(envRequireAuthRaw) : true;
-  const instance = await startControlPlane({ requireAuth });
-  for (const line of formatStartupSummary(
-    instance.address.host,
-    instance.address.port,
-    instance.context.webDistDir,
-  )) {
-    console.log(line);
-  }
-
   let shuttingDown = false;
+  let instance: ControlPlaneInstance | undefined;
   const shutdown = async (signal: string, exitCode = 0) => {
     if (shuttingDown) return;
     shuttingDown = true;
@@ -300,17 +309,39 @@ if (isEntrypoint) {
     }, 10_000);
     forceExit.unref();
     try {
-      await instance.close();
+      await instance?.close();
     } finally {
       process.exit(exitCode);
     }
   };
+
+  const handleFatalError = (kind: "uncaughtException" | "unhandledRejection", reason: unknown) => {
+    if (isTransientSocketError(reason)) {
+      const detail = reason instanceof Error ? (reason.stack ?? reason.message) : String(reason);
+      console.warn(`[pilotlight] Ignored transient ${kind} socket error: ${detail}`);
+      return;
+    }
+    const detail = reason instanceof Error ? (reason.stack ?? reason.message) : String(reason);
+    console.error(`[pilotlight] Fatal ${kind}, initiating graceful shutdown: ${detail}`);
+    void shutdown(kind, 1);
+  };
+
+  process.on("unhandledRejection", (reason) => handleFatalError("unhandledRejection", reason));
+  process.on("uncaughtException", (error) => handleFatalError("uncaughtException", error));
+
+  // 直接启动服务时默认开启鉴权（首次访问将引导初始化管理员密码），
+  // 如需在纯本机调试时跳过登录，可设置 PILOT_AUTH_DISABLED=true 或 PILOT_REQUIRE_AUTH=false。
+  const envRequireAuthRaw = process.env.PILOT_REQUIRE_AUTH?.trim().toLowerCase();
+  const requireAuth = envRequireAuthRaw ? ["1", "true", "yes"].includes(envRequireAuthRaw) : true;
+  instance = await startControlPlane({ requireAuth });
+  for (const line of formatStartupSummary(
+    instance.address.host,
+    instance.address.port,
+    instance.context.webDistDir,
+  )) {
+    console.log(line);
+  }
+
   process.once("SIGINT", () => void shutdown("SIGINT", 0));
   process.once("SIGTERM", () => void shutdown("SIGTERM", 0));
-  process.once("uncaughtException", (error) => {
-    console.error(
-      `[pilotlight] Uncaught fatal exception, initiating graceful shutdown: ${error.stack ?? error.message}`,
-    );
-    void shutdown("uncaughtException", 1);
-  });
 }

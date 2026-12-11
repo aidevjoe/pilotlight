@@ -63,10 +63,10 @@ describe("@pilot/server control plane", () => {
       platform: "android",
       scanDevices: async () => [
         {
-          transportAddr: "192.168.0.10:37000",
+          transportAddr: "192.168.1.100:37000",
           state: "online",
           platform: "android",
-          info: "model:MEIZU_20",
+          info: "model:DEMO_PHONE",
         },
       ],
       connect: async () => {
@@ -97,10 +97,10 @@ describe("@pilot/server control plane", () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        deviceId: "android:m20",
-        name: "Meizu 20",
+        deviceId: "android:demo",
+        name: "Demo Phone",
         platform: "android",
-        transportAddr: "192.168.0.10:5555",
+        transportAddr: "192.168.1.100:5555",
       }),
     });
     expect(createDev.status).toBe(200);
@@ -108,14 +108,14 @@ describe("@pilot/server control plane", () => {
     const scanJson = (await (await fetch(`${baseUrl}/api/devices/scan`)).json()) as {
       items: Array<{ resolvedDeviceId: string | null; suggestedName: string }>;
     };
-    expect(scanJson.items[0]?.resolvedDeviceId).toBe("android:m20");
-    expect(scanJson.items[0]?.suggestedName).toBe("MEIZU 20");
+    expect(scanJson.items[0]?.resolvedDeviceId).toBe("android:demo");
+    expect(scanJson.items[0]?.suggestedName).toBe("DEMO PHONE");
 
     // Device probe & pair validation
     const probeOk = await fetch(`${baseUrl}/api/devices/probe`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ platform: "android", transportAddr: "192.168.0.10:37000" }),
+      body: JSON.stringify({ platform: "android", transportAddr: "192.168.1.100:37000" }),
     });
     expect(probeOk.status).toBe(200);
     expect((await probeOk.json()) as { ok: boolean; state: string }).toMatchObject({
@@ -138,7 +138,7 @@ describe("@pilot/server control plane", () => {
     expect(pairBad.status).toBe(400);
 
     // Device PUT update & health probe
-    const updDev = await fetch(`${baseUrl}/api/devices/android%3Am20`, {
+    const updDev = await fetch(`${baseUrl}/api/devices/android%3Ademo`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name: "测试Android主力", transportAddr: "127.0.0.1:19999" }),
@@ -147,9 +147,9 @@ describe("@pilot/server control plane", () => {
     expect(((await updDev.json()) as { item: { name: string } }).item.name).toBe("测试Android主力");
 
     const healthJson = (await (
-      await fetch(`${baseUrl}/api/devices/android%3Am20/health`)
+      await fetch(`${baseUrl}/api/devices/android%3Ademo/health`)
     ).json()) as { deviceId: string; adbState: string; ocrOk: boolean };
-    expect(healthJson.deviceId).toBe("android:m20");
+    expect(healthJson.deviceId).toBe("android:demo");
     expect(healthJson.ocrOk).toBe(false);
 
     // Scripts CRUD
@@ -186,12 +186,18 @@ describe("@pilot/server control plane", () => {
     }
 
     const cfgBefore = (await (await fetch(`${baseUrl}/api/config`)).json()) as {
-      scriptGateway: { maxCallsPerSecond: number; maxCallsTotal: number; maxLogEntries: number };
+      scriptGateway: {
+        maxCallsPerSecond: number;
+        maxCallsTotal: number;
+        maxLogEntries: number;
+        httpMaxTimeoutMs: number;
+      };
     };
     expect(cfgBefore.scriptGateway).toEqual({
       maxCallsPerSecond: 120,
       maxCallsTotal: 5000,
       maxLogEntries: 5000,
+      httpMaxTimeoutMs: 60_000,
     });
 
     const putCfg = await fetch(`${baseUrl}/api/config`, {
@@ -199,18 +205,29 @@ describe("@pilot/server control plane", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         scrcpy: { maxFps: 30 },
-        scriptGateway: { maxCallsPerSecond: 7, maxCallsTotal: 77, maxLogEntries: 9 },
+        scriptGateway: {
+          maxCallsPerSecond: 7,
+          maxCallsTotal: 77,
+          maxLogEntries: 9,
+          httpMaxTimeoutMs: 45_000,
+        },
       }),
     });
     const putCfgJson = (await putCfg.json()) as {
       scrcpy: { maxFps: number };
-      scriptGateway: { maxCallsPerSecond: number; maxCallsTotal: number; maxLogEntries: number };
+      scriptGateway: {
+        maxCallsPerSecond: number;
+        maxCallsTotal: number;
+        maxLogEntries: number;
+        httpMaxTimeoutMs: number;
+      };
     };
     expect(putCfgJson.scrcpy.maxFps).toBe(30);
     expect(putCfgJson.scriptGateway).toEqual({
       maxCallsPerSecond: 7,
       maxCallsTotal: 77,
       maxLogEntries: 9,
+      httpMaxTimeoutMs: 45_000,
     });
 
     // Status & Patrols
@@ -253,9 +270,9 @@ describe("@pilot/server control plane", () => {
       (await fetch(`${baseUrl}/api/notifications/channels/hook-1`, { method: "DELETE" })).status,
     ).toBe(200);
 
-    expect((await fetch(`${baseUrl}/api/devices/android%3Am20`, { method: "DELETE" })).status).toBe(
-      200,
-    );
+    expect(
+      (await fetch(`${baseUrl}/api/devices/android%3Ademo`, { method: "DELETE" })).status,
+    ).toBe(200);
   });
 
   it("triggers live activity run, patrol run, script run, and stop via REST APIs", async () => {
@@ -596,11 +613,11 @@ describe("@pilot/server control plane", () => {
       "[pilotlight] Control plane listening on http://127.0.0.1:8765 (WebUI=/tmp/dist)",
     ]);
 
-    const wildcardLines = formatStartupSummary("0.0.0.0", 8765, "/tmp/dist", ["192.168.0.10"]);
+    const wildcardLines = formatStartupSummary("0.0.0.0", 8765, "/tmp/dist", ["192.168.1.100"]);
     const joined = wildcardLines.join("\n");
     expect(joined).not.toContain("http://0.0.0.0:8765");
     expect(joined).toContain("http://127.0.0.1:8765");
-    expect(joined).toContain("http://192.168.0.10:8765");
+    expect(joined).toContain("http://192.168.1.100:8765");
   });
 
   it("inspects live UI hierarchy and optional screenshot via POST /api/devices/:id/inspect", async () => {
@@ -1202,9 +1219,24 @@ describe("@pilot/server error mapping & input hardening", () => {
       "scriptGateway.maxCallsPerSecond",
     );
 
+    const timeoutBad = await fetch(`${baseUrl}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scriptGateway: { httpMaxTimeoutMs: 500_000 } }),
+    });
+    expect(timeoutBad.status).toBe(400);
+    expect(((await timeoutBad.json()) as { message: string }).message).toContain(
+      "scriptGateway.httpMaxTimeoutMs",
+    );
+
     // 配置未被污染
     const cfg = (await (await fetch(`${baseUrl}/api/config`)).json()) as {
-      scriptGateway: { maxCallsPerSecond: number; maxCallsTotal: number; maxLogEntries: number };
+      scriptGateway: {
+        maxCallsPerSecond: number;
+        maxCallsTotal: number;
+        maxLogEntries: number;
+        httpMaxTimeoutMs: number;
+      };
       ocr: { jpegQuality: number };
       scrcpy: { maxSize: number };
     };
@@ -1212,6 +1244,7 @@ describe("@pilot/server error mapping & input hardening", () => {
       maxCallsPerSecond: 120,
       maxCallsTotal: 5000,
       maxLogEntries: 5000,
+      httpMaxTimeoutMs: 60_000,
     });
     expect(cfg.ocr.jpegQuality).toBe(80);
     expect(cfg.scrcpy.maxSize).toBe(960);
@@ -1606,11 +1639,11 @@ describe("@pilot/server admin login & session auth", () => {
     );
     expect((await fetch(`${baseUrl}/api/status`)).status).toBe(401);
 
-    // 4. 双轨认证：创建 API Token 后，外部脚本可用 Bearer Token 访问
+    // 4. 双轨认证：创建 API Token 后，外部脚本仅可用 Authorization: Bearer 请求头访问，URL ?token= 必须拒绝
     const tokRes = await fetch(`${baseUrl}/api/auth/tokens`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie1 },
-      body: JSON.stringify({ name: "ci-bot", role: "admin" }),
+      body: JSON.stringify({ name: "ci-bot" }),
     });
     expect(tokRes.status).toBe(200);
     const { token: bearerToken } = (await tokRes.json()) as { token: string };
@@ -1621,6 +1654,12 @@ describe("@pilot/server admin login & session auth", () => {
         })
       ).status,
     ).toBe(200);
+    expect(
+      (await fetch(`${baseUrl}/api/status?token=${encodeURIComponent(bearerToken)}`)).status,
+    ).toBe(401);
+    expect(
+      (await fetch(`${baseUrl}/api/events/stream?token=${encodeURIComponent(bearerToken)}`)).status,
+    ).toBe(401);
 
     // 5. 修改密码：旧 Cookie 立即失效，新 Cookie 生效
     const pwdRes = await fetch(`${baseUrl}/api/auth/password`, {
@@ -1822,7 +1861,21 @@ describe("@pilot/server admin login & session auth", () => {
       consecutiveFailures: 0,
       updatedAt: Date.now(),
     });
-    inst.context.kvRepo.set("script_target_devices", "demo.pkg", ["dev-cleanup", "dev-other"]);
+    inst.context.scriptRepo.upsert({
+      scriptId: "demo.pkg",
+      name: "Demo Pkg",
+      version: "1.0.0",
+      runtime: "L2-subprocess",
+      sourceCode: "export default async () => ({ ok: true });",
+      manifest: {
+        scriptId: "demo.pkg",
+        name: "Demo Pkg",
+        version: "1.0.0",
+        entry: "index.ts",
+        permissions: [],
+      },
+    });
+    inst.context.scriptMetaRepo.setTargetBindings("demo.pkg", ["dev-cleanup", "dev-other"]);
 
     // Edit time from 09:00 -> 10:30: nextFireAt must be reset to 0
     const editWin = await fetch(`${baseUrl}/api/schedules`, {
@@ -1872,8 +1925,6 @@ describe("@pilot/server admin login & session auth", () => {
     expect(delRes.status).toBe(200);
     expect(inst.context.patrolRepo.getEntry("dev-cleanup", "script:demo.pkg")).toBeUndefined();
     expect(inst.context.scheduleRepo.getState("win-reset", "dev-cleanup")).toBeUndefined();
-    expect(inst.context.kvRepo.get<string[]>("script_target_devices", "demo.pkg")).toEqual([
-      "dev-other",
-    ]);
+    expect(inst.context.scriptMetaRepo.getTargetBindings("demo.pkg")).toEqual(["dev-other"]);
   });
 });

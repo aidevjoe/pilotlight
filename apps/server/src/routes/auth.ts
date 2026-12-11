@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ControlPlaneContext } from "../context.js";
-import { readJsonBody, sendJson } from "../http-utils.js";
+import { assertStringField, readJsonBody, sendJson } from "../http-utils.js";
+import { Router } from "../router.js";
 
 export const SESSION_COOKIE_NAME = "pilot_session";
 const SESSION_MAX_AGE_SEC = 14 * 24 * 60 * 60;
@@ -164,10 +165,46 @@ export interface RequestAuthCheck {
 }
 
 /**
+ * 检查浏览器发起的写请求或 WebSocket 握手是否跨站：
+ * 1. 优先检查 `Sec-Fetch-Site: cross-site`（现代浏览器不可伪造）；
+ * 2. 若携带 `Origin`，要求与 `Host` 严格一致；
+ * 3. 若缺少 `Origin` 但携带 `Referer`，回退校验 `Referer` 主机与 `Host` 一致。
+ */
+function isCrossSiteRequest(req: IncomingMessage): boolean {
+  const secFetchSite = String(req.headers["sec-fetch-site"] ?? "")
+    .trim()
+    .toLowerCase();
+  if (secFetchSite === "cross-site") {
+    return true;
+  }
+  const host = String(req.headers.host ?? "").trim();
+  if (!host) {
+    return false;
+  }
+  const origin = req.headers.origin;
+  if (typeof origin === "string" && origin.trim().length > 0) {
+    try {
+      return new URL(origin).host !== host;
+    } catch {
+      return true;
+    }
+  }
+  const referer = req.headers.referer;
+  if (typeof referer === "string" && referer.trim().length > 0) {
+    try {
+      return new URL(referer).host !== host;
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * 统一鉴权校验（HTTP REST / SSE / 静态截图 / WebSocket Upgrade 共享）：
  * 1. 显式 PILOT_AUTH_DISABLED=true 时放行；
  * 2. 未启用强鉴权且无管理员账号、无启用 API Token 时放行（兼容本地开发与单测）；
- * 3. 优先校验 HttpOnly Session Cookie，其次校验 Authorization Bearer Token / ?token=。
+ * 3. 优先校验 HttpOnly Session Cookie（浏览器控制台），其次校验 Authorization: Bearer Token（外部程序化调用）。
  */
 export function checkRequestAuth(
   req: IncomingMessage,
@@ -190,24 +227,16 @@ export function checkRequestAuth(
     };
   }
 
-  // 防御跨站 WebSocket 劫持（CSWSH）：WS 握手带 Origin 时强制校验与 Host 同源
-  if (url.pathname.startsWith("/ws/") && req.headers.origin && req.headers.host) {
-    let originHost = "";
-    try {
-      originHost = new URL(String(req.headers.origin)).host;
-    } catch {
-      originHost = "";
-    }
-    if (originHost !== String(req.headers.host)) {
-      return {
-        ok: false,
-        authRequired: true,
-        authDisabled: false,
-        hasAdmin,
-        hasTokens,
-        needsSetup: false,
-      };
-    }
+  // 防御跨站 WebSocket 劫持（CSWSH）
+  if (url.pathname.startsWith("/ws/") && isCrossSiteRequest(req)) {
+    return {
+      ok: false,
+      authRequired: true,
+      authDisabled: false,
+      hasAdmin,
+      hasTokens,
+      needsSetup: false,
+    };
   }
 
   const authRequired = ctx.authPolicy.required || hasAdmin || hasTokens;
@@ -229,26 +258,18 @@ export function checkRequestAuth(
   if (sessionCookie) {
     const verified = ctx.adminAuthRepo.verifySession(sessionCookie);
     if (verified) {
-      // 防御跨站 Cookie 写请求（CSRF）：非只读方法携带 Origin 时要求与 Host 同源
+      // 防御跨站 Cookie 写请求（CSRF）
       const method = (req.method ?? "GET").toUpperCase();
       const isWriteMethod = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
-      if (isWriteMethod && req.headers.origin && req.headers.host) {
-        let originHost = "";
-        try {
-          originHost = new URL(String(req.headers.origin)).host;
-        } catch {
-          originHost = "";
-        }
-        if (originHost !== String(req.headers.host)) {
-          return {
-            ok: false,
-            authRequired: true,
-            authDisabled: false,
-            hasAdmin,
-            hasTokens,
-            needsSetup: false,
-          };
-        }
+      if (isWriteMethod && isCrossSiteRequest(req)) {
+        return {
+          ok: false,
+          authRequired: true,
+          authDisabled: false,
+          hasAdmin,
+          hasTokens,
+          needsSetup: false,
+        };
       }
       return {
         ok: true,
@@ -264,13 +285,7 @@ export function checkRequestAuth(
   }
 
   const authHeader = String(req.headers.authorization ?? "");
-  // 仅对无法自定义 Authorization 头的 SSE / WebSocket 握手放行 ?token= 查询参数
-  const allowQueryToken = url.pathname.startsWith("/ws/") || url.pathname === "/api/events/stream";
-  const bearer = authHeader.toLowerCase().startsWith("bearer ")
-    ? authHeader.slice(7).trim()
-    : allowQueryToken
-      ? (url.searchParams.get("token")?.trim() ?? "")
-      : "";
+  const bearer = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
   if (bearer && ctx.authTokenRepo.verify(bearer)) {
     return {
       ok: true,
@@ -293,17 +308,8 @@ export function checkRequestAuth(
   };
 }
 
-/** 公开鉴权端点（在全局 401 拦截之前执行）：state / setup / login / logout。 */
-export async function routePublicAuthRequests(
-  req: IncomingMessage,
-  res: ServerResponse,
-  ctx: ControlPlaneContext,
-  method: string,
-  url: URL,
-): Promise<boolean> {
-  const pathname = url.pathname;
-
-  if (method === "GET" && pathname === "/api/auth/state") {
+const publicAuthRouter = new Router()
+  .get("/api/auth/state", ({ req, res, ctx, url }) => {
     const check = checkRequestAuth(req, url, ctx);
     sendJson(res, 200, {
       authRequired: check.authRequired,
@@ -314,16 +320,14 @@ export async function routePublicAuthRequests(
       authenticated: check.ok,
       username: check.username ?? null,
     });
-    return true;
-  }
-
-  if (method === "POST" && pathname === "/api/auth/setup") {
+  })
+  .post("/api/auth/setup", async ({ req, res, ctx }) => {
     if (ctx.adminAuthRepo.hasAdmin()) {
       sendJson(res, 409, {
         error: "ALREADY_INITIALIZED",
         message: "Admin account is already initialized",
       });
-      return true;
+      return;
     }
     const body = await readJsonBody<{ username?: unknown; password?: unknown }>(req);
     const username = typeof body.username === "string" ? body.username.trim() : "";
@@ -345,13 +349,11 @@ export async function routePublicAuthRequests(
         message: err instanceof Error ? err.message : String(err),
       });
     }
-    return true;
-  }
-
-  if (method === "POST" && pathname === "/api/auth/login") {
+  })
+  .post("/api/auth/login", async ({ req, res, ctx }) => {
     if (!ctx.adminAuthRepo.hasAdmin()) {
       sendJson(res, 400, { error: "NOT_INITIALIZED", message: "Admin account is not initialized" });
-      return true;
+      return;
     }
     const ip = resolveClientIp(req);
     const limit = checkLoginRateLimit(ip);
@@ -363,7 +365,7 @@ export async function routePublicAuthRequests(
         resetAt: limit.resetAt,
         message: `Too many login attempts; resets at ${formatClock(limit.resetAt)} (in ${formatRetryWait(limit.retryAfterSec)})`,
       });
-      return true;
+      return;
     }
     const body = await readJsonBody<{ username?: unknown; password?: unknown }>(req);
     const username = typeof body.username === "string" ? body.username.trim() : "";
@@ -378,7 +380,7 @@ export async function routePublicAuthRequests(
           resetAt: fail.resetAt,
           message: `Too many login attempts; resets at ${formatClock(fail.resetAt)} (in ${formatRetryWait(fail.retryAfterSec)})`,
         });
-        return true;
+        return;
       }
       const message =
         fail.remaining <= 2
@@ -390,7 +392,7 @@ export async function routePublicAuthRequests(
         resetAt: fail.resetAt,
         message,
       });
-      return true;
+      return;
     }
     clearLoginFailures(ip);
     const session = ctx.adminAuthRepo.createSession(username, {
@@ -402,35 +404,22 @@ export async function routePublicAuthRequests(
       buildSessionCookieHeader(session.sessionId, SESSION_MAX_AGE_SEC, isSecureRequest(req)),
     );
     sendJson(res, 200, { ok: true, username });
-    return true;
-  }
-
-  if (method === "POST" && pathname === "/api/auth/logout") {
+  })
+  .post("/api/auth/logout", ({ req, res, ctx }) => {
     const cookie = parseSessionCookie(req);
     if (cookie) {
       ctx.adminAuthRepo.deleteSession(cookie);
     }
     res.setHeader("Set-Cookie", buildSessionCookieHeader("", 0, isSecureRequest(req)));
     sendJson(res, 200, { ok: true });
-    return true;
-  }
+  });
 
-  return false;
-}
-
-/** 受保护的账号管理端点（需已登录或有效 Token）。 */
-export async function routeProtectedAuthRequests(
-  req: IncomingMessage,
-  res: ServerResponse,
-  ctx: ControlPlaneContext,
-  method: string,
-  url: URL,
-): Promise<boolean> {
-  if (method === "POST" && url.pathname === "/api/auth/password") {
+const protectedAuthRouter = new Router()
+  .post("/api/auth/password", async ({ req, res, ctx }) => {
     const admin = ctx.adminAuthRepo.getAdmin();
     if (!admin) {
       sendJson(res, 400, { error: "NOT_INITIALIZED", message: "Admin account is not initialized" });
-      return true;
+      return;
     }
     const body = await readJsonBody<{ currentPassword?: unknown; newPassword?: unknown }>(req);
     const currentPassword = typeof body.currentPassword === "string" ? body.currentPassword : "";
@@ -440,7 +429,7 @@ export async function routeProtectedAuthRequests(
         error: "INVALID_CREDENTIALS",
         message: "Current password is incorrect",
       });
-      return true;
+      return;
     }
     try {
       ctx.adminAuthRepo.changePassword(admin.username, newPassword);
@@ -460,8 +449,43 @@ export async function routeProtectedAuthRequests(
         message: err instanceof Error ? err.message : String(err),
       });
     }
-    return true;
-  }
+  })
+  .get("/api/auth/tokens", ({ res, ctx }) => {
+    sendJson(res, 200, {
+      authRequired: ctx.authTokenRepo.hasAnyEnabled(),
+      items: ctx.authTokenRepo.list(),
+    });
+  })
+  .post("/api/auth/tokens", async ({ req, res, ctx }) => {
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    const name = assertStringField(body.name, "name", 128);
+    const created = ctx.authTokenRepo.createToken({ name });
+    sendJson(res, 200, created);
+  })
+  .delete("/api/auth/tokens/:id*", ({ res, ctx, params }) => {
+    const tokenId = params.id ?? "";
+    const deleted = ctx.authTokenRepo.delete(tokenId);
+    sendJson(res, 200, { deleted, tokenId });
+  });
 
-  return false;
+/** 公开鉴权端点（在全局 401 拦截之前执行）：state / setup / login / logout。 */
+export function routePublicAuthRequests(
+  req: IncomingMessage,
+  res: ServerResponse,
+  ctx: ControlPlaneContext,
+  method: string,
+  url: URL,
+): Promise<boolean> {
+  return publicAuthRouter.handle(req, res, ctx, method, url);
+}
+
+/** 受保护的账号与 API 令牌管理端点（需已登录或有效 Token）。 */
+export function routeProtectedAuthRequests(
+  req: IncomingMessage,
+  res: ServerResponse,
+  ctx: ControlPlaneContext,
+  method: string,
+  url: URL,
+): Promise<boolean> {
+  return protectedAuthRouter.handle(req, res, ctx, method, url);
 }

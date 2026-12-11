@@ -7,6 +7,8 @@ import {
   routePublicAuthRequests,
 } from "./routes/auth.js";
 import { routeDeviceRequests } from "./routes/devices.js";
+import { routeEnvRequests } from "./routes/env.js";
+import { routeMarketRequests } from "./routes/market.js";
 import { routeNotificationRequests } from "./routes/notifications.js";
 import { routeOcrRequests } from "./routes/ocr.js";
 import { routeRunRequests } from "./routes/runs.js";
@@ -60,7 +62,9 @@ export async function routeHttpRequest(
   const handlers = [
     routeProtectedAuthRequests,
     routeWebhookManagementRequests,
+    routeEnvRequests,
     routeScriptPlatformRequests,
+    routeMarketRequests,
     routeSystemRequests,
     routeVisionRequests,
     routeOcrRequests,

@@ -1,0 +1,429 @@
+import { ValidationError } from "@pilot/contracts";
+import { OCR_TCP_PORT, SwiptClient } from "@pilot/device-gateway";
+import { cleanupDeviceReferences } from "../../cleanup-references.js";
+import {
+  assertOptionalBooleanField,
+  assertOptionalStringField,
+  assertStringField,
+  readJsonBody,
+  sendJson,
+} from "../../http-utils.js";
+import { Router } from "../../router.js";
+import {
+  assertDevicePlatform,
+  ensureConnectedSlot,
+  probeTcpEndpoint,
+  resolveAndroidAdapter,
+} from "./helpers.js";
+
+export const devicesCrudRouter = new Router()
+  .get("/api/devices", ({ res, ctx }) => {
+    const devices = ctx.deviceRepo.list();
+    const leases = new Map(ctx.leaseRepo.listActive().map((l) => [l.deviceId, l]));
+    sendJson(res, 200, {
+      items: devices.map((d) => {
+        const conn = ctx.getDeviceConnectionState(d.deviceId);
+        return {
+          ...d,
+          lease: leases.get(d.deviceId) ?? null,
+          scrcpyRunning: ctx.scrcpyHub.isStreamRunning(d.deviceId),
+          scrcpyViewers: ctx.scrcpyHub.getViewerCount(d.deviceId),
+          connectionStatus: conn?.status ?? "unknown",
+          lastError: conn?.status === "error" ? conn.lastError : undefined,
+          lastErrorAt: conn?.status === "error" ? conn.updatedAt : undefined,
+          nextRetryAt: conn?.status === "error" ? conn.nextRetryAt : undefined,
+          consecutiveFailures: conn?.status === "error" ? conn.consecutiveFailures : undefined,
+        };
+      }),
+      slots: ctx.gateway.listSlots(),
+    });
+  })
+  .get("/api/devices/scan", async ({ res, ctx }) => {
+    const scanned = await ctx.platformAdapter.scanDevices();
+    sendJson(res, 200, {
+      items: scanned.map((dev) => {
+        const modelMatch = /model:([^\s]+)/.exec(dev.info);
+        const suggestedName = modelMatch?.[1]
+          ? modelMatch[1].replaceAll("_", " ")
+          : dev.transportAddr;
+        return {
+          ...dev,
+          suggestedName,
+          resolvedDeviceId: ctx.deviceRepo.resolveDeviceId(dev.transportAddr) ?? null,
+        };
+      }),
+    });
+  })
+  .post("/api/devices/probe", async ({ req, res, ctx }) => {
+    const started = Date.now();
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    const platform = assertDevicePlatform(body.platform, "android");
+    const transportAddr = assertStringField(body.transportAddr, "transportAddr", 256).trim();
+    if (platform === "ios") {
+      try {
+        const info = await new SwiptClient({ serial: transportAddr, timeoutMs: 3_000 }).getInfo();
+        const suggestedName = info?.name?.trim() || undefined;
+        sendJson(res, 200, {
+          ok: true,
+          platform: "ios",
+          state: "online",
+          resolvedAddr: transportAddr,
+          suggestedName,
+          latencyMs: Math.max(1, Date.now() - started),
+          message: suggestedName
+            ? `Connected (${suggestedName})`
+            : "Connected; Swipt service is online",
+        });
+      } catch (err) {
+        sendJson(res, 200, {
+          ok: false,
+          platform: "ios",
+          state: "offline",
+          resolvedAddr: transportAddr,
+          latencyMs: Math.max(1, Date.now() - started),
+          message:
+            err instanceof Error ? err.message : `Swipt service unreachable (${transportAddr})`,
+        });
+      }
+      return;
+    }
+    const androidAdapter = resolveAndroidAdapter(ctx);
+    if (androidAdapter) {
+      const result = await androidAdapter.probeDevice(transportAddr);
+      sendJson(res, 200, {
+        ...result,
+        platform: "android",
+        latencyMs: Math.max(1, Date.now() - started),
+      });
+      return;
+    }
+    const scanned = await ctx.platformAdapter.scanDevices().catch(() => []);
+    const found = scanned.find((d) => d.transportAddr === transportAddr);
+    const state = found?.state ?? "offline";
+    const modelMatch = found ? /model:([^\s]+)/.exec(found.info) : null;
+    const suggestedName = modelMatch?.[1] ? modelMatch[1].replaceAll("_", " ") : undefined;
+    sendJson(res, 200, {
+      ok: state === "online",
+      platform: "android",
+      state,
+      resolvedAddr: transportAddr,
+      suggestedName,
+      latencyMs: Math.max(1, Date.now() - started),
+      message:
+        state === "online"
+          ? "Connected; device is online"
+          : state === "unauthorized"
+            ? "Debugging connection initiated; tap Allow on the phone (check Always allow from this computer)"
+            : `Connection failed (state: ${state})`,
+    });
+  })
+  .post("/api/devices/pair", async ({ req, res, ctx }) => {
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    const pairAddr = assertStringField(body.pairAddr, "pairAddr", 256).trim();
+    const pairingCode = assertStringField(body.pairingCode, "pairingCode", 32).trim();
+    const androidAdapter = resolveAndroidAdapter(ctx);
+    if (!androidAdapter) {
+      throw new ValidationError(
+        "Android ADB adapter is not enabled in this environment; cannot perform wireless pairing",
+      );
+    }
+    const result = await androidAdapter.pairDevice(pairAddr, pairingCode);
+    sendJson(res, 200, result);
+  })
+  // 一控多群控同步：将主控机产生的归一化手势并发广播到多台目标设备（自动按各设备分辨率映射）
+  .post("/api/devices/broadcast-gesture", async ({ req, res, ctx }) => {
+    const body = await readJsonBody<{
+      targetDeviceIds?: unknown;
+      gesture?: {
+        kind?: string;
+        nx?: number;
+        ny?: number;
+        nx2?: number;
+        ny2?: number;
+        durationMs?: number;
+        text?: string;
+      };
+    }>(req);
+    const rawTargets = Array.isArray(body.targetDeviceIds) ? body.targetDeviceIds : [];
+    const targetDeviceIds = Array.from(
+      new Set(
+        rawTargets
+          .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+          .map((v) => v.trim()),
+      ),
+    ).slice(0, 32);
+    if (targetDeviceIds.length === 0) {
+      throw new ValidationError("targetDeviceIds cannot be empty");
+    }
+    const gesture = body.gesture;
+    if (!gesture || typeof gesture !== "object" || typeof gesture.kind !== "string") {
+      throw new ValidationError("Missing valid gesture parameter");
+    }
+    const clamp01 = (n: unknown) => Math.max(0, Math.min(1, Number(n ?? 0) || 0));
+
+    const results = await Promise.all(
+      targetDeviceIds.map(async (deviceId) => {
+        try {
+          ctx.markDeviceCastActivity(deviceId);
+          const { slot } = await ensureConnectedSlot(ctx, deviceId);
+          const size = await slot.adapter.getDisplaySize();
+          const w = Math.max(1, size.width);
+          const h = Math.max(1, size.height);
+          const ts = Date.now();
+          if (gesture.kind === "tap") {
+            const nx = clamp01(gesture.nx);
+            const ny = clamp01(gesture.ny);
+            await slot.adapter.click(Math.round(nx * w), Math.round(ny * h));
+            ctx.eventBus.emit("device:action", {
+              deviceId,
+              kind: "click",
+              nx,
+              ny,
+              label: "Broadcast tap",
+              ts,
+            });
+          } else if (gesture.kind === "swipe") {
+            const nx1 = clamp01(gesture.nx);
+            const ny1 = clamp01(gesture.ny);
+            const nx2 = clamp01(gesture.nx2);
+            const ny2 = clamp01(gesture.ny2);
+            const durMs = Math.max(60, Math.min(2500, Number(gesture.durationMs ?? 300) || 300));
+            await slot.adapter.swipe(
+              Math.round(nx1 * w),
+              Math.round(ny1 * h),
+              Math.round(nx2 * w),
+              Math.round(ny2 * h),
+              durMs / 1000,
+            );
+            ctx.eventBus.emit("device:action", {
+              deviceId,
+              kind: "swipe",
+              nx: nx1,
+              ny: ny1,
+              nx2,
+              ny2,
+              durationMs: durMs,
+              label: "Broadcast swipe",
+              ts,
+            });
+          } else if (gesture.kind === "back") {
+            await slot.adapter.back();
+            ctx.eventBus.emit("device:action", {
+              deviceId,
+              kind: "back",
+              label: "Broadcast back",
+              ts,
+            });
+          } else if (gesture.kind === "home") {
+            await slot.adapter.pressKey("home");
+            ctx.eventBus.emit("device:action", {
+              deviceId,
+              kind: "home",
+              label: "Broadcast home",
+              ts,
+            });
+          } else if (gesture.kind === "input_text") {
+            const text = typeof gesture.text === "string" ? gesture.text : "";
+            if (text) {
+              await slot.adapter.inputText(text);
+              ctx.eventBus.emit("device:action", {
+                deviceId,
+                kind: "input_text",
+                label: "Broadcast text input",
+                ts,
+              });
+            }
+          } else {
+            throw new ValidationError(`Unsupported broadcast gesture kind: ${gesture.kind}`);
+          }
+          return { deviceId, ok: true };
+        } catch (err) {
+          return {
+            deviceId,
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          };
+        }
+      }),
+    );
+    sendJson(res, 200, { ok: true, results });
+  })
+  .post("/api/devices", async ({ req, res, ctx }) => {
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    const deviceId = assertStringField(body.deviceId, "deviceId", 128);
+    const transportAddr = assertStringField(body.transportAddr, "transportAddr", 256);
+    const saved = ctx.deviceRepo.upsert({
+      deviceId,
+      platform: assertDevicePlatform(body.platform, "android"),
+      name: assertOptionalStringField(body.name, "name", 128) || deviceId,
+      transportAddr,
+      hardwareSerial: assertOptionalStringField(body.hardwareSerial, "hardwareSerial", 128),
+      enabled: assertOptionalBooleanField(body.enabled, "enabled") ?? true,
+    });
+    if (saved.enabled && saved.platform === "android") {
+      ctx.getPolicy(saved.deviceId).evaluate();
+    } else {
+      ctx.disposePolicy(saved.deviceId);
+    }
+    sendJson(res, 200, { item: saved });
+  })
+  .get("/api/leases", ({ res, ctx, url }) => {
+    const deviceId = url.searchParams.get("deviceId")?.trim();
+    if (deviceId) {
+      const owner = ctx.leaseRepo.getOwner(deviceId);
+      sendJson(res, 200, { items: owner ? [owner] : [] });
+      return;
+    }
+    sendJson(res, 200, { items: ctx.leaseRepo.listActive() });
+  })
+  .get("/api/devices/:id/health", async ({ res, ctx, params }) => {
+    const deviceId = params.id ?? "";
+    const rec = ctx.deviceRepo.getById(deviceId);
+    if (!rec) {
+      throw new ValidationError(`Unregistered device: ${deviceId}`);
+    }
+    if (rec.platform === "ios") {
+      const started = Date.now();
+      let iosState: "online" | "offline" = "offline";
+      let iosError: string | undefined;
+      try {
+        const scanned = await ctx.platformAdapter.scanDevices();
+        const found = scanned.find(
+          (d) => d.platform === "ios" && d.transportAddr === rec.transportAddr,
+        );
+        if (found) {
+          iosState = found.state === "online" ? "online" : "offline";
+        } else {
+          await new SwiptClient({ serial: rec.transportAddr, timeoutMs: 2_000 }).getInfo();
+          iosState = "online";
+        }
+      } catch (err) {
+        iosError = err instanceof Error ? err.message : String(err);
+      }
+      if (iosState === "online") {
+        ctx.reportDeviceConnectionOk(deviceId);
+      } else {
+        ctx.reportDeviceConnectionError(
+          deviceId,
+          iosError || `Swipt API unreachable: ${rec.transportAddr}`,
+        );
+      }
+      sendJson(res, 200, {
+        deviceId,
+        platform: "ios",
+        transportAddr: rec.transportAddr,
+        adbState: iosState,
+        ocrHost: "swipt-vision",
+        ocrPort: 0,
+        ocrOk: iosState === "online",
+        ocrLatencyMs: Math.max(1, Date.now() - started),
+        ocrError: iosError,
+        lease: ctx.leaseRepo.getOwner(deviceId) ?? null,
+        scrcpyRunning: false,
+      });
+      return;
+    }
+
+    const host = rec.transportAddr.includes(":")
+      ? (rec.transportAddr.split(":")[0] ?? "127.0.0.1")
+      : rec.transportAddr;
+
+    const [adbState, ocrProbe] = await Promise.all([
+      ctx.platformAdapter
+        .scanDevices()
+        .then((list) => list.find((d) => d.transportAddr === rec.transportAddr)?.state ?? "offline")
+        .catch(() => "unknown" as const),
+      probeTcpEndpoint(host, OCR_TCP_PORT, 2_000),
+    ]);
+    if (adbState === "online") {
+      ctx.reportDeviceConnectionOk(deviceId);
+    } else if (adbState === "unauthorized") {
+      ctx.reportDeviceConnectionError(
+        deviceId,
+        `Device is unauthorized for ADB debugging; tap Allow on the phone (${rec.transportAddr})`,
+      );
+    } else if (adbState === "offline") {
+      ctx.reportDeviceConnectionError(deviceId, `ADB device offline (${rec.transportAddr})`);
+    }
+
+    sendJson(res, 200, {
+      deviceId,
+      platform: "android",
+      transportAddr: rec.transportAddr,
+      adbState,
+      ocrHost: host,
+      ocrPort: OCR_TCP_PORT,
+      ocrOk: ocrProbe.ok,
+      ocrLatencyMs: ocrProbe.latencyMs,
+      ocrError: ocrProbe.error,
+      lease: ctx.leaseRepo.getOwner(deviceId) ?? null,
+      scrcpyRunning: ctx.scrcpyHub.isStreamRunning(deviceId),
+    });
+  })
+  .post("/api/devices/:id/connect", async ({ res, ctx, params }) => {
+    const deviceId = params.id ?? "";
+    const { rec, slot } = await ensureConnectedSlot(ctx, deviceId, true);
+    sendJson(res, 200, {
+      ok: true,
+      deviceId,
+      platform: rec.platform,
+      transportAddr: slot.adapter.transportAddr,
+    });
+  })
+  .put("/api/devices/:id", async ({ req, res, ctx, params }) => {
+    const deviceId = params.id ?? "";
+    if (!deviceId) {
+      throw new ValidationError("Invalid device ID");
+    }
+    const existing = ctx.deviceRepo.getById(deviceId);
+    if (!existing) {
+      throw new ValidationError(`Unregistered device: ${deviceId}`);
+    }
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    const saved = ctx.deviceRepo.upsert({
+      deviceId,
+      platform:
+        body.platform === undefined
+          ? existing.platform
+          : assertDevicePlatform(body.platform, existing.platform),
+      name: assertOptionalStringField(body.name, "name", 128) || existing.name,
+      transportAddr:
+        assertOptionalStringField(body.transportAddr, "transportAddr", 256) ||
+        existing.transportAddr,
+      hardwareSerial:
+        body.hardwareSerial === undefined
+          ? existing.hardwareSerial
+          : (assertOptionalStringField(body.hardwareSerial, "hardwareSerial", 128) ?? ""),
+      enabled: assertOptionalBooleanField(body.enabled, "enabled") ?? existing.enabled,
+    });
+    if (saved.transportAddr !== existing.transportAddr) {
+      ctx.clearDeviceConnectionState(deviceId);
+    }
+    if (!saved.enabled) {
+      ctx.runManager.clearDeviceQueue(deviceId, "Device disabled; queued runs cancelled");
+    }
+    if (saved.enabled && saved.platform === "android") {
+      ctx.getPolicy(saved.deviceId).evaluate();
+    } else {
+      ctx.disposePolicy(saved.deviceId);
+    }
+    sendJson(res, 200, { item: saved });
+  })
+  .delete("/api/devices/:id", async ({ res, ctx, params }) => {
+    const deviceId = params.id ?? "";
+    if (!deviceId) {
+      throw new ValidationError("Invalid device ID");
+    }
+    ctx.runManager.stopDeviceRuns(deviceId, "Device removed; active runs aborted");
+    ctx.runManager.clearDeviceQueue(deviceId, "Device removed; queued runs cancelled");
+    ctx.patrolRepo.deleteByDevice(deviceId);
+    ctx.scheduleRepo.deleteStatesForDevice(deviceId);
+    ctx.scriptMetaRepo.removeTargetFromAllScripts(deviceId);
+    const refCleanup = cleanupDeviceReferences(ctx, deviceId);
+    ctx.disposePolicy(deviceId);
+    const deleted = ctx.deviceRepo.delete(deviceId);
+    await ctx.gateway.unregister(deviceId);
+    ctx.runManager.invalidateDeviceCache(deviceId);
+    ctx.clearDeviceConnectionState(deviceId);
+    sendJson(res, 200, { deleted, deviceId, ...refCleanup });
+  });

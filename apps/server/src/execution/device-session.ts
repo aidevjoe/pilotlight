@@ -1,0 +1,394 @@
+import {
+  type DeviceActionEvent,
+  type DeviceAdapter,
+  type DeviceRecord,
+  type ScreenReaderContract,
+  type TraceLoggerContract,
+  ValidationError,
+} from "@pilot/contracts";
+import { AutomationSession, HumanLike, type RunControl, ScreenReader } from "@pilot/core";
+import {
+  AndroidPlatformAdapter,
+  CompositePlatformAdapter,
+  SwiptIOSDevice,
+  createOcrBackend,
+  resolveOcrMode,
+} from "@pilot/device-gateway";
+import {
+  LEASE_HEARTBEAT_INTERVAL_MS,
+  LEASE_TTL_MS,
+  type RunManagerOptions,
+  type SessionFactoryInput,
+} from "./types.js";
+
+/**
+ * 物理设备会话、租约续期、自动解锁/锁屏与失败现场快照管理器。
+ */
+export class DeviceSessionManager {
+  private readonly deviceScreens = new Map<
+    string,
+    { transportAddr: string; device: DeviceAdapter; screen: ScreenReaderContract }
+  >();
+  private readonly runRecentActions = new Map<string, DeviceActionEvent[]>();
+
+  constructor(
+    private readonly opts: RunManagerOptions,
+    private readonly hasQueuedRuns: (deviceId: string) => boolean,
+  ) {}
+
+  getDeviceOrThrow(deviceId: string): DeviceRecord {
+    const rec = this.opts.deviceRepo.getById(deviceId);
+    if (!rec) {
+      throw new ValidationError(`Unregistered device: ${deviceId}`);
+    }
+    return rec;
+  }
+
+  getCachedAdapter(deviceId: string): DeviceAdapter | undefined {
+    return this.deviceScreens.get(deviceId)?.device ?? this.opts.gateway.getSlot(deviceId)?.adapter;
+  }
+
+  /**
+   * 丢弃缓存的设备适配器与 ScreenReader。
+   * 设备连接被外部替换（强制重连）或注销后调用；不传 deviceId 时清空全部。
+   */
+  invalidateDeviceCache(deviceId?: string): void {
+    if (deviceId) {
+      this.deviceScreens.delete(deviceId);
+    } else {
+      this.deviceScreens.clear();
+    }
+  }
+
+  recordRunAction(runId: string, evt: DeviceActionEvent): void {
+    let list = this.runRecentActions.get(runId);
+    if (!list) {
+      list = [];
+      this.runRecentActions.set(runId, list);
+    }
+    list.push(evt);
+    if (list.length > 8) {
+      list.splice(0, list.length - 8);
+    }
+  }
+
+  clearRunActions(runId: string): void {
+    this.runRecentActions.delete(runId);
+  }
+
+  async captureFailureSnapshotIfNeeded(input: {
+    runId: string;
+    deviceId: string;
+    device: DeviceAdapter;
+    errorMessage?: string;
+  }): Promise<boolean> {
+    const withTimeout = <T>(p: Promise<T>, ms: number): Promise<T> =>
+      new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("failure snapshot timeout")), ms);
+        timer.unref?.();
+        p.then(
+          (v) => {
+            clearTimeout(timer);
+            resolve(v);
+          },
+          (err) => {
+            clearTimeout(timer);
+            reject(err);
+          },
+        );
+      });
+
+    try {
+      const [image, size] = await Promise.all([
+        withTimeout(input.device.screenshot(), 3_000),
+        withTimeout(input.device.getDisplaySize(), 2_000).catch(() => ({
+          width: 1080,
+          height: 2400,
+        })),
+      ]);
+      if (!image || image.byteLength === 0) {
+        return false;
+      }
+      const mime = image[0] === 0xff && image[1] === 0xd8 ? "image/jpeg" : "image/png";
+      const actions = [...(this.runRecentActions.get(input.runId) ?? [])];
+      this.opts.runRepo.saveFailureSnapshot({
+        runId: input.runId,
+        deviceId: input.deviceId,
+        capturedAt: Date.now(),
+        mime,
+        width: size.width,
+        height: size.height,
+        image,
+        actions,
+        errorMessage: input.errorMessage,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * 启动独立于步骤边界的租约续期定时器，避免长步骤期间租约静默过期。
+   */
+  startLeaseHeartbeat(
+    deviceId: string,
+    leaseToken: string,
+    control: RunControl,
+    onLost: () => void,
+  ): () => void {
+    let stopped = false;
+    const intervalMs = Math.max(
+      1,
+      Math.floor(this.opts.leaseHeartbeatIntervalMs ?? LEASE_HEARTBEAT_INTERVAL_MS),
+    );
+    const timer = setInterval(() => {
+      if (stopped) {
+        return;
+      }
+      const alive = this.opts.leaseRepo.heartbeat(deviceId, leaseToken, LEASE_TTL_MS);
+      if (!alive) {
+        stopped = true;
+        clearInterval(timer);
+        onLost();
+        control.stop("Device lease lost; run aborted", "lease-lost");
+      }
+    }, intervalMs);
+    timer.unref?.();
+
+    return () => {
+      if (stopped) {
+        return;
+      }
+      stopped = true;
+      clearInterval(timer);
+    };
+  }
+
+  private resolveAndroidPlatformAdapter(): AndroidPlatformAdapter | undefined {
+    if (this.opts.platformAdapter instanceof AndroidPlatformAdapter) {
+      return this.opts.platformAdapter;
+    }
+    if (
+      this.opts.platformAdapter instanceof CompositePlatformAdapter &&
+      this.opts.platformAdapter.android instanceof AndroidPlatformAdapter
+    ) {
+      return this.opts.platformAdapter.android;
+    }
+    return undefined;
+  }
+
+  async ensureDeviceUnlocked(
+    rec: DeviceRecord,
+    adapter: DeviceAdapter,
+    trace: TraceLoggerContract,
+    opts?: { context?: string },
+  ): Promise<{ wasLocked: boolean; unlocked: boolean }> {
+    const cfg = this.opts.configRepo.getConfig();
+    if (adapter instanceof SwiptIOSDevice) {
+      if (cfg.iosCast.autoUnlock === false) {
+        return { wasLocked: false, unlocked: true };
+      }
+      adapter.setManualLocked(false);
+      const res = await adapter.ensureUnlocked();
+      if (res.wasLocked && res.unlocked) {
+        trace.act("Auto-unlocked iPhone", opts?.context ?? "Device lock screen detected");
+      } else if (res.wasLocked && !res.unlocked) {
+        trace.warn(res.error ?? "iPhone is still locked; enable Auto Unlock in the Swipt App");
+      }
+      return { wasLocked: res.wasLocked, unlocked: res.unlocked };
+    }
+
+    if (rec.platform === "android" && cfg.scrcpy.autoUnlock !== false) {
+      const androidAdapter = this.resolveAndroidPlatformAdapter();
+      if (!androidAdapter) {
+        return { wasLocked: false, unlocked: true };
+      }
+      const power = await androidAdapter.readPowerState(rec.transportAddr).catch(() => null);
+      if (
+        !power?.rawOk ||
+        !power.isAwake ||
+        power.screenOn === false ||
+        power.isKeyguardShowing === true
+      ) {
+        await androidAdapter.wakeupDevice(rec.transportAddr).catch(() => undefined);
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      const unlockRes = await androidAdapter
+        .unlockKeyguardIfNeeded(rec.transportAddr)
+        .catch(() => ({ wasLocked: false, unlocked: true }));
+      if (unlockRes.wasLocked && unlockRes.unlocked) {
+        trace.act("Auto-unlocked Android device", opts?.context ?? "Lock screen detected");
+      } else if (unlockRes.wasLocked && !unlockRes.unlocked) {
+        trace.warn("Android auto-swipe did not unlock screen (PIN/passcode may be enabled)");
+      }
+      return unlockRes;
+    }
+
+    return { wasLocked: false, unlocked: true };
+  }
+
+  async prepareDeviceForRun(
+    rec: DeviceRecord,
+    adapter: DeviceAdapter,
+    trace: TraceLoggerContract,
+  ): Promise<void> {
+    await this.ensureDeviceUnlocked(rec, adapter, trace, {
+      context: "Device lock screen detected before run start",
+    });
+  }
+
+  async finalizeDeviceAfterRun(
+    deviceId: string,
+    adapter: DeviceAdapter,
+    trace: TraceLoggerContract,
+  ): Promise<void> {
+    if (this.hasQueuedRuns(deviceId)) {
+      return;
+    }
+    const cfg = this.opts.configRepo.getConfig();
+    if (
+      adapter instanceof SwiptIOSDevice &&
+      cfg.iosCast.autoLockAfterRun !== false &&
+      !this.opts.leaseRepo.getOwner(deviceId)
+    ) {
+      if (this.opts.isDeviceCasting?.(deviceId)) {
+        trace.note("Device is casting; skipping post-run auto-lock");
+        return;
+      }
+      const locked = await adapter.lockIfNeeded().catch(() => false);
+      if (locked) {
+        trace.act("Auto-locked device after run", "iOS post-run auto-lock enabled");
+      }
+    }
+  }
+
+  async resolveDeviceSession(input: SessionFactoryInput): Promise<AutomationSession> {
+    if (this.opts.sessionFactory) {
+      return await this.opts.sessionFactory(input);
+    }
+
+    const rec = this.getDeviceOrThrow(input.deviceId);
+    const cfg = this.opts.configRepo.getConfig();
+    let cached = this.deviceScreens.get(input.deviceId);
+    const currentSlot = this.opts.gateway.getSlot(input.deviceId);
+
+    // 缓存有效性必须同时满足「地址未变」与「仍是网关当前登记的 adapter 实例」
+    if (
+      cached &&
+      (cached.transportAddr !== rec.transportAddr || currentSlot?.adapter !== cached.device)
+    ) {
+      cached = undefined;
+    }
+
+    if (!cached) {
+      let slot = currentSlot;
+      const ocrHost = rec.transportAddr.includes(":")
+        ? (rec.transportAddr.split(":")[0] ?? "127.0.0.1")
+        : rec.transportAddr;
+      const ocrPlatform = rec.platform === "ios" ? "ios" : "android";
+      const ocrMode = resolveOcrMode(cfg.ocr, ocrPlatform);
+      const needsDeviceOcr = ocrMode === "device" && rec.platform === "android";
+
+      if (!slot || slot.transportAddr !== rec.transportAddr) {
+        let adapter: DeviceAdapter;
+        try {
+          adapter =
+            this.opts.platformAdapter instanceof CompositePlatformAdapter
+              ? await this.opts.platformAdapter.connect(
+                  rec.deviceId,
+                  rec.transportAddr,
+                  rec.platform,
+                )
+              : await this.opts.platformAdapter.connect(rec.deviceId, rec.transportAddr);
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          this.opts.onDeviceConnectionError?.(input.deviceId, msg);
+          throw error;
+        }
+
+        if (adapter instanceof SwiptIOSDevice) {
+          adapter.setOcrEnabled(ocrMode === "device");
+        }
+
+        if (!input.skipOcrEnsure && needsDeviceOcr && this.opts.ocrManager) {
+          try {
+            await this.opts.ocrManager.ensureRunning(rec.deviceId, rec.transportAddr);
+          } catch (error) {
+            const msg = error instanceof Error ? error.message : String(error);
+            input.trace.error(`On-device OCR startup recovery failed: ${msg}`);
+            this.opts.onDeviceConnectionError?.(input.deviceId, msg);
+            throw error;
+          }
+        }
+
+        slot = this.opts.gateway.registerAdapter(adapter);
+      } else {
+        if (slot.adapter instanceof SwiptIOSDevice) {
+          slot.adapter.setOcrEnabled(ocrMode === "device");
+        }
+        if (!input.skipOcrEnsure && needsDeviceOcr && this.opts.ocrManager) {
+          try {
+            await this.opts.ocrManager.ensureRunning(rec.deviceId, rec.transportAddr);
+          } catch (error) {
+            const msg = error instanceof Error ? error.message : String(error);
+            input.trace.error(`On-device OCR health-check recovery failed: ${msg}`);
+            this.opts.onDeviceConnectionError?.(input.deviceId, msg);
+            throw error;
+          }
+        }
+      }
+
+      const ocr = createOcrBackend({
+        config: cfg.ocr,
+        platform: ocrPlatform,
+        host: ocrHost,
+        deviceBackend:
+          slot.adapter instanceof SwiptIOSDevice ? slot.adapter.ocrBackend() : undefined,
+        onRestart:
+          rec.platform === "android" && this.opts.ocrManager
+            ? async () => {
+                await this.opts.ocrManager?.restart(rec.deviceId, rec.transportAddr);
+                return true;
+              }
+            : undefined,
+      });
+      const screen = new ScreenReader(slot.adapter, ocr);
+      cached = { transportAddr: rec.transportAddr, device: slot.adapter, screen };
+      this.deviceScreens.set(input.deviceId, cached);
+    }
+
+    try {
+      await this.prepareDeviceForRun(rec, cached.device, input.trace);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      this.opts.onDeviceConnectionError?.(input.deviceId, msg);
+      throw error;
+    }
+    this.opts.onDeviceConnectionOk?.(input.deviceId);
+
+    return new AutomationSession({
+      deviceId: input.deviceId,
+      runId: input.runId,
+      device: cached.device,
+      screen: cached.screen,
+      trace: input.trace,
+      control: input.control,
+      dryRun: input.dryRun,
+      humanLike: new HumanLike({ enabled: true }),
+      kv: {
+        get: async () => undefined,
+        set: async () => {},
+        delete: async () => {},
+      },
+      notifyFn: async (evt) => {
+        this.opts.eventBus.emit("notification:emit", {
+          ...evt,
+          deviceId: input.deviceId,
+          runId: input.runId,
+          ts: Date.now(),
+        });
+      },
+    });
+  }
+}

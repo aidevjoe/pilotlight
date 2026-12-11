@@ -1,0 +1,275 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { HEADLESS_TARGET_ID, type RunTargetType, ValidationError } from "@pilot/contracts";
+import type { EnvVarRecord, EnvVarStatus } from "@pilot/storage";
+import type { ControlPlaneContext } from "../context.js";
+import {
+  assertOptionalPlainObject,
+  assertOptionalStringField,
+  assertStringField,
+  readJsonBody,
+  safeDecodeURIComponent,
+  sendJson,
+} from "../http-utils.js";
+import { parseOptionalRecovery } from "../validation/recovery.js";
+
+const VALID_STATUSES = new Set<EnvVarStatus>(["active", "expired", "invalid"]);
+const VALID_NAME_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/;
+const MAX_ENV_VALUE_LENGTH = 64 * 1024;
+
+function assertValidEnvName(raw: unknown): string {
+  const name = typeof raw === "string" ? raw.trim() : "";
+  if (!name || !VALID_NAME_RE.test(name)) {
+    throw new ValidationError(
+      "Invalid env var name (must start with a letter or '_', max 128 chars, alphanumeric/._- only)",
+    );
+  }
+  return name;
+}
+
+function assertValidEnvValue(raw: unknown): string {
+  if (typeof raw !== "string") {
+    throw new ValidationError("value must be a string");
+  }
+  if (raw.length > MAX_ENV_VALUE_LENGTH) {
+    throw new ValidationError(`value exceeds maximum length of ${MAX_ENV_VALUE_LENGTH} characters`);
+  }
+  return raw;
+}
+
+export function maskEnvValue(value: string): string {
+  if (!value) return "";
+  if (value.length <= 8) {
+    return "•".repeat(Math.min(value.length, 6));
+  }
+  return `${value.slice(0, 3)}${"•".repeat(6)}${value.slice(-3)}`;
+}
+
+function toMaskedEnvItem(item: EnvVarRecord): EnvVarRecord & { masked: true } {
+  return {
+    ...item,
+    value: maskEnvValue(item.value),
+    masked: true,
+  };
+}
+
+function parseOptionalStatus(raw: unknown): EnvVarStatus | undefined {
+  if (raw === undefined || raw === null || raw === "") return undefined;
+  const s = String(raw);
+  if (VALID_STATUSES.has(s as EnvVarStatus)) return s as EnvVarStatus;
+  throw new ValidationError(`Invalid env status: ${s} (expected active, expired, or invalid)`);
+}
+
+function parseOptionalTags(raw: unknown): string[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) {
+    throw new ValidationError("tags must be an array of strings");
+  }
+  return raw.map((t) => String(t).trim()).filter(Boolean);
+}
+
+function parseTargetType(raw: unknown): RunTargetType | undefined {
+  if (raw === undefined || raw === null || raw === "") return undefined;
+  const s = String(raw);
+  if (s === "device" || s === "headless") return s;
+  throw new ValidationError(`Invalid targetType: ${s} (expected "device" or "headless")`);
+}
+
+export async function routeEnvRequests(
+  req: IncomingMessage,
+  res: ServerResponse,
+  ctx: ControlPlaneContext,
+  method: string,
+  url: URL,
+): Promise<boolean> {
+  const pathname = url.pathname;
+
+  // ── Management API: /api/env ───────────────────────────────────────────────
+
+  if (method === "GET" && pathname === "/api/env") {
+    const name = url.searchParams.get("name")?.trim() || undefined;
+    const status = parseOptionalStatus(url.searchParams.get("status") ?? undefined);
+    const enabledParam = url.searchParams.get("enabled");
+    const enabled =
+      enabledParam === "true" || enabledParam === "1"
+        ? true
+        : enabledParam === "false" || enabledParam === "0"
+          ? false
+          : undefined;
+    const search = url.searchParams.get("search")?.trim() || undefined;
+    const items = ctx.envRepo.list({ name, status, enabled, search }).map(toMaskedEnvItem);
+    sendJson(res, 200, { items });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/env") {
+    const body = await readJsonBody<{
+      name?: string;
+      value?: string;
+      remark?: string;
+      tags?: string[];
+      enabled?: boolean;
+      sortOrder?: number;
+    }>(req);
+    const name = assertValidEnvName(body.name);
+    const value = assertValidEnvValue(body.value);
+    const item = ctx.envRepo.create({
+      name,
+      value,
+      remark: typeof body.remark === "string" ? body.remark : "",
+      tags: parseOptionalTags(body.tags),
+      enabled: body.enabled !== false,
+      sortOrder: typeof body.sortOrder === "number" ? body.sortOrder : undefined,
+    });
+    sendJson(res, 201, { item: toMaskedEnvItem(item) });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/env/batch-toggle") {
+    const body = await readJsonBody<{ ids?: string[]; enabled?: boolean }>(req);
+    if (!Array.isArray(body.ids) || typeof body.enabled !== "boolean") {
+      throw new ValidationError("ids (string[]) and enabled (boolean) are required");
+    }
+    const updated = ctx.envRepo.batchSetEnabled(
+      body.ids.map((id) => String(id)),
+      body.enabled,
+    );
+    sendJson(res, 200, { updated });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/env/reorder") {
+    const body = await readJsonBody<{ name?: string; orderedIds?: string[] }>(req);
+    const name = assertValidEnvName(body.name);
+    if (!Array.isArray(body.orderedIds)) {
+      throw new ValidationError("orderedIds (string[]) is required");
+    }
+    const items = ctx.envRepo
+      .reorder(
+        name,
+        body.orderedIds.map((id) => String(id)),
+      )
+      .map(toMaskedEnvItem);
+    sendJson(res, 200, { items });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/env/reset-status") {
+    const body = await readJsonBody<{ ids?: string[] }>(req);
+    if (!Array.isArray(body.ids)) {
+      throw new ValidationError("ids (string[]) is required");
+    }
+    const updated = ctx.envRepo.resetStatus(body.ids.map((id) => String(id)));
+    sendJson(res, 200, { updated });
+    return true;
+  }
+
+  const revealMatch = /^\/api\/env\/([^/]+)\/reveal$/.exec(pathname);
+  if (method === "GET" && revealMatch?.[1]) {
+    const id = safeDecodeURIComponent(revealMatch[1], "id");
+    const item = ctx.envRepo.getById(id);
+    if (!item) {
+      sendJson(res, 404, { error: "NOT_FOUND", message: `Env var not found: ${id}` });
+      return true;
+    }
+    res.setHeader("Cache-Control", "no-store");
+    sendJson(res, 200, { id: item.id, value: item.value });
+    return true;
+  }
+
+  const itemMatch = /^\/api\/env\/([^/]+)$/.exec(pathname);
+  if (itemMatch?.[1]) {
+    const id = safeDecodeURIComponent(itemMatch[1], "id");
+    if (method === "PATCH") {
+      const body = await readJsonBody<{
+        name?: string;
+        value?: string;
+        remark?: string;
+        tags?: string[];
+        enabled?: boolean;
+        sortOrder?: number;
+        status?: EnvVarStatus;
+        statusMessage?: string;
+      }>(req);
+      const updated = ctx.envRepo.update(id, {
+        ...(body.name !== undefined ? { name: assertValidEnvName(body.name) } : {}),
+        ...(body.value !== undefined ? { value: assertValidEnvValue(body.value) } : {}),
+        ...(body.remark !== undefined ? { remark: String(body.remark) } : {}),
+        ...(body.tags !== undefined ? { tags: parseOptionalTags(body.tags) } : {}),
+        ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : {}),
+        ...(body.sortOrder !== undefined ? { sortOrder: Number(body.sortOrder) } : {}),
+        ...(body.status !== undefined ? { status: parseOptionalStatus(body.status) } : {}),
+        ...(body.statusMessage !== undefined ? { statusMessage: String(body.statusMessage) } : {}),
+      });
+      if (!updated) {
+        sendJson(res, 404, { error: "NOT_FOUND", message: `Env var not found: ${id}` });
+        return true;
+      }
+      sendJson(res, 200, { item: toMaskedEnvItem(updated) });
+      return true;
+    }
+
+    if (method === "DELETE") {
+      const deleted = ctx.envRepo.delete(id);
+      if (!deleted) {
+        sendJson(res, 404, { error: "NOT_FOUND", message: `Env var not found: ${id}` });
+        return true;
+      }
+      sendJson(res, 200, { deleted: true, id });
+      return true;
+    }
+  }
+
+  // ── OpenAPI Endpoints (Bearer Token / Session authenticated) ───────────────
+
+  if (method === "PUT" && pathname === "/api/open/env/upsert") {
+    const body = await readJsonBody<{
+      id?: string;
+      name?: string;
+      value?: string;
+      remark?: string;
+      tags?: string[];
+      enabled?: boolean;
+    }>(req);
+    const name = assertValidEnvName(body.name);
+    const value = assertValidEnvValue(body.value);
+    const { record, created } = ctx.envRepo.upsertByNameAndRemark({
+      id: typeof body.id === "string" ? body.id : undefined,
+      name,
+      value,
+      remark: typeof body.remark === "string" ? body.remark : "",
+      tags: parseOptionalTags(body.tags),
+      enabled: typeof body.enabled === "boolean" ? body.enabled : undefined,
+    });
+    sendJson(res, created ? 201 : 200, { item: toMaskedEnvItem(record), created });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/open/runs/trigger") {
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    const scriptId = assertStringField(body.scriptId, "scriptId");
+    const rawDeviceId = assertOptionalStringField(body.deviceId, "deviceId");
+    const entryId = assertOptionalStringField(body.entryId, "entryId");
+    const params = assertOptionalPlainObject(body.params, "params");
+    const busyPolicy =
+      body.busyPolicy === "queue" || body.busyPolicy === "reject" ? body.busyPolicy : undefined;
+    const targetType =
+      parseTargetType(body.targetType) ??
+      (!rawDeviceId || rawDeviceId === HEADLESS_TARGET_ID ? "headless" : "device");
+    const deviceId = targetType === "headless" ? undefined : rawDeviceId;
+    const recovery = targetType === "headless" ? parseOptionalRecovery(body.recovery) : undefined;
+    const item = await ctx.runManager.startScriptRun({
+      targetType,
+      deviceId,
+      scriptId,
+      entryId,
+      dryRun: Boolean(body.dryRun),
+      params,
+      busyPolicy,
+      recovery,
+    });
+    sendJson(res, 202, { item });
+    return true;
+  }
+
+  return false;
+}

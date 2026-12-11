@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { HEADLESS_TARGET_ID } from "@pilot/contracts";
 import type { TypedEventBus } from "@pilot/core";
 import { applySecurityHeaders, sendJson } from "../http-utils.js";
 
@@ -6,6 +7,7 @@ interface SseClient {
   res: ServerResponse;
   deviceId?: string;
   runId?: string;
+  targetType?: "device" | "headless";
 }
 
 const HEARTBEAT_INTERVAL_MS = 20_000;
@@ -67,6 +69,9 @@ export class SseEventHub {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     const deviceId = url.searchParams.get("deviceId")?.trim() || undefined;
     const runId = url.searchParams.get("runId")?.trim() || undefined;
+    const rawTargetType = url.searchParams.get("targetType")?.trim();
+    const targetType =
+      rawTargetType === "headless" || rawTargetType === "device" ? rawTargetType : undefined;
 
     res.statusCode = 200;
     applySecurityHeaders(res);
@@ -77,7 +82,7 @@ export class SseEventHub {
     res.flushHeaders?.();
     res.write(`event: connected\ndata: ${JSON.stringify({ ts: Date.now() })}\n\n`);
 
-    const client: SseClient = { res, deviceId, runId };
+    const client: SseClient = { res, deviceId, runId, targetType };
     this.clients.add(client);
 
     const cleanup = () => {
@@ -98,10 +103,17 @@ export class SseEventHub {
         this.clients.delete(client);
         continue;
       }
-      if (client.deviceId && deviceId && client.deviceId !== deviceId) {
+      if (client.deviceId && client.deviceId !== deviceId) {
         continue;
       }
-      if (client.runId && runId && client.runId !== runId) {
+      const isHeadlessEvent = deviceId === HEADLESS_TARGET_ID;
+      if (client.targetType === "headless" && !isHeadlessEvent) {
+        continue;
+      }
+      if (client.targetType === "device" && (!deviceId || isHeadlessEvent)) {
+        continue;
+      }
+      if (client.runId && client.runId !== runId) {
         continue;
       }
       try {

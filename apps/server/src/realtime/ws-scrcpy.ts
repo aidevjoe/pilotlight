@@ -421,9 +421,25 @@ export class DeviceStreamChannel {
       void this.handleControlMessage(sub, text);
     });
 
-    ws.on("close", () => {
-      this.subscribers.delete(sub);
+    const removeSubscriber = () => {
+      if (!this.subscribers.delete(sub)) {
+        return;
+      }
       this.onViewerCountChange?.(this.deviceId, this.subscribers.size);
+    };
+
+    ws.on("close", removeSubscriber);
+    ws.on("error", (err) => {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== "ECONNRESET" && code !== "EPIPE") {
+        console.warn(`[scrcpy:${this.deviceId}] WebSocket subscriber error: ${err.message}`);
+      }
+      removeSubscriber();
+      try {
+        ws.terminate();
+      } catch {
+        // socket may already be destroyed
+      }
     });
 
     const pref = this.guardOptions.getScrcpyConfig?.().videoCodec ?? "auto";
@@ -677,7 +693,12 @@ export class DeviceStreamChannel {
         continue;
       }
       sub.alive = false;
-      sub.ws.ping();
+      try {
+        sub.ws.ping();
+      } catch {
+        this.subscribers.delete(sub);
+        removed += 1;
+      }
     }
     if (removed > 0) {
       // 不能依赖 terminate() 触发的 close 事件：socket 已销毁时不会再触发，
@@ -1068,6 +1089,9 @@ export class ScrcpyStreamHub {
     ) => Promise<void> | void,
     private readonly guardOptions: ScrcpyGuardOptions = {},
   ) {
+    this.wss.on("error", (err) => {
+      console.error(`[scrcpy] WebSocket server error: ${err.message}`);
+    });
     this.pingTimer = setInterval(() => {
       for (const [id, ch] of this.channels.entries()) {
         ch.heartbeat();

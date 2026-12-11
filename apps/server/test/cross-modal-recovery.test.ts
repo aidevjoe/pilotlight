@@ -1,0 +1,323 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { AutomationSession, TypedEventBus } from "@pilot/core";
+import { CompositePlatformAdapter, DeviceGateway } from "@pilot/device-gateway";
+import { L2SubprocessDriver, ScriptInstaller, createZipBuffer } from "@pilot/script-runner";
+import {
+  ConfigRepository,
+  DeviceRepository,
+  EnvRepository,
+  KvRepository,
+  LeaseRepository,
+  NotificationRepository,
+  PatrolRepository,
+  RunRepository,
+  ScriptRepository,
+  ScriptVersionRepository,
+  SqliteDatabase,
+} from "@pilot/storage";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { RunManager } from "../src/execution/run-manager.js";
+
+function makeTempDir(prefix: string): string {
+  return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+}
+
+describe("@pilot/server cross-modal recovery (headless -> physical device -> headless retry)", () => {
+  let tempDir: string;
+  let db: SqliteDatabase;
+  let runManager: RunManager;
+  let runRepo: RunRepository;
+  let envRepo: EnvRepository;
+  let scriptRepo: ScriptRepository;
+  let scriptVersionRepo: ScriptVersionRepository;
+  let scriptInstaller: ScriptInstaller;
+  let recoveryDeviceCalls: string[];
+
+  beforeEach(async () => {
+    tempDir = makeTempDir("pilot-cross-modal-");
+    db = new SqliteDatabase(":memory:");
+    const deviceRepo = new DeviceRepository(db);
+    const leaseRepo = new LeaseRepository(db);
+    const configRepo = new ConfigRepository(db);
+    const patrolRepo = new PatrolRepository(db);
+    runRepo = new RunRepository(db);
+    scriptRepo = new ScriptRepository(db);
+    scriptVersionRepo = new ScriptVersionRepository(db);
+    const kvRepo = new KvRepository(db);
+    envRepo = new EnvRepository(db);
+    const notificationRepo = new NotificationRepository(db);
+    scriptInstaller = new ScriptInstaller({ runtimeDir: tempDir });
+    recoveryDeviceCalls = [];
+
+    // Register one enabled physical Android device for recovery
+    deviceRepo.upsert({
+      deviceId: "dev-recovery-1",
+      name: "Recovery Phone",
+      platform: "android",
+      transportAddr: "127.0.0.1:5555",
+      enabled: true,
+    });
+
+    // Seed expired cookie in EnvRepository
+    envRepo.create({
+      name: "DEMO_COOKIE",
+      value: "expired-token-000",
+      remark: "Main account",
+    });
+
+    // Install headless script: reads DEMO_COOKIE; if expired -> marks expired & returns blocked; if fresh -> succeeds
+    const headlessManifest = {
+      id: "acme.hl-checkin",
+      name: "Headless Checkin",
+      version: "1.0.0",
+      entry: "index.ts",
+      platforms: ["headless" as const],
+      permissions: ["env.read" as const, "env.status" as const],
+    };
+    const hlInstalled = await scriptInstaller.installZip(
+      createZipBuffer([
+        { name: "manifest.json", content: JSON.stringify(headlessManifest) },
+        {
+          name: "index.ts",
+          content: `import { defineScript } from "@pilot/script-sdk";
+          export default defineScript<{ useHint?: boolean }>({
+            async run(ctx) {
+              const entries = await ctx.env.list("DEMO_COOKIE");
+              const entry = entries[0];
+              if (!entry || entry.value !== "fresh-token-999") {
+                if (entry) {
+                  await ctx.env.markStatus(entry.id, "expired", "401 cookie expired");
+                }
+                return {
+                  status: "blocked",
+                  reason: "cookie expired",
+                  ...(ctx.params.useHint
+                    ? {
+                        recovery: {
+                          scriptId: "acme.device-refresh",
+                          deviceId: "dev-recovery-1",
+                          retryAfterRecovery: true,
+                        },
+                      }
+                    : {}),
+                };
+              }
+              await ctx.env.markStatus(entry.id, "active");
+              return { status: "done", summary: "checkin ok with fresh cookie" };
+            },
+          });`,
+        },
+      ]),
+    );
+    scriptRepo.upsert({
+      scriptId: headlessManifest.id,
+      name: headlessManifest.name,
+      version: headlessManifest.version,
+      runtime: "L2-subprocess",
+      sourceCode: "// hl",
+      manifest: hlInstalled.manifest,
+      enabled: true,
+    });
+    scriptVersionRepo.upsertVersion({
+      scriptId: headlessManifest.id,
+      version: headlessManifest.version,
+      manifest: hlInstalled.manifest,
+      installDir: hlInstalled.installDir,
+      bundlePath: hlInstalled.bundlePath,
+      packageSha256: hlInstalled.packageSha256,
+      bundleSha256: hlInstalled.bundleSha256,
+      isActive: true,
+      installedAt: new Date().toISOString(),
+    });
+
+    // Install physical device recovery script (manifest declares android)
+    const deviceManifest = {
+      id: "acme.device-refresh",
+      name: "Device Cookie Refresher",
+      version: "1.0.0",
+      entry: "index.ts",
+      platforms: ["android" as const],
+      permissions: ["device.read" as const],
+    };
+    const devInstalled = await scriptInstaller.installZip(
+      createZipBuffer([
+        { name: "manifest.json", content: JSON.stringify(deviceManifest) },
+        {
+          name: "index.ts",
+          content: `import { defineScript } from "@pilot/script-sdk";
+          export default defineScript({
+            async run(ctx) {
+              const sz = await ctx.device.size();
+              return { status: "done", width: sz.width };
+            },
+          });`,
+        },
+      ]),
+    );
+    scriptRepo.upsert({
+      scriptId: deviceManifest.id,
+      name: deviceManifest.name,
+      version: deviceManifest.version,
+      runtime: "L2-subprocess",
+      sourceCode: "// dev",
+      manifest: devInstalled.manifest,
+      enabled: true,
+    });
+    scriptVersionRepo.upsertVersion({
+      scriptId: deviceManifest.id,
+      version: deviceManifest.version,
+      manifest: devInstalled.manifest,
+      installDir: devInstalled.installDir,
+      bundlePath: devInstalled.bundlePath,
+      packageSha256: devInstalled.packageSha256,
+      bundleSha256: devInstalled.bundleSha256,
+      isActive: true,
+      installedAt: new Date().toISOString(),
+    });
+
+    // Real L2SubprocessDriver + mock device sessionFactory that refreshes the cookie in envRepo
+    runManager = new RunManager({
+      deviceRepo,
+      leaseRepo,
+      configRepo,
+      patrolRepo,
+      runRepo,
+      scriptRepo,
+      scriptVersionRepo,
+      kvRepo,
+      envRepo,
+      scriptInstaller,
+      notificationRepo,
+      gateway: new DeviceGateway(),
+      platformAdapter: new CompositePlatformAdapter(),
+      eventBus: new TypedEventBus(),
+      scriptDriver: new L2SubprocessDriver(),
+      sessionFactory: async (input) => {
+        recoveryDeviceCalls.push(input.deviceId);
+        // Simulate physical device login flow refreshing DEMO_COOKIE in EnvRepository
+        const existing = envRepo.list({ name: "DEMO_COOKIE" })[0];
+        if (existing) {
+          envRepo.update(existing.id, { value: "fresh-token-999", status: "active" });
+        }
+        const fakeDevice = {
+          deviceId: input.deviceId,
+          platform: "android" as const,
+          getDisplaySize: async () => ({ width: 1080, height: 2400 }),
+          currentApp: async () => "com.example.app",
+          screenshot: async () => Buffer.alloc(0),
+          dumpHierarchy: async () => "<hierarchy/>",
+          click: async () => {},
+          swipe: async () => {},
+          swipePoints: async () => {},
+          back: async () => {},
+          pressKey: async () => {},
+          inputText: async () => {},
+          startApp: async () => {},
+          startUrl: async () => {},
+        };
+        const fakeScreen = {
+          read: async () => ({
+            width: 1080,
+            height: 2400,
+            nodes: [],
+            timestamp: Date.now(),
+          }),
+        };
+        return new AutomationSession({
+          deviceId: input.deviceId,
+          runId: input.runId,
+          device: fakeDevice as never,
+          screen: fakeScreen as never,
+          trace: input.trace,
+          control: input.control,
+          dryRun: input.dryRun,
+        });
+      },
+    });
+  });
+
+  afterEach(() => {
+    db.close();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it("triggers physical-device recovery from schedule recovery config and retries headless step to success", async () => {
+    const run = await runManager.startScriptRun({
+      targetType: "headless",
+      scriptId: "acme.hl-checkin",
+      recovery: {
+        enabled: true,
+        recoveryStep: "script:acme.device-refresh",
+        retryAfterRecovery: true,
+        maxAttempts: 1,
+      },
+    });
+
+    await runManager.waitForRun(run.runId);
+    const record = runRepo.getRun(run.runId);
+    expect(record?.status).toBe("success");
+    expect(recoveryDeviceCalls).toEqual(["dev-recovery-1"]);
+
+    const result = record?.summary as {
+      output?: { status?: string; summary?: string };
+      recoveryRuns?: Array<{
+        runId: string;
+        deviceId: string;
+        target: string;
+        status: string;
+      }>;
+    };
+    expect(result.output?.status).toBe("done");
+    expect(result.output?.summary).toBe("checkin ok with fresh cookie");
+    expect(result.recoveryRuns).toHaveLength(1);
+    expect(result.recoveryRuns?.[0]?.runId).toBeTruthy();
+    expect(result.recoveryRuns?.[0]?.deviceId).toBe("dev-recovery-1");
+    expect(result.recoveryRuns?.[0]?.status).toBe("success");
+
+    const updatedEnv = envRepo.list({ name: "DEMO_COOKIE" })[0];
+    expect(updatedEnv?.value).toBe("fresh-token-999");
+    expect(updatedEnv?.status).toBe("active");
+  });
+
+  it("triggers physical-device recovery from script-returned outcome.recovery hint without schedule config", async () => {
+    const run = await runManager.startScriptRun({
+      targetType: "headless",
+      scriptId: "acme.hl-checkin",
+      params: { useHint: true },
+    });
+
+    await runManager.waitForRun(run.runId);
+    const record = runRepo.getRun(run.runId);
+    expect(record?.status).toBe("success");
+    expect(recoveryDeviceCalls).toEqual(["dev-recovery-1"]);
+
+    const result = record?.summary as {
+      output?: { status?: string };
+      recoveryRuns?: Array<{ runId: string; status: string }>;
+    };
+    expect(result.output?.status).toBe("done");
+    expect(result.recoveryRuns).toHaveLength(1);
+    expect(result.recoveryRuns?.[0]?.runId).toBeTruthy();
+    expect(result.recoveryRuns?.[0]?.status).toBe("success");
+  });
+
+  it("ignores self-referential recovery target to prevent recovery loops", async () => {
+    const run = await runManager.startScriptRun({
+      targetType: "headless",
+      scriptId: "acme.hl-checkin",
+      recovery: {
+        enabled: true,
+        recoveryStep: "script:acme.hl-checkin",
+        deviceId: "dev-recovery-1",
+        maxAttempts: 2,
+      },
+    });
+
+    await runManager.waitForRun(run.runId);
+    const record = runRepo.getRun(run.runId);
+    expect(record?.status).toBe("failed");
+    expect(recoveryDeviceCalls).toEqual([]);
+  });
+});

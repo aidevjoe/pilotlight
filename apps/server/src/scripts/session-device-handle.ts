@@ -1,14 +1,17 @@
 import type {
   DeviceActionEvent,
   DeviceAdapter,
+  NotificationEvent,
   NotificationSeverity,
   ScreenReaderContract,
   TextNode,
+  TraceLoggerContract,
 } from "@pilot/contracts";
 import type { AutomationSession } from "@pilot/core";
 import { AdbCliRunner, SwiptIOSDevice } from "@pilot/device-gateway";
 import type {
   DeviceHandle,
+  EnvHandle,
   LogHandle,
   NotifyHandle,
   RunMode,
@@ -22,10 +25,12 @@ import type {
   ScreenNode,
   ScreenReadOptions,
   ScreenSnapshot,
+  ScriptEnvEntry,
+  ScriptEnvStatus,
   ScriptStoreSetOptions,
   ShellResult,
 } from "@pilot/script-sdk";
-import type { KvRepository } from "@pilot/storage";
+import type { EnvRepository, KvRepository } from "@pilot/storage";
 
 export function toScreenNode(node: TextNode): ScreenNode {
   const [left, top, right, bottom] = node.bounds;
@@ -660,9 +665,48 @@ export class SessionNotifyHandle implements NotifyHandle {
   }
 }
 
-export class SessionLogHandle implements LogHandle {
+/**
+ * 不依赖物理设备会话的通知句柄（供 headless 无设备任务复用统一通知路由）。
+ */
+export class TraceNotifyHandle implements NotifyHandle {
+  readonly intercepted: NotifyMessage[] = [];
+
   constructor(
-    private readonly session: AutomationSession,
+    private readonly trace: TraceLoggerContract,
+    private readonly emitNotification: (event: NotificationEvent) => void,
+    private readonly context: { runId: string; deviceId?: string },
+    private readonly runMode: RunMode = "live",
+  ) {}
+
+  async send(message: NotifyMessage): Promise<void> {
+    if (this.runMode === "dryRun") {
+      this.intercepted.push(message);
+      this.trace.note(
+        `[dry-run] Skipped notification: ${message.title ?? "Script Notification"} / ${message.body}`,
+        { dryRun: true, level: message.level ?? "info" },
+      );
+      return;
+    }
+    const severity: NotificationSeverity =
+      message.level === "error" ? "error" : message.level === "warn" ? "warn" : "info";
+    this.emitNotification({
+      title: message.title ?? "Script Notification",
+      body: message.body,
+      severity,
+      runId: this.context.runId,
+      ...(this.context.deviceId ? { deviceId: this.context.deviceId } : {}),
+      ts: Date.now(),
+      metadata: { eventType: "script.notify" },
+    });
+  }
+}
+
+/**
+ * 不依赖物理设备会话的日志句柄（供 headless 无设备任务直通 TraceLogger / SSE）。
+ */
+export class TraceLogHandle implements LogHandle {
+  constructor(
+    private readonly trace: TraceLoggerContract,
     private readonly contextMeta?: { scriptId: string; entryId?: string },
   ) {}
 
@@ -675,27 +719,70 @@ export class SessionLogHandle implements LogHandle {
     const mergedMeta = this.contextMeta ? { ...this.contextMeta, ...(meta ?? {}) } : meta;
     switch (level) {
       case "debug":
-        if (this.session.trace.debug) {
-          this.session.trace.debug(message, mergedMeta);
+        if (this.trace.debug) {
+          this.trace.debug(message, mergedMeta);
         } else {
-          this.session.trace.note(message, mergedMeta);
+          this.trace.note(message, mergedMeta);
         }
         break;
       case "act":
-        this.session.trace.act(message, reason || "Script action", mergedMeta);
+        this.trace.act(message, reason || "Script action", mergedMeta);
         break;
       case "decide":
-        this.session.trace.decide(message, reason || "Script decision", mergedMeta);
+        this.trace.decide(message, reason || "Script decision", mergedMeta);
         break;
       case "warn":
-        this.session.trace.warn(message, mergedMeta);
+        this.trace.warn(message, mergedMeta);
         break;
       case "error":
-        this.session.trace.error(message, mergedMeta);
+        this.trace.error(message, mergedMeta);
         break;
       default:
-        this.session.trace.note(message, mergedMeta);
+        this.trace.note(message, mergedMeta);
         break;
     }
+  }
+}
+
+export class SessionLogHandle extends TraceLogHandle {
+  constructor(session: AutomationSession, contextMeta?: { scriptId: string; entryId?: string }) {
+    super(session.trace, contextMeta);
+  }
+}
+
+/**
+ * 环境变量与凭据中心句柄（支持 dry-run 拦截状态回写）。
+ */
+export class EnvVarHandle implements EnvHandle {
+  constructor(
+    private readonly envRepo: EnvRepository,
+    private readonly runMode: RunMode = "live",
+    private readonly trace?: TraceLoggerContract,
+  ) {}
+
+  async get(name: string): Promise<string | undefined> {
+    const items = this.envRepo.listByName(name, { enabledOnly: true });
+    return items[0]?.value;
+  }
+
+  async list(name: string): Promise<ScriptEnvEntry[]> {
+    return this.envRepo.listByName(name, { enabledOnly: true }).map((item) => ({
+      id: item.id,
+      name: item.name,
+      value: item.value,
+      ...(item.remark ? { remark: item.remark } : {}),
+      status: item.status,
+    }));
+  }
+
+  async markStatus(id: string, status: ScriptEnvStatus, message?: string): Promise<void> {
+    if (this.runMode === "dryRun") {
+      this.trace?.note(
+        `[dry-run] Skipped env.markStatus(${id}, ${status})${message ? `: ${message}` : ""}`,
+        { dryRun: true, envId: id, status },
+      );
+      return;
+    }
+    this.envRepo.markStatus(id, status, message);
   }
 }
