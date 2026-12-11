@@ -1,62 +1,77 @@
-import type { ScheduleWindow, ScheduleWindowState } from "@pilot/contracts";
+import type { ScheduleDefinition, ScheduleState } from "@pilot/contracts";
 import { type SqliteDatabase, parseJson } from "../db.js";
 
 export class ScheduleRepository {
   constructor(private readonly db: SqliteDatabase) {}
 
-  upsertWindow(window: ScheduleWindow): ScheduleWindow {
+  upsertSchedule(schedule: ScheduleDefinition): ScheduleDefinition {
     this.db.raw
       .prepare(`
-        INSERT INTO schedule_windows (window_id, label, enabled, config_json, updated_at)
+        INSERT INTO schedules (schedule_id, label, enabled, config_json, updated_at)
         VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT(window_id) DO UPDATE SET
+        ON CONFLICT(schedule_id) DO UPDATE SET
           label = excluded.label,
           enabled = excluded.enabled,
           config_json = excluded.config_json,
           updated_at = excluded.updated_at
       `)
-      .run(window.id, window.label, window.enabled ? 1 : 0, JSON.stringify(window), Date.now());
-    return window;
+      .run(
+        schedule.id,
+        schedule.label,
+        schedule.enabled ? 1 : 0,
+        JSON.stringify(schedule),
+        Date.now(),
+      );
+    return schedule;
   }
 
-  listWindows(options?: { enabledOnly?: boolean }): ScheduleWindow[] {
+  getSchedule(scheduleId: string): ScheduleDefinition | undefined {
+    const row = this.db.raw
+      .prepare("SELECT config_json FROM schedules WHERE schedule_id = ?")
+      .get(scheduleId) as { config_json: string } | undefined;
+    return row ? (JSON.parse(row.config_json) as ScheduleDefinition) : undefined;
+  }
+
+  listSchedules(options?: { enabledOnly?: boolean }): ScheduleDefinition[] {
     const sql = options?.enabledOnly
-      ? "SELECT config_json FROM schedule_windows WHERE enabled = 1 ORDER BY window_id ASC"
-      : "SELECT config_json FROM schedule_windows ORDER BY window_id ASC";
+      ? "SELECT config_json FROM schedules WHERE enabled = 1 ORDER BY schedule_id ASC"
+      : "SELECT config_json FROM schedules ORDER BY schedule_id ASC";
     const rows = this.db.raw.prepare(sql).all() as Array<{ config_json: string }>;
-    return rows.map((row) => JSON.parse(row.config_json) as ScheduleWindow);
+    return rows.map((row) => JSON.parse(row.config_json) as ScheduleDefinition);
   }
 
-  deleteWindow(windowId: string): boolean {
+  deleteSchedule(scheduleId: string): boolean {
     return this.db.withTransaction(() => {
-      this.db.raw.prepare("DELETE FROM schedule_states WHERE window_id = ?").run(windowId);
+      this.db.raw.prepare("DELETE FROM schedule_states WHERE schedule_id = ?").run(scheduleId);
       const res = this.db.raw
-        .prepare("DELETE FROM schedule_windows WHERE window_id = ?")
-        .run(windowId);
+        .prepare("DELETE FROM schedules WHERE schedule_id = ?")
+        .run(scheduleId);
       return Number(res.changes) > 0;
     }, "IMMEDIATE");
   }
 
-  getState(windowId: string, deviceId: string): ScheduleWindowState | undefined {
+  getState(scheduleId: string, targetId: string): ScheduleState | undefined {
     const row = this.db.raw
-      .prepare("SELECT state_json FROM schedule_states WHERE window_id = ? AND device_id = ?")
-      .get(windowId, deviceId) as { state_json: string } | undefined;
-    return row ? parseJson<ScheduleWindowState | undefined>(row.state_json, undefined) : undefined;
+      .prepare("SELECT state_json FROM schedule_states WHERE schedule_id = ? AND target_id = ?")
+      .get(scheduleId, targetId) as { state_json: string } | undefined;
+    return row ? parseJson<ScheduleState | undefined>(row.state_json, undefined) : undefined;
   }
 
-  saveState(state: ScheduleWindowState): void {
+  saveState(state: ScheduleState): void {
     this.db.raw
       .prepare(`
-        INSERT INTO schedule_states (window_id, device_id, state_json, next_fire_at, updated_at)
-        VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT(window_id, device_id) DO UPDATE SET
+        INSERT INTO schedule_states (schedule_id, target_kind, target_id, state_json, next_fire_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(schedule_id, target_id) DO UPDATE SET
+          target_kind = excluded.target_kind,
           state_json = excluded.state_json,
           next_fire_at = excluded.next_fire_at,
           updated_at = excluded.updated_at
       `)
       .run(
-        state.windowId,
-        state.deviceId,
+        state.scheduleId,
+        state.targetKind,
+        state.targetId,
         JSON.stringify(state),
         state.nextFireAt ?? null,
         Date.now(),
@@ -64,63 +79,63 @@ export class ScheduleRepository {
   }
 
   /**
-   * 计划时间/抖动/设备变更后清空已缓存的 nextFireAt，保留历史执行记录，
+   * 计划时间/抖动/目标变更后清空已缓存的 nextFireAt，保留历史执行记录，
    * 让调度器与预览接口立即按新配置重新排期。
    */
-  resetNextFireForWindow(
-    windowId: string,
-    boundDevices?: readonly string[],
-    excludeDeviceIds?: readonly string[],
+  resetNextFireForSchedule(
+    scheduleId: string,
+    boundTargetIds?: readonly string[],
+    excludeTargetIds?: readonly string[],
   ): void {
     this.db.withTransaction(() => {
       const rows = this.db.raw
-        .prepare("SELECT device_id, state_json FROM schedule_states WHERE window_id = ?")
-        .all(windowId) as Array<{ device_id: string; state_json: string }>;
-      const boundSet = boundDevices && boundDevices.length > 0 ? new Set(boundDevices) : null;
+        .prepare("SELECT target_id, state_json FROM schedule_states WHERE schedule_id = ?")
+        .all(scheduleId) as Array<{ target_id: string; state_json: string }>;
+      const boundSet = boundTargetIds && boundTargetIds.length > 0 ? new Set(boundTargetIds) : null;
       const excludeSet =
-        excludeDeviceIds && excludeDeviceIds.length > 0 ? new Set(excludeDeviceIds) : null;
+        excludeTargetIds && excludeTargetIds.length > 0 ? new Set(excludeTargetIds) : null;
       const now = Date.now();
       for (const row of rows) {
-        if ((boundSet && !boundSet.has(row.device_id)) || excludeSet?.has(row.device_id)) {
+        if ((boundSet && !boundSet.has(row.target_id)) || excludeSet?.has(row.target_id)) {
           this.db.raw
-            .prepare("DELETE FROM schedule_states WHERE window_id = ? AND device_id = ?")
-            .run(windowId, row.device_id);
+            .prepare("DELETE FROM schedule_states WHERE schedule_id = ? AND target_id = ?")
+            .run(scheduleId, row.target_id);
           continue;
         }
-        const parsed = parseJson<ScheduleWindowState | undefined>(row.state_json, undefined);
+        const parsed = parseJson<ScheduleState | undefined>(row.state_json, undefined);
         if (!parsed) {
           this.db.raw
-            .prepare("DELETE FROM schedule_states WHERE window_id = ? AND device_id = ?")
-            .run(windowId, row.device_id);
+            .prepare("DELETE FROM schedule_states WHERE schedule_id = ? AND target_id = ?")
+            .run(scheduleId, row.target_id);
           continue;
         }
-        const nextState: ScheduleWindowState = {
+        const nextState: ScheduleState = {
           ...parsed,
           nextFireAt: undefined,
         };
         this.db.raw
           .prepare(
-            "UPDATE schedule_states SET state_json = ?, next_fire_at = NULL, updated_at = ? WHERE window_id = ? AND device_id = ?",
+            "UPDATE schedule_states SET state_json = ?, next_fire_at = NULL, updated_at = ? WHERE schedule_id = ? AND target_id = ?",
           )
-          .run(JSON.stringify(nextState), now, windowId, row.device_id);
+          .run(JSON.stringify(nextState), now, scheduleId, row.target_id);
       }
     }, "IMMEDIATE");
   }
 
-  /** 设备被删除时清理关联的调度状态，避免残留无效设备记录。 */
-  deleteStatesForDevice(deviceId: string): number {
+  /** 目标（如物理设备）被删除时清理关联的调度状态。 */
+  deleteStatesForTarget(targetId: string): number {
     const res = this.db.raw
-      .prepare("DELETE FROM schedule_states WHERE device_id = ?")
-      .run(deviceId);
+      .prepare("DELETE FROM schedule_states WHERE target_id = ?")
+      .run(targetId);
     return Number(res.changes);
   }
 
-  listDueStates(nowMs = Date.now()): ScheduleWindowState[] {
+  listDueStates(nowMs = Date.now()): ScheduleState[] {
     const rows = this.db.raw
       .prepare(
         "SELECT state_json FROM schedule_states WHERE next_fire_at IS NOT NULL AND next_fire_at <= ? ORDER BY next_fire_at ASC",
       )
       .all(nowMs) as Array<{ state_json: string }>;
-    return rows.map((row) => JSON.parse(row.state_json) as ScheduleWindowState);
+    return rows.map((row) => JSON.parse(row.state_json) as ScheduleState);
   }
 }

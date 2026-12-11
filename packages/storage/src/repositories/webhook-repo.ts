@@ -1,19 +1,19 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import type { RunTargetType } from "@pilot/contracts";
+import { type TargetKind, normalizeTargetId } from "@pilot/contracts";
 import type { SqliteDatabase } from "../db.js";
 
-export type WebhookTargetType = "script" | "schedule";
+export type WebhookActionKind = "script" | "schedule";
 
 export interface WebhookRecord {
   webhookId: string;
   name: string;
   secret: string;
-  targetType: WebhookTargetType;
-  runTargetType: RunTargetType;
+  actionKind: WebhookActionKind;
+  targetKind: TargetKind;
+  targetId: string;
   scriptId?: string;
   entryId?: string;
-  scheduleWindowId?: string;
-  deviceId: string;
+  scheduleId?: string;
   defaultParams: Record<string, unknown>;
   enabled: boolean;
   triggerCount: number;
@@ -27,12 +27,12 @@ interface WebhookRow {
   webhook_id: string;
   name: string;
   secret: string;
-  target_type: string;
-  run_target_type: string | null;
+  action_kind: string;
+  target_kind: string;
+  target_id: string;
   script_id: string | null;
   entry_id: string | null;
-  schedule_window_id: string | null;
-  device_id: string;
+  schedule_id: string | null;
   default_params_json: string;
   enabled: number;
   trigger_count: number;
@@ -58,12 +58,12 @@ function rowToRecord(row: WebhookRow): WebhookRecord {
     webhookId: row.webhook_id,
     name: row.name,
     secret: row.secret,
-    targetType: row.target_type === "schedule" ? "schedule" : "script",
-    runTargetType: row.run_target_type === "headless" ? "headless" : "device",
+    actionKind: row.action_kind === "schedule" ? "schedule" : "script",
+    targetKind: row.target_kind === "headless" ? "headless" : "device",
+    targetId: row.target_id,
     scriptId: row.script_id ?? undefined,
     entryId: row.entry_id ?? undefined,
-    scheduleWindowId: row.schedule_window_id ?? undefined,
-    deviceId: row.device_id,
+    scheduleId: row.schedule_id ?? undefined,
     defaultParams: parseJsonObj(row.default_params_json),
     enabled: Boolean(row.enabled),
     triggerCount: row.trigger_count,
@@ -97,12 +97,12 @@ export class WebhookRepository {
 
   create(input: {
     name: string;
-    targetType: WebhookTargetType;
-    runTargetType?: RunTargetType;
+    actionKind: WebhookActionKind;
+    targetKind?: TargetKind;
+    targetId?: string;
     scriptId?: string;
     entryId?: string;
-    scheduleWindowId?: string;
-    deviceId: string;
+    scheduleId?: string;
     defaultParams?: Record<string, unknown>;
     enabled?: boolean;
   }): WebhookRecord {
@@ -111,24 +111,25 @@ export class WebhookRepository {
     const secret = `plwh_${randomBytes(20).toString("hex")}`;
     const enabled = input.enabled ?? true;
     const defaultParams = input.defaultParams ?? {};
-    const runTargetType: RunTargetType = input.runTargetType === "headless" ? "headless" : "device";
+    const targetKind: TargetKind = input.targetKind === "headless" ? "headless" : "device";
+    const targetId = normalizeTargetId(targetKind, input.targetId);
 
     this.db.raw
       .prepare(
         `INSERT INTO webhooks
-          (webhook_id, name, secret, target_type, run_target_type, script_id, entry_id, schedule_window_id, device_id, default_params_json, enabled, trigger_count, created_at, updated_at)
+          (webhook_id, name, secret, action_kind, target_kind, target_id, script_id, entry_id, schedule_id, default_params_json, enabled, trigger_count, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
       )
       .run(
         webhookId,
         input.name,
         secret,
-        input.targetType,
-        runTargetType,
+        input.actionKind,
+        targetKind,
+        targetId,
         input.scriptId ?? null,
         input.entryId ?? null,
-        input.scheduleWindowId ?? null,
-        input.deviceId,
+        input.scheduleId ?? null,
         JSON.stringify(defaultParams),
         enabled ? 1 : 0,
         now,
@@ -146,12 +147,12 @@ export class WebhookRepository {
     webhookId: string,
     patch: {
       name?: string;
-      targetType?: WebhookTargetType;
-      runTargetType?: RunTargetType;
+      actionKind?: WebhookActionKind;
+      targetKind?: TargetKind;
+      targetId?: string;
       scriptId?: string | null;
       entryId?: string | null;
-      scheduleWindowId?: string | null;
-      deviceId?: string;
+      scheduleId?: string | null;
       defaultParams?: Record<string, unknown>;
       enabled?: boolean;
     },
@@ -161,33 +162,36 @@ export class WebhookRepository {
 
     const now = Date.now();
     const nextName = patch.name ?? existing.name;
-    const nextTargetType = patch.targetType ?? existing.targetType;
-    const nextRunTargetType = patch.runTargetType ?? existing.runTargetType;
+    const nextActionKind = patch.actionKind ?? existing.actionKind;
+    const nextTargetKind = patch.targetKind ?? existing.targetKind;
+    const nextTargetId =
+      patch.targetId !== undefined
+        ? normalizeTargetId(nextTargetKind, patch.targetId)
+        : nextTargetKind === "headless"
+          ? normalizeTargetId("headless", existing.targetId)
+          : existing.targetId;
     const nextScriptId =
       patch.scriptId === undefined ? (existing.scriptId ?? null) : patch.scriptId;
     const nextEntryId = patch.entryId === undefined ? (existing.entryId ?? null) : patch.entryId;
     const nextScheduleId =
-      patch.scheduleWindowId === undefined
-        ? (existing.scheduleWindowId ?? null)
-        : patch.scheduleWindowId;
-    const nextDeviceId = patch.deviceId ?? existing.deviceId;
+      patch.scheduleId === undefined ? (existing.scheduleId ?? null) : patch.scheduleId;
     const nextParams = patch.defaultParams ?? existing.defaultParams;
     const nextEnabled = patch.enabled ?? existing.enabled;
 
     this.db.raw
       .prepare(
         `UPDATE webhooks
-         SET name = ?, target_type = ?, run_target_type = ?, script_id = ?, entry_id = ?, schedule_window_id = ?, device_id = ?, default_params_json = ?, enabled = ?, updated_at = ?
+         SET name = ?, action_kind = ?, target_kind = ?, target_id = ?, script_id = ?, entry_id = ?, schedule_id = ?, default_params_json = ?, enabled = ?, updated_at = ?
          WHERE webhook_id = ?`,
       )
       .run(
         nextName,
-        nextTargetType,
-        nextRunTargetType,
+        nextActionKind,
+        nextTargetKind,
+        nextTargetId,
         nextScriptId,
         nextEntryId,
         nextScheduleId,
-        nextDeviceId,
         JSON.stringify(nextParams),
         nextEnabled ? 1 : 0,
         now,

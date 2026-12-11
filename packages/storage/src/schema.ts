@@ -88,8 +88,8 @@ const V1_SCHEMA_SQL = `
   CREATE INDEX IF NOT EXISTS idx_script_target_bindings_target
     ON script_target_bindings (target_id);
 
-  CREATE TABLE IF NOT EXISTS schedule_windows (
-    window_id TEXT PRIMARY KEY,
+  CREATE TABLE IF NOT EXISTS schedules (
+    schedule_id TEXT PRIMARY KEY,
     label TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
     config_json TEXT NOT NULL,
@@ -97,28 +97,34 @@ const V1_SCHEMA_SQL = `
   );
 
   CREATE TABLE IF NOT EXISTS schedule_states (
-    window_id TEXT NOT NULL,
-    device_id TEXT NOT NULL,
+    schedule_id TEXT NOT NULL,
+    target_kind TEXT NOT NULL DEFAULT 'device',
+    target_id TEXT NOT NULL,
     state_json TEXT NOT NULL,
     next_fire_at INTEGER,
     updated_at INTEGER NOT NULL,
-    PRIMARY KEY (window_id, device_id),
-    FOREIGN KEY (window_id) REFERENCES schedule_windows (window_id) ON DELETE CASCADE
+    PRIMARY KEY (schedule_id, target_id),
+    FOREIGN KEY (schedule_id) REFERENCES schedules (schedule_id) ON DELETE CASCADE
   );
+  CREATE INDEX IF NOT EXISTS idx_schedule_states_target
+    ON schedule_states (target_kind, target_id);
 
   CREATE TABLE IF NOT EXISTS patrol_states (
-    device_id TEXT NOT NULL,
+    target_kind TEXT NOT NULL DEFAULT 'device',
+    target_id TEXT NOT NULL,
     activity_id TEXT NOT NULL,
     state_json TEXT NOT NULL,
     next_run_at INTEGER,
     updated_at INTEGER NOT NULL,
-    PRIMARY KEY (device_id, activity_id)
+    PRIMARY KEY (target_id, activity_id)
   );
+  CREATE INDEX IF NOT EXISTS idx_patrol_states_target
+    ON patrol_states (target_kind, target_id);
 
   CREATE TABLE IF NOT EXISTS runs (
     run_id TEXT PRIMARY KEY,
-    target_type TEXT NOT NULL DEFAULT 'device',
-    device_id TEXT NOT NULL,
+    target_kind TEXT NOT NULL DEFAULT 'device',
+    target_id TEXT NOT NULL,
     run_kind TEXT NOT NULL,
     label TEXT NOT NULL,
     status TEXT NOT NULL,
@@ -130,14 +136,15 @@ const V1_SCHEMA_SQL = `
   );
   CREATE INDEX IF NOT EXISTS idx_runs_started_at ON runs (started_at DESC);
   CREATE INDEX IF NOT EXISTS idx_runs_status_started ON runs (status, started_at DESC);
-  CREATE INDEX IF NOT EXISTS idx_runs_device_started ON runs (device_id, started_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_runs_target_started ON runs (target_id, started_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_runs_kind_started ON runs (target_kind, started_at DESC);
   CREATE INDEX IF NOT EXISTS idx_runs_script_started ON runs (script_id, started_at DESC);
-  CREATE INDEX IF NOT EXISTS idx_runs_target_started ON runs (target_type, started_at DESC);
 
   CREATE TABLE IF NOT EXISTS run_events (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     run_id TEXT,
-    device_id TEXT,
+    target_kind TEXT,
+    target_id TEXT,
     ts INTEGER NOT NULL,
     level TEXT NOT NULL,
     phase TEXT NOT NULL,
@@ -147,7 +154,8 @@ const V1_SCHEMA_SQL = `
     FOREIGN KEY (run_id) REFERENCES runs (run_id) ON DELETE CASCADE
   );
   CREATE INDEX IF NOT EXISTS idx_run_events_run_seq ON run_events (run_id, seq);
-  CREATE INDEX IF NOT EXISTS idx_run_events_device_seq ON run_events (device_id, seq);
+  CREATE INDEX IF NOT EXISTS idx_run_events_target_seq ON run_events (target_id, seq);
+  CREATE INDEX IF NOT EXISTS idx_run_events_kind_seq ON run_events (target_kind, seq);
 
   CREATE TABLE IF NOT EXISTS run_failure_snapshots (
     run_id TEXT PRIMARY KEY,
@@ -210,7 +218,7 @@ const V1_SCHEMA_SQL = `
     enabled INTEGER NOT NULL DEFAULT 1,
     events_json TEXT NOT NULL DEFAULT '[]',
     min_severity TEXT NOT NULL DEFAULT 'info',
-    device_ids_json TEXT NOT NULL DEFAULT '[]',
+    target_ids_json TEXT NOT NULL DEFAULT '[]',
     channel_ids_json TEXT NOT NULL DEFAULT '[]',
     cooldown_seconds INTEGER NOT NULL DEFAULT 60,
     quiet_start TEXT,
@@ -252,12 +260,12 @@ const V1_SCHEMA_SQL = `
     webhook_id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     secret TEXT NOT NULL UNIQUE,
-    target_type TEXT NOT NULL DEFAULT 'script',
-    run_target_type TEXT NOT NULL DEFAULT 'device',
+    action_kind TEXT NOT NULL DEFAULT 'script',
+    target_kind TEXT NOT NULL DEFAULT 'device',
+    target_id TEXT NOT NULL,
     script_id TEXT,
     entry_id TEXT,
-    schedule_window_id TEXT,
-    device_id TEXT NOT NULL,
+    schedule_id TEXT,
     default_params_json TEXT NOT NULL DEFAULT '{}',
     enabled INTEGER NOT NULL DEFAULT 1,
     trigger_count INTEGER NOT NULL DEFAULT 0,
@@ -288,7 +296,7 @@ const V1_SCHEMA_SQL = `
 export const SCHEMA_MIGRATIONS: readonly SchemaMigration[] = [
   {
     version: 1,
-    description: "Initial relational schema with foreign keys and script metadata tables",
+    description: "Unified target-first relational schema for device and headless execution",
     up: (db) => {
       db.exec(V1_SCHEMA_SQL);
     },

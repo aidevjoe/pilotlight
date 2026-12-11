@@ -1,11 +1,11 @@
 import {
   type DeviceActionEvent,
-  HEADLESS_TARGET_ID,
   type LogEvent,
   type LogLevel,
   type LogQueryFilter,
-  type RunTargetType,
+  type TargetKind,
   type TracePhase,
+  normalizeTargetId,
 } from "@pilot/contracts";
 import { type SqliteDatabase, parseJson } from "../db.js";
 
@@ -28,8 +28,8 @@ export interface RunFailureSnapshot extends RunFailureSnapshotMeta {
 
 export interface RunRecord {
   runId: string;
-  targetType: RunTargetType;
-  deviceId: string;
+  targetKind: TargetKind;
+  targetId: string;
   runKind: string;
   label: string;
   status: RunStatus;
@@ -44,8 +44,8 @@ export interface RunRecord {
 
 interface RunRow {
   run_id: string;
-  target_type?: string | null;
-  device_id: string;
+  target_kind: string;
+  target_id: string;
   run_kind: string;
   label: string;
   status: string;
@@ -59,7 +59,8 @@ interface RunRow {
 interface RunEventRow {
   seq: number;
   run_id: string | null;
-  device_id: string | null;
+  target_kind: string | null;
+  target_id: string | null;
   ts: number;
   level: string;
   phase: string;
@@ -71,8 +72,8 @@ interface RunEventRow {
 function mapRunRow(row: RunRow): RunRecord {
   return {
     runId: String(row.run_id),
-    targetType: row.target_type === "headless" ? "headless" : "device",
-    deviceId: String(row.device_id),
+    targetKind: row.target_kind === "headless" ? "headless" : "device",
+    targetId: String(row.target_id),
     runKind: String(row.run_kind),
     label: String(row.label),
     status: String(row.status) as RunStatus,
@@ -89,8 +90,8 @@ export class RunRepository {
 
   createRun(input: {
     runId: string;
-    targetType?: RunTargetType;
-    deviceId: string;
+    targetKind?: TargetKind;
+    targetId?: string;
     runKind: string;
     label: string;
     status?: "queued" | "running";
@@ -99,11 +100,12 @@ export class RunRepository {
     scriptId?: string;
     entryId?: string;
   }): RunRecord {
-    const targetType = input.targetType ?? "device";
+    const targetKind: TargetKind = input.targetKind ?? "device";
+    const targetId = normalizeTargetId(targetKind, input.targetId);
     const record: RunRecord = {
       runId: input.runId,
-      targetType,
-      deviceId: targetType === "headless" ? HEADLESS_TARGET_ID : input.deviceId,
+      targetKind,
+      targetId,
       runKind: input.runKind,
       label: input.label,
       status: input.status ?? "running",
@@ -115,15 +117,15 @@ export class RunRepository {
     this.db.raw
       .prepare(`
         INSERT INTO runs (
-          run_id, target_type, device_id, run_kind, label, status, started_at, finished_at,
+          run_id, target_kind, target_id, run_kind, label, status, started_at, finished_at,
           summary_json, script_id, entry_id
         )
         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
       `)
       .run(
         record.runId,
-        record.targetType,
-        record.deviceId,
+        record.targetKind,
+        record.targetId,
         record.runKind,
         record.label,
         record.status,
@@ -180,21 +182,21 @@ export class RunRepository {
   }
 
   listRuns(options?: {
-    deviceId?: string;
-    targetType?: RunTargetType;
+    targetKind?: TargetKind;
+    targetId?: string;
     scriptId?: string;
     limit?: number;
   }): RunRecord[] {
     const limit = Math.max(1, Math.min(500, options?.limit ?? 50));
     const conditions: string[] = [];
     const params: Array<string | number> = [];
-    if (options?.targetType) {
-      conditions.push("target_type = ?");
-      params.push(options.targetType);
+    if (options?.targetKind) {
+      conditions.push("target_kind = ?");
+      params.push(options.targetKind);
     }
-    if (options?.deviceId) {
-      conditions.push("device_id = ?");
-      params.push(options.deviceId);
+    if (options?.targetId) {
+      conditions.push("target_id = ?");
+      params.push(options.targetId);
     }
     if (options?.scriptId) {
       conditions.push("script_id = ?");
@@ -212,12 +214,13 @@ export class RunRepository {
   appendEvent(event: LogEvent): LogEvent {
     const res = this.db.raw
       .prepare(`
-        INSERT INTO run_events (run_id, device_id, ts, level, phase, line, detail_json, machine_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO run_events (run_id, target_kind, target_id, ts, level, phase, line, detail_json, machine_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         event.runId ?? null,
-        event.deviceId ?? null,
+        event.targetKind ?? null,
+        event.targetId ?? null,
         event.ts,
         event.level,
         event.phase,
@@ -240,15 +243,13 @@ export class RunRepository {
       conditions.push("run_id = ?");
       params.push(resolvedRun ? resolvedRun.runId : filter.runId);
     }
-    if (filter.deviceId) {
-      conditions.push("device_id = ?");
-      params.push(filter.deviceId);
-    } else if (filter.targetType === "headless") {
-      conditions.push("device_id = ?");
-      params.push(HEADLESS_TARGET_ID);
-    } else if (filter.targetType === "device") {
-      conditions.push("device_id IS NOT NULL AND device_id != ? AND device_id != ''");
-      params.push(HEADLESS_TARGET_ID);
+    if (filter.targetKind) {
+      conditions.push("target_kind = ?");
+      params.push(filter.targetKind);
+    }
+    if (filter.targetId) {
+      conditions.push("target_id = ?");
+      params.push(filter.targetId);
     }
     if (filter.sinceSeq !== undefined) {
       conditions.push("seq > ?");
@@ -276,7 +277,11 @@ export class RunRepository {
     return rows.map((row) => ({
       seq: Number(row.seq),
       runId: row.run_id ? String(row.run_id) : undefined,
-      deviceId: row.device_id ? String(row.device_id) : undefined,
+      targetKind:
+        row.target_kind === "headless" || row.target_kind === "device"
+          ? row.target_kind
+          : undefined,
+      targetId: row.target_id ? String(row.target_id) : undefined,
       ts: Number(row.ts),
       level: String(row.level) as LogLevel,
       phase: String(row.phase) as TracePhase,
@@ -291,13 +296,6 @@ export class RunRepository {
     }));
   }
 
-  /**
-   * 把上次进程异常退出时残留的 `running` 记录收敛为 `failed`。
-   *
-   * 这些记录既没有运行句柄能推进（`activeRuns` 在内存里，进程一走就没了），
-   * 也不会被 `clearRuns` 清理（其 SQL 明确排除 `status = 'running'`），
-   * 于是会在历史页永久显示「运行中」。控制面启动时应调用一次。
-   */
   markStaleRunning(reason = "Control plane exited unexpectedly; run interrupted"): number {
     const rows = this.db.raw
       .prepare("SELECT run_id, summary_json FROM runs WHERE status IN ('running', 'queued')")
@@ -330,10 +328,6 @@ export class RunRepository {
     return this.pruneHistory({ maxRuns: maxKeep }).deletedRuns;
   }
 
-  /**
-   * 按保留天数（keepDays）与最大条数（maxRuns）清理已结束的历史 runs 及其关联 run_events，
-   * 运行中（running）与排队中（queued）的记录始终保留。
-   */
   pruneHistory(options: { keepDays?: number; maxRuns?: number; nowMs?: number } = {}): {
     deletedRuns: number;
     deletedEvents: number;
@@ -412,20 +406,20 @@ export class RunRepository {
   /**
    * 清理已结束的历史 runs 及其关联 run_events，正在运行的记录会被保留。
    */
-  clearRuns(
-    deviceId?: string,
-    targetType?: RunTargetType,
-  ): { deletedRuns: number; deletedEvents: number } {
+  clearRuns(options?: {
+    targetKind?: TargetKind;
+    targetId?: string;
+  }): { deletedRuns: number; deletedEvents: number } {
     const result = this.db.withTransaction(() => {
       const conditions = ["status NOT IN ('running', 'queued')"];
       const params: string[] = [];
-      if (targetType) {
-        conditions.push("target_type = ?");
-        params.push(targetType);
+      if (options?.targetKind) {
+        conditions.push("target_kind = ?");
+        params.push(options.targetKind);
       }
-      if (deviceId) {
-        conditions.push("device_id = ?");
-        params.push(deviceId);
+      if (options?.targetId) {
+        conditions.push("target_id = ?");
+        params.push(options.targetId);
       }
       const rows = this.db.raw
         .prepare(`SELECT run_id FROM runs WHERE ${conditions.join(" AND ")}`)
@@ -582,18 +576,19 @@ export class RunRepository {
   }
 
   /**
-   * 清理非运行中任务的决策日志事件；可选按 deviceId 或 targetType 过滤。
+   * 清理非运行中任务的决策日志事件；可选按 targetKind / targetId 过滤。
    */
-  clearEvents(deviceId?: string, targetType?: RunTargetType): number {
+  clearEvents(options?: { targetKind?: TargetKind; targetId?: string }): number {
     const deleted = this.db.withTransaction(() => {
       const runConds = ["status IN ('running', 'queued')"];
       const runParams: string[] = [];
-      if (deviceId) {
-        runConds.push("device_id = ?");
-        runParams.push(deviceId);
-      } else if (targetType) {
-        runConds.push("target_type = ?");
-        runParams.push(targetType);
+      if (options?.targetKind) {
+        runConds.push("target_kind = ?");
+        runParams.push(options.targetKind);
+      }
+      if (options?.targetId) {
+        runConds.push("target_id = ?");
+        runParams.push(options.targetId);
       }
       const runningRows = this.db.raw
         .prepare(`SELECT run_id FROM runs WHERE ${runConds.join(" AND ")}`)
@@ -602,15 +597,13 @@ export class RunRepository {
 
       const delConds: string[] = [];
       const delParams: string[] = [];
-      if (deviceId) {
-        delConds.push("device_id = ?");
-        delParams.push(deviceId);
-      } else if (targetType === "headless") {
-        delConds.push("device_id = ?");
-        delParams.push(HEADLESS_TARGET_ID);
-      } else if (targetType === "device") {
-        delConds.push("device_id IS NOT NULL AND device_id != ? AND device_id != ''");
-        delParams.push(HEADLESS_TARGET_ID);
+      if (options?.targetKind) {
+        delConds.push("target_kind = ?");
+        delParams.push(options.targetKind);
+      }
+      if (options?.targetId) {
+        delConds.push("target_id = ?");
+        delParams.push(options.targetId);
       }
       if (runningIds.length > 0) {
         const placeholders = runningIds.map(() => "?").join(", ");

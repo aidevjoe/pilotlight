@@ -177,10 +177,12 @@ describe("@pilot/storage", () => {
     expect(scripts.list()).toHaveLength(1);
 
     const schedules = new ScheduleRepository(db);
-    schedules.upsertWindow({
+    schedules.upsertSchedule({
       id: "morning",
       label: "早间",
       enabled: true,
+      targetKind: "device",
+      targetIds: [],
       time: "08:00",
       jitter: {
         enabled: true,
@@ -200,12 +202,11 @@ describe("@pilot/storage", () => {
       retryLimit: 0,
       retryDelaySeconds: 30,
       steps: ["script:demo.sample-script:daily"],
-      devices: [],
-      taskKinds: [],
     });
     schedules.saveState({
-      windowId: "morning",
-      deviceId: "dev-1",
+      scheduleId: "morning",
+      targetKind: "device",
+      targetId: "dev-1",
       nextFireAt: 1000,
       history: [],
     });
@@ -213,7 +214,8 @@ describe("@pilot/storage", () => {
 
     const patrols = new PatrolRepository(db);
     patrols.saveEntry({
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       activityId: "script:demo.sample-script:patrol",
       state: "waiting",
       reason: "countdown",
@@ -221,19 +223,21 @@ describe("@pilot/storage", () => {
       failStreak: 0,
       dayKey: "2026-12-02",
     });
-    expect(patrols.listByDevice("dev-1")).toHaveLength(1);
+    expect(patrols.listByTarget("dev-1")).toHaveLength(1);
 
     const runs = new RunRepository(db);
     runs.createRun({
       runId: "20261202-abcd1234",
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       runKind: "queue",
       label: "日常队列",
     });
     runs.appendEvent({
       ts: 100,
       runId: "20261202-abcd1234",
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       level: "decide",
       phase: "decide",
       line: "ℹ️ · 判定 进入任务｜因为按钮可见",
@@ -354,7 +358,7 @@ describe("@pilot/storage", () => {
       enabled: true,
       events: ["run.failed", "patrol.blocked"],
       minSeverity: "error",
-      deviceIds: [],
+      targetIds: [],
       channelIds: ["bark-main"],
       cooldownSeconds: 120,
       quietStart: "23:00",
@@ -608,7 +612,8 @@ describe("@pilot/storage runs script attribution", () => {
 
     runs.createRun({
       runId: "run-a",
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       runKind: "script",
       label: "脚本A",
       scriptId: "script-a",
@@ -616,14 +621,16 @@ describe("@pilot/storage runs script attribution", () => {
     });
     runs.createRun({
       runId: "run-b",
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       runKind: "script",
       label: "脚本B",
       scriptId: "script-b",
     });
     runs.createRun({
       runId: "run-c",
-      deviceId: "dev-2",
+      targetKind: "device",
+      targetId: "dev-2",
       runKind: "queue",
       label: "跨脚本队列",
     });
@@ -645,8 +652,8 @@ describe("@pilot/storage runs script attribution", () => {
     expect(runs.listRuns({ scriptId: "script-a" }).some((r) => r.runId === "run-c")).toBe(false);
 
     // 组合过滤
-    expect(runs.listRuns({ scriptId: "script-a", deviceId: "dev-2" })).toHaveLength(0);
-    expect(runs.listRuns({ scriptId: "script-a", deviceId: "dev-1" })).toHaveLength(1);
+    expect(runs.listRuns({ scriptId: "script-a", targetId: "dev-2" })).toHaveLength(0);
+    expect(runs.listRuns({ scriptId: "script-a", targetId: "dev-1" })).toHaveLength(1);
 
     // getRun 也带回脚本维度
     expect(runs.getRun("run-a")?.scriptId).toBe("script-a");
@@ -660,12 +667,19 @@ describe("@pilot/storage runs script attribution", () => {
 
     runs.createRun({
       runId: "run-stale",
-      deviceId: "dev-1",
+      targetKind: "device",
+      targetId: "dev-1",
       runKind: "script",
       label: "上次进程崩溃时残留",
       summary: { ok: false, step: 3 },
     });
-    runs.createRun({ runId: "run-ok", deviceId: "dev-1", runKind: "script", label: "已完成" });
+    runs.createRun({
+      runId: "run-ok",
+      targetKind: "device",
+      targetId: "dev-1",
+      runKind: "script",
+      label: "已完成",
+    });
     runs.finishRun("run-ok", "success", { ok: true });
 
     // 只有 running 记录会被收敛，已结束的不受影响
@@ -698,7 +712,8 @@ describe("@pilot/storage runs script attribution", () => {
       const runId = `run-${i}`;
       runs.createRun({
         runId,
-        deviceId: "dev-1",
+        targetKind: "device",
+        targetId: "dev-1",
         runKind: "script",
         label: `run ${i}`,
         startedAt: 1_000 + i * 100,
@@ -707,7 +722,8 @@ describe("@pilot/storage runs script attribution", () => {
         runs.appendEvent({
           ts: 1_000 + i * 100 + j,
           runId,
-          deviceId: "dev-1",
+          targetKind: "device",
+          targetId: "dev-1",
           level: "debug",
           phase: "machine",
           line: `frame ${j}`,
@@ -745,7 +761,8 @@ describe("@pilot/storage runs script attribution", () => {
       const runId = `legacy-run-${i}`;
       runs.createRun({
         runId,
-        deviceId: "dev-1",
+        targetKind: "device",
+        targetId: "dev-1",
         runKind: "script",
         label: `legacy ${i}`,
         startedAt: 2_000 + i * 100,
@@ -754,7 +771,8 @@ describe("@pilot/storage runs script attribution", () => {
         runs.appendEvent({
           ts: 2_000 + i * 100 + j,
           runId,
-          deviceId: "dev-1",
+          targetKind: "device",
+          targetId: "dev-1",
           level: "debug",
           phase: "machine",
           line: `legacy frame ${j}`,

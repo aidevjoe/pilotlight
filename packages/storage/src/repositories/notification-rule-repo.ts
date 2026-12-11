@@ -15,7 +15,7 @@ export interface NotificationRuleRecord {
   enabled: boolean;
   events: NotifyRuleEventType[];
   minSeverity: NotificationSeverity;
-  deviceIds: string[];
+  targetIds: string[];
   channelIds: string[];
   cooldownSeconds: number;
   quietStart?: string;
@@ -29,7 +29,7 @@ interface RawRow {
   enabled: number;
   events_json: string;
   min_severity: string;
-  device_ids_json: string;
+  target_ids_json: string;
   channel_ids_json: string;
   cooldown_seconds: number;
   quiet_start: string | null;
@@ -44,7 +44,7 @@ function mapRow(row: RawRow): NotificationRuleRecord {
     enabled: Number(row.enabled) !== 0,
     events: parseJson<NotifyRuleEventType[]>(row.events_json, []),
     minSeverity: String(row.min_severity) as NotificationSeverity,
-    deviceIds: parseJson<string[]>(row.device_ids_json, []),
+    targetIds: parseJson<string[]>(row.target_ids_json, []),
     channelIds: parseJson<string[]>(row.channel_ids_json, []),
     cooldownSeconds: Number(row.cooldown_seconds),
     quietStart: row.quiet_start ? String(row.quiet_start) : undefined,
@@ -61,7 +61,7 @@ export class NotificationRuleRepository {
     this.db.raw
       .prepare(`
         INSERT INTO notification_rules (
-          rule_id, name, enabled, events_json, min_severity, device_ids_json,
+          rule_id, name, enabled, events_json, min_severity, target_ids_json,
           channel_ids_json, cooldown_seconds, quiet_start, quiet_end, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(rule_id) DO UPDATE SET
@@ -69,7 +69,7 @@ export class NotificationRuleRepository {
           enabled = excluded.enabled,
           events_json = excluded.events_json,
           min_severity = excluded.min_severity,
-          device_ids_json = excluded.device_ids_json,
+          target_ids_json = excluded.target_ids_json,
           channel_ids_json = excluded.channel_ids_json,
           cooldown_seconds = excluded.cooldown_seconds,
           quiet_start = excluded.quiet_start,
@@ -82,7 +82,7 @@ export class NotificationRuleRepository {
         input.enabled ? 1 : 0,
         JSON.stringify(input.events ?? []),
         input.minSeverity ?? "info",
-        JSON.stringify(input.deviceIds ?? []),
+        JSON.stringify(input.targetIds ?? []),
         JSON.stringify(input.channelIds ?? []),
         input.cooldownSeconds ?? 60,
         input.quietStart ?? null,
