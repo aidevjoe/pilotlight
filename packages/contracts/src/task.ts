@@ -3,6 +3,8 @@ import type { TraceLoggerContract } from "./logging.js";
 import type { NotificationEvent } from "./notification.js";
 import type { ScreenReaderContract } from "./screen.js";
 
+export type RunTargetType = "device" | "headless";
+
 export type ClaimState = "claimable" | "running" | "waiting" | "blocked" | "unknown";
 
 export interface PatrolEntryState {

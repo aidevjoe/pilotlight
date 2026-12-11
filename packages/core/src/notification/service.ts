@@ -1,11 +1,12 @@
-import type {
-  NotificationChannelAdapter,
-  NotificationChannelConfig,
-  NotificationChannelType,
-  NotificationDeliveryLog,
-  NotificationEvent,
-  NotificationServiceContract,
-  NotificationSeverity,
+import {
+  HEADLESS_TARGET_ID,
+  type NotificationChannelAdapter,
+  type NotificationChannelConfig,
+  type NotificationChannelType,
+  type NotificationDeliveryLog,
+  type NotificationEvent,
+  type NotificationServiceContract,
+  type NotificationSeverity,
 } from "@pilot/contracts";
 import type {
   NotificationRepository,
@@ -114,7 +115,8 @@ export class NotificationService implements NotificationServiceContract {
       if (SEVERITY_RANK[event.severity] < SEVERITY_RANK[rule.minSeverity]) {
         continue;
       }
-      if (rule.deviceIds.length > 0 && event.deviceId && !rule.deviceIds.includes(event.deviceId)) {
+      const effectiveDeviceId = event.deviceId || HEADLESS_TARGET_ID;
+      if (rule.deviceIds.length > 0 && !rule.deviceIds.includes(effectiveDeviceId)) {
         continue;
       }
       if (rule.events.length > 0 && eventKind && !rule.events.includes(eventKind)) {

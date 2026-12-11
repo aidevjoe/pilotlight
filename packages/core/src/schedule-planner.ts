@@ -1,14 +1,16 @@
 import { crc32 } from "node:zlib";
-import type {
-  FinalRunStatus,
-  ScheduleHistoryRecord,
-  ScheduleTrigger,
-  ScheduleWindow,
-  ScheduleWindowState,
-  TimeWindowRange,
-  TriggerStatus,
+import {
+  type FinalRunStatus,
+  HEADLESS_TARGET_ID,
+  type ScheduleHistoryRecord,
+  type ScheduleTrigger,
+  type ScheduleWindow,
+  type ScheduleWindowState,
+  type TimeWindowRange,
+  type TriggerStatus,
 } from "@pilot/contracts";
 import type { ScheduleRepository } from "@pilot/storage";
+import { nextCronFireMs } from "./cron.js";
 import { type Rng, randInt } from "./random.js";
 import { dayKey } from "./time-utils.js";
 
@@ -38,6 +40,20 @@ export function computeDeviceIndex(deviceId: string, deviceIds: readonly string[
   }
   const buckets = Math.max(1, deviceIds.length || 8);
   return crc32(Buffer.from(deviceId, "utf8")) % buckets;
+}
+
+export function matchesCalendarDay(window: ScheduleWindow, dayDate: Date): boolean {
+  if (Array.isArray(window.daysOfWeek) && window.daysOfWeek.length > 0) {
+    if (!window.daysOfWeek.includes(dayDate.getDay())) {
+      return false;
+    }
+  }
+  if (Array.isArray(window.daysOfMonth) && window.daysOfMonth.length > 0) {
+    if (!window.daysOfMonth.includes(dayDate.getDate())) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export type ScheduleTriggerHandler = (
@@ -122,6 +138,24 @@ export class QueueScheduler {
     this.deviceIndex = computeDeviceIndex(this.deviceId, deviceIds);
   }
 
+  private applyOffsetAndStaggerMs(window: ScheduleWindow, baseMs: number): number {
+    const jitter = window.jitter;
+    let deltaSec = 0;
+    if (jitter.enabled && jitter.mode === "offset") {
+      const minOff = Math.min(jitter.offsetMin, jitter.offsetMax);
+      const maxOff = Math.max(jitter.offsetMin, jitter.offsetMax);
+      deltaSec += randInt(this.rng, minOff, maxOff);
+    }
+    if (jitter.enabled && jitter.deviceStagger && jitter.staggerSeconds > 0) {
+      deltaSec += this.deviceIndex * jitter.staggerSeconds;
+    }
+    let resultMs = baseMs + deltaSec * 1000;
+    if (jitter.enabled && jitter.mode === "offset" && jitter.granularity === "minute") {
+      resultMs = Math.floor(resultMs / 60_000) * 60_000;
+    }
+    return resultMs;
+  }
+
   computeFireTimeMs(
     window: ScheduleWindow,
     dayDate: Date,
@@ -182,28 +216,165 @@ export class QueueScheduler {
     return base.getTime() + seconds * 1000;
   }
 
+  private computeNextIntervalFireMs(window: ScheduleWindow, afterMs: number): number {
+    const intervalMin = Math.max(1, Math.min(10_080, Math.floor(window.intervalMinutes ?? 60)));
+    const intervalMs = intervalMin * 60_000;
+    const hasWin = Boolean(window.intervalWindow?.start && window.intervalWindow?.end);
+    const startSec = hasWin ? parseHmsSeconds(window.intervalWindow?.start ?? "00:00", "00:00") : 0;
+    const endSec = hasWin
+      ? parseHmsSeconds(window.intervalWindow?.end ?? "23:59", "23:59")
+      : 86_399;
+
+    const baseDate = new Date(afterMs);
+    const startOffset = hasWin && endSec < startSec ? -1 : 0;
+    for (let dayOffset = startOffset; dayOffset < 370; dayOffset++) {
+      const day = new Date(
+        baseDate.getFullYear(),
+        baseDate.getMonth(),
+        baseDate.getDate() + dayOffset,
+        0,
+        0,
+        0,
+        0,
+      );
+      if (!matchesCalendarDay(window, day)) {
+        continue;
+      }
+      const dayMidnight = day.getTime();
+      const winStartMs = dayMidnight + startSec * 1000;
+      const winEndMs =
+        endSec >= startSec ? dayMidnight + endSec * 1000 : dayMidnight + (endSec + 86_400) * 1000;
+
+      if (afterMs >= winEndMs) {
+        continue;
+      }
+      let candidateMs: number;
+      if (afterMs < winStartMs) {
+        candidateMs = winStartMs;
+      } else {
+        const steps = Math.floor((afterMs - winStartMs) / intervalMs) + 1;
+        candidateMs = winStartMs + steps * intervalMs;
+      }
+      if (candidateMs <= winEndMs) {
+        const withJitter = this.applyOffsetAndStaggerMs(window, candidateMs);
+        return withJitter > afterMs ? withJitter : candidateMs;
+      }
+    }
+    return afterMs + intervalMs;
+  }
+
+  private computeNextCronFireMs(window: ScheduleWindow, afterMs: number): number {
+    const expr = (window.cronExpr ?? "").trim();
+    if (!expr) {
+      return afterMs + 60_000;
+    }
+    const baseMs = nextCronFireMs(expr, afterMs);
+    const withJitter = this.applyOffsetAndStaggerMs(window, baseMs);
+    return withJitter > afterMs ? withJitter : baseMs;
+  }
+
   /** 只读计算下一次触发时间戳（不写入状态表，供预览接口使用）。 */
   previewNextFireMs(window: ScheduleWindow, nowMs = this.nowFn()): number {
+    const scheduleType = window.scheduleType ?? "window";
+    if (scheduleType === "interval") {
+      return this.computeNextIntervalFireMs(window, nowMs);
+    }
+    if (scheduleType === "cron") {
+      return this.computeNextCronFireMs(window, nowMs);
+    }
+
     const today = new Date(nowMs);
-    const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
     const catchupLimitMs = Math.max(0, window.catchupWindowSeconds) * 1000;
     const isWindowMode = window.jitter.enabled && window.jitter.mode === "window";
     const slots: Array<string | TimeWindowRange> = isWindowMode
       ? resolveScheduleWindows(window)
       : resolveScheduleTimes(window);
 
-    for (const slot of slots) {
-      const candidate = this.computeFireTimeMs(window, today, slot);
-      if (candidate > nowMs) {
-        return candidate;
-      }
-      const withinCatchup =
-        window.catchup && (catchupLimitMs <= 0 || nowMs - candidate <= catchupLimitMs);
-      if (withinCatchup) {
-        return candidate;
+    if (matchesCalendarDay(window, today)) {
+      for (const slot of slots) {
+        const candidate = this.computeFireTimeMs(window, today, slot);
+        if (candidate > nowMs) {
+          return candidate;
+        }
+        const withinCatchup =
+          window.catchup && (catchupLimitMs <= 0 || nowMs - candidate <= catchupLimitMs);
+        if (withinCatchup) {
+          return candidate;
+        }
       }
     }
+
+    for (let dayOffset = 1; dayOffset <= 370; dayOffset++) {
+      const nextDay = new Date(today.getFullYear(), today.getMonth(), today.getDate() + dayOffset);
+      if (!matchesCalendarDay(window, nextDay)) {
+        continue;
+      }
+      return this.computeFireTimeMs(window, nextDay, slots[0]);
+    }
+
+    const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
     return this.computeFireTimeMs(window, tomorrow, slots[0]);
+  }
+
+  /** 只读预测未来 count 次触发时间戳（不写入状态表）。 */
+  previewUpcomingFires(window: ScheduleWindow, count = 5, nowMs = this.nowFn()): number[] {
+    const safeCount = Math.max(1, Math.min(20, Math.floor(count)));
+    const out: number[] = [];
+    let cursor = nowMs;
+    for (let i = 0; i < safeCount; i++) {
+      const next =
+        i === 0 ? this.previewNextFireMs(window, cursor) : this.computeNextAfterMs(window, cursor);
+      out.push(next);
+      cursor = next;
+    }
+    return out;
+  }
+
+  private computeNextAfterMs(window: ScheduleWindow, afterMs: number): number {
+    const scheduleType = window.scheduleType ?? "window";
+    if (scheduleType === "interval") {
+      return this.computeNextIntervalFireMs(window, afterMs);
+    }
+    if (scheduleType === "cron") {
+      return this.computeNextCronFireMs(window, afterMs);
+    }
+
+    const baseDate = new Date(afterMs);
+    const isWindowMode = window.jitter.enabled && window.jitter.mode === "window";
+    const slots: Array<string | TimeWindowRange> = isWindowMode
+      ? resolveScheduleWindows(window)
+      : resolveScheduleTimes(window);
+
+    if (slots.length > 1 && matchesCalendarDay(window, baseDate)) {
+      for (const slot of slots) {
+        if (this.getSlotMinFireMs(window, baseDate, slot) > afterMs) {
+          return this.computeFireTimeMs(window, baseDate, slot);
+        }
+      }
+    }
+
+    for (let dayOffset = 1; dayOffset <= 370; dayOffset++) {
+      const day = new Date(
+        baseDate.getFullYear(),
+        baseDate.getMonth(),
+        baseDate.getDate() + dayOffset,
+      );
+      if (!matchesCalendarDay(window, day)) {
+        continue;
+      }
+      const planned = this.computeFireTimeMs(window, day, slots[0]);
+      if (planned > afterMs) {
+        return planned;
+      }
+    }
+
+    let day = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate() + 1);
+    let planned = this.computeFireTimeMs(window, day, slots[0]);
+    while (planned <= afterMs) {
+      day = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1);
+      planned = this.computeFireTimeMs(window, day, slots[0]);
+    }
+    return planned;
   }
 
   private getOrInitState(windowId: string): ScheduleWindowState {
@@ -226,31 +397,7 @@ export class QueueScheduler {
   }
 
   planNextDay(window: ScheduleWindow, afterMs: number): number {
-    const baseDate = new Date(afterMs);
-    const isWindowMode = window.jitter.enabled && window.jitter.mode === "window";
-    const slots: Array<string | TimeWindowRange> = isWindowMode
-      ? resolveScheduleWindows(window)
-      : resolveScheduleTimes(window);
-
-    let planned: number | undefined;
-    if (slots.length > 1) {
-      for (const slot of slots) {
-        if (this.getSlotMinFireMs(window, baseDate, slot) > afterMs) {
-          planned = this.computeFireTimeMs(window, baseDate, slot);
-          break;
-        }
-      }
-    }
-
-    if (planned === undefined) {
-      let day = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate() + 1);
-      planned = this.computeFireTimeMs(window, day, slots[0]);
-      while (planned <= afterMs) {
-        day = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1);
-        planned = this.computeFireTimeMs(window, day, slots[0]);
-      }
-    }
-
+    const planned = this.computeNextAfterMs(window, afterMs);
     const state = this.getOrInitState(window.id);
     state.nextFireAt = planned;
     state.lastDayKey = dayKey(planned);
@@ -270,11 +417,22 @@ export class QueueScheduler {
   async poll(nowMs = this.nowFn()): Promise<ScheduleTrigger[]> {
     const windows = this.scheduleRepo.listWindows({ enabledOnly: true });
     const triggered: ScheduleTrigger[] = [];
+    const isHeadlessPlanner = this.deviceId === HEADLESS_TARGET_ID;
 
     for (const window of windows) {
-      const bound = window.devices.length === 0 || window.devices.includes(this.deviceId);
-      if (!bound) {
-        continue;
+      const targetType = window.targetType ?? "device";
+      if (isHeadlessPlanner) {
+        if (targetType !== "headless") {
+          continue;
+        }
+      } else {
+        if (targetType !== "device") {
+          continue;
+        }
+        const bound = window.devices.length === 0 || window.devices.includes(this.deviceId);
+        if (!bound) {
+          continue;
+        }
       }
 
       const state = this.getOrInitState(window.id);
@@ -303,7 +461,7 @@ export class QueueScheduler {
             finalStatus: "skipped",
             message: "Missed schedule window and catch-up is disabled",
           });
-          this.planNextDay(window, plannedAt);
+          this.planNextDay(window, Math.max(plannedAt, nowMs));
           continue;
         }
         if (window.catchup && catchupLimitMs > 0 && lagMs > catchupLimitMs) {
@@ -314,7 +472,7 @@ export class QueueScheduler {
             finalStatus: "skipped",
             message: "Exceeded catch-up window",
           });
-          this.planNextDay(window, plannedAt);
+          this.planNextDay(window, Math.max(plannedAt, nowMs));
           continue;
         }
       }
@@ -344,7 +502,7 @@ export class QueueScheduler {
             firedAt: nowMs,
             triggerStatus: "busy",
             finalStatus: "queued",
-            message: "Device busy; queued for next available slot",
+            message: "Target busy; queued for next available slot",
           });
           this.planNextDay(window, plannedAt);
         }

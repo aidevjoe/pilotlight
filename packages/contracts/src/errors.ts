@@ -21,6 +21,65 @@ export class DeviceOfflineError extends MtkError {
   }
 }
 
+export class DeviceConnectionError extends MtkError {
+  constructor(deviceId: string, message?: string, cause?: unknown) {
+    super(
+      "DEVICE_CONNECTION_ERROR",
+      message ?? `Failed to connect to device ${deviceId}`,
+      { deviceId },
+      cause,
+    );
+  }
+}
+
+const NETWORK_ERRNO_CODES = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ENOTFOUND",
+  "EPIPE",
+  "ECONNABORTED",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_SOCKET",
+]);
+
+/**
+ * 基于结构化错误类与系统错误码判断是否为设备离线 / 连接层异常，
+ * 取代脆弱的中英文子串匹配。
+ */
+export function isDeviceConnectionError(error: unknown, depth = 0): boolean {
+  if (!error || depth > 3) {
+    return false;
+  }
+  if (error instanceof DeviceConnectionError || error instanceof DeviceOfflineError) {
+    return true;
+  }
+  if (
+    error instanceof MtkError &&
+    (error.code === "DEVICE_OFFLINE" || error.code === "DEVICE_CONNECTION_ERROR")
+  ) {
+    return true;
+  }
+  if (typeof error === "object") {
+    const rec = error as { code?: unknown; cause?: unknown };
+    if (typeof rec.code === "string") {
+      if (
+        rec.code === "DEVICE_OFFLINE" ||
+        rec.code === "DEVICE_CONNECTION_ERROR" ||
+        NETWORK_ERRNO_CODES.has(rec.code)
+      ) {
+        return true;
+      }
+    }
+    if (rec.cause !== undefined) {
+      return isDeviceConnectionError(rec.cause, depth + 1);
+    }
+  }
+  return false;
+}
+
 export class LeaseBusyError extends MtkError {
   constructor(deviceId: string, ownerLabel?: string) {
     super(

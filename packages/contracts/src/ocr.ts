@@ -6,11 +6,9 @@ export type OcrMode = "device" | "api";
 /**
  * OCR 服务提供方。
  * `native` 指项目自有 `nodes` 协议（Android OCR Service / Apple Vision 服务等）；
- * `custom` 指用户自建或开源服务（PaddleOCR / RapidOCR / Umi-OCR 等），由适配层自动嗅探结构；
- * `baidu` / `aliyun` 为在线商用 API 的保留位，当前版本未接入（调用会返回
- * `PROVIDER_NOT_IMPLEMENTED`），仅用于配置模型与工厂分支的前向兼容。
+ * `custom` 指用户自建或开源服务（PaddleOCR / RapidOCR / Umi-OCR 等），由适配层自动嗅探结构。
  */
-export type OcrProvider = "native" | "custom" | "baidu" | "aliyun";
+export type OcrProvider = "native" | "custom";
 
 /** 服务返回的坐标空间。`auto` 由适配层按数值范围推断。 */
 export type OcrCoordSpace = "auto" | "pixel" | "normalized";
@@ -24,8 +22,7 @@ export type OcrWarningCode =
   | "COORD_CLAMPED"
   | "EMPTY_RESULT"
   | "UNKNOWN_STRUCTURE"
-  | "PLAIN_TEXT_FALLBACK"
-  | "PROVIDER_NOT_IMPLEMENTED";
+  | "PLAIN_TEXT_FALLBACK";
 
 /** 非致命问题：一定会透传到配置页测试连接、`/inspect` 响应与运行日志。 */
 export interface OcrWarning {

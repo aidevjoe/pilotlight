@@ -64,13 +64,17 @@ export interface ConsoleConfig {
   maxHistoryRecords: number;
   maxRecordLogLines: number;
   statusPushIntervalMs: number;
+  autoCheckUpdates: boolean;
+  ignoredUpdateVersion: string;
 }
 
-/** 脚本能力网关的调用限流与内存保护参数。 */
+/** 脚本能力网关的调用限流、请求超时与内存保护参数。 */
 export interface ScriptGatewayConfig {
   maxCallsPerSecond: number;
   maxCallsTotal: number;
   maxLogEntries: number;
+  /** ctx.http 单次请求超时上限（毫秒，默认 60_000，硬上限 300_000）。 */
+  httpMaxTimeoutMs: number;
 }
 
 /** 运行历史与日志保留策略（定期裁剪过期记录，控制 SQLite 体积）。 */
@@ -78,7 +82,7 @@ export interface RetentionConfig {
   enabled: boolean;
   /** 保留最近多少天内的已完成运行记录（默认 14 天）。 */
   keepDays: number;
-  /** 最多保留多少条历史运行记录（默认 500 条）。 */
+  /** 最多保留多少条历史运行记录（默认 300 条）。 */
   maxRuns: number;
 }
 
@@ -89,6 +93,12 @@ export interface WatchdogConfig {
   maxStaleScreenSeconds: number;
   /** 触发动作：warn 仅发送告警通知；stop 告警并自动中止当前任务。 */
   action: "warn" | "stop";
+}
+
+/** 无设备（Headless）协议脚本并发执行配置。 */
+export interface HeadlessConfig {
+  /** 同时允许运行的无设备任务最大并发数（默认 4）。 */
+  maxConcurrency: number;
 }
 
 export interface AppConfig {
@@ -102,6 +112,7 @@ export interface AppConfig {
   scriptGateway: ScriptGatewayConfig;
   retention: RetentionConfig;
   watchdog: WatchdogConfig;
+  headless: HeadlessConfig;
 }
 
 export const DEFAULT_SCRCPY_POLICY: ScrcpyPolicyConfig = {
@@ -160,20 +171,26 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     maxHistoryRecords: 200,
     maxRecordLogLines: 120,
     statusPushIntervalMs: 150,
+    autoCheckUpdates: true,
+    ignoredUpdateVersion: "",
   },
   scriptGateway: {
     maxCallsPerSecond: 120,
     maxCallsTotal: 5000,
     maxLogEntries: 5000,
+    httpMaxTimeoutMs: 60_000,
   },
   retention: {
     enabled: true,
     keepDays: 14,
-    maxRuns: 500,
+    maxRuns: 300,
   },
   watchdog: {
     enabled: true,
     maxStaleScreenSeconds: 300,
     action: "warn",
+  },
+  headless: {
+    maxConcurrency: 4,
   },
 };

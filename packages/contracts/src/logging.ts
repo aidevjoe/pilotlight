@@ -68,6 +68,7 @@ export interface ScreenEvidenceSnapshot {
 export interface LogQueryFilter {
   runId?: string;
   deviceId?: string;
+  targetType?: "device" | "headless";
   levels?: LogLevel[];
   grep?: string;
   sinceSeq?: number;

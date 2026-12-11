@@ -5,7 +5,9 @@ export type ScriptPermission =
   | "ocr.read"
   | "kv.rw"
   | "notify.send"
-  | "http.outbound";
+  | "http.outbound"
+  | "env.read"
+  | "env.status";
 
 export interface StoredScriptManifest {
   scriptId: string;
