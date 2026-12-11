@@ -44,3 +44,9 @@ jobs:
 
       - name: Run Web UI tests
         run: npm run test --workspace=@pilot/web
+
+      - name: Verify standalone script toolchain
+        working-directory: tooling
+        run: |
+          npm ci
+          npm run check

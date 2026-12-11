@@ -33,6 +33,7 @@ jobs:
           npm run lint
           npm run check:sync
           npm run test
+          npm run test --workspace=@pilot/web
 
   docker:
     name: Build & Push GHCR Image (${{ matrix.variant }})

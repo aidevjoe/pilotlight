@@ -55,9 +55,11 @@ jobs:
         run: |
           echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" > ~/.npmrc
 
-      - name: Publish @pilotlight-dev/script-toolchain to npm
+      - name: Verify & publish @pilotlight-dev/script-toolchain to npm
         working-directory: tooling
         run: |
+          npm ci
+          npm run check
           npm pack --dry-run
           npm publish --provenance --access public
 
