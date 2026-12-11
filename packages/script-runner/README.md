@@ -33,7 +33,7 @@ Secure packaging, installation, capability gateway, and L2/L3 sandbox execution 
 
 3. **Capability Gateway (`CapabilityGateway`) & Headless Execution**:
    - Enforces `manifest.permissions` on every RPC call (`device.*`, `ocr.read`, `kv.rw`, `env.read`, `env.status`, `notify.send`, `http.outbound`); blocks unmediated `globalThis.fetch` and runs `ctx.crypto` locally in the worker without extra permissions.
-   - Supports **Headless (no-device)** runs (`targetType: "headless"`): omits `DeviceHandle` and throws `UNSUPPORTED_IN_HEADLESS` if a script invokes `ctx.device.*` or `ctx.screen.*`, while serving `ctx.http` (including `CookieJar` sessions, retries, DNS pinning & SSRF guard), `ctx.env` (with automatic log/meta secret redaction), `ctx.store`, and `ctx.notify`.
+   - Supports **Headless (no-device)** runs (`targetKind: "headless"`): omits `DeviceHandle` and throws `UNSUPPORTED_IN_HEADLESS` if a script invokes `ctx.device.*` or `ctx.screen.*`, while serving `ctx.http` (including `CookieJar` sessions, retries, DNS pinning & SSRF guard), `ctx.env` (with automatic log/meta secret redaction), `ctx.store`, and `ctx.notify`.
    - Enforces rate limits and `AbortSignal` checks.
    - Bridges device runs to `DeviceHandle` (`FakeDeviceHandle` included for tests; real device bridge wired in server integration).
 

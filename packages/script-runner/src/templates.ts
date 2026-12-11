@@ -452,7 +452,7 @@ const HEADLESS_PROTOCOL_STARTER_MANIFEST: ScriptManifest = {
   timeoutMs: 30_000,
 };
 
-const HEADLESS_PROTOCOL_STARTER_ENTRY = `import { defineScript } from "@pilot/script-sdk";
+const HEADLESS_PROTOCOL_STARTER_ENTRY = `import { defineHeadlessScript } from "@pilot/script-sdk";
 
 interface Params extends Record<string, unknown> {
   envName?: string;
@@ -460,7 +460,7 @@ interface Params extends Record<string, unknown> {
   recoveryScriptId?: string;
 }
 
-export default defineScript<Params>({
+export default defineHeadlessScript<Params>({
   async run(ctx) {
     const envName = (ctx.params.envName || "API_TOKEN").trim();
     const accounts = await ctx.env.list(envName);
@@ -468,7 +468,8 @@ export default defineScript<Params>({
     const nonce = ctx.crypto.randomUUID();
     const signature = ctx.crypto.hmac("sha256", "demo-signing-key", \`\${envName}:\${nonce}\`);
     ctx.log.info(\`Starting headless protocol task (env \${envName}, \${accounts.length} active credentials)\`, {
-      targetType: ctx.run.targetType,
+      targetKind: ctx.run.targetKind,
+      targetId: ctx.run.targetId,
       nonce,
       signaturePrefix: signature.slice(0, 12),
     });
@@ -511,7 +512,7 @@ export default defineScript<Params>({
     if (expiredCount > 0 && ctx.params.recoveryScriptId?.trim()) {
       return {
         status: "blocked",
-        message: \`\${expiredCount} credential(s) expired; triggering device recovery\`,
+        reason: \`\${expiredCount} credential(s) expired; triggering device recovery\`,
         recovery: {
           scriptId: ctx.params.recoveryScriptId.trim(),
           retryAfterRecovery: true,
@@ -578,7 +579,7 @@ const HEADLESS_HEALTH_MONITOR_MANIFEST: ScriptManifest = {
   timeoutMs: 20_000,
 };
 
-const HEADLESS_HEALTH_MONITOR_ENTRY = `import { defineScript } from "@pilot/script-sdk";
+const HEADLESS_HEALTH_MONITOR_ENTRY = `import { defineHeadlessScript } from "@pilot/script-sdk";
 
 interface Params extends Record<string, unknown> {
   targetUrl?: string;
@@ -588,7 +589,7 @@ interface Params extends Record<string, unknown> {
   notifyCooldownSec?: number;
 }
 
-export default defineScript<Params>({
+export default defineHeadlessScript<Params>({
   async run(ctx) {
     const prevChecks = (await ctx.store.get<number>("checkCount")) ?? 0;
     const checkCount = prevChecks + 1;
@@ -599,7 +600,8 @@ export default defineScript<Params>({
 
     if (!targetUrl) {
       ctx.log.info(\`Headless patrol dry run #\${checkCount} (targetUrl not set; skipping HTTP probe)\`, {
-        targetType: ctx.run.targetType,
+        targetKind: ctx.run.targetKind,
+        targetId: ctx.run.targetId,
       });
       return {
         status: "waiting",
@@ -641,7 +643,7 @@ export default defineScript<Params>({
         await ctx.notify.send({
           title: "Headless Endpoint Health Alert",
           body: \`\${targetUrl}\\n\${alertReason}\`,
-          level: !res.ok || keywordMissing ? "error" : "warning",
+          level: !res.ok || keywordMissing ? "error" : "warn",
         });
         await ctx.store.set("lastNotifiedAt", now);
         notified = true;

@@ -112,7 +112,8 @@ describe("@pilot/script-runner Phase 4 ctx.crypto & enhanced ctx.http", () => {
         runId: "run-crypto-1",
         startedAt: Date.now(),
         dryRun: false,
-        targetType: "headless",
+        targetKind: "headless",
+        targetId: "headless:default",
       },
       gateway,
     });
@@ -294,7 +295,8 @@ describe("@pilot/script-runner Phase 4 ctx.crypto & enhanced ctx.http", () => {
           runId: "run-http-1",
           startedAt: Date.now(),
           dryRun: false,
-          targetType: "headless",
+          targetKind: "headless",
+          targetId: "headless:default",
         },
         gateway,
       });
@@ -448,7 +450,8 @@ describe("@pilot/script-runner Phase 4 ctx.crypto & enhanced ctx.http", () => {
           runId: "run-http-timeout-clamped",
           startedAt: Date.now(),
           dryRun: false,
-          targetType: "headless",
+          targetKind: "headless",
+          targetId: "headless:default",
         },
         gateway: clampedGateway,
       });
@@ -479,7 +482,8 @@ describe("@pilot/script-runner Phase 4 ctx.crypto & enhanced ctx.http", () => {
           runId: "run-http-timeout-relaxed",
           startedAt: Date.now(),
           dryRun: false,
-          targetType: "headless",
+          targetKind: "headless",
+          targetId: "headless:default",
         },
         gateway: relaxedGateway,
       });

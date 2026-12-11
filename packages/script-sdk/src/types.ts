@@ -46,7 +46,7 @@ export type ScriptTriggerMode = "manual" | "queue" | "cooldown" | "hybrid";
 
 export type ScriptPlatform = "android" | "ios" | "headless";
 
-export type ScriptRunTargetType = "device" | "headless";
+export type ScriptTargetKind = "device" | "headless";
 
 export interface ScriptTaskKindOption {
   id: string;
@@ -579,7 +579,8 @@ export interface ScriptRunInfo {
   readonly entryId?: string;
   readonly dryRun: boolean;
   readonly startedAt: number;
-  readonly targetType?: ScriptRunTargetType;
+  readonly targetKind: ScriptTargetKind;
+  readonly targetId: string;
 }
 
 export interface HumanInterventionOptions {
@@ -622,6 +623,52 @@ export interface ScriptEnvApi {
   markStatus(id: string, status: ScriptEnvStatus, message?: string): Promise<void>;
 }
 
+/**
+ * 所有执行目标（无设备 headless 与真机 device）共享的基础脚本上下文。
+ */
+export interface BaseScriptContext<
+  TParams extends Record<string, unknown> = Record<string, unknown>,
+> {
+  sleep(ms: number): Promise<void>;
+  /** 在 `[minMs, maxMs]` 区间内随机等待，用于防风控拟人停顿。 */
+  sleepRandom(minMs: number, maxMs: number): Promise<void>;
+  readonly signal: AbortSignal;
+  readonly run: ScriptRunInfo;
+  readonly log: ScriptLogApi;
+  readonly store: ScriptStoreApi;
+  readonly env: ScriptEnvApi;
+  readonly notify: NotifyApi;
+  readonly http: HttpApi;
+  readonly crypto: ScriptCryptoApi;
+  readonly params: Readonly<TParams>;
+}
+
+/**
+ * 无设备（Headless）脚本上下文：编译期不包含 `device` / `screen` / `waitForHuman`。
+ */
+export interface HeadlessScriptContext<
+  TParams extends Record<string, unknown> = Record<string, unknown>,
+> extends BaseScriptContext<TParams> {}
+
+/**
+ * 真机（Device）脚本上下文：在基础能力上扩展物理设备操作、读屏与人工接管协作。
+ */
+export interface DeviceScriptContext<
+  TParams extends Record<string, unknown> = Record<string, unknown>,
+> extends BaseScriptContext<TParams> {
+  readonly device: DeviceApi;
+  readonly screen: ScreenApi;
+  /**
+   * 暂停脚本并请求人工接管设备（如滑块验证码、风控弹窗、登录验证）。
+   * 触发后会在投屏页顶部弹出「人工处理中」协作横幅并自动解锁触控，同时推送通知。
+   * 用户处理完毕点击「继续执行」后原地恢复；点击「中止」或超时将返回 `resumed: false`。
+   */
+  waitForHuman(
+    message: string,
+    options?: HumanInterventionOptions,
+  ): Promise<HumanInterventionResult>;
+}
+
 export interface ScriptContext<TParams extends Record<string, unknown> = Record<string, unknown>> {
   readonly device: DeviceApi;
   readonly screen: ScreenApi;
@@ -646,6 +693,24 @@ export interface ScriptContext<TParams extends Record<string, unknown> = Record<
   readonly http: HttpApi;
   readonly crypto: ScriptCryptoApi;
   readonly params: Readonly<TParams>;
+}
+
+export interface HeadlessScriptDefinition<
+  TParams extends Record<string, unknown> = Record<string, unknown>,
+  TResult = unknown,
+> {
+  meta?: Partial<Omit<ScriptManifest, "entry" | "platforms">> & {
+    platforms?: readonly ["headless"];
+  };
+  run(ctx: HeadlessScriptContext<TParams>): Promise<TResult> | TResult;
+}
+
+export interface DeviceScriptDefinition<
+  TParams extends Record<string, unknown> = Record<string, unknown>,
+  TResult = unknown,
+> {
+  meta?: Partial<Omit<ScriptManifest, "entry">>;
+  run(ctx: DeviceScriptContext<TParams>): Promise<TResult> | TResult;
 }
 
 export interface ScriptDefinition<

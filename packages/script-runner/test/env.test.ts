@@ -66,7 +66,13 @@ describe("@pilot/script-runner ctx.env & secret redaction", () => {
       manifest: installed.manifest,
       scriptDir: installed.installDir,
       bundlePath: installed.bundlePath,
-      runInfo: { runId: "run-env-1", startedAt: Date.now(), dryRun: false, targetType: "headless" },
+      runInfo: {
+        runId: "run-env-1",
+        startedAt: Date.now(),
+        dryRun: false,
+        targetKind: "headless",
+        targetId: "headless:default",
+      },
       gateway,
     });
 

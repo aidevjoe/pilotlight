@@ -1,16 +1,60 @@
-import type { NodeMatcher, NormalizedRegion, ScreenNode, ScriptDefinition } from "./types.js";
+import type {
+  DeviceScriptDefinition,
+  HeadlessScriptDefinition,
+  NodeMatcher,
+  NormalizedRegion,
+  ScreenNode,
+  ScriptDefinition,
+  ScriptManifest,
+} from "./types.js";
 
 export * from "./types.js";
 export { SDK_DTS, getSdkDts } from "./dts.js";
 
+function assertDefinition<T extends { run: unknown }>(fnName: string, definition: T): T {
+  if (!definition || typeof definition !== "object" || typeof definition.run !== "function") {
+    throw new TypeError(`${fnName} requires a definition object with a run(ctx) function`);
+  }
+  return definition;
+}
+
+export function defineHeadlessScript<
+  TParams extends Record<string, unknown> = Record<string, unknown>,
+  TResult = unknown,
+>(
+  definition: HeadlessScriptDefinition<TParams, TResult>,
+): HeadlessScriptDefinition<TParams, TResult> {
+  return assertDefinition("defineHeadlessScript", definition);
+}
+
+export function defineDeviceScript<
+  TParams extends Record<string, unknown> = Record<string, unknown>,
+  TResult = unknown,
+>(definition: DeviceScriptDefinition<TParams, TResult>): DeviceScriptDefinition<TParams, TResult> {
+  return assertDefinition("defineDeviceScript", definition);
+}
+
 export function defineScript<
   TParams extends Record<string, unknown> = Record<string, unknown>,
   TResult = unknown,
->(definition: ScriptDefinition<TParams, TResult>): ScriptDefinition<TParams, TResult> {
-  if (!definition || typeof definition !== "object" || typeof definition.run !== "function") {
-    throw new TypeError("defineScript requires a definition object with a run(ctx) function");
-  }
-  return definition;
+>(
+  definition: Omit<HeadlessScriptDefinition<TParams, TResult>, "meta"> & {
+    meta: Partial<Omit<ScriptManifest, "entry" | "platforms">> & {
+      platforms: readonly ["headless"];
+    };
+  },
+): HeadlessScriptDefinition<TParams, TResult>;
+export function defineScript<
+  TParams extends Record<string, unknown> = Record<string, unknown>,
+  TResult = unknown,
+>(definition: ScriptDefinition<TParams, TResult>): ScriptDefinition<TParams, TResult>;
+export function defineScript<
+  TParams extends Record<string, unknown> = Record<string, unknown>,
+  TResult = unknown,
+>(
+  definition: ScriptDefinition<TParams, TResult> | HeadlessScriptDefinition<TParams, TResult>,
+): ScriptDefinition<TParams, TResult> | HeadlessScriptDefinition<TParams, TResult> {
+  return assertDefinition("defineScript", definition);
 }
 
 function matchPattern(value: string | undefined, pattern: string | RegExp): boolean {

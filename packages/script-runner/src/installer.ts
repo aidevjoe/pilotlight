@@ -66,6 +66,20 @@ export function defineScript(definition) {
   return definition;
 }
 
+export function defineHeadlessScript(definition) {
+  if (!definition || typeof definition !== "object" || typeof definition.run !== "function") {
+    throw new TypeError("defineHeadlessScript requires a definition object with a run(ctx) function");
+  }
+  return definition;
+}
+
+export function defineDeviceScript(definition) {
+  if (!definition || typeof definition !== "object" || typeof definition.run !== "function") {
+    throw new TypeError("defineDeviceScript requires a definition object with a run(ctx) function");
+  }
+  return definition;
+}
+
 export function isPointInNormalizedRegion(point, screenSize, region) {
   if (!screenSize || screenSize.width <= 0 || screenSize.height <= 0) return false;
   const rx = point.x / screenSize.width;

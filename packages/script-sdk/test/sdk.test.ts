@@ -1,6 +1,9 @@
 import {
   ALL_SCRIPT_PERMISSIONS,
+  type BaseScriptContext,
   type DeviceApi,
+  type DeviceScriptContext,
+  type HeadlessScriptContext,
   type NodeMatcher,
   type NotifyApi,
   SDK_DTS,
@@ -11,6 +14,8 @@ import {
   type ScriptManifest,
   type ScriptPermission,
   type ScriptStoreApi,
+  defineDeviceScript,
+  defineHeadlessScript,
   defineScript,
   getSdkDts,
   matchesNode,
@@ -18,8 +23,8 @@ import {
 import { describe, expect, it } from "vitest";
 
 describe("@pilot/script-sdk", () => {
-  it("validates and returns script definitions via defineScript", () => {
-    interface Params {
+  it("validates and returns script definitions via defineScript, defineHeadlessScript, and defineDeviceScript", () => {
+    interface Params extends Record<string, unknown> {
       targetText: string;
       retries: number;
     }
@@ -37,21 +42,71 @@ describe("@pilot/script-sdk", () => {
       },
     });
 
+    const headlessDef = defineHeadlessScript<Params, string>({
+      meta: {
+        id: "headless-script",
+        platforms: ["headless"],
+        permissions: ["http.outbound"],
+      },
+      async run(ctx: HeadlessScriptContext<Params>) {
+        ctx.log.info("headless target", {
+          targetKind: ctx.run.targetKind,
+          targetId: ctx.run.targetId,
+        });
+        return ctx.params.targetText;
+      },
+    });
+
+    const deviceDef = defineDeviceScript<Params, string>({
+      meta: {
+        id: "device-script",
+        platforms: ["android"],
+        permissions: ["device.read"],
+      },
+      async run(ctx: DeviceScriptContext<Params>) {
+        const size = await ctx.device.size();
+        return `${size.width}x${size.height}`;
+      },
+    });
+
+    const narrowedHeadless = defineScript({
+      meta: {
+        id: "narrowed-headless",
+        platforms: ["headless"] as const,
+      },
+      async run(ctx) {
+        return ctx.run.targetKind;
+      },
+    });
+
     expect(def.meta?.id).toBe("sample-script");
+    expect(headlessDef.meta?.id).toBe("headless-script");
+    expect(deviceDef.meta?.id).toBe("device-script");
+    expect(narrowedHeadless.meta?.id).toBe("narrowed-headless");
     expect(typeof def.run).toBe("function");
   });
 
-  it("throws TypeError when defineScript is missing run()", () => {
+  it("throws TypeError when definition helpers are missing run()", () => {
     expect(() => defineScript({} as ScriptDefinition)).toThrow(TypeError);
     expect(() => defineScript(null as unknown as ScriptDefinition)).toThrow(TypeError);
+    expect(() => defineHeadlessScript({} as never)).toThrow(TypeError);
+    expect(() => defineDeviceScript({} as never)).toThrow(TypeError);
   });
 
-  it("exposes SDK_DTS containing all public interfaces and defineScript", () => {
+  it("exposes SDK_DTS containing all public interfaces and helpers", () => {
     const requiredTokens = [
       'declare module "@pilot/script-sdk"',
       "defineScript",
+      "defineHeadlessScript",
+      "defineDeviceScript",
       "ScriptDefinition",
+      "HeadlessScriptDefinition",
+      "DeviceScriptDefinition",
+      "BaseScriptContext",
+      "HeadlessScriptContext",
+      "DeviceScriptContext",
       "ScriptContext",
+      "ScriptTargetKind",
       "DeviceApi",
       "ScreenApi",
       "ScriptStoreApi",
@@ -137,7 +192,15 @@ describe("@pilot/script-sdk", () => {
     expect(manifest.id).toBe("demo");
 
     // Compile-time structural type assertions
-    type _Checks = [DeviceApi, ScreenApi, ScriptStoreApi, NotifyApi];
+    type _Checks = [
+      DeviceApi,
+      ScreenApi,
+      ScriptStoreApi,
+      NotifyApi,
+      BaseScriptContext,
+      HeadlessScriptContext,
+      DeviceScriptContext,
+    ];
     const _ok: _Checks | undefined = undefined;
     expect(_ok).toBeUndefined();
   });

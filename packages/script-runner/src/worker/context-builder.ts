@@ -313,7 +313,8 @@ export function createScriptContext(
     ...(runInfo?.entryId !== undefined ? { entryId: runInfo.entryId } : {}),
     dryRun: Boolean(runInfo?.dryRun),
     startedAt: runInfo?.startedAt ?? Date.now(),
-    ...(runInfo?.targetType !== undefined ? { targetType: runInfo.targetType } : {}),
+    targetKind: runInfo?.targetKind ?? "device",
+    targetId: runInfo?.targetId ?? "",
   });
 
   return {

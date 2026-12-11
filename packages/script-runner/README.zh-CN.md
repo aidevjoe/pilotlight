@@ -33,7 +33,7 @@ Pilotlight 用户脚本的安全打包、安装、能力门禁与 L2/L3 沙箱�
 
 3. **能力门禁（`CapabilityGateway`）与无设备执行**：
    - 每次 IPC 调用均对照 `manifest.permissions` 校验（`device.*`、`ocr.read`、`kv.rw`、`env.read`、`env.status`、`notify.send`、`http.outbound`），禁用未受控的 `globalThis.fetch`，并在 Worker 本地免权限提供 `ctx.crypto`。
-   - 支持 **无设备（Headless）** 模式（`targetType: "headless"`）：无需绑定 `DeviceHandle`，若脚本调用 `ctx.device.*` 或 `ctx.screen.*` 会立即抛出 `UNSUPPORTED_IN_HEADLESS`，同时完整提供 `ctx.http`（含内存 `CookieJar` 会话、重试、DNS 固定与 SSRF 防护）、`ctx.env`（自动日志/元数据脱敏）、`ctx.store` 与 `ctx.notify`。
+   - 支持 **无设备（Headless）** 模式（`targetKind: "headless"`）：无需绑定 `DeviceHandle`，若脚本调用 `ctx.device.*` 或 `ctx.screen.*` 会立即抛出 `UNSUPPORTED_IN_HEADLESS`，同时完整提供 `ctx.http`（含内存 `CookieJar` 会话、重试、DNS 固定与 SSRF 防护）、`ctx.env`（自动日志/元数据脱敏）、`ctx.store` 与 `ctx.notify`。
    - 执行速率限制与 `AbortSignal` 检查。
    - 真机模式桥接至 `DeviceHandle`（测试内置 `FakeDeviceHandle`，服务端接入真实设备桥接）。
 

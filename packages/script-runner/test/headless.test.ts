@@ -41,7 +41,7 @@ describe("@pilot/script-runner headless mode", () => {
     expect(parsed.platforms).toEqual(["headless"]);
   });
 
-  it("runs a headless script using ctx.http, ctx.store, ctx.notify, ctx.log, and ctx.run.targetType", async () => {
+  it("runs a headless script using defineHeadlessScript and ctx.run.targetKind/targetId", async () => {
     const server = http.createServer((_req, res) => {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ ok: true, value: 42 }));
@@ -68,15 +68,18 @@ describe("@pilot/script-runner headless mode", () => {
           { name: "manifest.json", content: JSON.stringify(manifest) },
           {
             name: "index.ts",
-            content: `import { defineScript } from "@pilot/script-sdk";
-            export default defineScript({
+            content: `import { defineHeadlessScript } from "@pilot/script-sdk";
+            export default defineHeadlessScript({
               async run(ctx) {
                 const data = await ctx.http.getJson("http://127.0.0.1:${addr.port}/check");
                 await ctx.store.set("lastValue", data.value);
                 const saved = await ctx.store.get("lastValue");
                 await ctx.notify.send({ title: "Headless Done", body: "val=" + saved });
-                ctx.log.info("headless completed", { targetType: ctx.run.targetType });
-                return { saved, targetType: ctx.run.targetType };
+                ctx.log.info("headless completed", {
+                  targetKind: ctx.run.targetKind,
+                  targetId: ctx.run.targetId,
+                });
+                return { saved, targetKind: ctx.run.targetKind, targetId: ctx.run.targetId };
               },
             });`,
           },
@@ -101,13 +104,18 @@ describe("@pilot/script-runner headless mode", () => {
           runId: "run-hl-1",
           startedAt: Date.now(),
           dryRun: false,
-          targetType: "headless",
+          targetKind: "headless",
+          targetId: "headless:default",
         },
         gateway,
       });
 
       expect(result.ok).toBe(true);
-      expect(result.output).toEqual({ saved: 42, targetType: "headless" });
+      expect(result.output).toEqual({
+        saved: 42,
+        targetKind: "headless",
+        targetId: "headless:default",
+      });
       expect(notify.messages).toHaveLength(1);
       expect(notify.messages[0]?.title).toBe("Headless Done");
       expect(gateway.logs.some((l) => l.message === "headless completed")).toBe(true);
@@ -153,7 +161,8 @@ describe("@pilot/script-runner headless mode", () => {
         runId: "run-hl-2",
         startedAt: Date.now(),
         dryRun: false,
-        targetType: "headless",
+        targetKind: "headless",
+        targetId: "headless:default",
       },
       gateway,
     });
