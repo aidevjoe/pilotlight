@@ -15,19 +15,23 @@ This guide walks you through running Pilotlight locally, connecting Android and 
 
 ## 2. Install Dependencies & Fetch Runtime Assets
 
-Android device control and on-device OCR rely on three runtime binary assets (`u2.jar`, `scrcpy-server`, `android-agent.apk`). If you only run Headless (no-device) scripts, you can skip `npm run assets:fetch`. To keep the Git repository lightweight, binaries are not committed to source control and are downloaded with SHA-256 verification before first Android run:
+By default, `npm run setup` only installs dependencies and builds the project—**no Android binary assets are downloaded**, so Headless and iOS deployments work immediately without extra downloads. Native template-matching (`sharp`) is also optional and lazy-loaded only when visual matching APIs are invoked.
+
+Android device control and on-device OCR rely on three runtime binary assets (`u2.jar`, `scrcpy-server`, `android-agent.apk`), which are excluded from Git and fetched with SHA-256 verification on demand via `npm run setup:android` or `npm run assets:fetch`:
 
 ```bash
 # Clone the repository
 cd pilotlight
 
-# Install npm dependencies
-npm install
+# Option A: Default setup (Headless / iOS / fast start — no Android assets downloaded)
+npm run setup
+# Tip: For minimal headless-only source installs without optional native vision packages:
+# npm install --omit=optional && npm run build
 
-# Download and verify runtime binary assets (u2.jar / scrcpy-server / android-agent.apk)
-npm run assets:fetch
+# Option B: Full Android setup (install + fetch & verify u2.jar / scrcpy-server / android-agent.apk + build)
+npm run setup:android
 
-# Optional: verify asset integrity independently
+# Optional: verify Android asset integrity independently
 npm run verify:assets
 ```
 
@@ -36,11 +40,11 @@ npm run verify:assets
 ## 3. Build & Start the Server
 
 ```bash
-# Build all packages and the web console
-npm run build
-
 # Start the server (listens on localhost:8765 by default)
 npm run server
+
+# Or start in Headless-only mode (hides device/casting/vision UI and skips device polling)
+PILOT_MODE=headless npm run server
 ```
 
 To expose the console to phones or tablets on your LAN:

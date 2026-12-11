@@ -51,7 +51,7 @@
 - **版本管理与回滚**：自动保留最近安装的历史版本与安装时间，支持一键回滚到任意旧版本或清理历史版本。
 
 ### 屏幕理解、HTTP/加密 SDK 与运行监控
-- **控件树 + 离线 OCR + 视觉找图**：脚本可直接按文本、控件属性、模板图或端侧语义图标定位元素，无需写死分辨率坐标，换机型也能稳定运行。
+- **控件树 + 离线 OCR + 模板找图**：脚本可直接按文本、控件属性或模板图定位元素，无需写死分辨率坐标，换机型也能稳定运行。
 - **内置 HTTP 会话与本地密码学工具**：沙箱原生提供 `ctx.http`（`getJson`、`postJson`、`postForm`、`postMultipart`、带内存 `CookieJar` 与重试的 `createSession`）及免权限 `ctx.crypto`（MD5/SHA/HMAC/AES/RSA/UUID）。
 - **全链路运行记录与灵活通知**：实时查看每一步执行日志、决策依据与画面证据，支持通过 Webhook 等渠道推送告警、免打扰时段与通知冷却。
 
@@ -60,14 +60,22 @@
 ### Docker 一键运行（推荐）
 
 ```bash
+# 完整版镜像（Android / iOS 真机 + 无设备 Headless 脚本）
 docker run -d --name pilotlight --restart unless-stopped \
   -p 8765:8765 \
   -e TZ=Asia/Shanghai \
   -v pilotlight_data:/data/runtime \
   ghcr.io/aidevjoe/pilotlight:latest
+
+# 无头轻量镜像（剥离 adb、ONNX/sharp 与 Android 资产，默认内置 PILOT_MODE=headless）
+docker run -d --name pilotlight --restart unless-stopped \
+  -p 8765:8765 \
+  -e TZ=Asia/Shanghai \
+  -v pilotlight_data:/data/runtime \
+  ghcr.io/aidevjoe/pilotlight:headless
 ```
 
-> 请按需将 `-e TZ=Asia/Shanghai` 设为你的本地时区，以确保定时计划与静默时段按本地时间触发。**仅运行无设备（Headless）脚本时无需任何物理手机、USB 透传或 `--network host`**，直接启动容器即可使用。Linux 宿主机如需直连局域网无线 ADB / Swipt iOS 设备，将 `-p 8765:8765` 替换为 `--network host` 即可。若通过局域网其他设备访问后台，Android Scrcpy 实时投屏需在 HTTPS 安全上下文下启用 WebCodecs（直接用 `http://<局域网IP>:8765` 会自动降级为截图轮询），推荐使用 Tailscale Serve 或 Caddy 配置局域网 HTTPS，详见 [部署与安全运维指南](docs/deployment.zh-CN.md)。
+> 请按需将 `-e TZ=Asia/Shanghai` 设为你的本地时区，以确保定时计划与静默时段按本地时间触发。**仅运行无设备（Headless）脚本时无需任何物理手机、USB 透传或 `--network host`**，推荐直接使用 `:headless` 轻量镜像（或在完整镜像中设置 `-e PILOT_MODE=headless`），控制台会自动隐藏设备/投屏/识图入口并跳过设备资产告警。Linux 宿主机如需直连局域网无线 ADB / Swipt iOS 设备，将 `-p 8765:8765` 替换为 `--network host` 即可。若通过局域网其他设备访问后台，Android Scrcpy 实时投屏需在 HTTPS 安全上下文下启用 WebCodecs（直接用 `http://<局域网IP>:8765` 会自动降级为截图轮询），推荐使用 Tailscale Serve 或 Caddy 配置局域网 HTTPS，详见 [部署与安全运维指南](docs/deployment.zh-CN.md)。
 
 ### 本地源码运行
 
@@ -76,10 +84,12 @@ docker run -d --name pilotlight --restart unless-stopped \
 git clone https://github.com/aidevjoe/pilotlight.git
 cd pilotlight
 
-# 2. 一键安装依赖、拉取并校验运行时资产（u2.jar / scrcpy-server / android-agent.apk）并构建
+# 2. 一键安装依赖并构建（默认不拉取设备资产，Headless 与 iOS 开箱即用）
 npm run setup
+# 如需接入 Android 真机，请使用以下命令一并拉取并校验运行时资产（u2.jar / scrcpy-server / android-agent.apk）：
+# npm run setup:android
 
-# 3. 启动服务（默认监听 localhost:8765）
+# 3. 启动服务（默认监听 localhost:8765；纯无头部署可加 PILOT_MODE=headless）
 npm run server
 ```
 

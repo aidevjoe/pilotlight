@@ -36,7 +36,7 @@ flowchart LR
 
 ## 执行模式与跨模态恢复
 
-- **真机模式（`android` / `ios`）**：将 `CapabilityGateway` 桥接至 `DeviceGateway`，提供控件树、离线 OCR、模板/语义图标识别与拟人输入能力。
+- **真机模式（`android` / `ios`）**：将 `CapabilityGateway` 桥接至 `DeviceGateway`，提供控件树、离线 OCR、模板找图与拟人输入能力。
 - **无设备模式（`headless`）**：无需绑定物理手机，直接在同一个 L2 `--permission` 子进程中运行（`ctx.run.targetType === "headless"`）。脚本可使用 `ctx.http`、`ctx.env`、`ctx.crypto`、`ctx.store` 与 `ctx.notify`；调用 `ctx.device.*` 或 `ctx.screen.*` 会立即抛出 `UNSUPPORTED_IN_HEADLESS`。
 - **跨模态自动恢复**：当无设备定时计划或运行返回 `status: "blocked"`（例如 Cookie 过期或触发登录验证）时，控制面可自动调度已配置的真机恢复脚本（最多重试 3 次），刷新凭据后再重试当前无设备步骤。
 

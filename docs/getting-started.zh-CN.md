@@ -15,32 +15,36 @@
 
 ## 2. 安装依赖与拉取运行时资产
 
-Android 控机与端侧离线 OCR 依赖三份运行时二进制资产（`u2.jar`、`scrcpy-server`、`android-agent.apk`）。若仅运行无设备（Headless）脚本，可跳过 `npm run assets:fetch`。为保持 Git 仓库轻量，二进制文件不提交至源码仓库，首次连接 Android 前需自动下载并完成 SHA-256 校验：
+默认执行的 `npm run setup` 仅安装依赖并构建项目——**不会强制下载 Android 二进制资产**，无设备（Headless）与 iOS 部署可直接启动。端侧模板匹配依赖（`sharp`）亦已改为可选依赖并按需懒加载，仅在调用识图 API 时加载。
+
+Android 控机与端侧离线 OCR 依赖三份运行时二进制资产（`u2.jar`、`scrcpy-server`、`android-agent.apk`），未提交至 Git 仓库，接入 Android 时通过 `npm run setup:android` 或 `npm run assets:fetch` 按需下载并完成 SHA-256 校验：
 
 ```bash
 # 进入仓库目录
 cd pilotlight
 
-# 安装 npm 依赖
-npm install
+# 方式 A：默认安装与构建（Headless / iOS 推荐，不下载 Android 资产）
+npm run setup
+# 提示：纯无头源码部署也可跳过可选原生视觉依赖：
+# npm install --omit=optional && npm run build
 
-# 下载并校验运行时二进制资产（u2.jar / scrcpy-server / android-agent.apk）
-npm run assets:fetch
+# 方式 B：Android 完整初始化（安装依赖 + 拉取校验 u2.jar / scrcpy-server / android-agent.apk + 构建）
+npm run setup:android
 
-# 可选：单独校验资产完整性
+# 可选：单独校验 Android 资产完整性
 npm run verify:assets
 ```
 
 > 提示：在网络受限环境中，可设置 `PILOT_ASSETS_BASE_URL` 指定自定义镜像前缀，或在 `services/android-agent` 下本地编译 `android-agent.apk`（见 [OCR 文字识别配置指南](ocr-setup.zh-CN.md)）。
 
-## 3. 构建并启动服务
+## 3. 启动服务
 
 ```bash
-# 构建全部子包与 Web 控制台
-npm run build
-
 # 启动服务（默认监听 localhost:8765）
 npm run server
+
+# 或以纯无头模式启动（隐藏设备/投屏/识图菜单并跳过设备级轮询）
+PILOT_MODE=headless npm run server
 ```
 
 如需向局域网内的手机或平板开放控制台：

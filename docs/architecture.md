@@ -36,7 +36,7 @@ flowchart LR
 
 ## Execution Modes & Cross-Modal Recovery
 
-- **Device Mode (`android` / `ios`)**: Bridges `CapabilityGateway` to `DeviceGateway` for UI hierarchy, offline OCR, template/icon vision matching, and human-like input.
+- **Device Mode (`android` / `ios`)**: Bridges `CapabilityGateway` to `DeviceGateway` for UI hierarchy, offline OCR, template image matching, and human-like input.
 - **Headless Mode (`headless`)**: Runs inside the same L2 `--permission` subprocess without attaching a physical device (`ctx.run.targetType === "headless"`). Scripts use `ctx.http`, `ctx.env`, `ctx.crypto`, `ctx.store`, and `ctx.notify`; calling `ctx.device.*` or `ctx.screen.*` fails immediately with `UNSUPPORTED_IN_HEADLESS`.
 - **Cross-Modal Recovery**: When a headless schedule or run returns `status: "blocked"` (e.g., an expired cookie or login challenge), the control plane can automatically dispatch a configured physical-device recovery script (up to 3 attempts) and retry the headless step once credentials are refreshed.
 

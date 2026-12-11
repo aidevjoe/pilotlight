@@ -35,19 +35,38 @@ jobs:
           npm run test
 
   docker:
-    name: Build & Push GHCR Image
+    name: Build & Push GHCR Image (${{ matrix.variant }})
     runs-on: ubuntu-latest
     needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: full
+            fetch_assets: true
+            latest_flavor: auto
+            tags: |
+              type=semver,pattern={{version}}
+              type=semver,pattern={{major}}.{{minor}}
+          - variant: headless
+            fetch_assets: false
+            latest_flavor: "false"
+            tags: |
+              type=raw,value=headless
+              type=semver,pattern={{version}}-headless
+              type=semver,pattern={{major}}.{{minor}}-headless
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Setup Node.js 24
+        if: matrix.fetch_assets
         uses: actions/setup-node@v4
         with:
           node-version: 24
 
       - name: Fetch verified runtime device assets
+        if: matrix.fetch_assets
         run: node scripts/fetch-assets.mjs
 
       - name: Set up QEMU
@@ -69,10 +88,8 @@ jobs:
         with:
           images: ghcr.io/aidevjoe/pilotlight
           flavor: |
-            latest=auto
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            latest=${{ matrix.latest_flavor }}
+          tags: ${{ matrix.tags }}
 
       - name: Build and push multi-arch image
         uses: docker/build-push-action@v6
@@ -80,10 +97,12 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
+          build-args: |
+            PILOT_VARIANT=${{ matrix.variant }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.variant }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.variant }}
 
   github-release:
     name: Create GitHub Release

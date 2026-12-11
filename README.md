@@ -51,7 +51,7 @@ Whether you are automating daily multi-device workflows, running mobile UI regre
 - **Version History & Rollback**: Automatically retains recent installed versions with timestamps and SHA-256 hashes for one-click rollback or cleanup.
 
 ### Screen Recognition, HTTP/Crypto SDK & Monitoring
-- **UI Tree + Offline OCR + Icon Matching**: Locate elements by text, node attributes, template images, or local semantic icon labels instead of fragile hardcoded coordinates across different screen sizes.
+- **UI Tree + Offline OCR + Template Matching**: Locate elements by text, node attributes, or template images instead of fragile hardcoded coordinates across different screen sizes.
 - **Built-In HTTP Sessions & Local Crypto**: Use `ctx.http` (`getJson`, `postJson`, `postForm`, `postMultipart`, `createSession` with `CookieJar` & retries) and zero-permission `ctx.crypto` (MD5/SHA/HMAC/AES/RSA/UUID) natively inside the sandbox.
 - **Live Monitor & Flexible Notifications**: Watch step-by-step decision logs and screen evidence in real time, and push run summaries or failure alerts via webhooks and notification channels with quiet hours and cooldown throttling.
 
@@ -60,14 +60,22 @@ Whether you are automating daily multi-device workflows, running mobile UI regre
 ### Docker One-Liner (Recommended)
 
 ```bash
+# Full image (Android / iOS devices + Headless scripts)
 docker run -d --name pilotlight --restart unless-stopped \
   -p 8765:8765 \
   -e TZ=UTC \
   -v pilotlight_data:/data/runtime \
   ghcr.io/aidevjoe/pilotlight:latest
+
+# Lightweight Headless-only image (no adb, ONNX/sharp, or Android assets; sets PILOT_MODE=headless)
+docker run -d --name pilotlight --restart unless-stopped \
+  -p 8765:8765 \
+  -e TZ=UTC \
+  -v pilotlight_data:/data/runtime \
+  ghcr.io/aidevjoe/pilotlight:headless
 ```
 
-> Set `-e TZ=<your-timezone>` (e.g., `Asia/Shanghai` or `America/New_York`) so schedules and quiet hours match your local clock. **Running Headless-only scripts requires no physical phone, USB passthrough, or `--network host`**—just start the container and go. On Linux hosts connecting to LAN wireless ADB or Swipt iOS devices, replace `-p 8765:8765` with `--network host`. Note that accessing the console over plain `http://<LAN-IP>:8765` falls back from WebCodecs Scrcpy streaming to screenshot polling because browsers restrict `VideoDecoder` to secure contexts (`https://` or `localhost`); use Tailscale Serve or Caddy HTTPS for full LAN casting—see [Deployment & Security](docs/deployment.md).
+> Set `-e TZ=<your-timezone>` (e.g., `Asia/Shanghai` or `America/New_York`) so schedules and quiet hours match your local clock. **Running Headless-only scripts requires no physical phone, USB passthrough, or `--network host`**—use the `:headless` image (or set `-e PILOT_MODE=headless`) for a minimal footprint and a streamlined console without device/casting menus. On Linux hosts connecting to LAN wireless ADB or Swipt iOS devices, replace `-p 8765:8765` with `--network host`. Note that accessing the console over plain `http://<LAN-IP>:8765` falls back from WebCodecs Scrcpy streaming to screenshot polling because browsers restrict `VideoDecoder` to secure contexts (`https://` or `localhost`); use Tailscale Serve or Caddy HTTPS for full LAN casting—see [Deployment & Security](docs/deployment.md).
 
 ### Local Setup
 
@@ -76,10 +84,12 @@ docker run -d --name pilotlight --restart unless-stopped \
 git clone https://github.com/aidevjoe/pilotlight.git
 cd pilotlight
 
-# 2. Install dependencies, fetch verified runtime assets, and build in one step
+# 2. Install dependencies and build (fast default — ready for Headless & iOS immediately)
 npm run setup
+# Or, if connecting Android devices, also fetch & verify Android binary assets (u2.jar / scrcpy-server / android-agent.apk):
+# npm run setup:android
 
-# 3. Start the server (listens on localhost:8765 by default)
+# 3. Start the server (listens on localhost:8765 by default; add PILOT_MODE=headless for headless-only UI)
 npm run server
 ```
 

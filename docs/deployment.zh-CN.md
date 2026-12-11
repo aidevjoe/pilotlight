@@ -9,18 +9,22 @@
 ### 本地构建并运行
 
 ```bash
-# 1. 拉取并校验运行时二进制资产
+# 完整版镜像（Android / iOS + Headless）：先拉取 Android 资产再构建
 npm run assets:fetch
-
-# 2. 构建镜像并后台启动
 docker compose up -d --build
+
+# 纯无头轻量镜像（无需拉取 Android 资产，剥离 adb / sharp）：
+docker build --build-arg PILOT_VARIANT=headless -t pilotlight:headless .
 ```
 
 若构建环境访问 npm 官方源较慢，可传入 `NPM_REGISTRY` 构建参数（见 `docker-compose.yml` 注释）。
 
 ### 使用预构建镜像
 
-发布版本会自动推送多架构镜像至 GitHub Container Registry（见 `docker-compose.yml` 中的 `image` 注释）：
+每次发布会自动向 GitHub Container Registry 推送两套多架构（`linux/amd64`、`linux/arm64`）镜像变体：
+
+- `ghcr.io/aidevjoe/pilotlight:latest`（及 `:<version>`）— 完整版，内置 `adb`、Android 设备端资产与 `sharp` 模板匹配依赖（默认 `PILOT_MODE=full`）。
+- `ghcr.io/aidevjoe/pilotlight:headless`（及 `:<version>-headless`）— 无头轻量版，剥离 `adb`、设备资产与原生视觉依赖（默认内置 `PILOT_MODE=headless`）。
 
 ```bash
 docker compose pull
@@ -29,7 +33,7 @@ docker compose up -d
 
 ### 网络与设备连通性
 
-- **纯无设备（NAS / 服务器）部署**：若仅运行无设备（`"platforms": ["headless"]`）的 HTTP 接口、协议或巡检脚本，无需 USB 透传也无需 `network_mode: host`，直接使用常规 `-p 8765:8765` 端口映射即可。
+- **纯无设备（NAS / 服务器）部署**：若仅运行无设备（`"platforms": ["headless"]`）的 HTTP 接口、协议或巡检脚本，推荐使用 `:headless` 镜像（或在完整镜像中设置 `PILOT_MODE=headless`）。无需 USB 透传也无需 `network_mode: host`，直接使用常规 `-p 8765:8765` 端口映射即可。
 - **局域网访问控制台**：`docker run -p 8765:8765` 会绑定宿主机所有网卡，局域网设备可通过 `http://<host-ip>:8765` 访问。`docker-compose.yml` 默认绑定 `127.0.0.1:8765:8765`（仅本机）；如需局域网访问，请改为 `8765:8765` 或 `network_mode: host`。
 - **局域网 Android / iOS 设备**：在 Linux 宿主机上建议启用 `network_mode: host`（或转发 `ADB_SERVER_SOCKET` 复用宿主机 ADB 服务），以便容器直接发现无线 ADB 与 Swipt iOS 设备。
 - **挂载运行时资产**：可将宿主机已校验的 `./assets` 目录以只读方式挂载至容器内 `/app/assets`（仅 Android 控机与端侧 OCR 需要）。
@@ -40,6 +44,7 @@ docker compose up -d
 
 | 变量名 | 默认值 | 说明 |
 | --- | --- | --- |
+| `PILOT_MODE` | `full`（`:headless` 镜像中为 `headless`） | 运行模式：`full`（真机 + 无设备）或 `headless`（隐藏设备/投屏/识图界面、跳过 Scrcpy 与设备级调度巡检、将 Android 资产视为按需项） |
 | `PILOT_HOST` | 回环地址（Docker 中为 `0.0.0.0`） | 服务绑定地址 |
 | `PILOT_PORT` | `8765` | 服务监听端口 |
 | `PILOT_RUNTIME_DIR` | `.runtime`（Docker 中为 `/data/runtime`） | SQLite 数据库、已安装脚本与运行日志的持久化目录 |
@@ -50,12 +55,11 @@ docker compose up -d
 | `PILOT_AUTH_DISABLED` | `false` | 设为 `true` 完全关闭鉴权（**严禁在公网或不可信网络启用**） |
 | `PILOT_TRUST_PROXY` | `false` | 仅在运行于可信反向代理之后时设为 `true`，使登录限流读取转发的客户端真实 IP |
 | `PILOT_PUBLIC_URL` | 空 | 对外访问根地址（如 `https://pilot.example.com`），用于生成通知与 Webhook 链接 |
-| `PILOT_ASSETS_DIR` | `./assets` | 运行时二进制资产与视觉模型所在目录 |
+| `PILOT_ASSETS_DIR` | `./assets` | 运行时二进制资产所在目录 |
 | `PILOT_ASSETS_BASE_URL` | GitHub Release 默认源 | `npm run assets:fetch` 使用的自定义镜像前缀 |
 | `PILOT_ASSETS_REPO` | `aidevjoe/pilotlight` | 未设置 `PILOT_ASSETS_BASE_URL` 时，`npm run assets:fetch` 使用的 GitHub `owner/repo` |
 | `PILOT_ASSETS_TAG` | `assets-v1` | 未设置 `PILOT_ASSETS_BASE_URL` 时，`npm run assets:fetch` 使用的 GitHub Release 标签 |
 | `PILOT_ADB_PATH` | `adb` | 当 `adb` 不在 `PATH` 中时的自定义二进制路径 |
-| `PILOT_ONNX_THREADS` | `4`（`docker-compose.yml` 中） | 本地 ONNX 视觉 OCR 推理的 CPU 线程上限 |
 | `PILOT_DEPLOY_MODE` | 自动检测 | 设为 `docker` 可让「关于」页面显示 Docker 升级命令而非源码升级命令 |
 | `PILOT_CONSOLE_URL` | `http://127.0.0.1:8765` | `scripts/logs.sh` 使用的控制面根地址 |
 | `PILOT_MARKET_ALLOW_PRIVATE_NETWORKS` | `false` | 设为 `1` 允许订阅内网/局域网脚本市场源（默认关闭以防 SSRF） |

@@ -1,12 +1,16 @@
 services:
   pilotlight:
-    # 使用预构建镜像（推荐）：取消下行注释并注释掉 `build: .`
+    # 使用预构建镜像（推荐）：取消下行注释并注释掉 `build:` 块
+    # - 完整版（Android / iOS + 无头脚本）：ghcr.io/aidevjoe/pilotlight:latest
+    # - 无头轻量版（仅定时/接口/爬虫脚本，剥离 adb、ONNX、sharp 与设备资产）：ghcr.io/aidevjoe/pilotlight:headless
     # image: ghcr.io/aidevjoe/pilotlight:latest
     build:
       context: .
       args:
         # 国内构建可改为 https://registry.npmmirror.com
         NPM_REGISTRY: https://registry.npmjs.org
+        # 设为 headless 可构建纯无头轻量镜像（不装 adb、不打包设备端资产与视觉依赖）
+        PILOT_VARIANT: full
     container_name: pilotlight
     restart: unless-stopped
     ports:
@@ -14,13 +18,14 @@ services:
     # Linux 宿主机如需直连局域网设备或 mDNS (.local) 设备，可改为 network_mode: host 并注释上方 ports
     # network_mode: host
     environment:
+      # 运行模式：full（默认，完整设备 + 无头脚本）| headless（隐藏设备/投屏/识图入口并跳过设备调度与资产告警）
+      # 注：使用 :headless 镜像时已默认内置 PILOT_MODE=headless
+      - PILOT_MODE=full
       - PILOT_HOST=0.0.0.0
       - PILOT_PORT=8765
       - PILOT_RUNTIME_DIR=/data/runtime
       # 容器时区（决定定时计划触发时间与静默时段），建议设为所在时区，例如 Asia/Shanghai 或 America/New_York
       - TZ=${TZ:-UTC}
-      # 限制端侧 ONNX 视觉推理 CPU 线程数，避免多机并发时占满宿主机 CPU
-      - PILOT_ONNX_THREADS=4
       # 容器默认要求首次打开控制台设置管理员账号密码；也可通过环境变量免交互初始化：
       - PILOT_REQUIRE_AUTH=true
       # - PILOT_ADMIN_USER=admin
@@ -30,9 +35,9 @@ services:
       # 如仅在受信任的纯内网环境运行且希望免登录，可显式关闭：
       # - PILOT_AUTH_DISABLED=true
     volumes:
-      # 持久化 SQLite 数据库、已安装脚本包以及端侧 ONNX 视觉模型（/data/runtime/models）
+      # 持久化 SQLite 数据库与已安装脚本包
       - ./.runtime:/data/runtime
       # 如需在容器外单独更新设备端二进制资产（u2.jar / scrcpy-server / android-agent.apk），可取消下行注释：
       # - ./assets:/app/assets:ro
-    # 生产环境建议按需限制容器内存上限（开启 ONNX 模型推理建议 >= 1g）
+    # 生产环境建议按需限制容器内存上限（纯 headless 可低至 256m–512m）
     # mem_limit: 1536m

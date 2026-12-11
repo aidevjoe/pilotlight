@@ -17,7 +17,7 @@
   ```
   (Runs `build`, `typecheck`, `lint`, `check:sync`, backend tests, and `@pilot/web` tests.)
 - Fix formatting warnings with `npm run format` and re-run verification.
-- On a fresh clone or after dependency changes, run `npm run setup` (`npm install && npm run assets:fetch && npm run build`).
+- On a fresh clone or after dependency changes, run `npm run setup` (`npm install && npm run build`), or `npm run setup:android` (`npm install && npm run assets:fetch && npm run build`) when working with physical Android devices.
 - Use Conventional Commits (`feat:`, `fix:`, `refactor:`, `docs:`, `chore:`). Commit locally only by default — **never run `git push` unless explicitly requested by the user**.
 
 ## 3. Mandatory Sync Rules for Public-Facing Changes

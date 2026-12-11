@@ -9,18 +9,22 @@ This guide covers Docker Compose deployment on servers or NAS hosts, environment
 ### Build & Run Locally
 
 ```bash
-# 1. Fetch and verify runtime binary assets
+# Full image (Android / iOS + Headless): fetch Android assets first, then build
 npm run assets:fetch
-
-# 2. Build the image and start in detached mode
 docker compose up -d --build
+
+# Headless-only lightweight image (no Android assets, adb, or sharp needed):
+docker build --build-arg PILOT_VARIANT=headless -t pilotlight:headless .
 ```
 
 If npm registry access is slow in your build environment, pass the `NPM_REGISTRY` build arg (see comments in `docker-compose.yml`).
 
 ### Use Prebuilt Images
 
-Multi-arch images are published to GitHub Container Registry on release (see `image` comments in `docker-compose.yml`):
+Multi-arch (`linux/amd64`, `linux/arm64`) images are published to GitHub Container Registry in two variants on every release:
+
+- `ghcr.io/aidevjoe/pilotlight:latest` (and `:<version>`) — Full image with `adb`, Android device assets, and `sharp` template-matching dependencies (`PILOT_MODE=full`).
+- `ghcr.io/aidevjoe/pilotlight:headless` (and `:<version>-headless`) — Slim Headless-only image without `adb`, device assets, or native vision dependencies (`PILOT_MODE=headless` built in).
 
 ```bash
 docker compose pull
@@ -29,7 +33,7 @@ docker compose up -d
 
 ### Networking & Device Connectivity
 
-- **Headless-only (NAS / server) deployments**: If you only run Headless (`"platforms": ["headless"]`) HTTP, protocol, or monitoring scripts, neither USB passthrough nor `network_mode: host` is needed—standard `-p 8765:8765` port mapping is sufficient.
+- **Headless-only (NAS / server) deployments**: If you only run Headless (`"platforms": ["headless"]`) HTTP, protocol, or monitoring scripts, use the `:headless` image (or set `PILOT_MODE=headless`). Neither USB passthrough nor `network_mode: host` is needed—standard `-p 8765:8765` port mapping is sufficient.
 - **LAN console access**: `docker run -p 8765:8765` binds all host interfaces so LAN devices can reach `http://<host-ip>:8765`. `docker-compose.yml` defaults to `127.0.0.1:8765:8765` (localhost only); change to `8765:8765` or `network_mode: host` if LAN access is needed.
 - **LAN Android / iOS devices**: On Linux hosts, enable `network_mode: host` (or forward `ADB_SERVER_SOCKET` to share the host ADB server) so the container can discover wireless ADB and Swipt iOS devices directly.
 - **Mounting runtime assets**: You can mount a pre-verified host `./assets` directory read-only to `/app/assets` inside the container (only required for Android device control and OCR).
@@ -40,6 +44,7 @@ All runtime settings can be injected via environment variables (see `docker-comp
 
 | Variable | Default | Description |
 | --- | --- | --- |
+| `PILOT_MODE` | `full` (`headless` in `:headless` image) | Runtime mode: `full` (devices + headless) or `headless` (hides device/casting/vision UI, skips Scrcpy & device schedule/patrol polling, treats Android assets as optional) |
 | `PILOT_HOST` | Loopback (`0.0.0.0` in Docker) | Server bind address |
 | `PILOT_PORT` | `8765` | Server listen port |
 | `PILOT_RUNTIME_DIR` | `.runtime` (`/data/runtime` in Docker) | Persistence directory for SQLite DB, installed scripts, and run logs |
@@ -50,12 +55,11 @@ All runtime settings can be injected via environment variables (see `docker-comp
 | `PILOT_AUTH_DISABLED` | `false` | Set to `true` to completely disable authentication (**never enable on public or untrusted networks**) |
 | `PILOT_TRUST_PROXY` | `false` | Set to `true` only when running behind a reverse proxy so login rate limiting reads forwarded client IPs |
 | `PILOT_PUBLIC_URL` | Empty | External base URL (e.g., `https://pilot.example.com`) used when building notification or webhook links |
-| `PILOT_ASSETS_DIR` | `./assets` | Directory containing runtime binary assets and vision models |
+| `PILOT_ASSETS_DIR` | `./assets` | Directory containing runtime binary assets |
 | `PILOT_ASSETS_BASE_URL` | GitHub Release default | Custom mirror prefix for `npm run assets:fetch` |
 | `PILOT_ASSETS_REPO` | `aidevjoe/pilotlight` | GitHub `owner/repo` used by `npm run assets:fetch` when `PILOT_ASSETS_BASE_URL` is unset |
 | `PILOT_ASSETS_TAG` | `assets-v1` | GitHub Release tag used by `npm run assets:fetch` when `PILOT_ASSETS_BASE_URL` is unset |
 | `PILOT_ADB_PATH` | `adb` | Custom path to the `adb` binary if not on `PATH` |
-| `PILOT_ONNX_THREADS` | `4` (in `docker-compose.yml`) | CPU thread cap for local ONNX vision OCR inference |
 | `PILOT_DEPLOY_MODE` | Auto-detected | Set to `docker` so the About page displays Docker upgrade commands instead of source commands |
 | `PILOT_CONSOLE_URL` | `http://127.0.0.1:8765` | Control plane base URL used by `scripts/logs.sh` |
 | `PILOT_MARKET_ALLOW_PRIVATE_NETWORKS` | `false` | Set to `1` to allow script market sources on private/LAN networks (disabled by default for SSRF protection) |
