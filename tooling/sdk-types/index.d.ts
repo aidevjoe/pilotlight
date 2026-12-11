@@ -32,7 +32,7 @@ export interface ScriptParamsSchema {
 
 export type ScriptTriggerMode = "manual" | "queue" | "cooldown" | "hybrid";
 export type ScriptPlatform = "android" | "ios" | "headless";
-export type ScriptRunTargetType = "device" | "headless";
+export type ScriptTargetKind = "device" | "headless";
 
 export interface ScriptTaskKindOption {
   id: string;
@@ -462,7 +462,8 @@ export interface ScriptRunInfo {
   readonly entryId?: string;
   readonly dryRun: boolean;
   readonly startedAt: number;
-  readonly targetType?: ScriptRunTargetType;
+  readonly targetKind: ScriptTargetKind;
+  readonly targetId: string;
 }
 
 export interface HumanInterventionOptions {
@@ -494,6 +495,37 @@ export interface ScriptEnvApi {
   markStatus(id: string, status: ScriptEnvStatus, message?: string): Promise<void>;
 }
 
+export interface BaseScriptContext<
+  TParams extends Record<string, unknown> = Record<string, unknown>,
+> {
+  sleep(ms: number): Promise<void>;
+  sleepRandom(minMs: number, maxMs: number): Promise<void>;
+  readonly signal: AbortSignal;
+  readonly run: ScriptRunInfo;
+  readonly log: ScriptLogApi;
+  readonly store: ScriptStoreApi;
+  readonly env: ScriptEnvApi;
+  readonly notify: NotifyApi;
+  readonly http: HttpApi;
+  readonly crypto: ScriptCryptoApi;
+  readonly params: Readonly<TParams>;
+}
+
+export interface HeadlessScriptContext<
+  TParams extends Record<string, unknown> = Record<string, unknown>,
+> extends BaseScriptContext<TParams> {}
+
+export interface DeviceScriptContext<
+  TParams extends Record<string, unknown> = Record<string, unknown>,
+> extends BaseScriptContext<TParams> {
+  readonly device: DeviceApi;
+  readonly screen: ScreenApi;
+  waitForHuman(
+    message: string,
+    options?: HumanInterventionOptions,
+  ): Promise<HumanInterventionResult>;
+}
+
 export interface ScriptContext<TParams extends Record<string, unknown> = Record<string, unknown>> {
   readonly device: DeviceApi;
   readonly screen: ScreenApi;
@@ -514,6 +546,24 @@ export interface ScriptContext<TParams extends Record<string, unknown> = Record<
   readonly params: Readonly<TParams>;
 }
 
+export interface HeadlessScriptDefinition<
+  TParams extends Record<string, unknown> = Record<string, unknown>,
+  TResult = unknown,
+> {
+  meta?: Partial<Omit<ScriptManifest, "entry" | "platforms">> & {
+    platforms?: readonly ["headless"];
+  };
+  run(ctx: HeadlessScriptContext<TParams>): Promise<TResult> | TResult;
+}
+
+export interface DeviceScriptDefinition<
+  TParams extends Record<string, unknown> = Record<string, unknown>,
+  TResult = unknown,
+> {
+  meta?: Partial<Omit<ScriptManifest, "entry">>;
+  run(ctx: DeviceScriptContext<TParams>): Promise<TResult> | TResult;
+}
+
 export interface ScriptDefinition<
   TParams extends Record<string, unknown> = Record<string, unknown>,
   TResult = unknown,
@@ -522,6 +572,30 @@ export interface ScriptDefinition<
   run(ctx: ScriptContext<TParams>): Promise<TResult> | TResult;
 }
 
+export function defineHeadlessScript<
+  TParams extends Record<string, unknown> = Record<string, unknown>,
+  TResult = unknown,
+>(
+  definition: HeadlessScriptDefinition<TParams, TResult>,
+): HeadlessScriptDefinition<TParams, TResult>;
+
+export function defineDeviceScript<
+  TParams extends Record<string, unknown> = Record<string, unknown>,
+  TResult = unknown,
+>(
+  definition: DeviceScriptDefinition<TParams, TResult>,
+): DeviceScriptDefinition<TParams, TResult>;
+
+export function defineScript<
+  TParams extends Record<string, unknown> = Record<string, unknown>,
+  TResult = unknown,
+>(
+  definition: Omit<HeadlessScriptDefinition<TParams, TResult>, "meta"> & {
+    meta: Partial<Omit<ScriptManifest, "entry" | "platforms">> & {
+      platforms: readonly ["headless"];
+    };
+  },
+): HeadlessScriptDefinition<TParams, TResult>;
 export function defineScript<
   TParams extends Record<string, unknown> = Record<string, unknown>,
   TResult = unknown,

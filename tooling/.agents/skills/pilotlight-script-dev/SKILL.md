@@ -57,7 +57,7 @@ description: >-
 ### 第 4 步：遵循平台规范编写代码
 编码细节与常见坑位见 [`references/sdk-cheatsheet.md`](./references/sdk-cheatsheet.md) 与 [`references/patterns-and-pitfalls.md`](./references/patterns-and-pitfalls.md)，核心铁律：
 - **真机脚本以页面状态机驱动，不用固定延迟与绝对坐标**：优先使用 `ctx.screen.waitFor` / `find` 拿到 `node.center`，跨分辨率自适应点击。
-- **无设备脚本严禁调用 `ctx.device.*` / `ctx.screen.*`**：Headless 运行时调用会直接抛出 `UNSUPPORTED_IN_HEADLESS`；敏感凭据通过 `ctx.env.get/list` 读取（日志自动脱敏），失效时调用 `ctx.env.markStatus` 回写，并可在 `status: "blocked"` 返回 `recovery` 触发实体设备恢复。
+- **无设备脚本优先用 `defineHeadlessScript`（真机脚本可用 `defineDeviceScript`），严禁在无头模式调用 `ctx.device.*` / `ctx.screen.*`**：`defineHeadlessScript` 会在编译期移除设备/读屏 API；Headless 运行时调用会直接抛出 `UNSUPPORTED_IN_HEADLESS`；跨模式脚本可用 `defineScript` 并检查 `ctx.run.targetKind === "headless"`。敏感凭据通过 `ctx.env.get/list` 读取（日志自动脱敏），失效时调用 `ctx.env.markStatus` 回写，并可在 `status: "blocked"` 返回 `recovery` 触发实体设备恢复。
 - **所有循环必须设双保险**：每次迭代检查 `if (ctx.signal.aborted) return { status: "skipped", reason: "已取消" };` 并设置最大轮次/次数上限。
 - **有依据的动作必须留痕**：关键判定用 `ctx.log.decide(结论, 原因)`，关键动作/请求用 `ctx.log.act(动作, 原因, 元数据)`。
 - **冷却任务规范返回 `ScriptRunOutcome`**：返回 `nextRunAfterSec` 或 `nextRunAt` + `status` (`"waiting" | "claimed" | "blocked"`)。

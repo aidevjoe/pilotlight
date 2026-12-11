@@ -28,13 +28,6 @@ npm run new -- alice.api-monitor --headless --mode cooldown
 npm run new -- alice.myshop-suite --suite --platforms android,ios
 ```
 
-已有脚本仓库接入工具链：
-
-```bash
-npx @pilotlight-dev/script-toolchain adopt --check
-npx @pilotlight-dev/script-toolchain adopt --apply
-```
-
 ## CLI 命令一览
 
 | 命令 | 说明 |
@@ -50,7 +43,6 @@ npx @pilotlight-dev/script-toolchain adopt --apply
 | `pilot-scripts release` | 升级脚本 `manifest.json` 版本号、校验打包并打标签发布（支持 `--check`、`--push`） |
 | `pilot-scripts sync-sdk` | 从运行中的 Pilotlight 同步最新 `@pilot/script-sdk` 类型声明 |
 | `pilot-scripts skill:install` | 安装或刷新内置 AI Agent 开发 Skill（`.agents/skills/pilotlight-script-dev`） |
-| `pilot-scripts adopt` | 将已有脚本仓库迁移到 `@pilotlight-dev/script-toolchain` |
 | `pilot-scripts doctor` | 检查仓库目录结构与内置 SDK 类型声明 |
 
 ## 本地调试与校验

@@ -283,10 +283,10 @@ function checkEnvVarSync(issues) {
   }
 
   if (fs.existsSync(scriptsRepoRoot)) {
-    const toolingFiles = walkFiles(scriptsRepoRoot, (full, name) => {
-      if (full.includes(`${path.sep}baseline${path.sep}`)) return false;
-      return name.endsWith(".mjs") || name.endsWith(".ts");
-    });
+    const toolingFiles = walkFiles(
+      scriptsRepoRoot,
+      (_, name) => name.endsWith(".mjs") || name.endsWith(".ts"),
+    );
     const toolingEnvVars = new Set();
     for (const file of toolingFiles) {
       const content = readText(file);

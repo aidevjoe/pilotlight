@@ -52,6 +52,6 @@ await ctx.device.click(btn.center.x, btn.center.y);
 3. **淡入弹窗稳定性**：弹层常出现标题早于按钮几百毫秒，若刚检测到弹窗标题未找到按钮，先 `await ctx.sleep(400)` 重读一帧再点。
 
 ## 7. 无设备（Headless）协议脚本注意事项
-1. **不要触碰设备 API**：`platforms: ["headless"]` 脚本在无设备模式下运行，调用 `ctx.device.*` 或 `ctx.screen.*` 会直接抛出 `UNSUPPORTED_IN_HEADLESS`。若同一脚本同时兼容真机与无设备，可通过 `ctx.run.targetType === "headless"` 分支处理。
+1. **优先使用 `defineHeadlessScript` 且不要触碰设备 API**：`platforms: ["headless"]` 脚本推荐通过 `defineHeadlessScript` 定义（编译期即剔除 `ctx.device`、`ctx.screen`、`ctx.waitForHuman`）；在无设备模式下运行若调用设备/读屏 API 会直接抛出 `UNSUPPORTED_IN_HEADLESS`。若同一脚本同时兼容真机与无设备，可使用 `defineScript` 并通过 `ctx.run.targetKind === "headless"` 分支处理。
 2. **凭据读取与状态回写**：多账号 Cookie/Token 统一放环境变量中心，通过 `ctx.env.list("MY_TOKEN")` 读取（日志自动脱敏）；接口返回 `401/403` 时调用 `ctx.env.markStatus(entry.id, "expired", reason)` 标红，并可在 `status: "blocked"` 中返回 `recovery` 触发实体设备登录刷新脚本。
 3. **本地模拟提前校验**：运行 `npm run dev:run -- scripts/<dir> --headless --env '{"API_TOKEN":"demo"}'` 会在本地同步拦截 `ctx.device` / `ctx.screen` 误用，并用真实 Node `crypto` 执行 `ctx.crypto.*`。

@@ -2,7 +2,7 @@
 
 [English](SDK_GUIDE.md) | **简体中文**
 
-Pilotlight 脚本运行在隔离的 Node.js `--permission` 子进程沙箱中。所有设备操控、屏幕读取、KV 存储、结构化日志与消息通知均通过 `defineScript` 注入的 `ctx: ScriptContext` 完成。
+Pilotlight 脚本运行在隔离的 Node.js `--permission` 子进程沙箱中。所有设备操控、屏幕读取、HTTP 请求、环境变量凭据、加解密、KV 存储、结构化日志与消息通知均通过 `defineScript`（双模通用）、`defineDeviceScript`（真机专用）或 `defineHeadlessScript`（纯无头专用，编译期自动剔除 `device`、`screen` 与 `waitForHuman`）注入的类型化 `ctx` 完成。
 
 完整的 TypeScript 类型声明随本工具链包发布在 [`sdk-types/index.d.ts`](../sdk-types/index.d.ts)，并通过 `tsconfig.base.json` 自动映射。
 
@@ -89,7 +89,7 @@ return {
 ## 6. 取消信号、KV 存储、运行元数据与通知
 
 - **可取消休眠与中止信号**：使用 `await ctx.sleep(ms)` 或 `await ctx.sleepRandom(minMs, maxMs)`，并在长循环中检查 `if (ctx.signal.aborted) return { status: "skipped", reason: "已取消" };`。
-- **运行元数据**：`ctx.run` 暴露只读的 `{ runId, entryId?, dryRun, targetType?, startedAt }`，可通过 `ctx.run.targetType === "headless"` 区分无设备运行与真机运行。
+- **运行元数据**：`ctx.run` 暴露只读的 `{ runId, entryId?, dryRun, targetKind?, targetId?, startedAt }`，可通过 `ctx.run.targetKind === "headless"` 区分无设备运行与真机运行。
 - **脚本隔离 KV 存储（支持 TTL 与前缀列举）**：`await ctx.store.get(k)` / `set(k, v, { ttlSec? })` / `delete(k)` / `list(prefix?)`，按 `scriptId` 隔离。
 - **消息通知**：`await ctx.notify.send({ title, body, level: "warn" })`，按已配置的通知渠道与免打扰规则路由。
 
@@ -114,7 +114,7 @@ L2 沙箱内禁用全局 `fetch`。请在 `manifest.json` 的 `permissions` 中�
 const session = ctx.http.createSession({ baseUrl: "https://api.example.com" });
 const data = await session.postJson<{ ok: boolean }>(
   "/status",
-  { runId: ctx.run.runId, targetType: ctx.run.targetType },
+  { runId: ctx.run.runId, targetKind: ctx.run.targetKind, targetId: ctx.run.targetId },
   { timeoutMs: 8000, retries: 1 },
 );
 ctx.log.info("API response", data);
@@ -135,7 +135,7 @@ const res = await ctx.http.fetch("https://api.example.com/raw", {
 
 ## 8. 无设备（Headless）模式
 
-当脚本仅依赖 HTTP 协议、环境变量凭据、加解密、KV 存储或消息通知时，可在 `manifest.json` 中声明 `"platforms": ["headless"]`，无需绑定物理 Android/iOS 设备即可独立运行、定时调度或冷却巡检：
+当脚本仅依赖 HTTP 协议、环境变量凭据、加解密、KV 存储或消息通知时，可在 `manifest.json` 中声明 `"platforms": ["headless"]` 并使用 `defineHeadlessScript` 定义入口，无需绑定物理 Android/iOS 设备即可独立运行、定时调度或冷却巡检：
 
-- **禁止调用设备/屏幕 API**：在 Headless 运行中调用 `ctx.device.*` 或 `ctx.screen.*` 会立即抛出 `UNSUPPORTED_IN_HEADLESS` 错误；本地运行 `npm run dev:run -- scripts/<dir> --headless` 也会复现该拦截以便提前排查。
+- **编译期与运行期双层防护**：`defineHeadlessScript` 在 TypeScript 类型层即移除 `ctx.device`、`ctx.screen` 与 `ctx.waitForHuman`；在 Headless 运行中调用设备/屏幕 API 也会立即抛出 `UNSUPPORTED_IN_HEADLESS` 错误；本地运行 `npm run dev:run -- scripts/<dir> --headless` 同样会复现该拦截以便提前排查。
 - **跨模态实体设备恢复**：当无设备脚本因凭据失效返回 `status: "blocked"` 时，可在返回值中附加 `recovery: { scriptId, entryId?, deviceId?, retryAfterRecovery: true }`，引导平台自动调用真机登录刷新脚本并在恢复后重试。

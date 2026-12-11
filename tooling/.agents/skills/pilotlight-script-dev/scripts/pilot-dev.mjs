@@ -349,8 +349,8 @@ async function cmdPush(baseUrl, token, scriptDirArg, flags) {
   const runRes = await apiFetch(baseUrl, token, `/api/scripts/${encodeURIComponent(manifest.id)}/run`, {
     method: "POST",
     body: JSON.stringify({
-      targetType: isHeadless ? "headless" : "device",
-      ...(isHeadless ? {} : { deviceId }),
+      targetKind: isHeadless ? "headless" : "device",
+      targetId: isHeadless ? "headless:default" : deviceId,
       entryId,
       dryRun,
       params: parsedParams,
@@ -358,7 +358,7 @@ async function cmdPush(baseUrl, token, scriptDirArg, flags) {
   });
   const runId = runRes.json?.item?.runId;
   console.log(
-    `[run]  已下发${isHeadless ? "无设备" : ""}执行: runId=${runId} ${isHeadless ? "target=headless" : `device=${deviceId}`}${entryId ? ` entry=${entryId}` : ""}${dryRun ? " [dry-run]" : ""}`,
+    `[run]  已下发${isHeadless ? "无设备" : ""}执行: runId=${runId} ${isHeadless ? "target=headless:default" : `device=${deviceId}`}${entryId ? ` entry=${entryId}` : ""}${dryRun ? " [dry-run]" : ""}`,
   );
 
   if (flags.get("no-wait") || !runId) {
@@ -371,7 +371,7 @@ async function cmdPush(baseUrl, token, scriptDirArg, flags) {
   while (Date.now() < deadline) {
     const detail = await apiFetch(baseUrl, token, `/api/runs/${encodeURIComponent(runId)}`);
     finalRun = detail.json?.item;
-    if (finalRun && finalRun.status !== "running") {
+    if (finalRun && finalRun.status !== "running" && finalRun.status !== "queued") {
       break;
     }
     await new Promise((r) => setTimeout(r, 800));

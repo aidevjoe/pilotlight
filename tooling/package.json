@@ -16,10 +16,8 @@
     "template",
     "docs",
     ".agents/skills",
-    "baseline",
     "sdk-types",
     "tsconfig.base.json",
-    "tsconfig.legacy.json",
     "README.zh-CN.md"
   ],
   "scripts": {
@@ -31,7 +29,6 @@
     "dev:push": "node .agents/skills/pilotlight-script-dev/scripts/pilot-dev.mjs push",
     "build": "node tools/validate-manifests.mjs && node tools/build-market.mjs",
     "sync:sdk": "node tools/sync-sdk-types.mjs",
-    "adopt": "node tools/adopt-repo.mjs",
     "check": "npm run validate && npm run typecheck && npm run build"
   },
   "dependencies": {

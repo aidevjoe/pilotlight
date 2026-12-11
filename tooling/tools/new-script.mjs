@@ -102,10 +102,10 @@ if (isSuite) {
 
     fs.writeFileSync(
       path.join(targetDir, "src/common/index.ts"),
-      `import type { ScriptContext, ScriptEnvEntry } from "@pilot/script-sdk";
+      `import type { HeadlessScriptContext, ScriptEnvEntry } from "@pilot/script-sdk";
 
 export async function loadActiveCredentials(
-  ctx: ScriptContext,
+  ctx: HeadlessScriptContext,
   envName: string,
 ): Promise<ScriptEnvEntry[]> {
   const entries = await ctx.env.list(envName);
@@ -117,7 +117,7 @@ export async function loadActiveCredentials(
 
     fs.writeFileSync(
       path.join(targetDir, "src/entries/daily-checkin.ts"),
-      `import { defineScript } from "@pilot/script-sdk";
+      `import { defineHeadlessScript } from "@pilot/script-sdk";
 import { loadActiveCredentials } from "../common/index.js";
 
 interface CheckinParams extends Record<string, unknown> {
@@ -125,7 +125,7 @@ interface CheckinParams extends Record<string, unknown> {
   endpointUrl?: string;
 }
 
-export const dailyCheckin = defineScript<CheckinParams>({
+export const dailyCheckin = defineHeadlessScript<CheckinParams>({
   async run(ctx) {
     const envName = (ctx.params.envName || "API_TOKEN").trim();
     const endpoint = ctx.params.endpointUrl?.trim() ?? "";
@@ -133,7 +133,8 @@ export const dailyCheckin = defineScript<CheckinParams>({
 
     if (!endpoint) {
       ctx.log.decide("跳过外网请求", "未配置 endpointUrl，仅执行本地演练", {
-        targetType: ctx.run.targetType,
+        targetKind: ctx.run.targetKind,
+        targetId: ctx.run.targetId,
         credentialCount: credentials.length,
       });
       return {
@@ -317,7 +318,7 @@ export { dailyCheckin as default } from "./entries/daily-checkin.js";
 
     fs.writeFileSync(
       path.join(targetDir, "index.ts"),
-      `import { defineScript } from "@pilot/script-sdk";
+      `import { defineHeadlessScript } from "@pilot/script-sdk";
 
 interface ScriptParams extends Record<string, unknown> {
   envName?: string;
@@ -325,7 +326,7 @@ interface ScriptParams extends Record<string, unknown> {
   dryRun?: boolean;
 }
 
-export default defineScript<ScriptParams>({
+export default defineHeadlessScript<ScriptParams>({
   async run(ctx) {
     const envName = (ctx.params.envName || "API_TOKEN").trim();
     const endpoint = ctx.params.endpointUrl?.trim() ?? "";
@@ -333,7 +334,8 @@ export default defineScript<ScriptParams>({
     const requestId = ctx.crypto.randomUUID();
 
     ctx.log.info("无设备脚本启动", {
-      targetType: ctx.run.targetType,
+      targetKind: ctx.run.targetKind,
+      targetId: ctx.run.targetId,
       dryRun: ctx.run.dryRun,
       envName,
       credentialCount: credentials.length,

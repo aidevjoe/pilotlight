@@ -45,7 +45,6 @@ All commands are exposed via the `pilot-scripts` binary and wired into the gener
 | `pilot-scripts release` | Bump a script's `manifest.json` version, run checks/flat-build, and tag/push for GitHub Releases (`--check`, `--push`) |
 | `pilot-scripts sync-sdk` | Pull the latest `@pilot/script-sdk` type declarations from a running Pilotlight server |
 | `pilot-scripts skill:install` | Install or refresh the bundled AI Agent Skill (`.agents/skills/pilotlight-script-dev`) |
-| `pilot-scripts adopt` | Migrate an existing script repository onto `@pilotlight-dev/script-toolchain` |
 | `pilot-scripts doctor` | Verify repository structure and bundled SDK types |
 
 ## Local Development & Verification

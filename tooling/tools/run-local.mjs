@@ -68,7 +68,8 @@ const platform =
           ? "headless"
           : "android";
 const isHeadless = platform === "headless";
-const targetType = isHeadless ? "headless" : "device";
+const targetKind = isHeadless ? "headless" : "device";
+const targetId = isHeadless ? "headless:default" : `${platform}:mock-01`;
 const dryRunFlag = args.includes("--dry-run");
 
 function extractDefaultParams(schema) {
@@ -182,7 +183,10 @@ try {
             namespace: "pilot-sdk-shim",
           }));
           build.onLoad({ filter: /.*/, namespace: "pilot-sdk-shim" }, () => ({
-            contents: "export function defineScript(def) { return def; }\n",
+            contents:
+              "export function defineScript(def) { return def; }\n" +
+              "export function defineHeadlessScript(def) { return def; }\n" +
+              "export function defineDeviceScript(def) { return def; }\n",
             loader: "js",
           }));
         },
@@ -475,7 +479,8 @@ try {
       runId: `mock-run-${startedAt}`,
       entryId: matchedEntry?.id,
       dryRun,
-      targetType,
+      targetKind,
+      targetId,
       startedAt,
     },
     log: {
@@ -552,7 +557,7 @@ try {
   };
 
   console.log(
-    `\n=== 本地模拟运行: ${manifest.id} (export=${entryExport}, platform=${platform}, targetType=${targetType}${dryRun ? ", dryRun=true" : ""}) ===`,
+    `\n=== 本地模拟运行: ${manifest.id} (export=${entryExport}, platform=${platform}, targetKind=${targetKind}, targetId=${targetId}${dryRun ? ", dryRun=true" : ""}) ===`,
   );
   const result = await runFn(ctx);
   console.log("\n=== 返回结果 ===");

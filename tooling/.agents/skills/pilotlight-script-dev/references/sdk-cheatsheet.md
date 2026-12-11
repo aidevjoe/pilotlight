@@ -1,6 +1,6 @@
 # `@pilot/script-sdk` API 速查表
 
-所有脚本入口统一通过 `defineScript` 定义：
+所有脚本入口通过 `defineScript`、`defineHeadlessScript`（纯无头，编译期剔除 `device`/`screen`/`waitForHuman`）或 `defineDeviceScript` 定义：
 
 ```ts
 import { defineScript } from "@pilot/script-sdk";
@@ -24,7 +24,7 @@ export default defineScript<{ dryRun?: boolean }>({
 | `ctx.sleepRandom(minMs, maxMs)` | 在 `[minMs, maxMs]` 之间随机休眠，同样响应取消信号 | 无 |
 | `ctx.waitForHuman(msg, opts?)` | 暂停脚本并通知人工接管处理验证码/弹窗，点击继续后原地恢复 | 无 |
 | `ctx.signal` | `AbortSignal`，循环中应随时检测 `ctx.signal.aborted` | 无 |
-| `ctx.run` | 只读运行元信息：`{ runId, entryId?, dryRun, startedAt }` | 无 |
+| `ctx.run` | 只读运行元信息：`{ runId, entryId?, dryRun, targetKind?, targetId?, startedAt }` | 无 |
 | `ctx.log` | `debug` / `info` / `warn` / `error` / `act` / `decide` 结构化决策日志 | 无 |
 | `ctx.store` | 脚本隔离持久化 KV（`get` / `set(k, v, { ttlSec? })` / `delete` / `list(prefix?)`） | `kv.rw` |
 | `ctx.env` | 结构化环境变量与多账号凭据（`get` / `list` / `markStatus`，读后日志自动脱敏） | `env.read` / `env.status` |
@@ -68,7 +68,7 @@ export default defineScript<{ dryRun?: boolean }>({
 - `await ctx.store.list("task:")` — 按前缀列出所有未过期键值对象
 - `await ctx.env.get("API_KEY")` / `await ctx.env.list("MY_COOKIE")` — 读取同名多条已启用凭据（自动对后续日志脱敏）
 - `await ctx.env.markStatus(entry.id, "expired", "401 Unauthorized")` — 回写凭据失效状态并在控制台标红
-- `ctx.run` → `{ runId, entryId?, dryRun, targetType?, startedAt }`
+- `ctx.run` → `{ runId, entryId?, dryRun, targetKind?, targetId?, startedAt }`
 
 ### 决策日志 `ctx.log`
 - `ctx.log.decide(decision, reason, meta?)` → 记录状态判定及依据（`· 判定 <结论>｜因为<原因>`）

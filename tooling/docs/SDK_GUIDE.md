@@ -2,7 +2,7 @@
 
 **English** | [简体中文](SDK_GUIDE.zh-CN.md)
 
-Pilotlight scripts run inside an isolated Node.js `--permission` subprocess sandbox. All device control, screen reading, KV storage, structured logging, and notifications go through the `ctx: ScriptContext` injected by `defineScript`.
+Pilotlight scripts run inside an isolated Node.js `--permission` subprocess sandbox. All device control, screen reading, HTTP, env credentials, crypto, KV storage, structured logging, and notifications go through the typed `ctx` injected by `defineScript` (dual-mode), `defineDeviceScript` (device-only), or `defineHeadlessScript` (headless-only, omitting `device`, `screen`, and `waitForHuman` at compile time).
 
 Full TypeScript declarations ship inside this package at [`sdk-types/index.d.ts`](../sdk-types/index.d.ts) and are mapped automatically via `tsconfig.base.json`.
 
@@ -89,7 +89,7 @@ Status semantics:
 ## 6. Cancellation, KV Storage, Run Metadata & Notifications
 
 - **Cancellable sleep & abort signal**: Use `await ctx.sleep(ms)` or `await ctx.sleepRandom(minMs, maxMs)`, and check `if (ctx.signal.aborted) return { status: "skipped", reason: "Cancelled" };` in long loops.
-- **Run metadata**: `ctx.run` exposes read-only `{ runId, entryId?, dryRun, targetType?, startedAt }`. Check `ctx.run.targetType === "headless"` to distinguish no-device runs from device runs.
+- **Run metadata**: `ctx.run` exposes read-only `{ runId, entryId?, dryRun, targetKind?, targetId?, startedAt }`. Check `ctx.run.targetKind === "headless"` to distinguish no-device runs from device runs.
 - **Isolated KV store (with TTL & prefix listing)**: `await ctx.store.get(k)` / `set(k, v, { ttlSec? })` / `delete(k)` / `list(prefix?)`, scoped per `scriptId`.
 - **Notifications**: `await ctx.notify.send({ title, body, level: "warn" })`, routed through configured channels and quiet-hour rules.
 
@@ -114,7 +114,7 @@ Global `fetch` is disabled inside the L2 sandbox. Declare `"http.outbound"` in `
 const session = ctx.http.createSession({ baseUrl: "https://api.example.com" });
 const data = await session.postJson<{ ok: boolean }>(
   "/status",
-  { runId: ctx.run.runId, targetType: ctx.run.targetType },
+  { runId: ctx.run.runId, targetKind: ctx.run.targetKind, targetId: ctx.run.targetId },
   { timeoutMs: 8000, retries: 1 },
 );
 ctx.log.info("API response", data);
@@ -135,7 +135,7 @@ Guardrails:
 
 ## 8. Headless (No-Device) Mode
 
-When a script relies only on HTTP protocols, environment credentials, crypto, KV storage, or notifications, declare `"platforms": ["headless"]` in `manifest.json` to run, schedule, or patrol independently without binding any physical Android/iOS device:
+When a script relies only on HTTP protocols, environment credentials, crypto, KV storage, or notifications, declare `"platforms": ["headless"]` in `manifest.json` and define the entry with `defineHeadlessScript` to run, schedule, or patrol independently without binding any physical Android/iOS device:
 
-- **Device & screen APIs are unavailable**: Calling `ctx.device.*` or `ctx.screen.*` during a headless run throws `UNSUPPORTED_IN_HEADLESS`. Running `npm run dev:run -- scripts/<dir> --headless` enforces the same guard locally so accidental device calls are caught early.
+- **Compile-time & runtime device guards**: `defineHeadlessScript` removes `ctx.device`, `ctx.screen`, and `ctx.waitForHuman` from the TypeScript context type, and calling `ctx.device.*` or `ctx.screen.*` during a headless run throws `UNSUPPORTED_IN_HEADLESS`. Running `npm run dev:run -- scripts/<dir> --headless` enforces the same guard locally so accidental device calls are caught early.
 - **Cross-modal device recovery**: When a headless script returns `status: "blocked"` due to expired credentials, attach `recovery: { scriptId, entryId?, deviceId?, retryAfterRecovery: true }` so Pilotlight can trigger a physical-device login refresh script and retry automatically.

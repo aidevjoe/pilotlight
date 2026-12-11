@@ -78,7 +78,6 @@ const commands = {
   release: () => run("tools/release-script.mjs"),
   "sync-sdk": () => run("tools/sync-sdk-types.mjs"),
   "skill:install": installSkill,
-  adopt: () => run("tools/adopt-repo.mjs"),
   doctor,
 };
 
@@ -96,10 +95,11 @@ if (!command || command === "--help" || command === "-h" || !commands[command]) 
   release         升级脚本版本号、校验打包并打标签（支持 --check、--push）
   sync-sdk        从运行中的平台同步 SDK 类型声明
   skill:install   把脚本开发 Skill 安装到当前仓库
-  adopt           接入工具链包（默认只检查，--apply 才写）
   doctor          检查仓库结构
 `);
-  process.exit(command && !commands[command] ? 1 : 0);
+  process.exit(
+    command && command !== "--help" && command !== "-h" && !commands[command] ? 1 : 0,
+  );
 }
 
 try {

@@ -1,4 +1,4 @@
-import { defineScript } from "@pilot/script-sdk";
+import { defineHeadlessScript } from "@pilot/script-sdk";
 
 interface HeadlessMonitorParams extends Record<string, unknown> {
   envName?: string;
@@ -14,9 +14,9 @@ interface HeadlessMonitorParams extends Record<string, unknown> {
  * Best for: HTTP API check-ins, webhook/endpoint monitoring, and multi-account credential tasks
  * that run directly in the L2 sandbox without binding any physical Android/iOS device.
  *
- * Note: Calling ctx.device.* or ctx.screen.* in headless mode throws UNSUPPORTED_IN_HEADLESS.
+ * Uses defineHeadlessScript() so TypeScript omits device/screen/waitForHuman at compile time.
  */
-export default defineScript<HeadlessMonitorParams>({
+export default defineHeadlessScript<HeadlessMonitorParams>({
   async run(ctx) {
     const envName = (ctx.params.envName || "API_TOKEN").trim();
     const endpoint = ctx.params.endpointUrl?.trim() ?? "";
@@ -34,7 +34,8 @@ export default defineScript<HeadlessMonitorParams>({
       `Headless patrol #${nextCount} initialized`,
       `Loaded ${accounts.length} active credential(s) from env '${envName}'`,
       {
-        targetType: ctx.run.targetType,
+        targetKind: ctx.run.targetKind,
+        targetId: ctx.run.targetId,
         dryRun: isDryRun,
         nonce,
         signaturePrefix: signature.slice(0, 12),
