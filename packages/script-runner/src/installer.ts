@@ -46,11 +46,6 @@ export interface InstallZipOptions {
   activate?: boolean;
 }
 
-/** 旧布局在脚本根目录下额外嵌套的目录名。 */
-const LEGACY_SCRIPTS_DIR = "scripts";
-/** 布局迁移完成标记，避免重复搬运（也避免误搬后续名为 `scripts` 的脚本）。 */
-const LAYOUT_MARKER_FILE = ".layout-version";
-
 const VIRTUAL_SDK_SOURCE = `
 export const ALL_SCRIPT_PERMISSIONS = [
   "device.read",
@@ -58,6 +53,8 @@ export const ALL_SCRIPT_PERMISSIONS = [
   "device.shell",
   "ocr.read",
   "kv.rw",
+  "env.read",
+  "env.status",
   "notify.send",
   "http.outbound",
 ];
@@ -69,6 +66,13 @@ export function defineScript(definition) {
   return definition;
 }
 
+export function isPointInNormalizedRegion(point, screenSize, region) {
+  if (!screenSize || screenSize.width <= 0 || screenSize.height <= 0) return false;
+  const rx = point.x / screenSize.width;
+  const ry = point.y / screenSize.height;
+  return rx >= region[0] && rx <= region[2] && ry >= region[1] && ry <= region[3];
+}
+
 function matchPattern(value, pattern) {
   if (value === undefined) return false;
   if (typeof pattern === "string") return value === pattern;
@@ -76,7 +80,7 @@ function matchPattern(value, pattern) {
   return pattern.test(value);
 }
 
-export function matchesNode(node, matcher) {
+export function matchesNode(node, matcher, screenSize) {
   if (matcher.text !== undefined && !matchPattern(node.text, matcher.text)) return false;
   if (matcher.textContains !== undefined && !String(node.text ?? "").includes(matcher.textContains)) return false;
   if (matcher.resourceId !== undefined && node.resourceId !== matcher.resourceId) return false;
@@ -84,6 +88,9 @@ export function matchesNode(node, matcher) {
   if (matcher.contentDesc !== undefined && !matchPattern(node.contentDesc, matcher.contentDesc)) return false;
   if (matcher.source !== undefined && node.source !== matcher.source) return false;
   if (matcher.clickable !== undefined && node.clickable !== matcher.clickable) return false;
+  if (matcher.region !== undefined && screenSize) {
+    if (!isPointInNormalizedRegion(node.center, screenSize, matcher.region)) return false;
+  }
   return true;
 }
 `;
@@ -102,7 +109,8 @@ const VIRTUAL_SDK_PLUGIN: esbuild.Plugin = {
   },
 };
 
-const DIRECT_NETWORK_MODULE_RE = /^(?:node:)?(?:http|https|net|tls|dgram|http2|dns)$|^undici$/;
+const DIRECT_NETWORK_MODULE_RE =
+  /^(?:node:)?(?:http|https|net|tls|dgram|http2|dns(?:\/promises)?)$|^undici$/;
 const NETWORK_MODULE_NAMED_EXPORTS = [
   "Agent",
   "Client",
@@ -231,11 +239,7 @@ export class ScriptInstaller {
     this.maxTotalBytes = options.maxTotalBytes ?? DEFAULT_MAX_ZIP_BYTES;
   }
 
-  /**
-   * 脚本根目录即 `runtimeDir` 本身。
-   * 历史实现会再拼一层 `scripts`，导致 `<runtime>/scripts/scripts/<scriptId>` 双层嵌套，
-   * 备份/清理脚本容易找错目录；`migrateLegacyLayout()` 负责把旧布局搬平。
-   */
+  /** 脚本根目录即 `runtimeDir` 本身：`<runtimeDir>/<scriptId>/<version>`。 */
   private scriptsRoot(): string {
     return this.runtimeDir;
   }
@@ -278,44 +282,6 @@ export class ScriptInstaller {
       installDir,
       bundlePath: path.join(installDir, "bundle.mjs"),
     };
-  }
-
-  /**
-   * 把历史双层布局 `<runtimeDir>/scripts/<scriptId>` 搬平为 `<runtimeDir>/<scriptId>`。
-   * 幂等：完成后写入 `.layout-version` 标记，后续启动直接跳过。
-   */
-  migrateLegacyLayout(): { migrated: string[]; skipped: string[] } {
-    const marker = path.join(this.runtimeDir, LAYOUT_MARKER_FILE);
-    const migrated: string[] = [];
-    const skipped: string[] = [];
-    if (fs.existsSync(marker)) {
-      return { migrated, skipped };
-    }
-    const legacyRoot = path.join(this.runtimeDir, LEGACY_SCRIPTS_DIR);
-    if (fs.existsSync(legacyRoot) && fs.statSync(legacyRoot).isDirectory()) {
-      fs.mkdirSync(this.runtimeDir, { recursive: true });
-      for (const entry of fs.readdirSync(legacyRoot, { withFileTypes: true })) {
-        if (!entry.isDirectory()) {
-          skipped.push(entry.name);
-          continue;
-        }
-        const from = path.join(legacyRoot, entry.name);
-        const to = path.join(this.runtimeDir, entry.name);
-        if (fs.existsSync(to)) {
-          skipped.push(entry.name);
-          continue;
-        }
-        fs.renameSync(from, to);
-        migrated.push(entry.name);
-      }
-      // 仅在旧目录已清空时移除，避免遗留冲突项被误删
-      if (fs.readdirSync(legacyRoot).length === 0) {
-        fs.rmdirSync(legacyRoot);
-      }
-    }
-    fs.mkdirSync(this.runtimeDir, { recursive: true });
-    fs.writeFileSync(marker, JSON.stringify({ layout: 2, migratedAt: new Date().toISOString() }));
-    return { migrated, skipped };
   }
 
   async installZip(

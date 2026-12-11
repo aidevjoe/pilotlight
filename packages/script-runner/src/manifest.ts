@@ -16,7 +16,7 @@ const VALID_VERSION_RE = /^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/;
 const VALID_ENTRY_EXT_RE = /\.(?:ts|mts|js|mjs)$/i;
 const VALID_EXPORT_NAME_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const VALID_TRIGGER_MODES = new Set<ScriptTriggerMode>(["manual", "queue", "cooldown", "hybrid"]);
-const VALID_PLATFORMS = new Set<ScriptPlatform>(["android", "ios"]);
+const VALID_PLATFORMS = new Set<ScriptPlatform>(["android", "ios", "headless"]);
 const VALID_PARAM_TYPES = new Set(["string", "number", "integer", "boolean", "array", "object"]);
 const PERMISSION_SET = new Set<string>(ALL_SCRIPT_PERMISSIONS);
 
@@ -132,6 +132,18 @@ function validateParamProperty(name: string, raw: unknown): ScriptParamPropertyS
       throw new ManifestValidationError(`params.${name}.description must be string`, "params");
     }
     prop.description = raw.description;
+  }
+  if (raw.placeholder !== undefined) {
+    if (typeof raw.placeholder !== "string") {
+      throw new ManifestValidationError(`params.${name}.placeholder must be string`, "params");
+    }
+    if (raw.placeholder.length > 256) {
+      throw new ManifestValidationError(
+        `params.${name}.placeholder exceeds max length 256`,
+        "params",
+      );
+    }
+    prop.placeholder = raw.placeholder;
   }
   if (raw.default !== undefined) {
     prop.default = raw.default;
@@ -265,7 +277,10 @@ function validatePlatforms(raw: unknown, field: string): ScriptPlatform[] | unde
   const seen = new Set<ScriptPlatform>();
   for (const item of raw) {
     if (typeof item !== "string" || !VALID_PLATFORMS.has(item as ScriptPlatform)) {
-      throw new ManifestValidationError(`${field} items must be "android" or "ios"`, field);
+      throw new ManifestValidationError(
+        `${field} items must be "android", "ios", or "headless"`,
+        field,
+      );
     }
     seen.add(item as ScriptPlatform);
   }

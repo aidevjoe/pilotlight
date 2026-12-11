@@ -5,6 +5,7 @@ import type { MarketPackageEntry, PermissionAuditResult, PermissionRiskLevel } f
 export const SENSITIVE_PERMISSIONS: ReadonlySet<ScriptPermission> = new Set([
   "device.shell",
   "http.outbound",
+  "env.read",
 ]);
 
 export class MarketVerificationError extends Error {

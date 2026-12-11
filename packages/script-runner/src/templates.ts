@@ -9,7 +9,7 @@ export interface ScriptTemplate {
 
 const HELLO_DEVICE_MANIFEST: ScriptManifest = {
   id: "hello-device",
-  name: "设备与屏幕体检示例",
+  name: "Device & Screen Health Check",
   version: "1.0.0",
   entry: "index.ts",
   permissions: ["device.read"],
@@ -17,7 +17,7 @@ const HELLO_DEVICE_MANIFEST: ScriptManifest = {
   triggerMode: "manual",
   author: "Pilotlight",
   description:
-    "无需准备特定 App 或 OCR 服务，读取设备分辨率、前台应用并扫描当前页面控件树文本与坐标，适合首次联调与环境体检。",
+    "No specific app or OCR service required. Reads device resolution, foreground app, and UI tree text/coordinates — ideal for first-time setup and diagnostics.",
   timeoutMs: 15_000,
 };
 
@@ -37,8 +37,8 @@ export default defineScript({
       .map((n) => ({ text: n.text.trim(), center: n.center, source: n.source }));
 
     ctx.log.decide(
-      \`设备 \${info.name ?? info.deviceId} (\${info.platform}) 体检完成\`,
-      \`当前前台：\${currentApp || "未知"}，识别到 \${snapshot.nodes.length} 个节点\`,
+      \`Health check completed for \${info.name ?? info.deviceId} (\${info.platform})\`,
+      \`Foreground: \${currentApp || "unknown"}, detected \${snapshot.nodes.length} nodes\`,
       {
         size: { width: info.width, height: info.height },
         currentApp,
@@ -48,12 +48,12 @@ export default defineScript({
     );
 
     if (sampleNodes.length === 0) {
-      ctx.log.warn("当前屏幕未识别到可读文字节点（可能处于锁屏、纯图或加载页）");
+      ctx.log.warn("No readable text nodes detected on screen (may be locked, image-only, or loading)");
     }
 
     return {
       status: "done",
-      summary: \`\${info.platform} · \${currentApp || "当前页"} · 识别 \${snapshot.nodes.length} 节点\`,
+      summary: \`\${info.platform} · \${currentApp || "current screen"} · \${snapshot.nodes.length} nodes\`,
       data: { info, currentApp, nodeCount: snapshot.nodes.length, sampleNodes },
     };
   },
@@ -62,7 +62,7 @@ export default defineScript({
 
 const OCR_FIND_AND_TAP_MANIFEST: ScriptManifest = {
   id: "ocr-find-and-tap",
-  name: "清弹窗与 OCR 点击示例",
+  name: "Popup Dismissal & OCR Tap",
   version: "1.0.0",
   entry: "index.ts",
   permissions: ["device.read", "ocr.read", "device.input"],
@@ -73,29 +73,31 @@ const OCR_FIND_AND_TAP_MANIFEST: ScriptManifest = {
     properties: {
       packageName: {
         type: "string",
-        title: "目标应用包名（留空则在当前页执行）",
+        title: "Target App Package (leave empty to run on current screen)",
+        placeholder: "e.g. com.example.app",
         default: "",
       },
       targetText: {
         type: "string",
-        title: "目标按钮文字",
-        default: "立即签到",
+        title: "Target Button Text",
+        placeholder: "e.g. Check In",
+        default: "Check In",
       },
       dismissPopup: {
         type: "boolean",
-        title: "先尝试关闭常见弹窗",
+        title: "Dismiss Common Popups First",
         default: true,
       },
       timeoutMs: {
         type: "integer",
-        title: "等待超时(ms)",
+        title: "Wait Timeout (ms)",
         default: 3000,
         minimum: 100,
         maximum: 60000,
       },
       dryRun: {
         type: "boolean",
-        title: "演练模式（仅识别不点击）",
+        title: "Dry Run (detect only, do not tap)",
         default: false,
       },
     },
@@ -103,7 +105,7 @@ const OCR_FIND_AND_TAP_MANIFEST: ScriptManifest = {
   },
   author: "Pilotlight",
   description:
-    "演示可选启动指定 App、自动关闭常见开屏/提示弹窗、OCR 等待目标按钮并点击；若当前页无匹配目标将安全跳过。",
+    "Optionally launches a target app, dismisses common splash/dialog popups, waits for a target button via OCR and taps it; safely skips if not found.",
   timeoutMs: 30_000,
 };
 
@@ -117,7 +119,7 @@ interface Params extends Record<string, unknown> {
   dryRun?: boolean;
 }
 
-const POPUP_KEYWORDS = ["跳过", "关闭", "我知道了", "以后再说", "暂不"];
+const POPUP_KEYWORDS = ["Skip", "Close", "Got it", "Later", "Not now"];
 
 export default defineScript<Params>({
   async run(ctx) {
@@ -125,19 +127,21 @@ export default defineScript<Params>({
     const pkg = ctx.params.packageName?.trim();
 
     if (pkg) {
-      ctx.log.act(\`启动应用 \${pkg}\`, "已配置目标应用包名");
+      ctx.log.act(\`Launching app \${pkg}\`, "Target package name configured");
       try {
         await ctx.device.app.start(pkg);
         const ready = await ctx.device.app.waitFor(pkg, 5000);
         if (!ready) {
-          ctx.log.warn("未检测到目标应用进入前台，将在当前页面继续尝试识别", { packageName: pkg });
+          ctx.log.warn("Target app did not enter foreground; continuing on current screen", {
+            packageName: pkg,
+          });
         }
       } catch (err) {
-        ctx.log.warn("启动目标应用失败（可能未安装），跳过本次执行", {
+        ctx.log.warn("Failed to launch target app (may not be installed); skipping run", {
           packageName: pkg,
           error: err instanceof Error ? err.message : String(err),
         });
-        return { status: "skipped", reason: \`无法启动应用 \${pkg}\` };
+        return { status: "skipped", reason: \`Unable to launch app \${pkg}\` };
       }
     }
 
@@ -147,7 +151,7 @@ export default defineScript<Params>({
         POPUP_KEYWORDS.some((kw) => n.text.includes(kw)),
       );
       if (popupNode) {
-        ctx.log.act(\`关闭弹窗「\${popupNode.text}」\`, "命中常见弹窗按钮", popupNode.center);
+        ctx.log.act(\`Dismissing popup "\${popupNode.text}"\`, "Matched common popup button", popupNode.center);
         if (!isDryRun) {
           await ctx.device.click(popupNode.center.x, popupNode.center.y);
           await ctx.sleep(600);
@@ -161,16 +165,18 @@ export default defineScript<Params>({
     );
 
     if (!node) {
-      ctx.log.warn("当前页面未找到目标文字，已安全跳过", { targetText: ctx.params.targetText });
+      ctx.log.warn("Target text not found on current screen; safely skipped", {
+        targetText: ctx.params.targetText,
+      });
       return {
         status: "skipped",
-        reason: \`当前页面未出现「\${ctx.params.targetText}」\`,
+        reason: \`"\${ctx.params.targetText}" not found on current screen\`,
       };
     }
 
     ctx.log.act(
-      isDryRun ? \`[演练] 命中「\${node.text}」\` : \`点击「\${node.text}」\`,
-      "命中目标文本节点",
+      isDryRun ? \`[Dry Run] Matched "\${node.text}"\` : \`Tapping "\${node.text}"\`,
+      "Matched target text node",
       node.center,
     );
     if (!isDryRun) {
@@ -179,7 +185,7 @@ export default defineScript<Params>({
 
     return {
       status: "done",
-      summary: isDryRun ? \`演练命中「\${node.text}」\` : \`已点击「\${node.text}」\`,
+      summary: isDryRun ? \`Dry run matched "\${node.text}"\` : \`Tapped "\${node.text}"\`,
       data: { text: node.text, center: node.center, dryRun: isDryRun },
     };
   },
@@ -188,7 +194,7 @@ export default defineScript<Params>({
 
 const FEED_BROWSE_LOOP_MANIFEST: ScriptManifest = {
   id: "feed-browse-loop",
-  name: "信息流随机浏览示例",
+  name: "Randomized Feed Browsing",
   version: "1.0.0",
   entry: "index.ts",
   permissions: ["device.read", "ocr.read", "device.input"],
@@ -199,40 +205,41 @@ const FEED_BROWSE_LOOP_MANIFEST: ScriptManifest = {
     properties: {
       packageName: {
         type: "string",
-        title: "目标应用包名（留空则浏览当前页）",
+        title: "Target App Package (leave empty to browse current screen)",
+        placeholder: "e.g. com.example.app",
         default: "",
       },
       rounds: {
         type: "integer",
-        title: "滑动浏览轮数",
+        title: "Scroll Rounds",
         default: 5,
         minimum: 1,
         maximum: 50,
       },
       minStayMs: {
         type: "integer",
-        title: "每轮最短停留(ms)",
+        title: "Min Dwell Per Round (ms)",
         default: 1500,
         minimum: 100,
         maximum: 30000,
       },
       maxStayMs: {
         type: "integer",
-        title: "每轮最长停留(ms)",
+        title: "Max Dwell Per Round (ms)",
         default: 3500,
         minimum: 100,
         maximum: 60000,
       },
       dryRun: {
         type: "boolean",
-        title: "演练模式（不实际滑动）",
+        title: "Dry Run (skip actual swipes)",
         default: false,
       },
     },
   },
   author: "Pilotlight",
   description:
-    "适用于任意可滚动页面：演示带随机滑动幅度、随机拟人停顿、取消信号检查与中途弹窗关闭的循环浏览脚手架。",
+    "Works on any scrollable screen: demonstrates randomized swipe distances, human-like pauses, abort-signal checks, and mid-loop popup dismissal.",
   timeoutMs: 120_000,
 };
 
@@ -246,7 +253,7 @@ interface Params extends Record<string, unknown> {
   dryRun?: boolean;
 }
 
-const INTERRUPT_KEYWORDS = ["跳过", "我知道了", "继续观看", "暂不"];
+const INTERRUPT_KEYWORDS = ["Skip", "Got it", "Continue", "Not now"];
 
 export default defineScript<Params>({
   async run(ctx) {
@@ -257,16 +264,16 @@ export default defineScript<Params>({
     const pkg = ctx.params.packageName?.trim();
 
     if (pkg) {
-      ctx.log.act(\`启动应用 \${pkg}\`, "已配置目标应用包名");
+      ctx.log.act(\`Launching app \${pkg}\`, "Target package name configured");
       try {
         await ctx.device.app.start(pkg);
         await ctx.device.app.waitFor(pkg, 5000);
       } catch (err) {
-        ctx.log.warn("启动目标应用失败（可能未安装），跳过本次浏览", {
+        ctx.log.warn("Failed to launch target app (may not be installed); skipping browse loop", {
           packageName: pkg,
           error: err instanceof Error ? err.message : String(err),
         });
-        return { status: "skipped", reason: \`无法启动应用 \${pkg}\` };
+        return { status: "skipped", reason: \`Unable to launch app \${pkg}\` };
       }
     }
 
@@ -275,17 +282,17 @@ export default defineScript<Params>({
 
     for (let i = 1; i <= rounds; i += 1) {
       if (ctx.signal.aborted) {
-        ctx.log.info("收到停止信号，提前结束浏览", { completedRounds });
+        ctx.log.info("Abort signal received; stopping browse loop early", { completedRounds });
         break;
       }
 
-      // 每轮先检查是否被弹窗打断
+      // Check for interrupting popups before scrolling each round
       const snapshot = await ctx.screen.read({ source: "auto" });
       const popup = snapshot.nodes.find((n) =>
         INTERRUPT_KEYWORDS.some((kw) => n.text.includes(kw)),
       );
       if (popup) {
-        ctx.log.act(\`关闭中途弹窗「\${popup.text}」\`, \`第 \${i}/\${rounds} 轮\`, popup.center);
+        ctx.log.act(\`Dismissing mid-loop popup "\${popup.text}"\`, \`Round \${i}/\${rounds}\`, popup.center);
         if (!isDryRun) {
           await ctx.device.click(popup.center.x, popup.center.y);
           await ctx.sleep(400);
@@ -295,8 +302,8 @@ export default defineScript<Params>({
 
       const distance = Number((0.42 + Math.random() * 0.2).toFixed(2));
       ctx.log.act(
-        isDryRun ? \`[演练] 第 \${i}/\${rounds} 轮向下滚动\` : \`第 \${i}/\${rounds} 轮向下滚动\`,
-        \`随机幅度 \${distance}\`,
+        isDryRun ? \`[Dry Run] Scroll down (round \${i}/\${rounds})\` : \`Scrolling down (round \${i}/\${rounds})\`,
+        \`Random distance \${distance}\`,
       );
       if (!isDryRun) {
         await ctx.device.scroll("down", distance, "drag");
@@ -310,7 +317,7 @@ export default defineScript<Params>({
 
     return {
       status: "done",
-      summary: \`完成 \${completedRounds}/\${rounds} 轮浏览（清弹窗 \${dismissedPopups} 次）\`,
+      summary: \`Completed \${completedRounds}/\${rounds} rounds (dismissed \${dismissedPopups} popups)\`,
       data: { completedRounds, rounds, dismissedPopups, dryRun: isDryRun },
     };
   },
@@ -319,7 +326,7 @@ export default defineScript<Params>({
 
 const SCHEDULED_NOTIFY_CHECK_MANIFEST: ScriptManifest = {
   id: "scheduled-notify-check",
-  name: "定时巡检与去重告警示例",
+  name: "Scheduled Patrol & Deduplicated Alerts",
   version: "1.0.0",
   entry: "index.ts",
   permissions: ["device.read", "ocr.read", "kv.rw", "notify.send"],
@@ -330,19 +337,20 @@ const SCHEDULED_NOTIFY_CHECK_MANIFEST: ScriptManifest = {
     properties: {
       keyword: {
         type: "string",
-        title: "触发关键词",
-        default: "奖励",
+        title: "Trigger Keyword",
+        placeholder: "e.g. Reward",
+        default: "Reward",
       },
       cooldownSec: {
         type: "integer",
-        title: "下次巡检间隔(秒)",
+        title: "Next Patrol Interval (sec)",
         default: 900,
         minimum: 60,
         maximum: 86400,
       },
       notifyCooldownSec: {
         type: "integer",
-        title: "告警去重间隔(秒)",
+        title: "Alert Deduplication Window (sec)",
         default: 3600,
         minimum: 0,
         maximum: 86400,
@@ -352,7 +360,7 @@ const SCHEDULED_NOTIFY_CHECK_MANIFEST: ScriptManifest = {
   },
   author: "Pilotlight",
   description:
-    "在当前屏幕扫描关键词，通过隔离 KV 累计巡检次数并按时间窗口去重发送告警，未命中时返回 waiting 并进入冷却。",
+    "Scans the current screen for keywords, tracks run counts in isolated KV storage with time-window alert deduplication, and returns waiting cooldown on miss.",
   timeoutMs: 15_000,
 };
 
@@ -379,29 +387,278 @@ export default defineScript<Params>({
     if (matches.length > 0) {
       if (now - lastNotifiedAt >= notifyCooldownMs) {
         ctx.log.decide(
-          \`巡检命中「\${ctx.params.keyword}」(\${matches.length} 处)\`,
-          "超出告警去重窗口，发送通知",
+          \`Matched keyword "\${ctx.params.keyword}" (\${matches.length} hits)\`,
+          "Outside alert dedupe window; sending notification",
         );
         await ctx.notify.send({
-          title: "巡检关键词命中",
-          body: \`第 \${nextRuns} 次巡检命中「\${ctx.params.keyword}」(\${matches.length} 处)\`,
+          title: "Patrol Keyword Matched",
+          body: \`Patrol #\${nextRuns} matched "\${ctx.params.keyword}" (\${matches.length} hits)\`,
           level: "info",
         });
         await ctx.store.set("lastNotifiedAt", now);
         notified = true;
       } else {
-        ctx.log.info(\`命中「\${ctx.params.keyword}」，但仍在告警去重窗口内，跳过重复推送\`);
+        ctx.log.info(\`Matched "\${ctx.params.keyword}", but still within dedupe window; skipping duplicate alert\`);
       }
     } else {
-      ctx.log.info(\`第 \${nextRuns} 次巡检未命中「\${ctx.params.keyword}」，等待下次冷却\`);
+      ctx.log.info(\`Patrol #\${nextRuns} did not match "\${ctx.params.keyword}"; waiting for next cooldown\`);
     }
 
     const nextRunAfterSec = ctx.params.cooldownSec ?? 900;
     return {
       status: matches.length > 0 ? "claimed" : "waiting",
       nextRunAfterSec,
-      summary: \`第 \${nextRuns} 次巡检 · 命中 \${matches.length} 处\${notified ? " · 已通知" : ""}\`,
+      summary: \`Patrol #\${nextRuns} · \${matches.length} hits\${notified ? " · notified" : ""}\`,
       data: { runCount: nextRuns, matchedCount: matches.length, notified },
+    };
+  },
+});
+`;
+
+const HEADLESS_PROTOCOL_STARTER_MANIFEST: ScriptManifest = {
+  id: "headless-protocol-starter",
+  name: "Headless Protocol Starter",
+  version: "1.0.0",
+  entry: "index.ts",
+  permissions: ["env.read", "env.status", "http.outbound", "kv.rw", "notify.send"],
+  platforms: ["headless"],
+  triggerMode: "queue",
+  params: {
+    type: "object",
+    properties: {
+      envName: {
+        type: "string",
+        title: "Credential Env Var Name",
+        placeholder: "e.g. API_TOKEN",
+        default: "API_TOKEN",
+      },
+      endpointUrl: {
+        type: "string",
+        title: "Target Endpoint URL (leave empty for local signing dry run)",
+        placeholder: "https://api.example.com/v1/status",
+        default: "",
+      },
+      recoveryScriptId: {
+        type: "string",
+        title: "Device Recovery Script ID on Credential Expiry (optional)",
+        placeholder: "e.g. acme.refresh-cookie",
+        default: "",
+      },
+    },
+  },
+  author: "Pilotlight",
+  description:
+    "Runs without a physical device: demonstrates multi-account ctx.env reads and status updates, ctx.crypto signing, ctx.http.createSession requests, and blocked cross-modal device recovery hints.",
+  timeoutMs: 30_000,
+};
+
+const HEADLESS_PROTOCOL_STARTER_ENTRY = `import { defineScript } from "@pilot/script-sdk";
+
+interface Params extends Record<string, unknown> {
+  envName?: string;
+  endpointUrl?: string;
+  recoveryScriptId?: string;
+}
+
+export default defineScript<Params>({
+  async run(ctx) {
+    const envName = (ctx.params.envName || "API_TOKEN").trim();
+    const accounts = await ctx.env.list(envName);
+
+    const nonce = ctx.crypto.randomUUID();
+    const signature = ctx.crypto.hmac("sha256", "demo-signing-key", \`\${envName}:\${nonce}\`);
+    ctx.log.info(\`Starting headless protocol task (env \${envName}, \${accounts.length} active credentials)\`, {
+      targetType: ctx.run.targetType,
+      nonce,
+      signaturePrefix: signature.slice(0, 12),
+    });
+
+    const endpoint = ctx.params.endpointUrl?.trim();
+    if (!endpoint) {
+      return {
+        status: "done",
+        summary: \`Local signing dry run completed (\${accounts.length} credentials loaded)\`,
+        data: { envName, accountCount: accounts.length, nonce },
+      };
+    }
+
+    if (accounts.length === 0) {
+      return {
+        status: "skipped",
+        reason: \`No enabled entries found for env var \${envName}\`,
+      };
+    }
+
+    const session = ctx.http.createSession({
+      headers: { "X-Request-Id": nonce, "X-Signature": signature },
+    });
+    let expiredCount = 0;
+
+    for (const acc of accounts) {
+      const res = await session.fetch(endpoint, {
+        method: "GET",
+        headers: { Authorization: \`Bearer \${acc.value}\` },
+        retries: 1,
+      });
+      if (res.status === 401 || res.status === 403) {
+        expiredCount += 1;
+        await ctx.env.markStatus(acc.id, "expired", \`HTTP \${res.status} credential expired\`);
+      } else if (res.ok) {
+        await ctx.env.markStatus(acc.id, "active");
+      }
+    }
+
+    if (expiredCount > 0 && ctx.params.recoveryScriptId?.trim()) {
+      return {
+        status: "blocked",
+        message: \`\${expiredCount} credential(s) expired; triggering device recovery\`,
+        recovery: {
+          scriptId: ctx.params.recoveryScriptId.trim(),
+          retryAfterRecovery: true,
+        },
+      };
+    }
+
+    return {
+      status: "done",
+      summary: \`Processed \${accounts.length} credentials, \${expiredCount} expired\`,
+      data: { total: accounts.length, expiredCount },
+    };
+  },
+});
+`;
+
+const HEADLESS_HEALTH_MONITOR_MANIFEST: ScriptManifest = {
+  id: "headless-health-monitor",
+  name: "Headless Endpoint Health Monitor",
+  version: "1.0.0",
+  entry: "index.ts",
+  permissions: ["http.outbound", "kv.rw", "notify.send"],
+  platforms: ["headless"],
+  triggerMode: "cooldown",
+  params: {
+    type: "object",
+    properties: {
+      targetUrl: {
+        type: "string",
+        title: "Target URL to Monitor (leave empty for local dry run)",
+        placeholder: "https://api.example.com/health",
+        default: "",
+      },
+      expectText: {
+        type: "string",
+        title: "Expected Response Keyword (optional)",
+        placeholder: "e.g. ok",
+        default: "",
+      },
+      alertOnChange: {
+        type: "boolean",
+        title: "Alert on Response Digest Change",
+        default: true,
+      },
+      cooldownSec: {
+        type: "integer",
+        title: "Next Patrol Interval (sec)",
+        default: 600,
+        minimum: 60,
+        maximum: 86400,
+      },
+      notifyCooldownSec: {
+        type: "integer",
+        title: "Alert Deduplication Window (sec)",
+        default: 1800,
+        minimum: 0,
+        maximum: 86400,
+      },
+    },
+  },
+  author: "Pilotlight",
+  description:
+    "Device-free background patrol example: periodically probes HTTP endpoint availability or content digest changes with isolated KV alert deduplication and dynamic cooldown.",
+  timeoutMs: 20_000,
+};
+
+const HEADLESS_HEALTH_MONITOR_ENTRY = `import { defineScript } from "@pilot/script-sdk";
+
+interface Params extends Record<string, unknown> {
+  targetUrl?: string;
+  expectText?: string;
+  alertOnChange?: boolean;
+  cooldownSec?: number;
+  notifyCooldownSec?: number;
+}
+
+export default defineScript<Params>({
+  async run(ctx) {
+    const prevChecks = (await ctx.store.get<number>("checkCount")) ?? 0;
+    const checkCount = prevChecks + 1;
+    await ctx.store.set("checkCount", checkCount);
+
+    const nextRunAfterSec = Math.max(60, ctx.params.cooldownSec ?? 600);
+    const targetUrl = ctx.params.targetUrl?.trim();
+
+    if (!targetUrl) {
+      ctx.log.info(\`Headless patrol dry run #\${checkCount} (targetUrl not set; skipping HTTP probe)\`, {
+        targetType: ctx.run.targetType,
+      });
+      return {
+        status: "waiting",
+        nextRunAfterSec,
+        summary: \`Patrol dry run #\${checkCount} completed (no targetUrl configured)\`,
+        data: { checkCount, dryRun: true },
+      };
+    }
+
+    const res = await ctx.http.fetch(targetUrl, { method: "GET", timeoutMs: 10_000, retries: 1 });
+    const expectText = ctx.params.expectText?.trim();
+    const keywordMissing = Boolean(expectText && !res.text.includes(expectText));
+    const digest = ctx.crypto.sha256(res.text).slice(0, 16);
+    const prevDigest = await ctx.store.get<string>("lastDigest");
+    const changed = Boolean(ctx.params.alertOnChange && prevDigest && prevDigest !== digest);
+
+    await ctx.store.set("lastDigest", digest);
+
+    let alertReason = "";
+    if (!res.ok) {
+      alertReason = \`Endpoint returned unexpected status HTTP \${res.status}\`;
+    } else if (keywordMissing) {
+      alertReason = \`Expected keyword "\${expectText}" not found in response\`;
+    } else if (changed) {
+      alertReason = \`Response digest changed (\${prevDigest} -> \${digest})\`;
+    }
+
+    let notified = false;
+    if (alertReason) {
+      const now = Date.now();
+      const lastNotifiedAt = (await ctx.store.get<number>("lastNotifiedAt")) ?? 0;
+      const notifyCooldownMs = Math.max(0, (ctx.params.notifyCooldownSec ?? 1800) * 1000);
+
+      if (now - lastNotifiedAt >= notifyCooldownMs) {
+        ctx.log.decide(alertReason, "Outside alert dedupe window; sending notification", {
+          targetUrl,
+          status: res.status,
+        });
+        await ctx.notify.send({
+          title: "Headless Endpoint Health Alert",
+          body: \`\${targetUrl}\\n\${alertReason}\`,
+          level: !res.ok || keywordMissing ? "error" : "warning",
+        });
+        await ctx.store.set("lastNotifiedAt", now);
+        notified = true;
+      } else {
+        ctx.log.warn(\`\${alertReason} (within dedupe window; skipping duplicate alert)\`);
+      }
+    } else {
+      ctx.log.info(\`Probe #\${checkCount} healthy (HTTP \${res.status}, digest \${digest})\`);
+    }
+
+    return {
+      status: alertReason ? "claimed" : "waiting",
+      nextRunAfterSec,
+      summary: alertReason
+        ? \`\${alertReason}\${notified ? " · alerted" : ""}\`
+        : \`Healthy · HTTP \${res.status}\`,
+      data: { checkCount, httpStatus: res.status, digest, changed, notified },
     };
   },
 });
@@ -438,6 +695,22 @@ export const BUILTIN_TEMPLATES: readonly ScriptTemplate[] = [
     files: {
       "manifest.json": JSON.stringify(SCHEDULED_NOTIFY_CHECK_MANIFEST, null, 2),
       "index.ts": SCHEDULED_NOTIFY_CHECK_ENTRY,
+    },
+  },
+  {
+    id: HEADLESS_PROTOCOL_STARTER_MANIFEST.id,
+    manifest: HEADLESS_PROTOCOL_STARTER_MANIFEST,
+    files: {
+      "manifest.json": JSON.stringify(HEADLESS_PROTOCOL_STARTER_MANIFEST, null, 2),
+      "index.ts": HEADLESS_PROTOCOL_STARTER_ENTRY,
+    },
+  },
+  {
+    id: HEADLESS_HEALTH_MONITOR_MANIFEST.id,
+    manifest: HEADLESS_HEALTH_MONITOR_MANIFEST,
+    files: {
+      "manifest.json": JSON.stringify(HEADLESS_HEALTH_MONITOR_MANIFEST, null, 2),
+      "index.ts": HEADLESS_HEALTH_MONITOR_ENTRY,
     },
   },
 ];

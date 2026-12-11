@@ -18,11 +18,84 @@ export interface GuardedFetchPolicy {
   maxResponseBytes?: number;
   /** 最多跟随的重定向跳数，每一跳都会重新做地址校验（默认 5）。 */
   maxRedirects?: number;
+  /** 单次 HTTP 请求超时上限（毫秒，默认 60_000，平台硬上限 300_000）。 */
+  maxTimeoutMs?: number;
 }
 
 export const DEFAULT_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+export const DEFAULT_HTTP_TIMEOUT_MS = 30_000;
+export const MIN_HTTP_TIMEOUT_MS = 100;
+export const DEFAULT_MAX_HTTP_TIMEOUT_MS = 60_000;
+export const HARD_MAX_HTTP_TIMEOUT_MS = 300_000;
+
+export interface ResolvedHttpTimeout {
+  timeoutMs: number;
+  maxTimeoutMs: number;
+  requestedMs?: number;
+  clamped: boolean;
+}
+
+/** 解析并裁剪单次 HTTP 请求超时，统一收口默认超时、策略上限与平台硬上限。 */
+export function resolveHttpTimeoutMs(
+  requestedMs: unknown,
+  policy?: Pick<GuardedFetchPolicy, "maxTimeoutMs">,
+): ResolvedHttpTimeout {
+  const rawMax = policy?.maxTimeoutMs;
+  const maxTimeoutMs =
+    typeof rawMax === "number" && Number.isFinite(rawMax) && rawMax >= MIN_HTTP_TIMEOUT_MS
+      ? Math.min(HARD_MAX_HTTP_TIMEOUT_MS, Math.floor(rawMax))
+      : DEFAULT_MAX_HTTP_TIMEOUT_MS;
+
+  if (requestedMs === undefined || requestedMs === null) {
+    return {
+      timeoutMs: Math.min(DEFAULT_HTTP_TIMEOUT_MS, maxTimeoutMs),
+      maxTimeoutMs,
+      clamped: false,
+    };
+  }
+
+  const parsed = Number(requestedMs);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return {
+      timeoutMs: Math.min(DEFAULT_HTTP_TIMEOUT_MS, maxTimeoutMs),
+      maxTimeoutMs,
+      clamped: false,
+    };
+  }
+
+  const normalized = Math.floor(parsed);
+  const timeoutMs = Math.min(Math.max(normalized, MIN_HTTP_TIMEOUT_MS), maxTimeoutMs);
+  const clamped = normalized < MIN_HTTP_TIMEOUT_MS || normalized > maxTimeoutMs;
+  return {
+    timeoutMs,
+    maxTimeoutMs,
+    requestedMs: parsed,
+    clamped,
+  };
+}
 const DEFAULT_MAX_REDIRECTS = 5;
 const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
+const CROSS_ORIGIN_SENSITIVE_HEADERS = new Set(["authorization", "proxy-authorization", "cookie"]);
+
+function stripHeaders(
+  headers: Record<string, string> | undefined,
+  names: ReadonlySet<string>,
+): Record<string, string> | undefined {
+  if (!headers) return undefined;
+  const filtered = Object.fromEntries(
+    Object.entries(headers).filter(([key]) => !names.has(key.toLowerCase())),
+  );
+  return Object.keys(filtered).length > 0 ? filtered : undefined;
+}
+
+export interface HttpSetCookieHop {
+  url: string;
+  cookies: string[];
+}
+
+export interface GuardedHttpResponse extends HttpResponse {
+  setCookiesByHop?: HttpSetCookieHop[];
+}
 
 function normalizeHeaders(raw: http.IncomingHttpHeaders): Record<string, string> {
   const out: Record<string, string> = {};
@@ -126,6 +199,7 @@ function readWithCap(
 interface RawResult {
   status: number;
   headers: Record<string, string>;
+  setCookies: string[];
   body: Buffer;
   truncated: boolean;
 }
@@ -134,7 +208,7 @@ function requestOnce(
   url: URL,
   method: string,
   headers: Record<string, string> | undefined,
-  body: string | undefined,
+  body: string | Buffer | Uint8Array | undefined,
   signal: AbortSignal,
   resolved: ResolvedHost,
   maxBytes: number,
@@ -155,26 +229,45 @@ function requestOnce(
       (res) => {
         const status = res.statusCode ?? 0;
         const responseHeaders = normalizeHeaders(res.headers);
+        const rawSetCookie = res.headers["set-cookie"];
+        const setCookies = Array.isArray(rawSetCookie)
+          ? [...rawSetCookie]
+          : typeof rawSetCookie === "string"
+            ? [rawSetCookie]
+            : [];
         const encoding = (responseHeaders["content-encoding"] ?? "").trim().toLowerCase();
         const declaredLen = Number(responseHeaders["content-length"]);
         if (!encoding && Number.isFinite(declaredLen) && declaredLen > maxBytes) {
           res.destroy();
           req.destroy();
-          resolve({ status, headers: responseHeaders, body: Buffer.alloc(0), truncated: true });
+          resolve({
+            status,
+            headers: responseHeaders,
+            setCookies,
+            body: Buffer.alloc(0),
+            truncated: true,
+          });
           return;
         }
         const decoder = createDecoder(encoding);
         const source: Readable = decoder ? res.pipe(decoder) : res;
+        if (decoder) {
+          res.on("error", (err) => {
+            decoder.destroy(err);
+          });
+        }
 
         readWithCap(source, maxBytes)
           .then(({ body: buf, truncated }) => {
             if (truncated) {
+              decoder?.destroy();
               res.destroy();
               req.destroy();
             }
-            resolve({ status, headers: responseHeaders, body: buf, truncated });
+            resolve({ status, headers: responseHeaders, setCookies, body: buf, truncated });
           })
           .catch((err) => {
+            decoder?.destroy();
             res.destroy();
             reject(err);
           });
@@ -192,21 +285,43 @@ function requestOnce(
   });
 }
 
-/**
- * 带 SSRF 防护与响应体上限的出站请求。
- *
- * - 仅允许 http/https；
- * - 解析主机名后校验所有解析结果，拒绝回环/私网/链路本地/组播等网段；
- * - 连接固定到已校验的 IP，防止 DNS rebinding；
- * - 每一跳重定向都会重新校验目标地址；
- * - 响应体流式读取，超过上限立即中止连接。
- */
-export async function performGuardedFetch(
+function isRetryableStatus(status: number): boolean {
+  return status === 429 || (status >= 500 && status <= 599);
+}
+
+function isRetryableError(err: unknown): boolean {
+  if (err instanceof BlockedAddressError || err instanceof ResponseTooLargeError) {
+    return false;
+  }
+  if (err && typeof err === "object" && "name" in err && err.name === "AbortError") {
+    return false;
+  }
+  return true;
+}
+
+function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(signal.reason ?? new Error("Aborted"));
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new Error("Aborted"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function performGuardedFetchOnce(
   rawUrl: string,
-  options: HttpRequestOptions = {},
-  policy: GuardedFetchPolicy = {},
+  options: HttpRequestOptions,
+  policy: GuardedFetchPolicy,
   externalSignal?: AbortSignal,
-): Promise<HttpResponse> {
+): Promise<GuardedHttpResponse> {
   let current: URL;
   try {
     current = new URL(rawUrl);
@@ -216,15 +331,20 @@ export async function performGuardedFetch(
 
   const allowPrivateNetworks = policy.allowPrivateNetworks === true;
   const maxBytes = Math.max(1, Math.floor(policy.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES));
-  const maxRedirects = Math.max(0, Math.floor(policy.maxRedirects ?? DEFAULT_MAX_REDIRECTS));
+  const followRedirects = options.followRedirects !== false;
+  const maxRedirects = followRedirects
+    ? Math.max(0, Math.floor(policy.maxRedirects ?? DEFAULT_MAX_REDIRECTS))
+    : 0;
 
-  const timeoutMs = Math.min(Math.max(Number(options.timeoutMs ?? 10_000) || 10_000, 100), 30_000);
+  const { timeoutMs } = resolveHttpTimeoutMs(options.timeoutMs, policy);
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const signal = externalSignal ? AbortSignal.any([externalSignal, timeoutSignal]) : timeoutSignal;
 
   let method = (options.method ?? "GET").toUpperCase();
-  let body: string | undefined = options.body;
+  let body: string | Uint8Array | undefined = options.body;
   let headers = options.headers;
+  const collectedCookies: string[] = [];
+  const setCookiesByHop: HttpSetCookieHop[] = [];
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
     if (current.protocol !== "http:" && current.protocol !== "https:") {
@@ -233,6 +353,10 @@ export async function performGuardedFetch(
 
     const resolved = await resolveAndAssertAllowedHost(current.hostname, allowPrivateNetworks);
     const result = await requestOnce(current, method, headers, body, signal, resolved, maxBytes);
+    if (result.setCookies.length > 0) {
+      collectedCookies.push(...result.setCookies);
+      setCookiesByHop.push({ url: current.href, cookies: result.setCookies });
+    }
     if (result.truncated) {
       throw new ResponseTooLargeError(
         `Response body from ${current.origin}${current.pathname} exceeds maxResponseBytes (${maxBytes} bytes)`,
@@ -240,12 +364,24 @@ export async function performGuardedFetch(
     }
 
     const location = result.headers.location;
-    if (!REDIRECT_STATUS.has(result.status) || !location) {
+    if (!followRedirects || !REDIRECT_STATUS.has(result.status) || !location) {
+      const isBytes = options.responseType === "bytes";
       return {
         status: result.status,
         ok: result.status >= 200 && result.status < 300,
         headers: result.headers,
-        text: result.body.toString("utf8"),
+        text: isBytes ? "" : result.body.toString("utf8"),
+        ...(collectedCookies.length > 0 ? { setCookies: collectedCookies, setCookiesByHop } : {}),
+        ...(isBytes
+          ? {
+              bytes: new Uint8Array(
+                result.body.buffer,
+                result.body.byteOffset,
+                result.body.byteLength,
+              ),
+            }
+          : {}),
+        finalUrl: current.href,
       };
     }
 
@@ -259,6 +395,9 @@ export async function performGuardedFetch(
     } catch {
       throw new Error(`Invalid redirect location for ctx.http.fetch: ${location}`);
     }
+    if (next.origin !== current.origin) {
+      headers = stripHeaders(headers, CROSS_ORIGIN_SENSITIVE_HEADERS);
+    }
     // 与 fetch 语义对齐：303 以及 301/302 遇到非 GET/HEAD 时降级为 GET 并丢弃请求体
     if (
       result.status === 303 ||
@@ -266,16 +405,63 @@ export async function performGuardedFetch(
     ) {
       method = "GET";
       body = undefined;
-      headers = headers
-        ? Object.fromEntries(
-            Object.entries(headers).filter(([key]) => key.toLowerCase() !== "content-length"),
-          )
-        : undefined;
+      headers = stripHeaders(headers, new Set(["content-length", "content-type"]));
     }
     current = next;
   }
 
   throw new Error(`Too many redirects (${maxRedirects}) for ctx.http.fetch`);
+}
+
+/**
+ * 带 SSRF 防护、响应体上限与可选自动重试的出站请求。
+ *
+ * - 仅允许 http/https；
+ * - 解析主机名后校验所有解析结果，拒绝回环/私网/链路本地/组播等网段；
+ * - 连接固定到已校验的 IP，防止 DNS rebinding；
+ * - 每一跳重定向都会重新校验目标地址；
+ * - 响应体流式读取，超过上限立即中止连接；
+ * - 支持 `retries`（0~5）对网络异常、429 与 5xx 做指数退避重试。
+ */
+export async function performGuardedFetch(
+  rawUrl: string,
+  options: HttpRequestOptions = {},
+  policy: GuardedFetchPolicy = {},
+  externalSignal?: AbortSignal,
+): Promise<GuardedHttpResponse> {
+  const maxRetries = Math.max(0, Math.min(5, Math.floor(Number(options.retries ?? 0) || 0)));
+  const baseDelayMs = Math.max(
+    50,
+    Math.min(10_000, Math.floor(Number(options.retryDelayMs ?? 500) || 500)),
+  );
+
+  let lastResponse: GuardedHttpResponse | undefined;
+  let lastError: unknown;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (attempt > 0) {
+      const delay = Math.min(10_000, baseDelayMs * 2 ** (attempt - 1));
+      await sleepWithSignal(delay, externalSignal);
+    }
+    try {
+      const res = await performGuardedFetchOnce(rawUrl, options, policy, externalSignal);
+      if (attempt < maxRetries && isRetryableStatus(res.status)) {
+        lastResponse = res;
+        continue;
+      }
+      return res;
+    } catch (err) {
+      lastError = err;
+      if (attempt >= maxRetries || !isRetryableError(err) || externalSignal?.aborted) {
+        throw err;
+      }
+    }
+  }
+
+  if (lastResponse) {
+    return lastResponse;
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
 export interface GuardedBinaryResponse {
@@ -311,7 +497,7 @@ export async function performGuardedBinaryFetch(
   const signal = externalSignal ? AbortSignal.any([externalSignal, timeoutSignal]) : timeoutSignal;
 
   let method = (options.method ?? "GET").toUpperCase();
-  let body: string | undefined = options.body;
+  let body: string | Uint8Array | undefined = options.body;
   let headers = options.headers;
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
@@ -347,17 +533,16 @@ export async function performGuardedBinaryFetch(
     } catch {
       throw new Error(`Invalid redirect location: ${location}`);
     }
+    if (next.origin !== current.origin) {
+      headers = stripHeaders(headers, CROSS_ORIGIN_SENSITIVE_HEADERS);
+    }
     if (
       result.status === 303 ||
       ((result.status === 301 || result.status === 302) && method !== "GET" && method !== "HEAD")
     ) {
       method = "GET";
       body = undefined;
-      headers = headers
-        ? Object.fromEntries(
-            Object.entries(headers).filter(([key]) => key.toLowerCase() !== "content-length"),
-          )
-        : undefined;
+      headers = stripHeaders(headers, new Set(["content-length", "content-type"]));
     }
     current = next;
   }

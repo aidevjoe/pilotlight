@@ -216,6 +216,64 @@ function isPublicDomainHostname(host: string): boolean {
   return !INTERNAL_HOST_SUFFIXES.some((suffix) => lower.endsWith(suffix));
 }
 
+/**
+ * 判断字面量 IP 是否属于链路本地或云元数据地址（覆盖 IPv4 169.254.0.0/16、
+ * IPv6 fe80::/10、AWS IPv6 IMDS fd00:ec2::254 及 IPv4 映射/NAT64/6to4 内嵌地址）。
+ * 供管理端外发校验（允许局域网/本机自托管服务，但阻止元数据 SSRF）复用。
+ */
+export function isLinkLocalOrMetadataIp(ip: string): boolean {
+  const bare = ip.replace(/^\[|\]$/g, "").split("%")[0] ?? ip;
+  const version = net.isIP(bare);
+  if (version === 4) {
+    const value = ipv4ToInt(bare);
+    const linkLocalBase = ipv4ToInt("169.254.0.0");
+    if (value === null || linkLocalBase === null) return true;
+    const mask = (0xffffffff << (32 - 16)) >>> 0;
+    return (value & mask) >>> 0 === (linkLocalBase & mask) >>> 0;
+  }
+  if (version === 6) {
+    const groups = expandIpv6(bare);
+    if (!groups || groups.length !== 8) return true;
+    const [g0 = 0, g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0, g6 = 0, g7 = 0] = groups;
+    // fe80::/10 链路本地
+    if ((g0 & 0xffc0) === 0xfe80) {
+      return true;
+    }
+    // AWS EC2 IPv6 IMDS fd00:ec2::254
+    if (
+      g0 === 0xfd00 &&
+      g1 === 0x0ec2 &&
+      g2 === 0 &&
+      g3 === 0 &&
+      g4 === 0 &&
+      g5 === 0 &&
+      g6 === 0 &&
+      g7 === 0x0254
+    ) {
+      return true;
+    }
+    // IPv4 映射 ::ffff:a.b.c.d 与 IPv4 兼容 ::a.b.c.d
+    const isV4Mapped = g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff;
+    const isV4Compat = g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0;
+    if (isV4Mapped || isV4Compat) {
+      const v4 = `${(g6 >> 8) & 0xff}.${g6 & 0xff}.${(g7 >> 8) & 0xff}.${g7 & 0xff}`;
+      return isLinkLocalOrMetadataIp(v4);
+    }
+    // 64:ff9b::/96 NAT64（内嵌 IPv4）
+    if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
+      const v4 = `${(g6 >> 8) & 0xff}.${g6 & 0xff}.${(g7 >> 8) & 0xff}.${g7 & 0xff}`;
+      return isLinkLocalOrMetadataIp(v4);
+    }
+    // 2002::/16 6to4（内嵌 IPv4）
+    if (g0 === 0x2002) {
+      const v4 = `${(g1 >> 8) & 0xff}.${g1 & 0xff}.${(g2 >> 8) & 0xff}.${g2 & 0xff}`;
+      return isLinkLocalOrMetadataIp(v4);
+    }
+    return false;
+  }
+  return false;
+}
+
 /** 判断字面量 IP 是否属于禁止出站的地址段。 */
 export function isBlockedAddress(ip: string): boolean {
   const version = net.isIP(ip);
@@ -233,11 +291,17 @@ export interface ResolvedHost {
   family: 4 | 6;
 }
 
+function isProxyFakeIpBlockedByEnv(): boolean {
+  const raw = process.env.PILOT_BLOCK_PROXY_FAKE_IP?.trim().toLowerCase();
+  return raw !== "false" && raw !== "0";
+}
+
 /**
  * 解析主机名并校验所有解析结果。
  * 只要任意一条 A/AAAA 记录落在禁止网段就整体拒绝，避免多记录绕过。
- * 例外：当公网域名经本机 DNS 解析落入 198.18.0.0/15（本地代理 TUN Fake-IP）时放行，
- * 但字面量 IP 请求 198.18.x.x 及所有私网/回环/云元数据网段仍严格拦截。
+ * 默认严格拦截 198.18.0.0/15（代理 TUN Fake-IP 网段）；
+ * 仅当显式设置 PILOT_BLOCK_PROXY_FAKE_IP=false（或 0）时，才放行解析到 198.18.0.0/15 的公网域名，
+ * 且字面量 IP 请求 198.18.x.x 及所有私网/回环/云元数据网段仍始终拦截。
  */
 export async function resolveAndAssertAllowedHost(
   hostname: string,
@@ -265,8 +329,7 @@ export async function resolveAndAssertAllowedHost(
   }
 
   if (!allowPrivateNetworks) {
-    const allowFakeIp =
-      process.env.PILOT_BLOCK_PROXY_FAKE_IP !== "1" && isPublicDomainHostname(host);
+    const allowFakeIp = !isProxyFakeIpBlockedByEnv() && isPublicDomainHostname(host);
     for (const record of records) {
       if (isBlockedAddress(record.address)) {
         if (allowFakeIp && isProxyFakeIp(record.address)) {

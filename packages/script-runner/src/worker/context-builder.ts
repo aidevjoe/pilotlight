@@ -1,0 +1,390 @@
+import type {
+  DeviceApi,
+  DeviceInfo,
+  DeviceKey,
+  HumanInterventionOptions,
+  HumanInterventionResult,
+  IconFindOptions,
+  IconMatchResult,
+  IconWaitOptions,
+  ImageMatchOptions,
+  ImageMatchResult,
+  ImageMatchWaitOptions,
+  InputTextOptions,
+  NodeMatcher,
+  NotifyMessage,
+  ScreenApi,
+  ScreenNode,
+  ScreenReadOptions,
+  ScreenSnapshot,
+  ScreenWaitOptions,
+  ScriptContext,
+  ScriptEnvEntry,
+  ScriptEnvStatus,
+  ScriptRunInfo,
+  ScrollDirection,
+  ScrollUntilOptions,
+  ShellResult,
+} from "@pilot/script-sdk";
+import { createCryptoApi } from "./crypto-api.js";
+import { createHttpApi } from "./http-client.js";
+import { buildReadOpts, matchPattern, matchesNodeLocal } from "./matcher.js";
+import { RpcError, type WorkerRpcClient } from "./protocol.js";
+
+function createDeviceApi(rpc: WorkerRpcClient): DeviceApi {
+  return {
+    click: (x, y) => rpc.call<void>("device.click", { x, y }),
+    async longClick(x, y, durationMs = 600): Promise<void> {
+      const durationSec = Math.max(0.1, durationMs / 1000);
+      await rpc.call<void>("device.swipe", {
+        x1: x,
+        y1: y,
+        x2: x,
+        y2: y,
+        durationSec,
+        mode: "drag",
+      });
+    },
+    async doubleClick(x, y, intervalMs = 80): Promise<void> {
+      await rpc.call<void>("device.click", { x, y });
+      await rpc.sleep(Math.max(20, intervalMs));
+      await rpc.call<void>("device.click", { x, y });
+    },
+    swipe: (x1, y1, x2, y2, durationSec, mode) =>
+      rpc.call<void>("device.swipe", { x1, y1, x2, y2, durationSec, mode }),
+    swipePoints: (points, durationSec, mode) =>
+      rpc.call<void>("device.swipePoints", { points, durationSec, mode }),
+    async scroll(
+      direction: ScrollDirection,
+      distance = 0.5,
+      mode: "drag" | "fling" = "drag",
+    ): Promise<void> {
+      const { width, height } = await rpc.call<{ width: number; height: number }>("device.size");
+      const ratio = Math.max(0.1, Math.min(0.8, distance));
+      const half = ratio / 2;
+      const cx = Math.round(width * 0.5);
+      const cy = Math.round(height * 0.5);
+      let x1 = cx;
+      let y1 = cy;
+      let x2 = cx;
+      let y2 = cy;
+      if (direction === "down") {
+        y1 = Math.round(height * (0.5 + half));
+        y2 = Math.round(height * (0.5 - half));
+      } else if (direction === "up") {
+        y1 = Math.round(height * (0.5 - half));
+        y2 = Math.round(height * (0.5 + half));
+      } else if (direction === "right") {
+        x1 = Math.round(width * (0.5 + half));
+        x2 = Math.round(width * (0.5 - half));
+      } else {
+        x1 = Math.round(width * (0.5 - half));
+        x2 = Math.round(width * (0.5 + half));
+      }
+      await rpc.call<void>("device.swipe", { x1, y1, x2, y2, durationSec: 0.45, mode });
+    },
+    back: () => rpc.call<void>("device.back"),
+    home: () => rpc.call<void>("device.home"),
+    pressKey: (key: DeviceKey) => rpc.call<void>("device.pressKey", { key }),
+    app: {
+      start: (packageName, url) => rpc.call<void>("device.app.start", { packageName, url }),
+      stop: (packageName) => rpc.call<void>("device.app.stop", { packageName }),
+      openUrl: (url, packageName) => rpc.call<void>("device.app.openUrl", { url, packageName }),
+      async waitFor(packageName, timeoutMs = 8000): Promise<boolean> {
+        const deadline = Date.now() + Math.max(0, timeoutMs);
+        while (true) {
+          if (rpc.signal.aborted) {
+            throw new RpcError("ABORTED", "Script execution aborted");
+          }
+          const current = await rpc.call<string>("device.currentApp");
+          if (matchPattern(current, packageName)) {
+            return true;
+          }
+          if (Date.now() >= deadline) {
+            return false;
+          }
+          await rpc.sleep(Math.min(300, Math.max(20, deadline - Date.now())));
+        }
+      },
+    },
+    clipboard: {
+      get: () => rpc.call<string>("device.clipboard.get"),
+      set: (text) => rpc.call<void>("device.clipboard.set", { text }),
+    },
+    async inputText(text: string, options?: InputTextOptions): Promise<void> {
+      if (options?.clear) {
+        await rpc.call<void>("device.clearText");
+      }
+      await rpc.call<void>("device.inputText", { text });
+    },
+    clearText: () => rpc.call<void>("device.clearText"),
+    shell: (command) => rpc.call<ShellResult>("device.shell", { command }),
+    info: () => rpc.call<DeviceInfo>("device.info"),
+    size: () => rpc.call<{ width: number; height: number }>("device.size"),
+    currentApp: () => rpc.call<string>("device.currentApp"),
+    async screenshot(): Promise<Uint8Array> {
+      const b64 = await rpc.call<string>("device.screenshot");
+      return new Uint8Array(Buffer.from(b64, "base64"));
+    },
+  };
+}
+
+function createScreenApi(rpc: WorkerRpcClient, device: DeviceApi): ScreenApi {
+  const readScreen = (options?: ScreenReadOptions) =>
+    rpc.call<ScreenSnapshot>("screen.read", { options: buildReadOpts(options) });
+
+  const screen: ScreenApi = {
+    read: readScreen,
+    async find(matcher: NodeMatcher, options?: ScreenReadOptions): Promise<ScreenNode | null> {
+      const snap = await readScreen(options);
+      return snap.nodes.find((node) => matchesNodeLocal(node, matcher, snap)) ?? null;
+    },
+    async findAll(matcher: NodeMatcher, options?: ScreenReadOptions): Promise<ScreenNode[]> {
+      const snap = await readScreen(options);
+      return snap.nodes.filter((node) => matchesNodeLocal(node, matcher, snap));
+    },
+    async click(matcher: NodeMatcher, options?: ScreenReadOptions): Promise<ScreenNode | null> {
+      const node = await screen.find(matcher, options);
+      if (!node) return null;
+      await device.click(node.center.x, node.center.y);
+      return node;
+    },
+    async waitFor(
+      matcher: NodeMatcher,
+      options: ScreenWaitOptions = {},
+    ): Promise<ScreenNode | null> {
+      const timeoutMs = options.timeoutMs ?? 5000;
+      const intervalMs = options.intervalMs ?? 300;
+      const deadline = Date.now() + timeoutMs;
+      const readOpts = buildReadOpts(options);
+      while (true) {
+        if (rpc.signal.aborted) {
+          throw new RpcError("ABORTED", "Script execution aborted");
+        }
+        const snap = await readScreen(readOpts);
+        const found = snap.nodes.find((node) => matchesNodeLocal(node, matcher, snap));
+        if (found) {
+          return found;
+        }
+        if (Date.now() >= deadline) {
+          return null;
+        }
+        await rpc.sleep(Math.min(intervalMs, Math.max(10, deadline - Date.now())));
+      }
+    },
+    async waitAndClick(
+      matcher: NodeMatcher,
+      options: ScreenWaitOptions = {},
+    ): Promise<ScreenNode | null> {
+      const node = await screen.waitFor(matcher, options);
+      if (!node) return null;
+      await device.click(node.center.x, node.center.y);
+      return node;
+    },
+    async waitGone(matcher: NodeMatcher, options: ScreenWaitOptions = {}): Promise<boolean> {
+      const timeoutMs = options.timeoutMs ?? 5000;
+      const intervalMs = options.intervalMs ?? 300;
+      const deadline = Date.now() + timeoutMs;
+      const readOpts = buildReadOpts(options);
+      while (true) {
+        if (rpc.signal.aborted) {
+          throw new RpcError("ABORTED", "Script execution aborted");
+        }
+        const snap = await readScreen(readOpts);
+        const stillThere = snap.nodes.some((node) => matchesNodeLocal(node, matcher, snap));
+        if (!stillThere) {
+          return true;
+        }
+        if (Date.now() >= deadline) {
+          return false;
+        }
+        await rpc.sleep(Math.min(intervalMs, Math.max(10, deadline - Date.now())));
+      }
+    },
+    async waitAny<K extends string>(
+      matchers: Record<K, NodeMatcher>,
+      options: ScreenWaitOptions = {},
+    ): Promise<{ key: K; node: ScreenNode } | null> {
+      const timeoutMs = options.timeoutMs ?? 5000;
+      const intervalMs = options.intervalMs ?? 300;
+      const deadline = Date.now() + timeoutMs;
+      const readOpts = buildReadOpts(options);
+      const entries = Object.entries(matchers) as Array<[K, NodeMatcher]>;
+      while (true) {
+        if (rpc.signal.aborted) {
+          throw new RpcError("ABORTED", "Script execution aborted");
+        }
+        const snap = await readScreen(readOpts);
+        for (const [key, matcher] of entries) {
+          const found = snap.nodes.find((node) => matchesNodeLocal(node, matcher, snap));
+          if (found) {
+            return { key, node: found };
+          }
+        }
+        if (Date.now() >= deadline) {
+          return null;
+        }
+        await rpc.sleep(Math.min(intervalMs, Math.max(10, deadline - Date.now())));
+      }
+    },
+    async scrollUntil(
+      matcher: NodeMatcher,
+      options: ScrollUntilOptions = {},
+    ): Promise<ScreenNode | null> {
+      const direction = options.direction ?? "down";
+      const maxSwipes = Math.max(0, Math.floor(options.maxSwipes ?? 6));
+      const distance = options.distance ?? 0.5;
+      const settleMs = options.settleMs ?? 450;
+      const mode = options.mode ?? "drag";
+      const readOpts = buildReadOpts(options);
+
+      for (let attempt = 0; attempt <= maxSwipes; attempt++) {
+        if (rpc.signal.aborted) {
+          throw new RpcError("ABORTED", "Script execution aborted");
+        }
+        const snap = await readScreen(readOpts);
+        const found = snap.nodes.find((node) => matchesNodeLocal(node, matcher, snap));
+        if (found) {
+          return found;
+        }
+        if (attempt >= maxSwipes) {
+          break;
+        }
+        await device.scroll(direction, distance, mode);
+        if (settleMs > 0) {
+          await rpc.sleep(settleMs);
+        }
+      }
+      return null;
+    },
+    async findAllImages(
+      template: string | Uint8Array,
+      options?: ImageMatchOptions,
+    ): Promise<ImageMatchResult[]> {
+      const encoded =
+        template instanceof Uint8Array
+          ? { __bytesBase64: Buffer.from(template).toString("base64") }
+          : template;
+      return rpc.call<ImageMatchResult[]>("screen.findAllImages", {
+        template: encoded,
+        options,
+      });
+    },
+    async findImage(template: string | Uint8Array, options?: ImageMatchOptions) {
+      const hits = await screen.findAllImages(template, { ...options, maxResults: 1 });
+      return hits[0] ?? null;
+    },
+    async waitImage(template: string | Uint8Array, options: ImageMatchWaitOptions = {}) {
+      const timeoutMs = options.timeoutMs ?? 5000;
+      const intervalMs = options.intervalMs ?? 350;
+      const deadline = Date.now() + timeoutMs;
+      while (true) {
+        if (rpc.signal.aborted) {
+          throw new RpcError("ABORTED", "Script execution aborted");
+        }
+        const hit = await screen.findImage(template, options);
+        if (hit) return hit;
+        if (Date.now() >= deadline) return null;
+        await rpc.sleep(Math.min(intervalMs, Math.max(20, deadline - Date.now())));
+      }
+    },
+    async findAllIcons(
+      query?: string | Uint8Array,
+      options?: IconFindOptions,
+    ): Promise<IconMatchResult[]> {
+      const encoded =
+        query instanceof Uint8Array
+          ? { __bytesBase64: Buffer.from(query).toString("base64") }
+          : query;
+      return rpc.call<IconMatchResult[]>("screen.findAllIcons", { query: encoded, options });
+    },
+    async findIcon(query: string | Uint8Array, options?: IconFindOptions) {
+      const hits = await screen.findAllIcons(query, { ...options, maxResults: 1 });
+      return hits[0] ?? null;
+    },
+    async waitIcon(query: string | Uint8Array, options: IconWaitOptions = {}) {
+      const timeoutMs = options.timeoutMs ?? 5000;
+      const intervalMs = options.intervalMs ?? 350;
+      const deadline = Date.now() + timeoutMs;
+      while (true) {
+        if (rpc.signal.aborted) {
+          throw new RpcError("ABORTED", "Script execution aborted");
+        }
+        const hit = await screen.findIcon(query, options);
+        if (hit) return hit;
+        if (Date.now() >= deadline) return null;
+        await rpc.sleep(Math.min(intervalMs, Math.max(20, deadline - Date.now())));
+      }
+    },
+    hierarchy: () => rpc.call<string>("screen.hierarchy"),
+  };
+
+  return screen;
+}
+
+export function createScriptContext(
+  rpc: WorkerRpcClient,
+  params: Record<string, unknown>,
+  runInfo?: ScriptRunInfo,
+): ScriptContext {
+  const device = createDeviceApi(rpc);
+  const screen = createScreenApi(rpc, device);
+
+  const emitLog = (
+    level: "debug" | "info" | "warn" | "error" | "act" | "decide",
+    message: string,
+    meta?: Record<string, unknown>,
+    reason?: string,
+  ) => {
+    rpc.send({ type: "log", level, message, reason, meta });
+  };
+
+  const resolvedRun: ScriptRunInfo = Object.freeze({
+    runId: runInfo?.runId ?? "",
+    ...(runInfo?.entryId !== undefined ? { entryId: runInfo.entryId } : {}),
+    dryRun: Boolean(runInfo?.dryRun),
+    startedAt: runInfo?.startedAt ?? Date.now(),
+    ...(runInfo?.targetType !== undefined ? { targetType: runInfo.targetType } : {}),
+  });
+
+  return {
+    device,
+    screen,
+    sleep: rpc.sleep,
+    sleepRandom: rpc.sleepRandom,
+    waitForHuman: (message: string, options?: HumanInterventionOptions) =>
+      rpc.call<HumanInterventionResult>("human.wait", { message, options }),
+    signal: rpc.signal,
+    run: resolvedRun,
+    log: {
+      debug: (message, meta) => emitLog("debug", message, meta),
+      info: (message, meta) => emitLog("info", message, meta),
+      warn: (message, meta) => emitLog("warn", message, meta),
+      error: (message, meta) => emitLog("error", message, meta),
+      act: (action, reason, meta) => emitLog("act", action, meta, reason),
+      decide: (decision, reason, meta) => emitLog("decide", decision, meta, reason),
+    },
+    store: {
+      get: <T = unknown>(key: string) => rpc.call<T | undefined>("store.get", { key }),
+      set: <T = unknown>(key: string, value: T, options?: { ttlSec?: number }) =>
+        rpc.call<void>("store.set", { key, value, options }),
+      delete: (key: string) => rpc.call<boolean>("store.delete", { key }),
+      list: (prefix?: string) => rpc.call<Record<string, unknown>>("store.list", { prefix }),
+    },
+    env: {
+      get: (name: string) => rpc.call<string | undefined>("env.get", { name }),
+      list: (name: string) => rpc.call<ScriptEnvEntry[]>("env.list", { name }),
+      markStatus: (id: string, status: ScriptEnvStatus, message?: string) =>
+        rpc.call<void>("env.markStatus", { id, status, message }),
+    },
+    notify: {
+      send: (message: string | NotifyMessage) =>
+        rpc.call<void>("notify.send", {
+          message: typeof message === "string" ? { body: message } : message,
+        }),
+    },
+    http: createHttpApi(rpc),
+    crypto: createCryptoApi(),
+    params: Object.freeze({ ...params }),
+  };
+}

@@ -12,8 +12,8 @@ Secure packaging, installation, capability gateway, and L2/L3 sandbox execution 
    ▼  zip.ts (node:zlib zero-dep parser: anti zip-slip, no symlinks, <=100 files, <=10MB)
 [ScriptInstaller] ──► esbuild single ESM bundle + sha256 + version/rollback tracking
    │
-   ▼  L2SubprocessDriver (child_process.fork + Node 24 --permission)
-[worker.ts] ──IPC──► [CapabilityGateway] ──► [DeviceHandle / Store / Notify]
+   ▼  L2SubprocessDriver (child_process.fork + Node 24 --permission; device or headless mode)
+[worker.ts (ctx.crypto)] ──IPC──► [CapabilityGateway] ──► [DeviceHandle / Env (redacted) / Http (CookieJar+SSRF) / Store / Notify]
 ```
 
 ## Design Decisions
@@ -31,16 +31,20 @@ Secure packaging, installation, capability gateway, and L2/L3 sandbox execution 
    - Resolves real paths (`fs.realpathSync`) before setting `--allow-fs-read` so symlinked system temp directories (e.g. macOS `/var` -> `/private/var`) work cleanly without widening permissions.
    - Strips host environment variables and terminates hung/aborted workers with hard `SIGKILL`.
 
-3. **Capability Gateway (`CapabilityGateway`)**:
-   - Enforces `manifest.permissions` on every RPC call (`device.shell` requires `device.shell`; `http.outbound` mediates `ctx.http.fetch()` and blocks unmediated `globalThis.fetch`).
+3. **Capability Gateway (`CapabilityGateway`) & Headless Execution**:
+   - Enforces `manifest.permissions` on every RPC call (`device.*`, `ocr.read`, `kv.rw`, `env.read`, `env.status`, `notify.send`, `http.outbound`); blocks unmediated `globalThis.fetch` and runs `ctx.crypto` locally in the worker without extra permissions.
+   - Supports **Headless (no-device)** runs (`targetType: "headless"`): omits `DeviceHandle` and throws `UNSUPPORTED_IN_HEADLESS` if a script invokes `ctx.device.*` or `ctx.screen.*`, while serving `ctx.http` (including `CookieJar` sessions, retries, DNS pinning & SSRF guard), `ctx.env` (with automatic log/meta secret redaction), `ctx.store`, and `ctx.notify`.
    - Enforces rate limits and `AbortSignal` checks.
-   - Bridges to `DeviceHandle` (`FakeDeviceHandle` included for tests; real device bridge wired in server integration).
+   - Bridges device runs to `DeviceHandle` (`FakeDeviceHandle` included for tests; real device bridge wired in server integration).
 
 4. **L3 Placeholder (`L3ContainerDriver`)**:
    - Defines `IsolationDriver` + `L3ContainerConfig` for future gVisor / Kata / rootless OCI container isolation for untrusted public market scripts.
 
 ## Built-in Templates
 
-- `hello-device`: Reads screen size and active package name.
-- `ocr-find-and-tap`: Waits for OCR text and clicks its center.
-- `scheduled-notify-check`: Periodically scans screen text, persists run count in KV, and dispatches notifications.
+- `hello-device`: Reads device info, foreground app, and UI/OCR screen nodes.
+- `ocr-find-and-tap`: Optionally launches an app, dismisses common popups, waits for OCR text, and taps its center.
+- `feed-browse-loop`: Demonstrates randomized scroll distances, human-like dwells, abort-signal checks, and mid-loop popup dismissal.
+- `scheduled-notify-check`: Periodically scans screen text, persists run counts and dedupe timestamps in KV, and dispatches notifications.
+- `headless-protocol-starter`: Device-free protocol template demonstrating `ctx.env.list` / `markStatus`, `ctx.crypto` signing, `ctx.http.createSession`, and `blocked` cross-modal device recovery hints.
+- `headless-health-monitor`: Device-free background patrol probing HTTP availability and response digest changes with KV alert deduplication.

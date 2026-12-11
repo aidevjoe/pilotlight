@@ -5,7 +5,9 @@ export type ScriptPermission =
   | "ocr.read"
   | "kv.rw"
   | "notify.send"
-  | "http.outbound";
+  | "http.outbound"
+  | "env.read"
+  | "env.status";
 
 export const ALL_SCRIPT_PERMISSIONS: readonly ScriptPermission[] = [
   "device.read",
@@ -15,12 +17,15 @@ export const ALL_SCRIPT_PERMISSIONS: readonly ScriptPermission[] = [
   "kv.rw",
   "notify.send",
   "http.outbound",
+  "env.read",
+  "env.status",
 ] as const;
 
 export interface ScriptParamPropertySchema {
   type: "string" | "number" | "integer" | "boolean" | "array" | "object";
   title?: string;
   description?: string;
+  placeholder?: string;
   default?: unknown;
   enum?: readonly unknown[];
   minimum?: number;
@@ -39,7 +44,9 @@ export interface ScriptParamsSchema {
 
 export type ScriptTriggerMode = "manual" | "queue" | "cooldown" | "hybrid";
 
-export type ScriptPlatform = "android" | "ios";
+export type ScriptPlatform = "android" | "ios" | "headless";
+
+export type ScriptRunTargetType = "device" | "headless";
 
 export interface ScriptTaskKindOption {
   id: string;
@@ -66,6 +73,19 @@ export interface ScriptEntryDescriptor {
   params?: ScriptParamsSchema;
 }
 
+export interface ScriptRunRecoveryHint {
+  /** 触发真机恢复的目标脚本 ID（如 `acme.refresh-cookie`）。 */
+  scriptId?: string;
+  /** 可选：目标脚本的入口 ID。 */
+  entryId?: string;
+  /** 可选：指定执行恢复脚本的物理设备 ID。 */
+  deviceId?: string;
+  /** 可选：恢复成功后是否自动重试当前无设备脚本（默认 true）。 */
+  retryAfterRecovery?: boolean;
+  /** 可选：透传给恢复脚本的参数。 */
+  params?: Record<string, unknown>;
+}
+
 export interface ScriptRunOutcome {
   status?: "done" | "waiting" | "claimed" | "blocked" | "skipped";
   nextRunAt?: number;
@@ -73,6 +93,8 @@ export interface ScriptRunOutcome {
   reason?: string;
   summary?: string;
   data?: Record<string, unknown>;
+  /** 可选：当 `status === "blocked"` 时，建议平台触发的真机恢复脚本提示。 */
+  recovery?: ScriptRunRecoveryHint;
 }
 
 export interface ScriptManifest {
@@ -428,8 +450,23 @@ export interface NotifyApi {
 export interface HttpRequestOptions {
   method?: string;
   headers?: Record<string, string>;
-  body?: string;
+  body?: string | Uint8Array;
   timeoutMs?: number;
+  /** 响应体解析类型：默认 `"text"`；设为 `"bytes"` 时在 `res.bytes` 返回原始 `Uint8Array`。 */
+  responseType?: "text" | "bytes";
+  /** 失败重试次数（0~5，默认 0）；仅对网络异常、429 与 5xx 响应做指数退避重试。 */
+  retries?: number;
+  /** 重试基础退避间隔（毫秒，默认 500，上限 10000）。 */
+  retryDelayMs?: number;
+  /** 是否自动跟随 301/302/303/307/308 重定向，默认 `true`。 */
+  followRedirects?: boolean;
+}
+
+export interface HttpMultipartPart {
+  name: string;
+  value: string | Uint8Array;
+  filename?: string;
+  contentType?: string;
 }
 
 export interface HttpResponse {
@@ -437,6 +474,58 @@ export interface HttpResponse {
   ok: boolean;
   headers: Record<string, string>;
   text: string;
+  /** 原始 `Set-Cookie` 响应头数组（含重定向跳数，避免逗号拼接破坏 Expires 日期）。 */
+  setCookies?: string[];
+  /** 当 `responseType === "bytes"` 时返回原始二进制响应体。 */
+  bytes?: Uint8Array;
+  /** 跟随重定向后的最终 URL。 */
+  finalUrl?: string;
+}
+
+export interface HttpSessionOptions {
+  /** 会话级默认请求头（每次请求自动合并，单次请求 headers 优先）。 */
+  headers?: Record<string, string>;
+  /** 初始 Cookie（支持 `"k1=v1; k2=v2"` 字符串或键值对象）。 */
+  cookies?: string | Record<string, string>;
+  /** 初始 Cookie 归属的基础 URL（可选，用于限定域名）。 */
+  baseUrl?: string;
+  /** 会话级默认超时时间（毫秒）。 */
+  timeoutMs?: number;
+  /** 会话级默认重试次数（0~5）。 */
+  retries?: number;
+  /** 会话级默认重试退避间隔（毫秒）。 */
+  retryDelayMs?: number;
+}
+
+export interface HttpSessionApi {
+  fetch(url: string, options?: HttpRequestOptions): Promise<HttpResponse>;
+  getJson<T = unknown>(
+    url: string,
+    options?: Omit<HttpRequestOptions, "method" | "body">,
+  ): Promise<T>;
+  postJson<T = unknown>(
+    url: string,
+    body: unknown,
+    options?: Omit<HttpRequestOptions, "method" | "body">,
+  ): Promise<T>;
+  postForm(
+    url: string,
+    fields: Record<string, string | number | boolean>,
+    options?: Omit<HttpRequestOptions, "method" | "body">,
+  ): Promise<HttpResponse>;
+  postMultipart(
+    url: string,
+    parts: readonly HttpMultipartPart[],
+    options?: Omit<HttpRequestOptions, "method" | "body">,
+  ): Promise<HttpResponse>;
+  /** 获取指定 URL（或全部）当前 CookieJar 中的键值对快照。 */
+  getCookies(url?: string): Record<string, string>;
+  /** 获取可直接放入 Cookie 请求头的序列化字符串。 */
+  getCookieHeader(url?: string): string;
+  /** 向当前会话 CookieJar 手动写入一条 Cookie（支持 `Set-Cookie` 格式或 `k=v`）。 */
+  setCookie(url: string, cookie: string): void;
+  /** 清空当前会话 CookieJar。 */
+  clearCookies(): void;
 }
 
 export interface HttpApi {
@@ -453,6 +542,89 @@ export interface HttpApi {
     body: unknown,
     options?: Omit<HttpRequestOptions, "method" | "body">,
   ): Promise<T>;
+  /** 发起 `application/x-www-form-urlencoded` 表单 POST 请求。 */
+  postForm(
+    url: string,
+    fields: Record<string, string | number | boolean>,
+    options?: Omit<HttpRequestOptions, "method" | "body">,
+  ): Promise<HttpResponse>;
+  /** 发起 `multipart/form-data` 请求（支持文本字段与 `Uint8Array` 文件上传）。 */
+  postMultipart(
+    url: string,
+    parts: readonly HttpMultipartPart[],
+    options?: Omit<HttpRequestOptions, "method" | "body">,
+  ): Promise<HttpResponse>;
+  /** 创建带内存级 CookieJar 与默认请求头的 HTTP 会话，自动收发 `Set-Cookie`。 */
+  createSession(options?: HttpSessionOptions): HttpSessionApi;
+}
+
+export type CryptoHashAlgorithm = "md5" | "sha1" | "sha256" | "sha512";
+export type CryptoEncoding = "hex" | "base64";
+export type AesAlgorithm =
+  | "aes-128-cbc"
+  | "aes-256-cbc"
+  | "aes-128-ecb"
+  | "aes-256-ecb"
+  | "aes-128-gcm"
+  | "aes-256-gcm";
+
+export interface AesEncryptOptions {
+  /** 默认按密钥字节长度自动选用 `aes-128-cbc`（16 字节）或 `aes-256-cbc`（32 字节）。 */
+  algorithm?: AesAlgorithm;
+  /** 初始向量（CBC 为 16 字节，GCM 建议 12 字节，ECB 无需提供；未传时 CBC/GCM 自动随机生成）。 */
+  iv?: string | Uint8Array;
+  outputEncoding?: CryptoEncoding;
+}
+
+export interface AesEncryptResult {
+  ciphertext: string;
+  iv?: string;
+  authTag?: string;
+}
+
+export interface AesDecryptOptions {
+  algorithm?: AesAlgorithm;
+  iv?: string | Uint8Array;
+  /** GCM 模式的认证标签（hex 或 base64，默认与 inputEncoding 一致）。 */
+  authTag?: string | Uint8Array;
+  inputEncoding?: CryptoEncoding;
+}
+
+export interface RsaEncryptOptions {
+  /** 填充模式：默认 `"oaep"`；老接口兼容可选 `"pkcs1"`。 */
+  padding?: "pkcs1" | "oaep";
+  /** OAEP 摘要算法，默认 `"sha256"`。 */
+  oaepHash?: "sha1" | "sha256";
+  outputEncoding?: CryptoEncoding;
+}
+
+/**
+ * 内置零依赖密码学工具（沙箱本地纯计算，无需额外权限）。
+ */
+export interface ScriptCryptoApi {
+  md5(data: string | Uint8Array, encoding?: CryptoEncoding): string;
+  sha1(data: string | Uint8Array, encoding?: CryptoEncoding): string;
+  sha256(data: string | Uint8Array, encoding?: CryptoEncoding): string;
+  sha512(data: string | Uint8Array, encoding?: CryptoEncoding): string;
+  hmac(
+    algorithm: CryptoHashAlgorithm,
+    key: string | Uint8Array,
+    data: string | Uint8Array,
+    encoding?: CryptoEncoding,
+  ): string;
+  aesEncrypt(
+    plaintext: string | Uint8Array,
+    key: string | Uint8Array,
+    options?: AesEncryptOptions,
+  ): AesEncryptResult;
+  aesDecrypt(ciphertext: string, key: string | Uint8Array, options?: AesDecryptOptions): string;
+  rsaEncrypt(
+    plaintext: string | Uint8Array,
+    publicKeyPem: string,
+    options?: RsaEncryptOptions,
+  ): string;
+  randomUUID(): string;
+  randomBytes(size: number, encoding?: CryptoEncoding): string;
 }
 
 export interface ScriptRunInfo {
@@ -460,6 +632,7 @@ export interface ScriptRunInfo {
   readonly entryId?: string;
   readonly dryRun: boolean;
   readonly startedAt: number;
+  readonly targetType?: ScriptRunTargetType;
 }
 
 export interface HumanInterventionOptions {
@@ -477,6 +650,29 @@ export interface HumanInterventionResult {
   action: "continue" | "abort" | "timeout";
   note?: string;
   waitedMs: number;
+}
+
+export type ScriptEnvStatus = "active" | "expired" | "invalid";
+
+export interface ScriptEnvEntry {
+  readonly id: string;
+  readonly name: string;
+  readonly value: string;
+  readonly remark?: string;
+  readonly status: ScriptEnvStatus;
+}
+
+/**
+ * 全局结构化凭据与环境变量读取/状态回写接口。
+ * 沙箱在读取凭据后会自动对日志与元数据中的凭据值做脱敏替换（`***`）。
+ */
+export interface ScriptEnvApi {
+  /** 读取指定变量名下第一条已启用凭据的值（需要 `env.read` 权限）。 */
+  get(name: string): Promise<string | undefined>;
+  /** 列出指定变量名下所有已启用凭据条目（按排序顺序，需要 `env.read` 权限）。 */
+  list(name: string): Promise<ScriptEnvEntry[]>;
+  /** 回写某条凭据的健康状态，如失效/过期（需要 `env.status` 权限）。 */
+  markStatus(id: string, status: ScriptEnvStatus, message?: string): Promise<void>;
 }
 
 export interface ScriptContext<TParams extends Record<string, unknown> = Record<string, unknown>> {
@@ -498,8 +694,10 @@ export interface ScriptContext<TParams extends Record<string, unknown> = Record<
   readonly run: ScriptRunInfo;
   readonly log: ScriptLogApi;
   readonly store: ScriptStoreApi;
+  readonly env: ScriptEnvApi;
   readonly notify: NotifyApi;
   readonly http: HttpApi;
+  readonly crypto: ScriptCryptoApi;
   readonly params: Readonly<TParams>;
 }
 

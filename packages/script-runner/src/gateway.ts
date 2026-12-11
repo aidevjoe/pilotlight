@@ -14,12 +14,20 @@ import type {
   ScreenReadOptions,
   ScreenSnapshot,
   ScreenSource,
+  ScriptEnvEntry,
+  ScriptEnvStatus,
   ScriptManifest,
   ScriptPermission,
   ScriptStoreSetOptions,
   ShellResult,
 } from "@pilot/script-sdk";
-import { BlockedAddressError, type GuardedFetchPolicy, performGuardedFetch } from "./http-fetch.js";
+import {
+  BlockedAddressError,
+  type GuardedFetchPolicy,
+  MIN_HTTP_TIMEOUT_MS,
+  performGuardedFetch,
+  resolveHttpTimeoutMs,
+} from "./http-fetch.js";
 import { isBlockedAddress } from "./net-guard.js";
 import type { OnnxIconDetector } from "./vision/icon-detector.js";
 import { matchTemplateImage } from "./vision/template-matcher.js";
@@ -55,6 +63,15 @@ export class RateLimitError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "RateLimitError";
+  }
+}
+
+export class HeadlessUnsupportedError extends Error {
+  readonly code = "UNSUPPORTED_IN_HEADLESS";
+
+  constructor(method: string) {
+    super(`Method '${method}' requires a physical device and is not available in headless mode`);
+    this.name = "HeadlessUnsupportedError";
   }
 }
 
@@ -104,6 +121,69 @@ export interface StoreHandle {
   set(key: string, value: unknown, options?: ScriptStoreSetOptions): Promise<void>;
   delete(key: string): Promise<boolean>;
   list?(prefix?: string): Promise<Record<string, unknown>>;
+}
+
+export interface EnvHandle {
+  get(name: string): Promise<string | undefined>;
+  list(name: string): Promise<ScriptEnvEntry[]>;
+  markStatus(id: string, status: ScriptEnvStatus, message?: string): Promise<void>;
+}
+
+export class InMemoryEnvHandle implements EnvHandle {
+  private readonly items: Array<{
+    id: string;
+    name: string;
+    value: string;
+    remark?: string;
+    enabled: boolean;
+    status: ScriptEnvStatus;
+    statusMessage?: string;
+  }>;
+
+  constructor(
+    initial: Array<{
+      id: string;
+      name: string;
+      value: string;
+      remark?: string;
+      enabled?: boolean;
+      status?: ScriptEnvStatus;
+    }> = [],
+  ) {
+    this.items = initial.map((item) => ({
+      ...item,
+      enabled: item.enabled !== false,
+      status: item.status ?? "active",
+    }));
+  }
+
+  async get(name: string): Promise<string | undefined> {
+    return this.items.find((i) => i.name === name && i.enabled)?.value;
+  }
+
+  async list(name: string): Promise<ScriptEnvEntry[]> {
+    return this.items
+      .filter((i) => i.name === name && i.enabled)
+      .map((i) => ({
+        id: i.id,
+        name: i.name,
+        value: i.value,
+        ...(i.remark ? { remark: i.remark } : {}),
+        status: i.status,
+      }));
+  }
+
+  async markStatus(id: string, status: ScriptEnvStatus, message?: string): Promise<void> {
+    const found = this.items.find((i) => i.id === id);
+    if (found) {
+      found.status = status;
+      found.statusMessage = message;
+    }
+  }
+
+  getRaw(id: string) {
+    return this.items.find((i) => i.id === id);
+  }
 }
 
 export interface NotifyHandle {
@@ -351,8 +431,10 @@ export interface HumanInterventionHandle {
 
 export interface CapabilityGatewayOptions {
   manifest: Pick<ScriptManifest, "id" | "permissions">;
-  device: DeviceHandle;
+  /** 物理设备句柄；headless 无设备模式下不传入，调用 device/screen RPC 时将拒绝。 */
+  device?: DeviceHandle;
   store?: StoreHandle;
+  env?: EnvHandle;
   notify?: NotifyHandle;
   human?: HumanInterventionHandle;
   logger?: LogHandle;
@@ -373,8 +455,9 @@ export interface CapabilityGatewayOptions {
 
 export class CapabilityGateway {
   private readonly permissions: Set<ScriptPermission>;
-  private readonly device: DeviceHandle;
+  private readonly device?: DeviceHandle;
   private readonly store: StoreHandle;
+  private readonly env: EnvHandle;
   private readonly notify: NotifyHandle;
   private readonly human?: HumanInterventionHandle;
   private readonly logger?: LogHandle;
@@ -386,15 +469,69 @@ export class CapabilityGateway {
   private readonly scriptDir?: string;
   private readonly iconDetector?: OnnxIconDetector;
   private readonly recentTimestamps: number[] = [];
+  private readonly secretsToRedact = new Set<string>();
   private totalCalls = 0;
   private logLimitNoticeEmitted = false;
 
   readonly logs: ScriptLogEntry[] = [];
 
+  private registerSecret(value: string | undefined): void {
+    if (typeof value !== "string") return;
+    const trimmed = value.trim();
+    if (trimmed.length >= 4) {
+      this.secretsToRedact.add(trimmed);
+      if (trimmed.length >= 6) {
+        const encoded = encodeURIComponent(trimmed);
+        if (encoded !== trimmed) {
+          this.secretsToRedact.add(encoded);
+        }
+      }
+    }
+  }
+
+  redactText(text: string): string {
+    if (this.secretsToRedact.size === 0 || !text) return text;
+    let out = text;
+    const sorted = [...this.secretsToRedact].sort((a, b) => b.length - a.length);
+    for (const secret of sorted) {
+      if (out.includes(secret)) {
+        out = out.split(secret).join("***");
+      }
+    }
+    return out;
+  }
+
+  redactUnknown<T>(value: T, depth = 0): T {
+    if (this.secretsToRedact.size === 0 || depth > 8) return value;
+    if (typeof value === "string") return this.redactText(value) as T;
+    if (Array.isArray(value)) {
+      return value.map((item) => this.redactUnknown(item, depth + 1)) as T;
+    }
+    if (value && typeof value === "object") {
+      const copy: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        copy[k] = this.redactUnknown(v, depth + 1);
+      }
+      return copy as T;
+    }
+    return value;
+  }
+
   emitLog(entry: ScriptLogEntry): void {
+    const safeEntry: ScriptLogEntry =
+      this.secretsToRedact.size === 0
+        ? entry
+        : {
+            level: entry.level,
+            message: this.redactText(entry.message),
+            ...(entry.reason !== undefined ? { reason: this.redactText(entry.reason) } : {}),
+            ...(entry.meta !== undefined
+              ? { meta: this.redactUnknown(entry.meta) as Record<string, unknown> }
+              : {}),
+          };
     // 日志直通独立通道：不消耗业务 RPC 限流配额，只保留内存保护上限
     if (this.logs.length < this.maxLogEntries) {
-      this.logs.push(entry);
+      this.logs.push(safeEntry);
     } else if (!this.logLimitNoticeEmitted) {
       this.logLimitNoticeEmitted = true;
       const notice: ScriptLogEntry = {
@@ -404,13 +541,14 @@ export class CapabilityGateway {
       this.logs.push(notice);
       this.logger?.log(notice.level, notice.message, notice.meta, notice.reason);
     }
-    this.logger?.log(entry.level, entry.message, entry.meta, entry.reason);
+    this.logger?.log(safeEntry.level, safeEntry.message, safeEntry.meta, safeEntry.reason);
   }
 
   constructor(options: CapabilityGatewayOptions) {
     this.permissions = new Set(options.manifest.permissions);
     this.device = options.device;
     this.store = options.store ?? new InMemoryStoreHandle();
+    this.env = options.env ?? new InMemoryEnvHandle();
     this.notify = options.notify ?? new InMemoryNotifyHandle();
     this.human = options.human;
     this.logger = options.logger;
@@ -464,6 +602,13 @@ export class CapabilityGateway {
     if (!this.permissions.has(permission)) {
       throw new PermissionDeniedError(permission, method);
     }
+  }
+
+  private requireDevice(method: string): DeviceHandle {
+    if (!this.device) {
+      throw new HeadlessUnsupportedError(method);
+    }
+    return this.device;
   }
 
   private checkRateLimit(): void {
@@ -526,7 +671,7 @@ export class CapabilityGateway {
         ok: false,
         error: {
           code: typeof rawCode === "string" && rawCode ? rawCode : "GATEWAY_ERROR",
-          message: err instanceof Error ? err.message : String(err),
+          message: this.redactText(err instanceof Error ? err.message : String(err)),
         },
       };
     }
@@ -536,23 +681,24 @@ export class CapabilityGateway {
     switch (method) {
       case "device.info":
         this.requirePermission("device.read", method);
-        return this.device.info();
+        return this.requireDevice(method).info();
       case "device.size":
         this.requirePermission("device.read", method);
-        return this.device.size();
+        return this.requireDevice(method).size();
       case "device.currentApp":
         this.requirePermission("device.read", method);
-        return this.device.currentApp();
+        return this.requireDevice(method).currentApp();
       case "device.screenshot": {
         this.requirePermission("device.read", method);
-        const bytes = await this.device.screenshot();
+        const bytes = await this.requireDevice(method).screenshot();
         return Buffer.from(bytes).toString("base64");
       }
       case "screen.hierarchy":
         this.requirePermission("device.read", method);
-        return this.device.hierarchy();
+        return this.requireDevice(method).hierarchy();
       case "screen.read": {
         this.requirePermission("device.read", method);
+        const device = this.requireDevice(method);
         const opts = (params.options ?? {}) as ScreenReadOptions;
         let source: ScreenSource = opts.source ?? "auto";
         // 显式要 OCR 就必须有 ocr.read，否则报错——不给"悄悄降级成别的来源"的假成功
@@ -563,7 +709,7 @@ export class CapabilityGateway {
           // 调用方通过 Observation.source === "ui" 能看出这一帧没有 OCR 参与
           source = "tree";
         }
-        const snap = await this.device.readScreen({ ...opts, source });
+        const snap = await device.readScreen({ ...opts, source });
         if (opts.region && snap.width > 0 && snap.height > 0) {
           const [x1, y1, x2, y2] = opts.region as NormalizedRegion;
           return {
@@ -579,12 +725,10 @@ export class CapabilityGateway {
       }
       case "screen.findAllImages": {
         this.requirePermission("device.read", method);
+        const device = this.requireDevice(method);
         const started = Date.now();
         const { bytes: tplBytes, cacheKey } = this.resolveTemplateBytes(params.template);
-        const [shotBytes, logicalSize] = await Promise.all([
-          this.device.screenshot(),
-          this.device.size(),
-        ]);
+        const [shotBytes, logicalSize] = await Promise.all([device.screenshot(), device.size()]);
         const opts = (params.options ?? {}) as ImageMatchOptions;
         const hits = await matchTemplateImage(shotBytes, tplBytes, {
           ...opts,
@@ -605,6 +749,7 @@ export class CapabilityGateway {
       }
       case "screen.findAllIcons": {
         this.requirePermission("device.read", method);
+        const device = this.requireDevice(method);
         if (!this.iconDetector) {
           throw new Error(
             "Local icon detector is not initialized. Download the vision model in Settings -> Vision Models before using ctx.screen.findIcon.",
@@ -620,10 +765,7 @@ export class CapabilityGateway {
             query = new Uint8Array(Buffer.from(b64, "base64"));
           }
         }
-        const [shotBytes, logicalSize] = await Promise.all([
-          this.device.screenshot(),
-          this.device.size(),
-        ]);
+        const [shotBytes, logicalSize] = await Promise.all([device.screenshot(), device.size()]);
         const opts = (params.options ?? {}) as IconFindOptions;
         const hits = await this.iconDetector.detectIcons(shotBytes, query, {
           ...opts,
@@ -642,11 +784,11 @@ export class CapabilityGateway {
       }
       case "device.click":
         this.requirePermission("device.input", method);
-        await this.device.click(Number(params.x), Number(params.y));
+        await this.requireDevice(method).click(Number(params.x), Number(params.y));
         return null;
       case "device.swipe":
         this.requirePermission("device.input", method);
-        await this.device.swipe(
+        await this.requireDevice(method).swipe(
           Number(params.x1),
           Number(params.y1),
           Number(params.x2),
@@ -657,7 +799,7 @@ export class CapabilityGateway {
         return null;
       case "device.swipePoints":
         this.requirePermission("device.input", method);
-        await this.device.swipePoints(
+        await this.requireDevice(method).swipePoints(
           params.points as ReadonlyArray<readonly [number, number]>,
           params.durationSec !== undefined ? Number(params.durationSec) : undefined,
           params.mode === "drag" || params.mode === "fling" ? params.mode : undefined,
@@ -665,70 +807,78 @@ export class CapabilityGateway {
         return null;
       case "device.back":
         this.requirePermission("device.input", method);
-        await this.device.back();
+        await this.requireDevice(method).back();
         return null;
       case "device.home":
         this.requirePermission("device.input", method);
-        await this.device.home();
+        await this.requireDevice(method).home();
         return null;
       case "device.app.start":
         this.requirePermission("device.input", method);
-        await this.device.startApp(
+        await this.requireDevice(method).startApp(
           String(params.packageName),
           params.url !== undefined ? String(params.url) : undefined,
         );
         return null;
       case "device.app.stop":
         this.requirePermission("device.input", method);
-        await this.device.stopApp(String(params.packageName));
+        await this.requireDevice(method).stopApp(String(params.packageName));
         return null;
-      case "device.app.openUrl":
+      case "device.app.openUrl": {
         this.requirePermission("device.input", method);
-        if (this.device.openUrl) {
-          await this.device.openUrl(
+        const device = this.requireDevice(method);
+        if (device.openUrl) {
+          await device.openUrl(
             String(params.url),
             params.packageName !== undefined ? String(params.packageName) : undefined,
           );
         } else if (params.packageName) {
-          await this.device.startApp(String(params.packageName), String(params.url));
+          await device.startApp(String(params.packageName), String(params.url));
         } else {
           throw new Error(
             "Current device driver does not support openUrl without a package/bundle ID",
           );
         }
         return null;
+      }
       case "device.inputText":
         this.requirePermission("device.input", method);
-        await this.device.inputText(String(params.text));
+        await this.requireDevice(method).inputText(String(params.text));
         return null;
-      case "device.clearText":
+      case "device.clearText": {
         this.requirePermission("device.input", method);
-        if (this.device.clearText) {
-          await this.device.clearText();
+        const device = this.requireDevice(method);
+        if (device.clearText) {
+          await device.clearText();
         } else {
-          await this.device.pressKey("delete");
+          await device.pressKey("delete");
         }
         return null;
-      case "device.clipboard.get":
+      }
+      case "device.clipboard.get": {
         this.requirePermission("device.read", method);
-        if (!this.device.getClipboard) {
+        const device = this.requireDevice(method);
+        if (!device.getClipboard) {
           throw new Error("Current device driver does not support reading the clipboard");
         }
-        return await this.device.getClipboard();
-      case "device.clipboard.set":
+        return await device.getClipboard();
+      }
+      case "device.clipboard.set": {
         this.requirePermission("device.input", method);
-        if (!this.device.setClipboard) {
+        const device = this.requireDevice(method);
+        if (!device.setClipboard) {
           throw new Error("Current device driver does not support writing to the clipboard");
         }
-        await this.device.setClipboard(String(params.text ?? ""));
+        await device.setClipboard(String(params.text ?? ""));
         return null;
+      }
       case "device.pressKey":
         this.requirePermission("device.input", method);
-        await this.device.pressKey(params.key as DeviceKey);
+        await this.requireDevice(method).pressKey(params.key as DeviceKey);
         return null;
       case "device.shell":
         this.requirePermission("device.shell", method);
-        return this.device.shell(String(params.command));
+        return this.requireDevice(method).shell(String(params.command));
       case "store.get":
         this.requirePermission("kv.rw", method);
         return this.store.get(String(params.key));
@@ -749,17 +899,51 @@ export class CapabilityGateway {
           return {};
         }
         return this.store.list(typeof params.prefix === "string" ? params.prefix : undefined);
+      case "env.get": {
+        this.requirePermission("env.read", method);
+        const value = await this.env.get(String(params.name ?? ""));
+        this.registerSecret(value);
+        return value;
+      }
+      case "env.list": {
+        this.requirePermission("env.read", method);
+        const entries = await this.env.list(String(params.name ?? ""));
+        for (const item of entries) {
+          this.registerSecret(item.value);
+        }
+        return entries;
+      }
+      case "env.markStatus": {
+        this.requirePermission("env.status", method);
+        const status = String(params.status ?? "active");
+        if (status !== "active" && status !== "expired" && status !== "invalid") {
+          throw new Error(`Invalid env status: ${status}`);
+        }
+        await this.env.markStatus(
+          String(params.id ?? ""),
+          status,
+          typeof params.message === "string" ? this.redactText(params.message) : undefined,
+        );
+        return null;
+      }
       case "notify.send": {
         this.requirePermission("notify.send", method);
-        const msg = params.message as NotifyMessage;
-        await this.notify.send(msg);
+        const rawMsg = params.message as NotifyMessage;
+        const safeMsg: NotifyMessage = {
+          ...rawMsg,
+          ...(typeof rawMsg.title === "string" ? { title: this.redactText(rawMsg.title) } : {}),
+          ...(typeof rawMsg.body === "string" ? { body: this.redactText(rawMsg.body) } : {}),
+        };
+        await this.notify.send(safeMsg);
         return null;
       }
       case "http.fetch": {
         this.requirePermission("http.outbound", method);
         return await this.executeHttpFetch(
           String(params.url ?? ""),
-          params.options as HttpRequestOptions | undefined,
+          params.options as
+            | (Omit<HttpRequestOptions, "body"> & { body?: string | { __bytesBase64: string } })
+            | undefined,
         );
       }
       case "human.wait": {
@@ -768,6 +952,9 @@ export class CapabilityGateway {
         );
         const options = (params.options ?? {}) as HumanInterventionOptions;
         if (!this.human) {
+          if (!this.device) {
+            throw new HeadlessUnsupportedError(method);
+          }
           throw new Error("Current runtime does not support ctx.waitForHuman()");
         }
         return await this.human.waitForHuman(message, options);
@@ -787,8 +974,55 @@ export class CapabilityGateway {
 
   private async executeHttpFetch(
     rawUrl: string,
-    options: HttpRequestOptions = {},
-  ): Promise<HttpResponse> {
-    return await performGuardedFetch(rawUrl, options, this.httpPolicy, this.signal);
+    options:
+      | (Omit<HttpRequestOptions, "body"> & { body?: string | { __bytesBase64: string } })
+      | undefined = {},
+  ): Promise<
+    Omit<HttpResponse, "bytes"> & {
+      bytes?: Uint8Array;
+      __bytesBase64?: string;
+    }
+  > {
+    const resolvedTimeout = resolveHttpTimeoutMs(options?.timeoutMs, this.httpPolicy);
+    if (resolvedTimeout.clamped) {
+      let safeUrl = rawUrl;
+      try {
+        const parsedUrl = new URL(rawUrl);
+        safeUrl = `${parsedUrl.origin}${parsedUrl.pathname}`;
+      } catch {
+        // 保留原始字符串，后续校验会拒绝非法 URL，且 emitLog 会做密钥脱敏
+      }
+      this.emitLog({
+        level: "warn",
+        message: `ctx.http.fetch timeoutMs (${resolvedTimeout.requestedMs}ms) clamped to ${resolvedTimeout.timeoutMs}ms (allowed range: ${MIN_HTTP_TIMEOUT_MS}..${resolvedTimeout.maxTimeoutMs}ms)`,
+        meta: {
+          url: safeUrl,
+          requestedTimeoutMs: resolvedTimeout.requestedMs,
+          effectiveTimeoutMs: resolvedTimeout.timeoutMs,
+          maxTimeoutMs: resolvedTimeout.maxTimeoutMs,
+        },
+      });
+    }
+    const rawBody = options?.body;
+    const decodedBody: string | Uint8Array | undefined =
+      rawBody && typeof rawBody === "object" && "__bytesBase64" in rawBody
+        ? new Uint8Array(Buffer.from(String(rawBody.__bytesBase64 ?? ""), "base64"))
+        : typeof rawBody === "string"
+          ? rawBody
+          : undefined;
+    const res = await performGuardedFetch(
+      rawUrl,
+      { ...options, body: decodedBody },
+      this.httpPolicy,
+      this.signal,
+    );
+    if (res.bytes) {
+      const { bytes, ...rest } = res;
+      return {
+        ...rest,
+        __bytesBase64: Buffer.from(bytes).toString("base64"),
+      };
+    }
+    return res;
   }
 }

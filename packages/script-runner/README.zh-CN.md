@@ -12,8 +12,8 @@ Pilotlight 用户脚本的安全打包、安装、能力门禁与 L2/L3 沙箱�
    ▼  zip.ts（基于 node:zlib 的零依赖解析器：防 Zip-Slip、禁符号链接、<=100 文件、<=10MB）
 [ScriptInstaller] ──► esbuild 单文件 ESM 打包 + SHA-256 + 多版本/回滚追踪
    │
-   ▼  L2SubprocessDriver（child_process.fork + Node 24 --permission）
-[worker.ts] ──IPC──► [CapabilityGateway] ──► [DeviceHandle / Store / Notify]
+   ▼  L2SubprocessDriver（child_process.fork + Node 24 --permission；支持真机与无设备模式）
+[worker.ts (ctx.crypto)] ──IPC──► [CapabilityGateway] ──► [DeviceHandle / Env(脱敏) / Http(CookieJar+SSRF) / Store / Notify]
 ```
 
 ## 核心设计决策
@@ -31,16 +31,20 @@ Pilotlight 用户脚本的安全打包、安装、能力门禁与 L2/L3 沙箱�
    - 在传入 `--allow-fs-read` 前先执行 `fs.realpathSync`，确保 macOS `/var` -> `/private/var` 等符号链接临时目录在不放宽权限的前提下正常工作。
    - 剥离宿主机环境变量，并在超时或取消时以 `SIGKILL` 强制终止子进程。
 
-3. **能力门禁（`CapabilityGateway`）**：
-   - 每次 IPC 调用均对照 `manifest.permissions` 校验（`device.shell` 需显式声明；`http.outbound` 托管 `ctx.http.fetch()` 并禁用未受控的 `globalThis.fetch`）。
+3. **能力门禁（`CapabilityGateway`）与无设备执行**：
+   - 每次 IPC 调用均对照 `manifest.permissions` 校验（`device.*`、`ocr.read`、`kv.rw`、`env.read`、`env.status`、`notify.send`、`http.outbound`），禁用未受控的 `globalThis.fetch`，并在 Worker 本地免权限提供 `ctx.crypto`。
+   - 支持 **无设备（Headless）** 模式（`targetType: "headless"`）：无需绑定 `DeviceHandle`，若脚本调用 `ctx.device.*` 或 `ctx.screen.*` 会立即抛出 `UNSUPPORTED_IN_HEADLESS`，同时完整提供 `ctx.http`（含内存 `CookieJar` 会话、重试、DNS 固定与 SSRF 防护）、`ctx.env`（自动日志/元数据脱敏）、`ctx.store` 与 `ctx.notify`。
    - 执行速率限制与 `AbortSignal` 检查。
-   - 桥接至 `DeviceHandle`（测试内置 `FakeDeviceHandle`，服务端接入真实设备桥接）。
+   - 真机模式桥接至 `DeviceHandle`（测试内置 `FakeDeviceHandle`，服务端接入真实设备桥接）。
 
 4. **L3 隔离占位接口（`L3ContainerDriver`）**：
    - 定义了 `IsolationDriver` 与 `L3ContainerConfig`，为后续面向不可信公开市场脚本的 gVisor / Kata / 无根 OCI 容器隔离预留扩展点。
 
 ## 内置模板
 
-- `hello-device`：读取屏幕尺寸与当前前台包名。
-- `ocr-find-and-tap`：等待 OCR 文本出现并点击其中心点。
-- `scheduled-notify-check`：周期性扫描屏幕文本、在 KV 中记录运行次数并发送通知。
+- `hello-device`：读取设备信息、前台应用与控件树/OCR 节点。
+- `ocr-find-and-tap`：可选启动目标应用、自动关闭常见弹窗、等待 OCR 文本出现并点击中心点。
+- `feed-browse-loop`：演示随机滑动距离、拟人停顿、中止信号检查与循环中弹窗处理。
+- `scheduled-notify-check`：周期性扫描屏幕文本、在 KV 中记录运行次数与告警去重窗口并发送通知。
+- `headless-protocol-starter`：无设备协议起步模板，演示多账号 `ctx.env.list` / `markStatus`、`ctx.crypto` 签名、`ctx.http.createSession` 以及凭据过期时返回 `blocked` 触发真机跨模态恢复。
+- `headless-health-monitor`：无设备后台巡检示例，定时探测 HTTP 接口可用性与响应摘要变更，并结合 KV 做告警去重。

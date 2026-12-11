@@ -6,7 +6,8 @@ import type { ScriptManifest, ScriptParamsSchema, ScriptRunInfo } from "@pilot/s
 import type { CapabilityGateway, ScriptLogLevel } from "./gateway.js";
 import { validateScriptParams } from "./manifest.js";
 
-const NETWORK_MODULE_RE = /^(?:node:)?(?:http|https|net|tls|dgram|http2|dns)$|^undici$/;
+const NETWORK_MODULE_RE =
+  /^(?:node:)?(?:http|https|net|tls|dgram|http2|dns(?:\/promises)?)$|^undici$/;
 const NETWORK_GUARD_LOADER = `data:text/javascript,${encodeURIComponent(
   `import { registerHooks } from "node:module";
 registerHooks({
@@ -157,9 +158,13 @@ export class L2SubprocessDriver implements IsolationDriver {
     const timeoutMs = input.timeoutMs ?? input.manifest.timeoutMs ?? this.defaultTimeoutMs;
     const memoryLimitMb = input.memoryLimitMb ?? this.defaultMemoryLimitMb;
 
+    const workerSubdir = path.join(path.dirname(realWorkerPath), "worker");
+    const realWorkerSubdir = fs.existsSync(workerSubdir) ? fs.realpathSync(workerSubdir) : null;
+
     const execArgv = [
       "--permission",
       `--allow-fs-read=${realWorkerPath}`,
+      ...(realWorkerSubdir ? [`--allow-fs-read=${realWorkerSubdir}`] : []),
       `--allow-fs-read=${realScriptDir}`,
       `--max-old-space-size=${memoryLimitMb}`,
       `--import=${NETWORK_GUARD_LOADER}`,

@@ -312,15 +312,17 @@ describe("@pilot/script-runner security & sandbox", () => {
     expect(elapsed).toBeLessThan(3000);
   });
 
-  it("runs all 4 built-in templates cleanly in L2SubprocessDriver and supports rollback", async () => {
+  it("runs all 6 built-in templates cleanly in L2SubprocessDriver and supports rollback", async () => {
     const installer = new ScriptInstaller({ runtimeDir: tempDir });
     const driver = new L2SubprocessDriver();
 
     const templateCases: Array<{ id: string; params?: Record<string, unknown> }> = [
       { id: "hello-device" },
-      { id: "ocr-find-and-tap", params: { targetText: "立即签到", timeoutMs: 200 } },
+      { id: "ocr-find-and-tap", params: { targetText: "Check In", timeoutMs: 200 } },
       { id: "feed-browse-loop", params: { rounds: 2, minStayMs: 100, maxStayMs: 120 } },
       { id: "scheduled-notify-check" },
+      { id: "headless-protocol-starter" },
+      { id: "headless-health-monitor" },
     ];
 
     for (const tpl of templateCases) {
@@ -642,6 +644,85 @@ describe("@pilot/script-runner security & sandbox", () => {
         entry: "index.ts",
         permissions: ["device.read"],
         taskKinds: [{ id: "", label: "缺失ID" }],
+      }),
+    ).toThrow(ManifestValidationError);
+  });
+
+  it("14b. validates and preserves params.properties[].placeholder", () => {
+    const parsed = parseManifest({
+      id: "acme.param-placeholder",
+      name: "Param Placeholder",
+      version: "1.0.0",
+      entry: "index.ts",
+      permissions: ["device.read"],
+      params: {
+        type: "object",
+        properties: {
+          endpoint: {
+            type: "string",
+            title: "Endpoint",
+            placeholder: "https://api.example.com/health",
+          },
+          retries: {
+            type: "integer",
+            placeholder: "3",
+            default: 3,
+          },
+        },
+      },
+      entries: [
+        {
+          id: "sub-task",
+          name: "Sub Task",
+          exportName: "subTask",
+          params: {
+            type: "object",
+            properties: {
+              keyword: {
+                type: "string",
+                placeholder: "e.g. Claim",
+              },
+            },
+          },
+        },
+      ],
+    });
+
+    expect(parsed.params?.properties.endpoint?.placeholder).toBe("https://api.example.com/health");
+    expect(parsed.params?.properties.retries?.placeholder).toBe("3");
+    expect(
+      resolveScriptEntry(parsed, "sub-task").paramsSchema?.properties.keyword?.placeholder,
+    ).toBe("e.g. Claim");
+
+    expect(() =>
+      parseManifest({
+        id: "acme.bad-placeholder-type",
+        name: "Bad Placeholder Type",
+        version: "1.0.0",
+        entry: "index.ts",
+        permissions: [],
+        params: {
+          type: "object",
+          properties: {
+            endpoint: { type: "string", placeholder: 123 as unknown as string },
+          },
+        },
+      }),
+    ).toThrow(ManifestValidationError);
+
+    expect(() =>
+      parseManifest({
+        id: "acme.bad-placeholder-len",
+        name: "Bad Placeholder Length",
+        version: "1.0.0",
+        entry: "index.ts",
+        permissions: [],
+        params: {
+          type: "object",
+          properties: {
+            endpoint: { type: "string", placeholder: "x".repeat(257) },
+          },
+        },
       }),
     ).toThrow(ManifestValidationError);
   });
@@ -1092,56 +1173,7 @@ describe("@pilot/script-runner security & sandbox", () => {
     expect(installed.installDir).toBe(fs.realpathSync(path.join(tempDir, "layout-check", "1.0.0")));
   });
 
-  it("24. migrates the legacy <runtimeDir>/scripts/<scriptId> layout and re-derives stored paths", async () => {
-    // 构造旧布局：meta 里持久化的是安装当时的绝对路径，迁移后必须失效并被重新派生
-    const legacyVersionDir = path.join(tempDir, "scripts", "legacy.demo", "1.0.0");
-    fs.mkdirSync(legacyVersionDir, { recursive: true });
-    fs.writeFileSync(path.join(legacyVersionDir, "bundle.mjs"), "export default {};");
-    fs.writeFileSync(
-      path.join(legacyVersionDir, ".pilot-install.json"),
-      JSON.stringify({
-        id: "legacy.demo",
-        name: "Legacy Demo",
-        version: "1.0.0",
-        manifest: {
-          id: "legacy.demo",
-          name: "Legacy Demo",
-          version: "1.0.0",
-          entry: "index.ts",
-          permissions: [],
-        },
-        installDir: "/gone/scripts/scripts/legacy.demo/1.0.0",
-        bundlePath: "/gone/scripts/scripts/legacy.demo/1.0.0/bundle.mjs",
-        packageSha256: "a".repeat(64),
-        bundleSha256: "b".repeat(64),
-        installedAt: new Date().toISOString(),
-      }),
-    );
-    fs.writeFileSync(
-      path.join(tempDir, "scripts", "legacy.demo", "active.json"),
-      JSON.stringify({ activeVersion: "1.0.0", updatedAt: new Date().toISOString() }),
-    );
-
-    const installer = new ScriptInstaller({ runtimeDir: tempDir });
-    const first = installer.migrateLegacyLayout();
-    expect(first.migrated).toEqual(["legacy.demo"]);
-    expect(fs.existsSync(path.join(tempDir, "scripts"))).toBe(false);
-    expect(fs.existsSync(path.join(tempDir, "legacy.demo", "1.0.0", "bundle.mjs"))).toBe(true);
-
-    const record = await installer.getActiveVersion("legacy.demo");
-    expect(record?.installDir).toBe(fs.realpathSync(path.join(tempDir, "legacy.demo", "1.0.0")));
-    expect(record?.bundlePath).toBe(
-      path.join(fs.realpathSync(path.join(tempDir, "legacy.demo", "1.0.0")), "bundle.mjs"),
-    );
-    expect(fs.existsSync(record?.bundlePath ?? "")).toBe(true);
-
-    // 幂等：标记文件存在后不再搬动，后续即使安装了名为 scripts 的脚本也不会被误搬
-    const second = installer.migrateLegacyLayout();
-    expect(second.migrated).toEqual([]);
-    expect(fs.existsSync(path.join(tempDir, ".layout-version"))).toBe(true);
-  });
-
-  it("25. keeps the active version intact when the atomic re-install rename fails", async () => {
+  it("24. keeps the active version intact when the atomic re-install rename fails", async () => {
     const installer = new ScriptInstaller({ runtimeDir: tempDir });
     const manifest: ScriptManifest = {
       id: "atomic.reinstall",
@@ -1384,5 +1416,47 @@ describe("@pilot/script-runner security & sandbox", () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it("redacts raw & URL-encoded secrets in logs and notify.send payloads", async () => {
+    const secret = "tok=abc/123+xyz==";
+    const encoded = encodeURIComponent(secret);
+    const notify = new InMemoryNotifyHandle();
+    const gateway = new CapabilityGateway({
+      manifest: { id: "redact.demo", permissions: ["notify.send"] },
+      device: new FakeDeviceHandle(),
+      notify,
+    });
+    gateway.registerSecret(secret);
+
+    gateway.emitLog({
+      level: "info",
+      message: `raw=${secret} encoded=${encoded}`,
+      data: { url: `https://example.com/?t=${encoded}` },
+    });
+
+    const res = await gateway.handleRequest({
+      id: "n1",
+      method: "notify.send",
+      params: {
+        message: {
+          title: `Alert ${secret}`,
+          body: `Leaked query=${encoded}`,
+          level: "warning",
+        },
+      },
+    });
+    expect(res.ok).toBe(true);
+
+    const logStr = JSON.stringify(gateway.logs);
+    expect(logStr).not.toContain(secret);
+    expect(logStr).not.toContain(encoded);
+    expect(logStr).toContain("***");
+
+    expect(notify.messages).toHaveLength(1);
+    expect(notify.messages[0]?.title).not.toContain(secret);
+    expect(notify.messages[0]?.title).toContain("***");
+    expect(notify.messages[0]?.body).not.toContain(encoded);
+    expect(notify.messages[0]?.body).toContain("***");
   });
 });
