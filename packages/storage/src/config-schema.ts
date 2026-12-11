@@ -141,7 +141,6 @@ const OCR_PLATFORM_RULES = {
 
 const OCR_RULES = {
   mode: (v: unknown, p: string) => assertEnum(v, p, ["device", "api"]),
-  // baidu / aliyun 为保留位：类型与工厂分支已就绪，接入前不允许写进配置
   provider: (v: unknown, p: string) => assertEnum(v, p, ["native", "custom"]),
   platform: (v: unknown, p: string) => checkSection(assertSection(v, p), p, OCR_PLATFORM_RULES),
   jpegQuality: (v: unknown, p: string) => assertInt(v, p, 1, 100),
@@ -194,12 +193,15 @@ const CONSOLE_RULES = {
   maxHistoryRecords: (v: unknown, p: string) => assertInt(v, p, 1, 100_000),
   maxRecordLogLines: (v: unknown, p: string) => assertInt(v, p, 1, 100_000),
   statusPushIntervalMs: (v: unknown, p: string) => assertInt(v, p, 50, 60_000),
+  autoCheckUpdates: (v: unknown, p: string) => assertBoolean(v, p),
+  ignoredUpdateVersion: (v: unknown, p: string) => assertString(v, p, 64),
 } as const;
 
 const SCRIPT_GATEWAY_RULES = {
   maxCallsPerSecond: (v: unknown, p: string) => assertInt(v, p, 1, 100_000),
   maxCallsTotal: (v: unknown, p: string) => assertInt(v, p, 1, 100_000_000),
   maxLogEntries: (v: unknown, p: string) => assertInt(v, p, 1, 1_000_000),
+  httpMaxTimeoutMs: (v: unknown, p: string) => assertInt(v, p, 1_000, 300_000),
 } as const;
 
 const RETENTION_RULES = {
@@ -212,6 +214,10 @@ const WATCHDOG_RULES = {
   enabled: (v: unknown, p: string) => assertBoolean(v, p),
   maxStaleScreenSeconds: (v: unknown, p: string) => assertInt(v, p, 15, 7200),
   action: (v: unknown, p: string) => assertEnum(v, p, ["warn", "stop"]),
+} as const;
+
+const HEADLESS_RULES = {
+  maxConcurrency: (v: unknown, p: string) => assertInt(v, p, 1, 64),
 } as const;
 
 /** 校验配置补丁；不合法时抛出 `ValidationError`（映射为 HTTP 400）。 */
@@ -253,6 +259,9 @@ export function assertValidConfigPatch(patch: DeepPartialAppConfig): void {
   }
   if (patch.watchdog !== undefined) {
     checkSection(assertSection(patch.watchdog, "watchdog"), "watchdog", WATCHDOG_RULES);
+  }
+  if (patch.headless !== undefined) {
+    checkSection(assertSection(patch.headless, "headless"), "headless", HEADLESS_RULES);
   }
 }
 

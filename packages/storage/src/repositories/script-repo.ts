@@ -99,7 +99,7 @@ export class ScriptRepository {
     const sql = options?.enabledOnly
       ? "SELECT * FROM scripts WHERE enabled = 1 ORDER BY updated_at DESC"
       : "SELECT * FROM scripts ORDER BY updated_at DESC";
-    const rows = this.db.raw.prepare(sql).all() as unknown as ScriptRow[];
+    const rows = this.db.queryAll<ScriptRow>(sql);
     return rows.map(mapScriptRow);
   }
 

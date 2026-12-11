@@ -77,6 +77,20 @@ export class PatrolRepository {
   }
 
   /**
+   * 批量重置所有目标（含所有物理设备与无设备任务）的全部巡检状态，返回重置条目数。
+   */
+  resetAll(): number {
+    const entries = this.listAll();
+    let count = 0;
+    for (const entry of entries) {
+      if (this.resetEntry(entry.deviceId, entry.activityId)) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  /**
    * 删除指定设备的全部巡检状态（用于设备移除时的级联清理）。
    */
   deleteByDevice(deviceId: string): number {

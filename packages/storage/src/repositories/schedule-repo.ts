@@ -67,15 +67,21 @@ export class ScheduleRepository {
    * 计划时间/抖动/设备变更后清空已缓存的 nextFireAt，保留历史执行记录，
    * 让调度器与预览接口立即按新配置重新排期。
    */
-  resetNextFireForWindow(windowId: string, boundDevices?: readonly string[]): void {
+  resetNextFireForWindow(
+    windowId: string,
+    boundDevices?: readonly string[],
+    excludeDeviceIds?: readonly string[],
+  ): void {
     this.db.withTransaction(() => {
       const rows = this.db.raw
         .prepare("SELECT device_id, state_json FROM schedule_states WHERE window_id = ?")
         .all(windowId) as Array<{ device_id: string; state_json: string }>;
       const boundSet = boundDevices && boundDevices.length > 0 ? new Set(boundDevices) : null;
+      const excludeSet =
+        excludeDeviceIds && excludeDeviceIds.length > 0 ? new Set(excludeDeviceIds) : null;
       const now = Date.now();
       for (const row of rows) {
-        if (boundSet && !boundSet.has(row.device_id)) {
+        if ((boundSet && !boundSet.has(row.device_id)) || excludeSet?.has(row.device_id)) {
           this.db.raw
             .prepare("DELETE FROM schedule_states WHERE window_id = ? AND device_id = ?")
             .run(windowId, row.device_id);

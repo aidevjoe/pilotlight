@@ -96,7 +96,7 @@ export class NotificationRuleRepository {
     const sql = options?.enabledOnly
       ? "SELECT * FROM notification_rules WHERE enabled = 1 ORDER BY rule_id ASC"
       : "SELECT * FROM notification_rules ORDER BY rule_id ASC";
-    const rows = this.db.raw.prepare(sql).all() as unknown as RawRow[];
+    const rows = this.db.queryAll<RawRow>(sql);
     return rows.map(mapRow);
   }
 

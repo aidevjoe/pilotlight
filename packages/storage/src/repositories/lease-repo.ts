@@ -154,9 +154,10 @@ export class LeaseRepository implements LeaseManagerContract {
   }
 
   listActive(nowMs = Date.now()): DeviceLeaseRecord[] {
-    const rows = this.db.raw
-      .prepare("SELECT * FROM device_leases WHERE expires_at > ? ORDER BY acquired_at ASC")
-      .all(nowMs) as unknown as LeaseRow[];
+    const rows = this.db.queryAll<LeaseRow>(
+      "SELECT * FROM device_leases WHERE expires_at > ? ORDER BY acquired_at ASC",
+      nowMs,
+    );
     return rows.map(mapLeaseRow);
   }
 }

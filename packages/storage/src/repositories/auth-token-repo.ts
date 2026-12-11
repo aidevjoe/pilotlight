@@ -1,12 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { SqliteDatabase } from "../db.js";
 
-export type AuthRole = "admin" | "operator" | "viewer";
-
 export interface AuthTokenRecord {
   tokenId: string;
   name: string;
-  role: AuthRole;
   enabled: boolean;
   createdAt: number;
   lastUsedAt?: number;
@@ -16,7 +13,6 @@ interface RawRow {
   token_id: string;
   name: string;
   token_hash: string;
-  role: string;
   enabled: number;
   created_at: number;
   last_used_at: number | null;
@@ -30,7 +26,6 @@ function mapRow(row: RawRow): AuthTokenRecord {
   return {
     tokenId: String(row.token_id),
     name: String(row.name),
-    role: (row.role === "operator" || row.role === "viewer" ? row.role : "admin") as AuthRole,
     enabled: Number(row.enabled) !== 0,
     createdAt: Number(row.created_at),
     lastUsedAt: row.last_used_at ? Number(row.last_used_at) : undefined,
@@ -43,28 +38,25 @@ export class AuthTokenRepository {
   createToken(input: {
     tokenId?: string;
     name: string;
-    role?: AuthRole;
     rawToken?: string;
   }): { record: AuthTokenRecord; token: string } {
     const tokenId = input.tokenId?.trim() || `tok-${randomBytes(4).toString("hex")}`;
     const rawToken = input.rawToken?.trim() || `plt_${randomBytes(24).toString("hex")}`;
     const tokenHash = hashToken(rawToken);
     const createdAt = Date.now();
-    const role: AuthRole = input.role ?? "admin";
 
     this.db.raw
       .prepare(`
-        INSERT INTO auth_tokens (token_id, name, token_hash, role, enabled, created_at)
-        VALUES (?, ?, ?, ?, 1, ?)
+        INSERT INTO auth_tokens (token_id, name, token_hash, enabled, created_at)
+        VALUES (?, ?, ?, 1, ?)
       `)
-      .run(tokenId, input.name.trim(), tokenHash, role, createdAt);
+      .run(tokenId, input.name.trim(), tokenHash, createdAt);
 
     return {
       token: rawToken,
       record: {
         tokenId,
         name: input.name.trim(),
-        role,
         enabled: true,
         createdAt,
       },
@@ -72,9 +64,7 @@ export class AuthTokenRepository {
   }
 
   list(): AuthTokenRecord[] {
-    const rows = this.db.raw
-      .prepare("SELECT * FROM auth_tokens ORDER BY created_at DESC")
-      .all() as unknown as RawRow[];
+    const rows = this.db.queryAll<RawRow>("SELECT * FROM auth_tokens ORDER BY created_at DESC");
     return rows.map(mapRow);
   }
 

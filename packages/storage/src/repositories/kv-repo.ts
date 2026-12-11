@@ -30,6 +30,11 @@ export class KvRepository {
     return Number(res.changes) > 0;
   }
 
+  deleteByNamespace(namespace: string): number {
+    const res = this.db.raw.prepare("DELETE FROM kv_store WHERE namespace = ?").run(namespace);
+    return Number(res.changes);
+  }
+
   listByNamespace(namespace: string): Record<string, unknown> {
     const rows = this.db.raw
       .prepare("SELECT key, value_json FROM kv_store WHERE namespace = ? ORDER BY key ASC")

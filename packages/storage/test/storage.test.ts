@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   AuthTokenRepository,
@@ -14,6 +15,7 @@ import {
   PatrolRepository,
   RunRepository,
   ScheduleRepository,
+  ScriptMetaRepository,
   ScriptRepository,
   ScriptVersionRepository,
   SqliteDatabase,
@@ -84,19 +86,19 @@ describe("@pilot/storage", () => {
     const repo = new DeviceRepository(db);
 
     repo.upsert({
-      deviceId: "meizu-20-hw01",
+      deviceId: "android-demo-01",
       platform: "android",
-      name: "Meizu 20",
-      hardwareSerial: "M20XYZ",
-      transportAddr: "192.168.0.10:37421",
+      name: "Android Demo 01",
+      hardwareSerial: "DEMO01XYZ",
+      transportAddr: "192.168.1.100:37421",
     });
 
-    expect(repo.resolveDeviceId("192.168.0.10:37421")).toBe("meizu-20-hw01");
-    expect(repo.resolveDeviceId("192.168.0.10:45109")).toBe("meizu-20-hw01");
+    expect(repo.resolveDeviceId("192.168.1.100:37421")).toBe("android-demo-01");
+    expect(repo.resolveDeviceId("192.168.1.100:45109")).toBe("android-demo-01");
 
-    const updated = repo.updateTransportAddr("meizu-20-hw01", "192.168.0.10:45109");
-    expect(updated?.transportAddr).toBe("192.168.0.10:45109");
-    expect(updated?.aliases).toContain("192.168.0.10:37421");
+    const updated = repo.updateTransportAddr("android-demo-01", "192.168.1.100:45109");
+    expect(updated?.transportAddr).toBe("192.168.1.100:45109");
+    expect(updated?.aliases).toContain("192.168.1.100:37421");
     db.close();
   });
 
@@ -269,8 +271,24 @@ describe("@pilot/storage", () => {
     db.close();
   });
 
-  it("manages script versions, market sources, notification rules, and auth tokens", () => {
+  it("manages script versions, script metadata, FK cascades, market sources, notification rules, and auth tokens", () => {
     const db = new SqliteDatabase(":memory:");
+
+    const scripts = new ScriptRepository(db);
+    scripts.upsert({
+      scriptId: "demo.task",
+      name: "Demo Task",
+      version: "1.0.0",
+      runtime: "L2-subprocess",
+      sourceCode: "export default async () => ({ ok: true });",
+      manifest: {
+        scriptId: "demo.task",
+        name: "Demo Task",
+        version: "1.0.0",
+        entry: "index.ts",
+        permissions: ["device.read"],
+      },
+    });
 
     const versions = new ScriptVersionRepository(db);
     versions.upsertVersion({
@@ -299,6 +317,23 @@ describe("@pilot/storage", () => {
     expect(versions.getActive("demo.task")?.version).toBe("1.1.0");
     expect(versions.setActive("demo.task", "1.0.0")).toBe(true);
     expect(versions.getActive("demo.task")?.version).toBe("1.0.0");
+
+    const scriptMeta = new ScriptMetaRepository(db);
+    expect(scriptMeta.setEntryEnabled("demo.task", "daily", false)).toEqual({ daily: false });
+    expect(scriptMeta.setSavedParams("demo.task", { retries: 3 })).toEqual({ retries: 3 });
+    expect(scriptMeta.setTargetBindings("demo.task", ["dev-1", "dev-2"])).toEqual([
+      "dev-1",
+      "dev-2",
+    ]);
+    expect(scriptMeta.removeTargetFromAllScripts("dev-1")).toBe(1);
+    expect(scriptMeta.getTargetBindings("demo.task")).toEqual(["dev-2"]);
+
+    // Deleting parent script cascades script_versions, script_entry_settings, and script_target_bindings
+    expect(scripts.delete("demo.task")).toBe(true);
+    expect(versions.listByScript("demo.task")).toHaveLength(0);
+    expect(scriptMeta.getEntryEnabledMap("demo.task")).toEqual({});
+    expect(scriptMeta.getSavedParams("demo.task")).toBeUndefined();
+    expect(scriptMeta.getTargetBindings("demo.task")).toEqual([]);
 
     const sources = new MarketSourceRepository(db);
     sources.upsert({
@@ -330,7 +365,7 @@ describe("@pilot/storage", () => {
 
     const tokens = new AuthTokenRepository(db);
     expect(tokens.hasAnyEnabled()).toBe(false);
-    const created = tokens.createToken({ name: "console-admin", role: "admin" });
+    const created = tokens.createToken({ name: "console-admin" });
     expect(tokens.hasAnyEnabled()).toBe(true);
     expect(tokens.verify(created.token)?.name).toBe("console-admin");
     expect(tokens.verify("invalid-token")).toBeUndefined();
@@ -359,6 +394,18 @@ describe("@pilot/storage config validation", () => {
         } as never,
       }),
     ).toThrow(/scriptGateway\.maxCallsPerSecond/);
+    expect(() => repo.saveConfig({ scriptGateway: { httpMaxTimeoutMs: "abc" } as never })).toThrow(
+      /scriptGateway\.httpMaxTimeoutMs/,
+    );
+    expect(() => repo.saveConfig({ scriptGateway: { httpMaxTimeoutMs: 500 } })).toThrow(
+      /scriptGateway\.httpMaxTimeoutMs/,
+    );
+    expect(() => repo.saveConfig({ scriptGateway: { httpMaxTimeoutMs: 300_001 } })).toThrow(
+      /scriptGateway\.httpMaxTimeoutMs/,
+    );
+    expect(() => repo.saveConfig({ scriptGateway: { httpMaxTimeoutMs: 10_000.5 } })).toThrow(
+      /scriptGateway\.httpMaxTimeoutMs/,
+    );
 
     expect(() => repo.saveConfig({ ocr: { jpegQuality: "abc" } as never })).toThrow(
       /ocr\.jpegQuality/,
@@ -382,6 +429,12 @@ describe("@pilot/storage config validation", () => {
     expect(() => repo.saveConfig({ console: { statusPushIntervalMs: 1 } })).toThrow(
       /console\.statusPushIntervalMs/,
     );
+    expect(() => repo.saveConfig({ console: { autoCheckUpdates: "yes" } as never })).toThrow(
+      /console\.autoCheckUpdates/,
+    );
+    expect(() => repo.saveConfig({ console: { ignoredUpdateVersion: 123 } as never })).toThrow(
+      /console\.ignoredUpdateVersion/,
+    );
 
     expect(() => repo.saveConfig({ patrol: { enabled: 1 } as never })).toThrow(/patrol\.enabled/);
     expect(() => repo.saveConfig({ iosCast: { mode: "weird" } as never })).toThrow(/iosCast\.mode/);
@@ -396,6 +449,7 @@ describe("@pilot/storage config validation", () => {
       maxCallsPerSecond: 120,
       maxCallsTotal: 5000,
       maxLogEntries: 5000,
+      httpMaxTimeoutMs: 60_000,
     });
     expect(cfg.ocr.jpegQuality).toBe(80);
     expect(cfg.scrcpy.maxSize).toBe(960);
@@ -409,19 +463,37 @@ describe("@pilot/storage config validation", () => {
     const saved = repo.saveConfig({
       ocr: { jpegQuality: 100 },
       scrcpy: { maxSize: 0, maxFps: 0, iFrameInterval: 0, policyIntervalSeconds: 0.1 },
-      console: { port: 1, allowedHosts: ["127.0.0.1", "localhost"] },
-      scriptGateway: { maxCallsPerSecond: 1, maxCallsTotal: 1, maxLogEntries: 1 },
+      console: {
+        port: 1,
+        allowedHosts: ["127.0.0.1", "localhost"],
+        autoCheckUpdates: false,
+        ignoredUpdateVersion: "0.3.1",
+      },
+      scriptGateway: {
+        maxCallsPerSecond: 1,
+        maxCallsTotal: 1,
+        maxLogEntries: 1,
+        httpMaxTimeoutMs: 1_000,
+      },
       patrol: { enabled: false },
     });
 
     expect(saved.ocr.jpegQuality).toBe(100);
     expect(saved.scrcpy.maxSize).toBe(0);
     expect(saved.console.allowedHosts).toEqual(["127.0.0.1", "localhost"]);
+    expect(saved.console.autoCheckUpdates).toBe(false);
+    expect(saved.console.ignoredUpdateVersion).toBe("0.3.1");
     expect(saved.scriptGateway.maxCallsPerSecond).toBe(1);
+    expect(saved.scriptGateway.httpMaxTimeoutMs).toBe(1_000);
     expect(saved.patrol.enabled).toBe(false);
 
     // 重新读取仍为合法值
     expect(repo.getConfig().scriptGateway.maxCallsPerSecond).toBe(1);
+    expect(repo.getConfig().scriptGateway.httpMaxTimeoutMs).toBe(1_000);
+    expect(
+      repo.saveConfig({ scriptGateway: { httpMaxTimeoutMs: 300_000 } }).scriptGateway
+        .httpMaxTimeoutMs,
+    ).toBe(300_000);
 
     db.close();
   });
@@ -610,6 +682,96 @@ describe("@pilot/storage runs script attribution", () => {
     // 幂等：无 running 记录时不产生改动
     expect(runs.markStaleRunning()).toBe(0);
 
+    db.close();
+  });
+
+  it("defaults retention.maxRuns to 300 and shrinks SQLite file after pruning", () => {
+    const dbPath = createTempDbPath();
+    const db = new SqliteDatabase(dbPath);
+    const configs = new ConfigRepository(db);
+    const runs = new RunRepository(db);
+
+    expect(configs.getConfig().retention.maxRuns).toBe(300);
+
+    const payload = { blob: "x".repeat(4096) };
+    for (let i = 0; i < 6; i += 1) {
+      const runId = `run-${i}`;
+      runs.createRun({
+        runId,
+        deviceId: "dev-1",
+        runKind: "script",
+        label: `run ${i}`,
+        startedAt: 1_000 + i * 100,
+      });
+      for (let j = 0; j < 25; j += 1) {
+        runs.appendEvent({
+          ts: 1_000 + i * 100 + j,
+          runId,
+          deviceId: "dev-1",
+          level: "debug",
+          phase: "machine",
+          line: `frame ${j}`,
+          machine: payload,
+        });
+      }
+      runs.finishRun(runId, "success");
+    }
+    db.raw.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+    const sizeBefore = statSync(dbPath).size;
+
+    const pruned = runs.pruneHistory({ maxRuns: 1 });
+    expect(pruned.deletedRuns).toBe(5);
+    expect(pruned.deletedEvents).toBe(125);
+
+    const sizeAfter = statSync(dbPath).size;
+    expect(sizeAfter).toBeLessThan(sizeBefore);
+    const freelist = db.raw.prepare("PRAGMA freelist_count;").get() as { freelist_count: number };
+    expect(freelist.freelist_count).toBe(0);
+    db.close();
+  });
+
+  it("migrates legacy auto_vacuum=NONE databases and shrinks them on prune", () => {
+    const dbPath = createTempDbPath();
+    // 先用默认 auto_vacuum=0 (NONE) 初始化一个模拟存量老库
+    const legacyRaw = new DatabaseSync(dbPath);
+    legacyRaw.exec("PRAGMA auto_vacuum = NONE;");
+    legacyRaw.exec("CREATE TABLE legacy_marker (id INTEGER PRIMARY KEY);");
+    legacyRaw.close();
+
+    const db = new SqliteDatabase(dbPath);
+    const runs = new RunRepository(db);
+    const payload = { blob: "y".repeat(4096) };
+    for (let i = 0; i < 4; i += 1) {
+      const runId = `legacy-run-${i}`;
+      runs.createRun({
+        runId,
+        deviceId: "dev-1",
+        runKind: "script",
+        label: `legacy ${i}`,
+        startedAt: 2_000 + i * 100,
+      });
+      for (let j = 0; j < 20; j += 1) {
+        runs.appendEvent({
+          ts: 2_000 + i * 100 + j,
+          runId,
+          deviceId: "dev-1",
+          level: "debug",
+          phase: "machine",
+          line: `legacy frame ${j}`,
+          machine: payload,
+        });
+      }
+      runs.finishRun(runId, "success");
+    }
+    db.raw.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+    const sizeBefore = statSync(dbPath).size;
+
+    const pruned = runs.pruneHistory({ maxRuns: 1 });
+    expect(pruned.deletedRuns).toBe(3);
+
+    const autoVacuum = db.raw.prepare("PRAGMA auto_vacuum;").get() as { auto_vacuum: number };
+    expect(autoVacuum.auto_vacuum).toBe(2);
+    expect(statSync(dbPath).size).toBeLessThan(sizeBefore);
     db.close();
   });
 });

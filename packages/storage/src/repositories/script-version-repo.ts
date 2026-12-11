@@ -79,9 +79,10 @@ export class ScriptVersionRepository {
   }
 
   listByScript(scriptId: string): ScriptVersionRow[] {
-    const rows = this.db.raw
-      .prepare("SELECT * FROM script_versions WHERE script_id = ? ORDER BY installed_at DESC")
-      .all(scriptId) as unknown as RawRow[];
+    const rows = this.db.queryAll<RawRow>(
+      "SELECT * FROM script_versions WHERE script_id = ? ORDER BY installed_at DESC",
+      scriptId,
+    );
     return rows.map(mapRow);
   }
 

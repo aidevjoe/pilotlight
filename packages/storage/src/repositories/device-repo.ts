@@ -121,7 +121,7 @@ export class DeviceRepository {
     const sql = options?.enabledOnly
       ? "SELECT * FROM devices WHERE enabled = 1 ORDER BY created_at ASC"
       : "SELECT * FROM devices ORDER BY created_at ASC";
-    const rows = this.db.raw.prepare(sql).all() as unknown as DeviceRow[];
+    const rows = this.db.queryAll<DeviceRow>(sql);
     return rows.map(mapDeviceRow);
   }
 

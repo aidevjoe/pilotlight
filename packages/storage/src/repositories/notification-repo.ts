@@ -61,7 +61,7 @@ export class NotificationRepository {
     const sql = options?.enabledOnly
       ? "SELECT * FROM notification_channels WHERE enabled = 1 ORDER BY channel_id ASC"
       : "SELECT * FROM notification_channels ORDER BY channel_id ASC";
-    const rows = this.db.raw.prepare(sql).all() as unknown as ChannelRow[];
+    const rows = this.db.queryAll<ChannelRow>(sql);
     return rows.map((row) => ({
       channelId: String(row.channel_id),
       type: String(row.type) as NotificationChannelType,
@@ -133,9 +133,10 @@ export class NotificationRepository {
   }
 
   listLogs(limit = 100): NotificationDeliveryLog[] {
-    const rows = this.db.raw
-      .prepare("SELECT * FROM notification_logs ORDER BY id DESC LIMIT ?")
-      .all(Math.max(1, Math.min(500, limit))) as unknown as LogRow[];
+    const rows = this.db.queryAll<LogRow>(
+      "SELECT * FROM notification_logs ORDER BY id DESC LIMIT ?",
+      Math.max(1, Math.min(500, limit)),
+    );
     return rows.map((row) => ({
       id: Number(row.id),
       channelId: String(row.channel_id),

@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import type { RunTargetType } from "@pilot/contracts";
 import type { SqliteDatabase } from "../db.js";
 
 export type WebhookTargetType = "script" | "schedule";
@@ -8,6 +9,7 @@ export interface WebhookRecord {
   name: string;
   secret: string;
   targetType: WebhookTargetType;
+  runTargetType: RunTargetType;
   scriptId?: string;
   entryId?: string;
   scheduleWindowId?: string;
@@ -26,6 +28,7 @@ interface WebhookRow {
   name: string;
   secret: string;
   target_type: string;
+  run_target_type: string | null;
   script_id: string | null;
   entry_id: string | null;
   schedule_window_id: string | null;
@@ -56,6 +59,7 @@ function rowToRecord(row: WebhookRow): WebhookRecord {
     name: row.name,
     secret: row.secret,
     targetType: row.target_type === "schedule" ? "schedule" : "script",
+    runTargetType: row.run_target_type === "headless" ? "headless" : "device",
     scriptId: row.script_id ?? undefined,
     entryId: row.entry_id ?? undefined,
     scheduleWindowId: row.schedule_window_id ?? undefined,
@@ -74,29 +78,27 @@ export class WebhookRepository {
   constructor(private readonly db: SqliteDatabase) {}
 
   list(): WebhookRecord[] {
-    const rows = this.db.raw
-      .prepare("SELECT * FROM webhooks ORDER BY created_at DESC")
-      .all() as unknown as WebhookRow[];
+    const rows = this.db.queryAll<WebhookRow>("SELECT * FROM webhooks ORDER BY created_at DESC");
     return rows.map(rowToRecord);
   }
 
   getById(webhookId: string): WebhookRecord | undefined {
-    const row = this.db.raw
-      .prepare("SELECT * FROM webhooks WHERE webhook_id = ?")
-      .get(webhookId) as unknown as WebhookRow | undefined;
+    const row = this.db.queryGet<WebhookRow>(
+      "SELECT * FROM webhooks WHERE webhook_id = ?",
+      webhookId,
+    );
     return row ? rowToRecord(row) : undefined;
   }
 
   getBySecret(secret: string): WebhookRecord | undefined {
-    const row = this.db.raw
-      .prepare("SELECT * FROM webhooks WHERE secret = ?")
-      .get(secret) as unknown as WebhookRow | undefined;
+    const row = this.db.queryGet<WebhookRow>("SELECT * FROM webhooks WHERE secret = ?", secret);
     return row ? rowToRecord(row) : undefined;
   }
 
   create(input: {
     name: string;
     targetType: WebhookTargetType;
+    runTargetType?: RunTargetType;
     scriptId?: string;
     entryId?: string;
     scheduleWindowId?: string;
@@ -109,18 +111,20 @@ export class WebhookRepository {
     const secret = `plwh_${randomBytes(20).toString("hex")}`;
     const enabled = input.enabled ?? true;
     const defaultParams = input.defaultParams ?? {};
+    const runTargetType: RunTargetType = input.runTargetType === "headless" ? "headless" : "device";
 
     this.db.raw
       .prepare(
         `INSERT INTO webhooks
-          (webhook_id, name, secret, target_type, script_id, entry_id, schedule_window_id, device_id, default_params_json, enabled, trigger_count, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+          (webhook_id, name, secret, target_type, run_target_type, script_id, entry_id, schedule_window_id, device_id, default_params_json, enabled, trigger_count, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
       )
       .run(
         webhookId,
         input.name,
         secret,
         input.targetType,
+        runTargetType,
         input.scriptId ?? null,
         input.entryId ?? null,
         input.scheduleWindowId ?? null,
@@ -143,6 +147,7 @@ export class WebhookRepository {
     patch: {
       name?: string;
       targetType?: WebhookTargetType;
+      runTargetType?: RunTargetType;
       scriptId?: string | null;
       entryId?: string | null;
       scheduleWindowId?: string | null;
@@ -157,6 +162,7 @@ export class WebhookRepository {
     const now = Date.now();
     const nextName = patch.name ?? existing.name;
     const nextTargetType = patch.targetType ?? existing.targetType;
+    const nextRunTargetType = patch.runTargetType ?? existing.runTargetType;
     const nextScriptId =
       patch.scriptId === undefined ? (existing.scriptId ?? null) : patch.scriptId;
     const nextEntryId = patch.entryId === undefined ? (existing.entryId ?? null) : patch.entryId;
@@ -171,12 +177,13 @@ export class WebhookRepository {
     this.db.raw
       .prepare(
         `UPDATE webhooks
-         SET name = ?, target_type = ?, script_id = ?, entry_id = ?, schedule_window_id = ?, device_id = ?, default_params_json = ?, enabled = ?, updated_at = ?
+         SET name = ?, target_type = ?, run_target_type = ?, script_id = ?, entry_id = ?, schedule_window_id = ?, device_id = ?, default_params_json = ?, enabled = ?, updated_at = ?
          WHERE webhook_id = ?`,
       )
       .run(
         nextName,
         nextTargetType,
+        nextRunTargetType,
         nextScriptId,
         nextEntryId,
         nextScheduleId,

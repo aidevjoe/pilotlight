@@ -26,6 +26,7 @@ export interface DeepPartialAppConfig {
   scriptGateway?: Partial<AppConfig["scriptGateway"]>;
   retention?: Partial<AppConfig["retention"]>;
   watchdog?: Partial<AppConfig["watchdog"]>;
+  headless?: Partial<AppConfig["headless"]>;
 }
 
 function mergeSection<T extends object>(base: T, patch?: Partial<T>): T {
@@ -88,6 +89,7 @@ function mergeAppConfig(base: AppConfig, patch?: DeepPartialAppConfig): AppConfi
     scriptGateway: mergeSection(base.scriptGateway, patch.scriptGateway),
     retention: mergeSection(base.retention, patch.retention),
     watchdog: mergeSection(base.watchdog, patch.watchdog),
+    headless: mergeSection(base.headless, patch.headless),
   };
 }
 

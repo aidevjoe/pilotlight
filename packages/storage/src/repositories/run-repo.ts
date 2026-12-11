@@ -1,9 +1,11 @@
-import type {
-  DeviceActionEvent,
-  LogEvent,
-  LogLevel,
-  LogQueryFilter,
-  TracePhase,
+import {
+  type DeviceActionEvent,
+  HEADLESS_TARGET_ID,
+  type LogEvent,
+  type LogLevel,
+  type LogQueryFilter,
+  type RunTargetType,
+  type TracePhase,
 } from "@pilot/contracts";
 import { type SqliteDatabase, parseJson } from "../db.js";
 
@@ -26,6 +28,7 @@ export interface RunFailureSnapshot extends RunFailureSnapshotMeta {
 
 export interface RunRecord {
   runId: string;
+  targetType: RunTargetType;
   deviceId: string;
   runKind: string;
   label: string;
@@ -41,6 +44,7 @@ export interface RunRecord {
 
 interface RunRow {
   run_id: string;
+  target_type?: string | null;
   device_id: string;
   run_kind: string;
   label: string;
@@ -67,6 +71,7 @@ interface RunEventRow {
 function mapRunRow(row: RunRow): RunRecord {
   return {
     runId: String(row.run_id),
+    targetType: row.target_type === "headless" ? "headless" : "device",
     deviceId: String(row.device_id),
     runKind: String(row.run_kind),
     label: String(row.label),
@@ -84,6 +89,7 @@ export class RunRepository {
 
   createRun(input: {
     runId: string;
+    targetType?: RunTargetType;
     deviceId: string;
     runKind: string;
     label: string;
@@ -93,9 +99,11 @@ export class RunRepository {
     scriptId?: string;
     entryId?: string;
   }): RunRecord {
+    const targetType = input.targetType ?? "device";
     const record: RunRecord = {
       runId: input.runId,
-      deviceId: input.deviceId,
+      targetType,
+      deviceId: targetType === "headless" ? HEADLESS_TARGET_ID : input.deviceId,
       runKind: input.runKind,
       label: input.label,
       status: input.status ?? "running",
@@ -107,13 +115,14 @@ export class RunRepository {
     this.db.raw
       .prepare(`
         INSERT INTO runs (
-          run_id, device_id, run_kind, label, status, started_at, finished_at,
+          run_id, target_type, device_id, run_kind, label, status, started_at, finished_at,
           summary_json, script_id, entry_id
         )
-        VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
       `)
       .run(
         record.runId,
+        record.targetType,
         record.deviceId,
         record.runKind,
         record.label,
@@ -160,9 +169,10 @@ export class RunRepository {
     if (exact) {
       return mapRunRow(exact);
     }
-    const suffixMatches = this.db.raw
-      .prepare("SELECT * FROM runs WHERE run_id LIKE ? ORDER BY started_at DESC LIMIT 2")
-      .all(`%${runIdOrSuffix}`) as unknown as RunRow[];
+    const suffixMatches = this.db.queryAll<RunRow>(
+      "SELECT * FROM runs WHERE run_id LIKE ? ORDER BY started_at DESC LIMIT 2",
+      `%${runIdOrSuffix}`,
+    );
     if (suffixMatches.length === 1 && suffixMatches[0]) {
       return mapRunRow(suffixMatches[0]);
     }
@@ -171,12 +181,17 @@ export class RunRepository {
 
   listRuns(options?: {
     deviceId?: string;
+    targetType?: RunTargetType;
     scriptId?: string;
     limit?: number;
   }): RunRecord[] {
     const limit = Math.max(1, Math.min(500, options?.limit ?? 50));
     const conditions: string[] = [];
     const params: Array<string | number> = [];
+    if (options?.targetType) {
+      conditions.push("target_type = ?");
+      params.push(options.targetType);
+    }
     if (options?.deviceId) {
       conditions.push("device_id = ?");
       params.push(options.deviceId);
@@ -186,9 +201,11 @@ export class RunRepository {
       params.push(options.scriptId);
     }
     const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-    const rows = this.db.raw
-      .prepare(`SELECT * FROM runs ${where} ORDER BY started_at DESC LIMIT ?`)
-      .all(...params, limit) as unknown as RunRow[];
+    const rows = this.db.queryAll<RunRow>(
+      `SELECT * FROM runs ${where} ORDER BY started_at DESC LIMIT ?`,
+      ...params,
+      limit,
+    );
     return rows.map(mapRunRow);
   }
 
@@ -226,6 +243,12 @@ export class RunRepository {
     if (filter.deviceId) {
       conditions.push("device_id = ?");
       params.push(filter.deviceId);
+    } else if (filter.targetType === "headless") {
+      conditions.push("device_id = ?");
+      params.push(HEADLESS_TARGET_ID);
+    } else if (filter.targetType === "device") {
+      conditions.push("device_id IS NOT NULL AND device_id != ? AND device_id != ''");
+      params.push(HEADLESS_TARGET_ID);
     }
     if (filter.sinceSeq !== undefined) {
       conditions.push("seq > ?");
@@ -249,7 +272,7 @@ export class RunRepository {
     const sql = `SELECT * FROM run_events ${where} ORDER BY seq ASC LIMIT ?`;
     params.push(limit);
 
-    const rows = this.db.raw.prepare(sql).all(...params) as unknown as RunEventRow[];
+    const rows = this.db.queryAll<RunEventRow>(sql, ...params);
     return rows.map((row) => ({
       seq: Number(row.seq),
       runId: row.run_id ? String(row.run_id) : undefined,
@@ -380,12 +403,8 @@ export class RunRepository {
       };
     }, "IMMEDIATE");
 
-    if (result.deletedRuns > 0) {
-      try {
-        this.db.raw.exec("PRAGMA optimize");
-      } catch {
-        // 忽略只读或内存库下的 optimize 异常
-      }
+    if (result.deletedRuns > 0 || result.deletedEvents > 0) {
+      this.db.reclaimSpace();
     }
     return result;
   }
@@ -393,19 +412,24 @@ export class RunRepository {
   /**
    * 清理已结束的历史 runs 及其关联 run_events，正在运行的记录会被保留。
    */
-  clearRuns(deviceId?: string): { deletedRuns: number; deletedEvents: number } {
-    return this.db.withTransaction(() => {
-      const rows = deviceId
-        ? (this.db.raw
-            .prepare(
-              "SELECT run_id FROM runs WHERE status NOT IN ('running', 'queued') AND device_id = ?",
-            )
-            .all(deviceId) as Array<{ run_id: string }>)
-        : (this.db.raw
-            .prepare("SELECT run_id FROM runs WHERE status NOT IN ('running', 'queued')")
-            .all() as Array<{
-            run_id: string;
-          }>);
+  clearRuns(
+    deviceId?: string,
+    targetType?: RunTargetType,
+  ): { deletedRuns: number; deletedEvents: number } {
+    const result = this.db.withTransaction(() => {
+      const conditions = ["status NOT IN ('running', 'queued')"];
+      const params: string[] = [];
+      if (targetType) {
+        conditions.push("target_type = ?");
+        params.push(targetType);
+      }
+      if (deviceId) {
+        conditions.push("device_id = ?");
+        params.push(deviceId);
+      }
+      const rows = this.db.raw
+        .prepare(`SELECT run_id FROM runs WHERE ${conditions.join(" AND ")}`)
+        .all(...params) as Array<{ run_id: string }>;
 
       if (rows.length === 0) {
         return { deletedRuns: 0, deletedEvents: 0 };
@@ -436,11 +460,16 @@ export class RunRepository {
         deletedEvents,
       };
     }, "IMMEDIATE");
+
+    if (result.deletedRuns > 0 || result.deletedEvents > 0) {
+      this.db.reclaimSpace();
+    }
+    return result;
   }
 
   saveFailureSnapshot(input: RunFailureSnapshot, maxKeep = 100): void {
     const cap = Math.max(1, Math.floor(maxKeep));
-    this.db.withTransaction(() => {
+    const pruned = this.db.withTransaction(() => {
       this.db.raw
         .prepare(`
           INSERT OR REPLACE INTO run_failure_snapshots (
@@ -459,7 +488,7 @@ export class RunRepository {
           JSON.stringify(input.actions),
           input.errorMessage ?? null,
         );
-      this.db.raw
+      const delRes = this.db.raw
         .prepare(`
           DELETE FROM run_failure_snapshots
           WHERE run_id IN (
@@ -469,7 +498,11 @@ export class RunRepository {
           )
         `)
         .run(cap);
+      return Number(delRes.changes);
     }, "IMMEDIATE");
+    if (pruned > 0) {
+      this.db.reclaimSpace();
+    }
   }
 
   getFailureSnapshotMeta(runIdOrSuffix: string): RunFailureSnapshotMeta | undefined {
@@ -549,46 +582,50 @@ export class RunRepository {
   }
 
   /**
-   * 清理非运行中任务的决策日志事件；可选按 deviceId 过滤。
+   * 清理非运行中任务的决策日志事件；可选按 deviceId 或 targetType 过滤。
    */
-  clearEvents(deviceId?: string): number {
-    return this.db.withTransaction(() => {
-      const runningRows = deviceId
-        ? (this.db.raw
-            .prepare(
-              "SELECT run_id FROM runs WHERE status IN ('running', 'queued') AND device_id = ?",
-            )
-            .all(deviceId) as Array<{ run_id: string }>)
-        : (this.db.raw
-            .prepare("SELECT run_id FROM runs WHERE status IN ('running', 'queued')")
-            .all() as Array<{
-            run_id: string;
-          }>);
+  clearEvents(deviceId?: string, targetType?: RunTargetType): number {
+    const deleted = this.db.withTransaction(() => {
+      const runConds = ["status IN ('running', 'queued')"];
+      const runParams: string[] = [];
+      if (deviceId) {
+        runConds.push("device_id = ?");
+        runParams.push(deviceId);
+      } else if (targetType) {
+        runConds.push("target_type = ?");
+        runParams.push(targetType);
+      }
+      const runningRows = this.db.raw
+        .prepare(`SELECT run_id FROM runs WHERE ${runConds.join(" AND ")}`)
+        .all(...runParams) as Array<{ run_id: string }>;
       const runningIds = runningRows.map((row) => String(row.run_id));
 
+      const delConds: string[] = [];
+      const delParams: string[] = [];
       if (deviceId) {
-        if (runningIds.length > 0) {
-          const placeholders = runningIds.map(() => "?").join(", ");
-          const res = this.db.raw
-            .prepare(
-              `DELETE FROM run_events WHERE device_id = ? AND (run_id IS NULL OR run_id NOT IN (${placeholders}))`,
-            )
-            .run(deviceId, ...runningIds);
-          return Number(res.changes);
-        }
-        const res = this.db.raw.prepare("DELETE FROM run_events WHERE device_id = ?").run(deviceId);
-        return Number(res.changes);
+        delConds.push("device_id = ?");
+        delParams.push(deviceId);
+      } else if (targetType === "headless") {
+        delConds.push("device_id = ?");
+        delParams.push(HEADLESS_TARGET_ID);
+      } else if (targetType === "device") {
+        delConds.push("device_id IS NOT NULL AND device_id != ? AND device_id != ''");
+        delParams.push(HEADLESS_TARGET_ID);
       }
-
       if (runningIds.length > 0) {
         const placeholders = runningIds.map(() => "?").join(", ");
-        const res = this.db.raw
-          .prepare(`DELETE FROM run_events WHERE run_id IS NULL OR run_id NOT IN (${placeholders})`)
-          .run(...runningIds);
-        return Number(res.changes);
+        delConds.push(`(run_id IS NULL OR run_id NOT IN (${placeholders}))`);
+        delParams.push(...runningIds);
       }
-      const res = this.db.raw.prepare("DELETE FROM run_events").run();
+
+      const where = delConds.length > 0 ? `WHERE ${delConds.join(" AND ")}` : "";
+      const res = this.db.raw.prepare(`DELETE FROM run_events ${where}`).run(...delParams);
       return Number(res.changes);
     }, "IMMEDIATE");
+
+    if (deleted > 0) {
+      this.db.reclaimSpace();
+    }
+    return deleted;
   }
 }

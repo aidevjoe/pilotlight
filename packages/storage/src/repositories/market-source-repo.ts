@@ -74,7 +74,7 @@ export class MarketSourceRepository {
     const sql = options?.enabledOnly
       ? "SELECT * FROM market_sources WHERE enabled = 1 ORDER BY source_id ASC"
       : "SELECT * FROM market_sources ORDER BY source_id ASC";
-    const rows = this.db.raw.prepare(sql).all() as unknown as RawRow[];
+    const rows = this.db.queryAll<RawRow>(sql);
     return rows.map(mapRow);
   }
 
