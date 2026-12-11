@@ -6,13 +6,11 @@ import {
   FakeDeviceHandle,
   L2SubprocessDriver,
   ScriptInstaller,
-  VisionModelManager,
   createZipBuffer,
-  decodeYoloBoxes,
   matchTemplateImage,
 } from "@pilot/script-runner";
 import sharp from "sharp";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * 在 RGBA 缓冲区上绘制一个白色对角线 "×"（可指定背景透明度），用于模拟半透明关闭按钮。
@@ -238,60 +236,5 @@ describe("@pilot/script-runner vision (Layer 1 & Layer 2)", () => {
     expect(Math.abs((out.hit?.center.x ?? 0) - 95)).toBeLessThanOrEqual(2);
     expect(Math.abs((out.hit?.center.y ?? 0) - 105)).toBeLessThanOrEqual(2);
     expect(out.escapedBlocked).toBe(true);
-  });
-
-  it("decodes YOLOv8/11 ONNX output tensors and manages runtime model directory status", async () => {
-    // [1, 5, 6] layout: 6 anchors, 1 class (matches real YOLOv8/11 [1, 4+C, N] where 4+C < N)
-    const data = new Float32Array([
-      100,
-      300,
-      0,
-      0,
-      0,
-      0, // cx
-      200,
-      400,
-      0,
-      0,
-      0,
-      0, // cy
-      40,
-      50,
-      0,
-      0,
-      0,
-      0, // w
-      40,
-      60,
-      0,
-      0,
-      0,
-      0, // h
-      0.92,
-      0.2,
-      0.05,
-      0.01,
-      0.0,
-      0.0, // class 0 score
-    ]);
-    const boxes = decodeYoloBoxes(data, [1, 5, 6], 0.5);
-    expect(boxes).toHaveLength(1);
-    expect(boxes[0]).toMatchObject({ x1: 80, y1: 180, x2: 120, y2: 220, classId: 0 });
-    expect(boxes[0]?.score).toBeCloseTo(0.92, 4);
-
-    const mgr = new VisionModelManager({ runtimeModelsDir: path.join(tempDir, "models") });
-    const listBefore = await mgr.listStatus();
-    expect(listBefore).toHaveLength(2);
-    expect(listBefore.every((m) => !m.installed)).toBe(true);
-
-    // Simulate a downloaded model file in runtimeModelsDir
-    fs.mkdirSync(path.join(tempDir, "models"), { recursive: true });
-    fs.writeFileSync(path.join(tempDir, "models", "omniparser-icon-detect.onnx"), Buffer.alloc(64));
-    const listAfter = await mgr.listStatus();
-    expect(listAfter.find((m) => m.id === "icon-detect")?.installed).toBe(true);
-    expect(listAfter.find((m) => m.id === "icon-detect")?.source).toBe("runtime");
-
-    expect(await mgr.deleteModel("icon-detect")).toBe(true);
-    expect((await mgr.listStatus()).find((m) => m.id === "icon-detect")?.installed).toBe(false);
   });
 });

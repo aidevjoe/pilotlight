@@ -15,7 +15,6 @@ Pilotlight is licensed under the **Apache License 2.0**. The project integrates 
 ## Key Runtime Dependencies
 
 - **esbuild** — MIT License
-- **onnxruntime-node** — MIT License
 - **React / React DOM** — MIT License
 - **CodeMirror 6** — MIT License
 - **Lucide Icons** — ISC License

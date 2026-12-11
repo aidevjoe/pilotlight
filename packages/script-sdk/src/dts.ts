@@ -251,40 +251,6 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
     mode: Exclude<ImageMatchMode, "auto">;
   }
 
-  export type BuiltinIconLabel =
-    | "close"
-    | "back"
-    | "search"
-    | "play"
-    | "pause"
-    | "mute"
-    | "share"
-    | "more"
-    | "settings"
-    | "check"
-    | "add"
-    | "delete";
-
-  export interface IconFindOptions {
-    threshold?: number;
-    semanticThreshold?: number;
-    region?: NormalizedRegion;
-    maxResults?: number;
-  }
-
-  export interface IconWaitOptions extends IconFindOptions {
-    timeoutMs?: number;
-    intervalMs?: number;
-  }
-
-  export interface IconMatchResult {
-    label: string;
-    bounds: Bounds;
-    center: { x: number; y: number };
-    score: number;
-    detectScore: number;
-  }
-
   export interface ScreenApi {
     read(options?: ScreenReadOptions): Promise<ScreenSnapshot>;
     find(matcher: NodeMatcher, options?: ScreenReadOptions): Promise<ScreenNode | null>;
@@ -310,18 +276,6 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
       template: string | Uint8Array,
       options?: ImageMatchWaitOptions,
     ): Promise<ImageMatchResult | null>;
-    findIcon(
-      query: BuiltinIconLabel | (string & {}) | Uint8Array,
-      options?: IconFindOptions,
-    ): Promise<IconMatchResult | null>;
-    findAllIcons(
-      query?: BuiltinIconLabel | (string & {}) | Uint8Array,
-      options?: IconFindOptions,
-    ): Promise<IconMatchResult[]>;
-    waitIcon(
-      query: BuiltinIconLabel | (string & {}) | Uint8Array,
-      options?: IconWaitOptions,
-    ): Promise<IconMatchResult | null>;
     hierarchy(): Promise<string>;
   }
 

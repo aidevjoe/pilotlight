@@ -13,8 +13,9 @@
   },
   "dependencies": {
     "@pilot/script-sdk": "0.3.0",
-    "esbuild": "^0.28.2",
-    "onnxruntime-node": "^1.31.1",
+    "esbuild": "^0.28.2"
+  },
+  "optionalDependencies": {
     "sharp": "^0.35.6"
   },
   "files": ["dist", "README.md"],

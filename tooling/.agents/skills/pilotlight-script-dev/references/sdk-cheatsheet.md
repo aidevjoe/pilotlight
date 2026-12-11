@@ -58,7 +58,6 @@ export default defineScript<{ dryRun?: boolean }>({
 - `await ctx.screen.waitAny({ ok: { text: "确定" }, close: { text: "关闭" } }, opts?)` → `{ key, node } | null`
 - `await ctx.screen.scrollUntil(matcher, { direction?: "down", maxSwipes?: 5, distance?: 0.5, settleMs?: 400, source?, region? })` → `ScreenNode | null`
 - `await ctx.screen.findImage("assets/close.png", { mode?: "auto" | "pixel" | "mask" | "edge", threshold?, region?, templateBaseWidth?, scales? })` / `findAllImages` / `waitImage` — 金字塔模板匹配（透明 PNG 自动走 `mask` 掩码，动态背景免抠图用 `edge` 梯度方向模式）
-- `await ctx.screen.findIcon("close", { region?, threshold?, semanticThreshold? })` / `findAllIcons` / `waitIcon` — 本地 ONNX 端侧通用图标检测（OmniParser + MobileCLIP，免截模板）
 - `NodeMatcher` 支持：`text`（`string | RegExp`）、`textContains`、`resourceId`、`className`、`contentDesc`（`string | RegExp`）、`clickable`、`source: "ui" | "ocr" | "mixed"`、`region: [x1, y1, x2, y2]`
 
 ### 人机协作接管 `ctx.waitForHuman`

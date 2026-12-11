@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import type { ImageMatchMode, ImageMatchOptions, ImageMatchResult } from "@pilot/script-sdk";
-import sharp from "sharp";
+import { loadSharp } from "./sharp-loader.js";
 
 export interface RawRgbaImage {
   data: Uint8Array;
@@ -83,6 +83,7 @@ async function decodeToRgba(bytes: Uint8Array, cacheKey?: string): Promise<RawRg
       return cached;
     }
   }
+  const sharp = await loadSharp();
   const { data, info } = await sharp(bytes)
     .ensureAlpha()
     .raw()
@@ -99,6 +100,7 @@ async function decodeToRgba(bytes: Uint8Array, cacheKey?: string): Promise<RawRg
 }
 
 async function resizeRgba(img: RawRgbaImage, width: number, height: number): Promise<RawRgbaImage> {
+  const sharp = await loadSharp();
   const { data, info } = await sharp(img.data, {
     raw: { width: img.width, height: img.height, channels: 4 },
   })
@@ -869,6 +871,7 @@ export async function matchTemplateImage(
   const maxResults = Math.max(1, Math.min(50, options.maxResults ?? 10));
 
   // 单次 sharp 管道：读取尺寸 + 按 ROI 裁切 + 按需直接解为单通道灰度（避免先解 10MB RGBA 再二次裁切）
+  const sharp = await loadSharp();
   const shotMeta = await sharp(screenshotBytes).metadata();
   const shotW = shotMeta.width ?? 0;
   const shotH = shotMeta.height ?? 0;

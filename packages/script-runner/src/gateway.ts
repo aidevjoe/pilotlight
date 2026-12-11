@@ -7,7 +7,6 @@ import type {
   HttpResponse,
   HumanInterventionOptions,
   HumanInterventionResult,
-  IconFindOptions,
   ImageMatchOptions,
   NormalizedRegion,
   NotifyMessage,
@@ -29,7 +28,6 @@ import {
   resolveHttpTimeoutMs,
 } from "./http-fetch.js";
 import { isBlockedAddress } from "./net-guard.js";
-import type { OnnxIconDetector } from "./vision/icon-detector.js";
 import { matchTemplateImage } from "./vision/template-matcher.js";
 
 const DEFAULT_MAX_CALLS_PER_SECOND = 120;
@@ -449,8 +447,6 @@ export interface CapabilityGatewayOptions {
   httpPolicy?: GuardedFetchPolicy;
   /** 脚本解压安装目录，用于安全解析 screen.findImage("assets/xxx.png") 相对路径。 */
   scriptDir?: string;
-  /** 本地端侧 ONNX 通用图标检测器，供 screen.findIcon 使用。 */
-  iconDetector?: OnnxIconDetector;
 }
 
 export class CapabilityGateway {
@@ -467,7 +463,6 @@ export class CapabilityGateway {
   private readonly maxLogEntries: number;
   private readonly httpPolicy: GuardedFetchPolicy;
   private readonly scriptDir?: string;
-  private readonly iconDetector?: OnnxIconDetector;
   private readonly recentTimestamps: number[] = [];
   private readonly secretsToRedact = new Set<string>();
   private totalCalls = 0;
@@ -561,7 +556,6 @@ export class CapabilityGateway {
     this.maxLogEntries = toPositiveInt(options.maxLogEntries, DEFAULT_MAX_LOG_ENTRIES);
     this.httpPolicy = options.httpPolicy ?? {};
     this.scriptDir = options.scriptDir;
-    this.iconDetector = options.iconDetector;
   }
 
   private resolveTemplateBytes(raw: unknown): { bytes: Uint8Array; cacheKey?: string } {
@@ -743,41 +737,6 @@ export class CapabilityGateway {
             hits: hits.length,
             topScore: hits[0]?.score,
             mode: hits[0]?.mode ?? opts.mode ?? "auto",
-          },
-        });
-        return hits;
-      }
-      case "screen.findAllIcons": {
-        this.requirePermission("device.read", method);
-        const device = this.requireDevice(method);
-        if (!this.iconDetector) {
-          throw new Error(
-            "Local icon detector is not initialized. Download the vision model in Settings -> Vision Models before using ctx.screen.findIcon.",
-          );
-        }
-        const started = Date.now();
-        let query: string | Uint8Array | undefined;
-        if (params.query !== undefined && params.query !== null) {
-          if (typeof params.query === "string") {
-            query = params.query;
-          } else if (typeof params.query === "object" && "__bytesBase64" in params.query) {
-            const b64 = String((params.query as { __bytesBase64: unknown }).__bytesBase64 ?? "");
-            query = new Uint8Array(Buffer.from(b64, "base64"));
-          }
-        }
-        const [shotBytes, logicalSize] = await Promise.all([device.screenshot(), device.size()]);
-        const opts = (params.options ?? {}) as IconFindOptions;
-        const hits = await this.iconDetector.detectIcons(shotBytes, query, {
-          ...opts,
-          logicalSize,
-        });
-        this.emitLog({
-          level: "debug",
-          message: `Icon detection completed (${hits.length} hit(s) in ${Date.now() - started}ms)`,
-          meta: {
-            query: typeof query === "string" ? query : query ? "<bytes>" : "*",
-            hits: hits.length,
-            topScore: hits[0]?.score,
           },
         });
         return hits;

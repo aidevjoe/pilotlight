@@ -4,9 +4,6 @@ import type {
   DeviceKey,
   HumanInterventionOptions,
   HumanInterventionResult,
-  IconFindOptions,
-  IconMatchResult,
-  IconWaitOptions,
   ImageMatchOptions,
   ImageMatchResult,
   ImageMatchWaitOptions,
@@ -283,34 +280,6 @@ function createScreenApi(rpc: WorkerRpcClient, device: DeviceApi): ScreenApi {
           throw new RpcError("ABORTED", "Script execution aborted");
         }
         const hit = await screen.findImage(template, options);
-        if (hit) return hit;
-        if (Date.now() >= deadline) return null;
-        await rpc.sleep(Math.min(intervalMs, Math.max(20, deadline - Date.now())));
-      }
-    },
-    async findAllIcons(
-      query?: string | Uint8Array,
-      options?: IconFindOptions,
-    ): Promise<IconMatchResult[]> {
-      const encoded =
-        query instanceof Uint8Array
-          ? { __bytesBase64: Buffer.from(query).toString("base64") }
-          : query;
-      return rpc.call<IconMatchResult[]>("screen.findAllIcons", { query: encoded, options });
-    },
-    async findIcon(query: string | Uint8Array, options?: IconFindOptions) {
-      const hits = await screen.findAllIcons(query, { ...options, maxResults: 1 });
-      return hits[0] ?? null;
-    },
-    async waitIcon(query: string | Uint8Array, options: IconWaitOptions = {}) {
-      const timeoutMs = options.timeoutMs ?? 5000;
-      const intervalMs = options.intervalMs ?? 350;
-      const deadline = Date.now() + timeoutMs;
-      while (true) {
-        if (rpc.signal.aborted) {
-          throw new RpcError("ABORTED", "Script execution aborted");
-        }
-        const hit = await screen.findIcon(query, options);
         if (hit) return hit;
         if (Date.now() >= deadline) return null;
         await rpc.sleep(Math.min(intervalMs, Math.max(20, deadline - Date.now())));

@@ -319,44 +319,6 @@ export interface ImageMatchResult {
   mode: Exclude<ImageMatchMode, "auto">;
 }
 
-export type BuiltinIconLabel =
-  | "close"
-  | "back"
-  | "search"
-  | "play"
-  | "pause"
-  | "mute"
-  | "share"
-  | "more"
-  | "settings"
-  | "check"
-  | "add"
-  | "delete";
-
-export interface IconFindOptions {
-  /** 检测置信度阈值（0~1），默认 0.45。 */
-  threshold?: number;
-  /** 语义分类最低相似度阈值（0~1），默认 0.22（MobileCLIP 余弦相似度）。 */
-  semanticThreshold?: number;
-  /** 0~1 归一化搜索区域（先裁切再送模型，可大幅提升小图标召回率）。 */
-  region?: NormalizedRegion;
-  /** 返回最多匹配数（仅 `findAllIcons` 生效），默认 10。 */
-  maxResults?: number;
-}
-
-export interface IconWaitOptions extends IconFindOptions {
-  timeoutMs?: number;
-  intervalMs?: number;
-}
-
-export interface IconMatchResult {
-  label: string;
-  bounds: Bounds;
-  center: { x: number; y: number };
-  score: number;
-  detectScore: number;
-}
-
 export interface ScreenApi {
   read(options?: ScreenReadOptions): Promise<ScreenSnapshot>;
   find(matcher: NodeMatcher, options?: ScreenReadOptions): Promise<ScreenNode | null>;
@@ -390,21 +352,6 @@ export interface ScreenApi {
     template: string | Uint8Array,
     options?: ImageMatchWaitOptions,
   ): Promise<ImageMatchResult | null>;
-  /** 使用本地端侧视觉模型按语义标签或参考图查找通用图标（如 `"close"`、`"back"`）。 */
-  findIcon(
-    query: BuiltinIconLabel | (string & {}) | Uint8Array,
-    options?: IconFindOptions,
-  ): Promise<IconMatchResult | null>;
-  /** 列出当前屏幕中所有检测到的图标（可按语义标签过滤）。 */
-  findAllIcons(
-    query?: BuiltinIconLabel | (string & {}) | Uint8Array,
-    options?: IconFindOptions,
-  ): Promise<IconMatchResult[]>;
-  /** 轮询等待目标语义图标出现，超时返回 null。 */
-  waitIcon(
-    query: BuiltinIconLabel | (string & {}) | Uint8Array,
-    options?: IconWaitOptions,
-  ): Promise<IconMatchResult | null>;
   hierarchy(): Promise<string>;
 }
 

@@ -1,13 +1,13 @@
 {
   "id": "example.vision-test-suite",
-  "name": "04 · Vision Test Suite (Template Matching + On-Device Icon Detection)",
+  "name": "04 · Vision Test Suite (Template Matching)",
   "version": "1.0.0",
   "entry": "index.ts",
   "author": "pilotlight",
-  "description": "Tests tier-1 template matching (pixel / mask / edge / multi-scale / color) and tier-2 on-device ONNX icon detection on a real device, with all options configurable from the parameters panel.",
+  "description": "Tests template matching (pixel / mask / edge / multi-scale / color) on a real device, with all options configurable from the parameters panel.",
   "platforms": ["android", "ios"],
   "triggerMode": "manual",
-  "tags": ["vision", "template-matching", "onnx"],
+  "tags": ["vision", "template-matching"],
   "permissions": ["device.read", "device.input"],
   "entries": [
     {
@@ -118,49 +118,6 @@
           "clickBest": {
             "type": "boolean",
             "title": "Auto-Tap Best Match",
-            "default": false
-          }
-        }
-      }
-    },
-    {
-      "id": "find-icon-onnx",
-      "name": "Tier-2 On-Device ONNX Icon Detection Test",
-      "exportName": "findIconOnnx",
-      "description": "Tests local host ONNX models (OmniParser + MobileCLIP) to detect generic icons such as close or back without capturing templates.",
-      "params": {
-        "type": "object",
-        "properties": {
-          "query": {
-            "type": "string",
-            "title": "Target Icon Semantics (leave empty to return all icons)",
-            "description": "e.g. close / back / search / play / mute / share",
-            "placeholder": "e.g. close, back, search",
-            "default": "close"
-          },
-          "threshold": {
-            "type": "number",
-            "title": "Icon Box Detection Confidence Threshold",
-            "default": 0.4,
-            "minimum": 0.05,
-            "maximum": 1
-          },
-          "semanticThreshold": {
-            "type": "number",
-            "title": "MobileCLIP Semantic Similarity Threshold",
-            "default": 0.22,
-            "minimum": 0.05,
-            "maximum": 1
-          },
-          "region": {
-            "type": "string",
-            "title": "Search Region ROI (recommended to improve small-icon recall)",
-            "placeholder": "0.1,0.1,0.9,0.85",
-            "default": "0.1,0.1,0.9,0.85"
-          },
-          "clickBest": {
-            "type": "boolean",
-            "title": "Auto-Tap First Detected Icon",
             "default": false
           }
         }
