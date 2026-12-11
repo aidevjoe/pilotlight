@@ -78,7 +78,7 @@ const notificationRouter = new Router()
     const prev = ctx.notificationRepo.listChannels().find((c) => c.channelId === channelId);
     const incomingConfig = assertOptionalPlainObject(body.config, "config") ?? {};
     const mergedConfig = mergePreservedSecrets(incomingConfig, prev?.config);
-    for (const urlField of ["webhookUrl", "url", "serverUrl", "apiBaseUrl"]) {
+    for (const urlField of ["webhookUrl", "url", "serverUrl", "apiBaseUrl", "endpoint", "icon"]) {
       const raw = mergedConfig[urlField];
       if (typeof raw === "string" && raw.trim()) {
         mergedConfig[urlField] = assertSafeOutboundHttpUrl(raw, `config.${urlField}`);
@@ -175,6 +175,22 @@ const notificationRouter = new Router()
     sendJson(res, 200, {
       items: ctx.notificationRepo.listLogs(Number.isFinite(limit) ? limit : 100),
     });
+  })
+  .delete("/api/notifications/logs", ({ res, ctx }) => {
+    const deleted = ctx.notificationRepo.clearLogs();
+    sendJson(res, 200, { ok: true, deleted });
+  })
+  .delete("/api/notifications/logs/:id", ({ res, ctx, params }) => {
+    const rawId = (params.id ?? "").trim();
+    if (!/^\d+$/.test(rawId)) {
+      throw new ValidationError("Invalid notification log ID");
+    }
+    const id = Number(rawId);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      throw new ValidationError("Invalid notification log ID");
+    }
+    const deleted = ctx.notificationRepo.deleteLog(id);
+    sendJson(res, 200, { deleted, id });
   });
 
 export function routeNotificationRequests(

@@ -148,4 +148,14 @@ export class NotificationRepository {
       createdAt: Number(row.created_at),
     }));
   }
+
+  deleteLog(id: number): boolean {
+    const res = this.db.raw.prepare("DELETE FROM notification_logs WHERE id = ?").run(id);
+    return Number(res.changes) > 0;
+  }
+
+  clearLogs(): number {
+    const res = this.db.raw.prepare("DELETE FROM notification_logs").run();
+    return Number(res.changes);
+  }
 }

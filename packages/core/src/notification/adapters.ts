@@ -5,6 +5,9 @@ import type {
   NotificationChannelType,
   NotificationEvent,
 } from "@pilot/contracts";
+import { DEFAULT_NOTIFICATION_ICON_URL } from "./defaults.js";
+
+export { DEFAULT_NOTIFICATION_ICON_URL } from "./defaults.js";
 
 function asString(value: unknown, fieldName: string): string {
   if (typeof value !== "string" || !value.trim()) {
@@ -88,8 +91,12 @@ export class BarkNotificationAdapter implements NotificationChannelAdapter {
     if (typeof cfg.sound === "string" && cfg.sound.trim()) {
       body.sound = cfg.sound.trim();
     }
-    if (typeof cfg.icon === "string" && cfg.icon.trim()) {
-      body.icon = cfg.icon.trim();
+    const icon =
+      typeof cfg.icon === "string" && cfg.icon.trim()
+        ? cfg.icon.trim()
+        : DEFAULT_NOTIFICATION_ICON_URL;
+    if (icon) {
+      body.icon = icon;
     }
 
     await postJson(url, body);

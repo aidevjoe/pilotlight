@@ -2,7 +2,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { NotificationRepository, SqliteDatabase } from "@pilot/storage";
 import { afterEach, describe, expect, it } from "vitest";
-import { NotificationService, TypedEventBus } from "../src/index.js";
+import { DEFAULT_NOTIFICATION_ICON_URL, NotificationService, TypedEventBus } from "../src/index.js";
 
 const servers: http.Server[] = [];
 
@@ -206,6 +206,17 @@ describe("@pilot/core NotificationService & adapters", () => {
       config: { serverUrl: base, deviceKey: "keySplit" },
     });
     repo.upsertChannel({
+      channelId: "bark-custom-icon",
+      type: "bark",
+      name: "Bark Custom Icon",
+      enabled: true,
+      config: {
+        serverUrl: base,
+        deviceKey: "keyIcon",
+        icon: "https://example.com/custom-icon.png",
+      },
+    });
+    repo.upsertChannel({
       channelId: "bark-missing",
       type: "bark",
       name: "Bark Missing Key",
@@ -218,13 +229,18 @@ describe("@pilot/core NotificationService & adapters", () => {
     expect(r1.status).toBe("sent");
     const r2 = await service.sendTest("bark-split");
     expect(r2.status).toBe("sent");
-    const r3 = await service.sendTest("bark-missing");
-    expect(r3.status).toBe("failed");
-    expect(r3.errorMessage).toContain("deviceKey");
+    const r3 = await service.sendTest("bark-custom-icon");
+    expect(r3.status).toBe("sent");
+    const r4 = await service.sendTest("bark-missing");
+    expect(r4.status).toBe("failed");
+    expect(r4.errorMessage).toContain("deviceKey");
 
-    expect(barkHits.map((h) => h.url)).toEqual(["/keyFromPath", "/keySplit"]);
+    expect(barkHits.map((h) => h.url)).toEqual(["/keyFromPath", "/keySplit", "/keyIcon"]);
     expect(barkHits[0]?.body.group).toBe("CustomGroup");
+    expect(barkHits[0]?.body.icon).toBe(DEFAULT_NOTIFICATION_ICON_URL);
     expect(barkHits[1]?.body.group).toBe("Pilotlight");
+    expect(barkHits[1]?.body.icon).toBe(DEFAULT_NOTIFICATION_ICON_URL);
+    expect(barkHits[2]?.body.icon).toBe("https://example.com/custom-icon.png");
 
     db.close();
   });
