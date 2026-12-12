@@ -1,6 +1,6 @@
 {
   "name": "@pilot/web",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -22,8 +22,8 @@
     "@codemirror/state": "^6.7.6",
     "@codemirror/theme-one-dark": "^6.1.3",
     "@codemirror/view": "^6.44.2",
-    "@pilot/contracts": "0.4.0",
-    "@pilot/script-sdk": "0.4.0",
+    "@pilot/contracts": "0.4.1",
+    "@pilot/script-sdk": "0.4.1",
     "lucide-react": "^0.577.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
