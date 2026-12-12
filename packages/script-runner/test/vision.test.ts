@@ -237,4 +237,73 @@ describe("@pilot/script-runner vision (Layer 1 & Layer 2)", () => {
     expect(Math.abs((out.hit?.center.y ?? 0) - 105)).toBeLessThanOrEqual(2);
     expect(out.escapedBlocked).toBe(true);
   });
+
+  it("matches thin-stroke circular close icon mask on 1080x2348 JPEG without vanishing in pyramid or false-matching white blocks", async () => {
+    const shotW = 1080;
+    const shotH = 2348;
+    const cx = 920;
+    const cy = 740;
+    const cropX = cx - 44;
+    const cropY = cy - 49;
+    const cropW = 88;
+    const cropH = 98;
+
+    const makeSvg = (bgTop: string, bgMid: string) => `
+      <svg width="${shotW}" height="${shotH}" xmlns="http://www.w3.org/2000/svg">
+        <rect width="100%" height="100%" fill="#2b2117"/>
+        <rect x="820" y="650" width="180" height="52" rx="26" fill="${bgTop}"/>
+        <rect x="820" y="720" width="180" height="52" rx="26" fill="${bgMid}"/>
+        <rect x="80" y="300" width="920" height="140" rx="20" fill="#ffffff"/>
+        <circle cx="240" cy="740" r="34" fill="#ffffff"/>
+        <line x1="80" y1="600" x2="1000" y2="600" stroke="#ffffff" stroke-width="2"/>
+        <circle cx="${cx}" cy="${cy}" r="33" fill="rgba(0,0,0,0.2)" stroke="#e8e8e8" stroke-width="1.5" stroke-opacity="0.92"/>
+        <line x1="${cx - 13}" y1="${cy - 13}" x2="${cx + 13}" y2="${cy + 13}" stroke="#e8e8e8" stroke-width="2.2" stroke-opacity="0.92" stroke-linecap="round"/>
+        <line x1="${cx + 13}" y1="${cy - 13}" x2="${cx - 13}" y2="${cy + 13}" stroke="#e8e8e8" stroke-width="2.2" stroke-opacity="0.92" stroke-linecap="round"/>
+      </svg>`;
+
+    const shotSame = await sharp(Buffer.from(makeSvg("#5a3b18", "#7d4f1d")))
+      .jpeg({ quality: 82 })
+      .toBuffer();
+    const shotDiffBg = await sharp(Buffer.from(makeSvg("#1d3b5a", "#3a2554")))
+      .jpeg({ quality: 82 })
+      .toBuffer();
+
+    // 模拟前端裁剪 + lum >= 205 生成透明前景 Mask PNG
+    const { data: cropRaw } = await sharp(shotSame)
+      .extract({ left: cropX, top: cropY, width: cropW, height: cropH })
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const tplRaw = Buffer.from(cropRaw);
+    for (let i = 0; i < tplRaw.length; i += 4) {
+      const lum =
+        0.299 * (tplRaw[i] ?? 0) + 0.587 * (tplRaw[i + 1] ?? 0) + 0.114 * (tplRaw[i + 2] ?? 0);
+      if (lum < 205) tplRaw[i + 3] = 0;
+    }
+    const tplPng = await sharp(tplRaw, {
+      raw: { width: cropW, height: cropH, channels: 4 },
+    })
+      .png()
+      .toBuffer();
+
+    const hitsSame = await matchTemplateImage(new Uint8Array(shotSame), new Uint8Array(tplPng), {
+      mode: "auto",
+      threshold: 0.72,
+    });
+    expect(hitsSame.length).toBe(1);
+    expect(hitsSame[0]?.mode).toBe("mask");
+    expect(hitsSame[0]?.score ?? 0).toBeGreaterThanOrEqual(0.85);
+    expect(Math.abs((hitsSame[0]?.center.x ?? 0) - cx)).toBeLessThanOrEqual(2);
+    expect(Math.abs((hitsSame[0]?.center.y ?? 0) - cy)).toBeLessThanOrEqual(2);
+
+    const hitsDiff = await matchTemplateImage(new Uint8Array(shotDiffBg), new Uint8Array(tplPng), {
+      mode: "auto",
+      threshold: 0.72,
+    });
+    expect(hitsDiff.length).toBe(1);
+    expect(hitsDiff[0]?.mode).toBe("mask");
+    expect(hitsDiff[0]?.score ?? 0).toBeGreaterThanOrEqual(0.85);
+    expect(Math.abs((hitsDiff[0]?.center.x ?? 0) - cx)).toBeLessThanOrEqual(2);
+    expect(Math.abs((hitsDiff[0]?.center.y ?? 0) - cy)).toBeLessThanOrEqual(2);
+  });
 });

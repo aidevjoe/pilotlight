@@ -798,16 +798,15 @@ const scriptRouter = new Router()
   })
   .delete("/api/scripts/:id", async ({ res, ctx, params }) => {
     const scriptId = params.id ?? "";
-    const activeRuns = ctx.runManager.listActiveRuns().filter((r) => r.scriptId === scriptId);
-    const queuedRuns = ctx.runManager.listQueuedRuns().filter((r) => r.scriptId === scriptId);
-    if (activeRuns.length > 0 || queuedRuns.length > 0) {
+    const { activeRunIds, queuedRunIds } = ctx.runManager.isScriptInUse(scriptId);
+    if (activeRunIds.length > 0 || queuedRunIds.length > 0) {
       const parts: string[] = [];
-      if (activeRuns.length > 0) parts.push(`${activeRuns.length} running`);
-      if (queuedRuns.length > 0) parts.push(`${queuedRuns.length} queued`);
+      if (activeRunIds.length > 0) parts.push(`${activeRunIds.length} running`);
+      if (queuedRunIds.length > 0) parts.push(`${queuedRunIds.length} queued`);
       sendJson(res, 409, {
         error: "SCRIPT_IN_USE",
         message: `Script ${scriptId} still has ${parts.join(" and ")} run(s); stop or dequeue them before deleting`,
-        runIds: [...activeRuns.map((r) => r.runId), ...queuedRuns.map((r) => r.runId)],
+        runIds: [...activeRunIds, ...queuedRunIds],
       });
       return;
     }

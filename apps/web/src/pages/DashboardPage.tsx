@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   CalendarClock,
+  Check,
   Code2,
   KeyRound,
   Play,
@@ -149,7 +150,7 @@ export function DashboardPage() {
     <>
       <PageHeader
         title={t("dashboard.title")}
-        subtitle={t("dashboard.subtitle")}
+        subtitle={isHeadlessMode ? t("dashboard.subtitleHeadless") : t("dashboard.subtitle")}
         actions={
           <>
             <Button
@@ -190,89 +191,153 @@ export function DashboardPage() {
         !devicesLoading &&
         !quickStartDismissed &&
         ((status?.scripts.count ?? 0) === 0 ||
-          ((isHeadlessMode || devices.length === 0) &&
-            runs.length === 0 &&
-            scheduleCount === 0)) && (
-          <Card
-            title={t("dashboard.quickStart")}
-            action={
-              <Button
-                size="sm"
-                variant="ghost"
-                iconOnly
-                title={t("common.close")}
-                aria-label={t("common.close")}
-                onClick={dismissQuickStart}
-              >
-                <X size={14} />
-              </Button>
-            }
-          >
-            <div className={isHeadlessMode ? "pl-grid pl-grid-2" : "pl-grid pl-grid-3"}>
-              {!isHeadlessMode && (
-                <div className="pl-onboard-step">
-                  <div className="pl-between">
-                    <strong>{t("dashboard.step1Title")}</strong>
-                    <Badge tone={devices.length > 0 ? "success" : "amber"} dot>
-                      {devices.length > 0
-                        ? t("dashboard.step1Ready", { count: devices.length })
-                        : t("dashboard.step1Pending")}
-                    </Badge>
-                  </div>
-                  <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
-                    {t("dashboard.step1Desc")}
-                  </p>
-                  <Button
-                    size="sm"
-                    variant={devices.length === 0 ? "primary" : "default"}
-                    onClick={() => navigate("devices")}
-                  >
-                    {t("dashboard.step1Action")}
-                  </Button>
-                </div>
-              )}
+          ((isHeadlessMode || devices.length === 0) && runs.length === 0 && scheduleCount === 0)) &&
+        (() => {
+          const scriptCount = status?.scripts.count ?? 0;
+          const step1Done = devices.length > 0;
+          const step2Done = scriptCount > 0;
+          const step3Done = runs.length > 0 || scheduleCount > 0;
+          const totalSteps = isHeadlessMode ? 2 : 3;
+          const completedSteps =
+            (isHeadlessMode ? 0 : step1Done ? 1 : 0) + (step2Done ? 1 : 0) + (step3Done ? 1 : 0);
+          const activeStep: 1 | 2 | 3 | null = isHeadlessMode
+            ? !step2Done
+              ? 2
+              : !step3Done
+                ? 3
+                : null
+            : !step1Done
+              ? 1
+              : !step2Done
+                ? 2
+                : !step3Done
+                  ? 3
+                  : null;
 
-              <div className="pl-onboard-step">
-                <div className="pl-between">
-                  <strong>{t("dashboard.step2Title")}</strong>
-                  <Badge tone={(status?.scripts.count ?? 0) > 0 ? "success" : "amber"} dot>
-                    {(status?.scripts.count ?? 0) > 0
-                      ? t("dashboard.step2Ready", { count: status?.scripts.count ?? 0 })
-                      : t("dashboard.step2Pending")}
-                  </Badge>
-                </div>
-                <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
-                  {t("dashboard.step2Desc")}
-                </p>
-                <div className="pl-row">
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onClick={() => navigate("automation", "market")}
-                  >
-                    {t("dashboard.step2Market")}
-                  </Button>
-                  <Button size="sm" onClick={() => navigate("automation", "dev")}>
-                    {t("dashboard.step2Template")}
-                  </Button>
-                </div>
-              </div>
+          const step1State = step1Done ? "done" : activeStep === 1 ? "active" : "pending";
+          const step2State = step2Done ? "done" : activeStep === 2 ? "active" : "pending";
+          const step3State = step3Done ? "done" : activeStep === 3 ? "active" : "pending";
 
-              <div className="pl-onboard-step">
-                <div className="pl-between">
-                  <strong>{t("dashboard.step3Title")}</strong>
-                  <Badge tone="neutral">{t("dashboard.step3Badge")}</Badge>
-                </div>
-                <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
-                  {t("dashboard.step3Desc")}
-                </p>
-                <Button size="sm" onClick={() => navigate("automation", "installed")}>
-                  {t("dashboard.step3Action")}
+          return (
+            <Card
+              title={
+                <span className="pl-row" style={{ gap: 8 }}>
+                  <span>{t("dashboard.quickStart")}</span>
+                  <span className="pl-onboard-progress tabular">
+                    {t("dashboard.quickStartProgress", { done: completedSteps, total: totalSteps })}
+                  </span>
+                </span>
+              }
+              action={
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  iconOnly
+                  title={t("common.close")}
+                  aria-label={t("common.close")}
+                  onClick={dismissQuickStart}
+                >
+                  <X size={14} />
                 </Button>
+              }
+            >
+              <div className={isHeadlessMode ? "pl-grid pl-grid-2" : "pl-grid pl-grid-3"}>
+                {!isHeadlessMode && (
+                  <div className="pl-onboard-step" data-state={step1State}>
+                    <div className="pl-onboard-step-head">
+                      <span className="pl-onboard-step-title">
+                        <span className="pl-onboard-step-num" aria-hidden="true">
+                          {step1Done ? <Check size={12} strokeWidth={2.4} /> : "1"}
+                        </span>
+                        <span className="truncate">{t("dashboard.step1Title")}</span>
+                      </span>
+                      <span className="pl-onboard-step-status" data-done={step1Done || undefined}>
+                        {step1Done
+                          ? t("dashboard.step1Ready", { count: devices.length })
+                          : t("dashboard.step1Pending")}
+                      </span>
+                    </div>
+                    <p className="pl-onboard-step-desc">{t("dashboard.step1Desc")}</p>
+                    <div className="pl-onboard-step-foot">
+                      <Button
+                        size="sm"
+                        variant={activeStep === 1 ? "primary" : "default"}
+                        onClick={() => navigate("devices")}
+                      >
+                        {t("dashboard.step1Action")}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="pl-onboard-step" data-state={step2State}>
+                  <div className="pl-onboard-step-head">
+                    <span className="pl-onboard-step-title">
+                      <span className="pl-onboard-step-num" aria-hidden="true">
+                        {step2Done ? (
+                          <Check size={12} strokeWidth={2.4} />
+                        ) : isHeadlessMode ? (
+                          "1"
+                        ) : (
+                          "2"
+                        )}
+                      </span>
+                      <span className="truncate">{t("dashboard.step2Title")}</span>
+                    </span>
+                    <span className="pl-onboard-step-status" data-done={step2Done || undefined}>
+                      {step2Done
+                        ? t("dashboard.step2Ready", { count: scriptCount })
+                        : t("dashboard.step2Pending")}
+                    </span>
+                  </div>
+                  <p className="pl-onboard-step-desc">{t("dashboard.step2Desc")}</p>
+                  <div className="pl-onboard-step-foot">
+                    <Button
+                      size="sm"
+                      variant={activeStep === 2 ? "primary" : "default"}
+                      onClick={() => navigate("automation", "market")}
+                    >
+                      {t("dashboard.step2Market")}
+                    </Button>
+                    <Button size="sm" onClick={() => navigate("automation", "dev")}>
+                      {t("dashboard.step2Template")}
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="pl-onboard-step" data-state={step3State}>
+                  <div className="pl-onboard-step-head">
+                    <span className="pl-onboard-step-title">
+                      <span className="pl-onboard-step-num" aria-hidden="true">
+                        {step3Done ? (
+                          <Check size={12} strokeWidth={2.4} />
+                        ) : isHeadlessMode ? (
+                          "2"
+                        ) : (
+                          "3"
+                        )}
+                      </span>
+                      <span className="truncate">{t("dashboard.step3Title")}</span>
+                    </span>
+                    <span className="pl-onboard-step-status" data-done={step3Done || undefined}>
+                      {step3Done ? t("dashboard.step3Ready") : t("dashboard.step3Badge")}
+                    </span>
+                  </div>
+                  <p className="pl-onboard-step-desc">{t("dashboard.step3Desc")}</p>
+                  <div className="pl-onboard-step-foot">
+                    <Button
+                      size="sm"
+                      variant={activeStep === 3 ? "primary" : "default"}
+                      onClick={() => navigate("automation", "installed")}
+                    >
+                      {t("dashboard.step3Action")}
+                    </Button>
+                  </div>
+                </div>
               </div>
-            </div>
-          </Card>
-        )}
+            </Card>
+          );
+        })()}
 
       <div className={isHeadlessMode ? "pl-grid pl-grid-3" : "pl-grid pl-grid-kpi"}>
         {!isHeadlessMode && (

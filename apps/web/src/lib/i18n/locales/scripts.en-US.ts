@@ -120,7 +120,7 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.editor.fieldTimeout": "Timeout (ms)",
   "scripts.editor.fieldTriggerMode": "Trigger Mode",
   "scripts.editor.triggerManual": "Manual only",
-  "scripts.editor.triggerQueue": "Daily scheduled queue",
+  "scripts.editor.triggerQueue": "Scheduled queue",
   "scripts.editor.triggerCooldown": "Auto cooldown patrol",
   "scripts.editor.triggerHybrid": "Queue + Auto cooldown",
   "scripts.editor.fieldAuthor": "Author",
@@ -129,6 +129,8 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.editor.fieldRepository": "Source / Repo URL (optional)",
   "scripts.editor.fieldTargetApp": "Target App (optional group)",
   "scripts.editor.placeholderTargetApp": "e.g. Sample App",
+  "scripts.editor.fieldTargetAppHeadless": "Service / Group (optional)",
+  "scripts.editor.placeholderTargetAppHeadless": "e.g. Daily Check-in / API Monitor",
   "scripts.editor.fieldAndroidPkg": "Android Package (optional)",
   "scripts.editor.placeholderAndroidPkg": "e.g. com.example.app",
   "scripts.editor.fieldIosBundleId": "iOS Bundle ID (optional)",
@@ -136,13 +138,20 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.editor.fieldDescription": "Description (optional)",
   "scripts.editor.placeholderDescription": "Briefly describe what this script does",
   "scripts.editor.fieldPlatforms": "Supported Platforms (none selected = all)",
+  "scripts.editor.fieldPlatformsHeadless": "Target Platform",
+  "scripts.editor.platformsHeadlessLockedHint":
+    "Headless mode is active; scripts target the Headless platform by default.",
   "scripts.editor.platformsHeadlessHint":
     "Headless mode is active; only scripts supporting the Headless platform can run.",
   "scripts.editor.fieldPermissions": "Permissions ({count} selected)",
   "scripts.editor.presetReadonly": "Minimal Read-only",
   "scripts.editor.presetStandard": "Standard Automation",
-  "scripts.editor.presetHeadless": "Headless Protocol",
+  "scripts.editor.presetHeadless": "Headless Preset",
+  "scripts.editor.presetHeadlessApply": "Apply Recommended",
   "scripts.editor.permDeviceOnly": "Device only",
+  "scripts.editor.permDeviceOnlyGroupTitle": "Device-only permissions ({count})",
+  "scripts.editor.permDeviceOnlyGroupSubtitle":
+    "This script targets Headless execution and does not need device permissions",
 
   // ScriptEditorModal — Params tab & Footer & Discard dialog
   "scripts.editor.paramsAria": "Run parameters Schema editor",
@@ -204,6 +213,8 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.page.titleInstalled": "Script Library",
   "scripts.page.subtitleInstalled":
     "Manage automation tasks by app with single-step runs, batch queues, and schedules",
+  "scripts.page.subtitleInstalledHeadless":
+    "Manage automation scripts by group with single runs, batch queues, and schedules",
   "scripts.page.titleDev": "Script Dev & Templates",
   "scripts.page.subtitleDev":
     "Install official starter templates, debug scripts online, and browse the SDK reference",
@@ -413,8 +424,8 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.toast.noPatrolScript": "No runnable patrol scripts",
   "scripts.toast.patrolQueuedOne": "Cooldown patrol queued",
   "scripts.toast.patrolStartedOne": "Started cooldown patrol",
-  "scripts.toast.patrolStartedMulti": "Started cooldown patrol on {count} devices",
-  "scripts.toast.patrolQueuedMulti": "Queued cooldown patrol on {count} devices",
+  "scripts.toast.patrolStartedMulti": "Started cooldown patrol on {count} target(s)",
+  "scripts.toast.patrolQueuedMulti": "Queued cooldown patrol on {count} target(s)",
   "scripts.toast.patrolMixedMulti": "Cooldown patrol: started on {started}, queued on {queued}",
   "scripts.toast.patrolFailed": "Failed to trigger patrol",
   "scripts.toast.zipUpgraded": "ZIP upgraded: v{prev} → v{next}",
@@ -451,7 +462,7 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.docs.sandboxTitle": "Sandbox Execution Model: ",
   "scripts.docs.sandboxBody1": "All scripts run inside an isolated Node.js 24",
   "scripts.docs.sandboxBody2":
-    "L2 subprocess sandbox (read-only access to its own bundle directory; no direct disk writes, child processes, or raw network). Device interactions go through the",
+    "L2 subprocess sandbox (read-only access to its own bundle directory; no direct disk writes, child processes, or raw network). All external and device interactions go through the",
   "scripts.docs.sandboxBody3": "capability gateway, and every sensitive call must be declared in",
   "scripts.docs.sandboxBody4": "'s",
   "scripts.docs.sandboxBody5": "or it will throw",
@@ -471,11 +482,11 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.docs.copyBtn": "Copy",
   "scripts.docs.cooldownCardTitle": "Dynamic Cooldown Patrol Protocol (ScriptRunOutcome)",
   "scripts.docs.cooldownIntro1":
-    "Unlike fixed daily scheduled queues, patrol tasks decide when to run next based on on-screen countdowns. Any script or entry can return",
+    "Unlike rule-based Schedules, patrol tasks decide when to run next based on dynamic countdowns. Any script or entry can return",
   "scripts.docs.cooldownIntro2": "with",
   "scripts.docs.cooldownIntro3": "or",
   "scripts.docs.cooldownIntro4":
-    ", and the platform automatically updates Schedules → Cooldown Loop for background reruns:",
+    ", and the platform automatically updates Schedules → Auto-Cooldown & Patrol Tasks for background reruns:",
   "scripts.docs.colField": "Field",
   "scripts.docs.cooldownStatusDesc":
     "Outcome: claimed (succeeded), waiting (in cooldown), or blocked (increments failure count).",
@@ -497,7 +508,7 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
     "(each entry can be toggled, run, queued, or patrolled independently).",
   "scripts.docs.manifestNotesTitle": "Manifest Fields (Platforms, Task Kinds & In-Place Upgrades)",
   "scripts.docs.manifestNotePlatforms":
-    ": Declares supported platforms. Top-level values are inherited by entries unless overridden and checked before dispatch.",
+    ": Declares supported platforms (android / ios / headless). Top-level values are inherited by entries unless overridden and checked before dispatch.",
   "scripts.docs.manifestNoteTaskKinds":
     ": Custom filter tags declared by the script; Schedules dynamically builds filter chips from these.",
   "scripts.docs.manifestNoteUpgradeStrong": "In-Place Upgrade & Rollback: ",

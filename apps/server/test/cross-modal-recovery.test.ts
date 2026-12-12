@@ -320,4 +320,127 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
     expect(record?.status).toBe("failed");
     expect(recoveryDeviceCalls).toEqual([]);
   });
+
+  it("refuses headless-only recovery scripts when selecting a physical recovery device", async () => {
+    const hlOnlyRecoveryManifest = {
+      id: "acme.hl-only-recovery",
+      name: "Headless Only Recovery",
+      version: "1.0.0",
+      entry: "index.ts",
+      platforms: ["headless" as const],
+      permissions: [],
+    };
+    const installed = await scriptInstaller.installZip(
+      createZipBuffer([
+        { name: "manifest.json", content: JSON.stringify(hlOnlyRecoveryManifest) },
+        {
+          name: "index.ts",
+          content: `export default { run() { return { status: "done" }; } };`,
+        },
+      ]),
+    );
+    scriptRepo.upsert({
+      scriptId: hlOnlyRecoveryManifest.id,
+      name: hlOnlyRecoveryManifest.name,
+      version: hlOnlyRecoveryManifest.version,
+      runtime: "L2-subprocess",
+      sourceCode: "// hl-only",
+      manifest: installed.manifest,
+      enabled: true,
+    });
+    scriptVersionRepo.upsertVersion({
+      scriptId: hlOnlyRecoveryManifest.id,
+      version: hlOnlyRecoveryManifest.version,
+      manifest: installed.manifest,
+      installDir: installed.installDir,
+      bundlePath: installed.bundlePath,
+      packageSha256: installed.packageSha256,
+      bundleSha256: installed.bundleSha256,
+      isActive: true,
+      installedAt: new Date().toISOString(),
+    });
+
+    const run = await runManager.startScriptRun({
+      targetKind: "headless",
+      scriptId: "acme.hl-checkin",
+      recovery: {
+        enabled: true,
+        recoveryStep: "script:acme.hl-only-recovery",
+        maxAttempts: 1,
+      },
+    });
+
+    await runManager.waitForRun(run.runId);
+    const record = runRepo.getRun(run.runId);
+    expect(record?.status).toBe("failed");
+    expect(recoveryDeviceCalls).toEqual([]);
+  });
+
+  it("rejects non-headless targetId for headless runs and detects scripts in multi-step queue runs", async () => {
+    await expect(
+      runManager.startScriptRun({
+        targetKind: "headless",
+        targetId: "dev-recovery-1",
+        scriptId: "acme.hl-checkin",
+      }),
+    ).rejects.toThrow(/headless:/);
+
+    const slowManifest = {
+      id: "acme.hl-slow",
+      name: "Headless Slow",
+      version: "1.0.0",
+      entry: "index.ts",
+      platforms: ["headless" as const],
+      permissions: [],
+    };
+    const installed = await scriptInstaller.installZip(
+      createZipBuffer([
+        { name: "manifest.json", content: JSON.stringify(slowManifest) },
+        {
+          name: "index.ts",
+          content: `import { defineScript } from "@pilot/script-sdk";
+          export default defineScript({
+            async run(ctx) {
+              await ctx.sleep(2000);
+              return { status: "done" };
+            },
+          });`,
+        },
+      ]),
+    );
+    scriptRepo.upsert({
+      scriptId: slowManifest.id,
+      name: slowManifest.name,
+      version: slowManifest.version,
+      runtime: "L2-subprocess",
+      sourceCode: "// slow",
+      manifest: installed.manifest,
+      enabled: true,
+    });
+    scriptVersionRepo.upsertVersion({
+      scriptId: slowManifest.id,
+      version: slowManifest.version,
+      manifest: installed.manifest,
+      installDir: installed.installDir,
+      bundlePath: installed.bundlePath,
+      packageSha256: installed.packageSha256,
+      bundleSha256: installed.bundleSha256,
+      isActive: true,
+      installedAt: new Date().toISOString(),
+    });
+
+    const queueRun = await runManager.startQueueRun({
+      targetKind: "headless",
+      steps: [{ activityId: "script:acme.hl-slow" }],
+    });
+    expect(runManager.isScriptInUse("acme.hl-slow").activeRunIds).toContain(queueRun.runId);
+    expect(runManager.isScriptInUse("acme.hl-checkin").activeRunIds).toEqual([]);
+
+    runManager.stopRun(queueRun.runId);
+    await runManager.waitForRun(queueRun.runId);
+    expect(runManager.isScriptInUse("acme.hl-slow")).toEqual({
+      activeRunIds: [],
+      queuedRunIds: [],
+    });
+  });
 });

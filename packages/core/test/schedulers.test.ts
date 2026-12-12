@@ -431,4 +431,81 @@ describe("@pilot/core QueueScheduler & time-utils", () => {
     expect(afterEvening).toBe(new Date(2026, 11, 3, 9, 15, 0, 0).getTime());
     db.close();
   });
+
+  it("prevents overlapping poll() calls from double-triggering and clears pending on non-busy outcomes", async () => {
+    const db = new SqliteDatabase(":memory:");
+    const repo = new ScheduleRepository(db);
+    const schedule: ScheduleDefinition = {
+      id: "overlap-guard",
+      label: "防重入与挂起清理",
+      enabled: true,
+      targetKind: "device",
+      targetIds: ["dev-a"],
+      time: "08:00",
+      jitter: {
+        enabled: false,
+        mode: "off",
+        windowStart: "08:00",
+        windowEnd: "08:00",
+        offsetMin: 0,
+        offsetMax: 0,
+        granularity: "second",
+        deviceStagger: false,
+        staggerSeconds: 0,
+      },
+      overlap: "queue",
+      catchup: false,
+      catchupWindowSeconds: 300,
+      steps: ["script:demo:daily"],
+    };
+    repo.upsertSchedule(schedule);
+
+    let nowMs = new Date(2026, 11, 2, 7, 0, 0, 0).getTime();
+    let mode: "busy" | "skipped" = "busy";
+    let calls = 0;
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    const scheduler = new QueueScheduler({
+      target: deviceTarget("dev-a"),
+      targetIds: ["dev-a"],
+      scheduleRepo: repo,
+      nowFn: () => nowMs,
+      rng: () => 0,
+      onTrigger: async () => {
+        calls += 1;
+        if (calls === 1) {
+          await firstGate;
+        }
+        return mode;
+      },
+    });
+
+    const fireAt = scheduler.planNext(schedule, nowMs);
+    nowMs = fireAt + 1_000;
+
+    // Concurrent overlapping poll() must return [] immediately without double-triggering
+    const p1 = scheduler.poll(nowMs);
+    const p2 = scheduler.poll(nowMs);
+    expect(await p2).toEqual([]);
+    releaseFirst();
+    await p1;
+    expect(calls).toBe(1);
+    expect(repo.getState("overlap-guard", "dev-a")?.history[0]?.finalStatus).toBe("queued");
+
+    // On pending retry, a non-busy outcome ("skipped") must clear pending so it does not loop forever
+    mode = "skipped";
+    nowMs += 5_000;
+    await scheduler.poll(nowMs);
+    expect(calls).toBe(2);
+    expect(repo.getState("overlap-guard", "dev-a")?.history[1]?.finalStatus).toBe("skipped");
+
+    nowMs += 5_000;
+    await scheduler.poll(nowMs);
+    expect(calls).toBe(2);
+
+    db.close();
+  });
 });

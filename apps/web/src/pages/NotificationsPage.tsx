@@ -28,6 +28,7 @@ const COMMON_RULE_EVENTS: ReadonlyArray<{ id: string; labelKey: StaticMessageKey
   { id: "device.offline", labelKey: "notify.event.deviceOffline" },
   { id: "script.notify", labelKey: "notify.event.scriptNotify" },
   { id: "recovery.skipped", labelKey: "notify.event.recoverySkipped" },
+  { id: "watchdog.stale", labelKey: "notify.event.watchdogStale" },
   { id: "asset.invalid", labelKey: "notify.event.assetInvalid" },
 ];
 
@@ -185,7 +186,10 @@ export function NotificationsPage() {
     () =>
       isHeadlessMode
         ? COMMON_RULE_EVENTS.filter(
-            (ev) => !["device.offline", "recovery.skipped", "asset.invalid"].includes(ev.id),
+            (ev) =>
+              !["device.offline", "recovery.skipped", "watchdog.stale", "asset.invalid"].includes(
+                ev.id,
+              ),
           )
         : COMMON_RULE_EVENTS,
     [isHeadlessMode],

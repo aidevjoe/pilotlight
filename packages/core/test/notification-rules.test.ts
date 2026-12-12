@@ -1,0 +1,110 @@
+import type {
+  NotificationChannelAdapter,
+  NotificationChannelConfig,
+  NotificationChannelType,
+  NotificationEvent,
+} from "@pilot/contracts";
+import { NotificationRepository, NotificationRuleRepository, SqliteDatabase } from "@pilot/storage";
+import { describe, expect, it } from "vitest";
+import { NotificationService } from "../src/index.js";
+
+describe("@pilot/core NotificationService rules & cleanup regressions", () => {
+  it("does not allow events missing metadata.eventType to bypass rule event filters", async () => {
+    const db = new SqliteDatabase(":memory:");
+    const notifRepo = new NotificationRepository(db);
+    const ruleRepo = new NotificationRuleRepository(db);
+
+    notifRepo.upsertChannel({
+      channelId: "ch-1",
+      type: "webhook",
+      name: "Webhook 1",
+      enabled: true,
+      config: { url: "https://example.com/hook" },
+    });
+
+    ruleRepo.upsert({
+      ruleId: "rule-failed-only",
+      name: "Only run.failed",
+      enabled: true,
+      events: ["run.failed"],
+      minSeverity: "info",
+      targetIds: [],
+      channelIds: ["ch-1"],
+      cooldownSeconds: 0,
+    });
+
+    const sent: NotificationEvent[] = [];
+    const fakeAdapter: NotificationChannelAdapter = {
+      type: "webhook",
+      async send(_ch: NotificationChannelConfig, evt: NotificationEvent) {
+        sent.push(evt);
+      },
+    };
+    const adapters = new Map<NotificationChannelType, NotificationChannelAdapter>([
+      ["webhook", fakeAdapter],
+    ]);
+
+    const service = new NotificationService({
+      notificationRepo: notifRepo,
+      ruleRepo,
+      adapters,
+      dedupWindowMs: 0,
+    });
+
+    // Missing metadata.eventType must NOT match a rule scoped to ["run.failed"]
+    await service.emit({
+      title: "Untyped info",
+      body: "no eventType",
+      severity: "error",
+      ts: Date.now(),
+    });
+    expect(sent).toHaveLength(0);
+
+    // Matching eventType MUST be delivered
+    await service.emit({
+      title: "Run failed",
+      body: "boom",
+      severity: "error",
+      metadata: { eventType: "run.failed" },
+      ts: Date.now(),
+    });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.title).toBe("Run failed");
+
+    db.close();
+  });
+
+  it("removes deleted channel references from all notification rules", () => {
+    const db = new SqliteDatabase(":memory:");
+    const ruleRepo = new NotificationRuleRepository(db);
+
+    ruleRepo.upsert({
+      ruleId: "r-1",
+      name: "Rule 1",
+      enabled: true,
+      events: ["run.failed"],
+      minSeverity: "warn",
+      targetIds: [],
+      channelIds: ["ch-a", "ch-b"],
+      cooldownSeconds: 0,
+    });
+    ruleRepo.upsert({
+      ruleId: "r-2",
+      name: "Rule 2",
+      enabled: true,
+      events: ["watchdog.stale"],
+      minSeverity: "error",
+      targetIds: [],
+      channelIds: ["ch-b"],
+      cooldownSeconds: 0,
+    });
+
+    const updated = ruleRepo.removeChannelFromAllRules("ch-a");
+    expect(updated).toBe(1);
+    const rules = ruleRepo.list();
+    expect(rules.find((r) => r.ruleId === "r-1")?.channelIds).toEqual(["ch-b"]);
+    expect(rules.find((r) => r.ruleId === "r-2")?.channelIds).toEqual(["ch-b"]);
+
+    db.close();
+  });
+});

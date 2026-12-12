@@ -2,6 +2,7 @@ import { MtkError } from "@pilot/contracts";
 
 export const SWIPT_API_LEVEL = 4;
 export const SWIPT_DEFAULT_TIMEOUT_MS = 30_000;
+const MAX_SWIPT_STREAM_BUFFER_BYTES = 32 * 1024 * 1024;
 
 export class SwiptError extends MtkError {
   constructor(message: string, code = "SWIPT_ERROR", cause?: unknown) {
@@ -311,7 +312,7 @@ export class SwiptClient {
         );
       }
       if (!res.ok) {
-        throw new SwiptError(`Swipt API HTTP ${res.status}：${method}`);
+        throw new SwiptError(`Swipt API HTTP ${res.status}: ${method}`);
       }
       raw = new Uint8Array(await res.arrayBuffer());
     } catch (error) {
@@ -415,7 +416,7 @@ export class SwiptClient {
         );
       }
       if (!res.ok) {
-        throw new SwiptError(`Swipt API HTTP ${res.status}：Execute`);
+        throw new SwiptError(`Swipt API HTTP ${res.status}: Execute`);
       }
       if (!res.body) {
         return;
@@ -426,6 +427,12 @@ export class SwiptClient {
       while (true) {
         const { done, value } = await reader.read();
         if (value && value.byteLength > 0) {
+          if (buf.byteLength + value.byteLength > MAX_SWIPT_STREAM_BUFFER_BYTES) {
+            await reader.cancel().catch(() => {});
+            throw new SwiptError(
+              `Swipt response stream exceeded buffer limit (${MAX_SWIPT_STREAM_BUFFER_BYTES} bytes)`,
+            );
+          }
           buf = Buffer.concat([buf, Buffer.from(value)]);
         }
         while (buf.byteLength >= 5) {
@@ -502,7 +509,7 @@ export class SwiptClient {
     let value: unknown = undefined;
     for (const part of await this.execute(code, { args, program: false })) {
       if (part.kind === "error") {
-        throw new SwiptError(`Swipt REPL：${part.name}: ${part.message}`);
+        throw new SwiptError(`Swipt REPL: ${part.name}: ${part.message}`);
       }
       if (part.kind === "value") {
         const raw = part.json ?? part.text ?? "null";

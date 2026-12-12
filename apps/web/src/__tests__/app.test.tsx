@@ -8,6 +8,7 @@ import { App } from "../App.js";
 class MockEventSource {
   static instances: MockEventSource[] = [];
   private listeners = new Map<string, Array<(ev: MessageEvent) => void>>();
+  onerror: ((ev: Event) => void) | null = null;
   constructor(public readonly url: string) {
     MockEventSource.instances.push(this);
   }
@@ -15,6 +16,15 @@ class MockEventSource {
     const arr = this.listeners.get(type) ?? [];
     arr.push(cb);
     this.listeners.set(type, arr);
+  }
+  emit(type: string, data = "{}") {
+    const ev = new MessageEvent(type, { data });
+    for (const cb of this.listeners.get(type) ?? []) {
+      cb(ev);
+    }
+  }
+  triggerError() {
+    this.onerror?.(new Event("error"));
   }
   close() {}
 }
@@ -54,6 +64,7 @@ describe("@pilot/web console app", () => {
     localStorage.clear();
     localStorage.setItem("pilotlight:locale", "zh-CN");
     window.location.hash = "";
+    MockEventSource.instances = [];
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -667,8 +678,14 @@ describe("@pilot/web console app", () => {
     });
 
     expect(container.textContent).toContain("快速开始");
-    expect(container.textContent).toContain("1. 连接首台设备");
-    expect(container.textContent).toContain("2. 安装或导入脚本");
+    expect(container.textContent).toContain("进度 2/3");
+    const fullSteps = Array.from(container.querySelectorAll<HTMLElement>(".pl-onboard-step"));
+    expect(fullSteps).toHaveLength(3);
+    expect(fullSteps[0]?.dataset.state).toBe("done");
+    expect(fullSteps[0]?.textContent).toContain("连接首台设备");
+    expect(fullSteps[1]?.dataset.state).toBe("active");
+    expect(fullSteps[1]?.querySelector(".pl-onboard-step-num")?.textContent).toBe("2");
+    expect(fullSteps[1]?.textContent).toContain("安装或导入脚本");
 
     // 1. Open 实时监视 while run is active -> transition run to finished -> Monitor Dock keeps finished run & logs
     const monitorBtn = Array.from(container.querySelectorAll("button")).find((b) =>
@@ -1574,12 +1591,13 @@ describe("@pilot/web console app", () => {
     });
     expect(container.textContent).not.toContain("Android 包名");
     expect(container.textContent).not.toContain("iOS Bundle ID");
-    expect(container.textContent).toContain("Headless 协议");
-    expect(container.textContent).toContain("仅 Device");
+    expect(container.textContent).toContain("所属服务 / 分组（可选）");
+    expect(container.textContent).toContain("套用推荐权限");
+    expect(container.textContent).toContain("仅设备可用权限 (4)");
 
     // 切换为「设备脚本」模式：恢复「分屏联调」按钮与 Android 包名字段，0 设备下「保存并试运行」变为禁用
     const deviceModeBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Device",
+      (b) => b.textContent?.trim() === "设备",
     );
     expect(deviceModeBtn).toBeDefined();
     await act(async () => {
@@ -1926,12 +1944,23 @@ describe("@pilot/web console app", () => {
       await new Promise((r) => setTimeout(r, 30));
     });
 
-    // Sidebar hides 设备控台 and shows Headless badge
-    expect(container.querySelector(".pl-sidebar")?.textContent).not.toContain("设备控台");
-    expect(container.querySelector(".pl-sidebar")?.textContent).toContain("Headless");
-    // Dashboard omits step 1 device onboarding
-    expect(container.textContent).not.toContain("1. 连接首台设备");
-    expect(container.textContent).toContain("2. 安装或导入脚本");
+    // Sidebar hides 设备控台, shows 自动化控制台 + Headless badge, and never renders permanent 已连接
+    const sidebarText = container.querySelector(".pl-sidebar")?.textContent ?? "";
+    expect(sidebarText).not.toContain("设备控台");
+    expect(sidebarText).not.toContain("已连接");
+    expect(sidebarText).toContain("自动化控制台");
+    expect(sidebarText).toContain("Headless");
+    // Dashboard omits device onboarding step and renumbers steps from 1
+    expect(container.textContent).not.toContain("连接首台设备");
+    expect(container.textContent).toContain("进度 0/2");
+    const headlessSteps = Array.from(container.querySelectorAll<HTMLElement>(".pl-onboard-step"));
+    expect(headlessSteps).toHaveLength(2);
+    expect(headlessSteps[0]?.dataset.state).toBe("active");
+    expect(headlessSteps[0]?.querySelector(".pl-onboard-step-num")?.textContent).toBe("1");
+    expect(headlessSteps[0]?.textContent).toContain("安装或导入脚本");
+    expect(headlessSteps[1]?.dataset.state).toBe("pending");
+    expect(headlessSteps[1]?.querySelector(".pl-onboard-step-num")?.textContent).toBe("2");
+    expect(headlessSteps[1]?.textContent).toContain("立即执行或设定时");
 
     // Settings hides 设备投屏 & 视觉识别
     const settingsBtn = Array.from(
@@ -2110,5 +2139,48 @@ describe("@pilot/web console app", () => {
     expect(container.textContent).not.toContain("端侧核心组件校验");
     expect(devicesRequests).toBe(0);
     expect(assetsRequests).toBe(0);
+  });
+
+  it("shows SSE reconnecting badge only in topbar after disconnect debounce and hides on reconnect", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    const sidebar = container.querySelector(".pl-sidebar");
+    const topbarActions = container.querySelector(".pl-topbar-actions");
+    expect(sidebar?.textContent).toContain("自动化控制台");
+    expect(sidebar?.textContent).not.toContain("已连接");
+    expect(topbarActions?.textContent).not.toContain("重连中");
+
+    const es = MockEventSource.instances[MockEventSource.instances.length - 1];
+    expect(es).toBeDefined();
+
+    // Establish connection -> still no status indicator in sidebar or topbar
+    await act(async () => {
+      es?.emit("connected");
+    });
+    expect(sidebar?.textContent).not.toContain("已连接");
+    expect(topbarActions?.textContent).not.toContain("重连中");
+
+    // Disconnect -> still hidden immediately (debounce), then appears in topbar after 600ms
+    await act(async () => {
+      es?.triggerError();
+    });
+    expect(topbarActions?.textContent).not.toContain("重连中");
+
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 700));
+    });
+    expect(topbarActions?.textContent).toContain("重连中");
+    expect(sidebar?.textContent).not.toContain("重连中");
+
+    // Reconnect -> disappears immediately
+    await act(async () => {
+      es?.emit("connected");
+    });
+    expect(topbarActions?.textContent).not.toContain("重连中");
   });
 });

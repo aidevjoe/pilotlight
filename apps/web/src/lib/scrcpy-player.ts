@@ -607,6 +607,12 @@ export class ScrcpyWebCodecsPlayer {
     let wheelLastClientY = 0;
     let wheelRafId: number | undefined;
 
+    let wheelGestureAccumX = 0;
+    let wheelGestureAccumY = 0;
+    let wheelGestureClientX = 0;
+    let wheelGestureClientY = 0;
+    let wheelGestureTimer: number | undefined;
+
     const flushMoves = () => {
       moveRafId = undefined;
       for (const [pointerId, pt] of pendingMoves) {
@@ -625,6 +631,40 @@ export class ScrcpyWebCodecsPlayer {
         return;
       }
       this.sendScroll(wheelLastClientX, wheelLastClientY, dx, dy);
+    };
+
+    const flushWheelGesture = () => {
+      wheelGestureTimer = undefined;
+      const dx = wheelGestureAccumX;
+      const dy = wheelGestureAccumY;
+      wheelGestureAccumX = 0;
+      wheelGestureAccumY = 0;
+      if (!this.callbacks.onUserGesture || Math.hypot(dx, dy) < 24) {
+        return;
+      }
+      const mapped = this.mapClientToDevice(canvas, wheelGestureClientX, wheelGestureClientY);
+      if (!mapped) {
+        return;
+      }
+      const clampNorm = (v: number) => Math.max(0.08, Math.min(0.92, v));
+      const shiftX = Math.max(-0.45, Math.min(0.45, -dx / Math.max(360, this.width * 0.8)));
+      const shiftY = Math.max(-0.45, Math.min(0.45, -dy / Math.max(600, this.height * 0.6)));
+      const nx = clampNorm(mapped.nx);
+      const ny = clampNorm(mapped.ny);
+      const nx2 = clampNorm(nx + shiftX);
+      const ny2 = clampNorm(ny + shiftY);
+      if (Math.hypot(nx2 - nx, ny2 - ny) < 0.02) {
+        return;
+      }
+      this.callbacks.onUserGesture({
+        kind: "swipe",
+        nx,
+        ny,
+        nx2,
+        ny2,
+        durationMs: 260,
+        ts: Date.now(),
+      });
     };
 
     const onPointerDown = (e: PointerEvent) => {
@@ -755,12 +795,24 @@ export class ScrcpyWebCodecsPlayer {
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const scale = e.deltaMode === 1 ? 28 : e.deltaMode === 2 ? 120 : 1;
-      wheelPendingX += e.deltaX * scale;
-      wheelPendingY += e.deltaY * scale;
+      const scaledX = e.deltaX * scale;
+      const scaledY = e.deltaY * scale;
+      wheelPendingX += scaledX;
+      wheelPendingY += scaledY;
       wheelLastClientX = e.clientX;
       wheelLastClientY = e.clientY;
       if (wheelRafId === undefined) {
         wheelRafId = requestAnimationFrame(flushWheel);
+      }
+      if (this.callbacks.onUserGesture) {
+        wheelGestureAccumX += scaledX;
+        wheelGestureAccumY += scaledY;
+        wheelGestureClientX = e.clientX;
+        wheelGestureClientY = e.clientY;
+        if (wheelGestureTimer !== undefined) {
+          window.clearTimeout(wheelGestureTimer);
+        }
+        wheelGestureTimer = window.setTimeout(flushWheelGesture, 180);
       }
     };
 
@@ -814,6 +866,9 @@ export class ScrcpyWebCodecsPlayer {
       }
       if (wheelRafId !== undefined) {
         cancelAnimationFrame(wheelRafId);
+      }
+      if (wheelGestureTimer !== undefined) {
+        window.clearTimeout(wheelGestureTimer);
       }
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);

@@ -120,7 +120,7 @@ export class NotificationService implements NotificationServiceContract {
       if (rule.targetIds.length > 0 && !rule.targetIds.includes(effectiveTargetId)) {
         continue;
       }
-      if (rule.events.length > 0 && eventKind && !rule.events.includes(eventKind)) {
+      if (rule.events.length > 0 && (!eventKind || !rule.events.includes(eventKind))) {
         continue;
       }
       matchedAnyRule = true;
@@ -130,12 +130,19 @@ export class NotificationService implements NotificationServiceContract {
       }
       if (rule.cooldownSeconds > 0) {
         const key = `${rule.ruleId}:${event.targetId ?? "*"}:${event.dedupKey ?? event.title}`;
-        const lastAt = this.ruleCooldowns.get(key) ?? 0;
-        if (nowMs - lastAt < rule.cooldownSeconds * 1000) {
+        const expiresAt = this.ruleCooldowns.get(key) ?? 0;
+        if (expiresAt > nowMs) {
           suppressedByCooldown = true;
           continue;
         }
-        this.ruleCooldowns.set(key, nowMs);
+        this.ruleCooldowns.set(key, nowMs + rule.cooldownSeconds * 1000);
+        if (this.ruleCooldowns.size > 512) {
+          for (const [k, exp] of this.ruleCooldowns) {
+            if (exp <= nowMs) {
+              this.ruleCooldowns.delete(k);
+            }
+          }
+        }
       }
       if (rule.channelIds.length === 0) {
         for (const ch of allChannels) {

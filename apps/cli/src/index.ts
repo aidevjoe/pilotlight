@@ -202,27 +202,27 @@ async function cmdDevicesScan(args: string[]): Promise<number> {
   const db = new SqliteDatabase(dbPath);
   try {
     const deviceRepo = new DeviceRepository(db);
-    const platform = new AndroidPlatformAdapter();
+    const platform = new CompositePlatformAdapter();
     let scanned: ScannedDevice[] = [];
     try {
       scanned = await platform.scanDevices();
     } catch (error) {
       console.log(
-        `ADB scan skipped or unavailable: ${error instanceof Error ? error.message : String(error)}`,
+        `Device scan skipped or unavailable: ${error instanceof Error ? error.message : String(error)}`,
       );
       return 0;
     }
 
     if (scanned.length === 0) {
-      console.log("No ADB devices detected.");
+      console.log("No Android/iOS devices detected.");
       return 0;
     }
 
-    console.log(`Detected ${scanned.length} ADB device(s):`);
+    console.log(`Detected ${scanned.length} device(s):`);
     for (const dev of scanned) {
       const resolvedId = deviceRepo.resolveDeviceId(dev.transportAddr) ?? "(unregistered)";
       console.log(
-        `- ${dev.transportAddr.padEnd(22)} state=${dev.state.padEnd(12)} deviceId=${resolvedId} ${dev.info}`,
+        `- [${dev.platform}] ${dev.transportAddr.padEnd(24)} state=${dev.state.padEnd(12)} deviceId=${resolvedId} ${dev.info}`,
       );
     }
     return 0;

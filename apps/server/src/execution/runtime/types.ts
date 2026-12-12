@@ -111,6 +111,7 @@ export interface TargetRuntime {
     scriptId: string;
     existing?: PatrolEntryState;
     boundDevices: readonly string[];
+    platforms?: readonly ScriptPlatform[];
     nowMs: number;
   }): boolean;
 

@@ -9,6 +9,7 @@ import {
   type TargetKind,
   type TraceLoggerContract,
   ValidationError,
+  isHeadlessTargetId,
 } from "@pilot/contracts";
 import { TraceLogger, planQueueOrder } from "@pilot/core";
 import type { AutomationSession } from "@pilot/device-gateway";
@@ -201,6 +202,10 @@ export class RunManager {
     return this.scripts.isScriptVersionRunning(scriptId, version);
   }
 
+  isScriptInUse(scriptId: string): { activeRunIds: string[]; queuedRunIds: string[] } {
+    return this.queues.isScriptInUse(scriptId);
+  }
+
   invalidateDeviceCache(deviceId?: string): void {
     this.deviceSessions?.invalidateDeviceCache(deviceId);
   }
@@ -288,7 +293,8 @@ export class RunManager {
     targetKind: TargetKind | undefined,
     targetId: string | undefined,
   ): ResolvedExecutionTarget {
-    const resolvedKind: TargetKind = targetKind ?? (targetId ? "device" : "headless");
+    const resolvedKind: TargetKind =
+      targetKind ?? (targetId && !isHeadlessTargetId(targetId) ? "device" : "headless");
     const runtime = this.runtimeRegistry.require(resolvedKind);
     return runtime.resolveTarget(targetId);
   }
@@ -381,8 +387,8 @@ export class RunManager {
     targetKind: TargetKind,
     targetId: string,
     error: unknown,
-  ): void {
-    void this.handleRunCrash(runId, targetKind, targetId, error);
+  ): Promise<void> {
+    return this.handleRunCrash(runId, targetKind, targetId, error);
   }
 
   /**
@@ -912,7 +918,16 @@ export class RunManager {
 
             for (let idx = 0; idx < targetIds.length; idx++) {
               const id = targetIds[idx];
-              if (!id || control.shouldStop) break;
+              if (!id) continue;
+              if (control.shouldStop) {
+                for (let rem = idx; rem < patrolLiveSteps.length; rem++) {
+                  const skippedStep = patrolLiveSteps[rem];
+                  if (skippedStep && skippedStep.status === "pending") {
+                    skippedStep.status = "skipped";
+                  }
+                }
+                break;
+              }
               handle.currentStepIndex = idx;
               const liveStep = patrolLiveSteps[idx];
               const stepStart = Date.now();
@@ -936,24 +951,60 @@ export class RunManager {
                     allRecoveryRuns.push(...res.recoveryRuns);
                   }
                   if (res.claimed) claimedCount += 1;
+                  const stoppedByUser = control.stoppedByUser;
                   if (liveStep) {
                     liveStep.completedCount = res.claimed ? 1 : 0;
                     liveStep.durationMs = Math.max(0, Date.now() - stepStart);
-                    liveStep.status = res.ok ? "success" : "failed";
-                    liveStep.error = res.error;
+                    liveStep.status = stoppedByUser ? "stopped" : res.ok ? "success" : "failed";
+                    liveStep.error = stoppedByUser ? undefined : res.error;
                   }
-                  if (!res.ok) {
-                    errors.push(`${id}: ${res.error ?? "Execution failed"}`);
+                  if (!res.ok && !stoppedByUser) {
+                    const errText = res.error ?? "Execution failed";
+                    errors.push(`${id}: ${errText}`);
+                    this.opts.eventBus.emit("notification:emit", {
+                      title: `Patrol failed: ${targetLabels.get(id) ?? id}`,
+                      body: errText,
+                      severity: "error",
+                      targetKind: target.kind,
+                      targetId: target.id,
+                      runId,
+                      dedupKey: `run.failed:${id}:${target.id}`,
+                      metadata: {
+                        eventType: "run.failed",
+                        scriptId: scriptTarget.scriptId,
+                        entryId: scriptTarget.entryId,
+                      },
+                      ts: Date.now(),
+                    });
                   }
                 }
               } catch (error) {
                 const msg = error instanceof Error ? error.message : String(error);
+                const stoppedByUser = control.stoppedByUser;
                 if (liveStep) {
-                  liveStep.status = "failed";
+                  liveStep.status = stoppedByUser ? "stopped" : "failed";
                   liveStep.durationMs = Math.max(0, Date.now() - stepStart);
-                  liveStep.error = msg;
+                  liveStep.error = stoppedByUser ? undefined : msg;
                 }
-                errors.push(`${id}: ${msg}`);
+                if (!stoppedByUser) {
+                  errors.push(`${id}: ${msg}`);
+                  this.opts.eventBus.emit("notification:emit", {
+                    title: `Patrol failed: ${targetLabels.get(id) ?? id}`,
+                    body: msg,
+                    severity: "error",
+                    targetKind: target.kind,
+                    targetId: target.id,
+                    runId,
+                    dedupKey: `run.failed:${id}:${target.id}`,
+                    metadata: {
+                      eventType: "run.failed",
+                      ...(scriptTarget
+                        ? { scriptId: scriptTarget.scriptId, entryId: scriptTarget.entryId }
+                        : {}),
+                    },
+                    ts: Date.now(),
+                  });
+                }
               }
             }
 

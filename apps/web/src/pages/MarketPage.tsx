@@ -29,6 +29,7 @@ import {
   type ScriptListItem,
   api,
 } from "../lib/api/client.js";
+import { useAuth } from "../lib/auth-context.js";
 import { type StaticMessageKey, useI18n } from "../lib/i18n/index.js";
 import { compareSemver } from "../lib/semver.js";
 import { useAppStore } from "../lib/store.js";
@@ -79,6 +80,7 @@ let marketPageCache: {
 
 export function MarketPage() {
   const { t } = useI18n();
+  const { canFetchProtected } = useAuth();
   const { isHeadlessMode, pushToast, navigate, clearScriptUpdate } = useAppStore();
   const [sources, setSources] = useState<MarketSourceItem[]>(() => marketPageCache?.sources ?? []);
   const [hits, setHits] = useState<MarketSearchHitItem[]>(() => marketPageCache?.hits ?? []);
@@ -218,8 +220,15 @@ export function MarketPage() {
   }, [isHeadlessMode, platformFilterTouched]);
 
   useEffect(() => {
+    if (!canFetchProtected) {
+      marketPageCache = null;
+      setSources([]);
+      setHits([]);
+      setInstalledScripts([]);
+      return;
+    }
     void load();
-  }, [load]);
+  }, [canFetchProtected, load]);
 
   const openCreateSource = () => {
     setEditingSource(false);

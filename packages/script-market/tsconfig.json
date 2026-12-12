@@ -4,6 +4,10 @@
     "rootDir": "src",
     "outDir": "dist"
   },
-  "references": [{ "path": "../script-sdk" }, { "path": "../script-runner" }],
+  "references": [
+    { "path": "../contracts" },
+    { "path": "../script-sdk" },
+    { "path": "../script-runner" }
+  ],
   "include": ["src/**/*.ts"]
 }

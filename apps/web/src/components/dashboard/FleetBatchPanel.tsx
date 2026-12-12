@@ -43,9 +43,16 @@ export interface FleetBatchPanelProps {
 interface TargetOption {
   key: string;
   label: string;
-  scriptId?: string;
+  scriptId: string;
   entryId?: string;
   platforms?: ScriptListItem["platforms"];
+}
+
+function isDeviceCompatible(
+  platforms: ScriptListItem["platforms"],
+  device: FleetDeviceItem,
+): boolean {
+  return !platforms?.length || platforms.includes(device.platform);
 }
 
 export function FleetBatchPanel({
@@ -67,19 +74,36 @@ export function FleetBatchPanel({
 }: FleetBatchPanelProps) {
   const { t, formatTime } = useI18n();
   const [scripts, setScripts] = useState<ScriptListItem[]>([]);
+  const [scriptsLoading, setScriptsLoading] = useState(true);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [targetKey, setTargetKey] = useState<string>("__default_queue__");
+  const [targetKey, setTargetKey] = useState<string>("");
   const [dryRun, setDryRun] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
+    setScriptsLoading(true);
     void api
       .listScripts()
-      .then((res) =>
-        setScripts(Array.isArray(res?.items) ? res.items.filter((s) => s.enabled) : []),
-      )
-      .catch(() => setScripts([]));
+      .then((res) => {
+        if (!cancelled) {
+          setScripts(Array.isArray(res?.items) ? res.items.filter((s) => s.enabled) : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setScripts([]);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setScriptsLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // 自动清理已不存在的设备选中项
@@ -89,22 +113,25 @@ export function FleetBatchPanel({
   }, [devices]);
 
   const targetOptions = useMemo<TargetOption[]>(() => {
-    const opts: TargetOption[] = [
-      { key: "__default_queue__", label: t("fleetBatch.defaultQueueScript") },
-    ];
+    const isHeadlessOnly = (plats?: ScriptListItem["platforms"]) =>
+      Array.isArray(plats) && plats.length > 0 && plats.every((p) => p === "headless");
+    const opts: TargetOption[] = [];
     for (const s of scripts) {
       if (Array.isArray(s.entries) && s.entries.length > 0) {
         for (const e of s.entries) {
           if (!e.enabled) continue;
+          const effPlatforms = e.platforms ?? s.platforms;
+          if (isHeadlessOnly(effPlatforms)) continue;
           opts.push({
             key: `${s.scriptId}::${e.id}`,
             label: `${s.name} · ${e.name}`,
             scriptId: s.scriptId,
             entryId: e.id,
-            platforms: e.platforms ?? s.platforms,
+            platforms: effPlatforms,
           });
         }
       } else {
+        if (isHeadlessOnly(s.platforms)) continue;
         opts.push({
           key: s.scriptId,
           label: s.name,
@@ -114,7 +141,54 @@ export function FleetBatchPanel({
       }
     }
     return opts;
-  }, [scripts, t]);
+  }, [scripts]);
+
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const selectedDevices = useMemo(
+    () => devices.filter((d) => selectedIdSet.has(d.deviceId)),
+    [devices, selectedIdSet],
+  );
+
+  const effectiveTargetKey = useMemo(() => {
+    if (targetOptions.length === 0) return "";
+    if (targetKey && targetOptions.some((opt) => opt.key === targetKey)) {
+      return targetKey;
+    }
+    if (selectedDevices.length > 0) {
+      const firstCompatible = targetOptions.find((opt) =>
+        selectedDevices.some((dev) => isDeviceCompatible(opt.platforms, dev)),
+      );
+      if (firstCompatible) return firstCompatible.key;
+    }
+    return targetOptions[0]?.key ?? "";
+  }, [selectedDevices, targetKey, targetOptions]);
+
+  const selectedTarget = useMemo(
+    () => targetOptions.find((opt) => opt.key === effectiveTargetKey) ?? null,
+    [effectiveTargetKey, targetOptions],
+  );
+
+  const compatibleDevices = useMemo(() => {
+    if (!selectedTarget) return [];
+    return selectedDevices.filter((dev) => isDeviceCompatible(selectedTarget.platforms, dev));
+  }, [selectedDevices, selectedTarget]);
+
+  const skippedCount = selectedDevices.length - compatibleDevices.length;
+
+  const allCompatibleBusy = useMemo(() => {
+    if (compatibleDevices.length === 0) return false;
+    return compatibleDevices.every(
+      (dev) =>
+        Boolean(dev.lease) ||
+        activeRuns.some((r) => r.targetKind === "device" && r.targetId === dev.deviceId),
+    );
+  }, [activeRuns, compatibleDevices]);
+
+  const selectedQueuedCount = useMemo(
+    () =>
+      queuedRuns.filter((r) => r.targetKind === "device" && selectedIdSet.has(r.targetId)).length,
+    [queuedRuns, selectedIdSet],
+  );
 
   const latestRunByDevice = useMemo(() => {
     const map = new Map<string, RunSummaryItem>();
@@ -145,19 +219,12 @@ export function FleetBatchPanel({
       onNotify(t("fleetBatch.warnSelectDevice"), { tone: "warn" });
       return;
     }
-    const target = targetOptions.find((opt) => opt.key === targetKey);
-    if (!target) return;
-
-    const selectedDevices = selectedIds
-      .map((id) => devices.find((d) => d.deviceId === id))
-      .filter((d): d is FleetDeviceItem => Boolean(d));
-    const compatibleDevices = target.platforms?.length
-      ? selectedDevices.filter((d) => target.platforms?.includes(d.platform))
-      : selectedDevices;
-    const skippedCount = selectedDevices.length - compatibleDevices.length;
+    if (!selectedTarget) return;
 
     if (compatibleDevices.length === 0) {
-      onNotify(t("fleetBatch.warnUnsupportedPlatform", { label: target.label }), { tone: "warn" });
+      onNotify(t("fleetBatch.warnUnsupportedPlatform", { label: selectedTarget.label }), {
+        tone: "warn",
+      });
       return;
     }
 
@@ -165,42 +232,60 @@ export function FleetBatchPanel({
     try {
       const results = await Promise.allSettled(
         compatibleDevices.map((dev) =>
-          target.scriptId
-            ? api.runScript(target.scriptId, {
-                targetKind: "device",
-                targetId: dev.deviceId,
-                entryId: target.entryId,
-                dryRun,
-              })
-            : api.startRun({ targetKind: "device", targetId: dev.deviceId, dryRun }),
+          api.runScript(selectedTarget.scriptId, {
+            targetKind: "device",
+            targetId: dev.deviceId,
+            entryId: selectedTarget.entryId,
+            dryRun,
+          }),
         ),
       );
-      let okCount = 0;
-      const failed: string[] = [];
+      let startedCount = 0;
+      let queuedCount = 0;
+      const failuresByMsg = new Map<string, string[]>();
+      let failedCount = 0;
       for (let i = 0; i < results.length; i += 1) {
         const res = results[i];
         const dev = compatibleDevices[i];
         if (!res || !dev) continue;
         if (res.status === "fulfilled") {
-          okCount += 1;
+          if (res.value.item?.status === "queued") {
+            queuedCount += 1;
+          } else {
+            startedCount += 1;
+          }
         } else {
-          failed.push(
-            `${dev.name}: ${res.reason instanceof Error ? res.reason.message : String(res.reason)}`,
-          );
+          failedCount += 1;
+          const msg = res.reason instanceof Error ? res.reason.message : String(res.reason);
+          const list = failuresByMsg.get(msg) ?? [];
+          list.push(dev.name);
+          failuresByMsg.set(msg, list);
         }
       }
+      const okCount = startedCount + queuedCount;
       await onRefresh();
-      if (failed.length === 0 && skippedCount === 0) {
-        onNotify(t("fleetBatch.toastDispatched", { count: okCount, label: target.label }), {
-          tone: "success",
-        });
+      if (failedCount === 0 && skippedCount === 0) {
+        const title =
+          queuedCount === 0
+            ? t("fleetBatch.toastStarted", { count: startedCount, label: selectedTarget.label })
+            : startedCount === 0
+              ? t("fleetBatch.toastQueued", { count: queuedCount, label: selectedTarget.label })
+              : t("fleetBatch.toastMixed", {
+                  label: selectedTarget.label,
+                  started: startedCount,
+                  queued: queuedCount,
+                });
+        onNotify(title, { tone: startedCount > 0 ? "success" : "info" });
       } else {
         const skipNote =
           skippedCount > 0 ? t("fleetBatch.skippedNote", { count: skippedCount }) : "";
-        const detail = [skipNote, ...failed.slice(0, 2)].filter(Boolean).join("; ");
+        const groupedErrors = Array.from(failuresByMsg.entries())
+          .slice(0, 2)
+          .map(([msg, devNames]) => `${devNames.join(", ")}: ${msg}`);
+        const detail = [skipNote, ...groupedErrors].filter(Boolean).join("; ");
         onNotify(
-          failed.length > 0
-            ? t("fleetBatch.toastPartialWithFailed", { ok: okCount, failed: failed.length })
+          failedCount > 0
+            ? t("fleetBatch.toastPartialWithFailed", { ok: okCount, failed: failedCount })
             : t("fleetBatch.toastPartial", { ok: okCount }),
           {
             tone: okCount > 0 ? "warn" : "danger",
@@ -214,7 +299,7 @@ export function FleetBatchPanel({
   };
 
   const handleBatchClearQueues = async () => {
-    if (selectedIds.length === 0) return;
+    if (selectedIds.length === 0 || selectedQueuedCount === 0) return;
     setBusy(true);
     try {
       const results = await Promise.all(
@@ -233,6 +318,14 @@ export function FleetBatchPanel({
   };
 
   const allCount = totalDeviceCount ?? devices.length;
+  const runActionBaseLabel = allCompatibleBusy
+    ? t("fleetBatch.batchEnqueue")
+    : t("fleetBatch.batchRun");
+  const runActionLabel =
+    compatibleDevices.length > 0 && skippedCount > 0
+      ? `${runActionBaseLabel} (${compatibleDevices.length}/${selectedDevices.length})`
+      : runActionBaseLabel;
+  const canSubmitBatchRun = !busy && Boolean(selectedTarget) && compatibleDevices.length > 0;
 
   return (
     <Card
@@ -254,32 +347,75 @@ export function FleetBatchPanel({
       action={
         selectedIds.length > 0 ? (
           <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
-            <select
-              className="pl-select"
-              style={{ width: 220 }}
-              value={targetKey}
-              onChange={(e) => setTargetKey(e.target.value)}
-            >
-              {targetOptions.map((opt) => (
-                <option key={opt.key} value={opt.key}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-            <FilterChip active={dryRun} onClick={() => setDryRun((v) => !v)}>
-              {t("fleetBatch.dryRun")}
-            </FilterChip>
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={busy}
-              onClick={() => void handleBatchRun()}
-            >
-              <Play size={12} /> {t("fleetBatch.batchEnqueue")}
-            </Button>
-            <Button size="sm" disabled={busy} onClick={() => setConfirmClearOpen(true)}>
-              <Trash2 size={12} /> {t("fleetBatch.clearQueue")}
-            </Button>
+            {scriptsLoading ? (
+              <span className="muted" style={{ fontSize: 12.5 }}>
+                {t("common.loading")}
+              </span>
+            ) : targetOptions.length === 0 ? (
+              <>
+                <Badge tone="neutral">{t("fleetBatch.noDeviceScripts")}</Badge>
+                {onOpenScriptsPage && (
+                  <Button size="sm" variant="primary" onClick={onOpenScriptsPage}>
+                    {t("fleetBatch.goManageScripts")}
+                  </Button>
+                )}
+              </>
+            ) : (
+              <>
+                <select
+                  className="pl-select"
+                  style={{ width: 220 }}
+                  aria-label={t("fleetBatch.selectScriptAria")}
+                  value={effectiveTargetKey}
+                  onChange={(e) => setTargetKey(e.target.value)}
+                >
+                  {targetOptions.map((opt) => {
+                    const hasMatch = selectedDevices.some((dev) =>
+                      isDeviceCompatible(opt.platforms, dev),
+                    );
+                    return (
+                      <option key={opt.key} value={opt.key}>
+                        {hasMatch
+                          ? opt.label
+                          : `${opt.label} (${t("fleetBatch.incompatiblePlatformShort")})`}
+                      </option>
+                    );
+                  })}
+                </select>
+                {selectedTarget && compatibleDevices.length === 0 && (
+                  <Badge tone="warn">{t("fleetBatch.incompatiblePlatformShort")}</Badge>
+                )}
+                <FilterChip active={dryRun} onClick={() => setDryRun((v) => !v)}>
+                  {t("fleetBatch.dryRun")}
+                </FilterChip>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={!canSubmitBatchRun}
+                  title={
+                    selectedTarget && compatibleDevices.length === 0
+                      ? t("fleetBatch.warnUnsupportedPlatform", { label: selectedTarget.label })
+                      : undefined
+                  }
+                  onClick={() => void handleBatchRun()}
+                >
+                  <Play size={12} /> {runActionLabel}
+                </Button>
+              </>
+            )}
+            {(targetOptions.length > 0 || selectedQueuedCount > 0) && (
+              <Button
+                size="sm"
+                disabled={busy || selectedQueuedCount === 0}
+                title={selectedQueuedCount === 0 ? t("fleetBatch.noQueuedTasks") : undefined}
+                onClick={() => setConfirmClearOpen(true)}
+              >
+                <Trash2 size={12} />{" "}
+                {selectedQueuedCount > 0
+                  ? t("fleetBatch.clearQueueWithCount", { count: selectedQueuedCount })
+                  : t("fleetBatch.clearQueue")}
+              </Button>
+            )}
           </div>
         ) : onOpenDevicesPage ? (
           <Button size="sm" onClick={onOpenDevicesPage}>
@@ -496,7 +632,10 @@ export function FleetBatchPanel({
       <ConfirmDialog
         open={confirmClearOpen}
         title={t("fleetBatch.confirmClearTitle")}
-        message={t("fleetBatch.confirmClearMsg", { count: selectedIds.length })}
+        message={t("fleetBatch.confirmClearMsg", {
+          devices: selectedIds.length,
+          count: selectedQueuedCount,
+        })}
         danger
         confirmLabel={t("fleetBatch.confirmClearBtn")}
         onConfirm={() => void handleBatchClearQueues()}

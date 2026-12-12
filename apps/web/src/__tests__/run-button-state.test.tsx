@@ -155,7 +155,7 @@ describe("script run button reflects active runs", () => {
     vi.stubGlobal("fetch", mockFetch);
   }
 
-  it("turns the running script button into 停止 (N 台) and stops every run of the entry", async () => {
+  it("turns the running script button into 停止 (N) and stops every run of the entry", async () => {
     const stopCalls: string[] = [];
     setupMockFetch(stopCalls);
     await act(async () => {
@@ -172,7 +172,7 @@ describe("script run button reflects active runs", () => {
     });
 
     const stopBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((b) =>
-      b.textContent?.includes("停止 (2 台)"),
+      b.textContent?.includes("停止 (2)"),
     );
     expect(stopBtn).toBeDefined();
     expect(stopBtn?.disabled).toBe(false);

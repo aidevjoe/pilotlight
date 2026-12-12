@@ -6,13 +6,15 @@ import type { ScriptManifest, ScriptParamsSchema, ScriptRunInfo } from "@pilot/s
 import type { CapabilityGateway, ScriptLogLevel } from "./gateway.js";
 import { validateScriptParams } from "./manifest.js";
 
-const NETWORK_MODULE_RE =
-  /^(?:node:)?(?:http|https|net|tls|dgram|http2|dns(?:\/promises)?)$|^undici$/;
+const BLOCKED_MODULE_RE =
+  /^(?:node:)?(?:http|https|net|tls|dgram|http2|dns|undici|inspector|vm|v8|repl|trace_events|cluster|worker_threads)(?:\/.*)?$/;
 const NETWORK_GUARD_LOADER = `data:text/javascript,${encodeURIComponent(
   `import { registerHooks } from "node:module";
+const BLOCKED_RE = new RegExp(${JSON.stringify(BLOCKED_MODULE_RE.source)});
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (new RegExp(${JSON.stringify(NETWORK_MODULE_RE.source)}).test(specifier)) {
+    const clean = String(specifier).split(/[?#]/, 1)[0];
+    if (BLOCKED_RE.test(clean)) {
       const err = new Error("PERMISSION_DENIED: direct network module " + specifier);
       err.code = "PERMISSION_DENIED";
       throw err;

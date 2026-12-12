@@ -357,6 +357,8 @@ export const devicesScreenRouter = new Router()
       );
     } else if (kind === "back") {
       await iosDevice.back();
+    } else if (kind === "home") {
+      await iosDevice.pressKey("home");
     } else if (kind === "text") {
       await iosDevice.inputText(
         typeof body.text === "string" ? body.text : String(body.text ?? ""),
@@ -398,6 +400,8 @@ export const devicesScreenRouter = new Router()
       );
     } else if (kind === "back") {
       await slot.adapter.back();
+    } else if (kind === "home") {
+      await slot.adapter.pressKey("home");
     } else {
       throw new ValidationError(`Unsupported input kind: ${kind}`);
     }

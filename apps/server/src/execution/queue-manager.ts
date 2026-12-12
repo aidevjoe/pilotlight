@@ -1,6 +1,7 @@
 import { type LiveStepProgress, type TargetKind, ValidationError } from "@pilot/contracts";
 import type { TypedEventBus } from "@pilot/core";
 import type { RunRepository } from "@pilot/storage";
+import { parseScriptTargetId } from "../scripts/script-entries.js";
 import type { TargetRuntimeRegistry } from "./runtime/registry.js";
 import {
   type ActiveRunHandle,
@@ -26,12 +27,13 @@ export interface ExecutionQueueManagerOptions {
 /**
  * 完全目标无关的并发与待执行队列调度器：
  * 并发上限、繁忙判定、队列容量与出队守门全部委托给 `TargetRuntimeRegistry`。
+ * 对 headless 目标，所有 `headless:*` 池共享全局并发配额与跨池 FIFO 排空。
  */
 export class ExecutionQueueManager {
   private readonly activeRuns = new Map<string, ActiveRunHandle>();
   private readonly queues = new Map<string, QueuedRunHandle[]>();
   private readonly queuedRunsById = new Map<string, QueuedRunHandle>();
-  private readonly drainingTargets = new Set<string>();
+  private readonly drainingKeys = new Set<string>();
   private readonly baseQueueSize: number;
 
   constructor(
@@ -41,7 +43,7 @@ export class ExecutionQueueManager {
       targetKind: TargetKind,
       targetId: string,
       error: unknown,
-    ) => void,
+    ) => void | Promise<void>,
   ) {
     this.baseQueueSize = Math.max(
       1,
@@ -147,6 +149,9 @@ export class ExecutionQueueManager {
   }
 
   hasQueued(targetKind: TargetKind, targetId: string): boolean {
+    if (targetKind === "headless") {
+      return this.countQueuedForKind("headless") > 0;
+    }
     const queue = this.queues.get(queueKey(targetKind, targetId));
     return Boolean(queue && queue.length > 0);
   }
@@ -161,10 +166,64 @@ export class ExecutionQueueManager {
     return count;
   }
 
+  countActiveForKind(targetKind: TargetKind): number {
+    let count = 0;
+    for (const run of this.activeRuns.values()) {
+      if (run.targetKind === targetKind) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  countQueuedForKind(targetKind: TargetKind): number {
+    let count = 0;
+    for (const queue of this.queues.values()) {
+      const first = queue[0];
+      if (first && first.targetKind === targetKind) {
+        count += queue.length;
+      }
+    }
+    return count;
+  }
+
+  /** 检查指定脚本是否正在运行或排队（含多步骤队列 / 巡检任务中的步骤）。 */
+  isScriptInUse(scriptId: string): { activeRunIds: string[]; queuedRunIds: string[] } {
+    const matchesRun = (run: { scriptId?: string; steps?: LiveStepProgress[] }): boolean => {
+      if (run.scriptId === scriptId) {
+        return true;
+      }
+      if (!Array.isArray(run.steps)) {
+        return false;
+      }
+      return run.steps.some((step) => parseScriptTargetId(step.activityId)?.scriptId === scriptId);
+    };
+
+    const activeRunIds: string[] = [];
+    for (const run of this.activeRuns.values()) {
+      if (matchesRun(run)) {
+        activeRunIds.push(run.runId);
+      }
+    }
+    const queuedRunIds: string[] = [];
+    for (const run of this.queuedRunsById.values()) {
+      if (matchesRun(run)) {
+        queuedRunIds.push(run.runId);
+      }
+    }
+    return { activeRunIds, queuedRunIds };
+  }
+
   isTargetBusy(targetKind: TargetKind, targetId: string): { busy: boolean; reason?: string } {
     const runtime = this.opts.runtimeRegistry.require(targetKind);
-    const activeCount = this.countActiveForTarget(targetKind, targetId);
-    const queuedCount = this.queues.get(queueKey(targetKind, targetId))?.length ?? 0;
+    const activeCount =
+      targetKind === "headless"
+        ? this.countActiveForKind("headless")
+        : this.countActiveForTarget(targetKind, targetId);
+    const queuedCount =
+      targetKind === "headless"
+        ? this.countQueuedForKind("headless")
+        : (this.queues.get(queueKey(targetKind, targetId))?.length ?? 0);
     return runtime.isTargetBusy(targetId, activeCount, queuedCount);
   }
 
@@ -363,16 +422,20 @@ export class ExecutionQueueManager {
       if (input.busyPolicy === "reject") {
         throw new ValidationError(busyState.reason ?? `Target ${input.targetId} is busy`);
       }
+      const maxQueueSize = runtime.getMaxQueueSize(this.baseQueueSize);
+      const currentQueuedCount =
+        input.targetKind === "headless"
+          ? this.countQueuedForKind("headless")
+          : (existingQueue?.length ?? 0);
+      if (currentQueuedCount >= maxQueueSize) {
+        throw new ValidationError(
+          `Target ${input.targetId} queue is full (limit: ${maxQueueSize})`,
+        );
+      }
       let queue = existingQueue;
       if (!queue) {
         queue = [];
         this.queues.set(key, queue);
-      }
-      const maxQueueSize = runtime.getMaxQueueSize(this.baseQueueSize);
-      if (queue.length >= maxQueueSize) {
-        throw new ValidationError(
-          `Target ${input.targetId} queue is full (limit: ${maxQueueSize})`,
-        );
       }
 
       const queuedAt = Date.now();
@@ -472,17 +535,73 @@ export class ExecutionQueueManager {
     };
   }
 
+  private shiftNextHeadlessQueued(): QueuedRunHandle | undefined {
+    let bestKey: string | undefined;
+    let bestItem: QueuedRunHandle | undefined;
+    for (const [key, queue] of this.queues) {
+      const head = queue[0];
+      if (!head || head.targetKind !== "headless") {
+        continue;
+      }
+      if (!bestItem || head.queuedAt < bestItem.queuedAt) {
+        bestItem = head;
+        bestKey = key;
+      }
+    }
+    if (!bestKey || !bestItem) {
+      return undefined;
+    }
+    const queue = this.queues.get(bestKey);
+    if (!queue) {
+      return undefined;
+    }
+    const shifted = queue.shift();
+    if (queue.length === 0) {
+      this.queues.delete(bestKey);
+    }
+    return shifted;
+  }
+
   drain(targetKind: TargetKind, targetId: string): void {
-    const key = queueKey(targetKind, targetId);
-    if (this.drainingTargets.has(key)) {
+    const drainKey = targetKind === "headless" ? "headless:*" : queueKey(targetKind, targetId);
+    if (this.drainingKeys.has(drainKey)) {
       return;
     }
+    const runtime = this.opts.runtimeRegistry.get(targetKind);
+    if (!runtime) {
+      return;
+    }
+
+    if (targetKind === "headless") {
+      if (this.countQueuedForKind("headless") === 0) {
+        return;
+      }
+      const maxConcurrency = runtime.getMaxConcurrency();
+      if (this.countActiveForKind("headless") >= maxConcurrency) {
+        return;
+      }
+      this.drainingKeys.add(drainKey);
+      try {
+        while (this.countActiveForKind("headless") < maxConcurrency) {
+          const next = this.shiftNextHeadlessQueued();
+          if (!next) {
+            break;
+          }
+          this.queuedRunsById.delete(next.runId);
+          this.launchDequeuedRun(next, runtime, maxConcurrency);
+        }
+      } finally {
+        this.drainingKeys.delete(drainKey);
+      }
+      return;
+    }
+
+    const key = queueKey(targetKind, targetId);
     const queue = this.queues.get(key);
     if (!queue || queue.length === 0) {
       return;
     }
-    const runtime = this.opts.runtimeRegistry.get(targetKind);
-    if (!runtime || runtime.isBlockedForDrain(targetId)) {
+    if (runtime.isBlockedForDrain(targetId)) {
       return;
     }
     const maxConcurrency = runtime.getMaxConcurrency();
@@ -490,7 +609,7 @@ export class ExecutionQueueManager {
       return;
     }
 
-    this.drainingTargets.add(key);
+    this.drainingKeys.add(drainKey);
     try {
       while (queue.length > 0 && this.countActiveForTarget(targetKind, targetId) < maxConcurrency) {
         const next = queue.shift();
@@ -501,48 +620,55 @@ export class ExecutionQueueManager {
         if (queue.length === 0) {
           this.queues.delete(key);
         }
-
-        const validation = runtime.validateQueuedTarget(targetId);
-        if (!validation.valid) {
-          this.opts.runRepo.finishRun(next.runId, "stopped", {
-            reason: validation.cancelReason ?? "Target unavailable; queued run cancelled",
-          });
-          this.opts.eventBus.emit("run:updated", {
-            runId: next.runId,
-            targetKind,
-            targetId,
-            status: "stopped",
-          });
-          next.resolveDone();
-          continue;
-        }
-
-        const startedAt = Date.now();
-        this.opts.runRepo.markRunRunning(next.runId, startedAt);
-        this.opts.eventBus.emit("run:updated", {
-          runId: next.runId,
-          targetKind,
-          targetId,
-          status: "running",
-        });
-
-        try {
-          const handle = next.launch(startedAt);
-          void handle.promise.finally(() => next.resolveDone());
-          runtime.notifyTargetStateChanged(targetId);
-          if (maxConcurrency === 1) {
-            return;
-          }
-        } catch (error) {
-          this.onCrash(next.runId, targetKind, targetId, error);
-          next.resolveDone();
-          if (maxConcurrency === 1) {
-            return;
-          }
+        const shouldStop = this.launchDequeuedRun(next, runtime, maxConcurrency);
+        if (shouldStop) {
+          return;
         }
       }
     } finally {
-      this.drainingTargets.delete(key);
+      this.drainingKeys.delete(drainKey);
+    }
+  }
+
+  private launchDequeuedRun(
+    next: QueuedRunHandle,
+    runtime: ReturnType<TargetRuntimeRegistry["require"]>,
+    maxConcurrency: number,
+  ): boolean {
+    const validation = runtime.validateQueuedTarget(next.targetId);
+    if (!validation.valid) {
+      this.opts.runRepo.finishRun(next.runId, "stopped", {
+        reason: validation.cancelReason ?? "Target unavailable; queued run cancelled",
+      });
+      this.opts.eventBus.emit("run:updated", {
+        runId: next.runId,
+        targetKind: next.targetKind,
+        targetId: next.targetId,
+        status: "stopped",
+      });
+      next.resolveDone();
+      return false;
+    }
+
+    const startedAt = Date.now();
+    this.opts.runRepo.markRunRunning(next.runId, startedAt);
+    this.opts.eventBus.emit("run:updated", {
+      runId: next.runId,
+      targetKind: next.targetKind,
+      targetId: next.targetId,
+      status: "running",
+    });
+
+    try {
+      const handle = next.launch(startedAt);
+      void handle.promise.finally(() => next.resolveDone());
+      runtime.notifyTargetStateChanged(next.targetId);
+      return maxConcurrency === 1;
+    } catch (error) {
+      void Promise.resolve(this.onCrash(next.runId, next.targetKind, next.targetId, error)).finally(
+        () => next.resolveDone(),
+      );
+      return maxConcurrency === 1;
     }
   }
 }

@@ -274,7 +274,9 @@ export function SettingsPage({
                 <p className="pl-page-sub">
                   {section === "security" && isHeadlessMode
                     ? t("settings.section.security.subtitleHeadless")
-                    : t(meta.subtitleKey)}
+                    : section === "runtime" && isHeadlessMode
+                      ? t("settings.section.runtime.subtitleHeadless")
+                      : t(meta.subtitleKey)}
                 </p>
               </div>
             </header>

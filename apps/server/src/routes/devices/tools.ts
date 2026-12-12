@@ -42,6 +42,52 @@ function decodeBase64Image(raw: string): Uint8Array {
   return new Uint8Array(Buffer.from(cleaned, "base64"));
 }
 
+function readImageDimensions(bytes: Uint8Array): { width: number; height: number } | undefined {
+  if (
+    bytes.byteLength >= 24 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const width = view.getUint32(16, false);
+    const height = view.getUint32(20, false);
+    if (width > 0 && height > 0) return { width, height };
+  }
+  if (bytes.byteLength >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+    let offset = 2;
+    while (offset + 8 < bytes.byteLength) {
+      if (bytes[offset] !== 0xff) {
+        offset += 1;
+        continue;
+      }
+      const marker = bytes[offset + 1];
+      if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+        const height = ((bytes[offset + 5] ?? 0) << 8) | (bytes[offset + 6] ?? 0);
+        const width = ((bytes[offset + 7] ?? 0) << 8) | (bytes[offset + 8] ?? 0);
+        if (width > 0 && height > 0) return { width, height };
+        break;
+      }
+      const segLen = ((bytes[offset + 2] ?? 0) << 8) | (bytes[offset + 3] ?? 0);
+      if (segLen < 2) break;
+      offset += 2 + segLen;
+    }
+  }
+  return undefined;
+}
+
+function parseLogicalSize(raw: unknown): { width: number; height: number } | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const obj = raw as { width?: unknown; height?: unknown };
+  const width = Math.round(Number(obj.width));
+  const height = Math.round(Number(obj.height));
+  if (Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0) {
+    return { width, height };
+  }
+  return undefined;
+}
+
 function parseNormalizedRegion(raw: unknown): [number, number, number, number] | undefined {
   if (!Array.isArray(raw) || raw.length !== 4) return undefined;
   const nums = raw.map((v) => Math.max(0, Math.min(1, Number(v) || 0)));
@@ -333,11 +379,13 @@ export const devicesToolsRouter = new Router()
       imageBase64?: string;
       scriptId?: string;
       assetPath?: string;
+      screenshotBase64?: string;
+      logicalSize?: { width?: number; height?: number };
       threshold?: number;
       mode?: "auto" | "pixel" | "edge" | "mask";
       region?: [number, number, number, number];
       grayscale?: boolean;
-    }>(req, 8 * 1024 * 1024);
+    }>(req, 16 * 1024 * 1024);
 
     const tplBytes = await resolveImageBytesFromRequest(ctx, body);
     if (!tplBytes || tplBytes.byteLength < 16) {
@@ -347,11 +395,6 @@ export const devicesToolsRouter = new Router()
     }
 
     const started = Date.now();
-    const { slot } = await ensureConnectedSlot(ctx, deviceId);
-    const [shotBytes, logicalSize] = await Promise.all([
-      slot.adapter.screenshot(),
-      slot.adapter.getDisplaySize(),
-    ]);
     const thresholdRaw = Number(body.threshold ?? 0.85);
     const threshold = Number.isFinite(thresholdRaw)
       ? Math.max(0.1, Math.min(0.99, thresholdRaw))
@@ -359,6 +402,41 @@ export const devicesToolsRouter = new Router()
     const mode =
       body.mode === "pixel" || body.mode === "edge" || body.mode === "mask" ? body.mode : "auto";
     const region = parseNormalizedRegion(body.region);
+
+    const hasSnapshot =
+      typeof body.screenshotBase64 === "string" && body.screenshotBase64.trim().length > 0;
+    if (hasSnapshot) {
+      const shotBytes = decodeBase64Image(body.screenshotBase64 ?? "");
+      if (shotBytes.byteLength < 16) {
+        throw new ValidationError("Missing valid screenshotBase64 image data");
+      }
+      const detectedDims = readImageDimensions(shotBytes);
+      const logicalSize = parseLogicalSize(body.logicalSize) ?? detectedDims;
+      const hits = await matchTemplateImage(shotBytes, tplBytes, {
+        threshold,
+        mode,
+        region,
+        grayscale: body.grayscale ?? true,
+        maxResults: 10,
+        ...(logicalSize ? { logicalSize } : {}),
+      });
+      sendJson(res, 200, {
+        ok: true,
+        deviceId,
+        source: "snapshot" as const,
+        width: logicalSize?.width ?? detectedDims?.width ?? 0,
+        height: logicalSize?.height ?? detectedDims?.height ?? 0,
+        elapsedMs: Math.max(1, Date.now() - started),
+        hits,
+      });
+      return;
+    }
+
+    const { slot } = await ensureConnectedSlot(ctx, deviceId);
+    const [shotBytes, logicalSize] = await Promise.all([
+      slot.adapter.screenshot(),
+      slot.adapter.getDisplaySize(),
+    ]);
     const hits = await matchTemplateImage(shotBytes, tplBytes, {
       threshold,
       mode,
@@ -370,10 +448,13 @@ export const devicesToolsRouter = new Router()
     sendJson(res, 200, {
       ok: true,
       deviceId,
+      source: "live" as const,
       width: logicalSize.width,
       height: logicalSize.height,
       elapsedMs: Math.max(1, Date.now() - started),
       hits,
+      screenshotMime: shotBytes[0] === 0xff && shotBytes[1] === 0xd8 ? "image/jpeg" : "image/png",
+      screenshotBase64: Buffer.from(shotBytes).toString("base64"),
     });
   })
   // ---------- Android Logcat SSE 与清理 ----------

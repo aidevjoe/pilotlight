@@ -157,12 +157,13 @@ describe("Swipt iOS 适配器与双平台并发", () => {
     cleanups.push(() => new Promise<void>((r) => server.close(() => r())));
     const addr = server.address() as { port: number };
 
-    const baseEndpoint = `http://127.0.0.1:${addr.port}`;
+    const lanHost = "192.168.1.100";
+    const baseEndpoint = `http://${lanHost}:${addr.port}`;
     const fakeBrowser = async (): Promise<SwiptDiscoveredService[]> => [
       {
         instanceName: "Test-iPhone",
         labelName: "test-iphone",
-        host: "127.0.0.1",
+        host: lanHost,
         hostname: "test-iphone.local",
         port: addr.port,
         url: baseEndpoint,
@@ -175,6 +176,11 @@ describe("Swipt iOS 适配器与双平台并发", () => {
     const platform = new SwiptIOSPlatform({
       browserFactory: () => fakeBrowser,
       probeTimeoutMs: 2_000,
+      clientFactory: (serial, purpose) =>
+        new SwiptClient({
+          serial: serial.replaceAll(lanHost, "127.0.0.1"),
+          ...(purpose === "probe" ? { timeoutMs: 2_000 } : {}),
+        }),
     });
     const scanned = await platform.scanDevices();
     expect(scanned).toHaveLength(1);
@@ -185,7 +191,7 @@ describe("Swipt iOS 适配器与双平台并发", () => {
     expect(scanned[0]?.info).toContain(baseEndpoint);
     expect(scanned[0]?.hardwareSerial).toBe("ios:UDID-TEST-001");
 
-    const device = await platform.connect("ios-test", `http://secret-tok@127.0.0.1:${addr.port}`);
+    const device = await platform.connect("ios-test", `http://secret-tok@${lanHost}:${addr.port}`);
     expect(authHeader).toBe("Bearer secret-tok");
     expect(device).toBeInstanceOf(SwiptIOSDevice);
     expect(await device.getDisplaySize()).toEqual({ width: 1170, height: 2532 });
@@ -604,6 +610,7 @@ describe("Swipt iOS 适配器与双平台并发", () => {
     const offlinePort = (closedServer2.address() as { port: number }).port;
     await new Promise<void>((resolve) => closedServer2.close(() => resolve()));
 
+    const lanHost = "192.168.1.100";
     const leakedSecret = "super-secret-token-999";
     let authPortProbeCount = 0;
 
@@ -613,13 +620,24 @@ describe("Swipt iOS 适配器与双平台并发", () => {
         {
           instanceName: "Test-iPhone-Online",
           labelName: "test-iphone-online",
-          host: "127.0.0.1",
+          host: lanHost,
           port: onlinePort,
           // 刻意塞入带 token 的 URL，验证 scanDevices 必须脱敏绝不泄露
-          url: `http://${leakedSecret}@127.0.0.1:${onlinePort}`,
+          url: `http://${leakedSecret}@${lanHost}:${onlinePort}`,
           requiresAuth: false,
           udid: "UDID-ONLINE",
           txt: { udid: "UDID-ONLINE" },
+        },
+        // 回环地址 mDNS 广播应被 SSRF 防护拦截丢弃
+        {
+          instanceName: "Loopback-Spoof",
+          labelName: "loopback-spoof",
+          host: "127.0.0.1",
+          port: onlinePort,
+          url: `http://127.0.0.1:${onlinePort}`,
+          requiresAuth: false,
+          udid: "UDID-LOOPBACK",
+          txt: { udid: "UDID-LOOPBACK" },
         },
         // 重复 udid 条目，应被去重
         {
@@ -636,9 +654,9 @@ describe("Swipt iOS 适配器与双平台并发", () => {
         {
           instanceName: "Test-iPhone-Auth",
           labelName: "test-iphone-auth",
-          host: "127.0.0.1",
+          host: lanHost,
           port: authPort,
-          url: `http://127.0.0.1:${authPort}`,
+          url: `http://${lanHost}:${authPort}`,
           requiresAuth: true,
           udid: "UDID-AUTH",
           txt: { auth: "1", udid: "UDID-AUTH" },
@@ -647,9 +665,9 @@ describe("Swipt iOS 适配器与双平台并发", () => {
         {
           instanceName: "Test-iPhone-401",
           labelName: "test-iphone-401",
-          host: "127.0.0.1",
+          host: lanHost,
           port: http401Port,
-          url: `http://127.0.0.1:${http401Port}`,
+          url: `http://${lanHost}:${http401Port}`,
           requiresAuth: false,
           udid: "UDID-401",
           txt: { udid: "UDID-401" },
@@ -658,9 +676,9 @@ describe("Swipt iOS 适配器与双平台并发", () => {
         {
           instanceName: "Test-iPhone-Grpc16",
           labelName: "test-iphone-grpc16",
-          host: "127.0.0.1",
+          host: lanHost,
           port: grpcUnauthPort,
-          url: `http://127.0.0.1:${grpcUnauthPort}`,
+          url: `http://${lanHost}:${grpcUnauthPort}`,
           requiresAuth: false,
           udid: "UDID-GRPC16",
           txt: { udid: "UDID-GRPC16" },
@@ -669,19 +687,22 @@ describe("Swipt iOS 适配器与双平台并发", () => {
         {
           instanceName: "Test-iPhone-Offline",
           labelName: "test-iphone-offline",
-          host: "127.0.0.1",
+          host: lanHost,
           port: offlinePort,
-          url: `http://127.0.0.1:${offlinePort}`,
+          url: `http://${lanHost}:${offlinePort}`,
           requiresAuth: false,
           udid: "UDID-OFFLINE",
           txt: { udid: "UDID-OFFLINE" },
         },
       ],
       clientFactory: (serial) => {
-        if (serial === `http://127.0.0.1:${authPort}`) {
+        if (serial === `http://${lanHost}:${authPort}`) {
           authPortProbeCount += 1;
         }
-        return new SwiptClient({ serial, timeoutMs: 1_500 });
+        return new SwiptClient({
+          serial: serial.replaceAll(lanHost, "127.0.0.1"),
+          timeoutMs: 1_500,
+        });
       },
     });
 
@@ -689,16 +710,17 @@ describe("Swipt iOS 适配器与双平台并发", () => {
     expect(devices).toHaveLength(5);
 
     const bySerial = new Map(devices.map((d) => [d.hardwareSerial, d]));
+    expect(bySerial.has("ios:UDID-LOOPBACK")).toBe(false);
     const onlineDev = bySerial.get("ios:UDID-ONLINE");
     expect(onlineDev?.state).toBe("online");
-    expect(onlineDev?.transportAddr).toBe(`http://127.0.0.1:${onlinePort}`);
+    expect(onlineDev?.transportAddr).toBe(`http://${lanHost}:${onlinePort}`);
     expect(onlineDev?.transportAddr).not.toContain(leakedSecret);
     expect(onlineDev?.info).not.toContain(leakedSecret);
     expect(onlineDev?.info).toContain("Test-iPhone-Online");
 
     const authDev = bySerial.get("ios:UDID-AUTH");
     expect(authDev?.state).toBe("unauthorized");
-    expect(authDev?.transportAddr).toBe(`http://127.0.0.1:${authPort}`);
+    expect(authDev?.transportAddr).toBe(`http://${lanHost}:${authPort}`);
 
     expect(bySerial.get("ios:UDID-401")?.state).toBe("unauthorized");
     expect(bySerial.get("ios:UDID-GRPC16")?.state).toBe("unauthorized");
@@ -910,19 +932,25 @@ describe("Swipt iOS 适配器与双平台并发", () => {
       },
     };
 
+    const lanHost = "192.168.1.100";
     const realIos = new SwiptIOSPlatform({
       browserFactory: () => async () => [
         {
           instanceName: "Test-iPhone",
           labelName: "test-iphone",
-          host: "127.0.0.1",
+          host: lanHost,
           port,
-          url: `http://127.0.0.1:${port}`,
+          url: `http://${lanHost}:${port}`,
           requiresAuth: false,
           udid: "UDID-COMP-1",
           txt: { udid: "UDID-COMP-1" },
         },
       ],
+      clientFactory: (serial, purpose) =>
+        new SwiptClient({
+          serial: serial.replaceAll(lanHost, "127.0.0.1"),
+          ...(purpose === "probe" ? { timeoutMs: 1_500 } : {}),
+        }),
     });
 
     const composite = new CompositePlatformAdapter({
@@ -932,13 +960,13 @@ describe("Swipt iOS 适配器与双平台并发", () => {
     const scanned = await composite.scanDevices();
     expect(scanned).toHaveLength(2);
     expect(scanned.find((d) => d.platform === "ios")?.transportAddr).toBe(
-      `http://127.0.0.1:${port}`,
+      `http://${lanHost}:${port}`,
     );
 
     // 裸 host:port（命中已扫描的 iOS 设备）与带 scheme 的 URL 都能路由到 iOS 适配器
-    const iosByBare = await composite.connect("ios-bare", `127.0.0.1:${port}`);
+    const iosByBare = await composite.connect("ios-bare", `${lanHost}:${port}`);
     expect(iosByBare.platform).toBe("ios");
-    const iosByUrl = await composite.connect("ios-url", `http://127.0.0.1:${port}`);
+    const iosByUrl = await composite.connect("ios-url", `http://${lanHost}:${port}`);
     expect(iosByUrl.platform).toBe("ios");
   });
 });

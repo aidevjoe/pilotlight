@@ -373,11 +373,18 @@ export function ScheduleFormModal({
                       tone: "info",
                     });
                   }
+                  const nextTaskTimeoutSeconds =
+                    !editing && nextTarget === "headless" && draft.taskTimeoutSeconds === 1800
+                      ? 300
+                      : !editing && nextTarget === "device" && draft.taskTimeoutSeconds === 300
+                        ? 1800
+                        : draft.taskTimeoutSeconds;
                   setDraft({
                     ...draft,
                     targetKind: nextTarget,
                     targetIds: nextTargetIds,
                     steps: nextSteps,
+                    taskTimeoutSeconds: nextTaskTimeoutSeconds,
                     ...(nextTarget === "device" ? { recovery: undefined } : {}),
                   });
                 }}
@@ -543,116 +550,134 @@ export function ScheduleFormModal({
           )}
 
           {/* 高级调度策略 */}
-          <CollapsibleSection
-            title={t("schedules.advancedTitle")}
-            subtitle={t("schedules.advancedSubtitle")}
-            defaultOpen={false}
-          >
-            <div className="pl-grid pl-grid-2">
-              {!isHeadlessMode && (draft.targetKind ?? "device") === "device" && (
-                <label className="pl-field">
-                  <span className="pl-label">{t("schedules.fieldStagger")}</span>
-                  <input
-                    type="number"
-                    className="pl-input mono"
-                    value={draft.jitter.staggerSeconds}
-                    onChange={(e) => {
-                      const sec = Math.max(0, Number(e.target.value) || 0);
-                      setDraft({
-                        ...draft,
-                        jitter: {
-                          ...draft.jitter,
-                          deviceStagger: sec > 0,
-                          staggerSeconds: sec,
-                        },
-                      });
-                    }}
-                  />
-                </label>
-              )}
-              <label className="pl-field">
-                <span className="pl-label">{t("schedules.fieldOverlap")}</span>
-                <select
-                  className="pl-select"
-                  value={draft.overlap}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      overlap: e.target.value as ScheduleDefinition["overlap"],
-                    })
-                  }
-                >
-                  <option value="skip">{t("schedules.overlapSkip")}</option>
-                  <option value="queue">{t("schedules.overlapQueue")}</option>
-                </select>
-              </label>
-              <label className="pl-field">
-                <span className="pl-label">{t("schedules.fieldTimeout")}</span>
-                <input
-                  type="number"
-                  className="pl-input mono"
-                  value={draft.taskTimeoutSeconds}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      taskTimeoutSeconds: Math.max(0, Number(e.target.value) || 0),
-                    })
-                  }
-                />
-              </label>
-              <label className="pl-field">
-                <span className="pl-label">{t("schedules.fieldRetryLimit")}</span>
-                <input
-                  type="number"
-                  className="pl-input mono"
-                  min={0}
-                  max={10}
-                  value={draft.retryLimit}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      retryLimit: Math.max(0, Number(e.target.value) || 0),
-                    })
-                  }
-                />
-              </label>
-            </div>
-
-            <div className="pl-between">
-              <span style={{ fontSize: 13 }}>
-                {t("schedules.fieldCatchup", { seconds: draft.catchupWindowSeconds })}
-              </span>
-              <ToggleSwitch
-                checked={draft.catchup}
-                ariaLabel={t("schedules.fieldCatchupAria")}
-                onChange={(next) => setDraft({ ...draft, catchup: next })}
-              />
-            </div>
-
-            {availableTaskKinds.length > 0 && (
+          {(() => {
+            const isHeadlessTarget =
+              isHeadlessMode || (draft.targetKind ?? "device") === "headless";
+            return (
               <CollapsibleSection
-                title={t("schedules.taskKindsTitle")}
+                title={t("schedules.advancedTitle")}
                 subtitle={
-                  draft.taskKinds.length === 0
-                    ? t("schedules.taskKindsAll")
-                    : t("schedules.taskKindsSelected", { count: draft.taskKinds.length })
+                  isHeadlessTarget
+                    ? t("schedules.advancedSubtitleHeadless")
+                    : t("schedules.advancedSubtitle")
                 }
-                defaultOpen={draft.taskKinds.length > 0}
+                defaultOpen={false}
               >
-                <div className="pl-row" style={{ flexWrap: "wrap" }}>
-                  {availableTaskKinds.map((tk) => (
-                    <FilterChip
-                      key={tk.id}
-                      active={draft.taskKinds.includes(tk.id)}
-                      onClick={() => toggleDraftTaskKind(tk.id)}
+                <div className={isHeadlessTarget ? "pl-grid pl-grid-3" : "pl-grid pl-grid-2"}>
+                  {!isHeadlessTarget && (
+                    <label className="pl-field">
+                      <span className="pl-label">{t("schedules.fieldStagger")}</span>
+                      <input
+                        type="number"
+                        className="pl-input mono"
+                        value={draft.jitter.staggerSeconds}
+                        onChange={(e) => {
+                          const sec = Math.max(0, Number(e.target.value) || 0);
+                          setDraft({
+                            ...draft,
+                            jitter: {
+                              ...draft.jitter,
+                              deviceStagger: sec > 0,
+                              staggerSeconds: sec,
+                            },
+                          });
+                        }}
+                      />
+                    </label>
+                  )}
+                  <label className="pl-field">
+                    <span className="pl-label">
+                      {isHeadlessTarget
+                        ? t("schedules.fieldOverlapHeadless")
+                        : t("schedules.fieldOverlap")}
+                    </span>
+                    <select
+                      className="pl-select"
+                      value={draft.overlap}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          overlap: e.target.value as ScheduleDefinition["overlap"],
+                        })
+                      }
                     >
-                      {tk.label}
-                    </FilterChip>
-                  ))}
+                      <option value="skip">{t("schedules.overlapSkip")}</option>
+                      <option value="queue">
+                        {isHeadlessTarget
+                          ? t("schedules.overlapQueueHeadless")
+                          : t("schedules.overlapQueue")}
+                      </option>
+                    </select>
+                  </label>
+                  <label className="pl-field">
+                    <span className="pl-label">{t("schedules.fieldTimeout")}</span>
+                    <input
+                      type="number"
+                      className="pl-input mono"
+                      value={draft.taskTimeoutSeconds}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          taskTimeoutSeconds: Math.max(0, Number(e.target.value) || 0),
+                        })
+                      }
+                    />
+                  </label>
+                  <label className="pl-field">
+                    <span className="pl-label">{t("schedules.fieldRetryLimit")}</span>
+                    <input
+                      type="number"
+                      className="pl-input mono"
+                      min={0}
+                      max={10}
+                      value={draft.retryLimit}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          retryLimit: Math.max(0, Number(e.target.value) || 0),
+                        })
+                      }
+                    />
+                  </label>
                 </div>
+
+                <div className="pl-between">
+                  <span style={{ fontSize: 13 }}>
+                    {t("schedules.fieldCatchup", { seconds: draft.catchupWindowSeconds })}
+                  </span>
+                  <ToggleSwitch
+                    checked={draft.catchup}
+                    ariaLabel={t("schedules.fieldCatchupAria")}
+                    onChange={(next) => setDraft({ ...draft, catchup: next })}
+                  />
+                </div>
+
+                {availableTaskKinds.length > 0 && (
+                  <CollapsibleSection
+                    title={t("schedules.taskKindsTitle")}
+                    subtitle={
+                      draft.taskKinds.length === 0
+                        ? t("schedules.taskKindsAll")
+                        : t("schedules.taskKindsSelected", { count: draft.taskKinds.length })
+                    }
+                    defaultOpen={draft.taskKinds.length > 0}
+                  >
+                    <div className="pl-row" style={{ flexWrap: "wrap" }}>
+                      {availableTaskKinds.map((tk) => (
+                        <FilterChip
+                          key={tk.id}
+                          active={draft.taskKinds.includes(tk.id)}
+                          onClick={() => toggleDraftTaskKind(tk.id)}
+                        >
+                          {tk.label}
+                        </FilterChip>
+                      ))}
+                    </div>
+                  </CollapsibleSection>
+                )}
               </CollapsibleSection>
-            )}
-          </CollapsibleSection>
+            );
+          })()}
 
           {/* 编辑态底部只读内部 ID + 复制按钮 */}
           {editing && (

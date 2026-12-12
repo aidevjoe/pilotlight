@@ -301,8 +301,43 @@ export async function adbInstallApk(
   return { output: res.combined || "Success" };
 }
 
-function shellQuote(value: string): string {
+/** POSIX 单引号安全转义，用于拼接传递给 `adb shell` 的单个参数。 */
+export function escapeAndroidShellArg(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+const ANDROID_PACKAGE_RE = /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+$/;
+const INTENT_URL_SCHEME_RE = /^[A-Za-z][A-Za-z0-9+.-]*:/;
+
+/** 校验 Android 包名格式，阻断空白符或 Shell 元字符注入。 */
+export function assertValidAndroidPackageName(packageName: string): string {
+  const pkg = packageName.trim();
+  if (!pkg || pkg.length > 256 || !ANDROID_PACKAGE_RE.test(pkg)) {
+    throw new Error(`Invalid Android package name: ${JSON.stringify(packageName)}`);
+  }
+  return pkg;
+}
+
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/** 校验 Intent URL（禁止控制字符/NUL 及非法协议），调用端仍须配合 `escapeAndroidShellArg` 使用。 */
+export function assertSafeIntentUrl(url: string): string {
+  const trimmed = url.trim();
+  if (
+    !trimmed ||
+    trimmed.length > 2048 ||
+    hasControlChars(trimmed) ||
+    !INTENT_URL_SCHEME_RE.test(trimmed)
+  ) {
+    throw new Error(`Invalid intent URL: ${JSON.stringify(url.slice(0, 128))}`);
+  }
+  return trimmed;
 }
 
 export async function adbPushFile(
@@ -322,7 +357,7 @@ export async function adbPushFile(
     .split("/")
     .map((seg) => encodeURIComponent(seg))
     .join("/");
-  const scanCmd = `am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d ${shellQuote(`file://${encodedPath}`)}`;
+  const scanCmd = `am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d ${escapeAndroidShellArg(`file://${encodedPath}`)}`;
   const scanArgs = serial ? ["-s", serial, "shell", scanCmd] : ["shell", scanCmd];
   await executor.run(scanArgs, 5_000).catch(() => {});
   return { output: res.combined || "pushed" };

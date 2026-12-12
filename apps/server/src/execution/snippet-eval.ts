@@ -8,6 +8,7 @@ import {
   type TargetKind,
   type TraceLoggerContract,
   ValidationError,
+  isHeadlessTargetId,
 } from "@pilot/contracts";
 import { CapabilityGateway, type RunMode, compileSnippetBundle } from "@pilot/script-runner";
 import {
@@ -61,7 +62,9 @@ export async function executeSnippetEval(
     throw new ValidationError("L2 script sandbox driver is not initialized; cannot run snippet");
   }
 
-  const targetKind: TargetKind = input.targetKind ?? (input.targetId ? "device" : "headless");
+  const targetKind: TargetKind =
+    input.targetKind ??
+    (input.targetId && !isHeadlessTargetId(input.targetId) ? "device" : "headless");
   const runtime = runtimeRegistry.require(targetKind);
   const target = runtime.resolveTarget(input.targetId);
 

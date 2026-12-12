@@ -538,6 +538,17 @@ export class ScriptExecutor {
       const boundDevices = parsed
         ? (this.deps.scriptMetaRepo?.getTargetBindings(parsed.scriptId) ?? [])
         : [];
+      let platforms: ScriptPlatform[] | undefined;
+      if (parsed) {
+        try {
+          platforms = this.resolveAndValidateScriptTarget(
+            parsed.scriptId,
+            parsed.entryId,
+          ).platforms;
+        } catch {
+          platforms = undefined;
+        }
+      }
       const existing = this.deps.patrolRepo.getEntry(target.id, activityId);
       if (
         runtime.isPatrolEntryDue({
@@ -545,6 +556,7 @@ export class ScriptExecutor {
           scriptId: parsed?.scriptId ?? activityId,
           existing,
           boundDevices,
+          platforms,
           nowMs,
         })
       ) {

@@ -97,9 +97,15 @@ export class RecoveryOrchestrator {
     if (!this.deps.hasDeviceRuntime()) {
       return undefined;
     }
-    const devicePlatforms = requiredPlatforms?.filter((p) => p !== "headless");
+    let devicePlatforms: ScriptPlatform[] | undefined;
+    if (requiredPlatforms && requiredPlatforms.length > 0) {
+      devicePlatforms = requiredPlatforms.filter((p) => p !== "headless");
+      if (devicePlatforms.length === 0) {
+        return undefined;
+      }
+    }
     const matchesPlatform = (rec: DeviceRecord): boolean =>
-      !devicePlatforms || devicePlatforms.length === 0 || devicePlatforms.includes(rec.platform);
+      !devicePlatforms || devicePlatforms.includes(rec.platform);
 
     if (preferredDeviceId) {
       const rec = this.deps.deviceRepo.getById(preferredDeviceId);

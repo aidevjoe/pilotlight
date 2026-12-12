@@ -43,6 +43,10 @@ export function DevicesPage() {
     refreshDevices,
     activeDeviceId,
     setActiveDeviceId,
+    syncTargetIds,
+    setSyncTargetIds,
+    toggleSyncTarget,
+    clearSyncTargets,
     status,
     monitorOpen,
     pushToast,
@@ -59,7 +63,6 @@ export function DevicesPage() {
   } = useAppStore();
 
   const [viewMode, setViewMode] = useState<"workbench" | "wall">("workbench");
-  const [syncTargetIds, setSyncTargetIds] = useState<string[]>([]);
   const [scanned, setScanned] = useState<ScannedDeviceItem[]>([]);
   const [scanModalOpen, setScanModalOpen] = useState(false);
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
@@ -78,15 +81,19 @@ export function DevicesPage() {
   const [paramRunning, setParamRunning] = useState(false);
   const [stoppingKey, setStoppingKey] = useState<string | null>(null);
 
-  const toggleSyncTarget = useCallback((id: string) => {
-    setSyncTargetIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
-    );
-  }, []);
-
-  useEffect(() => {
-    setSyncTargetIds((prev) => prev.filter((id) => devices.some((d) => d.deviceId === id)));
-  }, [devices]);
+  // 在单机控台取消某个同步目标时，若列表中仅剩当前主控机自身（幽灵选中态），一并清空
+  const handleWorkbenchToggleSync = useCallback(
+    (id: string) => {
+      setSyncTargetIds((prev) => {
+        const next = prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id];
+        if (selectedId && next.length === 1 && next[0] === selectedId) {
+          return [];
+        }
+        return next;
+      });
+    },
+    [selectedId, setSyncTargetIds],
+  );
 
   const loadAux = useCallback(async () => {
     const [cfg, scRes] = await Promise.all([
@@ -577,6 +584,7 @@ export function DevicesPage() {
           activeInterventions={activeInterventions}
           syncTargetIds={syncTargetIds}
           onToggleSyncTarget={toggleSyncTarget}
+          onClearSyncTargets={clearSyncTargets}
           onOpenDevice={(dev) => {
             selectDevice(dev);
             setViewMode("workbench");
@@ -624,8 +632,8 @@ export function DevicesPage() {
               onToggleLogcat={() => setLogsTab((prev) => (prev === "logcat" ? "run" : "logcat"))}
               screenConsoleRef={screenConsoleRef}
               onPausedChange={setStreamPaused}
-              onToggleSyncTarget={toggleSyncTarget}
-              onClearSyncTargets={() => setSyncTargetIds([])}
+              onToggleSyncTarget={handleWorkbenchToggleSync}
+              onClearSyncTargets={clearSyncTargets}
               onOpenCastingSettings={() => navigate("settings", "casting")}
               onScriptCreated={() => void loadAux()}
             />

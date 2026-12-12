@@ -215,6 +215,10 @@ interface AppStoreValue {
   activeDeviceId: string;
   setActiveDeviceId: (id: string) => void;
   resolveTargetDeviceId: () => string;
+  syncTargetIds: string[];
+  setSyncTargetIds: (next: string[] | ((prev: string[]) => string[])) => void;
+  toggleSyncTarget: (deviceId: string) => void;
+  clearSyncTargets: () => void;
   scheduleDraftSteps: ScheduleDraftHandoff | null;
   openScheduleWithSteps: (
     steps: string[],
@@ -416,6 +420,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [devices, setDevices] = useState<FleetDeviceItem[]>([]);
   const [devicesLoading, setDevicesLoading] = useState(true);
   const [activeDeviceId, setActiveDeviceIdState] = useState<string>(resolveInitialActiveDevice);
+  const [syncTargetIds, setSyncTargetIdsState] = useState<string[]>([]);
   const [scheduleDraftSteps, setScheduleDraftSteps] = useState<ScheduleDraftHandoff | null>(null);
   const [activeInterventions, setActiveInterventions] = useState<HumanInterventionEvent[]>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -463,6 +468,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const routeRef = useRef<{ tab: NavTab; subTab: string | null }>({ tab, subTab });
+  routeRef.current = { tab, subTab };
+
   const setTab = useCallback(
     (next: NavTab) => {
       navigate(next, null);
@@ -474,6 +482,17 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     if (typeof window === "undefined") return;
     const onHashChange = () => {
       const parsed = parseLocationHash();
+      const current = routeRef.current;
+      if (parsed.tab === current.tab && parsed.subTab === current.subTab) {
+        return;
+      }
+      if (beforeNavigateRef.current && !beforeNavigateRef.current(parsed.tab, parsed.subTab)) {
+        const restoreHash = buildLocationHash(current.tab, current.subTab);
+        if (window.location.hash !== restoreHash) {
+          window.history.replaceState(null, "", restoreHash);
+        }
+        return;
+      }
       setTabState(parsed.tab);
       setSubTab(parsed.subTab);
     };
@@ -496,9 +515,35 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   isHeadlessModeRef.current = isHeadlessMode;
   const initialDevicesSyncedRef = useRef(false);
 
+  const setSyncTargetIds = useCallback((next: string[] | ((prev: string[]) => string[])) => {
+    setSyncTargetIdsState((prev) => {
+      const raw = typeof next === "function" ? next(prev) : next;
+      const seen = new Set<string>();
+      const deduped: string[] = [];
+      for (const id of raw) {
+        if (id && !seen.has(id)) {
+          seen.add(id);
+          deduped.push(id);
+        }
+      }
+      return deduped;
+    });
+  }, []);
+
+  const toggleSyncTarget = useCallback((deviceId: string) => {
+    setSyncTargetIdsState((prev) =>
+      prev.includes(deviceId) ? prev.filter((id) => id !== deviceId) : [...prev, deviceId],
+    );
+  }, []);
+
+  const clearSyncTargets = useCallback(() => {
+    setSyncTargetIdsState([]);
+  }, []);
+
   const refreshDevices = useCallback(async () => {
     if (isHeadlessModeRef.current) {
       setDevices([]);
+      setSyncTargetIdsState([]);
       setDevicesLoading(false);
       return;
     }
@@ -518,6 +563,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           return "";
         }
         return prev;
+      });
+      setSyncTargetIdsState((prev) => {
+        if (prev.length === 0) return prev;
+        const valid = prev.filter((id) => res.items.some((d) => d.deviceId === id));
+        return valid.length === prev.length ? prev : valid;
       });
     } catch {
       // keep existing device cache
@@ -1051,6 +1101,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       activeDeviceId,
       setActiveDeviceId,
       resolveTargetDeviceId,
+      syncTargetIds,
+      setSyncTargetIds,
+      toggleSyncTarget,
+      clearSyncTargets,
       scheduleDraftSteps,
       openScheduleWithSteps,
       clearScheduleDraftSteps,
@@ -1107,6 +1161,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       activeDeviceId,
       setActiveDeviceId,
       resolveTargetDeviceId,
+      syncTargetIds,
+      setSyncTargetIds,
+      toggleSyncTarget,
+      clearSyncTargets,
       scheduleDraftSteps,
       openScheduleWithSteps,
       clearScheduleDraftSteps,

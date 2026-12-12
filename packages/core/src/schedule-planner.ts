@@ -122,6 +122,7 @@ export class QueueScheduler {
   private readonly rng: Rng;
   private readonly pollIntervalMs: number;
   private readonly pending = new Map<string, number>();
+  private polling = false;
   private timer?: NodeJS.Timeout;
 
   constructor(options: QueueSchedulerOptions) {
@@ -428,109 +429,117 @@ export class QueueScheduler {
   }
 
   async poll(nowMs = this.nowFn()): Promise<ScheduleTrigger[]> {
-    const schedules = this.scheduleRepo.listSchedules({ enabledOnly: true });
-    const triggered: ScheduleTrigger[] = [];
-
-    for (const schedule of schedules) {
-      if (!this.matchesTarget(schedule)) {
-        continue;
-      }
-
-      const state = this.getOrInitState(schedule.id);
-      if (state.nextFireAt === undefined) {
-        this.planNext(schedule, nowMs);
-        continue;
-      }
-
-      const pendingCount = this.pending.get(schedule.id) ?? 0;
-      const dueByTime = nowMs >= state.nextFireAt;
-      if (!dueByTime && pendingCount <= 0) {
-        continue;
-      }
-
-      const plannedAt = state.nextFireAt;
-      const lagMs = nowMs - plannedAt;
-      const isPendingRetry = !dueByTime && pendingCount > 0;
-      const catchupLimitMs = Math.max(0, schedule.catchupWindowSeconds) * 1000;
-
-      if (!isPendingRetry) {
-        if (!schedule.catchup && lagMs > NON_CATCHUP_GRACE_MS) {
-          this.appendHistory(schedule.id, {
-            dayKey: dayKey(plannedAt),
-            plannedAt,
-            triggerStatus: "skipped",
-            finalStatus: "skipped",
-            message: "Missed schedule window and catch-up is disabled",
-          });
-          this.planNextDay(schedule, Math.max(plannedAt, nowMs));
-          continue;
-        }
-        if (schedule.catchup && catchupLimitMs > 0 && lagMs > catchupLimitMs) {
-          this.appendHistory(schedule.id, {
-            dayKey: dayKey(plannedAt),
-            plannedAt,
-            triggerStatus: "skipped",
-            finalStatus: "skipped",
-            message: "Exceeded catch-up window",
-          });
-          this.planNextDay(schedule, Math.max(plannedAt, nowMs));
-          continue;
-        }
-      }
-
-      const trigger: ScheduleTrigger = {
-        schedule,
-        target: this.target,
-        plannedAt,
-        catchup: !isPendingRetry && lagMs > 5_000,
-      };
-      let status: TriggerStatus;
-      try {
-        status = await this.onTrigger(trigger);
-      } catch (error) {
-        console.error(
-          `[queue-scheduler:${this.target.id}] Failed to trigger schedule ${schedule.id}: ${error instanceof Error ? error.message : String(error)}`,
-        );
-        status = "error";
-      }
-
-      if (status === "busy" && schedule.overlap === "queue") {
-        this.pending.set(schedule.id, Math.max(1, pendingCount));
-        if (dueByTime) {
-          this.appendHistory(schedule.id, {
-            dayKey: dayKey(plannedAt),
-            plannedAt,
-            firedAt: nowMs,
-            triggerStatus: "busy",
-            finalStatus: "queued",
-            message: "Target busy; queued for next available slot",
-          });
-          this.planNextDay(schedule, plannedAt);
-        }
-        continue;
-      }
-
-      if (isPendingRetry && status === "fired") {
-        this.pending.delete(schedule.id);
-      }
-
-      this.appendHistory(schedule.id, {
-        dayKey: dayKey(plannedAt),
-        plannedAt,
-        firedAt: nowMs,
-        triggerStatus: status,
-        finalStatus: status === "fired" ? undefined : status === "skipped" ? "skipped" : "error",
-      });
-
-      if (dueByTime) {
-        this.planNextDay(schedule, plannedAt);
-      }
-      if (status === "fired") {
-        triggered.push(trigger);
-      }
+    if (this.polling) {
+      return [];
     }
+    this.polling = true;
+    try {
+      const schedules = this.scheduleRepo.listSchedules({ enabledOnly: true });
+      const triggered: ScheduleTrigger[] = [];
 
-    return triggered;
+      for (const schedule of schedules) {
+        if (!this.matchesTarget(schedule)) {
+          continue;
+        }
+
+        const state = this.getOrInitState(schedule.id);
+        if (state.nextFireAt === undefined) {
+          this.planNext(schedule, nowMs);
+          continue;
+        }
+
+        const pendingCount = this.pending.get(schedule.id) ?? 0;
+        const dueByTime = nowMs >= state.nextFireAt;
+        if (!dueByTime && pendingCount <= 0) {
+          continue;
+        }
+
+        const plannedAt = state.nextFireAt;
+        const lagMs = nowMs - plannedAt;
+        const isPendingRetry = !dueByTime && pendingCount > 0;
+        const catchupLimitMs = Math.max(0, schedule.catchupWindowSeconds) * 1000;
+
+        if (!isPendingRetry) {
+          if (!schedule.catchup && lagMs > NON_CATCHUP_GRACE_MS) {
+            this.appendHistory(schedule.id, {
+              dayKey: dayKey(plannedAt),
+              plannedAt,
+              triggerStatus: "skipped",
+              finalStatus: "skipped",
+              message: "Missed schedule window and catch-up is disabled",
+            });
+            this.planNextDay(schedule, Math.max(plannedAt, nowMs));
+            continue;
+          }
+          if (schedule.catchup && catchupLimitMs > 0 && lagMs > catchupLimitMs) {
+            this.appendHistory(schedule.id, {
+              dayKey: dayKey(plannedAt),
+              plannedAt,
+              triggerStatus: "skipped",
+              finalStatus: "skipped",
+              message: "Exceeded catch-up window",
+            });
+            this.planNextDay(schedule, Math.max(plannedAt, nowMs));
+            continue;
+          }
+        }
+
+        const trigger: ScheduleTrigger = {
+          schedule,
+          target: this.target,
+          plannedAt,
+          catchup: !isPendingRetry && lagMs > 5_000,
+        };
+        let status: TriggerStatus;
+        try {
+          status = await this.onTrigger(trigger);
+        } catch (error) {
+          console.error(
+            `[queue-scheduler:${this.target.id}] Failed to trigger schedule ${schedule.id}: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          status = "error";
+        }
+
+        if (status === "busy" && schedule.overlap === "queue") {
+          this.pending.set(schedule.id, Math.max(1, pendingCount));
+          if (dueByTime) {
+            this.appendHistory(schedule.id, {
+              dayKey: dayKey(plannedAt),
+              plannedAt,
+              firedAt: nowMs,
+              triggerStatus: "busy",
+              finalStatus: "queued",
+              message: "Target busy; queued for next available slot",
+            });
+            this.planNextDay(schedule, Math.max(plannedAt, nowMs));
+          }
+          continue;
+        }
+
+        if (isPendingRetry) {
+          this.pending.delete(schedule.id);
+        }
+
+        this.appendHistory(schedule.id, {
+          dayKey: dayKey(plannedAt),
+          plannedAt,
+          firedAt: nowMs,
+          triggerStatus: status,
+          finalStatus: status === "fired" ? undefined : status === "skipped" ? "skipped" : "error",
+        });
+
+        if (dueByTime) {
+          this.planNextDay(schedule, Math.max(plannedAt, nowMs));
+        }
+        if (status === "fired") {
+          triggered.push(trigger);
+        }
+      }
+
+      return triggered;
+    } finally {
+      this.polling = false;
+    }
   }
 
   async triggerNow(scheduleId: string, nowMs = this.nowFn()): Promise<TriggerStatus> {

@@ -1,10 +1,17 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { type NotificationChannelConfig, ValidationError } from "@pilot/contracts";
+import {
+  NOTIFICATION_EVENT_TYPES,
+  NOTIFICATION_SEVERITIES,
+  type NotificationChannelConfig,
+  type NotificationSeverity,
+  ValidationError,
+} from "@pilot/contracts";
 import type { NotifyRuleEventType } from "@pilot/storage";
 import type { ControlPlaneContext } from "../context.js";
 import {
   assertOptionalBooleanField,
   assertOptionalPlainObject,
+  assertOptionalStringArray,
   assertOptionalStringField,
   assertSafeOutboundHttpUrl,
   assertStringField,
@@ -19,14 +26,9 @@ const SECRET_CONFIG_KEYS: ReadonlyArray<{ key: string; flag: string }> = [
   { key: "deviceKey", flag: "hasDeviceKey" },
 ];
 
-const VALID_NOTIFY_EVENTS = new Set<NotifyRuleEventType>([
-  "run.failed",
-  "run.finished",
-  "device.offline",
-  "patrol.blocked",
-  "asset.invalid",
-  "script.notify",
-]);
+const VALID_NOTIFY_EVENTS = new Set<NotifyRuleEventType>(NOTIFICATION_EVENT_TYPES);
+const VALID_SEVERITIES = new Set<NotificationSeverity>(NOTIFICATION_SEVERITIES);
+const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** 脱敏渠道配置中的敏感凭据，只返回 hasSecret/hasBotToken/hasDeviceKey 标记。 */
 function toChannelPublicView(ch: NotificationChannelConfig): NotificationChannelConfig {
@@ -99,7 +101,10 @@ const notificationRouter = new Router()
       throw new ValidationError("Notification channel ID cannot be empty");
     }
     const deleted = ctx.notificationRepo.deleteChannel(channelId);
-    sendJson(res, 200, { deleted, channelId });
+    const updatedRules = deleted
+      ? ctx.notificationRuleRepo.removeChannelFromAllRules(channelId)
+      : 0;
+    sendJson(res, 200, { deleted, channelId, updatedRules });
   })
   .post("/api/notifications/test", async ({ req, res, ctx }) => {
     const body = await readJsonBody<{ channelId?: string; message?: string }>(req);
@@ -119,27 +124,17 @@ const notificationRouter = new Router()
     sendJson(res, 200, { items: ctx.notificationRuleRepo.list() });
   })
   .post("/api/notifications/rules", async ({ req, res, ctx }) => {
-    const body = await readJsonBody<{
-      ruleId?: string;
-      id?: string;
-      name?: string;
-      enabled?: boolean;
-      events?: string[];
-      minSeverity?: "info" | "warn" | "error" | "critical";
-      targetIds?: string[];
-      channelIds?: string[];
-      cooldownSeconds?: number;
-      quietStart?: string;
-      quietEnd?: string;
-      quietHours?: { start?: string; end?: string };
-    }>(req);
+    const body = await readJsonBody<Record<string, unknown>>(req);
     const ruleId =
       assertOptionalStringField(body.ruleId, "ruleId", 128) ??
       assertOptionalStringField(body.id, "id", 128) ??
       "";
-    if (!ruleId || !body.name) {
-      throw new ValidationError("Notification rule is missing required fields: ruleId / name");
+    if (!ruleId) {
+      throw new ValidationError("Notification rule is missing required field: ruleId");
     }
+    const name = assertStringField(body.name, "name", 128);
+    const enabled = assertOptionalBooleanField(body.enabled, "enabled") ?? true;
+
     const rawEvents = body.events ?? [];
     if (!Array.isArray(rawEvents)) {
       throw new ValidationError("Field events must be an array");
@@ -151,17 +146,57 @@ const notificationRouter = new Router()
       }
       events.push(ev as NotifyRuleEventType);
     }
+
+    const rawSeverity = assertOptionalStringField(body.minSeverity, "minSeverity", 32) ?? "info";
+    if (!VALID_SEVERITIES.has(rawSeverity as NotificationSeverity)) {
+      throw new ValidationError(
+        `Field minSeverity must be one of ${NOTIFICATION_SEVERITIES.join(" | ")}`,
+      );
+    }
+    const minSeverity = rawSeverity as NotificationSeverity;
+
+    const targetIds = assertOptionalStringArray(body.targetIds, "targetIds", 200) ?? [];
+    const channelIds = assertOptionalStringArray(body.channelIds, "channelIds", 200) ?? [];
+
+    let cooldownSeconds = 60;
+    if (body.cooldownSeconds !== undefined && body.cooldownSeconds !== null) {
+      if (
+        typeof body.cooldownSeconds !== "number" ||
+        !Number.isFinite(body.cooldownSeconds) ||
+        !Number.isInteger(body.cooldownSeconds) ||
+        body.cooldownSeconds < 0 ||
+        body.cooldownSeconds > 86_400
+      ) {
+        throw new ValidationError("Field cooldownSeconds must be an integer between 0 and 86400");
+      }
+      cooldownSeconds = body.cooldownSeconds;
+    }
+
+    const quietHoursObj = assertOptionalPlainObject(body.quietHours, "quietHours");
+    const quietStart =
+      assertOptionalStringField(body.quietStart, "quietStart", 16) ??
+      assertOptionalStringField(quietHoursObj?.start, "quietHours.start", 16);
+    const quietEnd =
+      assertOptionalStringField(body.quietEnd, "quietEnd", 16) ??
+      assertOptionalStringField(quietHoursObj?.end, "quietHours.end", 16);
+    if (quietStart && !HHMM_RE.test(quietStart)) {
+      throw new ValidationError("Field quietStart must be in HH:MM format (00:00 - 23:59)");
+    }
+    if (quietEnd && !HHMM_RE.test(quietEnd)) {
+      throw new ValidationError("Field quietEnd must be in HH:MM format (00:00 - 23:59)");
+    }
+
     const saved = ctx.notificationRuleRepo.upsert({
       ruleId,
-      name: assertStringField(body.name, "name", 128),
-      enabled: body.enabled ?? true,
+      name,
+      enabled,
       events,
-      minSeverity: body.minSeverity ?? "info",
-      targetIds: body.targetIds ?? [],
-      channelIds: body.channelIds ?? [],
-      cooldownSeconds: body.cooldownSeconds ?? 60,
-      quietStart: body.quietStart ?? body.quietHours?.start,
-      quietEnd: body.quietEnd ?? body.quietHours?.end,
+      minSeverity,
+      targetIds,
+      channelIds,
+      cooldownSeconds,
+      quietStart,
+      quietEnd,
     });
     sendJson(res, 200, { item: saved });
   })

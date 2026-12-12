@@ -21,6 +21,8 @@ export const settingsZhCN = {
   "settings.section.runtime.label": "运行数据",
   "settings.section.runtime.title": "运行数据",
   "settings.section.runtime.subtitle": "设置历史日志自动清理、画面停滞看门狗与脚本调用安全配额",
+  "settings.section.runtime.subtitleHeadless":
+    "设置历史日志自动清理、Headless 并发上限与脚本调用安全配额",
   "settings.section.security.label": "安全组件",
   "settings.section.security.title": "安全组件",
   "settings.section.security.subtitle":
@@ -64,12 +66,13 @@ export const settingsZhCN = {
   "settings.general.themeSystem": "跟随系统",
   "settings.general.autoMonitorTitle": "自动打开监视舱",
   "settings.general.autoMonitorDesc": "触发运行后立即打开同屏日志与画面监视舱",
+  "settings.general.autoMonitorDescHeadless": "触发运行后立即打开实时步骤与日志监视舱",
   "settings.general.scriptOverlayTitle": "脚本手势轨迹",
   "settings.general.scriptOverlayDesc":
     "脚本运行期间在投屏画面上实时叠加点击波纹、滑动轨迹与按键提示，与人工操作视觉区分",
   "settings.general.patrolCardTitle": "后台调度",
   "settings.general.patrolTitle": "冷却自动复跑",
-  "settings.general.patrolDesc": "按冷却模式脚本返回的下次执行时间自动唤醒设备执行，无需人工值守",
+  "settings.general.patrolDesc": "按冷却模式脚本返回的下次执行时间自动触发复跑，无需人工值守",
 
   // 设备投屏
   "settings.casting.androidCard": "Android 投屏与物理屏控制 (Scrcpy)",
@@ -192,7 +195,7 @@ export const settingsZhCN = {
   "settings.runtime.headlessMaxConcurrency": "最大并发数 (1-64)",
   "settings.runtime.gatewayCard": "脚本能力网关限制",
   "settings.runtime.gatewayDesc":
-    "限制单次脚本运行的设备调用频率、HTTP 单次请求超时上限与日志保留条数；达到日志上限后会写入一条截断提示，后续日志仍会实时推送但不入库。",
+    "限制单次脚本运行的能力调用频率、HTTP 单次请求超时上限与日志保留条数；达到日志上限后会写入一条截断提示，后续日志仍会实时推送但不入库。",
   "settings.runtime.maxCallsPerSec": "每秒最大调用",
   "settings.runtime.maxCallsTotal": "单次运行总调用上限",
   "settings.runtime.maxLogEntries": "单次运行保留日志条数",
@@ -249,31 +252,31 @@ export const settingsZhCN = {
   "settings.security.assetMissing": "缺失",
   "settings.security.assetOptional": "按需 / 未安装",
   "settings.security.assetsOptionalHint":
-    "当前未登记 Android 设备，设备端二进制资产为按需项，不影响无头脚本运行；接入 Android 设备时执行 npm run setup:android 或 npm run assets:fetch 即可。",
+    "当前未登记 Android 设备，设备端二进制资产为按需项，不影响 Headless 脚本运行；接入 Android 设备时执行 npm run setup:android 或 npm run assets:fetch 即可。",
   "settings.security.assetReportFailed": "无法获取组件报告",
 
   // Webhook 设置
   "settings.webhook.cardTitle": "Webhook 外部触发",
   "settings.webhook.newBtn": "新建 Webhook",
   "settings.webhook.descBefore":
-    "供 iOS 快捷指令、Home Assistant、n8n 或 Cron 远程一键触发指定脚本或定时队列。支持 POST/GET 调用，可在请求体或查询参数传入",
+    "供 iOS 快捷指令、Home Assistant、n8n 或 Cron 远程一键触发指定脚本或定时计划。支持 POST/GET 调用，可在请求体或查询参数传入",
   "settings.webhook.descAnd": "与",
   "settings.webhook.descAfter": "（同步等待结果，最多 60 秒）。",
   "settings.webhook.name": "名称",
   "settings.webhook.namePlaceholder": "例如：快捷指令触发签到",
   "settings.webhook.targetType": "触发类型",
   "settings.webhook.typeScript": "运行指定脚本",
-  "settings.webhook.typeSchedule": "触发定时队列",
+  "settings.webhook.typeSchedule": "触发定时计划",
   "settings.webhook.targetScript": "目标脚本",
-  "settings.webhook.targetSchedule": "目标定时队列",
+  "settings.webhook.targetSchedule": "目标定时计划",
   "settings.webhook.noTargets": "暂无可用目标",
   "settings.webhook.runTargetType": "运行目标",
-  "settings.webhook.runTargetDevice": "Device",
+  "settings.webhook.runTargetDevice": "设备",
   "settings.webhook.defaultDevice": "默认执行设备",
   "settings.webhook.noDevices": "暂无已登记设备",
   "settings.webhook.empty": "尚未创建 Webhook 触发器",
   "settings.webhook.badgeScript": "脚本",
-  "settings.webhook.badgeSchedule": "队列",
+  "settings.webhook.badgeSchedule": "计划",
   "settings.webhook.toggleAria": "启用或停用 Webhook {name}",
   "settings.webhook.rotateTitle": "轮换触发密钥（旧 URL 将立即失效）",
   "settings.webhook.rotateAria": "轮换密钥 {name}",
@@ -284,7 +287,7 @@ export const settingsZhCN = {
   "settings.webhook.lastTriggered": "最近触发 {time}",
   "settings.webhook.neverTriggered": "尚未触发",
   "settings.webhook.loadFailed": "加载 Webhook 列表失败",
-  "settings.webhook.requiredWarn": "请填写名称并选择触发目标与执行设备",
+  "settings.webhook.requiredWarn": "请填写名称并补全触发目标与运行配置",
   "settings.webhook.created": "Webhook 触发器已创建",
   "settings.webhook.createFailed": "创建 Webhook 失败",
   "settings.webhook.copied": "已复制 {label}",
@@ -303,10 +306,10 @@ export const settingsZhCN = {
   "settings.webhook.updateFailed": "更新 Webhook 失败",
   "settings.webhook.hintScheduleHeadlessOnly":
     "所选定时计划仅在 Headless 运行，已自动锁定为 Headless。",
-  "settings.webhook.hintScheduleDeviceOnly": "所选定时计划为 Device 计划，已自动锁定为 Device。",
+  "settings.webhook.hintScheduleDeviceOnly": "所选定时计划为设备计划，已自动锁定为设备。",
   "settings.webhook.hintScriptHeadlessOnly":
     "所选脚本仅声明支持 Headless 平台，已自动锁定为 Headless。",
-  "settings.webhook.hintScriptDeviceOnly": "所选脚本仅声明支持 Device 平台，已自动锁定为 Device。",
+  "settings.webhook.hintScriptDeviceOnly": "所选脚本仅声明支持设备平台，已自动锁定为设备。",
   "settings.webhook.hintNoCompatibleDeviceAutoHeadless":
     "当前暂无兼容该脚本的已登记设备，已默认切换为 Headless。",
   "settings.webhook.targetMismatchBadge": "目标与计划不一致",

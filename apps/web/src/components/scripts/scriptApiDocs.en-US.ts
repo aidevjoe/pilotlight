@@ -799,12 +799,12 @@ const allDone = await ctx.store.list("done:");`,
   {
     id: "runtime.env",
     category: "runtime",
-    title: "ctx.env.{get, list, markStatus} — Structured Credentials & Env Center",
+    title: "ctx.env.{get, list, markStatus} — Structured Env Vars & Credentials",
     signature:
       "ctx.env.get(name: string) => Promise<string | undefined>\nctx.env.list(name: string) => Promise<ScriptEnvEntry[]>\nctx.env.markStatus(id: string, status: 'active' | 'expired' | 'invalid', message?: string) => Promise<void>",
     permission: "env.read (markStatus requires env.status)",
     summary:
-      "Reads enabled credentials from the Credentials & Env Center as structured multi-account entries (no manual newline/& splitting). Any read value (length ≥ 4) is automatically redacted as *** in run logs. Call markStatus() when a token expires so the console highlights it.",
+      "Reads enabled credentials from Env Vars & Credentials as structured multi-account entries (no manual newline/& splitting). Any read value (length ≥ 4) is automatically redacted as *** in run logs. Call markStatus() when a token expires so the console highlights it.",
     params: [
       {
         name: "name",

@@ -128,17 +128,29 @@ export async function routePublicWebhookTrigger(
   const requestedTargetId =
     assertOptionalStringField(body.targetId, "targetId", 128)?.trim() ||
     url.searchParams.get("targetId")?.trim();
-  const effectiveTargetId =
-    effectiveTargetKind === "headless"
-      ? requestedTargetId && isHeadlessTargetId(requestedTargetId)
-        ? requestedTargetId
-        : isHeadlessTargetId(webhook.targetId)
-          ? webhook.targetId
-          : DEFAULT_HEADLESS_POOL_ID
-      : requestedTargetId || webhook.targetId;
 
   if (effectiveTargetKind === "device") {
-    const deviceRec = ctx.deviceRepo.getById(effectiveTargetId);
+    if (requestedTargetId && webhook.targetId && requestedTargetId !== webhook.targetId) {
+      sendJson(res, 403, {
+        error: "WEBHOOK_TARGET_OVERRIDE_DENIED",
+        message: "Device webhook does not allow overriding the bound targetId",
+      });
+      return true;
+    }
+  } else if (requestedTargetId && !isHeadlessTargetId(requestedTargetId)) {
+    throw new ValidationError(
+      `Invalid headless targetId "${requestedTargetId}": must start with "headless:"`,
+    );
+  }
+
+  const effectiveTargetId =
+    effectiveTargetKind === "headless"
+      ? requestedTargetId ||
+        (isHeadlessTargetId(webhook.targetId) ? webhook.targetId : DEFAULT_HEADLESS_POOL_ID)
+      : webhook.targetId || requestedTargetId || "";
+
+  if (effectiveTargetKind === "device") {
+    const deviceRec = effectiveTargetId ? ctx.deviceRepo.getById(effectiveTargetId) : undefined;
     if (!deviceRec) {
       sendJson(res, 404, {
         error: "DEVICE_NOT_FOUND",
@@ -178,6 +190,10 @@ export async function routePublicWebhookTrigger(
       targetId: effectiveTargetId,
       label: `Webhook: ${webhook.name} (${scheduleDef.label})`,
       steps,
+      allowedTaskKinds: scheduleDef.taskKinds.length > 0 ? scheduleDef.taskKinds : undefined,
+      taskTimeoutSeconds: scheduleDef.taskTimeoutSeconds,
+      retryLimit: scheduleDef.retryLimit,
+      retryDelaySeconds: scheduleDef.retryDelaySeconds,
       busyPolicy: "queue",
       recovery: effectiveTargetKind === "headless" ? scheduleDef.recovery : undefined,
     });

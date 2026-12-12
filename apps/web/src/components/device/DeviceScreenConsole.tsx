@@ -115,7 +115,7 @@ export interface DeviceScreenConsoleProps {
   onAssetsChanged?: (scriptId: string, assets: ScriptAssetItem[]) => void;
   onNotify?: (
     title: string,
-    opts?: { tone?: "info" | "success" | "danger"; detail?: string },
+    opts?: { tone?: "info" | "success" | "warn" | "danger"; detail?: string },
   ) => void;
 }
 
@@ -212,8 +212,12 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
     ref,
   ) {
     const { t } = useI18n();
-    const { activeInterventions, refreshStatus } = useAppStore();
+    const { activeInterventions, refreshStatus, devices, activeRuns } = useAppStore();
     const playerRef = useRef<DeviceScreenPlayerHandle | null>(null);
+    const broadcastQueueRef = useRef<Promise<void>>(Promise.resolve());
+    const broadcastPendingCountRef = useRef(0);
+    const unmountedRef = useRef(false);
+    const lastSyncErrorToastRef = useRef(0);
     const consoleRef = useRef<HTMLDivElement | null>(null);
     const fsToolbarRef = useRef<HTMLDivElement | null>(null);
     const dragDepthRef = useRef(0);
@@ -421,10 +425,50 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       [onInsertCode, onNotify, t],
     );
 
+    useEffect(() => {
+      unmountedRef.current = false;
+      return () => {
+        unmountedRef.current = true;
+      };
+    }, []);
+
     // 统一处理用户在投屏画面的真实操作：驱动手操录制与一控多群控广播
-    const activeSyncTargets = useMemo(
+    const rawSyncTargets = useMemo(
       () => syncTargetIds.filter((id) => id && id !== deviceId),
       [syncTargetIds, deviceId],
+    );
+    const deviceMap = useMemo(() => new Map(devices.map((d) => [d.deviceId, d])), [devices]);
+    const busyDeviceIds = useMemo(() => {
+      const busy = new Set<string>();
+      for (const d of devices) {
+        if (d.lease) busy.add(d.deviceId);
+      }
+      for (const r of activeRuns) {
+        if (r.targetKind === "device") busy.add(r.targetId);
+      }
+      return busy;
+    }, [devices, activeRuns]);
+    const effectiveSyncTargets = useMemo(
+      () =>
+        rawSyncTargets.filter((id) => {
+          const dev = deviceMap.get(id);
+          if (!dev) return true;
+          if (!dev.enabled || dev.connectionStatus === "error") return false;
+          if (busyDeviceIds.has(id)) return false;
+          return true;
+        }),
+      [rawSyncTargets, deviceMap, busyDeviceIds],
+    );
+    const skippedSyncCount = rawSyncTargets.length - effectiveSyncTargets.length;
+
+    const notifySyncWarning = useCallback(
+      (detail: string) => {
+        const now = Date.now();
+        if (now - lastSyncErrorToastRef.current < 5_000) return;
+        lastSyncErrorToastRef.current = now;
+        onNotify?.(t("devices.console.syncBroadcastWarn"), { tone: "warn", detail });
+      },
+      [onNotify, t],
     );
 
     const refreshRecordInspectCache = useCallback(() => {
@@ -487,16 +531,46 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       (gesture: RecordedUserGesture) => {
         onUserGesture?.(gesture);
 
-        // 一控多归一化手势同步广播
-        if (activeSyncTargets.length > 0) {
+        // 一控多归一化手势串行队列广播（保序 + 队列限流 + 节流告警反馈）
+        if (effectiveSyncTargets.length > 0 && broadcastPendingCountRef.current < 12) {
           const { ts: _ts, ...payloadGesture } = gesture;
-          void api
-            .broadcastDeviceGesture({
-              targetDeviceIds: activeSyncTargets,
-              gesture: payloadGesture,
+          const targetsSnapshot = effectiveSyncTargets;
+          broadcastPendingCountRef.current += 1;
+          broadcastQueueRef.current = broadcastQueueRef.current
+            .then(async () => {
+              if (unmountedRef.current) return;
+              try {
+                const res = await api.broadcastDeviceGesture({
+                  targetDeviceIds: targetsSnapshot,
+                  gesture: payloadGesture,
+                });
+                if (unmountedRef.current) return;
+                const failures = (res?.results ?? []).filter((r) => !r.ok);
+                if (failures.length > 0) {
+                  const detail = failures
+                    .map((r) => {
+                      const name = deviceMap.get(r.deviceId)?.name ?? r.deviceId;
+                      const reason =
+                        r.skipped === "busy"
+                          ? t("devices.console.syncReasonBusy")
+                          : r.skipped === "offline"
+                            ? t("devices.console.syncReasonOffline")
+                            : r.skipped === "disabled"
+                              ? t("devices.console.syncReasonDisabled")
+                              : r.error || "failed";
+                      return `${name}: ${reason}`;
+                    })
+                    .join(" · ");
+                  notifySyncWarning(detail);
+                }
+              } catch (err) {
+                if (!unmountedRef.current) {
+                  notifySyncWarning(err instanceof Error ? err.message : String(err));
+                }
+              }
             })
-            .catch(() => {
-              // 广播为尽力而为，不打断主控机操作
+            .finally(() => {
+              broadcastPendingCountRef.current = Math.max(0, broadcastPendingCountRef.current - 1);
             });
         }
 
@@ -582,13 +656,16 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
         }
       },
       [
-        activeSyncTargets,
         deviceId,
+        deviceMap,
+        effectiveSyncTargets,
         matchNodeFromInspect,
+        notifySyncWarning,
         onUserGesture,
         recording,
         refreshRecordInspectCache,
         smartLookup,
+        t,
       ],
     );
 
@@ -1182,13 +1259,24 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
         )}
 
         {/* 一控多群控激活提示条 */}
-        {activeSyncTargets.length > 0 && !fullscreen && (
-          <div className="pl-sync-active-pill">
+        {rawSyncTargets.length > 0 && !fullscreen && (
+          <div
+            className="pl-sync-active-pill"
+            data-warn={effectiveSyncTargets.length === 0 ? "true" : undefined}
+          >
             <Radio size={12} />
-            <span>
-              {t("devices.console.syncBannerBefore")} <strong>{activeSyncTargets.length}</strong>{" "}
-              {t("devices.console.syncBannerAfter")}
-            </span>
+            {effectiveSyncTargets.length > 0 ? (
+              <span>
+                {t("devices.console.syncBannerBefore")}{" "}
+                <strong>{effectiveSyncTargets.length}</strong>{" "}
+                {t("devices.console.syncBannerAfter")}
+                {skippedSyncCount > 0
+                  ? t("devices.console.syncBannerSkipped", { count: skippedSyncCount })
+                  : ""}
+              </span>
+            ) : (
+              <span>{t("devices.console.syncAllUnavailable")}</span>
+            )}
           </div>
         )}
 
@@ -1395,17 +1483,19 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                 >
                   <Undo2 size={15} />
                 </button>
+                {platform === "android" && (
+                  <button
+                    type="button"
+                    className="pl-fs-btn pl-fs-btn-icon"
+                    title={t("devices.console.fsHome")}
+                    aria-label={t("devices.console.fsHome")}
+                    onClick={() => playerRef.current?.pressHome()}
+                  >
+                    <Home size={15} />
+                  </button>
+                )}
                 {platform === "android" && HAS_WEBCODECS && (
                   <>
-                    <button
-                      type="button"
-                      className="pl-fs-btn pl-fs-btn-icon"
-                      title={t("devices.console.fsHome")}
-                      aria-label={t("devices.console.fsHome")}
-                      onClick={() => playerRef.current?.pressHome()}
-                    >
-                      <Home size={15} />
-                    </button>
                     <button
                       type="button"
                       className="pl-fs-btn pl-fs-btn-icon"
@@ -1564,7 +1654,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
               <Undo2 size={13} />
               <span>{t("devices.console.back")}</span>
             </button>
-            {platform === "android" && HAS_WEBCODECS && (
+            {platform === "android" && (
               <button
                 type="button"
                 className="pl-console-seg-btn"

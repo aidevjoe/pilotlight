@@ -92,9 +92,9 @@ describe("script run button state", () => {
     expect(findAllScriptRuns(runs, "demo.param").length).toBe(2);
   });
 
-  it("labels the stop button with device count only for multiple runs", () => {
+  it("labels the stop button with run count only for multiple runs", () => {
     expect(stopButtonLabel(1)).toBe("停止");
-    expect(stopButtonLabel(3)).toBe("停止 (3 台)");
+    expect(stopButtonLabel(3)).toBe("停止 (3)");
   });
 
   it("never shows device count for single-device scope", () => {
@@ -117,7 +117,7 @@ describe("script run button state", () => {
     ).toBe("执行中");
     expect(
       runButtonLabel({ runningCount: 2, pending: false, deviceCount: 3, baseLabel: "立即运行" }),
-    ).toBe("执行中 (2 台)");
+    ).toBe("执行中 (2)");
   });
 
   it("shows pending label before the server reports a run", () => {

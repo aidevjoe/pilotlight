@@ -309,7 +309,7 @@ export class DeviceModule {
       const cfg = this.opts.configRepo.getConfig();
       const isPolicySupported = () => {
         const rec = this.opts.deviceRepo.getById(deviceId);
-        return rec ? rec.enabled && rec.platform === "android" : true;
+        return Boolean(rec?.enabled && rec.platform === "android");
       };
       controller = new ScrcpyPolicyController({
         deviceId,

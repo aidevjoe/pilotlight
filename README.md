@@ -67,7 +67,7 @@ docker run -d --name pilotlight --restart unless-stopped \
   -v pilotlight_data:/data/runtime \
   ghcr.io/aidevjoe/pilotlight:latest
 
-# Lightweight Headless-only image (no adb, ONNX/sharp, or Android assets; sets PILOT_MODE=headless)
+# Lightweight Headless-only image (no adb, sharp, or Android assets; sets PILOT_MODE=headless)
 docker run -d --name pilotlight --restart unless-stopped \
   -p 8765:8765 \
   -e TZ=UTC \

@@ -99,5 +99,23 @@ describe("ScheduleFormModal headless mode rendering", () => {
       args.some((arg) => typeof arg === "string" && arg.includes("same key")),
     );
     expect(duplicateKeyErrors).toHaveLength(0);
+
+    // 验证 Headless 模式默认超时为 300 秒，且高级调度策略采用 3 列布局与专属并发文案
+    expect(initialDraft.taskTimeoutSeconds).toBe(300);
+    const advBtn = Array.from(document.querySelectorAll("button")).find((el) =>
+      el.textContent?.includes("高级调度策略"),
+    );
+    expect(advBtn).toBeTruthy();
+    await act(async () => {
+      advBtn?.click();
+    });
+    expect(document.querySelector(".pl-grid.pl-grid-3")).toBeTruthy();
+    expect(document.body.textContent).toContain("并发已满时处理");
+    expect(document.body.textContent).toContain("进入队列等待空位");
+    expect(document.body.textContent).toContain("允许错点补跑");
+    const timeoutInput = Array.from(document.querySelectorAll('input[type="number"]')).find(
+      (el) => (el as HTMLInputElement).value === "300",
+    );
+    expect(timeoutInput).toBeTruthy();
   });
 });

@@ -63,8 +63,9 @@ export function formatTriggerMode(mode?: string): { label: string; tone: BadgeTo
 
 export function formatPlatform(platform: string): string {
   if (platform === "ios") return "iOS";
+  if (platform === "android") return "Android";
   if (platform === "headless") return translate("schedules.headlessBadge");
-  return "Android";
+  return platform || "Unknown";
 }
 
 export function formatDuration(ms?: number): string {

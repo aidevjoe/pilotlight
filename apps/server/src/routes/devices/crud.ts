@@ -9,6 +9,7 @@ import {
   sendJson,
 } from "../../http-utils.js";
 import { Router } from "../../router.js";
+import { extractTransportHost } from "../../utils.js";
 import {
   assertDevicePlatform,
   ensureConnectedSlot,
@@ -179,6 +180,40 @@ export const devicesCrudRouter = new Router()
     const results = await Promise.all(
       targetDeviceIds.map(async (deviceId) => {
         try {
+          const rec = ctx.deviceRepo.getById(deviceId);
+          if (!rec) {
+            return {
+              deviceId,
+              ok: false,
+              error: `Unregistered device: ${deviceId}`,
+            };
+          }
+          if (!rec.enabled) {
+            return {
+              deviceId,
+              ok: false,
+              skipped: "disabled" as const,
+              error: "Device is disabled",
+            };
+          }
+          const activeLease = ctx.leaseRepo.getOwner(deviceId);
+          if (activeLease) {
+            return {
+              deviceId,
+              ok: false,
+              skipped: "busy" as const,
+              error: `Device is busy running a script (${activeLease.ownerLabel})`,
+            };
+          }
+          const connState = dm.getDeviceConnectionState(deviceId);
+          if (connState?.status === "error") {
+            return {
+              deviceId,
+              ok: false,
+              skipped: "offline" as const,
+              error: connState.lastError || "Device connection error",
+            };
+          }
           dm.markDeviceCastActivity(deviceId);
           const { slot } = await ensureConnectedSlot(ctx, deviceId);
           const size = await slot.adapter.getDisplaySize();
@@ -337,9 +372,7 @@ export const devicesCrudRouter = new Router()
       return;
     }
 
-    const host = rec.transportAddr.includes(":")
-      ? (rec.transportAddr.split(":")[0] ?? "127.0.0.1")
-      : rec.transportAddr;
+    const host = extractTransportHost(rec.transportAddr, rec.transportAddr);
 
     const [adbState, ocrProbe] = await Promise.all([
       dm.platformAdapter
@@ -429,8 +462,7 @@ export const devicesCrudRouter = new Router()
     if (!deviceId) {
       throw new ValidationError("Invalid device ID");
     }
-    ctx.runManager.stopTargetRuns("device", deviceId, "Device removed; active runs aborted");
-    ctx.runManager.clearQueue("device", deviceId, "Device removed; queued runs cancelled");
+    await ctx.runManager.stopTargetRuns("device", deviceId, "Device removed; active runs aborted");
     ctx.patrolRepo.deleteByTarget(deviceId);
     ctx.scheduleRepo.deleteStatesForTarget(deviceId);
     ctx.scriptMetaRepo.removeTargetFromAllScripts(deviceId);

@@ -2,10 +2,12 @@ import {
   DEFAULT_HEADLESS_POOL_ID,
   type ExecutionTargetRef,
   type PatrolEntryState,
+  ValidationError,
   headlessTarget,
+  isHeadlessTargetId,
 } from "@pilot/contracts";
 import type { TypedEventBus } from "@pilot/core";
-import type { ScriptPermission } from "@pilot/script-sdk";
+import type { ScriptPermission, ScriptPlatform } from "@pilot/script-sdk";
 import type { ConfigRepository } from "@pilot/storage";
 import { TraceLogHandle, TraceNotifyHandle } from "../../scripts/session-device-handle.js";
 import type {
@@ -44,7 +46,11 @@ export class HeadlessTargetRuntime implements TargetRuntime {
   }
 
   resolveTarget(targetId?: string): ResolvedExecutionTarget {
-    const normalized = targetId?.trim() || DEFAULT_HEADLESS_POOL_ID;
+    const trimmed = targetId?.trim();
+    if (trimmed && !isHeadlessTargetId(trimmed)) {
+      throw new ValidationError(`Headless targetId must start with "headless:" (got "${trimmed}")`);
+    }
+    const normalized = trimmed || DEFAULT_HEADLESS_POOL_ID;
     return {
       kind: "headless",
       id: normalized,
@@ -89,8 +95,20 @@ export class HeadlessTargetRuntime implements TargetRuntime {
     scriptId: string;
     existing?: PatrolEntryState;
     boundDevices: readonly string[];
+    platforms?: readonly ScriptPlatform[];
     nowMs: number;
   }): boolean {
+    const explicitlyBound =
+      input.boundDevices.includes(input.targetId) ||
+      input.boundDevices.some((id) => isHeadlessTargetId(id));
+    const isHeadlessOnlyUnbound =
+      input.boundDevices.length === 0 &&
+      Array.isArray(input.platforms) &&
+      input.platforms.length === 1 &&
+      input.platforms[0] === "headless";
+    if (explicitlyBound || isHeadlessOnlyUnbound) {
+      return (input.existing?.nextRunAt ?? 0) <= input.nowMs;
+    }
     return Boolean(input.existing && (input.existing.nextRunAt ?? 0) <= input.nowMs);
   }
 

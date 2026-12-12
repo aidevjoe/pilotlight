@@ -2,8 +2,8 @@ import type { coreZhCN } from "./core.zh-CN.js";
 
 export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
   // App-level
-  "app.title": "Pilotlight · Multi-Device Automation Console",
-  "app.subtitle": "Device Automation Console",
+  "app.title": "Pilotlight · Automation Console",
+  "app.subtitle": "Automation Console",
 
   // Common actions & states
   "common.save": "Save",
@@ -68,9 +68,7 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
   "nav.historyShort": "History",
   "nav.settings": "Settings",
   "nav.settingsShort": "Settings",
-  "nav.sseConnected": "Connected",
   "nav.sseReconnecting": "Reconnecting",
-  "nav.sseConnectedTitle": "Live event stream connected",
   "nav.sseReconnectingTitle": "Reconnecting to live event stream",
   "nav.quickSearch": "Quick search",
   "nav.quickSearchTitle": "Quick search (⌘K)",
@@ -179,7 +177,7 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
   "auth.setupTitle": "Initialize Pilotlight Admin",
   "auth.loginTitle": "Sign in to Pilotlight Console",
   "auth.setupSubtitle":
-    "Set up an administrator account on first launch to protect your devices and automation scripts.",
+    "Set up an administrator account on first launch to protect your automation scripts and console access.",
   "auth.loginSubtitle": "Enter your administrator credentials to access the console.",
   "auth.usernameLabel": "Admin Username",
   "auth.setupPasswordLabel": "Set Password (min 8 characters)",
@@ -212,6 +210,7 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
   // Dashboard page
   "dashboard.title": "Overview",
   "dashboard.subtitle": "Monitor device status, execution queues, and recent runs in real time",
+  "dashboard.subtitleHeadless": "Monitor execution queues, schedules, and recent runs in real time",
   "dashboard.startTask": "Start task",
   "dashboard.loadFailed": "Failed to load overview data",
   "dashboard.stopSent": "Stop signal sent",
@@ -220,22 +219,24 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
     "{count} environment variable(s) or credential(s) are expired/invalid",
   "dashboard.envExpiredAction": "Review now",
   "dashboard.quickStart": "Quick Start",
-  "dashboard.step1Title": "1. Connect your first device (optional)",
+  "dashboard.quickStartProgress": "{done}/{total} done",
+  "dashboard.step1Title": "Connect your first device (optional)",
   "dashboard.step1Ready": "Ready ({count})",
   "dashboard.step1Pending": "Skip for Headless",
   "dashboard.step1Desc":
     "Scan LAN ADB or add an iOS device; skip this step if you only run Headless scripts.",
   "dashboard.step1Action": "Go to Devices",
-  "dashboard.step2Title": "2. Install or import scripts",
+  "dashboard.step2Title": "Install or import scripts",
   "dashboard.step2Ready": "{count} installed",
   "dashboard.step2Pending": "Pending",
   "dashboard.step2Desc":
     "Subscribe to a script market, upload a ZIP package, or try a starter template.",
   "dashboard.step2Market": "Open Script Market",
   "dashboard.step2Template": "Try Templates",
-  "dashboard.step3Title": "3. Run now or schedule",
+  "dashboard.step3Title": "Run now or schedule",
+  "dashboard.step3Ready": "Active",
   "dashboard.step3Badge": "Ready to trigger",
-  "dashboard.step3Desc": "Run scripts on demand in Scripts or set up daily schedules in Schedules.",
+  "dashboard.step3Desc": "Run scripts on demand in Scripts or set up automated plans in Schedules.",
   "dashboard.step3Action": "Go to Scripts",
   "dashboard.kpiDevices": "Connected Devices",
   "dashboard.kpiDevicesBusy": "{count} active",
@@ -255,7 +256,7 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
   "dashboard.viewAllHistory": "View all history",
   "dashboard.noRecentRuns": "No run history yet",
   "dashboard.colTask": "Task",
-  "dashboard.colDevice": "Device",
+  "dashboard.colDevice": "Target",
   "dashboard.colKind": "Type",
   "dashboard.colStatus": "Status",
   "dashboard.colDuration": "Duration",
@@ -266,10 +267,16 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
   "fleetBatch.title": "Devices & Batch Actions",
   "fleetBatch.viewAll": "View all ({count})",
   "fleetBatch.selectedCount": "{count} selected",
-  "fleetBatch.defaultQueueScript": "Default queue script",
+  "fleetBatch.selectScriptAria": "Select script for batch run",
+  "fleetBatch.noDeviceScripts": "No runnable device scripts",
+  "fleetBatch.goManageScripts": "Open Scripts",
+  "fleetBatch.incompatiblePlatformShort": "Platform mismatch",
   "fleetBatch.dryRun": "Dry run",
+  "fleetBatch.batchRun": "Batch run",
   "fleetBatch.batchEnqueue": "Batch enqueue",
   "fleetBatch.clearQueue": "Clear queue",
+  "fleetBatch.clearQueueWithCount": "Clear queue ({count})",
+  "fleetBatch.noQueuedTasks": "No queued tasks on selected devices",
   "fleetBatch.openDevicesPage": "Open Devices",
   "fleetBatch.emptyTitle": "No physical devices connected",
   "fleetBatch.emptyDetail":
@@ -294,14 +301,16 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
   "fleetBatch.warnSelectDevice": "Select at least one device first",
   "fleetBatch.warnUnsupportedPlatform":
     '"{label}" does not support the selected device platform(s)',
-  "fleetBatch.toastDispatched": 'Dispatched "{label}" to {count} device(s)',
+  "fleetBatch.toastStarted": 'Started "{label}" on {count} device(s)',
+  "fleetBatch.toastQueued": 'Queued "{label}" on {count} device(s)',
+  "fleetBatch.toastMixed": 'Dispatched "{label}": {started} started, {queued} queued',
   "fleetBatch.skippedNote": "Skipped {count} incompatible device(s)",
   "fleetBatch.toastPartial": "{ok} succeeded",
   "fleetBatch.toastPartialWithFailed": "{ok} succeeded, {failed} failed",
   "fleetBatch.toastCleared": "Cleared {count} queued task(s) on selected devices",
   "fleetBatch.confirmClearTitle": "Clear pending queues on selected devices?",
   "fleetBatch.confirmClearMsg":
-    "This will cancel all pending tasks on {count} selected device(s). Currently running tasks will not be affected.",
+    "This will cancel {count} pending task(s) across {devices} selected device(s). Currently running tasks will not be affected.",
   "fleetBatch.confirmClearBtn": "Clear queues",
 
   // Env Vars & Credentials Center (EnvVarsPage)

@@ -23,6 +23,7 @@ import {
   resolveOcrMode,
 } from "@pilot/device-gateway";
 import type { ConfigRepository, DeviceRepository, RunRepository } from "@pilot/storage";
+import { extractTransportHost } from "../utils.js";
 import {
   LEASE_HEARTBEAT_INTERVAL_MS,
   LEASE_TTL_MS,
@@ -306,9 +307,7 @@ export class DeviceSessionManager {
 
     if (!cached) {
       let slot = currentSlot;
-      const ocrHost = rec.transportAddr.includes(":")
-        ? (rec.transportAddr.split(":")[0] ?? "127.0.0.1")
-        : rec.transportAddr;
+      const ocrHost = extractTransportHost(rec.transportAddr, rec.transportAddr);
       const ocrPlatform = rec.platform === "ios" ? "ios" : "android";
       const ocrMode = resolveOcrMode(cfg.ocr, ocrPlatform);
       const needsDeviceOcr = ocrMode === "device" && rec.platform === "android";

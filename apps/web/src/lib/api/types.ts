@@ -49,6 +49,7 @@ export interface BroadcastGesturePayload {
     deviceId: string;
     ok: boolean;
     error?: string;
+    skipped?: "disabled" | "busy" | "offline";
   }>;
 }
 
@@ -91,6 +92,7 @@ export interface ScannedDeviceItem {
   platform: DevicePlatform;
   info: string;
   suggestedName: string;
+  hardwareSerial?: string | null;
   resolvedDeviceId: string | null;
 }
 
@@ -384,10 +386,13 @@ export interface TemplateMatchHitItem {
 export interface DeviceTemplateMatchPayload {
   ok: boolean;
   deviceId: string;
+  source?: "snapshot" | "live";
   width: number;
   height: number;
   elapsedMs: number;
   hits: TemplateMatchHitItem[];
+  screenshotMime?: string;
+  screenshotBase64?: string;
 }
 
 export interface ScriptAssetItem {

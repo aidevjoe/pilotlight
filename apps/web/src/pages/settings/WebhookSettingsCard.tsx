@@ -170,13 +170,18 @@ export function WebhookSettingsCard() {
     }
   };
 
-  const targetOptions = useMemo(
-    () =>
-      actionKind === "script"
-        ? scripts.map((s) => ({ id: s.scriptId, label: `${s.name} (${s.scriptId})` }))
-        : schedules.map((s) => ({ id: s.id, label: `${s.label} (${s.id})` })),
-    [actionKind, scripts, schedules],
-  );
+  const targetOptions = useMemo(() => {
+    if (actionKind === "script") {
+      const visibleScripts = isHeadlessMode
+        ? scripts.filter((s) => !s.platforms?.length || s.platforms.includes("headless"))
+        : scripts;
+      return visibleScripts.map((s) => ({ id: s.scriptId, label: `${s.name} (${s.scriptId})` }));
+    }
+    const visibleSchedules = isHeadlessMode
+      ? schedules.filter((s) => s.targetKind === "headless")
+      : schedules;
+    return visibleSchedules.map((s) => ({ id: s.id, label: `${s.label} (${s.id})` }));
+  }, [actionKind, scripts, schedules, isHeadlessMode]);
 
   const selectedScript = useMemo(
     () =>
@@ -220,7 +225,11 @@ export function WebhookSettingsCard() {
   }, [actionKind, selectedScript, selectableDevices]);
 
   useEffect(() => {
-    if (targetOptions.length > 0 && !targetOptions.some((o) => o.id === actionTargetId)) {
+    if (targetOptions.length === 0) {
+      if (actionTargetId) setActionTargetId("");
+      return;
+    }
+    if (!targetOptions.some((o) => o.id === actionTargetId)) {
       setActionTargetId(targetOptions[0]?.id ?? "");
     }
   }, [targetOptions, actionTargetId]);

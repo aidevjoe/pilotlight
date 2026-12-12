@@ -52,7 +52,7 @@ const API_DOCS: ApiMethodDoc[] = [
     signature:
       "defineScript<TParams, TResult>({ meta?, run(ctx) }) => ScriptDefinition\ndefineHeadlessScript<TParams, TResult>({ meta?, run(ctx: HeadlessScriptContext<TParams>) }) => ScriptDefinition\ndefineDeviceScript<TParams, TResult>({ meta?, run(ctx: DeviceScriptContext<TParams>) }) => ScriptDefinition",
     summary:
-      "所有 @pilot/script-sdk 脚本必须通过 defineScript / defineHeadlessScript / defineDeviceScript 定义。推荐纯无头脚本使用 defineHeadlessScript（编译期剔除 device/screen/waitForHuman）、设备脚本使用 defineDeviceScript；单任务脚本需 export default，多任务套件可导出多个命名常量并在 manifest.json 的 entries[].exportName 中引用。",
+      "所有 @pilot/script-sdk 脚本必须通过 defineScript / defineHeadlessScript / defineDeviceScript 定义。推荐纯 Headless 脚本使用 defineHeadlessScript（编译期剔除 device/screen/waitForHuman）、设备脚本使用 defineDeviceScript；单任务脚本需 export default，多任务套件可导出多个命名常量并在 manifest.json 的 entries[].exportName 中引用。",
     params: [
       {
         name: "meta",
@@ -776,7 +776,7 @@ const allDone = await ctx.store.list("done:");`,
       "ctx.env.get(name: string) => Promise<string | undefined>\nctx.env.list(name: string) => Promise<ScriptEnvEntry[]>\nctx.env.markStatus(id: string, status: 'active' | 'expired' | 'invalid', message?: string) => Promise<void>",
     permission: "env.read（markStatus 需 env.status）",
     summary:
-      "从「凭据与环境变量」中心读取同名多条已启用凭据（原生多账号数组，无需手动按换行或 & 拆分）。凡通过 ctx.env 读出的敏感值（长度 ≥ 4）均会在本轮运行的决策日志与控制台输出中自动脱敏为 ***。接口返回 401/失效时可调用 markStatus 回写状态并在面板标红告警。",
+      "从「环境变量与凭据中心」读取同名多条已启用凭据（原生多账号数组，无需手动按换行或 & 拆分）。凡通过 ctx.env 读出的敏感值（长度 ≥ 4）均会在本轮运行的决策日志与控制台输出中自动脱敏为 ***。接口返回 401/失效时可调用 markStatus 回写状态并在面板标红告警。",
     params: [
       {
         name: "name",

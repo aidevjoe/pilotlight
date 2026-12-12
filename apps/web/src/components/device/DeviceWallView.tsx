@@ -14,6 +14,7 @@ export interface DeviceWallViewProps {
   activeInterventions: HumanInterventionEvent[];
   syncTargetIds: string[];
   onToggleSyncTarget: (deviceId: string) => void;
+  onClearSyncTargets?: () => void;
   onOpenDevice: (device: FleetDeviceItem) => void;
 }
 
@@ -210,6 +211,16 @@ function DeviceWallTile({
   }, [device.deviceId]);
 
   const runningLabel = activeRun?.label ?? device.lease?.ownerLabel ?? null;
+  const isOffline = device.connectionStatus === "error" || !device.enabled;
+  const isBusy = Boolean(runningLabel);
+  const cannotAddSync = !synced && (isOffline || isBusy);
+  const syncBtnTitle = synced
+    ? t("devices.wall.syncActiveTitle")
+    : isOffline
+      ? t("devices.wall.syncDisabledOffline")
+      : isBusy
+        ? t("devices.wall.syncDisabledBusy")
+        : t("devices.wall.syncInactiveTitle");
 
   return (
     <div
@@ -218,7 +229,7 @@ function DeviceWallTile({
       data-synced={synced ? "true" : undefined}
     >
       <div className="pl-wall-tile-head">
-        <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
+        <div className="pl-wall-tile-identity">
           <strong className="pl-device-name" title={device.name} style={{ fontSize: 13 }}>
             {device.name}
           </strong>
@@ -230,7 +241,8 @@ function DeviceWallTile({
           type="button"
           className="pl-wall-sync-btn"
           data-active={synced ? "true" : undefined}
-          title={synced ? t("devices.wall.syncActiveTitle") : t("devices.wall.syncInactiveTitle")}
+          disabled={cannotAddSync}
+          title={syncBtnTitle}
           onClick={onToggleSync}
         >
           {synced ? <CheckSquare size={13} /> : <Square size={13} />}
@@ -394,6 +406,10 @@ function DeviceWallTile({
               {runningLabel}
             </span>
           </Badge>
+        ) : !device.enabled ? (
+          <Badge tone="neutral" dot>
+            {t("devices.wall.disabled")}
+          </Badge>
         ) : device.connectionStatus === "error" ? (
           <Badge tone="danger" dot>
             {t("devices.wall.connError")}
@@ -403,7 +419,7 @@ function DeviceWallTile({
             {t("devices.wall.idle")}
           </Badge>
         )}
-        <span className="muted mono" style={{ fontSize: 11 }}>
+        <span className="muted mono pl-wall-addr" title={device.transportAddr}>
           {device.transportAddr}
         </span>
       </div>
@@ -417,6 +433,7 @@ export function DeviceWallView({
   activeInterventions,
   syncTargetIds,
   onToggleSyncTarget,
+  onClearSyncTargets,
   onOpenDevice,
 }: DeviceWallViewProps) {
   const { t } = useI18n();
@@ -436,9 +453,26 @@ export function DeviceWallView({
             {t("devices.wall.summary", { count: devices.length })}
           </span>
           {syncTargetIds.length > 0 && (
-            <Badge tone="info" dot>
-              {t("devices.wall.syncedCount", { count: syncTargetIds.length })}
-            </Badge>
+            <>
+              <Badge tone="info" dot>
+                {t("devices.wall.syncedCount", { count: syncTargetIds.length })}
+              </Badge>
+              {syncTargetIds.length === 1 && (
+                <span className="muted" style={{ fontSize: 12 }}>
+                  {t("devices.wall.syncedOneHint")}
+                </span>
+              )}
+              {onClearSyncTargets && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  style={{ height: 24, minHeight: 24, padding: "0 6px" }}
+                  onClick={onClearSyncTargets}
+                >
+                  {t("devices.wall.clearSync")}
+                </Button>
+              )}
+            </>
           )}
         </div>
         <div className="pl-row" style={{ gap: 6 }}>

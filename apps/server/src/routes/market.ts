@@ -18,6 +18,7 @@ import {
   pruneOldScriptVersions,
   syncInstalledVersionToRepos,
 } from "../scripts/script-service.js";
+import { parseBoolEnv } from "../utils.js";
 
 function toMarketSource(src: {
   id: string;
@@ -130,9 +131,7 @@ async function probeHttpMarketIndex(
   timeoutMs = 4000,
 ): Promise<MarketProbeResult> {
   try {
-    const allowPrivate =
-      process.env.PILOT_MARKET_ALLOW_PRIVATE_NETWORKS === "1" ||
-      process.env.PILOT_MARKET_ALLOW_PRIVATE_NETWORKS === "true";
+    const allowPrivate = parseBoolEnv(process.env.PILOT_MARKET_ALLOW_PRIVATE_NETWORKS);
     const res = await performGuardedFetch(
       indexUrl,
       {

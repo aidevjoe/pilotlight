@@ -1,13 +1,7 @@
-import type { NotificationSeverity } from "@pilot/contracts";
+import type { NotificationEventType, NotificationSeverity } from "@pilot/contracts";
 import { type SqliteDatabase, parseJson } from "../db.js";
 
-export type NotifyRuleEventType =
-  | "run.failed"
-  | "run.finished"
-  | "device.offline"
-  | "patrol.blocked"
-  | "asset.invalid"
-  | "script.notify";
+export type NotifyRuleEventType = NotificationEventType;
 
 export interface NotificationRuleRecord {
   ruleId: string;
@@ -103,5 +97,31 @@ export class NotificationRuleRepository {
   delete(ruleId: string): boolean {
     const res = this.db.raw.prepare("DELETE FROM notification_rules WHERE rule_id = ?").run(ruleId);
     return Number(res.changes) > 0;
+  }
+
+  /** 删除通道后级联清理所有通知规则中的悬挂 channelId 引用。 */
+  removeChannelFromAllRules(channelId: string): number {
+    const rules = this.list();
+    let updated = 0;
+    for (const rule of rules) {
+      if (!rule.channelIds.includes(channelId)) {
+        continue;
+      }
+      const nextChannelIds = rule.channelIds.filter((id) => id !== channelId);
+      this.upsert({
+        ruleId: rule.ruleId,
+        name: rule.name,
+        enabled: rule.enabled,
+        events: rule.events,
+        minSeverity: rule.minSeverity,
+        targetIds: rule.targetIds,
+        channelIds: nextChannelIds,
+        cooldownSeconds: rule.cooldownSeconds,
+        quietStart: rule.quietStart,
+        quietEnd: rule.quietEnd,
+      });
+      updated += 1;
+    }
+    return updated;
   }
 }

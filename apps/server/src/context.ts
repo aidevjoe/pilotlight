@@ -36,6 +36,7 @@ import { TargetRuntimeRegistry } from "./execution/runtime/registry.js";
 import { SchedulerDaemon } from "./execution/scheduler-daemon.js";
 import { SseEventHub } from "./realtime/sse-hub.js";
 import type { ScrcpyClientFactory } from "./realtime/ws-scrcpy.js";
+import { parseBoolEnv } from "./utils.js";
 
 export type { DeviceConnectionState, DeviceConnectionStatus };
 export { DeviceModule };
@@ -141,7 +142,7 @@ export function createControlPlaneContext(options: {
     defaultMemoryLimitMb: 128,
   });
   const marketClient = new MarketClient({
-    allowPrivateNetworks: process.env.PILOT_MARKET_ALLOW_PRIVATE_NETWORKS === "1",
+    allowPrivateNetworks: parseBoolEnv(process.env.PILOT_MARKET_ALLOW_PRIVATE_NETWORKS),
   });
   for (const src of marketSourceRepo.list({ enabledOnly: true })) {
     const effectiveLocation = src.resolvedLocation ?? src.location;

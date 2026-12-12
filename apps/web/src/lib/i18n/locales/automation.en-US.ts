@@ -2,7 +2,7 @@ import type { automationZhCN } from "./automation.zh-CN.js";
 
 export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
   // Schedules & Cooldown (SchedulesPage)
-  "schedules.defaultLabel": "Daily Auto Task",
+  "schedules.defaultLabel": "Scheduled Task",
   "schedules.remaining.ready": "Ready",
   "schedules.remaining.due": "Due (awaiting patrol)",
   "schedules.remaining.sec": "{sec}s left ({time})",
@@ -19,9 +19,9 @@ export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
   "schedules.toggleFailed": "Failed to update schedule status",
   "schedules.title": "Schedules & Cooldowns",
   "schedules.subtitle":
-    "Configure daily scheduled queues and track next run times for cooldown scripts",
+    "Configure schedules (time/window, interval, Cron) and track next run times for cooldown scripts",
   "schedules.newBtn": "New Schedule",
-  "schedules.dailyCardTitle": "Daily Schedules ({count})",
+  "schedules.dailyCardTitle": "Schedules ({count})",
   "schedules.emptyTitle": "No schedules yet",
   "schedules.emptyDetail":
     "Click “New Schedule” above, or select scripts in Scripts and click “Save as Schedule”.",
@@ -48,7 +48,7 @@ export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
   "schedules.patrolEmptyTitle": "No tasks in cooldown",
   "schedules.patrolEmptyDetail":
     "Scripts with dynamic cooldown automatically record countdowns and wake up when ready.",
-  "schedules.colDevice": "Device",
+  "schedules.colDevice": "Target",
   "schedules.colTaskName": "Task",
   "schedules.colStatus": "Status",
   "schedules.colStatusNote": "Details",
@@ -72,6 +72,7 @@ export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
     "No enabled scripts installed yet. Install scripts in Scripts first.",
   "schedules.advancedTitle": "Advanced Scheduling",
   "schedules.advancedSubtitle": "Multi-device stagger, busy handling, retries, and timeout",
+  "schedules.advancedSubtitleHeadless": "Overlap handling, retries, and timeout",
   "schedules.fieldId": "Schedule ID",
   "schedules.internalIdLabel": "Internal ID",
   "schedules.copyIdBtn": "Copy ID",
@@ -118,14 +119,16 @@ export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
   "schedules.fieldWindowStart": "Window Start",
   "schedules.fieldWindowEnd": "Window End",
   "schedules.fieldStagger": "Device Stagger (s)",
-  "schedules.fieldOverlap": "When Device Is Busy",
+  "schedules.fieldOverlap": "When Target Is Busy",
+  "schedules.fieldOverlapHeadless": "When Concurrency Is Full",
   "schedules.overlapSkip": "Skip this run",
   "schedules.overlapQueue": "Queue until idle",
+  "schedules.overlapQueueHeadless": "Queue for next slot",
   "schedules.fieldTimeout": "Timeout Limit (s, 0 = auto)",
   "schedules.fieldRetryLimit": "Retry Limit",
   "schedules.fieldCatchup":
-    "Allow boot catch-up (auto-trigger within {seconds}s after missed window)",
-  "schedules.fieldCatchupAria": "Allow boot catch-up",
+    "Allow missed-run catch-up (auto-trigger within {seconds}s after restart or downtime)",
+  "schedules.fieldCatchupAria": "Allow missed-run catch-up",
   "schedules.fieldTaskKinds": "Limit to Sub-Task Kinds (none selected = run all)",
   "schedules.confirmDeleteTitle": "Delete schedule “{label}”?",
   "schedules.confirmDeleteMsg":
@@ -137,7 +140,7 @@ export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
     "All waiting cooldown scripts on this device will become immediately schedulable.",
   "schedules.confirmResetAllTitle": "Reset all cooldown tasks?",
   "schedules.confirmResetAllMsg":
-    "All waiting cooldown scripts across Device and Headless targets will become immediately schedulable.",
+    "All waiting cooldown scripts will become immediately schedulable.",
   "schedules.confirmResetBtn": "Reset Cooldowns",
   "schedules.resetAllToast": "Reset cooldowns on “{device}”",
   "schedules.resetAllCountToast": "Reset {count} cooldown task(s)",
@@ -287,6 +290,7 @@ export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
   "notify.event.deviceOffline": "Device Offline",
   "notify.event.scriptNotify": "Script Push",
   "notify.event.recoverySkipped": "Recovery Skipped",
+  "notify.event.watchdogStale": "Watchdog Stale",
   "notify.event.assetInvalid": "Asset Issue",
   "notify.channelType.bark": "Bark",
   "notify.channelType.feishu": "Feishu",
@@ -363,7 +367,7 @@ export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
   "notify.allEvents": "All",
   "notify.ruleSummaryCooldown": "Cooldown {seconds}s",
   "notify.ruleSummaryChannels": "{count} channels",
-  "notify.ruleSummaryDevices": "{count} devices",
+  "notify.ruleSummaryDevices": "{count} target(s)",
   "notify.disableRuleAria": "Disable rule {name}",
   "notify.enableRuleAria": "Enable rule {name}",
   "notify.deleteRuleAria": "Delete rule {name}",
@@ -429,7 +433,7 @@ export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
   "notify.fieldQuietStart": "Quiet Hours Start",
   "notify.fieldQuietEnd": "Quiet Hours End",
   "notify.fieldLimitChannels": "Limit Channels (none selected = all enabled)",
-  "notify.fieldLimitDevices": "Limit Devices (none selected = all devices)",
+  "notify.fieldLimitDevices": "Limit Targets (none selected = all targets)",
   "notify.confirmDeleteChannelTitle": "Delete channel “{name}”?",
   "notify.confirmDeleteChannelMsg":
     "This channel will stop receiving alerts. This action cannot be undone.",

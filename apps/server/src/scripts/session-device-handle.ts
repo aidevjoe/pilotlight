@@ -8,7 +8,14 @@ import type {
   TextNode,
   TraceLoggerContract,
 } from "@pilot/contracts";
-import { AdbCliRunner, type AutomationSession, SwiptIOSDevice } from "@pilot/device-gateway";
+import {
+  AdbCliRunner,
+  type AutomationSession,
+  SwiptIOSDevice,
+  assertSafeIntentUrl,
+  assertValidAndroidPackageName,
+  escapeAndroidShellArg,
+} from "@pilot/device-gateway";
 import type {
   DeviceHandle,
   EnvHandle,
@@ -351,8 +358,14 @@ export class SessionDeviceHandle implements DeviceHandle {
       return;
     }
     if (this.device.platform === "android") {
+      const safePkg = assertValidAndroidPackageName(packageName);
       await this.adb.run(
-        ["-s", this.device.transportAddr, "shell", "am", "force-stop", packageName],
+        [
+          "-s",
+          this.device.transportAddr,
+          "shell",
+          `am force-stop ${escapeAndroidShellArg(safePkg)}`,
+        ],
         8_000,
       );
       this.session.trace.invalidateScreenEvidence?.();
@@ -363,8 +376,9 @@ export class SessionDeviceHandle implements DeviceHandle {
     if (this.session.dryRun) {
       return;
     }
+    const safeUrl = assertSafeIntentUrl(url);
     if (packageName) {
-      await this.runWithAutoUnlock(() => this.session.startUrl(url, packageName));
+      await this.runWithAutoUnlock(() => this.session.startUrl(safeUrl, packageName));
       return;
     }
     await this.runWithAutoUnlock(async () => {
@@ -374,12 +388,7 @@ export class SessionDeviceHandle implements DeviceHandle {
             "-s",
             this.device.transportAddr,
             "shell",
-            "am",
-            "start",
-            "-a",
-            "android.intent.action.VIEW",
-            "-d",
-            url,
+            `am start -a android.intent.action.VIEW -d ${escapeAndroidShellArg(safeUrl)}`,
           ],
           8_000,
         );
@@ -461,7 +470,12 @@ export class SessionDeviceHandle implements DeviceHandle {
         return;
       }
       const res = await this.adb.run(
-        ["-s", this.device.transportAddr, "shell", "cmd", "clipboard", "set", text],
+        [
+          "-s",
+          this.device.transportAddr,
+          "shell",
+          `cmd clipboard set ${escapeAndroidShellArg(text)}`,
+        ],
         5_000,
       );
       if (res.exitCode !== 0) {

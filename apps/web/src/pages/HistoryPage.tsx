@@ -289,7 +289,9 @@ export function HistoryPage() {
             value={deviceFilter}
             onChange={(e) => setDeviceFilter(e.target.value)}
           >
-            <option value="">{t("history.allDevices")}</option>
+            <option value="">
+              {isHeadlessMode ? t("history.allTargetsHeadless") : t("history.allDevices")}
+            </option>
             <option value={DEFAULT_HEADLESS_POOL_ID}>{t("history.headlessOnly")}</option>
             {!isHeadlessMode &&
               devices.map((d) => (
@@ -673,7 +675,9 @@ export function HistoryPage() {
                 </div>
                 <div className="pl-row">
                   <FilterChip active={includeMachine} onClick={() => setIncludeMachine((v) => !v)}>
-                    {t("history.includeMachine")}
+                    {isHeadlessMode || isHeadlessRun(activeRun)
+                      ? t("history.includeMachineHeadless")
+                      : t("history.includeMachine")}
                   </FilterChip>
                 </div>
 

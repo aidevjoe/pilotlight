@@ -19,14 +19,10 @@ import {
   type SwiptDiscoveredService,
   type SwiptMdnsBrowser,
   browseSwiptMdns,
+  isSafeMdnsHost,
   slugifySwiptLabel,
 } from "./mdns-browser.js";
-import {
-  SwiptClient,
-  SwiptError,
-  resolveSwiptTarget,
-  sanitizeSwiptAddress,
-} from "./swipt-client.js";
+import { SwiptClient, SwiptError, resolveSwiptTarget } from "./swipt-client.js";
 
 const UNLOCK_TIMEOUT_MS = 8_000;
 
@@ -705,63 +701,15 @@ export class SwiptIOSDevice implements DeviceAdapter {
     });
   }
 
+  /** 执行 iOS 系统级左边缘右滑返回手势 */
   async back(): Promise<void> {
     await this.runLocked(async () => {
       const size = this.sizeCache ?? (await this.loadSizeInternal());
       const start = this.toPoint(9, Math.trunc(size.height * 0.5));
       const end = this.toPoint(Math.trunc(size.width * 0.7), Math.trunc(size.height * 0.5));
-      try {
-        await this.client.evaluate(
-          `await input.swipe(${JSON.stringify(start)}, ${JSON.stringify(end)}, { durationMs: 400 });\nawait new Promise(r => setTimeout(r, 600));`,
-        );
-        return;
-      } catch {
-        // REPL 侧滑异常时退回无障碍/OCR 兜底
-      }
-
-      const result = await this.client.evaluate<{ ok?: boolean; how?: string }>(`
-        let ok = false;
-        let how = "";
-        const snap = await accessibility.snapshot({ scope: "frontApp" });
-        const button = snap.findAll({ label: /(返回|Back)/i })[0];
-        if (button) {
-          await accessibility.tap(button);
-          ok = true;
-          how = "accessibility";
-        } else {
-          const heading = snap.findAll({ role: "heading" })[0];
-          const frame = heading?.frame || [150, 68, 100, 20];
-          const point = [Math.max(20, frame[0] - 120), frame[1] + frame[3] / 2];
-          await input.tap(point);
-          const after = await accessibility.snapshot({ scope: "frontApp" });
-          const confirm = after.find({ label: /(残忍离开|确认离开|离开|确认|Leave)/i });
-          if (confirm) {
-            await accessibility.tap(confirm);
-            ok = true;
-            how = "confirm";
-          }
-        }
-        ({ ok, how })
-      `);
-
-      if (result?.ok) {
-        return;
-      }
-
-      await this.screenshotInternal();
-      const confirmRe = /残忍离开|确认离开|离开|确认/;
-      const hit = this.lastOcrNodes.find((n) => confirmRe.test(n.text));
-      if (hit) {
-        const cx = Math.round((hit.bounds[0] + hit.bounds[2]) / 2);
-        const cy = Math.round((hit.bounds[1] + hit.bounds[3]) / 2);
-        await this.client.evaluate(`await input.tap(${JSON.stringify(this.toPoint(cx, cy))})`);
-        return;
-      }
-
-      const detailRe = /现在可走|出发|赚步数/;
-      if (this.lastOcrNodes.some((n) => detailRe.test(n.text))) {
-        throw new Error("iOS back button not found in accessibility tree or screenshot fallback");
-      }
+      await this.client.evaluate(
+        `await input.swipe(${JSON.stringify(start)}, ${JSON.stringify(end)}, { durationMs: 400 });\nawait new Promise(r => setTimeout(r, 600));`,
+      );
     });
   }
 
@@ -855,7 +803,7 @@ export class SwiptIOSDevice implements DeviceAdapter {
 export interface SwiptPlatformOptions {
   browseTimeoutMs?: number;
   probeTimeoutMs?: number;
-  clientFactory?: (serial: string) => SwiptClient;
+  clientFactory?: (serial: string, purpose?: "probe" | "connect") => SwiptClient;
   browserFactory?: () => SwiptMdnsBrowser;
 }
 
@@ -867,10 +815,24 @@ function normalizeDiscoveredUrl(service: SwiptDiscoveredService): string {
     return "";
   }
   try {
-    // 始终剥离任何意外混入的凭据段，确保扫描结果绝不泄露 token
-    return resolveSwiptTarget(raw).baseUrl;
+    // 始终剥离凭据并校验主机/端口合法性，防止恶意 mDNS 广播触发 SSRF
+    const resolved = resolveSwiptTarget(raw);
+    const parsed = new URL(resolved.baseUrl);
+    const portNum = parsed.port ? Number(parsed.port) : parsed.protocol === "https:" ? 443 : 80;
+    if (
+      !isSafeMdnsHost(parsed.hostname) ||
+      !Number.isInteger(portNum) ||
+      portNum <= 0 ||
+      portNum > 65535 ||
+      parsed.pathname !== "/" ||
+      parsed.search ||
+      parsed.hash
+    ) {
+      return "";
+    }
+    return resolved.baseUrl;
   } catch {
-    return sanitizeSwiptAddress(raw);
+    return "";
   }
 }
 
@@ -906,7 +868,7 @@ export class SwiptIOSPlatform implements PlatformAdapter {
 
   private readonly browseTimeoutMs: number;
   private readonly probeTimeoutMs: number;
-  private readonly clientFactory: (serial: string) => SwiptClient;
+  private readonly clientFactory: (serial: string, purpose?: "probe" | "connect") => SwiptClient;
   private readonly browserFactory: () => SwiptMdnsBrowser;
 
   constructor(options: SwiptPlatformOptions = {}) {
@@ -915,11 +877,10 @@ export class SwiptIOSPlatform implements PlatformAdapter {
     this.browserFactory = options.browserFactory ?? (() => browseSwiptMdns);
     this.clientFactory =
       options.clientFactory ??
-      ((serial) =>
-        new SwiptClient({
-          serial,
-          timeoutMs: this.probeTimeoutMs,
-        }));
+      ((serial, purpose = "probe") =>
+        new SwiptClient(
+          purpose === "probe" ? { serial, timeoutMs: this.probeTimeoutMs } : { serial },
+        ));
   }
 
   async scanDevices(): Promise<ScannedDevice[]> {
@@ -941,7 +902,7 @@ export class SwiptIOSPlatform implements PlatformAdapter {
           state = "unauthorized";
         } else {
           try {
-            const client = this.clientFactory(endpoint);
+            const client = this.clientFactory(endpoint, "probe");
             const devInfo = await client.getInfo();
             state = "online";
             if (devInfo.name?.trim()) {
@@ -974,9 +935,7 @@ export class SwiptIOSPlatform implements PlatformAdapter {
   }
 
   async connect(deviceId: string, transportAddr: string): Promise<SwiptIOSDevice> {
-    const client = new SwiptClient({
-      serial: transportAddr,
-    });
+    const client = this.clientFactory(transportAddr, "connect");
     const device = new SwiptIOSDevice({
       deviceId,
       transportAddr,

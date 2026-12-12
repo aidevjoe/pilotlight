@@ -1,10 +1,13 @@
 import dgram, { type Socket } from "node:dgram";
+import net from "node:net";
 import os from "node:os";
 
 export const MDNS_MULTICAST_ADDR = "224.0.0.251";
 export const MDNS_PORT = 5353;
 export const SWIPT_MDNS_SERVICE = "_swipt._tcp.local";
 export const DEFAULT_MDNS_BROWSE_TIMEOUT_MS = 1_500;
+export const MAX_MDNS_RECORDS = 512;
+export const MAX_MDNS_FOLLOWUP_QUERIES = 128;
 
 export const DNS_TYPE_A = 1;
 export const DNS_TYPE_PTR = 12;
@@ -356,7 +359,73 @@ function pickBestHost(
 }
 
 function isIpv4Literal(host: string): boolean {
-  return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host);
+  return net.isIPv4(host);
+}
+
+const MDNS_HOSTNAME_LABEL_RE = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/;
+
+function isDisallowedMdnsIpv4(ip: string): boolean {
+  const parts = ip.split(".").map((n) => Number.parseInt(n, 10));
+  if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) {
+    return true;
+  }
+  const [a = 0, b = 0, c = 0, d = 0] = parts;
+  if (a === 0 || a === 127 || a >= 224) return true;
+  if (a === 169 && b === 254 && c === 169 && d === 254) return true;
+  return false;
+}
+
+function isDisallowedMdnsIpv6(ip: string): boolean {
+  const lower = ip.toLowerCase();
+  if (
+    lower === "::1" ||
+    lower === "::" ||
+    lower === "0:0:0:0:0:0:0:1" ||
+    lower === "0:0:0:0:0:0:0:0"
+  ) {
+    return true;
+  }
+  if (lower.startsWith("ff")) return true;
+  const v4Mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(lower);
+  if (v4Mapped?.[1]) {
+    return isDisallowedMdnsIpv4(v4Mapped[1]);
+  }
+  return false;
+}
+
+function hasUnsafeHostChars(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f) return true;
+  }
+  return /[@/?#\\;]/.test(value);
+}
+
+/**
+ * 校验 mDNS 返回的主机名/IP 字面量，拦截 SSRF（回环/元数据/组播）与 URL 注入字符（@/?# 等）。
+ */
+export function isSafeMdnsHost(host: string): boolean {
+  if (!host || hasUnsafeHostChars(host)) return false;
+  const trimmed = host.trim();
+  if (!trimmed || trimmed.length > 253) return false;
+
+  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+    const inner = trimmed.slice(1, -1);
+    if (!net.isIPv6(inner) || inner.includes("%")) return false;
+    return !isDisallowedMdnsIpv6(inner);
+  }
+  if (net.isIPv4(trimmed)) {
+    return !isDisallowedMdnsIpv4(trimmed);
+  }
+  if (net.isIPv6(trimmed)) {
+    return !isDisallowedMdnsIpv6(trimmed);
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower === "localhost" || lower.endsWith(".localhost")) {
+    return false;
+  }
+  const labels = trimmed.split(".");
+  return labels.length > 0 && labels.every((label) => MDNS_HOSTNAME_LABEL_RE.test(label));
 }
 
 /**
@@ -417,11 +486,26 @@ export function collectSwiptServices(
 
   for (const [instKey, labels] of instanceLabelsMap.entries()) {
     const srv = srvMap.get(instKey);
-    if (!srv || srv.port <= 0) {
+    if (!srv || srv.port <= 0 || srv.port > 65535) {
       continue;
     }
     const host = pickBestHost(srv.target, aMap, aaaaMap);
-    if (!host) {
+    if (!host || !isSafeMdnsHost(host)) {
+      continue;
+    }
+    const url = `http://${host}:${srv.port}`;
+    try {
+      const parsedUrl = new URL(url);
+      if (
+        parsedUrl.username ||
+        parsedUrl.password ||
+        parsedUrl.pathname !== "/" ||
+        parsedUrl.search ||
+        parsedUrl.hash
+      ) {
+        continue;
+      }
+    } catch {
       continue;
     }
     const instanceName = extractInstanceName(labels, serviceType) || srv.target;
@@ -430,8 +514,8 @@ export function collectSwiptServices(
     const authVal = (txt.auth ?? "").trim().toLowerCase();
     const requiresAuth = authVal === "1" || authVal === "true";
     const udid = txt.udid?.trim() || undefined;
-    const url = `http://${host}:${srv.port}`;
-    const hostname = srv.target.trim().replace(/\.+$/, "") || undefined;
+    const rawHostname = srv.target.trim().replace(/\.+$/, "");
+    const hostname = rawHostname && isSafeMdnsHost(rawHostname) ? rawHostname : undefined;
 
     const candidate: SwiptDiscoveredService = {
       instanceName,
@@ -631,13 +715,18 @@ export async function browseSwiptMdns(
   };
 
   const handleMessage = (msg: Buffer) => {
+    if (records.length >= MAX_MDNS_RECORDS) {
+      return;
+    }
     const parsed = parseDnsPacket(msg);
     if (parsed.length === 0) {
       return;
     }
-    records.push(...parsed);
+    const remainingCapacity = MAX_MDNS_RECORDS - records.length;
+    const accepted = parsed.slice(0, remainingCapacity);
+    records.push(...accepted);
 
-    for (const rec of parsed) {
+    for (const rec of accepted) {
       if (rec.type === DNS_TYPE_SRV) {
         resolvedSrv.add(normalizeDnsName(rec.name));
       } else if (rec.type === DNS_TYPE_A) {
@@ -645,9 +734,12 @@ export async function browseSwiptMdns(
       }
     }
 
-    // 针对只回了 PTR 或只回了 SRV 未附带 A 的设备，立即补发单次精确查询
+    // 针对只回了 PTR 或只回了 SRV 未附带 A 的设备，立即补发单次精确查询（受上限约束防洪泛）
     const followUps: DnsQuestion[] = [];
-    for (const rec of parsed) {
+    for (const rec of accepted) {
+      if (queriedFollowUps.size >= MAX_MDNS_FOLLOWUP_QUERIES) {
+        break;
+      }
       if (rec.type === DNS_TYPE_PTR && normalizeDnsName(rec.name) === normalizedService) {
         const instKey = normalizeDnsName(rec.target);
         if (instKey && !resolvedSrv.has(instKey) && !queriedFollowUps.has(`srv:${instKey}`)) {

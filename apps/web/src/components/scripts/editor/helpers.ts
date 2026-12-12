@@ -1,4 +1,3 @@
-import { DEFAULT_HEADLESS_POOL_ID } from "@pilot/contracts";
 import type { DeviceEvalSnippetLogItem } from "../../../lib/api/types.js";
 import type { CodeEditorLanguage } from "../CodeEditor.js";
 
@@ -30,8 +29,6 @@ export interface EvalResultState {
 }
 
 export type EditorTab = "code" | "meta" | "params";
-
-export const HEADLESS_DEBUG_TARGET = DEFAULT_HEADLESS_POOL_ID;
 
 export const DEVICE_ONLY_PERMISSIONS = new Set([
   "device.read",

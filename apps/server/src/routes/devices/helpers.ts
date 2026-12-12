@@ -10,6 +10,7 @@ import {
 } from "@pilot/device-gateway";
 import type { ControlPlaneContext } from "../../context.js";
 import type { DeviceModule } from "../../device/device-module.js";
+import { extractTransportHost } from "../../utils.js";
 
 export const MAX_SWIPT_STREAMS = 16;
 export const MAX_LOGCAT_STREAMS = 8;
@@ -200,9 +201,7 @@ export function resolveDeviceOcrBackend(
 ): OcrBackend {
   const cfg = ctx.configRepo.getConfig();
   const platform = rec.platform === "ios" ? "ios" : "android";
-  const host = rec.transportAddr.includes(":")
-    ? (rec.transportAddr.split(":")[0] ?? "127.0.0.1")
-    : rec.transportAddr;
+  const host = extractTransportHost(rec.transportAddr, rec.transportAddr);
   const iosAdapter = slot.adapter instanceof SwiptIOSDevice ? slot.adapter : undefined;
   const mode = resolveOcrMode(cfg.ocr, platform);
   iosAdapter?.setOcrEnabled(mode === "device");

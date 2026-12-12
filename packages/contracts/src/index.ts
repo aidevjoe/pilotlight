@@ -10,5 +10,6 @@ export * from "./schedule.js";
 export * from "./scrcpy.js";
 export * from "./screen.js";
 export * from "./script.js";
+export * from "./semver.js";
 export * from "./target.js";
 export * from "./task.js";

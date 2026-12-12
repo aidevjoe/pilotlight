@@ -70,7 +70,11 @@ export function GeneralSection({ config, loading, onChangeConfig }: GeneralSecti
           />
           <SettingRow
             title={t("settings.general.autoMonitorTitle")}
-            description={t("settings.general.autoMonitorDesc")}
+            description={
+              isHeadlessMode
+                ? t("settings.general.autoMonitorDescHeadless")
+                : t("settings.general.autoMonitorDesc")
+            }
             badge={<Badge tone="neutral">{t("common.instantEffect")}</Badge>}
             control={
               <ToggleSwitch

@@ -987,6 +987,8 @@ export const api = {
       mode?: "auto" | "pixel" | "edge" | "mask";
       region?: [number, number, number, number];
       grayscale?: boolean;
+      screenshotBase64?: string;
+      logicalSize?: { width: number; height: number };
     },
   ) =>
     request<DeviceTemplateMatchPayload>(

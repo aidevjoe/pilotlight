@@ -664,7 +664,12 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
           }
         },
         pressHome: () => {
-          scrcpyRef.current?.pressHome();
+          if (platform === "ios" || !HAS_WEBCODECS) {
+            void swiptRef.current?.home();
+            latestRef.current.onUserGesture?.({ kind: "home", ts: Date.now() });
+          } else {
+            scrcpyRef.current?.pressHome();
+          }
         },
         pressAppSwitch: () => {
           scrcpyRef.current?.pressAppSwitch();
@@ -1273,12 +1278,32 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
 
         {compactToolbar && (
           <div className="pl-row" style={{ flexWrap: "wrap" }}>
-            {isAndroid && HAS_WEBCODECS && (
+            {isAndroid && (
               <>
-                <Button size="sm" onClick={() => scrcpyRef.current?.pressBack()}>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    if (!HAS_WEBCODECS) {
+                      void swiptRef.current?.back();
+                      latestRef.current.onUserGesture?.({ kind: "back", ts: Date.now() });
+                    } else {
+                      scrcpyRef.current?.pressBack();
+                    }
+                  }}
+                >
                   {t("devices.player.btnBack")}
                 </Button>
-                <Button size="sm" onClick={() => scrcpyRef.current?.pressHome()}>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    if (!HAS_WEBCODECS) {
+                      void swiptRef.current?.home();
+                      latestRef.current.onUserGesture?.({ kind: "home", ts: Date.now() });
+                    } else {
+                      scrcpyRef.current?.pressHome();
+                    }
+                  }}
+                >
                   {t("devices.player.btnHome")}
                 </Button>
               </>

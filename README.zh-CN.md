@@ -67,7 +67,7 @@ docker run -d --name pilotlight --restart unless-stopped \
   -v pilotlight_data:/data/runtime \
   ghcr.io/aidevjoe/pilotlight:latest
 
-# 无头轻量镜像（剥离 adb、ONNX/sharp 与 Android 资产，默认内置 PILOT_MODE=headless）
+# 无头轻量镜像（剥离 adb、sharp 与 Android 资产，默认内置 PILOT_MODE=headless）
 docker run -d --name pilotlight --restart unless-stopped \
   -p 8765:8765 \
   -e TZ=Asia/Shanghai \

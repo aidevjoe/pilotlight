@@ -565,7 +565,12 @@ export function RunMonitorDock() {
                   }
                 />
               ) : (
-                <EmptyState title={t("monitor.emptyTitle")} detail={t("monitor.emptyDetail")} />
+                <EmptyState
+                  title={t("monitor.emptyTitle")}
+                  detail={
+                    isHeadlessMode ? t("monitor.emptyDetailHeadless") : t("monitor.emptyDetail")
+                  }
+                />
               )
             ) : (
               <>
@@ -775,7 +780,9 @@ export function RunMonitorDock() {
                           >
                             {LOG_LEVEL_FILTER_OPTIONS.map((opt) => (
                               <option key={opt.value} value={opt.value}>
-                                {t(opt.labelKey)}
+                                {hideDeviceStage && opt.value === "debug"
+                                  ? t("logs.filter.debugHeadless")
+                                  : t(opt.labelKey)}
                               </option>
                             ))}
                           </select>

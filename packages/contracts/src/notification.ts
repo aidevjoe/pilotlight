@@ -8,7 +8,21 @@ export type NotificationChannelType =
   | "telegram"
   | "webhook";
 
-export type NotificationSeverity = "info" | "warn" | "error" | "critical";
+export const NOTIFICATION_SEVERITIES = ["info", "warn", "error", "critical"] as const;
+export type NotificationSeverity = (typeof NOTIFICATION_SEVERITIES)[number];
+
+export const NOTIFICATION_EVENT_TYPES = [
+  "run.failed",
+  "run.finished",
+  "device.offline",
+  "patrol.blocked",
+  "asset.invalid",
+  "script.notify",
+  "recovery.skipped",
+  "watchdog.stale",
+] as const;
+
+export type NotificationEventType = (typeof NOTIFICATION_EVENT_TYPES)[number];
 
 export interface NotificationChannelConfig {
   channelId: string;

@@ -1102,7 +1102,11 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
       <PageHeader
         title={section === "dev" ? t("scripts.page.titleDev") : t("scripts.page.titleInstalled")}
         subtitle={
-          section === "dev" ? t("scripts.page.subtitleDev") : t("scripts.page.subtitleInstalled")
+          section === "dev"
+            ? t("scripts.page.subtitleDev")
+            : isHeadlessMode
+              ? t("scripts.page.subtitleInstalledHeadless")
+              : t("scripts.page.subtitleInstalled")
         }
         actions={
           section === "installed" ? (

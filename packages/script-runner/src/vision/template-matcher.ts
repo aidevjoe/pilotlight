@@ -189,15 +189,92 @@ function downsampleRgba2x(img: RawRgbaImage): RawRgbaImage {
   return { data: out, width: nw, height: nh };
 }
 
-function hasUsableTransparency(img: RawRgbaImage): boolean {
+/**
+ * 2× 下采样模板 RGBA：
+ * - 不透明模板走标准盒式平均；
+ * - 透明 Mask 模板采用保细线策略（2×2 块内只要存在不透明前景就保留最大 alpha，
+ *   RGB 仅对不透明子像素求均值），防止 1–2px 细描边图标在金字塔下采样时消失。
+ */
+function downsampleTemplateRgba2x(img: RawRgbaImage, preserveThinAlpha: boolean): RawRgbaImage {
+  if (!preserveThinAlpha) return downsampleRgba2x(img);
+  const { data, width, height } = img;
+  const nw = Math.max(4, width >> 1);
+  const nh = Math.max(4, height >> 1);
+  const out = new Uint8Array(nw * nh * 4);
+  for (let y = 0; y < nh; y += 1) {
+    const sy0 = (y << 1) * width;
+    const sy1 = sy0 + width;
+    for (let x = 0; x < nw; x += 1) {
+      const sx = x << 1;
+      const p00 = (sy0 + sx) << 2;
+      const p01 = p00 + 4;
+      const p10 = (sy1 + sx) << 2;
+      const p11 = p10 + 4;
+      const dp = (y * nw + x) << 2;
+
+      let rSum = 0;
+      let gSum = 0;
+      let bSum = 0;
+      let maxA = 0;
+      let count = 0;
+
+      const a00 = data[p00 + 3] ?? 0;
+      if (a00 >= 128) {
+        rSum += data[p00] ?? 0;
+        gSum += data[p00 + 1] ?? 0;
+        bSum += data[p00 + 2] ?? 0;
+        if (a00 > maxA) maxA = a00;
+        count += 1;
+      }
+      const a01 = data[p01 + 3] ?? 0;
+      if (a01 >= 128) {
+        rSum += data[p01] ?? 0;
+        gSum += data[p01 + 1] ?? 0;
+        bSum += data[p01 + 2] ?? 0;
+        if (a01 > maxA) maxA = a01;
+        count += 1;
+      }
+      const a10 = data[p10 + 3] ?? 0;
+      if (a10 >= 128) {
+        rSum += data[p10] ?? 0;
+        gSum += data[p10 + 1] ?? 0;
+        bSum += data[p10 + 2] ?? 0;
+        if (a10 > maxA) maxA = a10;
+        count += 1;
+      }
+      const a11 = data[p11 + 3] ?? 0;
+      if (a11 >= 128) {
+        rSum += data[p11] ?? 0;
+        gSum += data[p11 + 1] ?? 0;
+        bSum += data[p11 + 2] ?? 0;
+        if (a11 > maxA) maxA = a11;
+        count += 1;
+      }
+
+      if (count > 0) {
+        out[dp] = Math.round(rSum / count) & 0xff;
+        out[dp + 1] = Math.round(gSum / count) & 0xff;
+        out[dp + 2] = Math.round(bSum / count) & 0xff;
+        out[dp + 3] = maxA & 0xff;
+      }
+    }
+  }
+  return { data: out, width: nw, height: nh };
+}
+
+function countOpaquePixels(img: RawRgbaImage): number {
   const { data } = img;
-  let transparentCount = 0;
   let opaqueCount = 0;
   for (let p = 3; p < data.length; p += 4) {
-    const a = data[p] ?? 0;
-    if (a < 128) transparentCount += 1;
-    else opaqueCount += 1;
+    if ((data[p] ?? 0) >= 128) opaqueCount += 1;
   }
+  return opaqueCount;
+}
+
+function hasUsableTransparency(img: RawRgbaImage): boolean {
+  const total = img.width * img.height;
+  const opaqueCount = countOpaquePixels(img);
+  const transparentCount = total - opaqueCount;
   return transparentCount >= 4 && opaqueCount >= 8;
 }
 
@@ -342,6 +419,98 @@ function scoreEdgeFast(
   return sum / len;
 }
 
+function subsampleCoords(
+  dx: number[],
+  dy: number[],
+  maxPoints: number,
+): { dx: Int32Array; dy: Int32Array; len: number } {
+  const total = dx.length;
+  if (total <= maxPoints) {
+    return { dx: Int32Array.from(dx), dy: Int32Array.from(dy), len: total };
+  }
+  const outDx = new Int32Array(maxPoints);
+  const outDy = new Int32Array(maxPoints);
+  for (let i = 0; i < maxPoints; i += 1) {
+    const idx = Math.floor((i * total) / maxPoints);
+    outDx[i] = dx[idx] ?? 0;
+    outDy[i] = dy[idx] ?? 0;
+  }
+  return { dx: outDx, dy: outDy, len: maxPoints };
+}
+
+/**
+ * 基于二值透明 Mask 轮廓构建边缘梯度模板：
+ * 对 1–2px 细描边图标，前景中心处的梯度会被两侧透明像素抵消，
+ * 而紧贴笔画外侧 1px 的轮廓边界恰好对应真实截图中的上升/下降沿梯度。
+ */
+function buildMaskEdgeTemplate(tpl: RawRgbaImage, isBrightForeground: boolean): FlatEdgeTemplate {
+  const { width, height, data } = tpl;
+  const maskGray = new Float32Array(width * height);
+  const fgVal = isBrightForeground ? 255 : 0;
+  const bgVal = isBrightForeground ? 0 : 255;
+  for (let i = 0, p = 3; i < maskGray.length; i += 1, p += 4) {
+    maskGray[i] = (data[p] ?? 0) >= 128 ? fgVal : bgVal;
+  }
+
+  const { gx, gy, mag } = computeSobelRegion(maskGray, width, height, 8);
+  let maxMag = 0;
+  for (let i = 0; i < mag.length; i += 1) {
+    const m = mag[i] ?? 0;
+    if (m > maxMag) maxMag = m;
+  }
+  if (maxMag < 10) {
+    return {
+      dx: new Int32Array(0),
+      dy: new Int32Array(0),
+      gx: new Float32Array(0),
+      gy: new Float32Array(0),
+      len: 0,
+    };
+  }
+
+  const cutoff = Math.max(16, maxMag * 0.28);
+  const dxArr: number[] = [];
+  const dyArr: number[] = [];
+  const gxArr: number[] = [];
+  const gyArr: number[] = [];
+  for (let y = 1; y < height - 1; y += 1) {
+    const row = y * width;
+    for (let x = 1; x < width - 1; x += 1) {
+      const idx = row + x;
+      if ((mag[idx] ?? 0) >= cutoff) {
+        dxArr.push(x);
+        dyArr.push(y);
+        gxArr.push(gx[idx] ?? 0);
+        gyArr.push(gy[idx] ?? 0);
+      }
+    }
+  }
+
+  const total = dxArr.length;
+  const maxEdgePoints = 400;
+  if (total <= maxEdgePoints) {
+    return {
+      dx: Int32Array.from(dxArr),
+      dy: Int32Array.from(dyArr),
+      gx: Float32Array.from(gxArr),
+      gy: Float32Array.from(gyArr),
+      len: total,
+    };
+  }
+  const outDx = new Int32Array(maxEdgePoints);
+  const outDy = new Int32Array(maxEdgePoints);
+  const outGx = new Float32Array(maxEdgePoints);
+  const outGy = new Float32Array(maxEdgePoints);
+  for (let i = 0; i < maxEdgePoints; i += 1) {
+    const idx = Math.floor((i * total) / maxEdgePoints);
+    outDx[i] = dxArr[idx] ?? 0;
+    outDy[i] = dyArr[idx] ?? 0;
+    outGx[i] = gxArr[idx] ?? 0;
+    outGy[i] = gyArr[idx] ?? 0;
+  }
+  return { dx: outDx, dy: outDy, gx: outGx, gy: outGy, len: maxEdgePoints };
+}
+
 function buildFlatMaskTemplate(tpl: RawRgbaImage, meanFg: number): FlatMaskTemplate {
   const { width, height, data } = tpl;
   const isOpaque = (x: number, y: number): boolean => {
@@ -351,15 +520,40 @@ function buildFlatMaskTemplate(tpl: RawRgbaImage, meanFg: number): FlatMaskTempl
 
   const fgDx: number[] = [];
   const fgDy: number[] = [];
-  const ringDx: number[] = [];
-  const ringDy: number[] = [];
-  const stride = width * height > 2500 ? 2 : 1;
+  const outerRingDx: number[] = [];
+  const outerRingDy: number[] = [];
+  const nearRingDx: number[] = [];
+  const nearRingDy: number[] = [];
+  const preferOuterRing = Math.min(width, height) >= 32;
 
-  for (let y = 0; y < height; y += stride) {
-    for (let x = 0; x < width; x += stride) {
+  // 全分辨率扫描（不按模板面积粗暴跳步），再均匀下采样上限，避免细笔画漏点
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
       if (isOpaque(x, y)) {
         fgDx.push(x);
         fgDy.push(y);
+        continue;
+      }
+      const adj4 =
+        isOpaque(x - 1, y) || isOpaque(x + 1, y) || isOpaque(x, y - 1) || isOpaque(x, y + 1);
+      if (
+        preferOuterRing &&
+        !adj4 &&
+        (isOpaque(x - 2, y) ||
+          isOpaque(x + 2, y) ||
+          isOpaque(x, y - 2) ||
+          isOpaque(x, y + 2) ||
+          isOpaque(x - 3, y) ||
+          isOpaque(x + 3, y) ||
+          isOpaque(x, y - 3) ||
+          isOpaque(x, y + 3) ||
+          isOpaque(x - 2, y - 2) ||
+          isOpaque(x + 2, y + 2) ||
+          isOpaque(x - 2, y + 2) ||
+          isOpaque(x + 2, y - 2))
+      ) {
+        outerRingDx.push(x);
+        outerRingDy.push(y);
       } else if (
         isOpaque(x - 2, y) ||
         isOpaque(x + 2, y) ||
@@ -370,21 +564,30 @@ function buildFlatMaskTemplate(tpl: RawRgbaImage, meanFg: number): FlatMaskTempl
         isOpaque(x - 1, y + 1) ||
         isOpaque(x + 1, y - 1)
       ) {
-        ringDx.push(x);
-        ringDy.push(y);
+        nearRingDx.push(x);
+        nearRingDy.push(y);
       }
     }
   }
 
+  const useOuter = outerRingDx.length >= Math.max(8, Math.min(24, fgDx.length >> 1));
+  const fgSampled = subsampleCoords(fgDx, fgDy, 320);
+  const ringSampled = subsampleCoords(
+    useOuter ? outerRingDx : nearRingDx,
+    useOuter ? outerRingDy : nearRingDy,
+    320,
+  );
+  const isBrightForeground = meanFg >= 128;
+
   return {
-    fgDx: Int32Array.from(fgDx),
-    fgDy: Int32Array.from(fgDy),
-    fgLen: fgDx.length,
-    ringDx: Int32Array.from(ringDx),
-    ringDy: Int32Array.from(ringDy),
-    ringLen: ringDx.length,
-    edge: buildEdgeTemplate(tpl),
-    isBrightForeground: meanFg >= 128,
+    fgDx: fgSampled.dx,
+    fgDy: fgSampled.dy,
+    fgLen: fgSampled.len,
+    ringDx: ringSampled.dx,
+    ringDy: ringSampled.dy,
+    ringLen: ringSampled.len,
+    edge: buildMaskEdgeTemplate(tpl, isBrightForeground),
+    isBrightForeground,
   };
 }
 
@@ -609,9 +812,10 @@ function buildLocalScorer(
   mode: Exclude<ImageMatchMode, "auto">,
   grayscale: boolean,
   patch?: { x0: number; y0: number; w: number; h: number },
+  isCoarse = false,
 ): ScoreEvaluator {
   if (mode === "edge") {
-    const sobel = computeSobelRegion(srcGray, srcW, srcH, 10, patch);
+    const sobel = computeSobelRegion(srcGray, srcW, srcH, isCoarse ? 6 : 10, patch);
     const edgeTpl = buildEdgeTemplate(tpl);
     const offsets = compileOffsets(edgeTpl.dx, edgeTpl.dy, sobel.w);
     const px0 = patch?.x0 ?? 0;
@@ -635,15 +839,19 @@ function buildLocalScorer(
   const prep = preparePixelTemplate(tpl, mode === "mask");
   if (mode === "mask" && hasUsableTransparency(tpl)) {
     const fgStd = prep.normGray / Math.sqrt(Math.max(1, prep.len));
-    if (fgStd < 22) {
+    const isMonochromePolarity = prep.meanGray >= 170 || prep.meanGray <= 85;
+    const flatStdLimit = isMonochromePolarity ? 28 : 22;
+    if (fgStd < flatStdLimit) {
       const flat = buildFlatMaskTemplate(tpl, prep.meanGray);
       if (flat.ringLen > 0) {
-        const sobel = computeSobelRegion(srcGray, srcW, srcH, 10, patch);
+        const sobel = computeSobelRegion(srcGray, srcW, srcH, isCoarse ? 6 : 10, patch);
         const fgOffsets = compileOffsets(flat.fgDx, flat.fgDy, srcW);
         const ringOffsets = compileOffsets(flat.ringDx, flat.ringDy, srcW);
         const edgeOffsets = compileOffsets(flat.edge.dx, flat.edge.dy, sobel.w);
         const px0 = patch?.x0 ?? 0;
         const py0 = patch?.y0 ?? 0;
+        const minContrast = isCoarse ? 8 : 16;
+        const contrastDiv = isCoarse ? 40 : 65;
         return (x, y, minAccept) => {
           const base = y * srcW + x;
           let fgSum = 0;
@@ -657,9 +865,9 @@ function buildLocalScorer(
           const fgMean = fgSum / flat.fgLen;
           const ringMean = ringSum / flat.ringLen;
           const contrast = flat.isBrightForeground ? fgMean - ringMean : ringMean - fgMean;
-          if (contrast < 16) return 0;
+          if (contrast < minContrast) return 0;
 
-          const contrastScore = Math.min(1, contrast / 65);
+          const contrastScore = Math.min(1, contrast / contrastDiv);
           const minEdgeNeeded = Math.max(0, (minAccept - 0.32 * contrastScore) / 0.68);
           const edgeScore =
             flat.edge.len > 0
@@ -705,10 +913,21 @@ function searchSingleScale(
   if (maxX < 0 || maxY < 0) return [];
 
   // 多级金字塔：大图 + 较大模板先 4× 粗搜，中等图 2× 粗搜；
-  // 关键优化：不在全分辨率整图上算 Sobel，只对 Top-K 候选框周围 ±5px 局部块精搜！
+  // 稀疏细线透明 Mask（如细圈 ×）最多降采样 1 级（2×），避免 4× 盒式降采样抹平细笔画；
+  // 关键优化：不在全分辨率整图上算 Sobel，只对 Top-K 候选框周围局部块精搜！
   const area = roiW * roiH;
+  const tplHasTransparency = hasUsableTransparency(tpl);
+  const isMaskMode = mode === "mask" && tplHasTransparency;
+  const opaqueRatio = isMaskMode ? countOpaquePixels(tpl) / Math.max(1, tpl.width * tpl.height) : 1;
+  const isSparseMask = isMaskMode && opaqueRatio < 0.25;
+
   const pyramidLevels =
-    area > 400_000 && tpl.width >= 36 && tpl.height >= 36 && maxX >= 16 && maxY >= 16
+    !isSparseMask &&
+    area > 400_000 &&
+    tpl.width >= 36 &&
+    tpl.height >= 36 &&
+    maxX >= 16 &&
+    maxY >= 16
       ? 2 // 4× 下采样
       : area > 80_000 && tpl.width >= 18 && tpl.height >= 18 && maxX >= 8 && maxY >= 8
         ? 1 // 2× 下采样
@@ -729,7 +948,7 @@ function searchSingleScale(
       }
       cW = dsGray.width;
       cH = dsGray.height;
-      cTpl = downsampleRgba2x(cTpl);
+      cTpl = downsampleTemplateRgba2x(cTpl, tplHasTransparency);
     }
 
     const factor = 1 << pyramidLevels; // 2 或 4
@@ -737,8 +956,21 @@ function searchSingleScale(
     const cMaxY = cH - cTpl.height;
     if (cMaxX < 0 || cMaxY < 0) return [];
 
-    const coarseScorer = buildLocalScorer(cGray, cRgba, cW, cH, cTpl, mode, grayscale);
-    const coarseThreshold = Math.max(0.32, threshold - (pyramidLevels === 2 ? 0.25 : 0.18));
+    const coarseScorer = buildLocalScorer(
+      cGray,
+      cRgba,
+      cW,
+      cH,
+      cTpl,
+      mode,
+      grayscale,
+      undefined,
+      true,
+    );
+    const coarseThreshold = Math.max(
+      isSparseMask ? 0.26 : 0.32,
+      threshold - (pyramidLevels === 2 ? 0.25 : isSparseMask ? 0.24 : 0.18),
+    );
     const coarseStride = pyramidLevels === 2 ? 1 : 2;
 
     const coarseHits: CandidateHit[] = [];
@@ -758,7 +990,7 @@ function searchSingleScale(
       }
     }
 
-    const topSeeds = nms(coarseHits, Math.max(16, maxResults * 3), 0.3);
+    const topSeeds = nms(coarseHits, Math.max(24, maxResults * 4), 0.3);
     const pad = factor + 3;
     const refined: CandidateHit[] = [];
 
@@ -783,6 +1015,7 @@ function searchSingleScale(
         mode,
         grayscale,
         patch,
+        false,
       );
       let bestX = seed.x;
       let bestY = seed.y;

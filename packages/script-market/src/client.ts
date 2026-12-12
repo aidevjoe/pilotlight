@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { compareSemver } from "@pilot/contracts";
 import { type ScriptInstaller, performGuardedBinaryFetch } from "@pilot/script-runner";
 import type { ScriptPermission } from "@pilot/script-sdk";
 import type {
@@ -255,9 +256,7 @@ export class MarketClient {
       );
     }
 
-    matching.sort((a, b) =>
-      b.entry.version.localeCompare(a.entry.version, undefined, { numeric: true }),
-    );
+    matching.sort((a, b) => compareSemver(b.entry.version, a.entry.version));
     const target = matching[0];
     if (!target) {
       throw new Error(`Package '${packageId}' not found`);

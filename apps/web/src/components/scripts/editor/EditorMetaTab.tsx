@@ -1,7 +1,7 @@
 import type { ScriptPlatformItem, ScriptTriggerModeItem } from "../../../lib/api/client.js";
 import { useI18n } from "../../../lib/i18n/index.js";
 import { formatPlatform } from "../../../lib/labels.js";
-import { Badge, Button } from "../../ui/index.js";
+import { Badge, Button, CollapsibleSection } from "../../ui/index.js";
 import { DEVICE_ONLY_PERMISSIONS, type PermissionOptionItem } from "./helpers.js";
 
 export interface EditorMetaTabProps {
@@ -81,6 +81,80 @@ export function EditorMetaTab({
 }: EditorMetaTabProps) {
   const { t } = useI18n();
   const headlessContext = isHeadlessOnly || Boolean(isHeadlessMode);
+  const hasLegacyDevicePlatform = platforms.some((p) => p !== "headless");
+
+  const visiblePlatforms = isHeadlessMode
+    ? (["android", "ios", "headless"] as const).filter(
+        (plat) => plat === "headless" || platforms.includes(plat),
+      )
+    : (["android", "ios", "headless"] as const);
+
+  const primaryPermissions = headlessContext
+    ? [
+        ...permissionOptions.filter((perm) => !DEVICE_ONLY_PERMISSIONS.has(perm.id)),
+        ...permissionOptions.filter(
+          (perm) => DEVICE_ONLY_PERMISSIONS.has(perm.id) && permissions.includes(perm.id),
+        ),
+      ]
+    : [...permissionOptions];
+
+  const collapsedDevicePermissions =
+    !isHeadlessMode && isHeadlessOnly
+      ? permissionOptions.filter(
+          (perm) => DEVICE_ONLY_PERMISSIONS.has(perm.id) && !permissions.includes(perm.id),
+        )
+      : [];
+
+  const renderPermissionCard = (perm: PermissionOptionItem) => {
+    const checked = permissions.includes(perm.id);
+    const isDeviceOnlyPerm = headlessContext && DEVICE_ONLY_PERMISSIONS.has(perm.id);
+    return (
+      <label
+        key={perm.id}
+        style={{
+          display: "flex",
+          alignItems: "flex-start",
+          gap: 8,
+          padding: "8px 10px",
+          borderRadius: 8,
+          border: checked ? "1px solid var(--accent-primary)" : "1px solid var(--border-subtle)",
+          background: checked ? "var(--accent-soft)" : "var(--bg-elevated)",
+          opacity: isDeviceOnlyPerm && !checked ? 0.72 : 1,
+          cursor: "pointer",
+        }}
+      >
+        <input
+          type="checkbox"
+          checked={checked}
+          style={{ marginTop: 3 }}
+          onChange={(e) =>
+            onPermissionsChange(
+              e.target.checked
+                ? [...new Set([...permissions, perm.id])]
+                : permissions.filter((p) => p !== perm.id),
+            )
+          }
+        />
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+            <strong style={{ fontSize: 12.5 }}>{perm.label}</strong>
+            <Badge tone={perm.riskTone}>{perm.riskLabel}</Badge>
+            {isDeviceOnlyPerm && (
+              <Badge tone={checked ? "warn" : "neutral"}>
+                {t("scripts.editor.permDeviceOnly")}
+              </Badge>
+            )}
+          </div>
+          <div className="muted mono" style={{ fontSize: 11 }}>
+            {perm.id}
+          </div>
+          <div className="muted" style={{ fontSize: 11.5, marginTop: 2 }}>
+            {perm.desc}
+          </div>
+        </div>
+      </label>
+    );
+  };
 
   return (
     <div className="pl-editor-scroll-pane">
@@ -188,10 +262,18 @@ export function EditorMetaTab({
           />
         </label>
         <label className="pl-field">
-          <span className="pl-label">{t("scripts.editor.fieldTargetApp")}</span>
+          <span className="pl-label">
+            {headlessContext
+              ? t("scripts.editor.fieldTargetAppHeadless")
+              : t("scripts.editor.fieldTargetApp")}
+          </span>
           <input
             className="pl-input"
-            placeholder={t("scripts.editor.placeholderTargetApp")}
+            placeholder={
+              headlessContext
+                ? t("scripts.editor.placeholderTargetAppHeadless")
+                : t("scripts.editor.placeholderTargetApp")
+            }
             value={targetAppName}
             onChange={(e) => onTargetAppNameChange(e.target.value)}
           />
@@ -231,35 +313,41 @@ export function EditorMetaTab({
       </label>
 
       <div className="pl-field">
-        <span className="pl-label">{t("scripts.editor.fieldPlatforms")}</span>
-        <div className="pl-row">
-          {(["android", "ios", "headless"] as const).map((plat) => {
-            const checked = platforms.includes(plat);
-            const disabledInHeadless = Boolean(isHeadlessMode) && plat !== "headless" && !checked;
-            return (
-              <label
-                key={plat}
-                className="pl-row"
-                style={{
-                  cursor: disabledInHeadless ? "not-allowed" : "pointer",
-                  opacity: disabledInHeadless ? 0.52 : 1,
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  disabled={disabledInHeadless}
-                  onChange={(e) =>
-                    onPlatformsChange(
-                      e.target.checked ? [...platforms, plat] : platforms.filter((x) => x !== plat),
-                    )
-                  }
-                />
-                <span>{formatPlatform(plat)}</span>
-              </label>
-            );
-          })}
-        </div>
+        <span className="pl-label">
+          {isHeadlessMode && !hasLegacyDevicePlatform
+            ? t("scripts.editor.fieldPlatformsHeadless")
+            : t("scripts.editor.fieldPlatforms")}
+        </span>
+        {isHeadlessMode && !hasLegacyDevicePlatform ? (
+          <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
+            <Badge tone="info">{formatPlatform("headless")}</Badge>
+            <span className="muted" style={{ fontSize: 12 }}>
+              {t("scripts.editor.platformsHeadlessLockedHint")}
+            </span>
+          </div>
+        ) : (
+          <div className="pl-row">
+            {visiblePlatforms.map((plat) => {
+              const checked = platforms.includes(plat);
+              return (
+                <label key={plat} className="pl-row" style={{ cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={(e) =>
+                      onPlatformsChange(
+                        e.target.checked
+                          ? [...platforms, plat]
+                          : platforms.filter((x) => x !== plat),
+                      )
+                    }
+                  />
+                  <span>{formatPlatform(plat)}</span>
+                </label>
+              );
+            })}
+          </div>
+        )}
         {isHeadlessMode && platforms.length > 0 && !platforms.includes("headless") && (
           <span className="muted" style={{ fontSize: 12, color: "var(--status-warn)" }}>
             {t("scripts.editor.platformsHeadlessHint")}
@@ -273,7 +361,7 @@ export function EditorMetaTab({
             {t("scripts.editor.fieldPermissions", { count: permissions.length })}
           </span>
           <div className="pl-row" style={{ gap: 6 }}>
-            {!headlessContext && (
+            {!headlessContext ? (
               <>
                 <Button
                   size="sm"
@@ -291,73 +379,47 @@ export function EditorMetaTab({
                 >
                   {t("scripts.editor.presetStandard")}
                 </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    onPermissionsChange(["http.outbound", "kv.rw", "env.read", "notify.send"])
+                  }
+                >
+                  {t("scripts.editor.presetHeadless")}
+                </Button>
               </>
+            ) : (
+              <Button
+                size="sm"
+                variant="default"
+                onClick={() =>
+                  onPermissionsChange(["http.outbound", "kv.rw", "env.read", "notify.send"])
+                }
+              >
+                {t("scripts.editor.presetHeadlessApply")}
+              </Button>
             )}
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() =>
-                onPermissionsChange(["http.outbound", "kv.rw", "env.read", "notify.send"])
-              }
-            >
-              {t("scripts.editor.presetHeadless")}
-            </Button>
           </div>
         </div>
         <div className="pl-grid pl-grid-2" style={{ gap: 8 }}>
-          {permissionOptions.map((perm) => {
-            const checked = permissions.includes(perm.id);
-            const isDeviceOnlyPerm = headlessContext && DEVICE_ONLY_PERMISSIONS.has(perm.id);
-            const disabledInHeadless = Boolean(isHeadlessMode) && isDeviceOnlyPerm && !checked;
-            return (
-              <label
-                key={perm.id}
-                style={{
-                  display: "flex",
-                  alignItems: "flex-start",
-                  gap: 8,
-                  padding: "8px 10px",
-                  borderRadius: 8,
-                  border: checked
-                    ? "1px solid var(--accent-primary)"
-                    : "1px solid var(--border-subtle)",
-                  background: checked ? "var(--accent-soft)" : "var(--bg-elevated)",
-                  opacity: isDeviceOnlyPerm && !checked ? 0.58 : 1,
-                  cursor: disabledInHeadless ? "not-allowed" : "pointer",
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  disabled={disabledInHeadless}
-                  style={{ marginTop: 3 }}
-                  onChange={(e) =>
-                    onPermissionsChange(
-                      e.target.checked
-                        ? [...new Set([...permissions, perm.id])]
-                        : permissions.filter((p) => p !== perm.id),
-                    )
-                  }
-                />
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
-                    <strong style={{ fontSize: 12.5 }}>{perm.label}</strong>
-                    <Badge tone={perm.riskTone}>{perm.riskLabel}</Badge>
-                    {isDeviceOnlyPerm && (
-                      <Badge tone="neutral">{t("scripts.editor.permDeviceOnly")}</Badge>
-                    )}
-                  </div>
-                  <div className="muted mono" style={{ fontSize: 11 }}>
-                    {perm.id}
-                  </div>
-                  <div className="muted" style={{ fontSize: 11.5, marginTop: 2 }}>
-                    {perm.desc}
-                  </div>
-                </div>
-              </label>
-            );
-          })}
+          {primaryPermissions.map((perm) => renderPermissionCard(perm))}
         </div>
+        {collapsedDevicePermissions.length > 0 && (
+          <div style={{ marginTop: 8 }}>
+            <CollapsibleSection
+              title={t("scripts.editor.permDeviceOnlyGroupTitle", {
+                count: collapsedDevicePermissions.length,
+              })}
+              subtitle={t("scripts.editor.permDeviceOnlyGroupSubtitle")}
+              defaultOpen={false}
+            >
+              <div className="pl-grid pl-grid-2" style={{ gap: 8 }}>
+                {collapsedDevicePermissions.map((perm) => renderPermissionCard(perm))}
+              </div>
+            </CollapsibleSection>
+          </div>
+        )}
       </div>
     </div>
   );

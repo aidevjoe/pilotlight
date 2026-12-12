@@ -161,7 +161,7 @@ export function makeDefaultDraft(
     overlap: "skip",
     catchup: true,
     catchupWindowSeconds: 1800,
-    taskTimeoutSeconds: 1800,
+    taskTimeoutSeconds: targetKind === "headless" ? 300 : 1800,
     retryLimit: 1,
     retryDelaySeconds: 30,
     steps:

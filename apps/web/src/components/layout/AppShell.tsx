@@ -13,7 +13,7 @@ import {
   Smartphone,
   Sun,
 } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "../../lib/auth-context.js";
 import { type StaticMessageKey, useI18n } from "../../lib/i18n/index.js";
 import { type NavTab, useAppStore } from "../../lib/store.js";
@@ -148,7 +148,7 @@ const QUICK_JUMP_ITEMS: QuickJumpItem[] = [
   {
     id: "settings.recognition",
     labelKey: "quickJump.settingsRecognition",
-    hint: "ocr / onnx / vision",
+    hint: "ocr / template / vision",
     tab: "settings",
     subTab: "recognition",
   },
@@ -206,6 +206,19 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [cmdOpen, setCmdOpen] = useState(false);
   const [isStandalone, setIsStandalone] = useState(false);
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
+  const [sseBannerVisible, setSseBannerVisible] = useState(false);
+  const sseEverConnectedRef = useRef(false);
+
+  useEffect(() => {
+    if (sseConnected) {
+      sseEverConnectedRef.current = true;
+      setSseBannerVisible(false);
+      return;
+    }
+    const delayMs = sseEverConnectedRef.current ? 600 : 2500;
+    const timer = window.setTimeout(() => setSseBannerVisible(true), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [sseConnected]);
 
   useEffect(() => {
     const standaloneNav = (window.navigator as Navigator & { standalone?: boolean }).standalone;
@@ -265,7 +278,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="pl-shell">
       <aside className="pl-sidebar" aria-label={t("nav.mainAria")}>
-        <div className="pl-between" style={{ padding: "4px 8px" }}>
+        <div style={{ padding: "4px 8px" }}>
           <div className="pl-brand-inline">
             <img src="/logo.svg" alt="Pilotlight Logo" />
             <div>
@@ -286,14 +299,6 @@ export function AppShell({ children }: { children: ReactNode }) {
               </div>
             </div>
           </div>
-          <span
-            className="pl-row muted"
-            style={{ fontSize: 11.5, gap: 5 }}
-            title={sseConnected ? t("nav.sseConnectedTitle") : t("nav.sseReconnectingTitle")}
-          >
-            <span className="pl-status-dot" data-state={sseConnected ? "online" : "offline"} />
-            {sseConnected ? t("nav.sseConnected") : t("nav.sseReconnecting")}
-          </span>
         </div>
 
         <nav className="pl-nav-list">
@@ -394,6 +399,19 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="pl-topbar-actions">
+            {sseBannerVisible && (
+              <output
+                className="pl-badge"
+                data-tone="warn"
+                aria-live="polite"
+                title={t("nav.sseReconnectingTitle")}
+                style={{ fontSize: 11.5 }}
+              >
+                <span className="pl-badge-dot" data-pulse="true" />
+                <span>{t("nav.sseReconnecting")}</span>
+              </output>
+            )}
+
             <button
               type="button"
               className="pl-topbar-search pl-desktop-only"

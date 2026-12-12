@@ -25,6 +25,8 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.section.runtime.title": "Runtime & Data",
   "settings.section.runtime.subtitle":
     "Configure history retention, stale-screen watchdog, and script gateway quotas",
+  "settings.section.runtime.subtitleHeadless":
+    "Configure history retention, headless concurrency, and script gateway quotas",
   "settings.section.security.label": "Security",
   "settings.section.security.title": "Security",
   "settings.section.security.subtitle":
@@ -73,13 +75,15 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.general.autoMonitorTitle": "Auto-open Live Monitor",
   "settings.general.autoMonitorDesc":
     "Immediately open the live log and screen monitor dock when a run starts",
+  "settings.general.autoMonitorDescHeadless":
+    "Immediately open the live steps and logs monitor dock when a run starts",
   "settings.general.scriptOverlayTitle": "Script Gesture Overlay",
   "settings.general.scriptOverlayDesc":
     "Overlay tap ripples, swipe trails, and key hints on the cast screen during script runs to distinguish from manual input",
   "settings.general.patrolCardTitle": "Background Scheduling",
   "settings.general.patrolTitle": "Cooldown Auto-Patrol",
   "settings.general.patrolDesc":
-    "Automatically wake devices and re-run cooldown scripts at their next scheduled time",
+    "Automatically re-run cooldown scripts at their next scheduled time without manual intervention",
 
   // Casting
   "settings.casting.androidCard": "Android Casting & Screen Control (Scrcpy)",
@@ -213,7 +217,7 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.runtime.headlessMaxConcurrency": "Max Concurrency (1-64)",
   "settings.runtime.gatewayCard": "Script Gateway Quotas",
   "settings.runtime.gatewayDesc":
-    "Limits device call rate, per-request HTTP timeout ceiling, and persisted log count per run. Once the log limit is reached, a truncation note is stored while live logs continue streaming.",
+    "Limits capability call rate, per-request HTTP timeout ceiling, and persisted log count per run. Once the log limit is reached, a truncation note is stored while live logs continue streaming.",
   "settings.runtime.maxCallsPerSec": "Max Calls / Second",
   "settings.runtime.maxCallsTotal": "Max Total Calls / Run",
   "settings.runtime.maxLogEntries": "Max Persisted Logs / Run",
@@ -279,16 +283,16 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.webhook.cardTitle": "External Webhooks",
   "settings.webhook.newBtn": "New Webhook",
   "settings.webhook.descBefore":
-    "Trigger scripts or schedule queues remotely from iOS Shortcuts, Home Assistant, n8n, or Cron via POST/GET. Pass",
+    "Trigger scripts or schedules remotely from iOS Shortcuts, Home Assistant, n8n, or Cron via POST/GET. Pass",
   "settings.webhook.descAnd": "and",
   "settings.webhook.descAfter": "(sync wait up to 60s) in JSON body or query params.",
   "settings.webhook.name": "Name",
   "settings.webhook.namePlaceholder": "e.g., Shortcuts Daily Check-in",
   "settings.webhook.targetType": "Trigger Type",
   "settings.webhook.typeScript": "Run specific script",
-  "settings.webhook.typeSchedule": "Trigger schedule queue",
+  "settings.webhook.typeSchedule": "Trigger schedule",
   "settings.webhook.targetScript": "Target Script",
-  "settings.webhook.targetSchedule": "Target Schedule Queue",
+  "settings.webhook.targetSchedule": "Target Schedule",
   "settings.webhook.noTargets": "No targets available",
   "settings.webhook.runTargetType": "Execution Target",
   "settings.webhook.runTargetDevice": "Device",
@@ -296,7 +300,7 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.webhook.noDevices": "No registered devices",
   "settings.webhook.empty": "No webhook triggers created yet",
   "settings.webhook.badgeScript": "Script",
-  "settings.webhook.badgeSchedule": "Queue",
+  "settings.webhook.badgeSchedule": "Schedule",
   "settings.webhook.toggleAria": "Toggle webhook {name}",
   "settings.webhook.rotateTitle": "Rotate trigger secret (old URL becomes invalid immediately)",
   "settings.webhook.rotateAria": "Rotate secret for {name}",
@@ -307,7 +311,7 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.webhook.lastTriggered": "Last triggered {time}",
   "settings.webhook.neverTriggered": "Never triggered",
   "settings.webhook.loadFailed": "Failed to load webhooks",
-  "settings.webhook.requiredWarn": "Please enter a name and select a target and device",
+  "settings.webhook.requiredWarn": "Please enter a name and complete the trigger target settings",
   "settings.webhook.created": "Webhook trigger created",
   "settings.webhook.createFailed": "Failed to create webhook",
   "settings.webhook.copied": "Copied {label}",

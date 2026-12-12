@@ -69,7 +69,7 @@ export function DeviceStageColumn({
   onScriptCreated,
 }: DeviceStageColumnProps) {
   const { t } = useI18n();
-  const { refreshDevices, pushToast } = useAppStore();
+  const { refreshDevices, pushToast, activeRuns } = useAppStore();
 
   const [diagOpen, setDiagOpen] = useState(false);
   const [diagBusy, setDiagBusy] = useState<"health" | "ocrTest" | "ensureOcr" | "updateOcr" | null>(
@@ -484,15 +484,34 @@ export function DeviceStageColumn({
               .filter((d) => d.deviceId !== selectedDev.deviceId)
               .map((d) => {
                 const checked = syncTargetIds.includes(d.deviceId);
+                const isOffline = d.connectionStatus === "error" || !d.enabled;
+                const isBusy =
+                  Boolean(d.lease) ||
+                  activeRuns.some((r) => r.targetKind === "device" && r.targetId === d.deviceId);
+                const disabledAdd = !checked && (isOffline || isBusy);
+                const chipTitle = isOffline
+                  ? t("devices.stage.syncOfflineHint")
+                  : isBusy
+                    ? t("devices.stage.syncBusyHint")
+                    : undefined;
                 return (
                   <button
                     key={d.deviceId}
                     type="button"
                     className="pl-filter-chip"
                     data-active={checked ? "true" : undefined}
+                    disabled={disabledAdd}
+                    title={chipTitle}
                     onClick={() => onToggleSyncTarget(d.deviceId)}
                   >
-                    {d.name}
+                    {(isOffline || isBusy) && (
+                      <span
+                        className="pl-sync-chip-dot"
+                        data-status={isOffline ? "offline" : "busy"}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span>{d.name}</span>
                   </button>
                 );
               })}

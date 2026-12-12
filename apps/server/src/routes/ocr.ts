@@ -121,7 +121,11 @@ export async function routeOcrRequests(
     }
     const dm = ctx.deviceModule;
     if (!dm) {
-      throw new ValidationError("Device module is disabled in headless mode");
+      sendJson(res, 501, {
+        error: "DEVICE_MODULE_DISABLED",
+        message: "Device module is disabled in headless mode",
+      });
+      return true;
     }
     const slot = dm.gateway.getSlot(deviceId);
     if (!slot) {

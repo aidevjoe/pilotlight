@@ -4,7 +4,7 @@ export const scriptsZhCN = {
   "scripts.editor.defaultTemplateLog": "设备探测完成",
   "scripts.editor.defaultHeadlessTemplateLog": "Headless 任务执行完成",
   "scripts.editor.modeSwitchAria": "新建脚本运行模式",
-  "scripts.editor.modeDevice": "Device",
+  "scripts.editor.modeDevice": "设备",
   "scripts.editor.modeHeadless": "Headless",
 
   // ScriptEditorModal
@@ -115,7 +115,7 @@ export const scriptsZhCN = {
   "scripts.editor.fieldTimeout": "超时时间 (ms)",
   "scripts.editor.fieldTriggerMode": "执行模式",
   "scripts.editor.triggerManual": "仅手动执行",
-  "scripts.editor.triggerQueue": "每日定时队列",
+  "scripts.editor.triggerQueue": "定时计划队列",
   "scripts.editor.triggerCooldown": "自动冷却巡检",
   "scripts.editor.triggerHybrid": "队列 + 自动冷却",
   "scripts.editor.fieldAuthor": "作者标识",
@@ -124,6 +124,8 @@ export const scriptsZhCN = {
   "scripts.editor.fieldRepository": "源码 / 项目链接（可选）",
   "scripts.editor.fieldTargetApp": "所属 App（可选分组名）",
   "scripts.editor.placeholderTargetApp": "例如: 示例应用",
+  "scripts.editor.fieldTargetAppHeadless": "所属服务 / 分组（可选）",
+  "scripts.editor.placeholderTargetAppHeadless": "例如: 每日签到 / 接口巡检",
   "scripts.editor.fieldAndroidPkg": "Android 包名（可选）",
   "scripts.editor.placeholderAndroidPkg": "例如: com.example.app",
   "scripts.editor.fieldIosBundleId": "iOS Bundle ID（可选）",
@@ -131,13 +133,20 @@ export const scriptsZhCN = {
   "scripts.editor.fieldDescription": "脚本描述（可选）",
   "scripts.editor.placeholderDescription": "简述脚本用途与注意事项",
   "scripts.editor.fieldPlatforms": "支持运行平台（全不选 = 不限平台）",
+  "scripts.editor.fieldPlatformsHeadless": "运行平台",
+  "scripts.editor.platformsHeadlessLockedHint":
+    "当前处于 Headless 模式，脚本默认运行于 Headless 平台。",
   "scripts.editor.platformsHeadlessHint":
     "当前为 Headless 模式，仅支持运行包含「Headless」平台的脚本。",
   "scripts.editor.fieldPermissions": "权限白名单（已选 {count} 项）",
   "scripts.editor.presetReadonly": "最小只读",
   "scripts.editor.presetStandard": "常规自动化",
-  "scripts.editor.presetHeadless": "Headless 协议",
-  "scripts.editor.permDeviceOnly": "仅 Device",
+  "scripts.editor.presetHeadless": "Headless 推荐",
+  "scripts.editor.presetHeadlessApply": "套用推荐权限",
+  "scripts.editor.permDeviceOnly": "仅设备",
+  "scripts.editor.permDeviceOnlyGroupTitle": "仅设备可用权限 ({count})",
+  "scripts.editor.permDeviceOnlyGroupSubtitle":
+    "当前脚本仅面向 Headless 运行，无需勾选设备专属权限",
 
   // ScriptEditorModal — Params tab & Footer & Discard dialog
   "scripts.editor.paramsAria": "运行参数 Schema 编辑器",
@@ -196,6 +205,8 @@ export const scriptsZhCN = {
   // ScriptsPage — Header, Filters & Empty
   "scripts.page.titleInstalled": "自动化脚本库",
   "scripts.page.subtitleInstalled": "按应用管理自动化任务，支持单步运行、批量编排与定时保存",
+  "scripts.page.subtitleInstalledHeadless":
+    "按分组管理自动化脚本，支持单次运行、批量编排与定时计划",
   "scripts.page.titleDev": "脚本开发与模板工具",
   "scripts.page.subtitleDev": "安装官方示例模板、在线调试脚本并查阅 SDK 接口文档",
   "scripts.page.checkUpdates": "检查更新",
@@ -241,7 +252,7 @@ export const scriptsZhCN = {
   "scripts.card.autoPatrolHeadless": "自动巡检：Headless",
   "scripts.card.autoPatrolHeadlessTitle":
     "纯 Headless 冷却脚本无需绑定设备，首次触发或进入冷却后将由后台自动巡检",
-  "scripts.card.queuedMulti": "排队 {count} 台",
+  "scripts.card.queuedMulti": "排队 ({count})",
   "scripts.card.queuedPos": "队列 #{pos}",
   "scripts.card.disabled": "已停用",
   "scripts.card.fullModeOnlyBadge": "仅完整模式",
@@ -303,7 +314,7 @@ export const scriptsZhCN = {
   "scripts.detail.scriptId": "脚本 ID",
   "scripts.detail.versionAndAuthor": "版本与作者",
   "scripts.detail.viewSource": "查看源码",
-  "scripts.detail.permissions": "所需设备权限",
+  "scripts.detail.permissions": "所需权限",
   "scripts.detail.patrolDevices": "后台自动巡检设备",
   "scripts.detail.patrolHint":
     "仅对勾选的设备自动触发后台冷却巡检；全部不选时不会后台自动执行（仅支持手动运行）。",
@@ -397,9 +408,9 @@ export const scriptsZhCN = {
   "scripts.toast.noPatrolScript": "没有可执行巡检脚本",
   "scripts.toast.patrolQueuedOne": "冷却任务巡检已加入队列",
   "scripts.toast.patrolStartedOne": "已启动冷却任务巡检",
-  "scripts.toast.patrolStartedMulti": "已在 {count} 台设备启动冷却任务巡检",
-  "scripts.toast.patrolQueuedMulti": "已在 {count} 台设备加入冷却巡检队列",
-  "scripts.toast.patrolMixedMulti": "冷却巡检：{started} 台已启动，{queued} 台已加入队列",
+  "scripts.toast.patrolStartedMulti": "已在 {count} 个目标启动冷却任务巡检",
+  "scripts.toast.patrolQueuedMulti": "已在 {count} 个目标加入冷却巡检队列",
+  "scripts.toast.patrolMixedMulti": "冷却巡检：{started} 个目标已启动，{queued} 个目标已加入队列",
   "scripts.toast.patrolFailed": "触发巡检失败",
   "scripts.toast.zipUpgraded": "ZIP 升级成功：v{prev} → v{next}",
   "scripts.toast.zipUpgradedDetail": "已覆盖同 ID 脚本并保留开关状态",
@@ -435,7 +446,7 @@ export const scriptsZhCN = {
   "scripts.docs.sandboxTitle": "沙箱执行机制说明：",
   "scripts.docs.sandboxBody1": "所有脚本运行在独立的 Node.js 24",
   "scripts.docs.sandboxBody2":
-    "L2 子进程沙箱中（仅允许读自身解压目录，禁止直接写磁盘、启子进程或直连外网）。与设备交互必须通过",
+    "L2 子进程沙箱中（仅允许读自身解压目录，禁止直接写磁盘、启子进程或直连外网）。所有外部与设备交互均通过",
   "scripts.docs.sandboxBody3": "能力网关完成；每个敏感操作都需在",
   "scripts.docs.sandboxBody4": "的",
   "scripts.docs.sandboxBody5": "中声明，未声明的调用会抛出",
@@ -455,11 +466,11 @@ export const scriptsZhCN = {
   "scripts.docs.copyBtn": "复制",
   "scripts.docs.cooldownCardTitle": "动态冷却巡检返回协议（ScriptRunOutcome）",
   "scripts.docs.cooldownIntro1":
-    "不同于固定每天几点触发的「定时队列」，巡检类任务需要按照活动界面上的倒计时动态决定下次什么时候再来（例如“15分钟后再领”“今日已领完明天再来”）。任意脚本或子任务只需在",
+    "不同于按规则触发的「定时计划」，巡检类任务需要按照业务或界面倒计时动态决定下次什么时候再来（例如“15分钟后再领”“今日已领完明天再来”）。任意脚本或子任务只需在",
   "scripts.docs.cooldownIntro2": "结束时返回",
   "scripts.docs.cooldownIntro3": "或",
   "scripts.docs.cooldownIntro4":
-    "，系统就会自动写入「定时调度 → 动态冷却循环」并由后台守护到点自动复跑：",
+    "，系统就会自动写入「定时计划 → 自动冷却与周期复跑任务」并由后台守护到点自动复跑：",
   "scripts.docs.colField": "字段",
   "scripts.docs.cooldownStatusDesc":
     "执行结论。claimed 表示本轮成功领取，waiting 表示进入冷却，blocked 表示受阻（累计失败计数）。",
@@ -467,7 +478,7 @@ export const scriptsZhCN = {
     "多少秒后再次自动巡检（平台自动换算为 nextRunAt = now + sec * 1000）。",
   "scripts.docs.cooldownAtDesc": "精确毫秒级 Unix 时间戳；与 nextRunAfterSec 二选一。",
   "scripts.docs.cooldownReasonDesc":
-    "人类可读的判定理由，直接展示在「定时调度」与「历史日志」界面中。",
+    "人类可读的判定理由，直接展示在「定时计划」与「运行记录」界面中。",
   "scripts.docs.multiEntryCardTitle":
     "多任务套件打包指南（1 个 ZIP 暴露多个 entries[] + 按 App 分组）",
   "scripts.docs.multiEntryIntro1":
@@ -475,20 +486,20 @@ export const scriptsZhCN = {
   "scripts.docs.multiEntryIntroStrong": "多入口 ZIP 套件",
   "scripts.docs.multiEntryIntro2": "：所有共用逻辑只需打包 1 份，在",
   "scripts.docs.multiEntryIntro3": "里声明",
-  "scripts.docs.multiEntryIntro4": "（用于「已安装脚本」与「任务与巡检」按应用归组）以及",
+  "scripts.docs.multiEntryIntro4": "（用于「我的脚本」与「定时计划」按分组归类）以及",
   "scripts.docs.multiEntryIntro5": "（每个子任务独立开关、独立运行、独立进入队列或冷却巡检）。",
   "scripts.docs.manifestNotesTitle": "清单新增字段说明（平台约束、子任务筛选与覆盖更新）",
   "scripts.docs.manifestNotePlatforms":
-    "：声明脚本支持的设备平台。顶层声明后所有子入口默认继承，子入口亦可单独覆盖；任务派发与后端执行前都会校验设备平台，避免误跑到不兼容设备上。",
+    "：声明脚本支持的运行平台（android / ios / headless）。顶层声明后所有子入口默认继承，子入口亦可单独覆盖；任务派发与后端执行前都会校验目标平台兼容性。",
   "scripts.docs.manifestNoteTaskKinds":
-    "：由脚本自行声明支持的细粒度子任务筛选标签，替代平台硬编码；「定时调度」会根据当前窗口选中的步骤动态聚合这些筛选按钮。",
+    "：由脚本自行声明支持的细粒度子任务筛选标签，替代平台硬编码；「定时计划」会根据当前计划选中的步骤动态聚合这些筛选按钮。",
   "scripts.docs.manifestNoteUpgradeStrong": "覆盖升级与版本回滚：",
   "scripts.docs.manifestNoteUpgrade1": "同",
   "scripts.docs.manifestNoteUpgrade2":
     "的 ZIP 或市场包再次安装会直接覆盖当前激活版本，自动保留主脚本与各子入口的启用开关状态，不会产生重复任务，并可在「版本历史」中一键回滚。",
   "scripts.docs.importGuideTitle": "如何外部导入脚本包？",
   "scripts.docs.importZipStrong": "本地 ZIP 直传：",
-  "scripts.docs.importZip1": "在「脚本中心 → 我的脚本 → 上传 ZIP 包」选择打包好的",
+  "scripts.docs.importZip1": "在「脚本中心 → 我的脚本 → 上传 ZIP」选择打包好的",
   "scripts.docs.importZip2": "（根目录必须直接包含",
   "scripts.docs.importZip3": "和入口文件），服务端自动校验并交由 esbuild 打包。",
   "scripts.docs.importMarketStrong": "市场源订阅（权限审计与 SHA-256 校验）：",

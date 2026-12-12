@@ -2,7 +2,7 @@ import type { ExecutionTargetRef, TargetKind } from "./target.js";
 
 export type JitterMode = "off" | "window" | "offset";
 export type JitterGranularity = "second" | "minute";
-export type OverlapPolicy = "skip" | "queue" | "concurrent";
+export type OverlapPolicy = "skip" | "queue";
 export type TriggerStatus = "fired" | "skipped" | "busy" | "error";
 export type FinalRunStatus = "success" | "failed" | "skipped" | "error" | "queued";
 export type ScheduleType = "window" | "interval" | "cron";

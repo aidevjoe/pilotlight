@@ -6,6 +6,7 @@ export interface SwiptViewerHandle {
   tap: (x: number, y: number) => Promise<void>;
   swipe: (x1: number, y1: number, x2: number, y2: number, duration?: number) => Promise<void>;
   back: () => Promise<void>;
+  home: () => Promise<void>;
   inputText: (text: string) => Promise<void>;
 }
 
@@ -68,6 +69,9 @@ export function startSwiptViewer(
       async back() {
         await send({ kind: "back" });
       },
+      async home() {
+        await send({ kind: "home" });
+      },
       async inputText(text: string) {
         await send({ kind: "text", text });
       },
@@ -126,6 +130,9 @@ export function startSwiptViewer(
     },
     async back() {
       await send({ kind: "back" });
+    },
+    async home() {
+      await send({ kind: "home" });
     },
     async inputText(text: string) {
       await send({ kind: "text", text });

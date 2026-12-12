@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { compareSemver } from "@pilot/contracts";
 import type { ScriptManifest, ScriptPermission } from "@pilot/script-sdk";
 import * as esbuild from "esbuild";
 import { parseManifest } from "./manifest.js";
@@ -538,7 +539,7 @@ export class ScriptInstaller {
         versions.push(this.normalizeRecord(record, versionDir));
       }
     }
-    versions.sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true }));
+    versions.sort((a, b) => compareSemver(a.version, b.version));
     return versions;
   }
 

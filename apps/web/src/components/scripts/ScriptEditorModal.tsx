@@ -1,3 +1,4 @@
+import { DEFAULT_HEADLESS_POOL_ID } from "@pilot/contracts";
 import { PanelLeftClose, PanelLeftOpen, Play, Search, Terminal, WrapText, Zap } from "lucide-react";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type ScriptPlatformItem, type ScriptTriggerModeItem, api } from "../../lib/api/client.js";
@@ -21,7 +22,6 @@ import {
   EXAMPLE_PARAMS_SCHEMA,
   type EditorTab,
   type EvalResultState,
-  HEADLESS_DEBUG_TARGET,
   type PermissionOptionItem,
   type ScriptEditorAsset,
   type ScriptEditorFile,
@@ -219,7 +219,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
     if (isHeadlessMode) return canHeadlessEval;
     if (isHeadlessOnly) return true;
     if (splitDebug) return false;
-    if (debugDeviceId === HEADLESS_DEBUG_TARGET) return true;
+    if (debugDeviceId === DEFAULT_HEADLESS_POOL_ID) return true;
     if (!debugDevice && canHeadlessEval) return true;
     return false;
   }, [isHeadlessMode, isHeadlessOnly, splitDebug, debugDeviceId, debugDevice, canHeadlessEval]);
@@ -656,7 +656,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                                   className="pl-select pl-editor-device-select"
                                   value={
                                     useHeadlessEval
-                                      ? HEADLESS_DEBUG_TARGET
+                                      ? DEFAULT_HEADLESS_POOL_ID
                                       : (debugDevice?.deviceId ?? "")
                                   }
                                   onChange={(e) => setDebugDeviceId(e.target.value)}
@@ -664,7 +664,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                                   title={t("scripts.editor.debugDevice")}
                                 >
                                   {canHeadlessEval && (
-                                    <option value={HEADLESS_DEBUG_TARGET}>
+                                    <option value={DEFAULT_HEADLESS_POOL_ID}>
                                       {t("schedules.headlessBadge")}
                                     </option>
                                   )}

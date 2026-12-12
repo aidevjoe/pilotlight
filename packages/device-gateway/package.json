@@ -16,7 +16,8 @@
     "@pilot/u2-client": "0.3.0",
     "@xmldom/xmldom": "^0.9.6",
     "@yume-chan/adb": "^2.6.0",
-    "@yume-chan/adb-server-node-tcp": "^2.5.0"
+    "@yume-chan/adb-server-node-tcp": "^2.5.0",
+    "@yume-chan/stream-extra": "^2.6.1"
   },
   "files": ["dist"],
   "license": "Apache-2.0",

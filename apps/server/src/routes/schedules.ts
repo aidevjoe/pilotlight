@@ -100,7 +100,7 @@ export async function routeScheduleRequests(
 
   if (method === "GET" && pathname === "/api/schedules/preview") {
     const schedules = ctx.scheduleRepo.listSchedules();
-    const devices = ctx.deviceRepo.list();
+    const devices = ctx.deviceRepo.list().filter((d) => d.enabled);
     const deviceIds = devices.map((d) => d.deviceId);
     const nowMs = Date.now();
     const items = schedules.map((schedule) => {
@@ -312,10 +312,10 @@ export async function routeScheduleRequests(
     const rawOverlap = assertOptionalStringField(raw.overlap, "overlap", 16);
     const overlap =
       rawOverlap !== undefined
-        ? rawOverlap === "skip" || rawOverlap === "queue" || rawOverlap === "concurrent"
+        ? rawOverlap === "skip" || rawOverlap === "queue"
           ? rawOverlap
           : (() => {
-              throw new ValidationError('Field overlap must be "skip", "queue", or "concurrent"');
+              throw new ValidationError('Field overlap must be "skip" or "queue"');
             })()
         : (prev?.overlap ?? "skip");
     const parseNonNegInt = (

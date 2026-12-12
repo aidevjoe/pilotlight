@@ -391,7 +391,7 @@ export async function routeRunRequests(
     const header = `# Showing ${items.length} line(s) (runId=${runId ?? "all"}), max seq=${maxSeq}${sinceSeq > 0 ? `, sinceSeq=${sinceSeq}` : ""}`;
     const lines = [header];
     for (const evt of items) {
-      const timeText = new Date(evt.ts).toLocaleTimeString("zh-CN", { hour12: false });
+      const timeText = new Date(evt.ts).toISOString();
       lines.push(
         `${String(evt.seq ?? 0).padStart(6, " ")} ${timeText} ${evt.level.padEnd(9, " ")} ${evt.line}`,
       );

@@ -157,6 +157,19 @@ describe("@pilot/server P3 realtime (Policy, WS Scrcpy, SSE)", () => {
     });
     instances.push(inst);
 
+    // 先注册 Android 设备，满足 Scrcpy 策略仅允许已启用 Android 设备建连的门禁
+    const baseUrl = `http://${inst.address.host}:${inst.address.port}`;
+    await fetch(`${baseUrl}/api/devices`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        deviceId: "dev-ws-1",
+        name: "WS 测试机",
+        platform: "android",
+        transportAddr: "127.0.0.1:5555",
+      }),
+    });
+
     const wsUrl = `ws://${inst.address.host}:${inst.address.port}/ws/scrcpy/dev-ws-1`;
     const ws = new WebSocket(wsUrl);
     const textMessages: Array<Record<string, unknown>> = [];
@@ -230,19 +243,7 @@ describe("@pilot/server P3 realtime (Policy, WS Scrcpy, SSE)", () => {
     expect(textMessages.some((m) => m.type === "clipboard" && m.text === "手机剪贴板")).toBe(true);
     expect(textMessages.some((m) => m.type === "clipboard_sent" && m.sequence === "7")).toBe(true);
 
-    // 注册设备后验证 HTTP 物理屏控制接口与配置热更新重连
-    const baseUrl = `http://${inst.address.host}:${inst.address.port}`;
-    await fetch(`${baseUrl}/api/devices`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        deviceId: "dev-ws-1",
-        name: "WS 测试机",
-        platform: "android",
-        transportAddr: "127.0.0.1:5555",
-      }),
-    });
-
+    // 验证 HTTP 物理屏控制接口与配置热更新重连
     const screenOnRes = await fetch(`${baseUrl}/api/devices/dev-ws-1/scrcpy/screen`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
