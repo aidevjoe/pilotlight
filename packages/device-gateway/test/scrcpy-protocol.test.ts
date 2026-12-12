@@ -1,4 +1,8 @@
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
+import os from "node:os";
+import path from "node:path";
 import type { VideoPacket } from "@pilot/contracts";
 import { describe, expect, it } from "vitest";
 import {
@@ -419,6 +423,257 @@ describe("@pilot/device-gateway Scrcpy 5.0 protocol", () => {
         s.destroy();
       }
       await new Promise<void>((resolve) => tcpServer.close(() => resolve()));
+    }
+  });
+
+  it("re-probes device and re-pushes scrcpy-server after cleanup removes remote jar", async () => {
+    const tmpDir = mkdtempSync(path.join(os.tmpdir(), "scrcpy-reprobe-"));
+    const localJar = path.join(tmpDir, "scrcpy-server");
+    const payload = Buffer.from("fake-scrcpy-server-binary");
+    writeFileSync(localJar, payload);
+    const localMd5 = createHash("md5").update(payload).digest("hex");
+
+    let remoteExists = true;
+    let pushCalls = 0;
+    let probeCalls = 0;
+    let forwardPort = 0;
+    let forwardPortRedirect = 0;
+    const serverSockets: net.Socket[] = [];
+    let connCount = 0;
+
+    let resolveExited: ((code: number | null) => void) | undefined;
+    const tcpServer = net.createServer((sock) => {
+      serverSockets.push(sock);
+      connCount += 1;
+      if (connCount % 2 === 1) {
+        const dummy = Buffer.from([0x00]);
+        const deviceMeta = Buffer.alloc(SCRCPY_DEVICE_META_LEN, 0);
+        const sessionMeta = Buffer.allocUnsafe(12);
+        sessionMeta.writeInt32BE(-0x80000000, 0);
+        sessionMeta.writeUInt32BE(960, 4);
+        sessionMeta.writeUInt32BE(2133, 8);
+        sock.write(Buffer.concat([dummy, deviceMeta, encodeCodecId(CODEC_H264), sessionMeta]));
+        sock.once("close", () => {
+          setTimeout(() => resolveExited?.(0), 10);
+        });
+      }
+    });
+
+    await new Promise<void>((resolve) => tcpServer.listen(0, "127.0.0.1", resolve));
+    const addr = tcpServer.address();
+    forwardPort = typeof addr === "object" && addr ? addr.port : 0;
+
+    const origCreateConnection = net.createConnection;
+    (net as { createConnection: typeof net.createConnection }).createConnection = ((
+      options: net.NetConnectOpts | string,
+      ...rest: unknown[]
+    ) => {
+      if (
+        typeof options === "object" &&
+        "port" in options &&
+        options.port === forwardPortRedirect
+      ) {
+        return origCreateConnection({ ...options, port: forwardPort }, ...(rest as []));
+      }
+      return origCreateConnection(options as net.NetConnectOpts, ...(rest as []));
+    }) as typeof net.createConnection;
+
+    const mockExecutor: AdbExecutor = {
+      run: async (args) => {
+        if (args.includes("forward") && args.some((a) => a.startsWith("tcp:"))) {
+          const tcpArg = args.find((a) => a.startsWith("tcp:"));
+          forwardPortRedirect = Number(tcpArg?.slice(4) ?? 0);
+        } else if (args.includes("shell") && args.some((a) => a.includes("SIZE:"))) {
+          probeCalls += 1;
+          return {
+            exitCode: 0,
+            stdout: remoteExists ? `SIZE:${payload.byteLength}\nMD5:${localMd5}\n` : "SIZE:-1\n",
+            stderr: "",
+            combined: "",
+          };
+        } else if (args.includes("push")) {
+          pushCalls += 1;
+          remoteExists = true;
+        }
+        return { exitCode: 0, stdout: "", stderr: "", combined: "" };
+      },
+      spawn: () => ({
+        stdout: (async function* () {})(),
+        exited: new Promise<number | null>((resolve) => {
+          resolveExited = resolve;
+        }),
+        kill: async () => {
+          resolveExited?.(0);
+        },
+      }),
+    };
+
+    const client1 = new ScrcpyClient(
+      {
+        deviceId: "android:test-reprobe",
+        transportAddr: "127.0.0.1:5555",
+        serverPath: localJar,
+        connectTimeoutMs: 2_000,
+      },
+      {},
+      mockExecutor,
+    );
+    const client2 = new ScrcpyClient(
+      {
+        deviceId: "android:test-reprobe",
+        transportAddr: "127.0.0.1:5555",
+        serverPath: localJar,
+        connectTimeoutMs: 2_000,
+      },
+      {},
+      mockExecutor,
+    );
+
+    try {
+      await client1.start();
+      expect(probeCalls).toBe(1);
+      expect(pushCalls).toBe(0);
+      await client1.stop();
+
+      // 模拟上一会话 cleanup=true 删除了设备端 scrcpy-server.jar
+      remoteExists = false;
+
+      await client2.start();
+      expect(probeCalls).toBe(2);
+      expect(pushCalls).toBe(1);
+    } finally {
+      (net as { createConnection: typeof net.createConnection }).createConnection =
+        origCreateConnection;
+      await client1.stop();
+      await client2.stop();
+      for (const s of serverSockets) {
+        s.destroy();
+      }
+      await new Promise<void>((resolve) => tcpServer.close(() => resolve()));
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("recovers from immediate exit code 134 by pushing scrcpy-server and retrying once", async () => {
+    const tmpDir = mkdtempSync(path.join(os.tmpdir(), "scrcpy-retry134-"));
+    const localJar = path.join(tmpDir, "scrcpy-server");
+    const payload = Buffer.from("fake-scrcpy-server-binary-v2");
+    writeFileSync(localJar, payload);
+    const localMd5 = createHash("md5").update(payload).digest("hex");
+
+    let pushCalls = 0;
+    let spawnCalls = 0;
+    let forwardPort = 0;
+    let forwardPortRedirect = 0;
+    const serverSockets: net.Socket[] = [];
+
+    let resolveSecondExited: ((code: number | null) => void) | undefined;
+    const tcpServer = net.createServer((sock) => {
+      serverSockets.push(sock);
+      if (spawnCalls === 1) {
+        // 首次启动时设备端进程已因 134 崩溃，关闭连接以触发 acceptVideo 检查 procExitedCode
+        sock.destroy();
+        return;
+      }
+      if (serverSockets.filter((s) => !s.destroyed).length === 1) {
+        const dummy = Buffer.from([0x00]);
+        const deviceMeta = Buffer.alloc(SCRCPY_DEVICE_META_LEN, 0);
+        const sessionMeta = Buffer.allocUnsafe(12);
+        sessionMeta.writeInt32BE(-0x80000000, 0);
+        sessionMeta.writeUInt32BE(960, 4);
+        sessionMeta.writeUInt32BE(2133, 8);
+        sock.write(Buffer.concat([dummy, deviceMeta, encodeCodecId(CODEC_H264), sessionMeta]));
+        sock.once("close", () => {
+          setTimeout(() => resolveSecondExited?.(0), 10);
+        });
+      }
+    });
+
+    await new Promise<void>((resolve) => tcpServer.listen(0, "127.0.0.1", resolve));
+    const addr = tcpServer.address();
+    forwardPort = typeof addr === "object" && addr ? addr.port : 0;
+
+    const origCreateConnection = net.createConnection;
+    (net as { createConnection: typeof net.createConnection }).createConnection = ((
+      options: net.NetConnectOpts | string,
+      ...rest: unknown[]
+    ) => {
+      if (
+        typeof options === "object" &&
+        "port" in options &&
+        options.port === forwardPortRedirect
+      ) {
+        return origCreateConnection({ ...options, port: forwardPort }, ...(rest as []));
+      }
+      return origCreateConnection(options as net.NetConnectOpts, ...(rest as []));
+    }) as typeof net.createConnection;
+
+    const mockExecutor: AdbExecutor = {
+      run: async (args) => {
+        if (args.includes("forward") && args.some((a) => a.startsWith("tcp:"))) {
+          const tcpArg = args.find((a) => a.startsWith("tcp:"));
+          forwardPortRedirect = Number(tcpArg?.slice(4) ?? 0);
+        } else if (args.includes("shell") && args.some((a) => a.includes("SIZE:"))) {
+          // 模拟探测瞬间文件尚在，但在 app_process 启动前被旧进程 unlink
+          return {
+            exitCode: 0,
+            stdout: `SIZE:${payload.byteLength}\nMD5:${localMd5}\n`,
+            stderr: "",
+            combined: "",
+          };
+        } else if (args.includes("push")) {
+          pushCalls += 1;
+        }
+        return { exitCode: 0, stdout: "", stderr: "", combined: "" };
+      },
+      spawn: () => {
+        spawnCalls += 1;
+        const attempt = spawnCalls;
+        if (attempt === 1) {
+          return {
+            stdout: (async function* () {
+              yield "Aborted\n";
+            })(),
+            exited: Promise.resolve(134),
+            kill: async () => {},
+          };
+        }
+        return {
+          stdout: (async function* () {})(),
+          exited: new Promise<number | null>((resolve) => {
+            resolveSecondExited = resolve;
+          }),
+          kill: async () => {
+            resolveSecondExited?.(0);
+          },
+        };
+      },
+    };
+
+    const client = new ScrcpyClient(
+      {
+        deviceId: "android:test-retry134",
+        transportAddr: "127.0.0.1:5555",
+        serverPath: localJar,
+        connectTimeoutMs: 2_000,
+      },
+      {},
+      mockExecutor,
+    );
+
+    try {
+      await client.start();
+      expect(spawnCalls).toBe(2);
+      expect(pushCalls).toBe(1);
+    } finally {
+      (net as { createConnection: typeof net.createConnection }).createConnection =
+        origCreateConnection;
+      await client.stop();
+      for (const s of serverSockets) {
+        s.destroy();
+      }
+      await new Promise<void>((resolve) => tcpServer.close(() => resolve()));
+      rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });

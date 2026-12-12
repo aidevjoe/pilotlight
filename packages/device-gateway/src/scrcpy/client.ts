@@ -47,8 +47,8 @@ export const SCRCPY_DEVICE_META_LEN = 64;
 export const SCRCPY_STREAM_PREFIX_LEN = SCRCPY_DUMMY_BYTE_LEN + SCRCPY_DEVICE_META_LEN;
 const MAX_SERVER_LOG_LINES = 16;
 
-// 进程内缓存已校验一致的设备端 scrcpy-server，避免热重连时反复串行执行多条 adb shell
-const verifiedServerCache = new Map<string, string>();
+// 进程内缓存本地 scrcpy-server 的 MD5，避免重复读盘哈希；设备端是否存在每次启动都通过单条 adb shell 实时探测
+const localServerMd5Cache = new Map<string, string>();
 
 export class ScrcpyStreamPrefixStripper {
   private remaining = SCRCPY_STREAM_PREFIX_LEN;
@@ -75,6 +75,17 @@ async function md5File(filePath: string): Promise<string> {
     stream.on("error", reject);
     stream.on("end", () => resolve(hash.digest("hex")));
   });
+}
+
+async function getLocalServerMd5(filePath: string, size: number, mtimeMs: number): Promise<string> {
+  const key = `${filePath}::${size}:${Math.trunc(mtimeMs)}`;
+  const cached = localServerMd5Cache.get(key);
+  if (cached) {
+    return cached;
+  }
+  const hash = await md5File(filePath);
+  localServerMd5Cache.set(key, hash);
+  return hash;
 }
 
 async function allocateFreePort(): Promise<number> {
@@ -247,82 +258,104 @@ export class ScrcpyClient implements ScrcpyClientContract {
     try {
       await this.ensureDeviceConnected();
       await this.cleanupStaleForwards();
-      if (await this.needsPush()) {
-        const pushRes = await this.executor.run(
-          this.adbArgs("push", this.serverPath, DEVICE_SERVER_PATH),
-          20_000,
-        );
-        if (pushRes.exitCode !== 0) {
-          throw new Error(`Failed to push scrcpy-server: ${pushRes.combined}`);
+      const pushed = await this.needsPush();
+      if (pushed) {
+        await this.pushServerBinary();
+      }
+
+      try {
+        await this.launchAndConnect();
+      } catch (error) {
+        // 若本次探测未推送但启动即以 134 (SIGABRT) 退出，常见于探测与启动之间设备端 jar 被清理（如上一会话 cleanup=true unlinkSelf）
+        if (!pushed && !this.stopped && this.procExitedCode === 134) {
+          await this.cleanupRuntimeResources();
+          this.procExitedCode = undefined;
+          this.recentServerLogs = [];
+          await this.pushServerBinary();
+          await this.launchAndConnect();
+        } else {
+          throw error;
         }
       }
-
-      const scidNum = randomBytes(4).readUInt32BE(0) & 0x7fff_ffff;
-      const scidHex = scidNum.toString(16).padStart(8, "0");
-      const socketName = `${SOCKET_PREFIX}${scidHex}`;
-      const port = await allocateFreePort();
-      this.forwardPort = port;
-
-      const fwdRes = await this.executor.run(
-        this.adbArgs("forward", `tcp:${port}`, `localabstract:${socketName}`),
-        10_000,
-      );
-      if (fwdRes.exitCode !== 0) {
-        throw new Error(`Failed to create scrcpy forward: ${fwdRes.combined}`);
-      }
-
-      const params = [
-        `scid=${scidHex}`,
-        "log_level=info",
-        "tunnel_forward=true",
-        "video=true",
-        "audio=false",
-        "control=true",
-        "send_frame_meta=true",
-        "send_stream_meta=true",
-        `video_codec=${this.config.videoCodec}`,
-        `video_bit_rate=${this.config.videoBitRate}`,
-        `max_size=${this.config.maxSize}`,
-        `max_fps=${this.config.maxFps}`,
-        `video_codec_options=i-frame-interval=${this.config.iFrameInterval}`,
-        `stay_awake=${this.config.stayAwake}`,
-        `power_off_on_close=${this.config.powerOffOnClose}`,
-        `cleanup=${this.config.cleanup}`,
-        `power_on=${this.config.powerOn}`,
-      ];
-
-      this.proc = this.executor.spawn(
-        this.adbArgs(
-          "shell",
-          `CLASSPATH=${DEVICE_SERVER_PATH}`,
-          "app_process",
-          "/",
-          "com.genymobile.scrcpy.Server",
-          this.config.version,
-          ...params,
-        ),
-      );
-      this.drainServerOutput(this.proc);
-
-      const { sock: videoSock, initialData } = await this.acceptVideo(port);
-      this.videoSock = videoSock;
-      this.controlSock = await this.connectTunnel(port);
-      const videoHandoffErr = this.handoffErrorGuards.get(videoSock)?.error;
-      if (videoHandoffErr) {
-        throw videoHandoffErr;
-      }
-      if (videoSock.destroyed) {
-        throw new Error("scrcpy video socket closed before control channel connected");
-      }
-      const controlHandoffErr = this.handoffErrorGuards.get(this.controlSock)?.error;
-      if (controlHandoffErr) {
-        throw controlHandoffErr;
-      }
-      this.startLoops(this.videoSock, initialData, this.controlSock);
     } catch (error) {
       await this.stop();
       throw error;
     }
+  }
+
+  private async pushServerBinary(): Promise<void> {
+    const pushRes = await this.executor.run(
+      this.adbArgs("push", this.serverPath, DEVICE_SERVER_PATH),
+      20_000,
+    );
+    if (pushRes.exitCode !== 0) {
+      throw new Error(`Failed to push scrcpy-server: ${pushRes.combined}`);
+    }
+  }
+
+  private async launchAndConnect(): Promise<void> {
+    const scidNum = randomBytes(4).readUInt32BE(0) & 0x7fff_ffff;
+    const scidHex = scidNum.toString(16).padStart(8, "0");
+    const socketName = `${SOCKET_PREFIX}${scidHex}`;
+    const port = await allocateFreePort();
+    this.forwardPort = port;
+
+    const fwdRes = await this.executor.run(
+      this.adbArgs("forward", `tcp:${port}`, `localabstract:${socketName}`),
+      10_000,
+    );
+    if (fwdRes.exitCode !== 0) {
+      throw new Error(`Failed to create scrcpy forward: ${fwdRes.combined}`);
+    }
+
+    const params = [
+      `scid=${scidHex}`,
+      "log_level=info",
+      "tunnel_forward=true",
+      "video=true",
+      "audio=false",
+      "control=true",
+      "send_frame_meta=true",
+      "send_stream_meta=true",
+      `video_codec=${this.config.videoCodec}`,
+      `video_bit_rate=${this.config.videoBitRate}`,
+      `max_size=${this.config.maxSize}`,
+      `max_fps=${this.config.maxFps}`,
+      `video_codec_options=i-frame-interval=${this.config.iFrameInterval}`,
+      `stay_awake=${this.config.stayAwake}`,
+      `power_off_on_close=${this.config.powerOffOnClose}`,
+      `cleanup=${this.config.cleanup}`,
+      `power_on=${this.config.powerOn}`,
+    ];
+
+    this.proc = this.executor.spawn(
+      this.adbArgs(
+        "shell",
+        `CLASSPATH=${DEVICE_SERVER_PATH}`,
+        "app_process",
+        "/",
+        "com.genymobile.scrcpy.Server",
+        this.config.version,
+        ...params,
+      ),
+    );
+    this.drainServerOutput(this.proc);
+
+    const { sock: videoSock, initialData } = await this.acceptVideo(port);
+    this.videoSock = videoSock;
+    this.controlSock = await this.connectTunnel(port);
+    const videoHandoffErr = this.handoffErrorGuards.get(videoSock)?.error;
+    if (videoHandoffErr) {
+      throw videoHandoffErr;
+    }
+    if (videoSock.destroyed) {
+      throw new Error("scrcpy video socket closed before control channel connected");
+    }
+    const controlHandoffErr = this.handoffErrorGuards.get(this.controlSock)?.error;
+    if (controlHandoffErr) {
+      throw controlHandoffErr;
+    }
+    this.startLoops(this.videoSock, initialData, this.controlSock);
   }
 
   private drainServerOutput(proc: U2SpawnedProcess): void {
@@ -355,7 +388,10 @@ export class ScrcpyClient implements ScrcpyClientContract {
       return;
     }
     this.cleaned = true;
+    await this.cleanupRuntimeResources();
+  }
 
+  private async cleanupRuntimeResources(): Promise<void> {
     this.videoSock?.destroy();
     this.videoSock = undefined;
     this.controlSock?.destroy();
@@ -390,17 +426,9 @@ export class ScrcpyClient implements ScrcpyClientContract {
   private async needsPush(): Promise<boolean> {
     try {
       const localSt = await stat(this.serverPath);
-      const cacheKey = `${this.config.transportAddr}::${this.serverPath}`;
-      const fingerprint = `${localSt.size}:${Math.trunc(localSt.mtimeMs)}`;
-      if (
-        localSt.size > 0 &&
-        this.config.transportAddr &&
-        verifiedServerCache.get(cacheKey) === fingerprint
-      ) {
-        return false;
-      }
 
-      // 将 stat 与 md5sum 合并为单条 adb shell，显著缩短无线 ADB 冷启动耗时
+      // 每次启动都通过单条 adb shell 实时确认设备端 jar 是否存在且一致：
+      // 默认 cleanup=true 时 scrcpy-server 会在退出时 unlinkSelf() 删除设备端 jar，不能跨会话缓存"已存在"。
       const probeRes = await this.executor.run(
         this.adbArgs(
           "shell",
@@ -413,19 +441,14 @@ export class ScrcpyClient implements ScrcpyClientContract {
       }
       const sizeMatch = /SIZE:(\d+)/.exec(probeRes.stdout);
       if (!sizeMatch || sizeMatch[1] !== String(localSt.size)) {
-        verifiedServerCache.delete(cacheKey);
         return true;
       }
       const md5Match = /MD5:([0-9a-fA-F]{32})/.exec(probeRes.stdout);
       if (md5Match?.[1]) {
-        const localHash = await md5File(this.serverPath);
+        const localHash = await getLocalServerMd5(this.serverPath, localSt.size, localSt.mtimeMs);
         if (md5Match[1].toLowerCase() !== localHash.toLowerCase()) {
-          verifiedServerCache.delete(cacheKey);
           return true;
         }
-      }
-      if (localSt.size > 0 && this.config.transportAddr) {
-        verifiedServerCache.set(cacheKey, fingerprint);
       }
       return false;
     } catch {
