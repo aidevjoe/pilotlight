@@ -299,7 +299,7 @@ async function cmdPush(baseUrl, token, scriptDirArg, flags) {
     bundle: true,
     format: "esm",
     platform: "node",
-    target: "node22",
+    target: "node24",
     charset: "utf8",
     external: ["@pilot/script-sdk", "node:*"],
     write: false,

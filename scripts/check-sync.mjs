@@ -403,30 +403,35 @@ function checkMarkdownTsExamples(issues) {
 function checkToolingVersionSync(issues) {
   const pkgPath = path.join(scriptsRepoRoot, "package.json");
   if (!fs.existsSync(pkgPath)) return;
+  const rootPkg = JSON.parse(readText(path.join(pilotRoot, "package.json")));
   const pkg = JSON.parse(readText(pkgPath));
   const version = String(pkg.version ?? "");
   if (!version) return;
 
-  const lockPath = path.join(scriptsRepoRoot, "package-lock.json");
-  if (fs.existsSync(lockPath)) {
-    const lock = JSON.parse(readText(lockPath));
-    if (lock.version !== version || lock.packages?.[""]?.version !== version) {
+  const legacyLockPath = path.join(scriptsRepoRoot, "package-lock.json");
+  if (fs.existsSync(legacyLockPath)) {
+    issues.push(
+      "检测到多余的 tooling/package-lock.json（tooling 已并入根仓 workspaces，请删除该独立锁文件并统一使用根 package-lock.json）",
+    );
+  }
+
+  const rootLockPath = path.join(pilotRoot, "package-lock.json");
+  if (fs.existsSync(rootLockPath)) {
+    const rootLock = JSON.parse(readText(rootLockPath));
+    const lockToolingVersion = rootLock.packages?.tooling?.version;
+    if (lockToolingVersion !== version) {
       issues.push(
-        `tooling/package-lock.json 版本与 tooling/package.json (${version}) 不一致（请使用 npm run release:tooling 同步）`,
+        `根 package-lock.json 中 tooling 版本 (${lockToolingVersion ?? "缺失"}) 与 tooling/package.json (${version}) 不一致（请运行 npm install 或 npm run release:tooling 同步）`,
       );
     }
   }
 
-  const tplPkgPath = path.join(scriptsRepoRoot, "template/package.json");
-  if (fs.existsSync(tplPkgPath)) {
-    const tplPkg = JSON.parse(readText(tplPkgPath));
-    const tplSpec = tplPkg.devDependencies?.["@pilotlight-dev/script-toolchain"];
-    const expectedSpec = `^${version}`;
-    if (tplSpec && tplSpec !== expectedSpec) {
-      issues.push(
-        `tooling/template/package.json 中的 @pilotlight-dev/script-toolchain (${tplSpec}) 与 tooling/package.json (${expectedSpec}) 不一致`,
-      );
-    }
+  const rootNodeEngine = String(rootPkg.engines?.node ?? "");
+  const toolingNodeEngine = String(pkg.engines?.node ?? "");
+  if (rootNodeEngine && toolingNodeEngine !== rootNodeEngine) {
+    issues.push(
+      `tooling/package.json engines.node (${toolingNodeEngine}) 与根 package.json (${rootNodeEngine}) 不一致`,
+    );
   }
 }
 

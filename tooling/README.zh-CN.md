@@ -4,7 +4,7 @@
 
 [Pilotlight](https://github.com/aidevjoe/pilotlight) 官方脚本开发工具链，提供脚手架初始化、Manifest 校验、零真机模拟试跑、真机热推送、市场 ZIP 打包、`@pilot/script-sdk` 类型声明以及 AI Agent 开发 Skill。
 
-> 环境要求：**Node.js >= 22**。
+> 环境要求：**Node.js >= 24**。
 
 ## 快速开始
 

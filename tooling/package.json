@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Pilotlight script toolchain: manifest validation, local runner, marketplace packaging, SDK type sync and the script-dev Agent Skill.",
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=24.0.0"
   },
   "bin": {
     "pilot-scripts": "bin/pilot-scripts.mjs"
@@ -29,6 +29,7 @@
     "dev:push": "node .agents/skills/pilotlight-script-dev/scripts/pilot-dev.mjs push",
     "build": "node tools/validate-manifests.mjs && node tools/build-market.mjs",
     "sync:sdk": "node tools/sync-sdk-types.mjs",
+    "prepack": "node tools/sync-sdk-types.mjs",
     "check": "npm run validate && npm run typecheck && npm run build"
   },
   "dependencies": {

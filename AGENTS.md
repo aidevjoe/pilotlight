@@ -2,12 +2,12 @@
 
 ## 1. Stack & Repository Layout
 
-- **Runtime & tooling**: Node `>= 24` (`.nvmrc`, using built-in `node:sqlite` and `--permission` sandbox — do not add native SQLite packages), TypeScript (ESM, `"type": "module"`), npm workspaces (`packages/*`, `apps/*`), Biome (`lint` / `format`), Vitest (`test`).
+- **Runtime & tooling**: Node `>= 24` (`.nvmrc`, using built-in `node:sqlite` and `--permission` sandbox — do not add native SQLite packages), TypeScript (ESM, `"type": "module"`), npm workspaces (`packages/*`, `apps/*`, `tooling`), Biome (`lint` / `format`), Vitest (`test`).
 - **Workspace layout**:
   - `apps/` — `cli`, `server`, `web` (`@pilot/web` PWA console)
   - `packages/` — shared core packages (`contracts`, `core`, `device-gateway`, `script-market`, `script-runner`, `script-sdk`, `storage`, `u2-client`)
   - `services/` — `android-agent` (`io.pilotlight.agent`) and macOS `vision-ocr`
-  - `tooling/` — standalone `@pilotlight-dev/script-toolchain` package (not in root workspaces, excluded from root Biome; own `package.json`, templates, SDK type sync, and manifest tools)
+  - `tooling/` — public `@pilotlight-dev/script-toolchain` workspace package (shares root `package-lock.json`, excluded from root Biome; auto-syncs bundled SDK types on `npm run build` / `prepack`, and dynamically injects versions in `init-repo.mjs`)
 
 ## 2. Daily Development & Quality Gates
 
@@ -24,7 +24,7 @@
 
 Any change affecting `@pilot/script-sdk`, sandbox permissions, `manifest.json` schema, environment variables, auth/password rules, OCR, script market/network policies, or console navigation must be synced before completion:
 
-1. **SDK / permissions / contract changes**: Update `packages/script-sdk/src/dts.ts` and `apps/web/src/components/scripts/ScriptApiDocs.tsx`, then run `npm run sync:sdk` inside `tooling/` to sync `tooling/docs/`, `tooling/tools/validate-manifests.mjs`, bundled SDK types, and template files.
+1. **SDK / permissions / contract changes**: Update `packages/script-sdk/src/dts.ts`, `apps/web/src/components/scripts/ScriptApiDocs.tsx`, `tooling/docs/`, and `tooling/tools/validate-manifests.mjs`. Running `npm run build` automatically refreshes `tooling/sdk-types/index.d.ts`.
 2. **Env vars / auth / deployment changes**: Update `docs/deployment.md` and `docs/getting-started.md`.
 3. **Script market / network policy / FAQ changes**: Update `docs/faq.md` and `docs/script-development.md`.
 4. **OCR / architecture changes**: Update `docs/ocr-setup.md` and `docs/architecture.md` as applicable.
@@ -44,18 +44,19 @@ Any change affecting `@pilot/script-sdk`, sandbox permissions, `manifest.json` s
 
 - **Main platform** (on `main` with a clean working tree):
   ```bash
-  npm run release -- <semver>          # e.g. npm run release -- 0.4.0
-  # Only if the user explicitly asks to push (triggers GHCR & GitHub Release):
-  npm run release -- <semver> --push
+  npm run release -- <semver>                              # e.g. npm run release -- 0.4.0
+  npm run release -- <semver> --with-tooling patch         # also bump & tag tooling-v* together
+  # Only if the user explicitly asks to push (triggers GHCR, Release & npm publish CI):
+  npm run release -- <semver> [--with-tooling patch] --push
   ```
-  Runs `npm run check`, bumps `package.json` version, creates `chore(release): v<semver>`, and adds an annotated tag.
-- **Script toolchain** (`@pilotlight-dev/script-toolchain` in `tooling/`):
+  Runs `npm run check` (including auto-syncing SDK types & checking `tooling`), bumps workspace versions in `package.json` + root `package-lock.json`, commits, and creates annotated tag(s).
+- **Script toolchain standalone** (`@pilotlight-dev/script-toolchain` in `tooling/`):
   ```bash
   npm run release:tooling -- <patch|minor|major|semver>          # e.g. npm run release:tooling -- patch
   # Only if the user explicitly asks to push (tags tooling-v<version> & triggers npm publish CI):
   npm run release:tooling -- <patch|minor|major|semver> --push
   ```
-  Bumps versions across `tooling/package.json`, `tooling/package-lock.json`, and `tooling/template/package.json`, syncs SDK types, and verifies `build` / `sync:sdk` / `check:sync` / `lint` / `npm pack --dry-run`.
+  Bumps `tooling/package.json` and root `package-lock.json`, runs full verification gates (`build`, `check:sync`, `lint`, `tooling` check, and `npm pack --dry-run`).
 
 ## 6. Open-Source Compliance & Local Data Guardrails
 

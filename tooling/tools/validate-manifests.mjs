@@ -148,7 +148,7 @@ for (const dir of dirs) {
             bundle: true,
             format: "esm",
             platform: "node",
-            target: "node22",
+            target: "node24",
             write: false,
             metafile: true,
             external: ["@pilot/script-sdk"],
@@ -158,7 +158,7 @@ for (const dir of dirs) {
             Object.values(built.metafile?.outputs ?? {}).flatMap((o) => o.exports ?? []),
           );
           for (const [idx, item] of m.entries.entries()) {
-            const targetExport = item.exportName ?? "default";
+            const targetExport = item.exportName ?? item.id;
             if (!exportedNames.has(targetExport)) {
               fail(
                 manifestPath,

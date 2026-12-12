@@ -59,6 +59,11 @@ if (!body.includes("export function defineScript")) {
   process.exit(1);
 }
 
+const nextContent = `${body}\n`;
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
-fs.writeFileSync(outPath, `${body}\n`, "utf8");
-console.log(`同步完成 -> ${path.relative(repoRoot, outPath)} (${body.length} bytes)`);
+if (fs.existsSync(outPath) && fs.readFileSync(outPath, "utf8") === nextContent) {
+  console.log(`类型声明已是最新 -> ${path.relative(repoRoot, outPath)} (${body.length} bytes)`);
+} else {
+  fs.writeFileSync(outPath, nextContent, "utf8");
+  console.log(`同步完成 -> ${path.relative(repoRoot, outPath)} (${body.length} bytes)`);
+}

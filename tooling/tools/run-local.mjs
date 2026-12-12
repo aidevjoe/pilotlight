@@ -38,7 +38,7 @@ const entryArg = readArg("--entry");
 const matchedEntry = Array.isArray(manifest.entries)
   ? manifest.entries.find((e) => e.id === entryArg || e.exportName === entryArg)
   : undefined;
-const entryExport = matchedEntry?.exportName ?? entryArg ?? "default";
+const entryExport = matchedEntry?.exportName ?? matchedEntry?.id ?? entryArg ?? "default";
 
 const effectivePlatforms = matchedEntry?.platforms ?? manifest.platforms;
 const isHeadlessOnlyManifest =
@@ -172,7 +172,7 @@ try {
     bundle: true,
     format: "esm",
     platform: "node",
-    target: "node22",
+    target: "node24",
     charset: "utf8",
     plugins: [
       {
@@ -184,9 +184,32 @@ try {
           }));
           build.onLoad({ filter: /.*/, namespace: "pilot-sdk-shim" }, () => ({
             contents:
+              "export const ALL_SCRIPT_PERMISSIONS = ['device.read','device.input','device.shell','ocr.read','kv.rw','env.read','env.status','notify.send','http.outbound'];\n" +
               "export function defineScript(def) { return def; }\n" +
               "export function defineHeadlessScript(def) { return def; }\n" +
-              "export function defineDeviceScript(def) { return def; }\n",
+              "export function defineDeviceScript(def) { return def; }\n" +
+              "export function isPointInNormalizedRegion(point, region, screenSize) {\n" +
+              "  if (!screenSize || screenSize.width <= 0 || screenSize.height <= 0) return true;\n" +
+              "  const rx = point.x / screenSize.width; const ry = point.y / screenSize.height;\n" +
+              "  return rx >= region[0] && rx <= region[2] && ry >= region[1] && ry <= region[3];\n" +
+              "}\n" +
+              "export function matchesNode(node, matcher, screenSize) {\n" +
+              "  if (matcher.text !== undefined) {\n" +
+              "    if (typeof matcher.text === 'string' && node.text !== matcher.text) return false;\n" +
+              "    if (matcher.text instanceof RegExp) { matcher.text.lastIndex = 0; if (!matcher.text.test(node.text ?? '')) return false; }\n" +
+              "  }\n" +
+              "  if (matcher.textContains !== undefined && !String(node.text ?? '').includes(matcher.textContains)) return false;\n" +
+              "  if (matcher.resourceId !== undefined && node.resourceId !== matcher.resourceId) return false;\n" +
+              "  if (matcher.className !== undefined && node.className !== matcher.className) return false;\n" +
+              "  if (matcher.contentDesc !== undefined) {\n" +
+              "    if (typeof matcher.contentDesc === 'string' && node.contentDesc !== matcher.contentDesc) return false;\n" +
+              "    if (matcher.contentDesc instanceof RegExp) { matcher.contentDesc.lastIndex = 0; if (!matcher.contentDesc.test(node.contentDesc ?? '')) return false; }\n" +
+              "  }\n" +
+              "  if (matcher.source !== undefined && node.source !== matcher.source) return false;\n" +
+              "  if (matcher.clickable !== undefined && node.clickable !== matcher.clickable) return false;\n" +
+              "  if (matcher.region !== undefined && screenSize && !isPointInNormalizedRegion(node.center, matcher.region, screenSize)) return false;\n" +
+              "  return true;\n" +
+              "}\n",
             loader: "js",
           }));
         },
@@ -251,6 +274,7 @@ try {
 
   const createMockHttpClient = (sessionOpts = {}) => {
     const baseUrl = sessionOpts.baseUrl ? String(sessionOpts.baseUrl).replace(/\/+$/, "") : "";
+    const cookies = new Map();
     const resolveUrl = (url) => {
       if (!baseUrl || /^https?:\/\//i.test(url)) return url;
       return `${baseUrl}/${String(url).replace(/^\/+/, "")}`;
@@ -277,45 +301,95 @@ try {
       async postMultipart(url, _parts, opts = {}) {
         return fetchFn(url, { ...opts, method: "POST" });
       },
+      getCookies(_url) {
+        return Object.fromEntries(cookies.entries());
+      },
+      getCookieHeader(_url) {
+        return [...cookies.entries()].map(([k, v]) => `${k}=${v}`).join("; ");
+      },
+      setCookie(_url, cookie) {
+        const pair = String(cookie).split(";")[0] ?? "";
+        const eq = pair.indexOf("=");
+        if (eq > 0) {
+          cookies.set(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim());
+        }
+      },
+      clearCookies() {
+        cookies.clear();
+      },
     };
+  };
+
+  const toBuf = (input) =>
+    input instanceof Uint8Array
+      ? Buffer.from(input.buffer, input.byteOffset, input.byteLength)
+      : Buffer.from(input, "utf8");
+  const resolveAesAlg = (keyBuf, alg) => {
+    if (alg) return alg;
+    if (keyBuf.byteLength === 16) return "aes-128-cbc";
+    if (keyBuf.byteLength === 32) return "aes-256-cbc";
+    throw new Error(
+      `AES key must be 16 or 32 bytes when algorithm is omitted (got ${keyBuf.byteLength})`,
+    );
   };
 
   const mockHttpBase = createMockHttpClient();
   const mockCrypto = {
-    md5: (data, encoding = "hex") => crypto.createHash("md5").update(data).digest(encoding),
-    sha1: (data, encoding = "hex") => crypto.createHash("sha1").update(data).digest(encoding),
-    sha256: (data, encoding = "hex") => crypto.createHash("sha256").update(data).digest(encoding),
-    sha512: (data, encoding = "hex") => crypto.createHash("sha512").update(data).digest(encoding),
+    md5: (data, encoding = "hex") => crypto.createHash("md5").update(toBuf(data)).digest(encoding),
+    sha1: (data, encoding = "hex") => crypto.createHash("sha1").update(toBuf(data)).digest(encoding),
+    sha256: (data, encoding = "hex") =>
+      crypto.createHash("sha256").update(toBuf(data)).digest(encoding),
+    sha512: (data, encoding = "hex") =>
+      crypto.createHash("sha512").update(toBuf(data)).digest(encoding),
     hmac: (algorithm, key, data, encoding = "hex") =>
-      crypto.createHmac(algorithm, key).update(data).digest(encoding),
+      crypto.createHmac(algorithm, toBuf(key)).update(toBuf(data)).digest(encoding),
     aesEncrypt(plaintext, key, opts = {}) {
-      const alg = opts.algorithm ?? "aes-256-gcm";
-      const keyBuf = Buffer.isBuffer(key) ? key : Buffer.from(key, "utf8");
-      const ivBuf = opts.iv
-        ? Buffer.isBuffer(opts.iv)
-          ? opts.iv
-          : Buffer.from(opts.iv, "utf8")
-        : crypto.randomBytes(alg.includes("gcm") ? 12 : 16);
+      const keyBuf = toBuf(key);
+      const alg = resolveAesAlg(keyBuf, opts.algorithm);
+      const outEnc = opts.outputEncoding ?? "base64";
+      const isEcb = alg.endsWith("-ecb");
+      const isGcm = alg.endsWith("-gcm");
+      const ivBuf = isEcb
+        ? null
+        : opts.iv !== undefined
+          ? toBuf(opts.iv)
+          : crypto.randomBytes(isGcm ? 12 : 16);
       const cipher = crypto.createCipheriv(alg, keyBuf, ivBuf);
-      const encrypted = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
-      const encoding = opts.encoding ?? "base64";
-      return {
-        ciphertext: encrypted.toString(encoding),
-        iv: ivBuf.toString(encoding),
-        tag: alg.includes("gcm") ? cipher.getAuthTag().toString(encoding) : undefined,
-      };
+      const encrypted = Buffer.concat([cipher.update(toBuf(plaintext)), cipher.final()]);
+      const res = { ciphertext: encrypted.toString(outEnc) };
+      if (ivBuf) res.iv = ivBuf.toString(outEnc);
+      if (isGcm) res.authTag = cipher.getAuthTag().toString(outEnc);
+      return res;
     },
-    aesDecrypt(ciphertext, key, iv, opts = {}) {
-      const alg = opts.algorithm ?? "aes-256-gcm";
-      const encoding = opts.encoding ?? "base64";
-      const keyBuf = Buffer.isBuffer(key) ? key : Buffer.from(key, "utf8");
-      const ivBuf = Buffer.isBuffer(iv) ? iv : Buffer.from(iv, encoding);
+    aesDecrypt(ciphertext, key, opts = {}) {
+      const keyBuf = toBuf(key);
+      const alg = resolveAesAlg(keyBuf, opts.algorithm);
+      const inEnc = opts.inputEncoding ?? "base64";
+      const isEcb = alg.endsWith("-ecb");
+      const isGcm = alg.endsWith("-gcm");
+      const ivBuf = isEcb
+        ? null
+        : opts.iv !== undefined
+          ? opts.iv instanceof Uint8Array
+            ? Buffer.from(opts.iv.buffer, opts.iv.byteOffset, opts.iv.byteLength)
+            : Buffer.from(opts.iv, inEnc)
+          : null;
+      if (!isEcb && !ivBuf) {
+        throw new Error(`IV is required for ${alg} decryption`);
+      }
       const decipher = crypto.createDecipheriv(alg, keyBuf, ivBuf);
-      if (alg.includes("gcm") && opts.tag) {
-        decipher.setAuthTag(Buffer.from(opts.tag, encoding));
+      if (isGcm) {
+        if (!opts.authTag) {
+          throw new Error(`authTag is required for ${alg} decryption`);
+        }
+        const tagBuf =
+          opts.authTag instanceof Uint8Array
+            ? Buffer.from(opts.authTag.buffer, opts.authTag.byteOffset, opts.authTag.byteLength)
+            : Buffer.from(opts.authTag, inEnc);
+        decipher.setAuthTag(tagBuf);
       }
       const decrypted = Buffer.concat([
-        decipher.update(Buffer.from(ciphertext, encoding)),
+        decipher.update(Buffer.from(ciphertext, inEnc)),
         decipher.final(),
       ]);
       return decrypted.toString("utf8");
@@ -326,13 +400,22 @@ try {
           ? crypto.constants.RSA_PKCS1_PADDING
           : crypto.constants.RSA_PKCS1_OAEP_PADDING;
       const encrypted = crypto.publicEncrypt(
-        { key: publicKeyPem, padding, oaepHash: opts.oaepHash ?? "sha256" },
-        Buffer.from(plaintext, "utf8"),
+        {
+          key: publicKeyPem,
+          padding,
+          ...(padding === crypto.constants.RSA_PKCS1_OAEP_PADDING
+            ? { oaepHash: opts.oaepHash ?? "sha256" }
+            : {}),
+        },
+        toBuf(plaintext),
       );
-      return encrypted.toString(opts.encoding ?? "base64");
+      return encrypted.toString(opts.outputEncoding ?? "base64");
     },
     randomUUID: () => crypto.randomUUID(),
-    randomBytes: (size, encoding = "hex") => crypto.randomBytes(size).toString(encoding),
+    randomBytes: (size, encoding = "hex") => {
+      const safeSize = Math.max(1, Math.min(4096, Math.floor(size)));
+      return crypto.randomBytes(safeSize).toString(encoding);
+    },
   };
 
   const mockDevice = {
@@ -458,6 +541,15 @@ try {
     async hierarchy() {
       return `<hierarchy>${texts.map((t) => `<node text="${t}" />`).join("")}</hierarchy>`;
     },
+    async findImage() {
+      return null;
+    },
+    async findAllImages() {
+      return [];
+    },
+    async waitImage() {
+      return null;
+    },
   };
 
   const ctx = {
@@ -471,6 +563,14 @@ try {
       await new Promise((r) => setTimeout(r, Math.min(ms, 50)));
     },
     async waitForHuman(message, opts = {}) {
+      if (isHeadless) {
+        const err = new Error(
+          "Method 'waitForHuman' requires a physical device and is not available in headless mode",
+        );
+        err.name = "HeadlessUnsupportedError";
+        err.code = "UNSUPPORTED_IN_HEADLESS";
+        throw err;
+      }
       console.log(`[MOCK waitForHuman] ${opts.title ? `${opts.title}: ` : ""}${message}`);
       return { resumed: true, action: "continue", waitedMs: 0 };
     },
@@ -506,7 +606,7 @@ try {
         kvStore.set(key, { value, expiresAt });
       },
       async delete(key) {
-        kvStore.delete(key);
+        return kvStore.delete(key);
       },
       async list(prefix = "") {
         const out = {};

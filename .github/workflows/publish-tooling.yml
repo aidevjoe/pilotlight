@@ -47,6 +47,26 @@ jobs:
           npm run check:sync
           npm run lint
           npm run test
+          npm run check --workspace=@pilotlight-dev/script-toolchain
+
+      - name: Smoke test packed tarball before publishing
+        run: |
+          SIM=$(mktemp -d)
+          TGZ=$(npm pack --workspace=@pilotlight-dev/script-toolchain --pack-destination "$SIM" | tail -n 1)
+          mkdir -p "$SIM/unpacked"
+          tar -xzf "$SIM/$TGZ" -C "$SIM/unpacked"
+          (
+            cd "$SIM"
+            node unpacked/package/bin/pilot-scripts.mjs init demo-repo \
+              --spec "file:$SIM/$TGZ" \
+              --first alice.hello \
+              --no-install
+            test -f demo-repo/.gitignore
+            cd demo-repo
+            npm install
+            npm run check
+          )
+          rm -rf "$SIM"
 
       - name: Configure npm token fallback (if NPM_TOKEN secret is set)
         if: ${{ env.NPM_TOKEN != '' }}
@@ -55,13 +75,10 @@ jobs:
         run: |
           echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" > ~/.npmrc
 
-      - name: Verify & publish @pilotlight-dev/script-toolchain to npm
-        working-directory: tooling
+      - name: Publish @pilotlight-dev/script-toolchain to npm
         run: |
-          npm ci
-          npm run check
-          npm pack --dry-run
-          npm publish --provenance --access public
+          npm pack --dry-run --workspace=@pilotlight-dev/script-toolchain
+          npm publish --workspace=@pilotlight-dev/script-toolchain --provenance --access public
 
       - name: Create GitHub Release
         if: ${{ github.ref_type == 'tag' }}

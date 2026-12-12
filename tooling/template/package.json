@@ -5,7 +5,7 @@
   "type": "module",
   "description": "My Pilotlight scripts.",
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=24.0.0"
   },
   "scripts": {
     "new": "pilot-scripts new",
@@ -22,7 +22,7 @@
     "check": "npm run validate && npm run typecheck && npm run build"
   },
   "devDependencies": {
-    "@pilotlight-dev/script-toolchain": "^0.2.5",
+    "@pilotlight-dev/script-toolchain": "latest",
     "@types/node": "^24.0.0",
     "esbuild": "^0.25.0",
     "typescript": "^5.8.0"

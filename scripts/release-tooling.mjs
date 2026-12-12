@@ -2,16 +2,15 @@
 /**
  * Bump @pilotlight-dev/script-toolchain version consistently across:
  *   - tooling/package.json
- *   - tooling/package-lock.json
- *   - tooling/template/package.json
+ *   - package-lock.json (root workspace entry for tooling)
  *
- * Syncs bundled SDK types, verifies build/sync/lint/pack, and optionally commits,
- * tags (tooling-v<version>), and pushes to trigger GitHub Actions npm publish.
+ * Auto-syncs bundled SDK types via `npm run build` + `prepack`, verifies full gates,
+ * and optionally commits, tags (tooling-v<version>), and pushes to trigger npm publish CI.
  *
  * Usage:
  *   npm run release:tooling -- patch
  *   npm run release:tooling -- patch --push
- *   npm run release:tooling -- 0.2.3 --publish
+ *   npm run release:tooling -- 0.2.6 --publish
  *   npm run release:tooling -- patch --dry-run
  */
 
@@ -24,8 +23,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
 const toolingDir = path.join(repoRoot, "tooling");
 const toolingPkgPath = path.join(toolingDir, "package.json");
-const toolingLockPath = path.join(toolingDir, "package-lock.json");
-const templatePkgPath = path.join(toolingDir, "template", "package.json");
+const rootLockPath = path.join(repoRoot, "package-lock.json");
 
 const args = process.argv.slice(2);
 const flags = new Set(args.filter((a) => a.startsWith("--")));
@@ -43,7 +41,7 @@ function printUsage() {
   --push         校验通过后自动 commit、打 tooling-v<version> 标签并推送到 origin（触发 CI 发 npm）
   --publish      校验通过后直接在本地执行 npm publish
   --dry-run      仅预览目标版本号，不写入文件
-  --skip-checks  跳过 build / sync:sdk / check:sync / lint（仅调试用）
+  --skip-checks  跳过 build / check:sync / lint / tooling check（仅调试用）
 `);
 }
 
@@ -76,7 +74,7 @@ function computeNextVersion(current, spec) {
   if (spec === "minor") return `${major}.${minor + 1}.0`;
   if (spec === "major") return `${major + 1}.0.0`;
   throw new Error(
-    `无效的版本参数 "${spec}"，请使用 patch / minor / major 或完整语义化版本号 (如 0.2.3)`,
+    `无效的版本参数 "${spec}"，请使用 patch / minor / major 或完整语义化版本号 (如 0.2.6)`,
   );
 }
 
@@ -125,52 +123,34 @@ if (shouldPush) {
 toolingPkg.version = nextVersion;
 writeJson(toolingPkgPath, toolingPkg);
 
-// 2. Update tooling/package-lock.json
-if (fs.existsSync(toolingLockPath)) {
-  const lock = readJson(toolingLockPath);
-  lock.version = nextVersion;
-  if (lock.packages?.[""]) {
-    lock.packages[""].version = nextVersion;
-  }
-  writeJson(toolingLockPath, lock);
-}
-
-// 3. Update tooling/template/package.json
-if (fs.existsSync(templatePkgPath)) {
-  const tplPkg = readJson(templatePkgPath);
-  if (tplPkg.devDependencies?.["@pilotlight-dev/script-toolchain"]) {
-    tplPkg.devDependencies["@pilotlight-dev/script-toolchain"] = `^${nextVersion}`;
-    writeJson(templatePkgPath, tplPkg);
+// 2. Update root package-lock.json workspace entry for tooling
+if (fs.existsSync(rootLockPath)) {
+  const lock = readJson(rootLockPath);
+  if (lock.packages?.tooling) {
+    lock.packages.tooling.version = nextVersion;
+    writeJson(rootLockPath, lock);
   }
 }
 
-console.log(
-  "[release:tooling] 已同步更新 tooling/package.json、package-lock.json 与 template/package.json",
-);
+console.log("[release:tooling] 已同步更新 tooling/package.json 与根 package-lock.json");
 
-// 4. Build, sync SDK types, and run full verification gates
+// 3. Build (auto-syncs sdk-types), check:sync, lint, and tooling workspace checks
 if (!skipChecks) {
   run("npm", ["run", "build"]);
-  run("npm", ["run", "sync:sdk"], toolingDir);
   run("npm", ["run", "check:sync"]);
   run("npm", ["run", "lint"]);
+  run("npm", ["run", "check", "--workspace=@pilotlight-dev/script-toolchain"]);
 }
 
-// 5. Preview npm tarball
-run("npm", ["pack", "--dry-run"], toolingDir);
+// 4. Preview npm tarball (also triggers prepack -> sync:sdk)
+run("npm", ["pack", "--dry-run", "--workspace=@pilotlight-dev/script-toolchain"]);
 
-// 6. Publish locally, push tag for CI, or print next steps
+// 5. Publish locally, push tag for CI, or print next steps
 if (shouldPublish) {
-  run("npm", ["publish", "--access", "public"], toolingDir);
+  run("npm", ["publish", "--workspace=@pilotlight-dev/script-toolchain", "--access", "public"]);
   console.log(`\n[release:tooling] 已发布 @pilotlight-dev/script-toolchain@${nextVersion}`);
 } else if (shouldPush) {
-  run("git", [
-    "add",
-    "tooling/package.json",
-    "tooling/package-lock.json",
-    "tooling/template/package.json",
-    "tooling/sdk-types/index.d.ts",
-  ]);
+  run("git", ["add", "tooling/package.json", "package-lock.json", "tooling/sdk-types/index.d.ts"]);
   run("git", [
     "commit",
     "-m",
@@ -181,9 +161,7 @@ if (shouldPublish) {
   console.log(`\n[release:tooling] 已推送 main 与 ${tag}，GitHub Actions 将自动发布到 npm。`);
 } else {
   console.log("\n[release:tooling] 准备就绪！推送标签即可触发 GitHub Actions 自动发布 npm：");
-  console.log(
-    "  git add tooling/package.json tooling/package-lock.json tooling/template/package.json tooling/sdk-types/index.d.ts",
-  );
+  console.log("  git add tooling/package.json package-lock.json tooling/sdk-types/index.d.ts");
   console.log(
     `  git commit -m "chore(tooling): release @pilotlight-dev/script-toolchain ${nextVersion}"`,
   );

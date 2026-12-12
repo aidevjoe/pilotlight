@@ -2,7 +2,7 @@ services:
   pilotlight:
     # 使用预构建镜像（推荐）：取消下行注释并注释掉 `build:` 块
     # - 完整版（Android / iOS + 无头脚本）：ghcr.io/aidevjoe/pilotlight:latest
-    # - 无头轻量版（仅定时/接口/爬虫脚本，剥离 adb、ONNX、sharp 与设备资产）：ghcr.io/aidevjoe/pilotlight:headless
+    # - 无头轻量版（仅定时/接口/爬虫脚本，剥离 adb、sharp 与设备资产）：ghcr.io/aidevjoe/pilotlight:headless
     # image: ghcr.io/aidevjoe/pilotlight:latest
     build:
       context: .
@@ -18,9 +18,9 @@ services:
     # Linux 宿主机如需直连局域网设备或 mDNS (.local) 设备，可改为 network_mode: host 并注释上方 ports
     # network_mode: host
     environment:
-      # 运行模式：full（默认，完整设备 + 无头脚本）| headless（隐藏设备/投屏/识图入口并跳过设备调度与资产告警）
-      # 注：使用 :headless 镜像时已默认内置 PILOT_MODE=headless
-      - PILOT_MODE=full
+      # 运行模式：默认继承镜像内置值（:latest 为 full，:headless 为 headless），无需手动指定
+      # 如需用完整镜像按无头模式运行，可取消下行注释并设为 headless
+      # - PILOT_MODE=headless
       - PILOT_HOST=0.0.0.0
       - PILOT_PORT=8765
       - PILOT_RUNTIME_DIR=/data/runtime

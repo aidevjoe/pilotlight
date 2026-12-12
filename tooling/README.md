@@ -4,7 +4,7 @@
 
 Official CLI toolchain, TypeScript SDK declarations, and repository scaffolding for authoring, testing, and publishing automation scripts for [Pilotlight](https://github.com/aidevjoe/pilotlight).
 
-> Requires **Node.js >= 22**.
+> Requires **Node.js >= 24**.
 
 ## Quick Start
 

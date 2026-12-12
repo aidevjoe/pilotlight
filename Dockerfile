@@ -9,6 +9,7 @@ WORKDIR /app
 COPY package.json package-lock.json* tsconfig.base.json tsconfig.json ./
 COPY packages ./packages
 COPY apps ./apps
+COPY tooling/package.json ./tooling/package.json
 COPY assets /tmp/assets-src
 
 # 1. 构建全量产物（含 @pilot/web 静态资源）
@@ -19,9 +20,9 @@ COPY assets /tmp/assets-src
 RUN npm config set registry "${NPM_REGISTRY}" \
     && npm ci \
     && npm run build \
-    && node -e 'const fs=require("node:fs"),p="apps/web/package.json",pkg=JSON.parse(fs.readFileSync(p,"utf8"));pkg.dependencies={};pkg.devDependencies={};fs.writeFileSync(p,JSON.stringify(pkg,null,2))' \
+    && node -e 'const fs=require("node:fs");for(const p of ["apps/web/package.json","tooling/package.json"]){const pkg=JSON.parse(fs.readFileSync(p,"utf8"));pkg.dependencies={};pkg.devDependencies={};fs.writeFileSync(p,JSON.stringify(pkg,null,2))}' \
     && npm prune --omit=dev \
-    && rm -rf apps/web/node_modules \
+    && rm -rf apps/web/node_modules tooling node_modules/@pilotlight-dev \
     && rm -rf apps/*/src apps/*/test packages/*/src packages/*/test apps/web/public apps/web/docs apps/web/scripts apps/*/tsconfig* packages/*/tsconfig* apps/web/index.html apps/web/vite.config.ts apps/web/vitest.config.ts \
     && if [ "$PILOT_VARIANT" = "headless" ]; then \
          rm -rf node_modules/sharp node_modules/@img \
@@ -31,7 +32,7 @@ RUN npm config set registry "${NPM_REGISTRY}" \
        else \
          rm -rf node_modules/@img/sharp-linuxmusl-* node_modules/@img/sharp-libvips-linuxmusl-*; \
          cp -a /tmp/assets-src /app/assets; \
-         node --input-type=module -e 'await Promise.all([import("sharp"), import("esbuild")])'; \
+         node --input-type=module -e 'await Promise.all([import("sharp"), import("esbuild"), import("./packages/script-runner/dist/index.js"), import("./apps/server/dist/index.js")])'; \
        fi \
     && rm -rf /tmp/assets-src
 
@@ -50,7 +51,7 @@ RUN apt-get update && if [ "$PILOT_VARIANT" = "headless" ]; then \
       apt-get install -y --no-install-recommends adb ca-certificates; \
     fi \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /data/runtime/models /app/assets \
+    && mkdir -p /data/runtime /app/assets \
     && chown -R node:node /data/runtime /app
 
 WORKDIR /app

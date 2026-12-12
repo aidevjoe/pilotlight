@@ -127,7 +127,7 @@ for (const dir of scriptDirs) {
     bundle: true,
     format: "esm",
     platform: "node",
-    target: "node22",
+    target: "node24",
     charset: "utf8",
     external: ["@pilot/script-sdk", "node:*"],
     write: false,

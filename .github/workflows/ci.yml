@@ -45,8 +45,24 @@ jobs:
       - name: Run Web UI tests
         run: npm run test --workspace=@pilot/web
 
-      - name: Verify standalone script toolchain
-        working-directory: tooling
+      - name: Verify script toolchain workspace
+        run: npm run check --workspace=@pilotlight-dev/script-toolchain
+
+      - name: Smoke test @pilotlight-dev/script-toolchain tarball
         run: |
-          npm ci
-          npm run check
+          SIM=$(mktemp -d)
+          TGZ=$(npm pack --workspace=@pilotlight-dev/script-toolchain --pack-destination "$SIM" | tail -n 1)
+          mkdir -p "$SIM/unpacked"
+          tar -xzf "$SIM/$TGZ" -C "$SIM/unpacked"
+          (
+            cd "$SIM"
+            node unpacked/package/bin/pilot-scripts.mjs init demo-repo \
+              --spec "file:$SIM/$TGZ" \
+              --first alice.hello \
+              --no-install
+            test -f demo-repo/.gitignore
+            cd demo-repo
+            npm install
+            npm run check
+          )
+          rm -rf "$SIM"

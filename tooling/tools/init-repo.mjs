@@ -46,6 +46,13 @@ if (!fs.existsSync(templateDir)) {
 fs.mkdirSync(targetDir, { recursive: true });
 fs.cpSync(templateDir, targetDir, { recursive: true, force: true });
 
+// npm pack 会默认忽略 .gitignore 文件，模板中以 _gitignore 随包发布，初始化时还原为 .gitignore
+const packedGitignore = path.join(targetDir, "_gitignore");
+const targetGitignore = path.join(targetDir, ".gitignore");
+if (fs.existsSync(packedGitignore)) {
+  fs.renameSync(packedGitignore, targetGitignore);
+}
+
 if (!noSkill) {
   const skillSource = path.join(packageRoot, ".agents", "skills");
   const skillTarget = path.join(targetDir, ".agents", "skills");
@@ -63,12 +70,25 @@ if (!noSkill) {
 const toolPkg = JSON.parse(fs.readFileSync(path.join(packageRoot, "package.json"), "utf8"));
 const isInstalled = packageRoot.split(path.sep).includes("node_modules");
 const spec = specOverride ?? (isInstalled ? `^${toolPkg.version}` : `file:${packageRoot}`);
+const nodeEngine = String(toolPkg.engines?.node ?? ">=24.0.0");
+const nodeMajor = /\d+/.exec(nodeEngine)?.[0] ?? "24";
 
 const pkgPath = path.join(targetDir, "package.json");
 const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
 pkg.name = name;
+pkg.engines = { ...pkg.engines, node: nodeEngine };
 pkg.devDependencies["@pilotlight-dev/script-toolchain"] = spec;
 fs.writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
+
+for (const wfName of ["ci.yml", "release.yml"]) {
+  const wfPath = path.join(targetDir, ".github", "workflows", wfName);
+  if (!fs.existsSync(wfPath)) continue;
+  const raw = fs.readFileSync(wfPath, "utf8");
+  const updated = raw
+    .replace(/Setup Node\.js \d+/g, `Setup Node.js ${nodeMajor}`)
+    .replace(/node-version:\s*["']?\d+["']?/g, `node-version: "${nodeMajor}"`);
+  fs.writeFileSync(wfPath, updated, "utf8");
+}
 
 console.log(`[init] 已创建 ${targetDir}`);
 console.log(`[init] 工具链依赖: ${spec}`);
