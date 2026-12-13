@@ -109,13 +109,6 @@ function eventKey(evt: LogEvent, index: number): string {
   return `${evt.seq ?? index}:${evt.ts}:${evt.line}`;
 }
 
-const LEADING_LOG_EMOJI_RE =
-  /^(?:[\u2139\u26a0\u2705\u274c\p{Extended_Pictographic}]\ufe0f?)?\s*·\s*/u;
-
-function stripLeadingLogEmoji(line: string): string {
-  return line.replace(LEADING_LOG_EMOJI_RE, "");
-}
-
 /**
  * 通用实时决策日志视图：
  * 1. 每行显示精确时间 (HH:MM:SS)、日志序号、决策/动作级别徽章与脚本来源；
@@ -429,7 +422,7 @@ export function LiveLogViewer({
                                   : "inherit",
                         }}
                       >
-                        {stripLeadingLogEmoji(evt.line)}
+                        {evt.line}
                       </span>
                       {hasDecisionContext && !showDetails && (
                         <button

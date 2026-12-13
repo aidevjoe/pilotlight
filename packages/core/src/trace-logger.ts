@@ -16,23 +16,6 @@ import type { TypedEventBus } from "./event-bus.js";
  */
 const SCREEN_EVIDENCE_TTL_MS = 8_000;
 
-const LEVEL_ICONS: Record<LogLevel, string> = {
-  debug: "🔍",
-  progress: "✅",
-  success: "✅",
-  task: "✅",
-  patrol: "✅",
-  skip: "✅",
-  warn: "⚠",
-  error: "❌",
-  interrupt: "❌",
-  info: "ℹ️",
-  decide: "ℹ️",
-};
-
-const TASK_PHASES = new Set<TracePhase>(["start", "task_start", "finish", "interrupt"]);
-const RESULT_PHASES = new Set<TracePhase>(["success"]);
-
 const PACKAGE_AND_ACTIVITY_LABELS: Record<string, string> = {
   "com.android.systemui": "System UI",
 };
@@ -43,12 +26,6 @@ export function translateLogText(text: string): string {
     out = out.replaceAll(raw, human);
   }
   return out;
-}
-
-export function decorateLogLine(text: string, level: LogLevel, phase: TracePhase): string {
-  const icon = LEVEL_ICONS[level] ?? "ℹ️";
-  const symbol = TASK_PHASES.has(phase) ? "●" : RESULT_PHASES.has(phase) ? "└" : "·";
-  return `${icon} ${symbol} ${translateLogText(text)}`;
 }
 
 export interface TraceLoggerOptions {
@@ -145,7 +122,7 @@ export class TraceLogger implements TraceLoggerContract {
       targetId: this.targetId,
       level,
       phase,
-      line: decorateLogLine(rawText, level, phase),
+      line: translateLogText(rawText),
       detail,
       machine: machine && Object.keys(machine).length > 0 ? machine : undefined,
     };
@@ -159,13 +136,7 @@ export class TraceLogger implements TraceLoggerContract {
   }
 
   act(action: string, reason: string, detail?: Record<string, unknown>): void {
-    this.emit(
-      "progress",
-      "step",
-      `${action} | reason: ${reason}`,
-      detail,
-      this.currentScreenMachine(),
-    );
+    this.emit("progress", "step", `${action} | ${reason}`, detail, this.currentScreenMachine());
   }
 
   decide(decision: string, reason: string, detail?: Record<string, unknown>): void {
