@@ -11,6 +11,9 @@ export interface RequestActor {
 }
 
 const requestActorMap = new WeakMap<IncomingMessage, RequestActor>();
+const AUDIT_ERROR_LOG_INTERVAL_MS = 30_000;
+let lastAuditErrorLoggedAt = 0;
+let suppressedAuditErrors = 0;
 
 export function setRequestActor(req: IncomingMessage, actor: RequestActor): void {
   requestActorMap.set(req, actor);
@@ -28,7 +31,7 @@ function resolveIpFallback(req?: IncomingMessage): string | undefined {
       .toLowerCase(),
   );
   if (trustProxy) {
-    const forwarded = String(req.headers["x-forwarded-for"] ?? "")
+    const forwarded = String(req.headers?.["x-forwarded-for"] ?? "")
       .split(",")[0]
       ?.trim();
     if (forwarded) return forwarded;
@@ -69,7 +72,7 @@ export function recordAudit(
     const ip = bound?.ip ?? resolveIpFallback(req);
     const userAgent =
       bound?.userAgent ??
-      (req ? String(req.headers["user-agent"] ?? "").trim() || undefined : undefined);
+      (req?.headers ? String(req.headers["user-agent"] ?? "").trim() || undefined : undefined);
 
     return ctx.auditRepo.append({
       actorType,
@@ -86,7 +89,18 @@ export function recordAudit(
       summary: input.summary,
       detail: input.detail,
     });
-  } catch {
+  } catch (err) {
+    const now = Date.now();
+    if (now - lastAuditErrorLoggedAt >= AUDIT_ERROR_LOG_INTERVAL_MS) {
+      const suppressed = suppressedAuditErrors;
+      lastAuditErrorLoggedAt = now;
+      suppressedAuditErrors = 0;
+      console.error(
+        `[audit] Failed to persist audit entry (${input.action}): ${err instanceof Error ? err.message : String(err)}${suppressed > 0 ? ` (${suppressed} earlier error(s) suppressed)` : ""}`,
+      );
+    } else {
+      suppressedAuditErrors += 1;
+    }
     return undefined;
   }
 }

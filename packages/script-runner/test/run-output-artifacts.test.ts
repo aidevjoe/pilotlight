@@ -171,4 +171,76 @@ describe("structured run output & artifacts", () => {
     expect(overflow.ok).toBe(false);
     expect(overflow.error?.message).toContain("count limit");
   });
+
+  it("prevents concurrent run.saveArtifact TOCTOU quota bypass and rolls back quota on save error", async () => {
+    let inFlight = 0;
+    let shouldFail = false;
+    const savedNames: string[] = [];
+    const slowArtifacts = {
+      async save(input: { name: string; content: Uint8Array; mimeType?: string }) {
+        inFlight += 1;
+        await new Promise((r) => setTimeout(r, 15));
+        inFlight -= 1;
+        if (shouldFail) {
+          throw new Error("disk full");
+        }
+        savedNames.push(input.name);
+        return {
+          artifactId: `art-${savedNames.length}`,
+          name: input.name,
+          mimeType: input.mimeType ?? "text/plain",
+          sizeBytes: input.content.byteLength,
+          sha256: "0".repeat(64),
+        };
+      },
+    };
+
+    const gateway = new CapabilityGateway({
+      manifest: { id: "demo.concurrent-quota", permissions: [] },
+      artifacts: slowArtifacts,
+    });
+
+    // Fire MAX_RUN_ARTIFACTS_COUNT + 5 concurrent requests simultaneously
+    const totalRequests = MAX_RUN_ARTIFACTS_COUNT + 5;
+    const results = await Promise.all(
+      Array.from({ length: totalRequests }, (_, i) =>
+        gateway.handleRequest({
+          id: `c-${i}`,
+          method: "run.saveArtifact",
+          params: { name: `c${i}.txt`, content: "hello" },
+        }),
+      ),
+    );
+    const succeeded = results.filter((r) => r.ok);
+    const failed = results.filter((r) => !r.ok);
+    expect(succeeded).toHaveLength(MAX_RUN_ARTIFACTS_COUNT);
+    expect(failed).toHaveLength(5);
+    expect(savedNames).toHaveLength(MAX_RUN_ARTIFACTS_COUNT);
+    expect(inFlight).toBe(0);
+
+    // Failed save must roll back reserved quota so a subsequent save still succeeds
+    const gateway2 = new CapabilityGateway({
+      manifest: { id: "demo.rollback-quota", permissions: [] },
+      artifacts: slowArtifacts,
+    });
+    shouldFail = true;
+    const failedCalls = await Promise.all(
+      Array.from({ length: MAX_RUN_ARTIFACTS_COUNT }, (_, i) =>
+        gateway2.handleRequest({
+          id: `f-${i}`,
+          method: "run.saveArtifact",
+          params: { name: `f${i}.txt`, content: "hello" },
+        }),
+      ),
+    );
+    expect(failedCalls.every((r) => !r.ok)).toBe(true);
+
+    shouldFail = false;
+    const afterRollback = await gateway2.handleRequest({
+      id: "after-rb",
+      method: "run.saveArtifact",
+      params: { name: "ok.txt", content: "recovered" },
+    });
+    expect(afterRollback.ok).toBe(true);
+  });
 });

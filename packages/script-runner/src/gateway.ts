@@ -1214,12 +1214,15 @@ export class CapabilityGateway {
       }
       case "env.markStatus": {
         this.requirePermission("env.status", method);
-        const id = String(params.id ?? "");
-        const targetName = this.env.getNameById ? await this.env.getNameById(id) : undefined;
-        if (
-          this.allowedEnvNames.size === 0 ||
-          (targetName && !this.allowedEnvNames.has(targetName))
-        ) {
+        const id = String(params.id ?? "").trim();
+        if (this.allowedEnvNames.size === 0 || !this.env.getNameById) {
+          throw new PermissionDeniedError(
+            "env.status",
+            `${method} (env '${id}' cannot be verified against manifest allowedEnv/accountEnv)`,
+          );
+        }
+        const targetName = id ? await this.env.getNameById(id) : undefined;
+        if (!targetName || !this.allowedEnvNames.has(targetName)) {
           throw new PermissionDeniedError(
             "env.status",
             `${method} (env '${targetName ?? id}' is not in manifest allowedEnv/accountEnv)`,
@@ -1336,14 +1339,20 @@ export class CapabilityGateway {
             `Run total artifacts size limit reached (max ${MAX_RUN_ARTIFACTS_TOTAL_BYTES} bytes per run)`,
           );
         }
-        const saved = await this.artifacts.save({
-          name: safeName,
-          content: bytes,
-          mimeType,
-        });
+        // 在异步 I/O 之前同步预占配额，防止并发 Promise.all 调用绕过上限；保存失败时回滚配额
         this.artifactCount += 1;
         this.artifactTotalBytes += bytes.byteLength;
-        return saved;
+        try {
+          return await this.artifacts.save({
+            name: safeName,
+            content: bytes,
+            mimeType,
+          });
+        } catch (err) {
+          this.artifactCount = Math.max(0, this.artifactCount - 1);
+          this.artifactTotalBytes = Math.max(0, this.artifactTotalBytes - bytes.byteLength);
+          throw err;
+        }
       }
       default:
         throw new Error(`Unknown gateway method: ${method}`);

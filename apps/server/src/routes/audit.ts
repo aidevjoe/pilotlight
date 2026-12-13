@@ -10,7 +10,7 @@ import {
 import type { AuditLogQuery } from "@pilot/storage";
 import { formatAuditLogsCsv, recordAudit } from "../audit.js";
 import type { ControlPlaneContext } from "../context.js";
-import { sendJson } from "../http-utils.js";
+import { applySecurityHeaders, sendJson } from "../http-utils.js";
 import { Router } from "../router.js";
 
 const VALID_CATEGORIES = new Set<string>(AUDIT_CATEGORIES);
@@ -111,6 +111,7 @@ const auditRouter = new Router()
       const csv = formatAuditLogsCsv(result.items);
       const buf = Buffer.from(csv, "utf8");
       res.statusCode = 200;
+      applySecurityHeaders(res);
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
       res.setHeader(
         "Content-Disposition",

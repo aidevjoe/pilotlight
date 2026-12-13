@@ -317,13 +317,14 @@ export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
     "Paste a GitHub repo URL (auto-detects index.json from the latest Release) or a direct index.json URL",
   "market.confirmOverwriteTitle": "Overwrite installed script?",
   "market.confirmOverwriteMsg":
-    "Script “{installedName}” (v{installedVersion}) is already installed. Installing v{nextVersion} from “{sourceName} ({sourceKind})” will overwrite the active version (preserving toggle states and supporting rollback){sensitiveSuffix}. Continue?",
+    "Script “{installedName}” (v{installedVersion}) is already installed. Installing v{nextVersion} from “{sourceName} ({sourceKind})” will overwrite the active version (preserving toggle states and supporting rollback){sensitiveSuffix}{envSuffix}. Continue?",
   "market.confirmOverwriteSensitiveSuffix":
     "; this version requests sensitive permissions: {perms}",
+  "market.confirmEnvSuffix": "; accesses env vars: {envs}",
   "market.confirmOverwriteBtn": "Overwrite & Install",
   "market.confirmSensitiveTitle": "Authorize sensitive permissions for “{name}”?",
   "market.confirmSensitiveMsg":
-    "Package v{version} (from {sourceName}) requests sensitive permissions: {perms}. Confirm you trust author “{author}” before installing.",
+    "Package v{version} (from {sourceName}) requests sensitive permissions: {perms}{envSuffix}. Confirm you trust author “{author}” before installing.",
   "market.highRiskFallback": "high-risk capabilities",
   "market.confirmDeleteSourceTitle": "Delete market source “{name}”?",
   "market.confirmDeleteSourceMsg":

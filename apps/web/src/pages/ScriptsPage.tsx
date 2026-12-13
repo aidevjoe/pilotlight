@@ -1513,6 +1513,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                 sourceName: confirmUpgrade.sourceName,
                 perms:
                   confirmUpgrade.sensitivePermissions.join(", ") || t("market.highRiskFallback"),
+                envSuffix: "",
                 author: confirmUpgrade.author ?? "-",
               })
             : ""

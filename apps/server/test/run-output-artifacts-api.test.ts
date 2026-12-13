@@ -208,4 +208,58 @@ describe("@pilot/server run output & artifacts API", () => {
       deletedEvents: 0,
     });
   });
+
+  it("does not persist run artifacts to disk or SQLite when executing a script in dryRun mode", async () => {
+    const { createZipBuffer } = await import("@pilot/script-runner");
+    const { syncInstalledVersionToRepos } = await import("../src/scripts/script-service.js");
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pilot-dryrun-artifacts-"));
+    inst = await startControlPlane({
+      dbPath: ":memory:",
+      platformAdapter: new CompositePlatformAdapter(),
+      assetsDir: resolveDefaultAssetsDir(),
+      runtimeDir: tmpDir,
+      host: "127.0.0.1",
+      port: 0,
+      mode: "headless",
+      enableBackgroundSchedulers: false,
+      authPolicy: { disabled: true },
+    });
+    const ctx = inst.context;
+
+    const code = `import { defineHeadlessScript } from "@pilot/script-sdk";
+export default defineHeadlessScript({
+  async run(ctx) {
+    await ctx.run.saveArtifact("dryrun-shot.txt", "should not persist");
+    return { status: "done", summary: "dryRun ok" };
+  },
+});`;
+    const zip = createZipBuffer([
+      {
+        name: "manifest.json",
+        content: JSON.stringify({
+          id: "demo.dryrun-art",
+          name: "DryRun Artifact Script",
+          version: "1.0.0",
+          entry: "index.ts",
+          platforms: ["headless"],
+          permissions: [],
+        }),
+      },
+      { name: "index.ts", content: code },
+    ]);
+    const installed = await ctx.scriptInstaller.installZip(zip, { activate: true });
+    syncInstalledVersionToRepos(ctx, installed, code, true);
+
+    const run = await ctx.runManager.startScriptRun({
+      targetKind: "headless",
+      scriptId: "demo.dryrun-art",
+      dryRun: true,
+    });
+    await ctx.runManager.waitForRun(run.runId);
+
+    const finished = ctx.runRepo.getRun(run.runId);
+    expect(finished?.status).toBe("success");
+    expect(ctx.runRepo.listArtifacts(run.runId)).toHaveLength(0);
+    expect(fs.existsSync(path.join(tmpDir, "artifacts", run.runId))).toBe(false);
+  });
 });

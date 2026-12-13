@@ -414,7 +414,7 @@ export class ScriptExecutor {
         env: envHandle,
         notify: capabilities.notify,
         ...(this.deps.artifactStore
-          ? { artifacts: this.deps.artifactStore.createHandle(input.runId) }
+          ? { artifacts: this.deps.artifactStore.createHandle(input.runId, runMode) }
           : {}),
         logger: capabilities.logger,
         signal: input.control.signal,

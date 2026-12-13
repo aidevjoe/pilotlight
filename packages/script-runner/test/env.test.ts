@@ -166,4 +166,44 @@ describe("@pilot/script-runner ctx.env & secret redaction", () => {
     expect(deniedMark.ok).toBe(false);
     expect(deniedMark.error?.code).toBe("PERMISSION_DENIED");
   });
+
+  it("fails closed on env.markStatus when getNameById is unavailable or target ID cannot be resolved", async () => {
+    const gatewayNoResolver = new CapabilityGateway({
+      manifest: {
+        id: "acme.no-resolver",
+        permissions: ["env.read", "env.status"],
+        allowedEnv: ["MY_COOKIE"],
+      },
+      env: {
+        get: async () => undefined,
+        list: async () => [],
+        markStatus: async () => {},
+      },
+    });
+
+    const r1 = await gatewayNoResolver.handleRequest({
+      id: "1",
+      method: "env.markStatus",
+      params: { id: "e1", status: "expired" },
+    });
+    expect(r1.ok).toBe(false);
+    expect(r1.error?.code).toBe("PERMISSION_DENIED");
+
+    const gatewayUnknownId = new CapabilityGateway({
+      manifest: {
+        id: "acme.unknown-id",
+        permissions: ["env.read", "env.status"],
+        allowedEnv: ["MY_COOKIE"],
+      },
+      env: new InMemoryEnvHandle([{ id: "e1", name: "MY_COOKIE", value: "sec_1" }]),
+    });
+
+    const r2 = await gatewayUnknownId.handleRequest({
+      id: "2",
+      method: "env.markStatus",
+      params: { id: "non-existent-id", status: "expired" },
+    });
+    expect(r2.ok).toBe(false);
+    expect(r2.error?.code).toBe("PERMISSION_DENIED");
+  });
 });

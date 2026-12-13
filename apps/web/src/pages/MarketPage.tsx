@@ -786,21 +786,35 @@ export function MarketPage() {
         title={t("market.confirmOverwriteTitle")}
         message={
           confirmOverwriteHit
-            ? t("market.confirmOverwriteMsg", {
-                installedName:
-                  installedMap.get(confirmOverwriteHit.entry.id)?.name ??
-                  confirmOverwriteHit.entry.id,
-                installedVersion: installedMap.get(confirmOverwriteHit.entry.id)?.version ?? "-",
-                sourceName: confirmOverwriteHit.sourceName,
-                sourceKind: confirmOverwriteHit.sourceKind === "local" ? "local" : "http",
-                nextVersion: confirmOverwriteHit.entry.version,
-                sensitiveSuffix:
-                  confirmOverwriteHit.audit.sensitivePermissions.length > 0
-                    ? t("market.confirmOverwriteSensitiveSuffix", {
-                        perms: confirmOverwriteHit.audit.sensitivePermissions.join(", "),
-                      })
-                    : "",
-              })
+            ? (() => {
+                const declaredEnvs = Array.from(
+                  new Set([
+                    ...(confirmOverwriteHit.entry.accountEnv
+                      ? [confirmOverwriteHit.entry.accountEnv]
+                      : []),
+                    ...(confirmOverwriteHit.entry.allowedEnv ?? []),
+                  ]),
+                );
+                return t("market.confirmOverwriteMsg", {
+                  installedName:
+                    installedMap.get(confirmOverwriteHit.entry.id)?.name ??
+                    confirmOverwriteHit.entry.id,
+                  installedVersion: installedMap.get(confirmOverwriteHit.entry.id)?.version ?? "-",
+                  sourceName: confirmOverwriteHit.sourceName,
+                  sourceKind: confirmOverwriteHit.sourceKind === "local" ? "local" : "http",
+                  nextVersion: confirmOverwriteHit.entry.version,
+                  sensitiveSuffix:
+                    confirmOverwriteHit.audit.sensitivePermissions.length > 0
+                      ? t("market.confirmOverwriteSensitiveSuffix", {
+                          perms: confirmOverwriteHit.audit.sensitivePermissions.join(", "),
+                        })
+                      : "",
+                  envSuffix:
+                    declaredEnvs.length > 0
+                      ? t("market.confirmEnvSuffix", { envs: declaredEnvs.join(", ") })
+                      : "",
+                });
+              })()
             : ""
         }
         confirmLabel={t("market.confirmOverwriteBtn")}
@@ -819,14 +833,28 @@ export function MarketPage() {
         })}
         message={
           confirmSensitiveHit
-            ? t("market.confirmSensitiveMsg", {
-                version: confirmSensitiveHit.entry.version,
-                sourceName: confirmSensitiveHit.sourceName,
-                perms:
-                  confirmSensitiveHit.audit.sensitivePermissions.join(", ") ||
-                  t("market.highRiskFallback"),
-                author: confirmSensitiveHit.entry.author,
-              })
+            ? (() => {
+                const declaredEnvs = Array.from(
+                  new Set([
+                    ...(confirmSensitiveHit.entry.accountEnv
+                      ? [confirmSensitiveHit.entry.accountEnv]
+                      : []),
+                    ...(confirmSensitiveHit.entry.allowedEnv ?? []),
+                  ]),
+                );
+                return t("market.confirmSensitiveMsg", {
+                  version: confirmSensitiveHit.entry.version,
+                  sourceName: confirmSensitiveHit.sourceName,
+                  perms:
+                    confirmSensitiveHit.audit.sensitivePermissions.join(", ") ||
+                    t("market.highRiskFallback"),
+                  envSuffix:
+                    declaredEnvs.length > 0
+                      ? t("market.confirmEnvSuffix", { envs: declaredEnvs.join(", ") })
+                      : "",
+                  author: confirmSensitiveHit.entry.author,
+                });
+              })()
             : ""
         }
         danger

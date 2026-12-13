@@ -346,4 +346,77 @@ describe("@pilot/server audit log API & instrumentation", () => {
     });
     expect(logoutRes.status).toBe(200);
   });
+
+  it("sets security headers on CSV/ZIP exports and masks proxy credentials across GET/PUT /api/config", async () => {
+    const { baseUrl, inst: serverInst } = await bootServer();
+    const setupRes = await fetch(`${baseUrl}/api/auth/setup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "rootadmin", password: "SetupPass#2026" }),
+    });
+    expect(setupRes.status).toBe(200);
+    const cookie = extractSessionCookie(setupRes);
+
+    // 1. Audit CSV export includes nosniff + no-store
+    const csvRes = await fetch(`${baseUrl}/api/audit/export?format=csv`, {
+      headers: { Cookie: cookie },
+    });
+    expect(csvRes.status).toBe(200);
+    expect(csvRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(csvRes.headers.get("cache-control")).toContain("no-store");
+
+    // 2. Config backup ZIP export includes nosniff + no-store
+    const zipRes = await fetch(`${baseUrl}/api/system/config-backup?includeScripts=1`, {
+      headers: { Cookie: cookie },
+    });
+    expect(zipRes.status).toBe(200);
+    expect(zipRes.headers.get("content-type")).toContain("application/zip");
+    expect(zipRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(zipRes.headers.get("cache-control")).toContain("no-store");
+
+    // 3. scriptGateway.httpProxy password is masked in config view and preserved on masked PUT round-trip
+    const proxyUrl = new URL("http://proxy.example.com:8080");
+    proxyUrl.username = "demo";
+    proxyUrl.password = "demo-pass-123";
+    const fullProxy = proxyUrl.toString().replace(/\/$/, "");
+
+    const putRes = await fetch(`${baseUrl}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ scriptGateway: { httpProxy: fullProxy } }),
+    });
+    expect(putRes.status).toBe(200);
+    const putBody = (await putRes.json()) as {
+      scriptGateway: { httpProxy: string };
+    };
+    const returnedMasked = putBody.scriptGateway.httpProxy;
+    expect(returnedMasked).not.toContain("demo-pass-123");
+    const parsedMasked = new URL(returnedMasked);
+    expect(parsedMasked.username).toBe("demo");
+    expect(decodeURIComponent(parsedMasked.password)).toBe("***");
+    expect(parsedMasked.host).toBe("proxy.example.com:8080");
+
+    const getRes = await fetch(`${baseUrl}/api/config`, {
+      headers: { Cookie: cookie },
+    });
+    expect(getRes.status).toBe(200);
+    const getBody = (await getRes.json()) as {
+      scriptGateway: { httpProxy: string };
+    };
+    expect(getBody.scriptGateway.httpProxy).toBe(returnedMasked);
+
+    const roundTripRes = await fetch(`${baseUrl}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        scriptGateway: {
+          httpProxy: returnedMasked,
+          allowProxyFakeIp: true,
+        },
+      }),
+    });
+    expect(roundTripRes.status).toBe(200);
+    expect(serverInst.context.configRepo.getConfig().scriptGateway.httpProxy).toBe(fullProxy);
+    expect(serverInst.context.configRepo.getConfig().scriptGateway.allowProxyFakeIp).toBe(true);
+  });
 });

@@ -304,12 +304,13 @@ export const automationZhCN = {
     "支持直接粘贴 GitHub 仓库链接（自动探测最新 Release 中的 index.json），或填写远程 index.json 地址",
   "market.confirmOverwriteTitle": "确认覆盖已安装脚本？",
   "market.confirmOverwriteMsg":
-    "本地已存在同 ID 脚本「{installedName}」(v{installedVersion})，从「{sourceName} ({sourceKind})」安装 v{nextVersion} 将覆盖当前激活版本（会保留原有开关设置并支持版本回滚）{sensitiveSuffix}。是否继续？",
+    "本地已存在同 ID 脚本「{installedName}」(v{installedVersion})，从「{sourceName} ({sourceKind})」安装 v{nextVersion} 将覆盖当前激活版本（会保留原有开关设置并支持版本回滚）{sensitiveSuffix}{envSuffix}。是否继续？",
   "market.confirmOverwriteSensitiveSuffix": "；该版本包含敏感权限：{perms}",
+  "market.confirmEnvSuffix": "；访问环境变量：{envs}",
   "market.confirmOverwriteBtn": "确认覆盖安装",
   "market.confirmSensitiveTitle": "授权敏感权限并安装「{name}」？",
   "market.confirmSensitiveMsg":
-    "该脚本包（v{version}，来源：{sourceName}）申请了敏感权限：{perms}。请确认你信任脚本作者「{author}」后再安装。",
+    "该脚本包（v{version}，来源：{sourceName}）申请了敏感权限：{perms}{envSuffix}。请确认你信任脚本作者「{author}」后再安装。",
   "market.highRiskFallback": "高风险能力",
   "market.confirmDeleteSourceTitle": "删除市场源「{name}」？",
   "market.confirmDeleteSourceMsg": "删除后将不再从该源检索脚本包，已安装的脚本不受影响。",

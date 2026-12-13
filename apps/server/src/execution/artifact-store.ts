@@ -2,7 +2,12 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import type { ArtifactHandle, ArtifactSaveInput } from "@pilot/script-runner";
+import {
+  type ArtifactHandle,
+  type ArtifactSaveInput,
+  InMemoryArtifactHandle,
+  type RunMode,
+} from "@pilot/script-runner";
 import type { ScriptArtifactInfo } from "@pilot/script-sdk";
 import type { RunArtifactRecord, RunRepository } from "@pilot/storage";
 
@@ -40,8 +45,11 @@ export class RunArtifactStore {
     this.rootDir = path.resolve(runtimeDir, "artifacts");
   }
 
-  /** 创建绑定到指定 `runId` 的沙箱附件句柄。 */
-  createHandle(runId: string): ArtifactHandle {
+  /** 创建绑定到指定 `runId` 的沙箱附件句柄；`dryRun` 模式下使用内存句柄不落盘也不入库。 */
+  createHandle(runId: string, runMode: RunMode = "live"): ArtifactHandle {
+    if (runMode === "dryRun") {
+      return new InMemoryArtifactHandle();
+    }
     return {
       save: (input: ArtifactSaveInput) => this.save(runId, input),
     };

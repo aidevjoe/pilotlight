@@ -107,6 +107,16 @@ describe("@pilot/u2-client", () => {
     expect(() =>
       queryXPath('<hierarchy><node text="broken" bounds="[0,0][10,10]"', "//node"),
     ).not.toThrow();
+
+    // 忽略 __proto__ / constructor / prototype 危险属性，防止原型污染
+    const hostileXml =
+      '<hierarchy><node __proto__="polluted" constructor="bad" prototype="bad" text="safe" bounds="[0,0][10,10]" /></hierarchy>';
+    const safeMatches = queryXPath(hostileXml, '//node[@text="safe"]');
+    expect(safeMatches).toHaveLength(1);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(Object.hasOwn(safeMatches[0]?.attributes ?? {}, "__proto__")).toBe(false);
+    expect(Object.hasOwn(safeMatches[0]?.attributes ?? {}, "constructor")).toBe(false);
+    expect(Object.hasOwn(safeMatches[0]?.attributes ?? {}, "prototype")).toBe(false);
   });
 
   it("parses multi-user current app output cleanly", () => {

@@ -13,6 +13,7 @@ const NAMED_ENTITIES: Record<string, string> = {
 };
 
 const ENTITY_RE = /&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g;
+const FORBIDDEN_ATTR_NAMES = new Set(["__proto__", "constructor", "prototype"]);
 
 export function decodeXmlEntities(raw: string): string {
   if (!raw.includes("&")) {
@@ -166,11 +167,12 @@ export function parseXmlTree(xml: string): XmlElementNode[] {
         continue;
       }
 
+      const safeAttr = !FORBIDDEN_ATTR_NAMES.has(attrName);
       while (i < len && isWhitespace(xml[i] ?? "")) {
         i += 1;
       }
       if (xml[i] !== "=") {
-        attributes[attrName] = "";
+        if (safeAttr) attributes[attrName] = "";
         continue;
       }
       i += 1;
@@ -184,18 +186,18 @@ export function parseXmlTree(xml: string): XmlElementNode[] {
         const valStart = i;
         const valEnd = xml.indexOf(quote, i);
         if (valEnd === -1) {
-          attributes[attrName] = decodeXmlEntities(xml.slice(valStart));
+          if (safeAttr) attributes[attrName] = decodeXmlEntities(xml.slice(valStart));
           i = len;
           break;
         }
-        attributes[attrName] = decodeXmlEntities(xml.slice(valStart, valEnd));
+        if (safeAttr) attributes[attrName] = decodeXmlEntities(xml.slice(valStart, valEnd));
         i = valEnd + 1;
       } else {
         const valStart = i;
         while (i < len && !isWhitespace(xml[i] ?? "") && xml[i] !== ">" && xml[i] !== "/") {
           i += 1;
         }
-        attributes[attrName] = decodeXmlEntities(xml.slice(valStart, i));
+        if (safeAttr) attributes[attrName] = decodeXmlEntities(xml.slice(valStart, i));
       }
     }
 

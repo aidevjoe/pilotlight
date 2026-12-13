@@ -6,6 +6,7 @@ export const SENSITIVE_PERMISSIONS: ReadonlySet<ScriptPermission> = new Set([
   "device.shell",
   "http.outbound",
   "env.read",
+  "env.status",
 ]);
 
 export class MarketVerificationError extends Error {

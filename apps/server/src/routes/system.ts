@@ -11,9 +11,14 @@ import {
   importConfigBackup,
   parseConfigBackupZip,
 } from "../config-backup.js";
-import { toConfigView } from "../config-view.js";
+import { resolveMaskedProxyUrl, toConfigView } from "../config-view.js";
 import type { ControlPlaneContext, PilotRuntimeMode } from "../context.js";
-import { readJsonBody, sendJson, writeRequestBodyToTempFile } from "../http-utils.js";
+import {
+  applySecurityHeaders,
+  readJsonBody,
+  sendJson,
+  writeRequestBodyToTempFile,
+} from "../http-utils.js";
 import { checkForUpdates, readCurrentAppVersion } from "../update-checker.js";
 
 const ASSET_VERIFY_CACHE_TTL_MS = 30_000;
@@ -143,6 +148,15 @@ export async function routeSystemRequests(
   if (method === "PUT" && pathname === "/api/config") {
     const patch = await readJsonBody<DeepPartialAppConfig>(req);
     const prev = ctx.configRepo.getConfig();
+    if (typeof patch.scriptGateway?.httpProxy === "string") {
+      patch.scriptGateway = {
+        ...patch.scriptGateway,
+        httpProxy: resolveMaskedProxyUrl(
+          patch.scriptGateway.httpProxy,
+          prev.scriptGateway.httpProxy ?? "",
+        ),
+      };
+    }
     const saved = ctx.configRepo.saveConfig(patch);
     await ctx.applyConfigUpdate(prev, saved);
     const changedSections = Object.keys(patch).filter(
@@ -197,10 +211,11 @@ export async function routeSystemRequests(
     const body = await readJsonBody<{ proxyUrl?: unknown; timeoutMs?: unknown }>(req).catch(
       () => ({}) as { proxyUrl?: unknown; timeoutMs?: unknown },
     );
+    const existingProxy = ctx.configRepo.getConfig().scriptGateway.httpProxy ?? "";
     const rawUrl =
       typeof body.proxyUrl === "string"
-        ? body.proxyUrl.trim()
-        : (ctx.configRepo.getConfig().scriptGateway.httpProxy ?? "").trim();
+        ? resolveMaskedProxyUrl(body.proxyUrl.trim(), existingProxy).trim()
+        : existingProxy.trim();
     if (!rawUrl) {
       sendJson(res, 200, { ok: false, latencyMs: 0, error: "Proxy URL is empty" });
       return true;
@@ -230,6 +245,8 @@ export async function routeSystemRequests(
         detail: { format: "zip", includeScripts: true, bytes: zipBuf.byteLength },
       });
       res.statusCode = 200;
+      applySecurityHeaders(res);
+      res.setHeader("Cache-Control", "no-store");
       res.setHeader("Content-Type", "application/zip");
       res.setHeader(
         "Content-Disposition",
@@ -248,6 +265,7 @@ export async function routeSystemRequests(
       summary: "Exported workspace configuration backup (JSON)",
       detail: { format: "json", includeScripts: false },
     });
+    res.setHeader("Cache-Control", "no-store");
     if (url.searchParams.get("download") === "1") {
       res.setHeader(
         "Content-Disposition",
