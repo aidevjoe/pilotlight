@@ -12,11 +12,11 @@
     }
   },
   "dependencies": {
-    "@pilot/contracts": "0.4.1",
-    "@xmldom/xmldom": "^0.9.6",
-    "xpath": "^0.1.0"
+    "@pilot/contracts": "0.4.1"
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

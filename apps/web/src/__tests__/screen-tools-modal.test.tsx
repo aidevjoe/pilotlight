@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import "../test-setup.js";
 import { act } from "react";
-import { type Root, createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ScreenToolsModal, type ScreenToolsMode } from "../components/device/ScreenToolsModal.js";
-import { type ScriptListItem, api } from "../lib/api/client.js";
+import { api, type ScriptListItem } from "../lib/api/client.js";
 import type { DeviceInspectPayload } from "../lib/api/types.js";
 import { I18nProvider } from "../lib/i18n/index.js";
 
@@ -73,7 +73,10 @@ describe("ScreenToolsModal", () => {
       initialMode?: ScreenToolsMode;
       scripts?: ScriptListItem[];
       onInsertCode?: (snippet: string, label?: string) => void;
-      onNotify?: ReturnType<typeof vi.fn>;
+      onNotify?: (
+        title: string,
+        opts?: { tone?: "success" | "info" | "danger"; detail?: string },
+      ) => void;
     } = {},
   ) {
     vi.spyOn(api, "inspectDevice").mockResolvedValue(mockInspectPayload);

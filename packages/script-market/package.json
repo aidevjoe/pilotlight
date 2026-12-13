@@ -16,7 +16,10 @@
     "@pilot/script-runner": "0.4.1",
     "@pilot/script-sdk": "0.4.1"
   },
-  "files": ["dist", "SECURITY.md"],
+  "files": [
+    "dist",
+    "SECURITY.md"
+  ],
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

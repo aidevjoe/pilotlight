@@ -6,7 +6,11 @@
   "engines": {
     "node": ">=24.0.0"
   },
-  "workspaces": ["packages/*", "apps/*", "tooling"],
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "tooling"
+  ],
   "scripts": {
     "build": "tsc -b && node -e \"import('node:fs').then(fs=>fs.existsSync('tooling/tools/sync-sdk-types.mjs')&&import('./tooling/tools/sync-sdk-types.mjs'))\" && npm run build --workspace=@pilot/web",
     "typecheck": "tsc -b --emitDeclarationOnly && npm run typecheck --workspace=@pilot/web",
@@ -31,11 +35,12 @@
     "release:tooling": "node scripts/release-tooling.mjs"
   },
   "devDependencies": {
-    "@biomejs/biome": "^1.9.4",
+    "@biomejs/biome": "^2.6.10",
     "@types/node": "^24.0.0",
     "tsx": "^4.19.0",
     "typescript": "^5.8.0",
-    "vitest": "^3.2.0"
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
   },
   "description": "Self-hosted Android, iOS & Headless (no-device) automation platform with L2 sandboxed TypeScript scripts, Cron/interval scheduling, credential management, Scrcpy 5.0 live casting, offline PP-OCRv6 tiny OCR, and a PWA control console.",
   "license": "Apache-2.0",

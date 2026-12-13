@@ -14,7 +14,7 @@ export default defineConfig({
   resolve: {
     alias: { "@pilot/contracts": path.resolve(rootDir, "../../packages/contracts/src/index.ts") },
   },
-  esbuild: { jsx: "automatic" },
+  oxc: { jsx: { runtime: "automatic" } },
   test: {
     environment: "jsdom",
     include: ["src/**/*.test.{ts,tsx}"],
