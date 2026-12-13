@@ -8,6 +8,7 @@ export type TransactionMode = "DEFERRED" | "IMMEDIATE" | "EXCLUSIVE";
 export class SqliteDatabase {
   readonly path: string;
   readonly raw: DatabaseSync;
+  private transactionDepth = 0;
 
   constructor(dbPath: string) {
     this.path = dbPath;
@@ -66,18 +67,42 @@ export class SqliteDatabase {
   }
 
   withTransaction<T>(fn: () => T, mode: TransactionMode = "DEFERRED"): T {
-    this.raw.exec(`BEGIN ${mode};`);
+    if (this.transactionDepth === 0) {
+      this.raw.exec(`BEGIN ${mode};`);
+      this.transactionDepth = 1;
+      try {
+        const result = fn();
+        this.raw.exec("COMMIT;");
+        return result;
+      } catch (error) {
+        try {
+          this.raw.exec("ROLLBACK;");
+        } catch {
+          // Ignore rollback errors if the transaction was already rolled back by SQLite.
+        }
+        throw error;
+      } finally {
+        this.transactionDepth = 0;
+      }
+    }
+
+    const spName = `pilot_sp_${this.transactionDepth}`;
+    this.raw.exec(`SAVEPOINT ${spName};`);
+    this.transactionDepth += 1;
     try {
       const result = fn();
-      this.raw.exec("COMMIT;");
+      this.raw.exec(`RELEASE SAVEPOINT ${spName};`);
       return result;
     } catch (error) {
       try {
-        this.raw.exec("ROLLBACK;");
+        this.raw.exec(`ROLLBACK TO SAVEPOINT ${spName};`);
+        this.raw.exec(`RELEASE SAVEPOINT ${spName};`);
       } catch {
-        // Ignore rollback errors if the transaction was already rolled back by SQLite.
+        // Ignore rollback errors if the outer transaction was already rolled back by SQLite.
       }
       throw error;
+    } finally {
+      this.transactionDepth -= 1;
     }
   }
 

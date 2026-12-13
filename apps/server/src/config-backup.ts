@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   type AppConfig,
+  DEFAULT_HEADLESS_POOL_ID,
   type DevicePlatform,
   type NotificationChannelConfig,
   normalizeWebhookParamMapping,
@@ -14,7 +15,7 @@ import {
   type WebhookParamMapping,
   type WebhookResponseMode,
 } from "@pilot/contracts";
-import { createZipBuffer, safeExtractZip } from "@pilot/script-runner";
+import { createZipBuffer, parseManifest, safeExtractZip } from "@pilot/script-runner";
 import type {
   DeepPartialAppConfig,
   EnvVarRecord,
@@ -24,6 +25,7 @@ import type {
   WebhookRecord,
 } from "@pilot/storage";
 import type { ControlPlaneContext, PilotRuntimeMode } from "./context.js";
+import { normalizeAndValidateSchedule, shouldResetNextFire } from "./schedules/schedule-service.js";
 import {
   collectExportFiles,
   pruneOldScriptVersions,
@@ -332,7 +334,48 @@ export async function parseConfigBackupZip(zipBytes: Uint8Array): Promise<{
 }
 
 /**
+ * 从脚本 ZIP 包中解包并校验 `manifest.json`，提取真实的 `id` 与 `version`。
+ * 用于在写入数据库与安装脚本前做前置一致性校验（防止备份条目 scriptId 与归档内 manifest.id 不一致）。
+ */
+async function readManifestMetaFromScriptZip(
+  zipBytes: Uint8Array,
+): Promise<{ id: string; version: string }> {
+  const tempDir = path.join(
+    os.tmpdir(),
+    `pilotlight-script-inspect-${Date.now()}-${randomBytes(6).toString("hex")}`,
+  );
+  try {
+    await safeExtractZip(zipBytes, tempDir, {
+      maxFiles: 500,
+      maxTotalBytes: 64 * 1024 * 1024,
+    });
+    const manifestPath = path.join(tempDir, "manifest.json");
+    if (!fs.existsSync(manifestPath)) {
+      throw new ValidationError("Script archive is missing manifest.json");
+    }
+    let rawManifest: unknown;
+    try {
+      rawManifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    } catch {
+      throw new ValidationError("manifest.json inside script archive is not valid JSON");
+    }
+    const parsed = parseManifest(rawManifest);
+    return { id: parsed.id, version: parsed.version };
+  } catch (err) {
+    if (err instanceof ValidationError) {
+      throw err;
+    }
+    throw new ValidationError(
+      `Invalid script archive: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+}
+
+/**
  * 校验并导入完整配置备份（支持 dryRun 确认统计、merge / skip-existing 策略，同时兼容 ZIP 归档与 JSON 格式）。
+ * 所有数据库写入统一包在单个 SQLite 事务内，避免中途报错导致半导入脏状态。
  */
 export async function importConfigBackup(
   ctx: ControlPlaneContext,
@@ -375,18 +418,26 @@ export async function importConfigBackup(
     scripts: { created: 0, updated: 0, skipped: 0 },
   };
 
+  // ======================== Phase 1: 预检与规划（dryRun 与正式导入共用） ========================
+
   // 1. appConfig
   const appConfigPatch = isPlainRecord(data.appConfig)
     ? (structuredClone(data.appConfig) as DeepPartialAppConfig)
     : null;
   const appliedAppConfig = Boolean(appConfigPatch) && strategy === "merge";
-  if (appliedAppConfig && !dryRun && appConfigPatch) {
-    const prev = ctx.configRepo.getConfig();
-    const saved = ctx.configRepo.saveConfig(appConfigPatch);
-    await ctx.applyConfigUpdate(prev, saved);
-  }
 
   // 2. devices
+  interface PlannedDevice {
+    deviceId: string;
+    platform: DevicePlatform;
+    name: string;
+    transportAddr: string;
+    hardwareSerial?: string;
+    aliases: string[];
+    enabled: boolean;
+    prevTransportAddr?: string;
+  }
+  const plannedDevices: PlannedDevice[] = [];
   const rawDevices = Array.isArray(data.devices) ? data.devices : [];
   for (const item of rawDevices) {
     if (!isPlainRecord(item)) continue;
@@ -408,36 +459,26 @@ export async function importConfigBackup(
     } else {
       counts.devices.created += 1;
     }
-    if (!dryRun) {
-      const saved = ctx.deviceRepo.upsert({
-        deviceId,
-        platform,
-        name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : deviceId,
-        transportAddr,
-        hardwareSerial:
-          typeof item.hardwareSerial === "string" && item.hardwareSerial.trim()
-            ? item.hardwareSerial.trim()
-            : undefined,
-        aliases: Array.isArray(item.aliases)
-          ? item.aliases.filter((a): a is string => typeof a === "string" && a.trim().length > 0)
-          : [],
-        enabled: typeof item.enabled === "boolean" ? item.enabled : true,
-      });
-      if (ctx.deviceModule) {
-        if (existing && saved.transportAddr !== existing.transportAddr) {
-          ctx.deviceModule.clearDeviceConnectionState(deviceId);
-        }
-        if (saved.enabled && saved.platform === "android") {
-          ctx.deviceModule.getPolicy(saved.deviceId).evaluate();
-        } else {
-          ctx.deviceModule.disposePolicy(saved.deviceId);
-        }
-      }
-    }
+    plannedDevices.push({
+      deviceId,
+      platform,
+      name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : deviceId,
+      transportAddr,
+      hardwareSerial:
+        typeof item.hardwareSerial === "string" && item.hardwareSerial.trim()
+          ? item.hardwareSerial.trim()
+          : undefined,
+      aliases: Array.isArray(item.aliases)
+        ? item.aliases.filter((a): a is string => typeof a === "string" && a.trim().length > 0)
+        : [],
+      enabled: typeof item.enabled === "boolean" ? item.enabled : true,
+      prevTransportAddr: existing?.transportAddr,
+    });
   }
 
-  // 3. schedules
-  const existingScheduleIds = new Set(ctx.scheduleRepo.listSchedules().map((s) => s.id));
+  // 3. schedules（走与 REST / MCP 共用的严格校验）
+  const existingScheduleMap = new Map(ctx.scheduleRepo.listSchedules().map((s) => [s.id, s]));
+  const plannedSchedules: Array<{ normalized: ScheduleDefinition; prev?: ScheduleDefinition }> = [];
   const rawSchedules = Array.isArray(data.schedules) ? data.schedules : [];
   for (const item of rawSchedules) {
     if (!isPlainRecord(item) || typeof item.id !== "string" || !item.id.trim()) {
@@ -446,22 +487,38 @@ export async function importConfigBackup(
       continue;
     }
     const id = item.id.trim();
-    const exists = existingScheduleIds.has(id);
-    if (exists && strategy === "skip-existing") {
+    const prev = existingScheduleMap.get(id);
+    if (prev && strategy === "skip-existing") {
       counts.schedules.skipped += 1;
       continue;
     }
-    if (exists) {
+    let normalized: ScheduleDefinition;
+    try {
+      normalized = normalizeAndValidateSchedule({ ...item, id }, prev);
+    } catch (err) {
+      warnings.push(
+        `Skipped invalid schedule '${id}': ${err instanceof Error ? err.message : String(err)}`,
+      );
+      counts.schedules.skipped += 1;
+      continue;
+    }
+    if (prev) {
       counts.schedules.updated += 1;
     } else {
       counts.schedules.created += 1;
     }
-    if (!dryRun) {
-      ctx.scheduleRepo.upsertSchedule(item as unknown as ScheduleDefinition);
-    }
+    plannedSchedules.push({ normalized, prev });
+    existingScheduleMap.set(id, normalized);
   }
 
   // 4. marketSources
+  const plannedSources: Array<{
+    id: string;
+    name: string;
+    kind: "local" | "http";
+    location: string;
+    enabled: boolean;
+  }> = [];
   const rawSources = Array.isArray(data.marketSources) ? data.marketSources : [];
   for (const item of rawSources) {
     const rawId =
@@ -491,19 +548,18 @@ export async function importConfigBackup(
     } else {
       counts.marketSources.created += 1;
     }
-    if (!dryRun) {
-      ctx.marketSourceRepo.upsert({
-        id,
-        name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : id,
-        kind: item.kind === "local" ? "local" : "http",
-        location: item.location.trim(),
-        enabled: typeof item.enabled === "boolean" ? item.enabled : true,
-      });
-    }
+    plannedSources.push({
+      id,
+      name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : id,
+      kind: item.kind === "local" ? "local" : "http",
+      location: item.location.trim(),
+      enabled: typeof item.enabled === "boolean" ? item.enabled : true,
+    });
   }
 
   // 5. notificationChannels
   const existingChannelIds = new Set(ctx.notificationRepo.listChannels().map((ch) => ch.channelId));
+  const plannedChannels: Array<Omit<NotificationChannelConfig, "updatedAt">> = [];
   const rawChannels = Array.isArray(data.notificationChannels) ? data.notificationChannels : [];
   for (const item of rawChannels) {
     if (
@@ -527,19 +583,18 @@ export async function importConfigBackup(
     } else {
       counts.notificationChannels.created += 1;
     }
-    if (!dryRun) {
-      ctx.notificationRepo.upsertChannel({
-        channelId,
-        type: item.type as NotificationChannelConfig["type"],
-        name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : channelId,
-        enabled: typeof item.enabled === "boolean" ? item.enabled : true,
-        config: isPlainRecord(item.config) ? item.config : {},
-      });
-    }
+    plannedChannels.push({
+      channelId,
+      type: item.type as NotificationChannelConfig["type"],
+      name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : channelId,
+      enabled: typeof item.enabled === "boolean" ? item.enabled : true,
+      config: isPlainRecord(item.config) ? item.config : {},
+    });
   }
 
   // 6. notificationRules
   const existingRuleIds = new Set(ctx.notificationRuleRepo.list().map((r) => r.ruleId));
+  const plannedRules: Array<Omit<NotificationRuleRecord, "updatedAt">> = [];
   const rawRules = Array.isArray(data.notificationRules) ? data.notificationRules : [];
   for (const item of rawRules) {
     if (!isPlainRecord(item) || typeof item.ruleId !== "string" || !item.ruleId.trim()) {
@@ -558,30 +613,41 @@ export async function importConfigBackup(
     } else {
       counts.notificationRules.created += 1;
     }
-    if (!dryRun) {
-      ctx.notificationRuleRepo.upsert({
-        ruleId,
-        name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : ruleId,
-        enabled: typeof item.enabled === "boolean" ? item.enabled : true,
-        events: Array.isArray(item.events) ? item.events : [],
-        minSeverity: (item.minSeverity as NotificationRuleRecord["minSeverity"]) ?? "warn",
-        targetIds: Array.isArray(item.targetIds)
-          ? item.targetIds.filter((id): id is string => typeof id === "string")
-          : [],
-        channelIds: Array.isArray(item.channelIds)
-          ? item.channelIds.filter((id): id is string => typeof id === "string")
-          : [],
-        cooldownSeconds: typeof item.cooldownSeconds === "number" ? item.cooldownSeconds : 60,
-        ...(typeof item.quietStart === "string" ? { quietStart: item.quietStart } : {}),
-        ...(typeof item.quietEnd === "string" ? { quietEnd: item.quietEnd } : {}),
-        ...(typeof item.titleTemplate === "string" ? { titleTemplate: item.titleTemplate } : {}),
-        ...(typeof item.bodyTemplate === "string" ? { bodyTemplate: item.bodyTemplate } : {}),
-      });
-    }
+    plannedRules.push({
+      ruleId,
+      name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : ruleId,
+      enabled: typeof item.enabled === "boolean" ? item.enabled : true,
+      events: Array.isArray(item.events) ? item.events : [],
+      minSeverity: (item.minSeverity as NotificationRuleRecord["minSeverity"]) ?? "warn",
+      targetIds: Array.isArray(item.targetIds)
+        ? item.targetIds.filter((id): id is string => typeof id === "string")
+        : [],
+      channelIds: Array.isArray(item.channelIds)
+        ? item.channelIds.filter((id): id is string => typeof id === "string")
+        : [],
+      cooldownSeconds: typeof item.cooldownSeconds === "number" ? item.cooldownSeconds : 60,
+      ...(typeof item.quietStart === "string" ? { quietStart: item.quietStart } : {}),
+      ...(typeof item.quietEnd === "string" ? { quietEnd: item.quietEnd } : {}),
+      ...(typeof item.titleTemplate === "string" ? { titleTemplate: item.titleTemplate } : {}),
+      ...(typeof item.bodyTemplate === "string" ? { bodyTemplate: item.bodyTemplate } : {}),
+    });
   }
 
   // 7. envVars
   const existingEnvById = new Map(ctx.envRepo.list().map((v) => [v.id, v]));
+  interface PlannedEnvVar {
+    existingId?: string;
+    id?: string;
+    name: string;
+    value: string;
+    remark: string;
+    tags: string[];
+    enabled: boolean;
+    sortOrder: number;
+    status: EnvVarRecord["status"];
+    statusMessage: string;
+  }
+  const plannedEnvVars: PlannedEnvVar[] = [];
   const rawEnvVars = Array.isArray(data.envVars) ? data.envVars : [];
   for (const item of rawEnvVars) {
     if (!isPlainRecord(item) || typeof item.name !== "string" || !item.name.trim()) {
@@ -600,46 +666,24 @@ export async function importConfigBackup(
     } else {
       counts.envVars.created += 1;
     }
-    if (!dryRun) {
-      const name = item.name.trim();
-      const value = typeof item.value === "string" ? item.value : "";
-      const remark = typeof item.remark === "string" ? item.remark : "";
-      const tags = Array.isArray(item.tags)
+    plannedEnvVars.push({
+      existingId: existing?.id,
+      id,
+      name: item.name.trim(),
+      value: typeof item.value === "string" ? item.value : "",
+      remark: typeof item.remark === "string" ? item.remark : "",
+      tags: Array.isArray(item.tags)
         ? item.tags.filter((t): t is string => typeof t === "string" && t.trim().length > 0)
-        : [];
-      const enabled = typeof item.enabled === "boolean" ? item.enabled : true;
-      const sortOrder = typeof item.sortOrder === "number" ? item.sortOrder : 0;
-      const status =
-        item.status === "expired" || item.status === "invalid" ? item.status : "active";
-      const statusMessage = typeof item.statusMessage === "string" ? item.statusMessage : "";
-      if (existing) {
-        ctx.envRepo.update(existing.id, {
-          name,
-          value,
-          remark,
-          tags,
-          enabled,
-          sortOrder,
-          status,
-          statusMessage,
-        });
-      } else {
-        ctx.envRepo.create({
-          ...(id ? { id } : {}),
-          name,
-          value,
-          remark,
-          tags,
-          enabled,
-          sortOrder,
-          status,
-          statusMessage,
-        });
-      }
-    }
+        : [],
+      enabled: typeof item.enabled === "boolean" ? item.enabled : true,
+      sortOrder: typeof item.sortOrder === "number" ? item.sortOrder : 0,
+      status: item.status === "expired" || item.status === "invalid" ? item.status : "active",
+      statusMessage: typeof item.statusMessage === "string" ? item.statusMessage : "",
+    });
   }
 
   // 8. webhooks
+  const plannedWebhooks: Array<Parameters<ControlPlaneContext["webhookRepo"]["upsert"]>[0]> = [];
   const rawWebhooks = Array.isArray(data.webhooks) ? data.webhooks : [];
   for (const item of rawWebhooks) {
     if (
@@ -664,35 +708,43 @@ export async function importConfigBackup(
     } else {
       counts.webhooks.created += 1;
     }
-    if (!dryRun) {
-      const rawResponseMode = normalizeWebhookResponseMode(item.responseMode);
-      const responseTemplate =
-        typeof item.responseTemplate === "string" && item.responseTemplate.trim()
-          ? item.responseTemplate.trim()
-          : undefined;
-      const responseMode =
-        rawResponseMode === "template" && !responseTemplate ? "standard" : rawResponseMode;
-      ctx.webhookRepo.upsert({
-        webhookId,
-        name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : webhookId,
-        secret: item.secret.trim(),
-        actionKind: item.actionKind === "schedule" ? "schedule" : "script",
-        targetKind: item.targetKind === "headless" ? "headless" : "device",
-        targetId: typeof item.targetId === "string" ? item.targetId : "",
-        scriptId: typeof item.scriptId === "string" ? item.scriptId : undefined,
-        entryId: typeof item.entryId === "string" ? item.entryId : undefined,
-        scheduleId: typeof item.scheduleId === "string" ? item.scheduleId : undefined,
-        defaultParams: isPlainRecord(item.defaultParams) ? item.defaultParams : {},
-        paramMapping: normalizeWebhookParamMapping(item.paramMapping),
-        defaultWaitSec: normalizeWebhookWaitSec(item.defaultWaitSec),
-        responseMode,
-        responseTemplate: responseTemplate ?? null,
-        enabled: typeof item.enabled === "boolean" ? item.enabled : true,
-      });
-    }
+    const rawResponseMode = normalizeWebhookResponseMode(item.responseMode);
+    const responseTemplate =
+      typeof item.responseTemplate === "string" && item.responseTemplate.trim()
+        ? item.responseTemplate.trim()
+        : undefined;
+    const responseMode =
+      rawResponseMode === "template" && !responseTemplate ? "standard" : rawResponseMode;
+    plannedWebhooks.push({
+      webhookId,
+      name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : webhookId,
+      secret: item.secret.trim(),
+      actionKind: item.actionKind === "schedule" ? "schedule" : "script",
+      targetKind: item.targetKind === "headless" ? "headless" : "device",
+      targetId: typeof item.targetId === "string" ? item.targetId : "",
+      scriptId: typeof item.scriptId === "string" ? item.scriptId : undefined,
+      entryId: typeof item.entryId === "string" ? item.entryId : undefined,
+      scheduleId: typeof item.scheduleId === "string" ? item.scheduleId : undefined,
+      defaultParams: isPlainRecord(item.defaultParams) ? item.defaultParams : {},
+      paramMapping: normalizeWebhookParamMapping(item.paramMapping),
+      defaultWaitSec: normalizeWebhookWaitSec(item.defaultWaitSec),
+      responseMode,
+      responseTemplate: responseTemplate ?? null,
+      enabled: typeof item.enabled === "boolean" ? item.enabled : true,
+    });
   }
 
-  // 9. scripts (present in ZIP archive backups)
+  // 9. scripts（前置校验脚本 ZIP 内 manifest.id 与 backup scriptId 一致）
+  interface PlannedScript {
+    scriptId: string;
+    zipBuf: Buffer;
+    manifestVersion: string;
+    enabled: boolean;
+    targetBindings?: string[];
+    entryEnabled?: Record<string, boolean>;
+    savedParams?: Record<string, Record<string, unknown>>;
+  }
+  const plannedScripts: PlannedScript[] = [];
   const rawScripts = Array.isArray(data.scripts) ? data.scripts : [];
   for (const item of rawScripts) {
     if (
@@ -718,41 +770,215 @@ export async function importConfigBackup(
       counts.scripts.skipped += 1;
       continue;
     }
+    const manifestMeta = await readManifestMetaFromScriptZip(zipBuf);
+    if (manifestMeta.id !== scriptId) {
+      throw new ValidationError(
+        `Script archive '${item.zipFile}' manifest.id '${manifestMeta.id}' does not match backup scriptId '${scriptId}'`,
+      );
+    }
     if (existing) {
       counts.scripts.updated += 1;
     } else {
       counts.scripts.created += 1;
     }
-    if (!dryRun) {
-      const installed = await ctx.scriptInstaller.installZip(zipBuf, { activate: true });
-      const entrySource = readEntrySource(installed.installDir, installed.manifest.entry);
-      const enabled = typeof item.enabled === "boolean" ? item.enabled : true;
-      syncInstalledVersionToRepos(ctx, installed, entrySource, enabled);
-      await pruneOldScriptVersions(ctx, installed.id);
+    const targetBindings = Array.isArray(item.targetBindings)
+      ? item.targetBindings.filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+      : undefined;
+    const entryEnabled: Record<string, boolean> | undefined = isPlainRecord(item.entryEnabled)
+      ? Object.fromEntries(
+          Object.entries(item.entryEnabled).filter(
+            (pair): pair is [string, boolean] => typeof pair[1] === "boolean",
+          ),
+        )
+      : undefined;
+    const savedParams: Record<string, Record<string, unknown>> | undefined = isPlainRecord(
+      item.savedParams,
+    )
+      ? Object.fromEntries(
+          Object.entries(item.savedParams).filter(
+            (pair): pair is [string, Record<string, unknown>] => isPlainRecord(pair[1]),
+          ),
+        )
+      : undefined;
+    plannedScripts.push({
+      scriptId,
+      zipBuf,
+      manifestVersion: manifestMeta.version,
+      enabled: typeof item.enabled === "boolean" ? item.enabled : true,
+      targetBindings,
+      entryEnabled,
+      savedParams,
+    });
+  }
 
-      if (Array.isArray(item.targetBindings)) {
-        const targets = item.targetBindings.filter(
-          (t): t is string => typeof t === "string" && t.trim().length > 0,
-        );
-        ctx.scriptMetaRepo.setTargetBindings(installed.id, targets);
+  if (dryRun) {
+    return {
+      dryRun,
+      strategy,
+      appliedAppConfig,
+      counts,
+      warnings,
+    };
+  }
+
+  // ======================== Phase 2 + 3: 磁盘暂存 + 单事务提交（失败回滚） ========================
+  type InstalledScript = Awaited<ReturnType<ControlPlaneContext["scriptInstaller"]["installZip"]>>;
+  const stagedScripts: Array<{
+    plan: PlannedScript;
+    installed: InstalledScript;
+    entrySource: string;
+    existedBefore: boolean;
+  }> = [];
+
+  let prevConfig: AppConfig | undefined;
+  let savedConfig: AppConfig | undefined;
+  const deviceEffects: Array<{
+    deviceId: string;
+    prevTransportAddr?: string;
+    saved: ReturnType<ControlPlaneContext["deviceRepo"]["upsert"]>;
+  }> = [];
+
+  try {
+    // Phase 2: 先将脚本 ZIP 解包并构建至磁盘（不激活 active.json），便于事务失败时干净卸载
+    for (const plan of plannedScripts) {
+      const existedBefore = Boolean(
+        await ctx.scriptInstaller.getVersion(plan.scriptId, plan.manifestVersion),
+      );
+      const installed = await ctx.scriptInstaller.installZip(plan.zipBuf, { activate: false });
+      const entrySource = readEntrySource(installed.installDir, installed.manifest.entry);
+      stagedScripts.push({ plan, installed, entrySource, existedBefore });
+    }
+
+    // Phase 3: 所有 SQLite 写入包在同一个事务内，任何错误均整批回滚
+    ctx.db.withTransaction(() => {
+      if (appliedAppConfig && appConfigPatch) {
+        prevConfig = ctx.configRepo.getConfig();
+        savedConfig = ctx.configRepo.saveConfig(appConfigPatch);
       }
-      if (isPlainRecord(item.entryEnabled)) {
-        for (const [entryId, en] of Object.entries(item.entryEnabled)) {
-          if (typeof en === "boolean") {
-            ctx.scriptMetaRepo.setEntryEnabled(installed.id, entryId, en);
-          }
+
+      for (const dev of plannedDevices) {
+        const saved = ctx.deviceRepo.upsert({
+          deviceId: dev.deviceId,
+          platform: dev.platform,
+          name: dev.name,
+          transportAddr: dev.transportAddr,
+          hardwareSerial: dev.hardwareSerial,
+          aliases: dev.aliases,
+          enabled: dev.enabled,
+        });
+        deviceEffects.push({
+          deviceId: dev.deviceId,
+          prevTransportAddr: dev.prevTransportAddr,
+          saved,
+        });
+      }
+
+      for (const sched of plannedSchedules) {
+        const saved = ctx.scheduleRepo.upsertSchedule(sched.normalized);
+        if (sched.prev && shouldResetNextFire(sched.prev, saved)) {
+          ctx.scheduleRepo.resetNextFireForSchedule(
+            saved.id,
+            saved.targetKind === "headless" ? [DEFAULT_HEADLESS_POOL_ID] : saved.targetIds,
+            saved.targetKind === "headless" ? undefined : [DEFAULT_HEADLESS_POOL_ID],
+          );
         }
       }
-      if (isPlainRecord(item.savedParams)) {
-        for (const [entryKey, paramsVal] of Object.entries(item.savedParams)) {
-          if (isPlainRecord(paramsVal)) {
+
+      for (const src of plannedSources) {
+        ctx.marketSourceRepo.upsert(src);
+      }
+
+      for (const ch of plannedChannels) {
+        ctx.notificationRepo.upsertChannel(ch);
+      }
+
+      for (const rule of plannedRules) {
+        ctx.notificationRuleRepo.upsert(rule);
+      }
+
+      for (const envItem of plannedEnvVars) {
+        if (envItem.existingId) {
+          ctx.envRepo.update(envItem.existingId, {
+            name: envItem.name,
+            value: envItem.value,
+            remark: envItem.remark,
+            tags: envItem.tags,
+            enabled: envItem.enabled,
+            sortOrder: envItem.sortOrder,
+            status: envItem.status,
+            statusMessage: envItem.statusMessage,
+          });
+        } else {
+          ctx.envRepo.create({
+            ...(envItem.id ? { id: envItem.id } : {}),
+            name: envItem.name,
+            value: envItem.value,
+            remark: envItem.remark,
+            tags: envItem.tags,
+            enabled: envItem.enabled,
+            sortOrder: envItem.sortOrder,
+            status: envItem.status,
+            statusMessage: envItem.statusMessage,
+          });
+        }
+      }
+
+      for (const wh of plannedWebhooks) {
+        ctx.webhookRepo.upsert(wh);
+      }
+
+      for (const staged of stagedScripts) {
+        syncInstalledVersionToRepos(ctx, staged.installed, staged.entrySource, staged.plan.enabled);
+        if (staged.plan.targetBindings) {
+          ctx.scriptMetaRepo.setTargetBindings(staged.installed.id, staged.plan.targetBindings);
+        }
+        if (staged.plan.entryEnabled) {
+          for (const [entryId, en] of Object.entries(staged.plan.entryEnabled)) {
+            ctx.scriptMetaRepo.setEntryEnabled(staged.installed.id, entryId, en);
+          }
+        }
+        if (staged.plan.savedParams) {
+          for (const [entryKey, paramsVal] of Object.entries(staged.plan.savedParams)) {
             ctx.scriptMetaRepo.setSavedParams(
-              installed.id,
+              staged.installed.id,
               paramsVal,
               entryKey === "__default__" ? undefined : entryKey,
             );
           }
         }
+      }
+    });
+  } catch (err) {
+    // 清理本次新写入磁盘但事务回滚的脚本版本目录
+    for (const staged of stagedScripts) {
+      if (!staged.existedBefore) {
+        await ctx.scriptInstaller
+          .uninstallVersion(staged.installed.id, staged.installed.version)
+          .catch(() => undefined);
+      }
+    }
+    throw err;
+  }
+
+  // ======================== Phase 4: 事务提交后的磁盘激活与运行时副作用 ========================
+  for (const staged of stagedScripts) {
+    await ctx.scriptInstaller.activateVersion(staged.installed.id, staged.installed.version);
+    await pruneOldScriptVersions(ctx, staged.installed.id);
+  }
+
+  if (prevConfig && savedConfig) {
+    await ctx.applyConfigUpdate(prevConfig, savedConfig);
+  }
+
+  if (ctx.deviceModule) {
+    for (const eff of deviceEffects) {
+      if (eff.prevTransportAddr && eff.saved.transportAddr !== eff.prevTransportAddr) {
+        ctx.deviceModule.clearDeviceConnectionState(eff.deviceId);
+      }
+      if (eff.saved.enabled && eff.saved.platform === "android") {
+        ctx.deviceModule.getPolicy(eff.saved.deviceId).evaluate();
+      } else {
+        ctx.deviceModule.disposePolicy(eff.saved.deviceId);
       }
     }
   }

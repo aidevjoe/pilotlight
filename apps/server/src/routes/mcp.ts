@@ -1,10 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import {
-  DEFAULT_HEADLESS_POOL_ID,
-  type ScheduleDefinition,
-  type ScriptPermission,
-  type TargetKind,
-} from "@pilot/contracts";
+import { DEFAULT_HEADLESS_POOL_ID, type ScriptPermission, type TargetKind } from "@pilot/contracts";
 import { parseUiHierarchy, ScreenReader } from "@pilot/device-gateway";
 import { getSdkDts, type ScriptPlatform } from "@pilot/script-sdk";
 import { recordMcpAudit } from "../audit.js";
@@ -12,6 +7,7 @@ import { cleanupScheduleReferences, cleanupScriptReferences } from "../cleanup-r
 import type { ControlPlaneContext } from "../context.js";
 import { computeRunHealthReport } from "../execution/run-health.js";
 import { readJsonBody, sendJson } from "../http-utils.js";
+import { saveSchedule } from "../schedules/schedule-service.js";
 import {
   buildScriptResponseItem,
   collectExportFiles,
@@ -533,13 +529,17 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: "pilot_retry_failed_batch",
     description:
-      "Re-run only the failed, expired, or blocked accounts from a previous multi-account fan-out batch.",
+      "Re-run failed or blocked accounts from a previous multi-account fan-out batch (expired accounts are skipped by default unless includeExpired is true).",
     inputSchema: {
       type: "object",
       properties: {
         batchId: {
           type: "string",
           description: "Multi-account batch ID (e.g. from pilot_get_run_health)",
+        },
+        includeExpired: {
+          type: "boolean",
+          description: "Also retry expired accounts (default: false)",
         },
       },
       required: ["batchId"],
@@ -790,35 +790,43 @@ export async function executeMcpTool(
         const kind = requireString(args, "kind");
         const { slot } = await ensureConnectedSlot(ctx, deviceId);
         const size = await slot.adapter.getDisplaySize();
+        let resultPayload: Record<string, unknown>;
         if (kind === "tap") {
           const x = Math.round(clamp01(args.nx) * size.width);
           const y = Math.round(clamp01(args.ny) * size.height);
           await slot.adapter.click(x, y);
-          return okText({ ok: true, deviceId, kind, x, y });
-        }
-        if (kind === "swipe") {
+          resultPayload = { ok: true, deviceId, kind, x, y };
+        } else if (kind === "swipe") {
           const x1 = Math.round(clamp01(args.nx) * size.width);
           const y1 = Math.round(clamp01(args.ny) * size.height);
           const x2 = Math.round(clamp01(args.nx2) * size.width);
           const y2 = Math.round(clamp01(args.ny2) * size.height);
           const durSec = Math.max(0.05, Math.min(5, Number(args.durationMs ?? 300) / 1000));
           await slot.adapter.swipe(x1, y1, x2, y2, durSec);
-          return okText({ ok: true, deviceId, kind, x1, y1, x2, y2, durSec });
-        }
-        if (kind === "back") {
+          resultPayload = { ok: true, deviceId, kind, x1, y1, x2, y2, durSec };
+        } else if (kind === "back") {
           await slot.adapter.back();
-          return okText({ ok: true, deviceId, kind });
-        }
-        if (kind === "home") {
+          resultPayload = { ok: true, deviceId, kind };
+        } else if (kind === "home") {
           await slot.adapter.pressKey("home");
-          return okText({ ok: true, deviceId, kind });
-        }
-        if (kind === "input_text") {
+          resultPayload = { ok: true, deviceId, kind };
+        } else if (kind === "input_text") {
           const text = typeof args.text === "string" ? args.text : "";
           await slot.adapter.inputText(text);
-          return okText({ ok: true, deviceId, kind, length: text.length });
+          resultPayload = { ok: true, deviceId, kind, length: text.length };
+        } else {
+          throw new Error(`Unsupported gesture kind: ${kind}`);
         }
-        throw new Error(`Unsupported gesture kind: ${kind}`);
+        recordMcpAudit(ctx, req, {
+          toolName: name,
+          category: "device",
+          action: "device.gesture",
+          resourceType: "device",
+          resourceId: deviceId,
+          summary: `Sent gesture "${kind}" to device "${deviceId}" via MCP`,
+          detail: { kind },
+        });
+        return okText(resultPayload);
       }
 
       case "pilot_list_scripts": {
@@ -962,6 +970,24 @@ export async function executeMcpTool(
           timeoutMs,
           params,
         });
+        recordMcpAudit(ctx, req, {
+          toolName: name,
+          category: "script",
+          action: "script.eval_snippet",
+          outcome: result.ok ? "success" : "failure",
+          resourceType: "snippet",
+          resourceId: scriptId ?? targetId,
+          summary: `Evaluated ${language} snippet on ${targetKind}:${targetId} via MCP`,
+          detail: {
+            targetKind,
+            targetId,
+            language,
+            scriptId,
+            permissions,
+            ok: result.ok,
+            durationMs: result.durationMs,
+          },
+        });
         return okText(result);
       }
 
@@ -976,15 +1002,25 @@ export async function executeMcpTool(
         if (!targetId) {
           throw new Error("deviceId is required when targetKind is device");
         }
+        const entryId = typeof args.entryId === "string" ? args.entryId.trim() : undefined;
         const run = await ctx.runManager.startScriptRun({
           targetKind,
           targetId,
           scriptId,
-          entryId: typeof args.entryId === "string" ? args.entryId.trim() : undefined,
+          entryId,
           params:
             args.params && typeof args.params === "object" && !Array.isArray(args.params)
               ? (args.params as Record<string, unknown>)
               : undefined,
+        });
+        recordMcpAudit(ctx, req, {
+          toolName: name,
+          category: "script",
+          action: "script.run",
+          resourceType: "script",
+          resourceId: scriptId,
+          summary: `Started script "${scriptId}" on ${targetKind}:${targetId} via MCP`,
+          detail: { targetKind, targetId, entryId, runId: run.runId, batchId: run.batchId },
         });
         return okText({ ok: true, ...run });
       }
@@ -1010,6 +1046,15 @@ export async function executeMcpTool(
       case "pilot_cancel_run": {
         const runId = requireString(args, "runId");
         const cancelled = await ctx.runManager.stopRun(runId, "Cancelled via MCP");
+        recordMcpAudit(ctx, req, {
+          toolName: name,
+          category: "script",
+          action: "run.cancel",
+          resourceType: "run",
+          resourceId: runId,
+          summary: `Cancelled run "${runId}" via MCP`,
+          detail: { stopped: cancelled.stopped },
+        });
         return okText({ ok: true, runId, cancelled });
       }
 
@@ -1055,6 +1100,15 @@ export async function executeMcpTool(
         const packageName = requireString(args, "packageName");
         const { slot } = await ensureConnectedSlot(ctx, deviceId);
         await slot.adapter.startApp(packageName);
+        recordMcpAudit(ctx, req, {
+          toolName: name,
+          category: "device",
+          action: "device.open_app",
+          resourceType: "device",
+          resourceId: deviceId,
+          summary: `Opened app "${packageName}" on device "${deviceId}" via MCP`,
+          detail: { packageName },
+        });
         return okText({ ok: true, deviceId, packageName });
       }
 
@@ -1067,6 +1121,15 @@ export async function executeMcpTool(
             : undefined;
         const { slot } = await ensureConnectedSlot(ctx, deviceId);
         await slot.adapter.startUrl(targetUrl, packageName);
+        recordMcpAudit(ctx, req, {
+          toolName: name,
+          category: "device",
+          action: "device.open_url",
+          resourceType: "device",
+          resourceId: deviceId,
+          summary: `Opened URL on device "${deviceId}" via MCP`,
+          detail: { packageName },
+        });
         return okText({ ok: true, deviceId, url: targetUrl, packageName });
       }
 
@@ -1108,7 +1171,7 @@ export async function executeMcpTool(
         const removed = await ctx.scriptInstaller.uninstallScript(scriptId);
         const deleted = ctx.scriptRepo.delete(scriptId);
         ctx.patrolRepo.deleteByActivityPrefix(`script:${scriptId}`);
-        const clearedKvEntries = ctx.kvRepo.deleteByNamespace(`script:${scriptId}`);
+        const clearedKvEntries = ctx.kvRepo.deleteByNamespacePrefix(`script:${scriptId}`);
         const refCleanup = cleanupScriptReferences(ctx, scriptId);
         if (deleted) {
           recordMcpAudit(ctx, req, {
@@ -1135,102 +1198,22 @@ export async function executeMcpTool(
       case "pilot_save_schedule": {
         const id = requireString(args, "id");
         const label = requireString(args, "label");
-        const steps = Array.isArray(args.steps)
-          ? args.steps.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
-          : [];
-        if (steps.length === 0) {
-          throw new Error("Schedule steps cannot be empty");
-        }
-        const targetKind: TargetKind = args.targetKind === "headless" ? "headless" : "device";
-        const targetIds = Array.isArray(args.targetIds)
-          ? args.targetIds.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
-          : [];
-        const scheduleType =
-          args.scheduleType === "interval" || args.scheduleType === "cron"
-            ? args.scheduleType
-            : "window";
-        const time = typeof args.time === "string" && args.time.trim() ? args.time.trim() : "09:00";
-        const tags = Array.isArray(args.tags)
-          ? Array.from(
-              new Set(
-                args.tags
-                  .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
-                  .map((s) => s.trim().slice(0, 32)),
-              ),
-            ).slice(0, 20)
-          : [];
-        const rawAccountRun =
-          args.accountRun && typeof args.accountRun === "object" && !Array.isArray(args.accountRun)
-            ? (args.accountRun as Record<string, unknown>)
-            : undefined;
-        const accountTags =
-          rawAccountRun && Array.isArray(rawAccountRun.accountTags)
-            ? Array.from(
-                new Set(
-                  rawAccountRun.accountTags
-                    .map((item) => (typeof item === "string" ? item.trim() : ""))
-                    .filter(Boolean)
-                    .map((item) => item.slice(0, 32)),
-                ),
-              ).slice(0, 20)
-            : [];
-        const accountRun = rawAccountRun
-          ? {
-              concurrency:
-                typeof rawAccountRun.concurrency === "number"
-                  ? Math.max(1, Math.min(8, Math.floor(rawAccountRun.concurrency)))
-                  : 1,
-              staggerSeconds:
-                typeof rawAccountRun.staggerSeconds === "number"
-                  ? Math.max(0, Math.min(300, Math.floor(rawAccountRun.staggerSeconds)))
-                  : 0,
-              skipAbnormal: rawAccountRun.skipAbnormal !== false,
-              ...(accountTags.length > 0 ? { accountTags } : {}),
-            }
-          : undefined;
-        const def: ScheduleDefinition = {
+        const existingSched = ctx.scheduleRepo.getSchedule(id);
+        const payload: Record<string, unknown> = {
+          ...args,
           id,
           label,
-          enabled: typeof args.enabled === "boolean" ? args.enabled : true,
-          ...(tags.length > 0 ? { tags } : {}),
-          scheduleType,
-          targetKind,
-          targetIds,
-          time,
-          ...(typeof args.intervalMinutes === "number"
-            ? { intervalMinutes: args.intervalMinutes }
-            : {}),
-          ...(typeof args.cronExpr === "string" && args.cronExpr.trim()
-            ? { cronExpr: args.cronExpr.trim() }
-            : {}),
-          ...(accountRun ? { accountRun } : {}),
-          steps,
-          taskKinds: [],
-          jitter: {
-            enabled: false,
-            mode: "off",
-            windowStart: time,
-            windowEnd: time,
-            offsetMin: 0,
-            offsetMax: 0,
-            granularity: "minute",
-            deviceStagger: false,
-            staggerSeconds: 0,
-          },
-          overlap: "skip",
-          catchup: false,
-          catchupWindowSeconds: 1800,
-          taskTimeoutSeconds: 300,
-          retryLimit: 0,
-          retryDelaySeconds: 30,
         };
-        if (steps.length > 0) {
-          ctx.runManager.assertStepsAccountEnvConsistent(
-            steps.map((activityId) => ({ activityId })),
-          );
+        // 新建默认 window 调度且未显式传入 time 时沿用工具文档默认值 09:00
+        if (
+          !existingSched &&
+          (payload.scheduleType === undefined || payload.scheduleType === "window") &&
+          payload.time === undefined &&
+          payload.times === undefined
+        ) {
+          payload.time = "09:00";
         }
-        const prevSched = ctx.scheduleRepo.getSchedule(id);
-        const saved = ctx.scheduleRepo.upsertSchedule(def);
+        const { saved, prev: prevSched } = saveSchedule(ctx, payload, { preserveExisting: true });
         recordMcpAudit(ctx, req, {
           toolName: name,
           category: "schedule",
@@ -1409,7 +1392,22 @@ export async function executeMcpTool(
 
       case "pilot_retry_failed_batch": {
         const batchId = requireString(args, "batchId");
-        const result = await ctx.runManager.retryFailedFanOutBatch(batchId);
+        const includeExpired = args.includeExpired === true;
+        const result = await ctx.runManager.retryFailedFanOutBatch(batchId, { includeExpired });
+        recordMcpAudit(ctx, req, {
+          toolName: name,
+          category: "script",
+          action: "batch.retry_failed",
+          resourceType: "batch",
+          resourceId: batchId,
+          summary: `Retried ${result.totalAccounts} account(s) from batch "${batchId}" via MCP`,
+          detail: {
+            newBatchId: result.batchId,
+            envName: result.envName,
+            totalAccounts: result.totalAccounts,
+            includeExpired,
+          },
+        });
         return okText({ ok: true, ...result });
       }
 

@@ -471,4 +471,161 @@ export default defineHeadlessScript({ async run() { return { status: "done" }; }
     });
     expect(unknownMethod?.error?.code).toBe(-32601);
   });
+
+  it("validates pilot_save_schedule inputs, preserves existing advanced fields on partial update, and audits high-risk MCP tools", async () => {
+    const ctx = makeCtx();
+
+    // 1. Invalid time / cronExpr rejected by unified schedule-service validation
+    const badTime = await handleMcpJsonRpc(ctx, {
+      jsonrpc: "2.0",
+      id: 60,
+      method: "tools/call",
+      params: {
+        name: "pilot_save_schedule",
+        arguments: {
+          id: "sched-bad",
+          label: "Bad Time",
+          targetKind: "headless",
+          steps: ["script:custom.demo"],
+          time: "99:99",
+        },
+      },
+    });
+    expect((badTime?.result as { isError?: boolean } | undefined)?.isError).toBe(true);
+
+    const badCron = await handleMcpJsonRpc(ctx, {
+      jsonrpc: "2.0",
+      id: 61,
+      method: "tools/call",
+      params: {
+        name: "pilot_save_schedule",
+        arguments: {
+          id: "sched-bad-cron",
+          label: "Bad Cron",
+          scheduleType: "cron",
+          cronExpr: "not a cron",
+          targetKind: "headless",
+          steps: ["script:custom.demo"],
+        },
+      },
+    });
+    expect((badCron?.result as { isError?: boolean } | undefined)?.isError).toBe(true);
+
+    // 2. Seed rich schedule with custom jitter, retryLimit, targetIds, and a cached nextFireAt
+    ctx.scheduleRepo.upsertSchedule({
+      id: "sched-rich",
+      label: "Rich Schedule",
+      enabled: true,
+      scheduleType: "window",
+      targetKind: "device",
+      targetIds: ["android:dev-1"],
+      time: "08:00",
+      times: ["08:00"],
+      jitter: {
+        enabled: true,
+        mode: "offset",
+        windowStart: "08:00",
+        windowEnd: "09:00",
+        offsetMin: -180,
+        offsetMax: 180,
+        granularity: "second",
+        deviceStagger: true,
+        staggerSeconds: 25,
+      },
+      overlap: "queue",
+      catchup: true,
+      catchupWindowSeconds: 600,
+      taskTimeoutSeconds: 900,
+      retryLimit: 3,
+      retryDelaySeconds: 45,
+      steps: ["script:custom.demo"],
+      taskKinds: ["daily"],
+    });
+    ctx.scheduleRepo.saveState({
+      scheduleId: "sched-rich",
+      targetKind: "device",
+      targetId: "android:dev-1",
+      nextFireAt: Date.now() + 86_400_000,
+      history: [],
+    });
+
+    // Partial update via MCP only changing time -> preserves jitter/retryLimit/targetIds and resets nextFireAt
+    const partialRes = await handleMcpJsonRpc(ctx, {
+      jsonrpc: "2.0",
+      id: 62,
+      method: "tools/call",
+      params: {
+        name: "pilot_save_schedule",
+        arguments: {
+          id: "sched-rich",
+          label: "Rich Schedule Updated",
+          time: "10:30",
+        },
+      },
+    });
+    expect((partialRes?.result as { isError?: boolean } | undefined)?.isError).toBeUndefined();
+    const updatedSched = ctx.scheduleRepo.getSchedule("sched-rich");
+    expect(updatedSched?.time).toBe("10:30");
+    expect(updatedSched?.targetIds).toEqual(["android:dev-1"]);
+    expect(updatedSched?.retryLimit).toBe(3);
+    expect(updatedSched?.overlap).toBe("queue");
+    expect(updatedSched?.jitter.enabled).toBe(true);
+    expect(updatedSched?.jitter.offsetMax).toBe(180);
+    expect(updatedSched?.jitter.staggerSeconds).toBe(25);
+    expect(ctx.scheduleRepo.getState("sched-rich", "android:dev-1")?.nextFireAt).toBeUndefined();
+
+    // 3. High-risk MCP tool calls write audit log records with actorType: "mcp"
+    const { setRequestActor } = await import("../src/audit.js");
+    const fakeReq = { headers: {} } as unknown as import("node:http").IncomingMessage;
+    setRequestActor(fakeReq, {
+      actorType: "token",
+      actorId: "tok-1",
+      actorLabel: "agent-bot",
+      ip: "127.0.0.1",
+    });
+
+    const evalRes = await handleMcpJsonRpc(
+      ctx,
+      {
+        jsonrpc: "2.0",
+        id: 63,
+        method: "tools/call",
+        params: {
+          name: "pilot_eval_snippet",
+          arguments: {
+            code: "return 42;",
+          },
+        },
+      },
+      fakeReq,
+    );
+    expect((evalRes?.result as { isError?: boolean } | undefined)?.isError).toBeUndefined();
+
+    const evalAudit = ctx.auditRepo.query({ action: "script.eval_snippet" }).items[0];
+    expect(evalAudit).toBeDefined();
+    expect(evalAudit?.actorType).toBe("mcp");
+    expect(evalAudit?.actorLabel).toBe("MCP · agent-bot");
+    expect(evalAudit?.outcome).toBe("success");
+
+    // pilot_cancel_run writes run.cancel audit entry with actorType: "mcp"
+    const cancelRes = await handleMcpJsonRpc(
+      ctx,
+      {
+        jsonrpc: "2.0",
+        id: 64,
+        method: "tools/call",
+        params: {
+          name: "pilot_cancel_run",
+          arguments: { runId: "non-existent-run" },
+        },
+      },
+      fakeReq,
+    );
+    expect((cancelRes?.result as { isError?: boolean } | undefined)?.isError).toBeUndefined();
+    const cancelAudit = ctx.auditRepo.query({ action: "run.cancel" }).items[0];
+    expect(cancelAudit).toBeDefined();
+    expect(cancelAudit?.actorType).toBe("mcp");
+    expect(cancelAudit?.actorLabel).toBe("MCP · agent-bot");
+    expect(cancelAudit?.detail?.stopped).toBe(false);
+  });
 });

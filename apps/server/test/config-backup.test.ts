@@ -301,4 +301,195 @@ export default defineHeadlessScript({ async run() { return { status: "done" }; }
     expect(updated?.responseMode).toBe("standard");
     expect(updated?.responseTemplate).toBeUndefined();
   });
+
+  it("skips invalid schedules with warnings, rejects mismatched script archive manifest.id, and rolls back atomically on transaction failure", async () => {
+    const { createZipBuffer } = await import("@pilot/script-runner");
+    const targetCtx = makeCtx();
+
+    // 1. Invalid schedules (bad time / empty steps) are skipped with warnings instead of polluting DB
+    const baseBundle = await exportConfigBackup(targetCtx);
+    const badSchedBundle = {
+      ...baseBundle,
+      data: {
+        ...baseBundle.data,
+        schedules: [
+          {
+            id: "sched-bad-time",
+            label: "Bad Time",
+            enabled: true,
+            scheduleType: "window",
+            targetKind: "headless",
+            targetIds: [],
+            time: "29:99",
+            steps: ["script:custom.demo"],
+            taskKinds: [],
+            jitter: {
+              enabled: false,
+              mode: "off",
+              windowStart: "08:00",
+              windowEnd: "09:00",
+              offsetMin: 0,
+              offsetMax: 0,
+              granularity: "minute",
+              deviceStagger: false,
+              staggerSeconds: 0,
+            },
+            overlap: "skip",
+          },
+          {
+            id: "sched-good",
+            label: "Good Schedule",
+            enabled: true,
+            scheduleType: "interval",
+            intervalMinutes: 30,
+            targetKind: "headless",
+            targetIds: [],
+            time: "00:00",
+            steps: ["script:custom.demo"],
+            taskKinds: [],
+            jitter: {
+              enabled: false,
+              mode: "off",
+              windowStart: "08:00",
+              windowEnd: "09:00",
+              offsetMin: 0,
+              offsetMax: 0,
+              granularity: "minute",
+              deviceStagger: false,
+              staggerSeconds: 0,
+            },
+            overlap: "skip",
+          },
+        ],
+      },
+    };
+    const schedReport = await importConfigBackup(targetCtx, badSchedBundle, {
+      dryRun: false,
+      strategy: "merge",
+    });
+    expect(schedReport.counts.schedules).toEqual({ created: 1, updated: 0, skipped: 1 });
+    expect(schedReport.warnings.some((w) => w.includes("sched-bad-time"))).toBe(true);
+    expect(targetCtx.scheduleRepo.getSchedule("sched-bad-time")).toBeUndefined();
+    expect(targetCtx.scheduleRepo.getSchedule("sched-good")?.intervalMinutes).toBe(30);
+
+    // 2. Script archive whose manifest.id differs from backup scriptId is rejected before any DB mutation
+    const mismatchedZip = createZipBuffer([
+      {
+        name: "manifest.json",
+        content: JSON.stringify({
+          id: "custom.actual_id",
+          name: "Actual Script",
+          version: "1.0.0",
+          entry: "index.ts",
+          permissions: [],
+          platforms: ["headless"],
+        }),
+      },
+      { name: "index.ts", content: `export default { async run() { return { ok: true }; } };` },
+    ]);
+    const mismatchBundle = {
+      ...baseBundle,
+      includesScripts: true,
+      data: {
+        ...baseBundle.data,
+        devices: [
+          {
+            deviceId: "dev-should-not-write",
+            platform: "android",
+            name: "Should Not Write",
+            transportAddr: "192.168.1.100:5555",
+            aliases: [],
+            enabled: true,
+          },
+        ],
+        scripts: [
+          {
+            scriptId: "custom.claimed_id",
+            enabled: true,
+            zipFile: "scripts/custom.claimed_id.zip",
+          },
+        ],
+      },
+    };
+    await expect(
+      importConfigBackup(targetCtx, mismatchBundle, {
+        dryRun: false,
+        strategy: "merge",
+        scriptZips: new Map([["scripts/custom.claimed_id.zip", mismatchedZip]]),
+      }),
+    ).rejects.toThrow(/manifest\.id 'custom\.actual_id' does not match backup scriptId/);
+    expect(targetCtx.deviceRepo.getById("dev-should-not-write")).toBeUndefined();
+
+    // 3. Transaction rollback: invalid appConfig inside transaction rolls back devices, envVars, AND cleans up staged script dir
+    const validZip = createZipBuffer([
+      {
+        name: "manifest.json",
+        content: JSON.stringify({
+          id: "custom.rollback_demo",
+          name: "Rollback Demo",
+          version: "1.0.0",
+          entry: "index.ts",
+          permissions: [],
+          platforms: ["headless"],
+        }),
+      },
+      { name: "index.ts", content: `export default { async run() { return { ok: true }; } };` },
+    ]);
+    const rollbackBundle = {
+      ...baseBundle,
+      includesScripts: true,
+      data: {
+        ...baseBundle.data,
+        appConfig: {
+          ...baseBundle.data.appConfig,
+          ocr: {
+            ...baseBundle.data.appConfig.ocr,
+            jpegQuality: 9999,
+          },
+        },
+        devices: [
+          {
+            deviceId: "dev-rolled-back",
+            platform: "android",
+            name: "Rolled Back",
+            transportAddr: "192.168.1.100:5555",
+            aliases: [],
+            enabled: true,
+          },
+        ],
+        envVars: [
+          {
+            id: "env-rolled-back",
+            name: "SHOULD_ROLLBACK",
+            value: "val",
+            remark: "",
+            tags: [],
+            enabled: true,
+            sortOrder: 0,
+            status: "active",
+            statusMessage: "",
+          },
+        ],
+        scripts: [
+          {
+            scriptId: "custom.rollback_demo",
+            enabled: true,
+            zipFile: "scripts/custom.rollback_demo.zip",
+          },
+        ],
+      },
+    };
+    await expect(
+      importConfigBackup(targetCtx, rollbackBundle, {
+        dryRun: false,
+        strategy: "merge",
+        scriptZips: new Map([["scripts/custom.rollback_demo.zip", validZip]]),
+      }),
+    ).rejects.toThrow(/ocr\.jpegQuality/);
+
+    expect(targetCtx.deviceRepo.getById("dev-rolled-back")).toBeUndefined();
+    expect(targetCtx.envRepo.getById("env-rolled-back")).toBeUndefined();
+    expect(targetCtx.scriptRepo.getById("custom.rollback_demo")).toBeUndefined();
+    expect(await targetCtx.scriptInstaller.getVersion("custom.rollback_demo", "1.0.0")).toBeNull();
+  });
 });
