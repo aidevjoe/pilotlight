@@ -1,0 +1,637 @@
+import {
+  type AppConfig,
+  type DevicePlatform,
+  type NotificationChannelConfig,
+  type ScheduleDefinition,
+  ValidationError,
+} from "@pilot/contracts";
+import { createZipBuffer } from "@pilot/script-runner";
+import type {
+  DeepPartialAppConfig,
+  EnvVarRecord,
+  MarketSourceRecord,
+  NotificationRuleRecord,
+  WebhookActionKind,
+  WebhookRecord,
+} from "@pilot/storage";
+import type { ControlPlaneContext, PilotRuntimeMode } from "./context.js";
+import {
+  collectExportFiles,
+  pruneOldScriptVersions,
+  readEntrySource,
+  syncInstalledVersionToRepos,
+} from "./scripts/script-service.js";
+import { readCurrentAppVersion } from "./update-checker.js";
+
+export const CONFIG_BACKUP_FORMAT = "pilotlight-config-backup" as const;
+export const CONFIG_BACKUP_SCHEMA_VERSION = 1 as const;
+
+export interface BackupDeviceItem {
+  deviceId: string;
+  platform: DevicePlatform;
+  name: string;
+  transportAddr: string;
+  hardwareSerial?: string;
+  aliases: string[];
+  enabled: boolean;
+}
+
+export interface BackupEnvVarItem {
+  id: string;
+  name: string;
+  value: string;
+  remark: string;
+  tags: string[];
+  enabled: boolean;
+  sortOrder: number;
+  status: EnvVarRecord["status"];
+  statusMessage: string;
+}
+
+export interface BackupScriptItem {
+  scriptId: string;
+  enabled: boolean;
+  zipBase64: string;
+  targetBindings?: string[];
+  entryEnabled?: Record<string, boolean>;
+  savedParams?: Record<string, Record<string, unknown>>;
+}
+
+export interface BackupWebhookItem {
+  webhookId: string;
+  name: string;
+  secret: string;
+  actionKind: WebhookActionKind;
+  targetKind: WebhookRecord["targetKind"];
+  targetId: string;
+  scriptId?: string;
+  entryId?: string;
+  scheduleId?: string;
+  defaultParams: Record<string, unknown>;
+  enabled: boolean;
+}
+
+export interface ConfigBackupBundle {
+  format: typeof CONFIG_BACKUP_FORMAT;
+  schemaVersion: typeof CONFIG_BACKUP_SCHEMA_VERSION;
+  exportedAt: string;
+  appVersion: string;
+  mode: PilotRuntimeMode;
+  includesScripts?: boolean;
+  data: {
+    appConfig: AppConfig;
+    devices: BackupDeviceItem[];
+    schedules: ScheduleDefinition[];
+    marketSources: Omit<MarketSourceRecord, "updatedAt">[];
+    notificationChannels: Omit<NotificationChannelConfig, "updatedAt">[];
+    notificationRules: Omit<NotificationRuleRecord, "updatedAt">[];
+    envVars: BackupEnvVarItem[];
+    webhooks?: BackupWebhookItem[];
+    scripts?: BackupScriptItem[];
+  };
+}
+
+export type ConfigImportStrategy = "merge" | "skip-existing";
+
+export interface SectionImportCounts {
+  created: number;
+  updated: number;
+  skipped: number;
+}
+
+export interface ConfigBackupImportReport {
+  dryRun: boolean;
+  strategy: ConfigImportStrategy;
+  appliedAppConfig: boolean;
+  counts: {
+    devices: SectionImportCounts;
+    schedules: SectionImportCounts;
+    marketSources: SectionImportCounts;
+    notificationChannels: SectionImportCounts;
+    notificationRules: SectionImportCounts;
+    envVars: SectionImportCounts;
+    webhooks: SectionImportCounts;
+    scripts: SectionImportCounts;
+  };
+  warnings: string[];
+}
+
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return Boolean(val) && typeof val === "object" && !Array.isArray(val);
+}
+
+/**
+ * 导出完整的工作区配置备份（包含系统参数、设备、定时调度、市场源、通知渠道/规则、环境变量，以及可选的已安装脚本）。
+ * 导出文件含完整密钥与凭据，可直接用于换机无损恢复，请妥善保管。
+ */
+export async function exportConfigBackup(
+  ctx: ControlPlaneContext,
+  options: { includeScripts?: boolean } = {},
+): Promise<ConfigBackupBundle> {
+  const includeScripts = Boolean(options.includeScripts);
+  const devices: BackupDeviceItem[] = ctx.deviceRepo.list().map((d) => ({
+    deviceId: d.deviceId,
+    platform: d.platform,
+    name: d.name,
+    transportAddr: d.transportAddr,
+    ...(d.hardwareSerial ? { hardwareSerial: d.hardwareSerial } : {}),
+    aliases: [...d.aliases],
+    enabled: d.enabled,
+  }));
+
+  const schedules = ctx.scheduleRepo.listSchedules();
+  const marketSources = ctx.marketSourceRepo.list().map(({ updatedAt: _u, ...rest }) => rest);
+  const notificationChannels = ctx.notificationRepo
+    .listChannels()
+    .map(({ updatedAt: _u, ...rest }) => rest);
+  const notificationRules = ctx.notificationRuleRepo
+    .list()
+    .map(({ updatedAt: _u, ...rest }) => rest);
+  const envVars: BackupEnvVarItem[] = ctx.envRepo
+    .list()
+    .map(({ createdAt: _c, updatedAt: _u, ...rest }) => rest);
+  const webhooks: BackupWebhookItem[] = ctx.webhookRepo.list().map((w) => ({
+    webhookId: w.webhookId,
+    name: w.name,
+    secret: w.secret,
+    actionKind: w.actionKind,
+    targetKind: w.targetKind,
+    targetId: w.targetId,
+    ...(w.scriptId ? { scriptId: w.scriptId } : {}),
+    ...(w.entryId ? { entryId: w.entryId } : {}),
+    ...(w.scheduleId ? { scheduleId: w.scheduleId } : {}),
+    defaultParams: { ...w.defaultParams },
+    enabled: w.enabled,
+  }));
+
+  let scripts: BackupScriptItem[] | undefined;
+  if (includeScripts) {
+    scripts = [];
+    for (const s of ctx.scriptRepo.list()) {
+      const activeVer = ctx.scriptVersionRepo.getActive(s.scriptId);
+      let zipEntries: Array<{ name: string; content: string | Buffer }> = [];
+      if (activeVer) {
+        let installDir = activeVer.installDir;
+        try {
+          const onDisk = await ctx.scriptInstaller.getVersion(s.scriptId, activeVer.version);
+          if (onDisk?.installDir) installDir = onDisk.installDir;
+        } catch {
+          // 回退使用 DB 中路径
+        }
+        zipEntries = collectExportFiles(installDir);
+      }
+      if (zipEntries.length === 0) {
+        const entryFile = s.manifest.entry || "index.ts";
+        zipEntries = [
+          { name: "manifest.json", content: JSON.stringify(s.manifest, null, 2) },
+          { name: entryFile, content: s.sourceCode || "" },
+        ];
+      }
+      const zipBuf = createZipBuffer(zipEntries);
+      const targetBindings = ctx.scriptMetaRepo.getTargetBindings(s.scriptId);
+      const entryEnabled = ctx.scriptMetaRepo.getEntryEnabledMap(s.scriptId);
+      const savedParams = ctx.scriptMetaRepo.getSavedParamsMap(s.scriptId);
+      scripts.push({
+        scriptId: s.scriptId,
+        enabled: s.enabled,
+        zipBase64: zipBuf.toString("base64"),
+        ...(targetBindings.length > 0 ? { targetBindings } : {}),
+        ...(Object.keys(entryEnabled).length > 0 ? { entryEnabled } : {}),
+        ...(Object.keys(savedParams).length > 0 ? { savedParams } : {}),
+      });
+    }
+  }
+
+  return {
+    format: CONFIG_BACKUP_FORMAT,
+    schemaVersion: CONFIG_BACKUP_SCHEMA_VERSION,
+    exportedAt: new Date().toISOString(),
+    appVersion: readCurrentAppVersion(),
+    mode: ctx.mode,
+    includesScripts: includeScripts,
+    data: {
+      appConfig: ctx.configRepo.getConfig(),
+      devices,
+      schedules,
+      marketSources,
+      notificationChannels,
+      notificationRules,
+      envVars,
+      webhooks,
+      ...(scripts ? { scripts } : {}),
+    },
+  };
+}
+
+/**
+ * 校验并导入完整配置备份（支持 dryRun 确认统计与 merge / skip-existing 策略）。
+ */
+export async function importConfigBackup(
+  ctx: ControlPlaneContext,
+  rawBundle: unknown,
+  options: { dryRun?: boolean; strategy?: ConfigImportStrategy } = {},
+): Promise<ConfigBackupImportReport> {
+  const dryRun = Boolean(options.dryRun);
+  const strategy: ConfigImportStrategy =
+    options.strategy === "skip-existing" ? "skip-existing" : "merge";
+
+  if (!isPlainRecord(rawBundle)) {
+    throw new ValidationError("Backup payload must be a JSON object");
+  }
+  if (rawBundle.format !== CONFIG_BACKUP_FORMAT) {
+    throw new ValidationError(`Unsupported backup format: expected "${CONFIG_BACKUP_FORMAT}"`);
+  }
+  if (rawBundle.schemaVersion !== CONFIG_BACKUP_SCHEMA_VERSION) {
+    throw new ValidationError(
+      `Unsupported backup schemaVersion: ${String(rawBundle.schemaVersion)}`,
+    );
+  }
+  if (!isPlainRecord(rawBundle.data)) {
+    throw new ValidationError("Backup payload is missing valid data object");
+  }
+
+  const data = rawBundle.data;
+  const warnings: string[] = [];
+  const counts: ConfigBackupImportReport["counts"] = {
+    devices: { created: 0, updated: 0, skipped: 0 },
+    schedules: { created: 0, updated: 0, skipped: 0 },
+    marketSources: { created: 0, updated: 0, skipped: 0 },
+    notificationChannels: { created: 0, updated: 0, skipped: 0 },
+    notificationRules: { created: 0, updated: 0, skipped: 0 },
+    envVars: { created: 0, updated: 0, skipped: 0 },
+    webhooks: { created: 0, updated: 0, skipped: 0 },
+    scripts: { created: 0, updated: 0, skipped: 0 },
+  };
+
+  // 1. appConfig
+  const appConfigPatch = isPlainRecord(data.appConfig)
+    ? (structuredClone(data.appConfig) as DeepPartialAppConfig)
+    : null;
+  const appliedAppConfig = Boolean(appConfigPatch) && strategy === "merge";
+  if (appliedAppConfig && !dryRun && appConfigPatch) {
+    const prev = ctx.configRepo.getConfig();
+    const saved = ctx.configRepo.saveConfig(appConfigPatch);
+    await ctx.applyConfigUpdate(prev, saved);
+  }
+
+  // 2. devices
+  const rawDevices = Array.isArray(data.devices) ? data.devices : [];
+  for (const item of rawDevices) {
+    if (!isPlainRecord(item)) continue;
+    const deviceId = typeof item.deviceId === "string" ? item.deviceId.trim() : "";
+    const transportAddr = typeof item.transportAddr === "string" ? item.transportAddr.trim() : "";
+    const platform: DevicePlatform = item.platform === "ios" ? "ios" : "android";
+    if (!deviceId || !transportAddr) {
+      warnings.push("Skipped invalid device entry (missing deviceId or transportAddr)");
+      counts.devices.skipped += 1;
+      continue;
+    }
+    const existing = ctx.deviceRepo.getById(deviceId);
+    if (existing && strategy === "skip-existing") {
+      counts.devices.skipped += 1;
+      continue;
+    }
+    if (existing) {
+      counts.devices.updated += 1;
+    } else {
+      counts.devices.created += 1;
+    }
+    if (!dryRun) {
+      const saved = ctx.deviceRepo.upsert({
+        deviceId,
+        platform,
+        name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : deviceId,
+        transportAddr,
+        hardwareSerial:
+          typeof item.hardwareSerial === "string" && item.hardwareSerial.trim()
+            ? item.hardwareSerial.trim()
+            : undefined,
+        aliases: Array.isArray(item.aliases)
+          ? item.aliases.filter((a): a is string => typeof a === "string" && a.trim().length > 0)
+          : [],
+        enabled: typeof item.enabled === "boolean" ? item.enabled : true,
+      });
+      if (ctx.deviceModule) {
+        if (existing && saved.transportAddr !== existing.transportAddr) {
+          ctx.deviceModule.clearDeviceConnectionState(deviceId);
+        }
+        if (saved.enabled && saved.platform === "android") {
+          ctx.deviceModule.getPolicy(saved.deviceId).evaluate();
+        } else {
+          ctx.deviceModule.disposePolicy(saved.deviceId);
+        }
+      }
+    }
+  }
+
+  // 3. schedules
+  const existingScheduleIds = new Set(ctx.scheduleRepo.listSchedules().map((s) => s.id));
+  const rawSchedules = Array.isArray(data.schedules) ? data.schedules : [];
+  for (const item of rawSchedules) {
+    if (!isPlainRecord(item) || typeof item.id !== "string" || !item.id.trim()) {
+      warnings.push("Skipped invalid schedule entry (missing id)");
+      counts.schedules.skipped += 1;
+      continue;
+    }
+    const id = item.id.trim();
+    const exists = existingScheduleIds.has(id);
+    if (exists && strategy === "skip-existing") {
+      counts.schedules.skipped += 1;
+      continue;
+    }
+    if (exists) {
+      counts.schedules.updated += 1;
+    } else {
+      counts.schedules.created += 1;
+    }
+    if (!dryRun) {
+      ctx.scheduleRepo.upsertSchedule(item as unknown as ScheduleDefinition);
+    }
+  }
+
+  // 4. marketSources
+  const rawSources = Array.isArray(data.marketSources) ? data.marketSources : [];
+  for (const item of rawSources) {
+    const rawId =
+      isPlainRecord(item) && typeof item.id === "string"
+        ? item.id
+        : isPlainRecord(item) && typeof item.sourceId === "string"
+          ? item.sourceId
+          : "";
+    if (
+      !isPlainRecord(item) ||
+      !rawId.trim() ||
+      typeof item.location !== "string" ||
+      !item.location.trim()
+    ) {
+      warnings.push("Skipped invalid market source entry");
+      counts.marketSources.skipped += 1;
+      continue;
+    }
+    const id = rawId.trim();
+    const existing = ctx.marketSourceRepo.getById(id);
+    if (existing && strategy === "skip-existing") {
+      counts.marketSources.skipped += 1;
+      continue;
+    }
+    if (existing) {
+      counts.marketSources.updated += 1;
+    } else {
+      counts.marketSources.created += 1;
+    }
+    if (!dryRun) {
+      ctx.marketSourceRepo.upsert({
+        id,
+        name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : id,
+        kind: item.kind === "local" ? "local" : "http",
+        location: item.location.trim(),
+        enabled: typeof item.enabled === "boolean" ? item.enabled : true,
+      });
+    }
+  }
+
+  // 5. notificationChannels
+  const existingChannelIds = new Set(ctx.notificationRepo.listChannels().map((ch) => ch.channelId));
+  const rawChannels = Array.isArray(data.notificationChannels) ? data.notificationChannels : [];
+  for (const item of rawChannels) {
+    if (
+      !isPlainRecord(item) ||
+      typeof item.channelId !== "string" ||
+      !item.channelId.trim() ||
+      typeof item.type !== "string"
+    ) {
+      warnings.push("Skipped invalid notification channel entry");
+      counts.notificationChannels.skipped += 1;
+      continue;
+    }
+    const channelId = item.channelId.trim();
+    const exists = existingChannelIds.has(channelId);
+    if (exists && strategy === "skip-existing") {
+      counts.notificationChannels.skipped += 1;
+      continue;
+    }
+    if (exists) {
+      counts.notificationChannels.updated += 1;
+    } else {
+      counts.notificationChannels.created += 1;
+    }
+    if (!dryRun) {
+      ctx.notificationRepo.upsertChannel({
+        channelId,
+        type: item.type as NotificationChannelConfig["type"],
+        name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : channelId,
+        enabled: typeof item.enabled === "boolean" ? item.enabled : true,
+        config: isPlainRecord(item.config) ? item.config : {},
+      });
+    }
+  }
+
+  // 6. notificationRules
+  const existingRuleIds = new Set(ctx.notificationRuleRepo.list().map((r) => r.ruleId));
+  const rawRules = Array.isArray(data.notificationRules) ? data.notificationRules : [];
+  for (const item of rawRules) {
+    if (!isPlainRecord(item) || typeof item.ruleId !== "string" || !item.ruleId.trim()) {
+      warnings.push("Skipped invalid notification rule entry");
+      counts.notificationRules.skipped += 1;
+      continue;
+    }
+    const ruleId = item.ruleId.trim();
+    const exists = existingRuleIds.has(ruleId);
+    if (exists && strategy === "skip-existing") {
+      counts.notificationRules.skipped += 1;
+      continue;
+    }
+    if (exists) {
+      counts.notificationRules.updated += 1;
+    } else {
+      counts.notificationRules.created += 1;
+    }
+    if (!dryRun) {
+      ctx.notificationRuleRepo.upsert({
+        ruleId,
+        name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : ruleId,
+        enabled: typeof item.enabled === "boolean" ? item.enabled : true,
+        events: Array.isArray(item.events) ? item.events : [],
+        minSeverity: (item.minSeverity as NotificationRuleRecord["minSeverity"]) ?? "warn",
+        targetIds: Array.isArray(item.targetIds)
+          ? item.targetIds.filter((id): id is string => typeof id === "string")
+          : [],
+        channelIds: Array.isArray(item.channelIds)
+          ? item.channelIds.filter((id): id is string => typeof id === "string")
+          : [],
+        cooldownSeconds: typeof item.cooldownSeconds === "number" ? item.cooldownSeconds : 60,
+        ...(typeof item.quietStart === "string" ? { quietStart: item.quietStart } : {}),
+        ...(typeof item.quietEnd === "string" ? { quietEnd: item.quietEnd } : {}),
+      });
+    }
+  }
+
+  // 7. envVars
+  const existingEnvById = new Map(ctx.envRepo.list().map((v) => [v.id, v]));
+  const rawEnvVars = Array.isArray(data.envVars) ? data.envVars : [];
+  for (const item of rawEnvVars) {
+    if (!isPlainRecord(item) || typeof item.name !== "string" || !item.name.trim()) {
+      warnings.push("Skipped invalid env var entry");
+      counts.envVars.skipped += 1;
+      continue;
+    }
+    const id = typeof item.id === "string" && item.id.trim() ? item.id.trim() : undefined;
+    const existing = id ? existingEnvById.get(id) : undefined;
+    if (existing && strategy === "skip-existing") {
+      counts.envVars.skipped += 1;
+      continue;
+    }
+    if (existing) {
+      counts.envVars.updated += 1;
+    } else {
+      counts.envVars.created += 1;
+    }
+    if (!dryRun) {
+      const name = item.name.trim();
+      const value = typeof item.value === "string" ? item.value : "";
+      const remark = typeof item.remark === "string" ? item.remark : "";
+      const tags = Array.isArray(item.tags)
+        ? item.tags.filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+        : [];
+      const enabled = typeof item.enabled === "boolean" ? item.enabled : true;
+      const sortOrder = typeof item.sortOrder === "number" ? item.sortOrder : 0;
+      const status =
+        item.status === "expired" || item.status === "invalid" ? item.status : "active";
+      const statusMessage = typeof item.statusMessage === "string" ? item.statusMessage : "";
+      if (existing) {
+        ctx.envRepo.update(existing.id, {
+          name,
+          value,
+          remark,
+          tags,
+          enabled,
+          sortOrder,
+          status,
+          statusMessage,
+        });
+      } else {
+        ctx.envRepo.create({
+          ...(id ? { id } : {}),
+          name,
+          value,
+          remark,
+          tags,
+          enabled,
+          sortOrder,
+          status,
+          statusMessage,
+        });
+      }
+    }
+  }
+
+  // 8. webhooks
+  const rawWebhooks = Array.isArray(data.webhooks) ? data.webhooks : [];
+  for (const item of rawWebhooks) {
+    if (
+      !isPlainRecord(item) ||
+      typeof item.webhookId !== "string" ||
+      !item.webhookId.trim() ||
+      typeof item.secret !== "string" ||
+      !item.secret.trim()
+    ) {
+      warnings.push("Skipped invalid webhook entry");
+      counts.webhooks.skipped += 1;
+      continue;
+    }
+    const webhookId = item.webhookId.trim();
+    const existing = ctx.webhookRepo.getById(webhookId);
+    if (existing && strategy === "skip-existing") {
+      counts.webhooks.skipped += 1;
+      continue;
+    }
+    if (existing) {
+      counts.webhooks.updated += 1;
+    } else {
+      counts.webhooks.created += 1;
+    }
+    if (!dryRun) {
+      ctx.webhookRepo.upsert({
+        webhookId,
+        name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : webhookId,
+        secret: item.secret.trim(),
+        actionKind: item.actionKind === "schedule" ? "schedule" : "script",
+        targetKind: item.targetKind === "headless" ? "headless" : "device",
+        targetId: typeof item.targetId === "string" ? item.targetId : "",
+        scriptId: typeof item.scriptId === "string" ? item.scriptId : undefined,
+        entryId: typeof item.entryId === "string" ? item.entryId : undefined,
+        scheduleId: typeof item.scheduleId === "string" ? item.scheduleId : undefined,
+        defaultParams: isPlainRecord(item.defaultParams) ? item.defaultParams : {},
+        enabled: typeof item.enabled === "boolean" ? item.enabled : true,
+      });
+    }
+  }
+
+  // 9. scripts (optional)
+  const rawScripts = Array.isArray(data.scripts) ? data.scripts : [];
+  for (const item of rawScripts) {
+    if (
+      !isPlainRecord(item) ||
+      typeof item.scriptId !== "string" ||
+      !item.scriptId.trim() ||
+      typeof item.zipBase64 !== "string" ||
+      !item.zipBase64.trim()
+    ) {
+      warnings.push("Skipped invalid script entry");
+      counts.scripts.skipped += 1;
+      continue;
+    }
+    const scriptId = item.scriptId.trim();
+    const existing = ctx.scriptRepo.getById(scriptId);
+    if (existing && strategy === "skip-existing") {
+      counts.scripts.skipped += 1;
+      continue;
+    }
+    if (existing) {
+      counts.scripts.updated += 1;
+    } else {
+      counts.scripts.created += 1;
+    }
+    if (!dryRun) {
+      const zipBuf = Buffer.from(item.zipBase64, "base64");
+      const installed = await ctx.scriptInstaller.installZip(zipBuf, { activate: true });
+      const entrySource = readEntrySource(installed.installDir, installed.manifest.entry);
+      const enabled = typeof item.enabled === "boolean" ? item.enabled : true;
+      syncInstalledVersionToRepos(ctx, installed, entrySource, enabled);
+      await pruneOldScriptVersions(ctx, installed.id);
+
+      if (Array.isArray(item.targetBindings)) {
+        const targets = item.targetBindings.filter(
+          (t): t is string => typeof t === "string" && t.trim().length > 0,
+        );
+        ctx.scriptMetaRepo.setTargetBindings(installed.id, targets);
+      }
+      if (isPlainRecord(item.entryEnabled)) {
+        for (const [entryId, en] of Object.entries(item.entryEnabled)) {
+          if (typeof en === "boolean") {
+            ctx.scriptMetaRepo.setEntryEnabled(installed.id, entryId, en);
+          }
+        }
+      }
+      if (isPlainRecord(item.savedParams)) {
+        for (const [entryKey, paramsVal] of Object.entries(item.savedParams)) {
+          if (isPlainRecord(paramsVal)) {
+            ctx.scriptMetaRepo.setSavedParams(
+              installed.id,
+              paramsVal,
+              entryKey === "__default__" ? undefined : entryKey,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    dryRun,
+    strategy,
+    appliedAppConfig,
+    counts,
+    warnings,
+  };
+}

@@ -29,6 +29,7 @@ import {
   ScriptRepository,
   SqliteDatabase,
 } from "@pilot/storage";
+import { PilotMcpServer } from "./mcp-server.js";
 
 const VALID_LEVELS = new Set<string>(LOG_LEVELS);
 
@@ -59,6 +60,7 @@ Usage:
   pilot devices:scan  [--db <path>]
   pilot doctor        --device <id-or-addr> [--db <path>] [--assets-dir <dir>]
   pilot logs          [--db <path>] [--run <id>] [--target <id> | --device <id> | --headless] [--level <a,b>] [--grep <text>] [--since <seq>] [--limit <n>] [--evidence]
+  pilot mcp           [--url <serverUrl>] [--token <bearerToken>]
   pilot notify:test   --channel <id> [--message <text>] [--db <path>]
   pilot run           (--target <id> | --device <id> | --headless) [--script <scriptId[:entryId]>] [--dry-run] [--db <path>]
   pilot status        [--db <path>] [--assets-dir <dir>]`);
@@ -439,6 +441,21 @@ async function cmdDoctor(args: string[]): Promise<number> {
   }
 }
 
+async function cmdMcp(args: string[]): Promise<number> {
+  const serverUrl =
+    readFlag(args, "--url")?.trim() ||
+    process.env.PILOT_SERVER_URL?.trim() ||
+    process.env.PILOTLIGHT_URL?.trim() ||
+    "http://127.0.0.1:7788";
+  const token =
+    readFlag(args, "--token")?.trim() ||
+    process.env.PILOT_API_TOKEN?.trim() ||
+    process.env.PILOTLIGHT_TOKEN?.trim();
+  const server = new PilotMcpServer({ serverUrl, token });
+  await server.runStdio();
+  return 0;
+}
+
 async function main(): Promise<void> {
   const [, , command, ...rest] = process.argv;
   let exitCode = 0;
@@ -464,6 +481,9 @@ async function main(): Promise<void> {
       break;
     case "logs":
       exitCode = cmdLogs(rest);
+      break;
+    case "mcp":
+      exitCode = await cmdMcp(rest);
       break;
     case "notify:test":
       exitCode = await cmdNotifyTest(rest);

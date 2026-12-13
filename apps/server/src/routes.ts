@@ -9,6 +9,7 @@ import {
 import { routeDeviceRequests } from "./routes/devices.js";
 import { routeEnvRequests } from "./routes/env.js";
 import { routeMarketRequests } from "./routes/market.js";
+import { routeMcpRequests } from "./routes/mcp.js";
 import { routeNotificationRequests } from "./routes/notifications.js";
 import { routeOcrRequests } from "./routes/ocr.js";
 import { routeRunRequests } from "./routes/runs.js";
@@ -82,6 +83,7 @@ export async function routeHttpRequest(
     routeEnvRequests,
     routeScriptPlatformRequests,
     routeMarketRequests,
+    routeMcpRequests,
     routeSystemRequests,
     ...(ctx.deviceModule ? [routeOcrRequests, routeDeviceRequests] : []),
     routeScheduleRequests,

@@ -915,6 +915,37 @@ export const api = {
         body: JSON.stringify(opts ?? {}),
       },
     ),
+  exportConfigBackup: (opts?: { includeScripts?: boolean }) =>
+    request<Record<string, unknown>>(
+      `/api/system/config-backup${opts?.includeScripts ? "?includeScripts=1" : ""}`,
+    ),
+  importConfigBackup: (input: {
+    bundle: unknown;
+    dryRun?: boolean;
+    strategy?: "merge" | "skip-existing";
+  }) =>
+    request<{
+      ok: boolean;
+      report: {
+        dryRun: boolean;
+        strategy: "merge" | "skip-existing";
+        appliedAppConfig: boolean;
+        counts: {
+          devices: { created: number; updated: number; skipped: number };
+          schedules: { created: number; updated: number; skipped: number };
+          marketSources: { created: number; updated: number; skipped: number };
+          notificationChannels: { created: number; updated: number; skipped: number };
+          notificationRules: { created: number; updated: number; skipped: number };
+          envVars: { created: number; updated: number; skipped: number };
+          webhooks: { created: number; updated: number; skipped: number };
+          scripts: { created: number; updated: number; skipped: number };
+        };
+        warnings: string[];
+      };
+    }>("/api/system/config-backup/import", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
   checkForUpdates: (force = false) =>
     request<UpdateCheckPayload>(`/api/system/update-check${force ? "?force=1" : ""}`),
   getAuthState: () =>

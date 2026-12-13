@@ -1,8 +1,12 @@
 import type { AppConfigView } from "@pilot/contracts";
-import { Trash2 } from "lucide-react";
-import { useState } from "react";
-import { SettingRow, ToggleSwitch } from "../../components/settings/SettingsControls.js";
-import { Button, Card } from "../../components/ui/index.js";
+import { Download, Trash2, Upload } from "lucide-react";
+import { useRef, useState } from "react";
+import {
+  SegmentedControl,
+  SettingRow,
+  ToggleSwitch,
+} from "../../components/settings/SettingsControls.js";
+import { Badge, Button, Card } from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
@@ -13,9 +17,111 @@ export interface RuntimeSectionProps {
 }
 
 export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) {
-  const { pushToast, isHeadlessMode } = useAppStore();
+  const { pushToast, isHeadlessMode, refreshDevices, refreshStatus } = useAppStore();
   const { t } = useI18n();
   const [pruningHistory, setPruningHistory] = useState(false);
+  const [exportingBackup, setExportingBackup] = useState(false);
+  const [includeScriptsInBackup, setIncludeScriptsInBackup] = useState(true);
+  const [importingBackup, setImportingBackup] = useState(false);
+  const [importStrategy, setImportStrategy] = useState<"merge" | "skip-existing">("merge");
+  const [pendingBundle, setPendingBundle] = useState<unknown>(null);
+  const [pendingFileName, setPendingFileName] = useState("");
+  const [previewReport, setPreviewReport] = useState<
+    Awaited<ReturnType<typeof api.importConfigBackup>>["report"] | null
+  >(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleExportBackup = async () => {
+    if (exportingBackup) return;
+    setExportingBackup(true);
+    try {
+      const bundle = await api.exportConfigBackup({ includeScripts: includeScriptsInBackup });
+      const blob = new Blob([`${JSON.stringify(bundle, null, 2)}\n`], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `pilotlight-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      pushToast(t("settings.runtime.backupExportedToast"), { tone: "success" });
+    } catch (err) {
+      pushToast(t("settings.runtime.backupExportFailed"), {
+        tone: "danger",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setExportingBackup(false);
+    }
+  };
+
+  const runImportPreview = async (bundle: unknown, strategy: "merge" | "skip-existing") => {
+    setImportingBackup(true);
+    try {
+      const res = await api.importConfigBackup({ bundle, dryRun: true, strategy });
+      setPreviewReport(res.report);
+    } catch (err) {
+      setPendingBundle(null);
+      setPendingFileName("");
+      setPreviewReport(null);
+      pushToast(t("settings.runtime.backupPreviewFailed"), {
+        tone: "danger",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setImportingBackup(false);
+    }
+  };
+
+  const handleApplyImport = async () => {
+    if (!pendingBundle || importingBackup) return;
+    setImportingBackup(true);
+    try {
+      const res = await api.importConfigBackup({
+        bundle: pendingBundle,
+        dryRun: false,
+        strategy: importStrategy,
+      });
+      setPendingBundle(null);
+      setPendingFileName("");
+      setPreviewReport(null);
+      const c = res.report.counts;
+      const totalApplied =
+        c.devices.created +
+        c.devices.updated +
+        c.schedules.created +
+        c.schedules.updated +
+        c.marketSources.created +
+        c.marketSources.updated +
+        c.notificationChannels.created +
+        c.notificationChannels.updated +
+        c.notificationRules.created +
+        c.notificationRules.updated +
+        c.envVars.created +
+        c.envVars.updated +
+        c.webhooks.created +
+        c.webhooks.updated +
+        c.scripts.created +
+        c.scripts.updated +
+        (res.report.appliedAppConfig ? 1 : 0);
+      pushToast(t("settings.runtime.backupImportedToast", { count: totalApplied }), {
+        tone: "success",
+      });
+      await Promise.all([refreshDevices(), refreshStatus()]);
+      const nextCfg = await api.getConfig();
+      onChangeConfig(nextCfg);
+    } catch (err) {
+      pushToast(t("settings.runtime.backupImportFailed"), {
+        tone: "danger",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setImportingBackup(false);
+    }
+  };
 
   return (
     <>
@@ -299,6 +405,199 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
             />
           </label>
         </div>
+      </Card>
+
+      <Card
+        title={t("settings.runtime.backupCard")}
+        action={
+          <div className="pl-row" style={{ gap: 6 }}>
+            <Button size="sm" disabled={exportingBackup} onClick={() => void handleExportBackup()}>
+              <Download size={12} />{" "}
+              {exportingBackup ? t("common.processing") : t("settings.runtime.backupExportBtn")}
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={importingBackup}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Upload size={12} /> {t("settings.runtime.backupImportBtn")}
+            </Button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json,.json"
+              style={{ display: "none" }}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                if (!file) return;
+                void file
+                  .text()
+                  .then((text) => {
+                    const parsed = JSON.parse(text) as unknown;
+                    setPendingBundle(parsed);
+                    setPendingFileName(file.name);
+                    return runImportPreview(parsed, importStrategy);
+                  })
+                  .catch((err) => {
+                    pushToast(t("settings.runtime.backupPreviewFailed"), {
+                      tone: "danger",
+                      detail: err instanceof Error ? err.message : String(err),
+                    });
+                  });
+              }}
+            />
+          </div>
+        }
+      >
+        <p className="pl-help-text">{t("settings.runtime.backupDesc")}</p>
+        <div className="pl-setting-list" style={{ marginTop: 8 }}>
+          <SettingRow
+            title={t("settings.runtime.backupIncludeScriptsTitle")}
+            description={t("settings.runtime.backupIncludeScriptsDesc")}
+            control={
+              <ToggleSwitch
+                ariaLabel={t("settings.runtime.backupIncludeScriptsTitle")}
+                checked={includeScriptsInBackup}
+                onChange={setIncludeScriptsInBackup}
+              />
+            }
+          />
+        </div>
+        {previewReport && (
+          <div
+            style={{
+              marginTop: 8,
+              padding: 12,
+              borderRadius: 8,
+              background: "var(--bg-elevated)",
+              border: "1px solid var(--border-subtle)",
+              display: "flex",
+              flexDirection: "column",
+              gap: 10,
+              fontSize: 12.5,
+            }}
+          >
+            <div className="pl-between" style={{ gap: 8, flexWrap: "wrap" }}>
+              <div className="pl-row" style={{ gap: 6 }}>
+                <strong>{t("settings.runtime.backupPreviewTitle")}</strong>
+                <Badge tone="info">{pendingFileName}</Badge>
+              </div>
+              <SegmentedControl<"merge" | "skip-existing">
+                ariaLabel={t("settings.runtime.backupStrategyLabel")}
+                value={importStrategy}
+                onChange={(next) => {
+                  setImportStrategy(next);
+                  if (pendingBundle) {
+                    void runImportPreview(pendingBundle, next);
+                  }
+                }}
+                options={[
+                  { value: "merge", label: t("settings.runtime.backupStrategyMerge") },
+                  { value: "skip-existing", label: t("settings.runtime.backupStrategySkip") },
+                ]}
+              />
+            </div>
+            <div className="pl-table-wrap">
+              <table className="pl-table">
+                <thead>
+                  <tr>
+                    <th>{t("settings.runtime.backupColSection")}</th>
+                    <th>{t("settings.runtime.backupColCreated")}</th>
+                    <th>{t("settings.runtime.backupColUpdated")}</th>
+                    <th>{t("settings.runtime.backupColSkipped")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>{t("settings.runtime.backupSectionAppConfig")}</td>
+                    <td className="mono tabular muted">0</td>
+                    <td
+                      className="mono tabular"
+                      style={
+                        previewReport.appliedAppConfig
+                          ? { color: "var(--status-warn)", fontWeight: 600 }
+                          : { color: "var(--text-muted)" }
+                      }
+                    >
+                      {previewReport.appliedAppConfig ? 1 : 0}
+                    </td>
+                    <td className="mono tabular muted">{previewReport.appliedAppConfig ? 0 : 1}</td>
+                  </tr>
+                  {(
+                    [
+                      ["devices", t("settings.runtime.backupSectionDevices")],
+                      ["schedules", t("settings.runtime.backupSectionSchedules")],
+                      ["marketSources", t("settings.runtime.backupSectionMarket")],
+                      ["notificationChannels", t("settings.runtime.backupSectionChannels")],
+                      ["notificationRules", t("settings.runtime.backupSectionRules")],
+                      ["envVars", t("settings.runtime.backupSectionEnvVars")],
+                      ["webhooks", t("settings.runtime.backupSectionWebhooks")],
+                      ["scripts", t("settings.runtime.backupSectionScripts")],
+                    ] as const
+                  ).map(([key, label]) => {
+                    const c = previewReport.counts[key];
+                    return (
+                      <tr key={key}>
+                        <td>{label}</td>
+                        <td
+                          className="mono tabular"
+                          style={
+                            c.created > 0
+                              ? { color: "var(--status-success)", fontWeight: 600 }
+                              : { color: "var(--text-muted)" }
+                          }
+                        >
+                          {c.created}
+                        </td>
+                        <td
+                          className="mono tabular"
+                          style={
+                            c.updated > 0
+                              ? { color: "var(--status-warn)", fontWeight: 600 }
+                              : { color: "var(--text-muted)" }
+                          }
+                        >
+                          {c.updated}
+                        </td>
+                        <td className="mono tabular muted">{c.skipped}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            {previewReport.warnings.length > 0 && (
+              <div style={{ fontSize: 11.5, color: "var(--status-warn)" }}>
+                {previewReport.warnings.join(" · ")}
+              </div>
+            )}
+            <div className="pl-row" style={{ justifyContent: "flex-end", gap: 6 }}>
+              <Button
+                size="sm"
+                disabled={importingBackup}
+                onClick={() => {
+                  setPendingBundle(null);
+                  setPendingFileName("");
+                  setPreviewReport(null);
+                }}
+              >
+                {t("common.cancel")}
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={importingBackup}
+                onClick={() => void handleApplyImport()}
+              >
+                {importingBackup
+                  ? t("common.processing")
+                  : t("settings.runtime.backupConfirmImport")}
+              </Button>
+            </div>
+          </div>
+        )}
       </Card>
     </>
   );

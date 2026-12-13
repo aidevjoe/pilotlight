@@ -49,6 +49,8 @@ All runtime settings can be injected via environment variables (see `docker-comp
 | `PILOT_HOST` | Loopback (`0.0.0.0` in Docker) | Server bind address |
 | `PILOT_PORT` | `8765` | Server listen port |
 | `PILOT_RUNTIME_DIR` | `.runtime` (`/data/runtime` in Docker) | Persistence directory for SQLite DB, installed scripts, and run logs |
+| `PILOT_SERVER_URL` | `http://127.0.0.1:7788` | Control plane base URL used by `pilot mcp` stdio MCP server |
+| `PILOT_API_TOKEN` | _(unset)_ | Optional Bearer API token used by `pilot mcp` when server authentication is enabled |
 | `TZ` | Host timezone (`UTC` in Docker) | IANA timezone (e.g., `Asia/Shanghai`, `America/New_York`) used for daily schedules and quiet hours; after changing `TZ` in Docker, toggle or re-save existing schedules to recalculate cached next-run times |
 | `PILOT_REQUIRE_AUTH` | `true` | Enforce login authentication; when `false`, enforces auth once an admin account is initialized |
 | `PILOT_ADMIN_USER` | `admin` | Username for non-interactive first-boot admin initialization |
@@ -111,6 +113,17 @@ node apps/cli/dist/index.js auth:reset-password --password NewPassword123
 
 All persistent state (SQLite database, installed script versions, configuration, and run history) lives under `PILOT_RUNTIME_DIR`.
 
-- **Backup**: Briefly stop the server (or use `sqlite3 .backup` for online hot backup) before archiving `PILOT_RUNTIME_DIR` to avoid inconsistent WAL snapshots.
+- **Backup**: Briefly stop the server (or use `sqlite3 .backup` for online hot backup) before archiving `PILOT_RUNTIME_DIR` to avoid inconsistent WAL snapshots. You can also export and import complete workspace JSON backups (including settings, devices, schedules, market sources, notification channels/rules, environment variables, and optionally installed scripts) from **Settings → Runtime → Workspace Config Backup & Import** (`GET /api/system/config-backup` / `POST /api/system/config-backup/import`).
 - **Upgrade**: Pull the latest code or Docker image and restart the server; built-in SQLite migrations run automatically. The on-device agent is updated automatically the next time each phone connects (compared by SHA-256 against `assets/android-agent.apk`), so no manual step is needed on the phones.
 - **ADB keys**: Phones stay authorized across upgrades as long as `/data/runtime` is kept (keys live in `/data/runtime/home/.android`); include it in your backup. Upgrading from an image older than this layout generates a new key once — authorize or re-pair each phone one time.
+
+## 6. AI / MCP Server Integration
+
+Pilotlight exposes a native **Model Context Protocol (MCP)** JSON-RPC 2.0 endpoint so AI clients (Antigravity, Cursor, Claude, etc.) can inspect screens, capture multimodal screenshots, send gestures, author/debug scripts, inspect failure snapshots, and manage schedules.
+
+- **Streamable HTTP (Recommended for Docker / NAS / Remote)**:
+  - Endpoint: `POST http://<host>:7788/api/mcp`
+  - Authentication: Create an API Bearer token in **Settings → Security** and pass `Authorization: Bearer <token>` (copy-ready JSON snippet is shown directly in **Settings → Security → AI / MCP Server Integration**).
+- **Local stdio Bridge**:
+  - For stdio-only local MCP clients, run `pilot mcp --url http://127.0.0.1:7788 --token <token>` (or configure `PILOT_SERVER_URL` and `PILOT_API_TOKEN`).
+- **Available Tools (26)**: `pilot_status`, `pilot_list_devices`, `pilot_inspect_device`, `pilot_screenshot_device`, `pilot_get_foreground`, `pilot_device_gesture`, `pilot_open_app`, `pilot_open_url`, `pilot_list_scripts`, `pilot_get_script`, `pilot_save_script`, `pilot_toggle_script`, `pilot_delete_script`, `pilot_get_sdk_docs`, `pilot_eval_snippet`, `pilot_run_script`, `pilot_list_runs`, `pilot_get_run`, `pilot_cancel_run`, `pilot_get_failure_snapshot`, `pilot_list_interventions`, `pilot_resolve_intervention`, `pilot_list_schedules`, `pilot_save_schedule`, `pilot_delete_schedule`, and `pilot_list_env_vars` (metadata only; plaintext values are never exposed). Also exposes MCP resource `pilotlight://sdk/types`.

@@ -1,0 +1,1300 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import {
+  DEFAULT_HEADLESS_POOL_ID,
+  type ScheduleDefinition,
+  type ScriptPermission,
+  type TargetKind,
+} from "@pilot/contracts";
+import { parseUiHierarchy, ScreenReader } from "@pilot/device-gateway";
+import { createZipBuffer } from "@pilot/script-runner";
+import { getSdkDts, type ScriptManifest, type ScriptPlatform } from "@pilot/script-sdk";
+import { cleanupScheduleReferences, cleanupScriptReferences } from "../cleanup-references.js";
+import type { ControlPlaneContext } from "../context.js";
+import { readJsonBody, sendJson } from "../http-utils.js";
+import {
+  buildScriptResponseItem,
+  collectExportFiles,
+  isEditableScriptTextFile,
+  normalizeEditorFilePath,
+  pruneOldScriptVersions,
+  syncInstalledVersionToRepos,
+} from "../scripts/script-service.js";
+import { readCurrentAppVersion } from "../update-checker.js";
+import { ensureConnectedSlot, resolveDeviceOcrBackend } from "./devices/helpers.js";
+
+export const MCP_PROTOCOL_VERSION = "2024-11-05";
+
+export interface McpJsonRpcRequest {
+  jsonrpc: "2.0";
+  id?: string | number | null;
+  method: string;
+  params?: Record<string, unknown>;
+}
+
+export interface McpJsonRpcResponse {
+  jsonrpc: "2.0";
+  id: string | number | null;
+  result?: unknown;
+  error?: {
+    code: number;
+    message: string;
+    data?: unknown;
+  };
+}
+
+export interface McpToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export type McpContentItem =
+  { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
+
+export interface McpToolCallResult {
+  content: McpContentItem[];
+  isError?: boolean;
+}
+
+export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
+  {
+    name: "pilot_status",
+    description:
+      "Get Pilotlight control plane status including runtime mode, devices, active runs, and scripts count.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "pilot_list_devices",
+    description: "List all registered Android/iOS devices with connection state and active lease.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "pilot_inspect_device",
+    description:
+      "Inspect a device's current screen to retrieve UI hierarchy and/or OCR nodes with bounds and resourceIds.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        deviceId: { type: "string", description: "Target device ID (e.g. android:pixel8)" },
+        source: {
+          type: "string",
+          enum: ["auto", "tree", "ocr", "full"],
+          description: "Inspection source (default: auto)",
+        },
+      },
+      required: ["deviceId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_screenshot_device",
+    description:
+      "Capture a live screenshot of a connected device and return it as a multimodal image block plus screen metadata.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        deviceId: { type: "string", description: "Target device ID" },
+      },
+      required: ["deviceId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_device_gesture",
+    description:
+      "Send a normalized gesture (tap, swipe, back, home, or input_text) to a connected device.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        deviceId: { type: "string", description: "Target device ID" },
+        kind: {
+          type: "string",
+          enum: ["tap", "swipe", "back", "home", "input_text"],
+          description: "Gesture kind",
+        },
+        nx: { type: "number", description: "Normalized X coordinate (0..1) for tap/swipe start" },
+        ny: { type: "number", description: "Normalized Y coordinate (0..1) for tap/swipe start" },
+        nx2: { type: "number", description: "Normalized X coordinate (0..1) for swipe end" },
+        ny2: { type: "number", description: "Normalized Y coordinate (0..1) for swipe end" },
+        durationMs: { type: "number", description: "Swipe duration in milliseconds" },
+        text: { type: "string", description: "Text to input when kind is input_text" },
+      },
+      required: ["deviceId", "kind"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_list_scripts",
+    description: "List all installed Pilotlight scripts with platforms, permissions, and entries.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "pilot_get_script",
+    description:
+      "Read an installed script's manifest metadata and editable source files (e.g. index.ts).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        scriptId: { type: "string", description: "Installed script ID" },
+      },
+      required: ["scriptId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_save_script",
+    description:
+      "Create or update a Pilotlight script (TypeScript/JavaScript source code and manifest) directly on the control plane.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        scriptId: {
+          type: "string",
+          description: "Unique script ID (e.g. custom.my_task)",
+        },
+        name: { type: "string", description: "Display name for the script" },
+        sourceCode: {
+          type: "string",
+          description: "Entry file source code (default index.ts)",
+        },
+        entry: {
+          type: "string",
+          description: "Optional entry filename (default: index.ts)",
+        },
+        version: {
+          type: "string",
+          description: "Optional semver version (default: 1.0.0)",
+        },
+        description: { type: "string", description: "Optional script description" },
+        permissions: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "Sandbox permissions (e.g. device.read, device.input, ocr.read, http.outbound)",
+        },
+        platforms: {
+          type: "array",
+          items: { type: "string", enum: ["android", "ios", "headless"] },
+          description: "Supported platforms (e.g. ['android'], ['headless'])",
+        },
+        timeoutMs: { type: "number", description: "Execution timeout in ms (default: 30000)" },
+        files: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              path: { type: "string" },
+              content: { type: "string" },
+            },
+            required: ["path", "content"],
+          },
+          description: "Optional multi-file payload; overrides sourceCode if provided",
+        },
+      },
+      required: ["scriptId", "name"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_eval_snippet",
+    description:
+      "Execute a temporary TypeScript/JavaScript snippet directly on a device or headless pool for fast debugging and return logs/result.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        code: {
+          type: "string",
+          description:
+            "Async snippet body with access to ctx (e.g. 'return await ctx.device.size();')",
+        },
+        deviceId: {
+          type: "string",
+          description: "Target device ID (omit to run on headless pool)",
+        },
+        language: {
+          type: "string",
+          enum: ["ts", "js"],
+          description: "Snippet language (default: ts)",
+        },
+        permissions: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional permissions granted to this snippet eval",
+        },
+        timeoutMs: { type: "number", description: "Timeout in ms (default: 20000)" },
+        params: {
+          type: "object",
+          additionalProperties: true,
+          description: "Optional params object injected into ctx.params",
+        },
+      },
+      required: ["code"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_run_script",
+    description: "Start a script run on a specific device or the headless execution pool.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        scriptId: { type: "string", description: "Installed script ID" },
+        deviceId: {
+          type: "string",
+          description: "Target device ID (omit or set targetKind='headless' for headless pool)",
+        },
+        targetKind: {
+          type: "string",
+          enum: ["device", "headless"],
+          description: "Execution target kind (default: device if deviceId is set, else headless)",
+        },
+        entryId: { type: "string", description: "Optional multi-entry ID" },
+        params: {
+          type: "object",
+          description: "Optional script parameter overrides",
+          additionalProperties: true,
+        },
+      },
+      required: ["scriptId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_get_run",
+    description: "Get status, summary, and logs for a specific runId.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        runId: { type: "string", description: "Run ID" },
+      },
+      required: ["runId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_cancel_run",
+    description: "Cancel or stop a running or queued script run.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        runId: { type: "string", description: "Run ID to cancel" },
+      },
+      required: ["runId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_list_schedules",
+    description: "List configured schedules and their trigger/enabled status.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "pilot_get_failure_snapshot",
+    description:
+      "Retrieve the failure snapshot (multimodal screenshot image, recent actions, and error message) for a failed runId.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        runId: { type: "string", description: "Failed run ID" },
+      },
+      required: ["runId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_open_app",
+    description: "Launch an application on a connected device by packageName / bundleId.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        deviceId: { type: "string", description: "Target device ID" },
+        packageName: {
+          type: "string",
+          description: "Android package name or iOS bundle ID",
+        },
+      },
+      required: ["deviceId", "packageName"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_open_url",
+    description: "Open a URL or deep-link scheme on a connected device.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        deviceId: { type: "string", description: "Target device ID" },
+        url: { type: "string", description: "URL or app deep-link scheme" },
+        packageName: {
+          type: "string",
+          description: "Optional target app package name to handle the URL",
+        },
+      },
+      required: ["deviceId", "url"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_toggle_script",
+    description: "Enable or disable an installed script.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        scriptId: { type: "string", description: "Installed script ID" },
+        enabled: { type: "boolean", description: "Whether the script should be enabled" },
+      },
+      required: ["scriptId", "enabled"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_delete_script",
+    description: "Uninstall and delete an installed script if it has no active/queued runs.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        scriptId: { type: "string", description: "Installed script ID to delete" },
+      },
+      required: ["scriptId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_save_schedule",
+    description:
+      "Create or update a scheduled task (window, interval, or cron) targeting devices or the headless pool.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "Schedule ID (e.g. sched-morning)" },
+        label: { type: "string", description: "Display label" },
+        enabled: { type: "boolean", description: "Whether schedule is enabled (default: true)" },
+        scheduleType: {
+          type: "string",
+          enum: ["window", "interval", "cron"],
+          description: "Trigger mode (default: window)",
+        },
+        targetKind: {
+          type: "string",
+          enum: ["device", "headless"],
+          description: "Target kind (default: device)",
+        },
+        targetIds: {
+          type: "array",
+          items: { type: "string" },
+          description: "Target device IDs (empty array means all enabled devices)",
+        },
+        steps: {
+          type: "array",
+          items: { type: "string" },
+          description: "Steps to execute (e.g. ['script:custom.demo'])",
+        },
+        time: { type: "string", description: "Trigger time HH:MM (default: 09:00)" },
+        intervalMinutes: { type: "number", description: "Interval in minutes (for interval mode)" },
+        cronExpr: {
+          type: "string",
+          description: "5-field or 6-field cron expression (for cron mode)",
+        },
+      },
+      required: ["id", "label", "steps"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_delete_schedule",
+    description: "Delete a schedule by ID and clean up any webhook references.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        scheduleId: { type: "string", description: "Schedule ID to delete" },
+      },
+      required: ["scheduleId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_list_env_vars",
+    description:
+      "List available environment variable names, remarks, tags, and status (plaintext values are never returned).",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "pilot_list_runs",
+    description:
+      "List recent script/task runs with optional filters (status, scriptId, deviceId, targetKind, limit) to find failed or completed runIds.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        status: {
+          type: "string",
+          enum: ["queued", "running", "success", "failed", "stopped", "partial"],
+          description: "Optional status filter (e.g. 'failed')",
+        },
+        scriptId: { type: "string", description: "Optional script ID filter" },
+        deviceId: { type: "string", description: "Optional device ID filter" },
+        targetKind: {
+          type: "string",
+          enum: ["device", "headless"],
+          description: "Optional target kind filter",
+        },
+        limit: {
+          type: "number",
+          description: "Max runs to return (1..100, default: 20)",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_get_sdk_docs",
+    description:
+      "Return the complete @pilot/script-sdk TypeScript type declarations (.d.ts) and permission reference so you can write accurate Pilotlight scripts.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "pilot_get_foreground",
+    description: "Get the current foreground app packageName / bundleId on a connected device.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        deviceId: { type: "string", description: "Target device ID" },
+      },
+      required: ["deviceId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_list_interventions",
+    description: "List active runs currently paused waiting for human intervention (waitForHuman).",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "pilot_resolve_intervention",
+    description: "Resume or abort a run that is waiting for human intervention.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        runId: { type: "string", description: "Paused run ID" },
+        action: {
+          type: "string",
+          enum: ["continue", "abort"],
+          description: "Whether to continue or abort the run",
+        },
+        note: { type: "string", description: "Optional operator note" },
+      },
+      required: ["runId", "action"],
+      additionalProperties: false,
+    },
+  },
+];
+
+export const DEVICE_ONLY_MCP_TOOL_NAMES = new Set<string>([
+  "pilot_list_devices",
+  "pilot_inspect_device",
+  "pilot_screenshot_device",
+  "pilot_get_foreground",
+  "pilot_device_gesture",
+  "pilot_open_app",
+  "pilot_open_url",
+  "pilot_get_failure_snapshot",
+]);
+
+export function getAvailableMcpTools(ctx: ControlPlaneContext): readonly McpToolDefinition[] {
+  if (ctx.mode === "headless") {
+    return SERVER_MCP_TOOLS.filter((t) => !DEVICE_ONLY_MCP_TOOL_NAMES.has(t.name));
+  }
+  return SERVER_MCP_TOOLS;
+}
+
+export const SERVER_MCP_RESOURCES = [
+  {
+    uri: "pilotlight://sdk/types",
+    name: "@pilot/script-sdk Type Declarations",
+    description: "Complete TypeScript .d.ts definitions for Pilotlight scripts and permissions.",
+    mimeType: "text/plain",
+  },
+] as const;
+
+function asRecord(val: unknown): Record<string, unknown> {
+  return val && typeof val === "object" && !Array.isArray(val)
+    ? (val as Record<string, unknown>)
+    : {};
+}
+
+function requireString(args: Record<string, unknown>, key: string): string {
+  const val = args[key];
+  if (typeof val !== "string" || !val.trim()) {
+    throw new Error(`Missing required string argument: ${key}`);
+  }
+  return val.trim();
+}
+
+function clamp01(val: unknown): number {
+  const n = Number(val ?? 0);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(1, n));
+}
+
+function okText(data: unknown): McpToolCallResult {
+  return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
+}
+
+export async function executeMcpTool(
+  ctx: ControlPlaneContext,
+  name: string,
+  rawArgs: unknown,
+): Promise<McpToolCallResult> {
+  if (ctx.mode === "headless" && DEVICE_ONLY_MCP_TOOL_NAMES.has(name)) {
+    return {
+      isError: true,
+      content: [{ type: "text", text: `Tool "${name}" is disabled in headless mode` }],
+    };
+  }
+  const args = asRecord(rawArgs);
+  try {
+    switch (name) {
+      case "pilot_status": {
+        return okText({
+          version: readCurrentAppVersion(),
+          mode: ctx.mode,
+          node: process.version,
+          devicesCount: ctx.deviceRepo.list().length,
+          scriptsCount: ctx.scriptRepo.list().length,
+          activeRuns: ctx.runManager.listActiveRuns(),
+          queuedRuns: ctx.runManager.listQueuedRuns(),
+        });
+      }
+
+      case "pilot_list_devices": {
+        const leases = new Map(ctx.leaseRepo.listActive().map((l) => [l.deviceId, l]));
+        const items = ctx.deviceRepo.list().map((d) => ({
+          ...d,
+          lease: leases.get(d.deviceId) ?? null,
+          connectionStatus:
+            ctx.deviceModule?.getDeviceConnectionState(d.deviceId)?.status ?? "unknown",
+        }));
+        return okText({ items });
+      }
+
+      case "pilot_inspect_device": {
+        const deviceId = requireString(args, "deviceId");
+        const source =
+          args.source === "tree" || args.source === "ocr" || args.source === "full"
+            ? args.source
+            : "auto";
+        const { rec, slot } = await ensureConnectedSlot(ctx, deviceId);
+        if (source === "tree") {
+          const size = await slot.adapter.getDisplaySize();
+          const xml = await slot.adapter.dumpHierarchy();
+          const parsed = parseUiHierarchy(xml, size.width, size.height);
+          return okText({
+            deviceId,
+            platform: rec.platform,
+            width: size.width,
+            height: size.height,
+            packageName: parsed.packageName,
+            source: "ui",
+            nodeCount: parsed.nodes.length,
+            nodes: parsed.nodes,
+          });
+        }
+        const ocrBackend = resolveDeviceOcrBackend(ctx, rec, slot);
+        const reader = new ScreenReader(slot.adapter, ocrBackend);
+        const obs = await reader.read({ source });
+        return okText({
+          deviceId,
+          platform: rec.platform,
+          width: obs.width,
+          height: obs.height,
+          packageName: obs.packageName,
+          source: obs.source,
+          nodeCount: obs.nodes.length,
+          nodes: obs.nodes,
+        });
+      }
+
+      case "pilot_screenshot_device": {
+        const deviceId = requireString(args, "deviceId");
+        const { slot } = await ensureConnectedSlot(ctx, deviceId);
+        const [image, size, packageName] = await Promise.all([
+          slot.adapter.screenshot(),
+          slot.adapter.getDisplaySize(),
+          slot.adapter.currentApp().catch(() => ""),
+        ]);
+        const mimeType = image[0] === 0xff && image[1] === 0xd8 ? "image/jpeg" : "image/png";
+        return {
+          content: [
+            {
+              type: "image",
+              data: Buffer.from(image).toString("base64"),
+              mimeType,
+            },
+            {
+              type: "text",
+              text: JSON.stringify(
+                { deviceId, width: size.width, height: size.height, packageName },
+                null,
+                2,
+              ),
+            },
+          ],
+        };
+      }
+
+      case "pilot_device_gesture": {
+        const deviceId = requireString(args, "deviceId");
+        const kind = requireString(args, "kind");
+        const { slot } = await ensureConnectedSlot(ctx, deviceId);
+        const size = await slot.adapter.getDisplaySize();
+        if (kind === "tap") {
+          const x = Math.round(clamp01(args.nx) * size.width);
+          const y = Math.round(clamp01(args.ny) * size.height);
+          await slot.adapter.click(x, y);
+          return okText({ ok: true, deviceId, kind, x, y });
+        }
+        if (kind === "swipe") {
+          const x1 = Math.round(clamp01(args.nx) * size.width);
+          const y1 = Math.round(clamp01(args.ny) * size.height);
+          const x2 = Math.round(clamp01(args.nx2) * size.width);
+          const y2 = Math.round(clamp01(args.ny2) * size.height);
+          const durSec = Math.max(0.05, Math.min(5, Number(args.durationMs ?? 300) / 1000));
+          await slot.adapter.swipe(x1, y1, x2, y2, durSec);
+          return okText({ ok: true, deviceId, kind, x1, y1, x2, y2, durSec });
+        }
+        if (kind === "back") {
+          await slot.adapter.back();
+          return okText({ ok: true, deviceId, kind });
+        }
+        if (kind === "home") {
+          await slot.adapter.pressKey("home");
+          return okText({ ok: true, deviceId, kind });
+        }
+        if (kind === "input_text") {
+          const text = typeof args.text === "string" ? args.text : "";
+          await slot.adapter.inputText(text);
+          return okText({ ok: true, deviceId, kind, length: text.length });
+        }
+        throw new Error(`Unsupported gesture kind: ${kind}`);
+      }
+
+      case "pilot_list_scripts": {
+        const items = ctx.scriptRepo.list().map((s) => buildScriptResponseItem(ctx, s));
+        return okText({ items });
+      }
+
+      case "pilot_get_script": {
+        const scriptId = requireString(args, "scriptId");
+        const item = ctx.scriptRepo.getById(scriptId);
+        if (!item) {
+          throw new Error(`Script not found: ${scriptId}`);
+        }
+        const activeVer = ctx.scriptVersionRepo.getActive(scriptId);
+        const entryFile = item.manifest.entry || "index.ts";
+        const files: Array<{ path: string; content: string }> = [];
+        if (activeVer) {
+          let installDir = activeVer.installDir;
+          try {
+            const onDisk = await ctx.scriptInstaller.getVersion(scriptId, activeVer.version);
+            if (onDisk?.installDir) installDir = onDisk.installDir;
+          } catch {
+            // fallback to DB path
+          }
+          for (const diskFile of collectExportFiles(installDir)) {
+            if (diskFile.name === "manifest.json") continue;
+            if (isEditableScriptTextFile(diskFile.name)) {
+              files.push({ path: diskFile.name, content: diskFile.content.toString("utf8") });
+            }
+          }
+        }
+        if (files.length === 0) {
+          files.push({ path: entryFile, content: item.sourceCode || "" });
+        }
+        return okText({
+          scriptId,
+          name: item.name,
+          version: activeVer?.version ?? item.version,
+          entry: entryFile,
+          manifest: item.manifest,
+          files,
+        });
+      }
+
+      case "pilot_save_script": {
+        const scriptId = requireString(args, "scriptId");
+        const scriptName = requireString(args, "name");
+        const version =
+          typeof args.version === "string" && args.version.trim() ? args.version.trim() : "1.0.0";
+        const entryPath = normalizeEditorFilePath(
+          typeof args.entry === "string" && args.entry.trim() ? args.entry.trim() : "index.ts",
+        );
+        const permissions = Array.isArray(args.permissions)
+          ? args.permissions.filter((p): p is ScriptPermission => typeof p === "string")
+          : (["device.read", "ocr.read"] as ScriptPermission[]);
+        const platforms = Array.isArray(args.platforms)
+          ? args.platforms.filter(
+              (p): p is ScriptPlatform => p === "android" || p === "ios" || p === "headless",
+            )
+          : undefined;
+        const existingActiveVer = ctx.scriptVersionRepo.getActive(scriptId);
+        const existingActiveManifest = existingActiveVer?.manifest as
+          | Partial<ScriptManifest>
+          | undefined;
+        const manifest: ScriptManifest = {
+          id: scriptId,
+          name: scriptName,
+          version,
+          entry: entryPath,
+          permissions,
+          timeoutMs: typeof args.timeoutMs === "number" ? args.timeoutMs : 30_000,
+          ...(typeof args.description === "string" ? { description: args.description } : {}),
+          ...(platforms && platforms.length > 0 ? { platforms } : {}),
+          ...(existingActiveManifest?.entries ? { entries: existingActiveManifest.entries } : {}),
+        };
+        const zipEntries: Array<{ name: string; content: string | Buffer }> = [
+          { name: "manifest.json", content: JSON.stringify(manifest, null, 2) },
+        ];
+        const submitted = new Set<string>(["manifest.json"]);
+        let entrySourceCode = typeof args.sourceCode === "string" ? args.sourceCode : "";
+        if (Array.isArray(args.files) && args.files.length > 0) {
+          for (const rawFile of args.files) {
+            const f = asRecord(rawFile);
+            const safePath = normalizeEditorFilePath(requireString(f, "path"));
+            const content = typeof f.content === "string" ? f.content : "";
+            submitted.add(safePath);
+            zipEntries.push({ name: safePath, content });
+            if (safePath === entryPath) entrySourceCode = content;
+          }
+          if (!submitted.has(entryPath)) {
+            submitted.add(entryPath);
+            zipEntries.push({ name: entryPath, content: entrySourceCode });
+          }
+        } else {
+          submitted.add(entryPath);
+          zipEntries.push({ name: entryPath, content: entrySourceCode });
+        }
+        // 保留原激活版本中的二进制/非文本静态资源（如 assets/*.png 模板图），避免 AI 改源码时丢失
+        if (existingActiveVer) {
+          let prevDir = existingActiveVer.installDir;
+          try {
+            const onDisk = await ctx.scriptInstaller.getVersion(
+              scriptId,
+              existingActiveVer.version,
+            );
+            if (onDisk?.installDir) {
+              prevDir = onDisk.installDir;
+            }
+          } catch {
+            // 回退使用 DB 中记录的路径
+          }
+          for (const diskFile of collectExportFiles(prevDir)) {
+            if (submitted.has(diskFile.name) || isEditableScriptTextFile(diskFile.name)) {
+              continue;
+            }
+            submitted.add(diskFile.name);
+            zipEntries.push(diskFile);
+          }
+        }
+        const zipBuf = createZipBuffer(zipEntries);
+        const installed = await ctx.scriptInstaller.installZip(zipBuf, { activate: true });
+        const saved = syncInstalledVersionToRepos(ctx, installed, entrySourceCode, true);
+        await pruneOldScriptVersions(ctx, installed.id);
+        return okText({
+          ok: true,
+          item: buildScriptResponseItem(ctx, saved),
+          version: installed.version,
+        });
+      }
+
+      case "pilot_eval_snippet": {
+        const code = requireString(args, "code");
+        const deviceId = typeof args.deviceId === "string" ? args.deviceId.trim() : "";
+        const targetKind: TargetKind = deviceId ? "device" : "headless";
+        const targetId = deviceId || DEFAULT_HEADLESS_POOL_ID;
+        const language = args.language === "js" ? "js" : "ts";
+        const permissions = Array.isArray(args.permissions)
+          ? args.permissions.filter((p): p is ScriptPermission => typeof p === "string")
+          : undefined;
+        const timeoutMs = typeof args.timeoutMs === "number" ? args.timeoutMs : 20_000;
+        const params =
+          args.params && typeof args.params === "object" && !Array.isArray(args.params)
+            ? (args.params as Record<string, unknown>)
+            : undefined;
+        const result = await ctx.runManager.runSnippetEval({
+          targetKind,
+          targetId,
+          code,
+          language,
+          permissions,
+          timeoutMs,
+          params,
+        });
+        return okText(result);
+      }
+
+      case "pilot_run_script": {
+        const scriptId = requireString(args, "scriptId");
+        const deviceId = typeof args.deviceId === "string" ? args.deviceId.trim() : "";
+        const targetKind: TargetKind =
+          args.targetKind === "headless" || (!deviceId && args.targetKind !== "device")
+            ? "headless"
+            : "device";
+        const targetId = targetKind === "headless" ? DEFAULT_HEADLESS_POOL_ID : deviceId;
+        if (!targetId) {
+          throw new Error("deviceId is required when targetKind is device");
+        }
+        const run = await ctx.runManager.startScriptRun({
+          targetKind,
+          targetId,
+          scriptId,
+          entryId: typeof args.entryId === "string" ? args.entryId.trim() : undefined,
+          params:
+            args.params && typeof args.params === "object" && !Array.isArray(args.params)
+              ? (args.params as Record<string, unknown>)
+              : undefined,
+        });
+        return okText({ ok: true, ...run });
+      }
+
+      case "pilot_get_run": {
+        const runId = requireString(args, "runId");
+        const run = ctx.runRepo.getRun(runId);
+        if (!run) {
+          throw new Error(`Run not found: ${runId}`);
+        }
+        const events = ctx.runRepo.queryEvents({ runId, limit: 200 });
+        return okText({ run, events });
+      }
+
+      case "pilot_cancel_run": {
+        const runId = requireString(args, "runId");
+        const cancelled = await ctx.runManager.stopRun(runId, "Cancelled via MCP");
+        return okText({ ok: true, runId, cancelled });
+      }
+
+      case "pilot_list_schedules": {
+        return okText({ items: ctx.scheduleRepo.listSchedules() });
+      }
+
+      case "pilot_get_failure_snapshot": {
+        const runId = requireString(args, "runId");
+        const snap = ctx.runRepo.getFailureSnapshot(runId);
+        if (!snap) {
+          throw new Error(`No failure snapshot found for runId: ${runId}`);
+        }
+        return {
+          content: [
+            {
+              type: "image",
+              data: Buffer.from(snap.image).toString("base64"),
+              mimeType: snap.mime,
+            },
+            {
+              type: "text",
+              text: JSON.stringify(
+                {
+                  runId: snap.runId,
+                  deviceId: snap.deviceId,
+                  capturedAt: snap.capturedAt,
+                  width: snap.width,
+                  height: snap.height,
+                  errorMessage: snap.errorMessage,
+                  actions: snap.actions,
+                },
+                null,
+                2,
+              ),
+            },
+          ],
+        };
+      }
+
+      case "pilot_open_app": {
+        const deviceId = requireString(args, "deviceId");
+        const packageName = requireString(args, "packageName");
+        const { slot } = await ensureConnectedSlot(ctx, deviceId);
+        await slot.adapter.startApp(packageName);
+        return okText({ ok: true, deviceId, packageName });
+      }
+
+      case "pilot_open_url": {
+        const deviceId = requireString(args, "deviceId");
+        const targetUrl = requireString(args, "url");
+        const packageName =
+          typeof args.packageName === "string" && args.packageName.trim()
+            ? args.packageName.trim()
+            : undefined;
+        const { slot } = await ensureConnectedSlot(ctx, deviceId);
+        await slot.adapter.startUrl(targetUrl, packageName);
+        return okText({ ok: true, deviceId, url: targetUrl, packageName });
+      }
+
+      case "pilot_toggle_script": {
+        const scriptId = requireString(args, "scriptId");
+        if (typeof args.enabled !== "boolean") {
+          throw new Error("Missing required boolean argument: enabled");
+        }
+        const existing = ctx.scriptRepo.getById(scriptId);
+        if (!existing) {
+          throw new Error(`Script not found: ${scriptId}`);
+        }
+        const updated = ctx.scriptRepo.upsert({
+          ...existing,
+          enabled: args.enabled,
+        });
+        return okText({ ok: true, scriptId, enabled: updated.enabled });
+      }
+
+      case "pilot_delete_script": {
+        const scriptId = requireString(args, "scriptId");
+        const { activeRunIds, queuedRunIds } = ctx.runManager.isScriptInUse(scriptId);
+        if (activeRunIds.length > 0 || queuedRunIds.length > 0) {
+          throw new Error(
+            `Script ${scriptId} is currently in use (${activeRunIds.length} running, ${queuedRunIds.length} queued)`,
+          );
+        }
+        const removed = await ctx.scriptInstaller.uninstallScript(scriptId);
+        const deleted = ctx.scriptRepo.delete(scriptId);
+        ctx.patrolRepo.deleteByActivityPrefix(`script:${scriptId}`);
+        const clearedKvEntries = ctx.kvRepo.deleteByNamespace(`script:${scriptId}`);
+        const refCleanup = cleanupScriptReferences(ctx, scriptId);
+        return okText({
+          ok: true,
+          scriptId,
+          deleted,
+          removedVersions: removed.removedVersions,
+          clearedKvEntries,
+          ...refCleanup,
+        });
+      }
+
+      case "pilot_save_schedule": {
+        const id = requireString(args, "id");
+        const label = requireString(args, "label");
+        const steps = Array.isArray(args.steps)
+          ? args.steps.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+          : [];
+        if (steps.length === 0) {
+          throw new Error("Schedule steps cannot be empty");
+        }
+        const targetKind: TargetKind = args.targetKind === "headless" ? "headless" : "device";
+        const targetIds = Array.isArray(args.targetIds)
+          ? args.targetIds.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+          : [];
+        const scheduleType =
+          args.scheduleType === "interval" || args.scheduleType === "cron"
+            ? args.scheduleType
+            : "window";
+        const time = typeof args.time === "string" && args.time.trim() ? args.time.trim() : "09:00";
+        const def: ScheduleDefinition = {
+          id,
+          label,
+          enabled: typeof args.enabled === "boolean" ? args.enabled : true,
+          scheduleType,
+          targetKind,
+          targetIds,
+          time,
+          ...(typeof args.intervalMinutes === "number"
+            ? { intervalMinutes: args.intervalMinutes }
+            : {}),
+          ...(typeof args.cronExpr === "string" && args.cronExpr.trim()
+            ? { cronExpr: args.cronExpr.trim() }
+            : {}),
+          steps,
+          taskKinds: [],
+          jitter: {
+            enabled: false,
+            mode: "off",
+            windowStart: time,
+            windowEnd: time,
+            offsetMin: 0,
+            offsetMax: 0,
+            granularity: "minute",
+            deviceStagger: false,
+            staggerSeconds: 0,
+          },
+          overlap: "skip",
+          catchup: false,
+          catchupWindowSeconds: 1800,
+          taskTimeoutSeconds: 300,
+          retryLimit: 0,
+          retryDelaySeconds: 30,
+        };
+        const saved = ctx.scheduleRepo.upsertSchedule(def);
+        return okText({ ok: true, item: saved });
+      }
+
+      case "pilot_delete_schedule": {
+        const scheduleId = requireString(args, "scheduleId");
+        const deleted = ctx.scheduleRepo.deleteSchedule(scheduleId);
+        const refCleanup = cleanupScheduleReferences(ctx, scheduleId);
+        return okText({ ok: true, scheduleId, deleted, ...refCleanup });
+      }
+
+      case "pilot_list_env_vars": {
+        const items = ctx.envRepo.list().map((v) => ({
+          id: v.id,
+          name: v.name,
+          remark: v.remark,
+          tags: v.tags,
+          enabled: v.enabled,
+          status: v.status,
+          statusMessage: v.statusMessage,
+        }));
+        return okText({ items });
+      }
+
+      case "pilot_list_runs": {
+        const limit =
+          typeof args.limit === "number" && Number.isFinite(args.limit)
+            ? Math.max(1, Math.min(100, Math.floor(args.limit)))
+            : 20;
+        const statusFilter = typeof args.status === "string" ? args.status.trim() : "";
+        const deviceId = typeof args.deviceId === "string" ? args.deviceId.trim() : "";
+        const scriptId = typeof args.scriptId === "string" ? args.scriptId.trim() : "";
+        const targetKind: TargetKind | undefined =
+          args.targetKind === "headless"
+            ? "headless"
+            : args.targetKind === "device" || deviceId
+              ? "device"
+              : undefined;
+        const fetched = ctx.runRepo.listRuns({
+          ...(targetKind ? { targetKind } : {}),
+          ...(deviceId ? { targetId: deviceId } : {}),
+          ...(scriptId ? { scriptId } : {}),
+          limit: statusFilter ? Math.min(500, limit * 5) : limit,
+        });
+        const items = statusFilter
+          ? fetched.filter((r) => r.status === statusFilter).slice(0, limit)
+          : fetched.slice(0, limit);
+        return okText({ items });
+      }
+
+      case "pilot_get_sdk_docs": {
+        return { content: [{ type: "text", text: getSdkDts() }] };
+      }
+
+      case "pilot_get_foreground": {
+        const deviceId = requireString(args, "deviceId");
+        const { rec, slot } = await ensureConnectedSlot(ctx, deviceId);
+        const packageName = await slot.adapter.currentApp();
+        return okText({ ok: true, deviceId, platform: rec.platform, packageName });
+      }
+
+      case "pilot_list_interventions": {
+        return okText({ items: ctx.runManager.listActiveInterventions() });
+      }
+
+      case "pilot_resolve_intervention": {
+        const runId = requireString(args, "runId");
+        const action =
+          args.action === "abort"
+            ? "abort"
+            : args.action === "continue" || args.action === "resume"
+              ? "continue"
+              : "";
+        if (!action) {
+          throw new Error("Invalid action: must be 'continue' or 'abort'");
+        }
+        const note = typeof args.note === "string" ? args.note.trim() : undefined;
+        const resolved = ctx.runManager.resolveHumanIntervention(runId, action, note);
+        if (!resolved) {
+          throw new Error(`Run ${runId} is not currently waiting for manual intervention`);
+        }
+        return okText({ ok: true, runId, action });
+      }
+
+      default:
+        return {
+          isError: true,
+          content: [{ type: "text", text: `Unknown MCP tool: ${name}` }],
+        };
+    }
+  } catch (err) {
+    return {
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text: err instanceof Error ? err.message : String(err),
+        },
+      ],
+    };
+  }
+}
+
+export async function handleMcpJsonRpc(
+  ctx: ControlPlaneContext,
+  msg: McpJsonRpcRequest,
+): Promise<McpJsonRpcResponse | null> {
+  const id = msg.id ?? null;
+  const isNotification = msg.id === undefined;
+
+  switch (msg.method) {
+    case "initialize":
+      return {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          protocolVersion: MCP_PROTOCOL_VERSION,
+          capabilities: { tools: {}, resources: {} },
+          serverInfo: {
+            name: "pilotlight-mcp",
+            version: readCurrentAppVersion(),
+          },
+        },
+      };
+    case "notifications/initialized":
+    case "notifications/cancelled":
+      return null;
+    case "ping":
+      return { jsonrpc: "2.0", id, result: {} };
+    case "tools/list":
+      return {
+        jsonrpc: "2.0",
+        id,
+        result: { tools: getAvailableMcpTools(ctx) },
+      };
+    case "resources/list":
+      return {
+        jsonrpc: "2.0",
+        id,
+        result: { resources: SERVER_MCP_RESOURCES },
+      };
+    case "resources/read": {
+      const params = asRecord(msg.params);
+      const uri = typeof params.uri === "string" ? params.uri.trim() : "";
+      if (uri !== "pilotlight://sdk/types") {
+        return {
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32602, message: `Unknown resource URI: ${uri}` },
+        };
+      }
+      return {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          contents: [
+            {
+              uri: "pilotlight://sdk/types",
+              mimeType: "text/plain",
+              text: getSdkDts(),
+            },
+          ],
+        },
+      };
+    }
+    case "tools/call": {
+      const params = asRecord(msg.params);
+      const toolName = typeof params.name === "string" ? params.name : "";
+      if (!toolName) {
+        return {
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32602, message: "Missing tool name in tools/call" },
+        };
+      }
+      const result = await executeMcpTool(ctx, toolName, params.arguments);
+      return { jsonrpc: "2.0", id, result };
+    }
+    default:
+      if (isNotification) return null;
+      return {
+        jsonrpc: "2.0",
+        id,
+        error: { code: -32601, message: `Method not found: ${msg.method}` },
+      };
+  }
+}
+
+/**
+ * Streamable HTTP MCP 路由：POST /api/mcp
+ * 自动复用控制面的 Bearer Token / Session 鉴权，支持 Docker / NAS / 云端 AI 客户端直连。
+ */
+export async function routeMcpRequests(
+  req: IncomingMessage,
+  res: ServerResponse,
+  ctx: ControlPlaneContext,
+  method: string,
+  url: URL,
+): Promise<boolean> {
+  if (url.pathname !== "/api/mcp") {
+    return false;
+  }
+  if (method === "DELETE") {
+    // Streamable HTTP 会话结束通知（无状态服务直接返回 204）
+    res.statusCode = 204;
+    res.end();
+    return true;
+  }
+  if (method !== "POST") {
+    res.setHeader("Allow", "POST, DELETE");
+    sendJson(res, 405, {
+      error: "METHOD_NOT_ALLOWED",
+      message: "Pilotlight MCP endpoint accepts JSON-RPC 2.0 requests via HTTP POST /api/mcp",
+    });
+    return true;
+  }
+  let rawBody: unknown;
+  try {
+    rawBody = await readJsonBody<unknown>(req, 8 * 1024 * 1024);
+  } catch {
+    sendJson(res, 400, {
+      jsonrpc: "2.0",
+      id: null,
+      error: { code: -32700, message: "Parse error" },
+    });
+    return true;
+  }
+  if (Array.isArray(rawBody)) {
+    if (rawBody.length === 0) {
+      sendJson(res, 400, {
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: -32600, message: "Empty JSON-RPC batch" },
+      });
+      return true;
+    }
+    const responses: McpJsonRpcResponse[] = [];
+    for (const entry of rawBody) {
+      if (
+        !entry ||
+        typeof entry !== "object" ||
+        typeof (entry as McpJsonRpcRequest).method !== "string"
+      ) {
+        responses.push({
+          jsonrpc: "2.0",
+          id: null,
+          error: { code: -32600, message: "Invalid JSON-RPC request" },
+        });
+        continue;
+      }
+      const resp = await handleMcpJsonRpc(ctx, entry as McpJsonRpcRequest);
+      if (resp) responses.push(resp);
+    }
+    if (responses.length === 0) {
+      res.statusCode = 202;
+      res.end();
+      return true;
+    }
+    sendJson(res, 200, responses);
+    return true;
+  }
+  const body = rawBody as McpJsonRpcRequest;
+  if (!body || typeof body !== "object" || typeof body.method !== "string") {
+    sendJson(res, 400, {
+      jsonrpc: "2.0",
+      id: null,
+      error: { code: -32600, message: "Invalid JSON-RPC request" },
+    });
+    return true;
+  }
+  const response = await handleMcpJsonRpc(ctx, body);
+  if (response === null) {
+    res.statusCode = 202;
+    res.end();
+    return true;
+  }
+  sendJson(res, 200, response);
+  return true;
+}

@@ -143,6 +143,67 @@ export class WebhookRepository {
     return created;
   }
 
+  upsert(input: {
+    webhookId: string;
+    name: string;
+    secret: string;
+    actionKind: WebhookActionKind;
+    targetKind?: TargetKind;
+    targetId?: string;
+    scriptId?: string;
+    entryId?: string;
+    scheduleId?: string;
+    defaultParams?: Record<string, unknown>;
+    enabled?: boolean;
+  }): WebhookRecord {
+    const now = Date.now();
+    const existing = this.getById(input.webhookId);
+    const targetKind: TargetKind = input.targetKind === "headless" ? "headless" : "device";
+    const targetId = normalizeTargetId(targetKind, input.targetId);
+    const enabled = input.enabled ?? existing?.enabled ?? true;
+    const defaultParams = input.defaultParams ?? existing?.defaultParams ?? {};
+
+    this.db.raw
+      .prepare(
+        `INSERT INTO webhooks
+          (webhook_id, name, secret, action_kind, target_kind, target_id, script_id, entry_id, schedule_id, default_params_json, enabled, trigger_count, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+         ON CONFLICT(webhook_id) DO UPDATE SET
+           name = excluded.name,
+           secret = excluded.secret,
+           action_kind = excluded.action_kind,
+           target_kind = excluded.target_kind,
+           target_id = excluded.target_id,
+           script_id = excluded.script_id,
+           entry_id = excluded.entry_id,
+           schedule_id = excluded.schedule_id,
+           default_params_json = excluded.default_params_json,
+           enabled = excluded.enabled,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        input.webhookId,
+        input.name,
+        input.secret,
+        input.actionKind,
+        targetKind,
+        targetId,
+        input.scriptId ?? null,
+        input.entryId ?? null,
+        input.scheduleId ?? null,
+        JSON.stringify(defaultParams),
+        enabled ? 1 : 0,
+        existing?.createdAt ?? now,
+        now,
+      );
+
+    const saved = this.getById(input.webhookId);
+    if (!saved) {
+      throw new Error(`Failed to read webhook after upsert: ${input.webhookId}`);
+    }
+    return saved;
+  }
+
   update(
     webhookId: string,
     patch: {

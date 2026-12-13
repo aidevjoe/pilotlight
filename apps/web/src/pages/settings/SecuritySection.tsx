@@ -1,4 +1,14 @@
-import { Copy, KeyRound, Lock, LogOut, Plus, Save, ShieldCheck, Trash2 } from "lucide-react";
+import {
+  Copy,
+  KeyRound,
+  Lock,
+  LogOut,
+  PlugZap,
+  Plus,
+  Save,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react";
 import { useState } from "react";
 import { Badge, Button, Card, ConfirmDialog } from "../../components/ui/index.js";
 import { type AuthTokenItem, api } from "../../lib/api/client.js";
@@ -35,6 +45,7 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
+  const [testingMcp, setTestingMcp] = useState(false);
 
   const tokenCreationBlocked = !authState.hasAdmin && !authState.authDisabled;
 
@@ -415,6 +426,137 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
           )}
         </Card>
       )}
+
+      <Card
+        title={t("settings.security.mcpCardTitle")}
+        action={
+          <div className="pl-row" style={{ gap: 6 }}>
+            <Badge tone="info">
+              {isHeadlessMode ? "MCP HTTP · 18 Tools (Headless)" : "MCP HTTP · 26 Tools"}
+            </Badge>
+            <Button
+              size="sm"
+              disabled={testingMcp}
+              onClick={() => {
+                if (testingMcp) return;
+                setTestingMcp(true);
+                void fetch("/api/mcp", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json", Accept: "application/json" },
+                  credentials: "include",
+                  body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+                })
+                  .then(async (res) => {
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    const json = (await res.json()) as {
+                      result?: { tools?: unknown[] };
+                      error?: { message?: string };
+                    };
+                    if (json.error) throw new Error(json.error.message || "MCP error");
+                    const count = json.result?.tools?.length ?? 0;
+                    pushToast(t("settings.security.mcpTestOk", { count }), { tone: "success" });
+                  })
+                  .catch((err) => {
+                    pushToast(t("settings.security.mcpTestFailed"), {
+                      tone: "danger",
+                      detail: err instanceof Error ? err.message : String(err),
+                    });
+                  })
+                  .finally(() => setTestingMcp(false));
+              }}
+            >
+              <PlugZap size={12} />{" "}
+              {testingMcp ? t("common.processing") : t("settings.security.mcpTestBtn")}
+            </Button>
+          </div>
+        }
+      >
+        <p className="pl-help-text">{t("settings.security.mcpCardDesc")}</p>
+        {(() => {
+          const origin =
+            typeof window !== "undefined" && window.location?.origin
+              ? window.location.origin
+              : "http://127.0.0.1:7788";
+          const mcpUrl = `${origin}/api/mcp`;
+          const tokenPlaceholder = createdRawToken || "<YOUR_API_TOKEN>";
+          const serverEntry = authState.authDisabled
+            ? { url: mcpUrl }
+            : {
+                url: mcpUrl,
+                headers: {
+                  Authorization: `Bearer ${tokenPlaceholder}`,
+                },
+              };
+          const mcpJson = JSON.stringify(
+            {
+              mcpServers: {
+                pilotlight: serverEntry,
+              },
+            },
+            null,
+            2,
+          );
+          return (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 8 }}>
+              <div className="pl-between" style={{ gap: 8, flexWrap: "wrap" }}>
+                <div className="pl-row" style={{ gap: 8, minWidth: 0 }}>
+                  <span className="muted" style={{ fontSize: 12 }}>
+                    {t("settings.security.mcpEndpointLabel")}
+                  </span>
+                  <code className="mono" style={{ fontSize: 12 }}>
+                    POST {mcpUrl}
+                  </code>
+                </div>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(mcpUrl).then(() => {
+                      pushToast(t("settings.security.mcpCopiedEndpoint"), { tone: "success" });
+                    });
+                  }}
+                >
+                  <Copy size={12} /> {t("settings.security.mcpCopyEndpoint")}
+                </Button>
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <div className="pl-between" style={{ gap: 8 }}>
+                  <span className="muted" style={{ fontSize: 12 }}>
+                    {t("settings.security.mcpConfigLabel")}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(mcpJson).then(() => {
+                        pushToast(t("settings.security.mcpCopiedConfig"), { tone: "success" });
+                      });
+                    }}
+                  >
+                    <Copy size={12} /> {t("settings.security.mcpCopyConfig")}
+                  </Button>
+                </div>
+                <pre
+                  className="mono"
+                  style={{
+                    margin: 0,
+                    padding: 10,
+                    borderRadius: 8,
+                    background: "var(--bg-sunken)",
+                    border: "1px solid var(--border-subtle)",
+                    fontSize: 11.5,
+                    overflowX: "auto",
+                  }}
+                >
+                  {mcpJson}
+                </pre>
+              </div>
+              <div className="muted" style={{ fontSize: 11.5 }}>
+                {t("settings.security.mcpStdioHint", { url: origin })}
+              </div>
+            </div>
+          );
+        })()}
+      </Card>
 
       <ConfirmDialog
         open={Boolean(confirmDeleteToken)}

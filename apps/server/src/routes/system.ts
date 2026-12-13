@@ -1,6 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { verifyAssets } from "@pilot/device-gateway";
 import type { DeepPartialAppConfig } from "@pilot/storage";
+import {
+  type ConfigImportStrategy,
+  exportConfigBackup,
+  importConfigBackup,
+} from "../config-backup.js";
 import { toConfigView } from "../config-view.js";
 import type { ControlPlaneContext, PilotRuntimeMode } from "../context.js";
 import { readJsonBody, sendJson } from "../http-utils.js";
@@ -156,6 +161,36 @@ export async function routeSystemRequests(
     const force = url.searchParams.get("force") === "1" || url.searchParams.get("force") === "true";
     const result = await checkForUpdates({ force });
     sendJson(res, 200, result);
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/system/config-backup") {
+    const includeScripts =
+      url.searchParams.get("includeScripts") === "1" ||
+      url.searchParams.get("includeScripts") === "true";
+    const bundle = await exportConfigBackup(ctx, { includeScripts });
+    if (url.searchParams.get("download") === "1") {
+      const dateStr = new Date().toISOString().slice(0, 10);
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="pilotlight-backup-${dateStr}.json"`,
+      );
+    }
+    sendJson(res, 200, bundle);
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/system/config-backup/import") {
+    const body = await readJsonBody<{
+      bundle?: unknown;
+      dryRun?: boolean;
+      strategy?: ConfigImportStrategy;
+    }>(req, 32 * 1024 * 1024);
+    const report = await importConfigBackup(ctx, body.bundle, {
+      dryRun: Boolean(body.dryRun),
+      strategy: body.strategy === "skip-existing" ? "skip-existing" : "merge",
+    });
+    sendJson(res, 200, { ok: true, report });
     return true;
   }
 

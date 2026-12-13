@@ -49,6 +49,8 @@ docker compose up -d
 | `PILOT_HOST` | 回环地址（Docker 中为 `0.0.0.0`） | 服务绑定地址 |
 | `PILOT_PORT` | `8765` | 服务监听端口 |
 | `PILOT_RUNTIME_DIR` | `.runtime`（Docker 中为 `/data/runtime`） | SQLite 数据库、已安装脚本与运行日志的持久化目录 |
+| `PILOT_SERVER_URL` | `http://127.0.0.1:7788` | `pilot mcp`（stdio MCP Server）连接控制面服务的基础地址 |
+| `PILOT_API_TOKEN` | _(未设置)_ | 控制面启用鉴权时，`pilot mcp` 使用的可选 Bearer API 令牌 |
 | `TZ` | 宿主机时区（Docker 中默认为 `UTC`） | IANA 时区（如 `Asia/Shanghai`、`America/New_York`），决定每日定时计划触发时间与静默时段；修改 `TZ` 重启后，对已有计划重新保存或开关一次即可刷新缓存的下次触发时间 |
 | `PILOT_REQUIRE_AUTH` | `true` | 是否强制登录鉴权；设为 `false` 时仅在已初始化管理员账号后才强制鉴权 |
 | `PILOT_ADMIN_USER` | `admin` | 首次启动非交互式初始化的管理员用户名 |
@@ -111,6 +113,17 @@ node apps/cli/dist/index.js auth:reset-password --password NewPassword123
 
 全部持久化数据（SQLite 数据库、已安装脚本版本、配置与运行历史）均位于 `PILOT_RUNTIME_DIR`。
 
-- **备份**：归档 `PILOT_RUNTIME_DIR` 前建议短暂停服（或使用 `sqlite3 .backup` 在线热备），避免 WAL 快照不一致。
+- **备份**：归档 `PILOT_RUNTIME_DIR` 前建议短暂停服（或使用 `sqlite3 .backup` 在线热备），避免 WAL 快照不一致。也可直接在控制台 **设置 → 运行时 → 工作区配置备份与导入**（`GET /api/system/config-backup` / `POST /api/system/config-backup/import`）一键导出或恢复完整工作区 JSON 备份（包含系统参数、设备、定时调度、市场源、通知渠道/规则、环境变量，以及可选的已安装脚本）。
 - **升级**：拉取最新代码或 Docker 镜像后重启服务即可，内置 SQLite 迁移会自动执行。端侧助手会在每台手机下次连接时自动更新（与 `assets/android-agent.apk` 比对 SHA-256），手机上无需任何手动操作。
 - **ADB 密钥**：只要保留 `/data/runtime`，升级后手机仍保持授权（密钥位于 `/data/runtime/home/.android`），请一并纳入备份。从该目录结构之前的旧镜像升级时会生成一次新密钥，每台手机需重新授权 / 配对一次。
+
+## 6. AI / MCP 协议接入
+
+Pilotlight 原生提供 **Model Context Protocol (MCP)** JSON-RPC 2.0 能力，可让 Antigravity、Cursor、Claude 等 AI 客户端直接看手机多模态截图、读取界面节点、发送手势、编写与调试脚本、查看失败快照并管理定时调度。
+
+- **Streamable HTTP（推荐，支持 Docker / NAS / 云端直连）**：
+  - 端点：`POST http://<host>:7788/api/mcp`
+  - 鉴权：在 **设置 → 安全** 生成 API 令牌，请求头携带 `Authorization: Bearer <token>`（该页面底部已提供一键复制的客户端配置 JSON）。
+- **本地 stdio 桥接**：
+  - 仅支持 stdio 的本地 MCP 客户端可运行 `pilot mcp --url http://127.0.0.1:7788 --token <token>`（或配置 `PILOT_SERVER_URL` 与 `PILOT_API_TOKEN`）。
+- **内置工具（26 项）与资源**：`pilot_status`、`pilot_list_devices`、`pilot_inspect_device`、`pilot_screenshot_device`、`pilot_get_foreground`、`pilot_device_gesture`、`pilot_open_app`、`pilot_open_url`、`pilot_list_scripts`、`pilot_get_script`、`pilot_save_script`、`pilot_toggle_script`、`pilot_delete_script`、`pilot_get_sdk_docs`、`pilot_eval_snippet`、`pilot_run_script`、`pilot_list_runs`、`pilot_get_run`、`pilot_cancel_run`、`pilot_get_failure_snapshot`、`pilot_list_interventions`、`pilot_resolve_intervention`、`pilot_list_schedules`、`pilot_save_schedule`、`pilot_delete_schedule`、`pilot_list_env_vars`（仅返回变量名、备注与状态，不暴露明文值），同时暴露 MCP 资源 `pilotlight://sdk/types`。
