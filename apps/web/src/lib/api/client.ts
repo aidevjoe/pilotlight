@@ -17,6 +17,7 @@ import type {
   ScheduleDefinition,
   ScriptRecord,
   TargetKind,
+  WebhookCaptureState,
   WebhookParamMapping,
   WebhookResponseMode,
 } from "@pilot/contracts";
@@ -1237,6 +1238,16 @@ export const api = {
     }),
   deleteWebhook: (webhookId: string) =>
     request<{ deleted: boolean }>(`/api/webhooks/${encodeURIComponent(webhookId)}`, {
+      method: "DELETE",
+    }),
+  startWebhookCapture: (webhookId: string) =>
+    request<WebhookCaptureState>(`/api/webhooks/${encodeURIComponent(webhookId)}/capture/start`, {
+      method: "POST",
+    }),
+  getWebhookCapture: (webhookId: string) =>
+    request<WebhookCaptureState>(`/api/webhooks/${encodeURIComponent(webhookId)}/capture`),
+  stopWebhookCapture: (webhookId: string) =>
+    request<WebhookCaptureState>(`/api/webhooks/${encodeURIComponent(webhookId)}/capture`, {
       method: "DELETE",
     }),
   evalDeviceSnippet: (

@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   DEFAULT_HEADLESS_POOL_ID,
   isHeadlessTargetId,
+  MAX_WEBHOOK_RAW_BODY_PARAM_LEN,
   normalizeWebhookWaitSec,
   renderWebhookResponseTemplate,
   resolveWebhookParams,
@@ -11,7 +12,12 @@ import {
   validateWebhookResponseMode,
   validateWebhookResponseTemplate,
   validateWebhookWaitSec,
+  WEBHOOK_BLOCKED_HEADERS,
+  WEBHOOK_CAPTURE_RESULT_TTL_MS,
+  WEBHOOK_CAPTURE_TTL_MS,
   type WebhookActionKind,
+  type WebhookCapturedRequest,
+  type WebhookCaptureState,
 } from "@pilot/contracts";
 import type { RunRecord } from "@pilot/storage";
 import { recordAudit } from "../audit.js";
@@ -27,12 +33,194 @@ import {
   safeDecodeURIComponent,
   sendJson,
 } from "../http-utils.js";
+import { parseScriptTargetId } from "../scripts/script-entries.js";
 
 const TERMINAL_RUN_STATUSES = new Set(["success", "failed", "stopped"]);
+
+interface ManifestEntryPlatforms {
+  id: string;
+  platforms?: string[];
+}
+
+interface ManifestPlatformsShape {
+  platforms?: string[];
+  entries?: ManifestEntryPlatforms[];
+}
+
+function getEffectiveScriptManifest(
+  ctx: ControlPlaneContext,
+  scriptId: string,
+  fallbackManifest: unknown,
+): unknown {
+  const activeVer =
+    ctx.scriptVersionRepo.getActive(scriptId) ?? ctx.scriptVersionRepo.listByScript(scriptId)[0];
+  return activeVer?.manifest ?? fallbackManifest;
+}
+
+function resolveScriptEffectivePlatforms(
+  manifest: unknown,
+  entryId?: string,
+): { platforms?: string[]; entryFound: boolean } {
+  const m = (manifest ?? {}) as ManifestPlatformsShape;
+  if (entryId) {
+    const entries = Array.isArray(m.entries) ? m.entries : [];
+    const entry = entries.find((e) => e.id === entryId);
+    if (!entry) {
+      return { platforms: m.platforms, entryFound: false };
+    }
+    const plats =
+      Array.isArray(entry.platforms) && entry.platforms.length > 0 ? entry.platforms : m.platforms;
+    return { platforms: plats, entryFound: true };
+  }
+  return { platforms: m.platforms, entryFound: true };
+}
+
+function assertPlatformCompatible(
+  platforms: string[] | undefined,
+  targetKind: TargetKind,
+  devicePlatform: string | undefined,
+  subjectLabel: string,
+): void {
+  if (!Array.isArray(platforms) || platforms.length === 0) return;
+  if (targetKind === "headless") {
+    if (!platforms.includes("headless")) {
+      throw new ValidationError(
+        `${subjectLabel} only supports [${platforms.join(", ")}] and cannot target headless`,
+      );
+    }
+    return;
+  }
+  if (devicePlatform && !platforms.includes(devicePlatform)) {
+    throw new ValidationError(
+      `${subjectLabel} only supports [${platforms.join(", ")}] and is incompatible with ${devicePlatform} device`,
+    );
+  }
+}
+
+function assertScheduleStepsCompatible(
+  ctx: ControlPlaneContext,
+  steps: string[],
+  targetKind: TargetKind,
+  devicePlatform: string | undefined,
+): void {
+  for (const step of steps) {
+    const parsed = parseScriptTargetId(step);
+    if (!parsed) continue;
+    const scriptRec = ctx.scriptRepo.getById(parsed.scriptId);
+    if (!scriptRec) continue;
+    const { platforms, entryFound } = resolveScriptEffectivePlatforms(
+      getEffectiveScriptManifest(ctx, parsed.scriptId, scriptRec.manifest),
+      parsed.entryId,
+    );
+    if (parsed.entryId && !entryFound) continue;
+    const label = parsed.entryId
+      ? `Schedule step script "${parsed.scriptId}:${parsed.entryId}"`
+      : `Schedule step script "${parsed.scriptId}"`;
+    assertPlatformCompatible(platforms, targetKind, devicePlatform, label);
+  }
+}
 const MAX_WEBHOOK_WAITERS = 32;
 const MAX_WEBHOOK_TRIGGER_BODY_BYTES = 1_000_000;
+const MAX_CAPTURE_SESSIONS = 64;
+const MAX_CAPTURED_HEADERS = 50;
+const MAX_CAPTURED_HEADER_VALUE_LEN = 1024;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-let activeWebhookWaiters = 0;
+const activeWebhookWaitersByCtx = new WeakMap<ControlPlaneContext, number>();
+
+interface WebhookCaptureSession {
+  status: "listening" | "captured";
+  expiresAt: number;
+  captured?: WebhookCapturedRequest;
+}
+
+const captureSessionsByCtx = new WeakMap<ControlPlaneContext, Map<string, WebhookCaptureSession>>();
+
+function getCaptureMap(ctx: ControlPlaneContext): Map<string, WebhookCaptureSession> {
+  let map = captureSessionsByCtx.get(ctx);
+  if (!map) {
+    map = new Map();
+    captureSessionsByCtx.set(ctx, map);
+  }
+  const now = Date.now();
+  for (const [id, session] of map.entries()) {
+    if (session.expiresAt <= now) {
+      map.delete(id);
+    }
+  }
+  return map;
+}
+
+function startCaptureSession(ctx: ControlPlaneContext, webhookId: string): WebhookCaptureState {
+  const map = getCaptureMap(ctx);
+  if (!map.has(webhookId) && map.size >= MAX_CAPTURE_SESSIONS) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey) map.delete(oldestKey);
+  }
+  const expiresAt = Date.now() + WEBHOOK_CAPTURE_TTL_MS;
+  map.set(webhookId, { status: "listening", expiresAt });
+  return { status: "listening", expiresAt };
+}
+
+function getCaptureState(ctx: ControlPlaneContext, webhookId: string): WebhookCaptureState {
+  const session = getCaptureMap(ctx).get(webhookId);
+  if (!session) return { status: "idle" };
+  return {
+    status: session.status,
+    expiresAt: session.expiresAt,
+    ...(session.captured ? { captured: session.captured } : {}),
+  };
+}
+
+function isListeningForCapture(ctx: ControlPlaneContext, webhookId: string): boolean {
+  const session = getCaptureMap(ctx).get(webhookId);
+  return session?.status === "listening";
+}
+
+function saveCapturedRequest(
+  ctx: ControlPlaneContext,
+  webhookId: string,
+  captured: WebhookCapturedRequest,
+): void {
+  const map = getCaptureMap(ctx);
+  map.set(webhookId, {
+    status: "captured",
+    expiresAt: Date.now() + WEBHOOK_CAPTURE_RESULT_TTL_MS,
+    captured,
+  });
+}
+
+function clearCaptureSession(ctx: ControlPlaneContext, webhookId: string): void {
+  captureSessionsByCtx.get(ctx)?.delete(webhookId);
+}
+
+function scrubHeadersForCapture(headers: IncomingMessage["headers"]): Record<string, string> {
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [rawKey, rawVal] of Object.entries(headers)) {
+    if (count >= MAX_CAPTURED_HEADERS) break;
+    const keyLower = rawKey.toLowerCase();
+    if (!keyLower || FORBIDDEN_KEYS.has(keyLower) || WEBHOOK_BLOCKED_HEADERS.has(keyLower)) {
+      continue;
+    }
+    const joined = Array.isArray(rawVal) ? rawVal.join(", ") : rawVal;
+    if (typeof joined !== "string") continue;
+    out[rawKey] =
+      joined.length > MAX_CAPTURED_HEADER_VALUE_LEN
+        ? joined.slice(0, MAX_CAPTURED_HEADER_VALUE_LEN)
+        : joined;
+    count += 1;
+  }
+  return out;
+}
+
+function getActiveWebhookWaiters(ctx: ControlPlaneContext): number {
+  return activeWebhookWaitersByCtx.get(ctx) ?? 0;
+}
+
+function adjustActiveWebhookWaiters(ctx: ControlPlaneContext, delta: number): void {
+  const next = Math.max(0, getActiveWebhookWaiters(ctx) + delta);
+  activeWebhookWaitersByCtx.set(ctx, next);
+}
 
 interface WebhookArtifactSummary {
   artifactId: string;
@@ -68,6 +256,7 @@ function parseUrlSearchParamsToObj(params: URLSearchParams): Record<string, unkn
 async function readWebhookTriggerBody(
   req: IncomingMessage,
   maxBytes = MAX_WEBHOOK_TRIGGER_BODY_BYTES,
+  allowInvalidJson = false,
 ): Promise<{ body: unknown; rawBody: string }> {
   const chunks: Buffer[] = [];
   let total = 0;
@@ -113,6 +302,9 @@ async function readWebhookTriggerBody(
     try {
       return { body: JSON.parse(trimmed) as unknown, rawBody };
     } catch {
+      if (allowInvalidJson) {
+        return { body: rawBody, rawBody };
+      }
       throw new ValidationError("Request body is not valid JSON");
     }
   }
@@ -135,10 +327,10 @@ async function waitForRunCompletion(
   if (initial && TERMINAL_RUN_STATUSES.has(initial.status)) {
     return initial;
   }
-  if (res.destroyed || res.writableEnded || activeWebhookWaiters >= MAX_WEBHOOK_WAITERS) {
+  if (res.destroyed || res.writableEnded || getActiveWebhookWaiters(ctx) >= MAX_WEBHOOK_WAITERS) {
     return initial;
   }
-  activeWebhookWaiters += 1;
+  adjustActiveWebhookWaiters(ctx, 1);
   try {
     return await new Promise((resolve) => {
       let settled = false;
@@ -164,7 +356,7 @@ async function waitForRunCompletion(
       }
     });
   } finally {
-    activeWebhookWaiters = Math.max(0, activeWebhookWaiters - 1);
+    adjustActiveWebhookWaiters(ctx, -1);
   }
 }
 
@@ -187,12 +379,12 @@ async function waitForBatchCompletion(
     initial.completed ||
     res.destroyed ||
     res.writableEnded ||
-    activeWebhookWaiters >= MAX_WEBHOOK_WAITERS
+    getActiveWebhookWaiters(ctx) >= MAX_WEBHOOK_WAITERS
   ) {
     return initial;
   }
 
-  activeWebhookWaiters += 1;
+  adjustActiveWebhookWaiters(ctx, 1);
   try {
     return await new Promise((resolve) => {
       let settled = false;
@@ -220,7 +412,7 @@ async function waitForBatchCompletion(
       }
     });
   } finally {
-    activeWebhookWaiters = Math.max(0, activeWebhookWaiters - 1);
+    adjustActiveWebhookWaiters(ctx, -1);
   }
 }
 
@@ -282,6 +474,38 @@ export async function routePublicWebhookTrigger(
     sendJson(res, 404, { error: "WEBHOOK_NOT_FOUND", message: "Webhook not found" });
     return true;
   }
+
+  // 若控制台正在监听测试请求，捕获本次请求后直接返回 200，不触发脚本执行
+  if (isListeningForCapture(ctx, webhook.webhookId)) {
+    let capBody: unknown = {};
+    let capRawBody = "";
+    if (method === "POST") {
+      const parsedBody = await readWebhookTriggerBody(req, MAX_WEBHOOK_TRIGGER_BODY_BYTES, true);
+      capBody = parsedBody.body;
+      capRawBody =
+        parsedBody.rawBody.length > MAX_WEBHOOK_RAW_BODY_PARAM_LEN
+          ? parsedBody.rawBody.slice(0, MAX_WEBHOOK_RAW_BODY_PARAM_LEN)
+          : parsedBody.rawBody;
+    }
+    const contentType = String(req.headers["content-type"] ?? "");
+    saveCapturedRequest(ctx, webhook.webhookId, {
+      capturedAt: Date.now(),
+      method,
+      contentType,
+      body: capBody,
+      rawBody: capRawBody,
+      query: parseUrlSearchParamsToObj(url.searchParams),
+      headers: scrubHeadersForCapture(req.headers),
+    });
+    sendJson(res, 200, {
+      ok: true,
+      captured: true,
+      webhookId: webhook.webhookId,
+      message: "Test request captured by Pilotlight; script was not executed.",
+    });
+    return true;
+  }
+
   if (!webhook.enabled) {
     recordAudit(ctx, req, {
       category: "webhook",
@@ -392,11 +616,6 @@ export async function routePublicWebhookTrigger(
       if (err instanceof ValidationError) throw err;
       throw new ValidationError("Query parameter params is not valid JSON");
     }
-  }
-
-  // 在 explicit 模式下仍校验 body.params 类型，保持旧行为一致
-  if (webhook.paramMapping.mode === "explicit" && bodyObj.params !== undefined) {
-    assertOptionalPlainObject(bodyObj.params, "params");
   }
 
   const resolvedParams = resolveWebhookParams({
@@ -799,7 +1018,7 @@ export async function routePublicWebhookTrigger(
 }
 
 /**
- * 受保护的 Webhook 管理接口（CRUD + 轮换密钥）。
+ * 受保护的 Webhook 管理接口（CRUD + 轮换密钥 + 测试请求抓包）。
  */
 export async function routeWebhookManagementRequests(
   req: IncomingMessage,
@@ -829,6 +1048,7 @@ export async function routeWebhookManagementRequests(
 
     let boundScript: ReturnType<ControlPlaneContext["scriptRepo"]["getById"]> | undefined;
     let boundSchedule: ReturnType<ControlPlaneContext["scheduleRepo"]["getSchedule"]> | undefined;
+    let effectiveScriptPlatforms: string[] | undefined;
     if (actionKind === "script") {
       if (!scriptId) {
         throw new ValidationError("Script webhook requires scriptId");
@@ -837,6 +1057,14 @@ export async function routeWebhookManagementRequests(
       if (!boundScript) {
         throw new ValidationError(`Target script not found: ${scriptId}`);
       }
+      const resolved = resolveScriptEffectivePlatforms(
+        getEffectiveScriptManifest(ctx, scriptId, boundScript.manifest),
+        entryId,
+      );
+      if (entryId && !resolved.entryFound) {
+        throw new ValidationError(`Script entry not found: ${entryId}`);
+      }
+      effectiveScriptPlatforms = resolved.platforms;
     } else {
       if (!scheduleId) {
         throw new ValidationError("Schedule webhook requires scheduleId");
@@ -855,23 +1083,33 @@ export async function routeWebhookManagementRequests(
     ) {
       throw new ValidationError('targetKind must be "device" or "headless"');
     }
-    const scriptPlatforms = (boundScript?.manifest as { platforms?: string[] } | undefined)
-      ?.platforms;
+    if (
+      actionKind === "schedule" &&
+      explicitTargetKind !== undefined &&
+      boundSchedule?.targetKind &&
+      explicitTargetKind !== boundSchedule.targetKind
+    ) {
+      throw new ValidationError(
+        `targetKind "${explicitTargetKind}" does not match schedule targetKind "${boundSchedule.targetKind}"`,
+      );
+    }
     const inferredTargetKind: TargetKind =
       actionKind === "schedule"
         ? (boundSchedule?.targetKind ?? "device")
-        : Array.isArray(scriptPlatforms) &&
-            scriptPlatforms.length === 1 &&
-            scriptPlatforms[0] === "headless"
+        : Array.isArray(effectiveScriptPlatforms) &&
+            effectiveScriptPlatforms.length === 1 &&
+            effectiveScriptPlatforms[0] === "headless"
           ? "headless"
           : "device";
     const targetKind: TargetKind =
       (explicitTargetKind as TargetKind | undefined) ?? inferredTargetKind;
 
     let targetId: string = DEFAULT_HEADLESS_POOL_ID;
+    let boundDevice: ReturnType<ControlPlaneContext["deviceRepo"]["getById"]> | undefined;
     if (targetKind === "device") {
       targetId = assertStringField(body.targetId, "targetId", 128).trim();
-      if (!ctx.deviceRepo.getById(targetId)) {
+      boundDevice = ctx.deviceRepo.getById(targetId);
+      if (!boundDevice) {
         throw new ValidationError(`Unregistered device: ${targetId}`);
       }
     } else {
@@ -879,6 +1117,13 @@ export async function routeWebhookManagementRequests(
       if (rawHeadlessTargetId && isHeadlessTargetId(rawHeadlessTargetId)) {
         targetId = rawHeadlessTargetId;
       }
+    }
+
+    if (actionKind === "script" && scriptId) {
+      const label = entryId ? `Script "${scriptId}:${entryId}"` : `Script "${scriptId}"`;
+      assertPlatformCompatible(effectiveScriptPlatforms, targetKind, boundDevice?.platform, label);
+    } else if (actionKind === "schedule" && boundSchedule) {
+      assertScheduleStepsCompatible(ctx, boundSchedule.steps, targetKind, boundDevice?.platform);
     }
 
     const defaultParams = assertOptionalPlainObject(body.defaultParams, "defaultParams") ?? {};
@@ -948,6 +1193,38 @@ export async function routeWebhookManagementRequests(
     return true;
   }
 
+  const captureStartMatch = /^\/api\/webhooks\/([^/]+)\/capture\/start$/.exec(pathname);
+  if (method === "POST" && captureStartMatch?.[1]) {
+    const webhookId = safeDecodeURIComponent(captureStartMatch[1]).trim();
+    const existing = ctx.webhookRepo.getById(webhookId);
+    if (!existing) {
+      sendJson(res, 404, { error: "WEBHOOK_NOT_FOUND", webhookId });
+      return true;
+    }
+    const state = startCaptureSession(ctx, webhookId);
+    sendJson(res, 200, state);
+    return true;
+  }
+
+  const captureMatch = /^\/api\/webhooks\/([^/]+)\/capture$/.exec(pathname);
+  if (captureMatch?.[1]) {
+    const webhookId = safeDecodeURIComponent(captureMatch[1]).trim();
+    const existing = ctx.webhookRepo.getById(webhookId);
+    if (!existing) {
+      sendJson(res, 404, { error: "WEBHOOK_NOT_FOUND", webhookId });
+      return true;
+    }
+    if (method === "GET") {
+      sendJson(res, 200, getCaptureState(ctx, webhookId));
+      return true;
+    }
+    if (method === "DELETE") {
+      clearCaptureSession(ctx, webhookId);
+      sendJson(res, 200, { status: "idle" });
+      return true;
+    }
+  }
+
   const singleMatch = /^\/api\/webhooks\/([^/]+)$/.exec(pathname);
   if (singleMatch?.[1]) {
     const webhookId = safeDecodeURIComponent(singleMatch[1]).trim();
@@ -999,10 +1276,22 @@ export async function routeWebhookManagementRequests(
       }
       const finalTargetKind = patch.targetKind ?? existing.targetKind;
       const finalTargetId = patch.targetId !== undefined ? patch.targetId : existing.targetId;
+      const finalEntryId =
+        patch.entryId !== undefined ? (patch.entryId ?? undefined) : existing.entryId;
       const finalEnabled = patch.enabled ?? existing.enabled;
       const boundSchedule = existing.scheduleId
         ? ctx.scheduleRepo.getSchedule(existing.scheduleId)
         : undefined;
+      if (
+        existing.actionKind === "schedule" &&
+        patch.targetKind !== undefined &&
+        boundSchedule?.targetKind &&
+        patch.targetKind !== boundSchedule.targetKind
+      ) {
+        throw new ValidationError(
+          `targetKind "${patch.targetKind}" does not match schedule targetKind "${boundSchedule.targetKind}"`,
+        );
+      }
       const effectiveTargetKind =
         existing.actionKind === "schedule" && boundSchedule?.targetKind
           ? boundSchedule.targetKind
@@ -1013,6 +1302,46 @@ export async function routeWebhookManagementRequests(
         (finalEnabled || patch.targetKind === "device")
       ) {
         throw new ValidationError('targetId is required when targetKind is "device"');
+      }
+      const targetOrEntryChanged =
+        patch.targetKind !== undefined ||
+        patch.targetId !== undefined ||
+        patch.entryId !== undefined;
+      if (existing.actionKind === "script" && existing.scriptId && targetOrEntryChanged) {
+        const boundScript = ctx.scriptRepo.getById(existing.scriptId);
+        if (boundScript) {
+          const resolved = resolveScriptEffectivePlatforms(
+            getEffectiveScriptManifest(ctx, existing.scriptId, boundScript.manifest),
+            finalEntryId,
+          );
+          if (finalEntryId && !resolved.entryFound) {
+            throw new ValidationError(`Script entry not found: ${finalEntryId}`);
+          }
+          const boundDevice =
+            effectiveTargetKind === "device" && finalTargetId
+              ? ctx.deviceRepo.getById(finalTargetId)
+              : undefined;
+          const label = finalEntryId
+            ? `Script "${existing.scriptId}:${finalEntryId}"`
+            : `Script "${existing.scriptId}"`;
+          assertPlatformCompatible(
+            resolved.platforms,
+            effectiveTargetKind,
+            boundDevice?.platform,
+            label,
+          );
+        }
+      } else if (existing.actionKind === "schedule" && boundSchedule && targetOrEntryChanged) {
+        const boundDevice =
+          effectiveTargetKind === "device" && finalTargetId
+            ? ctx.deviceRepo.getById(finalTargetId)
+            : undefined;
+        assertScheduleStepsCompatible(
+          ctx,
+          boundSchedule.steps,
+          effectiveTargetKind,
+          boundDevice?.platform,
+        );
       }
       if (body.defaultParams !== undefined) {
         patch.defaultParams = assertOptionalPlainObject(body.defaultParams, "defaultParams") ?? {};
@@ -1066,6 +1395,7 @@ export async function routeWebhookManagementRequests(
     }
 
     if (method === "DELETE") {
+      clearCaptureSession(ctx, webhookId);
       const existing = ctx.webhookRepo.getById(webhookId);
       const deleted = ctx.webhookRepo.delete(webhookId);
       if (deleted) {

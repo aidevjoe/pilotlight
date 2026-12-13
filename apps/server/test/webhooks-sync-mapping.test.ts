@@ -12,9 +12,15 @@ async function installHeadlessScript(
     id: string;
     name: string;
     code: string;
+    platforms?: Array<"android" | "ios" | "headless">;
     permissions?: string[];
     accountEnv?: string;
-    entries?: Array<{ id: string; name: string; exportName: string }>;
+    entries?: Array<{
+      id: string;
+      name: string;
+      exportName: string;
+      platforms?: Array<"android" | "ios" | "headless">;
+    }>;
   },
 ) {
   const manifest = {
@@ -22,7 +28,7 @@ async function installHeadlessScript(
     name: opts.name,
     version: "1.0.0",
     entry: "index.ts",
-    platforms: ["headless"],
+    platforms: opts.platforms ?? ["headless"],
     permissions: opts.permissions ?? [],
     ...(opts.accountEnv ? { accountEnv: opts.accountEnv } : {}),
     ...(opts.entries ? { entries: opts.entries } : {}),
@@ -573,5 +579,317 @@ describe("webhook sync return and parameter mapping", () => {
     expect(schedFanoutBody.output.totalAccounts).toBe(2);
     expect(schedFanoutBody.output.successCount).toBe(2);
     expect(schedFanoutBody.output.score).toBe(20);
+  });
+
+  it("defaults new webhooks to passthrough mode and supports live test-request capture without executing the script", async () => {
+    const createRes = await fetch(`${baseUrl}/api/webhooks`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Capture & Default Passthrough Hook",
+        actionKind: "script",
+        targetKind: "headless",
+        scriptId: "wh.echo",
+        defaultWaitSec: 15,
+      }),
+    });
+    expect(createRes.status).toBe(200);
+    const { item: wh } = (await createRes.json()) as {
+      item: {
+        webhookId: string;
+        secret: string;
+        paramMapping: { mode: string; rules: unknown[] };
+      };
+    };
+    expect(wh.paramMapping).toEqual({ mode: "passthrough", rules: [] });
+
+    // Initial capture state is idle
+    const idleRes = await fetch(`${baseUrl}/api/webhooks/${wh.webhookId}/capture`);
+    expect(idleRes.status).toBe(200);
+    expect(await idleRes.json()).toEqual({ status: "idle" });
+
+    // Start listening for 1 test request
+    const startRes = await fetch(`${baseUrl}/api/webhooks/${wh.webhookId}/capture/start`, {
+      method: "POST",
+    });
+    expect(startRes.status).toBe(200);
+    const startBody = (await startRes.json()) as { status: string; expiresAt: number };
+    expect(startBody.status).toBe("listening");
+    expect(startBody.expiresAt).toBeGreaterThan(Date.now());
+
+    // Incoming trigger is intercepted without executing the script or incrementing triggerCount
+    const probeRes = await fetch(`${baseUrl}/api/webhooks/trigger/${wh.secret}?env=staging`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Source": "ci-bot",
+        Authorization: "Bearer must-be-scrubbed",
+        Cookie: "sid=must-be-scrubbed",
+      },
+      body: JSON.stringify({ repository: { name: "pilotlight" }, points: 88 }),
+    });
+    expect(probeRes.status).toBe(200);
+    const probeBody = (await probeRes.json()) as {
+      ok: boolean;
+      captured: boolean;
+      webhookId: string;
+    };
+    expect(probeBody.ok).toBe(true);
+    expect(probeBody.captured).toBe(true);
+    expect(probeBody.webhookId).toBe(wh.webhookId);
+
+    // Webhook triggerCount stayed 0
+    expect(cp.context.webhookRepo.getById(wh.webhookId)?.triggerCount).toBe(0);
+
+    // GET capture returns scrubbed request payload
+    const capturedRes = await fetch(`${baseUrl}/api/webhooks/${wh.webhookId}/capture`);
+    expect(capturedRes.status).toBe(200);
+    const capturedState = (await capturedRes.json()) as {
+      status: string;
+      captured: {
+        method: string;
+        body: { repository: { name: string }; points: number };
+        query: Record<string, string>;
+        headers: Record<string, string>;
+      };
+    };
+    expect(capturedState.status).toBe("captured");
+    expect(capturedState.captured.method).toBe("POST");
+    expect(capturedState.captured.body).toEqual({
+      repository: { name: "pilotlight" },
+      points: 88,
+    });
+    expect(capturedState.captured.query).toEqual({ env: "staging" });
+    expect(capturedState.captured.headers["x-source"]).toBe("ci-bot");
+    expect(capturedState.captured.headers.authorization).toBeUndefined();
+    expect(capturedState.captured.headers.cookie).toBeUndefined();
+
+    // Subsequent trigger executes normally with default passthrough mode (no capture intercept)
+    const runRes = await fetch(`${baseUrl}/api/webhooks/trigger/${wh.secret}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ points: 33, note: "direct-pass" }),
+    });
+    expect(runRes.status).toBe(200);
+    const runBody = (await runRes.json()) as {
+      ok: boolean;
+      output: { points: number; note: string };
+    };
+    expect(runBody.ok).toBe(true);
+    expect(runBody.output.points).toBe(33);
+    expect(runBody.output.note).toBe("direct-pass");
+
+    // DELETE clears capture session back to idle
+    const delCapRes = await fetch(`${baseUrl}/api/webhooks/${wh.webhookId}/capture`, {
+      method: "DELETE",
+    });
+    expect(delCapRes.status).toBe(200);
+    expect(await delCapRes.json()).toEqual({ status: "idle" });
+  });
+
+  it("validates entryId existence, entry-level platform compatibility, and schedule target/platform constraints on POST and PATCH", async () => {
+    await installHeadlessScript(cp, {
+      id: "wh.mixed",
+      name: "Mixed Platform Script",
+      platforms: ["android", "ios", "headless"],
+      entries: [
+        {
+          id: "android-task",
+          name: "Android Task",
+          exportName: "androidTask",
+          platforms: ["android"],
+        },
+        { id: "ios-task", name: "iOS Task", exportName: "iosTask", platforms: ["ios"] },
+        {
+          id: "headless-task",
+          name: "Headless Task",
+          exportName: "headlessTask",
+          platforms: ["headless"],
+        },
+      ],
+      code: `
+        export const androidTask = { async run() { return { status: "done" }; } };
+        export const iosTask = { async run() { return { status: "done" }; } };
+        export const headlessTask = { async run() { return { status: "done" }; } };
+        export default { async run() { return { status: "done" }; } };
+      `,
+    });
+
+    cp.context.deviceRepo.upsert({
+      deviceId: "android:dev-a",
+      platform: "android",
+      name: "Android A",
+      transportAddr: "192.168.1.20:5555",
+      enabled: true,
+    });
+    cp.context.deviceRepo.upsert({
+      deviceId: "ios:dev-i",
+      platform: "ios",
+      name: "iOS I",
+      transportAddr: "192.168.1.21:8100",
+      enabled: true,
+    });
+
+    cp.context.scheduleRepo.upsertSchedule({
+      id: "sched-android-only",
+      label: "Android Only Schedule",
+      enabled: true,
+      targetKind: "device",
+      targetIds: [],
+      time: "09:00",
+      steps: ["script:wh.mixed:android-task"],
+      taskKinds: [],
+      overlapPolicy: "skip",
+    });
+
+    // 1. Non-existent entryId rejected
+    const badEntryRes = await fetch(`${baseUrl}/api/webhooks`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Bad Entry",
+        actionKind: "script",
+        targetKind: "headless",
+        scriptId: "wh.mixed",
+        entryId: "does-not-exist",
+      }),
+    });
+    expect(badEntryRes.status).toBe(400);
+
+    // 2. Android-only entry targeting headless rejected
+    const androidOnHeadlessRes = await fetch(`${baseUrl}/api/webhooks`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Android On Headless",
+        actionKind: "script",
+        targetKind: "headless",
+        scriptId: "wh.mixed",
+        entryId: "android-task",
+      }),
+    });
+    expect(androidOnHeadlessRes.status).toBe(400);
+
+    // 3. Android-only entry targeting iOS device rejected
+    const androidOnIosRes = await fetch(`${baseUrl}/api/webhooks`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Android On iOS",
+        actionKind: "script",
+        targetKind: "device",
+        targetId: "ios:dev-i",
+        scriptId: "wh.mixed",
+        entryId: "android-task",
+      }),
+    });
+    expect(androidOnIosRes.status).toBe(400);
+
+    // 4. Headless-only entry targeting Android device rejected
+    const headlessOnAndroidRes = await fetch(`${baseUrl}/api/webhooks`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Headless On Android",
+        actionKind: "script",
+        targetKind: "device",
+        targetId: "android:dev-a",
+        scriptId: "wh.mixed",
+        entryId: "headless-task",
+      }),
+    });
+    expect(headlessOnAndroidRes.status).toBe(400);
+
+    // 5. Android-only entry targeting Android device succeeds
+    const validAndroidRes = await fetch(`${baseUrl}/api/webhooks`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Valid Android Hook",
+        actionKind: "script",
+        targetKind: "device",
+        targetId: "android:dev-a",
+        scriptId: "wh.mixed",
+        entryId: "android-task",
+      }),
+    });
+    expect(validAndroidRes.status).toBe(200);
+    const { item: androidWh } = (await validAndroidRes.json()) as {
+      item: { webhookId: string; targetId: string; entryId?: string };
+    };
+    expect(androidWh.targetId).toBe("android:dev-a");
+    expect(androidWh.entryId).toBe("android-task");
+
+    // 6. PATCH switching entryId to ios-task while still on android:dev-a rejected
+    const badPatchEntryRes = await fetch(`${baseUrl}/api/webhooks/${androidWh.webhookId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ entryId: "ios-task" }),
+    });
+    expect(badPatchEntryRes.status).toBe(400);
+
+    // 7. PATCH switching both entryId -> ios-task and targetId -> ios:dev-i succeeds
+    const validPatchBothRes = await fetch(`${baseUrl}/api/webhooks/${androidWh.webhookId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ entryId: "ios-task", targetId: "ios:dev-i" }),
+    });
+    expect(validPatchBothRes.status).toBe(200);
+
+    // 8. Schedule with targetKind=device rejects targetKind=headless on POST
+    const schedWrongKindRes = await fetch(`${baseUrl}/api/webhooks`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Schedule Wrong Kind",
+        actionKind: "schedule",
+        targetKind: "headless",
+        scheduleId: "sched-android-only",
+      }),
+    });
+    expect(schedWrongKindRes.status).toBe(400);
+
+    // 9. Schedule with Android step rejects iOS device on POST
+    const schedWrongDeviceRes = await fetch(`${baseUrl}/api/webhooks`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Schedule Wrong Device",
+        actionKind: "schedule",
+        targetKind: "device",
+        targetId: "ios:dev-i",
+        scheduleId: "sched-android-only",
+      }),
+    });
+    expect(schedWrongDeviceRes.status).toBe(400);
+
+    // 10. Schedule with Android step succeeds on Android device, and rejects PATCH to iOS or headless
+    const schedOkRes = await fetch(`${baseUrl}/api/webhooks`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Schedule Valid Android",
+        actionKind: "schedule",
+        targetKind: "device",
+        targetId: "android:dev-a",
+        scheduleId: "sched-android-only",
+      }),
+    });
+    expect(schedOkRes.status).toBe(200);
+    const { item: schedWh } = (await schedOkRes.json()) as { item: { webhookId: string } };
+
+    const schedPatchIosRes = await fetch(`${baseUrl}/api/webhooks/${schedWh.webhookId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetId: "ios:dev-i" }),
+    });
+    expect(schedPatchIosRes.status).toBe(400);
+
+    const schedPatchHeadlessRes = await fetch(`${baseUrl}/api/webhooks/${schedWh.webhookId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetKind: "headless" }),
+    });
+    expect(schedPatchHeadlessRes.status).toBe(400);
   });
 });

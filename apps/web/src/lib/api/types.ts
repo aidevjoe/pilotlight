@@ -7,11 +7,13 @@ import type {
   OcrEngineInfo,
   OcrWarning,
   TargetKind,
+  WebhookCapturedRequest,
+  WebhookCaptureState,
   WebhookParamMapping,
   WebhookResponseMode,
 } from "@pilot/contracts";
 
-export type { HumanInterventionEvent };
+export type { HumanInterventionEvent, WebhookCapturedRequest, WebhookCaptureState };
 
 export interface RecordedUserGesture {
   kind: "tap" | "swipe" | "back" | "home" | "input_text";
@@ -278,6 +280,7 @@ export interface RunHealthAbnormalEnv {
 
 export interface RunHealthReport {
   days: 7 | 14 | 30;
+  truncated?: boolean;
   totals: {
     totalRuns: number;
     successRuns: number;

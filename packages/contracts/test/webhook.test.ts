@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_WEBHOOK_PARAM_MAPPING,
   MAX_WEBHOOK_WAIT_SEC,
   normalizeWebhookParamMapping,
   renderWebhookResponseTemplate,
@@ -31,6 +32,13 @@ describe("webhook contract validation", () => {
     expect(validateWebhookResponseTemplate('{"ok": {{ok}}}', "template")).toBe('{"ok": {{ok}}}');
   });
 
+  it("defaults paramMapping to passthrough and rejects legacy or invalid modes", () => {
+    expect(DEFAULT_WEBHOOK_PARAM_MAPPING).toEqual({ mode: "passthrough", rules: [] });
+    expect(validateWebhookParamMapping(undefined)).toEqual({ mode: "passthrough", rules: [] });
+    expect(() => validateWebhookParamMapping({ mode: "explicit", rules: [] })).toThrow();
+    expect(() => validateWebhookParamMapping({ mode: "invalid", rules: [] })).toThrow();
+  });
+
   it("validates paramMapping rules and rejects prototype pollution paths", () => {
     const valid = validateWebhookParamMapping({
       mode: "rules",
@@ -56,8 +64,8 @@ describe("webhook contract validation", () => {
     ).toThrow();
   });
 
-  it("normalizes corrupted legacy paramMapping safely", () => {
-    expect(normalizeWebhookParamMapping(null)).toEqual({ mode: "explicit", rules: [] });
+  it("normalizes corrupted paramMapping safely to passthrough", () => {
+    expect(normalizeWebhookParamMapping(null)).toEqual({ mode: "passthrough", rules: [] });
     expect(
       normalizeWebhookParamMapping({
         mode: "invalid",
@@ -67,39 +75,28 @@ describe("webhook contract validation", () => {
         ],
       }),
     ).toEqual({
-      mode: "explicit",
+      mode: "passthrough",
       rules: [{ target: "ok", source: "body.ok", type: "auto" }],
     });
   });
 });
 
 describe("resolveWebhookParams", () => {
-  it("supports explicit mode with backward-compatible merge precedence", () => {
+  it("defaults to passthrough mode, merging defaults, query, body, and nested params while stripping control keys", () => {
     const res = resolveWebhookParams({
-      defaultParams: { env: "prod", retries: 2 },
-      mapping: { mode: "explicit", rules: [] },
-      body: { ignoredTopLevel: "x", params: { retries: 5 } },
-      query: { ignoredQuery: "y" },
-      queryParamsObj: { env: "staging", retries: 3 },
-    });
-    expect(res).toEqual({
-      ok: true,
-      params: { env: "staging", retries: 5 },
-      mappedKeys: ["env", "retries"],
-    });
-  });
-
-  it("supports passthrough mode while stripping reserved control keys", () => {
-    const res = resolveWebhookParams({
-      defaultParams: { a: "default" },
-      mapping: { mode: "passthrough", rules: [] },
-      body: { targetId: "headless:pool-1", waitSec: 30, b: 42, params: { c: true } },
+      defaultParams: { a: "default", env: "prod" },
+      body: {
+        targetId: "headless:pool-1",
+        waitSec: 30,
+        b: 42,
+        params: { c: true, env: "staging" },
+      },
       query: { waitSec: "10", q: "hello" },
     });
     expect(res).toEqual({
       ok: true,
-      params: { a: "default", q: "hello", b: 42, c: true },
-      mappedKeys: ["a", "q", "b", "c"],
+      params: { a: "default", env: "staging", q: "hello", b: 42, c: true },
+      mappedKeys: ["a", "env", "q", "b", "c"],
     });
   });
 

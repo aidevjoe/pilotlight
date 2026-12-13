@@ -1,7 +1,7 @@
 import { ValidationError } from "./errors.js";
 
 export type WebhookActionKind = "script" | "schedule";
-export type WebhookParamMappingMode = "explicit" | "passthrough" | "rules";
+export type WebhookParamMappingMode = "passthrough" | "rules";
 export type WebhookParamCoercionType = "auto" | "string" | "number" | "boolean" | "json";
 export type WebhookResponseMode = "standard" | "output" | "template";
 
@@ -9,6 +9,8 @@ export const MAX_WEBHOOK_WAIT_SEC = 120;
 export const MAX_WEBHOOK_MAPPING_RULES = 50;
 export const MAX_WEBHOOK_RESPONSE_TEMPLATE_LEN = 4000;
 export const MAX_WEBHOOK_RAW_BODY_PARAM_LEN = 64 * 1024;
+export const WEBHOOK_CAPTURE_TTL_MS = 60_000;
+export const WEBHOOK_CAPTURE_RESULT_TTL_MS = 5 * 60_000;
 
 export const WEBHOOK_RESERVED_CONTROL_KEYS: ReadonlySet<string> = new Set([
   "targetId",
@@ -28,7 +30,7 @@ const FORBIDDEN_PATH_SEGMENTS: ReadonlySet<string> = new Set([
   "prototype",
 ]);
 
-const VALID_MAPPING_MODES: ReadonlySet<string> = new Set(["explicit", "passthrough", "rules"]);
+const VALID_MAPPING_MODES: ReadonlySet<string> = new Set(["passthrough", "rules"]);
 const VALID_COERCION_TYPES: ReadonlySet<string> = new Set([
   "auto",
   "string",
@@ -52,9 +54,25 @@ export interface WebhookParamMapping {
 }
 
 export const DEFAULT_WEBHOOK_PARAM_MAPPING: WebhookParamMapping = {
-  mode: "explicit",
+  mode: "passthrough",
   rules: [],
 };
+
+export interface WebhookCapturedRequest {
+  capturedAt: number;
+  method: string;
+  contentType: string;
+  body: unknown;
+  rawBody: string;
+  query: Record<string, unknown>;
+  headers: Record<string, string>;
+}
+
+export interface WebhookCaptureState {
+  status: "idle" | "listening" | "captured";
+  expiresAt?: number;
+  captured?: WebhookCapturedRequest;
+}
 
 export interface WebhookParamResolveInput {
   defaultParams?: Record<string, unknown>;
@@ -168,12 +186,12 @@ export function validateWebhookResponseTemplate(
 
 export function normalizeWebhookParamMapping(raw: unknown): WebhookParamMapping {
   if (!isPlainObject(raw)) {
-    return { mode: "explicit", rules: [] };
+    return { mode: "passthrough", rules: [] };
   }
   const mode: WebhookParamMappingMode =
     typeof raw.mode === "string" && VALID_MAPPING_MODES.has(raw.mode)
       ? (raw.mode as WebhookParamMappingMode)
-      : "explicit";
+      : "passthrough";
   const rules: WebhookParamMappingRule[] = [];
   if (Array.isArray(raw.rules)) {
     for (const item of raw.rules) {
@@ -206,14 +224,14 @@ export function normalizeWebhookParamMapping(raw: unknown): WebhookParamMapping 
 
 export function validateWebhookParamMapping(raw: unknown): WebhookParamMapping {
   if (raw === undefined || raw === null) {
-    return { mode: "explicit", rules: [] };
+    return { mode: "passthrough", rules: [] };
   }
   if (!isPlainObject(raw)) {
     throw new ValidationError("Field paramMapping must be an object");
   }
-  const modeRaw = raw.mode ?? "explicit";
+  const modeRaw = raw.mode ?? "passthrough";
   if (typeof modeRaw !== "string" || !VALID_MAPPING_MODES.has(modeRaw)) {
-    throw new ValidationError('paramMapping.mode must be "explicit", "passthrough", or "rules"');
+    throw new ValidationError('paramMapping.mode must be "passthrough" or "rules"');
   }
   const rawRules = raw.rules ?? [];
   if (!Array.isArray(rawRules)) {
@@ -416,7 +434,7 @@ function coerceWebhookParamValue(
 
 /**
  * 确定性地将外部 Webhook 请求（Body / Query / Header）按配置映射为脚本 params。
- * 优先级：defaultParams < 模式合并（explicit / passthrough / rules）< 显式映射规则（rules）。
+ * 优先级：defaultParams < 模式合并（passthrough / rules）< 显式映射规则（rules）。
  */
 export function resolveWebhookParams(input: WebhookParamResolveInput): WebhookParamResolveResult {
   const mapping = normalizeWebhookParamMapping(input.mapping);
@@ -431,11 +449,8 @@ export function resolveWebhookParams(input: WebhookParamResolveInput): WebhookPa
       ? (bodyObj.params as Record<string, unknown>)
       : undefined;
 
-  // 2. 按模式自动合并基础参数
-  if (mapping.mode === "explicit") {
-    assignSafeEntries(params, input.queryParamsObj);
-    assignSafeEntries(params, bodyParamsObj);
-  } else if (mapping.mode === "passthrough") {
+  // 2. passthrough 模式直接透传顶层 query / body 字段（跳过保留控制键），兼容 params 子对象
+  if (mapping.mode === "passthrough") {
     assignSafeEntries(params, input.query, WEBHOOK_RESERVED_CONTROL_KEYS);
     assignSafeEntries(params, input.queryParamsObj);
     assignSafeEntries(params, bodyObj, WEBHOOK_RESERVED_CONTROL_KEYS);
