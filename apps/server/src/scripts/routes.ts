@@ -827,7 +827,7 @@ const scriptRouter = new Router()
     const removed = await ctx.scriptInstaller.uninstallScript(scriptId);
     const deleted = ctx.scriptRepo.delete(scriptId);
     ctx.patrolRepo.deleteByActivityPrefix(`script:${scriptId}`);
-    const clearedKvEntries = ctx.kvRepo.deleteByNamespace(`script:${scriptId}`);
+    const clearedKvEntries = ctx.kvRepo.deleteByNamespacePrefix(`script:${scriptId}`);
     const refCleanup = cleanupScriptReferences(ctx, scriptId);
     if (deleted) {
       recordAudit(ctx, req, {

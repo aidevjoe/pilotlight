@@ -603,14 +603,16 @@ export function TaskHealthBoard({
                               </Badge>
                             )}
                           </div>
-                          <Button
-                            size="sm"
-                            disabled={retryingBatchId === batch.batchId}
-                            onClick={() => void handleRetryBatch(batch.batchId)}
-                          >
-                            <RotateCcw size={11} />{" "}
-                            {t("dashboard.health.retryBatchBtn", { count: batch.retryableCount })}
-                          </Button>
+                          {batch.retryableCount > 0 && (
+                            <Button
+                              size="sm"
+                              disabled={retryingBatchId === batch.batchId}
+                              onClick={() => void handleRetryBatch(batch.batchId)}
+                            >
+                              <RotateCcw size={11} />{" "}
+                              {t("dashboard.health.retryBatchBtn", { count: batch.retryableCount })}
+                            </Button>
+                          )}
                         </div>
                       </div>
                     ))}

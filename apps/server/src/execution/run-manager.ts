@@ -613,6 +613,17 @@ export class RunManager {
     account?: RunAccountMeta;
     isolateStore?: boolean;
     suppressIndividualNotification?: boolean;
+    batchRetryConfig?: {
+      steps: PipelineStep[];
+      taskTimeoutSeconds?: number;
+      retryLimit?: number;
+      retryDelaySeconds?: number;
+      recovery?: ScheduleRecoveryConfig;
+      concurrency: number;
+      staggerSeconds: number;
+      orderMode?: string;
+      allowedTaskKinds?: string[];
+    };
   }): Promise<ActiveRunSummary> {
     const target = this.resolveExecutionTarget(input.targetKind, input.targetId);
 
@@ -777,6 +788,7 @@ export class RunManager {
 
               const stepStart = Date.now();
               let stepSucceeded = false;
+              let stepBlocked = false;
               let lastError: string | undefined;
               let lastStepOutput: Record<string, unknown> | undefined;
               const recoveryBudget = {
@@ -820,14 +832,12 @@ export class RunManager {
                   if ("markedAccountStatus" in stepRes && stepRes.markedAccountStatus) {
                     lastMarkedAccountStatus = stepRes.markedAccountStatus;
                   }
-                  if (
+                  stepBlocked = Boolean(
                     stepRes.output &&
-                    typeof stepRes.output === "object" &&
-                    !Array.isArray(stepRes.output) &&
-                    (stepRes.output as { status?: unknown }).status === "blocked"
-                  ) {
-                    sawBlockedOutcome = true;
-                  }
+                      typeof stepRes.output === "object" &&
+                      !Array.isArray(stepRes.output) &&
+                      (stepRes.output as { status?: unknown }).status === "blocked",
+                  );
                   if (stepRes.recoveryRuns?.length) {
                     allRecoveryRuns.push(...stepRes.recoveryRuns);
                   }
@@ -839,6 +849,7 @@ export class RunManager {
                   }
                   lastError = stepRes.error ?? "Script execution failed";
                 } catch (error) {
+                  stepBlocked = false;
                   lastError = error instanceof Error ? error.message : String(error);
                 }
                 if (control.shouldStop || control.stoppedByUser) break;
@@ -847,6 +858,9 @@ export class RunManager {
                     `Step ${stepLabels.get(step.activityId) ?? step.activityId} attempt ${attempt + 1} failed (${lastError ?? "Unknown error"}); retrying ${retryDelayMs > 0 ? `in ${Math.round(retryDelayMs / 1000)}s` : "immediately"} (${attempt + 1}/${maxRetries})`,
                   );
                 }
+              }
+              if (stepBlocked && !control.stoppedByUser) {
+                sawBlockedOutcome = true;
               }
 
               if (lastStepOutput) {
@@ -936,7 +950,7 @@ export class RunManager {
               let accountOutcome: RunAccountOutcome;
               if (currentEnvStatus === "expired" || currentEnvStatus === "invalid") {
                 accountOutcome = "expired";
-              } else if (status === "success" && sawBlockedOutcome) {
+              } else if (sawBlockedOutcome && !leaseLost && !control.shouldStop) {
                 accountOutcome = "blocked";
               } else if (status === "success") {
                 accountOutcome = "success";
@@ -972,6 +986,7 @@ export class RunManager {
                 ...(allRecoveryRuns.length > 0 ? { recoveryRuns: allRecoveryRuns } : {}),
                 ...(hasFailureSnapshot ? { hasFailureSnapshot: true } : {}),
                 ...(finalAccountMeta ? { accountOutcome: finalAccountMeta.accountOutcome } : {}),
+                ...(input.batchRetryConfig ? { batchRetryConfig: input.batchRetryConfig } : {}),
               },
               finishedAt,
               finalOutput,
@@ -1101,9 +1116,33 @@ export class RunManager {
       1,
       Math.min(8, Math.floor(input.accountRun?.concurrency ?? 1) || 1),
     );
-    const staggerMs =
-      Math.max(0, Math.min(300, Math.floor(input.accountRun?.staggerSeconds ?? 0) || 0)) * 1000;
+    const staggerSeconds = Math.max(
+      0,
+      Math.min(300, Math.floor(input.accountRun?.staggerSeconds ?? 0) || 0),
+    );
+    const staggerMs = staggerSeconds * 1000;
     const target = this.resolveExecutionTarget(input.targetKind, input.targetId);
+    const batchRetryConfig = useBatch
+      ? {
+          steps: input.steps.map((s) => ({
+            activityId: s.activityId,
+            ...(s.label ? { label: s.label } : {}),
+            ...(s.params ? { params: s.params } : {}),
+          })),
+          ...(input.taskTimeoutSeconds !== undefined
+            ? { taskTimeoutSeconds: input.taskTimeoutSeconds }
+            : {}),
+          ...(input.retryLimit !== undefined ? { retryLimit: input.retryLimit } : {}),
+          ...(input.retryDelaySeconds !== undefined
+            ? { retryDelaySeconds: input.retryDelaySeconds }
+            : {}),
+          ...(input.recovery ? { recovery: input.recovery } : {}),
+          concurrency,
+          staggerSeconds,
+          ...(input.orderMode ? { orderMode: input.orderMode } : {}),
+          ...(input.allowedTaskKinds?.length ? { allowedTaskKinds: input.allowedTaskKinds } : {}),
+        }
+      : undefined;
 
     const launchAccount = async (entry: (typeof accounts)[number]): Promise<ActiveRunSummary> => {
       const accountLabel = entry.remark?.trim() || entry.id.slice(0, 8);
@@ -1129,6 +1168,7 @@ export class RunManager {
         },
         isolateStore: true,
         suppressIndividualNotification: useBatch,
+        batchRetryConfig,
       });
     };
 
@@ -1278,9 +1318,13 @@ export class RunManager {
   }
 
   /**
-   * 仅重跑指定多账号批次中失败的账号（排除已成功与已过期账号）。
+   * 仅重跑指定多账号批次中失败/受阻的账号（默认跳过已过期账号，可通过 `includeExpired: true` 显式纳入）。
+   * 优先还原原批次持久化的参数、超时、重试、恢复、并发与错峰配置。
    */
-  async retryFailedFanOutBatch(batchId: string): Promise<{
+  async retryFailedFanOutBatch(
+    batchId: string,
+    options?: { includeBlocked?: boolean; includeExpired?: boolean },
+  ): Promise<{
     batchId?: string;
     envName: string;
     totalAccounts: number;
@@ -1290,40 +1334,65 @@ export class RunManager {
     if (runs.length === 0) {
       throw new ValidationError(`Batch not found: ${batchId}`);
     }
-    const failedRuns = runs.filter(
-      (r) =>
-        r.account?.envId &&
-        (r.account.accountOutcome === "failed" ||
-          (!r.account.accountOutcome && r.status === "failed")),
-    );
-    if (failedRuns.length === 0) {
-      throw new ValidationError(`No failed accounts to retry in batch: ${batchId}`);
+    const includeBlocked = options?.includeBlocked !== false;
+    const includeExpired = options?.includeExpired === true;
+    const retryRuns = runs.filter((r) => {
+      if (!r.account?.envId) return false;
+      const outcome = r.account.accountOutcome;
+      if (outcome === "failed" || (!outcome && r.status === "failed")) return true;
+      if (includeBlocked && outcome === "blocked") return true;
+      if (includeExpired && outcome === "expired") return true;
+      return false;
+    });
+    if (retryRuns.length === 0) {
+      throw new ValidationError(`No retryable accounts found in batch: ${batchId}`);
     }
-    const sample = failedRuns[0];
+    const sample = retryRuns[0];
     if (!sample?.account) {
       throw new ValidationError(`Batch ${batchId} has no account metadata`);
     }
+    const persistedCfg = (
+      sample.summary as {
+        batchRetryConfig?: {
+          steps?: PipelineStep[];
+          taskTimeoutSeconds?: number;
+          retryLimit?: number;
+          retryDelaySeconds?: number;
+          recovery?: ScheduleRecoveryConfig;
+          concurrency?: number;
+          staggerSeconds?: number;
+          orderMode?: string;
+          allowedTaskKinds?: string[];
+        };
+      }
+    ).batchRetryConfig;
     const rawSteps = Array.isArray(sample.summary.steps)
       ? (sample.summary.steps as Array<{ activityId?: string }>)
           .map((s) => s.activityId)
           .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
       : [];
     const steps: PipelineStep[] =
-      rawSteps.length > 0
-        ? rawSteps.map((activityId) => ({ activityId }))
-        : sample.scriptId
-          ? [
-              {
-                activityId: formatScriptTargetId(sample.scriptId, sample.entryId),
-              },
-            ]
-          : [];
+      persistedCfg?.steps && persistedCfg.steps.length > 0
+        ? persistedCfg.steps
+        : rawSteps.length > 0
+          ? rawSteps.map((activityId) => ({ activityId }))
+          : sample.scriptId
+            ? [
+                {
+                  activityId: formatScriptTargetId(sample.scriptId, sample.entryId),
+                },
+              ]
+            : [];
     if (steps.length === 0) {
       throw new ValidationError(`Cannot determine runnable steps for batch ${batchId}`);
     }
-    const baseLabel = sample.label.replace(/\s*·\s*[^·]+$/, "").trim() || sample.label;
+    const baseLabel =
+      sample.label
+        .replace(/\s*·\s*[^·]+$/, "")
+        .replace(/\s*\(重试\)$/, "")
+        .trim() || sample.label;
     const envIds = Array.from(
-      new Set(failedRuns.map((r) => r.account?.envId).filter((id): id is string => Boolean(id))),
+      new Set(retryRuns.map((r) => r.account?.envId).filter((id): id is string => Boolean(id))),
     );
     return await this.startFanOutQueueRun({
       targetKind: sample.targetKind,
@@ -1333,9 +1402,15 @@ export class RunManager {
       envName: sample.account.envName,
       accountRun: {
         skipAbnormal: false,
-        concurrency: 2,
-        staggerSeconds: 0,
+        concurrency: persistedCfg?.concurrency ?? 2,
+        staggerSeconds: persistedCfg?.staggerSeconds ?? 0,
       },
+      orderMode: persistedCfg?.orderMode,
+      allowedTaskKinds: persistedCfg?.allowedTaskKinds,
+      taskTimeoutSeconds: persistedCfg?.taskTimeoutSeconds,
+      retryLimit: persistedCfg?.retryLimit,
+      retryDelaySeconds: persistedCfg?.retryDelaySeconds,
+      recovery: persistedCfg?.recovery,
       onlyEnvIds: envIds,
       forceBatch: true,
     });
@@ -1624,7 +1699,7 @@ export class RunManager {
         targetKind: target.kind,
         targetId: target.id,
         steps: [{ activityId, params: input.params }],
-        label: `Script: ${resolved.displayName}`,
+        label: resolved.displayName,
         envName: resolved.accountEnv,
         dryRun: input.dryRun,
         recovery: input.recovery,
@@ -1637,7 +1712,7 @@ export class RunManager {
     }
 
     const dryRun = input.dryRun ?? false;
-    const label = `Script: ${resolved.displayName}`;
+    const label = resolved.displayName;
     const runId = `script-${Date.now()}-${randomUUID().slice(0, 6)}`;
     const activityId = formatScriptTargetId(script.scriptId, input.entryId);
     const scriptStep: LiveStepProgress = {

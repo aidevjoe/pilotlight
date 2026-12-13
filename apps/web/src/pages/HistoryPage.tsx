@@ -692,7 +692,7 @@ export function HistoryPage() {
                         <td className="tabular muted">{formatDuration(entry.totalDurationMs)}</td>
                         <td className="tabular muted">{formatDateTime(entry.startedAt)}</td>
                         <td>
-                          {entry.counts.failed > 0 && (
+                          {entry.counts.failed + entry.counts.blocked > 0 && (
                             <Button
                               size="sm"
                               disabled={retryingBatchId === entry.batchId}
@@ -702,7 +702,9 @@ export function HistoryPage() {
                               }}
                             >
                               <RotateCcw size={12} />{" "}
-                              {t("history.batchRetryFailed", { count: entry.counts.failed })}
+                              {t("history.batchRetryFailed", {
+                                count: entry.counts.failed + entry.counts.blocked,
+                              })}
                             </Button>
                           )}
                         </td>

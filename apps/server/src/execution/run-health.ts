@@ -44,6 +44,7 @@ export interface RunHealthAbnormalEnv {
 
 export interface RunHealthReport {
   days: 7 | 14 | 30;
+  truncated: boolean;
   totals: {
     totalRuns: number;
     successRuns: number;
@@ -62,14 +63,18 @@ export interface RunHealthReport {
   abnormalEnvs: RunHealthAbnormalEnv[];
 }
 
+const RUN_HEALTH_QUERY_LIMIT = 5000;
+
 /**
  * 计算近 7 / 14 / 30 天任务健康度趋势与异常汇总报告（供 REST `GET /api/runs/health` 与 MCP `pilot_get_run_health` 共用）。
  */
 export function computeRunHealthReport(ctx: ControlPlaneContext, rawDays = 7): RunHealthReport {
   const days: 7 | 14 | 30 = rawDays >= 30 ? 30 : rawDays >= 14 ? 14 : 7;
   const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const sinceMs = startOfToday - (days - 1) * 24 * 60 * 60 * 1000;
+  const todayY = now.getFullYear();
+  const todayM = now.getMonth();
+  const todayD = now.getDate();
+  const sinceMs = new Date(todayY, todayM, todayD - (days - 1)).getTime();
   const toLocalDateKey = (ts: number) => {
     const d = new Date(ts);
     const y = d.getFullYear();
@@ -83,11 +88,12 @@ export function computeRunHealthReport(ctx: ControlPlaneContext, rawDays = 7): R
     { date: string; total: number; success: number; failed: number; stopped: number }
   >();
   for (let i = days - 1; i >= 0; i--) {
-    const key = toLocalDateKey(startOfToday - i * 24 * 60 * 60 * 1000);
+    const key = toLocalDateKey(new Date(todayY, todayM, todayD - i).getTime());
     dailyMap.set(key, { date: key, total: 0, success: 0, failed: 0, stopped: 0 });
   }
 
-  const runs = ctx.runRepo.listRuns({ sinceMs, limit: 5000 });
+  const runs = ctx.runRepo.listRuns({ sinceMs, limit: RUN_HEALTH_QUERY_LIMIT });
+  const truncated = runs.length >= RUN_HEALTH_QUERY_LIMIT;
   let successRuns = 0;
   let failedRuns = 0;
   let stoppedRuns = 0;
@@ -101,6 +107,7 @@ export function computeRunHealthReport(ctx: ControlPlaneContext, rawDays = 7): R
       label: string;
       scriptId?: string;
       totalRuns: number;
+      successRuns: number;
       failedRuns: number;
       lastFailedAt: number;
       lastError?: string;
@@ -132,12 +139,15 @@ export function computeRunHealthReport(ctx: ControlPlaneContext, rawDays = 7): R
       label: run.label,
       ...(run.scriptId ? { scriptId: run.scriptId } : {}),
       totalRuns: 0,
+      successRuns: 0,
       failedRuns: 0,
       lastFailedAt: 0,
       lastRunId: run.runId,
     };
     existing.totalRuns += 1;
-    if (run.status === "failed") {
+    if (run.status === "success") {
+      existing.successRuns += 1;
+    } else if (run.status === "failed") {
       existing.failedRuns += 1;
       if (run.startedAt >= existing.lastFailedAt) {
         existing.lastFailedAt = run.startedAt;
@@ -151,7 +161,7 @@ export function computeRunHealthReport(ctx: ControlPlaneContext, rawDays = 7): R
     if (run.batchId) {
       const b = batchMap.get(run.batchId) ?? {
         batchId: run.batchId,
-        label: run.label.replace(/\s*\[[^\]]+\]\s*$/, "").trim() || run.label,
+        label: run.label.replace(/\s*(?:·\s*[^·]+|\[[^\]]+\])\s*$/, "").trim() || run.label,
         startedAt: run.startedAt,
         totalAccounts: 0,
         successCount: 0,
@@ -165,11 +175,10 @@ export function computeRunHealthReport(ctx: ControlPlaneContext, rawDays = 7): R
       const outcome = run.account?.accountOutcome;
       if (outcome === "expired") {
         b.expiredCount += 1;
-        b.retryableCount += 1;
       } else if (outcome === "blocked") {
         b.blockedCount += 1;
         b.retryableCount += 1;
-      } else if (outcome === "failed" || run.status === "failed") {
+      } else if (outcome === "failed" || (!outcome && run.status === "failed")) {
         b.failedCount += 1;
         b.retryableCount += 1;
       } else if (outcome === "success" || run.status === "success") {
@@ -204,34 +213,37 @@ export function computeRunHealthReport(ctx: ControlPlaneContext, rawDays = 7): R
     .filter((s) => s.failedRuns > 0)
     .sort((a, b) => b.failedRuns - a.failedRuns || b.lastFailedAt - a.lastFailedAt)
     .slice(0, 5)
-    .map((s) => ({
-      ...s,
-      successRate: Math.round(((s.totalRuns - s.failedRuns) / s.totalRuns) * 1000) / 10,
-    }));
+    .map(({ successRuns: scriptSuccess, ...s }) => {
+      const done = scriptSuccess + s.failedRuns;
+      return {
+        ...s,
+        successRate: done > 0 ? Math.round((scriptSuccess / done) * 1000) / 10 : 0,
+      };
+    });
 
-  const failedBatches = Array.from(batchMap.values())
-    .filter((b) => b.retryableCount > 0)
-    .sort((a, b) => b.startedAt - a.startedAt)
-    .slice(0, 6);
+  const allFailedBatches = Array.from(batchMap.values())
+    .filter((b) => b.failedCount > 0 || b.blockedCount > 0 || b.expiredCount > 0)
+    .sort((a, b) => b.startedAt - a.startedAt);
+  const failedBatches = allFailedBatches.slice(0, 6);
 
-  const abnormalEnvs: RunHealthAbnormalEnv[] = ctx.envRepo
+  const allAbnormalEnvs = ctx.envRepo
     .list({ enabled: true })
     .filter(
       (e): e is typeof e & { status: "expired" | "invalid" } =>
         e.status === "expired" || e.status === "invalid",
-    )
-    .slice(0, 10)
-    .map((e) => ({
-      id: e.id,
-      name: e.name,
-      ...(e.remark ? { remark: e.remark } : {}),
-      status: e.status,
-      ...(e.statusMessage ? { statusMessage: e.statusMessage } : {}),
-      ...(e.updatedAt ? { statusUpdatedAt: e.updatedAt } : {}),
-    }));
+    );
+  const abnormalEnvs: RunHealthAbnormalEnv[] = allAbnormalEnvs.slice(0, 10).map((e) => ({
+    id: e.id,
+    name: e.name,
+    ...(e.remark ? { remark: e.remark } : {}),
+    status: e.status,
+    ...(e.statusMessage ? { statusMessage: e.statusMessage } : {}),
+    ...(e.updatedAt ? { statusUpdatedAt: e.updatedAt } : {}),
+  }));
 
   return {
     days,
+    truncated,
     totals: {
       totalRuns: runs.length,
       successRuns,
@@ -241,8 +253,8 @@ export function computeRunHealthReport(ctx: ControlPlaneContext, rawDays = 7): R
       successRate,
       avgDurationMs,
       p95DurationMs,
-      abnormalEnvCount: abnormalEnvs.length,
-      failedBatchCount: failedBatches.length,
+      abnormalEnvCount: allAbnormalEnvs.length,
+      failedBatchCount: allFailedBatches.length,
     },
     dailyTrend,
     failingScripts,

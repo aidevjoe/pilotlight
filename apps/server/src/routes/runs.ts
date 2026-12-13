@@ -138,7 +138,24 @@ export async function routeRunRequests(
   const batchRetryMatch = /^\/api\/runs\/batches\/([^/]+)\/retry-failed$/.exec(pathname);
   if (method === "POST" && batchRetryMatch?.[1]) {
     const batchId = safeDecodeURIComponent(batchRetryMatch[1]).trim();
-    const result = await ctx.runManager.retryFailedFanOutBatch(batchId);
+    const body = await readJsonBody<{ includeExpired?: unknown }>(req).catch(() => ({
+      includeExpired: false,
+    }));
+    const includeExpired = body.includeExpired === true;
+    const result = await ctx.runManager.retryFailedFanOutBatch(batchId, { includeExpired });
+    recordAudit(ctx, req, {
+      category: "script",
+      action: "batch.retry_failed",
+      resourceType: "batch",
+      resourceId: batchId,
+      summary: `Retried ${result.totalAccounts} account(s) from batch "${batchId}"`,
+      detail: {
+        newBatchId: result.batchId,
+        envName: result.envName,
+        totalAccounts: result.totalAccounts,
+        includeExpired,
+      },
+    });
     sendJson(res, 202, result);
     return true;
   }
@@ -413,6 +430,24 @@ export async function routeRunRequests(
       timeoutMs,
       dryRun,
       params,
+    });
+    recordAudit(ctx, req, {
+      category: "script",
+      action: "script.eval_snippet",
+      outcome: result.ok ? "success" : "failure",
+      resourceType: "snippet",
+      resourceId: scriptId ?? targetId ?? targetKind,
+      summary: `Evaluated ${language} snippet on ${targetKind}:${targetId ?? DEFAULT_HEADLESS_POOL_ID}`,
+      detail: {
+        targetKind,
+        targetId,
+        language,
+        scriptId,
+        permissions,
+        dryRun: Boolean(dryRun),
+        ok: result.ok,
+        durationMs: result.durationMs,
+      },
     });
     sendJson(res, 200, result);
     return true;

@@ -407,4 +407,270 @@ export default defineHeadlessScript({
       healthBody.abnormalEnvs.some((e) => e.name === "MY_COOKIE" && e.status === "expired"),
     ).toBe(true);
   });
+
+  it("retries blocked accounts with persisted params without stacking retry suffix, cleans multi-account KV on script delete, and reports exact pre-slice health totals", async () => {
+    const runtimeDir = mkdtempSync(path.join(os.tmpdir(), "pilotlight-fanout-ext-"));
+    tmpDirs.push(runtimeDir);
+
+    const inst = await startControlPlane({
+      dbPath: ":memory:",
+      platformAdapter: new CompositePlatformAdapter(),
+      assetsDir: resolveDefaultAssetsDir(),
+      runtimeDir,
+      host: "127.0.0.1",
+      port: 0,
+      mode: "headless",
+      authPolicy: { disabled: true },
+      enableBackgroundSchedulers: false,
+    });
+    runningServers.push(inst);
+    const baseUrl = `http://127.0.0.1:${inst.address.port}`;
+    const ctx = inst.context;
+
+    const code = `import { defineHeadlessScript } from "@pilot/script-sdk";
+export default defineHeadlessScript({
+  async run(ctx) {
+    const cookie = await ctx.env.get("RETRY_COOKIE");
+    const tag = String(ctx.params?.tag ?? "");
+    const attempts = Number((await ctx.store.get("attempts")) ?? 0) + 1;
+    await ctx.store.set("attempts", attempts);
+    await ctx.store.set("lastTag", tag);
+    if (cookie === "c_blocked" && attempts <= 2) {
+      return { status: "blocked", summary: "captcha" };
+    }
+    if (cookie === "c_expired") {
+      await ctx.env.markCurrent("expired", "401");
+      return { status: "done" };
+    }
+    return { status: "done", summary: "ok:" + tag };
+  },
+});`;
+    const zip = createZipBuffer([
+      {
+        name: "manifest.json",
+        content: JSON.stringify({
+          id: "acme.retry-demo",
+          name: "Retry Demo",
+          version: "1.0.0",
+          entry: "index.ts",
+          platforms: ["headless"],
+          permissions: ["env.read", "env.status", "kv.rw"],
+          accountEnv: "RETRY_COOKIE",
+        }),
+      },
+      { name: "index.ts", content: code },
+    ]);
+    const installed = await ctx.scriptInstaller.installZip(zip, { activate: true });
+    ctx.scriptRepo.upsert({
+      scriptId: installed.id,
+      name: installed.manifest.name,
+      version: installed.version,
+      runtime: "L2-subprocess",
+      sourceCode: code,
+      manifest: installed.manifest,
+      enabled: true,
+    });
+    ctx.scriptVersionRepo.upsertVersion({
+      scriptId: installed.id,
+      version: installed.version,
+      manifest: installed.manifest as unknown as Record<string, unknown>,
+      installDir: installed.installDir,
+      bundlePath: installed.bundlePath,
+      packageSha256: installed.packageSha256,
+      bundleSha256: installed.bundleSha256,
+      isActive: true,
+      installedAt: installed.installedAt,
+    });
+
+    const accBlocked = ctx.envRepo.create({
+      name: "RETRY_COOKIE",
+      value: "c_blocked",
+      remark: "Acc Blocked",
+    });
+    const accExpired = ctx.envRepo.create({
+      name: "RETRY_COOKIE",
+      value: "c_expired",
+      remark: "Acc Expired",
+    });
+
+    const batch = await ctx.runManager.startFanOutQueueRun({
+      targetKind: "headless",
+      label: "Daily Batch",
+      steps: [{ activityId: "script:acme.retry-demo", params: { tag: "from-original-params" } }],
+      envName: "RETRY_COOKIE",
+      accountRun: {
+        concurrency: 2,
+        staggerSeconds: 0,
+        skipAbnormal: true,
+      },
+    });
+    const batchId = batch.batchId ?? "";
+    expect(batchId).toBeTruthy();
+
+    const waitBatch = async (bid: string, expected: number) => {
+      for (let i = 0; i < 80; i++) {
+        const runs = ctx.runRepo.listRuns({ batchId: bid, limit: 20 });
+        if (
+          runs.length === expected &&
+          runs.every((r) => r.status !== "running" && r.status !== "queued")
+        ) {
+          return runs;
+        }
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      throw new Error(`Batch ${bid} timed out`);
+    };
+
+    const firstRuns = await waitBatch(batchId, 2);
+    expect(firstRuns.find((r) => r.account?.envId === accBlocked.id)?.account?.accountOutcome).toBe(
+      "blocked",
+    );
+    expect(firstRuns.find((r) => r.account?.envId === accExpired.id)?.account?.accountOutcome).toBe(
+      "expired",
+    );
+
+    // 1st retry: retries ONLY blocked (excludes expired by default) and preserves original params
+    const retry1Res = await fetch(`${baseUrl}/api/runs/batches/${batch.batchId}/retry-failed`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(retry1Res.status).toBe(202);
+    const retry1 = (await retry1Res.json()) as { batchId: string; totalAccounts: number };
+    expect(retry1.totalAccounts).toBe(1);
+    const retry1Runs = await waitBatch(retry1.batchId, 1);
+    expect(retry1Runs[0]?.account?.envId).toBe(accBlocked.id);
+    expect(retry1Runs[0]?.account?.accountOutcome).toBe("blocked");
+    expect(ctx.kvRepo.get(`script:acme.retry-demo:env:${accBlocked.id}`, "lastTag")).toBe(
+      "from-original-params",
+    );
+    expect(retry1Runs[0]?.label).toContain("(重试)");
+
+    // 2nd retry of retry1: succeeds and does NOT stack "(重试) (重试)"
+    const retry2Res = await fetch(`${baseUrl}/api/runs/batches/${retry1.batchId}/retry-failed`, {
+      method: "POST",
+    });
+    expect(retry2Res.status).toBe(202);
+    const retry2 = (await retry2Res.json()) as { batchId: string; totalAccounts: number };
+    const retry2Runs = await waitBatch(retry2.batchId, 1);
+    expect(retry2Runs[0]?.account?.accountOutcome).toBe("success");
+    expect(retry2Runs[0]?.label).not.toContain("(重试) (重试)");
+
+    // Audit log recorded for batch retry
+    expect(
+      ctx.auditRepo.query({ action: "batch.retry_failed" }).items.length,
+    ).toBeGreaterThanOrEqual(2);
+
+    // Expired-only batch returns 400 by default, succeeds with includeExpired: true
+    ctx.runRepo.createRun({
+      runId: "run-exp-only",
+      targetKind: "headless",
+      targetId: "headless:default",
+      runKind: "script",
+      label: "ExpOnly · Acc Expired",
+      scriptId: "acme.retry-demo",
+      batchId: "batch-exp-only",
+      account: {
+        envId: accExpired.id,
+        envName: "RETRY_COOKIE",
+        remark: "Acc Expired",
+        accountOutcome: "expired",
+      },
+    });
+    ctx.runRepo.finishRun("run-exp-only", "failed", { ok: false });
+
+    const rejectExpOnly = await fetch(`${baseUrl}/api/runs/batches/batch-exp-only/retry-failed`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(rejectExpOnly.status).toBe(400);
+
+    const allowExpOnly = await fetch(`${baseUrl}/api/runs/batches/batch-exp-only/retry-failed`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ includeExpired: true }),
+    });
+    expect(allowExpOnly.status).toBe(202);
+    const expRetry = (await allowExpOnly.json()) as { batchId: string; totalAccounts: number };
+    expect(expRetry.totalAccounts).toBe(1);
+    await waitBatch(expRetry.batchId, 1);
+
+    // DELETE /api/scripts/:id cleans up both shared and per-account KV namespaces, preserving sibling scripts
+    ctx.kvRepo.set("script:acme.retry-demo", "sharedKey", "v");
+    ctx.kvRepo.set("script:acme.retry-demo-other", "keepKey", "keep");
+    const delScriptRes = await fetch(`${baseUrl}/api/scripts/acme.retry-demo`, {
+      method: "DELETE",
+    });
+    expect(delScriptRes.status).toBe(200);
+    expect(ctx.kvRepo.get("script:acme.retry-demo", "sharedKey")).toBeUndefined();
+    expect(
+      ctx.kvRepo.get(`script:acme.retry-demo:env:${accBlocked.id}`, "attempts"),
+    ).toBeUndefined();
+    expect(ctx.kvRepo.get("script:acme.retry-demo-other", "keepKey")).toBe("keep");
+
+    // Health report: >6 failed batches, >10 abnormal envs, stopped runs excluded from script successRate, and `· account` stripped
+    for (let i = 0; i < 8; i++) {
+      const bId = `batch-many-${i}`;
+      const rId = `run-many-${i}`;
+      ctx.runRepo.createRun({
+        runId: rId,
+        targetKind: "headless",
+        targetId: "headless:default",
+        runKind: "script",
+        label: `BatchJob · Account ${i}`,
+        scriptId: "acme.health-test",
+        batchId: bId,
+        account: {
+          envId: `e-${i}`,
+          envName: "HEALTH_COOKIE",
+          remark: `Account ${i}`,
+          accountOutcome: "failed",
+        },
+      });
+      ctx.runRepo.finishRun(rId, "failed", { ok: false });
+    }
+    // Add 1 success + 1 failed + 2 stopped for acme.rate-check => successRate should be 50% (1 / (1+1)), NOT 25%
+    for (const [idx, status] of (["success", "failed", "stopped", "stopped"] as const).entries()) {
+      const rId = `run-rate-${idx}`;
+      ctx.runRepo.createRun({
+        runId: rId,
+        targetKind: "headless",
+        targetId: "headless:default",
+        runKind: "script",
+        label: "Rate Check",
+        scriptId: "acme.rate-check",
+      });
+      ctx.runRepo.finishRun(rId, status, {});
+    }
+    for (let i = 0; i < 12; i++) {
+      const created = ctx.envRepo.create({
+        name: "BULK_EXPIRED",
+        value: `val-${i}`,
+        remark: `User ${i}`,
+      });
+      ctx.envRepo.markStatus(created.id, "expired", "401");
+    }
+
+    const healthRes = await fetch(`${baseUrl}/api/runs/health?days=7`);
+    expect(healthRes.status).toBe(200);
+    const health = (await healthRes.json()) as {
+      truncated: boolean;
+      totals: { failedBatchCount: number; abnormalEnvCount: number };
+      failingScripts: Array<{ scriptId?: string; successRate: number }>;
+      failedBatches: Array<{ batchId: string; label: string; retryableCount: number }>;
+      abnormalEnvs: unknown[];
+    };
+    expect(health.truncated).toBe(false);
+    expect(health.failedBatches).toHaveLength(6);
+    expect(health.totals.failedBatchCount).toBeGreaterThanOrEqual(8);
+    expect(health.abnormalEnvs).toHaveLength(10);
+    expect(health.totals.abnormalEnvCount).toBeGreaterThanOrEqual(12);
+    const rateEntry = health.failingScripts.find((s) => s.scriptId === "acme.rate-check");
+    expect(rateEntry?.successRate).toBe(50);
+    const strippedBatch = health.failedBatches.find((b) => b.batchId.startsWith("batch-many-"));
+    expect(strippedBatch?.label).toBe("BatchJob");
+    // Expired-only batch should not have retryableCount > 0 (so not falsely shown as retryable)
+    expect(health.failedBatches.some((b) => b.batchId === "batch-exp-only")).toBe(false);
+  });
 });
