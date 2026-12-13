@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   AuthTokenRepository,
   ConfigRepository,
+  CURRENT_SCHEMA_VERSION,
   DeviceRepository,
   KvRepository,
   LeaseRepository,
@@ -48,6 +49,13 @@ describe("@pilot/storage", () => {
     const names = runColumns.map((col) => col.name);
     expect(names).toContain("script_id");
     expect(names).toContain("entry_id");
+    expect(names).toContain("batch_id");
+    expect(names).toContain("account_json");
+    expect(names).toContain("output_json");
+
+    const versionRow = db.raw.prepare("PRAGMA user_version").get() as { user_version?: number };
+    expect(versionRow.user_version).toBe(CURRENT_SCHEMA_VERSION);
+    expect(CURRENT_SCHEMA_VERSION).toBe(1);
 
     const tables = (
       db.raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{
@@ -56,6 +64,24 @@ describe("@pilot/storage", () => {
     ).map((row) => row.name);
     expect(tables).toContain("admin_users");
     expect(tables).toContain("auth_sessions");
+    expect(tables).toContain("audit_logs");
+    expect(tables).toContain("run_artifacts");
+
+    const ruleColumns = db.raw.prepare("PRAGMA table_info(notification_rules)").all() as Array<{
+      name: string;
+    }>;
+    const ruleNames = ruleColumns.map((col) => col.name);
+    expect(ruleNames).toContain("title_template");
+    expect(ruleNames).toContain("body_template");
+
+    const webhookColumns = db.raw.prepare("PRAGMA table_info(webhooks)").all() as Array<{
+      name: string;
+    }>;
+    const webhookNames = webhookColumns.map((col) => col.name);
+    expect(webhookNames).toContain("param_mapping_json");
+    expect(webhookNames).toContain("default_wait_sec");
+    expect(webhookNames).toContain("response_mode");
+    expect(webhookNames).toContain("response_template");
 
     const journalRow = db.raw.prepare("PRAGMA journal_mode;").get() as { journal_mode: string };
     expect(journalRow.journal_mode.toLowerCase()).toBe("wal");

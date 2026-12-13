@@ -1,11 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
 
-export interface SchemaMigration {
-  readonly version: number;
-  readonly description: string;
-  readonly up: (db: DatabaseSync) => void;
-}
-
 const V1_SCHEMA_SQL = `
   CREATE TABLE IF NOT EXISTS devices (
     device_id TEXT PRIMARY KEY,
@@ -134,7 +128,8 @@ const V1_SCHEMA_SQL = `
     script_id TEXT,
     entry_id TEXT,
     batch_id TEXT,
-    account_json TEXT
+    account_json TEXT,
+    output_json TEXT
   );
   CREATE INDEX IF NOT EXISTS idx_runs_started_at ON runs (started_at DESC);
   CREATE INDEX IF NOT EXISTS idx_runs_status_started ON runs (status, started_at DESC);
@@ -174,6 +169,19 @@ const V1_SCHEMA_SQL = `
   );
   CREATE INDEX IF NOT EXISTS idx_run_failure_snapshots_captured
     ON run_failure_snapshots (captured_at DESC);
+
+  CREATE TABLE IF NOT EXISTS run_artifacts (
+    artifact_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    rel_path TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (run_id) REFERENCES runs (run_id) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS idx_run_artifacts_run_created
+    ON run_artifacts (run_id, created_at ASC);
 
   CREATE TABLE IF NOT EXISTS notification_channels (
     channel_id TEXT PRIMARY KEY,
@@ -226,6 +234,8 @@ const V1_SCHEMA_SQL = `
     cooldown_seconds INTEGER NOT NULL DEFAULT 60,
     quiet_start TEXT,
     quiet_end TEXT,
+    title_template TEXT,
+    body_template TEXT,
     updated_at INTEGER NOT NULL
   );
 
@@ -270,6 +280,10 @@ const V1_SCHEMA_SQL = `
     entry_id TEXT,
     schedule_id TEXT,
     default_params_json TEXT NOT NULL DEFAULT '{}',
+    param_mapping_json TEXT NOT NULL DEFAULT '{}',
+    default_wait_sec INTEGER NOT NULL DEFAULT 0,
+    response_mode TEXT NOT NULL DEFAULT 'standard',
+    response_template TEXT,
     enabled INTEGER NOT NULL DEFAULT 1,
     trigger_count INTEGER NOT NULL DEFAULT 0,
     last_triggered_at INTEGER,
@@ -294,123 +308,31 @@ const V1_SCHEMA_SQL = `
   );
   CREATE INDEX IF NOT EXISTS idx_env_vars_name_sort
     ON env_vars (name, sort_order, created_at);
+
+  CREATE TABLE IF NOT EXISTS audit_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts INTEGER NOT NULL,
+    actor_type TEXT NOT NULL,
+    actor_id TEXT,
+    actor_label TEXT NOT NULL,
+    ip TEXT,
+    user_agent TEXT,
+    category TEXT NOT NULL,
+    action TEXT NOT NULL,
+    resource_type TEXT,
+    resource_id TEXT,
+    resource_name TEXT,
+    outcome TEXT NOT NULL DEFAULT 'success',
+    summary TEXT NOT NULL DEFAULT '',
+    detail_json TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_audit_logs_ts ON audit_logs (ts DESC, id DESC);
+  CREATE INDEX IF NOT EXISTS idx_audit_logs_category_ts ON audit_logs (category, ts DESC, id DESC);
+  CREATE INDEX IF NOT EXISTS idx_audit_logs_actor_ts ON audit_logs (actor_type, ts DESC, id DESC);
+  CREATE INDEX IF NOT EXISTS idx_audit_logs_outcome_ts ON audit_logs (outcome, ts DESC, id DESC);
 `;
 
-export const SCHEMA_MIGRATIONS: readonly SchemaMigration[] = [
-  {
-    version: 1,
-    description: "Unified target-first relational schema for device and headless execution",
-    up: (db) => {
-      db.exec(V1_SCHEMA_SQL);
-    },
-  },
-  {
-    version: 2,
-    description: "Add batch_id and account_json columns on runs for multi-account fan-out",
-    up: (db) => {
-      const cols = db.prepare("PRAGMA table_info(runs)").all() as Array<{ name: string }>;
-      const names = new Set(cols.map((c) => c.name));
-      if (!names.has("batch_id")) {
-        db.exec("ALTER TABLE runs ADD COLUMN batch_id TEXT;");
-      }
-      if (!names.has("account_json")) {
-        db.exec("ALTER TABLE runs ADD COLUMN account_json TEXT;");
-      }
-      db.exec(
-        "CREATE INDEX IF NOT EXISTS idx_runs_batch_started ON runs (batch_id, started_at DESC);",
-      );
-    },
-  },
-  {
-    version: 3,
-    description: "Add append-only audit_logs table for security and state-change auditing",
-    up: (db) => {
-      db.exec(`
-        CREATE TABLE IF NOT EXISTS audit_logs (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          ts INTEGER NOT NULL,
-          actor_type TEXT NOT NULL,
-          actor_id TEXT,
-          actor_label TEXT NOT NULL,
-          ip TEXT,
-          user_agent TEXT,
-          category TEXT NOT NULL,
-          action TEXT NOT NULL,
-          resource_type TEXT,
-          resource_id TEXT,
-          resource_name TEXT,
-          outcome TEXT NOT NULL DEFAULT 'success',
-          summary TEXT NOT NULL DEFAULT '',
-          detail_json TEXT
-        );
-        CREATE INDEX IF NOT EXISTS idx_audit_logs_ts ON audit_logs (ts DESC, id DESC);
-        CREATE INDEX IF NOT EXISTS idx_audit_logs_category_ts ON audit_logs (category, ts DESC, id DESC);
-        CREATE INDEX IF NOT EXISTS idx_audit_logs_actor_ts ON audit_logs (actor_type, ts DESC, id DESC);
-        CREATE INDEX IF NOT EXISTS idx_audit_logs_outcome_ts ON audit_logs (outcome, ts DESC, id DESC);
-      `);
-    },
-  },
-  {
-    version: 4,
-    description:
-      "Add runs.output_json, run_artifacts table, and notification rule message templates",
-    up: (db) => {
-      const runCols = db.prepare("PRAGMA table_info(runs)").all() as Array<{ name: string }>;
-      const runColNames = new Set(runCols.map((c) => c.name));
-      if (!runColNames.has("output_json")) {
-        db.exec("ALTER TABLE runs ADD COLUMN output_json TEXT;");
-      }
-
-      db.exec(`
-        CREATE TABLE IF NOT EXISTS run_artifacts (
-          artifact_id TEXT PRIMARY KEY,
-          run_id TEXT NOT NULL,
-          name TEXT NOT NULL,
-          mime_type TEXT NOT NULL,
-          size_bytes INTEGER NOT NULL,
-          rel_path TEXT NOT NULL,
-          created_at INTEGER NOT NULL,
-          FOREIGN KEY (run_id) REFERENCES runs (run_id) ON DELETE CASCADE
-        );
-        CREATE INDEX IF NOT EXISTS idx_run_artifacts_run_created
-          ON run_artifacts (run_id, created_at ASC);
-      `);
-
-      const ruleCols = db.prepare("PRAGMA table_info(notification_rules)").all() as Array<{
-        name: string;
-      }>;
-      const ruleColNames = new Set(ruleCols.map((c) => c.name));
-      if (!ruleColNames.has("title_template")) {
-        db.exec("ALTER TABLE notification_rules ADD COLUMN title_template TEXT;");
-      }
-      if (!ruleColNames.has("body_template")) {
-        db.exec("ALTER TABLE notification_rules ADD COLUMN body_template TEXT;");
-      }
-    },
-  },
-  {
-    version: 5,
-    description: "Add webhook parameter mapping, default sync wait timeout, and response mode",
-    up: (db) => {
-      const cols = db.prepare("PRAGMA table_info(webhooks)").all() as Array<{ name: string }>;
-      const names = new Set(cols.map((c) => c.name));
-      if (!names.has("param_mapping_json")) {
-        db.exec("ALTER TABLE webhooks ADD COLUMN param_mapping_json TEXT NOT NULL DEFAULT '{}';");
-      }
-      if (!names.has("default_wait_sec")) {
-        db.exec("ALTER TABLE webhooks ADD COLUMN default_wait_sec INTEGER NOT NULL DEFAULT 0;");
-      }
-      if (!names.has("response_mode")) {
-        db.exec("ALTER TABLE webhooks ADD COLUMN response_mode TEXT NOT NULL DEFAULT 'standard';");
-      }
-      if (!names.has("response_template")) {
-        db.exec("ALTER TABLE webhooks ADD COLUMN response_template TEXT;");
-      }
-    },
-  },
-];
-
-export const CURRENT_SCHEMA_VERSION = SCHEMA_MIGRATIONS.at(-1)?.version ?? 1;
+export const CURRENT_SCHEMA_VERSION = 1;
 
 export function getSchemaVersion(db: DatabaseSync): number {
   const row = db.prepare("PRAGMA user_version").get() as { user_version?: number } | undefined;
@@ -418,27 +340,21 @@ export function getSchemaVersion(db: DatabaseSync): number {
 }
 
 /**
- * 基于 SQLite `PRAGMA user_version` 按版本顺序执行增量 Schema 迁移（事务保证幂等与原子性）。
+ * 初始化唯一版本 Schema：所有表与索引都在 V1 中一次性创建。
+ * 使用 IMMEDIATE 事务保证幂等与原子性。
  */
 export function initSchema(db: DatabaseSync): void {
-  let current = getSchemaVersion(db);
-  for (const migration of SCHEMA_MIGRATIONS) {
-    if (migration.version <= current) {
-      continue;
-    }
-    db.exec("BEGIN IMMEDIATE;");
+  db.exec("BEGIN IMMEDIATE;");
+  try {
+    db.exec(V1_SCHEMA_SQL);
+    db.exec(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION};`);
+    db.exec("COMMIT;");
+  } catch (error) {
     try {
-      migration.up(db);
-      db.exec(`PRAGMA user_version = ${migration.version};`);
-      db.exec("COMMIT;");
-      current = migration.version;
-    } catch (error) {
-      try {
-        db.exec("ROLLBACK;");
-      } catch {
-        // Ignore rollback errors if SQLite already aborted the transaction.
-      }
-      throw error;
+      db.exec("ROLLBACK;");
+    } catch {
+      // Ignore rollback errors if SQLite already aborted the transaction.
     }
+    throw error;
   }
 }

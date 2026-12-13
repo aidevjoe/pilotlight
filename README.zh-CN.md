@@ -135,7 +135,7 @@ export default defineScript({
 | 目录 / 包 | 职责说明 |
 | --- | --- |
 | `packages/contracts` | 零运行时依赖的共享领域契约（设备、任务、屏幕、配置、日志、通知） |
-| `packages/storage` | Node 24 内置 `node:sqlite`（WAL + `IMMEDIATE` 事务）存储层与数据库迁移 |
+| `packages/storage` | Node 24 内置 `node:sqlite`（WAL + `IMMEDIATE` 事务）存储层 |
 | `packages/u2-client` | 自研 `u2.jar` JSON-RPC 2.0 客户端与 Android 控件选择 / XPath 引擎 |
 | `packages/device-gateway` | `CompositePlatformAdapter` 双平台并发驱动、Scrcpy 5.0 投屏、端侧 OCR、资产校验及设备运行时（`AutomationSession`、`ScreenReader`、`HumanLike`） |
 | `packages/core` | 目标无关的 Cron/窗口/间隔调度计算、队列调度与通知路由 |

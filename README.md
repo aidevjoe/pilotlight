@@ -135,7 +135,7 @@ See [Script Development](docs/script-development.md) for Headless mode (`ctx.env
 | Directory / Package | Responsibility |
 | --- | --- |
 | `packages/contracts` | Zero-dependency shared domain types (devices, runs, screens, config, logs, notifications) |
-| `packages/storage` | Node 24 `node:sqlite` persistence layer (WAL + `IMMEDIATE` transactions) and migrations |
+| `packages/storage` | Node 24 `node:sqlite` persistence layer (WAL + `IMMEDIATE` transactions) |
 | `packages/u2-client` | Custom `u2.jar` JSON-RPC 2.0 client and Android UI selector / XPath engine |
 | `packages/device-gateway` | Multi-platform device adapter (Android + iOS), Scrcpy 5.0 casting, OCR clients, asset verification, and device runtime (`AutomationSession`, `ScreenReader`, `HumanLike`) |
 | `packages/core` | Target-agnostic scheduling & Cron evaluation, queue scheduler, notification routing |
