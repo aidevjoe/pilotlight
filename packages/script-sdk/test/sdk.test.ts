@@ -3,10 +3,14 @@ import {
   type BaseScriptContext,
   type DeviceApi,
   type DeviceScriptContext,
+  defineDeviceScript,
+  defineHeadlessScript,
+  defineScript,
+  getSdkDts,
   type HeadlessScriptContext,
+  matchesNode,
   type NodeMatcher,
   type NotifyApi,
-  SDK_DTS,
   type ScreenApi,
   type ScreenNode,
   type ScriptContext,
@@ -14,11 +18,7 @@ import {
   type ScriptManifest,
   type ScriptPermission,
   type ScriptStoreApi,
-  defineDeviceScript,
-  defineHeadlessScript,
-  defineScript,
-  getSdkDts,
-  matchesNode,
+  SDK_DTS,
 } from "@pilot/script-sdk";
 import { describe, expect, it } from "vitest";
 
@@ -125,20 +125,20 @@ describe("@pilot/script-sdk", () => {
 
   it("matches screen nodes by text, regex, substring, resourceId, and source", () => {
     const node: ScreenNode = {
-      text: "立即领取 100 金币",
+      text: "立即执行 100 次",
       bounds: [100, 200, 300, 260],
       center: { x: 200, y: 230 },
       source: "ocr",
       score: 0.96,
-      resourceId: "com.demo:id/claim_btn",
+      resourceId: "com.demo:id/action_btn",
       clickable: true,
     };
 
     const matchers: Array<[NodeMatcher, boolean]> = [
-      [{ text: "立即领取 100 金币" }, true],
-      [{ text: /领取\s+\d+\s+金币/ }, true],
-      [{ textContains: "100 金币", source: "ocr" }, true],
-      [{ resourceId: "com.demo:id/claim_btn", clickable: true }, true],
+      [{ text: "立即执行 100 次" }, true],
+      [{ text: /执行\s+\d+\s+次/ }, true],
+      [{ textContains: "100 次", source: "ocr" }, true],
+      [{ resourceId: "com.demo:id/action_btn", clickable: true }, true],
       [{ text: "取消" }, false],
       [{ source: "ui" }, false],
     ];

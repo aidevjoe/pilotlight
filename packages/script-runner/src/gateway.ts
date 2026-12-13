@@ -27,7 +27,6 @@ import {
   performGuardedFetch,
   resolveHttpTimeoutMs,
 } from "./http-fetch.js";
-import { isBlockedAddress } from "./net-guard.js";
 import { matchTemplateImage } from "./vision/template-matcher.js";
 
 const DEFAULT_MAX_CALLS_PER_SECOND = 120;
@@ -232,7 +231,7 @@ export class FakeDeviceHandle implements DeviceHandle {
     capturedAt: Date.now(),
     nodes: [
       {
-        text: "签到领金币",
+        text: "确认执行",
         bounds: [400, 1200, 680, 1280],
         center: { x: 540, y: 1240 },
         source: "ocr",

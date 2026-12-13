@@ -299,13 +299,13 @@ describe("@pilot/server control plane", () => {
             capturedAt: Date.now(),
             nodes: [
               {
-                text: "示例签到",
+                text: "示例页面",
                 bounds: [100, 120, 420, 180] as const,
                 source: "ocr" as const,
                 score: 1,
               },
               {
-                text: "立即领取",
+                text: "开始执行",
                 bounds: [300, 900, 620, 970] as const,
                 source: "ocr" as const,
                 score: 1,
@@ -320,13 +320,13 @@ describe("@pilot/server control plane", () => {
             capturedAt: Date.now(),
             nodes: [
               {
-                text: "开店每日赚元宝",
+                text: "示例任务页",
                 bounds: [100, 120, 420, 180] as const,
                 source: "ocr" as const,
                 score: 1,
               },
               {
-                text: "明日再来",
+                text: "状态已完成",
                 bounds: [300, 900, 620, 970] as const,
                 source: "ocr" as const,
                 score: 1,
@@ -368,7 +368,7 @@ describe("@pilot/server control plane", () => {
                 source: "ocr",
                 capturedAt: Date.now(),
                 nodes: [
-                  { text: "明日再来", bounds: [300, 900, 620, 970], source: "ocr", score: 1 },
+                  { text: "状态已完成", bounds: [300, 900, 620, 970], source: "ocr", score: 1 },
                 ],
               },
           },
@@ -387,14 +387,14 @@ describe("@pilot/server control plane", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         scriptId: "demo.checkin",
-        name: "示例签到",
+        name: "示例任务",
         version: "1.0.0",
         triggerMode: "hybrid",
         permissions: ["device.read", "ocr.read"],
         sourceCode: `
           export default async function run(ctx) {
             await ctx.screen.read({ source: "auto" });
-            ctx.log.info("# 显示 示例签到 已完成");
+            ctx.log.info("# 显示 示例任务 已完成");
             return { status: "done", claimed: false, summary: "ok" };
           }
         `,

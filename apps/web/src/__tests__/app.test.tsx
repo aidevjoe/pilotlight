@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "../test-setup.js";
 import { act } from "react";
-import { type Root, createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.js";
 
@@ -602,7 +602,7 @@ describe("@pilot/web console app", () => {
                     nodeCount: 1,
                     nodes: [
                       {
-                        text: "百亿消费券",
+                        text: "示例目标节点",
                         source: "ocr",
                         bounds: [100, 200, 300, 260],
                         score: 0.99,
@@ -717,7 +717,7 @@ describe("@pilot/web console app", () => {
       evidenceToggle?.click();
     });
     expect(container.textContent).toContain("OCR + 控件树");
-    expect(container.textContent).toContain("百亿消费券");
+    expect(container.textContent).toContain("示例目标节点");
 
     const closeMonitorBtn = container.querySelector(
       'button[aria-label="关闭实时监视"]',
@@ -938,7 +938,7 @@ describe("@pilot/web console app", () => {
                 updatedAt: 1,
                 lease: {
                   deviceId: "android:m20",
-                  ownerLabel: "运行中 · 脚本：示例·每日任务套件·签到赚元宝任务",
+                  ownerLabel: "运行中 · 脚本：示例·自动化套件·示例子任务A",
                   token: "t1",
                   acquiredAt: 1,
                   expiresAt: 999999999,
@@ -971,13 +971,13 @@ describe("@pilot/web console app", () => {
             items: [
               {
                 scriptId: "demo.quick",
-                name: "示例 · 每日任务套件",
+                name: "示例 · 自动化套件",
                 version: "1.0.0",
                 runtime: "L2-subprocess",
                 sourceCode: "",
                 manifest: {
                   scriptId: "demo.quick",
-                  name: "示例 · 每日任务套件",
+                  name: "示例 · 自动化套件",
                   version: "1.0.0",
                   entry: "index.ts",
                   permissions: ["device.read"],
@@ -989,8 +989,8 @@ describe("@pilot/web console app", () => {
                 targetApp: { packageName: "com.example.shopapp", name: "示例应用" },
                 entries: [
                   {
-                    id: "sleep-yuanbao",
-                    name: "睡觉赚元宝任务",
+                    id: "demo-subtask",
+                    name: "示例子任务B",
                     enabled: true,
                   },
                 ],
@@ -1064,7 +1064,7 @@ describe("@pilot/web console app", () => {
                 runId: "run-android-last",
                 deviceId: "android:m20",
                 runKind: "script",
-                label: "脚本：示例 · 每日任务套件 · 睡觉赚元宝任务",
+                label: "脚本：示例 · 自动化套件 · 示例子任务B",
                 status: "success",
                 startedAt: 1000,
                 finishedAt: 5000,
@@ -1084,8 +1084,8 @@ describe("@pilot/web console app", () => {
                 ts: 1733241000000,
                 level: "act",
                 phase: "act",
-                line: "· 点击 睡觉赚元宝｜因为进入活动页",
-                detail: { scriptId: "demo.quick", entryId: "sleep-yuanbao" },
+                line: "· 点击 确认按钮｜因为匹配到目标控件",
+                detail: { scriptId: "demo.quick", entryId: "demo-subtask" },
                 deviceId: "android:m20",
                 runId: "run-android-last",
               },
@@ -1132,21 +1132,21 @@ describe("@pilot/web console app", () => {
     expect(container.querySelector(".pl-stage-header")).toBeTruthy();
     expect(container.querySelector(".pl-console-bar")).toBeTruthy();
     expect(container.querySelector(".pl-device-running-bar")?.textContent).toContain(
-      "示例·每日任务套件·签到赚元宝任务",
+      "示例·自动化套件·示例子任务A",
     );
     expect(container.textContent).toContain("快捷运行 (Meizu 20)");
     expect(container.querySelector(".pl-quickrun-group-title")?.textContent).toBe(
-      "示例 · 每日任务套件",
+      "示例 · 自动化套件",
     );
     expect(container.querySelector(".pl-quickrun-group-head")?.textContent).toContain("示例应用");
-    expect(container.querySelector(".pl-quickrun-row-name")?.textContent).toBe("睡觉赚元宝任务");
+    expect(container.querySelector(".pl-quickrun-row-name")?.textContent).toBe("示例子任务B");
     expect(container.textContent).not.toContain("发送文本到手机剪贴板");
     expect(container.textContent).not.toContain("发送并粘贴");
 
     // 右栏单一脚本流默认隐藏每行重复的 scriptId 胶囊，切换日志级别为“调试（含快照）”后恢复
     const logsCol = container.querySelector(".pl-device-logs-col");
-    expect(logsCol?.textContent).toContain("点击 睡觉赚元宝");
-    expect(logsCol?.textContent).not.toContain("demo.quick:sleep-yuanbao");
+    expect(logsCol?.textContent).toContain("点击 确认按钮");
+    expect(logsCol?.textContent).not.toContain("demo.quick:demo-subtask");
     const levelTrigger = logsCol?.querySelector('button[aria-label="日志级别筛选"]') as
       | HTMLButtonElement
       | null
@@ -1162,7 +1162,7 @@ describe("@pilot/web console app", () => {
     await act(async () => {
       debugOption?.click();
     });
-    expect(logsCol?.textContent).toContain("demo.quick:sleep-yuanbao");
+    expect(logsCol?.textContent).toContain("demo.quick:demo-subtask");
 
     // 投屏顶栏不显示编辑和删除按钮，诊断收口在调试工具菜单内；编辑与删除入口收口在左侧设备列表卡片与编辑弹窗
     const stageActions = container.querySelector(".pl-stage-actions");

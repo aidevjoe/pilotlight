@@ -3,11 +3,11 @@ import net from "node:net";
 import { DEFAULT_APP_CONFIG } from "@pilot/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  createOcrBackend,
   HttpOcrClient,
   OcrError,
-  TcpOcrClient,
-  createOcrBackend,
   queryReportedAdbPort,
+  TcpOcrClient,
 } from "../src/index.js";
 
 const closables: Array<() => Promise<void>> = [];
@@ -41,7 +41,7 @@ describe("@pilot/device-gateway OCR", () => {
           buf = buf.subarray(4 + len);
           const payload = Buffer.from(
             JSON.stringify({
-              nodes: [{ text: `打工赚元宝#${myConn}`, bounds: [10, 20, 100, 60], score: 0.95 }],
+              nodes: [{ text: `识别文本#${myConn}`, bounds: [10, 20, 100, 60], score: 0.95 }],
             }),
             "utf8",
           );
@@ -65,17 +65,17 @@ describe("@pilot/device-gateway OCR", () => {
     closables.push(async () => client.close());
 
     const r1 = await client.recognize(Uint8Array.from([1, 2, 3]));
-    expect(r1.nodes[0]?.text).toBe("打工赚元宝#1");
+    expect(r1.nodes[0]?.text).toBe("识别文本#1");
 
     // Wait a tick for server socket destroy, then client should silently reconnect on next call
     await new Promise((resolve) => setTimeout(resolve, 30));
     const r2 = await client.recognize(Uint8Array.from([4, 5, 6]));
-    expect(r2.nodes[0]?.text).toBe("打工赚元宝#2");
+    expect(r2.nodes[0]?.text).toBe("识别文本#2");
     expect(connectionCount).toBe(2);
 
     // Subsequent call reuses connection #2
     const r3 = await client.recognize(Uint8Array.from([7, 8, 9]));
-    expect(r3.nodes[0]?.text).toBe("打工赚元宝#2");
+    expect(r3.nodes[0]?.text).toBe("识别文本#2");
     expect(connectionCount).toBe(2);
   });
 
@@ -144,7 +144,7 @@ describe("@pilot/device-gateway OCR", () => {
         res.setHeader("Content-Type", "application/json");
         res.end(
           JSON.stringify({
-            nodes: [{ text: "去完成", bounds: [100, 200, 300, 260], score: 0.99 }],
+            nodes: [{ text: "确认按钮", bounds: [100, 200, 300, 260], score: 0.99 }],
           }),
         );
         return;
@@ -163,7 +163,7 @@ describe("@pilot/device-gateway OCR", () => {
     const pngMagic = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]);
     const result = await httpOcr.recognize(pngMagic);
     expect(result.nodes).toHaveLength(1);
-    expect(result.nodes[0]?.text).toBe("去完成");
+    expect(result.nodes[0]?.text).toBe("确认按钮");
     expect(result.engine.provider).toBe("custom");
     expect(ocrContentType).toBe("image/png");
   });
@@ -177,7 +177,7 @@ describe("@pilot/device-gateway OCR", () => {
           results: [
             [
               {
-                text: "签到成功",
+                text: "操作成功",
                 confidence: 0.96,
                 text_region: [
                   [10, 20],
@@ -204,7 +204,7 @@ describe("@pilot/device-gateway OCR", () => {
       width: 1000,
       height: 2000,
     });
-    expect(result.nodes[0]).toMatchObject({ text: "签到成功", score: 0.96 });
+    expect(result.nodes[0]).toMatchObject({ text: "操作成功", score: 0.96 });
     expect(result.nodes[0]?.bounds).toEqual([10, 20, 110, 60]);
     expect(result.unpositioned).toHaveLength(0);
     expect(result.warnings).toEqual([]);
