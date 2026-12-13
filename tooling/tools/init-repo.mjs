@@ -1,6 +1,6 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -11,9 +11,11 @@ const readArg = (flag) => {
   return idx !== -1 && idx + 1 < args.length ? args[idx + 1] : undefined;
 };
 
-const name = args.find(
-  (a, i) => !a.startsWith("-") && !(i > 0 && ["--spec", "--first"].includes(args[i - 1])),
-)?.trim();
+const name = args
+  .find(
+    (a, i) => !a.startsWith("-") && !(i > 0 && ["--spec", "--first"].includes(args[i - 1])),
+  )
+  ?.trim();
 const specOverride = readArg("--spec");
 const firstScript = readArg("--first");
 const noInstall = args.includes("--no-install");
@@ -22,9 +24,9 @@ const force = args.includes("--force");
 
 if (!name || !/^[a-z0-9][a-z0-9._-]*$/i.test(name)) {
   console.error(
-    "用法: pilot-scripts init <仓库名> [--spec <依赖说明>] [--first <脚本ID>] [--no-install] [--no-skill] [--force]",
+    "Usage: pilot-scripts init <repo-name> [--spec <dependency-spec>] [--first <script-id>] [--no-install] [--no-skill] [--force]",
   );
-  console.error("示例:");
+  console.error("Examples:");
   console.error("  pilot-scripts init my-scripts");
   console.error("  pilot-scripts init my-scripts --first alice.hello");
   console.error("  pilot-scripts init my-scripts --spec file:/absolute/path/to/tooling");
@@ -33,20 +35,20 @@ if (!name || !/^[a-z0-9][a-z0-9._-]*$/i.test(name)) {
 
 const targetDir = path.resolve(process.cwd(), name);
 if (fs.existsSync(targetDir) && !force) {
-  console.error(`目录已存在: ${targetDir}（如需覆盖使用 --force）`);
+  console.error(`Directory already exists: ${targetDir} (use --force to overwrite)`);
   process.exit(1);
 }
 
 const templateDir = path.join(packageRoot, "template");
 if (!fs.existsSync(templateDir)) {
-  console.error(`工具链缺少模板目录: ${templateDir}`);
+  console.error(`Missing template directory in toolchain: ${templateDir}`);
   process.exit(1);
 }
 
 fs.mkdirSync(targetDir, { recursive: true });
 fs.cpSync(templateDir, targetDir, { recursive: true, force: true });
 
-// npm pack 会默认忽略 .gitignore 文件，模板中以 _gitignore 随包发布，初始化时还原为 .gitignore
+// npm pack ignores .gitignore by default, so the template ships _gitignore and restores it here
 const packedGitignore = path.join(targetDir, "_gitignore");
 const targetGitignore = path.join(targetDir, ".gitignore");
 if (fs.existsSync(packedGitignore)) {
@@ -63,7 +65,7 @@ if (!noSkill) {
       const dest = path.join(skillTarget, entry.name);
       if (entry.isDirectory()) fs.cpSync(src, dest, { recursive: true, force: true });
     }
-    console.log("[init] 已安装脚本开发 Skill -> .agents/skills/");
+    console.log("[init] Installed script dev Skill -> .agents/skills/");
   }
 }
 
@@ -90,34 +92,46 @@ for (const wfName of ["ci.yml", "release.yml"]) {
   fs.writeFileSync(wfPath, updated, "utf8");
 }
 
-console.log(`[init] 已创建 ${targetDir}`);
-console.log(`[init] 工具链依赖: ${spec}`);
+console.log(`[init] Created ${targetDir}`);
+console.log(`[init] Toolchain dependency: ${spec}`);
 
 if (noInstall) {
-  console.log(`[init] 跳过安装，请手动运行: cd ${name} && npm install`);
+  console.log(`[init] Skipped dependency install. Run manually: cd ${name} && npm install`);
 } else {
-  const npmBin = process.env.npm_execpath ? process.execPath : process.platform === "win32" ? "npm.cmd" : "npm";
+  const npmBin = process.env.npm_execpath
+    ? process.execPath
+    : process.platform === "win32"
+      ? "npm.cmd"
+      : "npm";
   const npmArgs = process.env.npm_execpath ? [process.env.npm_execpath, "install"] : ["install"];
-  const result = spawnSync(npmBin, npmArgs, { cwd: targetDir, stdio: "inherit", env: process.env });
+  const result = spawnSync(npmBin, npmArgs, {
+    cwd: targetDir,
+    stdio: "inherit",
+    env: process.env,
+  });
   if (result.error) {
-    console.error(`[init] npm install 失败: ${result.error.message}`);
+    console.error(`[init] npm install failed: ${result.error.message}`);
     process.exit(1);
   }
   if (result.status !== 0) {
-    console.error(`[init] npm install 退出码 ${result.status}`);
+    console.error(`[init] npm install exited with code ${result.status}`);
     process.exit(result.status ?? 1);
   }
-  console.log("[init] 依赖安装完成");
+  console.log("[init] Dependencies installed");
 }
 
 if (firstScript) {
-  const result = spawnSync(process.execPath, [path.join(packageRoot, "tools", "new-script.mjs"), firstScript], {
-    cwd: targetDir,
-    stdio: "inherit",
-    env: { ...process.env, PILOTLIGHT_SCRIPTS_ROOT: targetDir },
-  });
+  const result = spawnSync(
+    process.execPath,
+    [path.join(packageRoot, "tools", "new-script.mjs"), firstScript],
+    {
+      cwd: targetDir,
+      stdio: "inherit",
+      env: { ...process.env, PILOTLIGHT_SCRIPTS_ROOT: targetDir },
+    },
+  );
   if (result.error) {
-    console.error(`[init] 创建首个脚本失败: ${result.error.message}`);
+    console.error(`[init] Failed to create initial script: ${result.error.message}`);
     process.exit(1);
   }
   if (result.status !== 0) {
@@ -125,4 +139,4 @@ if (firstScript) {
   }
 }
 
-console.log(`[init] 完成。下一步: cd ${name} && npm run new -- <脚本ID>`);
+console.log(`[init] Done. Next step: cd ${name} && npm run new -- <script-id>`);

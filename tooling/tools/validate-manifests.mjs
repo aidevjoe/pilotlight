@@ -29,7 +29,7 @@ function fail(file, msg) {
 }
 
 if (!fs.existsSync(scriptsRoot)) {
-  console.error("错误: 未找到 scripts/ 目录");
+  console.error("Error: scripts/ directory not found");
   process.exit(1);
 }
 
@@ -52,28 +52,31 @@ for (const dir of dirs) {
   try {
     m = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   } catch (err) {
-    fail(manifestPath, `JSON 解析失败: ${err instanceof Error ? err.message : String(err)}`);
+    fail(manifestPath, `Failed to parse JSON: ${err instanceof Error ? err.message : String(err)}`);
     continue;
   }
 
   for (const req of ["id", "name", "version", "entry", "permissions"]) {
     if (m[req] === undefined || m[req] === null || m[req] === "") {
-      fail(manifestPath, `缺少必填字段 "${req}"`);
+      fail(manifestPath, `Missing required field "${req}"`);
     }
   }
 
   if (typeof m.id === "string") {
     if (!ID_RE.test(m.id)) {
-      fail(manifestPath, `脚本 id "${m.id}" 格式无效（仅允许小写字母、数字、点、下划线、短横线）`);
+      fail(
+        manifestPath,
+        `Invalid script id "${m.id}" (only lowercase letters, digits, dots, underscores, and hyphens are allowed)`,
+      );
     } else if (seenIds.has(m.id)) {
-      fail(manifestPath, `脚本 id "${m.id}" 与 ${seenIds.get(m.id)} 重复`);
+      fail(manifestPath, `Duplicate script id "${m.id}" (already defined in ${seenIds.get(m.id)})`);
     } else {
       seenIds.set(m.id, path.relative(repoRoot, manifestPath));
     }
   }
 
   if (typeof m.version === "string" && !SEMVER_RE.test(m.version)) {
-    fail(manifestPath, `version "${m.version}" 不是合法的语义化版本号（如 1.0.0）`);
+    fail(manifestPath, `Invalid semver version "${m.version}" (expected e.g. 1.0.0)`);
   }
 
   let entryExists = false;
@@ -82,40 +85,44 @@ for (const dir of dirs) {
     entryAbs = path.resolve(dir, m.entry);
     entryExists = fs.existsSync(entryAbs);
     if (!entryExists) {
-      fail(manifestPath, `入口文件不存在: ${m.entry}`);
+      fail(manifestPath, `Entry file not found: ${m.entry}`);
     }
   }
 
   if (!Array.isArray(m.permissions)) {
-    fail(manifestPath, "permissions 必须为字符串数组");
+    fail(manifestPath, "permissions must be an array of strings");
   } else {
     for (const perm of m.permissions) {
       if (!VALID_PERMISSIONS.has(perm)) {
-        fail(manifestPath, `未知权限声明 "${perm}"`);
+        fail(manifestPath, `Unknown permission "${perm}"`);
       }
     }
   }
 
   if (m.platforms !== undefined) {
     if (!Array.isArray(m.platforms) || m.platforms.length === 0) {
-      fail(manifestPath, "platforms 必须为非空数组（android / ios / headless）");
+      fail(manifestPath, "platforms must be a non-empty array (android / ios / headless)");
     } else {
       for (const p of m.platforms) {
         if (!VALID_PLATFORMS.has(p)) {
-          fail(manifestPath, `不支持的平台声明 "${p}"`);
+          fail(manifestPath, `Unsupported platform "${p}"`);
         }
       }
     }
   }
 
   if (m.triggerMode !== undefined && !VALID_MODES.has(m.triggerMode)) {
-    fail(manifestPath, `triggerMode "${m.triggerMode}" 无效，应为 manual|queue|cooldown|hybrid`);
+    fail(
+      manifestPath,
+      `Invalid triggerMode "${m.triggerMode}" (expected manual|queue|cooldown|hybrid)`,
+    );
   }
   if (
     m.accountEnv !== undefined &&
-    (typeof m.accountEnv !== "string" || !/^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/.test(m.accountEnv.trim()))
+    (typeof m.accountEnv !== "string" ||
+      !/^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/.test(m.accountEnv.trim()))
   ) {
-    fail(manifestPath, `accountEnv "${String(m.accountEnv)}" 不是合法环境变量名`);
+    fail(manifestPath, `Invalid environment variable name in accountEnv: "${String(m.accountEnv)}"`);
   }
   if (m.allowedEnv !== undefined) {
     if (
@@ -124,7 +131,7 @@ for (const dir of dirs) {
         (n) => typeof n !== "string" || !/^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/.test(n.trim()),
       )
     ) {
-      fail(manifestPath, "allowedEnv 必须是合法环境变量名数组");
+      fail(manifestPath, "allowedEnv must be an array of valid environment variable names");
     }
   }
   const needsEnvAllowlist =
@@ -140,37 +147,46 @@ for (const dir of dirs) {
           (Array.isArray(e?.allowedEnv) && e.allowedEnv.length > 0),
       ));
   if (needsEnvAllowlist && !hasAnyAllowedEnv) {
-    fail(manifestPath, "申请 env.read / env.status 权限时必须声明 accountEnv 或 allowedEnv 白名单");
+    fail(
+      manifestPath,
+      "Declaring env.read or env.status permission requires an accountEnv or allowedEnv allowlist",
+    );
   }
 
   if (m.entries !== undefined) {
     if (!Array.isArray(m.entries) || m.entries.length === 0) {
-      fail(manifestPath, "entries 若声明则必须为非空数组");
+      fail(manifestPath, "entries must be a non-empty array when specified");
     } else {
       const entryIds = new Set();
       for (const [idx, item] of m.entries.entries()) {
         if (!item?.id || typeof item.id !== "string") {
-          fail(manifestPath, `entries[${idx}] 缺少字符串 id`);
+          fail(manifestPath, `entries[${idx}] is missing a string id`);
         } else if (entryIds.has(item.id)) {
-          fail(manifestPath, `entries[${idx}] id "${item.id}" 重复`);
+          fail(manifestPath, `entries[${idx}] has duplicate id "${item.id}"`);
         } else {
           entryIds.add(item.id);
         }
         if (!item?.name || typeof item.name !== "string") {
-          fail(manifestPath, `entries[${idx}] 缺少 name`);
+          fail(manifestPath, `entries[${idx}] is missing name`);
         }
         if (item.exportName !== undefined && !/^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(item.exportName)) {
-          fail(manifestPath, `entries[${idx}] exportName "${item.exportName}" 不是合法 JS 导出名`);
+          fail(
+            manifestPath,
+            `entries[${idx}] exportName "${item.exportName}" is not a valid JS identifier`,
+          );
         }
         if (item.triggerMode !== undefined && !VALID_MODES.has(item.triggerMode)) {
-          fail(manifestPath, `entries[${idx}] triggerMode "${item.triggerMode}" 无效`);
+          fail(manifestPath, `entries[${idx}] has invalid triggerMode "${item.triggerMode}"`);
         }
         if (
           item.accountEnv !== undefined &&
           (typeof item.accountEnv !== "string" ||
             !/^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/.test(item.accountEnv.trim()))
         ) {
-          fail(manifestPath, `entries[${idx}] accountEnv "${String(item.accountEnv)}" 不是合法环境变量名`);
+          fail(
+            manifestPath,
+            `entries[${idx}] has invalid environment variable name in accountEnv: "${String(item.accountEnv)}"`,
+          );
         }
         if (item.allowedEnv !== undefined) {
           if (
@@ -179,12 +195,18 @@ for (const dir of dirs) {
               (n) => typeof n !== "string" || !/^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/.test(n.trim()),
             )
           ) {
-            fail(manifestPath, `entries[${idx}] allowedEnv 必须是合法环境变量名数组`);
+            fail(
+              manifestPath,
+              `entries[${idx}] allowedEnv must be an array of valid environment variable names`,
+            );
           }
         }
         if (item.platforms !== undefined) {
-          if (!Array.isArray(item.platforms) || item.platforms.some((p) => !VALID_PLATFORMS.has(p))) {
-            fail(manifestPath, `entries[${idx}] platforms 包含非法值`);
+          if (
+            !Array.isArray(item.platforms) ||
+            item.platforms.some((p) => !VALID_PLATFORMS.has(p))
+          ) {
+            fail(manifestPath, `entries[${idx}] platforms contains an unsupported value`);
           }
         }
       }
@@ -210,14 +232,14 @@ for (const dir of dirs) {
             if (!exportedNames.has(targetExport)) {
               fail(
                 manifestPath,
-                `entries[${idx}] 声明的导出 "${targetExport}" 未在 ${m.entry} 中导出`,
+                `entries[${idx}] declared export "${targetExport}" was not found in ${m.entry}`,
               );
             }
           }
         } catch (err) {
           fail(
             manifestPath,
-            `esbuild 解析入口导出失败: ${err instanceof Error ? err.message : String(err)}`,
+            `Failed to analyze entry exports with esbuild: ${err instanceof Error ? err.message : String(err)}`,
           );
         }
       }
@@ -226,11 +248,11 @@ for (const dir of dirs) {
 }
 
 if (errors.length > 0) {
-  console.error(`[validate] 校验失败（共 ${errors.length} 处问题）：`);
+  console.error(`[validate] Validation failed (${errors.length} issue(s)):`);
   for (const e of errors) {
     console.error(`  - ${e}`);
   }
   process.exit(1);
 }
 
-console.log(`[validate] 全部 ${checked} 个脚本 manifest.json 校验通过`);
+console.log(`[validate] All ${checked} script manifest.json file(s) passed validation`);

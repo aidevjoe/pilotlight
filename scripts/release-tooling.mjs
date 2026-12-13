@@ -35,13 +35,13 @@ const shouldPublish = flags.has("--publish");
 const skipChecks = flags.has("--skip-checks");
 
 function printUsage() {
-  console.log(`用法: npm run release:tooling -- <patch|minor|major|x.y.z> [选项]
+  console.log(`Usage: npm run release:tooling -- <patch|minor|major|x.y.z> [options]
 
-选项:
-  --push         校验通过后自动 commit、打 tooling-v<version> 标签并推送到 origin（触发 CI 发 npm）
-  --publish      校验通过后直接在本地执行 npm publish
-  --dry-run      仅预览目标版本号，不写入文件
-  --skip-checks  跳过 build / check:sync / lint / tooling check（仅调试用）
+Options:
+  --push         Commit, tag tooling-v<version>, and push to origin after checks pass (triggers npm CI)
+  --publish      Run npm publish locally after checks pass
+  --dry-run      Preview the target version without modifying any files
+  --skip-checks  Skip build / check:sync / lint / tooling check (for debugging only)
 `);
 }
 
@@ -65,7 +65,7 @@ function computeNextVersion(current, spec) {
   }
   const match = /^(\d+)\.(\d+)\.(\d+)/.exec(current);
   if (!match) {
-    throw new Error(`无法解析当前版本号: ${current}`);
+    throw new Error(`Failed to parse current version: ${current}`);
   }
   const major = Number(match[1]);
   const minor = Number(match[2]);
@@ -74,7 +74,7 @@ function computeNextVersion(current, spec) {
   if (spec === "minor") return `${major}.${minor + 1}.0`;
   if (spec === "major") return `${major + 1}.0.0`;
   throw new Error(
-    `无效的版本参数 "${spec}"，请使用 patch / minor / major 或完整语义化版本号 (如 0.2.6)`,
+    `Invalid version specifier "${spec}". Expected patch, minor, major, or a semver version (e.g. 0.2.6)`,
   );
 }
 
@@ -97,24 +97,26 @@ console.log(
 );
 
 if (dryRun) {
-  console.log("[release:tooling] --dry-run 模式，未修改任何文件。");
+  console.log("[release:tooling] --dry-run mode; no files modified.");
   process.exit(0);
 }
 
 if (shouldPush) {
   const status = runCapture("git", ["status", "--porcelain"]);
   if (status) {
-    console.error("[release:tooling] 使用 --push 要求工作区干净，请先提交或暂存当前改动。");
+    console.error(
+      "[release:tooling] --push requires a clean working tree. Commit or stash your changes first.",
+    );
     process.exit(1);
   }
   const branch = runCapture("git", ["rev-parse", "--abbrev-ref", "HEAD"]);
   if (branch !== "main") {
-    console.error(`[release:tooling] 使用 --push 必须在 main 分支（当前分支: ${branch}）。`);
+    console.error(`[release:tooling] --push must be run on the main branch (current: ${branch}).`);
     process.exit(1);
   }
   const existingTag = runCapture("git", ["tag", "-l", tag]);
   if (existingTag) {
-    console.error(`[release:tooling] 标签 ${tag} 已存在。`);
+    console.error(`[release:tooling] Tag ${tag} already exists.`);
     process.exit(1);
   }
 }
@@ -132,7 +134,7 @@ if (fs.existsSync(rootLockPath)) {
   }
 }
 
-console.log("[release:tooling] 已同步更新 tooling/package.json 与根 package-lock.json");
+console.log("[release:tooling] Updated tooling/package.json and root package-lock.json");
 
 // 3. Build (auto-syncs sdk-types), check:sync, lint, and tooling workspace checks
 if (!skipChecks) {
@@ -148,7 +150,7 @@ run("npm", ["pack", "--dry-run", "--workspace=@pilotlight-dev/script-toolchain"]
 // 5. Publish locally, push tag for CI, or print next steps
 if (shouldPublish) {
   run("npm", ["publish", "--workspace=@pilotlight-dev/script-toolchain", "--access", "public"]);
-  console.log(`\n[release:tooling] 已发布 @pilotlight-dev/script-toolchain@${nextVersion}`);
+  console.log(`\n[release:tooling] Published @pilotlight-dev/script-toolchain@${nextVersion}`);
 } else if (shouldPush) {
   run("git", ["add", "tooling/package.json", "package-lock.json", "tooling/sdk-types/index.d.ts"]);
   run("git", [
@@ -158,9 +160,11 @@ if (shouldPublish) {
   ]);
   run("git", ["tag", "-a", tag, "-m", `Release @pilotlight-dev/script-toolchain ${nextVersion}`]);
   run("git", ["push", "origin", "main", "--follow-tags"]);
-  console.log(`\n[release:tooling] 已推送 main 与 ${tag}，GitHub Actions 将自动发布到 npm。`);
+  console.log(
+    `\n[release:tooling] Pushed main and ${tag}; GitHub Actions will publish the package to npm.`,
+  );
 } else {
-  console.log("\n[release:tooling] 准备就绪！推送标签即可触发 GitHub Actions 自动发布 npm：");
+  console.log("\n[release:tooling] Ready! Push the tag to trigger GitHub Actions npm publishing:");
   console.log("  git add tooling/package.json package-lock.json tooling/sdk-types/index.d.ts");
   console.log(
     `  git commit -m "chore(tooling): release @pilotlight-dev/script-toolchain ${nextVersion}"`,

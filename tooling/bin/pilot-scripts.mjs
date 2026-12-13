@@ -11,11 +11,15 @@ const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 const [command, ...args] = process.argv.slice(2);
 
 function run(relativePath, commandArgs = args) {
-  const result = spawnSync(process.execPath, [path.join(packageRoot, relativePath), ...commandArgs], {
-    cwd: process.cwd(),
-    stdio: "inherit",
-    env: process.env,
-  });
+  const result = spawnSync(
+    process.execPath,
+    [path.join(packageRoot, relativePath), ...commandArgs],
+    {
+      cwd: process.cwd(),
+      stdio: "inherit",
+      env: process.env,
+    },
+  );
   if (result.error) {
     throw result.error;
   }
@@ -31,7 +35,7 @@ function installSkill() {
     const dest = path.join(target, entry.name);
     if (entry.isDirectory()) {
       fs.cpSync(src, dest, { recursive: true, force: true });
-      console.log(`[skill] 已安装 ${entry.name} -> ${path.relative(process.cwd(), dest)}`);
+      console.log(`[skill] Installed ${entry.name} -> ${path.relative(process.cwd(), dest)}`);
     }
   }
   return 0;
@@ -43,22 +47,24 @@ function doctor() {
   const dtsPath = path.join(packageRoot, "sdk-types", "index.d.ts");
   const pkgPath = path.join(cwd, "package.json");
   let status = 0;
-  console.log(`[doctor] 工作目录: ${cwd}`);
-  console.log(`[doctor] 工具链版本: ${JSON.parse(fs.readFileSync(path.join(packageRoot, "package.json"), "utf8")).version}`);
+  console.log(`[doctor] Working directory: ${cwd}`);
+  console.log(
+    `[doctor] Toolchain version: ${JSON.parse(fs.readFileSync(path.join(packageRoot, "package.json"), "utf8")).version}`,
+  );
   if (!fs.existsSync(scriptsDir)) {
-    console.error("[doctor] 缺少 scripts/ 目录");
+    console.error("[doctor] Missing scripts/ directory");
     status = 1;
   }
   if (!fs.existsSync(dtsPath)) {
-    console.error("[doctor] 工具链内缺少 sdk-types/index.d.ts（SDK 类型声明）");
+    console.error("[doctor] Missing sdk-types/index.d.ts (SDK type declarations) in toolchain");
     status = 1;
   }
   if (!fs.existsSync(pkgPath)) {
-    console.error("[doctor] 缺少 package.json");
+    console.error("[doctor] Missing package.json");
     status = 1;
   }
   if (status === 0) {
-    console.log("[doctor] 仓库结构正常");
+    console.log("[doctor] Repository structure OK");
   }
   return status;
 }
@@ -73,8 +79,10 @@ const commands = {
     return run("tools/build-market.mjs", args);
   },
   "dev:run": () => run("tools/run-local.mjs"),
-  "dev:inspect": () => run(".agents/skills/pilotlight-script-dev/scripts/pilot-dev.mjs", ["inspect", ...args]),
-  "dev:push": () => run(".agents/skills/pilotlight-script-dev/scripts/pilot-dev.mjs", ["push", ...args]),
+  "dev:inspect": () =>
+    run(".agents/skills/pilotlight-script-dev/scripts/pilot-dev.mjs", ["inspect", ...args]),
+  "dev:push": () =>
+    run(".agents/skills/pilotlight-script-dev/scripts/pilot-dev.mjs", ["push", ...args]),
   release: () => run("tools/release-script.mjs"),
   "sync-sdk": () => run("tools/sync-sdk-types.mjs"),
   "skill:install": installSkill,
@@ -82,20 +90,20 @@ const commands = {
 };
 
 if (!command || command === "--help" || command === "-h" || !commands[command]) {
-  console.log(`用法: pilot-scripts <command> [args]
+  console.log(`Usage: pilot-scripts <command> [args]
 
-命令:
-  init            新建脚本仓库（建目录 + 复制模板 + 安装依赖）
-  new             新建脚本 / 多入口套件
-  validate        校验所有 manifest.json
-  build           校验并打包 ZIP + 市场索引（支持 --flat、--base-url <url>）
-  dev:run         零真机本地模拟试跑（支持真机 Mock 与 --headless 无设备模式）
-  dev:inspect     真机读屏取样
-  dev:push        推送到真机或 --headless 无设备模式并运行
-  release         升级脚本版本号、校验打包并打标签（支持 --check、--push）
-  sync-sdk        从运行中的平台同步 SDK 类型声明
-  skill:install   把脚本开发 Skill 安装到当前仓库
-  doctor          检查仓库结构
+Commands:
+  init            Create a new script repository (directory + template + npm install)
+  new             Scaffold a new script or multi-entry suite
+  validate        Validate all script manifest.json files
+  build           Validate and bundle ZIP archives + marketplace index (--flat, --base-url <url>)
+  dev:run         Run a script locally without a physical device (mock device or --headless)
+  dev:inspect     Capture screenshot and UI/OCR nodes from a connected device
+  dev:push        Bundle, install, and run a script on a device or in --headless mode
+  release         Bump script version, validate, build, and tag (--check, --push)
+  sync-sdk        Sync SDK type declarations from a running Pilotlight server
+  skill:install   Install the script-dev Agent Skill into the current repository
+  doctor          Verify repository structure
 `);
   process.exit(
     command && command !== "--help" && command !== "-h" && !commands[command] ? 1 : 0,

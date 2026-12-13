@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# 构建 Pilotlight 助手（端侧 PP-OCRv6 tiny 官方导出模型 + 无线调试保活）APK，
-# 产物直接覆盖 assets/android-agent.apk。
+# Build the Pilotlight Android Helper APK (on-device PP-OCRv6 tiny + wireless ADB keepalive)
+# and overwrite assets/android-agent.apk.
 #
 #   ./services/android-agent/build-apk.sh
 #
-# 模型默认从 ModelScope 上 PaddlePaddle 官方仓直连下载并做 SHA-256 校验（国内免梯高速）。
+# Models are downloaded from PaddlePaddle's official ModelScope repository with SHA-256 verification.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
@@ -24,23 +24,23 @@ ensure_asset() {
     local actual_sha
     actual_sha="$(shasum -a 256 "$target" | awk '{print $1}')"
     if [[ "$actual_sha" == "$expected_sha" ]]; then
-      echo "· 模型资源已就绪: $target"
+      echo "· Model asset ready: $target"
       return 0
     fi
-    echo "· 校验不一致（检测到模型源变更），重新下载: $name"
+    echo "· Checksum mismatch (model source updated), re-downloading: $name"
     rm -f "$target"
   fi
-  echo "· 下载 PaddlePaddle 官方 PP-OCRv6 tiny 资源: $url"
+  echo "· Downloading official PaddlePaddle PP-OCRv6 tiny asset: $url"
   curl -fL --retry 3 --connect-timeout 15 -o "$target.tmp" "$url"
   local dl_sha
   dl_sha="$(shasum -a 256 "$target.tmp" | awk '{print $1}')"
   if [[ "$dl_sha" != "$expected_sha" ]]; then
     rm -f "$target.tmp"
-    echo "✗ SHA-256 校验失败: $name (got $dl_sha, expected $expected_sha)" >&2
+    echo "✗ SHA-256 verification failed: $name (got $dl_sha, expected $expected_sha)" >&2
     exit 1
   fi
   mv "$target.tmp" "$target"
-  echo "· 已校验通过: $target"
+  echo "· Verified: $target"
 }
 
 java_major() {
@@ -75,10 +75,10 @@ find_sdk() {
   return 1
 }
 
-# 清理旧版 PP-OCRv4 模型，避免被一并打进 APK 导致包体积膨胀
+# Remove legacy PP-OCRv4 models so they are not bundled into the APK
 rm -f "$MODEL_DIR"/ch_PP-OCRv4_*.onnx "$MODEL_DIR"/ppocr_keys_v1.txt
 
-# PaddlePaddle 官方导出 ONNX（ModelScope 官方同步仓）
+# Official PaddlePaddle ONNX exports (ModelScope mirror)
 ensure_asset "$DET_MODEL" \
   "$MS_HOST/models/PaddlePaddle/PP-OCRv6_tiny_det_onnx/resolve/master/inference.onnx" \
   "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8"
@@ -90,12 +90,12 @@ ensure_asset "$DICT_FILE" \
   "c5cbe34ef40c29c4df07ed012bf96569cb69a2d2a01a07027e9f13cb832bd9cd"
 
 JAVA_HOME="$(find_java_home)" || {
-  echo "✗ 找不到 JDK 17+（Android Gradle Plugin 要求）。装一个或在 Android Studio 里构建。" >&2
+  echo "✗ JDK 17+ not found (required by Android Gradle Plugin). Install JDK 17+ or build in Android Studio." >&2
   exit 1
 }
 export JAVA_HOME
 ANDROID_HOME="$(find_sdk)" || {
-  echo "✗ 找不到 Android SDK，请设置 ANDROID_HOME（或用 Android Studio 构建）。" >&2
+  echo "✗ Android SDK not found. Set ANDROID_HOME or build in Android Studio." >&2
   exit 1
 }
 export ANDROID_HOME
@@ -106,9 +106,9 @@ echo "· ANDROID_HOME=$ANDROID_HOME"
 ./gradlew assembleDebug --console=plain
 
 cp app/build/outputs/apk/debug/app-debug.apk ../../assets/android-agent.apk
-echo "· 已更新 assets/android-agent.apk"
+echo "· Updated assets/android-agent.apk"
 
-# 自动回写 assets/manifest.json 中的 size 与 sha256，省去手动复制
+# Automatically update size and sha256 in assets/manifest.json
 node -e '
 const fs = require("node:fs");
 const crypto = require("node:crypto");
@@ -122,7 +122,7 @@ if (item) {
   item.size = buf.length;
   item.sha256 = sha256;
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
-  console.log("· 已自动更新 assets/manifest.json (size=" + buf.length + ", sha256=" + sha256 + ")");
+  console.log("· Updated assets/manifest.json (size=" + buf.length + ", sha256=" + sha256 + ")");
 }
 '
-echo "· 完成：如要公开发布新 APK，请上传 assets/android-agent.apk 到 GitHub Release 资产"
+echo "· Done. To publish a new APK release, upload assets/android-agent.apk to GitHub Release assets."

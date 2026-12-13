@@ -20,7 +20,7 @@ const scriptArg = args.find(
 
 if (!scriptArg) {
   console.error(
-    "用法: npm run dev:run -- <scripts/目录> [--entry <exportName>] [--platform android|ios|headless] [--headless] [--dry-run] [--app <pkg>] [--texts '文本1,文本2'] [--env '{\"API_TOKEN\":\"demo\"}'] [--params '{\"dryRun\":true}']",
+    'Usage: npm run dev:run -- <scripts/dir> [--entry <exportName>] [--platform android|ios|headless] [--headless] [--dry-run] [--app <pkg>] [--texts \'Text 1,Text 2\'] [--env \'{"API_TOKEN":"demo"}\'] [--params \'{"dryRun":true}\']',
   );
   process.exit(1);
 }
@@ -28,7 +28,7 @@ if (!scriptArg) {
 const scriptDir = path.resolve(repoRoot, scriptArg);
 const manifestPath = path.join(scriptDir, "manifest.json");
 if (!fs.existsSync(manifestPath)) {
-  console.error(`未找到 manifest.json: ${manifestPath}`);
+  console.error(`manifest.json not found: ${manifestPath}`);
   process.exit(1);
 }
 
@@ -49,11 +49,11 @@ const isHeadlessOnlyManifest =
 const platformArg = readArg("--platform")?.trim();
 const headlessFlag = args.includes("--headless");
 if (platformArg && !["android", "ios", "headless"].includes(platformArg)) {
-  console.error(`不支持的 --platform 值: ${platformArg}（应为 android | ios | headless）`);
+  console.error(`Unsupported --platform value: ${platformArg} (expected android | ios | headless)`);
   process.exit(1);
 }
 if (headlessFlag && platformArg && platformArg !== "headless") {
-  console.error(`参数冲突：--headless 不能与 --platform ${platformArg} 同时使用`);
+  console.error(`Conflicting flags: --headless cannot be combined with --platform ${platformArg}`);
   process.exit(1);
 }
 
@@ -129,7 +129,7 @@ if (rawEnvArg) {
   }
 }
 
-const texts = (readArg("--texts") ?? "立即签到,跳过")
+const texts = (readArg("--texts") ?? "Check In,Skip")
   .split(",")
   .map((s) => s.trim())
   .filter(Boolean);
@@ -163,7 +163,10 @@ function createHeadlessUnsupportedProxy(namespace) {
   return wrap(namespace);
 }
 
-const tmpBundle = path.join(os.tmpdir(), `pilot-local-${Date.now()}-${Math.random().toString(16).slice(2)}.mjs`);
+const tmpBundle = path.join(
+  os.tmpdir(),
+  `pilot-local-${Date.now()}-${Math.random().toString(16).slice(2)}.mjs`,
+);
 
 try {
   await esbuild.build({
@@ -222,7 +225,7 @@ try {
   const target = mod[entryExport] ?? mod.default;
   const runFn = typeof target === "function" ? target : target?.run;
   if (typeof runFn !== "function") {
-    throw new Error(`未在 ${manifest.entry} 中找到可执行的导出 '${entryExport}'`);
+    throw new Error(`Executable export '${entryExport}' not found in ${manifest.entry}`);
   }
 
   const kvStore = new Map();
@@ -255,7 +258,8 @@ try {
       if (matcher.text instanceof RegExp && !matcher.text.test(node.text)) return false;
     }
     if (matcher.textContains && !node.text.includes(matcher.textContains)) return false;
-    if (matcher.clickable !== undefined && Boolean(node.clickable) !== matcher.clickable) return false;
+    if (matcher.clickable !== undefined && Boolean(node.clickable) !== matcher.clickable)
+      return false;
     return true;
   };
 
@@ -336,7 +340,8 @@ try {
   const mockHttpBase = createMockHttpClient();
   const mockCrypto = {
     md5: (data, encoding = "hex") => crypto.createHash("md5").update(toBuf(data)).digest(encoding),
-    sha1: (data, encoding = "hex") => crypto.createHash("sha1").update(toBuf(data)).digest(encoding),
+    sha1: (data, encoding = "hex") =>
+      crypto.createHash("sha1").update(toBuf(data)).digest(encoding),
     sha256: (data, encoding = "hex") =>
       crypto.createHash("sha256").update(toBuf(data)).digest(encoding),
     sha512: (data, encoding = "hex") =>
@@ -513,7 +518,8 @@ try {
     },
     async click(matcher) {
       const hit = buildSnapshot("auto").nodes.find((n) => matchNode(n, matcher)) ?? null;
-      if (hit) console.log(`[MOCK screen.click] "${hit.text}" @ (${hit.center.x}, ${hit.center.y})`);
+      if (hit)
+        console.log(`[MOCK screen.click] "${hit.text}" @ (${hit.center.x}, ${hit.center.y})`);
       return hit;
     },
     async waitFor(matcher) {
@@ -521,7 +527,10 @@ try {
     },
     async waitAndClick(matcher) {
       const hit = buildSnapshot("auto").nodes.find((n) => matchNode(n, matcher)) ?? null;
-      if (hit) console.log(`[MOCK screen.waitAndClick] "${hit.text}" @ (${hit.center.x}, ${hit.center.y})`);
+      if (hit)
+        console.log(
+          `[MOCK screen.waitAndClick] "${hit.text}" @ (${hit.center.x}, ${hit.center.y})`,
+        );
       return hit;
     },
     async waitGone() {
@@ -588,8 +597,10 @@ try {
       info: (msg, meta) => console.log(`[INFO]  ${msg}`, meta ?? ""),
       warn: (msg, meta) => console.log(`[WARN]  ${msg}`, meta ?? ""),
       error: (msg, meta) => console.log(`[ERROR] ${msg}`, meta ?? ""),
-      act: (action, reason, meta) => console.log(`[ACT]   · ${action}｜因为${reason}`, meta ?? ""),
-      decide: (decision, reason, meta) => console.log(`[DECIDE] · 判定 ${decision}｜因为${reason}`, meta ?? ""),
+      act: (action, reason, meta) =>
+        console.log(`[ACT]   · ${action} | reason: ${reason}`, meta ?? ""),
+      decide: (decision, reason, meta) =>
+        console.log(`[DECIDE] · ${decision} | reason: ${reason}`, meta ?? ""),
     },
     store: {
       async get(key) {
@@ -633,7 +644,9 @@ try {
         return list.filter((e) => e.status === "active").map((e) => ({ ...e }));
       },
       async markStatus(id, status, message) {
-        console.log(`[MOCK env.markStatus] id=${id} status=${status}${message ? ` (${message})` : ""}`);
+        console.log(
+          `[MOCK env.markStatus] id=${id} status=${status}${message ? ` (${message})` : ""}`,
+        );
         for (const list of envEntriesByName.values()) {
           const hit = list.find((e) => e.id === id);
           if (hit) hit.status = status;
@@ -657,10 +670,10 @@ try {
   };
 
   console.log(
-    `\n=== 本地模拟运行: ${manifest.id} (export=${entryExport}, platform=${platform}, targetKind=${targetKind}, targetId=${targetId}${dryRun ? ", dryRun=true" : ""}) ===`,
+    `\n=== Local mock run: ${manifest.id} (export=${entryExport}, platform=${platform}, targetKind=${targetKind}, targetId=${targetId}${dryRun ? ", dryRun=true" : ""}) ===`,
   );
   const result = await runFn(ctx);
-  console.log("\n=== 返回结果 ===");
+  console.log("\n=== Result ===");
   console.log(JSON.stringify(result, null, 2));
 } finally {
   fs.rmSync(tmpBundle, { force: true });

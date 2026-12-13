@@ -44,11 +44,11 @@ for (let i = 0; i < argv.length; i += 1) {
 }
 
 function printUsage() {
-  console.log(`用法:
-  pilot-scripts release <脚本目录或ID> <patch|minor|major|x.y.z> [--tag vX.Y.Z] [--push] [--dry-run]
+  console.log(`Usage:
+  pilot-scripts release <scriptDir|scriptId> <patch|minor|major|x.y.z> [--tag vX.Y.Z] [--push] [--dry-run]
   pilot-scripts release --check
 
-示例:
+Examples:
   npm run release -- scripts/daily-sign patch
   npm run release -- alice.daily-sign minor --push
   npm run release -- --check`);
@@ -94,7 +94,7 @@ function computeNextVersion(current, spec) {
   }
   const m = /^(\d+)\.(\d+)\.(\d+)/.exec(current);
   if (!m) {
-    throw new Error(`无法解析当前 manifest.json 版本号: ${current}`);
+    throw new Error(`Failed to parse current manifest.json version: ${current}`);
   }
   const major = Number(m[1]);
   const minor = Number(m[2]);
@@ -102,13 +102,15 @@ function computeNextVersion(current, spec) {
   if (spec === "patch") return `${major}.${minor}.${patch + 1}`;
   if (spec === "minor") return `${major}.${minor + 1}.0`;
   if (spec === "major") return `${major + 1}.0.0`;
-  throw new Error(`无效版本参数 "${spec}"，请使用 patch / minor / major 或语义化版本号 (如 1.0.1)`);
+  throw new Error(
+    `Invalid version specifier "${spec}". Expected patch, minor, major, or a semver version (e.g. 1.0.1)`,
+  );
 }
 
 function runCheck() {
   const lastTag = runGit(["describe", "--tags", "--abbrev=0", "--match", "v*"], true);
   if (!lastTag) {
-    console.log("[release:check] 尚未创建任何 v* 标签，跳过变更版本比对。");
+    console.log("[release:check] No v* tag found yet; skipping version bump check.");
     process.exit(0);
   }
   const diffFiles = runGit(["diff", "--name-only", `${lastTag}..HEAD`], true)
@@ -120,7 +122,7 @@ function runCheck() {
     if (m?.[1]) changedFolders.add(m[1]);
   }
   if (changedFolders.size === 0) {
-    console.log(`[release:check] 自 ${lastTag} 以来 scripts/ 无代码变动。`);
+    console.log(`[release:check] No changes under scripts/ since ${lastTag}.`);
     process.exit(0);
   }
   const warnings = [];
@@ -133,17 +135,17 @@ function runCheck() {
     if (!oldRaw) continue;
     const oldVersion = JSON.parse(oldRaw).version;
     if (oldVersion === currentVersion) {
-      warnings.push(`${relManifest} (代码已变动，但 version 仍停留在 ${currentVersion})`);
+      warnings.push(`${relManifest} (modified since ${lastTag}, but version is still ${currentVersion})`);
     }
   }
   if (warnings.length > 0) {
-    console.error(`[release:check] 发现以下脚本自 ${lastTag} 以来有改动但未升级 version：`);
+    console.error(`[release:check] The following scripts changed since ${lastTag} without a version bump:`);
     for (const w of warnings) {
       console.error(`  - ${w}`);
     }
     process.exit(1);
   }
-  console.log(`[release:check] 所有变动脚本均已升级版本号（对比基线 ${lastTag}）。`);
+  console.log(`[release:check] All modified scripts bumped their versions (compared to ${lastTag}).`);
   process.exit(0);
 }
 
@@ -162,7 +164,7 @@ const matched = allScripts.find(
 );
 
 if (!matched) {
-  console.error(`未找到脚本 "${targetSelector}"。可用脚本：`);
+  console.error(`Script "${targetSelector}" not found. Available scripts:`);
   for (const s of allScripts) {
     console.error(`  - ${s.relDir} (id=${s.manifest.id}, version=${s.manifest.version})`);
   }
@@ -172,16 +174,16 @@ if (!matched) {
 const currentVersion = String(matched.manifest.version ?? "0.0.0");
 const nextVersion = computeNextVersion(currentVersion, versionSpec);
 const tag =
-  typeof flags.get("tag") === "string"
-    ? String(flags.get("tag"))
-    : `v${nextVersion}`;
+  typeof flags.get("tag") === "string" ? String(flags.get("tag")) : `v${nextVersion}`;
 const dryRun = Boolean(flags.get("dry-run"));
 const shouldPush = Boolean(flags.get("push"));
 
-console.log(`[release] ${matched.manifest.id} (${matched.relDir}): ${currentVersion} -> ${nextVersion}`);
+console.log(
+  `[release] ${matched.manifest.id} (${matched.relDir}): ${currentVersion} -> ${nextVersion}`,
+);
 
 if (dryRun) {
-  console.log(`[release] --dry-run 模式，目标标签 ${tag}，未修改文件。`);
+  console.log(`[release] --dry-run mode (target tag: ${tag}); no files modified.`);
   process.exit(0);
 }
 
@@ -218,9 +220,9 @@ if (shouldPush) {
     cwd: repoRoot,
     stdio: "inherit",
   });
-  console.log(`\n[release] 已推送 ${tag}，GitHub Actions 将自动打包并发布 Release。`);
+  console.log(`\n[release] Pushed ${tag}; GitHub Actions will package and publish the Release.`);
 } else {
-  console.log("\n[release] 版本已更新并校验通过！推送标签即可触发 GitHub Release：");
+  console.log("\n[release] Version bumped and validated! Push the tag to trigger a GitHub Release:");
   console.log(`  git add ${relManifest}`);
   console.log(`  git commit -m "chore(release): ${matched.manifest.id}@${nextVersion}"`);
   console.log(`  git tag -a ${tag} -m "Release ${tag}"`);

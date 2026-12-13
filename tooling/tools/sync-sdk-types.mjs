@@ -24,28 +24,30 @@ if (urlArg) {
   const token = readArg("--token") ?? process.env.PILOT_TOKEN ?? process.env.PILOT_API_TOKEN;
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
   const endpoint = `${baseUrl}/api/scripts/sdk.d.ts`;
-  console.log(`正在从 ${endpoint} 同步最新 @pilot/script-sdk 类型声明...`);
+  console.log(`Syncing latest @pilot/script-sdk type declarations from ${endpoint}...`);
   const res = await fetch(endpoint, { headers });
   if (!res.ok) {
-    console.error(`同步失败 (HTTP ${res.status}): ${await res.text()}`);
+    console.error(`Sync failed (HTTP ${res.status}): ${await res.text()}`);
     process.exit(1);
   }
   dts = await res.text();
 } else {
   if (!fs.existsSync(localBuiltPath)) {
     console.error(
-      `未找到本地平台产物 ${path.relative(repoRoot, localBuiltPath)}（先在仓库根运行 npm run build）`,
+      `Local build artifact not found at ${path.relative(repoRoot, localBuiltPath)} (run \`npm run build\` from the repository root first)`,
     );
     process.exit(1);
   }
-  console.log(`正在从本地平台产物 ${path.relative(repoRoot, localBuiltPath)} 生成类型声明...`);
+  console.log(
+    `Generating type declarations from local build artifact ${path.relative(repoRoot, localBuiltPath)}...`,
+  );
   const mod = await import(pathToFileURL(localBuiltPath).href);
   dts = String(mod.getSdkDts());
 }
 
 const match = /declare module "@pilot\/script-sdk" \{([\s\S]*?)\n\}\s*$/.exec(dts);
 if (!match) {
-  console.error("类型声明不是有效的 @pilot/script-sdk 格式，已中止覆盖。");
+  console.error("Invalid @pilot/script-sdk declaration format; aborting overwrite.");
   process.exit(1);
 }
 
@@ -55,15 +57,17 @@ const body = match[1]
   .join("\n")
   .trim();
 if (!body.includes("export function defineScript")) {
-  console.error("类型声明缺少 defineScript 声明，已中止覆盖。");
+  console.error("Type declarations are missing defineScript; aborting overwrite.");
   process.exit(1);
 }
 
 const nextContent = `${body}\n`;
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
 if (fs.existsSync(outPath) && fs.readFileSync(outPath, "utf8") === nextContent) {
-  console.log(`类型声明已是最新 -> ${path.relative(repoRoot, outPath)} (${body.length} bytes)`);
+  console.log(
+    `Type declarations are already up to date -> ${path.relative(repoRoot, outPath)} (${body.length} bytes)`,
+  );
 } else {
   fs.writeFileSync(outPath, nextContent, "utf8");
-  console.log(`同步完成 -> ${path.relative(repoRoot, outPath)} (${body.length} bytes)`);
+  console.log(`Sync complete -> ${path.relative(repoRoot, outPath)} (${body.length} bytes)`);
 }

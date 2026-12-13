@@ -107,30 +107,32 @@ function parseCli(argv) {
 }
 
 function printHelp() {
-  console.log(`Pilotlight 真机脚本调试工具 (pilot-dev.mjs)
+  console.log(`Pilotlight live script debugging CLI (pilot-dev.mjs)
 
-环境变量:
-  PILOT_URL    控制面地址（默认 http://127.0.0.1:8765，可用 --url 覆盖）
-  PILOT_TOKEN  Bearer API 令牌（可用 --token 覆盖）
+Environment variables:
+  PILOT_URL    Control plane base URL (default: http://127.0.0.1:8765, override with --url)
+  PILOT_TOKEN  Bearer API token (override with --token)
 
-子命令:
+Commands:
   devices
-      列出已登记设备及租约空闲状态。
+      List registered devices and lease status.
 
   health <deviceId>
-      检查指定设备 ADB/Swipt 与端侧 OCR 连通性。
+      Check ADB/Swipt and on-device OCR connectivity for a device.
 
   inspect <deviceId> [--source auto|tree|ocr|full] [--out <file>] [--no-screenshot]
-      抓取真机画面及与 ctx.screen.read() 同源的控件/OCR 节点。
+      Capture a live screenshot and UI/OCR nodes matching ctx.screen.read().
 
   push <scriptDir> (--device <deviceId> | --headless) [--entry <entryId>] [--params '<json>'] [--dry-run] [--no-wait] [--force] [--timeout 120]
-      编译打包单个脚本为 ZIP，热覆盖安装到 Pilotlight 并立即运行（支持真机 --device 或无设备 --headless，纯 headless 脚本可省略）；默认等待运行结束并输出决策日志。
+      Bundle a script into a ZIP, hot-install it onto Pilotlight, and run it immediately
+      (supports --device or --headless; omit target for headless-only scripts).
+      Waits for completion by default and prints decision logs.
 
   logs <runId> [--evidence] [--limit 200]
-      查看指定运行的决策日志（--evidence 包含控件/OCR 现场证据）。
+      View decision logs for a run (--evidence includes UI/OCR machine snapshots).
 
   stop <runId>
-      中止正在运行的任务。`);
+      Stop a running task.`);
 }
 
 async function apiFetch(baseUrl, token, reqPath, init = {}) {
@@ -150,7 +152,9 @@ async function apiFetch(baseUrl, token, reqPath, init = {}) {
     json = undefined;
   }
   if (!res.ok) {
-    const err = new Error(json?.message || json?.error || `HTTP ${res.status}: ${text.slice(0, 200)}`);
+    const err = new Error(
+      json?.message || json?.error || `HTTP ${res.status}: ${text.slice(0, 200)}`,
+    );
     err.status = res.status;
     err.payload = json;
     throw err;
@@ -162,14 +166,16 @@ async function cmdDevices(baseUrl, token) {
   const { json } = await apiFetch(baseUrl, token, "/api/devices");
   const items = json?.items ?? [];
   if (items.length === 0) {
-    console.log("当前没有已登记设备。请先在控制台「设备与投屏」扫描或添加设备。");
+    console.log(
+      "No registered devices found. Scan or add a device in the console under Devices & Cast.",
+    );
     return;
   }
-  console.log(`共 ${items.length} 台已登记设备（${baseUrl}）：`);
+  console.log(`Found ${items.length} registered device(s) (${baseUrl}):`);
   for (const dev of items) {
     const leaseText = dev.lease
-      ? `占用中 (${dev.lease.ownerLabel}, run=${dev.lease.runId})`
-      : "空闲 (idle)";
+      ? `busy (${dev.lease.ownerLabel}, run=${dev.lease.runId})`
+      : "idle";
     console.log(
       `  - ${dev.deviceId}  [${dev.platform}]  name=${dev.name}  addr=${dev.transportAddr}  enabled=${dev.enabled}  lease=${leaseText}`,
     );
@@ -178,24 +184,33 @@ async function cmdDevices(baseUrl, token) {
 
 async function cmdHealth(baseUrl, token, deviceId) {
   if (!deviceId) {
-    throw new Error("缺少 <deviceId>");
+    throw new Error("Missing <deviceId>");
   }
-  const { json } = await apiFetch(baseUrl, token, `/api/devices/${encodeURIComponent(deviceId)}/health`);
+  const { json } = await apiFetch(
+    baseUrl,
+    token,
+    `/api/devices/${encodeURIComponent(deviceId)}/health`,
+  );
   console.log(JSON.stringify(json, null, 2));
 }
 
 async function cmdInspect(baseUrl, token, deviceId, flags) {
   if (!deviceId) {
-    throw new Error("缺少 <deviceId>");
+    throw new Error("Missing <deviceId>");
   }
   const source = typeof flags.get("source") === "string" ? flags.get("source") : "auto";
   const noScreenshot = Boolean(flags.get("no-screenshot"));
   const outFlag = typeof flags.get("out") === "string" ? flags.get("out") : undefined;
 
-  const res = await apiFetch(baseUrl, token, `/api/devices/${encodeURIComponent(deviceId)}/inspect`, {
-    method: "POST",
-    body: JSON.stringify({ source, includeScreenshot: !noScreenshot }),
-  });
+  const res = await apiFetch(
+    baseUrl,
+    token,
+    `/api/devices/${encodeURIComponent(deviceId)}/inspect`,
+    {
+      method: "POST",
+      body: JSON.stringify({ source, includeScreenshot: !noScreenshot }),
+    },
+  );
   const data = res.json;
 
   let savedShotPath;
@@ -209,15 +224,15 @@ async function cmdInspect(baseUrl, token, deviceId, flags) {
     fs.writeFileSync(savedShotPath, Buffer.from(data.screenshotBase64, "base64"));
   }
 
-  console.log(`设备: ${data.deviceId} (${data.platform ?? "android"})`);
+  console.log(`Device: ${data.deviceId} (${data.platform ?? "android"})`);
   console.log(
-    `前台应用: ${data.packageName || "(未知)"}  |  分辨率: ${data.width}x${data.height}  |  读屏来源: ${data.requestedSource} -> ${data.source} (${data.backend}, ${data.latencyMs}ms)`,
+    `Foreground app: ${data.packageName || "(unknown)"}  |  Resolution: ${data.width}x${data.height}  |  Source: ${data.requestedSource} -> ${data.source} (${data.backend}, ${data.latencyMs}ms)`,
   );
   if (savedShotPath) {
-    console.log(`截图已保存: ${savedShotPath}`);
+    console.log(`Screenshot saved: ${savedShotPath}`);
   }
   const nodes = data.nodes ?? [];
-  console.log(`识别节点 (${nodes.length}):`);
+  console.log(`Detected nodes (${nodes.length}):`);
   for (const [idx, n] of nodes.slice(0, 60).entries()) {
     const attrs = [
       n.source,
@@ -230,28 +245,28 @@ async function cmdInspect(baseUrl, token, deviceId, flags) {
     console.log(`  [${idx}] "${n.text}" @ (${n.center?.x ?? 0}, ${n.center?.y ?? 0}) [${attrs}]`);
   }
   if (nodes.length > 60) {
-    console.log(`  ... 其余 ${nodes.length - 60} 条已省略`);
+    console.log(`  ... ${nodes.length - 60} more node(s) omitted`);
   }
 }
 
 async function cmdPush(baseUrl, token, scriptDirArg, flags) {
   if (!scriptDirArg) {
-    throw new Error("缺少 <scriptDir>");
+    throw new Error("Missing <scriptDir>");
   }
   const deviceId = typeof flags.get("device") === "string" ? flags.get("device").trim() : "";
   const headlessFlag = Boolean(flags.get("headless"));
   if (headlessFlag && deviceId) {
-    throw new Error("参数冲突：--headless 与 --device 不能同时指定");
+    throw new Error("Conflicting flags: --headless and --device cannot be used together");
   }
   const scriptDir = path.resolve(process.cwd(), scriptDirArg);
   const manifestPath = path.join(scriptDir, "manifest.json");
   if (!fs.existsSync(manifestPath)) {
-    throw new Error(`未找到 manifest.json: ${manifestPath}`);
+    throw new Error(`manifest.json not found: ${manifestPath}`);
   }
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   const entryFile = path.resolve(scriptDir, manifest.entry || "index.ts");
   if (!fs.existsSync(entryFile)) {
-    throw new Error(`入口文件不存在: ${entryFile}`);
+    throw new Error(`Entry file not found: ${entryFile}`);
   }
 
   const entryId = typeof flags.get("entry") === "string" ? flags.get("entry").trim() : undefined;
@@ -267,7 +282,9 @@ async function cmdPush(baseUrl, token, scriptDirArg, flags) {
   const isHeadless = headlessFlag || (!deviceId && isHeadlessOnly);
 
   if (!isHeadless && !deviceId) {
-    throw new Error("请通过 --device <deviceId> 指定目标真机设备，或对无设备脚本使用 --headless");
+    throw new Error(
+      "Specify a target device with --device <deviceId>, or pass --headless for headless scripts",
+    );
   }
   if (
     isHeadless &&
@@ -276,20 +293,20 @@ async function cmdPush(baseUrl, token, scriptDirArg, flags) {
     !effectivePlatforms.includes("headless")
   ) {
     throw new Error(
-      `当前脚本声明的 platforms (${effectivePlatforms.join(", ")}) 不支持 headless 无设备模式`,
+      `Script platforms (${effectivePlatforms.join(", ")}) do not support headless mode`,
     );
   }
 
   if (!isHeadless) {
-    // 检查目标设备是否可用且未被其他任务占用
+    // Check whether the target device is registered and not leased by another run
     const devList = await apiFetch(baseUrl, token, "/api/devices");
     const targetDev = (devList.json?.items ?? []).find((d) => d.deviceId === deviceId);
     if (!targetDev) {
-      throw new Error(`服务端未登记设备: ${deviceId}`);
+      throw new Error(`Device not registered on server: ${deviceId}`);
     }
     if (targetDev.lease && !flags.get("force")) {
       throw new Error(
-        `设备 ${deviceId} 正被 ${targetDev.lease.ownerLabel} (run=${targetDev.lease.runId}) 占用。请等待其结束，或加 --force 强制提交。`,
+        `Device ${deviceId} is currently leased by ${targetDev.lease.ownerLabel} (run=${targetDev.lease.runId}). Wait for it to finish or pass --force to override.`,
       );
     }
   }
@@ -307,7 +324,7 @@ async function cmdPush(baseUrl, token, scriptDirArg, flags) {
   });
   const code = built.outputFiles?.[0]?.text;
   if (!code) {
-    throw new Error(`esbuild 编译未产生输出: ${entryFile}`);
+    throw new Error(`esbuild produced no output for: ${entryFile}`);
   }
 
   const pkgManifest = { ...manifest, entry: "index.mjs" };
@@ -339,26 +356,31 @@ async function cmdPush(baseUrl, token, scriptDirArg, flags) {
   });
   const upgraded = installRes.json?.upgraded;
   console.log(
-    `[push] ${upgraded ? "覆盖升级" : "新安装"} ${manifest.id}@${manifest.version} -> ${baseUrl} (ZIP=${(zipBuf.byteLength / 1024).toFixed(1)} KiB)`,
+    `[push] ${upgraded ? "Upgraded" : "Installed"} ${manifest.id}@${manifest.version} -> ${baseUrl} (ZIP=${(zipBuf.byteLength / 1024).toFixed(1)} KiB)`,
   );
 
   const rawParams = typeof flags.get("params") === "string" ? flags.get("params") : "{}";
   const parsedParams = JSON.parse(rawParams);
   const dryRun = Boolean(flags.get("dry-run")) || parsedParams.dryRun === true;
 
-  const runRes = await apiFetch(baseUrl, token, `/api/scripts/${encodeURIComponent(manifest.id)}/run`, {
-    method: "POST",
-    body: JSON.stringify({
-      targetKind: isHeadless ? "headless" : "device",
-      targetId: isHeadless ? "headless:default" : deviceId,
-      entryId,
-      dryRun,
-      params: parsedParams,
-    }),
-  });
+  const runRes = await apiFetch(
+    baseUrl,
+    token,
+    `/api/scripts/${encodeURIComponent(manifest.id)}/run`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        targetKind: isHeadless ? "headless" : "device",
+        targetId: isHeadless ? "headless:default" : deviceId,
+        entryId,
+        dryRun,
+        params: parsedParams,
+      }),
+    },
+  );
   const runId = runRes.json?.item?.runId;
   console.log(
-    `[run]  已下发${isHeadless ? "无设备" : ""}执行: runId=${runId} ${isHeadless ? "target=headless:default" : `device=${deviceId}`}${entryId ? ` entry=${entryId}` : ""}${dryRun ? " [dry-run]" : ""}`,
+    `[run]  Dispatched${isHeadless ? " headless" : ""} run: runId=${runId} ${isHeadless ? "target=headless:default" : `device=${deviceId}`}${entryId ? ` entry=${entryId}` : ""}${dryRun ? " [dry-run]" : ""}`,
   );
 
   if (flags.get("no-wait") || !runId) {
@@ -382,10 +404,10 @@ async function cmdPush(baseUrl, token, scriptDirArg, flags) {
     token,
     `/api/logs/tail?runId=${encodeURIComponent(runId)}&evidence=1&limit=200`,
   );
-  console.log("\n=== 决策日志与证据 ===");
+  console.log("\n=== Decision Logs & Evidence ===");
   console.log(logs.text.trimEnd());
   if (finalRun) {
-    console.log("\n=== 执行结果 ===");
+    console.log("\n=== Execution Result ===");
     console.log(
       JSON.stringify(
         {
@@ -401,13 +423,15 @@ async function cmdPush(baseUrl, token, scriptDirArg, flags) {
       process.exitCode = 1;
     }
   } else {
-    console.warn(`[warn] 等待 ${timeoutSec}s 后任务仍未结束，可用 logs ${runId} 继续查看或 stop ${runId} 中止。`);
+    console.warn(
+      `[warn] Run did not finish within ${timeoutSec}s. Inspect with \`logs ${runId}\` or abort with \`stop ${runId}\`.`,
+    );
   }
 }
 
 async function cmdLogs(baseUrl, token, runId, flags) {
   if (!runId) {
-    throw new Error("缺少 <runId>");
+    throw new Error("Missing <runId>");
   }
   const limit = Number(flags.get("limit") ?? 200) || 200;
   const evidence = flags.get("evidence") ? "&evidence=1" : "";
@@ -421,11 +445,11 @@ async function cmdLogs(baseUrl, token, runId, flags) {
 
 async function cmdStop(baseUrl, token, runId) {
   if (!runId) {
-    throw new Error("缺少 <runId>");
+    throw new Error("Missing <runId>");
   }
   const { json } = await apiFetch(baseUrl, token, `/api/runs/${encodeURIComponent(runId)}/stop`, {
     method: "POST",
-    body: JSON.stringify({ reason: "pilot-dev CLI 请求停止" }),
+    body: JSON.stringify({ reason: "Stopped by pilot-dev CLI" }),
   });
   console.log(JSON.stringify(json, null, 2));
 }
@@ -444,7 +468,10 @@ function loadLocalEnv(cwd = process.cwd()) {
       const key = cleaned.slice(0, eqIdx).trim();
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
       let val = cleaned.slice(eqIdx + 1).trim();
-      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      if (
+        (val.startsWith('"') && val.endsWith('"')) ||
+        (val.startsWith("'") && val.endsWith("'"))
+      ) {
         val = val.slice(1, -1);
       }
       if (!val) continue;
@@ -465,7 +492,9 @@ if (!cmd || cmd === "help" || flags.get("help")) {
   process.exit(0);
 }
 
-const baseUrl = String(flags.get("url") || process.env.PILOT_URL || "http://127.0.0.1:8765").replace(/\/+$/, "");
+const baseUrl = String(
+  flags.get("url") || process.env.PILOT_URL || "http://127.0.0.1:8765",
+).replace(/\/+$/, "");
 const token =
   typeof flags.get("token") === "string"
     ? flags.get("token")
@@ -492,11 +521,11 @@ try {
       await cmdStop(baseUrl, token, positional[1]);
       break;
     default:
-      console.error(`未知子命令: ${cmd}`);
+      console.error(`Unknown subcommand: ${cmd}`);
       printHelp();
       process.exit(1);
   }
 } catch (err) {
-  console.error(`错误: ${err instanceof Error ? err.message : String(err)}`);
+  console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
   process.exit(1);
 }

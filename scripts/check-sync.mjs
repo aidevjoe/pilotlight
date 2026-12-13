@@ -15,31 +15,33 @@ const INTERNAL_ENV_VARS = new Set(["PILOT_HUMAN_LIKE", "PILOT_READ_TIMEOUT", "PI
 const FORBIDDEN_DOC_PATTERNS = [
   {
     pattern: /@pilot\/script-toolchain\b/,
-    message: "残留旧工具链包名 @pilot/script-toolchain（应使用 @pilotlight-dev/script-toolchain）",
+    message:
+      "Legacy package name @pilot/script-toolchain found (use @pilotlight-dev/script-toolchain)",
   },
   {
     pattern: /`store\.rw`/,
-    message: "权限名写错为 store.rw（正确权限名为 kv.rw）",
+    message: "Invalid permission name store.rw (the correct permission name is kv.rw)",
   },
   {
     pattern: /\btapCenter\s*\(/,
-    message: "示例调用了不存在的 SDK 方法 tapCenter()（应使用 ctx.device.click）",
+    message: "Example calls nonexistent SDK method tapCenter() (use ctx.device.click instead)",
   },
   {
     pattern: /至少\s*6\s*位|at least\s*6\s*char/i,
-    message: "密码长度仍写为 6 位（实际最小长度为 8 位）",
+    message: "Password minimum length is still documented as 6 characters (actual minimum is 8)",
   },
   {
     pattern: /README\.en\.md\b/,
-    message: "残留旧文件名 README.en.md（英文默认页已统一为 README.md，中文页为 README.zh-CN.md）",
+    message:
+      "Legacy filename README.en.md found (English default is README.md, Chinese is README.zh-CN.md)",
   },
   {
     pattern: /\b192\.168\.1\.(?!100\b)\d{1,3}\b/,
-    message: "文档占位 IP 应统一使用 192.168.1.100（见 AGENTS.md）",
+    message: "Documentation placeholder IP must consistently use 192.168.1.100 (see AGENTS.md)",
   },
   {
     pattern: /```[^\n]*\n[\s\S]*?\[https?:\/\/[^\]]+\]\(https?:\/\/[^)]+\)[\s\S]*?```/,
-    message: "代码块内包含未解析的 Markdown 链接语法（请改为纯文本 URL）",
+    message: "Code block contains unparsed Markdown link syntax (use plain URLs instead)",
   },
 ];
 
@@ -91,7 +93,7 @@ function parseContextProps(typesSrc) {
 }
 
 /**
- * 使用 TypeScript AST 精确提取接口的顶层属性与方法名（零脆弱正则）。
+ * Extract top-level property and method names from an interface via TypeScript AST.
  */
 function parseInterfaceMembers(typesSrc, interfaceName) {
   const sf = ts.createSourceFile("types.ts", typesSrc, ts.ScriptTarget.ESNext, true);
@@ -113,21 +115,21 @@ function parseInterfaceMembers(typesSrc, interfaceName) {
   return [...new Set(members)];
 }
 
-// 内部/可选辅助元信息字段，无需强制全部写入 Manifest 简明文档表
+// Optional metadata fields that do not need to appear in the concise Manifest doc table
 const OPTIONAL_MANIFEST_DOC_FIELDS = new Set(["authorUrl", "repository", "icon"]);
-// 仅在 manifest.json / ZIP 安装流转、不在单文件编辑器 SaveEditableScriptInput 顶层直接传的字段
+// Fields only handled via manifest.json / ZIP install, not passed directly to SaveEditableScriptInput
 const SAVE_INPUT_SKIP_MANIFEST_FIELDS = new Set(["id", "entries"]);
 
 function checkManifestFieldSync(typesSrc, dtsSrc, issues) {
   const manifestFields = parseInterfaceMembers(typesSrc, "ScriptManifest");
   if (manifestFields.length === 0) {
-    issues.push("未能从 packages/script-sdk/src/types.ts 解析 ScriptManifest 字段列表");
+    issues.push("Failed to parse ScriptManifest fields from packages/script-sdk/src/types.ts");
     return manifestFields;
   }
 
   for (const field of manifestFields) {
     if (!dtsSrc.includes(field)) {
-      issues.push(`packages/script-sdk/src/dts.ts 缺少 ScriptManifest 字段 "${field}"`);
+      issues.push(`packages/script-sdk/src/dts.ts is missing ScriptManifest field "${field}"`);
     }
   }
 
@@ -138,7 +140,7 @@ function checkManifestFieldSync(typesSrc, dtsSrc, issues) {
       if (SAVE_INPUT_SKIP_MANIFEST_FIELDS.has(field)) continue;
       if (!svcSrc.includes(field)) {
         issues.push(
-          `apps/server/src/scripts/script-service.ts (saveEditableScript) 缺少 ScriptManifest 字段 "${field}"`,
+          `apps/server/src/scripts/script-service.ts (saveEditableScript) is missing ScriptManifest field "${field}"`,
         );
       }
     }
@@ -159,7 +161,9 @@ function checkManifestFieldSync(typesSrc, dtsSrc, issues) {
       for (const field of manifestFields) {
         if (OPTIONAL_MANIFEST_DOC_FIELDS.has(field)) continue;
         if (!content.includes(field)) {
-          issues.push(`${path.relative(pilotRoot, file)} 缺少 ScriptManifest 字段说明 "${field}"`);
+          issues.push(
+            `${path.relative(pilotRoot, file)} is missing ScriptManifest field documentation for "${field}"`,
+          );
         }
       }
     }
@@ -224,14 +228,14 @@ function checkSdkSubApiSync(typesSrc, dtsSrc, webDocsSrc, issues) {
   for (const { iface, label } of TRACKED_SDK_SUB_INTERFACES) {
     const members = parseInterfaceMembers(typesSrc, iface);
     if (members.length === 0) {
-      issues.push(`未能从 packages/script-sdk/src/types.ts 解析 ${iface} 成员列表`);
+      issues.push(`Failed to parse ${iface} members from packages/script-sdk/src/types.ts`);
       continue;
     }
     totalMembers += members.length;
     for (const member of members) {
       for (const target of targets) {
         if (!target.content.includes(member)) {
-          issues.push(`${target.rel} 缺少 ${label}.${member}（来自 ${iface}）`);
+          issues.push(`${target.rel} is missing ${label}.${member} (from ${iface})`);
         }
       }
     }
@@ -303,7 +307,7 @@ function checkEnglishDocLinks(issues) {
     const content = readText(file);
     if (countCjkChars(content) >= 30) {
       issues.push(
-        `${path.relative(pilotRoot, file)} 应为英文主文档，但检测到大量中文字符（${countCjkChars(content)} 字）`,
+        `${path.relative(pilotRoot, file)} should be an English primary doc, but contains ${countCjkChars(content)} CJK characters`,
       );
       continue;
     }
@@ -317,7 +321,7 @@ function checkEnglishDocLinks(issues) {
 
       const resolved = path.resolve(path.dirname(file), cleanHref);
       if (!fs.existsSync(resolved)) {
-        issues.push(`${path.relative(pilotRoot, file)} 包含无效相对链接: ${rawHref}`);
+        issues.push(`${path.relative(pilotRoot, file)} has a broken relative link: ${rawHref}`);
         continue;
       }
 
@@ -327,7 +331,7 @@ function checkEnglishDocLinks(issues) {
       const targetText = readText(resolved);
       if (countCjkChars(targetText) >= 30) {
         issues.push(
-          `英文文档 ${path.relative(pilotRoot, file)} 链接到了中文文档 ${path.relative(pilotRoot, resolved)}（请改用英文目标文档或显式标注语言切换）`,
+          `English doc ${path.relative(pilotRoot, file)} links to Chinese doc ${path.relative(pilotRoot, resolved)} (use the English target or mark it explicitly as a language switcher)`,
         );
       }
     }
@@ -340,7 +344,7 @@ function checkChineseDocParityAndLinks(issues) {
     const relEn = path.relative(pilotRoot, enPath);
     const relZh = path.relative(pilotRoot, zhPath);
     if (!fs.existsSync(zhPath)) {
-      issues.push(`英文文档 ${relEn} 缺少对应的中文文档 ${relZh}`);
+      issues.push(`English doc ${relEn} is missing its Chinese counterpart ${relZh}`);
       continue;
     }
 
@@ -350,13 +354,15 @@ function checkChineseDocParityAndLinks(issues) {
     const zhBase = path.basename(zhPath);
 
     if (!enContent.includes(zhBase)) {
-      issues.push(`英文文档 ${relEn} 缺少指向中文版 ${zhBase} 的语言切换链接`);
+      issues.push(`English doc ${relEn} is missing a language switcher link to ${zhBase}`);
     }
     if (!zhContent.includes(enBase)) {
-      issues.push(`中文文档 ${relZh} 缺少指向英文版 ${enBase} 的语言切换链接`);
+      issues.push(`Chinese doc ${relZh} is missing a language switcher link to ${enBase}`);
     }
     if (countCjkChars(zhContent) < 30) {
-      issues.push(`中文文档 ${relZh} 中文字符过少（${countCjkChars(zhContent)} 字），疑似未翻译`);
+      issues.push(
+        `Chinese doc ${relZh} has too few CJK characters (${countCjkChars(zhContent)}); it may be untranslated`,
+      );
     }
 
     for (const match of zhContent.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)) {
@@ -368,7 +374,7 @@ function checkChineseDocParityAndLinks(issues) {
 
       const resolved = path.resolve(path.dirname(zhPath), cleanHref);
       if (!fs.existsSync(resolved)) {
-        issues.push(`${relZh} 包含无效相对链接: ${rawHref}`);
+        issues.push(`${relZh} has a broken relative link: ${rawHref}`);
         continue;
       }
 
@@ -378,7 +384,7 @@ function checkChineseDocParityAndLinks(issues) {
       const siblingZh = toZhDocPath(resolved);
       if (fs.existsSync(siblingZh)) {
         issues.push(
-          `中文文档 ${relZh} 链接到了英文文档 ${path.relative(pilotRoot, resolved)}（存在对应中文版 ${path.relative(pilotRoot, siblingZh)}，请改为中文链接）`,
+          `Chinese doc ${relZh} links to English doc ${path.relative(pilotRoot, resolved)} (Chinese counterpart ${path.relative(pilotRoot, siblingZh)} exists; update the link to it)`,
         );
       }
     }
@@ -424,7 +430,7 @@ function checkEnvVarSync(issues) {
         if (INTERNAL_ENV_VARS.has(envName)) continue;
         if (!deploymentDoc.includes(envName)) {
           issues.push(
-            `${rel} 缺少环境变量说明 ${envName}（如属内部调优变量请加入 scripts/check-sync.mjs 的 INTERNAL_ENV_VARS）`,
+            `${rel} is missing documentation for env var ${envName} (if internal-only, add it to INTERNAL_ENV_VARS in scripts/check-sync.mjs)`,
           );
         }
       }
@@ -451,7 +457,7 @@ function checkEnvVarSync(issues) {
       for (const envName of [...toolingEnvVars].sort()) {
         if (INTERNAL_ENV_VARS.has(envName)) continue;
         if (!docContent.includes(envName)) {
-          issues.push(`tooling/${rel} 缺少工具链环境变量说明 ${envName}`);
+          issues.push(`tooling/${rel} is missing documentation for toolchain env var ${envName}`);
         }
       }
     }
@@ -469,7 +475,9 @@ function checkNodeVersionSync(issues) {
   if (fs.existsSync(nvmrcPath)) {
     const nvmrc = readText(nvmrcPath).trim();
     if (!nvmrc.startsWith(major)) {
-      issues.push(`.nvmrc (${nvmrc}) 与 package.json engines.node (${engineSpec}) 主版本不一致`);
+      issues.push(
+        `.nvmrc (${nvmrc}) major version does not match package.json engines.node (${engineSpec})`,
+      );
     }
   }
 
@@ -483,7 +491,7 @@ function checkNodeVersionSync(issues) {
     if (!fs.existsSync(full)) continue;
     const content = readText(full);
     if (!content.includes(`>= ${major}`) && !content.includes(`%3E%3D${major}`)) {
-      issues.push(`${rel} 未反映当前 Node.js 最低版本要求 (>= ${major})`);
+      issues.push(`${rel} does not reflect the current minimum Node.js requirement (>= ${major})`);
     }
   }
 }
@@ -522,7 +530,7 @@ function checkMarkdownTsExamples(issues) {
       const fullPath = path.join(tmpDir, safeName);
       fs.writeFileSync(fullPath, item.code, "utf8");
       entryFiles.push(fullPath);
-      fileLabelMap.set(fullPath, `${item.rel} (TS 代码块 #${item.idx})`);
+      fileLabelMap.set(fullPath, `${item.rel} (TS snippet #${item.idx})`);
     }
 
     const program = ts.createProgram(entryFiles, {
@@ -542,7 +550,7 @@ function checkMarkdownTsExamples(issues) {
       if (!diag.file || !fileLabelMap.has(diag.file.fileName)) continue;
       const label = fileLabelMap.get(diag.file.fileName);
       const message = ts.flattenDiagnosticMessageText(diag.messageText, "\n");
-      issues.push(`${label} 类型检查失败: ${message}`);
+      issues.push(`${label} failed typecheck: ${message}`);
     }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -560,7 +568,7 @@ function checkToolingVersionSync(issues) {
   const legacyLockPath = path.join(scriptsRepoRoot, "package-lock.json");
   if (fs.existsSync(legacyLockPath)) {
     issues.push(
-      "检测到多余的 tooling/package-lock.json（tooling 已并入根仓 workspaces，请删除该独立锁文件并统一使用根 package-lock.json）",
+      "Unexpected tooling/package-lock.json found (tooling is a root workspace; remove the standalone lockfile and use root package-lock.json)",
     );
   }
 
@@ -570,7 +578,7 @@ function checkToolingVersionSync(issues) {
     const lockToolingVersion = rootLock.packages?.tooling?.version;
     if (lockToolingVersion !== version) {
       issues.push(
-        `根 package-lock.json 中 tooling 版本 (${lockToolingVersion ?? "缺失"}) 与 tooling/package.json (${version}) 不一致（请运行 npm install 或 npm run release:tooling 同步）`,
+        `Root package-lock.json tooling version (${lockToolingVersion ?? "missing"}) does not match tooling/package.json (${version}); run npm install or npm run release:tooling to sync`,
       );
     }
   }
@@ -579,7 +587,7 @@ function checkToolingVersionSync(issues) {
   const toolingNodeEngine = String(pkg.engines?.node ?? "");
   if (rootNodeEngine && toolingNodeEngine !== rootNodeEngine) {
     issues.push(
-      `tooling/package.json engines.node (${toolingNodeEngine}) 与根 package.json (${rootNodeEngine}) 不一致`,
+      `tooling/package.json engines.node (${toolingNodeEngine}) does not match root package.json (${rootNodeEngine})`,
     );
   }
 }
@@ -600,14 +608,14 @@ async function runSyncChecks() {
   const contextProps = parseContextProps(typesSrc);
 
   if (permissions.length === 0) {
-    issues.push("未能从 packages/script-sdk/src/types.ts 解析 ScriptPermission 列表");
+    issues.push("Failed to parse ScriptPermission list from packages/script-sdk/src/types.ts");
   }
   if (platforms.length === 0) {
-    issues.push("未能从 packages/script-sdk/src/types.ts 解析 ScriptPlatform 列表");
+    issues.push("Failed to parse ScriptPlatform list from packages/script-sdk/src/types.ts");
   }
   for (const perm of permissions) {
     if (!dtsSrc.includes(`"${perm}"`) && !dtsSrc.includes(perm)) {
-      issues.push(`packages/script-sdk/src/dts.ts 缺少权限定义 "${perm}"`);
+      issues.push(`packages/script-sdk/src/dts.ts is missing permission "${perm}"`);
     }
   }
   for (const rel of scriptDevDocPaths) {
@@ -616,13 +624,13 @@ async function runSyncChecks() {
     const scriptDevDoc = readText(full);
     for (const perm of permissions) {
       if (!scriptDevDoc.includes(perm)) {
-        issues.push(`${rel} 缺少权限说明 "${perm}"`);
+        issues.push(`${rel} is missing permission documentation for "${perm}"`);
       }
     }
   }
   for (const prop of contextProps) {
     if (!webDocsSrc.includes(prop)) {
-      issues.push(`apps/web/src/components/scripts/ScriptApiDocs.tsx 未提及 ctx.${prop}`);
+      issues.push(`apps/web/src/components/scripts/ScriptApiDocs.tsx does not mention ctx.${prop}`);
     }
   }
 
@@ -651,7 +659,9 @@ async function runSyncChecks() {
     for (const rel of requiredSkillFiles) {
       const full = path.join(scriptsRepoRoot, rel);
       if (!fs.existsSync(full)) {
-        issues.push(`tooling/${rel} 缺失（请确认未被 .gitignore 忽略且已纳入 Git 版本控制）`);
+        issues.push(
+          `tooling/${rel} is missing (ensure it is not gitignored and is tracked in Git)`,
+        );
       }
     }
 
@@ -662,12 +672,16 @@ async function runSyncChecks() {
       const content = readText(file);
       for (const perm of permissions) {
         if (!content.includes(perm)) {
-          issues.push(`${path.relative(path.dirname(pilotRoot), file)} 缺少权限说明 "${perm}"`);
+          issues.push(
+            `${path.relative(path.dirname(pilotRoot), file)} is missing permission "${perm}"`,
+          );
         }
       }
       for (const platform of platforms) {
         if (!content.includes(platform)) {
-          issues.push(`${path.relative(path.dirname(pilotRoot), file)} 缺少平台说明 "${platform}"`);
+          issues.push(
+            `${path.relative(path.dirname(pilotRoot), file)} is missing platform "${platform}"`,
+          );
         }
       }
     }
@@ -676,7 +690,9 @@ async function runSyncChecks() {
       const content = readText(file);
       for (const platform of platforms) {
         if (!content.includes(`"${platform}"`)) {
-          issues.push(`${path.relative(path.dirname(pilotRoot), file)} 未支持平台 "${platform}"`);
+          issues.push(
+            `${path.relative(path.dirname(pilotRoot), file)} does not support platform "${platform}"`,
+          );
         }
       }
     }
@@ -685,7 +701,9 @@ async function runSyncChecks() {
       const cheatContent = readText(skillSdkPath);
       for (const prop of contextProps) {
         if (!cheatContent.includes(prop)) {
-          issues.push(`${path.relative(path.dirname(pilotRoot), skillSdkPath)} 未覆盖 ctx.${prop}`);
+          issues.push(
+            `${path.relative(path.dirname(pilotRoot), skillSdkPath)} does not cover ctx.${prop}`,
+          );
         }
       }
     }
@@ -704,7 +722,7 @@ async function runSyncChecks() {
       const actualDts = readText(targetDtsPath).trim();
       if (expectedDts !== actualDts) {
         issues.push(
-          "tooling/sdk-types/index.d.ts 与当前 @pilot/script-sdk getSdkDts() 不一致（请先 build 后在 tooling/ 运行 npm run sync:sdk）",
+          "tooling/sdk-types/index.d.ts is out of sync with @pilot/script-sdk getSdkDts() (run npm run build, then npm run sync:sdk in tooling/)",
         );
       }
     }
@@ -749,7 +767,7 @@ if (isHook) {
   console.log(
     JSON.stringify({
       decision: "continue",
-      reason: `检测到平台 SDK / 文档 / Skill 存在同步漂移，请补齐后重新运行 npm run check:sync：\n${issues.map((i) => `- ${i}`).join("\n")}`,
+      reason: `Detected SDK / docs / Skill sync drift. Fix the following issues and re-run \`npm run check:sync\`:\n${issues.map((i) => `- ${i}`).join("\n")}`,
     }),
   );
   process.exit(0);
@@ -757,7 +775,7 @@ if (isHook) {
 
 const { issues, permissions, contextProps, manifestFields, subApiMembers } = await runSyncChecks();
 if (issues.length > 0) {
-  console.error(`[check:sync] 发现 ${issues.length} 处同步漂移：`);
+  console.error(`[check:sync] Found ${issues.length} sync drift issue(s):`);
   for (const issue of issues) {
     console.error(`  - ${issue}`);
   }
@@ -765,5 +783,5 @@ if (issues.length > 0) {
 }
 
 console.log(
-  `[check:sync] 同步检查通过（${permissions.length} 项权限、${contextProps.length} 个 Context 属性、${manifestFields.length} 个 Manifest 字段、${subApiMembers} 个核心 SDK 子成员、环境变量、双语文档与 TS 示例均已对齐）`,
+  `[check:sync] Sync check passed (${permissions.length} permissions, ${contextProps.length} Context props, ${manifestFields.length} Manifest fields, ${subApiMembers} core SDK sub-members, env vars, bilingual docs, and TS examples aligned)`,
 );
