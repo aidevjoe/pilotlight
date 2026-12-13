@@ -1,0 +1,81 @@
+import type { NotificationEvent } from "@pilot/contracts";
+
+const PLACEHOLDER_RE = /\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g;
+const FORBIDDEN_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
+
+function getNestedValue(root: unknown, segments: readonly string[]): unknown {
+  let cur: unknown = root;
+  for (const seg of segments) {
+    if (!seg || FORBIDDEN_SEGMENTS.has(seg)) {
+      return undefined;
+    }
+    if (!cur || typeof cur !== "object") {
+      return undefined;
+    }
+    if (Array.isArray(cur)) {
+      const idx = Number(seg);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= cur.length) {
+        return undefined;
+      }
+      cur = cur[idx];
+    } else {
+      if (!Object.hasOwn(cur, seg)) {
+        return undefined;
+      }
+      cur = (cur as Record<string, unknown>)[seg];
+    }
+  }
+  return cur;
+}
+
+function formatTemplateValue(value: unknown): string {
+  if (value === undefined || value === null) return "";
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+/**
+ * 安全的无 eval 通知模板渲染：
+ * 支持 `{{output.xxx}}`、`{{run.label}}`、`{{run.status}}`、`{{run.durationMs}}`、
+ * `{{account.remark}}`、`{{target.id}}`、`{{title}}`、`{{body}}`、`{{severity}}` 等点路径占位符。
+ */
+export function renderNotificationTemplate(
+  template: string,
+  event: NotificationEvent,
+  maxLength = 4000,
+): string {
+  const meta =
+    event.metadata && typeof event.metadata === "object"
+      ? (event.metadata as Record<string, unknown>)
+      : {};
+  const scope: Record<string, unknown> = {
+    title: event.title,
+    body: event.body,
+    severity: event.severity,
+    runId: event.runId ?? "",
+    target: {
+      id: event.targetId ?? "",
+      kind: event.targetKind ?? "",
+    },
+    output: meta.output && typeof meta.output === "object" ? meta.output : {},
+    run: meta.run && typeof meta.run === "object" ? meta.run : { id: event.runId ?? "" },
+    account: meta.account && typeof meta.account === "object" ? meta.account : {},
+    meta,
+  };
+
+  const rendered = template.replace(PLACEHOLDER_RE, (_match, rawPath: string) => {
+    const segments = rawPath.split(".");
+    const val = getNestedValue(scope, segments);
+    return formatTemplateValue(val);
+  });
+
+  if (rendered.length > maxLength) {
+    return `${rendered.slice(0, maxLength)}…`;
+  }
+  return rendered;
+}

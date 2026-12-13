@@ -8,6 +8,7 @@ import {
   ClipboardCopy,
   Copy,
   Eye,
+  Paperclip,
   Play,
   RefreshCw,
   RotateCcw,
@@ -16,6 +17,11 @@ import {
 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { FailureReplayCard } from "../components/history/FailureReplayCard.js";
+import {
+  BatchOutputTable,
+  extractInlineOutputEntries,
+  RunOutputPanel,
+} from "../components/history/RunOutputPanel.js";
 import { LiveLogViewer } from "../components/logs/LiveLogViewer.js";
 import {
   Badge,
@@ -31,7 +37,7 @@ import {
   Skeleton,
 } from "../components/ui/index.js";
 import { api } from "../lib/api/client.js";
-import type { RunSummaryItem } from "../lib/api/types.js";
+import type { RunArtifactItem, RunSummaryItem } from "../lib/api/types.js";
 import { useI18n } from "../lib/i18n/index.js";
 import { formatDuration, formatRunKind, formatRunStatus } from "../lib/labels.js";
 import { useAppStore } from "../lib/store.js";
@@ -55,6 +61,11 @@ export function HistoryPage() {
   const [levels, setLevels] = useState("");
   const [includeMachine, setIncludeMachine] = useState(false);
   const [activeRun, setActiveRun] = useState<RunSummaryItem | null>(null);
+  const [activeArtifacts, setActiveArtifacts] = useState<RunArtifactItem[]>([]);
+  const [activeFullOutput, setActiveFullOutput] = useState<Record<string, unknown> | undefined>(
+    undefined,
+  );
+  const [detailLoading, setDetailLoading] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("overview");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -126,6 +137,36 @@ export function HistoryPage() {
       setDrawerTab("overview");
     }
   }, [subTab, runs]);
+
+  // 打开详情抽屉时加载完整 output 与运行附件
+  useEffect(() => {
+    if (!activeRunId) {
+      setActiveArtifacts([]);
+      setActiveFullOutput(undefined);
+      setDetailLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setDetailLoading(true);
+    setActiveArtifacts([]);
+    setActiveFullOutput(undefined);
+    void api
+      .getRun(activeRunId)
+      .then((res) => {
+        if (cancelled) return;
+        setActiveFullOutput(res.item.output);
+        setActiveArtifacts(res.artifacts ?? []);
+      })
+      .catch(() => {
+        // 保留列表已带有的预览 output
+      })
+      .finally(() => {
+        if (!cancelled) setDetailLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRunId]);
 
   // 关键字输入防抖 280ms，避免每敲一个字符就发请求
   useEffect(() => {
@@ -423,7 +464,26 @@ export function HistoryPage() {
                   #{tag}
                 </Badge>
               ))}
+            {r.artifactCount ? (
+              <Badge tone="neutral">
+                <Paperclip size={10} /> {r.artifactCount}
+              </Badge>
+            ) : null}
           </div>
+          {(() => {
+            const kvs = extractInlineOutputEntries(r.output, 4);
+            if (kvs.length === 0) return null;
+            return (
+              <div className="pl-output-inline-list">
+                {kvs.map(([k, v]) => (
+                  <span key={k} className="pl-output-pill mono">
+                    <span className="pl-output-pill-key">{k}</span>
+                    <span className="pl-output-pill-val">{v}</span>
+                  </span>
+                ))}
+              </div>
+            );
+          })()}
         </td>
         <td>{formatRunTarget(r)}</td>
         <td>{formatRunKind(r.runKind)}</td>
@@ -647,7 +707,20 @@ export function HistoryPage() {
                           )}
                         </td>
                       </tr>
-                      {expanded && entry.runs.map((sub) => renderRunRow(sub, true))}
+                      {expanded &&
+                        (entry.runs.some(
+                          (sub) => sub.output && Object.keys(sub.output).length > 0,
+                        ) ? (
+                          <BatchOutputTable
+                            runs={entry.runs}
+                            onSelectRun={(sub) => {
+                              setActiveRun(sub);
+                              setDrawerTab("overview");
+                            }}
+                          />
+                        ) : (
+                          entry.runs.map((sub) => renderRunRow(sub, true))
+                        ))}
                     </Fragment>
                   );
                 })}
@@ -749,6 +822,13 @@ export function HistoryPage() {
                 )}
 
                 <InternalIdMeta id={activeRun.runId} label={t("history.runIdLabel")} />
+
+                <RunOutputPanel
+                  output={activeFullOutput ?? activeRun.output}
+                  artifacts={activeArtifacts}
+                  loading={detailLoading}
+                  onCopied={() => pushToast(t("history.outputCopiedToast"), { tone: "success" })}
+                />
 
                 <div className="pl-drawer-kv-grid">
                   <div className="pl-drawer-kv-cell">

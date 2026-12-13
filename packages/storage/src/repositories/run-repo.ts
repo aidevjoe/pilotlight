@@ -36,6 +36,16 @@ export interface RunAccountMeta {
   accountOutcome?: RunAccountOutcome;
 }
 
+export interface RunArtifactRecord {
+  artifactId: string;
+  runId: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  relPath: string;
+  createdAt: number;
+}
+
 export interface RunRecord {
   runId: string;
   targetKind: TargetKind;
@@ -46,6 +56,10 @@ export interface RunRecord {
   startedAt: number;
   finishedAt?: number;
   summary: Record<string, unknown>;
+  /** 脚本通过 `ctx.run.setOutput` 或返回值 `data`/`output` 产出的结构化数据（上限 64 KB）。 */
+  output?: Record<string, unknown>;
+  /** 关联附件数量（仅当存在附件或聚合查询时填充）。 */
+  artifactCount?: number;
   /** 关联的脚本 ID；跨多脚本的队列任务为 undefined。 */
   scriptId?: string;
   /** 关联的脚本入口 ID。 */
@@ -66,10 +80,21 @@ interface RunRow {
   started_at: number;
   finished_at: number | null;
   summary_json: string;
+  output_json?: string | null;
   script_id?: string | null;
   entry_id?: string | null;
   batch_id?: string | null;
   account_json?: string | null;
+}
+
+interface RunArtifactRow {
+  artifact_id: string;
+  run_id: string;
+  name: string;
+  mime_type: string;
+  size_bytes: number;
+  rel_path: string;
+  created_at: number;
 }
 
 interface RunEventRow {
@@ -85,9 +110,12 @@ interface RunEventRow {
   machine_json: string | null;
 }
 
-function mapRunRow(row: RunRow): RunRecord {
+function mapRunRow(row: RunRow, artifactCount?: number): RunRecord {
   const account = row.account_json
     ? parseJson<RunAccountMeta | undefined>(row.account_json, undefined)
+    : undefined;
+  const output = row.output_json
+    ? parseJson<Record<string, unknown> | undefined>(row.output_json, undefined)
     : undefined;
   return {
     runId: String(row.run_id),
@@ -99,10 +127,24 @@ function mapRunRow(row: RunRow): RunRecord {
     startedAt: Number(row.started_at),
     finishedAt: row.finished_at !== null ? Number(row.finished_at) : undefined,
     summary: parseJson<Record<string, unknown>>(row.summary_json, {}),
+    ...(output && typeof output === "object" && !Array.isArray(output) ? { output } : {}),
+    ...(artifactCount && artifactCount > 0 ? { artifactCount } : {}),
     scriptId: row.script_id ? String(row.script_id) : undefined,
     entryId: row.entry_id ? String(row.entry_id) : undefined,
     batchId: row.batch_id ? String(row.batch_id) : undefined,
     account,
+  };
+}
+
+function mapArtifactRow(row: RunArtifactRow): RunArtifactRecord {
+  return {
+    artifactId: String(row.artifact_id),
+    runId: String(row.run_id),
+    name: String(row.name),
+    mimeType: String(row.mime_type),
+    sizeBytes: Number(row.size_bytes),
+    relPath: String(row.rel_path),
+    createdAt: Number(row.created_at),
   };
 }
 
@@ -180,14 +222,40 @@ export class RunRepository {
     status: Exclude<RunStatus, "running" | "queued">,
     summary: Record<string, unknown> = {},
     finishedAt = Date.now(),
+    output?: Record<string, unknown>,
   ): boolean {
+    const outputJson =
+      output &&
+      typeof output === "object" &&
+      !Array.isArray(output) &&
+      Object.keys(output).length > 0
+        ? JSON.stringify(output)
+        : null;
     const res = this.db.raw
       .prepare(`
         UPDATE runs
-        SET status = ?, finished_at = ?, summary_json = ?
+        SET status = ?, finished_at = ?, summary_json = ?, output_json = COALESCE(?, output_json)
         WHERE run_id = ?
       `)
-      .run(status, finishedAt, JSON.stringify(summary), runId);
+      .run(status, finishedAt, JSON.stringify(summary), outputJson, runId);
+    return Number(res.changes) > 0;
+  }
+
+  updateRunOutput(runId: string, output: Record<string, unknown> | undefined): boolean {
+    const outputJson =
+      output &&
+      typeof output === "object" &&
+      !Array.isArray(output) &&
+      Object.keys(output).length > 0
+        ? JSON.stringify(output)
+        : null;
+    const res = this.db.raw
+      .prepare(`
+        UPDATE runs
+        SET output_json = ?
+        WHERE run_id = ?
+      `)
+      .run(outputJson, runId);
     return Number(res.changes) > 0;
   }
 
@@ -207,14 +275,17 @@ export class RunRepository {
       | RunRow
       | undefined;
     if (exact) {
-      return mapRunRow(exact);
+      const counts = this.countArtifactsByRunIds([String(exact.run_id)]);
+      return mapRunRow(exact, counts.get(String(exact.run_id)));
     }
     const suffixMatches = this.db.queryAll<RunRow>(
       "SELECT * FROM runs WHERE run_id LIKE ? ORDER BY started_at DESC LIMIT 2",
       `%${runIdOrSuffix}`,
     );
     if (suffixMatches.length === 1 && suffixMatches[0]) {
-      return mapRunRow(suffixMatches[0]);
+      const id = String(suffixMatches[0].run_id);
+      const counts = this.countArtifactsByRunIds([id]);
+      return mapRunRow(suffixMatches[0], counts.get(id));
     }
     return undefined;
   }
@@ -257,7 +328,71 @@ export class RunRepository {
       ...params,
       limit,
     );
-    return rows.map(mapRunRow);
+    const counts = this.countArtifactsByRunIds(rows.map((r) => String(r.run_id)));
+    return rows.map((row) => mapRunRow(row, counts.get(String(row.run_id))));
+  }
+
+  addArtifact(record: RunArtifactRecord): RunArtifactRecord {
+    this.db.raw
+      .prepare(`
+        INSERT INTO run_artifacts (
+          artifact_id, run_id, name, mime_type, size_bytes, rel_path, created_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        record.artifactId,
+        record.runId,
+        record.name,
+        record.mimeType,
+        record.sizeBytes,
+        record.relPath,
+        record.createdAt,
+      );
+    return record;
+  }
+
+  listArtifacts(runIdOrSuffix: string): RunArtifactRecord[] {
+    const resolved = this.getRun(runIdOrSuffix);
+    const targetId = resolved ? resolved.runId : runIdOrSuffix;
+    const rows = this.db.queryAll<RunArtifactRow>(
+      "SELECT * FROM run_artifacts WHERE run_id = ? ORDER BY created_at ASC",
+      targetId,
+    );
+    return rows.map(mapArtifactRow);
+  }
+
+  getArtifact(runIdOrSuffix: string, artifactId: string): RunArtifactRecord | undefined {
+    const resolved = this.getRun(runIdOrSuffix);
+    const targetId = resolved ? resolved.runId : runIdOrSuffix;
+    const row = this.db.raw
+      .prepare("SELECT * FROM run_artifacts WHERE run_id = ? AND artifact_id = ?")
+      .get(targetId, artifactId) as RunArtifactRow | undefined;
+    return row ? mapArtifactRow(row) : undefined;
+  }
+
+  countArtifactsByRunIds(runIds: readonly string[]): Map<string, number> {
+    const out = new Map<string, number>();
+    if (runIds.length === 0) return out;
+    const CHUNK = 400;
+    for (let i = 0; i < runIds.length; i += CHUNK) {
+      const batch = runIds.slice(i, i + CHUNK);
+      const placeholders = batch.map(() => "?").join(", ");
+      const rows = this.db.raw
+        .prepare(
+          `SELECT run_id, COUNT(*) AS cnt FROM run_artifacts WHERE run_id IN (${placeholders}) GROUP BY run_id`,
+        )
+        .all(...batch) as Array<{ run_id: string; cnt: number }>;
+      for (const row of rows) {
+        out.set(String(row.run_id), Number(row.cnt));
+      }
+    }
+    return out;
+  }
+
+  listExistingRunIds(): Set<string> {
+    const rows = this.db.raw.prepare("SELECT run_id FROM runs").all() as Array<{ run_id: string }>;
+    return new Set(rows.map((r) => String(r.run_id)));
   }
 
   appendEvent(event: LogEvent): LogEvent {
@@ -380,6 +515,7 @@ export class RunRepository {
   pruneHistory(options: { keepDays?: number; maxRuns?: number; nowMs?: number } = {}): {
     deletedRuns: number;
     deletedEvents: number;
+    deletedRunIds: string[];
   } {
     const now = options.nowMs ?? Date.now();
     const keepDays =
@@ -418,7 +554,7 @@ export class RunRepository {
       }
 
       if (toDelete.size === 0) {
-        return { deletedRuns: 0, deletedEvents: 0 };
+        return { deletedRuns: 0, deletedEvents: 0, deletedRunIds: [] as string[] };
       }
 
       const ids = Array.from(toDelete);
@@ -428,6 +564,9 @@ export class RunRepository {
       for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
         const batch = ids.slice(i, i + CHUNK_SIZE);
         const placeholders = batch.map(() => "?").join(", ");
+        this.db.raw
+          .prepare(`DELETE FROM run_artifacts WHERE run_id IN (${placeholders})`)
+          .run(...batch);
         this.db.raw
           .prepare(`DELETE FROM run_failure_snapshots WHERE run_id IN (${placeholders})`)
           .run(...batch);
@@ -443,6 +582,7 @@ export class RunRepository {
       return {
         deletedRuns,
         deletedEvents,
+        deletedRunIds: ids,
       };
     }, "IMMEDIATE");
 
@@ -458,6 +598,7 @@ export class RunRepository {
   clearRuns(options?: { targetKind?: TargetKind; targetId?: string }): {
     deletedRuns: number;
     deletedEvents: number;
+    deletedRunIds: string[];
   } {
     const result = this.db.withTransaction(() => {
       const conditions = ["status NOT IN ('running', 'queued')"];
@@ -475,7 +616,7 @@ export class RunRepository {
         .all(...params) as Array<{ run_id: string }>;
 
       if (rows.length === 0) {
-        return { deletedRuns: 0, deletedEvents: 0 };
+        return { deletedRuns: 0, deletedEvents: 0, deletedRunIds: [] as string[] };
       }
 
       const ids = rows.map((row) => String(row.run_id));
@@ -485,6 +626,9 @@ export class RunRepository {
       for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
         const batch = ids.slice(i, i + CHUNK_SIZE);
         const placeholders = batch.map(() => "?").join(", ");
+        this.db.raw
+          .prepare(`DELETE FROM run_artifacts WHERE run_id IN (${placeholders})`)
+          .run(...batch);
         this.db.raw
           .prepare(`DELETE FROM run_failure_snapshots WHERE run_id IN (${placeholders})`)
           .run(...batch);
@@ -501,6 +645,7 @@ export class RunRepository {
       return {
         deletedRuns,
         deletedEvents,
+        deletedRunIds: ids,
       };
     }, "IMMEDIATE");
 

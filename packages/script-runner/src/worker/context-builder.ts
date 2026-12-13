@@ -15,6 +15,7 @@ import type {
   ScreenReadOptions,
   ScreenSnapshot,
   ScreenWaitOptions,
+  ScriptArtifactInfo,
   ScriptContext,
   ScriptEnvEntry,
   ScriptEnvStatus,
@@ -26,7 +27,7 @@ import type {
 import { createCryptoApi } from "./crypto-api.js";
 import { createHttpApi } from "./http-client.js";
 import { buildReadOpts, matchesNodeLocal, matchPattern } from "./matcher.js";
-import { RpcError, type WorkerRpcClient } from "./protocol.js";
+import { RpcError, type ScriptRunInitInfo, type WorkerRpcClient } from "./protocol.js";
 
 function createDeviceApi(rpc: WorkerRpcClient): DeviceApi {
   return {
@@ -294,7 +295,7 @@ function createScreenApi(rpc: WorkerRpcClient, device: DeviceApi): ScreenApi {
 export function createScriptContext(
   rpc: WorkerRpcClient,
   params: Record<string, unknown>,
-  runInfo?: ScriptRunInfo,
+  runInfo?: ScriptRunInitInfo,
 ): ScriptContext {
   const device = createDeviceApi(rpc);
   const screen = createScreenApi(rpc, device);
@@ -306,6 +307,52 @@ export function createScriptContext(
     reason?: string,
   ) => {
     rpc.send({ type: "log", level, message, reason, meta });
+  };
+
+  const setOutput = (data: Record<string, unknown>): void => {
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      throw new TypeError("ctx.run.setOutput(data) requires a plain key-value object");
+    }
+    rpc.send({ type: "run-output", data });
+  };
+
+  const MAX_WORKER_ARTIFACT_BYTES = 5 * 1024 * 1024;
+  const saveArtifact = async (
+    name: string,
+    content: Uint8Array | string,
+    mimeType?: string,
+  ): Promise<ScriptArtifactInfo> => {
+    if (typeof name !== "string" || !name.trim()) {
+      throw new TypeError(
+        "ctx.run.saveArtifact(name, content, mimeType?) requires a non-empty name",
+      );
+    }
+    let encoded: string | { __bytesBase64: string };
+    if (content instanceof Uint8Array) {
+      if (content.byteLength > MAX_WORKER_ARTIFACT_BYTES) {
+        throw new Error(
+          `Artifact '${name}' (${content.byteLength} bytes) exceeds maximum file size (${MAX_WORKER_ARTIFACT_BYTES} bytes)`,
+        );
+      }
+      encoded = { __bytesBase64: Buffer.from(content).toString("base64") };
+    } else if (typeof content === "string") {
+      const byteLen = Buffer.byteLength(content, "utf8");
+      if (byteLen > MAX_WORKER_ARTIFACT_BYTES) {
+        throw new Error(
+          `Artifact '${name}' (${byteLen} bytes) exceeds maximum file size (${MAX_WORKER_ARTIFACT_BYTES} bytes)`,
+        );
+      }
+      encoded = content;
+    } else {
+      throw new TypeError(
+        "ctx.run.saveArtifact(name, content, mimeType?) expects content to be string or Uint8Array",
+      );
+    }
+    return rpc.call<ScriptArtifactInfo>("run.saveArtifact", {
+      name,
+      content: encoded,
+      ...(mimeType !== undefined ? { mimeType } : {}),
+    });
   };
 
   const resolvedRun: ScriptRunInfo = Object.freeze({
@@ -325,6 +372,8 @@ export function createScriptContext(
           }),
         }
       : {}),
+    setOutput,
+    saveArtifact,
   });
 
   return {

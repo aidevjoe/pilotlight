@@ -31,6 +31,7 @@ import {
   type DeviceConnectionStatus,
   DeviceModule,
 } from "./device/device-module.js";
+import { RunArtifactStore } from "./execution/artifact-store.js";
 import { RunManager, type SessionFactory } from "./execution/run-manager.js";
 import { HeadlessTargetRuntime } from "./execution/runtime/headless-runtime.js";
 import { TargetRuntimeRegistry } from "./execution/runtime/registry.js";
@@ -58,6 +59,7 @@ export interface ControlPlaneContext {
   scheduleRepo: ScheduleRepository;
   patrolRepo: PatrolRepository;
   runRepo: RunRepository;
+  artifactStore: RunArtifactStore;
   scriptRepo: ScriptRepository;
   scriptVersionRepo: ScriptVersionRepository;
   scriptMetaRepo: ScriptMetaRepository;
@@ -112,6 +114,7 @@ export function createControlPlaneContext(options: {
   const scheduleRepo = new ScheduleRepository(db);
   const patrolRepo = new PatrolRepository(db);
   const runRepo = new RunRepository(db);
+  const artifactStore = new RunArtifactStore(runtimeDir, runRepo);
   const scriptRepo = new ScriptRepository(db);
   const scriptVersionRepo = new ScriptVersionRepository(db);
   const scriptMetaRepo = new ScriptMetaRepository(db);
@@ -204,6 +207,7 @@ export function createControlPlaneContext(options: {
     configRepo,
     patrolRepo,
     runRepo,
+    artifactStore,
     scriptRepo,
     scriptVersionRepo,
     scriptMetaRepo,
@@ -223,6 +227,7 @@ export function createControlPlaneContext(options: {
   const schedulerDaemon = new SchedulerDaemon({
     scheduleRepo,
     runRepo,
+    artifactStore,
     configRepo,
     adminAuthRepo,
     auditRepo,
@@ -240,6 +245,7 @@ export function createControlPlaneContext(options: {
     scheduleRepo,
     patrolRepo,
     runRepo,
+    artifactStore,
     scriptRepo,
     scriptVersionRepo,
     scriptMetaRepo,

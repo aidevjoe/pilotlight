@@ -230,4 +230,12 @@ export const monitorEnUS: Record<keyof typeof monitorZhCN, string> = {
   "history.errorsCopiedToast": "Copied error details",
   "history.logsLoading": "Loading logs...",
   "history.metaStartedAt": "Started At",
+  "history.outputTitle": "Run Output",
+  "history.copyOutputBtn": "Copy JSON",
+  "history.outputCopiedToast": "Copied run output JSON",
+  "history.artifactsTitle": "Run Artifacts ({count})",
+  "history.artifactPreviewBtn": "Preview",
+  "history.artifactDownloadBtn": "Download",
+  "history.batchColAccount": "Account",
+  "history.batchOutputTotal": "Total",
 };

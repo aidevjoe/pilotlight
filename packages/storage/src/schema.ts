@@ -350,6 +350,44 @@ export const SCHEMA_MIGRATIONS: readonly SchemaMigration[] = [
       `);
     },
   },
+  {
+    version: 4,
+    description:
+      "Add runs.output_json, run_artifacts table, and notification rule message templates",
+    up: (db) => {
+      const runCols = db.prepare("PRAGMA table_info(runs)").all() as Array<{ name: string }>;
+      const runColNames = new Set(runCols.map((c) => c.name));
+      if (!runColNames.has("output_json")) {
+        db.exec("ALTER TABLE runs ADD COLUMN output_json TEXT;");
+      }
+
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS run_artifacts (
+          artifact_id TEXT PRIMARY KEY,
+          run_id TEXT NOT NULL,
+          name TEXT NOT NULL,
+          mime_type TEXT NOT NULL,
+          size_bytes INTEGER NOT NULL,
+          rel_path TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          FOREIGN KEY (run_id) REFERENCES runs (run_id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_run_artifacts_run_created
+          ON run_artifacts (run_id, created_at ASC);
+      `);
+
+      const ruleCols = db.prepare("PRAGMA table_info(notification_rules)").all() as Array<{
+        name: string;
+      }>;
+      const ruleColNames = new Set(ruleCols.map((c) => c.name));
+      if (!ruleColNames.has("title_template")) {
+        db.exec("ALTER TABLE notification_rules ADD COLUMN title_template TEXT;");
+      }
+      if (!ruleColNames.has("body_template")) {
+        db.exec("ALTER TABLE notification_rules ADD COLUMN body_template TEXT;");
+      }
+    },
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = SCHEMA_MIGRATIONS.at(-1)?.version ?? 1;

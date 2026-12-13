@@ -27,6 +27,49 @@ import {
 import { parseOptionalRecovery } from "../validation/recovery.js";
 
 const VALID_LOG_LEVELS = new Set<string>(LOG_LEVELS);
+const MAX_LIST_OUTPUT_BYTES = 4096;
+const SAFE_INLINE_ARTIFACT_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+  "text/plain",
+  "application/json",
+  "text/csv",
+]);
+
+function buildRunListItem<T extends { output?: Record<string, unknown> }>(
+  run: T,
+): T & { outputTruncated?: boolean } {
+  if (!run.output) return run;
+  const rawBytes = Buffer.byteLength(JSON.stringify(run.output), "utf8");
+  if (rawBytes <= MAX_LIST_OUTPUT_BYTES) {
+    return run;
+  }
+  const preview: Record<string, unknown> = {};
+  let used = 2;
+  for (const [k, v] of Object.entries(run.output)) {
+    if (v === null || typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+      const val = typeof v === "string" && v.length > 160 ? `${v.slice(0, 160)}…` : v;
+      const entryBytes = Buffer.byteLength(JSON.stringify({ [k]: val }), "utf8");
+      if (used + entryBytes <= MAX_LIST_OUTPUT_BYTES) {
+        preview[k] = val;
+        used += entryBytes;
+      }
+    }
+  }
+  return {
+    ...run,
+    output: preview,
+    outputTruncated: true,
+  };
+}
+
+function encodeContentDispositionFilename(name: string): string {
+  const ascii = name.replace(/["\\\r\n]/g, "_").replace(/[^\x20-\x7e]/g, "_");
+  const utf8 = encodeURIComponent(name);
+  return `filename="${ascii || "artifact"}"; filename*=UTF-8''${utf8}`;
+}
 
 function parseLogLevels(raw: string | undefined): LogLevel[] | undefined {
   if (!raw) return undefined;
@@ -79,7 +122,10 @@ export async function routeRunRequests(
     const batchId = url.searchParams.get("batchId")?.trim() || undefined;
     const limitRaw = Number(url.searchParams.get("limit") ?? 50);
     const limit = Number.isFinite(limitRaw) ? limitRaw : 50;
-    sendJson(res, 200, { items: ctx.runRepo.listRuns({ targetKind, targetId, batchId, limit }) });
+    const items = ctx.runRepo
+      .listRuns({ targetKind, targetId, batchId, limit })
+      .map((item) => buildRunListItem(item));
+    sendJson(res, 200, { items });
     return true;
   }
 
@@ -101,6 +147,9 @@ export async function routeRunRequests(
     const targetKind = parseOptionalTargetKind(url.searchParams.get("targetKind"));
     const targetId = url.searchParams.get("targetId")?.trim() || undefined;
     const result = ctx.runRepo.clearRuns({ targetKind, targetId });
+    if (result.deletedRunIds.length > 0) {
+      ctx.artifactStore.deleteRunArtifacts(result.deletedRunIds);
+    }
     recordAudit(ctx, req, {
       category: "system",
       action: "runs.clear",
@@ -113,7 +162,11 @@ export async function routeRunRequests(
         deletedEvents: result.deletedEvents,
       },
     });
-    sendJson(res, 200, { ok: true, ...result });
+    sendJson(res, 200, {
+      ok: true,
+      deletedRuns: result.deletedRuns,
+      deletedEvents: result.deletedEvents,
+    });
     return true;
   }
 
@@ -183,6 +236,57 @@ export async function routeRunRequests(
     return true;
   }
 
+  const artifactItemMatch = /^\/api\/runs\/([^/]+)\/artifacts\/([^/]+)$/.exec(pathname);
+  if (method === "GET" && artifactItemMatch?.[1] && artifactItemMatch?.[2]) {
+    const runId = safeDecodeURIComponent(artifactItemMatch[1]).trim();
+    const artifactId = safeDecodeURIComponent(artifactItemMatch[2]).trim();
+    const record = ctx.runRepo.getArtifact(runId, artifactId);
+    if (!record) {
+      sendJson(res, 404, { error: "ARTIFACT_NOT_FOUND", runId, artifactId });
+      return true;
+    }
+    const content = ctx.artifactStore.readContent(record);
+    if (!content) {
+      sendJson(res, 404, { error: "ARTIFACT_FILE_MISSING", runId, artifactId });
+      return true;
+    }
+    const baseMime = record.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+    const forceDownload = url.searchParams.get("download") === "1";
+    const allowInline = !forceDownload && SAFE_INLINE_ARTIFACT_MIMES.has(baseMime);
+    res.statusCode = 200;
+    applySecurityHeaders(res);
+    res.setHeader("Content-Type", allowInline ? record.mimeType : "application/octet-stream");
+    res.setHeader(
+      "Content-Disposition",
+      `${allowInline ? "inline" : "attachment"}; ${encodeContentDispositionFilename(record.name)}`,
+    );
+    res.setHeader("Content-Security-Policy", "sandbox");
+    res.setHeader("Cache-Control", "private, max-age=3600");
+    res.end(content);
+    return true;
+  }
+
+  const artifactListMatch = /^\/api\/runs\/([^/]+)\/artifacts$/.exec(pathname);
+  if (method === "GET" && artifactListMatch?.[1]) {
+    const runId = safeDecodeURIComponent(artifactListMatch[1]).trim();
+    const run = ctx.runRepo.getRun(runId);
+    if (!run) {
+      sendJson(res, 404, { error: "RUN_NOT_FOUND", runId });
+      return true;
+    }
+    const items = ctx.runRepo.listArtifacts(run.runId).map((a) => ({
+      artifactId: a.artifactId,
+      runId: a.runId,
+      name: a.name,
+      mimeType: a.mimeType,
+      sizeBytes: a.sizeBytes,
+      createdAt: a.createdAt,
+      url: `/api/runs/${encodeURIComponent(a.runId)}/artifacts/${encodeURIComponent(a.artifactId)}`,
+    }));
+    sendJson(res, 200, { items });
+    return true;
+  }
+
   if (method === "GET" && pathname === "/api/runs/interventions") {
     sendJson(res, 200, { items: ctx.runManager.listActiveInterventions() });
     return true;
@@ -202,7 +306,16 @@ export async function routeRunRequests(
       sendJson(res, 404, { error: "RUN_NOT_FOUND", runId });
       return true;
     }
-    sendJson(res, 200, { item });
+    const artifacts = ctx.runRepo.listArtifacts(item.runId).map((a) => ({
+      artifactId: a.artifactId,
+      runId: a.runId,
+      name: a.name,
+      mimeType: a.mimeType,
+      sizeBytes: a.sizeBytes,
+      createdAt: a.createdAt,
+      url: `/api/runs/${encodeURIComponent(a.runId)}/artifacts/${encodeURIComponent(a.artifactId)}`,
+    }));
+    sendJson(res, 200, { item, artifacts });
     return true;
   }
 

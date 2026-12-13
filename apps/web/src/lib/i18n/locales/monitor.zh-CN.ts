@@ -223,4 +223,12 @@ export const monitorZhCN = {
   "history.errorsCopiedToast": "已复制错误信息",
   "history.logsLoading": "正在加载日志...",
   "history.metaStartedAt": "开始时间",
+  "history.outputTitle": "运行产出 (Output)",
+  "history.copyOutputBtn": "复制 JSON",
+  "history.outputCopiedToast": "已复制运行产出 JSON",
+  "history.artifactsTitle": "运行附件 ({count})",
+  "history.artifactPreviewBtn": "预览",
+  "history.artifactDownloadBtn": "下载",
+  "history.batchColAccount": "账号",
+  "history.batchOutputTotal": "数值合计",
 } as const;

@@ -2,9 +2,12 @@ import { fork } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ScriptManifest, ScriptParamsSchema, ScriptRunInfo } from "@pilot/script-sdk";
+import type { ScriptManifest, ScriptParamsSchema } from "@pilot/script-sdk";
 import type { CapabilityGateway, ScriptLogLevel } from "./gateway.js";
 import { validateScriptParams } from "./manifest.js";
+import type { ScriptRunInitInfo } from "./worker/protocol.js";
+
+export type { ScriptRunInitInfo };
 
 const BLOCKED_MODULE_RE =
   /^(?:node:)?(?:http|https|net|tls|dgram|http2|dns|undici|inspector|vm|v8|repl|trace_events|cluster|worker_threads)(?:\/.*)?$/;
@@ -37,7 +40,7 @@ export interface RunIsolatedInput {
   signal?: AbortSignal;
   gateway: CapabilityGateway;
   memoryLimitMb?: number;
-  runInfo?: ScriptRunInfo;
+  runInfo?: ScriptRunInitInfo;
 }
 
 export interface RunIsolatedResult {
@@ -58,7 +61,7 @@ export interface IsolationDriver {
 }
 
 interface WorkerToParentMsg {
-  type: "ready" | "rpc-request" | "log" | "result";
+  type: "ready" | "rpc-request" | "log" | "run-output" | "result";
   id?: string;
   method?: string;
   params?: Record<string, unknown>;
@@ -66,6 +69,7 @@ interface WorkerToParentMsg {
   message?: string;
   reason?: string;
   meta?: Record<string, unknown>;
+  data?: Record<string, unknown>;
   ok?: boolean;
   output?: unknown;
   error?: string;
@@ -336,6 +340,13 @@ export class L2SubprocessDriver implements IsolationDriver {
             reason: msg.reason,
             meta: msg.meta,
           });
+          return;
+        }
+
+        if (msg.type === "run-output") {
+          if (msg.data && typeof msg.data === "object" && !Array.isArray(msg.data)) {
+            input.gateway.mergeRunOutput(msg.data);
+          }
           return;
         }
 

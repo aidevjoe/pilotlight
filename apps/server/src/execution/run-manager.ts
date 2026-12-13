@@ -14,6 +14,7 @@ import {
 } from "@pilot/contracts";
 import { planQueueOrder, TraceLogger } from "@pilot/core";
 import type { AutomationSession } from "@pilot/device-gateway";
+import { clampRunOutput } from "@pilot/script-runner";
 import type { ScriptEnvStatus, ScriptRunAccountInfo } from "@pilot/script-sdk";
 import type { RunAccountMeta, RunAccountOutcome } from "@pilot/storage";
 import { formatScriptTargetId, parseScriptTargetId } from "../scripts/script-entries.js";
@@ -72,6 +73,44 @@ async function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
     };
     signal.addEventListener("abort", onAbort, { once: true });
   });
+}
+
+function formatScalarPreview(value: unknown): string | undefined {
+  if (typeof value === "string") {
+    const t = value.trim();
+    return t.length > 48 ? `${t.slice(0, 48)}…` : t;
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  return undefined;
+}
+
+function formatOutputBrief(output?: Record<string, unknown>, maxItems = 5): string {
+  if (!output) return "";
+  const parts: string[] = [];
+  for (const [k, v] of Object.entries(output)) {
+    const text = formatScalarPreview(v);
+    if (text !== undefined) {
+      parts.push(`${k}: ${text}`);
+      if (parts.length >= maxItems) break;
+    }
+  }
+  return parts.join(" · ");
+}
+
+function mergeRunOutputMap(
+  target: Record<string, unknown>,
+  incoming?: Record<string, unknown>,
+): void {
+  if (!incoming) return;
+  Object.assign(target, incoming);
+}
+
+function finalizeRunOutput(raw: Record<string, unknown>): Record<string, unknown> | undefined {
+  if (Object.keys(raw).length === 0) return undefined;
+  const clamped = clampRunOutput(raw);
+  return Object.keys(clamped.data).length > 0 ? clamped.data : undefined;
 }
 
 export class RunManager {
@@ -161,6 +200,7 @@ export class RunManager {
       envRepo: opts.envRepo,
       scriptInstaller: opts.scriptInstaller,
       scriptDriver: opts.scriptDriver,
+      artifactStore: opts.artifactStore,
       runtimeRegistry: this.runtimeRegistry,
     });
 
@@ -689,6 +729,7 @@ export class RunManager {
             let sawBlockedOutcome = false;
             const errors: string[] = [];
             const allRecoveryRuns: RecoveryRunRecord[] = [];
+            const collectedOutput: Record<string, unknown> = {};
             if (orderPlan.note) {
               trace.note(orderPlan.note);
             }
@@ -737,6 +778,7 @@ export class RunManager {
               const stepStart = Date.now();
               let stepSucceeded = false;
               let lastError: string | undefined;
+              let lastStepOutput: Record<string, unknown> | undefined;
               const recoveryBudget = {
                 remaining: Math.max(
                   1,
@@ -789,6 +831,7 @@ export class RunManager {
                   if (stepRes.recoveryRuns?.length) {
                     allRecoveryRuns.push(...stepRes.recoveryRuns);
                   }
+                  lastStepOutput = stepRes.structuredOutput;
                   if (stepRes.ok) {
                     stepSucceeded = true;
                     lastError = undefined;
@@ -806,6 +849,9 @@ export class RunManager {
                 }
               }
 
+              if (lastStepOutput) {
+                mergeRunOutputMap(collectedOutput, lastStepOutput);
+              }
               const durationMs = Math.max(0, Date.now() - stepStart);
               const stoppedByUser = control.stoppedByUser;
               if (liveStep) {
@@ -833,6 +879,25 @@ export class RunManager {
                       eventType: "run.failed",
                       scriptId: scriptTarget.scriptId,
                       entryId: scriptTarget.entryId,
+                      ...(lastStepOutput ? { output: lastStepOutput } : {}),
+                      run: {
+                        id: runId,
+                        label,
+                        status: "failed",
+                        durationMs,
+                        scriptId: scriptTarget.scriptId,
+                        ...(scriptTarget.entryId ? { entryId: scriptTarget.entryId } : {}),
+                      },
+                      ...(input.account
+                        ? {
+                            account: {
+                              envId: input.account.envId,
+                              envName: input.account.envName,
+                              remark: input.account.remark ?? "",
+                              outcome: "failed",
+                            },
+                          }
+                        : {}),
                     },
                     ts: Date.now(),
                   });
@@ -893,16 +958,62 @@ export class RunManager {
               this.opts.runRepo.updateRunAccount(runId, finalAccountMeta);
             }
 
-            this.opts.runRepo.finishRun(runId, status, {
-              completedCount,
-              failedCount,
-              reason,
-              errors,
-              steps: initialLiveSteps,
-              ...(allRecoveryRuns.length > 0 ? { recoveryRuns: allRecoveryRuns } : {}),
-              ...(hasFailureSnapshot ? { hasFailureSnapshot: true } : {}),
-              ...(finalAccountMeta ? { accountOutcome: finalAccountMeta.accountOutcome } : {}),
-            });
+            const finalOutput = finalizeRunOutput(collectedOutput);
+            const finishedAt = Date.now();
+            this.opts.runRepo.finishRun(
+              runId,
+              status,
+              {
+                completedCount,
+                failedCount,
+                reason,
+                errors,
+                steps: initialLiveSteps,
+                ...(allRecoveryRuns.length > 0 ? { recoveryRuns: allRecoveryRuns } : {}),
+                ...(hasFailureSnapshot ? { hasFailureSnapshot: true } : {}),
+                ...(finalAccountMeta ? { accountOutcome: finalAccountMeta.accountOutcome } : {}),
+              },
+              finishedAt,
+              finalOutput,
+            );
+            if (status === "success" && !dryRun && !input.suppressIndividualNotification) {
+              const outputBrief = formatOutputBrief(finalOutput);
+              const durationMs = Math.max(0, finishedAt - startedAt);
+              this.opts.eventBus.emit("notification:emit", {
+                title: `Run finished: ${label}`,
+                body: outputBrief || reason || "Run completed successfully",
+                severity: "info",
+                targetKind: target.kind,
+                targetId: target.id,
+                runId,
+                dedupKey: `run.finished:${runId}`,
+                metadata: {
+                  eventType: "run.finished",
+                  ...(attribution.scriptId ? { scriptId: attribution.scriptId } : {}),
+                  ...(attribution.entryId ? { entryId: attribution.entryId } : {}),
+                  ...(finalOutput ? { output: finalOutput } : {}),
+                  run: {
+                    id: runId,
+                    label,
+                    status,
+                    durationMs,
+                    ...(attribution.scriptId ? { scriptId: attribution.scriptId } : {}),
+                    ...(attribution.entryId ? { entryId: attribution.entryId } : {}),
+                  },
+                  ...(finalAccountMeta
+                    ? {
+                        account: {
+                          envId: finalAccountMeta.envId,
+                          envName: finalAccountMeta.envName,
+                          remark: finalAccountMeta.remark ?? "",
+                          outcome: finalAccountMeta.accountOutcome ?? "success",
+                        },
+                      }
+                    : {}),
+                },
+                ts: finishedAt,
+              });
+            }
             this.opts.eventBus.emit("run:updated", {
               runId,
               targetKind: target.kind,
@@ -1075,6 +1186,23 @@ export class RunManager {
           else if (outcome === "success" || r.status === "success") okCount += 1;
           else failedRemarks.push(tag);
         }
+        const batchTotals: Record<string, number> = {};
+        for (const r of batchRuns) {
+          if (!r.output) continue;
+          for (const [k, v] of Object.entries(r.output)) {
+            if (typeof v === "number" && Number.isFinite(v)) {
+              batchTotals[k] = (batchTotals[k] ?? 0) + v;
+            }
+          }
+        }
+        const batchOutput: Record<string, unknown> = {
+          totalAccounts: batchRuns.length,
+          successCount: okCount,
+          failedCount: failedRemarks.length,
+          expiredCount: expiredRemarks.length,
+          blockedCount: blockedRemarks.length,
+          ...batchTotals,
+        };
         if (expiredRemarks.length > 0 || blockedRemarks.length > 0 || failedRemarks.length > 0) {
           const lines: string[] = [
             `共 ${batchRuns.length} 个账号：成功 ${okCount}，过期 ${expiredRemarks.length}，受阻 ${blockedRemarks.length}，失败 ${failedRemarks.length}`,
@@ -1094,6 +1222,42 @@ export class RunManager {
               eventType: "run.failed",
               batchId,
               envName,
+              output: batchOutput,
+              run: {
+                id: allRunIds[0] ?? batchId,
+                label: input.label,
+                status: "failed",
+              },
+            },
+            ts: Date.now(),
+          });
+        } else if (!input.dryRun && batchRuns.length > 0) {
+          const lines: string[] = [`共 ${batchRuns.length} 个账号全部成功`];
+          for (const r of batchRuns) {
+            if (r.output && lines.length <= 10) {
+              const tag = r.account?.remark || r.account?.envId?.slice(0, 8) || r.label;
+              const brief = formatOutputBrief(r.output, 3);
+              if (brief) lines.push(`${tag}: ${brief}`);
+            }
+          }
+          this.opts.eventBus.emit("notification:emit", {
+            title: `多账号批次完成：${input.label}`,
+            body: lines.join("\n"),
+            severity: "info",
+            targetKind: target.kind,
+            targetId: target.id,
+            runId: allRunIds[0],
+            dedupKey: `fanout.batch.finished:${batchId}`,
+            metadata: {
+              eventType: "run.finished",
+              batchId,
+              envName,
+              output: batchOutput,
+              run: {
+                id: allRunIds[0] ?? batchId,
+                label: input.label,
+                status: "success",
+              },
             },
             ts: Date.now(),
           });
@@ -1258,6 +1422,7 @@ export class RunManager {
             let claimedCount = 0;
             const errors: string[] = [];
             const allRecoveryRuns: RecoveryRunRecord[] = [];
+            const collectedOutput: Record<string, unknown> = {};
 
             for (let idx = 0; idx < targetIds.length; idx++) {
               const id = targetIds[idx];
@@ -1293,6 +1458,9 @@ export class RunManager {
                   if (res.recoveryRuns && res.recoveryRuns.length > 0) {
                     allRecoveryRuns.push(...res.recoveryRuns);
                   }
+                  if (res.structuredOutput) {
+                    mergeRunOutputMap(collectedOutput, res.structuredOutput);
+                  }
                   if (res.claimed) claimedCount += 1;
                   const stoppedByUser = control.stoppedByUser;
                   if (liveStep) {
@@ -1316,6 +1484,15 @@ export class RunManager {
                         eventType: "run.failed",
                         scriptId: scriptTarget.scriptId,
                         entryId: scriptTarget.entryId,
+                        ...(res.structuredOutput ? { output: res.structuredOutput } : {}),
+                        run: {
+                          id: runId,
+                          label,
+                          status: "failed",
+                          durationMs: Math.max(0, Date.now() - stepStart),
+                          scriptId: scriptTarget.scriptId,
+                          ...(scriptTarget.entryId ? { entryId: scriptTarget.entryId } : {}),
+                        },
                       },
                       ts: Date.now(),
                     });
@@ -1369,15 +1546,51 @@ export class RunManager {
                   })
                 : false;
 
-            this.opts.runRepo.finishRun(runId, status, {
-              claimedCount,
-              checkedCount: targetIds.length,
-              ...(leaseLost ? { reason: "Device lease lost; run aborted" } : {}),
-              errors,
-              steps: patrolLiveSteps,
-              ...(allRecoveryRuns.length > 0 ? { recoveryRuns: allRecoveryRuns } : {}),
-              ...(hasFailureSnapshot ? { hasFailureSnapshot: true } : {}),
-            });
+            const finalOutput = finalizeRunOutput(collectedOutput);
+            const finishedAt = Date.now();
+            this.opts.runRepo.finishRun(
+              runId,
+              status,
+              {
+                claimedCount,
+                checkedCount: targetIds.length,
+                ...(leaseLost ? { reason: "Device lease lost; run aborted" } : {}),
+                errors,
+                steps: patrolLiveSteps,
+                ...(allRecoveryRuns.length > 0 ? { recoveryRuns: allRecoveryRuns } : {}),
+                ...(hasFailureSnapshot ? { hasFailureSnapshot: true } : {}),
+              },
+              finishedAt,
+              finalOutput,
+            );
+            if (status === "success" && !dryRun) {
+              const outputBrief = formatOutputBrief(finalOutput);
+              const durationMs = Math.max(0, finishedAt - startedAt);
+              this.opts.eventBus.emit("notification:emit", {
+                title: `Patrol finished: ${label}`,
+                body: outputBrief || `Checked ${targetIds.length}, claimed ${claimedCount}`,
+                severity: "info",
+                targetKind: target.kind,
+                targetId: target.id,
+                runId,
+                dedupKey: `run.finished:${runId}`,
+                metadata: {
+                  eventType: "run.finished",
+                  ...(patrolAttribution.scriptId ? { scriptId: patrolAttribution.scriptId } : {}),
+                  ...(patrolAttribution.entryId ? { entryId: patrolAttribution.entryId } : {}),
+                  ...(finalOutput ? { output: finalOutput } : {}),
+                  run: {
+                    id: runId,
+                    label,
+                    status,
+                    durationMs,
+                    ...(patrolAttribution.scriptId ? { scriptId: patrolAttribution.scriptId } : {}),
+                    ...(patrolAttribution.entryId ? { entryId: patrolAttribution.entryId } : {}),
+                  },
+                },
+                ts: finishedAt,
+              });
+            }
             this.opts.eventBus.emit("run:updated", {
               runId,
               targetKind: target.kind,
@@ -1506,6 +1719,15 @@ export class RunManager {
                   eventType: "run.failed",
                   scriptId: script.scriptId,
                   entryId: input.entryId,
+                  ...(res.structuredOutput ? { output: res.structuredOutput } : {}),
+                  run: {
+                    id: runId,
+                    label,
+                    status: "failed",
+                    durationMs: res.durationMs,
+                    scriptId: script.scriptId,
+                    ...(input.entryId ? { entryId: input.entryId } : {}),
+                  },
                 },
                 ts: Date.now(),
               });
@@ -1521,21 +1743,67 @@ export class RunManager {
                   })
                 : false;
 
-            this.opts.runRepo.finishRun(runId, status, {
-              ok: res.ok,
-              durationMs: res.durationMs,
-              output: res.output,
-              error: stoppedByUser ? undefined : res.error,
-              entryId: input.entryId,
-              reason: leaseLost
-                ? "Device lease lost; run aborted"
-                : stoppedByUser
-                  ? control.reason || "Stopped by user"
-                  : undefined,
-              steps: [scriptStep],
-              ...(res.recoveryRuns?.length ? { recoveryRuns: res.recoveryRuns } : {}),
-              ...(hasFailureSnapshot ? { hasFailureSnapshot: true } : {}),
-            });
+            const finalOutput = res.structuredOutput
+              ? finalizeRunOutput(res.structuredOutput)
+              : undefined;
+            const finishedAt = Date.now();
+            this.opts.runRepo.finishRun(
+              runId,
+              status,
+              {
+                ok: res.ok,
+                durationMs: res.durationMs,
+                output: res.output,
+                error: stoppedByUser ? undefined : res.error,
+                entryId: input.entryId,
+                reason: leaseLost
+                  ? "Device lease lost; run aborted"
+                  : stoppedByUser
+                    ? control.reason || "Stopped by user"
+                    : undefined,
+                steps: [scriptStep],
+                ...(res.recoveryRuns?.length ? { recoveryRuns: res.recoveryRuns } : {}),
+                ...(hasFailureSnapshot ? { hasFailureSnapshot: true } : {}),
+              },
+              finishedAt,
+              finalOutput,
+            );
+            if (status === "success" && !dryRun) {
+              const outputBrief = formatOutputBrief(finalOutput);
+              const summaryText =
+                res.output &&
+                typeof res.output === "object" &&
+                !Array.isArray(res.output) &&
+                typeof (res.output as { summary?: unknown }).summary === "string"
+                  ? (res.output as { summary: string }).summary.trim() || undefined
+                  : undefined;
+              this.opts.eventBus.emit("notification:emit", {
+                title: `Script finished: ${resolved.displayName}`,
+                body:
+                  [summaryText, outputBrief].filter(Boolean).join(" · ") ||
+                  `Completed in ${res.durationMs}ms`,
+                severity: "info",
+                targetKind: target.kind,
+                targetId: target.id,
+                runId,
+                dedupKey: `run.finished:${runId}`,
+                metadata: {
+                  eventType: "run.finished",
+                  scriptId: script.scriptId,
+                  entryId: input.entryId,
+                  ...(finalOutput ? { output: finalOutput } : {}),
+                  run: {
+                    id: runId,
+                    label,
+                    status,
+                    durationMs: res.durationMs,
+                    scriptId: script.scriptId,
+                    ...(input.entryId ? { entryId: input.entryId } : {}),
+                  },
+                },
+                ts: finishedAt,
+              });
+            }
             this.opts.eventBus.emit("run:updated", {
               runId,
               targetKind: target.kind,

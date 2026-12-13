@@ -1,8 +1,13 @@
 import { pathToFileURL } from "node:url";
-import type { ScriptContext, ScriptRunInfo } from "@pilot/script-sdk";
+import type { ScriptContext } from "@pilot/script-sdk";
 import { createScriptContext } from "./worker/context-builder.js";
 import { hardenNetworkSurface } from "./worker/network-guard.js";
-import { createWorkerRpcClient, type ParentToWorkerMsg, RpcError } from "./worker/protocol.js";
+import {
+  createWorkerRpcClient,
+  type ParentToWorkerMsg,
+  RpcError,
+  type ScriptRunInitInfo,
+} from "./worker/protocol.js";
 
 const rpc = createWorkerRpcClient();
 
@@ -27,7 +32,7 @@ async function runScript(
   bundlePath: string,
   params: Record<string, unknown>,
   entryExport?: string,
-  runInfo?: ScriptRunInfo,
+  runInfo?: ScriptRunInitInfo,
 ): Promise<void> {
   try {
     const mod = (await import(pathToFileURL(bundlePath).href)) as Record<string, unknown> & {

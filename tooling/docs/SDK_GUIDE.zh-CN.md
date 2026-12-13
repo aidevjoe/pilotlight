@@ -89,7 +89,7 @@ return {
 ## 6. 取消信号、KV 存储、运行元数据与通知
 
 - **可取消休眠与中止信号**：使用 `await ctx.sleep(ms)` 或 `await ctx.sleepRandom(minMs, maxMs)`，并在长循环中检查 `if (ctx.signal.aborted) return { status: "skipped", reason: "已取消" };`。
-- **运行元数据**：`ctx.run` 暴露只读的 `{ runId, entryId?, dryRun, targetKind?, targetId?, startedAt }`，可通过 `ctx.run.targetKind === "headless"` 区分无设备运行与真机运行。
+- **运行元数据、结构化产出与附件**：`ctx.run` 暴露 `{ runId, entryId?, dryRun, targetKind, targetId, startedAt, account? }`，并提供 `ctx.run.setOutput(data)`（上限 64 KB、自动脱敏，用于历史卡片、多账号汇总表与通知模板 `{{output.xxx}}`）及 `await ctx.run.saveArtifact(name, bytesOrText, mimeType?)`（单文件 ≤ 5 MB、单次最多 10 个，随历史策略自动过期清理）。可通过 `ctx.run.targetKind === "headless"` 区分无设备运行与真机运行。
 - **脚本隔离 KV 存储（支持 TTL 与前缀列举）**：`await ctx.store.get(k)` / `set(k, v, { ttlSec? })` / `delete(k)` / `list(prefix?)`，按 `scriptId` 隔离。
 - **消息通知**：`await ctx.notify.send({ title, body, level: "warn" })`，按已配置的通知渠道与免打扰规则路由。
 

@@ -561,6 +561,8 @@ export async function importConfigBackup(
         cooldownSeconds: typeof item.cooldownSeconds === "number" ? item.cooldownSeconds : 60,
         ...(typeof item.quietStart === "string" ? { quietStart: item.quietStart } : {}),
         ...(typeof item.quietEnd === "string" ? { quietEnd: item.quietEnd } : {}),
+        ...(typeof item.titleTemplate === "string" ? { titleTemplate: item.titleTemplate } : {}),
+        ...(typeof item.bodyTemplate === "string" ? { bodyTemplate: item.bodyTemplate } : {}),
       });
     }
   }

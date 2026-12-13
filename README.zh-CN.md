@@ -53,7 +53,7 @@
 ### 屏幕理解、HTTP/加密 SDK 与运行监控
 - **控件树 + 离线 OCR + 模板找图**：脚本可直接按文本、控件属性或模板图定位元素，无需写死分辨率坐标，换机型也能稳定运行。
 - **内置 HTTP 会话与本地密码学工具**：沙箱原生提供 `ctx.http`（`getJson`、`postJson`、`postForm`、`postMultipart`、带内存 `CookieJar` 与重试的 `createSession`）及免权限 `ctx.crypto`（MD5/SHA/HMAC/AES/RSA/UUID）。
-- **全链路运行记录与灵活通知**：实时查看每一步执行日志、决策依据与画面证据，支持通过 Webhook 等渠道推送告警、免打扰时段与通知冷却。
+- **全链路运行记录、结构化产出与模板通知**：实时查看执行日志、决策依据与画面证据，支持通过 `ctx.run.setOutput` / `ctx.run.saveArtifact` 沉淀结构化产出与截图/文件附件（含多账号对比汇总表），并支持 `{{output.xxx}}` 自定义通知模板、免打扰时段与通知冷却。
 
 ## 快速开始
 

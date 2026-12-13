@@ -638,11 +638,12 @@ ctx.log.info("Battery status", { exitCode: res.exitCode, out: res.stdout });`,
   {
     id: "runtime.sleepSignal",
     category: "runtime",
-    title: "ctx.sleep / ctx.sleepRandom / ctx.signal / ctx.run — Pacing & Run Metadata",
+    title:
+      "ctx.sleep / ctx.sleepRandom / ctx.signal / ctx.run — Pacing, Structured Output & Artifacts",
     signature:
-      "ctx.sleep(ms: number) => Promise<void>\nctx.sleepRandom(minMs: number, maxMs: number) => Promise<void>\nctx.signal: AbortSignal\nctx.run: { readonly runId: string; readonly entryId?: string; readonly dryRun: boolean; readonly targetKind?: 'device' | 'headless'; readonly targetId?: string; readonly startedAt: number; readonly account?: ScriptRunAccountInfo }",
+      "ctx.sleep(ms: number) => Promise<void>\nctx.sleepRandom(minMs: number, maxMs: number) => Promise<void>\nctx.signal: AbortSignal\nctx.run: { readonly runId: string; readonly entryId?: string; readonly dryRun: boolean; readonly targetKind: 'device' | 'headless'; readonly targetId: string; readonly startedAt: number; readonly account?: ScriptRunAccountInfo; setOutput(data: Record<string, unknown>): void; saveArtifact(name: string, content: Uint8Array | string, mimeType?: string): Promise<ScriptArtifactInfo> }",
     summary:
-      "Always use ctx.sleep or ctx.sleepRandom (randomized jitter for human-like pacing) instead of raw setTimeout inside the sandbox, and check ctx.signal.aborted in loops. ctx.run exposes read-only metadata for the active run (including targetKind, targetId, and account in manifest.accountEnv runs).",
+      "Always use ctx.sleep or ctx.sleepRandom (randomized jitter for human-like pacing) instead of raw setTimeout inside the sandbox, and check ctx.signal.aborted in loops. ctx.run exposes active run metadata plus ctx.run.setOutput() for structured KV outputs (64 KB max, auto-redacted, rendered in history cards, batch tables, and {{output.xxx}} notification templates) and ctx.run.saveArtifact() for screenshots or JSON/CSV artifacts (auto-pruned with history retention).",
     params: [
       {
         name: "ms",
@@ -658,6 +659,18 @@ ctx.log.info("Battery status", { exitCode: res.exitCode, out: res.stdout });`,
         requiredFlag: true,
         desc: "Uniform random sleep range [minMs, maxMs] in milliseconds.",
       },
+      {
+        name: "setOutput(data)",
+        type: "Record<string, unknown>",
+        required: "Optional",
+        desc: "Incrementally merges structured output key-value data (also merged with returned outcome.data / outcome.output).",
+      },
+      {
+        name: "saveArtifact(name, content, mimeType?)",
+        type: "string, Uint8Array | string, string?",
+        required: "Optional",
+        desc: "Saves a run artifact (5 MB/file, up to 10 files / 20 MB per run; text artifacts are auto-redacted).",
+      },
     ],
     returns: [
       {
@@ -668,10 +681,17 @@ ctx.log.info("Battery status", { exitCode: res.exitCode, out: res.stdout });`,
       {
         field: "ctx.run",
         type: "ScriptRunInfo",
-        desc: "Read-only run metadata object (includes account: { envId, envName, remark?, tags? } during multi-account fan-out runs).",
+        desc: "Run metadata object with setOutput() and saveArtifact() methods.",
+      },
+      {
+        field: "saveArtifact()",
+        type: "Promise<ScriptArtifactInfo>",
+        desc: "Returns { artifactId, name, mimeType, sizeBytes }.",
       },
     ],
     example: `ctx.log.info("Task started", { runId: ctx.run.runId, dryRun: ctx.run.dryRun });
+ctx.run.setOutput({ signedIn: true, pointsDelta: 50, balance: 1280 });
+await ctx.run.saveArtifact("report.json", JSON.stringify({ ok: true }), "application/json");
 for (let i = 0; i < 5; i++) {
   if (ctx.signal.aborted) break;
   await ctx.sleepRandom(800, 1800);

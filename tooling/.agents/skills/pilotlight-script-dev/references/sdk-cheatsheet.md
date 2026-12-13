@@ -24,7 +24,7 @@ export default defineScript<{ dryRun?: boolean }>({
 | `ctx.sleepRandom(minMs, maxMs)` | 在 `[minMs, maxMs]` 之间随机休眠，同样响应取消信号 | 无 |
 | `ctx.waitForHuman(msg, opts?)` | 暂停脚本并通知人工接管处理验证码/弹窗，点击继续后原地恢复 | 无 |
 | `ctx.signal` | `AbortSignal`，循环中应随时检测 `ctx.signal.aborted` | 无 |
-| `ctx.run` | 只读运行元信息：`{ runId, entryId?, dryRun, targetKind?, targetId?, startedAt, account? }` | 无 |
+| `ctx.run` | 运行元信息与产出上报：`{ runId, entryId?, dryRun, targetKind, targetId, startedAt, account?, setOutput, saveArtifact }` | 无 |
 | `ctx.log` | `debug` / `info` / `warn` / `error` / `act` / `decide` 结构化决策日志 | 无 |
 | `ctx.store` | 脚本隔离持久化 KV（`get` / `set(k, v, { ttlSec? })` / `delete` / `list(prefix?)`） | `kv.rw` |
 | `ctx.env` | 最小权限环境变量与自动多账号凭据（`get` / `list` / `markCurrent` / `markStatus`，需 `accountEnv` 或 `allowedEnv` 白名单，日志自动脱敏） | `env.read` / `env.status` |
@@ -69,7 +69,9 @@ export default defineScript<{ dryRun?: boolean }>({
 - `await ctx.env.get("API_KEY")` / `await ctx.env.list("MY_COOKIE")` — 读取 `manifest.accountEnv` / `manifest.allowedEnv` 白名单内的已启用凭据（自动对后续日志脱敏）
 - `await ctx.env.markCurrent("expired", "401 Unauthorized")` — 在 `accountEnv` 多账号脚本中直接回写当前账号状态（无需手动传 `envId`）
 - `await ctx.env.markStatus(entry.id, "expired", "401 Unauthorized")` — 非 `accountEnv` 场景按 `entry.id` 回写凭据失效状态并在控制台标红
-- `ctx.run` → `{ runId, entryId?, dryRun, targetKind?, targetId?, startedAt, account?: { envId, envName, remark?, tags? } }`
+- `ctx.run` → `{ runId, entryId?, dryRun, targetKind, targetId, startedAt, account?: { envId, envName, remark?, tags? } }`
+- `ctx.run.setOutput({ signedIn: true, pointsDelta: 50, balance: 1280 })` — 增量写入结构化产出（上限 64 KB，自动脱敏），用于历史卡片、多账号批次对比表与通知模板 `{{output.balance}}`
+- `await ctx.run.saveArtifact("done.png", await ctx.device.screenshot(), "image/png")` — 保存截图或 JSON/CSV 附件（单文件 ≤ 5 MB，单次最多 10 个），随历史过期自动清理
 
 ### 决策日志 `ctx.log`
 - `ctx.log.decide(decision, reason, meta?)` → 记录状态判定及依据（`· 判定 <结论>｜因为<原因>`）

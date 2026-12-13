@@ -10,6 +10,7 @@ import type { AutomationSession } from "@pilot/device-gateway";
 import type { L2SubprocessDriver, ScriptInstaller } from "@pilot/script-runner";
 import {
   CapabilityGateway,
+  extractStructuredRunOutput,
   parseManifest,
   type RunMode,
   resolveScriptEntry,
@@ -37,6 +38,7 @@ import {
   parseScriptTargetId,
 } from "../scripts/script-entries.js";
 import { EnvVarHandle, KvStoreHandle } from "../scripts/session-device-handle.js";
+import type { RunArtifactStore } from "./artifact-store.js";
 import type { TargetRuntimeRegistry } from "./runtime/registry.js";
 import type { RunExecutionLease } from "./runtime/types.js";
 import { ensureInstalledScriptVersion } from "./script-version-loader.js";
@@ -64,6 +66,7 @@ export interface ScriptExecutorDeps {
   envRepo?: EnvRepository;
   scriptInstaller?: ScriptInstaller;
   scriptDriver?: L2SubprocessDriver;
+  artifactStore?: RunArtifactStore;
   runtimeRegistry: TargetRuntimeRegistry;
 }
 
@@ -410,6 +413,9 @@ export class ScriptExecutor {
           : undefined,
         env: envHandle,
         notify: capabilities.notify,
+        ...(this.deps.artifactStore
+          ? { artifacts: this.deps.artifactStore.createHandle(input.runId) }
+          : {}),
         logger: capabilities.logger,
         signal: input.control.signal,
         rateLimit: {
@@ -471,6 +477,8 @@ export class ScriptExecutor {
 
       const safeOutput = gateway.redactUnknown(res.output);
       const safeError = res.error !== undefined ? gateway.redactText(res.error) : undefined;
+      const safeRunOutput = gateway.redactUnknown(gateway.getRunOutput());
+      const structuredOutput = extractStructuredRunOutput(safeRunOutput, safeOutput);
       let claimed = false;
 
       if (res.ok) {
@@ -498,6 +506,7 @@ export class ScriptExecutor {
       return {
         ok: res.ok,
         output: safeOutput,
+        ...(structuredOutput ? { structuredOutput } : {}),
         error: safeError,
         durationMs: res.durationMs,
         claimed,

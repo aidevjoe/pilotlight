@@ -17,6 +17,7 @@ import type {
 import type { TypedEventBus } from "../event-bus.js";
 import { inQuietHours } from "../time-utils.js";
 import { createDefaultNotificationAdapters } from "./adapters.js";
+import { renderNotificationTemplate } from "./template.js";
 
 const SEVERITY_RANK: Readonly<Record<NotificationSeverity, number>> = {
   info: 0,
@@ -92,24 +93,52 @@ export class NotificationService implements NotificationServiceContract {
     event: NotificationEvent,
     allChannels: NotificationChannelConfig[],
     nowMs: number,
-  ): { targets: NotificationChannelConfig[]; suppressedReason?: string } {
-    if (!this.ruleRepo) {
-      return { targets: allChannels };
-    }
-    const rules = this.ruleRepo.list({ enabledOnly: true });
-    if (rules.length === 0) {
-      return { targets: allChannels };
-    }
-
+  ): {
+    targets: Array<{ channel: NotificationChannelConfig; rule?: NotificationRuleRecord }>;
+    suppressedReason?: string;
+  } {
     const eventKind =
       typeof event.metadata?.eventType === "string"
         ? (event.metadata.eventType as NotifyRuleEventType)
         : undefined;
 
-    const matchedChannelIds = new Set<string>();
+    if (!this.ruleRepo) {
+      if (eventKind === "run.finished") {
+        return {
+          targets: [],
+          suppressedReason: "run.finished requires an explicit notification rule",
+        };
+      }
+      return { targets: allChannels.map((channel) => ({ channel })) };
+    }
+    const rules = this.ruleRepo.list({ enabledOnly: true });
+    if (rules.length === 0) {
+      if (eventKind === "run.finished") {
+        return {
+          targets: [],
+          suppressedReason: "run.finished requires an explicit notification rule",
+        };
+      }
+      return { targets: allChannels.map((channel) => ({ channel })) };
+    }
+
+    const matchedChannelRules = new Map<string, NotificationRuleRecord>();
     let matchedAnyRule = false;
     let suppressedByQuiet = false;
     let suppressedByCooldown = false;
+
+    const assignChannelRule = (channelId: string, rule: NotificationRuleRecord) => {
+      const prev = matchedChannelRules.get(channelId);
+      if (!prev) {
+        matchedChannelRules.set(channelId, rule);
+        return;
+      }
+      const prevHasTpl = Boolean(prev.titleTemplate || prev.bodyTemplate);
+      const nextHasTpl = Boolean(rule.titleTemplate || rule.bodyTemplate);
+      if (!prevHasTpl && nextHasTpl) {
+        matchedChannelRules.set(channelId, rule);
+      }
+    };
 
     for (const rule of rules) {
       if (SEVERITY_RANK[event.severity] < SEVERITY_RANK[rule.minSeverity]) {
@@ -146,11 +175,11 @@ export class NotificationService implements NotificationServiceContract {
       }
       if (rule.channelIds.length === 0) {
         for (const ch of allChannels) {
-          matchedChannelIds.add(ch.channelId);
+          assignChannelRule(ch.channelId, rule);
         }
       } else {
         for (const cid of rule.channelIds) {
-          matchedChannelIds.add(cid);
+          assignChannelRule(cid, rule);
         }
       }
     }
@@ -158,7 +187,7 @@ export class NotificationService implements NotificationServiceContract {
     if (!matchedAnyRule) {
       return { targets: [], suppressedReason: "No enabled notification rule matched" };
     }
-    if (matchedChannelIds.size === 0) {
+    if (matchedChannelRules.size === 0) {
       return {
         targets: [],
         suppressedReason: suppressedByQuiet
@@ -169,9 +198,15 @@ export class NotificationService implements NotificationServiceContract {
       };
     }
 
-    return {
-      targets: allChannels.filter((ch) => matchedChannelIds.has(ch.channelId)),
-    };
+    const targets: Array<{ channel: NotificationChannelConfig; rule?: NotificationRuleRecord }> =
+      [];
+    for (const ch of allChannels) {
+      const rule = matchedChannelRules.get(ch.channelId);
+      if (rule) {
+        targets.push({ channel: ch, rule });
+      }
+    }
+    return { targets };
   }
 
   async emit(event: NotificationEvent): Promise<void> {
@@ -230,26 +265,38 @@ export class NotificationService implements NotificationServiceContract {
     }
 
     await Promise.allSettled(
-      resolved.targets.map(async (channel) => {
+      resolved.targets.map(async ({ channel, rule }) => {
         const adapter = this.adapters.get(channel.type);
+        const renderedEvent: NotificationEvent =
+          rule && (rule.titleTemplate || rule.bodyTemplate)
+            ? {
+                ...event,
+                title: rule.titleTemplate
+                  ? renderNotificationTemplate(rule.titleTemplate, event, 300) || event.title
+                  : event.title,
+                body: rule.bodyTemplate
+                  ? renderNotificationTemplate(rule.bodyTemplate, event, 4000) || event.body
+                  : event.body,
+              }
+            : event;
         if (!adapter) {
           this.repo.appendLog({
             channelId: channel.channelId,
             dedupKey: event.dedupKey,
             severity: event.severity,
-            title: event.title,
+            title: renderedEvent.title,
             status: "failed",
             errorMessage: `Unknown notification channel type: ${channel.type}`,
           });
           return;
         }
         try {
-          await adapter.send(channel, event);
+          await adapter.send(channel, renderedEvent);
           this.repo.appendLog({
             channelId: channel.channelId,
             dedupKey: event.dedupKey,
             severity: event.severity,
-            title: event.title,
+            title: renderedEvent.title,
             status: "sent",
             createdAt: nowMs,
           });
@@ -258,7 +305,7 @@ export class NotificationService implements NotificationServiceContract {
             channelId: channel.channelId,
             dedupKey: event.dedupKey,
             severity: event.severity,
-            title: event.title,
+            title: renderedEvent.title,
             status: "failed",
             errorMessage: error instanceof Error ? error.message : String(error),
             createdAt: nowMs,

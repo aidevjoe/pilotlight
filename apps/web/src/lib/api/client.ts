@@ -41,6 +41,7 @@ import type {
   OcrTestResult,
   QueuedRunItem,
   RecordedUserGesture,
+  RunArtifactItem,
   RunFailureSnapshotPayload,
   RunHealthReport,
   RunSummaryItem,
@@ -220,6 +221,8 @@ export interface NotificationRuleItem {
   cooldownSeconds: number;
   quietStart?: string;
   quietEnd?: string;
+  titleTemplate?: string;
+  bodyTemplate?: string;
   updatedAt: number;
 }
 
@@ -540,7 +543,11 @@ export const api = {
     return request<{ items: RunSummaryItem[] }>(`/api/runs?${q.toString()}`);
   },
   getRun: (runId: string) =>
-    request<{ item: RunSummaryItem }>(`/api/runs/${encodeURIComponent(runId)}`),
+    request<{ item: RunSummaryItem; artifacts?: RunArtifactItem[] }>(
+      `/api/runs/${encodeURIComponent(runId)}`,
+    ),
+  listRunArtifacts: (runId: string) =>
+    request<{ items: RunArtifactItem[] }>(`/api/runs/${encodeURIComponent(runId)}/artifacts`),
   getRunFailureSnapshot: (runId: string) =>
     request<RunFailureSnapshotPayload>(`/api/runs/${encodeURIComponent(runId)}/failure-snapshot`),
   runFailureSnapshotImageUrl: (runId: string) =>

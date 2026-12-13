@@ -7,6 +7,7 @@ import type {
   RunRepository,
   ScheduleRepository,
 } from "@pilot/storage";
+import type { RunArtifactStore } from "./artifact-store.js";
 import type { RunManager } from "./run-manager.js";
 import type { TargetRuntimeRegistry } from "./runtime/registry.js";
 
@@ -21,6 +22,7 @@ const DEFAULT_AUDIT_MAX_ENTRIES = 10_000;
 export interface SchedulerDaemonOptions {
   scheduleRepo: ScheduleRepository;
   runRepo: RunRepository;
+  artifactStore?: RunArtifactStore;
   configRepo: ConfigRepository;
   adminAuthRepo?: AdminAuthRepository;
   auditRepo?: AuditRepository;
@@ -134,7 +136,12 @@ export class SchedulerDaemon {
         : retention?.keepDays && Number.isFinite(retention.keepDays)
           ? retention.keepDays
           : undefined;
-    const deletedRuns = this.opts.runRepo.pruneHistory({ keepDays, maxRuns: maxKeep }).deletedRuns;
+    const pruned = this.opts.runRepo.pruneHistory({ keepDays, maxRuns: maxKeep });
+    if (pruned.deletedRunIds.length > 0) {
+      this.opts.artifactStore?.deleteRunArtifacts(pruned.deletedRunIds);
+    }
+    this.opts.artifactStore?.cleanupOrphans();
+    const deletedRuns = pruned.deletedRuns;
     this.opts.auditRepo?.prune({
       keepDays: retention?.auditKeepDays ?? DEFAULT_AUDIT_KEEP_DAYS,
       maxEntries: retention?.auditMaxEntries ?? DEFAULT_AUDIT_MAX_ENTRIES,

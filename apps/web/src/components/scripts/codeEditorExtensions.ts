@@ -937,6 +937,28 @@ const CTX_RUN_MEMBERS: readonly SdkMemberSpec[] = [
     infoEn:
       "Injected active account metadata (envId, envName, remark, tags) for manifest.accountEnv scripts.",
   },
+  {
+    label: "setOutput",
+    type: "method",
+    snippet: "setOutput({ ${1:key}: ${2:value} })",
+    detailZh: "(data: Record<string, unknown>) => void · 写入结构化产出",
+    detailEn: "(data: Record<string, unknown>) => void · set structured run output",
+    infoZh:
+      "增量合并本次运行的结构化产出（上限 64 KB，自动脱敏），展示在历史卡片、多账号汇总表并可供通知模板 {{output.xxx}} 引用。",
+    infoEn:
+      "Incrementally merges structured output (64 KB max, auto-redacted) shown in history cards, batch summaries, and {{output.xxx}} notification templates.",
+  },
+  {
+    label: "saveArtifact",
+    type: "method",
+    snippet: 'saveArtifact("${1:result.png}", ${2:bytes}, "${3:image/png}")',
+    detailZh: "(name, content, mimeType?) => Promise<ScriptArtifactInfo> · 保存运行附件",
+    detailEn: "(name, content, mimeType?) => Promise<ScriptArtifactInfo> · save run artifact",
+    infoZh:
+      "保存关键截图、JSON 或 CSV 附件到本次运行目录，随历史清理策略自动过期删除（单文件上限 5 MB，单次最多 10 个）。",
+    infoEn:
+      "Saves screenshots, JSON, or CSV artifacts for this run with automatic retention cleanup (5 MB/file, up to 10 files/run).",
+  },
 ];
 
 const CTX_SIGNAL_MEMBERS: readonly SdkMemberSpec[] = [

@@ -10,9 +10,16 @@ import {
   type TraceLoggerContract,
   ValidationError,
 } from "@pilot/contracts";
-import { CapabilityGateway, compileSnippetBundle, type RunMode } from "@pilot/script-runner";
+import {
+  CapabilityGateway,
+  compileSnippetBundle,
+  extractStructuredRunOutput,
+  InMemoryArtifactHandle,
+  type RunMode,
+} from "@pilot/script-runner";
 import {
   ALL_SCRIPT_PERMISSIONS,
+  type ScriptArtifactInfo,
   type ScriptManifest,
   type ScriptPermission,
 } from "@pilot/script-sdk";
@@ -38,6 +45,8 @@ export interface SnippetEvalInput {
 export interface SnippetEvalResult {
   ok: boolean;
   output?: unknown;
+  structuredOutput?: Record<string, unknown>;
+  artifacts?: ScriptArtifactInfo[];
   error?: string;
   errorCode?: string;
   durationMs: number;
@@ -207,9 +216,10 @@ export async function executeSnippetEval(
       trace: memTrace,
     });
 
+    const memArtifacts = new InMemoryArtifactHandle();
     const gateway = new CapabilityGateway({
       manifest,
-      ...(resolvedAllowedEnv.length > 0 ? { allowedEnvNames: resolvedAllowedEnv } : {}),
+      ...(resolvedAllowedEnv.length > 0 ? { allowedEnv: resolvedAllowedEnv } : {}),
       ...(capabilities.device ? { device: capabilities.device } : {}),
       store:
         input.scriptId && opts.kvRepo
@@ -217,6 +227,7 @@ export async function executeSnippetEval(
           : undefined,
       env: opts.envRepo ? new EnvVarHandle(opts.envRepo, runMode, memTrace) : undefined,
       notify: capabilities.notify,
+      artifacts: memArtifacts,
       logger: {
         log: (level, message, meta, reason) => pushLog(level, message, meta, reason),
       },
@@ -253,9 +264,23 @@ export async function executeSnippetEval(
       },
     });
 
+    const safeReturnOutput = gateway.redactUnknown(res.output);
+    const safeRunOutput = gateway.redactUnknown(gateway.getRunOutput());
+    const structuredOutput = extractStructuredRunOutput(safeRunOutput, safeReturnOutput);
+    const artifactList: ScriptArtifactInfo[] = memArtifacts.items.map(
+      ({ artifactId, name, mimeType, sizeBytes }) => ({
+        artifactId,
+        name,
+        mimeType,
+        sizeBytes,
+      }),
+    );
+
     return {
       ok: res.ok,
-      output: gateway.redactUnknown(res.output),
+      output: safeReturnOutput ?? structuredOutput,
+      ...(structuredOutput ? { structuredOutput } : {}),
+      ...(artifactList.length > 0 ? { artifacts: artifactList } : {}),
       error: res.error !== undefined ? gateway.redactText(res.error) : undefined,
       errorCode: res.errorCode,
       durationMs: res.durationMs,

@@ -208,6 +208,13 @@ const notificationRouter = new Router()
       throw new ValidationError("Field quietEnd must be in HH:MM format (00:00 - 23:59)");
     }
 
+    const titleTemplate = assertOptionalStringField(
+      body.titleTemplate,
+      "titleTemplate",
+      200,
+    )?.trim();
+    const bodyTemplate = assertOptionalStringField(body.bodyTemplate, "bodyTemplate", 2000)?.trim();
+
     const prevRule = ctx.notificationRuleRepo.list().find((r) => r.ruleId === ruleId);
     const saved = ctx.notificationRuleRepo.upsert({
       ruleId,
@@ -220,6 +227,8 @@ const notificationRouter = new Router()
       cooldownSeconds,
       quietStart,
       quietEnd,
+      ...(titleTemplate ? { titleTemplate } : {}),
+      ...(bodyTemplate ? { bodyTemplate } : {}),
     });
     recordAudit(ctx, req, {
       category: "notification",

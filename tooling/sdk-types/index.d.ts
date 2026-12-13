@@ -76,6 +76,7 @@ export interface ScriptRunOutcome {
   reason?: string;
   summary?: string;
   data?: Record<string, unknown>;
+  output?: Record<string, unknown>;
   recovery?: ScriptRunRecoveryHint;
 }
 
@@ -470,6 +471,13 @@ export interface ScriptRunAccountInfo {
   readonly tags?: readonly string[];
 }
 
+export interface ScriptArtifactInfo {
+  readonly artifactId: string;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+}
+
 export interface ScriptRunInfo {
   readonly runId: string;
   readonly entryId?: string;
@@ -478,6 +486,12 @@ export interface ScriptRunInfo {
   readonly targetKind: ScriptTargetKind;
   readonly targetId: string;
   readonly account?: ScriptRunAccountInfo;
+  setOutput(data: Record<string, unknown>): void;
+  saveArtifact(
+    name: string,
+    content: Uint8Array | string,
+    mimeType?: string,
+  ): Promise<ScriptArtifactInfo>;
 }
 
 export interface HumanInterventionOptions {

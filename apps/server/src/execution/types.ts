@@ -23,6 +23,7 @@ import type {
   ScriptRepository,
   ScriptVersionRepository,
 } from "@pilot/storage";
+import type { RunArtifactStore } from "./artifact-store.js";
 import type { DeviceSessionManager } from "./device-session.js";
 import type { HumanInterventionManager } from "./intervention-manager.js";
 import type { TargetRuntimeRegistry } from "./runtime/registry.js";
@@ -127,6 +128,8 @@ export interface RecoveryRunRecord {
 export interface ScriptExecutionResult {
   ok: boolean;
   output?: unknown;
+  /** 通过 `ctx.run.setOutput` 或返回值 `data`/`output` 合并出的结构化运行产出（已脱敏且限制 64 KB）。 */
+  structuredOutput?: Record<string, unknown>;
   error?: string;
   durationMs: number;
   claimed: boolean;
@@ -138,6 +141,7 @@ export interface RunManagerOptions {
   configRepo: ConfigRepository;
   patrolRepo: PatrolRepository;
   runRepo: RunRepository;
+  artifactStore?: RunArtifactStore;
   scriptRepo: ScriptRepository;
   scriptVersionRepo?: ScriptVersionRepository;
   scriptMetaRepo?: ScriptMetaRepository;

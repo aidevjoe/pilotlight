@@ -996,7 +996,15 @@ export async function executeMcpTool(
           throw new Error(`Run not found: ${runId}`);
         }
         const events = ctx.runRepo.queryEvents({ runId, limit: 200 });
-        return okText({ run, events });
+        const artifacts = ctx.runRepo.listArtifacts(run.runId).map((a) => ({
+          artifactId: a.artifactId,
+          name: a.name,
+          mimeType: a.mimeType,
+          sizeBytes: a.sizeBytes,
+          createdAt: a.createdAt,
+          url: `/api/runs/${encodeURIComponent(a.runId)}/artifacts/${encodeURIComponent(a.artifactId)}`,
+        }));
+        return okText({ run, events, artifacts });
       }
 
       case "pilot_cancel_run": {

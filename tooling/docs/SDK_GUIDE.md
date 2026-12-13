@@ -89,7 +89,7 @@ Status semantics:
 ## 6. Cancellation, KV Storage, Run Metadata & Notifications
 
 - **Cancellable sleep & abort signal**: Use `await ctx.sleep(ms)` or `await ctx.sleepRandom(minMs, maxMs)`, and check `if (ctx.signal.aborted) return { status: "skipped", reason: "Cancelled" };` in long loops.
-- **Run metadata**: `ctx.run` exposes read-only `{ runId, entryId?, dryRun, targetKind?, targetId?, startedAt }`. Check `ctx.run.targetKind === "headless"` to distinguish no-device runs from device runs.
+- **Run metadata, structured output & artifacts**: `ctx.run` exposes `{ runId, entryId?, dryRun, targetKind, targetId, startedAt, account? }`, plus `ctx.run.setOutput(data)` (64 KB max, auto-redacted; displayed in History cards, multi-account batch tables, and `{{output.xxx}}` notification templates) and `await ctx.run.saveArtifact(name, bytesOrText, mimeType?)` (5 MB/file, 10 files/run, auto-pruned with history retention). Check `ctx.run.targetKind === "headless"` to distinguish no-device runs from device runs.
 - **Isolated KV store (with TTL & prefix listing)**: `await ctx.store.get(k)` / `set(k, v, { ttlSec? })` / `delete(k)` / `list(prefix?)`, scoped per `scriptId`.
 - **Notifications**: `await ctx.notify.send({ title, body, level: "warn" })`, routed through configured channels and quiet-hour rules.
 

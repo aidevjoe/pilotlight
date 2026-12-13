@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type {
@@ -13,6 +14,7 @@ import type {
   ScreenReadOptions,
   ScreenSnapshot,
   ScreenSource,
+  ScriptArtifactInfo,
   ScriptEnvEntry,
   ScriptEnvStatus,
   ScriptManifest,
@@ -32,6 +34,249 @@ import { matchTemplateImage } from "./vision/template-matcher.js";
 const DEFAULT_MAX_CALLS_PER_SECOND = 120;
 const DEFAULT_MAX_CALLS_TOTAL = 5000;
 const DEFAULT_MAX_LOG_ENTRIES = 5000;
+
+/** 单次运行结构化产出 JSON 最大字节数（64 KB）。 */
+export const MAX_RUN_OUTPUT_BYTES = 64 * 1024;
+/** 单个运行附件最大字节数（5 MB）。 */
+export const MAX_ARTIFACT_FILE_BYTES = 5 * 1024 * 1024;
+/** 单次运行最多保存的附件数量。 */
+export const MAX_RUN_ARTIFACTS_COUNT = 10;
+/** 单次运行所有附件累计最大字节数（20 MB）。 */
+export const MAX_RUN_ARTIFACTS_TOTAL_BYTES = 20 * 1024 * 1024;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function sanitizeJsonValue(value: unknown, depth = 0, seen = new WeakSet<object>()): unknown {
+  if (value === null || typeof value === "boolean" || typeof value === "string") {
+    return value;
+  }
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === "bigint") {
+    return value.toString();
+  }
+  if (value === undefined || typeof value === "function" || typeof value === "symbol") {
+    return undefined;
+  }
+  if (depth >= 8) {
+    return "[MaxDepth]";
+  }
+  if (value instanceof Date) {
+    return value.toISOString();
+  }
+  if (value instanceof Uint8Array) {
+    return `[Uint8Array(${value.byteLength})]`;
+  }
+  if (typeof value === "object") {
+    if (seen.has(value)) {
+      return "[Circular]";
+    }
+    seen.add(value);
+    if (Array.isArray(value)) {
+      const out = value.map((item) => {
+        const cleaned = sanitizeJsonValue(item, depth + 1, seen);
+        return cleaned === undefined ? null : cleaned;
+      });
+      seen.delete(value);
+      return out;
+    }
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+      const cleaned = sanitizeJsonValue(v, depth + 1, seen);
+      if (cleaned !== undefined) {
+        out[k] = cleaned;
+      }
+    }
+    seen.delete(value);
+    return out;
+  }
+  return undefined;
+}
+
+/**
+ * 将结构化产出清理为合法 JSON 对象并限制在 `maxBytes` 内（默认 64 KB）。
+ * 超出上限时优先保留前面的键值并丢弃超限键，必要时截断超长字符串。
+ */
+export function clampRunOutput(
+  raw: Record<string, unknown>,
+  maxBytes = MAX_RUN_OUTPUT_BYTES,
+): { data: Record<string, unknown>; truncated: boolean } {
+  const cleaned = sanitizeJsonValue(raw);
+  if (!isPlainRecord(cleaned)) {
+    return { data: {}, truncated: false };
+  }
+  const fullJson = JSON.stringify(cleaned);
+  if (Buffer.byteLength(fullJson, "utf8") <= maxBytes) {
+    return { data: cleaned, truncated: false };
+  }
+
+  const kept: Record<string, unknown> = {};
+  let truncated = false;
+  for (const [k, v] of Object.entries(cleaned)) {
+    const candidate = { ...kept, [k]: v };
+    if (Buffer.byteLength(JSON.stringify(candidate), "utf8") <= maxBytes) {
+      kept[k] = v;
+      continue;
+    }
+    truncated = true;
+    if (typeof v === "string") {
+      const baseBytes =
+        Buffer.byteLength(JSON.stringify(kept), "utf8") + Buffer.byteLength(k, "utf8") + 32;
+      const remain = maxBytes - baseBytes;
+      if (remain > 32) {
+        let slice = v.slice(0, Math.min(v.length, remain));
+        while (
+          slice.length > 0 &&
+          Buffer.byteLength(JSON.stringify({ ...kept, [k]: `${slice}…` }), "utf8") > maxBytes
+        ) {
+          slice = slice.slice(0, Math.floor(slice.length * 0.75));
+        }
+        if (slice.length > 0) {
+          kept[k] = `${slice}…`;
+        }
+      }
+    }
+  }
+  return { data: kept, truncated };
+}
+
+/**
+ * 合并 `ctx.run.setOutput(...)` 与脚本返回值中的结构化产出（支持 `outcome.data` 与 `outcome.output`）。
+ */
+export function extractStructuredRunOutput(
+  setOutputData: Record<string, unknown> | undefined,
+  returnValue: unknown,
+  maxBytes = MAX_RUN_OUTPUT_BYTES,
+): Record<string, unknown> | undefined {
+  const merged: Record<string, unknown> = {};
+  if (setOutputData && isPlainRecord(setOutputData)) {
+    Object.assign(merged, setOutputData);
+  }
+  if (isPlainRecord(returnValue)) {
+    if (isPlainRecord(returnValue.data)) {
+      Object.assign(merged, returnValue.data);
+    }
+    if (isPlainRecord(returnValue.output)) {
+      Object.assign(merged, returnValue.output);
+    }
+  }
+  if (Object.keys(merged).length === 0) {
+    return undefined;
+  }
+  const clamped = clampRunOutput(merged, maxBytes);
+  return Object.keys(clamped.data).length > 0 ? clamped.data : undefined;
+}
+
+const ARTIFACT_EXT_MIME: Readonly<Record<string, string>> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".json": "application/json",
+  ".csv": "text/csv",
+  ".txt": "text/plain",
+  ".log": "text/plain",
+  ".md": "text/markdown",
+  ".xml": "application/xml",
+  ".html": "text/html",
+  ".pdf": "application/pdf",
+};
+
+/** 校验并规范化附件名，防止路径穿越和控制字符。 */
+export function sanitizeArtifactName(raw: string): string {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) {
+    throw new Error("Artifact name must not be empty");
+  }
+  if (trimmed.length > 120) {
+    throw new Error("Artifact name must be at most 120 characters");
+  }
+  if (
+    trimmed === "." ||
+    trimmed === ".." ||
+    trimmed.includes("..") ||
+    /[\\/\0\r\n]/.test(trimmed)
+  ) {
+    throw new Error(
+      `Invalid artifact name '${trimmed}': must be a plain filename without path separators`,
+    );
+  }
+  return trimmed;
+}
+
+export function isTextMimeType(mimeType: string): boolean {
+  const base = mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  return (
+    base.startsWith("text/") ||
+    base === "application/json" ||
+    base === "application/xml" ||
+    base === "application/javascript"
+  );
+}
+
+/** 结合显式声明、二进制魔数与扩展名推断附件 MIME 类型。 */
+export function inferArtifactMimeType(
+  name: string,
+  content: Uint8Array | string,
+  explicit?: string,
+): string {
+  if (explicit?.trim()) {
+    const clean = explicit.trim().replace(/[\r\n]/g, "");
+    if (clean.length > 128) {
+      throw new Error("Artifact mimeType must be at most 128 characters");
+    }
+    return clean;
+  }
+  const ext = path.extname(name).toLowerCase();
+  if (content instanceof Uint8Array) {
+    if (
+      content.byteLength >= 4 &&
+      content[0] === 0x89 &&
+      content[1] === 0x50 &&
+      content[2] === 0x4e &&
+      content[3] === 0x47
+    ) {
+      return "image/png";
+    }
+    if (
+      content.byteLength >= 3 &&
+      content[0] === 0xff &&
+      content[1] === 0xd8 &&
+      content[2] === 0xff
+    ) {
+      return "image/jpeg";
+    }
+    if (
+      content.byteLength >= 4 &&
+      content[0] === 0x47 &&
+      content[1] === 0x49 &&
+      content[2] === 0x46 &&
+      content[3] === 0x38
+    ) {
+      return "image/gif";
+    }
+    if (
+      content.byteLength >= 12 &&
+      content[0] === 0x52 &&
+      content[1] === 0x49 &&
+      content[2] === 0x46 &&
+      content[3] === 0x46 &&
+      content[8] === 0x57 &&
+      content[9] === 0x45 &&
+      content[10] === 0x42 &&
+      content[11] === 0x50
+    ) {
+      return "image/webp";
+    }
+    return ARTIFACT_EXT_MIME[ext] ?? "application/octet-stream";
+  }
+  return ARTIFACT_EXT_MIME[ext] ?? "text/plain";
+}
 
 /** 把配置值收敛为合法正整数；非有限数/非数值一律回退默认值，避免 NaN 让限流静默失效。 */
 function toPositiveInt(value: unknown, fallback: number): number {
@@ -425,6 +670,31 @@ export interface GatewayResponse {
   };
 }
 
+export interface ArtifactSaveInput {
+  name: string;
+  content: Uint8Array;
+  mimeType: string;
+}
+
+export interface ArtifactHandle {
+  save(input: ArtifactSaveInput): Promise<ScriptArtifactInfo>;
+}
+
+export class InMemoryArtifactHandle implements ArtifactHandle {
+  readonly items: Array<ScriptArtifactInfo & { content: Uint8Array }> = [];
+
+  async save(input: ArtifactSaveInput): Promise<ScriptArtifactInfo> {
+    const info: ScriptArtifactInfo = {
+      artifactId: randomUUID(),
+      name: input.name,
+      mimeType: input.mimeType,
+      sizeBytes: input.content.byteLength,
+    };
+    this.items.push({ ...info, content: new Uint8Array(input.content) });
+    return info;
+  }
+}
+
 export interface HumanInterventionHandle {
   waitForHuman(
     message: string,
@@ -440,6 +710,7 @@ export interface CapabilityGatewayOptions {
   env?: EnvHandle;
   notify?: NotifyHandle;
   human?: HumanInterventionHandle;
+  artifacts?: ArtifactHandle;
   logger?: LogHandle;
   signal?: AbortSignal;
   rateLimit?: {
@@ -464,6 +735,7 @@ export class CapabilityGateway {
   private readonly env: EnvHandle;
   private readonly notify: NotifyHandle;
   private readonly human?: HumanInterventionHandle;
+  private readonly artifacts: ArtifactHandle;
   private readonly logger?: LogHandle;
   private readonly signal?: AbortSignal;
   private readonly maxCallsPerSecond: number;
@@ -473,10 +745,38 @@ export class CapabilityGateway {
   private readonly scriptDir?: string;
   private readonly recentTimestamps: number[] = [];
   private readonly secretsToRedact = new Set<string>();
+  private runOutput: Record<string, unknown> = {};
+  private runOutputTruncatedWarned = false;
+  private artifactCount = 0;
+  private artifactTotalBytes = 0;
   private totalCalls = 0;
   private logLimitNoticeEmitted = false;
 
   readonly logs: ScriptLogEntry[] = [];
+
+  /** 增量合并 `ctx.run.setOutput(...)` 写入的结构化产出，自动脱敏并执行 64 KB 上限保护。 */
+  mergeRunOutput(patch: Record<string, unknown>): void {
+    if (!isPlainRecord(patch)) return;
+    const redacted = this.redactUnknown(patch);
+    const merged = { ...this.runOutput, ...(isPlainRecord(redacted) ? redacted : {}) };
+    const { data, truncated } = clampRunOutput(merged, MAX_RUN_OUTPUT_BYTES);
+    this.runOutput = data;
+    if (truncated && !this.runOutputTruncatedWarned) {
+      this.runOutputTruncatedWarned = true;
+      this.emitLog({
+        level: "warn",
+        message: `Structured run output exceeded ${Math.round(MAX_RUN_OUTPUT_BYTES / 1024)} KB limit and was truncated`,
+      });
+    }
+  }
+
+  /** 读取当前累积的结构化产出（无键时返回 `undefined`）。 */
+  getRunOutput(): Record<string, unknown> | undefined {
+    if (Object.keys(this.runOutput).length === 0) {
+      return undefined;
+    }
+    return { ...this.runOutput };
+  }
 
   private registerSecret(value: string | undefined): void {
     if (typeof value !== "string") return;
@@ -572,6 +872,7 @@ export class CapabilityGateway {
     this.env = options.env ?? new InMemoryEnvHandle();
     this.notify = options.notify ?? new InMemoryNotifyHandle();
     this.human = options.human;
+    this.artifacts = options.artifacts ?? new InMemoryArtifactHandle();
     this.logger = options.logger;
     this.signal = options.signal;
     this.maxCallsPerSecond = toPositiveInt(
@@ -992,6 +1293,57 @@ export class CapabilityGateway {
         const meta = params.meta as Record<string, unknown> | undefined;
         this.emitLog({ level, message, reason, meta });
         return null;
+      }
+      case "run.saveArtifact": {
+        const safeName = sanitizeArtifactName(String(params.name ?? ""));
+        const rawContent = params.content;
+        const explicitMime = typeof params.mimeType === "string" ? params.mimeType : undefined;
+        let bytes: Uint8Array;
+        let mimeType: string;
+        if (rawContent && typeof rawContent === "object" && "__bytesBase64" in rawContent) {
+          const decoded = new Uint8Array(
+            Buffer.from(
+              String((rawContent as { __bytesBase64: unknown }).__bytesBase64 ?? ""),
+              "base64",
+            ),
+          );
+          mimeType = inferArtifactMimeType(safeName, decoded, explicitMime);
+          if (isTextMimeType(mimeType) && this.secretsToRedact.size > 0) {
+            const text = this.redactText(Buffer.from(decoded).toString("utf8"));
+            bytes = new Uint8Array(Buffer.from(text, "utf8"));
+          } else {
+            bytes = decoded;
+          }
+        } else if (typeof rawContent === "string") {
+          mimeType = inferArtifactMimeType(safeName, rawContent, explicitMime);
+          const safeText = this.redactText(rawContent);
+          bytes = new Uint8Array(Buffer.from(safeText, "utf8"));
+        } else {
+          throw new Error("run.saveArtifact requires content to be a string or Uint8Array");
+        }
+        if (bytes.byteLength > MAX_ARTIFACT_FILE_BYTES) {
+          throw new Error(
+            `Artifact '${safeName}' (${bytes.byteLength} bytes) exceeds maximum file size (${MAX_ARTIFACT_FILE_BYTES} bytes)`,
+          );
+        }
+        if (this.artifactCount >= MAX_RUN_ARTIFACTS_COUNT) {
+          throw new Error(
+            `Run artifact count limit reached (max ${MAX_RUN_ARTIFACTS_COUNT} artifacts per run)`,
+          );
+        }
+        if (this.artifactTotalBytes + bytes.byteLength > MAX_RUN_ARTIFACTS_TOTAL_BYTES) {
+          throw new Error(
+            `Run total artifacts size limit reached (max ${MAX_RUN_ARTIFACTS_TOTAL_BYTES} bytes per run)`,
+          );
+        }
+        const saved = await this.artifacts.save({
+          name: safeName,
+          content: bytes,
+          mimeType,
+        });
+        this.artifactCount += 1;
+        this.artifactTotalBytes += bytes.byteLength;
+        return saved;
       }
       default:
         throw new Error(`Unknown gateway method: ${method}`);

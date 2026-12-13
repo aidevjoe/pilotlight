@@ -1,5 +1,8 @@
 import type { ScriptRunInfo } from "@pilot/script-sdk";
 
+/** 通过 IPC 传给 Worker 的只读运行元信息（不含运行期注入的方法）。 */
+export type ScriptRunInitInfo = Omit<ScriptRunInfo, "setOutput" | "saveArtifact">;
+
 export interface RpcResponseMsg {
   type: "rpc-response";
   id: string;
@@ -13,7 +16,7 @@ export interface InitMsg {
   bundlePath: string;
   entryExport?: string;
   params: Record<string, unknown>;
-  runInfo?: ScriptRunInfo;
+  runInfo?: ScriptRunInitInfo;
 }
 
 export interface AbortMsg {

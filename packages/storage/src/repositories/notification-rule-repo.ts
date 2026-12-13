@@ -14,6 +14,10 @@ export interface NotificationRuleRecord {
   cooldownSeconds: number;
   quietStart?: string;
   quietEnd?: string;
+  /** 可选自定义标题模板（支持 `{{output.xxx}}`、`{{run.label}}`、`{{account.remark}}` 等占位符）。 */
+  titleTemplate?: string;
+  /** 可选自定义正文模板（支持 `{{output.xxx}}`、`{{run.label}}`、`{{body}}` 等占位符）。 */
+  bodyTemplate?: string;
   updatedAt: number;
 }
 
@@ -28,6 +32,8 @@ interface RawRow {
   cooldown_seconds: number;
   quiet_start: string | null;
   quiet_end: string | null;
+  title_template?: string | null;
+  body_template?: string | null;
   updated_at: number;
 }
 
@@ -43,6 +49,8 @@ function mapRow(row: RawRow): NotificationRuleRecord {
     cooldownSeconds: Number(row.cooldown_seconds),
     quietStart: row.quiet_start ? String(row.quiet_start) : undefined,
     quietEnd: row.quiet_end ? String(row.quiet_end) : undefined,
+    ...(row.title_template ? { titleTemplate: String(row.title_template) } : {}),
+    ...(row.body_template ? { bodyTemplate: String(row.body_template) } : {}),
     updatedAt: Number(row.updated_at),
   };
 }
@@ -52,12 +60,15 @@ export class NotificationRuleRepository {
 
   upsert(input: Omit<NotificationRuleRecord, "updatedAt">): NotificationRuleRecord {
     const updatedAt = Date.now();
+    const titleTemplate = input.titleTemplate?.trim() || undefined;
+    const bodyTemplate = input.bodyTemplate?.trim() || undefined;
     this.db.raw
       .prepare(`
         INSERT INTO notification_rules (
           rule_id, name, enabled, events_json, min_severity, target_ids_json,
-          channel_ids_json, cooldown_seconds, quiet_start, quiet_end, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          channel_ids_json, cooldown_seconds, quiet_start, quiet_end,
+          title_template, body_template, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(rule_id) DO UPDATE SET
           name = excluded.name,
           enabled = excluded.enabled,
@@ -68,6 +79,8 @@ export class NotificationRuleRepository {
           cooldown_seconds = excluded.cooldown_seconds,
           quiet_start = excluded.quiet_start,
           quiet_end = excluded.quiet_end,
+          title_template = excluded.title_template,
+          body_template = excluded.body_template,
           updated_at = excluded.updated_at
       `)
       .run(
@@ -81,9 +94,16 @@ export class NotificationRuleRepository {
         input.cooldownSeconds ?? 60,
         input.quietStart ?? null,
         input.quietEnd ?? null,
+        titleTemplate ?? null,
+        bodyTemplate ?? null,
         updatedAt,
       );
-    return { ...input, updatedAt };
+    return {
+      ...input,
+      ...(titleTemplate ? { titleTemplate } : { titleTemplate: undefined }),
+      ...(bodyTemplate ? { bodyTemplate } : { bodyTemplate: undefined }),
+      updatedAt,
+    };
   }
 
   list(options?: { enabledOnly?: boolean }): NotificationRuleRecord[] {
@@ -119,6 +139,8 @@ export class NotificationRuleRepository {
         cooldownSeconds: rule.cooldownSeconds,
         quietStart: rule.quietStart,
         quietEnd: rule.quietEnd,
+        titleTemplate: rule.titleTemplate,
+        bodyTemplate: rule.bodyTemplate,
       });
       updated += 1;
     }

@@ -162,6 +162,8 @@ export function NotificationsPage() {
   const [cooldownSeconds, setCooldownSeconds] = useState(60);
   const [quietStart, setQuietStart] = useState("23:30");
   const [quietEnd, setQuietEnd] = useState("07:30");
+  const [titleTemplate, setTitleTemplate] = useState("");
+  const [bodyTemplate, setBodyTemplate] = useState("");
   const [ruleChannelIds, setRuleChannelIds] = useState<string[]>([]);
   const [ruleTargetIds, setRuleTargetIds] = useState<string[]>([]);
 
@@ -389,6 +391,8 @@ export function NotificationsPage() {
     setCooldownSeconds(60);
     setQuietStart("23:30");
     setQuietEnd("07:30");
+    setTitleTemplate("");
+    setBodyTemplate("");
     setRuleChannelIds([]);
     setRuleTargetIds([]);
     setRuleModal(true);
@@ -404,6 +408,8 @@ export function NotificationsPage() {
     setCooldownSeconds(rule.cooldownSeconds);
     setQuietStart(rule.quietStart ?? "");
     setQuietEnd(rule.quietEnd ?? "");
+    setTitleTemplate(rule.titleTemplate ?? "");
+    setBodyTemplate(rule.bodyTemplate ?? "");
     setRuleChannelIds(rule.channelIds ?? []);
     setRuleTargetIds([...(rule.targetIds ?? [])]);
     setRuleModal(true);
@@ -437,6 +443,8 @@ export function NotificationsPage() {
         cooldownSeconds,
         quietStart: quietStart.trim() || undefined,
         quietEnd: quietEnd.trim() || undefined,
+        titleTemplate: titleTemplate.trim() || undefined,
+        bodyTemplate: bodyTemplate.trim() || undefined,
       });
       pushToast(editingRule ? t("notify.ruleUpdated") : t("notify.ruleSaved"), { tone: "success" });
       setRuleModal(false);
@@ -793,6 +801,9 @@ export function NotificationsPage() {
                                 end: r.quietEnd,
                               })}
                             </Badge>
+                          )}
+                          {(r.titleTemplate || r.bodyTemplate) && (
+                            <Badge tone="info">{t("notify.customTemplateBadge")}</Badge>
                           )}
                         </div>
                         <div className="muted mono" style={{ fontSize: 12, marginTop: 2 }}>
@@ -1284,6 +1295,37 @@ export function NotificationsPage() {
             />
           </div>
         </div>
+        <label className="pl-field">
+          <span className="pl-label">{t("notify.fieldTitleTemplate")}</span>
+          <input
+            type="text"
+            className="pl-input mono"
+            maxLength={200}
+            placeholder={t("notify.fieldTitleTemplatePlaceholder", {
+              example: "[{{run.status}}] {{run.label}}",
+            })}
+            value={titleTemplate}
+            onChange={(e) => setTitleTemplate(e.target.value)}
+          />
+        </label>
+        <label className="pl-field">
+          <span className="pl-label">{t("notify.fieldBodyTemplate")}</span>
+          <textarea
+            className="pl-input mono"
+            rows={3}
+            maxLength={2000}
+            placeholder={t("notify.fieldBodyTemplatePlaceholder", {
+              example: "{{output.balance}}, {{account.remark}}, {{body}}",
+            })}
+            value={bodyTemplate}
+            onChange={(e) => setBodyTemplate(e.target.value)}
+          />
+          <span className="muted" style={{ fontSize: 11.5 }}>
+            {t("notify.templateHint", {
+              vars: "{{output.key}}, {{run.label}}, {{run.status}}, {{account.remark}}, {{title}}, {{body}}",
+            })}
+          </span>
+        </label>
         {channels.length > 0 && (
           <div className="pl-field">
             <span className="pl-label">{t("notify.fieldLimitChannels")}</span>

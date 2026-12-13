@@ -168,6 +168,9 @@ export async function routeSystemRequests(
     const keepDays = body.keepDays ?? retention?.keepDays ?? 14;
     const maxRuns = body.maxRuns ?? retention?.maxRuns ?? 300;
     const resData = ctx.runRepo.pruneHistory({ keepDays, maxRuns });
+    if (resData.deletedRunIds.length > 0) {
+      ctx.artifactStore.deleteRunArtifacts(resData.deletedRunIds);
+    }
     const summaryCounts = {
       deletedRuns: resData.deletedRuns,
       deletedEvents: resData.deletedEvents,

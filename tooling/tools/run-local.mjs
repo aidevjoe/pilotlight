@@ -591,6 +591,21 @@ try {
       targetKind,
       targetId,
       startedAt,
+      setOutput(data) {
+        console.log("[OUTPUT]", JSON.stringify(data));
+      },
+      async saveArtifact(name, content, mimeType) {
+        const bytes =
+          content instanceof Uint8Array ? content : Buffer.from(String(content ?? ""), "utf8");
+        const resolvedMime = mimeType || (typeof content === "string" ? "text/plain" : "application/octet-stream");
+        console.log(`[ARTIFACT] ${name} (${resolvedMime}, ${bytes.byteLength} bytes)`);
+        return {
+          artifactId: `mock-artifact-${Date.now()}`,
+          name,
+          mimeType: resolvedMime,
+          sizeBytes: bytes.byteLength,
+        };
+      },
     },
     log: {
       debug: (msg, meta) => console.log(`[DEBUG] ${msg}`, meta ?? ""),

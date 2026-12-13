@@ -178,6 +178,16 @@ export interface RunStepSummary {
   error?: string;
 }
 
+export interface RunArtifactItem {
+  artifactId: string;
+  runId: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  createdAt: number;
+  url: string;
+}
+
 export interface RunSummaryItem {
   runId: string;
   targetKind: TargetKind;
@@ -187,6 +197,11 @@ export interface RunSummaryItem {
   status: "queued" | "running" | "success" | "failed" | "stopped";
   startedAt: number;
   finishedAt?: number;
+  /** 结构化运行产出（列表接口在超长时仅返回预览并置 `outputTruncated: true`）。 */
+  output?: Record<string, unknown>;
+  outputTruncated?: boolean;
+  /** 本次运行保存的附件数量。 */
+  artifactCount?: number;
   /** 关联的脚本 ID；跨多脚本的队列/巡检任务未归因，为 undefined。 */
   scriptId?: string;
   /** 关联的脚本入口 ID。 */

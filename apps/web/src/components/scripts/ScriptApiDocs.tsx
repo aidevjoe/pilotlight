@@ -625,11 +625,11 @@ ctx.log.info("电池状态", { exitCode: res.exitCode, out: res.stdout });`,
   {
     id: "runtime.sleepSignal",
     category: "runtime",
-    title: "ctx.sleep / ctx.sleepRandom / ctx.signal / ctx.run — 节奏控制与运行元信息",
+    title: "ctx.sleep / ctx.sleepRandom / ctx.signal / ctx.run — 节奏控制、结构化产出与运行附件",
     signature:
-      "ctx.sleep(ms: number) => Promise<void>\nctx.sleepRandom(minMs: number, maxMs: number) => Promise<void>\nctx.signal: AbortSignal\nctx.run: { readonly runId: string; readonly entryId?: string; readonly dryRun: boolean; readonly targetKind?: 'device' | 'headless'; readonly targetId?: string; readonly startedAt: number; readonly account?: ScriptRunAccountInfo }",
+      "ctx.sleep(ms: number) => Promise<void>\nctx.sleepRandom(minMs: number, maxMs: number) => Promise<void>\nctx.signal: AbortSignal\nctx.run: { readonly runId: string; readonly entryId?: string; readonly dryRun: boolean; readonly targetKind: 'device' | 'headless'; readonly targetId: string; readonly startedAt: number; readonly account?: ScriptRunAccountInfo; setOutput(data: Record<string, unknown>): void; saveArtifact(name: string, content: Uint8Array | string, mimeType?: string): Promise<ScriptArtifactInfo> }",
     summary:
-      "沙箱中请务必用 ctx.sleep 或 ctx.sleepRandom（随机区间抖动，模拟自然人工节奏）替代原生 setTimeout，并在循环中检查 ctx.signal.aborted。ctx.run 提供本次运行的只读元信息（含 runId、entryId、dryRun、targetKind、targetId、startedAt 及多账号模式下的 account）。",
+      "沙箱中请务必用 ctx.sleep 或 ctx.sleepRandom（随机区间抖动，模拟自然人工节奏）替代原生 setTimeout，并在循环中检查 ctx.signal.aborted。ctx.run 提供本次运行的只读元信息（runId、entryId、dryRun、targetKind、targetId、startedAt 及 account），并通过 ctx.run.setOutput() 上报结构化产出（自动脱敏，上限 64 KB，用于历史 KV 卡片、多账号汇总表及通知模板 {{output.xxx}}）以及 ctx.run.saveArtifact() 保存关键截图或 JSON/CSV 附件（随历史自动过期清理）。",
     params: [
       { name: "ms", type: "number", required: "必填 (sleep)", desc: "固定等待毫秒数（>0）。" },
       {
@@ -637,6 +637,18 @@ ctx.log.info("电池状态", { exitCode: res.exitCode, out: res.stdout });`,
         type: "number",
         required: "必填 (sleepRandom)",
         desc: "随机休眠区间（毫秒），在 [minMs, maxMs] 内均匀采样。",
+      },
+      {
+        name: "setOutput(data)",
+        type: "Record<string, unknown>",
+        required: "按需",
+        desc: "增量合并本次运行的结构化键值产出（也可在返回值中通过 data 或 output 字段提供）。",
+      },
+      {
+        name: "saveArtifact(name, content, mimeType?)",
+        type: "string, Uint8Array | string, string?",
+        required: "按需",
+        desc: "保存单次运行附件（单文件 ≤ 5 MB，单次最多 10 个 / 总计 20 MB，文本附件自动脱敏）。",
       },
     ],
     returns: [
@@ -648,10 +660,17 @@ ctx.log.info("电池状态", { exitCode: res.exitCode, out: res.stdout });`,
       {
         field: "ctx.run",
         type: "ScriptRunInfo",
-        desc: "只读运行元信息对象（多账号扇出模式下包含 account: { envId, envName, remark?, tags? }）。",
+        desc: "运行元信息及 setOutput / saveArtifact 产出上报接口。",
+      },
+      {
+        field: "saveArtifact()",
+        type: "Promise<ScriptArtifactInfo>",
+        desc: "返回 { artifactId, name, mimeType, sizeBytes }。",
       },
     ],
     example: `ctx.log.info("任务启动", { runId: ctx.run.runId, dryRun: ctx.run.dryRun });
+ctx.run.setOutput({ signedIn: true, pointsDelta: 50, balance: 1280 });
+await ctx.run.saveArtifact("report.json", JSON.stringify({ ok: true }), "application/json");
 for (let i = 0; i < 5; i++) {
   if (ctx.signal.aborted) break;
   await ctx.sleepRandom(800, 1800);

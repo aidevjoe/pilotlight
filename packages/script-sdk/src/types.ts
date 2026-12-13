@@ -97,6 +97,8 @@ export interface ScriptRunOutcome {
   reason?: string;
   summary?: string;
   data?: Record<string, unknown>;
+  /** 可选：结构化运行产出（与 `ctx.run.setOutput` 及 `data` 自动合并入库，单次运行上限 64 KB）。 */
+  output?: Record<string, unknown>;
   /** 可选：当 `status === "blocked"` 时，建议平台触发的真机恢复脚本提示。 */
   recovery?: ScriptRunRecoveryHint;
 }
@@ -592,6 +594,17 @@ export interface ScriptRunAccountInfo {
   readonly tags?: readonly string[];
 }
 
+export interface ScriptArtifactInfo {
+  /** 附件唯一 ID。 */
+  readonly artifactId: string;
+  /** 附件文件名。 */
+  readonly name: string;
+  /** 附件 MIME 类型（如 `image/png`、`application/json`、`text/csv`）。 */
+  readonly mimeType: string;
+  /** 附件字节大小。 */
+  readonly sizeBytes: number;
+}
+
 export interface ScriptRunInfo {
   readonly runId: string;
   readonly entryId?: string;
@@ -601,6 +614,20 @@ export interface ScriptRunInfo {
   readonly targetId: string;
   /** 多账号扇出模式下的当前账号上下文；普通单次运行为 `undefined`。 */
   readonly account?: ScriptRunAccountInfo;
+  /**
+   * 写入或增量合并本次运行的结构化产出（单次运行上限 64 KB，自动脱敏凭据）。
+   * 产出将展示在历史记录卡片、多账号批次汇总表，并可在通知模板中通过 `{{output.xxx}}` 引用。
+   */
+  setOutput(data: Record<string, unknown>): void;
+  /**
+   * 保存本次运行的附件（关键截图、JSON/CSV 文本或二进制数据）。
+   * 附件随运行历史过期策略自动清理；单文件上限 5 MB，单次运行最多 10 个 / 总计 20 MB。
+   */
+  saveArtifact(
+    name: string,
+    content: Uint8Array | string,
+    mimeType?: string,
+  ): Promise<ScriptArtifactInfo>;
 }
 
 export interface HumanInterventionOptions {

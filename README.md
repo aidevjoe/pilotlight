@@ -53,7 +53,7 @@ Whether you are automating daily multi-device workflows, running mobile UI regre
 ### Screen Recognition, HTTP/Crypto SDK & Monitoring
 - **UI Tree + Offline OCR + Template Matching**: Locate elements by text, node attributes, or template images instead of fragile hardcoded coordinates across different screen sizes.
 - **Built-In HTTP Sessions & Local Crypto**: Use `ctx.http` (`getJson`, `postJson`, `postForm`, `postMultipart`, `createSession` with `CookieJar` & retries) and zero-permission `ctx.crypto` (MD5/SHA/HMAC/AES/RSA/UUID) natively inside the sandbox.
-- **Live Monitor & Flexible Notifications**: Watch step-by-step decision logs and screen evidence in real time, and push run summaries or failure alerts via webhooks and notification channels with quiet hours and cooldown throttling.
+- **Live Monitor, Structured Outputs & Templated Notifications**: Watch step-by-step decision logs and screen evidence in real time, attach structured JSON outputs (`ctx.run.setOutput`) and artifacts (`ctx.run.saveArtifact`) with multi-account summary tables in History, and push `{{output.xxx}}` templated run summaries or failure alerts with quiet hours and cooldown throttling.
 
 ## Quick Start
 
