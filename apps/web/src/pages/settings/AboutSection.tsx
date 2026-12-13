@@ -1,11 +1,88 @@
-import { Copy, ExternalLink, RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { Check, Copy, ExternalLink, RefreshCw } from "lucide-react";
+import { type ReactNode, useState } from "react";
 import { SegmentedControl } from "../../components/settings/SettingsControls.js";
 import { Badge, Button, Card } from "../../components/ui/index.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
 import { APP_VERSION } from "../../lib/version.js";
 import { DOCKER_CLI_HEADLESS_UPGRADE_COMMAND, DOCKER_CLI_UPGRADE_COMMAND } from "./types.js";
+
+function renderInlineMarkdown(text: string): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  const tokenRe = /`([^`]+)`|\*\*([^*]+)\*\*/g;
+  let lastIndex = 0;
+  let seq = 0;
+  let match = tokenRe.exec(text);
+  while (match !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(text.slice(lastIndex, match.index));
+    }
+    seq += 1;
+    if (match[1] !== undefined) {
+      nodes.push(
+        <code key={`code-${seq}-${match[1]}`} className="mono">
+          {match[1]}
+        </code>,
+      );
+    } else if (match[2] !== undefined) {
+      nodes.push(<strong key={`strong-${seq}-${match[2]}`}>{match[2]}</strong>);
+    }
+    lastIndex = tokenRe.lastIndex;
+    match = tokenRe.exec(text);
+  }
+  if (lastIndex < text.length) {
+    nodes.push(text.slice(lastIndex));
+  }
+  return nodes;
+}
+
+function ReleaseNotesMarkdown({ notes }: { notes: string }) {
+  const blocks: ReactNode[] = [];
+  const lines = notes.replace(/\r\n?/g, "\n").split("\n");
+  let listItems: Array<{ key: string; text: string }> = [];
+  let blockSeq = 0;
+
+  const flushList = () => {
+    if (listItems.length === 0) return;
+    blockSeq += 1;
+    const snapshot = listItems;
+    listItems = [];
+    blocks.push(
+      <ul key={`ul-${blockSeq}`}>
+        {snapshot.map((item) => (
+          <li key={item.key}>{renderInlineMarkdown(item.text)}</li>
+        ))}
+      </ul>,
+    );
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      flushList();
+      continue;
+    }
+    const headingMatch = /^#{1,3}\s+(.+)$/.exec(trimmed);
+    if (headingMatch?.[1]) {
+      flushList();
+      blockSeq += 1;
+      blocks.push(<h5 key={`h-${blockSeq}`}>{renderInlineMarkdown(headingMatch[1])}</h5>);
+      continue;
+    }
+    const listMatch = /^[-*]\s+(.+)$/.exec(trimmed);
+    if (listMatch?.[1]) {
+      blockSeq += 1;
+      listItems.push({ key: `li-${blockSeq}`, text: listMatch[1] });
+      continue;
+    }
+    flushList();
+    blockSeq += 1;
+    blocks.push(<p key={`p-${blockSeq}`}>{renderInlineMarkdown(trimmed)}</p>);
+  }
+  flushList();
+
+  return <div className="pl-update-notes pl-update-notes-md">{blocks}</div>;
+}
 
 export function AboutSection() {
   const {
@@ -20,6 +97,7 @@ export function AboutSection() {
   } = useAppStore();
   const { t, formatDateTime } = useI18n();
   const [dockerUpgradeMode, setDockerUpgradeMode] = useState<"compose" | "cli">("compose");
+  const [cmdCopied, setCmdCopied] = useState(false);
 
   const handleManualUpdateCheck = async () => {
     const res = await checkForUpdates(true);
@@ -214,9 +292,7 @@ export function AboutSection() {
               </div>
             </div>
 
-            {updateInfo.releaseNotes && (
-              <pre className="pl-update-notes mono">{updateInfo.releaseNotes}</pre>
-            )}
+            {updateInfo.releaseNotes && <ReleaseNotesMarkdown notes={updateInfo.releaseNotes} />}
 
             {(() => {
               const displayedUpgradeCommand =
@@ -278,15 +354,18 @@ export function AboutSection() {
                       onClick={() =>
                         void navigator.clipboard
                           ?.writeText(displayedUpgradeCommand)
-                          .then(() =>
+                          .then(() => {
+                            setCmdCopied(true);
                             pushToast(t("settings.about.commandCopied"), {
                               tone: "success",
-                            }),
-                          )
+                            });
+                            window.setTimeout(() => setCmdCopied(false), 1400);
+                          })
                           .catch(() => pushToast(t("common.copyFailed"), { tone: "warn" }))
                       }
                     >
-                      <Copy size={12} /> {t("settings.about.copyCommand")}
+                      {cmdCopied ? <Check size={12} /> : <Copy size={12} />}{" "}
+                      {t("settings.about.copyCommand")}
                     </Button>
                   </div>
                 </div>

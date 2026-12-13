@@ -3,10 +3,18 @@ import {
   type ScheduleDefinition,
   type TargetKind,
 } from "@pilot/contracts";
-import { Copy, Pencil, Plus, RefreshCw, Trash2, Webhook } from "lucide-react";
+import { Check, Copy, Pencil, Plus, RefreshCw, Trash2, Webhook } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ToggleSwitch } from "../../components/settings/SettingsControls.js";
-import { Badge, Button, Card, ConfirmDialog, Modal, Skeleton } from "../../components/ui/index.js";
+import {
+  Badge,
+  Button,
+  Card,
+  ConfirmDialog,
+  EmptyState,
+  Modal,
+  Skeleton,
+} from "../../components/ui/index.js";
 import { api, type ScriptListItem } from "../../lib/api/client.js";
 import type { WebhookItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
@@ -34,6 +42,7 @@ export function WebhookSettingsCard() {
   const [editDeviceId, setEditDeviceId] = useState("");
   const [editTargetAdjustedFrom, setEditTargetAdjustedFrom] = useState<TargetKind | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const editBoundSchedule = useMemo(
     () =>
@@ -341,10 +350,16 @@ export function WebhookSettingsCard() {
     }
   };
 
-  const copyText = (text: string, label: string) => {
+  const copyText = (text: string, label: string, key: string) => {
     void navigator.clipboard
       ?.writeText(text)
-      .then(() => pushToast(t("settings.webhook.copied", { label }), { tone: "success" }))
+      .then(() => {
+        setCopiedKey(key);
+        pushToast(t("settings.webhook.copied", { label }), { tone: "success" });
+        window.setTimeout(() => {
+          setCopiedKey((prev) => (prev === key ? null : prev));
+        }, 1400);
+      })
       .catch(() => pushToast(t("common.copyFailed"), { tone: "warn" }));
   };
 
@@ -357,8 +372,8 @@ export function WebhookSettingsCard() {
         </span>
       }
       action={
-        <Button size="sm" variant="primary" onClick={() => setShowForm((v) => !v)}>
-          <Plus size={13} /> {showForm ? t("common.collapse") : t("settings.webhook.newBtn")}
+        <Button size="sm" variant="primary" onClick={() => setShowForm(true)}>
+          <Plus size={13} /> {t("settings.webhook.newBtn")}
         </Button>
       }
     >
@@ -368,126 +383,17 @@ export function WebhookSettingsCard() {
         <code className="mono">waitSec</code> {t("settings.webhook.descAfter")}
       </p>
 
-      {showForm && (
-        <div
-          style={{
-            padding: 12,
-            borderRadius: 10,
-            background: "var(--bg-elevated)",
-            border: "1px solid var(--border-subtle)",
-            display: "flex",
-            flexDirection: "column",
-            gap: 10,
-          }}
-        >
-          <div className="pl-grid pl-grid-2">
-            <label className="pl-field">
-              <span className="pl-label">{t("settings.webhook.name")}</span>
-              <input
-                className="pl-input"
-                placeholder={t("settings.webhook.namePlaceholder")}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </label>
-            <label className="pl-field">
-              <span className="pl-label">{t("settings.webhook.targetType")}</span>
-              <select
-                className="pl-select"
-                value={actionKind}
-                onChange={(e) => setActionKind(e.target.value as "script" | "schedule")}
-              >
-                <option value="script">{t("settings.webhook.typeScript")}</option>
-                <option value="schedule">{t("settings.webhook.typeSchedule")}</option>
-              </select>
-            </label>
-            <label className="pl-field">
-              <span className="pl-label">
-                {actionKind === "script"
-                  ? t("settings.webhook.targetScript")
-                  : t("settings.webhook.targetSchedule")}
-              </span>
-              <select
-                className="pl-select"
-                value={actionTargetId}
-                onChange={(e) => setActionTargetId(e.target.value)}
-              >
-                {targetOptions.length === 0 ? (
-                  <option value="">{t("settings.webhook.noTargets")}</option>
-                ) : (
-                  targetOptions.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.label}
-                    </option>
-                  ))
-                )}
-              </select>
-            </label>
-            <label className="pl-field">
-              <span className="pl-label">{t("settings.webhook.runTargetType")}</span>
-              <select
-                className="pl-select"
-                value={targetKind}
-                disabled={!(allowedRunTargets.device && allowedRunTargets.headless)}
-                onChange={(e) => setTargetKind(e.target.value as TargetKind)}
-              >
-                {allowedRunTargets.device && (
-                  <option value="device">{t("settings.webhook.runTargetDevice")}</option>
-                )}
-                {allowedRunTargets.headless && (
-                  <option value="headless">{t("schedules.targetHeadless")}</option>
-                )}
-              </select>
-              {runTargetAutoHint && <span className="pl-help-text">{runTargetAutoHint}</span>}
-            </label>
-            {targetKind === "device" && (
-              <label className="pl-field">
-                <span className="pl-label">{t("settings.webhook.defaultDevice")}</span>
-                <select
-                  className="pl-select"
-                  value={deviceId}
-                  onChange={(e) => setDeviceId(e.target.value)}
-                >
-                  {compatibleDevices.length === 0 ? (
-                    <option value="">{t("settings.webhook.noDevices")}</option>
-                  ) : (
-                    compatibleDevices.map((d) => (
-                      <option key={d.deviceId} value={d.deviceId}>
-                        {d.name} ({d.platform})
-                      </option>
-                    ))
-                  )}
-                </select>
-              </label>
-            )}
-          </div>
-          <div className="pl-row" style={{ justifyContent: "flex-end" }}>
-            <Button size="sm" onClick={() => setShowForm(false)}>
-              {t("common.cancel")}
-            </Button>
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={
-                creating ||
-                !name.trim() ||
-                !actionTargetId ||
-                (targetKind === "device" && !deviceId)
-              }
-              onClick={() => void handleCreate()}
-            >
-              {creating ? t("common.creating") : t("common.confirmCreate")}
-            </Button>
-          </div>
-        </div>
-      )}
-
       {loading ? (
         <Skeleton rows={2} />
       ) : items.length === 0 ? (
-        <div className="muted" style={{ fontSize: 12.5 }}>
-          {t("settings.webhook.empty")}
-        </div>
+        <EmptyState
+          title={t("settings.webhook.empty")}
+          action={
+            <Button size="sm" variant="primary" onClick={() => setShowForm(true)}>
+              <Plus size={13} /> {t("settings.webhook.newBtn")}
+            </Button>
+          }
+        />
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {items.map((wh) => {
@@ -639,14 +545,27 @@ export function WebhookSettingsCard() {
                   >
                     {url}
                   </code>
-                  <Button size="sm" onClick={() => copyText(url, t("settings.webhook.urlLabel"))}>
-                    <Copy size={11} /> URL
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      copyText(url, t("settings.webhook.urlLabel"), `${wh.webhookId}:url`)
+                    }
+                  >
+                    {copiedKey === `${wh.webhookId}:url` ? <Check size={11} /> : <Copy size={11} />}{" "}
+                    URL
                   </Button>
                   <Button
                     size="sm"
                     variant="ghost"
-                    onClick={() => copyText(curlCmd, t("settings.webhook.curlLabel"))}
+                    onClick={() =>
+                      copyText(curlCmd, t("settings.webhook.curlLabel"), `${wh.webhookId}:curl`)
+                    }
                   >
+                    {copiedKey === `${wh.webhookId}:curl` ? (
+                      <Check size={11} />
+                    ) : (
+                      <Copy size={11} />
+                    )}{" "}
                     curl
                   </Button>
                 </div>
@@ -690,6 +609,111 @@ export function WebhookSettingsCard() {
         }}
         onClose={() => setConfirmDelete(null)}
       />
+
+      <Modal
+        open={showForm}
+        title={t("settings.webhook.newBtn")}
+        onClose={() => setShowForm(false)}
+        footer={
+          <>
+            <Button onClick={() => setShowForm(false)}>{t("common.cancel")}</Button>
+            <Button
+              variant="primary"
+              disabled={
+                creating ||
+                !name.trim() ||
+                !actionTargetId ||
+                (targetKind === "device" && !deviceId)
+              }
+              onClick={() => void handleCreate()}
+            >
+              {creating ? t("common.creating") : t("common.confirmCreate")}
+            </Button>
+          </>
+        }
+      >
+        <div className="pl-grid pl-grid-2">
+          <label className="pl-field">
+            <span className="pl-label">{t("settings.webhook.name")}</span>
+            <input
+              className="pl-input"
+              placeholder={t("settings.webhook.namePlaceholder")}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </label>
+          <label className="pl-field">
+            <span className="pl-label">{t("settings.webhook.targetType")}</span>
+            <select
+              className="pl-select"
+              value={actionKind}
+              onChange={(e) => setActionKind(e.target.value as "script" | "schedule")}
+            >
+              <option value="script">{t("settings.webhook.typeScript")}</option>
+              <option value="schedule">{t("settings.webhook.typeSchedule")}</option>
+            </select>
+          </label>
+          <label className="pl-field">
+            <span className="pl-label">
+              {actionKind === "script"
+                ? t("settings.webhook.targetScript")
+                : t("settings.webhook.targetSchedule")}
+            </span>
+            <select
+              className="pl-select"
+              value={actionTargetId}
+              onChange={(e) => setActionTargetId(e.target.value)}
+            >
+              {targetOptions.length === 0 ? (
+                <option value="">{t("settings.webhook.noTargets")}</option>
+              ) : (
+                targetOptions.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.label}
+                  </option>
+                ))
+              )}
+            </select>
+          </label>
+          <label className="pl-field">
+            <span className="pl-label">{t("settings.webhook.runTargetType")}</span>
+            <select
+              className="pl-select"
+              value={targetKind}
+              disabled={!(allowedRunTargets.device && allowedRunTargets.headless)}
+              onChange={(e) => setTargetKind(e.target.value as TargetKind)}
+            >
+              {allowedRunTargets.device && (
+                <option value="device">{t("settings.webhook.runTargetDevice")}</option>
+              )}
+              {allowedRunTargets.headless && (
+                <option value="headless">{t("schedules.targetHeadless")}</option>
+              )}
+            </select>
+            {runTargetAutoHint && <span className="pl-help-text">{runTargetAutoHint}</span>}
+          </label>
+          {targetKind === "device" && (
+            <label className="pl-field">
+              <span className="pl-label">{t("settings.webhook.defaultDevice")}</span>
+              <select
+                className="pl-select"
+                value={deviceId}
+                onChange={(e) => setDeviceId(e.target.value)}
+              >
+                {compatibleDevices.length === 0 ? (
+                  <option value="">{t("settings.webhook.noDevices")}</option>
+                ) : (
+                  compatibleDevices.map((d) => (
+                    <option key={d.deviceId} value={d.deviceId}>
+                      {d.name} ({d.platform})
+                    </option>
+                  ))
+                )}
+              </select>
+            </label>
+          )}
+        </div>
+      </Modal>
 
       <Modal
         open={Boolean(editingWebhook)}

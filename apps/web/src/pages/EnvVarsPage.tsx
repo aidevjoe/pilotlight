@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  Check,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -11,7 +12,7 @@ import {
   RotateCcw,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import {
   Badge,
   Button,
@@ -41,6 +42,7 @@ function maskSecretValue(value: string): string {
 
 export function EnvVarsPage() {
   const { t } = useI18n();
+  const valueFieldId = useId();
   const { pushToast } = useAppStore();
 
   const [items, setItems] = useState<EnvVarItem[]>([]);
@@ -50,6 +52,7 @@ export function EnvVarsPage() {
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [revealedValues, setRevealedValues] = useState<Record<string, string>>({});
   const [revealingIds, setRevealingIds] = useState<Record<string, boolean>>({});
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [draggingEntry, setDraggingEntry] = useState<{ groupName: string; id: string } | null>(
     null,
   );
@@ -336,7 +339,11 @@ export function EnvVarsPage() {
         revealedValues[item.id] ??
         (item.masked === false ? item.value : (await api.revealEnvVar(item.id)).value);
       await navigator.clipboard.writeText(value);
+      setCopiedId(item.id);
       pushToast(t("common.copied"), { tone: "info" });
+      window.setTimeout(() => {
+        setCopiedId((prev) => (prev === item.id ? null : prev));
+      }, 1400);
     } catch {
       pushToast(t("common.copyFailed"), { tone: "warn" });
     }
@@ -639,11 +646,12 @@ export function EnvVarsPage() {
                                 <button
                                   type="button"
                                   className="pl-env-icon-btn"
+                                  data-copied={copiedId === item.id ? "true" : undefined}
                                   title={t("env.row.copyAria")}
                                   aria-label={t("env.row.copyAria")}
                                   onClick={() => void handleCopy(item)}
                                 >
-                                  <Copy size={13} />
+                                  {copiedId === item.id ? <Check size={13} /> : <Copy size={13} />}
                                 </button>
                               </div>
                             </td>
@@ -749,16 +757,28 @@ export function EnvVarsPage() {
             </datalist>
           </label>
 
-          <label className="pl-field">
-            <span className="pl-label">{t("env.modal.fieldValue")}</span>
-            <textarea
-              className="pl-input mono"
-              rows={3}
-              placeholder={t("env.modal.placeholderValue")}
-              value={formValue}
-              onChange={(e) => setFormValue(e.target.value)}
-            />
-          </label>
+          <div className="pl-field">
+            <label className="pl-label" htmlFor={valueFieldId}>
+              {t("env.modal.fieldValue")}
+            </label>
+            {loadingEditValue ? (
+              <div className="pl-env-value-loading" aria-busy="true">
+                <Skeleton rows={2} />
+                <span className="muted" style={{ fontSize: 11.5 }}>
+                  {t("common.loading")}
+                </span>
+              </div>
+            ) : (
+              <textarea
+                id={valueFieldId}
+                className="pl-input mono"
+                rows={3}
+                placeholder={t("env.modal.placeholderValue")}
+                value={formValue}
+                onChange={(e) => setFormValue(e.target.value)}
+              />
+            )}
+          </div>
 
           <label className="pl-field">
             <span className="pl-label">{t("env.modal.fieldRemark")}</span>

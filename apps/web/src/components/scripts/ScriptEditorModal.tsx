@@ -1,10 +1,10 @@
 import { DEFAULT_HEADLESS_POOL_ID } from "@pilot/contracts";
 import { PanelLeftClose, PanelLeftOpen, Play, Search, Terminal, WrapText, Zap } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { api, type ScriptPlatformItem, type ScriptTriggerModeItem } from "../../lib/api/client.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
-import { Button, ConfirmDialog, useDialogLayer } from "../ui/index.js";
+import { Button, Checkbox, ConfirmDialog, useDialogLayer } from "../ui/index.js";
 import type {
   CodeEditorCursorInfo,
   CodeEditorDiagnosticSummary,
@@ -147,6 +147,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
   } = props;
 
   const { t } = useI18n();
+  const dryRunCheckboxId = useId();
   const { isHeadlessMode, devices, activeDeviceId, pushToast } = useAppStore();
   const [activeTab, setActiveTab] = useState<EditorTab>("code");
   const [fullscreen, setFullscreen] = useState(false);
@@ -679,16 +680,17 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                                 </select>
                               )}
                             <label
+                              htmlFor={dryRunCheckboxId}
                               className="pl-row"
-                              style={{ gap: 4, fontSize: 12, cursor: "pointer", padding: "0 2px" }}
+                              style={{ gap: 6, fontSize: 12, cursor: "pointer", padding: "0 2px" }}
                               title={
                                 useHeadlessEval
                                   ? t("scripts.editor.dryRunHeadlessTitle")
                                   : t("scripts.editor.dryRunTitle")
                               }
                             >
-                              <input
-                                type="checkbox"
+                              <Checkbox
+                                id={dryRunCheckboxId}
                                 checked={evalDryRun}
                                 onChange={(e) => setEvalDryRun(e.target.checked)}
                               />

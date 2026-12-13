@@ -10,8 +10,9 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { useId } from "react";
 import { hasScriptParams } from "../../components/scripts/ScriptParamsForm.js";
-import { Badge, Button, ToggleSwitch } from "../../components/ui/index.js";
+import { Badge, Button, Checkbox, ToggleSwitch } from "../../components/ui/index.js";
 import type { ScriptListItem, ScriptPlatformItem } from "../../lib/api/client.js";
 import type { FleetDeviceItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
@@ -78,6 +79,7 @@ export function ScriptCard({
   onRequestDelete,
 }: ScriptCardProps) {
   const { t } = useI18n();
+  const entryCheckboxPrefix = useId();
   const entries = sc.entries ?? [];
   const isSuite = entries.length > 0;
   const modeMeta = formatTriggerMode(sc.triggerMode);
@@ -114,22 +116,14 @@ export function ScriptCard({
 
   return (
     <div
-      style={{
-        padding: 14,
-        borderRadius: 10,
-        background: selectedSet.has(targetId) ? "var(--accent-soft)" : "var(--bg-elevated)",
-        border: "1px solid var(--border-subtle)",
-        opacity: sc.enabled ? 1 : 0.68,
-        display: "flex",
-        flexDirection: "column",
-        gap: 10,
-      }}
+      className="pl-script-card"
+      data-selected={selectedSet.has(targetId) || undefined}
+      data-disabled={!sc.enabled || undefined}
     >
       <div className="pl-between" style={{ flexWrap: "wrap", gap: 10 }}>
         <div className="pl-row" style={{ flexWrap: "wrap", gap: 8 }}>
           {!isSuite && (
-            <input
-              type="checkbox"
+            <Checkbox
               aria-label={t("scripts.card.selectAria", { name: sc.name })}
               checked={selectedSet.has(targetId)}
               disabled={!sc.enabled || (!compatible && !selectedSet.has(targetId))}
@@ -145,14 +139,9 @@ export function ScriptCard({
           {isHeadlessMode && !isSuite && !compatible ? null : boundCount > 0 ? (
             <button
               type="button"
+              className="pl-badge-btn"
               onClick={() => onOpenDetail(sc.scriptId)}
               title={t("scripts.card.autoPatrolTitle")}
-              style={{
-                background: "none",
-                border: "none",
-                padding: 0,
-                cursor: "pointer",
-              }}
             >
               <Badge tone="info">
                 {t("scripts.card.autoPatrolPrefix")}
@@ -167,28 +156,18 @@ export function ScriptCard({
           ) : hasCooldownMode && isHeadlessOnly(sc.platforms) ? (
             <button
               type="button"
+              className="pl-badge-btn"
               onClick={() => onOpenDetail(sc.scriptId)}
               title={t("scripts.card.autoPatrolHeadlessTitle")}
-              style={{
-                background: "none",
-                border: "none",
-                padding: 0,
-                cursor: "pointer",
-              }}
             >
               <Badge tone="info">{t("scripts.card.autoPatrolHeadless")}</Badge>
             </button>
           ) : hasCooldownMode ? (
             <button
               type="button"
+              className="pl-badge-btn"
               onClick={() => onOpenDetail(sc.scriptId)}
               title={t("scripts.card.autoPatrolDisabledTitle")}
-              style={{
-                background: "none",
-                border: "none",
-                padding: 0,
-                cursor: "pointer",
-              }}
             >
               <Badge tone="neutral">{t("scripts.card.autoPatrolDisabled")}</Badge>
             </button>
@@ -297,9 +276,15 @@ export function ScriptCard({
           <Button size="sm" onClick={() => onOpenDetail(sc.scriptId)}>
             <Info size={12} /> {t("scripts.card.details")}
           </Button>
-          <Button size="sm" onClick={() => onToggleScript(sc.scriptId, !sc.enabled)}>
-            {sc.enabled ? t("scripts.card.disable") : t("scripts.card.enable")}
-          </Button>
+          <ToggleSwitch
+            checked={sc.enabled}
+            ariaLabel={
+              sc.enabled
+                ? `${t("scripts.card.disable")} ${sc.name}`
+                : `${t("scripts.card.enable")} ${sc.name}`
+            }
+            onChange={(next) => onToggleScript(sc.scriptId, next)}
+          />
           <Button
             size="sm"
             variant="danger"
@@ -354,9 +339,12 @@ export function ScriptCard({
                 data-disabled={!(sc.enabled && entry.enabled) || undefined}
               >
                 <div className="pl-entry-card-head">
-                  <label className="pl-entry-card-title">
-                    <input
-                      type="checkbox"
+                  <label
+                    className="pl-entry-card-title"
+                    htmlFor={`${entryCheckboxPrefix}-${entry.id}`}
+                  >
+                    <Checkbox
+                      id={`${entryCheckboxPrefix}-${entry.id}`}
                       aria-label={t("scripts.card.selectAria", {
                         name: entry.name,
                       })}

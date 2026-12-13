@@ -1,7 +1,8 @@
+import { useId } from "react";
 import type { ScriptPlatformItem, ScriptTriggerModeItem } from "../../../lib/api/client.js";
 import { useI18n } from "../../../lib/i18n/index.js";
 import { formatPlatform } from "../../../lib/labels.js";
-import { Badge, Button, CollapsibleSection } from "../../ui/index.js";
+import { Badge, Button, Checkbox, CollapsibleSection, FilterChip } from "../../ui/index.js";
 import { DEVICE_ONLY_PERMISSIONS, type PermissionOptionItem } from "./helpers.js";
 
 export interface EditorMetaTabProps {
@@ -80,6 +81,7 @@ export function EditorMetaTab({
   permissionOptions,
 }: EditorMetaTabProps) {
   const { t } = useI18n();
+  const permIdPrefix = useId();
   const headlessContext = isHeadlessOnly || Boolean(isHeadlessMode);
   const hasLegacyDevicePlatform = platforms.some((p) => p !== "headless");
 
@@ -108,25 +110,19 @@ export function EditorMetaTab({
   const renderPermissionCard = (perm: PermissionOptionItem) => {
     const checked = permissions.includes(perm.id);
     const isDeviceOnlyPerm = headlessContext && DEVICE_ONLY_PERMISSIONS.has(perm.id);
+    const checkboxId = `${permIdPrefix}-${perm.id}`;
     return (
       <label
         key={perm.id}
-        style={{
-          display: "flex",
-          alignItems: "flex-start",
-          gap: 8,
-          padding: "8px 10px",
-          borderRadius: 8,
-          border: checked ? "1px solid var(--accent-primary)" : "1px solid var(--border-subtle)",
-          background: checked ? "var(--accent-soft)" : "var(--bg-elevated)",
-          opacity: isDeviceOnlyPerm && !checked ? 0.72 : 1,
-          cursor: "pointer",
-        }}
+        htmlFor={checkboxId}
+        className="pl-perm-card"
+        data-checked={checked || undefined}
+        data-muted={isDeviceOnlyPerm && !checked ? "true" : undefined}
       >
-        <input
-          type="checkbox"
+        <Checkbox
+          id={checkboxId}
           checked={checked}
-          style={{ marginTop: 3 }}
+          style={{ marginTop: 2 }}
           onChange={(e) =>
             onPermissionsChange(
               e.target.checked
@@ -326,24 +322,21 @@ export function EditorMetaTab({
             </span>
           </div>
         ) : (
-          <div className="pl-row">
+          <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
             {visiblePlatforms.map((plat) => {
               const checked = platforms.includes(plat);
               return (
-                <label key={plat} className="pl-row" style={{ cursor: "pointer" }}>
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={(e) =>
-                      onPlatformsChange(
-                        e.target.checked
-                          ? [...platforms, plat]
-                          : platforms.filter((x) => x !== plat),
-                      )
-                    }
-                  />
-                  <span>{formatPlatform(plat)}</span>
-                </label>
+                <FilterChip
+                  key={plat}
+                  active={checked}
+                  onClick={() =>
+                    onPlatformsChange(
+                      checked ? platforms.filter((x) => x !== plat) : [...platforms, plat],
+                    )
+                  }
+                >
+                  {formatPlatform(plat)}
+                </FilterChip>
               );
             })}
           </div>

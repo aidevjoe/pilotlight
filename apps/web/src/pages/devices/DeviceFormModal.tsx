@@ -1,16 +1,14 @@
 import type { DevicePlatform } from "@pilot/contracts";
-import {
-  CheckCircle2,
-  Link2,
-  PlugZap,
-  RefreshCw,
-  ShieldAlert,
-  SlidersHorizontal,
-  Trash2,
-  XCircle,
-} from "lucide-react";
+import { CheckCircle2, PlugZap, RefreshCw, ShieldAlert, Trash2, XCircle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { Badge, Button, InternalIdMeta, Modal } from "../../components/ui/index.js";
+import {
+  Badge,
+  Button,
+  CollapsibleSection,
+  InternalIdMeta,
+  Modal,
+  SegmentedControl,
+} from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
 import type {
   DevicePairPayload,
@@ -52,10 +50,14 @@ export function DeviceFormModal({
 
   const open = Boolean(target);
   const editing = target?.mode === "edit";
+  const modalSessionKey = target
+    ? target.mode === "edit"
+      ? `edit:${target.device.deviceId}`
+      : `create:${target.preset?.transportAddr ?? "new"}`
+    : "closed";
 
   const [deviceId, setDeviceId] = useState("");
   const [deviceIdTouched, setDeviceIdTouched] = useState(false);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [name, setName] = useState("");
   const [platform, setPlatform] = useState<DevicePlatform>("android");
   const [transportAddr, setTransportAddr] = useState("");
@@ -64,8 +66,6 @@ export function DeviceFormModal({
   const [probing, setProbing] = useState(false);
   const [probeResult, setProbeResult] = useState<DeviceProbePayload | null>(null);
   const [authPolling, setAuthPolling] = useState(false);
-
-  const [pairOpen, setPairOpen] = useState(false);
   const [pairAddr, setPairAddr] = useState("");
   const [pairingCode, setPairingCode] = useState("");
   const [pairing, setPairing] = useState(false);
@@ -127,12 +127,10 @@ export function DeviceFormModal({
   useEffect(() => {
     setProbeResult(null);
     setAuthPolling(false);
-    setPairOpen(false);
     setPairAddr("");
     setPairingCode("");
     setPairResult(null);
     setDeviceIdTouched(false);
-    setAdvancedOpen(false);
 
     if (!target) return;
     if (target.mode === "edit") {
@@ -296,13 +294,12 @@ export function DeviceFormModal({
         </>
       }
     >
-      <label className="pl-field">
+      <div className="pl-field">
         <span className="pl-label">{t("devices.form.platformLabel")}</span>
-        <select
-          className="pl-select"
+        <SegmentedControl<DevicePlatform>
+          ariaLabel={t("devices.form.platformLabel")}
           value={platform}
-          onChange={(e) => {
-            const nextPlatform = e.target.value as DevicePlatform;
+          onChange={(nextPlatform) => {
             setPlatform(nextPlatform);
             setProbeResult(null);
             if (!editing && !deviceIdTouched && !target?.preset?.resolvedDeviceId) {
@@ -315,11 +312,12 @@ export function DeviceFormModal({
               );
             }
           }}
-        >
-          <option value="android">Android (ADB + Scrcpy)</option>
-          <option value="ios">iOS (Swipt)</option>
-        </select>
-      </label>
+          options={[
+            { value: "android", label: "Android (ADB + Scrcpy)" },
+            { value: "ios", label: "iOS (Swipt)" },
+          ]}
+        />
+      </div>
       <div className="pl-field">
         <span className="pl-label">{t("devices.form.addrLabel")}</span>
         <div className="pl-row" style={{ gap: 8 }}>
@@ -374,21 +372,14 @@ export function DeviceFormModal({
 
       {probeResult && (
         <div
-          style={{
-            padding: 10,
-            borderRadius: 8,
-            border:
-              probeResult.state === "online"
-                ? "1px solid var(--status-success)"
-                : probeResult.state === "unauthorized"
-                  ? "1px solid var(--status-warn)"
-                  : "1px solid var(--status-danger)",
-            background: "var(--bg-elevated)",
-            display: "flex",
-            flexDirection: "column",
-            gap: 6,
-            fontSize: 12.5,
-          }}
+          className="pl-probe-result"
+          data-tone={
+            probeResult.state === "online"
+              ? "success"
+              : probeResult.state === "unauthorized"
+                ? "warn"
+                : "danger"
+          }
         >
           <div className="pl-between" style={{ gap: 8 }}>
             <div className="pl-row" style={{ gap: 6 }}>
@@ -454,109 +445,66 @@ export function DeviceFormModal({
       )}
 
       {!editing && (
-        <div style={{ marginTop: 4 }}>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            onClick={() => setAdvancedOpen((v) => !v)}
-          >
-            <SlidersHorizontal size={13} />{" "}
-            {advancedOpen ? t("devices.form.advancedCollapse") : t("devices.form.advancedExpand")}
-          </Button>
-          {advancedOpen && (
-            <div
-              style={{
-                marginTop: 6,
-                padding: 10,
-                borderRadius: 8,
-                background: "var(--bg-elevated)",
-                border: "1px solid var(--border-subtle)",
-                display: "flex",
-                flexDirection: "column",
-                gap: 6,
+        <CollapsibleSection key={`adv:${modalSessionKey}`} title={t("devices.form.advancedExpand")}>
+          <label className="pl-field" style={{ marginBottom: 0 }}>
+            <span className="pl-label">{t("devices.form.deviceIdLabel")}</span>
+            <input
+              className="pl-input mono"
+              value={deviceId}
+              onChange={(e) => {
+                setDeviceId(e.target.value);
+                setDeviceIdTouched(true);
               }}
-            >
-              <label className="pl-field" style={{ marginBottom: 0 }}>
-                <span className="pl-label">{t("devices.form.deviceIdLabel")}</span>
-                <input
-                  className="pl-input mono"
-                  value={deviceId}
-                  onChange={(e) => {
-                    setDeviceId(e.target.value);
-                    setDeviceIdTouched(true);
-                  }}
-                  placeholder={t("devices.form.deviceIdPlaceholder")}
-                />
-              </label>
-              <div className="muted" style={{ fontSize: 12 }}>
-                {t("devices.form.deviceIdCreateHint")}
-              </div>
-            </div>
-          )}
-        </div>
+              placeholder={t("devices.form.deviceIdPlaceholder")}
+            />
+          </label>
+          <div className="muted" style={{ fontSize: 12 }}>
+            {t("devices.form.deviceIdCreateHint")}
+          </div>
+        </CollapsibleSection>
       )}
 
       {platform === "android" && (
-        <div style={{ marginTop: 4 }}>
-          <Button type="button" size="sm" variant="ghost" onClick={() => setPairOpen((v) => !v)}>
-            <Link2 size={13} />{" "}
-            {pairOpen ? t("devices.form.pairCollapse") : t("devices.form.pairExpand")}
-          </Button>
-          {pairOpen && (
+        <CollapsibleSection key={`pair:${modalSessionKey}`} title={t("devices.form.pairExpand")}>
+          <div className="muted" style={{ fontSize: 12 }}>
+            {t("devices.form.pairGuide")}
+          </div>
+          <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
+            <input
+              className="pl-input mono"
+              style={{ flex: 2, minWidth: 160 }}
+              value={pairAddr}
+              onChange={(e) => setPairAddr(e.target.value)}
+              placeholder={t("devices.form.pairAddrPlaceholder")}
+            />
+            <input
+              className="pl-input mono"
+              style={{ flex: 1, minWidth: 100 }}
+              value={pairingCode}
+              onChange={(e) => setPairingCode(e.target.value)}
+              placeholder={t("devices.form.pairCodePlaceholder")}
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              disabled={pairing || !pairAddr.trim() || !pairingCode.trim()}
+              onClick={() => void runPair()}
+            >
+              {pairing ? t("devices.form.pairing") : t("devices.form.pairBtn")}
+            </Button>
+          </div>
+          {pairResult && (
             <div
               style={{
-                marginTop: 6,
-                padding: 10,
-                borderRadius: 8,
-                background: "var(--bg-elevated)",
-                border: "1px solid var(--border-subtle)",
-                display: "flex",
-                flexDirection: "column",
-                gap: 8,
+                fontSize: 12,
+                color: pairResult.ok ? "var(--status-success)" : "var(--status-danger)",
               }}
             >
-              <div className="muted" style={{ fontSize: 12 }}>
-                {t("devices.form.pairGuide")}
-              </div>
-              <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
-                <input
-                  className="pl-input mono"
-                  style={{ flex: 2, minWidth: 160 }}
-                  value={pairAddr}
-                  onChange={(e) => setPairAddr(e.target.value)}
-                  placeholder={t("devices.form.pairAddrPlaceholder")}
-                />
-                <input
-                  className="pl-input mono"
-                  style={{ flex: 1, minWidth: 100 }}
-                  value={pairingCode}
-                  onChange={(e) => setPairingCode(e.target.value)}
-                  placeholder={t("devices.form.pairCodePlaceholder")}
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="primary"
-                  disabled={pairing || !pairAddr.trim() || !pairingCode.trim()}
-                  onClick={() => void runPair()}
-                >
-                  {pairing ? t("devices.form.pairing") : t("devices.form.pairBtn")}
-                </Button>
-              </div>
-              {pairResult && (
-                <div
-                  style={{
-                    fontSize: 12,
-                    color: pairResult.ok ? "var(--status-success)" : "var(--status-danger)",
-                  }}
-                >
-                  {pairResult.message}
-                </div>
-              )}
+              {pairResult.message}
             </div>
           )}
-        </div>
+        </CollapsibleSection>
       )}
       {editing && (
         <InternalIdMeta

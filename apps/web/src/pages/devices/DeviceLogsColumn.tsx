@@ -43,6 +43,7 @@ export function DeviceLogsColumn({
   const [logLevelMenuOpen, setLogLevelMenuOpen] = useState(false);
   const logLevelMenuRef = useRef<HTMLDivElement | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [logsCopied, setLogsCopied] = useState(false);
 
   const supportsLogcat = selectedDev.platform === "android";
   const effectiveTab: DeviceLogsTab = supportsLogcat && activeTab === "logcat" ? "logcat" : "run";
@@ -226,6 +227,8 @@ export function DeviceLogsColumn({
               <button
                 type="button"
                 className="pl-stage-icon-btn"
+                disabled={deviceLogRows.length === 0}
+                data-active={logsCopied ? "true" : undefined}
                 title={t("devices.logs.copyBtn")}
                 aria-label={t("devices.logs.copyBtn")}
                 onClick={() => {
@@ -238,11 +241,15 @@ export function DeviceLogsColumn({
                   if (!text) return;
                   void navigator.clipboard
                     ?.writeText(text)
-                    .then(() => pushToast(t("devices.logs.copiedToast"), { tone: "success" }))
+                    .then(() => {
+                      setLogsCopied(true);
+                      pushToast(t("devices.logs.copiedToast"), { tone: "success" });
+                      window.setTimeout(() => setLogsCopied(false), 1400);
+                    })
                     .catch(() => {});
                 }}
               >
-                <ClipboardCopy size={14} />
+                {logsCopied ? <Check size={14} /> : <ClipboardCopy size={14} />}
               </button>
               <button
                 type="button"

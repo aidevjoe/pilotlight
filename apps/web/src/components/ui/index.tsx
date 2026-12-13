@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import {
   type ButtonHTMLAttributes,
+  type InputHTMLAttributes,
   type ReactNode,
   useEffect,
   useMemo,
@@ -99,6 +100,12 @@ export function ToggleSwitch({
       <span className="pl-switch-thumb" aria-hidden="true" />
     </button>
   );
+}
+
+export type CheckboxProps = Omit<InputHTMLAttributes<HTMLInputElement>, "type">;
+
+export function Checkbox({ className = "", ...props }: CheckboxProps) {
+  return <input type="checkbox" className={`pl-checkbox ${className}`.trim()} {...props} />;
 }
 
 export function SegmentedControl<T extends string>({
@@ -374,6 +381,7 @@ export function useDialogLayer(
 export function Modal({
   open,
   title,
+  subtitle,
   onClose,
   children,
   footer,
@@ -381,6 +389,7 @@ export function Modal({
 }: {
   open: boolean;
   title: string;
+  subtitle?: ReactNode;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
@@ -404,22 +413,29 @@ export function Modal({
         open
         tabIndex={-1}
         aria-modal="true"
-        className={size === "lg" ? "pl-modal pl-modal-lg" : "pl-modal"}
+        className={
+          size === "lg" ? "pl-modal pl-modal--shell pl-modal-lg" : "pl-modal pl-modal--shell"
+        }
         aria-label={title}
         style={{ position: "relative", margin: 0, color: "inherit", outline: "none" }}
       >
-        <div className="pl-between">
-          <h3 className="pl-card-title">{title}</h3>
-          <Button variant="ghost" size="sm" onClick={onClose} aria-label={t("ui.closeModal")}>
+        <header className="pl-modal-header">
+          <div className="pl-modal-header-text">
+            <h3 className="pl-modal-title">{title}</h3>
+            {subtitle && <div className="pl-modal-subtitle">{subtitle}</div>}
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            onClick={onClose}
+            aria-label={t("ui.closeModal")}
+          >
             <X size={16} />
           </Button>
-        </div>
-        {children}
-        {footer && (
-          <div className="pl-row" style={{ justifyContent: "flex-end" }}>
-            {footer}
-          </div>
-        )}
+        </header>
+        <div className="pl-modal-body">{children}</div>
+        {footer && <footer className="pl-modal-footer">{footer}</footer>}
       </dialog>
     </div>
   );

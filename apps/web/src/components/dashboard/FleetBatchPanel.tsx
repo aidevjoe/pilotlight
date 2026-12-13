@@ -13,6 +13,7 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   ConfirmDialog,
   EmptyState,
   FilterChip,
@@ -459,8 +460,7 @@ export function FleetBatchPanel({
             <thead>
               <tr>
                 <th style={{ width: 34 }}>
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     aria-label={t("fleetBatch.selectAllOnline")}
                     checked={
                       devices.length > 0 &&
@@ -495,8 +495,7 @@ export function FleetBatchPanel({
                 return (
                   <tr key={dev.deviceId}>
                     <td>
-                      <input
-                        type="checkbox"
+                      <Checkbox
                         aria-label={t("fleetBatch.selectDeviceAria", { name: dev.name })}
                         checked={selectedIds.includes(dev.deviceId)}
                         onChange={() => toggleSelect(dev.deviceId)}

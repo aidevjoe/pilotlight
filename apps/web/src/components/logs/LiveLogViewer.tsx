@@ -1,5 +1,5 @@
 import type { LogEvent, ScreenEvidenceSnapshot } from "@pilot/contracts";
-import { ArrowDown, ChevronDown, ChevronRight } from "lucide-react";
+import { Activity, ArrowDown, Check, ChevronDown, ChevronRight, Copy } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type StaticMessageKey, type TranslateFn, useI18n } from "../../lib/i18n/index.js";
 import { type BadgeTone, formatTimeShort } from "../../lib/labels.js";
@@ -157,6 +157,19 @@ export function LiveLogViewer({
   const [pinnedToBottom, setPinnedToBottom] = useState(true);
   const [unreadCount, setUnreadCount] = useState(0);
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const copyPayload = useCallback((key: string, text: string) => {
+    void navigator.clipboard
+      ?.writeText(text)
+      .then(() => {
+        setCopiedKey(key);
+        window.setTimeout(() => {
+          setCopiedKey((prev) => (prev === key ? null : prev));
+        }, 1400);
+      })
+      .catch(() => {});
+  }, []);
 
   const markUserInteracting = useCallback(() => {
     userInteractingRef.current = true;
@@ -346,7 +359,7 @@ export function LiveLogViewer({
         onPointerDown={markUserInteracting}
         onKeyDown={markUserInteracting}
       >
-        <div ref={contentRef}>
+        <div ref={contentRef} className={logs.length === 0 ? "pl-log-content--empty" : undefined}>
           {showDetails && singleScriptTag && logs.length > 0 && (
             <div
               className="pl-row"
@@ -363,7 +376,10 @@ export function LiveLogViewer({
             </div>
           )}
           {logs.length === 0 ? (
-            <div className="text-muted">{emptyText}</div>
+            <div className="pl-log-empty">
+              <Activity size={20} aria-hidden="true" />
+              <span>{emptyText}</span>
+            </div>
           ) : (
             logs.map((evt, idx) => {
               const key = eventKey(evt, idx);
@@ -418,8 +434,9 @@ export function LiveLogViewer({
                       {hasDecisionContext && !showDetails && (
                         <button
                           type="button"
-                          className="pl-btn pl-btn-ghost pl-btn-sm"
-                          style={{ padding: "1px 6px", minHeight: 20, fontSize: 11 }}
+                          className="pl-log-ctx-btn"
+                          data-open={isExpanded || undefined}
+                          aria-expanded={isExpanded}
                           onClick={() => toggleExpand(key)}
                         >
                           {isExpanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
@@ -433,32 +450,41 @@ export function LiveLogViewer({
                       </div>
                     )}
                     {isExpanded && screenEvidence && (
-                      <div
-                        style={{
-                          marginTop: 5,
-                          padding: 8,
-                          borderRadius: 6,
-                          background: "var(--bg-elevated)",
-                          border: "1px solid var(--border-subtle)",
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 6,
-                        }}
-                      >
+                      <div className="pl-log-evidence-card">
                         <div className="pl-between" style={{ gap: 8, flexWrap: "wrap" }}>
                           <span className="mono" style={{ fontSize: 11.5, fontWeight: 600 }}>
                             {t("logs.snapshotTitle", {
                               pkg: screenEvidence.packageName || t("logs.unknownApp"),
                             })}
                           </span>
-                          <span className="text-muted mono" style={{ fontSize: 11 }}>
-                            {formatScreenSource(screenEvidence.source, t)} ·{" "}
-                            {screenEvidence.screenSize} ·{" "}
-                            {t("logs.nodeCount", { count: screenEvidence.nodeCount })}
-                            {screenEvidence.frameSeq > 0
-                              ? ` · ${t("logs.frameSeq", { seq: screenEvidence.frameSeq })}`
-                              : ""}
-                          </span>
+                          <div className="pl-row" style={{ gap: 6 }}>
+                            <span className="text-muted mono" style={{ fontSize: 11 }}>
+                              {formatScreenSource(screenEvidence.source, t)} ·{" "}
+                              {screenEvidence.screenSize} ·{" "}
+                              {t("logs.nodeCount", { count: screenEvidence.nodeCount })}
+                              {screenEvidence.frameSeq > 0
+                                ? ` · ${t("logs.frameSeq", { seq: screenEvidence.frameSeq })}`
+                                : ""}
+                            </span>
+                            <button
+                              type="button"
+                              className="pl-diag-copy-btn"
+                              title={t("common.copy")}
+                              aria-label={t("common.copy")}
+                              onClick={() =>
+                                copyPayload(
+                                  `${key}:screen`,
+                                  JSON.stringify(screenEvidence, null, 2),
+                                )
+                              }
+                            >
+                              {copiedKey === `${key}:screen` ? (
+                                <Check size={12} />
+                              ) : (
+                                <Copy size={12} />
+                              )}
+                            </button>
+                          </div>
                         </div>
                         {screenEvidence.nodes.length === 0 &&
                         !screenEvidence.unpositionedText?.length ? (
@@ -466,15 +492,7 @@ export function LiveLogViewer({
                             {t("logs.noTextNodes")}
                           </div>
                         ) : (
-                          <div
-                            style={{
-                              maxHeight: 150,
-                              overflowY: "auto",
-                              display: "flex",
-                              flexDirection: "column",
-                              gap: 3,
-                            }}
-                          >
+                          <div className="pl-log-evidence-nodes">
                             {(() => {
                               const nodeKeyCounts = new Map<string, number>();
                               return screenEvidence.nodes.map((node) => {
@@ -531,19 +549,29 @@ export function LiveLogViewer({
                       </div>
                     )}
                     {isExpanded && hasOtherMachine && (
-                      <pre
-                        className="text-muted mono"
-                        style={{
-                          fontSize: 11,
-                          margin: "4px 0 0",
-                          padding: 6,
-                          borderRadius: 6,
-                          background: "var(--bg-elevated)",
-                          whiteSpace: "pre-wrap",
-                        }}
-                      >
-                        {t("logs.structuredData")} {JSON.stringify(otherMachine, null, 2)}
-                      </pre>
+                      <div className="pl-log-json-wrap">
+                        <div className="pl-log-json-head">
+                          <span>{t("logs.structuredData")}</span>
+                          <button
+                            type="button"
+                            className="pl-diag-copy-btn"
+                            title={t("common.copy")}
+                            aria-label={t("common.copy")}
+                            onClick={() =>
+                              copyPayload(`${key}:machine`, JSON.stringify(otherMachine, null, 2))
+                            }
+                          >
+                            {copiedKey === `${key}:machine` ? (
+                              <Check size={12} />
+                            ) : (
+                              <Copy size={12} />
+                            )}
+                          </button>
+                        </div>
+                        <pre className="pl-log-json-pre mono">
+                          {JSON.stringify(otherMachine, null, 2)}
+                        </pre>
+                      </div>
                     )}
                   </div>
                 </div>

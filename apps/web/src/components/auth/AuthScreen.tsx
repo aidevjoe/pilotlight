@@ -1,4 +1,4 @@
-import { Eye, EyeOff, KeyRound, ShieldCheck } from "lucide-react";
+import { AlertCircle, Check, Copy, Eye, EyeOff, KeyRound, ShieldCheck } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { ApiError, api } from "../../lib/api/client.js";
 import { useAuth } from "../../lib/auth-context.js";
@@ -25,6 +25,9 @@ function formatLockoutText(
   return t("auth.lockoutMsg", { clock, wait });
 }
 
+const RESET_PASSWORD_CMD =
+  "node apps/cli/dist/index.js auth:reset-password --password <new-password>";
+
 /**
  * 控制台登录与首次管理员初始化界面（支持浏览器与 1Password 等密码管理器自动填充）。
  */
@@ -42,6 +45,18 @@ export function AuthScreen() {
   const [lockedUntil, setLockedUntil] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [submitting, setSubmitting] = useState(false);
+  const [resetCmdCopied, setResetCmdCopied] = useState(false);
+
+  const handleCopyResetCmd = () => {
+    void navigator.clipboard
+      ?.writeText(RESET_PASSWORD_CMD)
+      .then(() => {
+        setResetCmdCopied(true);
+        pushToast(t("common.copied"), { tone: "success" });
+        window.setTimeout(() => setResetCmdCopied(false), 1400);
+      })
+      .catch(() => pushToast(t("common.copyFailed"), { tone: "warn" }));
+  };
 
   const isLocked = lockedUntil !== null && lockedUntil > nowMs;
 
@@ -124,45 +139,21 @@ export function AuthScreen() {
     isLocked && lockedUntil ? formatLockoutText(lockedUntil, nowMs, formatTime, t) : error;
 
   return (
-    <div
-      style={{
-        minHeight: "100dvh",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: 20,
-        background: "var(--bg-canvas)",
-      }}
-    >
-      <div
-        className="pl-card"
-        style={{
-          width: "min(400px, 100%)",
-          padding: 28,
-          gap: 18,
-          boxShadow: "var(--shadow-lg)",
-        }}
-      >
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
-          <img
-            src="/logo.svg"
-            alt="Pilotlight Logo"
-            style={{ width: 72, height: 72, borderRadius: 16 }}
-          />
-          <div style={{ textAlign: "center" }}>
-            <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>
+    <div className="pl-auth-page">
+      <div className="pl-card pl-auth-card">
+        <div className="pl-auth-head">
+          <img src="/logo.svg" alt="Pilotlight Logo" className="pl-auth-logo" />
+          <div>
+            <h1 className="pl-auth-title">
               {isSetup ? t("auth.setupTitle") : t("auth.loginTitle")}
             </h1>
-            <p className="muted" style={{ margin: "6px 0 0", fontSize: 13 }}>
+            <p className="pl-auth-sub">
               {isSetup ? t("auth.setupSubtitle") : t("auth.loginSubtitle")}
             </p>
           </div>
         </div>
 
-        <form
-          onSubmit={(e) => void handleSubmit(e)}
-          style={{ display: "flex", flexDirection: "column", gap: 12 }}
-        >
+        <form onSubmit={(e) => void handleSubmit(e)} className="pl-auth-form">
           <label className="pl-field">
             <span className="pl-label">{t("auth.usernameLabel")}</span>
             <input
@@ -180,7 +171,7 @@ export function AuthScreen() {
             <span className="pl-label">
               {isSetup ? t("auth.setupPasswordLabel") : t("auth.passwordLabel")}
             </span>
-            <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
+            <div className="pl-auth-pw-wrap">
               <input
                 className="pl-input"
                 style={{ paddingRight: 38 }}
@@ -194,22 +185,10 @@ export function AuthScreen() {
               />
               <button
                 type="button"
+                className="pl-auth-pw-toggle"
                 aria-label={showPassword ? t("auth.hidePassword") : t("auth.showPassword")}
                 title={showPassword ? t("auth.hidePassword") : t("auth.showPassword")}
                 onClick={() => setShowPassword((v) => !v)}
-                style={{
-                  position: "absolute",
-                  right: 6,
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  width: 28,
-                  height: 28,
-                  border: 0,
-                  borderRadius: 6,
-                  background: "transparent",
-                  color: "var(--text-muted)",
-                }}
               >
                 {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
               </button>
@@ -233,17 +212,9 @@ export function AuthScreen() {
           )}
 
           {displayError && (
-            <div
-              role="alert"
-              style={{
-                padding: "8px 10px",
-                borderRadius: 8,
-                fontSize: 12.5,
-                background: "var(--status-danger-soft)",
-                color: "var(--status-danger)",
-              }}
-            >
-              {displayError}
+            <div role="alert" className="pl-diag-alert" data-tone="danger">
+              <AlertCircle size={15} className="pl-diag-alert-icon" aria-hidden="true" />
+              <span>{displayError}</span>
             </div>
           )}
 
@@ -265,12 +236,21 @@ export function AuthScreen() {
         </form>
 
         {!isSetup && (
-          <p className="muted" style={{ margin: 0, fontSize: 11.5, textAlign: "center" }}>
-            {t("auth.forgotHintPrefix")}{" "}
-            <code className="mono">
-              node apps/cli/dist/index.js auth:reset-password --password &lt;new-password&gt;
-            </code>
-          </p>
+          <div className="pl-auth-reset">
+            <span className="muted">{t("auth.forgotHintPrefix")}</span>
+            <div className="pl-auth-reset-cmd">
+              <code className="mono">{RESET_PASSWORD_CMD}</code>
+              <button
+                type="button"
+                className="pl-diag-copy-btn"
+                title={t("common.copy")}
+                aria-label={t("common.copy")}
+                onClick={handleCopyResetCmd}
+              >
+                {resetCmdCopied ? <Check size={12} /> : <Copy size={12} />}
+              </button>
+            </div>
+          </div>
         )}
       </div>
     </div>

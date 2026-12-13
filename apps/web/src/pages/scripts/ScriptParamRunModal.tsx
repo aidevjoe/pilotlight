@@ -79,12 +79,12 @@ export function ScriptParamRunModal({
       footer={
         <>
           {paramRunModal && (
-            <>
+            <div className="pl-row" style={{ marginRight: "auto", gap: 8 }}>
               <Button onClick={onResetDefault}>{t("scripts.paramModal.resetDefault")}</Button>
               <Button disabled={paramRunning} onClick={onSaveOnly}>
                 {t("scripts.paramModal.saveOnly")}
               </Button>
-            </>
+            </div>
           )}
           <Button onClick={onClose}>{t("common.cancel")}</Button>
           {st.runningCount > 0 && paramRunModal ? (

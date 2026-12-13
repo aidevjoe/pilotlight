@@ -381,32 +381,23 @@ export function DeviceDiagnosticsDrawer({
   const shouldPrioritizeStartOcr = device.platform === "android" && ocrReady === false;
 
   return (
-    <Drawer open={open} title={t("devices.stage.diagExpandTitle")} elevated onClose={onClose}>
-      <div className="pl-diag-drawer-body">
-        {/* 顶部设备摘要栏 */}
-        <section className="pl-diag-summary">
-          <div className="pl-diag-summary-top">
-            <div className="pl-diag-summary-identity">
-              <strong className="pl-diag-summary-name">{device.name}</strong>
-              <Badge tone={device.platform === "android" ? "success" : "info"}>
-                {device.platform === "android"
-                  ? t("devices.diag.platformAndroid")
-                  : t("devices.diag.platformIos")}
-              </Badge>
-            </div>
-            <Button
-              size="sm"
-              disabled={busyAction !== null}
-              onClick={() => void runHealthCheck(deviceId)}
-            >
-              <RefreshCw size={12} className={busyAction === "health" ? "pl-spin" : undefined} />
-              {busyAction === "health" ? t("devices.diag.checking") : t("devices.diag.recheckAll")}
-            </Button>
+    <Drawer
+      open={open}
+      title={t("devices.stage.diagExpandTitle")}
+      subtitle={
+        <div className="pl-diag-header-sub">
+          <div className="pl-diag-summary-identity">
+            <strong className="pl-diag-summary-name">{device.name}</strong>
+            <Badge tone={device.platform === "android" ? "success" : "info"}>
+              {device.platform === "android"
+                ? t("devices.diag.platformAndroid")
+                : t("devices.diag.platformIos")}
+            </Badge>
           </div>
           <div className="pl-diag-summary-meta">
             <span
               className="pl-diag-addr mono"
-              title={`${device.deviceId} · ${device.transportAddr}`}
+              title={`${device.deviceId} · ${health?.transportAddr || device.transportAddr}`}
             >
               {device.deviceId} · {health?.transportAddr || device.transportAddr}
             </span>
@@ -425,8 +416,22 @@ export function DeviceDiagnosticsDrawer({
               </span>
             )}
           </div>
-        </section>
-
+        </div>
+      }
+      headerActions={
+        <Button
+          size="sm"
+          disabled={busyAction !== null}
+          onClick={() => void runHealthCheck(deviceId)}
+        >
+          <RefreshCw size={12} className={busyAction === "health" ? "pl-spin" : undefined} />
+          {busyAction === "health" ? t("devices.diag.checking") : t("devices.diag.recheckAll")}
+        </Button>
+      }
+      elevated
+      onClose={onClose}
+    >
+      <div className="pl-diag-drawer-body">
         {/* 卡片一：连接与投屏通道 */}
         <section
           className="pl-diag-card"
