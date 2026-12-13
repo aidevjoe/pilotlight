@@ -8,10 +8,7 @@ import {
   HeartPulse,
   Maximize2,
   Radio,
-  RefreshCw,
   ScanSearch,
-  Search,
-  Sparkles,
   Terminal,
   Wrench,
 } from "lucide-react";
@@ -22,16 +19,16 @@ import {
   type DeviceScreenConsoleHandle,
 } from "../../components/device/DeviceScreenConsole.js";
 import { HAS_WEBCODECS } from "../../components/device/DeviceScreenPlayer.js";
-import { Badge, Button, Card, Drawer } from "../../components/ui/index.js";
+import { Badge, Button, Card } from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
 import type {
-  DeviceHealthPayload,
   FleetDeviceItem,
   IosSwiptStatePayload,
   ScrcpyScreenSummary,
 } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
+import { DeviceDiagnosticsDrawer } from "./DeviceDiagnosticsDrawer.js";
 
 interface DeviceStageColumnProps {
   selectedDev: FleetDeviceItem;
@@ -69,15 +66,11 @@ export function DeviceStageColumn({
   onScriptCreated,
 }: DeviceStageColumnProps) {
   const { t } = useI18n();
-  const { refreshDevices, pushToast, activeRuns } = useAppStore();
+  const { pushToast, activeRuns } = useAppStore();
 
   const [diagOpen, setDiagOpen] = useState(false);
-  const [diagBusy, setDiagBusy] = useState<"health" | "ocrTest" | "ensureOcr" | "updateOcr" | null>(
-    null,
-  );
-  const [healthMap, setHealthMap] = useState<Record<string, DeviceHealthPayload>>({});
+  const [ocrTriggerSeq, setOcrTriggerSeq] = useState(0);
   const [streamStatus, setStreamStatus] = useState("");
-  const [ocrResult, setOcrResult] = useState("");
   const [screenSummary, setScreenSummary] = useState<ScrcpyScreenSummary | null>(null);
   const [iosPowerState, setIosPowerState] = useState<IosSwiptStatePayload | null>(null);
 
@@ -126,85 +119,12 @@ export function DeviceStageColumn({
     setScreenSummary(null);
     setIosPowerState(null);
     onPausedChange(false);
-    setOcrResult("");
     if (iosCastDisabled) {
       setStreamStatus(t("devices.console.iosCastOff"));
     }
   }, [selectedDev.deviceId, iosCastDisabled, onPausedChange, t]);
 
-  const checkHealth = async (id: string) => {
-    if (diagBusy) return;
-    setDiagBusy("health");
-    try {
-      const h = await api.getDeviceHealth(id);
-      setHealthMap((prev) => ({ ...prev, [id]: h }));
-      void refreshDevices();
-      if (h.adbState === "unauthorized") {
-        pushToast(t("devices.diag.healthUnauthorized"), { tone: "warn" });
-      } else {
-        pushToast(
-          t("devices.diag.healthStatus", {
-            state: h.adbState === "online" ? t("devices.diag.online") : h.adbState,
-          }),
-          {
-            tone: h.adbState === "online" ? "success" : "danger",
-          },
-        );
-      }
-    } catch (err) {
-      pushToast(t("devices.diag.healthFailed"), {
-        tone: "danger",
-        detail: err instanceof Error ? err.message : String(err),
-      });
-    } finally {
-      setDiagBusy(null);
-    }
-  };
-
-  const runOcrTest = async (id: string) => {
-    if (diagBusy) return;
-    setDiagBusy("ocrTest");
-    try {
-      const res = await api.testDeviceOcr(id);
-      setDiagOpen(true);
-      const degraded = res.warnings?.find((w) => w.code === "NO_COORDINATES");
-      const engine = res.engine ? `${res.engine.provider}/${res.engine.name}` : res.backend;
-      const header = degraded
-        ? t("devices.diag.ocrNoCoordsHeader", {
-            engine,
-            ms: res.latencyMs,
-            count: res.unpositionedText?.length ?? 0,
-          })
-        : t("devices.diag.ocrHeader", {
-            engine,
-            ms: res.latencyMs,
-            count: res.nodeCount,
-          });
-      setOcrResult(
-        `${header}\n${res.nodes
-          .slice(0, 12)
-          .map((n) => n.text)
-          .join(
-            " | ",
-          )}${res.unpositionedText?.length ? `\n${t("devices.diag.ocrTextOnlyPrefix")}${res.unpositionedText.slice(0, 12).join(" | ")}` : ""}`,
-      );
-      if (degraded) {
-        pushToast(t("devices.diag.ocrNoCoordsToast"), { tone: "warn" });
-      } else {
-        pushToast(t("devices.diag.ocrSuccessToast", { count: res.nodeCount }), { tone: "success" });
-      }
-    } catch (err) {
-      pushToast(t("devices.diag.ocrFailedToast"), {
-        tone: "danger",
-        detail: err instanceof Error ? err.message : String(err),
-      });
-    } finally {
-      setDiagBusy(null);
-    }
-  };
-
   const clipboardSyncEnabled = appConfig?.scrcpy?.clipboardSync !== false;
-  const selectedHealth = healthMap[selectedDev.deviceId];
   const resolvedStreamStatus = streamStatus || t("devices.stream.notConnected");
   const isStreamConnected = resolvedStreamStatus === t("monitor.statusConnected");
   const isStreamOffline =
@@ -548,131 +468,24 @@ export function DeviceStageColumn({
           onToolboxStateChange={setToolboxState}
           onScreenSummaryChange={setScreenSummary}
           onIosPowerChange={setIosPowerState}
-          onOcrTest={(id) => void runOcrTest(id)}
+          onOcrTest={() => {
+            setDiagOpen(true);
+            setOcrTriggerSeq((v) => v + 1);
+          }}
           onOpenSettings={onOpenCastingSettings}
           onScriptCreated={onScriptCreated}
           onNotify={pushToast}
         />
       </Card>
 
-      <Drawer
+      <DeviceDiagnosticsDrawer
         open={diagOpen}
-        title={t("devices.stage.diagExpandTitle")}
-        elevated
+        device={selectedDev}
+        streamStatus={resolvedStreamStatus}
+        ocrTriggerSeq={ocrTriggerSeq}
         onClose={() => setDiagOpen(false)}
-      >
-        <div className="pl-diag-drawer-body">
-          <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
-            <span className="muted mono" style={{ fontSize: 12 }}>
-              {selectedDev.deviceId} · {selectedDev.transportAddr}
-            </span>
-            {selectedHealth && (
-              <>
-                <Badge
-                  tone={
-                    selectedHealth.adbState === "online"
-                      ? "success"
-                      : selectedHealth.adbState === "unauthorized"
-                        ? "warn"
-                        : "danger"
-                  }
-                >
-                  {t("devices.diag.connLabel")}
-                  {selectedHealth.adbState === "online"
-                    ? t("devices.diag.online")
-                    : selectedHealth.adbState === "unauthorized"
-                      ? t("devices.diag.unauthorized")
-                      : selectedHealth.adbState === "offline"
-                        ? t("devices.diag.offline")
-                        : selectedHealth.adbState}
-                </Badge>
-                <Badge tone={selectedHealth.ocrOk ? "success" : "danger"}>
-                  {t("devices.diag.ocrLabel")}
-                  {selectedHealth.ocrOk
-                    ? `${selectedHealth.ocrLatencyMs}ms`
-                    : t("devices.diag.offline")}
-                </Badge>
-              </>
-            )}
-          </div>
-
-          <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
-            <Button
-              size="sm"
-              disabled={diagBusy !== null}
-              onClick={() => void checkHealth(selectedDev.deviceId)}
-            >
-              <HeartPulse size={12} />{" "}
-              {diagBusy === "health" ? t("common.processing") : t("devices.diag.checkConn")}
-            </Button>
-            <Button
-              size="sm"
-              disabled={diagBusy !== null}
-              onClick={() => void runOcrTest(selectedDev.deviceId)}
-            >
-              <Search size={12} />{" "}
-              {diagBusy === "ocrTest" ? t("common.processing") : t("devices.diag.testOcr")}
-            </Button>
-            {selectedDev.platform === "android" && (
-              <>
-                <Button
-                  size="sm"
-                  disabled={diagBusy !== null}
-                  onClick={() => {
-                    if (diagBusy) return;
-                    setDiagBusy("ensureOcr");
-                    void api
-                      .ensureDeviceOcr(selectedDev.deviceId, false)
-                      .then(() => pushToast(t("devices.diag.ocrReady"), { tone: "success" }))
-                      .catch((e) =>
-                        pushToast(t("devices.diag.ocrStartFailed"), {
-                          tone: "danger",
-                          detail: String(e),
-                        }),
-                      )
-                      .finally(() => setDiagBusy(null));
-                  }}
-                >
-                  <Sparkles size={12} />{" "}
-                  {diagBusy === "ensureOcr" ? t("common.processing") : t("devices.diag.ensureOcr")}
-                </Button>
-                <Button
-                  size="sm"
-                  disabled={diagBusy !== null}
-                  onClick={() => {
-                    if (diagBusy) return;
-                    setDiagBusy("updateOcr");
-                    void api
-                      .ensureDeviceOcr(selectedDev.deviceId, true)
-                      .then((res) =>
-                        pushToast(t("devices.diag.ocrUpdated"), {
-                          tone: "success",
-                          detail: res.host,
-                        }),
-                      )
-                      .catch((e) =>
-                        pushToast(t("devices.diag.ocrRestartFailed"), {
-                          tone: "danger",
-                          detail: String(e),
-                        }),
-                      )
-                      .finally(() => setDiagBusy(null));
-                  }}
-                >
-                  <RefreshCw size={12} />{" "}
-                  {diagBusy === "updateOcr" ? t("common.processing") : t("devices.diag.updateOcr")}
-                </Button>
-              </>
-            )}
-          </div>
-
-          {ocrResult && (
-            <pre className="pl-log-box" style={{ whiteSpace: "pre-wrap", margin: 0 }}>
-              {ocrResult}
-            </pre>
-          )}
-        </div>
-      </Drawer>
+        onOpenInspector={() => screenConsoleRef.current?.openTools("elements")}
+      />
     </div>
   );
 }

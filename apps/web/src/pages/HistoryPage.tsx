@@ -1,5 +1,16 @@
 import { DEFAULT_HEADLESS_POOL_ID, isHeadlessTargetId, type LogEvent } from "@pilot/contracts";
-import { Camera, ClipboardCopy, Eye, Play, RefreshCw, Search, Trash2 } from "lucide-react";
+import {
+  AlertTriangle,
+  Camera,
+  Check,
+  ClipboardCopy,
+  Copy,
+  Eye,
+  Play,
+  RefreshCw,
+  Search,
+  Trash2,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { FailureReplayCard } from "../components/history/FailureReplayCard.js";
 import { LiveLogViewer } from "../components/logs/LiveLogViewer.js";
@@ -11,6 +22,7 @@ import {
   Drawer,
   EmptyState,
   FilterChip,
+  InternalIdMeta,
   PageHeader,
   SegmentedControl,
   Skeleton,
@@ -30,6 +42,7 @@ export function HistoryPage() {
 
   const [runs, setRuns] = useState<RunSummaryItem[]>([]);
   const [logs, setLogs] = useState<LogEvent[]>([]);
+  const [logsLoading, setLogsLoading] = useState(false);
   const [deviceFilter, setDeviceFilter] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [runSearch, setRunSearch] = useState("");
@@ -43,6 +56,7 @@ export function HistoryPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const [errorsCopied, setErrorsCopied] = useState(false);
 
   const activeRunId = activeRun?.runId ?? null;
 
@@ -69,6 +83,7 @@ export function HistoryPage() {
 
   const loadLogs = useCallback(
     async (runId?: string) => {
+      setLogsLoading(true);
       try {
         const res = await api.queryLogs({
           runId: runId ?? (activeRunId || undefined),
@@ -80,6 +95,8 @@ export function HistoryPage() {
         setLogs(res.items);
       } catch (err) {
         pushToast(t("history.queryLogsFailed"), { tone: "danger", detail: String(err) });
+      } finally {
+        setLogsLoading(false);
       }
     },
     [activeRunId, grep, includeMachine, levels, pushToast, t],
@@ -107,7 +124,10 @@ export function HistoryPage() {
 
   // 关键字输入防抖 280ms，避免每敲一个字符就发请求
   useEffect(() => {
-    if (!activeRunId) return;
+    if (!activeRunId) {
+      setLogs([]);
+      return;
+    }
     const timer = window.setTimeout(
       () => {
         void loadLogs(activeRunId);
@@ -163,6 +183,19 @@ export function HistoryPage() {
     } catch (err) {
       pushToast(t("history.logsCopyFailed"), { tone: "danger", detail: String(err) });
     }
+  };
+
+  const copyRunErrors = () => {
+    if (!activeRun) return;
+    const parts: string[] = [];
+    if (activeRun.summary.reason) parts.push(activeRun.summary.reason);
+    if (activeRun.summary.errors?.length) parts.push(...activeRun.summary.errors);
+    if (parts.length === 0) return;
+    void navigator.clipboard?.writeText(parts.join("\n")).then(() => {
+      setErrorsCopied(true);
+      pushToast(t("history.errorsCopiedToast"), { tone: "success" });
+      window.setTimeout(() => setErrorsCopied(false), 1500);
+    });
   };
 
   const canRerun = Boolean(
@@ -256,6 +289,15 @@ export function HistoryPage() {
     }
   };
 
+  const activeRunStatus = activeRun ? formatRunStatus(activeRun.status) : null;
+  const activeRunDuration = activeRun
+    ? activeRun.finishedAt
+      ? formatDuration(activeRun.finishedAt - activeRun.startedAt)
+      : activeRun.status === "queued"
+        ? t("labels.runStatus.queued")
+        : t("store.running")
+    : "";
+
   return (
     <>
       <PageHeader
@@ -264,7 +306,8 @@ export function HistoryPage() {
         actions={
           <>
             <Button disabled={refreshing} onClick={() => void loadRuns(true)}>
-              <RefreshCw size={14} /> {refreshing ? t("common.refreshing") : t("common.refresh")}
+              <RefreshCw size={14} className={refreshing ? "pl-spin" : undefined} />{" "}
+              {refreshing ? t("common.refreshing") : t("common.refresh")}
             </Button>
             <Button variant="danger" onClick={() => setConfirmClearOpen(true)}>
               <Trash2 size={14} /> {t("history.clearBtn")}
@@ -405,28 +448,22 @@ export function HistoryPage() {
       <Drawer
         open={Boolean(activeRun)}
         title={t("history.drawerTitle", { label: activeRun?.label ?? "" })}
-        onClose={() => setActiveRun(null)}
-      >
-        {activeRun && (
-          <>
-            <div className="pl-between" style={{ flexWrap: "wrap", gap: 8 }}>
-              <SegmentedControl<DrawerTab>
-                ariaLabel={t("history.drawerViewAria")}
-                value={drawerTab}
-                onChange={setDrawerTab}
-                options={[
-                  { value: "overview", label: t("history.tabOverview") },
-                  ...(activeRun.status === "failed" || activeRun.summary.hasFailureSnapshot
-                    ? [{ value: "replay" as const, label: t("history.tabReplay") }]
-                    : []),
-                  {
-                    value: "steps",
-                    label: t("history.tabSteps", { count: activeRun.summary.steps?.length ?? 0 }),
-                  },
-                  { value: "logs", label: t("history.tabLogs", { count: logs.length }) },
-                ]}
-              />
-              <div className="pl-row">
+        subtitle={
+          activeRun && activeRunStatus ? (
+            <span className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+              <Badge tone={activeRunStatus.tone} dot>
+                {activeRunStatus.label}
+              </Badge>
+              <span className="tabular">{activeRunDuration}</span>
+              <span>·</span>
+              <span className="tabular">{formatDateTime(activeRun.startedAt)}</span>
+            </span>
+          ) : undefined
+        }
+        footer={
+          activeRun ? (
+            <div className="pl-between" style={{ width: "100%", gap: 8, flexWrap: "wrap" }}>
+              <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
                 {!isHeadlessMode && !isHeadlessRun(activeRun) && (
                   <Button
                     size="sm"
@@ -439,6 +476,8 @@ export function HistoryPage() {
                     <Eye size={12} /> {t("history.viewDeviceScreen")}
                   </Button>
                 )}
+              </div>
+              <div className="pl-row" style={{ gap: 8 }}>
                 {canRerun && (
                   <Button
                     size="sm"
@@ -449,29 +488,46 @@ export function HistoryPage() {
                     <Play size={12} /> {retrying ? t("history.submitting") : t("history.rerun")}
                   </Button>
                 )}
+                <Button size="sm" onClick={() => setActiveRun(null)}>
+                  {t("common.close")}
+                </Button>
               </div>
             </div>
+          ) : undefined
+        }
+        wide
+        onClose={() => setActiveRun(null)}
+      >
+        {activeRun && (
+          <>
+            <SegmentedControl<DrawerTab>
+              ariaLabel={t("history.drawerViewAria")}
+              value={drawerTab}
+              onChange={setDrawerTab}
+              options={[
+                { value: "overview", label: t("history.tabOverview") },
+                ...(activeRun.status === "failed" || activeRun.summary.hasFailureSnapshot
+                  ? [{ value: "replay" as const, label: t("history.tabReplay") }]
+                  : []),
+                {
+                  value: "steps",
+                  label: t("history.tabSteps", { count: activeRun.summary.steps?.length ?? 0 }),
+                },
+                { value: "logs", label: t("history.tabLogs", { count: logs.length }) },
+              ]}
+            />
 
             {drawerTab === "overview" && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <div className="pl-drawer-stack">
                 {activeRun.summary.hasFailureSnapshot && (
-                  <div
-                    className="pl-between"
-                    style={{
-                      padding: "10px 12px",
-                      borderRadius: 8,
-                      background: "rgba(244, 63, 94, 0.08)",
-                      border: "1px solid rgba(244, 63, 94, 0.28)",
-                      gap: 10,
-                    }}
-                  >
-                    <div className="pl-row" style={{ gap: 8 }}>
-                      <Camera size={15} style={{ color: "var(--status-danger)", flexShrink: 0 }} />
-                      <div style={{ fontSize: 12.5 }}>
-                        <strong>{t("history.snapshotCaptured")}</strong>
-                        <span className="muted" style={{ marginLeft: 6 }}>
-                          {t("history.snapshotCapturedDesc")}
-                        </span>
+                  <div className="pl-diag-alert" data-tone="danger">
+                    <Camera size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 600, fontSize: 12.5 }}>
+                        {t("history.snapshotCaptured")}
+                      </div>
+                      <div className="muted" style={{ fontSize: 12 }}>
+                        {t("history.snapshotCapturedDesc")}
                       </div>
                     </div>
                     <Button size="sm" variant="primary" onClick={() => setDrawerTab("replay")}>
@@ -480,43 +536,31 @@ export function HistoryPage() {
                   </div>
                 )}
 
-                <div className="pl-grid pl-grid-2">
-                  <div style={{ padding: 10, borderRadius: 8, background: "var(--bg-elevated)" }}>
-                    <div className="muted" style={{ fontSize: 12 }}>
-                      {t("history.metaDevice")}
-                    </div>
-                    <div style={{ fontWeight: 600, fontSize: 13 }}>
-                      {formatRunTarget(activeRun)}
-                    </div>
+                <InternalIdMeta id={activeRun.runId} label={t("history.runIdLabel")} />
+
+                <div className="pl-drawer-kv-grid">
+                  <div className="pl-drawer-kv-cell">
+                    <div className="pl-drawer-kv-label">{t("history.metaDevice")}</div>
+                    <div className="pl-drawer-kv-val">{formatRunTarget(activeRun)}</div>
                   </div>
-                  <div style={{ padding: 10, borderRadius: 8, background: "var(--bg-elevated)" }}>
-                    <div className="muted" style={{ fontSize: 12 }}>
-                      {t("history.metaTriggerKind")}
-                    </div>
-                    <div style={{ fontSize: 13 }}>{formatRunKind(activeRun.runKind)}</div>
+                  <div className="pl-drawer-kv-cell">
+                    <div className="pl-drawer-kv-label">{t("history.metaTriggerKind")}</div>
+                    <div className="pl-drawer-kv-val">{formatRunKind(activeRun.runKind)}</div>
                   </div>
-                  <div style={{ padding: 10, borderRadius: 8, background: "var(--bg-elevated)" }}>
-                    <div className="muted" style={{ fontSize: 12 }}>
-                      {t("history.metaResultDuration")}
-                    </div>
-                    <div>
+                  <div className="pl-drawer-kv-cell">
+                    <div className="pl-drawer-kv-label">{t("history.metaResultDuration")}</div>
+                    <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
                       <Badge tone={formatRunStatus(activeRun.status).tone}>
                         {formatRunStatus(activeRun.status).label}
-                      </Badge>{" "}
-                      <span className="tabular">
-                        {activeRun.finishedAt
-                          ? formatDuration(activeRun.finishedAt - activeRun.startedAt)
-                          : activeRun.status === "queued"
-                            ? t("labels.runStatus.queued")
-                            : t("store.running")}
+                      </Badge>
+                      <span className="tabular" style={{ fontSize: 12.5, fontWeight: 600 }}>
+                        {activeRunDuration}
                       </span>
                     </div>
                   </div>
-                  <div style={{ padding: 10, borderRadius: 8, background: "var(--bg-elevated)" }}>
-                    <div className="muted" style={{ fontSize: 12 }}>
-                      {t("history.metaCounts")}
-                    </div>
-                    <div className="tabular">
+                  <div className="pl-drawer-kv-cell">
+                    <div className="pl-drawer-kv-label">{t("history.metaCounts")}</div>
+                    <div className="pl-drawer-kv-val tabular">
                       {t("history.countsValue", {
                         completed: activeRun.summary.completedCount ?? 0,
                         failed: activeRun.summary.failedCount ?? 0,
@@ -526,82 +570,77 @@ export function HistoryPage() {
                 </div>
 
                 {activeRun.summary.reason && (
-                  <div style={{ padding: 10, borderRadius: 8, background: "var(--bg-elevated)" }}>
-                    <strong>{t("history.reasonLabel")}</strong>
-                    {activeRun.summary.reason}
-                  </div>
+                  <section className="pl-drawer-section">
+                    <div className="pl-drawer-section-head">
+                      <strong>{t("history.reasonLabel")}</strong>
+                    </div>
+                    <div style={{ fontSize: 12.5, lineHeight: 1.55 }}>
+                      {activeRun.summary.reason}
+                    </div>
+                  </section>
                 )}
 
                 {activeRun.summary.errors && activeRun.summary.errors.length > 0 && (
-                  <div
-                    style={{
-                      padding: 10,
-                      borderRadius: 8,
-                      background: "var(--bg-elevated)",
-                      border: "1px solid var(--border-subtle)",
-                    }}
-                  >
-                    <strong>{t("history.errorsLabel")}</strong>
-                    <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                  <section className="pl-diag-card" data-tone="danger">
+                    <div className="pl-diag-card-head">
+                      <div className="pl-row" style={{ gap: 7 }}>
+                        <span className="pl-diag-card-icon" data-tone="danger">
+                          <AlertTriangle size={13} />
+                        </span>
+                        <strong style={{ fontSize: 13 }}>{t("history.errorsLabel")}</strong>
+                      </div>
+                      <Button size="sm" variant="ghost" onClick={copyRunErrors}>
+                        {errorsCopied ? <Check size={12} /> : <Copy size={12} />}
+                        {t("history.copyErrorsBtn")}
+                      </Button>
+                    </div>
+                    <ul className="pl-history-error-list mono">
                       {(() => {
                         const counts = new Map<string, number>();
                         return activeRun.summary.errors.map((errMsg) => {
                           const n = (counts.get(errMsg) ?? 0) + 1;
                           counts.set(errMsg, n);
-                          return (
-                            <li
-                              key={n === 1 ? errMsg : `${errMsg}#${n}`}
-                              className="mono"
-                              style={{ fontSize: 12 }}
-                            >
-                              {errMsg}
-                            </li>
-                          );
+                          return <li key={n === 1 ? errMsg : `${errMsg}#${n}`}>{errMsg}</li>;
                         });
                       })()}
                     </ul>
-                  </div>
+                  </section>
                 )}
 
                 {activeRun.summary.recoveryRuns && activeRun.summary.recoveryRuns.length > 0 && (
-                  <div
-                    style={{
-                      padding: 10,
-                      borderRadius: 8,
-                      background: "var(--bg-elevated)",
-                      border: "1px solid var(--border-subtle)",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 6,
-                    }}
-                  >
-                    <strong>{t("history.recoveryRunsLabel")}</strong>
-                    {activeRun.summary.recoveryRuns.map((rec) => {
-                      const recTone = formatRunStatus(rec.status);
-                      return (
-                        <div
-                          key={rec.runId}
-                          className="pl-between"
-                          style={{ fontSize: 12.5, gap: 8 }}
-                        >
-                          <div className="pl-row" style={{ gap: 6 }}>
-                            <Badge tone={recTone.tone}>{recTone.label}</Badge>
-                            <span className="mono">{rec.target}</span>
-                            <span className="muted">
-                              ({deviceNameMap.get(rec.deviceId) ?? rec.deviceId})
-                            </span>
+                  <section className="pl-drawer-section">
+                    <div className="pl-drawer-section-head">
+                      <strong>{t("history.recoveryRunsLabel")}</strong>
+                    </div>
+                    <div className="pl-drawer-stack" style={{ gap: 6 }}>
+                      {activeRun.summary.recoveryRuns.map((rec) => {
+                        const recTone = formatRunStatus(rec.status);
+                        return (
+                          <div key={rec.runId} className="pl-history-recovery-row">
+                            <div
+                              className="pl-row"
+                              style={{ gap: 6, minWidth: 0, flexWrap: "wrap" }}
+                            >
+                              <Badge tone={recTone.tone}>{recTone.label}</Badge>
+                              <span className="mono" style={{ fontSize: 12 }}>
+                                {rec.target}
+                              </span>
+                              <span className="muted" style={{ fontSize: 12 }}>
+                                ({deviceNameMap.get(rec.deviceId) ?? rec.deviceId})
+                              </span>
+                            </div>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => navigate("history", rec.runId)}
+                            >
+                              {t("history.viewRecoveryRun")}
+                            </Button>
                           </div>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => navigate("history", rec.runId)}
-                          >
-                            {t("history.viewRecoveryRun")}
-                          </Button>
-                        </div>
-                      );
-                    })}
-                  </div>
+                        );
+                      })}
+                    </div>
+                  </section>
                 )}
               </div>
             )}
@@ -611,7 +650,7 @@ export function HistoryPage() {
             )}
 
             {drawerTab === "steps" && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <div className="pl-drawer-stack">
                 {!activeRun.summary.steps || activeRun.summary.steps.length === 0 ? (
                   <EmptyState
                     title={t("history.noStepsTitle")}
@@ -657,49 +696,66 @@ export function HistoryPage() {
             )}
 
             {drawerTab === "logs" && (
-              <>
-                <div className="pl-row" style={{ flexWrap: "wrap" }}>
-                  <input
-                    className="pl-input"
-                    style={{ flex: 1, minWidth: 140 }}
-                    placeholder={t("history.grepPlaceholder")}
-                    value={grep}
-                    onChange={(e) => setGrep(e.target.value)}
-                  />
-                  <select
-                    className="pl-select"
-                    style={{ width: 140 }}
-                    value={levels}
-                    onChange={(e) => setLevels(e.target.value)}
-                  >
-                    <option value="">{t("history.allLevels")}</option>
-                    <option value="decide,progress">{t("history.levelDecideProgress")}</option>
-                    <option value="error,warn">{t("history.levelWarnError")}</option>
-                    <option value="debug">{t("history.levelDebug")}</option>
-                  </select>
-                  <Button size="sm" variant="primary" onClick={() => void loadLogs()}>
-                    <Search size={13} /> {t("history.filterBtn")}
-                  </Button>
-                  <Button size="sm" onClick={() => void copyDiagnosticLogs()}>
-                    <ClipboardCopy size={13} /> {t("history.copyDiagLogs")}
-                  </Button>
-                </div>
-                <div className="pl-row">
-                  <FilterChip active={includeMachine} onClick={() => setIncludeMachine((v) => !v)}>
-                    {isHeadlessMode || isHeadlessRun(activeRun)
-                      ? t("history.includeMachineHeadless")
-                      : t("history.includeMachine")}
-                  </FilterChip>
+              <div className="pl-drawer-stack">
+                <div className="pl-history-log-toolbar">
+                  <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <input
+                      type="search"
+                      className="pl-input"
+                      style={{ flex: 1, minWidth: 140, height: 32, fontSize: 12.5 }}
+                      placeholder={t("history.grepPlaceholder")}
+                      value={grep}
+                      onChange={(e) => setGrep(e.target.value)}
+                    />
+                    <select
+                      className="pl-select"
+                      style={{ width: 136, height: 32, fontSize: 12.5 }}
+                      value={levels}
+                      onChange={(e) => setLevels(e.target.value)}
+                    >
+                      <option value="">{t("history.allLevels")}</option>
+                      <option value="decide,progress">{t("history.levelDecideProgress")}</option>
+                      <option value="error,warn">{t("history.levelWarnError")}</option>
+                      <option value="debug">{t("history.levelDebug")}</option>
+                    </select>
+                  </div>
+                  <div className="pl-between" style={{ gap: 8, flexWrap: "wrap" }}>
+                    <FilterChip
+                      active={includeMachine}
+                      onClick={() => setIncludeMachine((v) => !v)}
+                    >
+                      {isHeadlessMode || isHeadlessRun(activeRun)
+                        ? t("history.includeMachineHeadless")
+                        : t("history.includeMachine")}
+                    </FilterChip>
+                    <div className="pl-row" style={{ gap: 6 }}>
+                      <Button size="sm" disabled={logsLoading} onClick={() => void loadLogs()}>
+                        <Search size={12} /> {t("history.filterBtn")}
+                      </Button>
+                      <Button size="sm" onClick={() => void copyDiagnosticLogs()}>
+                        <ClipboardCopy size={12} /> {t("history.copyDiagLogs")}
+                      </Button>
+                    </div>
+                  </div>
                 </div>
 
-                <LiveLogViewer
-                  logs={logs}
-                  showDetails={includeMachine}
-                  maxHeight="64dvh"
-                  ariaLabel={t("history.logsAria")}
-                  emptyText={t("history.logsEmpty")}
-                />
-              </>
+                {logsLoading && logs.length === 0 ? (
+                  <div className="pl-drawer-section">
+                    <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
+                      {t("history.logsLoading")}
+                    </div>
+                    <Skeleton rows={4} />
+                  </div>
+                ) : (
+                  <LiveLogViewer
+                    logs={logs}
+                    showDetails={includeMachine}
+                    maxHeight="58dvh"
+                    ariaLabel={t("history.logsAria")}
+                    emptyText={t("history.logsEmpty")}
+                  />
+                )}
+              </div>
             )}
           </>
         )}

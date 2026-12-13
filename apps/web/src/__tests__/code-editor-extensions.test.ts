@@ -244,6 +244,34 @@ describe("codeEditorExtensions", () => {
       expect(permMsgs.some((m) => m.includes("device.shell"))).toBe(false);
       expect(permMsgs.some((m) => m.includes("ocr.read"))).toBe(false);
     });
+
+    it("does not report false syntax errors past 3000 chars in valid long TypeScript scripts", () => {
+      const padding = Array.from(
+        { length: 65 },
+        (_, i) => `const checkStep${i} = "ok-${i}-padding-for-lezer-incremental-parse";`,
+      ).join("\n");
+      const doc = [
+        'import { defineHeadlessScript } from "@pilot/script-sdk";',
+        padding,
+        "export default defineHeadlessScript({",
+        "  async run(ctx) {",
+        "    const alertReason = '';",
+        "    const notified = false;",
+        "    return {",
+        '      status: "waiting",',
+        `      summary: alertReason ? \`\${alertReason}\${notified ? " · alerted" : ""}\` : "Healthy",`,
+        "    };",
+        "  },",
+        "});",
+      ].join("\n");
+      expect(doc.length).toBeGreaterThan(3100);
+      const state = createTsState(doc);
+      const diags = collectPilotScriptDiagnostics(state, {
+        locale: "zh-CN",
+        permissions: [],
+      });
+      expect(diags.filter((d) => d.source === "syntax")).toHaveLength(0);
+    });
   });
 
   describe("parseBuildErrorDiagnostics", () => {

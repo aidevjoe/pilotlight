@@ -524,4 +524,10 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.docs.importMarketStrong": "Market Subscription (Permission Audit & SHA-256): ",
   "scripts.docs.importMarket1": "In Market → Add Source, enter a local path or HTTPS",
   "scripts.docs.importMarket2": "URL to browse, review permissions, and install with one click.",
+  "scripts.detail.scriptIdHint": "Used for API triggers, log lookup, and schedule bindings",
+  "scripts.detail.descriptionLabel": "Description",
+  "scripts.detail.noPermissions": "No additional permissions declared",
+  "scripts.detail.customPermission": "Custom permission",
+  "scripts.detail.platformsLabel": "Target Platforms",
+  "scripts.detail.allPlatforms": "All Platforms",
 };

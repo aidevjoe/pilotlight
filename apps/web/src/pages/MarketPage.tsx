@@ -1,6 +1,5 @@
 import {
   ChevronDown,
-  Copy,
   Download,
   Edit3,
   ExternalLink,
@@ -754,26 +753,6 @@ export function MarketPage() {
             {srcKind === "local" ? t("market.localHint") : t("market.httpHint")}
           </span>
         </label>
-        {editingSource && (
-          <div className="pl-id-meta">
-            <span className="pl-id-meta-val mono">
-              <span>{t("schedules.internalIdLabel")}:</span>
-              <span>{srcId}</span>
-            </span>
-            <Button
-              size="sm"
-              variant="ghost"
-              style={{ height: 24, minHeight: 24, padding: "0 8px", fontSize: 11.5 }}
-              onClick={() => {
-                void navigator.clipboard?.writeText(srcId).then(() => {
-                  pushToast(t("schedules.copiedIdToast"), { tone: "info" });
-                });
-              }}
-            >
-              <Copy size={11} /> {t("schedules.copyIdBtn")}
-            </Button>
-          </div>
-        )}
       </Modal>
 
       <ConfirmDialog

@@ -1,4 +1,5 @@
 import type { AppConfigView } from "@pilot/contracts";
+import { AlertTriangle, Check, CheckCircle2, Copy, RefreshCw, XCircle } from "lucide-react";
 import { useState } from "react";
 import { Badge, Button, Card } from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
@@ -30,11 +31,23 @@ export function RecognitionSection({
   const { t } = useI18n();
   const [ocrTestResult, setOcrTestResult] = useState<OcrTestResult | null>(null);
   const [ocrTesting, setOcrTesting] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const ocrUsesApi =
     config.ocr.mode === "api" ||
     config.ocr.platform.android === "api" ||
     config.ocr.platform.ios === "api";
+
+  const copyText = (key: string, text: string) => {
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopiedKey(key);
+      pushToast(t("settings.ocr.sampleCopiedToast"), {
+        tone: "success",
+        detail: text.slice(0, 60),
+      });
+      window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1500);
+    });
+  };
 
   const runOcrConnectionTest = async () => {
     const headers = parseOcrHeaders();
@@ -300,22 +313,53 @@ export function RecognitionSection({
           </div>
           <p className="pl-help-text">{t("settings.ocr.secretHint")}</p>
 
-          <div className="pl-row" style={{ gap: 12 }}>
+          <div className="pl-row" style={{ gap: 12, flexWrap: "wrap" }}>
             <Button
               variant="primary"
               onClick={() => void runOcrConnectionTest()}
               disabled={ocrTesting || !config.ocr.api.url.trim()}
             >
+              <RefreshCw size={13} className={ocrTesting ? "pl-spin" : undefined} />
               {ocrTesting ? t("settings.ocr.testing") : t("settings.ocr.testConn")}
             </Button>
             <span className="pl-help-text">{t("settings.ocr.testHint")}</span>
           </div>
 
           {ocrTestResult ? (
-            <div className="pl-field">
-              {ocrTestResult.ok ? (
-                <>
-                  <div className="pl-row">
+            <section
+              className="pl-ocr-result-card"
+              data-tone={
+                !ocrTestResult.ok ? "danger" : ocrTestResult.hasCoordinates ? "success" : "warn"
+              }
+            >
+              <div className="pl-diag-card-head">
+                <div className="pl-row" style={{ gap: 8, minWidth: 0, flexWrap: "wrap" }}>
+                  <span
+                    className="pl-diag-card-icon"
+                    data-tone={
+                      !ocrTestResult.ok
+                        ? "danger"
+                        : ocrTestResult.hasCoordinates
+                          ? "success"
+                          : "warn"
+                    }
+                  >
+                    {!ocrTestResult.ok ? (
+                      <XCircle size={14} />
+                    ) : ocrTestResult.hasCoordinates ? (
+                      <CheckCircle2 size={14} />
+                    ) : (
+                      <AlertTriangle size={14} />
+                    )}
+                  </span>
+                  <strong style={{ fontSize: 13 }}>
+                    {!ocrTestResult.ok
+                      ? t("settings.ocr.resultStatusFail")
+                      : ocrTestResult.hasCoordinates
+                        ? t("settings.ocr.resultStatusOk")
+                        : t("settings.ocr.resultStatusWarn")}
+                  </strong>
+                  {ocrTestResult.ok ? (
                     <Badge tone={ocrTestResult.hasCoordinates ? "success" : "warn"}>
                       {ocrTestResult.hasCoordinates
                         ? t("settings.ocr.testBadgeCoords", {
@@ -323,55 +367,181 @@ export function RecognitionSection({
                           })
                         : t("settings.ocr.testBadgeNoCoords")}
                     </Badge>
-                    <span className="pl-help-text">
-                      {ocrTestResult.engine?.name ?? t("settings.ocr.unknownEngine")} ·{" "}
-                      {ocrTestResult.latencyMs}ms
-                      {typeof ocrTestResult.unpositionedCount === "number" &&
-                      ocrTestResult.unpositionedCount > 0
-                        ? ` · ${t("settings.ocr.unpositionedCount", {
-                            count: ocrTestResult.unpositionedCount,
-                          })}`
-                        : ""}
-                    </span>
+                  ) : (
+                    <Badge tone="danger">
+                      {t("settings.ocr.connFailed", {
+                        code: ocrTestResult.error?.code ?? "ERROR",
+                      })}
+                    </Badge>
+                  )}
+                </div>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={ocrTesting || !config.ocr.api.url.trim()}
+                  onClick={() => void runOcrConnectionTest()}
+                >
+                  <RefreshCw size={12} className={ocrTesting ? "pl-spin" : undefined} />
+                  {t("settings.ocr.retestBtn")}
+                </Button>
+              </div>
+
+              {ocrTestResult.ok ? (
+                <>
+                  <div className="pl-ocr-metrics">
+                    <div className="pl-ocr-metric-cell">
+                      <span className="muted" style={{ fontSize: 11 }}>
+                        {t("settings.ocr.metricEngine")}
+                      </span>
+                      <span className="mono" style={{ fontSize: 12.5, fontWeight: 600 }}>
+                        {ocrTestResult.engine?.name ?? t("settings.ocr.unknownEngine")}
+                      </span>
+                    </div>
+                    <div className="pl-ocr-metric-cell">
+                      <span className="muted" style={{ fontSize: 11 }}>
+                        {t("settings.ocr.metricLatency")}
+                      </span>
+                      <span className="mono tabular" style={{ fontSize: 12.5, fontWeight: 600 }}>
+                        {ocrTestResult.latencyMs} ms
+                      </span>
+                    </div>
+                    <div className="pl-ocr-metric-cell">
+                      <span className="muted" style={{ fontSize: 11 }}>
+                        {t("settings.ocr.metricNodes")}
+                      </span>
+                      <span className="mono tabular" style={{ fontSize: 12.5, fontWeight: 600 }}>
+                        {ocrTestResult.nodeCount ?? 0}
+                      </span>
+                    </div>
+                    <div className="pl-ocr-metric-cell">
+                      <span className="muted" style={{ fontSize: 11 }}>
+                        {t("settings.ocr.metricCoords")}
+                      </span>
+                      <span style={{ fontSize: 12, fontWeight: 600 }}>
+                        {ocrTestResult.hasCoordinates
+                          ? t("settings.ocr.coordsSupported")
+                          : t("settings.ocr.coordsUnsupported")}
+                        {typeof ocrTestResult.unpositionedCount === "number" &&
+                        ocrTestResult.unpositionedCount > 0 ? (
+                          <span className="muted" style={{ fontWeight: 400, marginLeft: 4 }}>
+                            (
+                            {t("settings.ocr.unpositionedCount", {
+                              count: ocrTestResult.unpositionedCount,
+                            })}
+                            )
+                          </span>
+                        ) : null}
+                      </span>
+                    </div>
                   </div>
+
                   {ocrTestResult.warnings?.length ? (
-                    <ul className="pl-help-text" style={{ paddingLeft: 18 }}>
-                      {ocrTestResult.warnings.map((w) => (
-                        <li key={w.code}>
-                          <code>{w.code}</code>: {w.message}
-                          {typeof w.count === "number"
-                            ? t("settings.ocr.warningCount", { count: w.count })
-                            : ""}
-                        </li>
-                      ))}
-                    </ul>
+                    <div className="pl-diag-alert" data-tone="warn">
+                      <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontWeight: 600, fontSize: 12, marginBottom: 4 }}>
+                          {t("settings.ocr.warningsTitle", {
+                            count: ocrTestResult.warnings.length,
+                          })}
+                        </div>
+                        <ul className="pl-ocr-warning-list">
+                          {ocrTestResult.warnings.map((w) => (
+                            <li key={w.code}>
+                              <code className="mono">{w.code}</code> {w.message}
+                              {typeof w.count === "number"
+                                ? t("settings.ocr.warningCount", { count: w.count })
+                                : ""}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
                   ) : null}
+
                   {ocrTestResult.sample?.length ? (
-                    <pre
-                      className="pl-input mono"
-                      style={{ whiteSpace: "pre-wrap", margin: 0, fontSize: 12 }}
-                    >
-                      {ocrTestResult.sample
-                        .map((n) =>
-                          n.bounds
-                            ? `${n.text}  [${n.bounds.join(",")}]  ${(n.score ?? 0).toFixed(2)}`
-                            : n.text,
-                        )
-                        .join("\n")}
-                    </pre>
+                    <div className="pl-ocr-sample-wrap">
+                      <div className="pl-between" style={{ gap: 8 }}>
+                        <span className="muted" style={{ fontSize: 11.5, fontWeight: 600 }}>
+                          {t("settings.ocr.sampleTitle", { count: ocrTestResult.sample.length })}
+                        </span>
+                        <button
+                          type="button"
+                          className="pl-inline-action-btn"
+                          onClick={() =>
+                            copyText(
+                              "all",
+                              (ocrTestResult.sample ?? []).map((n) => n.text).join("\n"),
+                            )
+                          }
+                        >
+                          {copiedKey === "all" ? <Check size={11} /> : <Copy size={11} />}
+                          <span>
+                            {copiedKey === "all"
+                              ? t("settings.ocr.sampleCopied")
+                              : t("settings.ocr.sampleCopyAll")}
+                          </span>
+                        </button>
+                      </div>
+                      <div className="pl-ocr-sample-list">
+                        {(() => {
+                          const keyCounts = new Map<string, number>();
+                          return ocrTestResult.sample.map((node, idx) => {
+                            const score = typeof node.score === "number" ? node.score : null;
+                            const scoreTone =
+                              score === null
+                                ? "neutral"
+                                : score >= 0.85
+                                  ? "success"
+                                  : score >= 0.6
+                                    ? "warn"
+                                    : "neutral";
+                            const baseKey = `${node.text}|${node.bounds?.join(",") ?? ""}`;
+                            const seen = (keyCounts.get(baseKey) ?? 0) + 1;
+                            keyCounts.set(baseKey, seen);
+                            const rowKey = seen === 1 ? baseKey : `${baseKey}#${seen}`;
+                            return (
+                              <div key={rowKey} className="pl-ocr-sample-row">
+                                <span className="pl-ocr-sample-idx mono tabular">{idx + 1}</span>
+                                <button
+                                  type="button"
+                                  className="pl-ocr-sample-text"
+                                  title={node.text}
+                                  onClick={() => copyText(rowKey, node.text)}
+                                >
+                                  <span>{node.text}</span>
+                                  {copiedKey === rowKey ? (
+                                    <Check size={11} className="pl-ocr-sample-copy-icon" />
+                                  ) : (
+                                    <Copy size={11} className="pl-ocr-sample-copy-icon" />
+                                  )}
+                                </button>
+                                <div className="pl-ocr-sample-meta">
+                                  {node.bounds && (
+                                    <span className="pl-ocr-bounds-chip mono tabular">
+                                      [{node.bounds.join(", ")}]
+                                    </span>
+                                  )}
+                                  {score !== null && (
+                                    <Badge tone={scoreTone}>{Math.round(score * 100)}%</Badge>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          });
+                        })()}
+                      </div>
+                    </div>
                   ) : null}
                 </>
               ) : (
-                <>
-                  <Badge tone="danger">
-                    {t("settings.ocr.connFailed", {
-                      code: ocrTestResult.error?.code ?? "",
-                    })}
-                  </Badge>
-                  <p className="pl-help-text">{ocrTestResult.error?.message}</p>
-                </>
+                <div className="pl-diag-alert" data-tone="danger">
+                  <XCircle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
+                  <div style={{ flex: 1, minWidth: 0, wordBreak: "break-word" }}>
+                    {ocrTestResult.error?.message || t("settings.ocrTestConnFailed")}
+                  </div>
+                </div>
               )}
-            </div>
+            </section>
           ) : null}
         </div>
       ) : null}

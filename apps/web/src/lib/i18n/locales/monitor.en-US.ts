@@ -225,4 +225,9 @@ export const monitorEnUS: Record<keyof typeof monitorZhCN, string> = {
   "queue.confirmClearMsg":
     "Cancel all {count} queued tasks? Currently running tasks are not affected.",
   "queue.confirmClearBtn": "Clear Queue",
+  "history.runIdLabel": "Run ID",
+  "history.copyErrorsBtn": "Copy Errors",
+  "history.errorsCopiedToast": "Copied error details",
+  "history.logsLoading": "Loading logs...",
+  "history.metaStartedAt": "Started At",
 };

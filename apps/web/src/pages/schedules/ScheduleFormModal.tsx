@@ -5,12 +5,12 @@ import type {
   TargetKind,
   TimeWindowRange,
 } from "@pilot/contracts";
-import { Copy } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Button,
   CollapsibleSection,
   FilterChip,
+  InternalIdMeta,
   Modal,
   SegmentedControl,
   ToggleSwitch,
@@ -146,12 +146,6 @@ export function ScheduleFormModal({
     setDraft({
       ...draft,
       taskKinds: exists ? draft.taskKinds.filter((k) => k !== kind) : [...draft.taskKinds, kind],
-    });
-  };
-
-  const copyInternalId = (id: string) => {
-    void navigator.clipboard?.writeText(id).then(() => {
-      pushToast(t("schedules.copiedIdToast"), { tone: "info" });
     });
   };
 
@@ -681,20 +675,10 @@ export function ScheduleFormModal({
 
           {/* 编辑态底部只读内部 ID + 复制按钮 */}
           {editing && (
-            <div className="pl-id-meta">
-              <span className="pl-id-meta-val mono">
-                <span>{t("schedules.internalIdLabel")}:</span>
-                <span>{draft.id}</span>
-              </span>
-              <Button
-                size="sm"
-                variant="ghost"
-                style={{ height: 24, minHeight: 24, padding: "0 8px", fontSize: 11.5 }}
-                onClick={() => copyInternalId(draft.id)}
-              >
-                <Copy size={11} /> {t("schedules.copyIdBtn")}
-              </Button>
-            </div>
+            <InternalIdMeta
+              id={draft.id}
+              onCopied={() => pushToast(t("schedules.copiedIdToast"), { tone: "info" })}
+            />
           )}
         </div>
       )}

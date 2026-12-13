@@ -506,4 +506,10 @@ export const scriptsZhCN = {
   "scripts.docs.importMarket1": "在「脚本市场 → 添加市场源」填写本地目录或 HTTPS",
   "scripts.docs.importMarket2":
     "地址即可浏览、查看敏感权限提示并一键安装更新（无需配置公钥签名）。",
+  "scripts.detail.scriptIdHint": "可用于 API 触发、日志检索与定时任务绑定",
+  "scripts.detail.descriptionLabel": "脚本简介",
+  "scripts.detail.noPermissions": "未声明额外权限",
+  "scripts.detail.customPermission": "自定义权限",
+  "scripts.detail.platformsLabel": "适用平台",
+  "scripts.detail.allPlatforms": "全平台",
 } as const;

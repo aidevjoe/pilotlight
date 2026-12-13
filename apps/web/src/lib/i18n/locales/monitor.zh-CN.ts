@@ -218,4 +218,9 @@ export const monitorZhCN = {
   "queue.confirmClearTitle": "清空{device}待执行队列？",
   "queue.confirmClearMsg": "将取消队列中全部 {count} 个待执行任务，正在运行中的任务不受影响。",
   "queue.confirmClearBtn": "确认清空",
+  "history.runIdLabel": "运行 ID",
+  "history.copyErrorsBtn": "复制错误信息",
+  "history.errorsCopiedToast": "已复制错误信息",
+  "history.logsLoading": "正在加载日志...",
+  "history.metaStartedAt": "开始时间",
 } as const;

@@ -1,9 +1,20 @@
-import { Copy, Pause, Play, RefreshCw, Terminal, Trash2, X } from "lucide-react";
+import {
+  AlertTriangle,
+  AppWindow,
+  Check,
+  Copy,
+  Pause,
+  Play,
+  RefreshCw,
+  Terminal,
+  Trash2,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api/client.js";
 import type { LogcatEntryItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
-import { Badge, Button } from "../ui/index.js";
+import { Badge, Button, FilterChip } from "../ui/index.js";
 
 const LEVELS = ["V", "D", "I", "W", "E"] as const;
 const MAX_LINES = 1200;
@@ -31,6 +42,7 @@ export function DeviceLogcatPanel({
   const [foregroundReady, setForegroundReady] = useState(true);
   const [keyword, setKeyword] = useState("");
   const [paused, setPaused] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [status, setStatus] = useState<"connecting" | "connected" | "closed" | "error">(
     "connecting",
   );
@@ -149,6 +161,11 @@ export function DeviceLogcatPanel({
     }
   }, [filtered.length, paused]);
 
+  const handleReconnect = () => {
+    if (foregroundOnly) void refreshForegroundPkg();
+    setReconnectKey((k) => k + 1);
+  };
+
   const handleClearDevice = async () => {
     try {
       await api.clearDeviceLogcat(deviceId);
@@ -167,11 +184,13 @@ export function DeviceLogcatPanel({
     if (!text) return;
     void navigator.clipboard
       ?.writeText(text)
-      .then(() =>
+      .then(() => {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1500);
         onNotify?.(t("devices.logcat.copiedToast", { count: filtered.length }), {
           tone: "success",
-        }),
-      )
+        });
+      })
       .catch(() => onNotify?.(t("devices.logcat.copyFailedToast"), { tone: "info" }));
   };
 
@@ -180,7 +199,7 @@ export function DeviceLogcatPanel({
       className={embedded ? "pl-logcat-panel pl-logcat-panel--embedded" : "pl-logcat-panel"}
       aria-label={t("devices.logcat.panelAria")}
     >
-      <div className="pl-between" style={{ gap: 6 }}>
+      <div className="pl-between" style={{ gap: 6, flexWrap: "wrap" }}>
         <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
           {!embedded && (
             <>
@@ -189,8 +208,17 @@ export function DeviceLogcatPanel({
             </>
           )}
           <Badge
-            tone={status === "connected" ? "success" : status === "error" ? "danger" : "neutral"}
+            tone={
+              status === "connected"
+                ? "success"
+                : status === "error"
+                  ? "danger"
+                  : status === "closed"
+                    ? "warn"
+                    : "info"
+            }
             dot
+            pulse={status === "connecting"}
           >
             {status === "connected"
               ? statusNote || t("devices.logcat.statusConnected")
@@ -200,12 +228,19 @@ export function DeviceLogcatPanel({
                   ? t("devices.logcat.statusError")
                   : t("devices.logcat.statusClosed")}
           </Badge>
+          {entries.length > 0 && (
+            <span className="muted mono tabular" style={{ fontSize: 11 }}>
+              {t("devices.logcat.lineCount", { shown: filtered.length, total: entries.length })}
+            </span>
+          )}
         </div>
         <div className="pl-row" style={{ gap: 4 }}>
           <Button
             size="sm"
-            variant="ghost"
+            variant={paused ? "primary" : "ghost"}
+            iconOnly
             title={paused ? t("devices.logcat.resumeTitle") : t("devices.logcat.pauseTitle")}
+            aria-label={paused ? t("devices.logcat.resumeTitle") : t("devices.logcat.pauseTitle")}
             onClick={() => setPaused((p) => !p)}
           >
             {paused ? <Play size={11} /> : <Pause size={11} />}
@@ -213,32 +248,36 @@ export function DeviceLogcatPanel({
           <Button
             size="sm"
             variant="ghost"
+            iconOnly
             title={t("devices.logcat.reconnectTitle")}
-            onClick={() => {
-              if (foregroundOnly) void refreshForegroundPkg();
-              setReconnectKey((k) => k + 1);
-            }}
+            aria-label={t("devices.logcat.reconnectTitle")}
+            onClick={handleReconnect}
           >
-            <RefreshCw size={11} />
+            <RefreshCw size={11} className={status === "connecting" ? "pl-spin" : undefined} />
           </Button>
           <Button
             size="sm"
             variant="ghost"
+            iconOnly
+            disabled={filtered.length === 0}
             title={t("devices.logcat.copyTitle")}
+            aria-label={t("devices.logcat.copyTitle")}
             onClick={handleCopy}
           >
-            <Copy size={11} />
+            {copied ? <Check size={11} /> : <Copy size={11} />}
           </Button>
           <Button
             size="sm"
             variant="ghost"
+            iconOnly
             title={t("devices.logcat.clearTitle")}
+            aria-label={t("devices.logcat.clearTitle")}
             onClick={() => void handleClearDevice()}
           >
             <Trash2 size={11} />
           </Button>
           {!embedded && onClose && (
-            <Button size="sm" variant="ghost" onClick={onClose}>
+            <Button size="sm" variant="ghost" iconOnly onClick={onClose}>
               <X size={12} />
             </Button>
           )}
@@ -268,21 +307,26 @@ export function DeviceLogcatPanel({
           ))}
         </div>
 
-        <label className="pl-row" style={{ gap: 4, fontSize: 11.5, cursor: "pointer" }}>
-          <input
-            type="checkbox"
-            checked={foregroundOnly}
-            onChange={(e) => {
-              setEntries([]);
-              setForegroundOnly(e.target.checked);
-            }}
-          />
+        <FilterChip
+          active={foregroundOnly}
+          title={
+            foregroundOnly && foregroundPkg
+              ? t("devices.logcat.foregroundPkgTitle", { pkg: foregroundPkg })
+              : t("devices.logcat.foregroundOnly")
+          }
+          onClick={() => {
+            setEntries([]);
+            setForegroundOnly((v) => !v);
+          }}
+        >
+          <AppWindow size={11} aria-hidden="true" />
           <span>{t("devices.logcat.foregroundOnly")}</span>
-        </label>
+        </FilterChip>
 
         <input
+          type="search"
           className="pl-input mono"
-          style={{ flex: "1 1 130px", height: 26, fontSize: 11.5 }}
+          style={{ flex: "1 1 130px", height: 28, fontSize: 11.5 }}
           value={keyword}
           onChange={(e) => setKeyword(e.target.value)}
           placeholder={t("devices.logcat.keywordPlaceholder")}
@@ -290,12 +334,57 @@ export function DeviceLogcatPanel({
         />
       </div>
 
+      {paused && (
+        <div className="pl-logcat-banner" data-tone="warn">
+          <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
+            <Pause size={12} style={{ flexShrink: 0 }} aria-hidden="true" />
+            <span>{t("devices.logcat.pausedBanner")}</span>
+          </div>
+          <Button size="sm" variant="ghost" onClick={() => setPaused(false)}>
+            <Play size={11} /> {t("devices.logcat.resumeBtn")}
+          </Button>
+        </div>
+      )}
+
+      {(status === "error" || status === "closed") && (
+        <div className="pl-logcat-banner" data-tone={status === "error" ? "danger" : "warn"}>
+          <div className="pl-row" style={{ gap: 6, minWidth: 0, flex: 1 }}>
+            <AlertTriangle size={12} style={{ flexShrink: 0 }} aria-hidden="true" />
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+              {statusNote ||
+                (status === "error"
+                  ? t("devices.logcat.errorBannerTitle")
+                  : t("devices.logcat.closedBannerTitle"))}
+            </span>
+          </div>
+          <Button size="sm" onClick={handleReconnect}>
+            <RefreshCw size={11} /> {t("devices.logcat.reconnectBtn")}
+          </Button>
+        </div>
+      )}
+
       <div ref={listRef} className="pl-logcat-stream mono">
         {filtered.length === 0 ? (
-          <div className="muted" style={{ padding: 10, fontSize: 11.5 }}>
-            {status === "connecting"
-              ? t("devices.logcat.connectingMsg")
-              : t("devices.logcat.emptyMsg")}
+          <div className="pl-logcat-empty">
+            {status === "connecting" ? (
+              <>
+                <RefreshCw size={16} className="pl-spin muted" aria-hidden="true" />
+                <span>{t("devices.logcat.connectingMsg")}</span>
+              </>
+            ) : entries.length > 0 && keyword.trim() ? (
+              <>
+                <Terminal size={16} className="muted" aria-hidden="true" />
+                <span>{t("devices.logcat.noMatchMsg", { keyword: keyword.trim() })}</span>
+                <Button size="sm" variant="ghost" onClick={() => setKeyword("")}>
+                  {t("devices.logcat.clearFilterBtn")}
+                </Button>
+              </>
+            ) : (
+              <>
+                <Terminal size={16} className="muted" aria-hidden="true" />
+                <span>{t("devices.logcat.emptyMsg")}</span>
+              </>
+            )}
           </div>
         ) : (
           filtered.map((item) => (

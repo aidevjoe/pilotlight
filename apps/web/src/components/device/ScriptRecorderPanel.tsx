@@ -1,10 +1,26 @@
 import type { DevicePlatform } from "@pilot/contracts";
-import { Check, Circle, Code2, Copy, Save, Sparkles, Square, Trash2, X } from "lucide-react";
+import {
+  Check,
+  Circle,
+  Code2,
+  Copy,
+  Home,
+  Keyboard,
+  MousePointerClick,
+  MoveRight,
+  Save,
+  Sparkles,
+  Square,
+  Trash2,
+  Undo2,
+  X,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 import { api } from "../../lib/api/client.js";
 import type { RecordedUserGesture } from "../../lib/api/types.js";
 import { type TranslateFn, translate, useI18n } from "../../lib/i18n/index.js";
-import { Badge, Button } from "../ui/index.js";
+import { formatPlatform } from "../../lib/labels.js";
+import { Badge, Button, SegmentedControl, ToggleSwitch } from "../ui/index.js";
 
 export interface RecordedStep {
   id: number;
@@ -36,12 +52,31 @@ export interface ScriptRecorderPanelProps {
   ) => void;
 }
 
+type RecorderViewTab = "steps" | "code";
+
 function fmtNorm(v: number): string {
   return Math.max(0, Math.min(1, v)).toFixed(4);
 }
 
 function escapeJsString(s: string): string {
   return JSON.stringify(s);
+}
+
+function renderStepIcon(kind: RecordedUserGesture["kind"]) {
+  switch (kind) {
+    case "tap":
+      return <MousePointerClick size={12} aria-hidden="true" />;
+    case "swipe":
+      return <MoveRight size={12} aria-hidden="true" />;
+    case "back":
+      return <Undo2 size={12} aria-hidden="true" />;
+    case "home":
+      return <Home size={12} aria-hidden="true" />;
+    case "input_text":
+      return <Keyboard size={12} aria-hidden="true" />;
+    default:
+      return <Circle size={12} aria-hidden="true" />;
+  }
 }
 
 function describeStep(step: RecordedStep, t: TranslateFn): string {
@@ -182,7 +217,7 @@ export function ScriptRecorderPanel({
 }: ScriptRecorderPanelProps) {
   const { t } = useI18n();
   const [scriptName, setScriptName] = useState(() => t("devices.recorder.defaultScriptName"));
-  const [showCode, setShowCode] = useState(false);
+  const [viewTab, setViewTab] = useState<RecorderViewTab>("steps");
   const [copied, setCopied] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -208,6 +243,8 @@ export function ScriptRecorderPanel({
       ),
     [steps, generatedId, scriptName, platform, t],
   );
+
+  const codeLineCount = useMemo(() => code.split("\n").length - 1, [code]);
 
   const handleCopy = async () => {
     try {
@@ -256,119 +293,220 @@ export function ScriptRecorderPanel({
       className={`pl-recorder-panel${inDrawer ? " pl-recorder-panel--drawer" : ""}`}
       aria-label={t("devices.recorder.panelAria")}
     >
-      <div className="pl-recorder-head">
-        <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
-          <span className="pl-recorder-dot" data-active={recording ? "true" : undefined} />
-          <strong style={{ fontSize: 12.5 }}>
-            {recording ? t("devices.recorder.titleRecording") : t("devices.recorder.titleIdle")}
-          </strong>
-          <Badge tone={recording ? "danger" : "neutral"}>
-            {t("devices.recorder.stepCount", { count: steps.length })}
-          </Badge>
-        </div>
-        <div className="pl-row" style={{ gap: 4, flexShrink: 0 }}>
-          <Button size="sm" variant={recording ? "danger" : "primary"} onClick={onToggleRecording}>
-            {recording ? (
-              <>
-                <Square size={11} /> {t("devices.recorder.stopBtn")}
-              </>
-            ) : (
-              <>
-                <Circle size={11} /> {t("devices.recorder.resumeBtn")}
-              </>
-            )}
-          </Button>
-          <Button
-            size="sm"
-            variant={smartLookup ? "primary" : "ghost"}
-            title={t("devices.recorder.smartLookupTitle")}
-            onClick={onToggleSmartLookup}
-          >
-            <Sparkles size={11} />{" "}
-            {smartLookup
-              ? t("devices.recorder.smartLookupOn")
-              : t("devices.recorder.smartLookupOff")}
-          </Button>
-          {!inDrawer && onClose && (
+      {/* 顶部录制控制与智能反查设置卡片 */}
+      <div className="pl-recorder-toolbar-card">
+        <div className="pl-recorder-head">
+          <div className="pl-row" style={{ gap: 7, minWidth: 0 }}>
+            <span className="pl-recorder-dot" data-active={recording ? "true" : undefined} />
+            <strong style={{ fontSize: 13 }}>
+              {recording ? t("devices.recorder.titleRecording") : t("devices.recorder.titleIdle")}
+            </strong>
+            <Badge tone={recording ? "danger" : "neutral"}>
+              {t("devices.recorder.stepCount", { count: steps.length })}
+            </Badge>
+            <Badge tone={platform === "ios" ? "info" : "amber"}>{formatPlatform(platform)}</Badge>
+          </div>
+          <div className="pl-row" style={{ gap: 6, flexShrink: 0 }}>
             <Button
               size="sm"
-              variant="ghost"
-              title={t("devices.recorder.closeTitle")}
-              onClick={onClose}
+              variant={recording ? "danger" : "primary"}
+              onClick={onToggleRecording}
             >
-              <X size={12} />
+              {recording ? (
+                <>
+                  <Square size={11} /> {t("devices.recorder.stopBtn")}
+                </>
+              ) : (
+                <>
+                  <Circle size={11} />{" "}
+                  {steps.length > 0
+                    ? t("devices.recorder.resumeBtn")
+                    : t("devices.recorder.startBtn")}
+                </>
+              )}
             </Button>
-          )}
+            {!inDrawer && onClose && (
+              <Button
+                size="sm"
+                variant="ghost"
+                iconOnly
+                title={t("devices.recorder.closeTitle")}
+                aria-label={t("devices.recorder.closeTitle")}
+                onClick={onClose}
+              >
+                <X size={13} />
+              </Button>
+            )}
+          </div>
+        </div>
+
+        <div className="pl-recorder-smart-row">
+          <div className="pl-row" style={{ gap: 6, minWidth: 0, flex: 1 }}>
+            <Sparkles
+              size={13}
+              style={{
+                color: smartLookup ? "var(--accent-primary)" : "var(--text-muted)",
+                flexShrink: 0,
+              }}
+              aria-hidden="true"
+            />
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 12, fontWeight: 600 }}>
+                {smartLookup
+                  ? t("devices.recorder.smartLookupOn")
+                  : t("devices.recorder.smartLookupOff")}
+              </div>
+              <div className="muted" style={{ fontSize: 11.5, lineHeight: 1.4 }}>
+                {t("devices.recorder.smartLookupDesc")}
+              </div>
+            </div>
+          </div>
+          <ToggleSwitch
+            checked={smartLookup}
+            onChange={onToggleSmartLookup}
+            ariaLabel={t("devices.recorder.smartLookupTitle")}
+          />
         </div>
       </div>
 
       {steps.length === 0 ? (
-        <div className="muted" style={{ fontSize: 12, lineHeight: 1.5 }}>
-          {recording ? t("devices.recorder.emptyRecording") : t("devices.recorder.emptyIdle")}
+        <div className="pl-recorder-empty">
+          <div className="pl-recorder-empty-icon" data-recording={recording ? "true" : undefined}>
+            <MousePointerClick size={20} />
+          </div>
+          <strong style={{ fontSize: 13.5 }}>
+            {recording
+              ? t("devices.recorder.emptyGuideTitleRecording")
+              : t("devices.recorder.emptyGuideTitleIdle")}
+          </strong>
+          <p className="muted" style={{ margin: 0, fontSize: 12, lineHeight: 1.5 }}>
+            {recording ? t("devices.recorder.emptyRecording") : t("devices.recorder.emptyIdle")}
+          </p>
+          <ol className="pl-recorder-guide-list">
+            <li>{t("devices.recorder.guideStep1")}</li>
+            <li>{t("devices.recorder.guideStep2")}</li>
+            <li>{t("devices.recorder.guideStep3")}</li>
+          </ol>
+          {!recording && (
+            <Button variant="primary" size="sm" onClick={onToggleRecording}>
+              <Circle size={11} /> {t("devices.recorder.startBtn")}
+            </Button>
+          )}
         </div>
       ) : (
         <>
-          <div className="pl-recorder-steps">
-            {steps.map((step, idx) => (
-              <div key={step.id} className="pl-recorder-step">
-                <span className="pl-recorder-step-idx mono tabular">{idx + 1}</span>
-                <div className="pl-recorder-step-body">
-                  <span>{describeStep(step, t)}</span>
-                  {step.resolving && (
-                    <Badge tone="info" dot>
-                      {t("devices.recorder.resolving")}
-                    </Badge>
-                  )}
-                  {idx > 0 && step.delayMs >= 600 && (
-                    <span className="muted mono tabular" style={{ fontSize: 11 }}>
-                      +{Math.min(5000, Math.round(step.delayMs / 50) * 50)}ms
-                    </span>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  className="pl-recorder-step-del"
-                  title={t("devices.recorder.deleteStepTitle")}
-                  aria-label={t("devices.recorder.deleteStepAria", { index: idx + 1 })}
-                  onClick={() => onRemoveStep(step.id)}
-                >
-                  <Trash2 size={11} />
-                </button>
-              </div>
-            ))}
-          </div>
-
-          <div className="pl-recorder-actions">
-            <input
-              className="pl-input"
-              style={{ flex: 1, minWidth: 110, height: 28, fontSize: 12 }}
-              value={scriptName}
-              onChange={(e) => setScriptName(e.target.value)}
-              placeholder={t("devices.recorder.scriptNamePlaceholder")}
-              aria-label={t("devices.recorder.scriptNameAria")}
+          <div className="pl-between" style={{ gap: 8, flexWrap: "wrap" }}>
+            <SegmentedControl<RecorderViewTab>
+              ariaLabel={t("devices.recorder.viewAria")}
+              value={viewTab}
+              onChange={setViewTab}
+              options={[
+                { value: "steps", label: t("devices.recorder.tabSteps", { count: steps.length }) },
+                {
+                  value: "code",
+                  label: t("devices.recorder.tabCode", { lines: codeLineCount }),
+                },
+              ]}
             />
-            <Button size="sm" onClick={() => setShowCode((v) => !v)}>
-              <Code2 size={12} />{" "}
-              {showCode ? t("devices.recorder.hideCode") : t("devices.recorder.previewCode")}
-            </Button>
-            <Button size="sm" onClick={() => void handleCopy()}>
-              {copied ? <Check size={12} /> : <Copy size={12} />} {t("devices.recorder.copyBtn")}
-            </Button>
-            <Button size="sm" variant="primary" disabled={saving} onClick={() => void handleSave()}>
-              <Save size={12} />{" "}
-              {saving ? t("devices.recorder.savingBtn") : t("devices.recorder.saveBtn")}
-            </Button>
             <Button
               size="sm"
               variant="ghost"
               title={t("devices.recorder.clearStepsTitle")}
               onClick={onClearSteps}
             >
-              <Trash2 size={12} />
+              <Trash2 size={12} /> {t("devices.recorder.clearStepsBtn")}
             </Button>
           </div>
 
-          {showCode && <pre className="pl-recorder-code mono">{code}</pre>}
+          {viewTab === "steps" ? (
+            <div className="pl-recorder-steps">
+              {steps.map((step, idx) => (
+                <div key={step.id} className="pl-recorder-step">
+                  <span className="pl-recorder-step-idx mono tabular">{idx + 1}</span>
+                  <span className="pl-recorder-step-kind">{renderStepIcon(step.gesture.kind)}</span>
+                  <div className="pl-recorder-step-body">
+                    <span className="pl-recorder-step-text">{describeStep(step, t)}</span>
+                    {step.resolving && (
+                      <Badge tone="info" dot pulse>
+                        {t("devices.recorder.resolving")}
+                      </Badge>
+                    )}
+                    {!step.resolving && step.matchedSource && (
+                      <Badge tone={step.matchedSource === "ui" ? "success" : "info"}>
+                        {step.matchedSource.toUpperCase()}
+                      </Badge>
+                    )}
+                    {idx > 0 && step.delayMs >= 600 && (
+                      <span className="pl-recorder-delay-chip mono tabular">
+                        +{Math.min(5000, Math.round(step.delayMs / 50) * 50)}ms
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className="pl-recorder-step-del"
+                    title={t("devices.recorder.deleteStepTitle")}
+                    aria-label={t("devices.recorder.deleteStepAria", { index: idx + 1 })}
+                    onClick={() => onRemoveStep(step.id)}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="pl-recorder-code-wrap">
+              <div className="pl-recorder-code-head">
+                <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
+                  <Code2 size={13} style={{ color: "var(--accent-primary)", flexShrink: 0 }} />
+                  <span
+                    className="mono"
+                    style={{ fontSize: 11.5, overflow: "hidden", textOverflow: "ellipsis" }}
+                  >
+                    {generatedId}.ts
+                  </span>
+                </div>
+                <Button size="sm" variant="ghost" onClick={() => void handleCopy()}>
+                  {copied ? <Check size={12} /> : <Copy size={12} />}
+                  {copied ? t("devices.recorder.copiedBtn") : t("devices.recorder.copyBtn")}
+                </Button>
+              </div>
+              <pre className="pl-recorder-code mono">{code}</pre>
+            </div>
+          )}
+
+          {/* 底部保存区域 */}
+          <div className="pl-recorder-save-box">
+            <div className="pl-between" style={{ gap: 8 }}>
+              <strong style={{ fontSize: 12.5 }}>{t("devices.recorder.saveSectionTitle")}</strong>
+              <span className="muted mono" style={{ fontSize: 11 }}>
+                {t("devices.recorder.generatedIdHint", { id: generatedId })}
+              </span>
+            </div>
+            <div className="pl-recorder-actions">
+              <input
+                className="pl-input"
+                style={{ flex: 1, minWidth: 150, height: 32, fontSize: 12.5 }}
+                value={scriptName}
+                onChange={(e) => setScriptName(e.target.value)}
+                placeholder={t("devices.recorder.scriptNamePlaceholder")}
+                aria-label={t("devices.recorder.scriptNameAria")}
+              />
+              <Button size="sm" onClick={() => void handleCopy()}>
+                {copied ? <Check size={12} /> : <Copy size={12} />}
+                {copied ? t("devices.recorder.copiedBtn") : t("devices.recorder.copyBtn")}
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={saving}
+                onClick={() => void handleSave()}
+              >
+                <Save size={12} />
+                {saving ? t("devices.recorder.savingBtn") : t("devices.recorder.saveBtn")}
+              </Button>
+            </div>
+          </div>
         </>
       )}
     </section>

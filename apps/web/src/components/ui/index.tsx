@@ -1,4 +1,15 @@
-import { AlertCircle, AlertTriangle, CheckCircle2, ChevronRight, Info, X } from "lucide-react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChevronRight,
+  Copy,
+  CornerDownLeft,
+  Info,
+  Search,
+  X,
+} from "lucide-react";
 import {
   type ButtonHTMLAttributes,
   type ReactNode,
@@ -417,6 +428,9 @@ export function Modal({
 export function Drawer({
   open,
   title,
+  subtitle,
+  headerActions,
+  footer,
   onClose,
   children,
   elevated = false,
@@ -424,6 +438,9 @@ export function Drawer({
 }: {
   open: boolean;
   title: string;
+  subtitle?: ReactNode;
+  headerActions?: ReactNode;
+  footer?: ReactNode;
   onClose: () => void;
   children: ReactNode;
   elevated?: boolean;
@@ -455,13 +472,26 @@ export function Drawer({
         aria-label={title}
         style={{ position: "relative", margin: 0, color: "inherit", outline: "none" }}
       >
-        <div className="pl-between">
-          <h3 className="pl-card-title">{title}</h3>
-          <Button variant="ghost" size="sm" onClick={onClose} aria-label={t("ui.closeDrawer")}>
-            <X size={16} />
-          </Button>
-        </div>
-        {children}
+        <header className="pl-drawer-header">
+          <div className="pl-drawer-header-text">
+            <h3 className="pl-drawer-title">{title}</h3>
+            {subtitle && <div className="pl-drawer-subtitle">{subtitle}</div>}
+          </div>
+          <div className="pl-drawer-header-actions">
+            {headerActions}
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              onClick={onClose}
+              aria-label={t("ui.closeDrawer")}
+            >
+              <X size={16} />
+            </Button>
+          </div>
+        </header>
+        <div className="pl-drawer-body">{children}</div>
+        {footer && <footer className="pl-drawer-footer">{footer}</footer>}
       </dialog>
     </div>
   );
@@ -644,6 +674,16 @@ export function CollapsibleSection({
   );
 }
 
+export interface CommandPaletteItem {
+  id: string;
+  label: string;
+  hint?: string;
+  group?: string;
+  icon?: ReactNode;
+  keywords?: string;
+  onSelect: () => void;
+}
+
 export function CommandPalette({
   open,
   onClose,
@@ -651,19 +691,46 @@ export function CommandPalette({
 }: {
   open: boolean;
   onClose: () => void;
-  items: ReadonlyArray<{ id: string; label: string; hint?: string; onSelect: () => void }>;
+  items: ReadonlyArray<CommandPaletteItem>;
 }) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  useDialogLayer(open, dialogRef, onClose);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return items;
     return items.filter(
-      (i) => i.label.toLowerCase().includes(q) || (i.hint ?? "").toLowerCase().includes(q),
+      (i) =>
+        i.label.toLowerCase().includes(q) ||
+        (i.hint ?? "").toLowerCase().includes(q) ||
+        (i.group ?? "").toLowerCase().includes(q) ||
+        (i.keywords ?? "").toLowerCase().includes(q),
     );
   }, [items, query]);
+
+  const grouped = useMemo(() => {
+    const sections: Array<{
+      group: string;
+      items: Array<{ item: CommandPaletteItem; idx: number }>;
+    }> = [];
+    const byGroup = new Map<string, Array<{ item: CommandPaletteItem; idx: number }>>();
+    filtered.forEach((item, idx) => {
+      const g = item.group ?? "";
+      let bucket = byGroup.get(g);
+      if (!bucket) {
+        bucket = [];
+        byGroup.set(g, bucket);
+        sections.push({ group: g, items: bucket });
+      }
+      bucket.push({ item, idx });
+    });
+    return sections;
+  }, [filtered]);
 
   useEffect(() => {
     if (open) {
@@ -674,72 +741,193 @@ export function CommandPalette({
     }
   }, [open]);
 
-  const selectItem = (item: { onSelect: () => void }) => {
+  useEffect(() => {
+    if (!open || !listRef.current) return;
+    const activeEl = listRef.current.querySelector<HTMLElement>(`[data-cmd-idx="${activeIndex}"]`);
+    activeEl?.scrollIntoView?.({ block: "nearest" });
+  }, [activeIndex, open]);
+
+  const selectItem = (item: CommandPaletteItem) => {
     item.onSelect();
     setQuery("");
     onClose();
   };
 
+  if (!open) return null;
   return (
-    <Modal open={open} title={t("ui.commandPaletteTitle")} onClose={onClose}>
-      <input
-        ref={inputRef}
-        className="pl-input"
-        placeholder={t("ui.commandPalettePlaceholder")}
-        value={query}
-        onChange={(e) => {
-          setQuery(e.target.value);
-          setActiveIndex(0);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowDown") {
-            e.preventDefault();
-            setActiveIndex((idx) => (filtered.length > 0 ? (idx + 1) % filtered.length : 0));
-          } else if (e.key === "ArrowUp") {
-            e.preventDefault();
-            setActiveIndex((idx) =>
-              filtered.length > 0 ? (idx - 1 + filtered.length) % filtered.length : 0,
-            );
-          } else if (e.key === "Enter") {
-            e.preventDefault();
-            const target = filtered[activeIndex] ?? filtered[0];
-            if (target) selectItem(target);
-          }
-        }}
+    <div className="pl-backdrop pl-cmd-backdrop">
+      <button
+        type="button"
+        aria-label={t("ui.closeModalBackdrop")}
+        onClick={onClose}
+        style={{ position: "absolute", inset: 0, background: "transparent", border: 0 }}
       />
-      <div
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          gap: 6,
-          maxHeight: 280,
-          overflowY: "auto",
-        }}
+      <dialog
+        ref={dialogRef}
+        open
+        tabIndex={-1}
+        aria-modal="true"
+        aria-label={t("ui.commandPaletteTitle")}
+        className="pl-cmd-dialog"
+        style={{ position: "relative", margin: 0, color: "inherit", outline: "none" }}
       >
-        {filtered.length === 0 ? (
-          <div className="muted" style={{ padding: "10px 8px", fontSize: 13 }}>
-            {t("ui.commandPaletteEmpty")}
-          </div>
-        ) : (
-          filtered.map((item, idx) => (
+        <div className="pl-cmd-search">
+          <Search size={16} className="pl-cmd-search-icon" aria-hidden="true" />
+          <input
+            ref={inputRef}
+            className="pl-cmd-input"
+            placeholder={t("ui.commandPalettePlaceholder")}
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setActiveIndex(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setActiveIndex((idx) => (filtered.length > 0 ? (idx + 1) % filtered.length : 0));
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setActiveIndex((idx) =>
+                  filtered.length > 0 ? (idx - 1 + filtered.length) % filtered.length : 0,
+                );
+              } else if (e.key === "Enter") {
+                e.preventDefault();
+                const target = filtered[activeIndex] ?? filtered[0];
+                if (target) selectItem(target);
+              }
+            }}
+          />
+          {query && (
             <button
-              key={item.id}
               type="button"
-              className="pl-nav-item"
-              data-active={idx === activeIndex}
-              onMouseEnter={() => setActiveIndex(idx)}
-              onClick={() => selectItem(item)}
+              className="pl-cmd-clear"
+              aria-label={t("ui.commandPaletteClear")}
+              onClick={() => {
+                setQuery("");
+                setActiveIndex(0);
+                inputRef.current?.focus();
+              }}
             >
-              <span style={{ flex: 1 }}>{item.label}</span>
-              {item.hint && (
-                <span className="muted" style={{ fontSize: 12 }}>
-                  {item.hint}
-                </span>
-              )}
+              <X size={13} />
             </button>
-          ))
-        )}
+          )}
+          <kbd className="pl-kbd">ESC</kbd>
+        </div>
+
+        <div ref={listRef} className="pl-cmd-list" role="listbox">
+          {filtered.length === 0 ? (
+            <div className="pl-cmd-empty">
+              <Search size={20} className="muted" aria-hidden="true" />
+              <div className="pl-cmd-empty-title">{t("ui.commandPaletteEmpty")}</div>
+              <div className="pl-cmd-empty-hint">{t("ui.commandPaletteEmptyHint")}</div>
+            </div>
+          ) : (
+            grouped.map((sec) => (
+              <div key={sec.group || "_default"} className="pl-cmd-group">
+                {sec.group && <div className="pl-cmd-group-label">{sec.group}</div>}
+                {sec.items.map(({ item, idx }) => {
+                  const isActive = idx === activeIndex;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="option"
+                      aria-selected={isActive}
+                      className="pl-cmd-item"
+                      data-cmd-idx={idx}
+                      data-active={isActive ? "true" : undefined}
+                      onMouseEnter={() => setActiveIndex(idx)}
+                      onClick={() => selectItem(item)}
+                    >
+                      {item.icon && <span className="pl-cmd-item-icon">{item.icon}</span>}
+                      <span className="pl-cmd-item-label">{item.label}</span>
+                      {item.hint && <span className="pl-cmd-item-hint">{item.hint}</span>}
+                      {isActive && (
+                        <span className="pl-cmd-item-enter" aria-hidden="true">
+                          <CornerDownLeft size={12} />
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ))
+          )}
+        </div>
+
+        <footer className="pl-cmd-footer">
+          <div className="pl-cmd-hints">
+            <span>
+              <kbd className="pl-kbd">↑↓</kbd> {t("ui.commandPaletteHintNav")}
+            </span>
+            <span>
+              <kbd className="pl-kbd">↵</kbd> {t("ui.commandPaletteHintOpen")}
+            </span>
+            <span>
+              <kbd className="pl-kbd">ESC</kbd> {t("ui.commandPaletteHintClose")}
+            </span>
+          </div>
+          <span className="muted tabular" style={{ fontSize: 11.5 }}>
+            {t("ui.commandPaletteCount", { count: filtered.length })}
+          </span>
+        </footer>
+      </dialog>
+    </div>
+  );
+}
+
+export interface InternalIdMetaProps {
+  id: string;
+  label?: string;
+  hint?: string;
+  copyLabel?: string;
+  copiedLabel?: string;
+  onCopied?: (id: string) => void;
+}
+
+export function InternalIdMeta({
+  id,
+  label,
+  hint,
+  copyLabel,
+  copiedLabel,
+  onCopied,
+}: InternalIdMetaProps) {
+  const { t } = useI18n();
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    void navigator.clipboard?.writeText(id).then(() => {
+      setCopied(true);
+      onCopied?.(id);
+      window.setTimeout(() => setCopied(false), 1500);
+    });
+  };
+
+  return (
+    <div
+      className="pl-id-meta"
+      style={hint ? { flexDirection: "column", alignItems: "stretch", gap: 4 } : undefined}
+    >
+      <div className="pl-between" style={{ gap: 8 }}>
+        <span className="pl-id-meta-val mono">
+          <span>{label ?? t("schedules.internalIdLabel")}:</span>
+          <span>{id}</span>
+        </span>
+        <Button
+          size="sm"
+          variant="ghost"
+          style={{ height: 24, minHeight: 24, padding: "0 8px", fontSize: 11.5, flexShrink: 0 }}
+          onClick={handleCopy}
+        >
+          {copied ? <Check size={11} /> : <Copy size={11} />}
+          {copied
+            ? (copiedLabel ?? t("devices.form.copiedId"))
+            : (copyLabel ?? t("schedules.copyIdBtn"))}
+        </Button>
       </div>
-    </Modal>
+      {hint && <div style={{ fontSize: 11.5 }}>{hint}</div>}
+    </div>
   );
 }

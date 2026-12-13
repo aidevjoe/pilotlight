@@ -1,8 +1,6 @@
 import type { DevicePlatform } from "@pilot/contracts";
 import {
-  Check,
   CheckCircle2,
-  Copy,
   Link2,
   PlugZap,
   RefreshCw,
@@ -12,7 +10,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { Badge, Button, Modal } from "../../components/ui/index.js";
+import { Badge, Button, InternalIdMeta, Modal } from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
 import type {
   DevicePairPayload,
@@ -58,7 +56,6 @@ export function DeviceFormModal({
   const [deviceId, setDeviceId] = useState("");
   const [deviceIdTouched, setDeviceIdTouched] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [copiedId, setCopiedId] = useState(false);
   const [name, setName] = useState("");
   const [platform, setPlatform] = useState<DevicePlatform>("android");
   const [transportAddr, setTransportAddr] = useState("");
@@ -136,7 +133,6 @@ export function DeviceFormModal({
     setPairResult(null);
     setDeviceIdTouched(false);
     setAdvancedOpen(false);
-    setCopiedId(false);
 
     if (!target) return;
     if (target.mode === "edit") {
@@ -242,16 +238,6 @@ export function DeviceFormModal({
     }
   };
 
-  const copyDeviceId = async () => {
-    try {
-      await navigator.clipboard.writeText(deviceId);
-      setCopiedId(true);
-      window.setTimeout(() => setCopiedId(false), 1500);
-    } catch {
-      pushToast(deviceId, { tone: "info" });
-    }
-  };
-
   const submitForm = async () => {
     if (savingDevice) return;
     setSavingDevice(true);
@@ -310,45 +296,6 @@ export function DeviceFormModal({
         </>
       }
     >
-      {editing && (
-        <div
-          style={{
-            padding: "8px 10px",
-            borderRadius: 8,
-            background: "var(--bg-elevated)",
-            border: "1px solid var(--border-subtle)",
-            display: "flex",
-            flexDirection: "column",
-            gap: 4,
-          }}
-        >
-          <div className="pl-between" style={{ gap: 8 }}>
-            <div className="pl-row" style={{ gap: 8, minWidth: 0 }}>
-              <span className="muted" style={{ fontSize: 12, flexShrink: 0 }}>
-                {t("devices.form.deviceIdLabel")}
-              </span>
-              <code
-                className="mono"
-                style={{
-                  fontSize: 12.5,
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {deviceId}
-              </code>
-            </div>
-            <Button type="button" size="sm" variant="ghost" onClick={() => void copyDeviceId()}>
-              {copiedId ? <Check size={12} /> : <Copy size={12} />}
-              {copiedId ? t("devices.form.copiedId") : t("devices.form.copyId")}
-            </Button>
-          </div>
-          <div className="muted" style={{ fontSize: 11.5 }}>
-            {t("devices.form.deviceIdImmutableHint")}
-          </div>
-        </div>
-      )}
       <label className="pl-field">
         <span className="pl-label">{t("devices.form.platformLabel")}</span>
         <select
@@ -610,6 +557,15 @@ export function DeviceFormModal({
             </div>
           )}
         </div>
+      )}
+      {editing && (
+        <InternalIdMeta
+          id={deviceId}
+          label={t("devices.form.deviceIdLabel")}
+          hint={t("devices.form.deviceIdImmutableHint")}
+          copyLabel={t("devices.form.copyId")}
+          copiedLabel={t("devices.form.copiedId")}
+        />
       )}
     </Modal>
   );

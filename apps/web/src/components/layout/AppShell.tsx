@@ -1,16 +1,26 @@
 import {
+  Activity,
+  Bell,
+  BookOpen,
   CalendarClock,
+  Cast,
   Code2,
+  Cpu,
   ExternalLink,
   History,
+  Info,
   KeyRound,
   LayoutDashboard,
   LogOut,
   Moon,
   RefreshCw,
+  ScanText,
   Search,
   Settings,
+  Shield,
+  SlidersHorizontal,
   Smartphone,
+  Store,
   Sun,
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
@@ -19,7 +29,13 @@ import { type StaticMessageKey, useI18n } from "../../lib/i18n/index.js";
 import { type NavTab, useAppStore } from "../../lib/store.js";
 import { APP_VERSION } from "../../lib/version.js";
 import { RunMonitorDock } from "../monitor/RunMonitorDock.js";
-import { Button, CommandPalette, ConfirmDialog, ToastHost } from "../ui/index.js";
+import {
+  Button,
+  CommandPalette,
+  type CommandPaletteItem,
+  ConfirmDialog,
+  ToastHost,
+} from "../ui/index.js";
 
 interface NavItemDef {
   id: NavTab;
@@ -84,6 +100,8 @@ const NAV_ITEMS: NavItemDef[] = [
 interface QuickJumpItem {
   id: string;
   labelKey: StaticMessageKey;
+  groupKey: StaticMessageKey;
+  icon: ReactNode;
   hint: string;
   tab: NavTab;
   subTab?: string | null;
@@ -93,13 +111,48 @@ const QUICK_JUMP_ITEMS: QuickJumpItem[] = [
   {
     id: "dashboard",
     labelKey: "quickJump.dashboard",
+    groupKey: "quickJump.groupNav",
+    icon: <LayoutDashboard size={15} />,
     hint: "dashboard / overview",
     tab: "dashboard",
   },
-  { id: "devices", labelKey: "quickJump.devices", hint: "devices / screen", tab: "devices" },
+  {
+    id: "devices",
+    labelKey: "quickJump.devices",
+    groupKey: "quickJump.groupNav",
+    icon: <Smartphone size={15} />,
+    hint: "devices / screen",
+    tab: "devices",
+  },
+  {
+    id: "schedules",
+    labelKey: "quickJump.schedules",
+    groupKey: "quickJump.groupNav",
+    icon: <CalendarClock size={15} />,
+    hint: "schedules / cooldown",
+    tab: "schedules",
+  },
+  {
+    id: "env",
+    labelKey: "quickJump.env",
+    groupKey: "quickJump.groupNav",
+    icon: <KeyRound size={15} />,
+    hint: "env / cookie / token / credentials",
+    tab: "env",
+  },
+  {
+    id: "history",
+    labelKey: "quickJump.history",
+    groupKey: "quickJump.groupNav",
+    icon: <History size={15} />,
+    hint: "history / logs",
+    tab: "history",
+  },
   {
     id: "automation.installed",
     labelKey: "quickJump.automationInstalled",
+    groupKey: "quickJump.groupAutomation",
+    icon: <Code2 size={15} />,
     hint: "scripts / run / queue",
     tab: "automation",
     subTab: "installed",
@@ -107,6 +160,8 @@ const QUICK_JUMP_ITEMS: QuickJumpItem[] = [
   {
     id: "automation.market",
     labelKey: "quickJump.automationMarket",
+    groupKey: "quickJump.groupAutomation",
+    icon: <Store size={15} />,
     hint: "market",
     tab: "automation",
     subTab: "market",
@@ -114,26 +169,17 @@ const QUICK_JUMP_ITEMS: QuickJumpItem[] = [
   {
     id: "automation.dev",
     labelKey: "quickJump.automationDev",
+    groupKey: "quickJump.groupAutomation",
+    icon: <BookOpen size={15} />,
     hint: "templates / sdk docs",
     tab: "automation",
     subTab: "dev",
   },
   {
-    id: "schedules",
-    labelKey: "quickJump.schedules",
-    hint: "schedules / cooldown",
-    tab: "schedules",
-  },
-  {
-    id: "env",
-    labelKey: "quickJump.env",
-    hint: "env / cookie / token / credentials",
-    tab: "env",
-  },
-  { id: "history", labelKey: "quickJump.history", hint: "history / logs", tab: "history" },
-  {
     id: "settings.general",
     labelKey: "quickJump.settingsGeneral",
+    groupKey: "quickJump.groupSettings",
+    icon: <SlidersHorizontal size={15} />,
     hint: "settings / language / theme / patrol",
     tab: "settings",
     subTab: "general",
@@ -141,6 +187,8 @@ const QUICK_JUMP_ITEMS: QuickJumpItem[] = [
   {
     id: "settings.casting",
     labelKey: "quickJump.settingsCasting",
+    groupKey: "quickJump.groupSettings",
+    icon: <Cast size={15} />,
     hint: "scrcpy / ios / swipt",
     tab: "settings",
     subTab: "casting",
@@ -148,6 +196,8 @@ const QUICK_JUMP_ITEMS: QuickJumpItem[] = [
   {
     id: "settings.recognition",
     labelKey: "quickJump.settingsRecognition",
+    groupKey: "quickJump.groupSettings",
+    icon: <ScanText size={15} />,
     hint: "ocr / template / vision",
     tab: "settings",
     subTab: "recognition",
@@ -155,6 +205,8 @@ const QUICK_JUMP_ITEMS: QuickJumpItem[] = [
   {
     id: "settings.notifications",
     labelKey: "quickJump.settingsNotifications",
+    groupKey: "quickJump.groupSettings",
+    icon: <Bell size={15} />,
     hint: "notifications / bark / webhook",
     tab: "settings",
     subTab: "notifications",
@@ -162,6 +214,8 @@ const QUICK_JUMP_ITEMS: QuickJumpItem[] = [
   {
     id: "settings.runtime",
     labelKey: "quickJump.settingsRuntime",
+    groupKey: "quickJump.groupSettings",
+    icon: <Cpu size={15} />,
     hint: "retention / watchdog / gateway",
     tab: "settings",
     subTab: "runtime",
@@ -169,6 +223,8 @@ const QUICK_JUMP_ITEMS: QuickJumpItem[] = [
   {
     id: "settings.security",
     labelKey: "quickJump.settingsSecurity",
+    groupKey: "quickJump.groupSettings",
+    icon: <Shield size={15} />,
     hint: "password / tokens / assets",
     tab: "settings",
     subTab: "security",
@@ -176,6 +232,8 @@ const QUICK_JUMP_ITEMS: QuickJumpItem[] = [
   {
     id: "settings.about",
     labelKey: "quickJump.settingsAbout",
+    groupKey: "quickJump.groupSettings",
+    icon: <Info size={15} />,
     hint: "about / version / github / update",
     tab: "settings",
     subTab: "about",
@@ -258,22 +316,49 @@ export function AppShell({ children }: { children: ReactNode }) {
         ? t("nav.runPillQueued", { queued: queuedRunCount })
         : t("nav.runPillIdle");
 
-  const quickJumpItems = useMemo(
-    () =>
-      QUICK_JUMP_ITEMS.filter(
-        (item) =>
-          !isHeadlessMode ||
-          (item.id !== "devices" &&
-            item.id !== "settings.casting" &&
-            item.id !== "settings.recognition"),
-      ).map((item) => ({
-        id: item.id,
-        label: t(item.labelKey),
-        hint: item.hint,
-        onSelect: () => navigate(item.tab, item.subTab),
-      })),
-    [t, navigate, isHeadlessMode],
-  );
+  const quickJumpItems = useMemo<CommandPaletteItem[]>(() => {
+    const navItems: CommandPaletteItem[] = QUICK_JUMP_ITEMS.filter(
+      (item) =>
+        !isHeadlessMode ||
+        (item.id !== "devices" &&
+          item.id !== "settings.casting" &&
+          item.id !== "settings.recognition"),
+    ).map((item) => ({
+      id: item.id,
+      label: t(item.labelKey),
+      group: t(item.groupKey),
+      icon: item.icon,
+      hint: item.hint,
+      onSelect: () => navigate(item.tab, item.subTab),
+    }));
+
+    const actionItems: CommandPaletteItem[] = [
+      {
+        id: "action.toggleTheme",
+        label: t("quickJump.actionToggleTheme"),
+        group: t("quickJump.groupActions"),
+        icon: resolvedTheme === "dark" ? <Sun size={15} /> : <Moon size={15} />,
+        hint: resolvedTheme === "dark" ? "light" : "dark",
+        keywords: "theme dark light appearance 主题 深色 浅色",
+        onSelect: () => setTheme(resolvedTheme === "dark" ? "light" : "dark"),
+      },
+      ...(status
+        ? [
+            {
+              id: "action.openMonitor",
+              label: t("quickJump.actionOpenMonitor"),
+              group: t("quickJump.groupActions"),
+              icon: <Activity size={15} />,
+              hint: runPillLabel,
+              keywords: "monitor live run queue 监视 运行 队列",
+              onSelect: () => openMonitor(),
+            },
+          ]
+        : []),
+    ];
+
+    return [...navItems, ...actionItems];
+  }, [t, navigate, isHeadlessMode, resolvedTheme, setTheme, status, runPillLabel, openMonitor]);
 
   return (
     <div className="pl-shell">

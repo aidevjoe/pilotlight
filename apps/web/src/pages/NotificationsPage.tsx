@@ -3,7 +3,7 @@ import {
   type NotificationChannelConfig,
   type NotificationDeliveryLog,
 } from "@pilot/contracts";
-import { Copy, Edit3, Plus, Send, Trash2 } from "lucide-react";
+import { Edit3, Plus, Send, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Badge,
@@ -1179,26 +1179,6 @@ export function NotificationsPage() {
             </label>
           </>
         )}
-        {editingChannel && (
-          <div className="pl-id-meta">
-            <span className="pl-id-meta-val mono">
-              <span>{t("schedules.internalIdLabel")}:</span>
-              <span>{chId}</span>
-            </span>
-            <Button
-              size="sm"
-              variant="ghost"
-              style={{ height: 24, minHeight: 24, padding: "0 8px", fontSize: 11.5 }}
-              onClick={() => {
-                void navigator.clipboard?.writeText(chId).then(() => {
-                  pushToast(t("schedules.copiedIdToast"), { tone: "info" });
-                });
-              }}
-            >
-              <Copy size={11} /> {t("schedules.copyIdBtn")}
-            </Button>
-          </div>
-        )}
       </Modal>
 
       <Modal
@@ -1375,26 +1355,6 @@ export function NotificationsPage() {
                       </FilterChip>
                     ))}
             </div>
-          </div>
-        )}
-        {editingRule && (
-          <div className="pl-id-meta">
-            <span className="pl-id-meta-val mono">
-              <span>{t("schedules.internalIdLabel")}:</span>
-              <span>{ruleId}</span>
-            </span>
-            <Button
-              size="sm"
-              variant="ghost"
-              style={{ height: 24, minHeight: 24, padding: "0 8px", fontSize: 11.5 }}
-              onClick={() => {
-                void navigator.clipboard?.writeText(ruleId).then(() => {
-                  pushToast(t("schedules.copiedIdToast"), { tone: "info" });
-                });
-              }}
-            >
-              <Copy size={11} /> {t("schedules.copyIdBtn")}
-            </Button>
           </div>
         )}
       </Modal>

@@ -6,11 +6,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Circle,
-  Copy,
   Crop,
   Crosshair,
   Expand,
-  ExternalLink,
   Hand,
   Home,
   Layers,
@@ -44,7 +42,6 @@ import {
 } from "react";
 import { api } from "../../lib/api/client.js";
 import type {
-  DeviceForegroundPayload,
   DeviceInspectPayload,
   IosSwiptStatePayload,
   RecordedUserGesture,
@@ -55,6 +52,7 @@ import { type TranslateFn, useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
 import { Badge, Button, Drawer, EmptyState } from "../ui/index.js";
 import { DeviceLogcatPanel } from "./DeviceLogcatPanel.js";
+import { DeviceProbeDrawer } from "./DeviceProbeDrawer.js";
 import {
   DeviceScreenPlayer,
   type DeviceScreenPlayerHandle,
@@ -276,10 +274,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
     const [draggingFile, setDraggingFile] = useState(false);
     const [uploadingFileName, setUploadingFileName] = useState<string | null>(null);
     const [probeOpen, setProbeOpen] = useState(false);
-    const [probeLoading, setProbeLoading] = useState(false);
-    const [foregroundInfo, setForegroundInfo] = useState<DeviceForegroundPayload | null>(null);
-    const [deepLinkUrl, setDeepLinkUrl] = useState("");
-    const [openingUrl, setOpeningUrl] = useState(false);
     const [logcatOpen, setLogcatOpen] = useState(false);
 
     const onStatusChangeRef = useRef(onStatusChange);
@@ -354,7 +348,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       setPaused(false);
       setStreamError(null);
       setXrayData(null);
-      setForegroundInfo(null);
       setProbeOpen(false);
       setLogcatOpen(false);
       setRecording(false);
@@ -687,32 +680,9 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       }
     }, [recording, onNotify, t]);
 
-    // 前台页面探针与 DeepLink 启动
-    const fetchForeground = useCallback(async () => {
-      if (!deviceId) return;
-      setProbeLoading(true);
-      try {
-        const info = await api.getDeviceForeground(deviceId);
-        setForegroundInfo(info);
-      } catch (err) {
-        onNotify?.(t("devices.console.probeFailed"), {
-          tone: "danger",
-          detail: err instanceof Error ? err.message : String(err),
-        });
-      } finally {
-        setProbeLoading(false);
-      }
-    }, [deviceId, onNotify, t]);
-
     const handleToggleProbe = useCallback(() => {
-      setProbeOpen((prev) => {
-        const next = !prev;
-        if (next) {
-          void fetchForeground();
-        }
-        return next;
-      });
-    }, [fetchForeground]);
+      setProbeOpen((prev) => !prev);
+    }, []);
 
     const handleToggleLogcat = useCallback(() => {
       if (onToggleExternalLogcat) {
@@ -721,26 +691,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       }
       setLogcatOpen((v) => !v);
     }, [onToggleExternalLogcat]);
-
-    const handleOpenDeepLink = useCallback(async () => {
-      const target = deepLinkUrl.trim();
-      if (!target || openingUrl) return;
-      setOpeningUrl(true);
-      try {
-        await api.openDeviceUrl(deviceId, {
-          url: target,
-          packageName: foregroundInfo?.packageName || undefined,
-        });
-        onNotify?.(t("devices.console.deepLinkSent"), { tone: "success", detail: target });
-      } catch (err) {
-        onNotify?.(t("devices.console.deepLinkFailed"), {
-          tone: "danger",
-          detail: err instanceof Error ? err.message : String(err),
-        });
-      } finally {
-        setOpeningUrl(false);
-      }
-    }, [deepLinkUrl, deviceId, foregroundInfo?.packageName, onNotify, openingUrl, t]);
 
     // 拖拽直装 APK / 推送文件
     const handleDragEnter = useCallback(
@@ -1800,125 +1750,14 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
         )}
 
         {/* 前台页面探针 & DeepLink 启动抽屉 */}
-        <Drawer
+        <DeviceProbeDrawer
           open={probeOpen && !fullscreen}
-          title={t("devices.console.probeHeading")}
-          elevated
+          deviceId={deviceId}
+          platform={platform}
           onClose={() => setProbeOpen(false)}
-        >
-          <section className="pl-probe-drawer-body" aria-label={t("devices.console.probeAria")}>
-            <div className="pl-between" style={{ gap: 8 }}>
-              <span className="muted" style={{ fontSize: 12 }}>
-                {deviceId}
-              </span>
-              <Button size="sm" disabled={probeLoading} onClick={() => void fetchForeground()}>
-                <RefreshCw size={12} /> {t("devices.console.refresh")}
-              </Button>
-            </div>
-
-            {probeLoading && !foregroundInfo ? (
-              <div className="muted" style={{ fontSize: 12.5 }}>
-                {t("devices.console.probeLoading")}
-              </div>
-            ) : foregroundInfo ? (
-              <div className="pl-probe-fields">
-                <div className="pl-probe-row">
-                  <span className="muted" style={{ fontSize: 12, width: 64, flexShrink: 0 }}>
-                    {t("devices.console.probePackage")}
-                  </span>
-                  <code className="mono pl-probe-val">
-                    {foregroundInfo.packageName || t("devices.console.probeUnknown")}
-                  </code>
-                  {foregroundInfo.packageName && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      title={t("devices.console.copyPkgTitle")}
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(foregroundInfo.packageName);
-                        onNotify?.(t("devices.console.copiedPkgToast"), {
-                          tone: "success",
-                          detail: foregroundInfo.packageName,
-                        });
-                      }}
-                    >
-                      <Copy size={12} />
-                    </Button>
-                  )}
-                </div>
-                {foregroundInfo.activity && (
-                  <div className="pl-probe-row">
-                    <span className="muted" style={{ fontSize: 12, width: 64, flexShrink: 0 }}>
-                      Activity
-                    </span>
-                    <code className="mono pl-probe-val">{foregroundInfo.activity}</code>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      title={t("devices.console.copyComponentTitle")}
-                      onClick={() => {
-                        const text = foregroundInfo.component || foregroundInfo.activity;
-                        void navigator.clipboard?.writeText(text);
-                        onNotify?.(t("devices.console.copiedActivityToast"), {
-                          tone: "success",
-                          detail: text,
-                        });
-                      }}
-                    >
-                      <Copy size={12} />
-                    </Button>
-                  </div>
-                )}
-                {foregroundInfo.packageName && (
-                  <div className="pl-row" style={{ gap: 6, marginTop: 4 }}>
-                    <Button
-                      size="sm"
-                      onClick={() => {
-                        const code = `await ctx.device.app.start(${JSON.stringify(foregroundInfo.packageName)});`;
-                        void navigator.clipboard?.writeText(code);
-                        if (onInsertCode) {
-                          onInsertCode(code, foregroundInfo.packageName);
-                        } else {
-                          onNotify?.(t("devices.console.copiedStartAppToast"), {
-                            tone: "success",
-                            detail: code,
-                          });
-                        }
-                      }}
-                    >
-                      <Copy size={12} /> {t("devices.console.copyStartAppBtn")}
-                    </Button>
-                  </div>
-                )}
-              </div>
-            ) : null}
-
-            <div className="pl-probe-deeplink">
-              <div style={{ fontSize: 12.5, fontWeight: 600 }}>DeepLink / URL</div>
-              <div className="pl-row" style={{ gap: 6 }}>
-                <input
-                  className="pl-input mono"
-                  style={{ flex: 1, height: 32, fontSize: 12 }}
-                  value={deepLinkUrl}
-                  onChange={(e) => setDeepLinkUrl(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") void handleOpenDeepLink();
-                  }}
-                  placeholder={t("devices.console.deepLinkPlaceholder")}
-                  aria-label={t("devices.console.deepLinkAria")}
-                />
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={openingUrl || !deepLinkUrl.trim()}
-                  onClick={() => void handleOpenDeepLink()}
-                >
-                  <ExternalLink size={12} /> {t("devices.console.openUrlBtn")}
-                </Button>
-              </div>
-            </div>
-          </section>
-        </Drawer>
+          onInsertCode={onInsertCode}
+          onNotify={onNotify}
+        />
 
         {/* 手操录制步骤查看 / 代码预览 / 保存抽屉 */}
         <Drawer

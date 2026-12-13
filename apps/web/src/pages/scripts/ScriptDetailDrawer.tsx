@@ -1,14 +1,26 @@
 import { DEFAULT_HEADLESS_POOL_ID } from "@pilot/contracts";
-import { Download, ExternalLink, FileCode2, History, RotateCcw, Trash2 } from "lucide-react";
-import { Badge, Button, Drawer, FilterChip } from "../../components/ui/index.js";
+import {
+  Download,
+  ExternalLink,
+  FileCode2,
+  History,
+  RotateCcw,
+  Shield,
+  Smartphone,
+  Trash2,
+} from "lucide-react";
+import { useMemo } from "react";
+import { Badge, Button, Drawer, FilterChip, InternalIdMeta } from "../../components/ui/index.js";
 import type { ScriptListItem } from "../../lib/api/client.js";
 import type { FleetDeviceItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { formatPlatform } from "../../lib/labels.js";
 import {
+  buildPermissionOptions,
   formatInstalledAt,
   isHeadlessOnly,
   safeExternalUrl,
+  summarizePlatforms,
   supportsDevicePlatform,
   supportsHeadless,
 } from "./helpers.js";
@@ -48,104 +60,177 @@ export function ScriptDetailDrawer({
 }: ScriptDetailDrawerProps) {
   const { t, locale } = useI18n();
 
+  const permLookup = useMemo(() => {
+    const map = new Map(buildPermissionOptions(t).map((opt) => [opt.id, opt]));
+    return map;
+  }, [t]);
+
+  const permissions = detailScript
+    ? (detailScript.permissions ?? detailScript.manifest.permissions)
+    : [];
+
   return (
     <Drawer
       open={Boolean(detailScript)}
       title={t("scripts.detail.title", { name: detailScript?.name ?? "" })}
+      subtitle={
+        detailScript ? (
+          <span className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+            <span className="mono">v{detailScript.version}</span>
+            {detailScript.author && (
+              <>
+                <span>·</span>
+                {safeExternalUrl(detailScript.authorUrl) ? (
+                  <a
+                    href={safeExternalUrl(detailScript.authorUrl) ?? undefined}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="pl-script-ext-link"
+                  >
+                    {detailScript.author}
+                    <ExternalLink size={11} aria-hidden="true" />
+                  </a>
+                ) : (
+                  <span>{detailScript.author}</span>
+                )}
+              </>
+            )}
+            {safeExternalUrl(detailScript.repository) && (
+              <>
+                <span>·</span>
+                <a
+                  href={safeExternalUrl(detailScript.repository) ?? undefined}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="pl-script-ext-link"
+                >
+                  {t("scripts.detail.viewSource")}
+                  <ExternalLink size={11} aria-hidden="true" />
+                </a>
+              </>
+            )}
+          </span>
+        ) : undefined
+      }
+      footer={
+        detailScript ? (
+          <div className="pl-between" style={{ width: "100%", gap: 8, flexWrap: "wrap" }}>
+            <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
+              <Button size="sm" variant="primary" onClick={() => onEditSource(detailScript)}>
+                <FileCode2 size={12} /> {t("scripts.detail.editSource")}
+              </Button>
+              <Button
+                size="sm"
+                disabled={exportingScriptId === detailScript.scriptId}
+                onClick={() => onExportZip(detailScript)}
+              >
+                <Download size={12} />{" "}
+                {exportingScriptId === detailScript.scriptId
+                  ? t("common.processing")
+                  : t("scripts.detail.exportZip")}
+              </Button>
+            </div>
+            <Button size="sm" variant="danger" onClick={() => onRequestDelete(detailScript)}>
+              <Trash2 size={12} /> {t("scripts.detail.uninstall")}
+            </Button>
+          </div>
+        ) : undefined
+      }
       onClose={onClose}
     >
       {detailScript && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <div className="pl-grid pl-grid-2">
-            <div style={{ padding: 10, borderRadius: 8, background: "var(--bg-elevated)" }}>
-              <div className="muted" style={{ fontSize: 12 }}>
-                {t("scripts.detail.scriptId")}
-              </div>
-              <div className="mono" style={{ fontSize: 12.5, wordBreak: "break-all" }}>
-                {detailScript.scriptId}
+        <div className="pl-drawer-stack">
+          <InternalIdMeta
+            id={detailScript.scriptId}
+            label={t("scripts.detail.scriptId")}
+            hint={t("scripts.detail.scriptIdHint")}
+          />
+
+          <div className="pl-drawer-kv-grid">
+            <div className="pl-drawer-kv-cell">
+              <div className="pl-drawer-kv-label">{t("scripts.detail.platformsLabel")}</div>
+              <div className="pl-drawer-kv-val">
+                {summarizePlatforms(detailScript.platforms, t("scripts.detail.allPlatforms"))}
               </div>
             </div>
-            <div style={{ padding: 10, borderRadius: 8, background: "var(--bg-elevated)" }}>
-              <div className="muted" style={{ fontSize: 12 }}>
-                {t("scripts.detail.versionAndAuthor")}
-              </div>
-              <div className="pl-row" style={{ fontSize: 12.5, gap: 6, flexWrap: "wrap" }}>
-                <span>v{detailScript.version}</span>
-                {detailScript.author && (
-                  <>
-                    <span className="muted">·</span>
-                    {safeExternalUrl(detailScript.authorUrl) ? (
-                      <a
-                        href={safeExternalUrl(detailScript.authorUrl) ?? undefined}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        style={{
-                          color: "var(--accent-primary)",
-                          textDecoration: "none",
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 3,
-                        }}
-                      >
-                        {detailScript.author}
-                        <ExternalLink size={11} aria-hidden="true" />
-                      </a>
-                    ) : (
-                      <span>{detailScript.author}</span>
-                    )}
-                  </>
-                )}
-                {safeExternalUrl(detailScript.repository) && (
-                  <>
-                    <span className="muted">·</span>
-                    <a
-                      href={safeExternalUrl(detailScript.repository) ?? undefined}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      style={{
-                        color: "var(--accent-primary)",
-                        textDecoration: "none",
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: 3,
-                      }}
-                    >
-                      {t("scripts.detail.viewSource")}
-                      <ExternalLink size={11} aria-hidden="true" />
-                    </a>
-                  </>
-                )}
+            <div className="pl-drawer-kv-cell">
+              <div className="pl-drawer-kv-label">{t("scripts.detail.versionAndAuthor")}</div>
+              <div className="pl-drawer-kv-val">
+                <span className="mono">v{detailScript.version}</span>
+                {detailScript.author ? ` · ${detailScript.author}` : ""}
               </div>
             </div>
           </div>
 
           {detailScript.description && (
-            <div className="secondary" style={{ fontSize: 13 }}>
-              {detailScript.description}
-            </div>
+            <section className="pl-drawer-section">
+              <div className="pl-drawer-section-head">
+                <strong>{t("scripts.detail.descriptionLabel")}</strong>
+              </div>
+              <div className="secondary" style={{ fontSize: 12.5, lineHeight: 1.55 }}>
+                {detailScript.description}
+              </div>
+            </section>
           )}
 
-          <div>
-            <div className="pl-label" style={{ marginBottom: 6 }}>
-              {t("scripts.detail.permissions")}
+          {/* 权限声明卡片 */}
+          <section className="pl-drawer-section">
+            <div className="pl-drawer-section-head">
+              <span className="pl-row" style={{ gap: 6 }}>
+                <Shield size={13} style={{ color: "var(--accent-primary)" }} aria-hidden="true" />
+                <strong>{t("scripts.detail.permissions")}</strong>
+              </span>
+              <Badge tone="neutral">{permissions.length}</Badge>
             </div>
-            <div className="pl-row" style={{ flexWrap: "wrap" }}>
-              {(detailScript.permissions ?? detailScript.manifest.permissions).map((p) => (
-                <Badge key={p}>{p}</Badge>
-              ))}
-            </div>
-          </div>
+            {permissions.length === 0 ? (
+              <div className="muted" style={{ fontSize: 12 }}>
+                {t("scripts.detail.noPermissions")}
+              </div>
+            ) : (
+              <div className="pl-script-perm-list">
+                {permissions.map((p) => {
+                  const meta = permLookup.get(p);
+                  return (
+                    <div key={p} className="pl-script-perm-row">
+                      <div className="pl-between" style={{ gap: 6 }}>
+                        <div className="pl-row" style={{ gap: 6, minWidth: 0, flexWrap: "wrap" }}>
+                          <code className="mono pl-script-perm-id">{p}</code>
+                          <span style={{ fontSize: 12, fontWeight: 600 }}>
+                            {meta ? meta.label : t("scripts.detail.customPermission")}
+                          </span>
+                        </div>
+                        {meta && <Badge tone={meta.riskTone}>{meta.riskLabel}</Badge>}
+                      </div>
+                      {meta && (
+                        <div className="muted" style={{ fontSize: 11.5, lineHeight: 1.45 }}>
+                          {meta.desc}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
 
-          <div>
-            <div className="pl-label" style={{ marginBottom: 6 }}>
-              {t("scripts.detail.patrolDevices")}
+          {/* 巡检目标绑定卡片 */}
+          <section className="pl-drawer-section">
+            <div className="pl-drawer-section-head">
+              <span className="pl-row" style={{ gap: 6 }}>
+                <Smartphone
+                  size={13}
+                  style={{ color: "var(--accent-primary)" }}
+                  aria-hidden="true"
+                />
+                <strong>{t("scripts.detail.patrolDevices")}</strong>
+              </span>
             </div>
             {isHeadlessOnly(detailScript.platforms) ? (
               <>
                 <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
                   <Badge tone="info">{t("schedules.headlessTargetText")}</Badge>
                 </div>
-                <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>
+                <div className="muted" style={{ fontSize: 12 }}>
                   {t("scripts.detail.patrolHeadlessHint")}
                 </div>
               </>
@@ -187,24 +272,25 @@ export function ScriptDetailDrawer({
                         </>
                       )}
                     </div>
-                    <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>
+                    <div className="muted" style={{ fontSize: 12 }}>
                       {t("scripts.detail.patrolHint")}
                     </div>
                   </>
                 );
               })()
             )}
-          </div>
+          </section>
 
-          <div>
-            <div className="pl-between" style={{ marginBottom: 6 }}>
-              <span className="pl-label">
-                <span className="pl-row">
-                  <History size={13} />{" "}
+          {/* 版本历史卡片 */}
+          <section className="pl-drawer-section">
+            <div className="pl-drawer-section-head">
+              <span className="pl-row" style={{ gap: 6 }}>
+                <History size={13} style={{ color: "var(--accent-primary)" }} aria-hidden="true" />
+                <strong>
                   {t("scripts.detail.versionsHeader", {
                     count: detailScript.versions?.length ?? 1,
                   })}
-                </span>
+                </strong>
               </span>
               {(detailScript.versions?.filter((v) => !v.isActive).length ?? 0) > 0 && (
                 <Button
@@ -217,92 +303,71 @@ export function ScriptDetailDrawer({
               )}
             </div>
             {detailScript.versions && detailScript.versions.length > 0 ? (
-              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                {detailScript.versions.map((v) => (
-                  <div
-                    key={v.version}
-                    className="pl-between"
-                    style={{ padding: 10, borderRadius: 8, background: "var(--bg-elevated)" }}
-                  >
-                    <div>
-                      <strong className="mono">v{v.version}</strong>{" "}
-                      {v.isActive && (
-                        <Badge tone="success">{t("scripts.detail.activeVersion")}</Badge>
-                      )}
-                      <div className="muted mono" style={{ fontSize: 11 }}>
-                        {formatInstalledAt(v.installedAt, locale)
-                          ? `${formatInstalledAt(v.installedAt, locale)} · ${v.packageSha256.slice(0, 16)}…`
-                          : `${v.packageSha256.slice(0, 16)}…`}
+              <div className="pl-version-list">
+                {detailScript.versions.map((v) => {
+                  const installedText = formatInstalledAt(v.installedAt, locale);
+                  return (
+                    <div
+                      key={v.version}
+                      className="pl-version-row"
+                      data-active={v.isActive ? "true" : undefined}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div className="pl-row" style={{ gap: 6 }}>
+                          <strong className="mono" style={{ fontSize: 12.5 }}>
+                            v{v.version}
+                          </strong>
+                          {v.isActive && (
+                            <Badge tone="success">{t("scripts.detail.activeVersion")}</Badge>
+                          )}
+                        </div>
+                        <div className="muted mono" style={{ fontSize: 11, marginTop: 2 }}>
+                          {installedText
+                            ? `${installedText} · ${v.packageSha256.slice(0, 16)}…`
+                            : `${v.packageSha256.slice(0, 16)}…`}
+                        </div>
                       </div>
-                    </div>
-                    {!v.isActive && (
-                      <div className="pl-row" style={{ gap: 6 }}>
-                        <Button
-                          size="sm"
-                          disabled={rollingBackKey !== null}
-                          onClick={() => onRollback(detailScript, v.version)}
-                        >
-                          <RotateCcw size={12} />{" "}
-                          {rollingBackKey === `${detailScript.scriptId}:${v.version}`
-                            ? t("common.processing")
-                            : t("scripts.detail.switchVersion")}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="danger"
-                          iconOnly
-                          aria-label={t("scripts.detail.deleteVersionAria", {
-                            version: v.version,
-                          })}
-                          onClick={() =>
-                            onRequestDeleteVersion({
-                              scriptId: detailScript.scriptId,
-                              scriptName: detailScript.name,
+                      {!v.isActive && (
+                        <div className="pl-row" style={{ gap: 6, flexShrink: 0 }}>
+                          <Button
+                            size="sm"
+                            disabled={rollingBackKey !== null}
+                            onClick={() => onRollback(detailScript, v.version)}
+                          >
+                            <RotateCcw size={12} />{" "}
+                            {rollingBackKey === `${detailScript.scriptId}:${v.version}`
+                              ? t("common.processing")
+                              : t("scripts.detail.switchVersion")}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            iconOnly
+                            aria-label={t("scripts.detail.deleteVersionAria", {
                               version: v.version,
-                            })
-                          }
-                        >
-                          <Trash2 size={12} />
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                ))}
+                            })}
+                            onClick={() =>
+                              onRequestDeleteVersion({
+                                scriptId: detailScript.scriptId,
+                                scriptName: detailScript.name,
+                                version: v.version,
+                              })
+                            }
+                          >
+                            <Trash2 size={12} />
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             ) : (
               <div className="muted" style={{ fontSize: 12.5 }}>
                 {t("scripts.detail.noVersionHistory")}
               </div>
             )}
-          </div>
-
-          <div
-            className="pl-row"
-            style={{
-              paddingTop: 10,
-              borderTop: "1px solid var(--border-subtle)",
-              justifyContent: "space-between",
-            }}
-          >
-            <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
-              <Button size="sm" onClick={() => onEditSource(detailScript)}>
-                <FileCode2 size={12} /> {t("scripts.detail.editSource")}
-              </Button>
-              <Button
-                size="sm"
-                disabled={exportingScriptId === detailScript.scriptId}
-                onClick={() => onExportZip(detailScript)}
-              >
-                <Download size={12} />{" "}
-                {exportingScriptId === detailScript.scriptId
-                  ? t("common.processing")
-                  : t("scripts.detail.exportZip")}
-              </Button>
-            </div>
-            <Button size="sm" variant="danger" onClick={() => onRequestDelete(detailScript)}>
-              <Trash2 size={12} /> {t("scripts.detail.uninstall")}
-            </Button>
-          </div>
+          </section>
         </div>
       )}
     </Drawer>

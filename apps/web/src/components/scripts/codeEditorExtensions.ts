@@ -6,7 +6,7 @@ import {
   snippetCompletion,
 } from "@codemirror/autocomplete";
 import { jsonParseLinter } from "@codemirror/lang-json";
-import { syntaxTree } from "@codemirror/language";
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { Diagnostic } from "@codemirror/lint";
 import type { EditorState, Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
@@ -1123,8 +1123,12 @@ function toCompletion(spec: SdkMemberSpec, isZh: boolean, missingPerm: boolean):
   };
 }
 
-function isInsideCommentOrString(state: EditorState, pos: number): boolean {
-  const node = syntaxTree(state).resolveInner(pos, -1);
+function isInsideCommentOrString(
+  treeOrState: EditorState | ReturnType<typeof syntaxTree>,
+  pos: number,
+): boolean {
+  const tree = "resolveInner" in treeOrState ? treeOrState : syntaxTree(treeOrState);
+  const node = tree.resolveInner(pos, -1);
   const name = node.name;
   return (
     name === "LineComment" ||
@@ -1435,10 +1439,11 @@ export function collectPilotScriptDiagnostics(
   const doc = state.doc;
   const text = doc.toString();
 
-  // 1. Lezer 语法错误
+  // 1. Lezer 语法错误（强制解析完整文档，避免长脚本在约 3000 字符截断处误报）
+  const tree = ensureSyntaxTree(state, doc.length, 2000) ?? syntaxTree(state);
   let syntaxErrors = 0;
   let lastErrorLine = -1;
-  syntaxTree(state).iterate({
+  tree.iterate({
     enter(node) {
       if (syntaxErrors >= MAX_SYNTAX_DIAGNOSTICS) return false;
       if (node.type.isError) {
@@ -1470,7 +1475,7 @@ export function collectPilotScriptDiagnostics(
   const globalFetchRe = /(?<![.\w$])fetch\s*\(/g;
   for (const match of text.matchAll(globalFetchRe)) {
     const idx = match.index ?? -1;
-    if (idx < 0 || isInsideCommentOrString(state, idx)) continue;
+    if (idx < 0 || isInsideCommentOrString(tree, idx)) continue;
     diagnostics.push({
       from: idx,
       to: idx + 5,
@@ -1486,7 +1491,7 @@ export function collectPilotScriptDiagnostics(
   const timerRe = /(?<![.\w$])(?:setTimeout|setInterval)\s*\(/g;
   for (const match of text.matchAll(timerRe)) {
     const idx = match.index ?? -1;
-    if (idx < 0 || isInsideCommentOrString(state, idx)) continue;
+    if (idx < 0 || isInsideCommentOrString(tree, idx)) continue;
     const token = match[0].replace(/\s*\($/, "");
     diagnostics.push({
       from: idx,
@@ -1504,7 +1509,7 @@ export function collectPilotScriptDiagnostics(
     const deviceApiRe = /\bctx\.(?:screen|device|waitForHuman)\b/g;
     for (const match of text.matchAll(deviceApiRe)) {
       const idx = match.index ?? -1;
-      if (idx < 0 || isInsideCommentOrString(state, idx)) continue;
+      if (idx < 0 || isInsideCommentOrString(tree, idx)) continue;
       diagnostics.push({
         from: idx,
         to: idx + match[0].length,
@@ -1527,7 +1532,7 @@ export function collectPilotScriptDiagnostics(
       rule.pattern.lastIndex = 0;
       for (const match of text.matchAll(rule.pattern)) {
         const idx = match.index ?? -1;
-        if (idx < 0 || isInsideCommentOrString(state, idx)) continue;
+        if (idx < 0 || isInsideCommentOrString(tree, idx)) continue;
         const spanKey = `${idx}:${rule.permission}`;
         if (seenMissingOnSpan.has(spanKey)) continue;
         seenMissingOnSpan.add(spanKey);
