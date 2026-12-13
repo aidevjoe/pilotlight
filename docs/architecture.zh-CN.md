@@ -27,7 +27,7 @@ flowchart LR
 | 包 / 应用 | 职责说明 |
 | --- | --- |
 | `packages/contracts` | 零依赖共享领域类型契约（`ExecutionTargetRef`、`TargetKind`、`ScheduleDefinition`、`RunRecord`、`LogEvent`、跨模态恢复、环境变量、通知及可选设备契约） |
-| `packages/storage` | 基于 Node 24 内置 `node:sqlite`（WAL + `IMMEDIATE` 事务）的目标无关持久化层，以统一的 `target_kind` / `target_id` 建模 `schedules`、`schedule_states`、`patrol_states`、`runs`、`run_events`、`webhooks`、`script_target_bindings` 与多账号 `env_vars` |
+| `packages/storage` | 基于 Node 24 内置 `node:sqlite`（WAL + `IMMEDIATE` 事务）的目标无关持久化层，以统一的 `target_kind` / `target_id` 建模 `schedules`、`schedule_states`、`patrol_states`、`runs`、`run_events`、`webhooks`、`script_target_bindings` 、多账号 `env_vars` 与只追加 `audit_logs` |
 | `packages/u2-client` | `u2.jar` JSON-RPC 2.0 客户端与 Android 控件选择器 / XPath 引擎 |
 | `packages/device-gateway` | `CompositePlatformAdapter` 双平台并发驱动（Android ADB/Scrcpy/u2 + iOS Swipt mDNS 发现与 gRPC-Web + OCR 抽象 + 资产 SHA-256 校验）以及设备运行时引擎（`AutomationSession`、`ScreenReader`、`HumanLike`、`TemplateMatcher`） |
 | `packages/core` | 纯目标无关编排核心（时间窗口/间隔/Cron 调度计算、`QueueScheduler`、`NotificationService`），与设备层零耦合 |
@@ -51,3 +51,4 @@ flowchart LR
 2. **凭据隔离与日志自动脱敏**：环境变量中心托管的多账号密钥需要显式声明 `env.read`（高风险）与 `env.status` 权限；凡通过 `ctx.env` 读出的凭据值，在写入运行日志与结构化元数据前均会自动脱敏替换为 `***`。
 3. **出站网络防护**：`ctx.http`（需声明 `http.outbound` 权限，支持内存 `CookieJar` 会话与自动重试）与远程脚本市场拉取默认强制执行 DNS 固定、私网/回环/链路本地与 `198.18.0.0/15` 代理 Fake-IP CIDR 拦截以及响应体积上限。在受信任的本地代理 TUN 环境中，可通过 `PILOT_BLOCK_PROXY_FAKE_IP=false` 关闭 Fake-IP 拦截以放行对应公网域名。
 4. **控制面鉴权与 CSRF 防护**：浏览器会话采用 `HttpOnly; SameSite=Lax` Cookie，写请求校验 `Origin === Host` 同源头；程序化调用使用独立 `Bearer` Token，登录接口按 IP 实施防爆破限流。
+5. **只追加审计日志**：控制台、API 令牌、MCP 与 Webhook 的高敏变更及读取操作写入仅追加的 `audit_logs` 表，存储层自动脱敏敏感字段、不提供删除/篡改端点，且 CSV 导出自动防御公式注入。

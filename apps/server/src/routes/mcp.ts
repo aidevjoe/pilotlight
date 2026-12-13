@@ -7,6 +7,7 @@ import {
 } from "@pilot/contracts";
 import { parseUiHierarchy, ScreenReader } from "@pilot/device-gateway";
 import { getSdkDts, type ScriptPlatform } from "@pilot/script-sdk";
+import { recordMcpAudit } from "../audit.js";
 import { cleanupScheduleReferences, cleanupScriptReferences } from "../cleanup-references.js";
 import type { ControlPlaneContext } from "../context.js";
 import { computeRunHealthReport } from "../execution/run-health.js";
@@ -685,6 +686,7 @@ export async function executeMcpTool(
   ctx: ControlPlaneContext,
   name: string,
   rawArgs: unknown,
+  req?: IncomingMessage,
 ): Promise<McpToolCallResult> {
   if (ctx.mode === "headless" && DEVICE_ONLY_MCP_TOOL_NAMES.has(name)) {
     return {
@@ -881,6 +883,7 @@ export async function executeMcpTool(
               };
             })
           : undefined;
+        const prevScript = ctx.scriptRepo.getById(scriptId);
         const { item, installed } = await saveEditableScript(ctx, {
           scriptId,
           name: scriptName,
@@ -897,6 +900,20 @@ export async function executeMcpTool(
             ? args.allowedEnv.filter((v): v is string => typeof v === "string")
             : undefined,
           enabled: true,
+        });
+        recordMcpAudit(ctx, req, {
+          toolName: name,
+          category: "script",
+          action: "script.save",
+          resourceType: "script",
+          resourceId: scriptId,
+          resourceName: scriptName,
+          summary: `${prevScript ? "Updated" : "Created"} script "${scriptName}" (v${installed.version}) via MCP`,
+          detail: {
+            isNew: !prevScript,
+            version: installed.version,
+            permissions: installed.manifest.permissions,
+          },
         });
         return okText({
           ok: true,
@@ -1058,6 +1075,16 @@ export async function executeMcpTool(
           ...existing,
           enabled: args.enabled,
         });
+        recordMcpAudit(ctx, req, {
+          toolName: name,
+          category: "script",
+          action: "script.toggle",
+          resourceType: "script",
+          resourceId: scriptId,
+          resourceName: existing.name,
+          summary: `${updated.enabled ? "Enabled" : "Disabled"} script "${existing.name}" via MCP`,
+          detail: { enabled: updated.enabled },
+        });
         return okText({ ok: true, scriptId, enabled: updated.enabled });
       }
 
@@ -1069,11 +1096,24 @@ export async function executeMcpTool(
             `Script ${scriptId} is currently in use (${activeRunIds.length} running, ${queuedRunIds.length} queued)`,
           );
         }
+        const existing = ctx.scriptRepo.getById(scriptId);
         const removed = await ctx.scriptInstaller.uninstallScript(scriptId);
         const deleted = ctx.scriptRepo.delete(scriptId);
         ctx.patrolRepo.deleteByActivityPrefix(`script:${scriptId}`);
         const clearedKvEntries = ctx.kvRepo.deleteByNamespace(`script:${scriptId}`);
         const refCleanup = cleanupScriptReferences(ctx, scriptId);
+        if (deleted) {
+          recordMcpAudit(ctx, req, {
+            toolName: name,
+            category: "script",
+            action: "script.delete",
+            resourceType: "script",
+            resourceId: scriptId,
+            resourceName: existing?.name ?? scriptId,
+            summary: `Deleted script "${existing?.name ?? scriptId}" via MCP`,
+            detail: { removedVersions: removed.removedVersions, clearedKvEntries },
+          });
+        }
         return okText({
           ok: true,
           scriptId,
@@ -1181,14 +1221,42 @@ export async function executeMcpTool(
             steps.map((activityId) => ({ activityId })),
           );
         }
+        const prevSched = ctx.scheduleRepo.getSchedule(id);
         const saved = ctx.scheduleRepo.upsertSchedule(def);
+        recordMcpAudit(ctx, req, {
+          toolName: name,
+          category: "schedule",
+          action: "schedule.save",
+          resourceType: "schedule",
+          resourceId: saved.id,
+          resourceName: saved.label,
+          summary: `${prevSched ? "Updated" : "Created"} schedule "${saved.label}" via MCP`,
+          detail: {
+            isNew: !prevSched,
+            scheduleType: saved.scheduleType,
+            targetKind: saved.targetKind,
+            enabled: saved.enabled,
+          },
+        });
         return okText({ ok: true, item: saved });
       }
 
       case "pilot_delete_schedule": {
         const scheduleId = requireString(args, "scheduleId");
+        const existing = ctx.scheduleRepo.getSchedule(scheduleId);
         const deleted = ctx.scheduleRepo.deleteSchedule(scheduleId);
         const refCleanup = cleanupScheduleReferences(ctx, scheduleId);
+        if (deleted) {
+          recordMcpAudit(ctx, req, {
+            toolName: name,
+            category: "schedule",
+            action: "schedule.delete",
+            resourceType: "schedule",
+            resourceId: scheduleId,
+            resourceName: existing?.label ?? scheduleId,
+            summary: `Deleted schedule "${existing?.label ?? scheduleId}" via MCP`,
+          });
+        }
         return okText({ ok: true, scheduleId, deleted, ...refCleanup });
       }
 
@@ -1259,6 +1327,16 @@ export async function executeMcpTool(
           const finalRec = status
             ? (ctx.envRepo.markStatus(id, status, statusMessage) ?? updated)
             : updated;
+          recordMcpAudit(ctx, req, {
+            toolName: "pilot_upsert_env_var",
+            category: "env",
+            action: "env.update",
+            resourceType: "env",
+            resourceId: id,
+            resourceName: finalRec.name,
+            summary: `Updated env var "${finalRec.name}" via MCP`,
+            detail: { valueChanged: value !== undefined, status },
+          });
           return okText({ ok: true, created: false, item: redactEnv(finalRec) });
         }
 
@@ -1275,6 +1353,15 @@ export async function executeMcpTool(
         const finalRec = status
           ? (ctx.envRepo.markStatus(created.id, status, statusMessage) ?? created)
           : created;
+        recordMcpAudit(ctx, req, {
+          toolName: "pilot_upsert_env_var",
+          category: "env",
+          action: "env.create",
+          resourceType: "env",
+          resourceId: finalRec.id,
+          resourceName: finalRec.name,
+          summary: `Created env var "${finalRec.name}" via MCP`,
+        });
         return okText({ ok: true, created: true, item: redactEnv(finalRec) });
       }
 
@@ -1284,10 +1371,21 @@ export async function executeMcpTool(
           typeof args.targetVersion === "string" && args.targetVersion.trim()
             ? args.targetVersion.trim()
             : undefined;
+        const fromVersion = ctx.scriptRepo.getById(scriptId)?.version;
         const result = await rollbackScriptVersion(ctx, scriptId, targetVersion);
         if (!result) {
           throw new Error(`Script not found: ${scriptId}`);
         }
+        recordMcpAudit(ctx, req, {
+          toolName: name,
+          category: "script",
+          action: "script.rollback",
+          resourceType: "script",
+          resourceId: scriptId,
+          resourceName: result.item.name,
+          summary: `Rolled back script "${result.item.name}" from v${fromVersion} to v${result.rolled.version} via MCP`,
+          detail: { fromVersion, toVersion: result.rolled.version },
+        });
         return okText({
           ok: true,
           scriptId,
@@ -1397,9 +1495,18 @@ export async function executeMcpTool(
         }
         const note = typeof args.note === "string" ? args.note.trim() : undefined;
         const resolved = ctx.runManager.resolveHumanIntervention(runId, action, note);
-        if (!resolved) {
+        if (!resolved.ok) {
           throw new Error(`Run ${runId} is not currently waiting for manual intervention`);
         }
+        recordMcpAudit(ctx, req, {
+          toolName: name,
+          category: "script",
+          action: "intervention.resolve",
+          resourceType: "run",
+          resourceId: runId,
+          summary: `Resolved human intervention on run "${runId}" (${action}) via MCP`,
+          detail: { action, ...(note ? { note } : {}) },
+        });
         return okText({ ok: true, runId, action });
       }
 
@@ -1425,6 +1532,7 @@ export async function executeMcpTool(
 export async function handleMcpJsonRpc(
   ctx: ControlPlaneContext,
   msg: McpJsonRpcRequest,
+  req?: IncomingMessage,
 ): Promise<McpJsonRpcResponse | null> {
   const id = msg.id ?? null;
   const isNotification = msg.id === undefined;
@@ -1494,7 +1602,7 @@ export async function handleMcpJsonRpc(
           error: { code: -32602, message: "Missing tool name in tools/call" },
         };
       }
-      const result = await executeMcpTool(ctx, toolName, params.arguments);
+      const result = await executeMcpTool(ctx, toolName, params.arguments, req);
       return { jsonrpc: "2.0", id, result };
     }
     default:
@@ -1569,7 +1677,7 @@ export async function routeMcpRequests(
         });
         continue;
       }
-      const resp = await handleMcpJsonRpc(ctx, entry as McpJsonRpcRequest);
+      const resp = await handleMcpJsonRpc(ctx, entry as McpJsonRpcRequest, req);
       if (resp) responses.push(resp);
     }
     if (responses.length === 0) {
@@ -1589,7 +1697,7 @@ export async function routeMcpRequests(
     });
     return true;
   }
-  const response = await handleMcpJsonRpc(ctx, body);
+  const response = await handleMcpJsonRpc(ctx, body, req);
   if (response === null) {
     res.statusCode = 202;
     res.end();

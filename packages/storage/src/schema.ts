@@ -321,6 +321,35 @@ export const SCHEMA_MIGRATIONS: readonly SchemaMigration[] = [
       );
     },
   },
+  {
+    version: 3,
+    description: "Add append-only audit_logs table for security and state-change auditing",
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS audit_logs (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          ts INTEGER NOT NULL,
+          actor_type TEXT NOT NULL,
+          actor_id TEXT,
+          actor_label TEXT NOT NULL,
+          ip TEXT,
+          user_agent TEXT,
+          category TEXT NOT NULL,
+          action TEXT NOT NULL,
+          resource_type TEXT,
+          resource_id TEXT,
+          resource_name TEXT,
+          outcome TEXT NOT NULL DEFAULT 'success',
+          summary TEXT NOT NULL DEFAULT '',
+          detail_json TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_audit_logs_ts ON audit_logs (ts DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_audit_logs_category_ts ON audit_logs (category, ts DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_audit_logs_actor_ts ON audit_logs (actor_type, ts DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_audit_logs_outcome_ts ON audit_logs (outcome, ts DESC, id DESC);
+      `);
+    },
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = SCHEMA_MIGRATIONS.at(-1)?.version ?? 1;

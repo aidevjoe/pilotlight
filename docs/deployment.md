@@ -94,7 +94,7 @@ When terminating HTTPS with Nginx or Caddy, make sure to:
 - **CSRF protection**: Cookie-authenticated state-changing requests validate same-origin headers.
 - **Brute-force rate limiting**: 5 consecutive failed logins from the same IP within 5 minutes trigger an `HTTP 429` cooldown.
 - **Outbound & Marketplace security**: Built-in SSRF protection strictly blocks private, loopback, link-local, and `198.18.0.0/15` proxy TUN Fake-IP ranges by default. In trusted local proxy TUN environments where public domains resolve to Fake-IPs, you can opt out by setting `PILOT_BLOCK_PROXY_FAKE_IP=false` (never disable in public, multi-tenant, or untrusted-script deployments). High-risk permissions (including `http.outbound` and `env.read`) are audited before script installation.
-
+- **Append-Only Audit Log**: Authentication events, API tokens, env vars (including plaintext reveals), scripts, schedules, webhooks, devices, notifications, and system configuration/backup changes are recorded in an append-only `audit_logs` table with automatic secret redaction (no delete/update APIs). View and export logs as JSON or CSV under **Settings → Audit Log** (`GET /api/audit`, `GET /api/audit/export`) and tune retention under **Settings → Runtime & Data**.
 - **On-device agent exposure**: The agent on each phone listens on the LAN (`18080` HTTP / `18081` raw TCP for OCR, `18082` for wireless-debug port reporting) without authentication, and relies on your network boundary. Keep phones on a trusted LAN/VLAN and never forward these ports to the internet.
 
 ### Resetting a Forgotten Admin Password

@@ -1,3 +1,4 @@
+export * from "./audit.js";
 export * from "./config.js";
 export * from "./device.js";
 export * from "./errors.js";

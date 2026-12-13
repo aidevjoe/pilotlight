@@ -200,6 +200,8 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
                     retention: {
                       keepDays: config.retention?.keepDays ?? 14,
                       maxRuns: config.retention?.maxRuns ?? 300,
+                      auditKeepDays: config.retention?.auditKeepDays ?? 90,
+                      auditMaxEntries: config.retention?.auditMaxEntries ?? 10_000,
                       enabled: checked,
                     },
                   })
@@ -223,6 +225,8 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
                   retention: {
                     enabled: config.retention?.enabled ?? true,
                     maxRuns: config.retention?.maxRuns ?? 300,
+                    auditKeepDays: config.retention?.auditKeepDays ?? 90,
+                    auditMaxEntries: config.retention?.auditMaxEntries ?? 10_000,
                     keepDays: Math.max(1, Number(e.target.value) || 14),
                   },
                 })
@@ -243,7 +247,56 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
                   retention: {
                     enabled: config.retention?.enabled ?? true,
                     keepDays: config.retention?.keepDays ?? 14,
+                    auditKeepDays: config.retention?.auditKeepDays ?? 90,
+                    auditMaxEntries: config.retention?.auditMaxEntries ?? 10_000,
                     maxRuns: Math.max(10, Number(e.target.value) || 300),
+                  },
+                })
+              }
+            />
+          </label>
+          <label className="pl-field">
+            <span className="pl-label">{t("settings.runtime.auditKeepDays")}</span>
+            <input
+              type="number"
+              min={1}
+              max={3650}
+              className="pl-input mono"
+              value={config.retention?.auditKeepDays ?? 90}
+              onChange={(e) =>
+                onChangeConfig({
+                  ...config,
+                  retention: {
+                    enabled: config.retention?.enabled ?? true,
+                    keepDays: config.retention?.keepDays ?? 14,
+                    maxRuns: config.retention?.maxRuns ?? 300,
+                    auditMaxEntries: config.retention?.auditMaxEntries ?? 10_000,
+                    auditKeepDays: Math.min(3650, Math.max(1, Number(e.target.value) || 90)),
+                  },
+                })
+              }
+            />
+          </label>
+          <label className="pl-field">
+            <span className="pl-label">{t("settings.runtime.auditMaxEntries")}</span>
+            <input
+              type="number"
+              min={100}
+              max={500000}
+              className="pl-input mono"
+              value={config.retention?.auditMaxEntries ?? 10_000}
+              onChange={(e) =>
+                onChangeConfig({
+                  ...config,
+                  retention: {
+                    enabled: config.retention?.enabled ?? true,
+                    keepDays: config.retention?.keepDays ?? 14,
+                    maxRuns: config.retention?.maxRuns ?? 300,
+                    auditKeepDays: config.retention?.auditKeepDays ?? 90,
+                    auditMaxEntries: Math.min(
+                      500_000,
+                      Math.max(100, Number(e.target.value) || 10_000),
+                    ),
                   },
                 })
               }

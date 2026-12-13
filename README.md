@@ -126,7 +126,7 @@ See [Script Development](docs/script-development.md) for Headless mode (`ctx.env
 - **Unified Device & Headless Runtime**: Controls Android via custom `u2.jar` JSON-RPC 2.0 + Scrcpy 5.0, iOS via [Swipt](https://github.com/swipt-automation/swipt) gRPC-Web + native Vision OCR, and Headless scripts directly inside the L2 sandbox without physical devices.
 - **L2 Sandbox & Capability Gateway**: Bundles scripts with `esbuild` and executes them in isolated Node.js `--permission` subprocesses with explicit capability grants (`device.*`, `ocr.read`, `kv.rw`, `env.read`, `env.status`, `http.outbound`, `notify.send`), automatic secret redaction, rate limiting, SSRF-hardened outbound HTTP, and `SIGKILL` termination.
 - **Pluggable OCR Backends**: Ships with an offline Android on-device OCR service powered by **ONNX Runtime Android + PP-OCRv6 tiny** (zero GMS / ML Kit dependencies), plus macOS Apple Vision OCR and HTTP adapters for PaddleOCR, RapidOCR, Umi-OCR, and custom OCR APIs.
-- **Zero External Database**: Uses Node 24's built-in `node:sqlite` (WAL mode) with single-admin `HttpOnly` Session Cookie + API Bearer Token authentication, CSRF origin checks, and brute-force rate limiting.
+- **Zero External Database**: Uses Node 24's built-in `node:sqlite` (WAL mode) with single-admin `HttpOnly` Session Cookie + API Bearer Token authentication, CSRF origin checks, brute-force rate limiting, and an append-only security audit log with JSON/CSV export.
 
 <details>
 <summary>Expand repository layout</summary>

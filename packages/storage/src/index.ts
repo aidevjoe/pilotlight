@@ -1,6 +1,7 @@
 export * from "./config-schema.js";
 export * from "./db.js";
 export * from "./repositories/admin-auth-repo.js";
+export * from "./repositories/audit-repo.js";
 export * from "./repositories/auth-token-repo.js";
 export * from "./repositories/config-repo.js";
 export * from "./repositories/device-repo.js";

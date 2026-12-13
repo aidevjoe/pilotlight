@@ -6,6 +6,7 @@ import {
   ValidationError,
 } from "@pilot/contracts";
 import type { EnvVarRecord, EnvVarStatus } from "@pilot/storage";
+import { recordAudit } from "../audit.js";
 import type { ControlPlaneContext } from "../context.js";
 import {
   assertOptionalPlainObject,
@@ -125,6 +126,15 @@ export async function routeEnvRequests(
       enabled: body.enabled !== false,
       sortOrder: typeof body.sortOrder === "number" ? body.sortOrder : undefined,
     });
+    recordAudit(ctx, req, {
+      category: "env",
+      action: "env.create",
+      resourceType: "env_var",
+      resourceId: item.id,
+      resourceName: item.name,
+      summary: `Created env var "${item.name}"`,
+      detail: { enabled: item.enabled, remark: item.remark || undefined, tags: item.tags },
+    });
     sendJson(res, 201, { item: toMaskedEnvItem(item) });
     return true;
   }
@@ -174,6 +184,17 @@ export async function routeEnvRequests(
         existingSet.add(dedupeKey);
       }
     }
+    recordAudit(ctx, req, {
+      category: "env",
+      action: "env.batch_create",
+      resourceType: "env_var",
+      summary: `Imported ${createdItems.length} env var(s) (skipped ${skipped})`,
+      detail: {
+        created: createdItems.length,
+        skipped,
+        names: Array.from(new Set(createdItems.map((i) => i.name))).slice(0, 20),
+      },
+    });
     sendJson(res, 201, {
       created: createdItems.length,
       skipped,
@@ -187,10 +208,15 @@ export async function routeEnvRequests(
     if (!Array.isArray(body.ids) || typeof body.enabled !== "boolean") {
       throw new ValidationError("ids (string[]) and enabled (boolean) are required");
     }
-    const updated = ctx.envRepo.batchSetEnabled(
-      body.ids.map((id) => String(id)),
-      body.enabled,
-    );
+    const ids = body.ids.map((id) => String(id));
+    const updated = ctx.envRepo.batchSetEnabled(ids, body.enabled);
+    recordAudit(ctx, req, {
+      category: "env",
+      action: "env.batch_toggle",
+      resourceType: "env_var",
+      summary: `${body.enabled ? "Enabled" : "Disabled"} ${updated} env var(s)`,
+      detail: { enabled: body.enabled, requested: ids.length, updated },
+    });
     sendJson(res, 200, { updated });
     return true;
   }
@@ -216,7 +242,15 @@ export async function routeEnvRequests(
     if (!Array.isArray(body.ids)) {
       throw new ValidationError("ids (string[]) is required");
     }
-    const updated = ctx.envRepo.resetStatus(body.ids.map((id) => String(id)));
+    const ids = body.ids.map((id) => String(id));
+    const updated = ctx.envRepo.resetStatus(ids);
+    recordAudit(ctx, req, {
+      category: "env",
+      action: "env.reset_status",
+      resourceType: "env_var",
+      summary: `Reset status for ${updated} env var(s)`,
+      detail: { requested: ids.length, updated },
+    });
     sendJson(res, 200, { updated });
     return true;
   }
@@ -229,6 +263,15 @@ export async function routeEnvRequests(
       sendJson(res, 404, { error: "NOT_FOUND", message: `Env var not found: ${id}` });
       return true;
     }
+    recordAudit(ctx, req, {
+      category: "env",
+      action: "env.reveal",
+      resourceType: "env_var",
+      resourceId: item.id,
+      resourceName: item.name,
+      summary: `Revealed plaintext value of env var "${item.name}"`,
+      detail: { remark: item.remark || undefined },
+    });
     res.setHeader("Cache-Control", "no-store");
     sendJson(res, 200, { id: item.id, value: item.value });
     return true;
@@ -262,16 +305,38 @@ export async function routeEnvRequests(
         sendJson(res, 404, { error: "NOT_FOUND", message: `Env var not found: ${id}` });
         return true;
       }
+      const changedFields = Object.keys(body).filter(
+        (k) => (body as Record<string, unknown>)[k] !== undefined,
+      );
+      recordAudit(ctx, req, {
+        category: "env",
+        action: "env.update",
+        resourceType: "env_var",
+        resourceId: updated.id,
+        resourceName: updated.name,
+        summary: `Updated env var "${updated.name}" (${changedFields.join(", ") || "fields"})`,
+        detail: { changedFields },
+      });
       sendJson(res, 200, { item: toMaskedEnvItem(updated) });
       return true;
     }
 
     if (method === "DELETE") {
+      const existing = ctx.envRepo.getById(id);
       const deleted = ctx.envRepo.delete(id);
       if (!deleted) {
         sendJson(res, 404, { error: "NOT_FOUND", message: `Env var not found: ${id}` });
         return true;
       }
+      recordAudit(ctx, req, {
+        category: "env",
+        action: "env.delete",
+        resourceType: "env_var",
+        resourceId: id,
+        resourceName: existing?.name,
+        summary: `Deleted env var "${existing?.name ?? id}"`,
+        detail: existing?.remark ? { remark: existing.remark } : undefined,
+      });
       sendJson(res, 200, { deleted: true, id });
       return true;
     }
@@ -297,6 +362,15 @@ export async function routeEnvRequests(
       remark: typeof body.remark === "string" ? body.remark : "",
       tags: parseOptionalTags(body.tags),
       enabled: typeof body.enabled === "boolean" ? body.enabled : undefined,
+    });
+    recordAudit(ctx, req, {
+      category: "env",
+      action: "env.open_upsert",
+      resourceType: "env_var",
+      resourceId: record.id,
+      resourceName: record.name,
+      summary: `${created ? "Created" : "Updated"} env var "${record.name}" via Open API`,
+      detail: { created, remark: record.remark || undefined },
     });
     sendJson(res, created ? 201 : 200, { item: toMaskedEnvItem(record), created });
     return true;

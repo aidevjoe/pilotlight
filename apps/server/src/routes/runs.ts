@@ -9,6 +9,7 @@ import {
   ValidationError,
 } from "@pilot/contracts";
 import type { ScriptPermission } from "@pilot/script-sdk";
+import { recordAudit } from "../audit.js";
 import type { ControlPlaneContext } from "../context.js";
 import { computeRunHealthReport } from "../execution/run-health.js";
 import {
@@ -100,6 +101,18 @@ export async function routeRunRequests(
     const targetKind = parseOptionalTargetKind(url.searchParams.get("targetKind"));
     const targetId = url.searchParams.get("targetId")?.trim() || undefined;
     const result = ctx.runRepo.clearRuns({ targetKind, targetId });
+    recordAudit(ctx, req, {
+      category: "system",
+      action: "runs.clear",
+      resourceType: "runs",
+      summary: `Cleared run history (${result.deletedRuns} run(s), ${result.deletedEvents} event(s))`,
+      detail: {
+        targetKind,
+        targetId,
+        deletedRuns: result.deletedRuns,
+        deletedEvents: result.deletedEvents,
+      },
+    });
     sendJson(res, 200, { ok: true, ...result });
     return true;
   }
@@ -344,6 +357,14 @@ export async function routeRunRequests(
       });
       return true;
     }
+    recordAudit(ctx, req, {
+      category: "script",
+      action: "intervention.resolve",
+      resourceType: "run",
+      resourceId: runId,
+      summary: `Resolved human intervention on run "${runId}" (${action})`,
+      detail: { action, ...(note ? { note } : {}) },
+    });
     sendJson(res, 200, { ok: true, event: result.event });
     return true;
   }
@@ -436,6 +457,13 @@ export async function routeRunRequests(
     const targetId = rawTargetParam?.trim() || undefined;
     const targetKind = parseOptionalTargetKind(url.searchParams.get("targetKind"));
     const deletedEvents = ctx.runRepo.clearEvents({ targetKind, targetId });
+    recordAudit(ctx, req, {
+      category: "system",
+      action: "logs.clear",
+      resourceType: "logs",
+      summary: `Cleared ${deletedEvents} runtime log event(s)`,
+      detail: { targetKind, targetId, deletedEvents },
+    });
     sendJson(res, 200, { ok: true, deletedEvents });
     return true;
   }

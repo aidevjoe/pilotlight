@@ -1,9 +1,25 @@
 import type { AppConfigView } from "@pilot/contracts";
-import { Bell, Cpu, Info, Monitor, ScanText, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import {
+  Bell,
+  Cpu,
+  Info,
+  Monitor,
+  ScanText,
+  ScrollText,
+  ShieldCheck,
+  SlidersHorizontal,
+} from "lucide-react";
 import { type StaticMessageKey, translate } from "../../lib/i18n/index.js";
 
 export type SettingsSection =
-  "general" | "casting" | "recognition" | "notifications" | "runtime" | "security" | "about";
+  | "general"
+  | "casting"
+  | "recognition"
+  | "notifications"
+  | "runtime"
+  | "security"
+  | "audit"
+  | "about";
 
 export const SCRCPY_PRESETS = {
   smooth: { maxSize: 720, maxFps: 15, videoBitRate: 1_000_000, iFrameInterval: 4 },
@@ -103,6 +119,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
     items: [
       { id: "runtime", labelKey: "settings.section.runtime.label", icon: Cpu },
       { id: "security", labelKey: "settings.section.security.label", icon: ShieldCheck },
+      { id: "audit", labelKey: "settings.section.audit.label", icon: ScrollText },
       { id: "about", labelKey: "settings.section.about.label", icon: Info },
     ],
   },
@@ -135,6 +152,10 @@ export const SECTION_META: Record<
   security: {
     titleKey: "settings.section.security.title",
     subtitleKey: "settings.section.security.subtitle",
+  },
+  audit: {
+    titleKey: "settings.section.audit.title",
+    subtitleKey: "settings.section.audit.subtitle",
   },
   about: {
     titleKey: "settings.section.about.title",

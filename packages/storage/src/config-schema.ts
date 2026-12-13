@@ -239,6 +239,8 @@ const RETENTION_RULES = {
   enabled: (v: unknown, p: string) => assertBoolean(v, p),
   keepDays: (v: unknown, p: string) => assertInt(v, p, 1, 3650),
   maxRuns: (v: unknown, p: string) => assertInt(v, p, 10, 100_000),
+  auditKeepDays: (v: unknown, p: string) => assertInt(v, p, 1, 3650),
+  auditMaxEntries: (v: unknown, p: string) => assertInt(v, p, 100, 500_000),
 } as const;
 
 const WATCHDOG_RULES = {

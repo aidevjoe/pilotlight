@@ -15,6 +15,7 @@ import {
   Moon,
   RefreshCw,
   ScanText,
+  ScrollText,
   Search,
   Settings,
   Shield,
@@ -228,6 +229,15 @@ const QUICK_JUMP_ITEMS: QuickJumpItem[] = [
     hint: "password / tokens / assets",
     tab: "settings",
     subTab: "security",
+  },
+  {
+    id: "settings.audit",
+    labelKey: "quickJump.settingsAudit",
+    groupKey: "quickJump.groupSettings",
+    icon: <ScrollText size={15} />,
+    hint: "audit / log / security / history / export",
+    tab: "settings",
+    subTab: "audit",
   },
   {
     id: "settings.about",

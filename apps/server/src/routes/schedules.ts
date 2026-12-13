@@ -11,6 +11,7 @@ import {
   ValidationError,
 } from "@pilot/contracts";
 import { previewCronFires, QueueScheduler, validateCron } from "@pilot/core";
+import { recordAudit } from "../audit.js";
 import { cleanupScheduleReferences } from "../cleanup-references.js";
 import type { ControlPlaneContext } from "../context.js";
 import {
@@ -489,6 +490,21 @@ export async function routeScheduleRequests(
         saved.targetKind === "headless" ? undefined : [DEFAULT_HEADLESS_POOL_ID],
       );
     }
+    recordAudit(ctx, req, {
+      category: "schedule",
+      action: "schedule.save",
+      resourceType: "schedule",
+      resourceId: saved.id,
+      resourceName: saved.label,
+      summary: `${prev ? "Updated" : "Created"} schedule "${saved.label}"`,
+      detail: {
+        isNew: !prev,
+        scheduleType: saved.scheduleType,
+        targetKind: saved.targetKind,
+        enabled: saved.enabled,
+        stepsCount: saved.steps.length,
+      },
+    });
     sendJson(res, 200, { item: saved });
     return true;
   }
@@ -519,6 +535,15 @@ export async function routeScheduleRequests(
           cleanupScheduleReferences(ctx, scheduleId);
         }
       }
+      if (deleted > 0) {
+        recordAudit(ctx, req, {
+          category: "schedule",
+          action: "schedule.batch",
+          resourceType: "schedule",
+          summary: `Batch deleted ${deleted} schedule(s)`,
+          detail: { action: "delete", count: deleted, ids: uniqueIds.slice(0, 20) },
+        });
+      }
       sendJson(res, 200, { action, deleted });
       return true;
     }
@@ -535,6 +560,15 @@ export async function routeScheduleRequests(
       );
       updated += 1;
     }
+    if (updated > 0) {
+      recordAudit(ctx, req, {
+        category: "schedule",
+        action: "schedule.batch",
+        resourceType: "schedule",
+        summary: `Batch ${nextEnabled ? "enabled" : "disabled"} ${updated} schedule(s)`,
+        detail: { action, count: updated, ids: uniqueIds.slice(0, 20) },
+      });
+    }
     sendJson(res, 200, { action, updated });
     return true;
   }
@@ -544,8 +578,19 @@ export async function routeScheduleRequests(
     if (!scheduleId) {
       throw new ValidationError("Schedule id cannot be empty");
     }
+    const existing = ctx.scheduleRepo.getSchedule(scheduleId);
     const deleted = ctx.scheduleRepo.deleteSchedule(scheduleId);
     const refCleanup = cleanupScheduleReferences(ctx, scheduleId);
+    if (deleted) {
+      recordAudit(ctx, req, {
+        category: "schedule",
+        action: "schedule.delete",
+        resourceType: "schedule",
+        resourceId: scheduleId,
+        resourceName: existing?.label ?? scheduleId,
+        summary: `Deleted schedule "${existing?.label ?? scheduleId}"`,
+      });
+    }
     sendJson(res, 200, { deleted, scheduleId, ...refCleanup });
     return true;
   }
@@ -580,6 +625,19 @@ export async function routeScheduleRequests(
           retryDelaySeconds: schedule.retryDelaySeconds,
           recovery: schedule.recovery,
         });
+        recordAudit(ctx, req, {
+          category: "schedule",
+          action: "schedule.trigger",
+          resourceType: "schedule",
+          resourceId: schedule.id,
+          resourceName: schedule.label,
+          summary: `Triggered schedule "${schedule.label}" (${batch.totalAccounts} account(s))`,
+          detail: {
+            targetKind: "headless",
+            totalAccounts: batch.totalAccounts,
+            dryRun: Boolean(body.dryRun),
+          },
+        });
         sendJson(res, 202, {
           ...(batch.batchId ? { batchId: batch.batchId } : {}),
           totalAccounts: batch.totalAccounts,
@@ -601,6 +659,15 @@ export async function routeScheduleRequests(
         retryDelaySeconds: schedule.retryDelaySeconds,
         recovery: schedule.recovery,
       });
+      recordAudit(ctx, req, {
+        category: "schedule",
+        action: "schedule.trigger",
+        resourceType: "schedule",
+        resourceId: schedule.id,
+        resourceName: schedule.label,
+        summary: `Triggered schedule "${schedule.label}"`,
+        detail: { targetKind: "headless", runId: item.runId, dryRun: Boolean(body.dryRun) },
+      });
       sendJson(res, 202, { item, items: [item], errors: [] });
       return true;
     }
@@ -617,6 +684,20 @@ export async function routeScheduleRequests(
         taskTimeoutSeconds: schedule.taskTimeoutSeconds,
         retryLimit: schedule.retryLimit,
         retryDelaySeconds: schedule.retryDelaySeconds,
+      });
+      recordAudit(ctx, req, {
+        category: "schedule",
+        action: "schedule.trigger",
+        resourceType: "schedule",
+        resourceId: schedule.id,
+        resourceName: schedule.label,
+        summary: `Triggered schedule "${schedule.label}" on ${explicitTargetId}`,
+        detail: {
+          targetKind: "device",
+          targetId: explicitTargetId,
+          runId: item.runId,
+          dryRun: Boolean(body.dryRun),
+        },
       });
       sendJson(res, 202, { item, items: [item], errors: [] });
       return true;
@@ -661,6 +742,20 @@ export async function routeScheduleRequests(
         errors[0]?.error ?? "Failed to start schedule on all target devices",
       );
     }
+    recordAudit(ctx, req, {
+      category: "schedule",
+      action: "schedule.trigger",
+      resourceType: "schedule",
+      resourceId: schedule.id,
+      resourceName: schedule.label,
+      summary: `Triggered schedule "${schedule.label}" (${items.length} device(s))`,
+      detail: {
+        targetKind: "device",
+        startedCount: items.length,
+        errorCount: errors.length,
+        dryRun: Boolean(body.dryRun),
+      },
+    });
     sendJson(res, 202, { item: items[0], items, errors });
     return true;
   }
@@ -692,6 +787,14 @@ export async function routeScheduleRequests(
         : targetId
           ? ctx.patrolRepo.resetTarget(targetId)
           : ctx.patrolRepo.resetAll();
+    recordAudit(ctx, req, {
+      category: "schedule",
+      action: "patrol.reset",
+      resourceType: "patrol",
+      resourceId: targetId ?? "all",
+      summary: `Reset ${resetCount} patrol cooldown record(s)`,
+      detail: { targetId: targetId ?? null, activityId: activityId ?? null, resetCount },
+    });
     sendJson(res, 200, {
       ok: true,
       targetId: targetId ?? null,

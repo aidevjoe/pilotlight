@@ -2,6 +2,7 @@ import type { ExecutionTargetRef, TargetKind } from "@pilot/contracts";
 import { QueueScheduler } from "@pilot/core";
 import type {
   AdminAuthRepository,
+  AuditRepository,
   ConfigRepository,
   RunRepository,
   ScheduleRepository,
@@ -14,12 +15,15 @@ const PATROL_TICK_MS = 20_000;
 /** 运行历史清理节奏：每小时一次，避免长跑部署把 run_events 撑爆磁盘。 */
 const HISTORY_PRUNE_TICK_MS = 60 * 60 * 1000;
 const DEFAULT_MAX_RUNS_KEPT = 300;
+const DEFAULT_AUDIT_KEEP_DAYS = 90;
+const DEFAULT_AUDIT_MAX_ENTRIES = 10_000;
 
 export interface SchedulerDaemonOptions {
   scheduleRepo: ScheduleRepository;
   runRepo: RunRepository;
   configRepo: ConfigRepository;
   adminAuthRepo?: AdminAuthRepository;
+  auditRepo?: AuditRepository;
   runManager: RunManager;
   runtimeRegistry?: TargetRuntimeRegistry;
   /** 保留的 run 条数上限（含 run_events 级联删除），默认 300。 */
@@ -130,7 +134,12 @@ export class SchedulerDaemon {
         : retention?.keepDays && Number.isFinite(retention.keepDays)
           ? retention.keepDays
           : undefined;
-    return this.opts.runRepo.pruneHistory({ keepDays, maxRuns: maxKeep }).deletedRuns;
+    const deletedRuns = this.opts.runRepo.pruneHistory({ keepDays, maxRuns: maxKeep }).deletedRuns;
+    this.opts.auditRepo?.prune({
+      keepDays: retention?.auditKeepDays ?? DEFAULT_AUDIT_KEEP_DAYS,
+      maxEntries: retention?.auditMaxEntries ?? DEFAULT_AUDIT_MAX_ENTRIES,
+    });
+    return deletedRuns;
   }
 
   private getPlanner(target: ExecutionTargetRef, allTargetIds: string[]): QueueScheduler {

@@ -1,8 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { setRequestActor } from "./audit.js";
 import type { ControlPlaneContext } from "./context.js";
 import { sendJson, serveStaticSpa } from "./http-utils.js";
+import { routeAuditRequests } from "./routes/audit.js";
 import {
   checkRequestAuth,
+  resolveClientIp,
   routeProtectedAuthRequests,
   routePublicAuthRequests,
 } from "./routes/auth.js";
@@ -67,6 +70,32 @@ export async function routeHttpRequest(
       });
       return;
     }
+    const ip = resolveClientIp(req);
+    const userAgent = String(req.headers["user-agent"] ?? "").trim() || undefined;
+    if (auth.via === "session") {
+      setRequestActor(req, {
+        actorType: "admin",
+        actorId: auth.username,
+        actorLabel: auth.username ?? "admin",
+        ip,
+        userAgent,
+      });
+    } else if (auth.via === "token") {
+      setRequestActor(req, {
+        actorType: "token",
+        actorId: auth.token?.tokenId,
+        actorLabel: auth.token?.name ?? "API Token",
+        ip,
+        userAgent,
+      });
+    } else {
+      setRequestActor(req, {
+        actorType: "open",
+        actorLabel: auth.authDisabled ? "Auth Disabled" : "Local",
+        ip,
+        userAgent,
+      });
+    }
   }
 
   if (!ctx.deviceModule && isDeviceOnlyApiPath(pathname)) {
@@ -79,6 +108,7 @@ export async function routeHttpRequest(
 
   const handlers = [
     routeProtectedAuthRequests,
+    routeAuditRequests,
     routeWebhookManagementRequests,
     routeEnvRequests,
     routeScriptPlatformRequests,

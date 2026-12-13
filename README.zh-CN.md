@@ -126,7 +126,7 @@ export default defineScript({
 - **统一设备驱动与无设备运行时**：Android 基于自研 `u2.jar` JSON-RPC 2.0 与 Scrcpy 5.0；iOS 基于 [Swipt](https://github.com/swipt-automation/swipt) gRPC-Web 与原生 Vision OCR；无设备（Headless）脚本可免手机直接在 L2 沙箱中执行。
 - **L2 隔离沙箱与能力门禁**：脚本通过 `esbuild` 打包并在 Node.js `--permission` 独立子进程中受限运行，内置权限白名单（`device.*`、`ocr.read`、`kv.rw`、`env.read`、`env.status`、`http.outbound`、`notify.send`）、凭据自动脱敏、调用限流、SSRF 出站管控与 `SIGKILL` 强制中止。
 - **可插拔 OCR 后端**：Android 内置纯离线 **ONNX Runtime + PP-OCRv6 tiny** 端侧助手（零 GMS / ML Kit 依赖），同时支持 macOS Apple Vision OCR 及 PaddleOCR / RapidOCR / Umi-OCR 等 HTTP OCR 服务。
-- **零外部数据库依赖**：基于 Node 24 内置 `node:sqlite`（WAL 模式）持久化，开箱支持单管理员 `HttpOnly` Session Cookie + API Bearer Token 双轨鉴权与 CSRF / 防爆破保护。
+- **零外部数据库依赖**：基于 Node 24 内置 `node:sqlite`（WAL 模式）持久化，开箱支持单管理员 `HttpOnly` Session Cookie + API Bearer Token 双轨鉴权、CSRF / 防爆破保护以及支持 JSON / CSV 导出的只追加安全审计日志。
 
 <details>
 <summary>展开查看仓库目录结构</summary>

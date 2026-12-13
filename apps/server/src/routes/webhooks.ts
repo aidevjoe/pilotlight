@@ -6,6 +6,7 @@ import {
   ValidationError,
 } from "@pilot/contracts";
 import type { WebhookActionKind } from "@pilot/storage";
+import { recordAudit } from "../audit.js";
 import type { ControlPlaneContext } from "../context.js";
 import {
   assertOptionalBooleanField,
@@ -94,6 +95,17 @@ export async function routePublicWebhookTrigger(
     return true;
   }
   if (!webhook.enabled) {
+    recordAudit(ctx, req, {
+      category: "webhook",
+      action: "webhook.trigger",
+      outcome: "denied",
+      resourceType: "webhook",
+      resourceId: webhook.webhookId,
+      resourceName: webhook.name,
+      summary: `Rejected trigger for disabled webhook "${webhook.name}"`,
+      detail: { reason: "disabled" },
+      actor: { actorType: "webhook", actorId: webhook.webhookId, actorLabel: webhook.name },
+    });
     sendJson(res, 403, {
       error: "WEBHOOK_DISABLED",
       message: `Webhook "${webhook.name}" is disabled`,
@@ -131,6 +143,17 @@ export async function routePublicWebhookTrigger(
 
   if (effectiveTargetKind === "device") {
     if (requestedTargetId && webhook.targetId && requestedTargetId !== webhook.targetId) {
+      recordAudit(ctx, req, {
+        category: "webhook",
+        action: "webhook.trigger",
+        outcome: "denied",
+        resourceType: "webhook",
+        resourceId: webhook.webhookId,
+        resourceName: webhook.name,
+        summary: `Rejected target override on webhook "${webhook.name}"`,
+        detail: { reason: "target_override_denied", requestedTargetId },
+        actor: { actorType: "webhook", actorId: webhook.webhookId, actorLabel: webhook.name },
+      });
       sendJson(res, 403, {
         error: "WEBHOOK_TARGET_OVERRIDE_DENIED",
         message: "Device webhook does not allow overriding the bound targetId",
@@ -224,6 +247,21 @@ export async function routePublicWebhookTrigger(
   }
 
   ctx.webhookRepo.markTriggered(webhook.webhookId, runId);
+  recordAudit(ctx, req, {
+    category: "webhook",
+    action: "webhook.trigger",
+    resourceType: "webhook",
+    resourceId: webhook.webhookId,
+    resourceName: webhook.name,
+    summary: `Triggered webhook "${webhook.name}"`,
+    detail: {
+      actionKind: webhook.actionKind,
+      targetKind: effectiveTargetKind,
+      targetId: effectiveTargetId,
+      runId,
+    },
+    actor: { actorType: "webhook", actorId: webhook.webhookId, actorLabel: webhook.name },
+  });
 
   if (waitSec > 0) {
     const finalRun = await waitForRunCompletion(req, res, ctx, runId, waitSec * 1000);
@@ -354,6 +392,22 @@ export async function routeWebhookManagementRequests(
       defaultParams,
       enabled,
     });
+    recordAudit(ctx, req, {
+      category: "webhook",
+      action: "webhook.create",
+      resourceType: "webhook",
+      resourceId: item.webhookId,
+      resourceName: item.name,
+      summary: `Created webhook "${item.name}"`,
+      detail: {
+        actionKind: item.actionKind,
+        targetKind: item.targetKind,
+        targetId: item.targetId,
+        scriptId: item.scriptId,
+        scheduleId: item.scheduleId,
+        enabled: item.enabled,
+      },
+    });
     sendJson(res, 200, { item });
     return true;
   }
@@ -366,6 +420,14 @@ export async function routeWebhookManagementRequests(
       sendJson(res, 404, { error: "WEBHOOK_NOT_FOUND", webhookId });
       return true;
     }
+    recordAudit(ctx, req, {
+      category: "webhook",
+      action: "webhook.rotate_secret",
+      resourceType: "webhook",
+      resourceId: item.webhookId,
+      resourceName: item.name,
+      summary: `Rotated secret for webhook "${item.name}"`,
+    });
     sendJson(res, 200, { item });
     return true;
   }
@@ -437,12 +499,37 @@ export async function routeWebhookManagementRequests(
         sendJson(res, 404, { error: "WEBHOOK_NOT_FOUND", webhookId });
         return true;
       }
+      recordAudit(ctx, req, {
+        category: "webhook",
+        action: "webhook.update",
+        resourceType: "webhook",
+        resourceId: item.webhookId,
+        resourceName: item.name,
+        summary: `Updated webhook "${item.name}"`,
+        detail: {
+          changedFields: Object.keys(patch),
+          enabled: item.enabled,
+          targetKind: item.targetKind,
+          targetId: item.targetId,
+        },
+      });
       sendJson(res, 200, { item });
       return true;
     }
 
     if (method === "DELETE") {
+      const existing = ctx.webhookRepo.getById(webhookId);
       const deleted = ctx.webhookRepo.delete(webhookId);
+      if (deleted) {
+        recordAudit(ctx, req, {
+          category: "webhook",
+          action: "webhook.delete",
+          resourceType: "webhook",
+          resourceId: webhookId,
+          resourceName: existing?.name ?? webhookId,
+          summary: `Deleted webhook "${existing?.name ?? webhookId}"`,
+        });
+      }
       sendJson(res, 200, { deleted, webhookId });
       return true;
     }

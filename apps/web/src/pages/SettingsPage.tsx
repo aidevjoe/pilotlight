@@ -7,6 +7,7 @@ import type { AssetCheckReport } from "../lib/api/types.js";
 import { useI18n } from "../lib/i18n/index.js";
 import { type NavTab, useAppStore } from "../lib/store.js";
 import { AboutSection } from "./settings/AboutSection.js";
+import { AuditLogSection } from "./settings/AuditLogSection.js";
 import { CastingSection } from "./settings/CastingSection.js";
 import { GeneralSection } from "./settings/GeneralSection.js";
 import { RecognitionSection } from "./settings/RecognitionSection.js";
@@ -263,7 +264,10 @@ export function SettingsPage({
       </div>
 
       {/* 右侧单列居中内容区 */}
-      <div className="pl-settings-content" data-wide={section === "notifications" || undefined}>
+      <div
+        className="pl-settings-content"
+        data-wide={section === "notifications" || section === "audit" || undefined}
+      >
         {section === "notifications" ? (
           notificationsView
         ) : (
@@ -281,7 +285,11 @@ export function SettingsPage({
               </div>
             </header>
 
-            {loading && section !== "about" && section !== "general" && section !== "security" ? (
+            {loading &&
+            section !== "about" &&
+            section !== "general" &&
+            section !== "security" &&
+            section !== "audit" ? (
               [0, 1].map((cardIdx) => (
                 <Card key={`sk-set-card-${cardIdx}`}>
                   <div className="pl-skeleton" style={{ width: 156, height: 18 }} />
@@ -335,6 +343,8 @@ export function SettingsPage({
                 authRequired={authRequired}
                 onReload={reloadAll}
               />
+            ) : section === "audit" ? (
+              <AuditLogSection />
             ) : section === "about" ? (
               <AboutSection />
             ) : null}

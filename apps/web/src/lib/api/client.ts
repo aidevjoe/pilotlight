@@ -1,5 +1,10 @@
 import type {
   AppConfigView,
+  AuditActorType,
+  AuditCategory,
+  AuditLogEntry,
+  AuditLogStats,
+  AuditOutcome,
   DeviceLeaseRecord,
   DevicePlatform,
   LogEvent,
@@ -247,6 +252,51 @@ export interface SchedulePreviewItem {
     lastFiredAt: number | null;
     upcomingFires?: number[];
   }>;
+}
+
+export interface AuditLogQueryParams {
+  category?: AuditCategory;
+  actorType?: AuditActorType;
+  outcome?: AuditOutcome;
+  outcomes?: AuditOutcome[];
+  action?: string;
+  resourceType?: string;
+  resourceId?: string;
+  q?: string;
+  sinceMs?: number;
+  untilMs?: number;
+  limit?: number;
+  offset?: number;
+}
+
+export interface AuditLogListResponse {
+  items: AuditLogEntry[];
+  total: number;
+  hasMore: boolean;
+  limit: number;
+  offset: number;
+  stats: AuditLogStats;
+}
+
+function buildAuditQueryParams(opts?: AuditLogQueryParams): URLSearchParams {
+  const q = new URLSearchParams();
+  if (!opts) return q;
+  if (opts.category) q.set("category", opts.category);
+  if (opts.actorType) q.set("actorType", opts.actorType);
+  if (opts.outcomes && opts.outcomes.length > 0) {
+    q.set("outcome", opts.outcomes.join(","));
+  } else if (opts.outcome) {
+    q.set("outcome", opts.outcome);
+  }
+  if (opts.action) q.set("action", opts.action);
+  if (opts.resourceType) q.set("resourceType", opts.resourceType);
+  if (opts.resourceId) q.set("resourceId", opts.resourceId);
+  if (opts.q) q.set("q", opts.q);
+  if (opts.sinceMs !== undefined) q.set("sinceMs", String(opts.sinceMs));
+  if (opts.untilMs !== undefined) q.set("untilMs", String(opts.untilMs));
+  if (opts.limit !== undefined) q.set("limit", String(opts.limit));
+  if (opts.offset !== undefined) q.set("offset", String(opts.offset));
+  return q;
 }
 
 export interface ConfigBackupImportResponse {
@@ -1283,4 +1333,32 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ ids }),
     }),
+
+  // Audit Logs
+  listAuditLogs: (opts?: AuditLogQueryParams) => {
+    const qs = buildAuditQueryParams(opts).toString();
+    return request<AuditLogListResponse>(`/api/audit${qs ? `?${qs}` : ""}`);
+  },
+  exportAuditLogs: async (
+    format: "json" | "csv",
+    opts?: AuditLogQueryParams,
+  ): Promise<{ blob: Blob; filename: string }> => {
+    const q = buildAuditQueryParams(opts);
+    q.set("format", format);
+    const res = await fetch(`/api/audit/export?${q.toString()}`, {
+      credentials: "same-origin",
+    });
+    if (res.status === 401 && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("pilot:unauthorized"));
+    }
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new ApiError(res.status, text || `HTTP ${res.status}`);
+    }
+    const disposition = res.headers.get("content-disposition") ?? "";
+    const match = /filename="?([^"]+)"?/i.exec(disposition);
+    const filename =
+      match?.[1] ?? `pilotlight-audit-${new Date().toISOString().slice(0, 10)}.${format}`;
+    return { blob: await res.blob(), filename };
+  },
 };

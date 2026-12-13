@@ -88,6 +88,10 @@ export interface RetentionConfig {
   keepDays: number;
   /** 最多保留多少条历史运行记录（默认 300 条）。 */
   maxRuns: number;
+  /** 保留最近多少天内的安全审计日志（默认 90 天）。 */
+  auditKeepDays: number;
+  /** 最多保留多少条安全审计日志（默认 10000 条）。 */
+  auditMaxEntries: number;
 }
 
 /** 画面停滞看门狗配置（防止脚本卡死在未知弹窗空转到总超时）。 */
@@ -190,6 +194,8 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     enabled: true,
     keepDays: 14,
     maxRuns: 300,
+    auditKeepDays: 90,
+    auditMaxEntries: 10_000,
   },
   watchdog: {
     enabled: true,

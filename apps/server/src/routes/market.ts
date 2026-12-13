@@ -4,6 +4,7 @@ import path from "node:path";
 import { ValidationError } from "@pilot/contracts";
 import { performGuardedFetch } from "@pilot/script-runner";
 import type { ScriptPermission as SdkPermission } from "@pilot/script-sdk";
+import { recordAudit } from "../audit.js";
 import type { ControlPlaneContext } from "../context.js";
 import {
   assertOptionalBooleanField,
@@ -358,12 +359,37 @@ const marketRouter = new Router()
     ctx.marketClient.addSource(toMarketSource(saved));
     ctx.marketClient.invalidateCache(saved.id);
     const enriched = await enrichMarketSourceStatus(ctx, saved);
+    recordAudit(ctx, req, {
+      category: "script",
+      action: "market.source_save",
+      resourceType: "market_source",
+      resourceId: saved.id,
+      resourceName: saved.name,
+      summary: `${existingById ? "Updated" : "Added"} market source "${saved.name}"`,
+      detail: {
+        isNew: !existingById,
+        kind: saved.kind,
+        location: saved.location,
+        enabled: saved.enabled,
+      },
+    });
     sendJson(res, 200, { item: enriched, autoResolvedDist, autoResolvedUrl });
   })
-  .delete("/api/market/sources/:id*", ({ res, ctx, params }) => {
+  .delete("/api/market/sources/:id*", ({ req, res, ctx, params }) => {
     const sourceId = params.id ?? "";
+    const existing = ctx.marketSourceRepo.list().find((s) => s.id === sourceId);
     const deleted = ctx.marketSourceRepo.delete(sourceId);
     ctx.marketClient.removeSource(sourceId);
+    if (deleted) {
+      recordAudit(ctx, req, {
+        category: "script",
+        action: "market.source_delete",
+        resourceType: "market_source",
+        resourceId: sourceId,
+        resourceName: existing?.name ?? sourceId,
+        summary: `Deleted market source "${existing?.name ?? sourceId}"`,
+      });
+    }
     sendJson(res, 200, { deleted, sourceId });
   })
   .get("/api/market/search", async ({ res, ctx, url }) => {
@@ -413,6 +439,20 @@ const marketRouter = new Router()
     });
     const record = syncInstalledVersionToRepos(ctx, resInstall.installed, "");
     await pruneOldScriptVersions(ctx, resInstall.installed.id);
+    recordAudit(ctx, req, {
+      category: "script",
+      action: "market.install",
+      resourceType: "script",
+      resourceId: record.scriptId,
+      resourceName: record.name,
+      summary: `${previousVersion ? "Upgraded" : "Installed"} script "${record.name}" from market (v${record.version})`,
+      detail: {
+        version: record.version,
+        upgraded: Boolean(previousVersion),
+        previousVersion,
+        sourceId: resInstall.sourceId,
+      },
+    });
     sendJson(res, 200, {
       item: buildScriptResponseItem(ctx, record),
       market: resInstall,

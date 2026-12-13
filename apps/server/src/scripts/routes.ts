@@ -30,6 +30,7 @@ import {
   type ScriptTriggerMode,
   type ScriptPermission as SdkPermission,
 } from "@pilot/script-sdk";
+import { recordAudit } from "../audit.js";
 import { cleanupScriptReferences } from "../cleanup-references.js";
 import type { ControlPlaneContext } from "../context.js";
 import {
@@ -147,6 +148,15 @@ const scriptRouter = new Router()
       true,
     );
     await pruneOldScriptVersions(ctx, installed.id);
+    recordAudit(ctx, req, {
+      category: "script",
+      action: "script.install_template",
+      resourceType: "script",
+      resourceId: record.scriptId,
+      resourceName: record.name,
+      summary: `Installed template script "${record.name}" (v${record.version})`,
+      detail: { templateId: tpl.id, version: record.version },
+    });
     sendJson(res, 200, { item: buildScriptResponseItem(ctx, record), version: installed });
   })
   // ---------- 脚本安装（ZIP 上传）/ 列表 / 创建与更新 ----------
@@ -174,6 +184,20 @@ const scriptRouter = new Router()
     const entrySource = readEntrySource(installed.installDir, installed.manifest.entry);
     const record = syncInstalledVersionToRepos(ctx, installed, entrySource);
     await pruneOldScriptVersions(ctx, installed.id);
+    recordAudit(ctx, req, {
+      category: "script",
+      action: "script.install_zip",
+      resourceType: "script",
+      resourceId: record.scriptId,
+      resourceName: record.name,
+      summary: `${previousVersion ? "Upgraded" : "Installed"} script "${record.name}" from ZIP (v${record.version})`,
+      detail: {
+        version: record.version,
+        upgraded: Boolean(previousVersion),
+        previousVersion,
+        permissions: record.manifest.permissions,
+      },
+    });
     sendJson(res, 200, {
       item: buildScriptResponseItem(ctx, record),
       version: installed,
@@ -238,6 +262,7 @@ const scriptRouter = new Router()
         })
       : undefined;
 
+    const prevScript = ctx.scriptRepo.getById(scriptId);
     const { item, installed } = await saveEditableScript(ctx, {
       scriptId,
       name,
@@ -260,6 +285,20 @@ const scriptRouter = new Router()
       allowedEnv: body.allowedEnv !== undefined ? body.allowedEnv : body.manifest?.allowedEnv,
       params: (body.params ?? body.manifest?.params) as ScriptManifest["params"],
       enabled: body.enabled,
+    });
+    recordAudit(ctx, req, {
+      category: "script",
+      action: "script.save",
+      resourceType: "script",
+      resourceId: scriptId,
+      resourceName: name,
+      summary: `${prevScript ? "Updated" : "Created"} script "${name}" (v${installed.version})`,
+      detail: {
+        isNew: !prevScript,
+        version: installed.version,
+        permissions: installed.manifest.permissions,
+        accountEnv: installed.manifest.accountEnv,
+      },
     });
     sendJson(res, 200, { item, version: installed });
   })
@@ -296,6 +335,15 @@ const scriptRouter = new Router()
     const updatedOverrides = ctx.scriptMetaRepo.setEntryEnabled(scriptId, entryId, nextEnabled);
     const savedParamsMap = ctx.scriptMetaRepo.getSavedParamsMap(scriptId);
     const entries = mergeScriptEntriesState(activeManifest, updatedOverrides, savedParamsMap);
+    recordAudit(ctx, req, {
+      category: "script",
+      action: "script.entry_toggle",
+      resourceType: "script",
+      resourceId: scriptId,
+      resourceName: existing.name,
+      summary: `${nextEnabled ? "Enabled" : "Disabled"} entry "${entryId}" on script "${existing.name}"`,
+      detail: { entryId, enabled: nextEnabled },
+    });
     sendJson(res, 200, { scriptId, entryId, enabled: nextEnabled, entries });
   })
   .post("/api/scripts/:id/params", async ({ req, res, ctx, params }) => {
@@ -335,6 +383,14 @@ const scriptRouter = new Router()
       scriptId,
       Array.isArray(body.deviceIds) ? body.deviceIds : [],
     );
+    recordAudit(ctx, req, {
+      category: "script",
+      action: "script.target_devices",
+      resourceType: "script",
+      resourceId: scriptId,
+      summary: `Updated target devices for script "${scriptId}" (${targetDevices.length} device(s))`,
+      detail: { targetDevices },
+    });
     sendJson(res, 200, { scriptId, targetDevices });
   })
   .post("/api/scripts/:id/toggle", async ({ req, res, ctx, params }) => {
@@ -352,10 +408,20 @@ const scriptRouter = new Router()
       ...existing,
       enabled: nextEnabled,
     });
+    recordAudit(ctx, req, {
+      category: "script",
+      action: "script.toggle",
+      resourceType: "script",
+      resourceId: scriptId,
+      resourceName: existing.name,
+      summary: `${nextEnabled ? "Enabled" : "Disabled"} script "${existing.name}"`,
+      detail: { enabled: nextEnabled },
+    });
     sendJson(res, 200, { item: updated });
   })
   .post("/api/scripts/:id/rollback", async ({ req, res, ctx, params }) => {
     const scriptId = params.id ?? "";
+    const fromVersion = ctx.scriptRepo.getById(scriptId)?.version;
     const body = await readJsonBody<{ targetVersion?: string }>(req).catch(() => ({
       targetVersion: undefined,
     }));
@@ -364,6 +430,15 @@ const scriptRouter = new Router()
       sendJson(res, 404, { error: "SCRIPT_NOT_FOUND", scriptId });
       return;
     }
+    recordAudit(ctx, req, {
+      category: "script",
+      action: "script.rollback",
+      resourceType: "script",
+      resourceId: scriptId,
+      resourceName: result.item.name,
+      summary: `Rolled back script "${result.item.name}" from v${fromVersion} to v${result.rolled.version}`,
+      detail: { fromVersion, toVersion: result.rolled.version },
+    });
     sendJson(res, 200, {
       item: result.item,
       activeVersion: result.rolled.version,
@@ -405,7 +480,7 @@ const scriptRouter = new Router()
     sendJson(res, 202, { item });
   })
   // ---------- 版本管理 ----------
-  .post("/api/scripts/:id/versions/prune", async ({ res, ctx, params }) => {
+  .post("/api/scripts/:id/versions/prune", async ({ req, res, ctx, params }) => {
     const scriptId = params.id ?? "";
     const existing = ctx.scriptRepo.getById(scriptId);
     if (!existing) {
@@ -424,6 +499,17 @@ const scriptRouter = new Router()
       });
       return;
     }
+    if (removedVersions.length > 0) {
+      recordAudit(ctx, req, {
+        category: "script",
+        action: "script.versions_prune",
+        resourceType: "script",
+        resourceId: scriptId,
+        resourceName: existing.name,
+        summary: `Pruned ${removedVersions.length} old version(s) of script "${existing.name}"`,
+        detail: { removedVersions },
+      });
+    }
     sendJson(res, 200, {
       ok: true,
       scriptId,
@@ -432,7 +518,7 @@ const scriptRouter = new Router()
       item: buildScriptResponseItem(ctx, existing),
     });
   })
-  .delete("/api/scripts/:id/versions/:version", async ({ res, ctx, params }) => {
+  .delete("/api/scripts/:id/versions/:version", async ({ req, res, ctx, params }) => {
     const scriptId = params.id ?? "";
     const version = params.version ?? "";
     const existing = ctx.scriptRepo.getById(scriptId);
@@ -462,6 +548,17 @@ const scriptRouter = new Router()
     }
     await ctx.scriptInstaller.uninstallVersion(scriptId, version);
     const deleted = ctx.scriptVersionRepo.deleteVersion(scriptId, version);
+    if (deleted) {
+      recordAudit(ctx, req, {
+        category: "script",
+        action: "script.version_delete",
+        resourceType: "script",
+        resourceId: scriptId,
+        resourceName: existing.name,
+        summary: `Deleted version v${version} of script "${existing.name}"`,
+        detail: { version },
+      });
+    }
     sendJson(res, 200, {
       ok: true,
       deleted,
@@ -710,7 +807,7 @@ const scriptRouter = new Router()
     const runs = ctx.runRepo.listRuns({ scriptId, limit: 30 });
     sendJson(res, 200, { item, versions, runs });
   })
-  .delete("/api/scripts/:id", async ({ res, ctx, params }) => {
+  .delete("/api/scripts/:id", async ({ req, res, ctx, params }) => {
     const scriptId = params.id ?? "";
     const { activeRunIds, queuedRunIds } = ctx.runManager.isScriptInUse(scriptId);
     if (activeRunIds.length > 0 || queuedRunIds.length > 0) {
@@ -725,12 +822,27 @@ const scriptRouter = new Router()
       return;
     }
 
+    const existing = ctx.scriptRepo.getById(scriptId);
     // 同步清理磁盘上的版本目录与 active.json；script_versions / script_entry_settings / script_target_bindings 由外键 ON DELETE CASCADE 自动级联清理
     const removed = await ctx.scriptInstaller.uninstallScript(scriptId);
     const deleted = ctx.scriptRepo.delete(scriptId);
     ctx.patrolRepo.deleteByActivityPrefix(`script:${scriptId}`);
     const clearedKvEntries = ctx.kvRepo.deleteByNamespace(`script:${scriptId}`);
     const refCleanup = cleanupScriptReferences(ctx, scriptId);
+    if (deleted) {
+      recordAudit(ctx, req, {
+        category: "script",
+        action: "script.delete",
+        resourceType: "script",
+        resourceId: scriptId,
+        resourceName: existing?.name ?? scriptId,
+        summary: `Deleted script "${existing?.name ?? scriptId}"`,
+        detail: {
+          removedVersions: removed.removedVersions,
+          clearedKvEntries,
+        },
+      });
+    }
     sendJson(res, 200, {
       deleted,
       scriptId,

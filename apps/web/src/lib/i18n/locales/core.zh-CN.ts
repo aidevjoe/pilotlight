@@ -100,6 +100,7 @@ export const coreZhCN = {
   "quickJump.settingsNotifications": "设置 · 消息通知",
   "quickJump.settingsRuntime": "设置 · 运行数据",
   "quickJump.settingsSecurity": "设置 · 安全组件",
+  "quickJump.settingsAudit": "设置 · 审计日志",
   "quickJump.settingsAbout": "设置 · 关于",
   "nav.sidebarVersionTitle": "查看项目信息与版本更新",
   "nav.sidebarUpdateAvailableTitle": "发现新版本 v{version}，点击查看更新详情",

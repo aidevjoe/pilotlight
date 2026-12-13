@@ -7,6 +7,7 @@ import {
   ValidationError,
 } from "@pilot/contracts";
 import type { NotifyRuleEventType } from "@pilot/storage";
+import { recordAudit } from "../audit.js";
 import type { ControlPlaneContext } from "../context.js";
 import {
   assertOptionalBooleanField,
@@ -93,17 +94,38 @@ const notificationRouter = new Router()
       enabled: assertOptionalBooleanField(body.enabled, "enabled") ?? true,
       config: mergedConfig,
     });
+    recordAudit(ctx, req, {
+      category: "notification",
+      action: "notification.channel_save",
+      resourceType: "notification_channel",
+      resourceId: saved.channelId,
+      resourceName: saved.name,
+      summary: `${prev ? "Updated" : "Created"} notification channel "${saved.name}"`,
+      detail: { isNew: !prev, type: saved.type, enabled: saved.enabled },
+    });
     sendJson(res, 200, { item: toChannelPublicView(saved) });
   })
-  .delete("/api/notifications/channels/:id*", ({ res, ctx, params }) => {
+  .delete("/api/notifications/channels/:id*", ({ req, res, ctx, params }) => {
     const channelId = params.id ?? "";
     if (!channelId) {
       throw new ValidationError("Notification channel ID cannot be empty");
     }
+    const existing = ctx.notificationRepo.listChannels().find((c) => c.channelId === channelId);
     const deleted = ctx.notificationRepo.deleteChannel(channelId);
     const updatedRules = deleted
       ? ctx.notificationRuleRepo.removeChannelFromAllRules(channelId)
       : 0;
+    if (deleted) {
+      recordAudit(ctx, req, {
+        category: "notification",
+        action: "notification.channel_delete",
+        resourceType: "notification_channel",
+        resourceId: channelId,
+        resourceName: existing?.name ?? channelId,
+        summary: `Deleted notification channel "${existing?.name ?? channelId}"`,
+        detail: { type: existing?.type, updatedRules },
+      });
+    }
     sendJson(res, 200, { deleted, channelId, updatedRules });
   })
   .post("/api/notifications/test", async ({ req, res, ctx }) => {
@@ -186,6 +208,7 @@ const notificationRouter = new Router()
       throw new ValidationError("Field quietEnd must be in HH:MM format (00:00 - 23:59)");
     }
 
+    const prevRule = ctx.notificationRuleRepo.list().find((r) => r.ruleId === ruleId);
     const saved = ctx.notificationRuleRepo.upsert({
       ruleId,
       name,
@@ -198,11 +221,36 @@ const notificationRouter = new Router()
       quietStart,
       quietEnd,
     });
+    recordAudit(ctx, req, {
+      category: "notification",
+      action: "notification.rule_save",
+      resourceType: "notification_rule",
+      resourceId: saved.ruleId,
+      resourceName: saved.name,
+      summary: `${prevRule ? "Updated" : "Created"} notification rule "${saved.name}"`,
+      detail: {
+        isNew: !prevRule,
+        enabled: saved.enabled,
+        eventsCount: saved.events.length,
+        channelsCount: saved.channelIds.length,
+      },
+    });
     sendJson(res, 200, { item: saved });
   })
-  .delete("/api/notifications/rules/:id*", ({ res, ctx, params }) => {
+  .delete("/api/notifications/rules/:id*", ({ req, res, ctx, params }) => {
     const ruleId = params.id ?? "";
+    const existing = ctx.notificationRuleRepo.list().find((r) => r.ruleId === ruleId);
     const deleted = ctx.notificationRuleRepo.delete(ruleId);
+    if (deleted) {
+      recordAudit(ctx, req, {
+        category: "notification",
+        action: "notification.rule_delete",
+        resourceType: "notification_rule",
+        resourceId: ruleId,
+        resourceName: existing?.name ?? ruleId,
+        summary: `Deleted notification rule "${existing?.name ?? ruleId}"`,
+      });
+    }
     sendJson(res, 200, { deleted, ruleId });
   })
   .get("/api/notifications/logs", ({ res, ctx, url }) => {

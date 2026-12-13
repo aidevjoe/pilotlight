@@ -7,6 +7,7 @@ import { MarketClient } from "@pilot/script-market";
 import { L2SubprocessDriver, ScriptInstaller } from "@pilot/script-runner";
 import {
   AdminAuthRepository,
+  AuditRepository,
   AuthTokenRepository,
   ConfigRepository,
   DeviceRepository,
@@ -67,6 +68,7 @@ export interface ControlPlaneContext {
   notificationRuleRepo: NotificationRuleRepository;
   authTokenRepo: AuthTokenRepository;
   adminAuthRepo: AdminAuthRepository;
+  auditRepo: AuditRepository;
   webhookRepo: WebhookRepository;
   authPolicy: { required: boolean; disabled: boolean };
   notificationService: NotificationService;
@@ -120,6 +122,7 @@ export function createControlPlaneContext(options: {
   const notificationRuleRepo = new NotificationRuleRepository(db);
   const authTokenRepo = new AuthTokenRepository(db);
   const adminAuthRepo = new AdminAuthRepository(db);
+  const auditRepo = new AuditRepository(db);
   const webhookRepo = new WebhookRepository(db);
   const authPolicy = {
     required: Boolean(options.authPolicy?.required),
@@ -222,6 +225,7 @@ export function createControlPlaneContext(options: {
     runRepo,
     configRepo,
     adminAuthRepo,
+    auditRepo,
     runManager,
     runtimeRegistry,
   });
@@ -246,6 +250,7 @@ export function createControlPlaneContext(options: {
     notificationRuleRepo,
     authTokenRepo,
     adminAuthRepo,
+    auditRepo,
     webhookRepo,
     authPolicy,
     notificationService,

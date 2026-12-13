@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { verifyAssets } from "@pilot/device-gateway";
 import { testProxyConnectivity } from "@pilot/script-runner";
 import type { DeepPartialAppConfig } from "@pilot/storage";
+import { recordAudit } from "../audit.js";
 import {
   type ConfigImportStrategy,
   exportConfigBackup,
@@ -144,6 +145,17 @@ export async function routeSystemRequests(
     const prev = ctx.configRepo.getConfig();
     const saved = ctx.configRepo.saveConfig(patch);
     await ctx.applyConfigUpdate(prev, saved);
+    const changedSections = Object.keys(patch).filter(
+      (k) => (patch as Record<string, unknown>)[k] !== undefined,
+    );
+    recordAudit(ctx, req, {
+      category: "system",
+      action: "config.update",
+      resourceType: "config",
+      resourceId: "app_config",
+      summary: `Updated system settings (${changedSections.join(", ") || "config"})`,
+      detail: { changedSections },
+    });
     sendJson(res, 200, toConfigView(saved));
     return true;
   }
@@ -153,11 +165,21 @@ export async function routeSystemRequests(
       () => ({}) as { keepDays?: number; maxRuns?: number },
     );
     const retention = ctx.configRepo.getConfig().retention;
-    const resData = ctx.runRepo.pruneHistory({
-      keepDays: body.keepDays ?? retention?.keepDays ?? 14,
-      maxRuns: body.maxRuns ?? retention?.maxRuns ?? 300,
+    const keepDays = body.keepDays ?? retention?.keepDays ?? 14;
+    const maxRuns = body.maxRuns ?? retention?.maxRuns ?? 300;
+    const resData = ctx.runRepo.pruneHistory({ keepDays, maxRuns });
+    const summaryCounts = {
+      deletedRuns: resData.deletedRuns,
+      deletedEvents: resData.deletedEvents,
+    };
+    recordAudit(ctx, req, {
+      category: "system",
+      action: "history.prune",
+      resourceType: "run_history",
+      summary: `Pruned ${summaryCounts.deletedRuns} run(s) and ${summaryCounts.deletedEvents} event(s)`,
+      detail: { keepDays, maxRuns, ...summaryCounts },
     });
-    sendJson(res, 200, { ok: true, ...resData });
+    sendJson(res, 200, { ok: true, ...summaryCounts });
     return true;
   }
 
@@ -197,6 +219,13 @@ export async function routeSystemRequests(
 
     if (includeScripts) {
       const zipBuf = await exportConfigBackupZip(ctx);
+      recordAudit(ctx, req, {
+        category: "system",
+        action: "backup.export",
+        resourceType: "backup",
+        summary: "Exported full workspace backup archive (ZIP with scripts)",
+        detail: { format: "zip", includeScripts: true, bytes: zipBuf.byteLength },
+      });
       res.statusCode = 200;
       res.setHeader("Content-Type", "application/zip");
       res.setHeader(
@@ -209,6 +238,13 @@ export async function routeSystemRequests(
     }
 
     const bundle = await exportConfigBackup(ctx);
+    recordAudit(ctx, req, {
+      category: "system",
+      action: "backup.export",
+      resourceType: "backup",
+      summary: "Exported workspace configuration backup (JSON)",
+      detail: { format: "json", includeScripts: false },
+    });
     if (url.searchParams.get("download") === "1") {
       res.setHeader(
         "Content-Disposition",
@@ -235,6 +271,20 @@ export async function routeSystemRequests(
           strategy,
           scriptZips,
         });
+        if (!dryRun) {
+          recordAudit(ctx, req, {
+            category: "system",
+            action: "backup.import",
+            resourceType: "backup",
+            summary: `Restored workspace ZIP backup (${strategy})`,
+            detail: {
+              format: "zip",
+              strategy,
+              appliedAppConfig: report.appliedAppConfig,
+              counts: report.counts,
+            },
+          });
+        }
         sendJson(res, 200, { ok: true, report });
         return true;
       } finally {
@@ -247,10 +297,27 @@ export async function routeSystemRequests(
       dryRun?: boolean;
       strategy?: ConfigImportStrategy;
     }>(req, 32 * 1024 * 1024);
+    const dryRun = Boolean(body.dryRun);
+    const strategy: ConfigImportStrategy =
+      body.strategy === "skip-existing" ? "skip-existing" : "merge";
     const report = await importConfigBackup(ctx, body.bundle, {
-      dryRun: Boolean(body.dryRun),
-      strategy: body.strategy === "skip-existing" ? "skip-existing" : "merge",
+      dryRun,
+      strategy,
     });
+    if (!dryRun) {
+      recordAudit(ctx, req, {
+        category: "system",
+        action: "backup.import",
+        resourceType: "backup",
+        summary: `Restored workspace JSON backup (${strategy})`,
+        detail: {
+          format: "json",
+          strategy,
+          appliedAppConfig: report.appliedAppConfig,
+          counts: report.counts,
+        },
+      });
+    }
     sendJson(res, 200, { ok: true, report });
     return true;
   }

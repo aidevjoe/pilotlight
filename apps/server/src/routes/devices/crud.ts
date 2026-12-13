@@ -1,5 +1,6 @@
 import { ValidationError } from "@pilot/contracts";
 import { OCR_TCP_PORT, SwiptClient, SwiptError, sanitizeSwiptAddress } from "@pilot/device-gateway";
+import { recordAudit } from "../../audit.js";
 import { cleanupDeviceReferences } from "../../cleanup-references.js";
 import {
   assertOptionalBooleanField,
@@ -143,6 +144,17 @@ export const devicesCrudRouter = new Router()
       );
     }
     const result = await androidAdapter.pairDevice(pairAddr, pairingCode);
+    recordAudit(ctx, req, {
+      category: "device",
+      action: "device.pair",
+      outcome: result.ok ? "success" : "failure",
+      resourceType: "device",
+      resourceId: pairAddr,
+      summary: result.ok
+        ? `Paired wireless ADB device at ${pairAddr}`
+        : `Failed to pair wireless ADB device at ${pairAddr}`,
+      detail: { pairAddr, ok: result.ok },
+    });
     sendJson(res, 200, result);
   })
   // 一控多群控同步：将主控机产生的归一化手势并发广播到多台目标设备（自动按各设备分辨率映射）
@@ -303,6 +315,7 @@ export const devicesCrudRouter = new Router()
     const body = await readJsonBody<Record<string, unknown>>(req);
     const deviceId = assertStringField(body.deviceId, "deviceId", 128);
     const transportAddr = assertStringField(body.transportAddr, "transportAddr", 256);
+    const existed = ctx.deviceRepo.getById(deviceId);
     const saved = ctx.deviceRepo.upsert({
       deviceId,
       platform: assertDevicePlatform(body.platform, "android"),
@@ -316,6 +329,22 @@ export const devicesCrudRouter = new Router()
     } else {
       dm.disposePolicy(saved.deviceId);
     }
+    recordAudit(ctx, req, {
+      category: "device",
+      action: existed ? "device.update" : "device.register",
+      resourceType: "device",
+      resourceId: saved.deviceId,
+      resourceName: saved.name,
+      summary: `${existed ? "Updated" : "Registered"} ${saved.platform} device "${saved.name}"`,
+      detail: {
+        platform: saved.platform,
+        transportAddr:
+          saved.platform === "ios"
+            ? sanitizeSwiptAddress(saved.transportAddr)
+            : saved.transportAddr,
+        enabled: saved.enabled,
+      },
+    });
     sendJson(res, 200, { item: saved });
   })
   .get("/api/leases", ({ res, ctx, url }) => {
@@ -454,14 +483,31 @@ export const devicesCrudRouter = new Router()
     } else {
       dm.disposePolicy(saved.deviceId);
     }
+    recordAudit(ctx, req, {
+      category: "device",
+      action: "device.update",
+      resourceType: "device",
+      resourceId: saved.deviceId,
+      resourceName: saved.name,
+      summary: `Updated ${saved.platform} device "${saved.name}"`,
+      detail: {
+        platform: saved.platform,
+        transportAddr:
+          saved.platform === "ios"
+            ? sanitizeSwiptAddress(saved.transportAddr)
+            : saved.transportAddr,
+        enabled: saved.enabled,
+      },
+    });
     sendJson(res, 200, { item: saved });
   })
-  .delete("/api/devices/:id", async ({ res, ctx, params }) => {
+  .delete("/api/devices/:id", async ({ req, res, ctx, params }) => {
     const dm = requireDeviceModule(ctx);
     const deviceId = params.id ?? "";
     if (!deviceId) {
       throw new ValidationError("Invalid device ID");
     }
+    const existing = ctx.deviceRepo.getById(deviceId);
     await ctx.runManager.stopTargetRuns("device", deviceId, "Device removed; active runs aborted");
     ctx.patrolRepo.deleteByTarget(deviceId);
     ctx.scheduleRepo.deleteStatesForTarget(deviceId);
@@ -472,5 +518,16 @@ export const devicesCrudRouter = new Router()
     await dm.gateway.unregister(deviceId);
     dm.invalidateDeviceCache(deviceId);
     dm.clearDeviceConnectionState(deviceId);
+    if (deleted) {
+      recordAudit(ctx, req, {
+        category: "device",
+        action: "device.delete",
+        resourceType: "device",
+        resourceId: deviceId,
+        resourceName: existing?.name ?? deviceId,
+        summary: `Deleted device "${existing?.name ?? deviceId}"`,
+        detail: { platform: existing?.platform },
+      });
+    }
     sendJson(res, 200, { deleted, deviceId, ...refCleanup });
   });

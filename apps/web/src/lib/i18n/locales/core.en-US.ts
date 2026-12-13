@@ -103,6 +103,7 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
   "quickJump.settingsNotifications": "Settings · Notifications",
   "quickJump.settingsRuntime": "Settings · Runtime & Data",
   "quickJump.settingsSecurity": "Settings · Security",
+  "quickJump.settingsAudit": "Settings · Audit Log",
   "quickJump.settingsAbout": "Settings · About",
   "nav.sidebarVersionTitle": "View project info and updates",
   "nav.sidebarUpdateAvailableTitle": "New version v{version} available — click for details",

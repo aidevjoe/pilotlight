@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { recordAudit } from "../audit.js";
 import type { ControlPlaneContext } from "../context.js";
 import { assertStringField, readJsonBody, sendJson } from "../http-utils.js";
 import { Router } from "../router.js";
@@ -161,6 +162,7 @@ export interface RequestAuthCheck {
   hasTokens: boolean;
   needsSetup: boolean;
   username?: string;
+  token?: { tokenId: string; name: string };
   via?: "session" | "token" | "open";
 }
 
@@ -286,7 +288,8 @@ export function checkRequestAuth(
 
   const authHeader = String(req.headers.authorization ?? "");
   const bearer = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
-  if (bearer && ctx.authTokenRepo.verify(bearer)) {
+  const verifiedToken = bearer ? ctx.authTokenRepo.verify(bearer) : undefined;
+  if (verifiedToken) {
     return {
       ok: true,
       authRequired: true,
@@ -294,6 +297,7 @@ export function checkRequestAuth(
       hasAdmin,
       hasTokens,
       needsSetup: false,
+      token: { tokenId: verifiedToken.tokenId, name: verifiedToken.name },
       via: "token",
     };
   }
@@ -338,15 +342,34 @@ const publicAuthRouter = new Router()
         ip: resolveClientIp(req),
         userAgent: String(req.headers["user-agent"] ?? ""),
       });
+      recordAudit(ctx, req, {
+        category: "auth",
+        action: "auth.setup",
+        resourceType: "admin",
+        resourceId: admin.username,
+        resourceName: admin.username,
+        summary: `Initialized admin account "${admin.username}"`,
+        actor: { actorType: "admin", actorId: admin.username, actorLabel: admin.username },
+      });
       res.setHeader(
         "Set-Cookie",
         buildSessionCookieHeader(session.sessionId, SESSION_MAX_AGE_SEC, isSecureRequest(req)),
       );
       sendJson(res, 200, { ok: true, username: admin.username });
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      recordAudit(ctx, req, {
+        category: "auth",
+        action: "auth.setup",
+        outcome: "failure",
+        resourceType: "admin",
+        resourceName: username || undefined,
+        summary: `Admin initialization failed: ${msg}`,
+        actor: { actorType: "anonymous", actorLabel: username || "anonymous" },
+      });
       sendJson(res, 400, {
         error: "VALIDATION_ERROR",
-        message: err instanceof Error ? err.message : String(err),
+        message: msg,
       });
     }
   })
@@ -358,6 +381,15 @@ const publicAuthRouter = new Router()
     const ip = resolveClientIp(req);
     const limit = checkLoginRateLimit(ip);
     if (!limit.allowed) {
+      recordAudit(ctx, req, {
+        category: "auth",
+        action: "auth.login",
+        outcome: "denied",
+        resourceType: "session",
+        summary: `Login blocked by rate limit (retry in ${formatRetryWait(limit.retryAfterSec)})`,
+        detail: { reason: "rate_limited", retryAfterSec: limit.retryAfterSec },
+        actor: { actorType: "anonymous", actorLabel: ip },
+      });
       sendJson(res, 429, {
         error: "TOO_MANY_REQUESTS",
         remainingAttempts: 0,
@@ -372,7 +404,25 @@ const publicAuthRouter = new Router()
     const password = typeof body.password === "string" ? body.password : "";
     if (!(await ctx.adminAuthRepo.verifyPasswordAsync(username, password))) {
       const fail = recordLoginFailure(ip);
-      if (fail.remaining <= 0) {
+      const isLocked = fail.remaining <= 0;
+      const displayUser = username || "unknown";
+      recordAudit(ctx, req, {
+        category: "auth",
+        action: "auth.login",
+        outcome: isLocked ? "denied" : "failure",
+        resourceType: "session",
+        resourceName: username || undefined,
+        summary: isLocked
+          ? `Login failed and locked out for "${displayUser}"`
+          : `Login failed for "${displayUser}" (${fail.remaining} attempt(s) remaining)`,
+        detail: {
+          reason: isLocked ? "rate_limited" : "invalid_credentials",
+          failures: fail.failures,
+          remainingAttempts: fail.remaining,
+        },
+        actor: { actorType: "anonymous", actorLabel: username || "anonymous" },
+      });
+      if (isLocked) {
         sendJson(res, 429, {
           error: "TOO_MANY_REQUESTS",
           remainingAttempts: 0,
@@ -399,6 +449,15 @@ const publicAuthRouter = new Router()
       ip,
       userAgent: String(req.headers["user-agent"] ?? ""),
     });
+    recordAudit(ctx, req, {
+      category: "auth",
+      action: "auth.login",
+      resourceType: "session",
+      resourceId: username,
+      resourceName: username,
+      summary: `Admin "${username}" signed in`,
+      actor: { actorType: "admin", actorId: username, actorLabel: username },
+    });
     res.setHeader(
       "Set-Cookie",
       buildSessionCookieHeader(session.sessionId, SESSION_MAX_AGE_SEC, isSecureRequest(req)),
@@ -407,8 +466,20 @@ const publicAuthRouter = new Router()
   })
   .post("/api/auth/logout", ({ req, res, ctx }) => {
     const cookie = parseSessionCookie(req);
+    const verified = cookie ? ctx.adminAuthRepo.verifySession(cookie) : undefined;
     if (cookie) {
       ctx.adminAuthRepo.deleteSession(cookie);
+    }
+    if (verified) {
+      recordAudit(ctx, req, {
+        category: "auth",
+        action: "auth.logout",
+        resourceType: "session",
+        resourceId: verified.username,
+        resourceName: verified.username,
+        summary: `Admin "${verified.username}" signed out`,
+        actor: { actorType: "admin", actorId: verified.username, actorLabel: verified.username },
+      });
     }
     res.setHeader("Set-Cookie", buildSessionCookieHeader("", 0, isSecureRequest(req)));
     sendJson(res, 200, { ok: true });
@@ -425,6 +496,16 @@ const protectedAuthRouter = new Router()
     const currentPassword = typeof body.currentPassword === "string" ? body.currentPassword : "";
     const newPassword = typeof body.newPassword === "string" ? body.newPassword : "";
     if (!(await ctx.adminAuthRepo.verifyPasswordAsync(admin.username, currentPassword))) {
+      recordAudit(ctx, req, {
+        category: "auth",
+        action: "auth.password.change",
+        outcome: "failure",
+        resourceType: "admin",
+        resourceId: admin.username,
+        resourceName: admin.username,
+        summary: `Password change failed for "${admin.username}" (wrong current password)`,
+        detail: { reason: "invalid_current_password" },
+      });
       sendJson(res, 400, {
         error: "INVALID_CREDENTIALS",
         message: "Current password is incorrect",
@@ -437,6 +518,14 @@ const protectedAuthRouter = new Router()
       const session = ctx.adminAuthRepo.createSession(admin.username, {
         ip: resolveClientIp(req),
         userAgent: String(req.headers["user-agent"] ?? ""),
+      });
+      recordAudit(ctx, req, {
+        category: "auth",
+        action: "auth.password.change",
+        resourceType: "admin",
+        resourceId: admin.username,
+        resourceName: admin.username,
+        summary: `Changed password for "${admin.username}" (all previous sessions revoked)`,
       });
       res.setHeader(
         "Set-Cookie",
@@ -460,11 +549,32 @@ const protectedAuthRouter = new Router()
     const body = await readJsonBody<Record<string, unknown>>(req);
     const name = assertStringField(body.name, "name", 128);
     const created = ctx.authTokenRepo.createToken({ name });
+    recordAudit(ctx, req, {
+      category: "auth",
+      action: "auth.token.create",
+      resourceType: "api_token",
+      resourceId: created.record.tokenId,
+      resourceName: created.record.name,
+      summary: `Created API token "${created.record.name}"`,
+      detail: { tokenId: created.record.tokenId, tokenName: created.record.name },
+    });
     sendJson(res, 200, created);
   })
-  .delete("/api/auth/tokens/:id*", ({ res, ctx, params }) => {
+  .delete("/api/auth/tokens/:id*", ({ req, res, ctx, params }) => {
     const tokenId = params.id ?? "";
+    const existing = ctx.authTokenRepo.list().find((t) => t.tokenId === tokenId);
     const deleted = ctx.authTokenRepo.delete(tokenId);
+    if (deleted) {
+      recordAudit(ctx, req, {
+        category: "auth",
+        action: "auth.token.delete",
+        resourceType: "api_token",
+        resourceId: tokenId,
+        resourceName: existing?.name,
+        summary: `Revoked API token "${existing?.name ?? tokenId}"`,
+        detail: { tokenId, ...(existing?.name ? { tokenName: existing.name } : {}) },
+      });
+    }
     sendJson(res, 200, { deleted, tokenId });
   });
 
