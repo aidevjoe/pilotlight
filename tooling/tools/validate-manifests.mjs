@@ -111,6 +111,37 @@ for (const dir of dirs) {
   if (m.triggerMode !== undefined && !VALID_MODES.has(m.triggerMode)) {
     fail(manifestPath, `triggerMode "${m.triggerMode}" 无效，应为 manual|queue|cooldown|hybrid`);
   }
+  if (
+    m.accountEnv !== undefined &&
+    (typeof m.accountEnv !== "string" || !/^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/.test(m.accountEnv.trim()))
+  ) {
+    fail(manifestPath, `accountEnv "${String(m.accountEnv)}" 不是合法环境变量名`);
+  }
+  if (m.allowedEnv !== undefined) {
+    if (
+      !Array.isArray(m.allowedEnv) ||
+      m.allowedEnv.some(
+        (n) => typeof n !== "string" || !/^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/.test(n.trim()),
+      )
+    ) {
+      fail(manifestPath, "allowedEnv 必须是合法环境变量名数组");
+    }
+  }
+  const needsEnvAllowlist =
+    Array.isArray(m.permissions) &&
+    (m.permissions.includes("env.read") || m.permissions.includes("env.status"));
+  const hasAnyAllowedEnv =
+    (typeof m.accountEnv === "string" && m.accountEnv.trim().length > 0) ||
+    (Array.isArray(m.allowedEnv) && m.allowedEnv.length > 0) ||
+    (Array.isArray(m.entries) &&
+      m.entries.some(
+        (e) =>
+          (typeof e?.accountEnv === "string" && e.accountEnv.trim().length > 0) ||
+          (Array.isArray(e?.allowedEnv) && e.allowedEnv.length > 0),
+      ));
+  if (needsEnvAllowlist && !hasAnyAllowedEnv) {
+    fail(manifestPath, "申请 env.read / env.status 权限时必须声明 accountEnv 或 allowedEnv 白名单");
+  }
 
   if (m.entries !== undefined) {
     if (!Array.isArray(m.entries) || m.entries.length === 0) {
@@ -133,6 +164,23 @@ for (const dir of dirs) {
         }
         if (item.triggerMode !== undefined && !VALID_MODES.has(item.triggerMode)) {
           fail(manifestPath, `entries[${idx}] triggerMode "${item.triggerMode}" 无效`);
+        }
+        if (
+          item.accountEnv !== undefined &&
+          (typeof item.accountEnv !== "string" ||
+            !/^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/.test(item.accountEnv.trim()))
+        ) {
+          fail(manifestPath, `entries[${idx}] accountEnv "${String(item.accountEnv)}" 不是合法环境变量名`);
+        }
+        if (item.allowedEnv !== undefined) {
+          if (
+            !Array.isArray(item.allowedEnv) ||
+            item.allowedEnv.some(
+              (n) => typeof n !== "string" || !/^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/.test(n.trim()),
+            )
+          ) {
+            fail(manifestPath, `entries[${idx}] allowedEnv 必须是合法环境变量名数组`);
+          }
         }
         if (item.platforms !== undefined) {
           if (!Array.isArray(item.platforms) || item.platforms.some((p) => !VALID_PLATFORMS.has(p))) {

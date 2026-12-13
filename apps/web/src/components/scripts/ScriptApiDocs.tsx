@@ -627,9 +627,9 @@ ctx.log.info("电池状态", { exitCode: res.exitCode, out: res.stdout });`,
     category: "runtime",
     title: "ctx.sleep / ctx.sleepRandom / ctx.signal / ctx.run — 节奏控制与运行元信息",
     signature:
-      "ctx.sleep(ms: number) => Promise<void>\nctx.sleepRandom(minMs: number, maxMs: number) => Promise<void>\nctx.signal: AbortSignal\nctx.run: { readonly runId: string; readonly entryId?: string; readonly dryRun: boolean; readonly targetKind?: 'device' | 'headless'; readonly targetId?: string; readonly startedAt: number }",
+      "ctx.sleep(ms: number) => Promise<void>\nctx.sleepRandom(minMs: number, maxMs: number) => Promise<void>\nctx.signal: AbortSignal\nctx.run: { readonly runId: string; readonly entryId?: string; readonly dryRun: boolean; readonly targetKind?: 'device' | 'headless'; readonly targetId?: string; readonly startedAt: number; readonly account?: ScriptRunAccountInfo }",
     summary:
-      "沙箱中请务必用 ctx.sleep 或 ctx.sleepRandom（随机区间抖动，模拟自然人工节奏）替代原生 setTimeout，并在循环中检查 ctx.signal.aborted。ctx.run 提供本次运行的只读元信息（含 runId、entryId、dryRun、targetKind、targetId、startedAt）。",
+      "沙箱中请务必用 ctx.sleep 或 ctx.sleepRandom（随机区间抖动，模拟自然人工节奏）替代原生 setTimeout，并在循环中检查 ctx.signal.aborted。ctx.run 提供本次运行的只读元信息（含 runId、entryId、dryRun、targetKind、targetId、startedAt 及多账号模式下的 account）。",
     params: [
       { name: "ms", type: "number", required: "必填 (sleep)", desc: "固定等待毫秒数（>0）。" },
       {
@@ -645,7 +645,11 @@ ctx.log.info("电池状态", { exitCode: res.exitCode, out: res.stdout });`,
         type: "Promise<void>",
         desc: "正常唤醒 resolve；中止时抛出 ABORTED。",
       },
-      { field: "ctx.run", type: "ScriptRunInfo", desc: "只读运行元信息对象。" },
+      {
+        field: "ctx.run",
+        type: "ScriptRunInfo",
+        desc: "只读运行元信息对象（多账号扇出模式下包含 account: { envId, envName, remark?, tags? }）。",
+      },
     ],
     example: `ctx.log.info("任务启动", { runId: ctx.run.runId, dryRun: ctx.run.dryRun });
 for (let i = 0; i < 5; i++) {
@@ -771,49 +775,59 @@ const allDone = await ctx.store.list("done:");`,
   {
     id: "runtime.env",
     category: "runtime",
-    title: "ctx.env.{get, list, markStatus} — 结构化环境变量与多账号凭据中心",
+    title: "ctx.env.{get, list, markCurrent, markStatus} — 环境变量与自动多账号凭据中心",
     signature:
-      "ctx.env.get(name: string) => Promise<string | undefined>\nctx.env.list(name: string) => Promise<ScriptEnvEntry[]>\nctx.env.markStatus(id: string, status: 'active' | 'expired' | 'invalid', message?: string) => Promise<void>",
-    permission: "env.read（markStatus 需 env.status）",
+      "ctx.env.get(name: string) => Promise<string | undefined>\nctx.env.list(name: string) => Promise<ScriptEnvEntry[]>\nctx.env.markCurrent(status: 'active' | 'expired' | 'invalid', message?: string) => Promise<void>\nctx.env.markStatus(id: string, status: 'active' | 'expired' | 'invalid', message?: string) => Promise<void>",
+    permission:
+      "env.read（需在 manifest 声明 accountEnv 或 allowedEnv 白名单；状态回写需 env.status）",
     summary:
-      "从「环境变量与凭据中心」读取同名多条已启用凭据（原生多账号数组，无需手动按换行或 & 拆分）。凡通过 ctx.env 读出的敏感值（长度 ≥ 4）均会在本轮运行的决策日志与控制台输出中自动脱敏为 ***。接口返回 401/失效时可调用 markStatus 回写状态并在面板标红告警。",
+      "遵循最小权限原则：脚本只能读取 manifest.json 中通过 accountEnv 或 allowedEnv 显式声明的变量名，越权访问其他环境变量会被网关直接拒绝。若声明了 manifest.accountEnv，平台会在手动运行、定时调度、Webhook、MCP 等所有入口自动按多账号并发隔离执行（每账号独立 ctx.store 与日志），脚本按单账号写法调用 ctx.env.get() 与 ctx.env.markCurrent() 即可，无需手写 for 循环；读出值（长度 ≥ 4）均会自动脱敏为 ***。",
     params: [
       {
         name: "name",
         type: "string",
         required: "必填 (get/list)",
-        desc: "环境变量名（同名可配置多条账号凭据，按排序顺序返回）。",
+        desc: "环境变量名，必须在 manifest.accountEnv 或 manifest.allowedEnv 白名单中声明。",
+      },
+      {
+        name: "status / message",
+        type: "ScriptEnvStatus / string?",
+        required: "必填 (markCurrent)",
+        desc: "当前账号的目标状态（active/expired/invalid）及可选原因说明；无需手传 envId。",
       },
       {
         name: "id / status / message",
         type: "string / ScriptEnvStatus / string?",
         required: "必填 (markStatus)",
-        desc: "凭据条目的 id、目标状态（active/expired/invalid）以及可选原因说明。",
+        desc: "非 accountEnv 场景下按凭据条目 id 回写状态。",
       },
     ],
     returns: [
       {
         field: "get()",
         type: "string | undefined",
-        desc: "返回同名第一条已启用变量的值；不存在则返回 undefined。",
+        desc: "返回同名第一条已启用变量的值（多账号模式下自动返回当前账号）；不存在则返回 undefined。",
       },
       {
         field: "list()",
         type: "ScriptEnvEntry[]",
-        desc: "返回同名全部已启用条目数组，每项含 id、name、value、remark?、status。",
+        desc: "返回同名全部已启用条目数组（多账号模式下仅含当前账号），每项含 id、name、value、remark?、status。",
       },
     ],
-    example: `const accounts = await ctx.env.list("MY_APP_COOKIE");
-for (const acc of accounts) {
-  const res = await ctx.http.fetch("https://api.example.com/checkin", {
-    headers: { Cookie: acc.value },
-  });
-  if (res.status === 401) {
-    await ctx.env.markStatus(acc.id, "expired", "401 Cookie 已过期");
-    continue;
-  }
-  await ctx.env.markStatus(acc.id, "active");
-}`,
+    example: `// manifest.json 声明 "accountEnv": "MY_APP_COOKIE"（自动计入 allowedEnv）
+// 脚本只需按单账号编写，多账号并发、隔离与重试由平台自动接管
+const cookie = await ctx.env.get("MY_APP_COOKIE");
+if (!cookie) return { status: "blocked", summary: "未配置 MY_APP_COOKIE" };
+
+const res = await ctx.http.fetch("https://api.example.com/checkin", {
+  headers: { Cookie: cookie },
+});
+if (res.status === 401) {
+  await ctx.env.markCurrent("expired", "401 Cookie 已过期");
+  return { status: "blocked", summary: "Cookie 已过期" };
+}
+await ctx.env.markCurrent("active");
+return { status: "done", summary: \`账号 \${ctx.run.account?.remark ?? "默认"} 签到成功\` };`,
   },
   {
     id: "runtime.logNotify",

@@ -165,6 +165,7 @@ describe("@pilot/server env & OpenAPI endpoints", () => {
           entry: "index.ts",
           platforms: ["headless"],
           permissions: ["env.read", "env.status"],
+          allowedEnv: ["API_TOKEN"],
         }),
       },
       {

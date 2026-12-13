@@ -410,6 +410,8 @@ export class ExecutionQueueManager {
     steps?: LiveStepProgress[];
     scriptId?: string;
     entryId?: string;
+    batchId?: string;
+    account?: import("@pilot/storage").RunAccountMeta;
     busyPolicy: BusyPolicy;
     launch: (startedAt: number) => ActiveRunHandle;
   }): ActiveRunSummary {
@@ -472,6 +474,8 @@ export class ExecutionQueueManager {
         startedAt: queuedAt,
         scriptId: input.scriptId,
         entryId: input.entryId,
+        batchId: input.batchId,
+        account: input.account,
       });
       this.opts.eventBus.emit("run:updated", {
         runId: input.runId,
@@ -496,6 +500,8 @@ export class ExecutionQueueManager {
         steps: input.steps,
         scriptId: input.scriptId,
         entryId: input.entryId,
+        batchId: input.batchId,
+        account: input.account,
       };
     }
 
@@ -510,6 +516,8 @@ export class ExecutionQueueManager {
       startedAt,
       scriptId: input.scriptId,
       entryId: input.entryId,
+      batchId: input.batchId,
+      account: input.account,
     });
     this.opts.eventBus.emit("run:updated", {
       runId: input.runId,
@@ -532,6 +540,8 @@ export class ExecutionQueueManager {
       steps: handle.steps,
       scriptId: handle.scriptId,
       entryId: handle.entryId,
+      batchId: handle.batchId,
+      account: handle.account,
     };
   }
 

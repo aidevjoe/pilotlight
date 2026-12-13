@@ -314,6 +314,69 @@ function validateTaskKinds(raw: unknown, field: string): ScriptTaskKindOption[] 
   return kinds;
 }
 
+const VALID_ACCOUNT_ENV_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/;
+
+function validateAccountEnv(value: unknown, field: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") {
+    throw new ManifestValidationError(`${field} must be a string`, field);
+  }
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  if (!VALID_ACCOUNT_ENV_RE.test(trimmed)) {
+    throw new ManifestValidationError(
+      `${field} must be a valid env variable name (e.g. MY_COOKIE)`,
+      field,
+    );
+  }
+  return trimmed;
+}
+
+function validateAllowedEnv(value: unknown, field: string): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) {
+    throw new ManifestValidationError(`${field} must be an array of env variable names`, field);
+  }
+  const deduped: string[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== "string" || !VALID_ACCOUNT_ENV_RE.test(item.trim())) {
+      throw new ManifestValidationError(
+        `${field} contains invalid env variable name: ${String(item)}`,
+        field,
+      );
+    }
+    const clean = item.trim();
+    if (!seen.has(clean)) {
+      seen.add(clean);
+      deduped.push(clean);
+    }
+  }
+  if (deduped.length > 50) {
+    throw new ManifestValidationError(`${field} supports at most 50 env variable names`, field);
+  }
+  return deduped.length > 0 ? deduped : undefined;
+}
+
+export function resolveEffectiveAllowedEnv(
+  manifest: Pick<ScriptManifest, "accountEnv" | "allowedEnv" | "entries">,
+  entry?: Pick<ScriptEntryDescriptor, "accountEnv" | "allowedEnv">,
+): string[] {
+  const set = new Set<string>();
+  if (manifest.accountEnv) set.add(manifest.accountEnv);
+  for (const name of manifest.allowedEnv ?? []) set.add(name);
+  if (entry) {
+    if (entry.accountEnv) set.add(entry.accountEnv);
+    for (const name of entry.allowedEnv ?? []) set.add(name);
+  } else {
+    for (const item of manifest.entries ?? []) {
+      if (item.accountEnv) set.add(item.accountEnv);
+      for (const name of item.allowedEnv ?? []) set.add(name);
+    }
+  }
+  return Array.from(set);
+}
+
 function validateEntries(raw: unknown): ScriptEntryDescriptor[] | undefined {
   if (raw === undefined) {
     return undefined;
@@ -374,6 +437,8 @@ function validateEntries(raw: unknown): ScriptEntryDescriptor[] | undefined {
       defaultEnabled: item.defaultEnabled,
       defaultInQueue: item.defaultInQueue,
       params: validateParamsSchema(item.params),
+      accountEnv: validateAccountEnv(item.accountEnv, "entries[].accountEnv"),
+      allowedEnv: validateAllowedEnv(item.allowedEnv, "entries[].allowedEnv"),
     });
   }
   return entries;
@@ -388,6 +453,8 @@ export function resolveScriptEntry(
   paramsSchema?: ScriptParamsSchema;
   platforms?: ScriptPlatform[];
   taskKinds?: ScriptTaskKindOption[];
+  accountEnv?: string;
+  allowedEnv: string[];
 } {
   if (!entryId) {
     return {
@@ -396,6 +463,8 @@ export function resolveScriptEntry(
       paramsSchema: manifest.params,
       platforms: manifest.platforms,
       taskKinds: manifest.taskKinds,
+      accountEnv: manifest.accountEnv,
+      allowedEnv: resolveEffectiveAllowedEnv(manifest),
     };
   }
   const entry = manifest.entries?.find((e) => e.id === entryId);
@@ -411,6 +480,8 @@ export function resolveScriptEntry(
     paramsSchema: entry.params ?? manifest.params,
     platforms: entry.platforms ?? manifest.platforms,
     taskKinds: entry.taskKinds ?? manifest.taskKinds,
+    accountEnv: entry.accountEnv ?? manifest.accountEnv,
+    allowedEnv: resolveEffectiveAllowedEnv(manifest, entry),
   };
 }
 
@@ -462,12 +533,16 @@ export function parseManifest(raw: unknown): ScriptManifest {
     timeoutMs = raw.timeoutMs;
   }
 
-  return {
+  const permissions = [...seen];
+  const entries = validateEntries(raw.entries);
+  const accountEnv = validateAccountEnv(raw.accountEnv, "manifest.accountEnv");
+  const allowedEnv = validateAllowedEnv(raw.allowedEnv, "manifest.allowedEnv");
+  const manifestObj: ScriptManifest = {
     id,
     name,
     version,
     entry,
-    permissions: [...seen],
+    permissions,
     params: validateParamsSchema(raw.params),
     author: assertOptionalString(raw, "author", 128),
     authorUrl: assertOptionalHttpUrl(raw, "authorUrl"),
@@ -480,8 +555,20 @@ export function parseManifest(raw: unknown): ScriptManifest {
     triggerMode: validateTriggerMode(raw.triggerMode, "manifest.triggerMode"),
     platforms: validatePlatforms(raw.platforms, "manifest.platforms"),
     taskKinds: validateTaskKinds(raw.taskKinds, "manifest.taskKinds"),
-    entries: validateEntries(raw.entries),
+    entries,
+    accountEnv,
+    allowedEnv,
   };
+  if (
+    (permissions.includes("env.read") || permissions.includes("env.status")) &&
+    resolveEffectiveAllowedEnv(manifestObj).length === 0
+  ) {
+    throw new ManifestValidationError(
+      "Scripts requesting 'env.read' or 'env.status' must declare 'accountEnv' or 'allowedEnv' (least-privilege env allowlist)",
+      "allowedEnv",
+    );
+  }
+  return manifestObj;
 }
 
 function checkParamType(value: unknown, schema: ScriptParamPropertySchema, key: string): void {

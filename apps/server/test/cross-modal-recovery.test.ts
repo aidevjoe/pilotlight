@@ -75,6 +75,7 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
       entry: "index.ts",
       platforms: ["headless" as const],
       permissions: ["env.read" as const, "env.status" as const],
+      allowedEnv: ["DEMO_COOKIE"],
     };
     const hlInstalled = await scriptInstaller.installZip(
       createZipBuffer([

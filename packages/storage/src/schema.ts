@@ -132,13 +132,16 @@ const V1_SCHEMA_SQL = `
     finished_at INTEGER,
     summary_json TEXT NOT NULL,
     script_id TEXT,
-    entry_id TEXT
+    entry_id TEXT,
+    batch_id TEXT,
+    account_json TEXT
   );
   CREATE INDEX IF NOT EXISTS idx_runs_started_at ON runs (started_at DESC);
   CREATE INDEX IF NOT EXISTS idx_runs_status_started ON runs (status, started_at DESC);
   CREATE INDEX IF NOT EXISTS idx_runs_target_started ON runs (target_id, started_at DESC);
   CREATE INDEX IF NOT EXISTS idx_runs_kind_started ON runs (target_kind, started_at DESC);
   CREATE INDEX IF NOT EXISTS idx_runs_script_started ON runs (script_id, started_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_runs_batch_started ON runs (batch_id, started_at DESC);
 
   CREATE TABLE IF NOT EXISTS run_events (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -299,6 +302,23 @@ export const SCHEMA_MIGRATIONS: readonly SchemaMigration[] = [
     description: "Unified target-first relational schema for device and headless execution",
     up: (db) => {
       db.exec(V1_SCHEMA_SQL);
+    },
+  },
+  {
+    version: 2,
+    description: "Add batch_id and account_json columns on runs for multi-account fan-out",
+    up: (db) => {
+      const cols = db.prepare("PRAGMA table_info(runs)").all() as Array<{ name: string }>;
+      const names = new Set(cols.map((c) => c.name));
+      if (!names.has("batch_id")) {
+        db.exec("ALTER TABLE runs ADD COLUMN batch_id TEXT;");
+      }
+      if (!names.has("account_json")) {
+        db.exec("ALTER TABLE runs ADD COLUMN account_json TEXT;");
+      }
+      db.exec(
+        "CREATE INDEX IF NOT EXISTS idx_runs_batch_started ON runs (batch_id, started_at DESC);",
+      );
     },
   },
 ];

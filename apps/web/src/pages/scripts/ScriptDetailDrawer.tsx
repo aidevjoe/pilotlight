@@ -206,6 +206,25 @@ export function ScriptDetailDrawer({
                           {meta.desc}
                         </div>
                       )}
+                      {(p === "env.read" || p === "env.status") &&
+                        detailScript.allowedEnv &&
+                        detailScript.allowedEnv.length > 0 && (
+                          <div
+                            className="pl-row"
+                            style={{ gap: 4, flexWrap: "wrap", marginTop: 4 }}
+                          >
+                            {detailScript.allowedEnv.map((envName) => {
+                              const isAccountEnv = detailScript.accountEnv === envName;
+                              return (
+                                <Badge key={envName} tone={isAccountEnv ? "amber" : "info"}>
+                                  {isAccountEnv
+                                    ? `${envName} · ${t("scripts.detail.accountEnvTag")}`
+                                    : envName}
+                                </Badge>
+                              );
+                            })}
+                          </div>
+                        )}
                     </div>
                   );
                 })}

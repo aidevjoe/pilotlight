@@ -147,6 +147,16 @@ export const scriptsZhCN = {
   "scripts.editor.permDeviceOnlyGroupTitle": "仅设备可用权限 ({count})",
   "scripts.editor.permDeviceOnlyGroupSubtitle":
     "当前脚本仅面向 Headless 运行，无需勾选设备专属权限",
+  "scripts.editor.envAllowlistTitle": "环境变量最小权限白名单",
+  "scripts.editor.envAllowlistHint":
+    "勾选 env.read / env.status 后必须至少声明一个允许读取的变量名，防止脚本越权读取其他凭据。",
+  "scripts.editor.fieldAccountEnv": "自动多账号变量名（accountEnv，可选）",
+  "scripts.editor.fieldAccountEnvPlaceholder":
+    "例如 MY_APP_COOKIE（填写后自动按多账号并发隔离执行）",
+  "scripts.editor.fieldAllowedEnv": "额外允许读取的变量名（allowedEnv，逗号分隔）",
+  "scripts.editor.fieldAllowedEnvPlaceholder":
+    "例如 MONITOR_URL, API_TOKEN（accountEnv 会自动计入白名单）",
+  "scripts.detail.accountEnvTag": "多账号",
 
   // ScriptEditorModal — Params tab & Footer & Discard dialog
   "scripts.editor.paramsAria": "运行参数 Schema 编辑器",
@@ -392,6 +402,7 @@ export const scriptsZhCN = {
   "scripts.toast.noAvailableDevice": "无可用设备",
   "scripts.toast.queuedOne": "已加入队列「{name}」",
   "scripts.toast.startedOne": "已启动「{name}」",
+  "scripts.toast.startedAccountBatch": "已启动多账号批次「{name}」（共 {count} 个账号）",
   "scripts.toast.startedMulti": "已在 {count} 台设备启动「{name}」",
   "scripts.toast.queuedMulti": "已在 {count} 台设备加入队列「{name}」",
   "scripts.toast.mixedMulti": "「{name}」：{started} 台已启动，{queued} 台已加入队列",

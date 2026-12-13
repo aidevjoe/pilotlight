@@ -74,9 +74,18 @@ export async function routeRunRequests(
   if (method === "GET" && pathname === "/api/runs") {
     const targetKind = parseOptionalTargetKind(url.searchParams.get("targetKind"));
     const targetId = url.searchParams.get("targetId")?.trim() || undefined;
+    const batchId = url.searchParams.get("batchId")?.trim() || undefined;
     const limitRaw = Number(url.searchParams.get("limit") ?? 50);
     const limit = Number.isFinite(limitRaw) ? limitRaw : 50;
-    sendJson(res, 200, { items: ctx.runRepo.listRuns({ targetKind, targetId, limit }) });
+    sendJson(res, 200, { items: ctx.runRepo.listRuns({ targetKind, targetId, batchId, limit }) });
+    return true;
+  }
+
+  const batchRetryMatch = /^\/api\/runs\/batches\/([^/]+)\/retry-failed$/.exec(pathname);
+  if (method === "POST" && batchRetryMatch?.[1]) {
+    const batchId = safeDecodeURIComponent(batchRetryMatch[1]).trim();
+    const result = await ctx.runManager.retryFailedFanOutBatch(batchId);
+    sendJson(res, 202, result);
     return true;
   }
 
@@ -252,6 +261,8 @@ export async function routeRunRequests(
     const permissions = assertOptionalStringArray(body.permissions, "permissions", 32) as
       | ScriptPermission[]
       | undefined;
+    const accountEnv = assertOptionalStringField(body.accountEnv, "accountEnv", 128)?.trim();
+    const allowedEnv = assertOptionalStringArray(body.allowedEnv, "allowedEnv", 64);
     const timeoutRaw = Number(body.timeoutMs ?? 20_000);
     const timeoutMs = Number.isFinite(timeoutRaw) ? timeoutRaw : 20_000;
     const dryRun = assertOptionalBooleanField(body.dryRun, "dryRun");
@@ -264,6 +275,8 @@ export async function routeRunRequests(
       language,
       scriptId,
       permissions,
+      accountEnv,
+      allowedEnv,
       timeoutMs,
       dryRun,
       params,

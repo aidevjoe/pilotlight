@@ -81,6 +81,10 @@ export interface ScriptEditorModalProps {
   onPlatformsChange: (next: ScriptPlatformItem[]) => void;
   permissions: string[];
   onPermissionsChange: (next: string[]) => void;
+  accountEnv: string;
+  onAccountEnvChange: (v: string) => void;
+  allowedEnvText: string;
+  onAllowedEnvTextChange: (v: string) => void;
   permissionOptions: ReadonlyArray<PermissionOptionItem>;
   paramsJson: string;
   onParamsJsonChange: (v: string) => void;
@@ -138,6 +142,10 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
     onPlatformsChange,
     permissions,
     onPermissionsChange,
+    accountEnv,
+    onAccountEnvChange,
+    allowedEnvText,
+    onAllowedEnvTextChange,
     permissionOptions,
     paramsJson,
     onParamsJsonChange,
@@ -436,11 +444,21 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
       const parsedParams = extractDefaultParamsFromSchema(paramsJson);
       setEvalRunning(true);
       setConsoleOpen(true);
+      const parsedAllowedEnv = Array.from(
+        new Set(
+          allowedEnvText
+            .split(/[\s,，;；]+/)
+            .map((v) => v.trim())
+            .filter(Boolean),
+        ),
+      );
       const evalPayload = {
         code: snippet,
         language: (activeFileLang === "js" ? "js" : "ts") as "ts" | "js",
         scriptId: editingExisting && scriptId ? scriptId : undefined,
         permissions,
+        ...(accountEnv.trim() ? { accountEnv: accountEnv.trim() } : {}),
+        ...(parsedAllowedEnv.length > 0 ? { allowedEnv: parsedAllowedEnv } : {}),
         timeoutMs: Number(timeoutMs) > 0 ? Math.min(Number(timeoutMs), 60_000) : 30_000,
         dryRun: evalDryRun,
         params: parsedParams,
@@ -480,7 +498,9 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
       }
     },
     [
+      accountEnv,
       activeFileLang,
+      allowedEnvText,
       canRunSnippet,
       debugDevice,
       editingExisting,
@@ -881,6 +901,10 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
               onPlatformsChange={onPlatformsChange}
               permissions={permissions}
               onPermissionsChange={onPermissionsChange}
+              accountEnv={accountEnv}
+              onAccountEnvChange={onAccountEnvChange}
+              allowedEnvText={allowedEnvText}
+              onAllowedEnvTextChange={onAllowedEnvTextChange}
               permissionOptions={permissionOptions}
             />
           )}

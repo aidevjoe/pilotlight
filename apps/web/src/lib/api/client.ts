@@ -130,6 +130,7 @@ export interface ScriptEntryItem {
   taskKinds?: ScriptTaskKindItem[];
   params?: ScriptParamsSchema;
   savedParams?: Record<string, unknown>;
+  accountEnv?: string;
   enabled: boolean;
 }
 
@@ -138,6 +139,8 @@ export interface ScriptListItem extends ScriptRecord {
   authorUrl?: string;
   repository?: string;
   description?: string;
+  accountEnv?: string;
+  allowedEnv?: string[];
   targetApp?: ScriptTargetAppItem;
   tags?: string[];
   triggerMode?: ScriptTriggerModeItem;
@@ -645,6 +648,15 @@ export const api = {
     request<{ deleted: boolean }>(`/api/schedules/${encodeURIComponent(scheduleId)}`, {
       method: "DELETE",
     }),
+  retryFailedFanOutBatch: (batchId: string) =>
+    request<{
+      batchId: string;
+      envName: string;
+      totalAccounts: number;
+      items: Array<{ runId: string }>;
+    }>(`/api/runs/batches/${encodeURIComponent(batchId)}/retry-failed`, {
+      method: "POST",
+    }),
   batchSchedules: (ids: string[], action: "enable" | "disable" | "delete") =>
     request<{ action: string; updated?: number; deleted?: number }>("/api/schedules/batch", {
       method: "POST",
@@ -725,6 +737,8 @@ export const api = {
     triggerMode?: ScriptTriggerModeItem;
     platforms?: ScriptPlatformItem[];
     taskKinds?: ScriptTaskKindItem[];
+    accountEnv?: string;
+    allowedEnv?: string[];
     params?: ScriptParamsSchema;
     enabled?: boolean;
   }) =>
@@ -1159,6 +1173,8 @@ export const api = {
       language?: "ts" | "js";
       scriptId?: string;
       permissions?: string[];
+      accountEnv?: string;
+      allowedEnv?: string[];
       timeoutMs?: number;
       dryRun?: boolean;
       params?: Record<string, unknown>;
@@ -1173,6 +1189,8 @@ export const api = {
     language?: "ts" | "js";
     scriptId?: string;
     permissions?: string[];
+    accountEnv?: string;
+    allowedEnv?: string[];
     timeoutMs?: number;
     dryRun?: boolean;
     params?: Record<string, unknown>;

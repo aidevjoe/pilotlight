@@ -57,6 +57,8 @@ export interface ScriptEntryDescriptor {
   defaultEnabled?: boolean;
   defaultInQueue?: boolean;
   params?: ScriptParamsSchema;
+  accountEnv?: string;
+  allowedEnv?: string[];
 }
 
 export interface ScriptRunRecoveryHint {
@@ -96,6 +98,8 @@ export interface ScriptManifest {
   platforms?: ScriptPlatform[];
   taskKinds?: ScriptTaskKindOption[];
   entries?: ScriptEntryDescriptor[];
+  accountEnv?: string;
+  allowedEnv?: string[];
 }
 
 export type Bounds = readonly [left: number, top: number, right: number, bottom: number];
@@ -459,6 +463,13 @@ export interface ScriptCryptoApi {
   randomBytes(size: number, encoding?: CryptoEncoding): string;
 }
 
+export interface ScriptRunAccountInfo {
+  readonly envId: string;
+  readonly envName: string;
+  readonly remark?: string;
+  readonly tags?: readonly string[];
+}
+
 export interface ScriptRunInfo {
   readonly runId: string;
   readonly entryId?: string;
@@ -466,6 +477,7 @@ export interface ScriptRunInfo {
   readonly startedAt: number;
   readonly targetKind: ScriptTargetKind;
   readonly targetId: string;
+  readonly account?: ScriptRunAccountInfo;
 }
 
 export interface HumanInterventionOptions {
@@ -495,6 +507,7 @@ export interface ScriptEnvApi {
   get(name: string): Promise<string | undefined>;
   list(name: string): Promise<ScriptEnvEntry[]>;
   markStatus(id: string, status: ScriptEnvStatus, message?: string): Promise<void>;
+  markCurrent(status: ScriptEnvStatus, message?: string): Promise<void>;
 }
 
 export interface BaseScriptContext<

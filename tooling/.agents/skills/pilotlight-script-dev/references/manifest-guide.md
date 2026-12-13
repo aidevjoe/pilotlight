@@ -16,6 +16,8 @@
 | `targetApp` | 否 | `{ id, name, androidPkg?, iosBundleId? }` | 所属目标 App 分组信息 |
 | `tags` | 否 | `string[]` | 市场搜索标签 |
 | `timeoutMs` | 否 | `number` | 单次运行超时（毫秒） |
+| `accountEnv` | 否 | `string` | 声明式自动多账号变量名（自动计入 `allowedEnv`，平台自动隔离并发与批次重试） |
+| `allowedEnv` | 否 | `string[]` | 环境变量最小权限白名单（申请 `env.read` / `env.status` 时必填 `accountEnv` 或 `allowedEnv` 至少其一） |
 | `params` | 否 | `ScriptParamsSchema` | 动态参数 JSON Schema（支持入口级覆盖；属性支持 `title`/`description`/`placeholder`/`default`/`enum`/`minimum`/`maximum`/`minLength`/`maxLength`） |
 | `taskKinds` | 否 | `{ id: string; label: string }[]` | 细粒度子分类过滤选项 |
 | `entries` | 否 | `ScriptEntryDescriptor[]` | 多入口套件子任务声明 |
@@ -29,8 +31,8 @@
 | `device.read` | 低 | 设备信息、屏幕尺寸、前台应用、控件树与截图读取 |
 | `ocr.read` | 低 | 端侧 OCR 文字识别（`source` 为 `"ocr"` / `"full"` 时必需） |
 | `kv.rw` | 低 | 读写当前脚本隔离命名空间的 KV (`ctx.store`) |
-| `env.read` | 中 | 读取环境变量与多账号凭据 (`ctx.env.get` / `ctx.env.list`，日志自动脱敏) |
-| `env.status` | 中 | 回写凭据有效/失效状态 (`ctx.env.markStatus`) |
+| `env.read` | 中 | 读取白名单内的环境变量与凭据 (`ctx.env.get` / `ctx.env.list`，需声明 `accountEnv` 或 `allowedEnv`，日志自动脱敏) |
+| `env.status` | 中 | 回写白名单内凭据的有效/失效状态 (`ctx.env.markCurrent` / `ctx.env.markStatus`) |
 | `notify.send` | 中 | 调用通知中心发送告警推送 (`ctx.notify.send`) |
 | `device.input` | 中 | 点击、滑动、返回、桌面、文本输入、App 启停 |
 | `http.outbound` | 高 | 通过 `ctx.http.fetch` 发起 http/https 外网请求 |
@@ -41,5 +43,5 @@
 ## 3. 多入口套件（`entries[]`）规范
 
 - 顶层 `entry` 文件必须具名导出每个子入口声明的 `exportName`（缺省对应 `default`）。
-- 子入口可独立配置 `triggerMode`、`platforms`、`taskKinds`、`params`、`defaultEnabled`、`defaultInQueue`。
+- 子入口可独立配置 `triggerMode`、`platforms`、`taskKinds`、`accountEnv`、`allowedEnv`、`params`、`defaultEnabled`、`defaultInQueue`。
 - 上传同 `id` 的新版本 ZIP 时，平台会自动覆盖升级并**保留各子入口原有的启停开关与历史版本回滚能力**。

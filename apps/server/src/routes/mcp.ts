@@ -177,6 +177,17 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
           items: { type: "string", enum: ["android", "ios", "headless"] },
           description: "Supported platforms (e.g. ['android'], ['headless'])",
         },
+        accountEnv: {
+          type: "string",
+          description:
+            "Optional managed env var name for automatic multi-account execution (auto-included in allowedEnv)",
+        },
+        allowedEnv: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "Env var allowlist required when requesting env.read or env.status (least-privilege)",
+        },
         timeoutMs: { type: "number", description: "Execution timeout in ms (default: 30000)" },
         files: {
           type: "array",
@@ -220,6 +231,19 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
           type: "array",
           items: { type: "string" },
           description: "Optional permissions granted to this snippet eval",
+        },
+        scriptId: {
+          type: "string",
+          description: "Optional script ID whose assets and env allowlist should be inherited",
+        },
+        accountEnv: {
+          type: "string",
+          description: "Optional accountEnv name allowed for ctx.env during snippet eval",
+        },
+        allowedEnv: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional env var allowlist for ctx.env during snippet eval",
         },
         timeoutMs: { type: "number", description: "Timeout in ms (default: 20000)" },
         params: {
@@ -399,6 +423,11 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
         cronExpr: {
           type: "string",
           description: "5-field or 6-field cron expression (for cron mode)",
+        },
+        accountRun: {
+          type: "object",
+          description:
+            "Optional multi-account tuning ({ concurrency?, staggerSeconds?, skipAbnormal? }) for scripts declaring manifest.accountEnv",
         },
       },
       required: ["id", "label", "steps"],
@@ -744,6 +773,25 @@ export async function executeMcpTool(
         const existingActiveManifest = existingActiveVer?.manifest as
           | Partial<ScriptManifest>
           | undefined;
+        const resolvedAccountEnv =
+          args.accountEnv !== undefined
+            ? typeof args.accountEnv === "string" && args.accountEnv.trim()
+              ? args.accountEnv.trim()
+              : undefined
+            : existingActiveManifest?.accountEnv;
+        const resolvedAllowedEnv =
+          args.allowedEnv !== undefined
+            ? Array.isArray(args.allowedEnv)
+              ? Array.from(
+                  new Set(
+                    args.allowedEnv
+                      .filter((v): v is string => typeof v === "string")
+                      .map((v) => v.trim())
+                      .filter(Boolean),
+                  ),
+                )
+              : undefined
+            : existingActiveManifest?.allowedEnv;
         const manifest: ScriptManifest = {
           id: scriptId,
           name: scriptName,
@@ -753,6 +801,10 @@ export async function executeMcpTool(
           timeoutMs: typeof args.timeoutMs === "number" ? args.timeoutMs : 30_000,
           ...(typeof args.description === "string" ? { description: args.description } : {}),
           ...(platforms && platforms.length > 0 ? { platforms } : {}),
+          ...(resolvedAccountEnv ? { accountEnv: resolvedAccountEnv } : {}),
+          ...(resolvedAllowedEnv && resolvedAllowedEnv.length > 0
+            ? { allowedEnv: resolvedAllowedEnv }
+            : {}),
           ...(existingActiveManifest?.entries ? { entries: existingActiveManifest.entries } : {}),
         };
         const zipEntries: Array<{ name: string; content: string | Buffer }> = [
@@ -819,6 +871,20 @@ export async function executeMcpTool(
         const permissions = Array.isArray(args.permissions)
           ? args.permissions.filter((p): p is ScriptPermission => typeof p === "string")
           : undefined;
+        const scriptId =
+          typeof args.scriptId === "string" && args.scriptId.trim()
+            ? args.scriptId.trim()
+            : undefined;
+        const accountEnv =
+          typeof args.accountEnv === "string" && args.accountEnv.trim()
+            ? args.accountEnv.trim()
+            : undefined;
+        const allowedEnv = Array.isArray(args.allowedEnv)
+          ? args.allowedEnv
+              .filter((v): v is string => typeof v === "string")
+              .map((v) => v.trim())
+              .filter(Boolean)
+          : undefined;
         const timeoutMs = typeof args.timeoutMs === "number" ? args.timeoutMs : 20_000;
         const params =
           args.params && typeof args.params === "object" && !Array.isArray(args.params)
@@ -829,7 +895,10 @@ export async function executeMcpTool(
           targetId,
           code,
           language,
+          scriptId,
           permissions,
+          accountEnv,
+          allowedEnv,
           timeoutMs,
           params,
         });
@@ -999,6 +1068,23 @@ export async function executeMcpTool(
               ),
             ).slice(0, 20)
           : [];
+        const rawAccountRun =
+          args.accountRun && typeof args.accountRun === "object" && !Array.isArray(args.accountRun)
+            ? (args.accountRun as Record<string, unknown>)
+            : undefined;
+        const accountRun = rawAccountRun
+          ? {
+              concurrency:
+                typeof rawAccountRun.concurrency === "number"
+                  ? Math.max(1, Math.min(8, Math.floor(rawAccountRun.concurrency)))
+                  : 1,
+              staggerSeconds:
+                typeof rawAccountRun.staggerSeconds === "number"
+                  ? Math.max(0, Math.min(300, Math.floor(rawAccountRun.staggerSeconds)))
+                  : 0,
+              skipAbnormal: rawAccountRun.skipAbnormal !== false,
+            }
+          : undefined;
         const def: ScheduleDefinition = {
           id,
           label,
@@ -1014,6 +1100,7 @@ export async function executeMcpTool(
           ...(typeof args.cronExpr === "string" && args.cronExpr.trim()
             ? { cronExpr: args.cronExpr.trim() }
             : {}),
+          ...(accountRun ? { accountRun } : {}),
           steps,
           taskKinds: [],
           jitter: {

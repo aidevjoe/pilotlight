@@ -14,7 +14,12 @@ import {
   type RunMode,
   resolveScriptEntry,
 } from "@pilot/script-runner";
-import type { ScriptManifest, ScriptPlatform } from "@pilot/script-sdk";
+import type {
+  ScriptEnvStatus,
+  ScriptManifest,
+  ScriptPlatform,
+  ScriptRunAccountInfo,
+} from "@pilot/script-sdk";
 import type {
   ConfigRepository,
   EnvRepository,
@@ -45,6 +50,7 @@ export interface ResolvedScriptTarget {
   paramsSchema?: ScriptManifest["params"];
   platforms?: ScriptPlatform[];
   taskKindIds?: string[];
+  accountEnv?: string;
   displayName: string;
 }
 
@@ -171,12 +177,14 @@ export class ScriptExecutor {
     let paramsSchema: ScriptManifest["params"] | undefined;
     let platforms: ScriptPlatform[] | undefined;
     let taskKindIds: string[] | undefined;
+    let accountEnv: string | undefined;
     let displayName = script.name;
 
     if (activeVersion) {
       manifest = parseManifest(activeVersion.manifest);
       const resolved = resolveScriptEntry(manifest, entryId);
       platforms = resolved.platforms;
+      accountEnv = resolved.accountEnv;
       const declaredKinds = resolved.entry?.taskKinds ?? manifest.taskKinds;
       if (declaredKinds && declaredKinds.length > 0) {
         taskKindIds = declaredKinds.map((k) => k.id);
@@ -221,6 +229,10 @@ export class ScriptExecutor {
           taskKindIds = ids;
         }
       }
+      const rawAccountEnv = (script.manifest as { accountEnv?: unknown }).accountEnv;
+      if (typeof rawAccountEnv === "string" && rawAccountEnv.trim()) {
+        accountEnv = rawAccountEnv.trim();
+      }
     }
 
     return {
@@ -231,8 +243,54 @@ export class ScriptExecutor {
       paramsSchema,
       platforms,
       taskKindIds,
+      accountEnv,
       displayName,
     };
+  }
+
+  /**
+   * 校验一组步骤中的 `accountEnv` 声明是否一致：
+   * 若同一调度中混用了多个不同的多账号变量（例如 ENV_A 与 ENV_B），则抛出明确错误，避免静默只按第一个扇出。
+   */
+  assertStepsAccountEnvConsistent(steps: readonly PipelineStep[]): void {
+    const found = new Set<string>();
+    for (const step of steps) {
+      const parsed = parseScriptTargetId(step.activityId);
+      if (!parsed) continue;
+      try {
+        const resolved = this.resolveAndValidateScriptTarget(parsed.scriptId, parsed.entryId);
+        if (resolved.accountEnv) {
+          found.add(resolved.accountEnv);
+        }
+      } catch {
+        // 忽略无效步骤，由后续主校验抛错
+      }
+    }
+    if (found.size > 1) {
+      throw new ValidationError(
+        `A single schedule cannot mix scripts with different accountEnv (${Array.from(found).join(", ")}); please split them into separate schedules.`,
+      );
+    }
+  }
+
+  /**
+   * 检查一组步骤是否声明了多账号 `accountEnv`：
+   * 返回第一个声明的 `accountEnv`（供调度器与触发接口自动识别多账号执行）。
+   */
+  resolveStepsAccountEnv(steps: readonly PipelineStep[]): string | undefined {
+    for (const step of steps) {
+      const parsed = parseScriptTargetId(step.activityId);
+      if (!parsed) continue;
+      try {
+        const resolved = this.resolveAndValidateScriptTarget(parsed.scriptId, parsed.entryId);
+        if (resolved.accountEnv) {
+          return resolved.accountEnv;
+        }
+      } catch {
+        // 忽略无效步骤，由后续主校验抛错
+      }
+    }
+    return undefined;
   }
 
   private applyBusinessDryRunParam(
@@ -286,7 +344,9 @@ export class ScriptExecutor {
     trace: TraceLoggerContract;
     params?: Record<string, unknown>;
     timeoutMsOverride?: number;
-  }): Promise<ScriptExecutionResult> {
+    account?: ScriptRunAccountInfo;
+    isolateStore?: boolean;
+  }): Promise<ScriptExecutionResult & { markedAccountStatus?: ScriptEnvStatus }> {
     const resolved = this.resolveAndValidateScriptTarget(input.scriptId, input.entryId);
     const { script } = resolved;
 
@@ -326,16 +386,29 @@ export class ScriptExecutor {
         trace: input.trace,
       });
 
+      const envHandle = this.deps.envRepo
+        ? new EnvVarHandle(
+            this.deps.envRepo,
+            runMode,
+            input.trace,
+            input.account
+              ? { envId: input.account.envId, envName: input.account.envName }
+              : undefined,
+          )
+        : undefined;
       const gateway = new CapabilityGateway({
         manifest,
         ...(capabilities.device ? { device: capabilities.device } : {}),
         ...(capabilities.human ? { human: capabilities.human } : {}),
         store: this.deps.kvRepo
-          ? new KvStoreHandle(this.deps.kvRepo, script.scriptId, runMode)
+          ? new KvStoreHandle(
+              this.deps.kvRepo,
+              script.scriptId,
+              runMode,
+              input.account && input.isolateStore !== false ? input.account.envId : undefined,
+            )
           : undefined,
-        env: this.deps.envRepo
-          ? new EnvVarHandle(this.deps.envRepo, runMode, input.trace)
-          : undefined,
+        env: envHandle,
         notify: capabilities.notify,
         logger: capabilities.logger,
         signal: input.control.signal,
@@ -354,6 +427,7 @@ export class ScriptExecutor {
             : {}),
         },
         scriptDir,
+        allowedEnv: entryResolved.allowedEnv,
       });
 
       const savedParams = this.deps.scriptMetaRepo?.getSavedParams(
@@ -391,6 +465,7 @@ export class ScriptExecutor {
           targetKind: input.target.kind,
           targetId: input.target.id,
           startedAt: Date.now(),
+          ...(input.account ? { account: input.account } : {}),
         },
       });
 
@@ -426,6 +501,9 @@ export class ScriptExecutor {
         error: safeError,
         durationMs: res.durationMs,
         claimed,
+        ...(input.account && envHandle
+          ? { markedAccountStatus: envHandle.getMarkedStatus(input.account.envId) }
+          : {}),
       };
     } finally {
       releaseRunningVersion();

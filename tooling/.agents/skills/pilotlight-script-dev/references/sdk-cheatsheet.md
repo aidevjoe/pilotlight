@@ -24,10 +24,10 @@ export default defineScript<{ dryRun?: boolean }>({
 | `ctx.sleepRandom(minMs, maxMs)` | 在 `[minMs, maxMs]` 之间随机休眠，同样响应取消信号 | 无 |
 | `ctx.waitForHuman(msg, opts?)` | 暂停脚本并通知人工接管处理验证码/弹窗，点击继续后原地恢复 | 无 |
 | `ctx.signal` | `AbortSignal`，循环中应随时检测 `ctx.signal.aborted` | 无 |
-| `ctx.run` | 只读运行元信息：`{ runId, entryId?, dryRun, targetKind?, targetId?, startedAt }` | 无 |
+| `ctx.run` | 只读运行元信息：`{ runId, entryId?, dryRun, targetKind?, targetId?, startedAt, account? }` | 无 |
 | `ctx.log` | `debug` / `info` / `warn` / `error` / `act` / `decide` 结构化决策日志 | 无 |
 | `ctx.store` | 脚本隔离持久化 KV（`get` / `set(k, v, { ttlSec? })` / `delete` / `list(prefix?)`） | `kv.rw` |
-| `ctx.env` | 结构化环境变量与多账号凭据（`get` / `list` / `markStatus`，读后日志自动脱敏） | `env.read` / `env.status` |
+| `ctx.env` | 最小权限环境变量与自动多账号凭据（`get` / `list` / `markCurrent` / `markStatus`，需 `accountEnv` 或 `allowedEnv` 白名单，日志自动脱敏） | `env.read` / `env.status` |
 | `ctx.notify` | 通过控制面渠道与规则发送告警通知（`send`） | `notify.send` |
 | `ctx.http` | 受控外网代理 `fetch` / `getJson` / `postJson` / `postForm` / `postMultipart` / `createSession`（CookieJar + 重试 + 二进制） | `http.outbound` |
 | `ctx.crypto` | 零权限本地加解密：`md5` / `sha1` / `sha256` / `sha512` / `hmac` / `aesEncrypt` / `aesDecrypt` / `rsaEncrypt` / `randomUUID` / `randomBytes` | 无 |
@@ -66,9 +66,10 @@ export default defineScript<{ dryRun?: boolean }>({
 ### 存储、环境变量与运行信息 `ctx.store` / `ctx.env` / `ctx.run`
 - `await ctx.store.set("daily_lock", true, { ttlSec: 3600 })` — 自动过期 TTL（dry-run 内存层同样生效）
 - `await ctx.store.list("task:")` — 按前缀列出所有未过期键值对象
-- `await ctx.env.get("API_KEY")` / `await ctx.env.list("MY_COOKIE")` — 读取同名多条已启用凭据（自动对后续日志脱敏）
-- `await ctx.env.markStatus(entry.id, "expired", "401 Unauthorized")` — 回写凭据失效状态并在控制台标红
-- `ctx.run` → `{ runId, entryId?, dryRun, targetKind?, targetId?, startedAt }`
+- `await ctx.env.get("API_KEY")` / `await ctx.env.list("MY_COOKIE")` — 读取 `manifest.accountEnv` / `manifest.allowedEnv` 白名单内的已启用凭据（自动对后续日志脱敏）
+- `await ctx.env.markCurrent("expired", "401 Unauthorized")` — 在 `accountEnv` 多账号脚本中直接回写当前账号状态（无需手动传 `envId`）
+- `await ctx.env.markStatus(entry.id, "expired", "401 Unauthorized")` — 非 `accountEnv` 场景按 `entry.id` 回写凭据失效状态并在控制台标红
+- `ctx.run` → `{ runId, entryId?, dryRun, targetKind?, targetId?, startedAt, account?: { envId, envName, remark?, tags? } }`
 
 ### 决策日志 `ctx.log`
 - `ctx.log.decide(decision, reason, meta?)` → 记录状态判定及依据（`· 判定 <结论>｜因为<原因>`）

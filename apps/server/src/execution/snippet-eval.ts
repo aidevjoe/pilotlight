@@ -28,6 +28,8 @@ export interface SnippetEvalInput {
   language?: "ts" | "js";
   scriptId?: string;
   permissions?: ScriptPermission[];
+  accountEnv?: string;
+  allowedEnv?: string[];
   timeoutMs?: number;
   dryRun?: boolean;
   params?: Record<string, unknown>;
@@ -122,41 +124,43 @@ export async function executeSnippetEval(
   const control = new RunControl();
 
   try {
-    if (input.scriptId && opts.scriptVersionRepo) {
-      const activeVer = opts.scriptVersionRepo.getActive(input.scriptId);
-      if (activeVer) {
-        let assetDir = activeVer.installDir;
-        try {
-          const onDisk = await opts.scriptInstaller?.getVersion(input.scriptId, activeVer.version);
-          if (onDisk?.installDir) assetDir = onDisk.installDir;
-        } catch {
-          // ignore
-        }
-        if (fs.existsSync(assetDir)) {
-          const skipNames = new Set([
-            "bundle.mjs",
-            "manifest.json",
-            ".pilot-install.json",
-            "node_modules",
-            "__eval_entry.ts",
-            "__eval_entry.js",
-          ]);
-          const copyAssets = async (srcDir: string, dstDir: string) => {
-            const entries = await fsp.readdir(srcDir, { withFileTypes: true });
-            for (const entry of entries) {
-              if (skipNames.has(entry.name) || entry.isSymbolicLink()) continue;
-              const srcPath = path.join(srcDir, entry.name);
-              const dstPath = path.join(dstDir, entry.name);
-              if (entry.isDirectory()) {
-                await fsp.mkdir(dstPath, { recursive: true });
-                await copyAssets(srcPath, dstPath);
-              } else if (entry.isFile()) {
-                await fsp.copyFile(srcPath, dstPath);
-              }
+    const activeVer =
+      input.scriptId && opts.scriptVersionRepo
+        ? opts.scriptVersionRepo.getActive(input.scriptId)
+        : undefined;
+    const activeManifest = activeVer?.manifest as Partial<ScriptManifest> | undefined;
+    if (input.scriptId && activeVer) {
+      let assetDir = activeVer.installDir;
+      try {
+        const onDisk = await opts.scriptInstaller?.getVersion(input.scriptId, activeVer.version);
+        if (onDisk?.installDir) assetDir = onDisk.installDir;
+      } catch {
+        // ignore
+      }
+      if (fs.existsSync(assetDir)) {
+        const skipNames = new Set([
+          "bundle.mjs",
+          "manifest.json",
+          ".pilot-install.json",
+          "node_modules",
+          "__eval_entry.ts",
+          "__eval_entry.js",
+        ]);
+        const copyAssets = async (srcDir: string, dstDir: string) => {
+          const entries = await fsp.readdir(srcDir, { withFileTypes: true });
+          for (const entry of entries) {
+            if (skipNames.has(entry.name) || entry.isSymbolicLink()) continue;
+            const srcPath = path.join(srcDir, entry.name);
+            const dstPath = path.join(dstDir, entry.name);
+            if (entry.isDirectory()) {
+              await fsp.mkdir(dstPath, { recursive: true });
+              await copyAssets(srcPath, dstPath);
+            } else if (entry.isFile()) {
+              await fsp.copyFile(srcPath, dstPath);
             }
-          };
-          await copyAssets(assetDir, evalDir).catch(() => undefined);
-        }
+          }
+        };
+        await copyAssets(assetDir, evalDir).catch(() => undefined);
       }
     }
 
@@ -171,12 +175,26 @@ export async function executeSnippetEval(
     const appCfg = opts.configRepo.getConfig();
     const gatewayLimits = appCfg.scriptGateway;
     const runMode: RunMode = dryRun ? "dryRun" : "live";
+    const resolvedAccountEnv = input.accountEnv?.trim() || activeManifest?.accountEnv;
+    const resolvedAllowedEnv = Array.from(
+      new Set([
+        ...(resolvedAccountEnv ? [resolvedAccountEnv] : []),
+        ...(input.allowedEnv ?? []).map((v) => v.trim()).filter(Boolean),
+        ...(activeManifest?.allowedEnv ?? []),
+        ...(activeManifest?.entries?.flatMap((e) => [
+          ...(e.accountEnv ? [e.accountEnv] : []),
+          ...(e.allowedEnv ?? []),
+        ]) ?? []),
+      ]),
+    );
     const manifest: ScriptManifest = {
       id: input.scriptId || "__eval_snippet",
       name: "Ad-hoc snippet",
       version: "1.0.0",
       entry: input.language === "js" ? "__eval_entry.js" : "__eval_entry.ts",
       permissions,
+      ...(resolvedAccountEnv ? { accountEnv: resolvedAccountEnv } : {}),
+      ...(resolvedAllowedEnv.length > 0 ? { allowedEnv: resolvedAllowedEnv } : {}),
       timeoutMs,
     };
 
@@ -191,6 +209,7 @@ export async function executeSnippetEval(
 
     const gateway = new CapabilityGateway({
       manifest,
+      ...(resolvedAllowedEnv.length > 0 ? { allowedEnvNames: resolvedAllowedEnv } : {}),
       ...(capabilities.device ? { device: capabilities.device } : {}),
       store:
         input.scriptId && opts.kvRepo

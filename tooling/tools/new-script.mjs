@@ -65,6 +65,7 @@ if (isSuite) {
           triggerMode: mode,
           platforms,
           permissions: ["env.read", "env.status", "http.outbound", "kv.rw"],
+          allowedEnv: ["API_TOKEN"],
           entries: [
             {
               id: "daily-checkin",
@@ -288,6 +289,7 @@ export { dailyCheckin as default } from "./entries/daily-checkin.js";
           triggerMode: mode,
           platforms,
           permissions: ["env.read", "env.status", "http.outbound", "kv.rw"],
+          allowedEnv: ["API_TOKEN"],
           params: {
             type: "object",
             properties: {

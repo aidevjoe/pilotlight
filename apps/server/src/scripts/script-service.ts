@@ -91,6 +91,17 @@ export function buildScriptResponseItem(ctx: ControlPlaneContext, item: ScriptRe
     tags: activeManifest?.tags,
     triggerMode: activeManifest?.triggerMode,
     platforms: activeManifest?.platforms,
+    accountEnv: activeManifest?.accountEnv ?? (item.manifest as { accountEnv?: string }).accountEnv,
+    allowedEnv: Array.from(
+      new Set([
+        ...(activeManifest?.accountEnv ? [activeManifest.accountEnv] : []),
+        ...(activeManifest?.allowedEnv ?? []),
+        ...entries.flatMap((e) => [
+          ...(e.accountEnv ? [e.accountEnv] : []),
+          ...(e.allowedEnv ?? []),
+        ]),
+      ]),
+    ),
     targetDevices: ctx.scriptMetaRepo.getTargetBindings(item.scriptId),
     taskKinds: activeManifest?.taskKinds,
     params: activeManifest?.params,

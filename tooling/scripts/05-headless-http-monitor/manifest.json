@@ -9,6 +9,7 @@
   "triggerMode": "cooldown",
   "platforms": ["headless"],
   "permissions": ["env.read", "env.status", "http.outbound", "kv.rw", "notify.send"],
+  "allowedEnv": ["API_TOKEN"],
   "timeoutMs": 30000,
   "params": {
     "type": "object",

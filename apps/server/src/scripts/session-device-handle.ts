@@ -567,8 +567,11 @@ export class KvStoreHandle implements StoreHandle {
     private readonly kvRepo: KvRepository,
     scriptId: string,
     private readonly runMode: RunMode = "live",
+    accountScopeId?: string,
   ) {
-    this.namespace = `script:${scriptId}`;
+    this.namespace = accountScopeId
+      ? `script:${scriptId}:env:${accountScopeId}`
+      : `script:${scriptId}`;
   }
 
   async get(key: string): Promise<unknown> {
@@ -769,18 +772,42 @@ export class SessionLogHandle extends TraceLogHandle {
  * 环境变量与凭据中心句柄（支持 dry-run 拦截状态回写）。
  */
 export class EnvVarHandle implements EnvHandle {
+  private readonly markedStatuses = new Map<string, ScriptEnvStatus>();
+
   constructor(
     private readonly envRepo: EnvRepository,
     private readonly runMode: RunMode = "live",
     private readonly trace?: TraceLoggerContract,
+    private readonly scopedAccount?: { envId: string; envName: string },
   ) {}
 
+  getMarkedStatus(envId: string): ScriptEnvStatus | undefined {
+    return this.markedStatuses.get(envId);
+  }
+
   async get(name: string): Promise<string | undefined> {
+    if (this.scopedAccount && name === this.scopedAccount.envName) {
+      const rec = this.envRepo.getById(this.scopedAccount.envId);
+      return rec?.value;
+    }
     const items = this.envRepo.listByName(name, { enabledOnly: true });
     return items[0]?.value;
   }
 
   async list(name: string): Promise<ScriptEnvEntry[]> {
+    if (this.scopedAccount && name === this.scopedAccount.envName) {
+      const rec = this.envRepo.getById(this.scopedAccount.envId);
+      if (!rec) return [];
+      return [
+        {
+          id: rec.id,
+          name: rec.name,
+          value: rec.value,
+          ...(rec.remark ? { remark: rec.remark } : {}),
+          status: rec.status,
+        },
+      ];
+    }
     return this.envRepo.listByName(name, { enabledOnly: true }).map((item) => ({
       id: item.id,
       name: item.name,
@@ -791,6 +818,7 @@ export class EnvVarHandle implements EnvHandle {
   }
 
   async markStatus(id: string, status: ScriptEnvStatus, message?: string): Promise<void> {
+    this.markedStatuses.set(id, status);
     if (this.runMode === "dryRun") {
       this.trace?.note(
         `[dry-run] Skipped env.markStatus(${id}, ${status})${message ? `: ${message}` : ""}`,
@@ -799,5 +827,18 @@ export class EnvVarHandle implements EnvHandle {
       return;
     }
     this.envRepo.markStatus(id, status, message);
+  }
+
+  async markCurrent(status: ScriptEnvStatus, message?: string): Promise<void> {
+    if (!this.scopedAccount) {
+      throw new Error(
+        "ctx.env.markCurrent() requires manifest.accountEnv to be declared on the script",
+      );
+    }
+    await this.markStatus(this.scopedAccount.envId, status, message);
+  }
+
+  async getNameById(id: string): Promise<string | undefined> {
+    return this.envRepo.getById(id)?.name;
   }
 }

@@ -191,6 +191,16 @@ export interface RunSummaryItem {
   scriptId?: string;
   /** 关联的脚本入口 ID。 */
   entryId?: string;
+  /** 多账号扇出批次 ID。 */
+  batchId?: string;
+  /** 多账号扇出账号元数据与结果归类。 */
+  account?: {
+    envId: string;
+    envName: string;
+    remark?: string;
+    tags?: string[];
+    accountOutcome?: "success" | "expired" | "blocked" | "failed";
+  };
   summary: Record<string, unknown> & {
     completedCount?: number;
     failedCount?: number;
@@ -280,6 +290,10 @@ export interface ActiveRunItem {
   scriptId?: string;
   /** 关联的脚本入口 ID。 */
   entryId?: string;
+  /** 多账号扇出批次 ID。 */
+  batchId?: string;
+  /** 多账号扇出批次内的总账号数。 */
+  batchSize?: number;
 }
 
 export interface QueuedRunItem {

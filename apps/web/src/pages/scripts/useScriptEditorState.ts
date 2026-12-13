@@ -59,6 +59,8 @@ export function useScriptEditorState({
   const [triggerMode, setTriggerMode] = useState<ScriptTriggerModeItem>("manual");
   const [platforms, setPlatforms] = useState<ScriptPlatformItem[]>(["android"]);
   const [permissions, setPermissions] = useState<string[]>(["device.read", "ocr.read"]);
+  const [accountEnv, setAccountEnv] = useState("");
+  const [allowedEnvText, setAllowedEnvText] = useState("");
   const [entryPath, setEntryPath] = useState("index.ts");
   const [editorFiles, setEditorFiles] = useState<ScriptEditorFile[]>(() => [
     { path: "index.ts", content: buildDefaultScriptTemplate(t) },
@@ -98,6 +100,11 @@ export function useScriptEditorState({
       setTriggerMode(existing.triggerMode ?? "manual");
       setPlatforms(existing.platforms ?? []);
       setPermissions([...(existing.permissions ?? existing.manifest.permissions)]);
+      const existingAccountEnv = existing.accountEnv ?? "";
+      setAccountEnv(existingAccountEnv);
+      setAllowedEnvText(
+        (existing.allowedEnv ?? []).filter((n) => n !== existingAccountEnv).join(", "),
+      );
       setEditorOpen(true);
 
       setLoadingEditorFiles(true);
@@ -157,6 +164,8 @@ export function useScriptEditorState({
       setPermissions(
         defaultHeadless ? ["http.outbound", "kv.rw", "env.read"] : ["device.read", "ocr.read"],
       );
+      setAccountEnv("");
+      setAllowedEnvText(defaultHeadless ? "MONITOR_URL" : "");
       setEditorOpen(true);
     }
   };
@@ -173,6 +182,9 @@ export function useScriptEditorState({
     const headlessTpl = buildDefaultHeadlessTemplate(t).trim();
     setPlatforms(nextPlatforms);
     setPermissions(nextPerms);
+    if (effectiveMode === "headless" && !accountEnv.trim() && !allowedEnvText.trim()) {
+      setAllowedEnvText("MONITOR_URL");
+    }
     setEditorFiles((prev) =>
       prev.map((f) => {
         if (f.path !== entryPath) return f;
@@ -318,6 +330,15 @@ export function useScriptEditorState({
 
     setSavingEditor(true);
     try {
+      const cleanAccountEnv = accountEnv.trim();
+      const parsedAllowedEnv = Array.from(
+        new Set(
+          allowedEnvText
+            .split(/[\s,，;；]+/)
+            .map((v) => v.trim())
+            .filter(Boolean),
+        ),
+      );
       const saved = await api.saveScript({
         scriptId: cleanId,
         name: cleanName,
@@ -336,6 +357,8 @@ export function useScriptEditorState({
         triggerMode,
         platforms: platforms.length > 0 ? platforms : undefined,
         permissions,
+        accountEnv: cleanAccountEnv,
+        allowedEnv: parsedAllowedEnv,
         params: parsedParams,
       });
 
@@ -451,6 +474,10 @@ export function useScriptEditorState({
       onPlatformsChange: setPlatforms,
       permissions,
       onPermissionsChange: setPermissions,
+      accountEnv,
+      onAccountEnvChange: setAccountEnv,
+      allowedEnvText,
+      onAllowedEnvTextChange: setAllowedEnvText,
       permissionOptions,
       paramsJson,
       onParamsJsonChange: setParamsJson,

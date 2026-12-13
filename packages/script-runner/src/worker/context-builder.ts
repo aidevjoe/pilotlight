@@ -315,6 +315,16 @@ export function createScriptContext(
     startedAt: runInfo?.startedAt ?? Date.now(),
     targetKind: runInfo?.targetKind ?? "device",
     targetId: runInfo?.targetId ?? "",
+    ...(runInfo?.account
+      ? {
+          account: Object.freeze({
+            envId: runInfo.account.envId,
+            envName: runInfo.account.envName,
+            ...(runInfo.account.remark !== undefined ? { remark: runInfo.account.remark } : {}),
+            ...(runInfo.account.tags ? { tags: Object.freeze([...runInfo.account.tags]) } : {}),
+          }),
+        }
+      : {}),
   });
 
   return {
@@ -346,6 +356,8 @@ export function createScriptContext(
       list: (name: string) => rpc.call<ScriptEnvEntry[]>("env.list", { name }),
       markStatus: (id: string, status: ScriptEnvStatus, message?: string) =>
         rpc.call<void>("env.markStatus", { id, status, message }),
+      markCurrent: (status: ScriptEnvStatus, message?: string) =>
+        rpc.call<void>("env.markCurrent", { status, message }),
     },
     notify: {
       send: (message: string | NotifyMessage) =>

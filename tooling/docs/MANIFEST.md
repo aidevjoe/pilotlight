@@ -20,6 +20,8 @@ Every script directory must contain a `manifest.json` describing the script's id
 | `targetApp` | No | `{ id, name, androidPkg?, iosBundleId? }` | Target app metadata used to group scripts in the console |
 | `tags` | No | `string[]` | Searchable tags in the marketplace |
 | `timeoutMs` | No | `number` | Per-run hard timeout in milliseconds (triggers `SIGKILL` protection) |
+| `accountEnv` | No | `string` | Managed env var name for automatic multi-account execution (auto-included in `allowedEnv`; scripts write single-account code using `ctx.env.get` / `ctx.env.markCurrent`) |
+| `allowedEnv` | No | `string[]` | Least-privilege env var allowlist; required (either `accountEnv` or `allowedEnv`) whenever `permissions` includes `env.read` or `env.status` |
 | `params` | No | `ScriptParamsSchema` | JSON Schema subset rendered as a parameter form and injected into `ctx.params` |
 | `taskKinds` | No | `{ id: string; label: string }[]` | Fine-grained task categories selectable in schedules and queues |
 | `entries` | No | `ScriptEntryDescriptor[]` | Multi-entry suite declarations exposing multiple sub-tasks from a single ZIP package |
@@ -40,8 +42,8 @@ Every script directory must contain a `manifest.json` describing the script's id
 | `device.read` | Low | Read device resolution, foreground app, UI hierarchy, and screenshots |
 | `ocr.read` | Low | Run on-device or API OCR text recognition (`ctx.screen.read`) |
 | `kv.rw` | Low | Read/write script-isolated persistent KV storage (`ctx.store`) |
-| `env.read` | Medium | Read enabled credentials/environment variables (`ctx.env.get` / `ctx.env.list`; auto-redacted in logs) |
-| `env.status` | Medium | Report credential status back to the Env Center (`ctx.env.markStatus`) |
+| `env.read` | Medium | Read declared credentials/environment variables (`ctx.env.get` / `ctx.env.list`; requires `accountEnv` or `allowedEnv` allowlist; auto-redacted in logs) |
+| `env.status` | Medium | Report declared credential status back to the Env Center (`ctx.env.markCurrent` / `ctx.env.markStatus`) |
 | `notify.send` | Medium | Send alerts through configured notification channels (`ctx.notify.send`) |
 | `device.input` | Medium | Tap, swipe, back, home, input text, and start/stop apps |
 | `http.outbound` | High | Make controlled outbound HTTP requests (`ctx.http.fetch`) |

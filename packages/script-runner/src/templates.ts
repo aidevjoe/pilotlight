@@ -421,6 +421,7 @@ const HEADLESS_PROTOCOL_STARTER_MANIFEST: ScriptManifest = {
   version: "1.0.0",
   entry: "index.ts",
   permissions: ["env.read", "env.status", "http.outbound", "kv.rw", "notify.send"],
+  allowedEnv: ["API_TOKEN"],
   platforms: ["headless"],
   triggerMode: "queue",
   params: {

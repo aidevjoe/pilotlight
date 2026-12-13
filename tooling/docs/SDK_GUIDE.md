@@ -130,7 +130,7 @@ Guardrails:
 - Only `http` and `https` are allowed; loopback, private, link-local, and cloud metadata addresses are blocked (and re-verified on every redirect hop).
 - Default timeout is 30s; the per-request ceiling defaults to 60s and can be adjusted up to 300s under **Settings → Runtime & Data → Script Gateway Quotas** (out-of-range values are clamped with a `warn` log). Responses exceeding 2 MiB throw `RESPONSE_TOO_LARGE`.
 
-- **Environment variables & multi-account credentials (`ctx.env`)**: Declare `"env.read"` to call `await ctx.env.get(name)` / `await ctx.env.list(name)` (read values are automatically redacted in logs); declare `"env.status"` to call `await ctx.env.markStatus(entry.id, "expired", "...")` when an API returns `401/403`.
+- **Environment variables, least-privilege allowlist & automatic multi-account (`ctx.env`)**: Scripts declaring `"env.read"` or `"env.status"` must declare `"accountEnv"` or `"allowedEnv"` in `manifest.json`; undeclared env names are blocked by `CapabilityGateway` (read values are automatically redacted in logs). When `"accountEnv": "MY_COOKIE"` is declared, scripts write single-account code using `await ctx.env.get("MY_COOKIE")`, `await ctx.env.markCurrent("expired", "...")`, and `ctx.run.account`—Pilotlight automatically runs each enabled account in isolated `ctx.store` namespaces across manual runs, schedules, webhooks, and MCP.
 - **Zero-permission local crypto (`ctx.crypto`)**: Built-in `md5`, `sha1`, `sha256`, `sha512`, `hmac`, `aesEncrypt`, `aesDecrypt`, `rsaEncrypt`, `randomUUID`, and `randomBytes` run locally in the sandbox without extra permissions.
 
 ## 8. Headless (No-Device) Mode

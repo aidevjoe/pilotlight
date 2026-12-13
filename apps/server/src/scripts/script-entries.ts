@@ -18,6 +18,8 @@ export interface ScriptEntryWithState {
   savedParams?: Record<string, unknown>;
   defaultEnabled?: boolean;
   defaultInQueue?: boolean;
+  accountEnv?: string;
+  allowedEnv?: string[];
   enabled: boolean;
 }
 
@@ -39,6 +41,8 @@ export function mergeScriptEntriesState(
     savedParams: savedParamsMap?.[entry.id],
     defaultEnabled: entry.defaultEnabled,
     defaultInQueue: entry.defaultInQueue,
+    accountEnv: entry.accountEnv ?? manifest?.accountEnv,
+    allowedEnv: entry.allowedEnv,
     enabled:
       overrides[entry.id] !== undefined
         ? Boolean(overrides[entry.id])

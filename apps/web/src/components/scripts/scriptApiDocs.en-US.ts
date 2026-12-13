@@ -640,9 +640,9 @@ ctx.log.info("Battery status", { exitCode: res.exitCode, out: res.stdout });`,
     category: "runtime",
     title: "ctx.sleep / ctx.sleepRandom / ctx.signal / ctx.run — Pacing & Run Metadata",
     signature:
-      "ctx.sleep(ms: number) => Promise<void>\nctx.sleepRandom(minMs: number, maxMs: number) => Promise<void>\nctx.signal: AbortSignal\nctx.run: { readonly runId: string; readonly entryId?: string; readonly dryRun: boolean; readonly targetKind?: 'device' | 'headless'; readonly targetId?: string; readonly startedAt: number }",
+      "ctx.sleep(ms: number) => Promise<void>\nctx.sleepRandom(minMs: number, maxMs: number) => Promise<void>\nctx.signal: AbortSignal\nctx.run: { readonly runId: string; readonly entryId?: string; readonly dryRun: boolean; readonly targetKind?: 'device' | 'headless'; readonly targetId?: string; readonly startedAt: number; readonly account?: ScriptRunAccountInfo }",
     summary:
-      "Always use ctx.sleep or ctx.sleepRandom (randomized jitter for human-like pacing) instead of raw setTimeout inside the sandbox, and check ctx.signal.aborted in loops. ctx.run exposes read-only metadata for the active run (including targetKind: 'device' | 'headless' and targetId).",
+      "Always use ctx.sleep or ctx.sleepRandom (randomized jitter for human-like pacing) instead of raw setTimeout inside the sandbox, and check ctx.signal.aborted in loops. ctx.run exposes read-only metadata for the active run (including targetKind, targetId, and account in manifest.accountEnv runs).",
     params: [
       {
         name: "ms",
@@ -665,7 +665,11 @@ ctx.log.info("Battery status", { exitCode: res.exitCode, out: res.stdout });`,
         type: "Promise<void>",
         desc: "Resolves after waiting; throws ABORTED if the run is cancelled.",
       },
-      { field: "ctx.run", type: "ScriptRunInfo", desc: "Read-only run metadata object." },
+      {
+        field: "ctx.run",
+        type: "ScriptRunInfo",
+        desc: "Read-only run metadata object (includes account: { envId, envName, remark?, tags? } during multi-account fan-out runs).",
+      },
     ],
     example: `ctx.log.info("Task started", { runId: ctx.run.runId, dryRun: ctx.run.dryRun });
 for (let i = 0; i < 5; i++) {
@@ -799,51 +803,62 @@ const allDone = await ctx.store.list("done:");`,
   {
     id: "runtime.env",
     category: "runtime",
-    title: "ctx.env.{get, list, markStatus} — Structured Env Vars & Credentials",
+    title: "ctx.env.{get, list, markCurrent, markStatus} — Env Vars & Automatic Multi-Account",
     signature:
-      "ctx.env.get(name: string) => Promise<string | undefined>\nctx.env.list(name: string) => Promise<ScriptEnvEntry[]>\nctx.env.markStatus(id: string, status: 'active' | 'expired' | 'invalid', message?: string) => Promise<void>",
-    permission: "env.read (markStatus requires env.status)",
+      "ctx.env.get(name: string) => Promise<string | undefined>\nctx.env.list(name: string) => Promise<ScriptEnvEntry[]>\nctx.env.markCurrent(status: 'active' | 'expired' | 'invalid', message?: string) => Promise<void>\nctx.env.markStatus(id: string, status: 'active' | 'expired' | 'invalid', message?: string) => Promise<void>",
+    permission:
+      "env.read (requires manifest accountEnv or allowedEnv allowlist; status updates require env.status)",
     summary:
-      "Reads enabled credentials from Env Vars & Credentials as structured multi-account entries (no manual newline/& splitting). Any read value (length ≥ 4) is automatically redacted as *** in run logs. Call markStatus() when a token expires so the console highlights it.",
+      "Enforces least-privilege env access: scripts can only read variable names explicitly declared in manifest.accountEnv or manifest.allowedEnv. When manifest.accountEnv is declared, Pilotlight automatically isolates and runs each enabled account across manual runs, schedules, webhooks, and MCP (with per-account ctx.store and logs), so scripts write simple single-account logic using ctx.env.get() and ctx.env.markCurrent(). All read secrets (length ≥ 4) are auto-redacted as *** in logs.",
     params: [
       {
         name: "name",
         type: "string",
         required: "Required (get/list)",
         requiredFlag: true,
-        desc: "Environment variable name (multiple enabled entries with the same name are returned in sort order).",
+        desc: "Environment variable name; must be declared in manifest.accountEnv or manifest.allowedEnv.",
+      },
+      {
+        name: "status / message",
+        type: "ScriptEnvStatus / string?",
+        required: "Required (markCurrent)",
+        requiredFlag: true,
+        desc: "Target status ('active' | 'expired' | 'invalid') and optional reason for the current account.",
       },
       {
         name: "id / status / message",
         type: "string / ScriptEnvStatus / string?",
         required: "Required (markStatus)",
         requiredFlag: true,
-        desc: "Entry ID, target status ('active' | 'expired' | 'invalid'), and optional reason message.",
+        desc: "Entry ID, target status, and optional reason when updating a specific entry manually.",
       },
     ],
     returns: [
       {
         field: "get()",
         type: "string | undefined",
-        desc: "First enabled value matching name, or undefined if none exists.",
+        desc: "First enabled value matching name (or the active account's value in accountEnv mode), or undefined.",
       },
       {
         field: "list()",
         type: "ScriptEnvEntry[]",
-        desc: "All enabled entries matching name, each with id, name, value, remark?, and status.",
+        desc: "All enabled entries matching name (scoped to the active account in accountEnv mode).",
       },
     ],
-    example: `const accounts = await ctx.env.list("MY_APP_COOKIE");
-for (const acc of accounts) {
-  const res = await ctx.http.fetch("https://api.example.com/checkin", {
-    headers: { Cookie: acc.value },
-  });
-  if (res.status === 401) {
-    await ctx.env.markStatus(acc.id, "expired", "401 Cookie expired");
-    continue;
-  }
-  await ctx.env.markStatus(acc.id, "active");
-}`,
+    example: `// Declare "accountEnv": "MY_APP_COOKIE" in manifest.json (auto-included in allowedEnv)
+// Write single-account logic; Pilotlight handles multi-account isolation & batch retries automatically
+const cookie = await ctx.env.get("MY_APP_COOKIE");
+if (!cookie) return { status: "blocked", summary: "MY_APP_COOKIE not configured" };
+
+const res = await ctx.http.fetch("https://api.example.com/checkin", {
+  headers: { Cookie: cookie },
+});
+if (res.status === 401) {
+  await ctx.env.markCurrent("expired", "401 Cookie expired");
+  return { status: "blocked", summary: "Cookie expired" };
+}
+await ctx.env.markCurrent("active");
+return { status: "done", summary: \`Checked in for \${ctx.run.account?.remark ?? "default"}\` };`,
   },
   {
     id: "runtime.logNotify",

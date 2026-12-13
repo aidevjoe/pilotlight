@@ -71,6 +71,15 @@ export function ScheduleFormModal({
     setTagsInput((initialDraft.tags ?? []).join(", "));
   }, [open, initialDraft]);
 
+  const detectedAccountEnv = useMemo(() => {
+    if (!draft || (draft.targetKind ?? "device") !== "headless") return undefined;
+    for (const stepId of draft.steps) {
+      const env = targetOptionMap.get(stepId)?.accountEnv;
+      if (env) return env;
+    }
+    return undefined;
+  }, [draft, targetOptionMap]);
+
   const deviceRecoveryOptions = useMemo(
     () =>
       availableTargetOptions.filter(
@@ -260,6 +269,21 @@ export function ScheduleFormModal({
       };
     }
 
+    const cleanAccountRun: ScheduleDefinition["accountRun"] =
+      detectedAccountEnv && draft.accountRun
+        ? {
+            concurrency: Math.max(
+              1,
+              Math.min(8, Math.floor(draft.accountRun.concurrency ?? 1) || 1),
+            ),
+            staggerSeconds: Math.max(
+              0,
+              Math.min(300, Math.floor(draft.accountRun.staggerSeconds ?? 0) || 0),
+            ),
+            skipAbnormal: draft.accountRun.skipAbnormal !== false,
+          }
+        : undefined;
+
     setSavingWindow(true);
     try {
       const parsedTags = Array.from(
@@ -285,6 +309,7 @@ export function ScheduleFormModal({
         cronExpr: cleanCronExpr,
         targetIds: targetKind === "headless" ? [] : draft.targetIds,
         recovery: cleanRecovery,
+        accountRun: cleanAccountRun,
         jitter:
           scheduleType === "window" && mode === "window" && cleanWindows
             ? {
@@ -476,6 +501,92 @@ export function ScheduleFormModal({
             selectedDevicePlatforms={selectedDevicePlatforms}
             onChangeSteps={(nextSteps) => setDraft({ ...draft, steps: nextSteps })}
           />
+
+          {/* 多账号脚本自动识别提示（仅当所选脚本声明了 manifest.accountEnv 时展示，普通脚本零噪音） */}
+          {detectedAccountEnv && (
+            <div
+              style={{
+                padding: 12,
+                borderRadius: 10,
+                background: "var(--bg-elevated)",
+                border: "1px solid var(--border-subtle)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 10,
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 13.5, fontWeight: 600 }}>
+                  {t("schedules.accountRunTitle", { envName: detectedAccountEnv })}
+                </div>
+                <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                  {t("schedules.accountRunSubtitle")}
+                </div>
+              </div>
+              <div className="pl-grid pl-grid-2">
+                <label className="pl-field">
+                  <span className="pl-label">{t("schedules.accountRunConcurrency")}</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={8}
+                    className="pl-input mono"
+                    value={draft.accountRun?.concurrency ?? 1}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        accountRun: {
+                          ...draft.accountRun,
+                          concurrency: Math.max(
+                            1,
+                            Math.min(8, Math.floor(Number(e.target.value) || 1)),
+                          ),
+                        },
+                      })
+                    }
+                  />
+                </label>
+                <label className="pl-field">
+                  <span className="pl-label">{t("schedules.accountRunStagger")}</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={300}
+                    className="pl-input mono"
+                    value={draft.accountRun?.staggerSeconds ?? 0}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        accountRun: {
+                          ...draft.accountRun,
+                          staggerSeconds: Math.max(
+                            0,
+                            Math.min(300, Math.floor(Number(e.target.value) || 0)),
+                          ),
+                        },
+                      })
+                    }
+                  />
+                </label>
+              </div>
+              <div className="pl-between">
+                <span style={{ fontSize: 13 }}>{t("schedules.accountRunSkipAbnormal")}</span>
+                <ToggleSwitch
+                  checked={draft.accountRun?.skipAbnormal !== false}
+                  ariaLabel={t("schedules.accountRunSkipAbnormal")}
+                  onChange={(next) =>
+                    setDraft({
+                      ...draft,
+                      accountRun: {
+                        ...draft.accountRun,
+                        skipAbnormal: next,
+                      },
+                    })
+                  }
+                />
+              </div>
+            </div>
+          )}
 
           {/* 异常时真机接管恢复（仅完整模式展示） */}
           {!isHeadlessMode && (draft.targetKind ?? "device") === "headless" && (

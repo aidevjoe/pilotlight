@@ -30,6 +30,7 @@ describe("@pilot/script-runner ctx.env & secret redaction", () => {
       entry: "index.ts",
       platforms: ["headless"],
       permissions: ["env.read", "env.status"],
+      allowedEnv: ["MY_COOKIE"],
     };
     const installer = new ScriptInstaller({ runtimeDir: tempDir });
     const installed = await installer.installZip(
@@ -104,5 +105,65 @@ describe("@pilot/script-runner ctx.env & secret redaction", () => {
     });
     expect(r2.ok).toBe(false);
     expect(r2.error?.code).toBe("PERMISSION_DENIED");
+  });
+
+  it("enforces least-privilege env allowlist: blocks reading or marking undeclared env vars", async () => {
+    const { parseManifest } = await import("../src/manifest.js");
+    // Manifest requesting env.read without accountEnv or allowedEnv is rejected at install/parse time
+    expect(() =>
+      parseManifest({
+        id: "acme.missing-allowlist",
+        name: "Missing Allowlist",
+        version: "1.0.0",
+        entry: "index.ts",
+        permissions: ["env.read"],
+      }),
+    ).toThrow(/accountEnv.*allowedEnv|allowedEnv/i);
+
+    const gateway = new CapabilityGateway({
+      manifest: {
+        id: "acme.scoped-env",
+        permissions: ["env.read", "env.status"],
+        accountEnv: "MY_COOKIE",
+      },
+      env: new InMemoryEnvHandle([
+        { id: "e1", name: "MY_COOKIE", value: "allowed_secret_1" },
+        { id: "e2", name: "OTHER_BANK_KEY", value: "forbidden_secret_2" },
+      ]),
+    });
+
+    // Allowed env var succeeds
+    const okGet = await gateway.handleRequest({
+      id: "1",
+      method: "env.get",
+      params: { name: "MY_COOKIE" },
+    });
+    expect(okGet.ok).toBe(true);
+    expect(okGet.result).toBe("allowed_secret_1");
+
+    // Undeclared env var is hard-blocked on get, list, and markStatus
+    const deniedGet = await gateway.handleRequest({
+      id: "2",
+      method: "env.get",
+      params: { name: "OTHER_BANK_KEY" },
+    });
+    expect(deniedGet.ok).toBe(false);
+    expect(deniedGet.error?.code).toBe("PERMISSION_DENIED");
+
+    const deniedList = await gateway.handleRequest({
+      id: "3",
+      method: "env.list",
+      params: { name: "OTHER_BANK_KEY" },
+    });
+    expect(deniedList.ok).toBe(false);
+    expect(deniedList.error?.code).toBe("PERMISSION_DENIED");
+
+    const deniedMark = await gateway.handleRequest({
+      id: "4",
+      method: "env.markStatus",
+      params: { id: "e2", status: "expired" },
+    });
+    expect(deniedMark.ok).toBe(false);
+    expect(deniedMark.error?.code).toBe("PERMISSION_DENIED");
   });
 });

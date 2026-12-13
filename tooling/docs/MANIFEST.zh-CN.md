@@ -20,6 +20,8 @@
 | `targetApp` | 否 | `{ id, name, androidPkg?, iosBundleId? }` | 目标应用元数据，用于在控制台中按应用分组展示脚本 |
 | `tags` | 否 | `string[]` | 脚本市场可搜索标签 |
 | `timeoutMs` | 否 | `number` | 单次运行硬超时时间（毫秒，超时触发 `SIGKILL` 保护） |
+| `accountEnv` | 否 | `string` | 声明式自动多账号环境变量名（自动计入 `allowedEnv`；脚本按单账号写 `ctx.env.get` / `ctx.env.markCurrent`，平台自动隔离并发执行） |
+| `allowedEnv` | 否 | `string[]` | 环境变量最小权限白名单；当 `permissions` 包含 `env.read` 或 `env.status` 时，`accountEnv` 与 `allowedEnv` 至少声明其一 |
 | `params` | 否 | `ScriptParamsSchema` | JSON Schema 子集，自动渲染为参数表单并注入 `ctx.params` |
 | `taskKinds` | 否 | `{ id: string; label: string }[]` | 可在定时计划与任务队列中选择的细粒度任务类别 |
 | `entries` | 否 | `ScriptEntryDescriptor[]` | 多入口套件声明，允许单个 ZIP 包暴露多个子任务 |
@@ -40,8 +42,8 @@
 | `device.read` | 低 | 读取设备分辨率、前台应用、控件树与截屏 |
 | `ocr.read` | 低 | 调用端侧或 API OCR 文字识别（`ctx.screen.read`） |
 | `kv.rw` | 低 | 读写脚本隔离的持久化 KV 存储（`ctx.store`） |
-| `env.read` | 中 | 读取已启用的凭据与环境变量（`ctx.env.get` / `ctx.env.list`，日志自动脱敏） |
-| `env.status` | 中 | 向环境变量中心回写凭据状态（`ctx.env.markStatus`） |
+| `env.read` | 中 | 读取白名单内的凭据与环境变量（`ctx.env.get` / `ctx.env.list`，需声明 `accountEnv` 或 `allowedEnv`，日志自动脱敏） |
+| `env.status` | 中 | 向环境变量中心回写白名单内的凭据状态（`ctx.env.markCurrent` / `ctx.env.markStatus`） |
 | `notify.send` | 中 | 通过已配置的通知渠道发送告警（`ctx.notify.send`） |
 | `device.input` | 中 | 点击、滑动、返回、回到桌面、文本输入与启停应用 |
 | `http.outbound` | 高 | 发起受控的出站 HTTP 请求（`ctx.http.fetch`） |

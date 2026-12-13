@@ -130,7 +130,7 @@ const res = await ctx.http.fetch("https://api.example.com/raw", {
 - 仅允许 `http` 与 `https`；默认拦截回环、私网、链路本地及云元数据地址（并在每一跳重定向时重新校验）。
 - 默认超时 30 秒；单次请求超时上限默认 60 秒，可在 **设置 → 运行数据 → 脚本能力网关限制** 中调整至最高 300 秒（超出范围时自动钳制并输出 `warn` 日志）；响应体超过 2 MiB 会抛出 `RESPONSE_TOO_LARGE`。
 
-- **环境变量与多账号凭据（`ctx.env`）**：声明 `"env.read"` 后可调用 `await ctx.env.get(name)` / `await ctx.env.list(name)`（读取的值会在日志中自动脱敏）；声明 `"env.status"` 后可在接口返回 `401/403` 时调用 `await ctx.env.markStatus(entry.id, "expired", "...")` 回写失效状态。
+- **环境变量、最小权限白名单与自动多账号（`ctx.env`）**：申请 `"env.read"` 或 `"env.status"` 时必须在 `manifest.json` 中声明 `"accountEnv"` 或 `"allowedEnv"` 白名单，访问白名单外的变量会被网关拒绝（读出值自动在日志脱敏）。声明 `"accountEnv": "MY_COOKIE"` 后，脚本只需按单账号编写 `await ctx.env.get("MY_COOKIE")`、`await ctx.env.markCurrent("expired", "...")` 与 `ctx.run.account`，平台会在手动运行、定时调度、Webhook、MCP 全入口自动按账号隔离 `ctx.store` 并并发执行。
 - **零权限本地加解密（`ctx.crypto`）**：内置 `md5` / `sha1` / `sha256` / `sha512` / `hmac` / `aesEncrypt` / `aesDecrypt` / `rsaEncrypt` / `randomUUID` / `randomBytes`，在沙箱内同步执行，无需申请额外权限。
 
 ## 8. 无设备（Headless）模式

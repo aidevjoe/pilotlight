@@ -701,6 +701,18 @@ const CTX_ENV_MEMBERS: readonly SdkMemberSpec[] = [
     infoEn: 'Update credential status to "active" | "expired" | "invalid".',
     permission: "env.status",
   },
+  {
+    label: "markCurrent",
+    type: "method",
+    snippet: 'markCurrent("${1:expired}", "${2:401 Cookie 已过期}")',
+    detailZh: "env.status · 回写当前多账号凭据状态",
+    detailEn: "env.status · report current account credential status",
+    infoZh:
+      "在声明 manifest.accountEnv 的脚本中回写当前账号的状态，无需手动传 envId；未声明时静默跳过。",
+    infoEn:
+      "Update the current account's credential status in manifest.accountEnv scripts without passing envId.",
+    permission: "env.status",
+  },
 ];
 
 const CTX_LOG_MEMBERS: readonly SdkMemberSpec[] = [
@@ -915,6 +927,15 @@ const CTX_RUN_MEMBERS: readonly SdkMemberSpec[] = [
     detailEn: "string | undefined · target ID",
     infoZh: "当前运行目标 ID（设备 ID 或 headless:default）。",
     infoEn: "Active execution target ID (device ID or headless:default).",
+  },
+  {
+    label: "account",
+    type: "property",
+    detailZh: "ScriptRunAccountInfo | undefined · 当前账号信息",
+    detailEn: "ScriptRunAccountInfo | undefined · active account metadata",
+    infoZh: "声明 manifest.accountEnv 后自动注入当前账号元数据（envId、envName、remark、tags）。",
+    infoEn:
+      "Injected active account metadata (envId, envName, remark, tags) for manifest.accountEnv scripts.",
   },
 ];
 

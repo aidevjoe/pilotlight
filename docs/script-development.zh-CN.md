@@ -44,8 +44,8 @@ export default defineScript({
 - `device.shell`：执行受控的设备 Shell 命令（高风险）
 - `ocr.read`：执行 OCR 文字与坐标识别
 - `kv.rw`：读写脚本隔离的持久化 KV 存储（演练模式下自动隔离在内存中）
-- `env.read`：通过 `ctx.env.get` / `ctx.env.list` 读取已启用的环境变量与多账号凭据（高风险；读出值会在日志中自动脱敏）
-- `env.status`：通过 `ctx.env.markStatus` 向环境变量中心回写凭据状态（`active` / `expired` / `invalid`）
+- `env.read`：通过 `ctx.env.get` / `ctx.env.list` 读取已启用的环境变量与多账号凭据（高风险；**强制最小权限白名单**：必须在 `manifest.json` 中声明 `accountEnv` 或 `allowedEnv`，访问白名单外的变量会被 `CapabilityGateway` 拒绝；读出值会在日志中自动脱敏）
+- `env.status`：通过 `ctx.env.markCurrent` / `ctx.env.markStatus` 向环境变量中心回写凭据状态（`active` / `expired` / `invalid`，同样受 `accountEnv` / `allowedEnv` 白名单限制）
 - `notify.send`：通过已配置的通知渠道与免打扰规则发送告警/摘要
 - `http.outbound`：发起受控的出站 HTTP 请求，内置 DNS 固定与 SSRF 拦截，默认同时拦截 `198.18.0.0/15` 代理 Fake-IP 网段（高风险；仅在受信任的本地代理 TUN 环境下可设 `PILOT_BLOCK_PROXY_FAKE_IP=false` 关闭）
 
@@ -72,6 +72,7 @@ export default defineHeadlessScript<{ envName?: string }>({
 ```
 
 - 在 Headless 运行中调用 `ctx.device.*` 或 `ctx.screen.*` 会抛出 `UNSUPPORTED_IN_HEADLESS`。
+- **声明式自动多账号（`manifest.accountEnv`）**：在 `manifest.json` 中声明 `"accountEnv": "MY_APP_COOKIE"`（自动计入 `allowedEnv` 白名单）后，脚本只需按单账号编写 `await ctx.env.get("MY_APP_COOKIE")`、`await ctx.env.markCurrent("expired", reason)` 与 `ctx.run.account`；无论手动运行、定时调度、Webhook 还是 MCP，平台都会自动为每条启用账号隔离 `ctx.store` 并发执行，在执行历史中按批次折叠展示（支持一键重跑失败账号）并汇总推送通知。
 - **HTTP 会话与本地加解密**：通过 `ctx.http.createSession()` 自动管理内存 `CookieJar`、默认请求头与指数退避重试（需 `http.outbound`），并可零权限调用 `ctx.crypto`（`md5`、`sha1`、`sha256`、`sha512`、`hmac`、`aesEncrypt`/`aesDecrypt`、`rsaEncrypt`、`randomUUID`、`randomBytes`）。
 - **跨模态自动恢复**：当无设备脚本检测到 Cookie 过期或触发风控时，可返回 `{ status: "blocked", recovery: { scriptId: "..." } }` 并在定时计划中开启 **跨模态恢复**，由平台自动调度真机恢复脚本（最多重试 3 次）刷新凭据后再重试当前无设备步骤。
 - **内置模板与 CLI**：可在 **脚本中心 → 开发工具** 一键安装 `headless-protocol-starter` 或 `headless-health-monitor` 模板，也支持脚手架与 CLI 无设备联调：`npm run new -- alice.api-patrol --headless`、`npm run dev:run -- scripts/api-patrol --headless`、`npm run dev:push -- scripts/api-patrol --headless --dry-run`，以及服务端 CLI `npm run cli -- run --headless --script <id>`。

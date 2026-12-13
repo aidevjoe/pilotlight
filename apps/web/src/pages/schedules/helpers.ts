@@ -35,6 +35,7 @@ export interface ScriptTargetOption {
   appLabel: string;
   platforms?: ScriptPlatformItem[];
   taskKinds?: ScriptTaskKindItem[];
+  accountEnv?: string;
 }
 
 export function addMinutesHHMM(hhmm: string, deltaMinutes: number): string {

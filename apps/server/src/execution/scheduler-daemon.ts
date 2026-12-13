@@ -155,19 +155,40 @@ export class SchedulerDaemon {
         }
         try {
           const steps = trigger.schedule.steps.map((activityId) => ({ activityId }));
-          await this.opts.runManager.startQueueRun({
-            targetKind: target.kind,
-            targetId: target.id,
-            steps,
-            label: trigger.schedule.label || trigger.schedule.id,
-            allowedTaskKinds:
-              trigger.schedule.taskKinds.length > 0 ? trigger.schedule.taskKinds : undefined,
-            taskTimeoutSeconds: trigger.schedule.taskTimeoutSeconds,
-            retryLimit: trigger.schedule.retryLimit,
-            retryDelaySeconds: trigger.schedule.retryDelaySeconds,
-            busyPolicy: allowQueue ? "queue" : "reject",
-            recovery: trigger.schedule.recovery,
-          });
+          const accountEnv =
+            target.kind === "headless"
+              ? this.opts.runManager.resolveStepsAccountEnv(steps)
+              : undefined;
+          if (accountEnv) {
+            await this.opts.runManager.startFanOutQueueRun({
+              targetKind: target.kind,
+              targetId: target.id,
+              steps,
+              label: trigger.schedule.label || trigger.schedule.id,
+              envName: accountEnv,
+              accountRun: trigger.schedule.accountRun,
+              allowedTaskKinds:
+                trigger.schedule.taskKinds.length > 0 ? trigger.schedule.taskKinds : undefined,
+              taskTimeoutSeconds: trigger.schedule.taskTimeoutSeconds,
+              retryLimit: trigger.schedule.retryLimit,
+              retryDelaySeconds: trigger.schedule.retryDelaySeconds,
+              recovery: trigger.schedule.recovery,
+            });
+          } else {
+            await this.opts.runManager.startQueueRun({
+              targetKind: target.kind,
+              targetId: target.id,
+              steps,
+              label: trigger.schedule.label || trigger.schedule.id,
+              allowedTaskKinds:
+                trigger.schedule.taskKinds.length > 0 ? trigger.schedule.taskKinds : undefined,
+              taskTimeoutSeconds: trigger.schedule.taskTimeoutSeconds,
+              retryLimit: trigger.schedule.retryLimit,
+              retryDelaySeconds: trigger.schedule.retryDelaySeconds,
+              busyPolicy: allowQueue ? "queue" : "reject",
+              recovery: trigger.schedule.recovery,
+            });
+          }
           return "fired";
         } catch (error) {
           const msg = error instanceof Error ? error.message : String(error);

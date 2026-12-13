@@ -6,6 +6,7 @@ import {
   type LiveStepProgress,
   type PipelineStep,
   RunControl,
+  type ScheduleAccountRunConfig,
   type ScheduleRecoveryConfig,
   type TargetKind,
   type TraceLoggerContract,
@@ -13,6 +14,8 @@ import {
 } from "@pilot/contracts";
 import { planQueueOrder, TraceLogger } from "@pilot/core";
 import type { AutomationSession } from "@pilot/device-gateway";
+import type { ScriptEnvStatus, ScriptRunAccountInfo } from "@pilot/script-sdk";
+import type { RunAccountMeta, RunAccountOutcome } from "@pilot/storage";
 import { formatScriptTargetId, parseScriptTargetId } from "../scripts/script-entries.js";
 import { DeviceSessionManager } from "./device-session.js";
 import { HumanInterventionManager } from "./intervention-manager.js";
@@ -313,6 +316,8 @@ export class RunManager {
     timeoutMsOverride?: number;
     recovery?: ScheduleRecoveryConfig;
     recoveryBudget?: { remaining: number };
+    account?: ScriptRunAccountInfo;
+    isolateStore?: boolean;
   }) {
     const runOnce = () =>
       this.scripts.executeInline({
@@ -327,6 +332,8 @@ export class RunManager {
         trace: input.trace,
         params: input.params,
         timeoutMsOverride: input.timeoutMsOverride,
+        account: input.account,
+        isolateStore: input.isolateStore,
       });
 
     if (input.target.kind === "headless" && this.recovery) {
@@ -351,7 +358,14 @@ export class RunManager {
               scriptId: recInput.scriptId,
               entryId: recInput.entryId,
               dryRun: false,
-              params: recInput.params,
+              params: input.account
+                ? {
+                    ...(recInput.params ?? {}),
+                    envId: input.account.envId,
+                    envName: input.account.envName,
+                    ...(input.account.remark ? { accountRemark: input.account.remark } : {}),
+                  }
+                : recInput.params,
               busyPolicy: recInput.busyPolicy,
             }),
           waitForRun: (runId) => this.waitForRun(runId),
@@ -450,6 +464,8 @@ export class RunManager {
     steps: LiveStepProgress[];
     scriptId?: string;
     entryId?: string;
+    batchId?: string;
+    account?: RunAccountMeta;
     firstActivityId: string;
     skipOcrEnsure?: boolean;
     execute: (ctx: {
@@ -483,6 +499,8 @@ export class RunManager {
       steps,
       scriptId: input.scriptId,
       entryId: input.entryId,
+      batchId: input.batchId,
+      account: input.account,
       control,
       promise: Promise.resolve(),
     };
@@ -551,6 +569,10 @@ export class RunManager {
     retryDelaySeconds?: number;
     busyPolicy?: BusyPolicy;
     recovery?: ScheduleRecoveryConfig;
+    batchId?: string;
+    account?: RunAccountMeta;
+    isolateStore?: boolean;
+    suppressIndividualNotification?: boolean;
   }): Promise<ActiveRunSummary> {
     const target = this.resolveExecutionTarget(input.targetKind, input.targetId);
 
@@ -643,6 +665,8 @@ export class RunManager {
       steps: initialLiveSteps,
       scriptId: attribution.scriptId,
       entryId: attribution.entryId,
+      batchId: input.batchId,
+      account: input.account,
       busyPolicy: input.busyPolicy ?? "queue",
       launch: (startedAt) =>
         this.launchManagedRun({
@@ -655,10 +679,14 @@ export class RunManager {
           steps: initialLiveSteps,
           scriptId: attribution.scriptId,
           entryId: attribution.entryId,
+          batchId: input.batchId,
+          account: input.account,
           firstActivityId: plannedSteps[0]?.activityId ?? "",
           execute: async ({ handle, lease, control, trace, session }) => {
             let completedCount = 0;
             let failedCount = 0;
+            let lastMarkedAccountStatus: ScriptEnvStatus | undefined;
+            let sawBlockedOutcome = false;
             const errors: string[] = [];
             const allRecoveryRuns: RecoveryRunRecord[] = [];
             if (orderPlan.note) {
@@ -737,7 +765,27 @@ export class RunManager {
                     timeoutMsOverride,
                     recovery: input.recovery,
                     recoveryBudget,
+                    account: input.account
+                      ? {
+                          envId: input.account.envId,
+                          envName: input.account.envName,
+                          ...(input.account.remark ? { remark: input.account.remark } : {}),
+                          ...(input.account.tags ? { tags: input.account.tags } : {}),
+                        }
+                      : undefined,
+                    isolateStore: input.isolateStore,
                   });
+                  if ("markedAccountStatus" in stepRes && stepRes.markedAccountStatus) {
+                    lastMarkedAccountStatus = stepRes.markedAccountStatus;
+                  }
+                  if (
+                    stepRes.output &&
+                    typeof stepRes.output === "object" &&
+                    !Array.isArray(stepRes.output) &&
+                    (stepRes.output as { status?: unknown }).status === "blocked"
+                  ) {
+                    sawBlockedOutcome = true;
+                  }
                   if (stepRes.recoveryRuns?.length) {
                     allRecoveryRuns.push(...stepRes.recoveryRuns);
                   }
@@ -772,21 +820,23 @@ export class RunManager {
                 failedCount += 1;
                 const errText = lastError ?? "Script execution failed";
                 errors.push(`${step.activityId}: ${errText}`);
-                this.opts.eventBus.emit("notification:emit", {
-                  title: `Step failed: ${stepLabels.get(step.activityId) ?? step.activityId}`,
-                  body: errText,
-                  severity: "error",
-                  targetKind: target.kind,
-                  targetId: target.id,
-                  runId,
-                  dedupKey: `run.failed:${step.activityId}:${target.id}`,
-                  metadata: {
-                    eventType: "run.failed",
-                    scriptId: scriptTarget.scriptId,
-                    entryId: scriptTarget.entryId,
-                  },
-                  ts: Date.now(),
-                });
+                if (!input.suppressIndividualNotification) {
+                  this.opts.eventBus.emit("notification:emit", {
+                    title: `Step failed: ${stepLabels.get(step.activityId) ?? step.activityId}`,
+                    body: errText,
+                    severity: "error",
+                    targetKind: target.kind,
+                    targetId: target.id,
+                    runId,
+                    dedupKey: `run.failed:${step.activityId}:${target.id}`,
+                    metadata: {
+                      eventType: "run.failed",
+                      scriptId: scriptTarget.scriptId,
+                      entryId: scriptTarget.entryId,
+                    },
+                    ts: Date.now(),
+                  });
+                }
               }
             }
 
@@ -814,6 +864,35 @@ export class RunManager {
                   })
                 : false;
 
+            let finalAccountMeta: RunAccountMeta | undefined;
+            if (input.account) {
+              const currentEnvStatus =
+                lastMarkedAccountStatus ?? this.opts.envRepo?.getById(input.account.envId)?.status;
+              let accountOutcome: RunAccountOutcome;
+              if (currentEnvStatus === "expired" || currentEnvStatus === "invalid") {
+                accountOutcome = "expired";
+              } else if (status === "success" && sawBlockedOutcome) {
+                accountOutcome = "blocked";
+              } else if (status === "success") {
+                accountOutcome = "success";
+                // 若该账号此前被标为异常且本次未再标异常并成功跑通，自动恢复为 active
+                if (
+                  !dryRun &&
+                  this.opts.envRepo &&
+                  this.opts.envRepo.getById(input.account.envId)?.status !== "active"
+                ) {
+                  this.opts.envRepo.markStatus(input.account.envId, "active", "");
+                }
+              } else {
+                accountOutcome = "failed";
+              }
+              finalAccountMeta = {
+                ...input.account,
+                accountOutcome,
+              };
+              this.opts.runRepo.updateRunAccount(runId, finalAccountMeta);
+            }
+
             this.opts.runRepo.finishRun(runId, status, {
               completedCount,
               failedCount,
@@ -822,6 +901,7 @@ export class RunManager {
               steps: initialLiveSteps,
               ...(allRecoveryRuns.length > 0 ? { recoveryRuns: allRecoveryRuns } : {}),
               ...(hasFailureSnapshot ? { hasFailureSnapshot: true } : {}),
+              ...(finalAccountMeta ? { accountOutcome: finalAccountMeta.accountOutcome } : {}),
             });
             this.opts.eventBus.emit("run:updated", {
               runId,
@@ -831,6 +911,259 @@ export class RunManager {
             });
           },
         }),
+    });
+  }
+
+  /** 自动检测一组步骤是否包含声明了 `manifest.accountEnv` 的多账号脚本。 */
+  assertStepsAccountEnvConsistent(steps: readonly PipelineStep[]): void {
+    this.scripts.assertStepsAccountEnvConsistent(steps);
+  }
+
+  resolveStepsAccountEnv(steps: readonly PipelineStep[]): string | undefined {
+    return this.scripts.resolveStepsAccountEnv(steps);
+  }
+
+  /**
+   * 按脚本声明的 `accountEnv` 自动多账号执行：
+   * - 1 个可用账号：按单账号上下文隔离执行（不包装 batchId，历史列表保持清爽）；
+   * - 2 个及以上可用账号：自动创建批次（共享 `batchId`）、按并发/错峰调度，并在整批结束后合并发出 1 条异常汇总通知。
+   */
+  async startFanOutQueueRun(input: {
+    targetKind?: TargetKind;
+    targetId?: string;
+    steps: PipelineStep[];
+    label: string;
+    envName: string;
+    accountRun?: ScheduleAccountRunConfig;
+    onlyEnvIds?: string[];
+    forceBatch?: boolean;
+    dryRun?: boolean;
+    orderMode?: string;
+    allowedTaskKinds?: string[];
+    taskTimeoutSeconds?: number;
+    retryLimit?: number;
+    retryDelaySeconds?: number;
+    recovery?: ScheduleRecoveryConfig;
+  }): Promise<{
+    batchId?: string;
+    envName: string;
+    totalAccounts: number;
+    items: ActiveRunSummary[];
+  }> {
+    if (!this.opts.envRepo) {
+      throw new ValidationError("Environment variable repository is not configured");
+    }
+    const envName = input.envName.trim();
+    if (!envName) {
+      throw new ValidationError("Account envName cannot be empty");
+    }
+    const allEnabled = this.opts.envRepo.listByName(envName, { enabledOnly: true });
+    const skipAbnormal = input.accountRun?.skipAbnormal !== false;
+    const onlySet =
+      input.onlyEnvIds && input.onlyEnvIds.length > 0 ? new Set(input.onlyEnvIds) : undefined;
+    const accounts = allEnabled.filter((entry) => {
+      if (onlySet) return onlySet.has(entry.id);
+      if (skipAbnormal && entry.status !== "active") return false;
+      return true;
+    });
+    if (accounts.length === 0) {
+      throw new ValidationError(
+        onlySet
+          ? `No matching enabled env entries found for retry in '${envName}'`
+          : `No eligible active env entries found for '${envName}'; add or enable entries in Env Vars`,
+      );
+    }
+
+    const useBatch = Boolean(input.forceBatch) || accounts.length > 1;
+    const batchId = useBatch ? `batch-${Date.now()}-${randomUUID().slice(0, 6)}` : undefined;
+    const concurrency = Math.max(
+      1,
+      Math.min(8, Math.floor(input.accountRun?.concurrency ?? 1) || 1),
+    );
+    const staggerMs =
+      Math.max(0, Math.min(300, Math.floor(input.accountRun?.staggerSeconds ?? 0) || 0)) * 1000;
+    const target = this.resolveExecutionTarget(input.targetKind, input.targetId);
+
+    const launchAccount = async (entry: (typeof accounts)[number]): Promise<ActiveRunSummary> => {
+      const accountLabel = entry.remark?.trim() || entry.id.slice(0, 8);
+      return await this.startQueueRun({
+        targetKind: target.kind,
+        targetId: target.id,
+        steps: input.steps,
+        label: useBatch ? `${input.label} · ${accountLabel}` : input.label,
+        dryRun: input.dryRun,
+        orderMode: input.orderMode,
+        allowedTaskKinds: input.allowedTaskKinds,
+        taskTimeoutSeconds: input.taskTimeoutSeconds,
+        retryLimit: input.retryLimit,
+        retryDelaySeconds: input.retryDelaySeconds,
+        busyPolicy: "queue",
+        recovery: input.recovery,
+        batchId,
+        account: {
+          envId: entry.id,
+          envName: entry.name,
+          ...(entry.remark ? { remark: entry.remark } : {}),
+          ...(entry.tags.length > 0 ? { tags: [...entry.tags] } : {}),
+        },
+        isolateStore: true,
+        suppressIndividualNotification: useBatch,
+      });
+    };
+
+    // 同步启动首批并发槽，确保调用方立即可拿到首批 runId
+    const initialCount = Math.min(concurrency, accounts.length);
+    const startedItems: ActiveRunSummary[] = [];
+    const startedRunIds: string[] = [];
+    let nextIdx = 0;
+
+    for (let i = 0; i < initialCount; i++) {
+      const entry = accounts[nextIdx++];
+      if (!entry) break;
+      const summary = await launchAccount(entry);
+      startedItems.push(summary);
+      startedRunIds.push(summary.runId);
+    }
+
+    // 多账号批次：后台按并发槽与错峰延迟拉起剩余账号，并在整批结束后发出 1 条合并通知
+    if (useBatch && batchId) {
+      const runRemainingAndNotify = async () => {
+        const allRunIds = [...startedRunIds];
+        const runSlot = async (firstRunId: string) => {
+          await this.waitForRun(firstRunId);
+          while (nextIdx < accounts.length) {
+            const idx = nextIdx++;
+            const entry = accounts[idx];
+            if (!entry) break;
+            if (staggerMs > 0) {
+              await new Promise((r) => setTimeout(r, staggerMs));
+            }
+            try {
+              const summary = await launchAccount(entry);
+              allRunIds.push(summary.runId);
+              await this.waitForRun(summary.runId);
+            } catch (err) {
+              console.error(
+                `[fan-out] Batch ${batchId} failed to launch account ${entry.id}: ${err instanceof Error ? err.message : String(err)}`,
+              );
+            }
+          }
+        };
+
+        await Promise.allSettled(startedRunIds.map((rid) => runSlot(rid)));
+
+        const batchRuns = this.opts.runRepo.listRuns({ batchId, limit: 500 });
+        let okCount = 0;
+        const expiredRemarks: string[] = [];
+        const blockedRemarks: string[] = [];
+        const failedRemarks: string[] = [];
+        for (const r of batchRuns) {
+          const tag = r.account?.remark || r.account?.envId?.slice(0, 8) || r.label;
+          const outcome = r.account?.accountOutcome;
+          if (outcome === "expired") expiredRemarks.push(tag);
+          else if (outcome === "blocked") blockedRemarks.push(tag);
+          else if (outcome === "success" || r.status === "success") okCount += 1;
+          else failedRemarks.push(tag);
+        }
+        if (expiredRemarks.length > 0 || blockedRemarks.length > 0 || failedRemarks.length > 0) {
+          const lines: string[] = [
+            `共 ${batchRuns.length} 个账号：成功 ${okCount}，过期 ${expiredRemarks.length}，受阻 ${blockedRemarks.length}，失败 ${failedRemarks.length}`,
+          ];
+          if (expiredRemarks.length > 0) lines.push(`已过期：${expiredRemarks.join("、")}`);
+          if (blockedRemarks.length > 0) lines.push(`受阻：${blockedRemarks.join("、")}`);
+          if (failedRemarks.length > 0) lines.push(`失败：${failedRemarks.join("、")}`);
+          this.opts.eventBus.emit("notification:emit", {
+            title: `多账号批次异常：${input.label}`,
+            body: lines.join("\n"),
+            severity: failedRemarks.length > 0 || expiredRemarks.length > 0 ? "error" : "warn",
+            targetKind: target.kind,
+            targetId: target.id,
+            runId: allRunIds[0],
+            dedupKey: `fanout.batch:${batchId}`,
+            metadata: {
+              eventType: "run.failed",
+              batchId,
+              envName,
+            },
+            ts: Date.now(),
+          });
+        }
+      };
+
+      void runRemainingAndNotify().catch((err) => {
+        console.error(`[fan-out] Batch ${batchId} coordinator error:`, err);
+      });
+    }
+
+    return {
+      ...(batchId ? { batchId } : {}),
+      envName,
+      totalAccounts: accounts.length,
+      items: startedItems,
+    };
+  }
+
+  /**
+   * 仅重跑指定多账号批次中失败的账号（排除已成功与已过期账号）。
+   */
+  async retryFailedFanOutBatch(batchId: string): Promise<{
+    batchId?: string;
+    envName: string;
+    totalAccounts: number;
+    items: ActiveRunSummary[];
+  }> {
+    const runs = this.opts.runRepo.listRuns({ batchId, limit: 500 });
+    if (runs.length === 0) {
+      throw new ValidationError(`Batch not found: ${batchId}`);
+    }
+    const failedRuns = runs.filter(
+      (r) =>
+        r.account?.envId &&
+        (r.account.accountOutcome === "failed" ||
+          (!r.account.accountOutcome && r.status === "failed")),
+    );
+    if (failedRuns.length === 0) {
+      throw new ValidationError(`No failed accounts to retry in batch: ${batchId}`);
+    }
+    const sample = failedRuns[0];
+    if (!sample?.account) {
+      throw new ValidationError(`Batch ${batchId} has no account metadata`);
+    }
+    const rawSteps = Array.isArray(sample.summary.steps)
+      ? (sample.summary.steps as Array<{ activityId?: string }>)
+          .map((s) => s.activityId)
+          .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+      : [];
+    const steps: PipelineStep[] =
+      rawSteps.length > 0
+        ? rawSteps.map((activityId) => ({ activityId }))
+        : sample.scriptId
+          ? [
+              {
+                activityId: formatScriptTargetId(sample.scriptId, sample.entryId),
+              },
+            ]
+          : [];
+    if (steps.length === 0) {
+      throw new ValidationError(`Cannot determine runnable steps for batch ${batchId}`);
+    }
+    const baseLabel = sample.label.replace(/\s*·\s*[^·]+$/, "").trim() || sample.label;
+    const envIds = Array.from(
+      new Set(failedRuns.map((r) => r.account?.envId).filter((id): id is string => Boolean(id))),
+    );
+    return await this.startFanOutQueueRun({
+      targetKind: sample.targetKind,
+      targetId: sample.targetId,
+      steps,
+      label: `${baseLabel} (重试)`,
+      envName: sample.account.envName,
+      accountRun: {
+        skipAbnormal: false,
+        concurrency: 2,
+        staggerSeconds: 0,
+      },
+      onlyEnvIds: envIds,
+      forceBatch: true,
     });
   }
 
@@ -1060,6 +1393,25 @@ export class RunManager {
     const { script, activeVersion } = resolved;
     const target = this.resolveExecutionTarget(input.targetKind, input.targetId);
     this.scripts.assertPlatformSupported(target.platform, resolved);
+
+    // 声明了 manifest.accountEnv 的脚本在所有单脚本入口（手动运行/Webhook/MCP/OpenAPI）自动按账号隔离执行
+    if (target.kind === "headless" && resolved.accountEnv && this.opts.envRepo) {
+      const activityId = formatScriptTargetId(script.scriptId, input.entryId);
+      const batch = await this.startFanOutQueueRun({
+        targetKind: target.kind,
+        targetId: target.id,
+        steps: [{ activityId, params: input.params }],
+        label: `Script: ${resolved.displayName}`,
+        envName: resolved.accountEnv,
+        dryRun: input.dryRun,
+        recovery: input.recovery,
+      });
+      const first = batch.items[0];
+      if (!first) {
+        throw new ValidationError(`No account run started for ${resolved.displayName}`);
+      }
+      return batch.items.length > 1 ? { ...first, batchSize: batch.items.length } : first;
+    }
 
     const dryRun = input.dryRun ?? false;
     const label = `Script: ${resolved.displayName}`;

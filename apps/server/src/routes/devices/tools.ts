@@ -597,6 +597,8 @@ export const devicesToolsRouter = new Router()
       language?: unknown;
       scriptId?: unknown;
       permissions?: unknown;
+      accountEnv?: unknown;
+      allowedEnv?: unknown;
       timeoutMs?: unknown;
       dryRun?: unknown;
       params?: unknown;
@@ -609,6 +611,13 @@ export const devicesToolsRouter = new Router()
     const scriptId = assertOptionalStringField(body.scriptId, "scriptId", 128)?.trim();
     const permissions = Array.isArray(body.permissions)
       ? body.permissions.filter((p): p is ScriptPermission => typeof p === "string")
+      : undefined;
+    const accountEnv = assertOptionalStringField(body.accountEnv, "accountEnv", 128)?.trim();
+    const allowedEnv = Array.isArray(body.allowedEnv)
+      ? body.allowedEnv
+          .filter((v): v is string => typeof v === "string")
+          .map((v) => v.trim())
+          .filter(Boolean)
       : undefined;
     const timeoutRaw = Number(body.timeoutMs ?? 20_000);
     const timeoutMs = Number.isFinite(timeoutRaw) ? timeoutRaw : 20_000;
@@ -625,6 +634,8 @@ export const devicesToolsRouter = new Router()
       language,
       scriptId,
       permissions,
+      accountEnv,
+      allowedEnv,
       timeoutMs,
       dryRun,
       params: paramsObj,

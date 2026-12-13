@@ -152,6 +152,15 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.editor.permDeviceOnlyGroupTitle": "Device-only permissions ({count})",
   "scripts.editor.permDeviceOnlyGroupSubtitle":
     "This script targets Headless execution and does not need device permissions",
+  "scripts.editor.envAllowlistTitle": "Env Var Least-Privilege Allowlist",
+  "scripts.editor.envAllowlistHint":
+    "Scripts requesting env.read or env.status must declare at least one allowed env var name to prevent unauthorized secret access.",
+  "scripts.editor.fieldAccountEnv": "Multi-Account Env Var (accountEnv, optional)",
+  "scripts.editor.fieldAccountEnvPlaceholder": "e.g. MY_APP_COOKIE (auto-isolated per account)",
+  "scripts.editor.fieldAllowedEnv": "Additional Allowed Env Vars (allowedEnv, comma-separated)",
+  "scripts.editor.fieldAllowedEnvPlaceholder":
+    "e.g. MONITOR_URL, API_TOKEN (accountEnv is auto-included)",
+  "scripts.detail.accountEnvTag": "Multi-account",
 
   // ScriptEditorModal — Params tab & Footer & Discard dialog
   "scripts.editor.paramsAria": "Run parameters Schema editor",
@@ -408,6 +417,7 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.toast.noAvailableDevice": "No available device",
   "scripts.toast.queuedOne": 'Queued "{name}"',
   "scripts.toast.startedOne": 'Started "{name}"',
+  "scripts.toast.startedAccountBatch": 'Started multi-account batch "{name}" ({count} accounts)',
   "scripts.toast.startedMulti": 'Started "{name}" on {count} devices',
   "scripts.toast.queuedMulti": 'Queued "{name}" on {count} devices',
   "scripts.toast.mixedMulti": '"{name}": started on {started}, queued on {queued}',

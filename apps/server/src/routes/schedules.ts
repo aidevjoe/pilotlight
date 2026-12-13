@@ -408,6 +408,25 @@ export async function routeScheduleRequests(
         tags = deduped;
       }
     }
+    const rawAccountRun = (raw as { accountRun?: unknown }).accountRun;
+    let accountRun: ScheduleDefinition["accountRun"];
+    if (rawAccountRun && typeof rawAccountRun === "object" && !Array.isArray(rawAccountRun)) {
+      const a = rawAccountRun as Record<string, unknown>;
+      accountRun = {
+        concurrency:
+          typeof a.concurrency === "number" && Number.isFinite(a.concurrency)
+            ? Math.max(1, Math.min(8, Math.floor(a.concurrency)))
+            : 1,
+        staggerSeconds:
+          typeof a.staggerSeconds === "number" && Number.isFinite(a.staggerSeconds)
+            ? Math.max(0, Math.min(300, Math.floor(a.staggerSeconds)))
+            : 0,
+        skipAbnormal: a.skipAbnormal !== false,
+      };
+    }
+    if (steps.length > 0) {
+      ctx.runManager.assertStepsAccountEnvConsistent(steps.map((activityId) => ({ activityId })));
+    }
     const saved = ctx.scheduleRepo.upsertSchedule({
       id,
       label: assertOptionalStringField(raw.label, "label", 128) || id,
@@ -433,6 +452,7 @@ export async function routeScheduleRequests(
       steps,
       taskKinds,
       recovery,
+      ...(accountRun ? { accountRun } : {}),
     });
     if (
       prev &&
@@ -533,6 +553,31 @@ export async function routeScheduleRequests(
     const steps = schedule.steps.map((activityId) => ({ activityId }));
 
     if (schedule.targetKind === "headless") {
+      const accountEnv = ctx.runManager.resolveStepsAccountEnv(steps);
+      if (accountEnv) {
+        const batch = await ctx.runManager.startFanOutQueueRun({
+          targetKind: "headless",
+          targetId: body.targetId?.trim() || DEFAULT_HEADLESS_POOL_ID,
+          steps,
+          label: schedule.label || schedule.id,
+          envName: accountEnv,
+          accountRun: schedule.accountRun,
+          dryRun: body.dryRun,
+          allowedTaskKinds: schedule.taskKinds.length > 0 ? schedule.taskKinds : undefined,
+          taskTimeoutSeconds: schedule.taskTimeoutSeconds,
+          retryLimit: schedule.retryLimit,
+          retryDelaySeconds: schedule.retryDelaySeconds,
+          recovery: schedule.recovery,
+        });
+        sendJson(res, 202, {
+          ...(batch.batchId ? { batchId: batch.batchId } : {}),
+          totalAccounts: batch.totalAccounts,
+          item: batch.items[0],
+          items: batch.items,
+          errors: [],
+        });
+        return true;
+      }
       const item = await ctx.runManager.startQueueRun({
         targetKind: "headless",
         targetId: body.targetId?.trim() || DEFAULT_HEADLESS_POOL_ID,

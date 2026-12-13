@@ -71,6 +71,10 @@ export interface ScriptEntryDescriptor {
   defaultEnabled?: boolean;
   defaultInQueue?: boolean;
   params?: ScriptParamsSchema;
+  /** 可选：声明该入口按指定环境变量名自动多账号执行（如 `"MY_COOKIE"`），覆盖顶层 `manifest.accountEnv`。 */
+  accountEnv?: string;
+  /** 可选：声明该入口允许访问的额外环境变量名白名单（`accountEnv` 自动包含在白名单内，无需重复填写）。 */
+  allowedEnv?: string[];
 }
 
 export interface ScriptRunRecoveryHint {
@@ -116,6 +120,10 @@ export interface ScriptManifest {
   platforms?: ScriptPlatform[];
   taskKinds?: ScriptTaskKindOption[];
   entries?: ScriptEntryDescriptor[];
+  /** 可选：声明该脚本按指定环境变量名自动多账号执行（如 `"MY_COOKIE"`）。声明后所有运行入口均自动按账号隔离执行，无需手写循环。 */
+  accountEnv?: string;
+  /** 可选：声明该脚本允许读取或修改状态的环境变量名白名单（`accountEnv` 自动包含在内）。申请 `env.read` / `env.status` 权限时必须至少声明 `accountEnv` 或 `allowedEnv` 之一。 */
+  allowedEnv?: string[];
 }
 
 export type Bounds = readonly [left: number, top: number, right: number, bottom: number];
@@ -573,6 +581,17 @@ export interface ScriptCryptoApi {
   randomBytes(size: number, encoding?: CryptoEncoding): string;
 }
 
+export interface ScriptRunAccountInfo {
+  /** 当前扇出账号对应的环境变量 ID（可直接传入 `ctx.env.markStatus(ctx.run.account.envId, "expired")`）。 */
+  readonly envId: string;
+  /** 绑定的环境变量名（如 `"MY_COOKIE"`）。 */
+  readonly envName: string;
+  /** 账号备注（如 `"主号"`）。 */
+  readonly remark?: string;
+  /** 账号标签。 */
+  readonly tags?: readonly string[];
+}
+
 export interface ScriptRunInfo {
   readonly runId: string;
   readonly entryId?: string;
@@ -580,6 +599,8 @@ export interface ScriptRunInfo {
   readonly startedAt: number;
   readonly targetKind: ScriptTargetKind;
   readonly targetId: string;
+  /** 多账号扇出模式下的当前账号上下文；普通单次运行为 `undefined`。 */
+  readonly account?: ScriptRunAccountInfo;
 }
 
 export interface HumanInterventionOptions {
@@ -620,6 +641,8 @@ export interface ScriptEnvApi {
   list(name: string): Promise<ScriptEnvEntry[]>;
   /** 回写某条凭据的健康状态，如失效/过期（需要 `env.status` 权限）。 */
   markStatus(id: string, status: ScriptEnvStatus, message?: string): Promise<void>;
+  /** 快捷标记当前多账号执行上下文中的账号状态（无需手动传入 `envId`，需要 `env.status` 权限）。 */
+  markCurrent(status: ScriptEnvStatus, message?: string): Promise<void>;
 }
 
 /**

@@ -3,15 +3,18 @@ import {
   AlertTriangle,
   Camera,
   Check,
+  ChevronDown,
+  ChevronRight,
   ClipboardCopy,
   Copy,
   Eye,
   Play,
   RefreshCw,
+  RotateCcw,
   Search,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { FailureReplayCard } from "../components/history/FailureReplayCard.js";
 import { LiveLogViewer } from "../components/logs/LiveLogViewer.js";
 import {
@@ -56,6 +59,8 @@ export function HistoryPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const [retryingBatchId, setRetryingBatchId] = useState<string | null>(null);
+  const [expandedBatches, setExpandedBatches] = useState<Record<string, boolean>>({});
   const [errorsCopied, setErrorsCopied] = useState(false);
 
   const activeRunId = activeRun?.runId ?? null;
@@ -298,6 +303,175 @@ export function HistoryPage() {
         : t("store.running")
     : "";
 
+  type HistoryRowEntry =
+    | { kind: "single"; run: RunSummaryItem }
+    | {
+        kind: "batch";
+        batchId: string;
+        baseLabel: string;
+        envName: string;
+        targetKind: RunSummaryItem["targetKind"];
+        targetId: string;
+        startedAt: number;
+        totalDurationMs?: number;
+        runs: RunSummaryItem[];
+        counts: {
+          success: number;
+          expired: number;
+          blocked: number;
+          failed: number;
+          running: number;
+        };
+      };
+
+  const groupedRows = useMemo<HistoryRowEntry[]>(() => {
+    const entries: HistoryRowEntry[] = [];
+    const batchMap = new Map<string, Extract<HistoryRowEntry, { kind: "batch" }>>();
+    for (const r of filteredRuns) {
+      if (!r.batchId) {
+        entries.push({ kind: "single", run: r });
+        continue;
+      }
+      let batch = batchMap.get(r.batchId);
+      if (!batch) {
+        batch = {
+          kind: "batch",
+          batchId: r.batchId,
+          baseLabel: r.label.replace(/\s*·\s*[^·]+$/, "").trim() || r.label,
+          envName: r.account?.envName ?? "",
+          targetKind: r.targetKind,
+          targetId: r.targetId,
+          startedAt: r.startedAt,
+          runs: [],
+          counts: { success: 0, expired: 0, blocked: 0, failed: 0, running: 0 },
+        };
+        batchMap.set(r.batchId, batch);
+        entries.push(batch);
+      }
+      batch.runs.push(r);
+      if (r.startedAt < batch.startedAt) batch.startedAt = r.startedAt;
+      if (r.status === "running" || r.status === "queued") {
+        batch.counts.running += 1;
+      } else {
+        const outcome = r.account?.accountOutcome;
+        if (outcome === "expired") batch.counts.expired += 1;
+        else if (outcome === "blocked") batch.counts.blocked += 1;
+        else if (outcome === "success" || r.status === "success") batch.counts.success += 1;
+        else batch.counts.failed += 1;
+      }
+    }
+    for (const batch of batchMap.values()) {
+      const finished = batch.runs
+        .map((r) => r.finishedAt)
+        .filter((ts): ts is number => typeof ts === "number");
+      if (finished.length === batch.runs.length && finished.length > 0) {
+        batch.totalDurationMs = Math.max(0, Math.max(...finished) - batch.startedAt);
+      }
+    }
+    return entries;
+  }, [filteredRuns]);
+
+  const handleRetryBatchFailed = async (batchId: string) => {
+    if (retryingBatchId) return;
+    setRetryingBatchId(batchId);
+    try {
+      const res = await api.retryFailedFanOutBatch(batchId);
+      pushToast(t("history.batchRetriedToast", { count: res.totalAccounts }), { tone: "success" });
+      await Promise.all([loadRuns(true), refreshStatus()]);
+    } catch (err) {
+      pushToast(t("history.batchRetryFailedToast"), {
+        tone: "danger",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setRetryingBatchId(null);
+    }
+  };
+
+  const renderRunRow = (r: RunSummaryItem, nested = false) => {
+    const st = formatRunStatus(r.status);
+    const dur = r.finishedAt ? r.finishedAt - r.startedAt : undefined;
+    const outcome = r.account?.accountOutcome;
+    return (
+      <tr
+        key={r.runId}
+        tabIndex={0}
+        style={{
+          cursor: "pointer",
+          ...(nested ? { background: "var(--bg-subtle)" } : {}),
+        }}
+        onClick={() => {
+          setActiveRun(r);
+          setDrawerTab("overview");
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            setActiveRun(r);
+            setDrawerTab("overview");
+          }
+        }}
+      >
+        <td style={nested ? { paddingLeft: 28 } : undefined}>
+          <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+            <span>
+              {nested ? r.account?.remark || r.account?.envId?.slice(0, 8) || r.label : r.label}
+            </span>
+            {nested &&
+              r.account?.tags?.map((tag) => (
+                <Badge key={tag} tone="neutral">
+                  #{tag}
+                </Badge>
+              ))}
+          </div>
+        </td>
+        <td>{formatRunTarget(r)}</td>
+        <td>{formatRunKind(r.runKind)}</td>
+        <td>
+          <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+            {outcome === "expired" ? (
+              <Badge tone="warn">{t("history.outcomeBadgeExpired")}</Badge>
+            ) : outcome === "blocked" ? (
+              <Badge tone="amber">{t("history.outcomeBadgeBlocked")}</Badge>
+            ) : (
+              <Badge tone={st.tone}>{st.label}</Badge>
+            )}
+            {r.summary.hasFailureSnapshot && (
+              <button
+                type="button"
+                className="pl-console-mini-icon"
+                title={t("history.viewReplayTitle")}
+                aria-label={t("history.viewReplayAria")}
+                style={{ color: "var(--status-danger)" }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setActiveRun(r);
+                  setDrawerTab("replay");
+                }}
+              >
+                <Camera size={13} />
+              </button>
+            )}
+          </div>
+        </td>
+        <td className="tabular muted">{formatDuration(dur)}</td>
+        <td className="tabular muted">{formatDateTime(r.startedAt)}</td>
+        <td>
+          <Button
+            size="sm"
+            onClick={(e) => {
+              e.stopPropagation();
+              setActiveRun(r);
+              setDrawerTab("overview");
+            }}
+          >
+            {t("history.viewDetails")}
+          </Button>
+        </td>
+      </tr>
+    );
+  };
+
   return (
     <>
       <PageHeader
@@ -378,65 +552,103 @@ export function HistoryPage() {
                 </tr>
               </thead>
               <tbody>
-                {filteredRuns.map((r) => {
-                  const st = formatRunStatus(r.status);
-                  const dur = r.finishedAt ? r.finishedAt - r.startedAt : undefined;
+                {groupedRows.map((entry) => {
+                  if (entry.kind === "single") {
+                    return renderRunRow(entry.run, false);
+                  }
+                  const expanded = Boolean(expandedBatches[entry.batchId]);
                   return (
-                    <tr
-                      key={r.runId}
-                      tabIndex={0}
-                      style={{ cursor: "pointer" }}
-                      onClick={() => {
-                        setActiveRun(r);
-                        setDrawerTab("overview");
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          setActiveRun(r);
-                          setDrawerTab("overview");
+                    <Fragment key={entry.batchId}>
+                      <tr
+                        tabIndex={0}
+                        style={{ cursor: "pointer", fontWeight: 500 }}
+                        onClick={() =>
+                          setExpandedBatches((prev) => ({
+                            ...prev,
+                            [entry.batchId]: !prev[entry.batchId],
+                          }))
                         }
-                      }}
-                    >
-                      <td>{r.label}</td>
-                      <td>{formatRunTarget(r)}</td>
-                      <td>{formatRunKind(r.runKind)}</td>
-                      <td>
-                        <div className="pl-row" style={{ gap: 6 }}>
-                          <Badge tone={st.tone}>{st.label}</Badge>
-                          {r.summary.hasFailureSnapshot && (
-                            <button
-                              type="button"
-                              className="pl-console-mini-icon"
-                              title={t("history.viewReplayTitle")}
-                              aria-label={t("history.viewReplayAria")}
-                              style={{ color: "var(--status-danger)" }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            setExpandedBatches((prev) => ({
+                              ...prev,
+                              [entry.batchId]: !prev[entry.batchId],
+                            }));
+                          }
+                        }}
+                      >
+                        <td>
+                          <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                            {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                            <strong>{entry.baseLabel}</strong>
+                            <Badge tone="info">
+                              {t("history.batchBadge", { count: entry.runs.length })}
+                            </Badge>
+                            {entry.envName && <Badge tone="neutral">{entry.envName}</Badge>}
+                          </div>
+                        </td>
+                        <td>{entry.runs[0] ? formatRunTarget(entry.runs[0]) : ""}</td>
+                        <td>{formatRunKind("queue")}</td>
+                        <td>
+                          <div className="pl-row" style={{ gap: 4, flexWrap: "wrap" }}>
+                            {entry.counts.success > 0 && (
+                              <Badge tone="success">
+                                {t("history.accountOutcomeSuccess", {
+                                  count: entry.counts.success,
+                                })}
+                              </Badge>
+                            )}
+                            {entry.counts.expired > 0 && (
+                              <Badge tone="warn">
+                                {t("history.accountOutcomeExpired", {
+                                  count: entry.counts.expired,
+                                })}
+                              </Badge>
+                            )}
+                            {entry.counts.blocked > 0 && (
+                              <Badge tone="amber">
+                                {t("history.accountOutcomeBlocked", {
+                                  count: entry.counts.blocked,
+                                })}
+                              </Badge>
+                            )}
+                            {entry.counts.failed > 0 && (
+                              <Badge tone="danger">
+                                {t("history.accountOutcomeFailed", {
+                                  count: entry.counts.failed,
+                                })}
+                              </Badge>
+                            )}
+                            {entry.counts.running > 0 && (
+                              <Badge tone="info">
+                                {t("history.accountOutcomeRunning", {
+                                  count: entry.counts.running,
+                                })}
+                              </Badge>
+                            )}
+                          </div>
+                        </td>
+                        <td className="tabular muted">{formatDuration(entry.totalDurationMs)}</td>
+                        <td className="tabular muted">{formatDateTime(entry.startedAt)}</td>
+                        <td>
+                          {entry.counts.failed > 0 && (
+                            <Button
+                              size="sm"
+                              disabled={retryingBatchId === entry.batchId}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setActiveRun(r);
-                                setDrawerTab("replay");
+                                void handleRetryBatchFailed(entry.batchId);
                               }}
                             >
-                              <Camera size={13} />
-                            </button>
+                              <RotateCcw size={12} />{" "}
+                              {t("history.batchRetryFailed", { count: entry.counts.failed })}
+                            </Button>
                           )}
-                        </div>
-                      </td>
-                      <td className="tabular muted">{formatDuration(dur)}</td>
-                      <td className="tabular muted">{formatDateTime(r.startedAt)}</td>
-                      <td>
-                        <Button
-                          size="sm"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setActiveRun(r);
-                            setDrawerTab("overview");
-                          }}
-                        >
-                          {t("history.viewDetails")}
-                        </Button>
-                      </td>
-                    </tr>
+                        </td>
+                      </tr>
+                      {expanded && entry.runs.map((sub) => renderRunRow(sub, true))}
+                    </Fragment>
                   );
                 })}
               </tbody>

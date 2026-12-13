@@ -10,6 +10,7 @@ export interface ScheduleWindowCardProps {
   preview?: SchedulePreviewItem;
   deviceNameMap: ReadonlyMap<string, string>;
   targetLabelMap: ReadonlyMap<string, string>;
+  accountEnv?: string;
   isTriggering: boolean;
   isHeadlessMode?: boolean;
   selected?: boolean;
@@ -27,6 +28,7 @@ export function ScheduleWindowCard({
   preview,
   deviceNameMap,
   targetLabelMap,
+  accountEnv,
   isTriggering,
   isHeadlessMode = false,
   selected = false,
@@ -132,6 +134,9 @@ export function ScheduleWindowCard({
           )}
           {isHeadless && !isHeadlessMode && w.recovery?.enabled && w.recovery.recoveryStep && (
             <Badge tone="success">{t("schedules.recoveryBadge")}</Badge>
+          )}
+          {accountEnv && (
+            <Badge tone="info">{t("schedules.accountRunBadge", { envName: accountEnv })}</Badge>
           )}
           {schedType === "cron" ? (
             <Badge tone="amber">{w.cronExpr}</Badge>

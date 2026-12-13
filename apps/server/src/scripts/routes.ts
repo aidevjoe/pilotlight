@@ -208,6 +208,8 @@ const scriptRouter = new Router()
       triggerMode?: ScriptTriggerMode;
       platforms?: ScriptPlatform[];
       taskKinds?: ScriptTaskKindOption[];
+      accountEnv?: string;
+      allowedEnv?: string[];
       params?: ScriptManifest["params"];
       enabled?: boolean;
     }>(req);
@@ -238,6 +240,21 @@ const scriptRouter = new Router()
 
     const permissions: SdkPermission[] = body.permissions ??
       (body.manifest?.permissions as SdkPermission[] | undefined) ?? ["device.read", "ocr.read"];
+    const resolvedAccountEnv =
+      body.accountEnv !== undefined
+        ? body.accountEnv.trim() || undefined
+        : body.manifest?.accountEnv !== undefined
+          ? body.manifest.accountEnv.trim() || undefined
+          : existingActiveManifest?.accountEnv;
+    const rawAllowedEnv =
+      body.allowedEnv !== undefined
+        ? body.allowedEnv
+        : body.manifest?.allowedEnv !== undefined
+          ? body.manifest.allowedEnv
+          : existingActiveManifest?.allowedEnv;
+    const resolvedAllowedEnv = Array.isArray(rawAllowedEnv)
+      ? Array.from(new Set(rawAllowedEnv.map((v) => String(v).trim()).filter(Boolean)))
+      : undefined;
     const manifest: ScriptManifest = {
       id: scriptId,
       name,
@@ -254,6 +271,10 @@ const scriptRouter = new Router()
       triggerMode: body.triggerMode,
       platforms: body.platforms,
       taskKinds: body.taskKinds,
+      ...(resolvedAccountEnv ? { accountEnv: resolvedAccountEnv } : {}),
+      ...(resolvedAllowedEnv && resolvedAllowedEnv.length > 0
+        ? { allowedEnv: resolvedAllowedEnv }
+        : {}),
       params: (body.params ?? body.manifest?.params) as ScriptManifest["params"],
       ...(existingActiveManifest?.entries ? { entries: existingActiveManifest.entries } : {}),
     };

@@ -40,6 +40,10 @@ export interface EditorMetaTabProps {
   onPlatformsChange: (next: ScriptPlatformItem[]) => void;
   permissions: string[];
   onPermissionsChange: (next: string[]) => void;
+  accountEnv: string;
+  onAccountEnvChange: (v: string) => void;
+  allowedEnvText: string;
+  onAllowedEnvTextChange: (v: string) => void;
   permissionOptions: ReadonlyArray<PermissionOptionItem>;
 }
 
@@ -78,6 +82,10 @@ export function EditorMetaTab({
   onPlatformsChange,
   permissions,
   onPermissionsChange,
+  accountEnv,
+  onAccountEnvChange,
+  allowedEnvText,
+  onAllowedEnvTextChange,
   permissionOptions,
 }: EditorMetaTabProps) {
   const { t } = useI18n();
@@ -398,6 +406,39 @@ export function EditorMetaTab({
         <div className="pl-grid pl-grid-2" style={{ gap: 8 }}>
           {primaryPermissions.map((perm) => renderPermissionCard(perm))}
         </div>
+        {(permissions.includes("env.read") || permissions.includes("env.status")) && (
+          <div
+            className="pl-card pl-stack"
+            style={{ marginTop: 10, padding: "12px 14px", gap: 10, background: "var(--bg-subtle)" }}
+          >
+            <div>
+              <strong style={{ fontSize: 12.5 }}>{t("scripts.editor.envAllowlistTitle")}</strong>
+              <p className="muted" style={{ fontSize: 11.5, margin: "2px 0 0" }}>
+                {t("scripts.editor.envAllowlistHint")}
+              </p>
+            </div>
+            <div className="pl-grid pl-grid-2" style={{ gap: 10 }}>
+              <label className="pl-field">
+                <span className="pl-label">{t("scripts.editor.fieldAccountEnv")}</span>
+                <input
+                  className="pl-input mono"
+                  value={accountEnv}
+                  onChange={(e) => onAccountEnvChange(e.target.value)}
+                  placeholder={t("scripts.editor.fieldAccountEnvPlaceholder")}
+                />
+              </label>
+              <label className="pl-field">
+                <span className="pl-label">{t("scripts.editor.fieldAllowedEnv")}</span>
+                <input
+                  className="pl-input mono"
+                  value={allowedEnvText}
+                  onChange={(e) => onAllowedEnvTextChange(e.target.value)}
+                  placeholder={t("scripts.editor.fieldAllowedEnvPlaceholder")}
+                />
+              </label>
+            </div>
+          </div>
+        )}
         {collapsedDevicePermissions.length > 0 && (
           <div style={{ marginTop: 8 }}>
             <CollapsibleSection

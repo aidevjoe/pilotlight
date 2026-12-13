@@ -44,8 +44,8 @@ Every script must declare required capabilities in `manifest.json`. Undeclared c
 - `device.shell`: Execute controlled device shell commands (high risk)
 - `ocr.read`: Run OCR text and coordinate recognition
 - `kv.rw`: Read/write script-scoped persistent KV storage (automatically isolated in memory during dry-run)
-- `env.read`: Read enabled credentials/environment variables via `ctx.env.get` / `ctx.env.list` (high risk; values are automatically redacted from logs)
-- `env.status`: Report credential validity status (`active` / `expired` / `invalid`) back to the Env Center via `ctx.env.markStatus`
+- `env.read`: Read enabled credentials/environment variables via `ctx.env.get` / `ctx.env.list` (high risk; **least-privilege allowlist required**: must declare `accountEnv` or `allowedEnv` in `manifest.json`, and undeclared env names are blocked by `CapabilityGateway`; values are automatically redacted from logs)
+- `env.status`: Report credential validity status (`active` / `expired` / `invalid`) back to the Env Center via `ctx.env.markCurrent` / `ctx.env.markStatus` (restricted to the same `accountEnv` / `allowedEnv` allowlist)
 - `notify.send`: Send alerts/summaries through configured notification channels and quiet-hour rules
 - `http.outbound`: Make controlled outbound HTTP requests with DNS pinning and SSRF blocking, including `198.18.0.0/15` proxy Fake-IP ranges by default (high risk; set `PILOT_BLOCK_PROXY_FAKE_IP=false` only in trusted local proxy TUN environments)
 
@@ -72,6 +72,7 @@ export default defineHeadlessScript<{ envName?: string }>({
 ```
 
 - Calling `ctx.device.*` or `ctx.screen.*` during a headless run throws `UNSUPPORTED_IN_HEADLESS`.
+- **Automatic Multi-Account (`manifest.accountEnv`)**: Declare `"accountEnv": "MY_APP_COOKIE"` in `manifest.json` (automatically included in `allowedEnv`). Scripts write simple single-account code using `await ctx.env.get("MY_APP_COOKIE")`, `await ctx.env.markCurrent("expired", reason)`, and `ctx.run.account`; Pilotlight automatically runs every enabled account in isolated `ctx.store` namespaces across manual runs, schedules, webhooks, and MCP, groups runs into collapsible batches in History with one-click failed-account retry, and sends a single consolidated notification.
 - **HTTP Sessions & Local Crypto**: Use `ctx.http.createSession()` for automatic in-memory `CookieJar` management, default headers, and exponential-backoff retries (`http.outbound`), and `ctx.crypto` (`md5`, `sha1`, `sha256`, `sha512`, `hmac`, `aesEncrypt`/`aesDecrypt`, `rsaEncrypt`, `randomUUID`, `randomBytes`) with zero extra permissions.
 - **Cross-Modal Recovery**: When a headless script detects an expired session or login wall, return `{ status: "blocked", recovery: { scriptId: "..." } }` and enable **Cross-Modal Recovery** on the schedule so Pilotlight automatically runs a physical-device recovery script (up to 3 attempts) and retries the headless step.
 - **Built-in Starters & CLI**: Install `headless-protocol-starter` or `headless-health-monitor` from **Scripts → Developer Tools**, or use the toolchain/CLI directly: `npm run new -- alice.api-patrol --headless`, `npm run dev:run -- scripts/api-patrol --headless`, `npm run dev:push -- scripts/api-patrol --headless --dry-run`, and `npm run cli -- run --headless --script <id>`.

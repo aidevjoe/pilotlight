@@ -136,6 +136,7 @@ export function SchedulesPage() {
               appLabel,
               platforms: entry.platforms ?? sc.platforms,
               taskKinds: entry.taskKinds ?? sc.taskKinds,
+              accountEnv: entry.accountEnv ?? sc.accountEnv,
             });
           }
         }
@@ -150,6 +151,7 @@ export function SchedulesPage() {
           appLabel,
           platforms: sc.platforms,
           taskKinds: sc.taskKinds,
+          accountEnv: sc.accountEnv,
         });
       }
     }
@@ -637,25 +639,31 @@ export function SchedulesPage() {
                   detail={t("schedules.emptyFilteredDetail")}
                 />
               ) : (
-                filteredWindows.map((w) => (
-                  <ScheduleWindowCard
-                    key={w.id}
-                    window={w}
-                    preview={previewByScheduleId.get(w.id)}
-                    deviceNameMap={deviceNameMap}
-                    targetLabelMap={targetLabelMap}
-                    isTriggering={busyActionKey === `trigger:${w.id}`}
-                    isHeadlessMode={isHeadlessMode}
-                    selected={selectedIds.has(w.id)}
-                    onToggleSelect={toggleSelectSchedule}
-                    onTagClick={(tag) => setTagFilter(tagFilter === tag ? "__all__" : tag)}
-                    onToggleEnabled={(win, next) => void toggleWindowEnabled(win, next)}
-                    onDuplicate={openDuplicate}
-                    onEdit={openEdit}
-                    onTrigger={triggerWindow}
-                    onDelete={setConfirmDeleteWindow}
-                  />
-                ))
+                filteredWindows.map((w) => {
+                  const accountEnv = w.steps
+                    .map((stepId) => targetOptionMap.get(stepId)?.accountEnv)
+                    .find(Boolean);
+                  return (
+                    <ScheduleWindowCard
+                      key={w.id}
+                      window={w}
+                      preview={previewByScheduleId.get(w.id)}
+                      deviceNameMap={deviceNameMap}
+                      targetLabelMap={targetLabelMap}
+                      accountEnv={accountEnv}
+                      isTriggering={busyActionKey === `trigger:${w.id}`}
+                      isHeadlessMode={isHeadlessMode}
+                      selected={selectedIds.has(w.id)}
+                      onToggleSelect={toggleSelectSchedule}
+                      onTagClick={(tag) => setTagFilter(tagFilter === tag ? "__all__" : tag)}
+                      onToggleEnabled={(win, next) => void toggleWindowEnabled(win, next)}
+                      onDuplicate={openDuplicate}
+                      onEdit={openEdit}
+                      onTrigger={triggerWindow}
+                      onDelete={setConfirmDeleteWindow}
+                    />
+                  );
+                })
               )}
             </div>
           )}
