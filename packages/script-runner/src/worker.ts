@@ -2,7 +2,7 @@ import { pathToFileURL } from "node:url";
 import type { ScriptContext, ScriptRunInfo } from "@pilot/script-sdk";
 import { createScriptContext } from "./worker/context-builder.js";
 import { hardenNetworkSurface } from "./worker/network-guard.js";
-import { type ParentToWorkerMsg, RpcError, createWorkerRpcClient } from "./worker/protocol.js";
+import { createWorkerRpcClient, type ParentToWorkerMsg, RpcError } from "./worker/protocol.js";
 
 const rpc = createWorkerRpcClient();
 

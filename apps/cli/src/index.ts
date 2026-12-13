@@ -2,11 +2,11 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
   DEFAULT_HEADLESS_POOL_ID,
+  isHeadlessTargetId,
   LOG_LEVELS,
   type LogLevel,
   type ScannedDevice,
   type TargetKind,
-  isHeadlessTargetId,
 } from "@pilot/contracts";
 import { NotificationService } from "@pilot/core";
 import {
@@ -15,9 +15,9 @@ import {
   DeviceGateway,
   OCR_TCP_PORT,
   OcrServiceManager,
+  resolveDefaultAssetsDir,
   ScreenReader,
   TcpOcrClient,
-  resolveDefaultAssetsDir,
   verifyAssets,
 } from "@pilot/device-gateway";
 import { createControlPlaneContext, resolveRuntimeMode } from "@pilot/server";

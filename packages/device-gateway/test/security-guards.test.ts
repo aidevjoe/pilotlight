@@ -1,16 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
-  DNS_TYPE_A,
-  DNS_TYPE_PTR,
-  DNS_TYPE_SRV,
-  SWIPT_MDNS_SERVICE,
-  type SwiptClient,
-  SwiptIOSDevice,
   assertSafeIntentUrl,
   assertValidAndroidPackageName,
   collectSwiptServices,
+  DNS_TYPE_A,
+  DNS_TYPE_PTR,
+  DNS_TYPE_SRV,
   escapeAndroidShellArg,
   isSafeMdnsHost,
+  SWIPT_MDNS_SERVICE,
+  type SwiptClient,
+  SwiptIOSDevice,
 } from "../src/index.js";
 
 describe("@pilot/device-gateway security guards", () => {

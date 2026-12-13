@@ -1,7 +1,7 @@
 import { DEFAULT_HEADLESS_POOL_ID } from "@pilot/contracts";
 import { PanelLeftClose, PanelLeftOpen, Play, Search, Terminal, WrapText, Zap } from "lucide-react";
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type ScriptPlatformItem, type ScriptTriggerModeItem, api } from "../../lib/api/client.js";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, type ScriptPlatformItem, type ScriptTriggerModeItem } from "../../lib/api/client.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
 import { Button, ConfirmDialog, useDialogLayer } from "../ui/index.js";
@@ -18,15 +18,15 @@ import { EditorSnippetConsole } from "./editor/EditorSnippetConsole.js";
 import { EditorSplitDebugPane } from "./editor/EditorSplitDebugPane.js";
 import { EditorStatusBar } from "./editor/EditorStatusBar.js";
 import {
-  EXAMPLE_HEADLESS_PARAMS_SCHEMA,
-  EXAMPLE_PARAMS_SCHEMA,
   type EditorTab,
   type EvalResultState,
+  EXAMPLE_HEADLESS_PARAMS_SCHEMA,
+  EXAMPLE_PARAMS_SCHEMA,
+  extractDefaultParamsFromSchema,
+  inferCodeLanguage,
   type PermissionOptionItem,
   type ScriptEditorAsset,
   type ScriptEditorFile,
-  extractDefaultParamsFromSchema,
-  inferCodeLanguage,
 } from "./editor/helpers.js";
 
 export type { PermissionOptionItem, ScriptEditorAsset, ScriptEditorFile };

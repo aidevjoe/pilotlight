@@ -1,4 +1,4 @@
-import { DEFAULT_HEADLESS_POOL_ID, type TargetKind, isHeadlessTargetId } from "@pilot/contracts";
+import { DEFAULT_HEADLESS_POOL_ID, isHeadlessTargetId, type TargetKind } from "@pilot/contracts";
 import {
   ArrowUpToLine,
   ChevronDown,
@@ -225,6 +225,7 @@ export function ExecutionQueuePanel({
           const isDropAfter =
             dragOverId === item.runId && draggingIndex >= 0 && draggingIndex < idx;
           return (
+            // biome-ignore lint/a11y/noStaticElementInteractions: 可拖拽队列行容器内含按钮，不可套 role="button"
             <div
               key={item.runId}
               className="pl-queue-row"

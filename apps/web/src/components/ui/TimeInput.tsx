@@ -26,7 +26,7 @@ export interface TimeInputProps {
 
 function parseTime(value: string): { hh: string; mm: string } | null {
   const m = HHMM_RE.exec(value.trim());
-  if (!m || !m[1] || !m[2]) return null;
+  if (!m?.[1] || !m[2]) return null;
   return { hh: m[1], mm: m[2] };
 }
 

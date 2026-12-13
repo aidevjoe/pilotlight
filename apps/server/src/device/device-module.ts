@@ -116,7 +116,7 @@ export class DeviceModule {
         getScrcpyConfig: () => opts.configRepo.getConfig().scrcpy,
         readPowerState: async (deviceId) => {
           const rec = opts.deviceRepo.getById(deviceId);
-          if (!rec || rec.platform !== "android" || !this.androidAdapter) {
+          if (rec?.platform !== "android" || !this.androidAdapter) {
             return null;
           }
           return await this.androidAdapter.readPowerState(rec.transportAddr);
@@ -129,7 +129,7 @@ export class DeviceModule {
         },
         unlockKeyguard: async (deviceId) => {
           const rec = opts.deviceRepo.getById(deviceId);
-          if (!rec || rec.platform !== "android" || !this.androidAdapter) {
+          if (rec?.platform !== "android" || !this.androidAdapter) {
             return { wasLocked: false, unlocked: true };
           }
           return await this.androidAdapter.unlockKeyguardIfNeeded(rec.transportAddr);

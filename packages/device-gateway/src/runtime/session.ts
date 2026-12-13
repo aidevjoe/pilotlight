@@ -1,12 +1,13 @@
 import {
   type DeviceAdapter,
   type DeviceKey,
+  defaultCancellableSleep,
   type NotificationEvent,
   type Observation,
   RunControl,
   type ScopedKvStore,
-  type ScreenReadOptions,
   type ScreenReaderContract,
+  type ScreenReadOptions,
   type ScreenSource,
   type SessionContext,
   type SleepFn,
@@ -14,7 +15,6 @@ import {
   TaskTimeoutError,
   type TextNode,
   type TraceLoggerContract,
-  defaultCancellableSleep,
 } from "@pilot/contracts";
 import { HumanLike } from "./humanlike.js";
 import { normalizeText } from "./observation.js";

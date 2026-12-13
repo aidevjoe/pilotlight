@@ -17,7 +17,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type ScriptListItem, api } from "../../lib/api/client.js";
+import { api, type ScriptListItem } from "../../lib/api/client.js";
 import type {
   DeviceInspectPayload,
   DeviceTemplateMatchPayload,
@@ -1296,6 +1296,7 @@ export function ScreenToolsModal({
                               ? "#f59e0b"
                               : "#3b82f6";
                           return (
+                            // biome-ignore lint/a11y/useSemanticElements: SVG rect cannot be replaced by HTML <button>
                             <rect
                               key={`${key}-${l}-${top}`}
                               x={l}
@@ -1312,6 +1313,7 @@ export function ScreenToolsModal({
                               stroke={stroke}
                               strokeWidth={isSelected ? 5 : isHovered ? 3.5 : 2}
                               style={{ cursor: "pointer" }}
+                              role="button"
                               tabIndex={0}
                               onMouseEnter={() => setHoveredKey(key)}
                               onMouseLeave={() =>
@@ -2322,7 +2324,11 @@ export function ScreenToolsModal({
               <div className="pl-screen-tools-panel-foot">
                 <div className="pl-screen-tools-match-target">
                   <span className="muted">{t("devices.template.matchTargetLabel")}</span>
-                  <div className="pl-segmented" aria-label={t("devices.template.matchTargetLabel")}>
+                  <div
+                    role="toolbar"
+                    className="pl-segmented"
+                    aria-label={t("devices.template.matchTargetLabel")}
+                  >
                     <button
                       type="button"
                       aria-pressed={matchTarget === "snapshot"}

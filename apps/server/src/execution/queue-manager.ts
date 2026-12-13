@@ -540,7 +540,7 @@ export class ExecutionQueueManager {
     let bestItem: QueuedRunHandle | undefined;
     for (const [key, queue] of this.queues) {
       const head = queue[0];
-      if (!head || head.targetKind !== "headless") {
+      if (head?.targetKind !== "headless") {
         continue;
       }
       if (!bestItem || head.queuedAt < bestItem.queuedAt) {

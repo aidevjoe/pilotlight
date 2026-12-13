@@ -7,13 +7,13 @@ import {
   ValidationError,
 } from "@pilot/contracts";
 import type { AutomationSession } from "@pilot/device-gateway";
+import type { L2SubprocessDriver, ScriptInstaller } from "@pilot/script-runner";
 import {
   CapabilityGateway,
-  type RunMode,
   parseManifest,
+  type RunMode,
   resolveScriptEntry,
 } from "@pilot/script-runner";
-import type { L2SubprocessDriver, ScriptInstaller } from "@pilot/script-runner";
 import type { ScriptManifest, ScriptPlatform } from "@pilot/script-sdk";
 import type {
   ConfigRepository,
@@ -244,7 +244,7 @@ export class ScriptExecutor {
       return params;
     }
     const prop = paramsSchema?.properties?.dryRun;
-    if (!prop || prop.type !== "boolean") {
+    if (prop?.type !== "boolean") {
       return params;
     }
     return { ...(params ?? {}), dryRun: true };

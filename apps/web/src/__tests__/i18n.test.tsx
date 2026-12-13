@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "../test-setup.js";
 import { act } from "react";
-import { type Root, createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { I18nProvider, resolveLocale, useI18n } from "../lib/i18n/index.js";
 import { enUS } from "../lib/i18n/locales/en-US.js";

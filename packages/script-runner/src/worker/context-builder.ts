@@ -25,7 +25,7 @@ import type {
 } from "@pilot/script-sdk";
 import { createCryptoApi } from "./crypto-api.js";
 import { createHttpApi } from "./http-client.js";
-import { buildReadOpts, matchPattern, matchesNodeLocal } from "./matcher.js";
+import { buildReadOpts, matchesNodeLocal, matchPattern } from "./matcher.js";
 import { RpcError, type WorkerRpcClient } from "./protocol.js";
 
 function createDeviceApi(rpc: WorkerRpcClient): DeviceApi {

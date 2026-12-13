@@ -12,16 +12,16 @@ import {
 import { describe, expect, it } from "vitest";
 import {
   AutomationSession,
-  HumanLike,
-  ScreenReader,
   findAllNodes,
   findNode,
+  HumanLike,
   looksOffline,
   mergeMissingOcrNodes,
   nearestTitle,
   parseUiHierarchy,
   readImageSize,
   readJpegSize,
+  ScreenReader,
 } from "../src/index.js";
 
 function ocrResult(nodes: TextNode[]): OcrRecognition {

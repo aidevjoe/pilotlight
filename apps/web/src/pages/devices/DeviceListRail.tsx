@@ -82,7 +82,7 @@ export function DeviceListRail({
           </div>
         }
       >
-        <div className="pl-device-list-col" aria-label={t("devices.list.aria")}>
+        <section className="pl-device-list-col" aria-label={t("devices.list.aria")}>
           {devices.map((dev) => {
             const isSelected = selectedDev?.deviceId === dev.deviceId;
             const devActiveRun = activeRuns.find(
@@ -237,7 +237,7 @@ export function DeviceListRail({
               </div>
             );
           })}
-        </div>
+        </section>
       </Card>
 
       {selectedDev && (

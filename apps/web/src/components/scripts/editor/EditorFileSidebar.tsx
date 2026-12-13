@@ -5,7 +5,7 @@ import { useI18n } from "../../../lib/i18n/index.js";
 import { useAppStore } from "../../../lib/store.js";
 import { AssetThumbPreview } from "../../ui/AssetThumbPreview.js";
 import { Badge, Button } from "../../ui/index.js";
-import { type ScriptEditorAsset, type ScriptEditorFile, formatFileSize } from "./helpers.js";
+import { formatFileSize, type ScriptEditorAsset, type ScriptEditorFile } from "./helpers.js";
 
 export interface EditorFileSidebarProps {
   files: ScriptEditorFile[];

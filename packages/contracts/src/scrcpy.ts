@@ -72,14 +72,7 @@ export interface ScrcpyClientContract {
 }
 
 export type DeviceActionKind =
-  | "click"
-  | "swipe"
-  | "swipe_points"
-  | "back"
-  | "home"
-  | "key"
-  | "input_text"
-  | "start_app";
+  "click" | "swipe" | "swipe_points" | "back" | "home" | "key" | "input_text" | "start_app";
 
 export interface DeviceActionEvent {
   deviceId: string;

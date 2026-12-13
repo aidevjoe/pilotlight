@@ -1,10 +1,10 @@
 import {
+  extractAvcCodecFromConfig,
+  extractHevcCodecFromConfig,
   FALLBACK_AVC_CODEC,
   FALLBACK_HEVC_CODEC,
   FRAME_CONFIG,
   FRAME_KEY,
-  extractAvcCodecFromConfig,
-  extractHevcCodecFromConfig,
 } from "./scrcpy-codec.js";
 
 const MAX_DECODE_QUEUE_SIZE = 3;
@@ -421,7 +421,7 @@ class ScrcpyWorkerEngine {
     }
 
     this.ensureDecoder();
-    if (!this.decoder || this.decoder.state !== "configured") {
+    if (this.decoder?.state !== "configured") {
       return;
     }
 

@@ -229,7 +229,7 @@ export function SettingsPage({
   return (
     <div className="pl-settings-shell">
       {/* 左侧分组目录（窄屏自动折叠为横向胶囊栏） */}
-      <nav className="pl-settings-nav" role="tablist" aria-label={t("settings.navAria")}>
+      <div className="pl-settings-nav" role="tablist" aria-label={t("settings.navAria")}>
         {visibleNavGroups.map((group) => (
           <div key={group.labelKey} className="pl-settings-nav-group">
             <div className="pl-settings-nav-group-label">{t(group.labelKey)}</div>
@@ -260,7 +260,7 @@ export function SettingsPage({
             })}
           </div>
         ))}
-      </nav>
+      </div>
 
       {/* 右侧单列居中内容区 */}
       <div className="pl-settings-content" data-wide={section === "notifications" || undefined}>
@@ -282,33 +282,31 @@ export function SettingsPage({
             </header>
 
             {loading && section !== "about" && section !== "general" && section !== "security" ? (
-              <>
-                {[0, 1].map((cardIdx) => (
-                  <Card key={`sk-set-card-${cardIdx}`}>
-                    <div className="pl-skeleton" style={{ width: 156, height: 18 }} />
-                    <div className="pl-setting-list" aria-busy="true">
-                      {[0, 1, 2].map((rowIdx) => (
-                        <div key={`sk-set-row-${cardIdx}-${rowIdx}`} className="pl-setting-row">
-                          <div className="pl-setting-row-info">
-                            <div
-                              className="pl-skeleton"
-                              style={{ width: `${34 + rowIdx * 8}%`, height: 15 }}
-                            />
-                            <div
-                              className="pl-skeleton"
-                              style={{ width: `${62 - rowIdx * 6}%`, height: 12, marginTop: 4 }}
-                            />
-                          </div>
+              [0, 1].map((cardIdx) => (
+                <Card key={`sk-set-card-${cardIdx}`}>
+                  <div className="pl-skeleton" style={{ width: 156, height: 18 }} />
+                  <div className="pl-setting-list" aria-busy="true">
+                    {[0, 1, 2].map((rowIdx) => (
+                      <div key={`sk-set-row-${cardIdx}-${rowIdx}`} className="pl-setting-row">
+                        <div className="pl-setting-row-info">
                           <div
                             className="pl-skeleton"
-                            style={{ width: 120, height: 32, borderRadius: 8, flexShrink: 0 }}
+                            style={{ width: `${34 + rowIdx * 8}%`, height: 15 }}
+                          />
+                          <div
+                            className="pl-skeleton"
+                            style={{ width: `${62 - rowIdx * 6}%`, height: 12, marginTop: 4 }}
                           />
                         </div>
-                      ))}
-                    </div>
-                  </Card>
-                ))}
-              </>
+                        <div
+                          className="pl-skeleton"
+                          style={{ width: 120, height: 32, borderRadius: 8, flexShrink: 0 }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </Card>
+              ))
             ) : section === "general" ? (
               <GeneralSection config={config} loading={loading} onChangeConfig={setConfig} />
             ) : section === "casting" && config ? (

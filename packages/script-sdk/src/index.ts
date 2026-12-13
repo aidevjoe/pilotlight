@@ -8,8 +8,8 @@ import type {
   ScriptManifest,
 } from "./types.js";
 
+export { getSdkDts, SDK_DTS } from "./dts.js";
 export * from "./types.js";
-export { SDK_DTS, getSdkDts } from "./dts.js";
 
 function assertDefinition<T extends { run: unknown }>(fnName: string, definition: T): T {
   if (!definition || typeof definition !== "object" || typeof definition.run !== "function") {

@@ -1,4 +1,4 @@
-import { type SqliteDatabase, parseJson } from "../db.js";
+import { parseJson, type SqliteDatabase } from "../db.js";
 
 export interface ScriptVersionRow {
   scriptId: string;

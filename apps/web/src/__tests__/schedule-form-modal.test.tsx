@@ -1,9 +1,9 @@
 import { act } from "react";
-import { type Root, createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../lib/i18n/index.js";
+import { makeDefaultDraft, type ScriptTargetOption } from "../pages/schedules/helpers.js";
 import { ScheduleFormModal } from "../pages/schedules/ScheduleFormModal.js";
-import { type ScriptTargetOption, makeDefaultDraft } from "../pages/schedules/helpers.js";
 
 const mockPushToast = vi.fn();
 

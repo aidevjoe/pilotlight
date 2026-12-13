@@ -10,14 +10,14 @@ import {
   resolveScriptParams,
 } from "../components/scripts/ScriptParamsForm.js";
 import { Button, Card, ConfirmDialog, EmptyState, PageHeader } from "../components/ui/index.js";
-import { type ScriptListItem, api } from "../lib/api/client.js";
+import { api, type ScriptListItem } from "../lib/api/client.js";
 import type { FleetDeviceItem, ScannedDeviceItem } from "../lib/api/types.js";
 import { useI18n } from "../lib/i18n/index.js";
 import {
-  type RunScope,
   cancelQueueButtonLabel,
   findScopeQueuedRuns,
   findScopeRuns,
+  type RunScope,
   runButtonLabel,
   stopButtonLabel,
   useAppStore,

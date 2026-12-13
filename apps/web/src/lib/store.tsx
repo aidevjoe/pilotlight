@@ -2,12 +2,12 @@ import {
   DEFAULT_HEADLESS_POOL_ID,
   type DeviceActionEvent,
   type HumanInterventionEvent,
-  type TargetKind,
   isHeadlessTargetId,
+  type TargetKind,
 } from "@pilot/contracts";
 import {
-  type ReactNode,
   createContext,
+  type ReactNode,
   useCallback,
   useContext,
   useEffect,
@@ -42,10 +42,7 @@ function pendingKey(scope: RunScope, targetId: string): string {
 }
 
 /** 归一化运行实例的目标标识（无设备任务映射为 DEFAULT_HEADLESS_POOL_ID，与后端契约一致）。 */
-function resolveRunTargetKey(run: {
-  targetKind?: TargetKind;
-  targetId?: string;
-}): string {
+function resolveRunTargetKey(run: { targetKind?: TargetKind; targetId?: string }): string {
   if (run.targetKind === "headless" || !run.targetId || isHeadlessTargetId(run.targetId)) {
     return run.targetId && isHeadlessTargetId(run.targetId)
       ? run.targetId
@@ -143,13 +140,7 @@ export function cancelQueueButtonLabel(opts: {
 }
 
 export type NavTab =
-  | "dashboard"
-  | "devices"
-  | "automation"
-  | "schedules"
-  | "env"
-  | "history"
-  | "settings";
+  "dashboard" | "devices" | "automation" | "schedules" | "env" | "history" | "settings";
 
 export type ThemePreference = "dark" | "light" | "system";
 

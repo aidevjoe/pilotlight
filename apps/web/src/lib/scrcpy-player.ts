@@ -1,15 +1,15 @@
 import type { RecordedUserGesture, ScrcpyScreenSummary } from "./api/types.js";
 import { translate } from "./i18n/index.js";
 import {
-  FALLBACK_AVC_CODEC,
-  FALLBACK_HEVC_CODEC,
-  FRAME_CONFIG,
-  FRAME_KEY,
   detectHevcDecoderSupport,
   encodeScrollBinary,
   encodeTouchBinary,
   extractAvcCodecFromConfig,
   extractHevcCodecFromConfig,
+  FALLBACK_AVC_CODEC,
+  FALLBACK_HEVC_CODEC,
+  FRAME_CONFIG,
+  FRAME_KEY,
 } from "./scrcpy-codec.js";
 
 export { extractAvcCodecFromConfig, extractHevcCodecFromConfig };
@@ -1107,7 +1107,7 @@ export class ScrcpyWebCodecsPlayer {
     }
 
     this.ensureDecoder();
-    if (!this.decoder || this.decoder.state !== "configured") {
+    if (this.decoder?.state !== "configured") {
       return;
     }
 

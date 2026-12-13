@@ -2,7 +2,7 @@
 import "../test-setup.js";
 import { DEFAULT_HEADLESS_POOL_ID } from "@pilot/contracts";
 import { act, useEffect } from "react";
-import { type Root, createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../lib/api/client.js";
 import type { FleetDeviceItem, StatusPayload } from "../lib/api/types.js";
@@ -39,6 +39,23 @@ function makeDevice(deviceId: string, platform: "android" | "ios" = "android"): 
   } as FleetDeviceItem;
 }
 
+function HookHarness({
+  effectiveDevices,
+  onReload,
+  onState,
+}: {
+  effectiveDevices: FleetDeviceItem[];
+  onReload: () => Promise<void>;
+  onState: (state: ReturnType<typeof useScriptEditorState>) => void;
+}) {
+  const state = useScriptEditorState({ effectiveDevices, onReload });
+  useEffect(() => {
+    onState(state);
+  });
+  onState(state);
+  return null;
+}
+
 describe("useScriptEditorState Save & Dry-Run target contract", () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -67,15 +84,9 @@ describe("useScriptEditorState Save & Dry-Run target contract", () => {
   async function mountHook(effectiveDevices: FleetDeviceItem[]) {
     let latest!: ReturnType<typeof useScriptEditorState>;
     const onReload = vi.fn().mockResolvedValue(undefined);
-
-    function Harness() {
-      const state = useScriptEditorState({ effectiveDevices, onReload });
-      useEffect(() => {
-        latest = state;
-      });
+    const captureState = (state: ReturnType<typeof useScriptEditorState>) => {
       latest = state;
-      return null;
-    }
+    };
 
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -83,7 +94,11 @@ describe("useScriptEditorState Save & Dry-Run target contract", () => {
     await act(async () => {
       root.render(
         <I18nProvider>
-          <Harness />
+          <HookHarness
+            effectiveDevices={effectiveDevices}
+            onReload={onReload}
+            onState={captureState}
+          />
         </I18nProvider>,
       );
     });

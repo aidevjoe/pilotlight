@@ -1,9 +1,9 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   DEFAULT_HEADLESS_POOL_ID,
+  isHeadlessTargetId,
   type TargetKind,
   ValidationError,
-  isHeadlessTargetId,
 } from "@pilot/contracts";
 import type { EnvVarRecord, EnvVarStatus } from "@pilot/storage";
 import type { ControlPlaneContext } from "../context.js";

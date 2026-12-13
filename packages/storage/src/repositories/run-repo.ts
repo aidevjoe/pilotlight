@@ -3,11 +3,11 @@ import {
   type LogEvent,
   type LogLevel,
   type LogQueryFilter,
+  normalizeTargetId,
   type TargetKind,
   type TracePhase,
-  normalizeTargetId,
 } from "@pilot/contracts";
-import { type SqliteDatabase, parseJson } from "../db.js";
+import { parseJson, type SqliteDatabase } from "../db.js";
 
 export type RunStatus = "queued" | "running" | "success" | "failed" | "stopped";
 
@@ -406,10 +406,10 @@ export class RunRepository {
   /**
    * 清理已结束的历史 runs 及其关联 run_events，正在运行的记录会被保留。
    */
-  clearRuns(options?: {
-    targetKind?: TargetKind;
-    targetId?: string;
-  }): { deletedRuns: number; deletedEvents: number } {
+  clearRuns(options?: { targetKind?: TargetKind; targetId?: string }): {
+    deletedRuns: number;
+    deletedEvents: number;
+  } {
     const result = this.db.withTransaction(() => {
       const conditions = ["status NOT IN ('running', 'queued')"];
       const params: string[] = [];

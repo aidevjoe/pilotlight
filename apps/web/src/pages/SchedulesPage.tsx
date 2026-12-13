@@ -1,7 +1,7 @@
 import {
+  isHeadlessTargetId,
   type PatrolEntryState,
   type ScheduleDefinition,
-  isHeadlessTargetId,
 } from "@pilot/contracts";
 import { CalendarClock, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -13,18 +13,18 @@ import {
   PageHeader,
   Skeleton,
 } from "../components/ui/index.js";
-import { type SchedulePreviewItem, type ScriptListItem, api } from "../lib/api/client.js";
+import { api, type SchedulePreviewItem, type ScriptListItem } from "../lib/api/client.js";
 import { useI18n } from "../lib/i18n/index.js";
 import { useAppStore } from "../lib/store.js";
-import { PatrolTasksCard } from "./schedules/PatrolTasksCard.js";
-import { ScheduleFormModal } from "./schedules/ScheduleFormModal.js";
-import { ScheduleWindowCard } from "./schedules/ScheduleWindowCard.js";
 import {
-  type ScriptTargetOption,
   getEffectiveWindows,
   getTriggerMode,
   makeDefaultDraft,
+  type ScriptTargetOption,
 } from "./schedules/helpers.js";
+import { PatrolTasksCard } from "./schedules/PatrolTasksCard.js";
+import { ScheduleFormModal } from "./schedules/ScheduleFormModal.js";
+import { ScheduleWindowCard } from "./schedules/ScheduleWindowCard.js";
 
 export function SchedulesPage() {
   const { t } = useI18n();

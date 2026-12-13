@@ -274,8 +274,10 @@ export function FailureReplayCard({ runId, onNotify }: FailureReplayCardProps) {
                     const cx = evt.nx * snapshot.width;
                     const cy = evt.ny * snapshot.height;
                     return (
+                      // biome-ignore lint/a11y/useSemanticElements: SVG group cannot be replaced by HTML <button>
                       <g
-                        key={`${idx}-${evt.ts}`}
+                        key={`${evt.ts}-${evt.kind}-${cx}-${cy}`}
+                        role="button"
                         opacity={baseOpacity}
                         filter={`url(#${svgPrefix}-shadow)`}
                         style={{ cursor: "pointer" }}
@@ -327,8 +329,10 @@ export function FailureReplayCard({ runId, onNotify }: FailureReplayCardProps) {
                     const y2 = evt.ny2 * snapshot.height;
                     const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} L ${x2.toFixed(1)} ${y2.toFixed(1)}`;
                     return (
+                      // biome-ignore lint/a11y/useSemanticElements: SVG group cannot be replaced by HTML <button>
                       <g
-                        key={`${idx}-${evt.ts}`}
+                        key={`${evt.ts}-${evt.kind}-${x1}-${y1}-${x2}-${y2}`}
+                        role="button"
                         opacity={baseOpacity}
                         filter={`url(#${svgPrefix}-shadow)`}
                         style={{ cursor: "pointer" }}
@@ -394,8 +398,10 @@ export function FailureReplayCard({ runId, onNotify }: FailureReplayCardProps) {
                     const [pPrevX, pPrevY] = prevPt;
                     const [ex, ey] = endPt;
                     return (
+                      // biome-ignore lint/a11y/useSemanticElements: SVG group cannot be replaced by HTML <button>
                       <g
-                        key={`${idx}-${evt.ts}`}
+                        key={`${evt.ts}-${evt.kind}-${sx}-${sy}-${ex}-${ey}`}
+                        role="button"
                         opacity={baseOpacity}
                         filter={`url(#${svgPrefix}-shadow)`}
                         style={{ cursor: "pointer" }}
@@ -474,7 +480,7 @@ export function FailureReplayCard({ runId, onNotify }: FailureReplayCardProps) {
               const deltaSec = ((snapshot.capturedAt - evt.ts) / 1000).toFixed(1);
               return (
                 <button
-                  key={`${idx}-${evt.ts}`}
+                  key={`${evt.ts}-${evt.kind}-${evt.nx ?? 0}-${evt.ny ?? 0}-${evt.nx2 ?? 0}`}
                   type="button"
                   className="pl-failure-action-item"
                   data-selected={isSelected ? "true" : undefined}

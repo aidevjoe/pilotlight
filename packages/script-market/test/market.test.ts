@@ -3,14 +3,14 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
+  auditPermissions,
+  computeSha256,
   MarketClient,
   type MarketIndex,
   MarketVerificationError,
-  auditPermissions,
-  computeSha256,
   verifyPackageBeforeInstall,
 } from "@pilot/script-market";
-import { ScriptInstaller, createZipBuffer, packageTemplate } from "@pilot/script-runner";
+import { createZipBuffer, packageTemplate, ScriptInstaller } from "@pilot/script-runner";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 function makeTempDir(prefix: string): string {

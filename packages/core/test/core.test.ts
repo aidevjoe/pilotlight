@@ -1,6 +1,6 @@
 import { RunRepository, SqliteDatabase } from "@pilot/storage";
 import { describe, expect, it } from "vitest";
-import { TraceLogger, TypedEventBus, planQueueOrder } from "../src/index.js";
+import { planQueueOrder, TraceLogger, TypedEventBus } from "../src/index.js";
 
 describe("@pilot/core", () => {
   it("emits 3-layer trace logs to both RunRepository and TypedEventBus", () => {

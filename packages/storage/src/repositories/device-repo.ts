@@ -1,5 +1,5 @@
 import type { DevicePlatform, DeviceRecord } from "@pilot/contracts";
-import { type SqliteDatabase, parseJson } from "../db.js";
+import { parseJson, type SqliteDatabase } from "../db.js";
 
 interface DeviceRow {
   device_id: string;

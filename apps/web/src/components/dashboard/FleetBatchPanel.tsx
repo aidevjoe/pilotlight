@@ -1,6 +1,6 @@
 import { Activity, Layers, Play, Smartphone, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { type ScriptListItem, api } from "../../lib/api/client.js";
+import { api, type ScriptListItem } from "../../lib/api/client.js";
 import type {
   FleetDeviceItem,
   QueuedRunItem,

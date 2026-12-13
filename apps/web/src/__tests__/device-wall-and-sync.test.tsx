@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "../test-setup.js";
 import { act } from "react";
-import { type Root, createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DeviceScreenConsole } from "../components/device/DeviceScreenConsole.js";
 import { DeviceWallView } from "../components/device/DeviceWallView.js";

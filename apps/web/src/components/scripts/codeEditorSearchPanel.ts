@@ -1,11 +1,11 @@
 import {
-  SearchQuery,
   closeSearchPanel,
   findNext,
   findPrevious,
   getSearchQuery,
   replaceAll,
   replaceNext,
+  SearchQuery,
   selectMatches,
   setSearchQuery,
 } from "@codemirror/search";

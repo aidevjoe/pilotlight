@@ -11,10 +11,10 @@ import type {
 import {
   AdbCliRunner,
   type AutomationSession,
-  SwiptIOSDevice,
   assertSafeIntentUrl,
   assertValidAndroidPackageName,
   escapeAndroidShellArg,
+  SwiptIOSDevice,
 } from "@pilot/device-gateway";
 import type {
   DeviceHandle,

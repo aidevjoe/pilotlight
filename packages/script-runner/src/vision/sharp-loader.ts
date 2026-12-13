@@ -15,12 +15,7 @@ export interface SharpColorBackground {
 
 export interface SharpInstanceLike {
   metadata(): Promise<{ width?: number; height?: number }>;
-  extract(region: {
-    left: number;
-    top: number;
-    width: number;
-    height: number;
-  }): SharpInstanceLike;
+  extract(region: { left: number; top: number; width: number; height: number }): SharpInstanceLike;
   clone(): SharpInstanceLike;
   resize(
     width?: number | null,

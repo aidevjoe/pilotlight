@@ -5,22 +5,22 @@ import path from "node:path";
 import {
   BlockedAddressError,
   CapabilityGateway,
+  createZipBuffer,
   FakeDeviceHandle,
   type GuardedFetchPolicy,
   InMemoryNotifyHandle,
   InMemoryStoreHandle,
+  isBlockedAddress,
   L2SubprocessDriver,
   L3ContainerDriver,
   ManifestValidationError,
-  ScriptInstallError,
-  ScriptInstaller,
-  ZipSecurityError,
-  createZipBuffer,
-  isBlockedAddress,
   packageTemplate,
   parseManifest,
   resolveScriptEntry,
+  ScriptInstallError,
+  ScriptInstaller,
   safeExtractZip,
+  ZipSecurityError,
 } from "@pilot/script-runner";
 import type { ScriptManifest } from "@pilot/script-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1359,7 +1359,7 @@ describe("@pilot/script-runner security & sandbox", () => {
             await ctx.device.clipboard.set("clip-val");
             const clip = await ctx.device.clipboard.get();
             await ctx.device.app.openUrl("demo://page", "com.demo.app");
-            const appReady = await ctx.device.app.waitFor(/com\.demo\.app/, 500);
+            const appReady = await ctx.device.app.waitFor(/com.demo.app/, 500);
 
             // 3. sleepRandom + ctx.run
             await ctx.sleepRandom(10, 20);

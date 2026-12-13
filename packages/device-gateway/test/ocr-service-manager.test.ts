@@ -4,9 +4,9 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AdbCommandResult, AdbExecutor } from "../src/adb/adb-client.js";
 import {
-  OcrServiceManager,
   describeInstallFailure,
   isInstallSuccess,
+  OcrServiceManager,
   parseInstallFailureCode,
 } from "../src/ocr/ocr-service-manager.js";
 

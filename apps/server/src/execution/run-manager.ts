@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   type ExecutionTargetRef,
   type HumanInterventionEvent,
+  isHeadlessTargetId,
   type LiveStepProgress,
   type PipelineStep,
   RunControl,
@@ -9,9 +10,8 @@ import {
   type TargetKind,
   type TraceLoggerContract,
   ValidationError,
-  isHeadlessTargetId,
 } from "@pilot/contracts";
-import { TraceLogger, planQueueOrder } from "@pilot/core";
+import { planQueueOrder, TraceLogger } from "@pilot/core";
 import type { AutomationSession } from "@pilot/device-gateway";
 import { formatScriptTargetId, parseScriptTargetId } from "../scripts/script-entries.js";
 import { DeviceSessionManager } from "./device-session.js";
@@ -24,9 +24,9 @@ import { TargetRuntimeRegistry } from "./runtime/registry.js";
 import type { ResolvedExecutionTarget, RunExecutionLease } from "./runtime/types.js";
 import { ScriptExecutor } from "./script-executor.js";
 import {
+  executeSnippetEval,
   type SnippetEvalInput,
   type SnippetEvalResult,
-  executeSnippetEval,
 } from "./snippet-eval.js";
 import {
   type ActiveRunHandle,
@@ -43,10 +43,10 @@ import {
 } from "./types.js";
 
 export {
-  DEFAULT_MAX_DEVICE_QUEUE_SIZE,
   type ActiveRunStatus,
   type ActiveRunSummary,
   type BusyPolicy,
+  DEFAULT_MAX_DEVICE_QUEUE_SIZE,
   type QueuedRunSummary,
   type RunKind,
   type RunManagerOptions,

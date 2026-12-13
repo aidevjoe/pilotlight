@@ -5,7 +5,7 @@ import {
   type OcrConfig,
 } from "@pilot/contracts";
 import { assertOcrConfigConsistent, assertValidConfigPatch } from "../config-schema.js";
-import { type SqliteDatabase, parseJson } from "../db.js";
+import { parseJson, type SqliteDatabase } from "../db.js";
 
 const APP_CONFIG_KEY = "app_config";
 

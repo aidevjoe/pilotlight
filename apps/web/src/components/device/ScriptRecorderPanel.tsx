@@ -252,7 +252,7 @@ export function ScriptRecorderPanel({
   };
 
   return (
-    <div
+    <section
       className={`pl-recorder-panel${inDrawer ? " pl-recorder-panel--drawer" : ""}`}
       aria-label={t("devices.recorder.panelAria")}
     >
@@ -371,6 +371,6 @@ export function ScriptRecorderPanel({
           {showCode && <pre className="pl-recorder-code mono">{code}</pre>}
         </>
       )}
-    </div>
+    </section>
   );
 }

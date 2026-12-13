@@ -1,7 +1,6 @@
 import { EventEmitter } from "node:events";
 import http from "node:http";
 import net from "node:net";
-import type { AddressInfo } from "node:net";
 import type { ScrcpyClientCallbacks } from "@pilot/device-gateway";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
@@ -10,9 +9,9 @@ import {
   FRAME_TYPE_CONFIG,
   FRAME_TYPE_DELTA,
   FRAME_TYPE_KEY,
+  isTransientSocketError,
   ScrcpyPolicyController,
   type StreamableScrcpyClient,
-  isTransientSocketError,
   startControlPlane,
 } from "../src/index.js";
 import { DeviceStreamChannel } from "../src/realtime/ws-scrcpy.js";

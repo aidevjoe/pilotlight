@@ -85,10 +85,7 @@ export function formatTimeShort(ts?: number): string {
   return formatLocaleTime(ts);
 }
 
-export function isHeadlessTarget(item: {
-  targetKind?: string;
-  targetId?: string;
-}): boolean {
+export function isHeadlessTarget(item: { targetKind?: string; targetId?: string }): boolean {
   return item.targetKind === "headless" || !item.targetId || isHeadlessTargetId(item.targetId);
 }
 

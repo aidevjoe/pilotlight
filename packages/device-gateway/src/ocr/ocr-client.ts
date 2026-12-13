@@ -11,7 +11,7 @@ import type {
   TextNode,
 } from "@pilot/contracts";
 import { AsyncMutex } from "@pilot/u2-client";
-import { type OcrAdapter, createAdapter } from "./adapters/index.js";
+import { createAdapter, type OcrAdapter } from "./adapters/index.js";
 import { OcrError, ocrErrorFromStatus, toOcrError } from "./errors.js";
 import { detectImageContentType, readImageSize } from "./image-size.js";
 

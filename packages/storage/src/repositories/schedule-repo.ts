@@ -1,5 +1,5 @@
 import type { ScheduleDefinition, ScheduleState } from "@pilot/contracts";
-import { type SqliteDatabase, parseJson } from "../db.js";
+import { parseJson, type SqliteDatabase } from "../db.js";
 
 export class ScheduleRepository {
   constructor(private readonly db: SqliteDatabase) {}

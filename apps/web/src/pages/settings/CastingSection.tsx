@@ -7,7 +7,7 @@ import {
 } from "../../components/settings/SettingsControls.js";
 import { Card, CollapsibleSection } from "../../components/ui/index.js";
 import { useI18n } from "../../lib/i18n/index.js";
-import { type QualityPresetKey, SCRCPY_PRESETS, detectQualityPreset } from "./types.js";
+import { detectQualityPreset, type QualityPresetKey, SCRCPY_PRESETS } from "./types.js";
 
 export interface CastingSectionProps {
   config: AppConfigView;

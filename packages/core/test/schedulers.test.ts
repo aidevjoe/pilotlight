@@ -1,7 +1,7 @@
-import { type ScheduleDefinition, deviceTarget } from "@pilot/contracts";
+import { deviceTarget, type ScheduleDefinition } from "@pilot/contracts";
 import { ScheduleRepository, SqliteDatabase } from "@pilot/storage";
 import { describe, expect, it } from "vitest";
-import { QueueScheduler, createSeededRng, nextWindow, parseHmsSeconds } from "../src/index.js";
+import { createSeededRng, nextWindow, parseHmsSeconds, QueueScheduler } from "../src/index.js";
 
 describe("@pilot/core QueueScheduler & time-utils", () => {
   it("computes deterministic per-target nextWindow and rolls passed window to next day", () => {

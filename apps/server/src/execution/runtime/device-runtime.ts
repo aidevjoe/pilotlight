@@ -1,12 +1,12 @@
 import {
+  deviceTarget,
   type ExecutionTargetRef,
+  isDeviceConnectionError,
+  isTextInputCapable,
   type LeaseManagerContract,
   type PatrolEntryState,
   type RunControl,
   ValidationError,
-  deviceTarget,
-  isDeviceConnectionError,
-  isTextInputCapable,
 } from "@pilot/contracts";
 import type { TypedEventBus } from "@pilot/core";
 import { AutomationSession } from "@pilot/device-gateway";
@@ -119,7 +119,7 @@ export class DeviceTargetRuntime implements TargetRuntime {
 
   validateQueuedTarget(targetId: string): { valid: boolean; cancelReason?: string } {
     const dev = this.opts.deviceRepo.getById(targetId);
-    if (!dev || !dev.enabled) {
+    if (!dev?.enabled) {
       return {
         valid: false,
         cancelReason: "Device disabled or removed; queued run cancelled",
@@ -130,7 +130,7 @@ export class DeviceTargetRuntime implements TargetRuntime {
 
   async ensureReadyForBackgroundTask(targetId: string, nowMs: number): Promise<boolean> {
     const conn = this.opts.getDeviceConnectionState?.(targetId);
-    if (!conn || conn.status !== "error") {
+    if (conn?.status !== "error") {
       return true;
     }
     if (conn.nextRetryAt && nowMs < conn.nextRetryAt) {

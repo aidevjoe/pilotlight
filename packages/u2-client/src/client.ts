@@ -20,7 +20,7 @@ import type {
   U2Selector,
   U2ServerConfig,
 } from "./types.js";
-import { type XPathMatch, queryXPath } from "./xpath.js";
+import { queryXPath, type XPathMatch } from "./xpath.js";
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
 const CONNECTION_ERROR_CODES = new Set([

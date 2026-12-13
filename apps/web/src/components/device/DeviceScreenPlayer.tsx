@@ -19,7 +19,7 @@ import type {
 } from "../../lib/api/types.js";
 import { subscribeDeviceAction } from "../../lib/device-action-bus.js";
 import { type TranslateFn, useI18n } from "../../lib/i18n/index.js";
-import { ScrcpyWebCodecsPlayer, computeMediaContentClientRect } from "../../lib/scrcpy-player.js";
+import { computeMediaContentClientRect, ScrcpyWebCodecsPlayer } from "../../lib/scrcpy-player.js";
 import { useShowScriptOverlay } from "../../lib/store.js";
 import { type SwiptViewerHandle, startSwiptViewer } from "../../lib/swipt-player.js";
 import { Button } from "../ui/index.js";
@@ -163,7 +163,6 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
       clipboardSync = false,
       iosStreamMode = "poll",
       iosPollIntervalMs,
-      iosAutoUnlock = true,
       stageClassName = "pl-screen-stage",
       maxHeight,
       compactToolbar = false,
@@ -1106,7 +1105,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
                   const drag = xrayDragRef.current;
                   xrayDragRef.current = null;
                   setXrayDragLine(null);
-                  if (!drag || !drag.moved) return;
+                  if (!drag?.moved) return;
                   const pt = mapXrayPointer(e);
                   suppressXrayClickRef.current = true;
                   window.setTimeout(() => {
@@ -1159,6 +1158,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
                       ),
                     });
                   return (
+                    // biome-ignore lint/a11y/useSemanticElements: SVG rect cannot be replaced by HTML <button>
                     <rect
                       key={key}
                       x={l}
@@ -1170,6 +1170,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
                       strokeWidth={strokeW}
                       strokeOpacity={isHovered ? 1 : 0.72}
                       style={{ cursor: "pointer" }}
+                      role="button"
                       tabIndex={0}
                       onMouseEnter={() =>
                         setHoveredXray({

@@ -4,7 +4,7 @@ import type {
   NotificationDeliveryLog,
   NotificationSeverity,
 } from "@pilot/contracts";
-import { type SqliteDatabase, parseJson } from "../db.js";
+import { parseJson, type SqliteDatabase } from "../db.js";
 
 interface ChannelRow {
   channel_id: string;

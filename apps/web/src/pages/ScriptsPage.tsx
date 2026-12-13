@@ -20,39 +20,39 @@ import {
   Skeleton,
 } from "../components/ui/index.js";
 import {
+  api,
   type ScriptListItem,
   type ScriptPlatformItem,
   type ScriptTemplateItem,
   type ScriptTriggerModeItem,
-  api,
 } from "../lib/api/client.js";
 import type { FleetDeviceItem } from "../lib/api/types.js";
 import { useI18n } from "../lib/i18n/index.js";
 import { formatPlatform } from "../lib/labels.js";
 import {
-  type RunScope,
-  type ScriptUpdateItem,
   cancelQueueButtonLabel,
   findAllScriptQueuedRuns,
   findAllScriptRuns,
+  type RunScope,
   runButtonLabel,
+  type ScriptUpdateItem,
   stopButtonLabel,
   useAppStore,
 } from "../lib/store.js";
+import {
+  isHeadlessOnly,
+  type ModeFilter,
+  type ParamRunModalState,
+  type ScriptRunState,
+  supportsDevicePlatform,
+  supportsHeadless,
+  type WorkbenchSection,
+} from "./scripts/helpers.js";
 import { ScriptBatchBar } from "./scripts/ScriptBatchBar.js";
 import { ScriptCard } from "./scripts/ScriptCard.js";
 import { ScriptDetailDrawer } from "./scripts/ScriptDetailDrawer.js";
 import { ScriptDevSection } from "./scripts/ScriptDevSection.js";
 import { ScriptParamRunModal } from "./scripts/ScriptParamRunModal.js";
-import {
-  type ModeFilter,
-  type ParamRunModalState,
-  type ScriptRunState,
-  type WorkbenchSection,
-  isHeadlessOnly,
-  supportsDevicePlatform,
-  supportsHeadless,
-} from "./scripts/helpers.js";
 import { useScriptEditorState } from "./scripts/useScriptEditorState.js";
 
 export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSection } = {}) {

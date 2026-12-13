@@ -8,7 +8,7 @@ import {
   type PlatformAdapter,
 } from "@pilot/contracts";
 import { resolveDefaultAssetsDir } from "@pilot/device-gateway";
-import { type MarketIndex, computeSha256 } from "@pilot/script-market";
+import { computeSha256, type MarketIndex } from "@pilot/script-market";
 import { createZipBuffer } from "@pilot/script-runner";
 import { afterEach, describe, expect, it } from "vitest";
 import { type ControlPlaneInstance, startControlPlane } from "../src/index.js";
@@ -125,7 +125,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
     const { item: startedRun } = (await runRes.json()) as { item: { runId: string } };
 
     let finalStatus = "";
-    let lastSummary: unknown = undefined;
+    let lastSummary: unknown;
     for (let i = 0; i < 40; i += 1) {
       const r = await fetch(`${baseUrl}/api/runs/${startedRun.runId}`);
       const rJson = (await r.json()) as { item: { status: string; summary?: unknown } };

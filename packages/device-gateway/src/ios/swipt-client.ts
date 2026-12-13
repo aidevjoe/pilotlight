@@ -159,7 +159,7 @@ export type SwiptReplPart =
 export function parseExecuteResponse(body: Uint8Array): SwiptReplPart | undefined {
   const parts = decodeProtobufFields(body);
   const first = parts[0];
-  if (!first || first.wire !== 2) {
+  if (first?.wire !== 2) {
     return undefined;
   }
   if (first.number === 1) {
@@ -506,7 +506,7 @@ export class SwiptClient {
   }
 
   async evaluate<T = unknown>(code: string, args: readonly string[] = []): Promise<T> {
-    let value: unknown = undefined;
+    let value: unknown;
     for (const part of await this.execute(code, { args, program: false })) {
       if (part.kind === "error") {
         throw new SwiptError(`Swipt REPL: ${part.name}: ${part.message}`);

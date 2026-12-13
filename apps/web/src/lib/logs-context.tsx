@@ -1,5 +1,5 @@
 import type { LogEvent } from "@pilot/contracts";
-import { type ReactNode, createContext, useCallback, useContext, useMemo, useState } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useMemo, useState } from "react";
 
 const MAX_LIVE_LOGS = 200;
 

@@ -11,17 +11,17 @@ import {
 import { api } from "../../lib/api/client.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import {
-  CRON_PRESETS,
-  HHMM_RE,
-  INTERVAL_PRESETS,
-  type TriggerMode,
-  WEEKDAY_ORDER,
   addMinutesHHMM,
+  CRON_PRESETS,
   getEffectiveTimes,
   getEffectiveWindows,
   getTriggerMode,
+  HHMM_RE,
+  INTERVAL_PRESETS,
   suggestNextTime,
   suggestNextWindow,
+  type TriggerMode,
+  WEEKDAY_ORDER,
 } from "./helpers.js";
 
 export interface ScheduleTriggerSectionProps {
@@ -247,12 +247,18 @@ export function ScheduleTriggerSection({
   const draftMode = getTriggerMode(draft);
   const draftTimes = getEffectiveTimes(draft);
   const draftWindows = getEffectiveWindows(draft);
-  const crossDayWindows =
-    draftMode === "window"
-      ? draftWindows.filter(
-          (item) => HHMM_RE.test(item.start) && HHMM_RE.test(item.end) && item.end < item.start,
-        )
-      : [];
+  const crossDayWindows = (() => {
+    if (draftMode !== "window") return [];
+    const counts = new Map<string, number>();
+    return draftWindows
+      .filter((item) => HHMM_RE.test(item.start) && HHMM_RE.test(item.end) && item.end < item.start)
+      .map((win) => {
+        const base = `${win.start}-${win.end}`;
+        const n = (counts.get(base) ?? 0) + 1;
+        counts.set(base, n);
+        return { ...win, key: n === 1 ? base : `${base}#${n}` };
+      });
+  })();
 
   return (
     <div className="pl-schedule-trigger-box">
@@ -485,8 +491,8 @@ export function ScheduleTriggerSection({
                   )}
                 </div>
               </div>
-              {crossDayWindows.map((win, idx) => (
-                <div key={`${idx}-${win.start}-${win.end}`} className="pl-schedule-warn-note">
+              {crossDayWindows.map((win) => (
+                <div key={win.key} className="pl-schedule-warn-note">
                   {t("schedules.windowCrossDayHint", {
                     start: win.start,
                     end: win.end,

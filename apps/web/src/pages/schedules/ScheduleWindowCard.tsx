@@ -40,6 +40,23 @@ export function ScheduleWindowCard({
   const mode = getTriggerMode(w);
   const slots = getEffectiveTimes(w);
   const winRanges = getEffectiveWindows(w);
+  const keyedWinRanges = (() => {
+    const counts = new Map<string, number>();
+    return winRanges.map((win) => {
+      const base = `${win.start}-${win.end}`;
+      const n = (counts.get(base) ?? 0) + 1;
+      counts.set(base, n);
+      return { ...win, key: n === 1 ? base : `${base}#${n}` };
+    });
+  })();
+  const keyedSlots = (() => {
+    const counts = new Map<string, number>();
+    return slots.map((slot) => {
+      const n = (counts.get(slot) ?? 0) + 1;
+      counts.set(slot, n);
+      return { slot, key: n === 1 ? slot : `${slot}#${n}` };
+    });
+  })();
   const weeklyTag =
     Array.isArray(w.daysOfWeek) && w.daysOfWeek.length > 0
       ? `${t("schedules.weeklySummaryPrefix")}${w.daysOfWeek.map((d) => t(`schedules.weekday.${d}` as "schedules.weekday.0")).join("/")}`
@@ -95,14 +112,14 @@ export function ScheduleWindowCard({
               })}
             </Badge>
           ) : mode === "window" ? (
-            winRanges.map((win, idx) => (
-              <Badge key={`${idx}-${win.start}-${win.end}`} tone="amber">
+            keyedWinRanges.map((win) => (
+              <Badge key={win.key} tone="amber">
                 {win.start}–{win.end}
               </Badge>
             ))
           ) : (
-            slots.map((slot, idx) => (
-              <Badge key={`${idx}-${slot}`} tone="amber">
+            keyedSlots.map(({ slot, key }) => (
+              <Badge key={key} tone="amber">
                 {slot}
               </Badge>
             ))

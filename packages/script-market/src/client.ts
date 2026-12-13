@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { compareSemver } from "@pilot/contracts";
-import { type ScriptInstaller, performGuardedBinaryFetch } from "@pilot/script-runner";
+import { performGuardedBinaryFetch, type ScriptInstaller } from "@pilot/script-runner";
 import type { ScriptPermission } from "@pilot/script-sdk";
 import type {
   MarketIndex,

@@ -7,12 +7,7 @@ import {
   type ScannedDevice,
 } from "@pilot/contracts";
 import { U2Client } from "@pilot/u2-client";
-import {
-  AdbCliRunner,
-  type AdbExecutor,
-  type TangoAdbSession,
-  createU2AdbBridge,
-} from "./adb/adb-client.js";
+import { AdbCliRunner, type AdbExecutor, createU2AdbBridge } from "./adb/adb-client.js";
 import { resolveDefaultAssetsDir } from "./assets.js";
 import { ADB_REPORT_PORT, queryReportedAdbPort } from "./ocr/ocr-service-manager.js";
 
@@ -38,7 +33,6 @@ function mapConnectionState(raw: string): DeviceConnectionState {
 
 export interface AndroidPlatformOptions {
   executor?: AdbExecutor;
-  tango?: TangoAdbSession;
   u2JarPath?: string;
   queryReportedPort?: (host: string, reportPort?: number) => Promise<number>;
   waitOnlineMs?: number;
@@ -123,14 +117,12 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
   readonly platform = "android" as const;
 
   private readonly executor: AdbExecutor;
-  private readonly tango?: TangoAdbSession;
   private readonly u2JarPath: string;
   private readonly portReporter: (host: string, reportPort?: number) => Promise<number>;
   private readonly waitOnlineMs: number;
 
   constructor(options: AndroidPlatformOptions = {}) {
     this.executor = options.executor ?? new AdbCliRunner();
-    this.tango = options.tango;
     this.u2JarPath = options.u2JarPath ?? path.join(resolveDefaultAssetsDir(), "u2.jar");
     this.portReporter = options.queryReportedPort ?? queryReportedAdbPort;
     this.waitOnlineMs = options.waitOnlineMs ?? 3_000;
@@ -419,7 +411,7 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
 
   async connect(deviceId: string, transportAddr: string): Promise<DeviceAdapter> {
     const resolved = await this.ensureConnected(transportAddr);
-    const bridge = createU2AdbBridge(resolved.transportAddr, this.executor, this.tango);
+    const bridge = createU2AdbBridge(resolved.transportAddr, this.executor);
     const client = new U2Client({
       deviceId,
       transportAddr: resolved.transportAddr,
@@ -446,7 +438,7 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
       )
       .catch(() => undefined);
 
-    if (!res || res.exitCode !== 0) {
+    if (res?.exitCode !== 0) {
       return parsePowerState("");
     }
 
@@ -524,7 +516,7 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
           8_000,
         )
         .catch(() => undefined);
-      if (!swipeRes || swipeRes.exitCode !== 0) {
+      if (swipeRes?.exitCode !== 0) {
         return { wasLocked: true, unlocked: false };
       }
       if (waitMs > 0) {

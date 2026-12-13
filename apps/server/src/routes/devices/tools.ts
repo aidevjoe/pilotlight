@@ -3,7 +3,6 @@ import path from "node:path";
 import { ValidationError } from "@pilot/contracts";
 import {
   type AdbLogcatLevel,
-  ScreenReader,
   adbClearLogcat,
   adbGetForegroundInfo,
   adbGetPidOfPackage,
@@ -11,6 +10,7 @@ import {
   adbPushFile,
   parseLogcatLine,
   parseUiHierarchy,
+  ScreenReader,
   spawnAdbLogcat,
 } from "@pilot/device-gateway";
 import { matchTemplateImage } from "@pilot/script-runner";
@@ -29,10 +29,10 @@ import {
 import { Router } from "../../router.js";
 import { toScreenNode } from "../../scripts/session-device-handle.js";
 import {
-  MAX_LOGCAT_STREAMS,
   activeDeviceStreamCleanups,
   activeLogcatCleanups,
   ensureConnectedSlot,
+  MAX_LOGCAT_STREAMS,
   requireDeviceModule,
   resolveDeviceOcrBackend,
 } from "./helpers.js";

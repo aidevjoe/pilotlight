@@ -1,7 +1,7 @@
 import { Play, Square, X } from "lucide-react";
 import {
-  ScriptParamsForm,
   buildDefaultScriptParams,
+  ScriptParamsForm,
 } from "../../components/scripts/ScriptParamsForm.js";
 import { Button, Modal } from "../../components/ui/index.js";
 import { useI18n } from "../../lib/i18n/index.js";

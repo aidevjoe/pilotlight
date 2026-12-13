@@ -3,10 +3,10 @@ import { type DevicePlatform, type OcrBackend, ValidationError } from "@pilot/co
 import {
   AndroidPlatformAdapter,
   CompositePlatformAdapter,
-  type DeviceSlot,
-  SwiptIOSDevice,
   createOcrBackend,
+  type DeviceSlot,
   resolveOcrMode,
+  SwiptIOSDevice,
 } from "@pilot/device-gateway";
 import type { ControlPlaneContext } from "../../context.js";
 import type { DeviceModule } from "../../device/device-module.js";

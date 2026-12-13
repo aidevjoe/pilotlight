@@ -179,7 +179,7 @@ export class DeviceStreamChannel {
 
   async setDisplayPower(on: boolean, customNote?: string): Promise<ScrcpyScreenStateSummary> {
     const client = this.client;
-    if (!client || !client.running) {
+    if (!client?.running) {
       throw new Error(
         "Scrcpy session is not connected; open the live view or connect the device first",
       );
@@ -292,7 +292,7 @@ export class DeviceStreamChannel {
       }
 
       const powerState = await this.guardOptions.readPowerState?.(this.deviceId).catch(() => null);
-      if (!powerState || !powerState.rawOk || !this.client?.running) {
+      if (!powerState?.rawOk || !this.client?.running) {
         return;
       }
 
@@ -1180,7 +1180,7 @@ export class ScrcpyStreamHub {
 
   async setDeviceDisplayPower(deviceId: string, on: boolean): Promise<ScrcpyScreenStateSummary> {
     const ch = this.channels.get(deviceId);
-    if (!ch || !ch.isRunning) {
+    if (!ch?.isRunning) {
       throw new Error(
         "Scrcpy session is not connected; open the live view or connect the device first",
       );

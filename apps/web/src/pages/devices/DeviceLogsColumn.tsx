@@ -3,8 +3,8 @@ import { Activity, Check, ChevronDown, ClipboardCopy, Eraser, Terminal } from "l
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DeviceLogcatPanel } from "../../components/device/DeviceLogcatPanel.js";
 import {
-  LOG_LEVEL_FILTER_OPTIONS,
   LiveLogViewer,
+  LOG_LEVEL_FILTER_OPTIONS,
   type LogLevelFilter,
   matchesLogLevelFilter,
 } from "../../components/logs/LiveLogViewer.js";

@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { Badge } from "../../components/ui/index.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { formatPlatform } from "../../lib/labels.js";
-import { type ScriptTargetOption, isTargetOptionCompatible } from "./helpers.js";
+import { isTargetOptionCompatible, type ScriptTargetOption } from "./helpers.js";
 
 export interface ScheduleScriptPickerProps {
   steps: string[];
@@ -321,6 +321,7 @@ export function ScheduleScriptPicker({
                   const dropPos =
                     dropTarget && dropTarget.index === idx ? dropTarget.pos : undefined;
                   return (
+                    // biome-ignore lint/a11y/noStaticElementInteractions: draggable schedule queue item container
                     <div
                       key={stepId}
                       draggable

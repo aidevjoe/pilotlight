@@ -15,21 +15,21 @@ import {
   SegmentedControl,
   ToggleSwitch,
 } from "../../components/ui/index.js";
-import { type ScriptTaskKindItem, api } from "../../lib/api/client.js";
+import { api, type ScriptTaskKindItem } from "../../lib/api/client.js";
 import type { FleetDeviceItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { formatPlatform } from "../../lib/labels.js";
 import { useAppStore } from "../../lib/store.js";
-import { ScheduleScriptPicker } from "./ScheduleScriptPicker.js";
-import { ScheduleTriggerSection } from "./ScheduleTriggerSection.js";
 import {
-  HHMM_RE,
-  type ScriptTargetOption,
   getEffectiveTimes,
   getEffectiveWindows,
   getTriggerMode,
+  HHMM_RE,
   isTargetOptionCompatible,
+  type ScriptTargetOption,
 } from "./helpers.js";
+import { ScheduleScriptPicker } from "./ScheduleScriptPicker.js";
+import { ScheduleTriggerSection } from "./ScheduleTriggerSection.js";
 
 export interface ScheduleFormModalProps {
   open: boolean;

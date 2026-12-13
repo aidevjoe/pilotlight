@@ -19,11 +19,11 @@ import {
   unfoldAll,
 } from "@codemirror/language";
 import {
-  forEachDiagnostic,
   forceLinting,
+  forEachDiagnostic,
+  linter,
   lintGutter,
   lintKeymap,
-  linter,
   openLintPanel,
   setDiagnosticsEffect,
 } from "@codemirror/lint";
@@ -37,11 +37,11 @@ import {
 import { Compartment, EditorSelection, EditorState, Prec } from "@codemirror/state";
 import { oneDark } from "@codemirror/theme-one-dark";
 import {
-  EditorView,
   placeholder as cmPlaceholder,
   crosshairCursor,
   drawSelection,
   dropCursor,
+  EditorView,
   highlightActiveLine,
   highlightActiveLineGutter,
   highlightSpecialChars,
@@ -53,11 +53,11 @@ import {
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import { useI18n } from "../../lib/i18n/index.js";
 import {
-  type PilotEditorContext,
   createJsonCompletionSource,
   createPilotCompletionSource,
   createPilotJsonLinter,
   createPilotScriptLinter,
+  type PilotEditorContext,
 } from "./codeEditorExtensions.js";
 import { createCodeSearchPanel } from "./codeEditorSearchPanel.js";
 

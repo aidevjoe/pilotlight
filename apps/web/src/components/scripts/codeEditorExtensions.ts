@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: CodeMirror snippet templates intentionally use ${1:...} placeholders
 import {
   type Completion,
   type CompletionContext,
@@ -1379,7 +1380,7 @@ export function parseBuildErrorDiagnostics(
   activeFilePath: string | undefined,
   doc: Text,
 ): Diagnostic[] {
-  if (!errorText || !errorText.trim()) return [];
+  if (!errorText?.trim()) return [];
   const diagnostics: Diagnostic[] = [];
   const activeBase = activeFilePath ? basenameOf(activeFilePath) : undefined;
 
@@ -1408,7 +1409,7 @@ export function parseBuildErrorDiagnostics(
     const to = Math.min(Math.max(from + 1, line.to), doc.length);
     diagnostics.push({
       from,
-      to: to >= from ? to : from,
+      to: Math.max(to, from),
       severity: "error",
       source: "esbuild",
       message,

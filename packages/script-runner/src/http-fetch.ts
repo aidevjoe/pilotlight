@@ -5,8 +5,8 @@ import zlib from "node:zlib";
 import type { HttpRequestOptions, HttpResponse } from "@pilot/script-sdk";
 import {
   BlockedAddressError,
-  type ResolvedHost,
   createPinnedLookup,
+  type ResolvedHost,
   resolveAndAssertAllowedHost,
 } from "./net-guard.js";
 

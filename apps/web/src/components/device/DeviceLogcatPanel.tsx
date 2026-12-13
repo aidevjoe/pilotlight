@@ -176,7 +176,7 @@ export function DeviceLogcatPanel({
   };
 
   return (
-    <div
+    <section
       className={embedded ? "pl-logcat-panel pl-logcat-panel--embedded" : "pl-logcat-panel"}
       aria-label={t("devices.logcat.panelAria")}
     >
@@ -246,7 +246,11 @@ export function DeviceLogcatPanel({
       </div>
 
       <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
-        <div className="pl-logcat-levels" aria-label={t("devices.logcat.levelsAria")}>
+        <div
+          role="toolbar"
+          className="pl-logcat-levels"
+          aria-label={t("devices.logcat.levelsAria")}
+        >
           {LEVELS.map((lv) => (
             <button
               key={lv}
@@ -306,6 +310,6 @@ export function DeviceLogcatPanel({
           ))
         )}
       </div>
-    </div>
+    </section>
   );
 }

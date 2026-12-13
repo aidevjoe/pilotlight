@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { type TargetKind, normalizeTargetId } from "@pilot/contracts";
+import { normalizeTargetId, type TargetKind } from "@pilot/contracts";
 import type { SqliteDatabase } from "../db.js";
 
 export type WebhookActionKind = "script" | "schedule";

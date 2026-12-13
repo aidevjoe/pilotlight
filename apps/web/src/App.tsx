@@ -1,5 +1,5 @@
 import { RefreshCw, ShieldAlert } from "lucide-react";
-import { type ReactNode, Suspense, lazy } from "react";
+import { lazy, type ReactNode, Suspense } from "react";
 import { AuthScreen } from "./components/auth/AuthScreen.js";
 import { AppShell } from "./components/layout/AppShell.js";
 import { ErrorBoundary } from "./components/ui/ErrorBoundary.js";

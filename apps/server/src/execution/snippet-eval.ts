@@ -4,13 +4,13 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
+  isHeadlessTargetId,
   RunControl,
   type TargetKind,
   type TraceLoggerContract,
   ValidationError,
-  isHeadlessTargetId,
 } from "@pilot/contracts";
-import { CapabilityGateway, type RunMode, compileSnippetBundle } from "@pilot/script-runner";
+import { CapabilityGateway, compileSnippetBundle, type RunMode } from "@pilot/script-runner";
 import {
   ALL_SCRIPT_PERMISSIONS,
   type ScriptManifest,

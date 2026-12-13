@@ -33,6 +33,7 @@ export function SortableChips({ items, onReorder, onRemove, hint }: SortableChip
           const isDropBefore = overIdx === idx && draggingIdx !== null && draggingIdx > idx;
           const isDropAfter = overIdx === idx && draggingIdx !== null && draggingIdx < idx;
           return (
+            // biome-ignore lint/a11y/noStaticElementInteractions: 可拖拽标签容器内含移除按钮，支持方向键重排
             <div
               key={item.id}
               draggable={items.length > 1}

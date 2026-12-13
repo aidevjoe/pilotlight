@@ -2,7 +2,7 @@
 import "../test-setup.js";
 import { DEFAULT_HEADLESS_POOL_ID } from "@pilot/contracts";
 import { act } from "react";
-import { type Root, createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ExecutionQueuePanel } from "../components/monitor/ExecutionQueuePanel.js";
 import type { QueuedRunItem } from "../lib/api/types.js";

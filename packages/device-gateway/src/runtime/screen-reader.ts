@@ -4,12 +4,12 @@ import {
   type Observation,
   type OcrBackend,
   type OcrRecognition,
-  type ScreenReadOptions,
   type ScreenReaderContract,
+  type ScreenReadOptions,
   TaskTimeoutError,
   type TextNode,
 } from "@pilot/contracts";
-import { DOMParser } from "@xmldom/xmldom";
+import { parseXmlElements } from "@pilot/u2-client";
 import { readImageSize } from "./jpeg-size.js";
 import { nodeCenter } from "./observation.js";
 
@@ -43,43 +43,30 @@ export function parseUiHierarchy(xml: string, width: number, height: number): Pa
   if (!xml.trim()) {
     return { nodes: [], packageName: "" };
   }
-  let doc: Document;
-  try {
-    doc = new DOMParser({
-      onError: () => {
-        // 容忍设备端偶发 XML 非致命告警
-      },
-    }).parseFromString(xml, "text/xml") as unknown as Document;
-  } catch {
-    return { nodes: [], packageName: "" };
-  }
 
-  const elements = doc.getElementsByTagName("node");
+  const elements = parseXmlElements(xml, "node");
   let packageName = "";
   const nodes: TextNode[] = [];
 
-  for (let i = 0; i < elements.length; i++) {
-    const el = elements.item(i);
-    if (!el) {
-      continue;
-    }
+  for (const el of elements) {
+    const attrs = el.attributes;
     if (!packageName) {
-      const pkg = el.getAttribute("package") ?? "";
+      const pkg = attrs.package ?? "";
       if (pkg) {
         packageName = pkg;
       }
     }
-    const text = (el.getAttribute("text") || el.getAttribute("content-desc") || "").trim();
-    const boundsRaw = el.getAttribute("bounds") ?? "";
+    const text = (attrs.text || attrs["content-desc"] || "").trim();
+    const boundsRaw = attrs.bounds ?? "";
     const match = BOUNDS_RE.exec(boundsRaw);
     if (!text || !match) {
       continue;
     }
     const bounds: Bounds = [Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4])];
-    const resourceId = el.getAttribute("resource-id")?.trim() || undefined;
-    const className = el.getAttribute("class")?.trim() || undefined;
-    const contentDesc = el.getAttribute("content-desc")?.trim() || undefined;
-    const clickableAttr = el.getAttribute("clickable");
+    const resourceId = attrs["resource-id"]?.trim() || undefined;
+    const className = attrs.class?.trim() || undefined;
+    const contentDesc = attrs["content-desc"]?.trim() || undefined;
+    const clickableAttr = attrs.clickable;
     const clickable =
       clickableAttr === "true" ? true : clickableAttr === "false" ? false : undefined;
     const node: TextNode = {

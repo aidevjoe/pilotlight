@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { TypedEventBus } from "@pilot/core";
 import { AutomationSession, CompositePlatformAdapter, DeviceGateway } from "@pilot/device-gateway";
-import { L2SubprocessDriver, ScriptInstaller, createZipBuffer } from "@pilot/script-runner";
+import { createZipBuffer, L2SubprocessDriver, ScriptInstaller } from "@pilot/script-runner";
 import {
   ConfigRepository,
   DeviceRepository,

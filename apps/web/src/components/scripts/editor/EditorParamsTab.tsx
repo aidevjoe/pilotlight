@@ -1,12 +1,12 @@
 import { Plus, Sparkles } from "lucide-react";
-import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useI18n } from "../../../lib/i18n/index.js";
 import { Button } from "../../ui/index.js";
 import {
-  ScriptParamsForm,
-  type ScriptParamsSchema,
   buildDefaultScriptParams,
   hasScriptParams,
+  ScriptParamsForm,
+  type ScriptParamsSchema,
 } from "../ScriptParamsForm.js";
 
 const CodeEditor = lazy(() => import("../CodeEditor.js"));

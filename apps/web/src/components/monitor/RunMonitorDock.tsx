@@ -24,8 +24,8 @@ import { useLiveLogs } from "../../lib/logs-context.js";
 import { useAppStore } from "../../lib/store.js";
 import { DeviceScreenConsole } from "../device/DeviceScreenConsole.js";
 import {
-  LOG_LEVEL_FILTER_OPTIONS,
   LiveLogViewer,
+  LOG_LEVEL_FILTER_OPTIONS,
   type LogLevelFilter,
   matchesLogLevelFilter,
 } from "../logs/LiveLogViewer.js";
@@ -344,7 +344,7 @@ export function RunMonitorDock() {
   );
 
   const selectedDevice = useMemo(() => {
-    if (!displayRun || displayRun.targetKind !== "device" || !displayRun.targetId) return null;
+    if (displayRun?.targetKind !== "device" || !displayRun.targetId) return null;
     return devices.find((d) => d.deviceId === displayRun.targetId) ?? null;
   }, [devices, displayRun]);
 

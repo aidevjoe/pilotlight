@@ -1,9 +1,5 @@
 import type { OcrProvider } from "@pilot/contracts";
-import {
-  type NormalizeContext,
-  type NormalizedPayload,
-  normalizeOcrResponse,
-} from "../normalize.js";
+import type { NormalizeContext, NormalizedPayload } from "../normalize.js";
 
 /**
  * 适配器：把「某个服务返回的任意 JSON」翻译成统一结果模型。

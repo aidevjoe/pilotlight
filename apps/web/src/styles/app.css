@@ -242,7 +242,9 @@ button {
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
-  transition: background var(--transition-fast), color var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
 }
 
 .pl-market-pkg-perm-toggle:hover {
@@ -581,7 +583,9 @@ button {
   font-size: 13.5px;
   font-weight: 500;
   text-align: left;
-  transition: background var(--transition-fast), color var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
 }
 
 .pl-nav-item:hover {
@@ -714,7 +718,9 @@ button {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   padding: var(--space-4);
-  box-shadow: var(--shadow-sm), inset 0 1px 0 var(--surface-highlight);
+  box-shadow:
+    var(--shadow-sm),
+    inset 0 1px 0 var(--surface-highlight);
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
@@ -741,7 +747,9 @@ button {
 .pl-kpi-card {
   height: 100%;
   gap: 10px;
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
 }
 
 .pl-kpi-card:hover {
@@ -952,7 +960,9 @@ button {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  transition: border-color var(--transition-fast), background var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast);
 }
 
 .pl-dash-device-card:hover {
@@ -980,8 +990,11 @@ button {
   line-height: 1;
   white-space: nowrap;
   box-shadow: var(--shadow-control);
-  transition: background var(--transition-fast), border-color var(--transition-fast), box-shadow
-    var(--transition-fast), transform 80ms ease;
+  transition:
+    background var(--transition-fast),
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast),
+    transform 80ms ease;
 }
 
 @media (max-width: 1023px) {
@@ -1010,7 +1023,9 @@ button {
   border-color: color-mix(in srgb, var(--accent-primary) 75%, transparent);
   color: var(--text-inverse);
   font-weight: 600;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), var(--shadow-accent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    var(--shadow-accent);
 }
 
 .pl-btn-primary:hover:not(:disabled) {
@@ -1189,8 +1204,10 @@ button {
   color: var(--text-primary);
   box-shadow: var(--shadow-control);
   outline: none;
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast), background
-    var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast),
+    background var(--transition-fast);
 }
 
 .pl-input:focus,
@@ -1374,7 +1391,9 @@ button {
   background: var(--bg-control);
   border: 1px solid var(--border-default);
   box-shadow: var(--shadow-control);
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
 }
 
 .pl-schedule-time-pill:focus-within {
@@ -1399,7 +1418,9 @@ button {
   border: 1px solid var(--border-default);
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-control);
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
 }
 
 .pl-time-input--field:focus-within,
@@ -1426,7 +1447,9 @@ button {
   text-align: center;
   outline: none;
   color: inherit;
-  transition: background var(--transition-fast), color var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
 }
 
 .pl-time-seg:focus {
@@ -1456,7 +1479,9 @@ button {
   border-radius: 6px;
   background: transparent;
   color: var(--text-muted);
-  transition: background var(--transition-fast), color var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
 }
 
 .pl-time-clock-btn:hover:not(:disabled) {
@@ -1525,8 +1550,10 @@ button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: background var(--transition-fast), color var(--transition-fast), border-color
-    var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast),
+    border-color var(--transition-fast);
 }
 
 .pl-time-opt:hover {
@@ -1560,8 +1587,10 @@ button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: background var(--transition-fast), color var(--transition-fast), border-color
-    var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast),
+    border-color var(--transition-fast);
 }
 
 .pl-time-quick-btn:hover {
@@ -1737,8 +1766,10 @@ button {
   cursor: grab;
   user-select: none;
   flex-shrink: 0;
-  transition: border-color var(--transition-fast), background var(--transition-fast), opacity
-    var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast),
+    opacity var(--transition-fast);
 }
 
 .pl-schedule-queue-item:hover {
@@ -1919,7 +1950,9 @@ button {
   border-radius: 6px;
   background: transparent;
   color: var(--text-muted);
-  transition: background var(--transition-fast), color var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
 }
 
 .pl-toast-close:hover {
@@ -1968,8 +2001,10 @@ button {
   max-height: 68dvh;
   border-radius: 22px;
   border: 3px solid color-mix(in srgb, #18181b 84%, var(--border-strong));
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 14px 32px rgba(15, 12, 8, 0.16), 0 2px 6px
-    rgba(15, 12, 8, 0.09);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 14px 32px rgba(15, 12, 8, 0.16),
+    0 2px 6px rgba(15, 12, 8, 0.09);
   background: #0d0d10;
   object-fit: contain;
   touch-action: none;
@@ -2099,7 +2134,9 @@ button {
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.76);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 8px 24px rgba(0, 0, 0, 0.32);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 8px 24px rgba(0, 0, 0, 0.32);
   color: rgba(248, 250, 252, 0.96);
   font-size: 12px;
   font-weight: 500;
@@ -2977,8 +3014,10 @@ button {
   box-shadow: var(--shadow-control);
   color: var(--text-muted);
   font-size: 12.5px;
-  transition: background var(--transition-fast), border-color var(--transition-fast), color
-    var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
 }
 
 .pl-topbar-search:hover {
@@ -3185,7 +3224,9 @@ button {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  transition: border-color var(--transition-fast), background var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast);
 }
 
 .pl-device-list-item:hover {
@@ -3363,7 +3404,9 @@ button {
   gap: 8px;
   height: 100%;
   min-width: 0;
-  transition: border-color var(--transition-fast), background var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast);
 }
 
 .pl-entry-card:hover {
@@ -3447,8 +3490,10 @@ button {
   font-size: 12px;
   cursor: grab;
   user-select: none;
-  transition: border-color var(--transition-fast), background var(--transition-fast), opacity
-    var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast),
+    opacity var(--transition-fast);
 }
 
 .pl-sortable-chip:hover {
@@ -3502,7 +3547,9 @@ button {
   border-radius: 4px;
   background: transparent;
   color: var(--text-muted);
-  transition: background var(--transition-fast), color var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
 }
 
 .pl-sortable-chip-remove:hover {
@@ -3522,8 +3569,10 @@ button {
   border: 1px solid var(--border-subtle);
   cursor: grab;
   user-select: none;
-  transition: border-color var(--transition-fast), background var(--transition-fast), opacity
-    var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast),
+    opacity var(--transition-fast);
 }
 
 .pl-queue-row:hover {
@@ -3676,7 +3725,9 @@ button {
   color: var(--text-muted);
   cursor: pointer;
   flex-shrink: 0;
-  transition: background var(--transition-fast), color var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
 }
 
 .pl-env-icon-btn:hover {
@@ -3761,8 +3812,10 @@ button {
   border-radius: var(--radius-full);
   background: transparent;
   color: var(--text-secondary);
-  transition: background var(--transition-fast), color var(--transition-fast), box-shadow
-    var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast),
+    box-shadow var(--transition-fast);
 }
 
 .pl-stage-icon-btn + .pl-stage-icon-btn::before,
@@ -3888,8 +3941,11 @@ button {
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
-  transition: background var(--transition-fast), color var(--transition-fast), box-shadow
-    var(--transition-fast), transform 80ms ease;
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast),
+    box-shadow var(--transition-fast),
+    transform 80ms ease;
 }
 
 .pl-console-seg-btn + .pl-console-seg-btn::before {
@@ -3979,8 +4035,10 @@ button {
   font-size: 11.5px;
   font-weight: 500;
   white-space: nowrap;
-  transition: background var(--transition-fast), color var(--transition-fast), opacity
-    var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast),
+    opacity var(--transition-fast);
 }
 
 .pl-console-mini-toggle:hover {
@@ -4016,7 +4074,9 @@ button {
   border-radius: 6px;
   background: transparent;
   color: var(--text-muted);
-  transition: background var(--transition-fast), color var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
 }
 
 .pl-console-mini-icon:hover {
@@ -4074,7 +4134,9 @@ button {
   text-align: left;
   white-space: nowrap;
   cursor: pointer;
-  transition: background var(--transition-fast), color var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
 }
 
 .pl-toolbox-item:hover:not(:disabled) {
@@ -4240,7 +4302,9 @@ button {
   font-weight: 500;
   white-space: nowrap;
   text-align: left;
-  transition: background var(--transition-fast), color var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
 }
 
 .pl-settings-nav-item:hover {
@@ -4395,7 +4459,9 @@ button {
   border-radius: 999px;
   background: var(--bg-subtle);
   flex-shrink: 0;
-  transition: background var(--transition-fast), border-color var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    border-color var(--transition-fast);
 }
 
 .pl-switch[aria-checked="true"] {
@@ -4445,8 +4511,10 @@ button {
   font-size: 12.5px;
   font-weight: 500;
   white-space: nowrap;
-  transition: background var(--transition-fast), color var(--transition-fast), box-shadow
-    var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast),
+    box-shadow var(--transition-fast);
 }
 
 .pl-segmented-btn:hover {
@@ -4485,8 +4553,10 @@ button {
   font-weight: 500;
   line-height: 1.2;
   white-space: nowrap;
-  transition: background var(--transition-fast), border-color var(--transition-fast), color
-    var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
 }
 
 .pl-filter-chip:hover:not(:disabled) {
@@ -4727,7 +4797,9 @@ button {
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface);
   text-align: left;
-  transition: border-color var(--transition-fast), background var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast);
 }
 
 .pl-failure-action-item:hover {
@@ -5099,7 +5171,9 @@ button {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-sm);
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
 }
 
 .pl-wall-tile[data-synced="true"] {
@@ -5221,7 +5295,9 @@ button {
   font-size: 11.5px;
   opacity: 0;
   transform: translateY(4px);
-  transition: opacity 150ms ease, transform 150ms ease;
+  transition:
+    opacity 150ms ease,
+    transform 150ms ease;
   pointer-events: none;
 }
 
@@ -5288,12 +5364,17 @@ button {
   padding: 2px;
   border-radius: 5px;
   background-color: var(--bg-checker-b);
-  background-image: linear-gradient(45deg, var(--bg-checker-a) 25%, transparent 25%),
+  background-image:
+    linear-gradient(45deg, var(--bg-checker-a) 25%, transparent 25%),
     linear-gradient(-45deg, var(--bg-checker-a) 25%, transparent 25%),
     linear-gradient(45deg, transparent 75%, var(--bg-checker-a) 75%),
     linear-gradient(-45deg, transparent 75%, var(--bg-checker-a) 75%);
   background-size: 8px 8px;
-  background-position: 0 0, 0 4px, 4px -4px, -4px 0;
+  background-position:
+    0 0,
+    0 4px,
+    4px -4px,
+    -4px 0;
   border: 1px solid var(--border-default);
   display: flex;
   align-items: center;
@@ -5358,12 +5439,17 @@ button {
   padding: 2px;
   border-radius: 5px;
   background-color: var(--bg-checker-b);
-  background-image: linear-gradient(45deg, var(--bg-checker-a) 25%, transparent 25%),
+  background-image:
+    linear-gradient(45deg, var(--bg-checker-a) 25%, transparent 25%),
     linear-gradient(-45deg, var(--bg-checker-a) 25%, transparent 25%),
     linear-gradient(45deg, transparent 75%, var(--bg-checker-a) 75%),
     linear-gradient(-45deg, transparent 75%, var(--bg-checker-a) 75%);
   background-size: 8px 8px;
-  background-position: 0 0, 0 4px, 4px -4px, -4px 0;
+  background-position:
+    0 0,
+    0 4px,
+    4px -4px,
+    -4px 0;
   border: 1px solid var(--border-default);
   display: flex;
   align-items: center;
@@ -5403,12 +5489,17 @@ button {
   padding: 10px;
   border-radius: var(--radius-sm);
   background-color: var(--bg-checker-b);
-  background-image: linear-gradient(45deg, var(--bg-checker-a) 25%, transparent 25%),
+  background-image:
+    linear-gradient(45deg, var(--bg-checker-a) 25%, transparent 25%),
     linear-gradient(-45deg, var(--bg-checker-a) 25%, transparent 25%),
     linear-gradient(45deg, transparent 75%, var(--bg-checker-a) 75%),
     linear-gradient(-45deg, transparent 75%, var(--bg-checker-a) 75%);
   background-size: 12px 12px;
-  background-position: 0 0, 0 6px, 6px -6px, -6px 0;
+  background-position:
+    0 0,
+    0 6px,
+    6px -6px,
+    -6px 0;
   border: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
@@ -5662,8 +5753,10 @@ button {
   font-size: 11.5px;
   font-weight: 500;
   white-space: nowrap;
-  transition: background var(--transition-fast), color var(--transition-fast), border-color
-    var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast),
+    border-color var(--transition-fast);
 }
 
 .pl-editor-debug-tool-btn:hover:not(:disabled) {
@@ -5828,7 +5921,9 @@ button {
   background: transparent;
   color: var(--text-muted);
   font-size: 11px;
-  transition: background var(--transition-fast), color var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
 }
 
 .pl-editor-status-action:hover:not(:disabled) {
@@ -5902,7 +5997,9 @@ button {
   background: var(--bg-control);
   border: 1px solid var(--border-default);
   box-shadow: var(--shadow-control);
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
 }
 
 .pl-cm-input-box:focus-within {
@@ -5953,8 +6050,10 @@ button {
   font-weight: 600;
   line-height: 1;
   cursor: pointer;
-  transition: background var(--transition-fast), color var(--transition-fast), border-color
-    var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast),
+    border-color var(--transition-fast);
 }
 
 .pl-cm-flag-btn:hover {
@@ -6001,8 +6100,10 @@ button {
   color: var(--text-secondary);
   cursor: pointer;
   flex-shrink: 0;
-  transition: background var(--transition-fast), color var(--transition-fast), transform
-    var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast),
+    transform var(--transition-fast);
 }
 
 .pl-cm-icon-btn:hover:not(:disabled) {
@@ -6037,7 +6138,9 @@ button {
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  transition: background var(--transition-fast), border-color var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    border-color var(--transition-fast);
 }
 
 .pl-cm-text-btn:hover:not(:disabled) {
@@ -6264,7 +6367,9 @@ button {
   background: var(--bg-surface);
   font-size: 11px;
   cursor: pointer;
-  transition: background var(--transition-fast), border-color var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    border-color var(--transition-fast);
 }
 
 .pl-editor-status-diag:hover {
@@ -6324,7 +6429,9 @@ button {
   text-decoration: none;
   font-size: 11.5px;
   line-height: 1.3;
-  transition: background var(--transition-fast), color var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
 }
 
 .pl-sidebar-footer-btn:hover,
@@ -6474,8 +6581,10 @@ button {
   font-size: 11.5px;
   line-height: 1;
   overflow: hidden;
-  transition: border-color var(--transition-fast), background var(--transition-fast), color
-    var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast),
+    color var(--transition-fast);
 }
 
 .pl-screen-tools-pkg:hover {
@@ -6623,7 +6732,9 @@ button {
   color: rgba(241, 245, 249, 0.9);
   font-size: 11.5px;
   font-weight: 500;
-  transition: background 120ms ease, color 120ms ease;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
 }
 
 .pl-screen-tools-zoom-btn:hover:not(:disabled) {
@@ -6659,7 +6770,9 @@ button {
   margin: auto;
   line-height: 0;
   border-radius: 10px;
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 18px 48px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(255, 255, 255, 0.12);
   background: #000;
   flex-shrink: 0;
 }
@@ -6827,12 +6940,17 @@ button {
   min-height: 106px;
   border-radius: 8px;
   background-color: var(--bg-checker-b);
-  background-image: linear-gradient(45deg, var(--bg-checker-a) 25%, transparent 25%),
+  background-image:
+    linear-gradient(45deg, var(--bg-checker-a) 25%, transparent 25%),
     linear-gradient(-45deg, var(--bg-checker-a) 25%, transparent 25%),
     linear-gradient(45deg, transparent 75%, var(--bg-checker-a) 75%),
     linear-gradient(-45deg, transparent 75%, var(--bg-checker-a) 75%);
   background-size: 14px 14px;
-  background-position: 0 0, 0 7px, 7px -7px, -7px 0;
+  background-position:
+    0 0,
+    0 7px,
+    7px -7px,
+    -7px 0;
   border: 1px dashed var(--border-default);
   display: flex;
   align-items: center;
@@ -6887,7 +7005,9 @@ button {
   background: var(--bg-control);
   box-shadow: var(--shadow-control);
   overflow: hidden;
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
 }
 
 .pl-input-prefix-group:focus-within {
@@ -6985,7 +7105,9 @@ button {
   justify-content: space-between;
   gap: 8px;
   font-size: 12px;
-  transition: border-color var(--transition-fast), background var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast);
 }
 
 .pl-inspect-node-row:hover {
@@ -7040,7 +7162,9 @@ button {
   text-align: left;
   font-size: 12px;
   cursor: pointer;
-  transition: border-color var(--transition-fast), background var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast);
 }
 
 .pl-icon-hit-row:hover {

@@ -4,7 +4,7 @@ import path from "node:path";
 import { DEFAULT_HEADLESS_POOL_ID, type TargetKind } from "@pilot/contracts";
 import { TypedEventBus } from "@pilot/core";
 import { CompositePlatformAdapter, DeviceGateway } from "@pilot/device-gateway";
-import { L2SubprocessDriver, ScriptInstaller, createZipBuffer } from "@pilot/script-runner";
+import { createZipBuffer, L2SubprocessDriver, ScriptInstaller } from "@pilot/script-runner";
 import {
   ConfigRepository,
   DeviceRepository,
@@ -116,10 +116,7 @@ function buildHeadlessHarness(
       ? new L2SubprocessDriver()
       : ({
           kind: "L2-subprocess",
-          run: (input: {
-            params?: Record<string, unknown>;
-            signal?: AbortSignal;
-          }) =>
+          run: (input: { params?: Record<string, unknown>; signal?: AbortSignal }) =>
             new Promise((resolve) => {
               opts.onDriverRun?.({ params: input.params });
               activeDriverCount += 1;

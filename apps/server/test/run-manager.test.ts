@@ -4,7 +4,7 @@ import path from "node:path";
 import { RunControl } from "@pilot/contracts";
 import { TypedEventBus } from "@pilot/core";
 import { AutomationSession, CompositePlatformAdapter, DeviceGateway } from "@pilot/device-gateway";
-import { ScriptInstaller, createZipBuffer } from "@pilot/script-runner";
+import { createZipBuffer, ScriptInstaller } from "@pilot/script-runner";
 import {
   ConfigRepository,
   DeviceRepository,

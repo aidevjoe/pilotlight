@@ -46,11 +46,12 @@ export function EditorSnippetConsole({
   );
 
   return (
-    <div
+    <section
       className="pl-editor-snippet-console"
       style={{ height: consoleHeight }}
       aria-label={t("scripts.editor.consoleAria")}
     >
+      {/* biome-ignore lint/a11y/useSemanticElements: 可拖拽可聚焦的分隔条按 ARIA 规范使用 role="separator" */}
       <div
         className="pl-editor-console-resizer"
         role="separator"
@@ -160,6 +161,6 @@ export function EditorSnippetConsole({
           <div className="pl-editor-snippet-empty">{t("scripts.editor.emptyOutputHint")}</div>
         )}
       </div>
-    </div>
+    </section>
   );
 }

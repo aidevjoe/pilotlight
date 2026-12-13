@@ -332,6 +332,7 @@ export function LiveLogViewer({
     >
       <div
         ref={boxRef}
+        role="log"
         className="pl-log-box"
         style={{
           maxHeight,
@@ -474,44 +475,57 @@ export function LiveLogViewer({
                               gap: 3,
                             }}
                           >
-                            {screenEvidence.nodes.map((node, nIdx) => {
-                              const cx = Math.round((node.bounds[0] + node.bounds[2]) / 2);
-                              const cy = Math.round((node.bounds[1] + node.bounds[3]) / 2);
-                              return (
-                                <div
-                                  key={`${nIdx}:${node.text}:${cx}:${cy}`}
-                                  className="pl-row"
-                                  style={{ gap: 6, fontSize: 11, alignItems: "baseline" }}
-                                >
-                                  <Badge tone={node.source === "ocr" ? "amber" : "info"}>
-                                    {node.source === "ocr" ? "OCR" : "UI"}
-                                  </Badge>
-                                  <span style={{ fontWeight: 500 }}>{node.text}</span>
-                                  <span className="text-muted mono">
-                                    ({cx}, {cy})
-                                  </span>
-                                  {node.resourceId && (
-                                    <span className="text-muted mono">{node.resourceId}</span>
-                                  )}
-                                </div>
-                              );
-                            })}
+                            {(() => {
+                              const nodeKeyCounts = new Map<string, number>();
+                              return screenEvidence.nodes.map((node) => {
+                                const cx = Math.round((node.bounds[0] + node.bounds[2]) / 2);
+                                const cy = Math.round((node.bounds[1] + node.bounds[3]) / 2);
+                                const baseKey = `${node.source}:${node.text}:${cx}:${cy}:${node.resourceId ?? ""}`;
+                                const occ = (nodeKeyCounts.get(baseKey) ?? 0) + 1;
+                                nodeKeyCounts.set(baseKey, occ);
+                                return (
+                                  <div
+                                    key={`${baseKey}#${occ}`}
+                                    className="pl-row"
+                                    style={{ gap: 6, fontSize: 11, alignItems: "baseline" }}
+                                  >
+                                    <Badge tone={node.source === "ocr" ? "amber" : "info"}>
+                                      {node.source === "ocr" ? "OCR" : "UI"}
+                                    </Badge>
+                                    <span style={{ fontWeight: 500 }}>{node.text}</span>
+                                    <span className="text-muted mono">
+                                      ({cx}, {cy})
+                                    </span>
+                                    {node.resourceId && (
+                                      <span className="text-muted mono">{node.resourceId}</span>
+                                    )}
+                                  </div>
+                                );
+                              });
+                            })()}
                             {screenEvidence.unpositionedText &&
                               screenEvidence.unpositionedText.length > 0 && (
                                 <div className="text-muted" style={{ fontSize: 11, marginTop: 4 }}>
                                   {t("logs.unpositionedOnly")}
                                 </div>
                               )}
-                            {screenEvidence.unpositionedText?.map((text, uIdx) => (
-                              <div
-                                key={`u:${uIdx}:${text}`}
-                                className="pl-row"
-                                style={{ gap: 6, fontSize: 11, alignItems: "baseline" }}
-                              >
-                                <Badge tone="amber">{t("logs.plainTextBadge")}</Badge>
-                                <span style={{ fontWeight: 500 }}>{text}</span>
-                              </div>
-                            ))}
+                            {(() => {
+                              const textKeyCounts = new Map<string, number>();
+                              return screenEvidence.unpositionedText?.map((text) => {
+                                const occ = (textKeyCounts.get(text) ?? 0) + 1;
+                                textKeyCounts.set(text, occ);
+                                return (
+                                  <div
+                                    key={`u:${text}#${occ}`}
+                                    className="pl-row"
+                                    style={{ gap: 6, fontSize: 11, alignItems: "baseline" }}
+                                  >
+                                    <Badge tone="amber">{t("logs.plainTextBadge")}</Badge>
+                                    <span style={{ fontWeight: 500 }}>{text}</span>
+                                  </div>
+                                );
+                              });
+                            })()}
                           </div>
                         )}
                       </div>

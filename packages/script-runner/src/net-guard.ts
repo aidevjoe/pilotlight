@@ -129,7 +129,7 @@ function expandIpv6(ip: string): number[] | null {
 
 function isBlockedIpv6(ip: string): boolean {
   const groups = expandIpv6(ip);
-  if (!groups || groups.length !== 8) {
+  if (groups?.length !== 8) {
     return true;
   }
   const [g0 = 0, g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0, g6 = 0, g7 = 0] = groups;
@@ -198,7 +198,7 @@ export function isProxyFakeIp(ip: string): boolean {
   }
   if (version === 6) {
     const groups = expandIpv6(ip);
-    if (!groups || groups.length !== 8) return false;
+    if (groups?.length !== 8) return false;
     const [g0 = 0, g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0, g6 = 0, g7 = 0] = groups;
     if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff) {
       const v4 = `${(g6 >> 8) & 0xff}.${g6 & 0xff}.${(g7 >> 8) & 0xff}.${g7 & 0xff}`;
@@ -210,7 +210,7 @@ export function isProxyFakeIp(ip: string): boolean {
 
 function isPublicDomainHostname(host: string): boolean {
   const lower = host.toLowerCase().replace(/\.+$/, "");
-  if (!lower || !lower.includes(".") || net.isIP(lower) !== 0) {
+  if (!lower.includes(".") || net.isIP(lower) !== 0) {
     return false;
   }
   return !INTERNAL_HOST_SUFFIXES.some((suffix) => lower.endsWith(suffix));
@@ -233,7 +233,7 @@ export function isLinkLocalOrMetadataIp(ip: string): boolean {
   }
   if (version === 6) {
     const groups = expandIpv6(bare);
-    if (!groups || groups.length !== 8) return true;
+    if (groups?.length !== 8) return true;
     const [g0 = 0, g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0, g6 = 0, g7 = 0] = groups;
     // fe80::/10 链路本地
     if ((g0 & 0xffc0) === 0xfe80) {

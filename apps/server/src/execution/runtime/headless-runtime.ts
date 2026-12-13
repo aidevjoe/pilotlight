@@ -1,10 +1,10 @@
 import {
   DEFAULT_HEADLESS_POOL_ID,
   type ExecutionTargetRef,
-  type PatrolEntryState,
-  ValidationError,
   headlessTarget,
   isHeadlessTargetId,
+  type PatrolEntryState,
+  ValidationError,
 } from "@pilot/contracts";
 import type { TypedEventBus } from "@pilot/core";
 import type { ScriptPermission, ScriptPlatform } from "@pilot/script-sdk";
@@ -120,10 +120,7 @@ export class HeadlessTargetRuntime implements TargetRuntime {
     return { hasFailureSnapshot: false };
   }
 
-  acquireRunLease(input: {
-    runId: string;
-    target: ResolvedExecutionTarget;
-  }): RunExecutionLease {
+  acquireRunLease(input: { runId: string; target: ResolvedExecutionTarget }): RunExecutionLease {
     const targetId = input.target.id;
     return {
       isLeaseLost: () => false,
@@ -144,9 +141,7 @@ export class HeadlessTargetRuntime implements TargetRuntime {
     };
   }
 
-  acquireSnippetLease(input: {
-    target: ResolvedExecutionTarget;
-  }): SnippetExecutionLease {
+  acquireSnippetLease(input: { target: ResolvedExecutionTarget }): SnippetExecutionLease {
     const targetId = input.target.id;
     return {
       createCapabilities: async ({ evalRunId, runMode, trace }) => ({

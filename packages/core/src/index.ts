@@ -1,7 +1,7 @@
 export {
+  defaultCancellableSleep,
   RunControl,
   type SleepFn,
-  defaultCancellableSleep,
 } from "@pilot/contracts";
 export * from "./cron.js";
 export * from "./event-bus.js";

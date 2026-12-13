@@ -9,7 +9,8 @@ import {
 } from "react";
 import { useI18n } from "../../lib/i18n/index.js";
 import type { ToastItem } from "../../lib/store.js";
-export { SortableChips, type SortableChipItem, type SortableChipsProps } from "./SortableChips.js";
+
+export { type SortableChipItem, SortableChips, type SortableChipsProps } from "./SortableChips.js";
 export { TimeInput, type TimeInputProps } from "./TimeInput.js";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {

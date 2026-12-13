@@ -217,6 +217,7 @@ export function DeviceStageColumn({
         <header className="pl-stage-header">
           <div className="pl-stage-identity">
             <span
+              role="img"
               className="pl-status-dot"
               data-state={isStreamConnected ? "online" : isStreamOffline ? "offline" : undefined}
               title={t("devices.stage.statusAria", { status: resolvedStreamStatus })}
@@ -475,7 +476,7 @@ export function DeviceStageColumn({
         )}
 
         {devices.length > 1 && (
-          <div className="pl-sync-bar" aria-label={t("devices.stage.syncAria")}>
+          <div role="toolbar" className="pl-sync-bar" aria-label={t("devices.stage.syncAria")}>
             <span className="pl-row" style={{ gap: 4, color: "var(--text-secondary)" }}>
               <Radio size={12} />
               <span>{t("devices.stage.syncTo")}</span>

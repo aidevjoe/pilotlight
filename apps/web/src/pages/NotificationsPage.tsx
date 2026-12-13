@@ -17,7 +17,7 @@ import {
   TimeInput,
   ToggleSwitch,
 } from "../components/ui/index.js";
-import { type NotificationRuleItem, api } from "../lib/api/client.js";
+import { api, type NotificationRuleItem } from "../lib/api/client.js";
 import { type StaticMessageKey, type TranslateFn, useI18n } from "../lib/i18n/index.js";
 import { useAppStore } from "../lib/store.js";
 

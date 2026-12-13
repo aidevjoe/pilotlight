@@ -1,15 +1,7 @@
 import { execFile, spawn } from "node:child_process";
-import { createReadStream } from "node:fs";
-import { Readable } from "node:stream";
 import { promisify } from "node:util";
 import { DeviceConnectionError } from "@pilot/contracts";
 import type { U2AdbBridge, U2SpawnedProcess } from "@pilot/u2-client";
-import { type Adb, AdbServerClient } from "@yume-chan/adb";
-import { AdbServerNodeTcpConnector } from "@yume-chan/adb-server-node-tcp";
-import type {
-  MaybeConsumable,
-  ReadableStream as YumeReadableStream,
-} from "@yume-chan/stream-extra";
 
 const execFileAsync = promisify(execFile);
 
@@ -154,39 +146,6 @@ export class AdbCliRunner implements AdbExecutor {
   }
 }
 
-export class TangoAdbSession {
-  readonly serverClient: AdbServerClient;
-
-  constructor(host = "127.0.0.1", port = 5037) {
-    const connector = new AdbServerNodeTcpConnector({ host, port });
-    this.serverClient = new AdbServerClient(connector);
-  }
-
-  async listDevices(): Promise<AdbServerClient.Device[]> {
-    return await this.serverClient.getDevices();
-  }
-
-  async connectAdb(serial: string): Promise<Adb> {
-    return await this.serverClient.createAdb({ serial });
-  }
-
-  async pushFileViaSync(adb: Adb, localPath: string, remotePath: string): Promise<void> {
-    const sync = await adb.sync();
-    try {
-      const nodeStream = createReadStream(localPath);
-      const webStream = Readable.toWeb(nodeStream) as unknown as YumeReadableStream<
-        MaybeConsumable<Uint8Array>
-      >;
-      await sync.write({
-        filename: remotePath,
-        file: webStream,
-      });
-    } finally {
-      await sync.dispose();
-    }
-  }
-}
-
 const ADB_TRANSPORT_FAILURE_RE =
   /device\s+'[^']*'\s+not\s+found|device\s+offline|device\s+unauthorized|no\s+devices\/emulators\s+found|closed|cannot\s+connect|failed\s+to\s+connect|protocol\s+fault/i;
 
@@ -201,7 +160,6 @@ function buildAdbError(serial: string, action: string, combined: string, exitCod
 export function createU2AdbBridge(
   serial: string,
   executor: AdbExecutor = new AdbCliRunner(),
-  tango?: TangoAdbSession,
 ): U2AdbBridge {
   const withSerial = (args: readonly string[]): string[] =>
     serial ? ["-s", serial, ...args] : [...args];
@@ -220,19 +178,6 @@ export function createU2AdbBridge(
     },
 
     async pushFile(localPath: string, remotePath: string): Promise<void> {
-      if (tango && serial) {
-        try {
-          const adb = await tango.connectAdb(serial);
-          try {
-            await tango.pushFileViaSync(adb, localPath, remotePath);
-            return;
-          } finally {
-            await adb.close();
-          }
-        } catch {
-          // 回退到 CLI push，保证局部网络/adb server 版本差异时不阻断
-        }
-      }
       const res = await executor.run(withSerial(["push", localPath, remotePath]), 30_000);
       if (res.exitCode !== 0) {
         throw buildAdbError(serial, "adb push", res.combined);

@@ -18,11 +18,7 @@ const MAX_RELEASE_NOTES_CHARS = 2400;
 export type DeployMode = "docker" | "source";
 
 export type UpdateCheckStatus =
-  | "up_to_date"
-  | "update_available"
-  | "no_release"
-  | "offline"
-  | "error";
+  "up_to_date" | "update_available" | "no_release" | "offline" | "error";
 
 export interface UpdateCheckPayload {
   currentVersion: string;

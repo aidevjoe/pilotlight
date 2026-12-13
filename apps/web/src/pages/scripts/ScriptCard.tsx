@@ -18,8 +18,8 @@ import { useI18n } from "../../lib/i18n/index.js";
 import { formatTriggerMode } from "../../lib/labels.js";
 import type { RunScope, ScriptUpdateItem } from "../../lib/store.js";
 import {
-  type ScriptRunState,
   isHeadlessOnly,
+  type ScriptRunState,
   summarizePlatforms,
   supportsDevicePlatform,
   supportsHeadless,

@@ -5,14 +5,14 @@ import type {
   ScriptEditorFile,
 } from "../../components/scripts/ScriptEditorModal.js";
 import {
-  type ScriptParamsSchema,
   buildDefaultScriptParams,
+  type ScriptParamsSchema,
 } from "../../components/scripts/ScriptParamsForm.js";
 import {
+  api,
   type ScriptListItem,
   type ScriptPlatformItem,
   type ScriptTriggerModeItem,
-  api,
 } from "../../lib/api/client.js";
 import type { FleetDeviceItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";

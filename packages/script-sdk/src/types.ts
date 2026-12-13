@@ -508,12 +508,7 @@ export interface HttpApi {
 export type CryptoHashAlgorithm = "md5" | "sha1" | "sha256" | "sha512";
 export type CryptoEncoding = "hex" | "base64";
 export type AesAlgorithm =
-  | "aes-128-cbc"
-  | "aes-256-cbc"
-  | "aes-128-ecb"
-  | "aes-256-ecb"
-  | "aes-128-gcm"
-  | "aes-256-gcm";
+  "aes-128-cbc" | "aes-256-cbc" | "aes-128-ecb" | "aes-256-ecb" | "aes-128-gcm" | "aes-256-gcm";
 
 export interface AesEncryptOptions {
   /** 默认按密钥字节长度自动选用 `aes-128-cbc`（16 字节）或 `aes-256-cbc`（32 字节）。 */

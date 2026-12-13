@@ -1206,6 +1206,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
     }
 
     return (
+      // biome-ignore lint/a11y/noStaticElementInteractions: 容器仅承接 APK/文件拖放区域事件
       <div
         ref={consoleRef}
         className="pl-screen-console"
@@ -1805,7 +1806,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
           elevated
           onClose={() => setProbeOpen(false)}
         >
-          <div className="pl-probe-drawer-body" aria-label={t("devices.console.probeAria")}>
+          <section className="pl-probe-drawer-body" aria-label={t("devices.console.probeAria")}>
             <div className="pl-between" style={{ gap: 8 }}>
               <span className="muted" style={{ fontSize: 12 }}>
                 {deviceId}
@@ -1916,7 +1917,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                 </Button>
               </div>
             </div>
-          </div>
+          </section>
         </Drawer>
 
         {/* 手操录制步骤查看 / 代码预览 / 保存抽屉 */}

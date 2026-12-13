@@ -3,14 +3,14 @@ import os from "node:os";
 import path from "node:path";
 import {
   CapabilityGateway,
+  createZipBuffer,
   FakeDeviceHandle,
   L2SubprocessDriver,
-  ScriptInstaller,
-  createZipBuffer,
   matchTemplateImage,
+  ScriptInstaller,
 } from "@pilot/script-runner";
 import sharp from "sharp";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 /**
  * 在 RGBA 缓冲区上绘制一个白色对角线 "×"（可指定背景透明度），用于模拟半透明关闭按钮。

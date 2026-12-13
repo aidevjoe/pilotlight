@@ -14,13 +14,13 @@ import {
   AndroidPlatformAdapter,
   AutomationSession,
   CompositePlatformAdapter,
+  createOcrBackend,
   type DeviceGateway,
   HumanLike,
   type OcrServiceManager,
+  resolveOcrMode,
   ScreenReader,
   SwiptIOSDevice,
-  createOcrBackend,
-  resolveOcrMode,
 } from "@pilot/device-gateway";
 import type { ConfigRepository, DeviceRepository, RunRepository } from "@pilot/storage";
 import { extractTransportHost } from "../utils.js";

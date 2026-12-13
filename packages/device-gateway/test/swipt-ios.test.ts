@@ -3,17 +3,12 @@ import type { DeviceAdapter, PlatformAdapter } from "@pilot/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   CompositePlatformAdapter,
+  collectSwiptServices,
+  DeviceGateway,
   DNS_TYPE_A,
   DNS_TYPE_PTR,
   DNS_TYPE_SRV,
   DNS_TYPE_TXT,
-  DeviceGateway,
-  SWIPT_MDNS_SERVICE,
-  SwiptClient,
-  type SwiptDiscoveredService,
-  SwiptIOSDevice,
-  SwiptIOSPlatform,
-  collectSwiptServices,
   decodeProtobufFields,
   encodeDnsName,
   encodeDnsQuery,
@@ -22,6 +17,11 @@ import {
   frameGrpcWeb,
   parseDnsPacket,
   resolveSwiptTarget,
+  SWIPT_MDNS_SERVICE,
+  SwiptClient,
+  type SwiptDiscoveredService,
+  SwiptIOSDevice,
+  SwiptIOSPlatform,
   slugifySwiptLabel,
 } from "../src/index.js";
 

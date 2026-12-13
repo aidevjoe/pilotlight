@@ -24,10 +24,10 @@ import {
   ToggleSwitch,
 } from "../components/ui/index.js";
 import {
+  api,
   type MarketSearchHitItem,
   type MarketSourceItem,
   type ScriptListItem,
-  api,
 } from "../lib/api/client.js";
 import { useAuth } from "../lib/auth-context.js";
 import { type StaticMessageKey, useI18n } from "../lib/i18n/index.js";

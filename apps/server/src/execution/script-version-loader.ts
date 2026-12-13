@@ -1,4 +1,4 @@
-import { type ScriptInstaller, createZipBuffer } from "@pilot/script-runner";
+import { createZipBuffer, type ScriptInstaller } from "@pilot/script-runner";
 import type { ScriptManifest } from "@pilot/script-sdk";
 import type { ScriptRepository, ScriptVersionRepository } from "@pilot/storage";
 

@@ -8,10 +8,10 @@ import {
 } from "../../http-utils.js";
 import { type RouteContext, Router } from "../../router.js";
 import {
-  MAX_SWIPT_STREAMS,
   activeDeviceStreamCleanups,
   assertFiniteCoord,
   ensureConnectedSlot,
+  MAX_SWIPT_STREAMS,
   releaseSwiptStreamSlot,
   requireDeviceModule,
   resolveAndroidAdapter,

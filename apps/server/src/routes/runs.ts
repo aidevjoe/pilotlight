@@ -1,12 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   DEFAULT_HEADLESS_POOL_ID,
+  isHeadlessTargetId,
   LOG_LEVELS,
   type LogLevel,
   type PipelineStep,
   type TargetKind,
   ValidationError,
-  isHeadlessTargetId,
 } from "@pilot/contracts";
 import type { ScriptPermission } from "@pilot/script-sdk";
 import type { ControlPlaneContext } from "../context.js";

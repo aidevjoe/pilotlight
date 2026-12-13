@@ -1,5 +1,5 @@
 import { act } from "react";
-import { type Root, createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../lib/api/client.js";
 import { I18nProvider } from "../lib/i18n/index.js";

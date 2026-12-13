@@ -1,7 +1,7 @@
 import {
   DEFAULT_HEADLESS_POOL_ID,
-  type PatrolEntryState,
   isHeadlessTargetId,
+  type PatrolEntryState,
 } from "@pilot/contracts";
 import { RefreshCw, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";

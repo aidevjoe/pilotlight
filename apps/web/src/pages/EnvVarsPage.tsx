@@ -582,11 +582,18 @@ export function EnvVarsPage() {
                                 <strong style={{ fontSize: 13.5, fontWeight: 600 }}>
                                   {item.remark || t("env.row.defaultRemark", { index: idx + 1 })}
                                 </strong>
-                                {item.tags.map((tag, tagIdx) => (
-                                  <Badge key={`${tagIdx}-${tag}`} tone="neutral">
-                                    {tag}
-                                  </Badge>
-                                ))}
+                                {(() => {
+                                  const counts = new Map<string, number>();
+                                  return item.tags.map((tag) => {
+                                    const n = (counts.get(tag) ?? 0) + 1;
+                                    counts.set(tag, n);
+                                    return (
+                                      <Badge key={n === 1 ? tag : `${tag}#${n}`} tone="neutral">
+                                        {tag}
+                                      </Badge>
+                                    );
+                                  });
+                                })()}
                               </div>
                             </td>
                             <td>
@@ -711,6 +718,7 @@ export function EnvVarsPage() {
           </>
         }
       >
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: Cmd/Ctrl+Enter submit shortcut wrapper for modal inputs */}
         <div
           style={{ display: "flex", flexDirection: "column", gap: 12 }}
           onKeyDown={(e) => {

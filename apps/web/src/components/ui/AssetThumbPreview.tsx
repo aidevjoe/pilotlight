@@ -78,6 +78,7 @@ export function AssetThumbPreview({
 
   return (
     <>
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: 仅悬停触发缩略图预览浮层，非点击交互元素 */}
       <div
         ref={triggerRef}
         className={className}

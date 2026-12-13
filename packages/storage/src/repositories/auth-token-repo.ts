@@ -35,11 +35,10 @@ function mapRow(row: RawRow): AuthTokenRecord {
 export class AuthTokenRepository {
   constructor(private readonly db: SqliteDatabase) {}
 
-  createToken(input: {
-    tokenId?: string;
-    name: string;
-    rawToken?: string;
-  }): { record: AuthTokenRecord; token: string } {
+  createToken(input: { tokenId?: string; name: string; rawToken?: string }): {
+    record: AuthTokenRecord;
+    token: string;
+  } {
     const tokenId = input.tokenId?.trim() || `tok-${randomBytes(4).toString("hex")}`;
     const rawToken = input.rawToken?.trim() || `plt_${randomBytes(24).toString("hex")}`;
     const tokenHash = hashToken(rawToken);

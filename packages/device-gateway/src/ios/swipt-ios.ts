@@ -15,14 +15,14 @@ import {
 import { sha256Bytes } from "../bytes-hash.js";
 import { OcrError } from "../ocr/errors.js";
 import {
+  browseSwiptMdns,
   DEFAULT_MDNS_BROWSE_TIMEOUT_MS,
+  isSafeMdnsHost,
   type SwiptDiscoveredService,
   type SwiptMdnsBrowser,
-  browseSwiptMdns,
-  isSafeMdnsHost,
   slugifySwiptLabel,
 } from "./mdns-browser.js";
-import { SwiptClient, SwiptError, resolveSwiptTarget } from "./swipt-client.js";
+import { resolveSwiptTarget, SwiptClient, SwiptError } from "./swipt-client.js";
 
 const UNLOCK_TIMEOUT_MS = 8_000;
 
@@ -462,7 +462,7 @@ export class SwiptIOSDevice implements DeviceAdapter {
         : "const img = await device.screenshot(); show(img); ({ ok: true })";
       const parts = await this.client.execute(repl);
       const imgPart = parts.find((p) => p.kind === "image");
-      if (!imgPart || imgPart.kind !== "image") {
+      if (imgPart?.kind !== "image") {
         throw new SwiptError("Swipt screenshot returned no image data");
       }
       return imgPart.image;
@@ -494,7 +494,7 @@ export class SwiptIOSDevice implements DeviceAdapter {
         : `const img = await device.screenshot(); show(img); ({ app: '', lines: [] })`,
     );
     const imgPart = parts.find((p) => p.kind === "image");
-    if (!imgPart || imgPart.kind !== "image") {
+    if (imgPart?.kind !== "image") {
       throw new SwiptError("Swipt screenshot returned no image data");
     }
 

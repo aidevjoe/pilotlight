@@ -1,4 +1,4 @@
-import { DEFAULT_HEADLESS_POOL_ID, type LogEvent, isHeadlessTargetId } from "@pilot/contracts";
+import { DEFAULT_HEADLESS_POOL_ID, isHeadlessTargetId, type LogEvent } from "@pilot/contracts";
 import { Camera, ClipboardCopy, Eye, Play, RefreshCw, Search, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { FailureReplayCard } from "../components/history/FailureReplayCard.js";
@@ -543,11 +543,22 @@ export function HistoryPage() {
                   >
                     <strong>{t("history.errorsLabel")}</strong>
                     <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
-                      {activeRun.summary.errors.map((errMsg, i) => (
-                        <li key={`${i}-${errMsg}`} className="mono" style={{ fontSize: 12 }}>
-                          {errMsg}
-                        </li>
-                      ))}
+                      {(() => {
+                        const counts = new Map<string, number>();
+                        return activeRun.summary.errors.map((errMsg) => {
+                          const n = (counts.get(errMsg) ?? 0) + 1;
+                          counts.set(errMsg, n);
+                          return (
+                            <li
+                              key={n === 1 ? errMsg : `${errMsg}#${n}`}
+                              className="mono"
+                              style={{ fontSize: 12 }}
+                            >
+                              {errMsg}
+                            </li>
+                          );
+                        });
+                      })()}
                     </ul>
                   </div>
                 )}

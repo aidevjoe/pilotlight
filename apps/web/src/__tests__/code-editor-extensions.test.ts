@@ -6,11 +6,11 @@ import { EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { describe, expect, it, vi } from "vitest";
 import {
-  type PilotEditorContext,
   collectPilotScriptDiagnostics,
   createJsonCompletionSource,
   createPilotCompletionSource,
   createPilotJsonLinter,
+  type PilotEditorContext,
   parseBuildErrorDiagnostics,
 } from "../components/scripts/codeEditorExtensions.js";
 

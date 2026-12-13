@@ -1,5 +1,5 @@
 import type { NotificationEventType, NotificationSeverity } from "@pilot/contracts";
-import { type SqliteDatabase, parseJson } from "../db.js";
+import { parseJson, type SqliteDatabase } from "../db.js";
 
 export type NotifyRuleEventType = NotificationEventType;
 

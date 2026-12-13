@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { type Server, createServer } from "node:http";
+import { createServer, type Server } from "node:http";
 import { networkInterfaces } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -13,15 +13,15 @@ import {
 import { SqliteDatabase } from "@pilot/storage";
 import {
   type ControlPlaneContext,
-  type PilotRuntimeMode,
   createControlPlaneContext,
+  type PilotRuntimeMode,
   resolveRuntimeMode,
 } from "./context.js";
 import type { SessionFactory } from "./execution/run-manager.js";
 import { PayloadTooLargeError, resolveWebDistDir, sendJson } from "./http-utils.js";
 import type { ScrcpyClientFactory } from "./realtime/ws-scrcpy.js";
-import { routeHttpRequest } from "./routes.js";
 import { checkRequestAuth } from "./routes/auth.js";
+import { routeHttpRequest } from "./routes.js";
 
 export * from "./context.js";
 export * from "./device/device-module.js";

@@ -1,12 +1,7 @@
 import type { TargetKind } from "./target.js";
 
 export type NotificationChannelType =
-  | "bark"
-  | "feishu"
-  | "dingtalk"
-  | "wecom"
-  | "telegram"
-  | "webhook";
+  "bark" | "feishu" | "dingtalk" | "wecom" | "telegram" | "webhook";
 
 export const NOTIFICATION_SEVERITIES = ["info", "warn", "error", "critical"] as const;
 export type NotificationSeverity = (typeof NOTIFICATION_SEVERITIES)[number];

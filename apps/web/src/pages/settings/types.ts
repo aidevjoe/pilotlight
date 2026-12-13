@@ -3,13 +3,7 @@ import { Bell, Cpu, Info, Monitor, ScanText, ShieldCheck, SlidersHorizontal } fr
 import { type StaticMessageKey, translate } from "../../lib/i18n/index.js";
 
 export type SettingsSection =
-  | "general"
-  | "casting"
-  | "recognition"
-  | "notifications"
-  | "runtime"
-  | "security"
-  | "about";
+  "general" | "casting" | "recognition" | "notifications" | "runtime" | "security" | "about";
 
 export const SCRCPY_PRESETS = {
   smooth: { maxSize: 720, maxFps: 15, videoBitRate: 1_000_000, iFrameInterval: 4 },

@@ -7,7 +7,7 @@ import { Copy, Pencil, Plus, RefreshCw, Trash2, Webhook } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ToggleSwitch } from "../../components/settings/SettingsControls.js";
 import { Badge, Button, Card, ConfirmDialog, Modal, Skeleton } from "../../components/ui/index.js";
-import { type ScriptListItem, api } from "../../lib/api/client.js";
+import { api, type ScriptListItem } from "../../lib/api/client.js";
 import type { WebhookItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
