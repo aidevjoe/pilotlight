@@ -233,6 +233,7 @@ const SCRIPT_GATEWAY_RULES = {
   httpMaxTimeoutMs: (v: unknown, p: string) => assertInt(v, p, 1_000, 300_000),
   httpProxy: (v: unknown, p: string) => assertOptionalProxyUrl(v, p),
   httpNoProxy: (v: unknown, p: string) => assertString(v, p, 1024),
+  allowProxyFakeIp: (v: unknown, p: string) => assertBoolean(v, p),
 } as const;
 
 const RETENTION_RULES = {

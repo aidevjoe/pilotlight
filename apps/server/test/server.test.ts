@@ -190,6 +190,7 @@ describe("@pilot/server control plane", () => {
         maxCallsTotal: number;
         maxLogEntries: number;
         httpMaxTimeoutMs: number;
+        allowProxyFakeIp?: boolean;
       };
     };
     expect(cfgBefore.scriptGateway).toEqual({
@@ -199,6 +200,7 @@ describe("@pilot/server control plane", () => {
       httpMaxTimeoutMs: 60_000,
       httpProxy: "",
       httpNoProxy: "localhost,127.0.0.1,::1",
+      allowProxyFakeIp: false,
     });
 
     const putCfg = await fetch(`${baseUrl}/api/config`, {
@@ -211,6 +213,7 @@ describe("@pilot/server control plane", () => {
           maxCallsTotal: 77,
           maxLogEntries: 9,
           httpMaxTimeoutMs: 45_000,
+          allowProxyFakeIp: true,
         },
       }),
     });
@@ -221,6 +224,7 @@ describe("@pilot/server control plane", () => {
         maxCallsTotal: number;
         maxLogEntries: number;
         httpMaxTimeoutMs: number;
+        allowProxyFakeIp?: boolean;
       };
     };
     expect(putCfgJson.scrcpy.maxFps).toBe(30);
@@ -231,7 +235,12 @@ describe("@pilot/server control plane", () => {
       httpMaxTimeoutMs: 45_000,
       httpProxy: "",
       httpNoProxy: "localhost,127.0.0.1,::1",
+      allowProxyFakeIp: true,
     });
+    const cfgAfter = (await (await fetch(`${baseUrl}/api/config`)).json()) as {
+      scriptGateway: { allowProxyFakeIp?: boolean };
+    };
+    expect(cfgAfter.scriptGateway.allowProxyFakeIp).toBe(true);
 
     // Status & Patrols
     const expectedVersion = (
@@ -1262,6 +1271,16 @@ describe("@pilot/server error mapping & input hardening", () => {
       "scriptGateway.httpMaxTimeoutMs",
     );
 
+    const fakeIpBad = await fetch(`${baseUrl}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scriptGateway: { allowProxyFakeIp: "yes" } }),
+    });
+    expect(fakeIpBad.status).toBe(400);
+    expect(((await fakeIpBad.json()) as { message: string }).message).toContain(
+      "scriptGateway.allowProxyFakeIp",
+    );
+
     // 配置未被污染
     const cfg = (await (await fetch(`${baseUrl}/api/config`)).json()) as {
       scriptGateway: {
@@ -1269,6 +1288,7 @@ describe("@pilot/server error mapping & input hardening", () => {
         maxCallsTotal: number;
         maxLogEntries: number;
         httpMaxTimeoutMs: number;
+        allowProxyFakeIp?: boolean;
       };
       ocr: { jpegQuality: number };
       scrcpy: { maxSize: number };
@@ -1280,6 +1300,7 @@ describe("@pilot/server error mapping & input hardening", () => {
       httpMaxTimeoutMs: 60_000,
       httpProxy: "",
       httpNoProxy: "localhost,127.0.0.1,::1",
+      allowProxyFakeIp: false,
     });
     expect(cfg.ocr.jpegQuality).toBe(80);
     expect(cfg.scrcpy.maxSize).toBe(960);

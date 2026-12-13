@@ -270,6 +270,11 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.runtime.httpNoProxy": "No-Proxy Domains",
   "settings.runtime.httpNoProxyHint":
     "Comma-separated hosts or domain suffixes that bypass the global proxy (e.g. localhost,127.0.0.1,.example.com).",
+  "settings.runtime.allowProxyFakeIp": "Allow Proxy Fake-IP (198.18.0.0/15)",
+  "settings.runtime.allowProxyFakeIpDesc":
+    "Allows public domains resolving to 198.18.0.0/15 (Fake-IP assigned by proxy TUN mode) and takes effect immediately after saving without restart. Literal 198.18.x.x IPs and private/loopback/metadata addresses remain blocked.",
+  "settings.runtime.allowProxyFakeIpWarn":
+    "Warning: Only enable in a trusted local proxy TUN environment. On public, cloud, or multi-tenant networks, keep this off and use the Global Outbound Proxy above instead.",
 
   // Security
   "settings.security.adminCard": "Admin Login Security",

@@ -79,6 +79,8 @@ export interface ScriptGatewayConfig {
   httpProxy?: string;
   /** 跳过全局代理的域名/主机后缀列表（逗号分隔，如 localhost,127.0.0.1,.internal.local）。 */
   httpNoProxy?: string;
+  /** 是否放行公网域名解析到代理 TUN Fake-IP（198.18.0.0/15，默认关闭；仅限受信任的本地代理 TUN 环境）。 */
+  allowProxyFakeIp?: boolean;
 }
 
 /** 运行历史与日志保留策略（定期裁剪过期记录，控制 SQLite 体积）。 */
@@ -189,6 +191,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     httpMaxTimeoutMs: 60_000,
     httpProxy: "",
     httpNoProxy: "localhost,127.0.0.1,::1",
+    allowProxyFakeIp: false,
   },
   retention: {
     enabled: true,

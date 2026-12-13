@@ -35,6 +35,8 @@ export interface MarketClientOptions {
   maxPackageBytes?: number;
   /** 是否允许远程市场源访问回环/私网地址（默认 false，防止恶意 index.json 探测内网）。 */
   allowPrivateNetworks?: boolean;
+  /** 是否放行公网域名解析到代理 TUN Fake-IP（198.18.0.0/15，默认 false；支持传入 getter 以便运行时即时生效）。 */
+  allowProxyFakeIp?: boolean | (() => boolean);
   /** 远程 HTTP 索引的内存缓存 TTL（毫秒，默认 5 分钟；传 0 禁用缓存）。 */
   indexCacheTtlMs?: number;
 }
@@ -104,6 +106,7 @@ export class MarketClient {
   private readonly customFetchImpl?: typeof fetch;
   private readonly maxPackageBytes: number;
   private readonly allowPrivateNetworks: boolean;
+  private readonly allowProxyFakeIp: boolean | (() => boolean);
   private readonly indexCacheTtlMs: number;
   private readonly indexCache = new Map<string, CachedIndexEntry>();
   private readonly inflightIndexes = new Map<string, Promise<MarketIndex>>();
@@ -111,6 +114,7 @@ export class MarketClient {
   constructor(options: MarketClientOptions = {}) {
     this.customFetchImpl = options.fetchImpl;
     this.allowPrivateNetworks = options.allowPrivateNetworks === true;
+    this.allowProxyFakeIp = options.allowProxyFakeIp ?? false;
     this.maxPackageBytes = Math.max(
       1024,
       Math.floor(options.maxPackageBytes ?? DEFAULT_MAX_PACKAGE_BYTES),
@@ -305,11 +309,16 @@ export class MarketClient {
       }
       return await readBodyWithCap(res, this.maxPackageBytes, `${label} ${url}`);
     }
+    const allowProxyFakeIp =
+      typeof this.allowProxyFakeIp === "function"
+        ? this.allowProxyFakeIp() === true
+        : this.allowProxyFakeIp === true;
     const res = await performGuardedBinaryFetch(
       url,
       { method: "GET", headers, timeoutMs },
       {
         allowPrivateNetworks: this.allowPrivateNetworks,
+        allowProxyFakeIp,
         maxResponseBytes: this.maxPackageBytes,
         maxRedirects: 5,
       },

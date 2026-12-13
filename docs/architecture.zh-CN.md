@@ -49,6 +49,6 @@ flowchart LR
 
 1. **L2 子进程脚本沙箱**：脚本在独立 Node.js 子进程中运行，启用 `--permission` 只读限制、`SIGKILL` 硬超时中止，并由 `CapabilityGateway` 按 `manifest.json` 声明逐次校验能力权限与调用限流。
 2. **凭据隔离与日志自动脱敏**：环境变量中心托管的多账号密钥需要显式声明 `env.read`（高风险）与 `env.status` 权限；凡通过 `ctx.env` 读出的凭据值，在写入运行日志与结构化元数据前均会自动脱敏替换为 `***`。
-3. **出站网络防护**：`ctx.http`（需声明 `http.outbound` 权限，支持内存 `CookieJar` 会话与自动重试）与远程脚本市场拉取默认强制执行 DNS 固定、私网/回环/链路本地与 `198.18.0.0/15` 代理 Fake-IP CIDR 拦截以及响应体积上限。在受信任的本地代理 TUN 环境中，可通过 `PILOT_BLOCK_PROXY_FAKE_IP=false` 关闭 Fake-IP 拦截以放行对应公网域名。
+3. **出站网络防护**：`ctx.http`（需声明 `http.outbound` 权限，支持内存 `CookieJar` 会话与自动重试）与远程脚本市场拉取默认强制执行 DNS 固定、私网/回环/链路本地与 `198.18.0.0/15` 代理 Fake-IP CIDR 拦截以及响应体积上限。在受信任的本地代理 TUN 环境中，可在 **设置 → 运行与数据 → 脚本网关** 开启 **允许代理 Fake-IP (198.18.0.0/15)**（默认关闭，运行时即时生效；字面量 `198.18.x.x` 及私网/回环/云元数据地址仍始终拦截）。
 4. **控制面鉴权与 CSRF 防护**：浏览器会话采用 `HttpOnly; SameSite=Lax` Cookie，写请求校验 `Origin === Host` 同源头；程序化调用使用独立 `Bearer` Token，登录接口按 IP 实施防爆破限流。
 5. **只追加审计日志与产物安全分发**：控制台、API 令牌、MCP 与 Webhook 的高敏变更及读取操作写入仅追加的 `audit_logs` 表，存储层自动脱敏敏感字段、不提供删除/篡改端点，且 CSV 导出自动防御公式注入；运行产物按 `runId` 隔离落盘，仅白名单安全 MIME 允许内联预览并强制附加 `Content-Security-Policy: sandbox`（HTML/SVG 等高风险类型强制转为 `application/octet-stream` 附件下载）。

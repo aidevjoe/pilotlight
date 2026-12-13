@@ -149,6 +149,7 @@ export function createControlPlaneContext(options: {
   });
   const marketClient = new MarketClient({
     allowPrivateNetworks: parseBoolEnv(process.env.PILOT_MARKET_ALLOW_PRIVATE_NETWORKS),
+    allowProxyFakeIp: () => configRepo.getConfig().scriptGateway.allowProxyFakeIp === true,
   });
   for (const src of marketSourceRepo.list({ enabledOnly: true })) {
     const effectiveLocation = src.resolvedLocation ?? src.location;

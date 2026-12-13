@@ -425,6 +425,7 @@ export class ScriptExecutor {
         maxLogEntries: gatewayLimits.maxLogEntries,
         httpPolicy: {
           maxTimeoutMs: gatewayLimits.httpMaxTimeoutMs,
+          allowProxyFakeIp: gatewayLimits.allowProxyFakeIp === true,
           ...(gatewayLimits.httpProxy?.trim()
             ? { defaultProxy: gatewayLimits.httpProxy.trim() }
             : {}),

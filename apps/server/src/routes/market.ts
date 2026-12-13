@@ -130,6 +130,7 @@ function probeLocalMarketDir(dirPath: string): MarketProbeResult {
 async function probeHttpMarketIndex(
   indexUrl: string,
   timeoutMs = 4000,
+  allowProxyFakeIp = false,
 ): Promise<MarketProbeResult> {
   try {
     const allowPrivate = parseBoolEnv(process.env.PILOT_MARKET_ALLOW_PRIVATE_NETWORKS);
@@ -143,6 +144,7 @@ async function probeHttpMarketIndex(
       {
         maxResponseBytes: 2 * 1024 * 1024,
         allowPrivateNetworks: allowPrivate,
+        allowProxyFakeIp: allowProxyFakeIp === true,
       },
     );
     if (res.status < 200 || res.status >= 300) {
@@ -294,6 +296,7 @@ const marketRouter = new Router()
         }
       }
     } else {
+      const allowProxyFakeIp = ctx.configRepo.getConfig().scriptGateway.allowProxyFakeIp === true;
       const ghRepo = parseGitHubRepoUrl(userLocation);
       if (ghRepo) {
         const candidates = [
@@ -304,7 +307,7 @@ const marketRouter = new Router()
         let matchedUrl: string | null = null;
         const errors: string[] = [];
         for (const candidate of candidates) {
-          const probe = await probeHttpMarketIndex(candidate, 8000);
+          const probe = await probeHttpMarketIndex(candidate, 8000, allowProxyFakeIp);
           if (probe.ok) {
             matchedUrl = candidate;
             break;
@@ -319,7 +322,7 @@ const marketRouter = new Router()
         resolvedLocation = matchedUrl;
         autoResolvedUrl = true;
       } else {
-        const httpProbe = await probeHttpMarketIndex(userLocation, 6000);
+        const httpProbe = await probeHttpMarketIndex(userLocation, 6000, allowProxyFakeIp);
         if (!httpProbe.ok) {
           throw new ValidationError(
             `Remote market index unavailable (${httpProbe.error}): ${userLocation}`,

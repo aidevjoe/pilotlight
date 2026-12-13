@@ -29,7 +29,7 @@ This downloads and SHA-256 verifies all assets listed in `assets/manifest.json`.
 ## 5. Script Marketplace source is empty or reports `index.json` not found
 - **Local directory source**: Scans for `index.json` or valid script `.zip` packages. Point it at the build output folder (e.g., `dist/`) rather than the script source root.
 - **GitHub repository source**: Pilotlight probes the latest GitHub Release `index.json`, GitHub Pages, and `main/dist/index.json` in order. Pushing a Git tag alone does not create a Release—make sure a GitHub Release exists with `index.json` and `.zip` assets attached.
-- **Local proxy / TUN mode**: Public domains resolving to `198.18.0.0/15` Fake-IPs are blocked by default for SSRF protection. If you run Pilotlight behind a trusted local proxy TUN, start it with `PILOT_BLOCK_PROXY_FAKE_IP=false`. If you subscribe to a self-hosted private/LAN registry, start Pilotlight with `PILOT_MARKET_ALLOW_PRIVATE_NETWORKS=1`.
+- **Local proxy / TUN mode**: Public domains resolving to `198.18.0.0/15` Fake-IPs are blocked by default for SSRF protection. If you run Pilotlight behind a trusted local proxy TUN, enable **Allow Proxy Fake-IP (198.18.0.0/15)** under **Settings → Runtime & Data → Script Gateway** (off by default, takes effect immediately without restart). If you subscribe to a self-hosted private/LAN registry, start Pilotlight with `PILOT_MARKET_ALLOW_PRIVATE_NETWORKS=1`.
 
 ## 6. Forgot the admin password
 Reset it from the host or inside the container (all existing sessions are immediately invalidated):

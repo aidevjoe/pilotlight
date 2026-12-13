@@ -26,6 +26,8 @@ import {
 export interface GuardedFetchPolicy {
   /** 允许访问回环/私网/链路本地等地址（默认 false）。 */
   allowPrivateNetworks?: boolean;
+  /** 是否放行公网域名解析到代理 TUN Fake-IP（198.18.0.0/15，默认 false；字面量 Fake-IP 与私网仍始终拦截）。 */
+  allowProxyFakeIp?: boolean;
   /** 响应体最大字节数，超出立即中止连接（默认 2 MiB）。 */
   maxResponseBytes?: number;
   /** 最多跟随的重定向跳数，每一跳都会重新做地址校验（默认 5）。 */
@@ -234,10 +236,15 @@ async function resolveEffectiveProxy(
     return undefined;
   }
   const allowPrivateNetworks = policy.allowPrivateNetworks === true;
+  const allowProxyFakeIp = policy.allowProxyFakeIp === true;
   if (typeof proxyOption === "string" && proxyOption.trim()) {
     const proxy = parseProxyUrl(proxyOption);
     // 脚本显式传入的代理地址同样遵循 SSRF 校验，防止未授权脚本借 proxy 探测宿主机内网端口
-    const resolved = await resolveAndAssertAllowedHost(proxy.hostname, allowPrivateNetworks);
+    const resolved = await resolveAndAssertAllowedHost(
+      proxy.hostname,
+      allowPrivateNetworks,
+      allowProxyFakeIp,
+    );
     return { proxy, resolved };
   }
   const globalProxy = policy.defaultProxy?.trim();
@@ -477,6 +484,7 @@ async function performGuardedFetchOnce(
   }
 
   const allowPrivateNetworks = policy.allowPrivateNetworks === true;
+  const allowProxyFakeIp = policy.allowProxyFakeIp === true;
   const maxBytes = Math.max(1, Math.floor(policy.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES));
   const followRedirects = options.followRedirects !== false;
   const maxRedirects = followRedirects
@@ -503,7 +511,11 @@ async function performGuardedFetchOnce(
     if (proxyTarget) {
       assertTargetHostAllowedForProxy(current.hostname, allowPrivateNetworks);
     } else {
-      resolved = await resolveAndAssertAllowedHost(current.hostname, allowPrivateNetworks);
+      resolved = await resolveAndAssertAllowedHost(
+        current.hostname,
+        allowPrivateNetworks,
+        allowProxyFakeIp,
+      );
     }
     const result = await requestOnce(
       current,
@@ -651,6 +663,7 @@ export async function performGuardedBinaryFetch(
   }
 
   const allowPrivateNetworks = policy.allowPrivateNetworks === true;
+  const allowProxyFakeIp = policy.allowProxyFakeIp === true;
   const maxBytes = Math.max(1, Math.floor(policy.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES));
   const maxRedirects = Math.max(0, Math.floor(policy.maxRedirects ?? DEFAULT_MAX_REDIRECTS));
 
@@ -672,7 +685,11 @@ export async function performGuardedBinaryFetch(
     if (proxyTarget) {
       assertTargetHostAllowedForProxy(current.hostname, allowPrivateNetworks);
     } else {
-      resolved = await resolveAndAssertAllowedHost(current.hostname, allowPrivateNetworks);
+      resolved = await resolveAndAssertAllowedHost(
+        current.hostname,
+        allowPrivateNetworks,
+        allowProxyFakeIp,
+      );
     }
     const result = await requestOnce(
       current,

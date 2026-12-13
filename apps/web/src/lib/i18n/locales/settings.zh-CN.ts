@@ -248,6 +248,11 @@ export const settingsZhCN = {
   "settings.runtime.httpNoProxy": "跳过代理域名 (No Proxy)",
   "settings.runtime.httpNoProxyHint":
     "逗号分隔，命中后缀的主机将直连不走全局代理（如 localhost,127.0.0.1,.example.com）。",
+  "settings.runtime.allowProxyFakeIp": "允许代理 Fake-IP (198.18.0.0/15)",
+  "settings.runtime.allowProxyFakeIpDesc":
+    "放行公网域名解析到代理 TUN 模式分配的 198.18.0.0/15（Fake-IP）网段，保存后立即生效，无需重启；字面量 IP 198.18.x.x 及私网/回环/云元数据地址仍始终拦截。",
+  "settings.runtime.allowProxyFakeIpWarn":
+    "风险提示：仅限受信任的本地代理 TUN 环境。若处于公网、云端或多租户环境，请保持关闭并改用上方「全局出站代理」。",
 
   // 安全组件
   "settings.security.adminCard": "管理员登录安全",

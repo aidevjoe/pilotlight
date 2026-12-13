@@ -532,6 +532,34 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
             <span className="pl-help-text">{t("settings.runtime.httpNoProxyHint")}</span>
           </label>
         </div>
+        <div className="pl-setting-list" style={{ marginTop: 12 }}>
+          <SettingRow
+            title={t("settings.runtime.allowProxyFakeIp")}
+            description={
+              <>
+                <span>{t("settings.runtime.allowProxyFakeIpDesc")}</span>
+                <span style={{ display: "block", marginTop: 4, color: "var(--status-warn)" }}>
+                  {t("settings.runtime.allowProxyFakeIpWarn")}
+                </span>
+              </>
+            }
+            control={
+              <ToggleSwitch
+                ariaLabel={t("settings.runtime.allowProxyFakeIp")}
+                checked={config.scriptGateway.allowProxyFakeIp === true}
+                onChange={(checked) =>
+                  onChangeConfig({
+                    ...config,
+                    scriptGateway: {
+                      ...config.scriptGateway,
+                      allowProxyFakeIp: checked,
+                    },
+                  })
+                }
+              />
+            }
+          />
+        </div>
       </Card>
 
       <Card title={t("settings.runtime.headlessCard")}>

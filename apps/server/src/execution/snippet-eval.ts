@@ -239,6 +239,7 @@ export async function executeSnippetEval(
       maxLogEntries: Math.min(200, gatewayLimits.maxLogEntries),
       httpPolicy: {
         maxTimeoutMs: gatewayLimits.httpMaxTimeoutMs,
+        allowProxyFakeIp: gatewayLimits.allowProxyFakeIp === true,
         ...(gatewayLimits.httpProxy?.trim()
           ? { defaultProxy: gatewayLimits.httpProxy.trim() }
           : {}),

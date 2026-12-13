@@ -132,6 +132,8 @@ If a task still fails, inspect `adb logcat -s OcrInstrumentation OcrTcpServer Oc
 3. If your script reads credentials or tokens, add them under **Env Vars** so they are injected via `ctx.env` with automatic log redaction.
 4. Select target devices (or run directly in Headless mode) and click **Run** to watch real-time execution logs, or schedule it under **Schedules** (Window, Interval, or Cron).
 
+> **Using a local proxy in TUN Fake-IP mode?** Outbound `ctx.http` requests and remote Script Marketplace fetches block `198.18.0.0/15` Fake-IPs by default for SSRF protection. If you run Pilotlight behind a trusted local proxy TUN, enable **Allow Proxy Fake-IP (198.18.0.0/15)** under **Settings → Runtime & Data → Script Gateway** (takes effect immediately without restart).
+
 See [Script Development](script-development.md) for the SDK API, permission model, Headless mode, and standalone script repository toolchain.
 
 ## 7. Common CLI Commands

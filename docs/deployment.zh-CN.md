@@ -66,7 +66,6 @@ docker compose up -d
 | `PILOT_DEPLOY_MODE` | 自动检测 | 设为 `docker` 可让「关于」页面显示 Docker 升级命令而非源码升级命令 |
 | `PILOT_CONSOLE_URL` | `http://127.0.0.1:8765` | `scripts/logs.sh` 使用的控制面根地址 |
 | `PILOT_MARKET_ALLOW_PRIVATE_NETWORKS` | `false` | 设为 `1` 允许订阅内网/局域网脚本市场源（默认关闭以防 SSRF） |
-| `PILOT_BLOCK_PROXY_FAKE_IP` | `true` | 默认严格拦截解析到 `198.18.0.0/15`（代理 TUN Fake-IP 段）的公网域名以加强 SSRF 防护；仅在受信任的本地代理 TUN 环境下如需放行，可显式设为 `false`（或 `0`）关闭。 |
 
 ## 3. 局域网 HTTPS 与反向代理（WebCodecs / WebSocket / SSE）
 
@@ -93,7 +92,7 @@ Android Scrcpy 实时投屏依赖浏览器 **WebCodecs（`VideoDecoder`）** 做
 - **双轨鉴权**：浏览器控制台使用管理员账号密码 + `HttpOnly; SameSite=Lax` Session Cookie（HTTPS 下附加 `Secure`，14 天滑动过期）；外部自动化、脚本与 CLI 可在 **设置 → 安全组件 → API 访问令牌** 中签发 `Bearer` Token，并通过 `Authorization: Bearer <token>` 请求头调用 API。
 - **CSRF 防护**：基于 Cookie 的状态变更请求会校验同源请求头。
 - **防爆破限流**：同一 IP 在 5 分钟内连续 5 次登录失败会触发 `HTTP 429` 冷却。
-- **出站与脚本市场安全**：内置 SSRF 防护默认严格拦截私网、回环、链路本地及 `198.18.0.0/15` 代理 TUN Fake-IP 网段。在受信任的本地代理 TUN 环境下，如需放行解析到 Fake-IP 的公网域名，可显式设置 `PILOT_BLOCK_PROXY_FAKE_IP=false` 关闭（公网、多租户或运行第三方不可信脚本的环境中切勿关闭）。安装脚本前会自动展示高风险权限（含 `http.outbound`、`env.read` 等）审计提示。
+- **出站与脚本市场安全**：内置 SSRF 防护默认严格拦截私网、回环、链路本地及 `198.18.0.0/15` 代理 TUN Fake-IP 网段。在受信任的本地代理 TUN 环境下，如需放行解析到 Fake-IP 的公网域名，可在控制台 **设置 → 运行与数据 → 脚本网关** 开启 **允许代理 Fake-IP (198.18.0.0/15)**（默认关闭，保存后即时生效，无需重启；公网、多租户或运行第三方不可信脚本的环境中切勿开启；字面量 `198.18.x.x` 及私网/回环/云元数据地址仍始终拦截）。安装脚本前会自动展示高风险权限（含 `http.outbound`、`env.read` 等）审计提示。
 - **只追加审计日志（Append-Only Audit Log）**：鉴权登录、API 令牌、环境变量（含明文查看）、脚本、定时计划、Webhook、设备、通知与系统配置/备份等高敏变更均写入仅追加的 `audit_logs` 表，写入前自动脱敏所有凭据且不提供删除/篡改接口。可在 **设置 → 审计日志** 查询并导出 JSON / CSV（`GET /api/audit`、`GET /api/audit/export`），并在 **设置 → 运行数据** 调整保留策略。
 - **端侧助手的暴露面**：手机上的助手会在局域网监听 `18080`（HTTP）、`18081`（OCR 裸 TCP）和 `18082`（无线调试端口上报），且不做鉴权，依赖你的网络边界。请将手机放在受信任的局域网 / VLAN 中，切勿将这些端口映射到公网。
 

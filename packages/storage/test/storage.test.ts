@@ -463,6 +463,15 @@ describe("@pilot/storage config validation", () => {
     expect(() => repo.saveConfig({ scriptGateway: { httpMaxTimeoutMs: 10_000.5 } })).toThrow(
       /scriptGateway\.httpMaxTimeoutMs/,
     );
+    expect(() => repo.saveConfig({ scriptGateway: { allowProxyFakeIp: "true" } as never })).toThrow(
+      /scriptGateway\.allowProxyFakeIp/,
+    );
+    expect(() => repo.saveConfig({ scriptGateway: { allowProxyFakeIp: 1 } as never })).toThrow(
+      /scriptGateway\.allowProxyFakeIp/,
+    );
+    expect(() => repo.saveConfig({ scriptGateway: { allowProxyFakeIp: null } as never })).toThrow(
+      /scriptGateway\.allowProxyFakeIp/,
+    );
 
     expect(() => repo.saveConfig({ ocr: { jpegQuality: "abc" } as never })).toThrow(
       /ocr\.jpegQuality/,
@@ -509,11 +518,12 @@ describe("@pilot/storage config validation", () => {
       httpMaxTimeoutMs: 60_000,
       httpProxy: "",
       httpNoProxy: "localhost,127.0.0.1,::1",
+      allowProxyFakeIp: false,
     });
     expect(cfg.ocr.jpegQuality).toBe(80);
     expect(cfg.scrcpy.maxSize).toBe(960);
 
-    // 校验 httpProxy 非法格式会被拒绝，合法格式可正常保存
+    // 校验 httpProxy 非法格式会被拒绝，合法格式与 allowProxyFakeIp 布尔值可正常保存
     expect(() => repo.saveConfig({ scriptGateway: { httpProxy: "127.0.0.1:7890" } })).toThrow(
       ValidationError,
     );
@@ -524,10 +534,16 @@ describe("@pilot/storage config validation", () => {
       scriptGateway: {
         httpProxy: "socks5://127.0.0.1:7891",
         httpNoProxy: "localhost,.internal.local",
+        allowProxyFakeIp: true,
       },
     });
     expect(savedWithProxy.scriptGateway.httpProxy).toBe("socks5://127.0.0.1:7891");
     expect(savedWithProxy.scriptGateway.httpNoProxy).toBe("localhost,.internal.local");
+    expect(savedWithProxy.scriptGateway.allowProxyFakeIp).toBe(true);
+    expect(
+      repo.saveConfig({ scriptGateway: { allowProxyFakeIp: false } }).scriptGateway
+        .allowProxyFakeIp,
+    ).toBe(false);
 
     db.close();
   });

@@ -291,11 +291,6 @@ export interface ResolvedHost {
   family: 4 | 6;
 }
 
-function isProxyFakeIpBlockedByEnv(): boolean {
-  const raw = process.env.PILOT_BLOCK_PROXY_FAKE_IP?.trim().toLowerCase();
-  return raw !== "false" && raw !== "0";
-}
-
 /**
  * 走代理时的目标主机同步字面量 SSRF 校验（不触发本地 DNS 解析，避免 Clash Fake-IP 或隔离容器无本地 DNS 导致误拦截）：
  * - 当 `allowPrivateNetworks` 为 false 时，拦截所有私网/回环/元数据 IP 字面量，以及 localhost / .local / .internal / 单标签主机名；
@@ -325,12 +320,13 @@ export function assertTargetHostAllowedForProxy(
  * 解析主机名并校验所有解析结果。
  * 只要任意一条 A/AAAA 记录落在禁止网段就整体拒绝，避免多记录绕过。
  * 默认严格拦截 198.18.0.0/15（代理 TUN Fake-IP 网段）；
- * 仅当显式设置 PILOT_BLOCK_PROXY_FAKE_IP=false（或 0）时，才放行解析到 198.18.0.0/15 的公网域名，
- * 且字面量 IP 请求 198.18.x.x 及所有私网/回环/云元数据网段仍始终拦截。
+ * 仅当 `allowProxyFakeIp === true` 且目标为公网域名时，才放行解析到 198.18.0.0/15 的记录，
+ * 字面量 IP 请求 198.18.x.x 及所有私网/回环/云元数据网段仍始终拦截。
  */
 export async function resolveAndAssertAllowedHost(
   hostname: string,
   allowPrivateNetworks: boolean,
+  allowProxyFakeIp = false,
 ): Promise<ResolvedHost> {
   const host = hostname.replace(/^\[|\]$/g, "");
   const literal = net.isIP(host);
@@ -354,11 +350,16 @@ export async function resolveAndAssertAllowedHost(
   }
 
   if (!allowPrivateNetworks) {
-    const allowFakeIp = !isProxyFakeIpBlockedByEnv() && isPublicDomainHostname(host);
+    const allowFakeIp = allowProxyFakeIp === true && isPublicDomainHostname(host);
     for (const record of records) {
       if (isBlockedAddress(record.address)) {
         if (allowFakeIp && isProxyFakeIp(record.address)) {
           continue;
+        }
+        if (isProxyFakeIp(record.address) && isPublicDomainHostname(host)) {
+          throw new BlockedAddressError(
+            `Blocked address for ctx.http.fetch: ${host} -> ${record.address} (198.18.0.0/15 proxy Fake-IP; if running behind a trusted local proxy TUN, enable it in Settings → Runtime & Data → Script Gateway / 设置 → 运行与数据 → 脚本网关)`,
+          );
         }
         throw new BlockedAddressError(
           `Blocked address for ctx.http.fetch: ${host} -> ${record.address}`,
