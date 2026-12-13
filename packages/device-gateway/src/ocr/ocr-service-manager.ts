@@ -74,6 +74,49 @@ export async function queryReportedAdbPort(
   }
 }
 
+/** 从 `pm install` 输出中提取 `INSTALL_FAILED_*` / `INSTALL_PARSE_FAILED_*` 错误码。 */
+export function parseInstallFailureCode(output: string): string | undefined {
+  return /INSTALL_[A-Z_]*FAILED[A-Z_]*|INSTALL_[A-Z_]*(?:ABORTED|RESTRICTED)[A-Z_]*/.exec(
+    output,
+  )?.[0];
+}
+
+/** `pm install` 成功：退出码为 0 且输出含独立的 `Success`（Android 的失败输出是 `Failure [...]`）。 */
+export function isInstallSuccess(result: { exitCode: number; combined: string }): boolean {
+  return result.exitCode === 0 && /\bSuccess\b/.test(result.combined);
+}
+
+/** 需要先卸载旧包再重装才能解决的错误（签名不一致、版本降级）。 */
+export function isReinstallableFailure(code: string | undefined): boolean {
+  return (
+    code === "INSTALL_FAILED_UPDATE_INCOMPATIBLE" ||
+    code === "INSTALL_FAILED_VERSION_DOWNGRADE" ||
+    code === "INSTALL_FAILED_SHARED_USER_INCOMPATIBLE" ||
+    code === "INSTALL_FAILED_DUPLICATE_PERMISSION"
+  );
+}
+
+/** 把常见安装失败码翻译成用户能直接照做的提示。 */
+export function describeInstallFailure(output: string): string {
+  const code = parseInstallFailureCode(output);
+  const detail = output.trim().slice(0, 400);
+  switch (code) {
+    case "INSTALL_FAILED_USER_RESTRICTED":
+    case "INSTALL_FAILED_ABORTED":
+    case "INSTALL_CANCELED_BY_USER":
+      return `Failed to install Pilotlight Agent (${code}): the phone blocked the ADB install. Enable "USB debugging (Security settings)" (Xiaomi/HyperOS/Redmi), "Install via USB" (Xiaomi/vivo/OPPO) or turn off "Permission monitoring" (OnePlus/OPPO) in Developer options, then confirm the install prompt on the phone and retry. Output: ${detail}`;
+    case "INSTALL_FAILED_VERIFICATION_FAILURE":
+      return `Failed to install Pilotlight Agent (${code}): Play Protect / the ROM's app verifier rejected the APK. Disable "Verify apps over USB" (or Play Protect scanning) temporarily and retry. Output: ${detail}`;
+    case "INSTALL_FAILED_INSUFFICIENT_STORAGE":
+      return `Failed to install Pilotlight Agent (${code}): not enough free storage on the phone (about 50 MB needed). Output: ${detail}`;
+    case "INSTALL_FAILED_OLDER_SDK":
+    case "INSTALL_FAILED_NO_MATCHING_ABIS":
+      return `Failed to install Pilotlight Agent (${code}): this device (Android version or CPU ABI) is not supported by the bundled agent. Output: ${detail}`;
+    default:
+      return `Failed to install Pilotlight Agent${code ? ` (${code})` : ""}: ${detail || "no output from pm install"}`;
+  }
+}
+
 export interface OcrServiceManagerOptions {
   apkPath?: string;
   executor?: AdbExecutor;
@@ -104,7 +147,17 @@ export class OcrServiceManager {
   }
 
   async localSha256(): Promise<string> {
-    const st = await stat(this.apkPath);
+    let st: Awaited<ReturnType<typeof stat>>;
+    try {
+      st = await stat(this.apkPath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        throw new Error(
+          `On-device agent APK not found at ${this.apkPath}. Run \`npm run assets:fetch\` (source deployments), use the full Docker image (:latest), or mount a directory containing android-agent.apk to PILOT_ASSETS_DIR.`,
+        );
+      }
+      throw error;
+    }
     if (
       this.localHashCache &&
       this.localHashCache.mtimeMs === st.mtimeMs &&
@@ -117,7 +170,8 @@ export class OcrServiceManager {
     return digest;
   }
 
-  async deviceSha256(transportAddr: string): Promise<string> {
+  /** 返回设备上已安装 APK 的路径（未安装返回空串）。 */
+  private async deviceApkPath(transportAddr: string): Promise<string> {
     const pm = await this.executor.run(
       ["-s", transportAddr, "shell", "pm", "path", OCR_PACKAGE],
       8_000,
@@ -126,16 +180,39 @@ export class OcrServiceManager {
       .split(/\r?\n/)
       .map((line) => line.trim())
       .find((line) => line.startsWith("package:"));
-    if (!pkgLine) {
+    return pkgLine ? pkgLine.slice("package:".length) : "";
+  }
+
+  async deviceSha256(transportAddr: string): Promise<string> {
+    const remotePath = await this.deviceApkPath(transportAddr);
+    if (!remotePath) {
       return "";
     }
-    const remotePath = pkgLine.slice("package:".length);
-    const sum = await this.executor.run(
-      ["-s", transportAddr, "shell", "sha256sum", remotePath],
-      15_000,
-    );
-    const token = sum.stdout.trim().split(/\s+/)[0] ?? "";
-    return /^[0-9a-fA-F]{64}$/.test(token) ? token.toLowerCase() : "";
+    return await this.remoteSha256(transportAddr, remotePath);
+  }
+
+  /** 部分老 ROM 没有 `sha256sum`，依次回退到 `toybox sha256sum`。 */
+  private async remoteSha256(transportAddr: string, remotePath: string): Promise<string> {
+    for (const cmd of [["sha256sum"], ["toybox", "sha256sum"]]) {
+      const sum = await this.executor
+        .run(["-s", transportAddr, "shell", ...cmd, remotePath], 15_000)
+        .catch(() => undefined);
+      const token = sum?.stdout.trim().split(/\s+/)[0] ?? "";
+      if (/^[0-9a-fA-F]{64}$/.test(token)) {
+        return token.toLowerCase();
+      }
+    }
+    return "";
+  }
+
+  /** 哈希不可用时的兜底：仅比较文件大小，避免每次连接都停服务重装。 */
+  private async remoteSizeMatches(transportAddr: string, remotePath: string): Promise<boolean> {
+    const st = await stat(this.apkPath);
+    const res = await this.executor
+      .run(["-s", transportAddr, "shell", "wc", "-c", remotePath], 8_000)
+      .catch(() => undefined);
+    const size = Number(res?.stdout.trim().split(/\s+/)[0] ?? Number.NaN);
+    return Number.isFinite(size) && size === st.size;
   }
 
   async needsUpdate(deviceId: string, transportAddr: string): Promise<boolean> {
@@ -143,8 +220,15 @@ export class OcrServiceManager {
     if (this.verifiedHashes.get(deviceId) === local) {
       return false;
     }
-    const remote = await this.deviceSha256(transportAddr);
-    if (remote === local) {
+    const remotePath = await this.deviceApkPath(transportAddr);
+    if (!remotePath) {
+      return true;
+    }
+    const remote = await this.remoteSha256(transportAddr, remotePath);
+    if (
+      remote === local ||
+      (!remote && (await this.remoteSizeMatches(transportAddr, remotePath)))
+    ) {
       this.verifiedHashes.set(deviceId, local);
       return false;
     }
@@ -152,20 +236,46 @@ export class OcrServiceManager {
   }
 
   async install(deviceId: string, transportAddr: string): Promise<void> {
+    // 任何失败都必须让缓存失效，否则“假装已是最新”会让后续永远跳过安装。
+    this.verifiedHashes.delete(deviceId);
+    const local = await this.localSha256();
+
     const pushRes = await this.executor.run(
       ["-s", transportAddr, "push", this.apkPath, OCR_DEVICE_APK_PATH],
-      30_000,
+      60_000,
     );
     if (pushRes.exitCode !== 0) {
-      throw new Error(`Failed to push on-device OCR service: ${pushRes.combined}`);
+      throw new Error(`Failed to push on-device OCR service: ${pushRes.combined.slice(0, 400)}`);
     }
-    const installRes = await this.executor.run(
-      ["-s", transportAddr, "shell", "pm", "install", "-r", OCR_DEVICE_APK_PATH],
-      30_000,
-    );
-    if (installRes.combined.includes("FAILURE") || installRes.combined.includes("Error")) {
-      throw new Error(`Failed to install Pilotlight Agent: ${installRes.combined.slice(0, 400)}`);
+
+    const runInstall = async () =>
+      await this.executor.run(
+        ["-s", transportAddr, "shell", "pm", "install", "-r", OCR_DEVICE_APK_PATH],
+        60_000,
+      );
+    let installRes = await runInstall();
+    if (
+      !isInstallSuccess(installRes) &&
+      isReinstallableFailure(parseInstallFailureCode(installRes.combined))
+    ) {
+      // 签名不一致（例如开发者本地 debug 包）或版本降级：卸载旧包后重装。agent 不保存用户数据。
+      console.warn(
+        `[ocr] Existing agent cannot be updated in place (${parseInstallFailureCode(installRes.combined)}); uninstalling and reinstalling`,
+      );
+      await this.executor.run(
+        ["-s", transportAddr, "shell", "pm", "uninstall", OCR_PACKAGE],
+        20_000,
+      );
+      installRes = await runInstall();
     }
+    // 尽力清理临时 APK，失败无影响。
+    void this.executor
+      .run(["-s", transportAddr, "shell", "rm", "-f", OCR_DEVICE_APK_PATH], 8_000)
+      .catch(() => undefined);
+    if (!isInstallSuccess(installRes)) {
+      throw new Error(describeInstallFailure(installRes.combined));
+    }
+
     // 开机自启（BootReceiver / 辅助功能兜底）依赖 WRITE_SECURE_SETTINGS，
     // 普通 pm install 不会授予该权限，必须显式 pm grant，否则重启后无线调试
     // 不会被恢复，端口上报服务也不会拉起。
@@ -181,12 +291,13 @@ export class OcrServiceManager {
       ],
       10_000,
     );
-    if (grantRes.exitCode !== 0 || /failed|error/i.test(grantRes.combined)) {
+    if (grantRes.exitCode !== 0 || /failed|error|exception/i.test(grantRes.combined)) {
       console.warn(
-        `[ocr] Failed to grant WRITE_SECURE_SETTINGS (boot self-heal may be unavailable on this ROM): ${grantRes.combined.slice(0, 400)}`,
+        `[ocr] Failed to grant WRITE_SECURE_SETTINGS (boot self-heal may be unavailable on this ROM; on Xiaomi/HyperOS enable "USB debugging (Security settings)"): ${grantRes.combined.slice(0, 400)}`,
       );
     }
-    this.verifiedHashes.set(deviceId, await this.localSha256());
+    // 仅在安装确认成功后才记录“设备已是最新”。
+    this.verifiedHashes.set(deviceId, local);
   }
 
   async start(transportAddr: string): Promise<void> {
@@ -195,7 +306,12 @@ export class OcrServiceManager {
       15_000,
     );
     const lower = res.combined.toLowerCase();
-    if (lower.includes("error") || lower.includes("failed")) {
+    if (
+      res.exitCode !== 0 ||
+      lower.includes("error") ||
+      lower.includes("failed") ||
+      lower.includes("unable to find instrumentation")
+    ) {
       throw new Error(`Failed to start on-device OCR service: ${res.combined.slice(0, 400)}`);
     }
   }

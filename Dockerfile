@@ -66,6 +66,8 @@ ENV NODE_ENV=production \
     PILOT_HOST=0.0.0.0 \
     PILOT_PORT=8765 \
     PILOT_RUNTIME_DIR=/data/runtime \
+    # adb 会把 RSA 密钥生成在 $HOME/.android；放进持久卷，升级/重建容器后设备无需重新授权或配对
+    HOME=/data/runtime/home \
     PILOT_ASSETS_DIR=/app/assets \
     PILOT_WEB_DIST_DIR=/app/apps/web/dist \
     PILOT_REQUIRE_AUTH=true

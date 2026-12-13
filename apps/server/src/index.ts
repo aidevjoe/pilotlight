@@ -1,3 +1,4 @@
+import { mkdirSync } from "node:fs";
 import { type Server, createServer } from "node:http";
 import { networkInterfaces } from "node:os";
 import path from "node:path";
@@ -109,6 +110,26 @@ export function toHttpError(error: unknown): HttpErrorPayload {
   return { statusCode: 500, error: "INTERNAL_ERROR", message };
 }
 
+/**
+ * adb 的 RSA 密钥位于 `$HOME/.android`。当 HOME 指向运行时目录内（Docker 镜像默认如此）时，
+ * 预先创建该目录，确保密钥随持久卷保存，容器重建后设备授权仍然有效。
+ */
+function ensureAdbKeyHome(runtimeDir: string): void {
+  const home = process.env.HOME?.trim();
+  if (!home) {
+    return;
+  }
+  const rel = path.relative(path.resolve(runtimeDir), path.resolve(home));
+  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+    return;
+  }
+  try {
+    mkdirSync(home, { recursive: true });
+  } catch (error) {
+    console.warn(`[adb] Failed to create HOME directory ${home}: ${(error as Error).message}`);
+  }
+}
+
 export async function startControlPlane(
   options: ControlPlaneOptions = {},
 ): Promise<ControlPlaneInstance> {
@@ -122,6 +143,7 @@ export async function startControlPlane(
   const port = options.port ?? Number(process.env.PILOT_PORT ?? 8765);
   const mode = options.mode ?? resolveRuntimeMode(process.env.PILOT_MODE);
 
+  ensureAdbKeyHome(runtimeDir);
   const db = new SqliteDatabase(dbPath);
 
   const envDisabled = ["1", "true", "yes"].includes(
