@@ -356,3 +356,48 @@ export async function saveEditableScript(ctx: ControlPlaneContext, input: SaveEd
     installed,
   };
 }
+
+/**
+ * 统一的脚本版本回滚入口（供 REST `POST /api/scripts/:id/rollback` 与 MCP `pilot_rollback_script` 共用）。
+ */
+export async function rollbackScriptVersion(
+  ctx: ControlPlaneContext,
+  scriptId: string,
+  targetVersion?: string,
+) {
+  const existing = ctx.scriptRepo.getById(scriptId);
+  if (!existing) {
+    return null;
+  }
+  const rolled = await ctx.scriptInstaller.rollback(scriptId, targetVersion);
+  if (!rolled) {
+    throw new ValidationError(`Script ${scriptId} has no previous version to roll back to`);
+  }
+  ctx.scriptVersionRepo.setActive(scriptId, rolled.version);
+
+  const rolledManifest: StoredScriptManifest = {
+    scriptId: rolled.id,
+    name: rolled.name,
+    version: rolled.version,
+    entry: rolled.manifest.entry,
+    permissions: rolled.manifest.permissions,
+    timeoutMs: rolled.manifest.timeoutMs,
+    description: rolled.manifest.description,
+  };
+  const rolledSource = readEntrySource(rolled.installDir, rolled.manifest.entry);
+
+  const updated = ctx.scriptRepo.upsert({
+    scriptId,
+    name: rolled.name,
+    version: rolled.version,
+    runtime: "L2-subprocess",
+    sourceCode: rolledSource,
+    manifest: rolledManifest,
+    enabled: existing.enabled,
+  });
+
+  return {
+    item: buildScriptResponseItem(ctx, updated),
+    rolled,
+  };
+}

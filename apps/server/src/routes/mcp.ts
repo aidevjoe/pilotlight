@@ -9,11 +9,13 @@ import { parseUiHierarchy, ScreenReader } from "@pilot/device-gateway";
 import { getSdkDts, type ScriptPlatform } from "@pilot/script-sdk";
 import { cleanupScheduleReferences, cleanupScriptReferences } from "../cleanup-references.js";
 import type { ControlPlaneContext } from "../context.js";
+import { computeRunHealthReport } from "../execution/run-health.js";
 import { readJsonBody, sendJson } from "../http-utils.js";
 import {
   buildScriptResponseItem,
   collectExportFiles,
   isEditableScriptTextFile,
+  rollbackScriptVersion,
   saveEditableScript,
 } from "../scripts/script-service.js";
 import { readCurrentAppVersion } from "../update-checker.js";
@@ -450,6 +452,100 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
+    name: "pilot_upsert_env_var",
+    description:
+      "Create or safely update an environment variable entry (toggle enabled, edit remark/tags/status, or rotate value). Never returns plaintext values; overwriting an existing entry's value requires overwriteValue: true.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: {
+          type: "string",
+          description: "Existing env var ID to update (omit to create a new entry)",
+        },
+        name: {
+          type: "string",
+          description: "Environment variable name (required when creating)",
+        },
+        value: {
+          type: "string",
+          description:
+            "Secret or config value (required when creating; requires overwriteValue: true when updating an existing entry)",
+        },
+        overwriteValue: {
+          type: "boolean",
+          description:
+            "Explicit safety confirmation required to overwrite the value of an existing env var (default: false)",
+        },
+        remark: {
+          type: "string",
+          description: "Optional human-readable remark (e.g. account label)",
+        },
+        tags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional grouping tags (e.g. ['primary', 'vip'])",
+        },
+        enabled: { type: "boolean", description: "Whether this entry is enabled" },
+        status: {
+          type: "string",
+          enum: ["active", "expired", "invalid"],
+          description: "Optional status update",
+        },
+        statusMessage: { type: "string", description: "Optional status reason message" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_rollback_script",
+    description:
+      "Roll back an installed script to its previous version (or a specific installed version from pilot_get_script).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        scriptId: { type: "string", description: "Script ID to roll back" },
+        targetVersion: {
+          type: "string",
+          description: "Optional specific version to activate (defaults to previous version)",
+        },
+      },
+      required: ["scriptId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_get_run_health",
+    description:
+      "Get aggregated task health metrics, daily execution trends, top failing scripts, failed multi-account batches, and expired/invalid credentials over 7, 14, or 30 days.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        days: {
+          type: "number",
+          enum: [7, 14, 30],
+          description: "Lookback window in days (7, 14, or 30; default: 7)",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_retry_failed_batch",
+    description:
+      "Re-run only the failed, expired, or blocked accounts from a previous multi-account fan-out batch.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        batchId: {
+          type: "string",
+          description: "Multi-account batch ID (e.g. from pilot_get_run_health)",
+        },
+      },
+      required: ["batchId"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "pilot_list_runs",
     description:
       "List recent script/task runs with optional filters (status, scriptId, deviceId, targetKind, limit) to find failed or completed runIds.",
@@ -496,8 +592,23 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
   },
   {
     name: "pilot_list_interventions",
-    description: "List active runs currently paused waiting for human intervention (waitForHuman).",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    description:
+      "List active runs currently paused waiting for human intervention (waitForHuman), enriched with run metadata and recent decision log lines by default.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        includeContext: {
+          type: "boolean",
+          description: "Include associated run summary and recent log lines (default: true)",
+        },
+        recentLogLimit: {
+          type: "number",
+          description:
+            "Max recent log lines per intervention when includeContext is true (1..30, default: 10)",
+        },
+      },
+      additionalProperties: false,
+    },
   },
   {
     name: "pilot_resolve_intervention",
@@ -1065,6 +1176,11 @@ export async function executeMcpTool(
           retryLimit: 0,
           retryDelaySeconds: 30,
         };
+        if (steps.length > 0) {
+          ctx.runManager.assertStepsAccountEnvConsistent(
+            steps.map((activityId) => ({ activityId })),
+          );
+        }
         const saved = ctx.scheduleRepo.upsertSchedule(def);
         return okText({ ok: true, item: saved });
       }
@@ -1087,6 +1203,108 @@ export async function executeMcpTool(
           statusMessage: v.statusMessage,
         }));
         return okText({ items });
+      }
+
+      case "pilot_upsert_env_var": {
+        const id = typeof args.id === "string" && args.id.trim() ? args.id.trim() : undefined;
+        const name =
+          typeof args.name === "string" && args.name.trim() ? args.name.trim() : undefined;
+        const value = typeof args.value === "string" ? args.value : undefined;
+        const overwriteValue = args.overwriteValue === true;
+        const remark = typeof args.remark === "string" ? args.remark : undefined;
+        const tags = Array.isArray(args.tags)
+          ? args.tags
+              .filter((v): v is string => typeof v === "string")
+              .map((v) => v.trim())
+              .filter(Boolean)
+          : undefined;
+        const enabled = typeof args.enabled === "boolean" ? args.enabled : undefined;
+        const status =
+          args.status === "active" || args.status === "expired" || args.status === "invalid"
+            ? args.status
+            : undefined;
+        const statusMessage =
+          typeof args.statusMessage === "string" ? args.statusMessage : undefined;
+
+        const redactEnv = (v: ReturnType<typeof ctx.envRepo.create>) => ({
+          id: v.id,
+          name: v.name,
+          remark: v.remark,
+          tags: v.tags,
+          enabled: v.enabled,
+          status: v.status,
+          statusMessage: v.statusMessage,
+        });
+
+        if (id) {
+          const existing = ctx.envRepo.getById(id);
+          if (!existing) {
+            throw new Error(`Env var not found: ${id}`);
+          }
+          if (value !== undefined && !overwriteValue) {
+            throw new Error(
+              "Refusing to overwrite an existing env var value without overwriteValue: true",
+            );
+          }
+          const updated = ctx.envRepo.update(id, {
+            ...(name !== undefined ? { name } : {}),
+            ...(value !== undefined ? { value } : {}),
+            ...(remark !== undefined ? { remark } : {}),
+            ...(tags !== undefined ? { tags } : {}),
+            ...(enabled !== undefined ? { enabled } : {}),
+          });
+          if (!updated) {
+            throw new Error(`Env var not found: ${id}`);
+          }
+          const finalRec = status
+            ? (ctx.envRepo.markStatus(id, status, statusMessage) ?? updated)
+            : updated;
+          return okText({ ok: true, created: false, item: redactEnv(finalRec) });
+        }
+
+        if (!name || value === undefined) {
+          throw new Error("Both name and value are required when creating a new env var");
+        }
+        const created = ctx.envRepo.create({
+          name,
+          value,
+          ...(remark !== undefined ? { remark } : {}),
+          ...(tags !== undefined ? { tags } : {}),
+          ...(enabled !== undefined ? { enabled } : {}),
+        });
+        const finalRec = status
+          ? (ctx.envRepo.markStatus(created.id, status, statusMessage) ?? created)
+          : created;
+        return okText({ ok: true, created: true, item: redactEnv(finalRec) });
+      }
+
+      case "pilot_rollback_script": {
+        const scriptId = requireString(args, "scriptId");
+        const targetVersion =
+          typeof args.targetVersion === "string" && args.targetVersion.trim()
+            ? args.targetVersion.trim()
+            : undefined;
+        const result = await rollbackScriptVersion(ctx, scriptId, targetVersion);
+        if (!result) {
+          throw new Error(`Script not found: ${scriptId}`);
+        }
+        return okText({
+          ok: true,
+          scriptId,
+          activeVersion: result.rolled.version,
+          item: result.item,
+        });
+      }
+
+      case "pilot_get_run_health": {
+        const rawDays = typeof args.days === "number" && Number.isFinite(args.days) ? args.days : 7;
+        return okText(computeRunHealthReport(ctx, rawDays));
+      }
+
+      case "pilot_retry_failed_batch": {
+        const batchId = requireString(args, "batchId");
+        const result = await ctx.runManager.retryFailedFanOutBatch(batchId);
+        return okText({ ok: true, ...result });
       }
 
       case "pilot_list_runs": {
@@ -1127,7 +1345,43 @@ export async function executeMcpTool(
       }
 
       case "pilot_list_interventions": {
-        return okText({ items: ctx.runManager.listActiveInterventions() });
+        const includeContext = args.includeContext !== false;
+        const recentLogLimit =
+          typeof args.recentLogLimit === "number" && Number.isFinite(args.recentLogLimit)
+            ? Math.max(1, Math.min(30, Math.floor(args.recentLogLimit)))
+            : 10;
+        const active = ctx.runManager.listActiveInterventions();
+        if (!includeContext) {
+          return okText({ items: active });
+        }
+        const items = active.map((iv) => {
+          const run = ctx.runRepo.getRun(iv.runId);
+          const events = ctx.runRepo
+            .queryEvents({ runId: iv.runId, limit: 200 })
+            .slice(-recentLogLimit)
+            .map((e) => ({
+              ts: e.ts,
+              level: e.level,
+              phase: e.phase,
+              line: e.line,
+            }));
+          return {
+            ...iv,
+            run: run
+              ? {
+                  label: run.label,
+                  scriptId: run.scriptId,
+                  entryId: run.entryId,
+                  targetKind: run.targetKind,
+                  targetId: run.targetId,
+                  status: run.status,
+                  startedAt: run.startedAt,
+                }
+              : undefined,
+            recentEvents: events,
+          };
+        });
+        return okText({ items });
       }
 
       case "pilot_resolve_intervention": {

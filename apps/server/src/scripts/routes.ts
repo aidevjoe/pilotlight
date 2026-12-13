@@ -12,7 +12,6 @@ import {
   DEFAULT_HEADLESS_POOL_ID,
   isHeadlessTargetId,
   type ScriptRecord,
-  type StoredScriptManifest,
   type TargetKind,
   ValidationError,
 } from "@pilot/contracts";
@@ -53,6 +52,7 @@ import {
   normalizeEditorFilePath,
   pruneOldScriptVersions,
   readEntrySource,
+  rollbackScriptVersion,
   saveEditableScript,
   syncInstalledVersionToRepos,
 } from "./script-service.js";
@@ -356,43 +356,17 @@ const scriptRouter = new Router()
   })
   .post("/api/scripts/:id/rollback", async ({ req, res, ctx, params }) => {
     const scriptId = params.id ?? "";
-    const existing = ctx.scriptRepo.getById(scriptId);
-    if (!existing) {
-      sendJson(res, 404, { error: "SCRIPT_NOT_FOUND", scriptId });
-      return;
-    }
     const body = await readJsonBody<{ targetVersion?: string }>(req).catch(() => ({
       targetVersion: undefined,
     }));
-    const rolled = await ctx.scriptInstaller.rollback(scriptId, body.targetVersion);
-    if (!rolled) {
-      throw new ValidationError(`Script ${scriptId} has no previous version to roll back to`);
+    const result = await rollbackScriptVersion(ctx, scriptId, body.targetVersion);
+    if (!result) {
+      sendJson(res, 404, { error: "SCRIPT_NOT_FOUND", scriptId });
+      return;
     }
-    ctx.scriptVersionRepo.setActive(scriptId, rolled.version);
-
-    const rolledManifest: StoredScriptManifest = {
-      scriptId: rolled.id,
-      name: rolled.name,
-      version: rolled.version,
-      entry: rolled.manifest.entry,
-      permissions: rolled.manifest.permissions,
-      timeoutMs: rolled.manifest.timeoutMs,
-      description: rolled.manifest.description,
-    };
-    const rolledSource = readEntrySource(rolled.installDir, rolled.manifest.entry);
-
-    const updated = ctx.scriptRepo.upsert({
-      scriptId,
-      name: rolled.name,
-      version: rolled.version,
-      runtime: "L2-subprocess",
-      sourceCode: rolledSource,
-      manifest: rolledManifest,
-      enabled: existing.enabled,
-    });
     sendJson(res, 200, {
-      item: buildScriptResponseItem(ctx, updated),
-      activeVersion: rolled.version,
+      item: result.item,
+      activeVersion: result.rolled.version,
     });
   })
   .post("/api/scripts/:id/run", async ({ req, res, ctx, params }) => {

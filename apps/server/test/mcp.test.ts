@@ -53,12 +53,16 @@ describe("server Streamable HTTP MCP", () => {
     expect(names).toContain("pilot_save_schedule");
     expect(names).toContain("pilot_delete_schedule");
     expect(names).toContain("pilot_list_env_vars");
+    expect(names).toContain("pilot_upsert_env_var");
+    expect(names).toContain("pilot_rollback_script");
+    expect(names).toContain("pilot_get_run_health");
+    expect(names).toContain("pilot_retry_failed_batch");
     expect(names).toContain("pilot_list_runs");
     expect(names).toContain("pilot_get_sdk_docs");
     expect(names).toContain("pilot_get_foreground");
     expect(names).toContain("pilot_list_interventions");
     expect(names).toContain("pilot_resolve_intervention");
-    expect(SERVER_MCP_TOOLS).toHaveLength(26);
+    expect(SERVER_MCP_TOOLS).toHaveLength(30);
 
     const resources = await handleMcpJsonRpc(ctx, {
       jsonrpc: "2.0",
@@ -88,7 +92,7 @@ describe("server Streamable HTTP MCP", () => {
     });
     const headlessTools =
       (headlessList?.result as { tools: Array<{ name: string }> } | undefined)?.tools ?? [];
-    expect(headlessTools).toHaveLength(18);
+    expect(headlessTools).toHaveLength(22);
     expect(headlessTools.some((t) => t.name === "pilot_screenshot_device")).toBe(false);
     expect(headlessTools.some((t) => t.name === "pilot_eval_snippet")).toBe(true);
 
@@ -335,6 +339,119 @@ export default defineHeadlessScript({ async run() { return { status: "done" }; }
     const asset = files.find((f) => f.name === "assets/btn.png");
     expect(asset).toBeDefined();
     expect(Buffer.from(asset?.content ?? []).equals(pngBytes)).toBe(true);
+
+    // Roll back to v1.0.0 via MCP pilot_rollback_script
+    const rollbackRes = await handleMcpJsonRpc(ctx, {
+      jsonrpc: "2.0",
+      id: 41,
+      method: "tools/call",
+      params: {
+        name: "pilot_rollback_script",
+        arguments: { scriptId: "custom.with_asset" },
+      },
+    });
+    expect((rollbackRes?.result as { isError?: boolean } | undefined)?.isError).toBeUndefined();
+    const rollbackPayload = JSON.parse(
+      (rollbackRes?.result as { content?: Array<{ text: string }> } | undefined)?.content?.[0]
+        ?.text ?? "{}",
+    ) as { ok: boolean; activeVersion: string };
+    expect(rollbackPayload.ok).toBe(true);
+    expect(rollbackPayload.activeVersion).toBe("1.0.0");
+    expect(ctx.scriptVersionRepo.getActive("custom.with_asset")?.version).toBe("1.0.0");
+  });
+
+  it("supports controlled env var upsert with overwrite guard and run health summary", async () => {
+    const ctx = makeCtx();
+
+    // Create env var via pilot_upsert_env_var (response never contains plaintext value)
+    const createRes = await handleMcpJsonRpc(ctx, {
+      jsonrpc: "2.0",
+      id: 50,
+      method: "tools/call",
+      params: {
+        name: "pilot_upsert_env_var",
+        arguments: {
+          name: "TEST_API_KEY",
+          value: "super-secret-v1",
+          remark: "Staging",
+          tags: ["staging"],
+        },
+      },
+    });
+    const createText =
+      (createRes?.result as { content?: Array<{ text: string }> } | undefined)?.content?.[0]
+        ?.text ?? "{}";
+    expect(createText).not.toContain("super-secret-v1");
+    const created = JSON.parse(createText) as {
+      ok: boolean;
+      created: boolean;
+      item: { id: string; name: string; remark?: string; enabled: boolean };
+    };
+    expect(created.ok).toBe(true);
+    expect(created.created).toBe(true);
+    expect(created.item.name).toBe("TEST_API_KEY");
+
+    // Refuses to overwrite existing value without overwriteValue: true
+    const blockedOverwrite = await handleMcpJsonRpc(ctx, {
+      jsonrpc: "2.0",
+      id: 51,
+      method: "tools/call",
+      params: {
+        name: "pilot_upsert_env_var",
+        arguments: {
+          id: created.item.id,
+          value: "super-secret-v2",
+        },
+      },
+    });
+    expect((blockedOverwrite?.result as { isError?: boolean } | undefined)?.isError).toBe(true);
+
+    // Allows rotating value when overwriteValue: true and marking expired status
+    const rotateRes = await handleMcpJsonRpc(ctx, {
+      jsonrpc: "2.0",
+      id: 52,
+      method: "tools/call",
+      params: {
+        name: "pilot_upsert_env_var",
+        arguments: {
+          id: created.item.id,
+          value: "super-secret-v2",
+          overwriteValue: true,
+          status: "expired",
+          statusMessage: "401 Unauthorized",
+        },
+      },
+    });
+    const rotateText =
+      (rotateRes?.result as { content?: Array<{ text: string }> } | undefined)?.content?.[0]
+        ?.text ?? "{}";
+    expect(rotateText).not.toContain("super-secret-v2");
+    expect(ctx.envRepo.getById(created.item.id)?.value).toBe("super-secret-v2");
+    expect(ctx.envRepo.getById(created.item.id)?.status).toBe("expired");
+
+    // pilot_get_run_health returns 7-day trend and abnormal env vars
+    const healthRes = await handleMcpJsonRpc(ctx, {
+      jsonrpc: "2.0",
+      id: 53,
+      method: "tools/call",
+      params: {
+        name: "pilot_get_run_health",
+        arguments: { days: 7 },
+      },
+    });
+    const healthPayload = JSON.parse(
+      (healthRes?.result as { content?: Array<{ text: string }> } | undefined)?.content?.[0]
+        ?.text ?? "{}",
+    ) as {
+      days: number;
+      dailyTrend: unknown[];
+      abnormalEnvs: Array<{ name: string; status: string }>;
+    };
+    expect(healthPayload.days).toBe(7);
+    expect(healthPayload.dailyTrend).toHaveLength(7);
+    expect(
+      healthPayload.abnormalEnvs.some((e) => e.name === "TEST_API_KEY" && e.status === "expired"),
+    ).toBe(true);
   });
 
   it("returns structured errors for unknown tools and unknown JSON-RPC methods", async () => {
