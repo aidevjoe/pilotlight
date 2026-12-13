@@ -221,7 +221,8 @@ export const devicesEnUS: Record<keyof typeof devicesZhCN, string> = {
   "devices.player.standbyTitle": "Screen Standby",
   "devices.player.standbyDetail": "Stream is on standby and will resume automatically when active.",
   "devices.player.disconnectedTitle": "Screen Disconnected",
-  "devices.player.disconnectedHint": "Connection interrupted. Wait for auto-reconnect or retry now.",
+  "devices.player.disconnectedHint":
+    "Connection interrupted. Wait for auto-reconnect or retry now.",
 
   // DeviceScreenConsole
   "devices.console.iosCastOff": "iOS Casting Disabled",

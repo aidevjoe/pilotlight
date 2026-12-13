@@ -121,39 +121,63 @@ export interface DeviceScreenConsoleProps {
 function parseStreamStatus(
   raw: string,
   t: TranslateFn,
-): { label: string; errorDetail: string | null } {
+): {
+  label: string;
+  detail: string;
+  errorDetail: string | null;
+  disconnected: boolean;
+} {
   const clean = raw.trim();
-  if (!clean) return { label: t("devices.stream.notConnected"), errorDetail: null };
+  if (!clean) {
+    const fallback = t("devices.stream.notConnected");
+    return { label: fallback, detail: fallback, errorDetail: null, disconnected: false };
+  }
   const lower = clean.toLowerCase();
   if (lower.startsWith("connected")) {
-    return { label: t("monitor.statusConnected"), errorDetail: null };
+    const label = t("monitor.statusConnected");
+    const detail = clean.replace(/^connected\s*[:：]?\s*/i, "").trim() || label;
+    return { label, detail, errorDetail: null, disconnected: false };
   }
   if (lower.startsWith("connecting")) {
-    return { label: t("devices.stream.connecting"), errorDetail: null };
+    const label = t("devices.stream.connecting");
+    const detail = clean.replace(/^connecting\s*[:：]?\s*/i, "").trim() || label;
+    return { label, detail, errorDetail: null, disconnected: false };
   }
   if (lower.startsWith("disconnected")) {
-    return { label: t("devices.stream.disconnected"), errorDetail: null };
+    const label = t("devices.stream.disconnected");
+    const detail = clean.replace(/^disconnected\s*[:：]?\s*/i, "").trim() || label;
+    return { label, detail, errorDetail: null, disconnected: true };
   }
   if (lower.startsWith("unsupported")) {
+    const detail = clean.replace(/^unsupported\s*[:：]?\s*/i, "").trim() || null;
+    const label = t("devices.stream.unsupported");
     return {
-      label: t("devices.stream.unsupported"),
-      errorDetail: clean.replace(/^unsupported\s*[:：]?\s*/i, "").trim() || null,
+      label,
+      detail: detail || label,
+      errorDetail: detail,
+      disconnected: false,
     };
   }
   if (lower.startsWith("error")) {
+    const detail =
+      clean.replace(/^error\s*[:：]?\s*/i, "").trim() || t("devices.stream.errorFallback");
     return {
       label: t("devices.stream.error"),
-      errorDetail:
-        clean.replace(/^error\s*[:：]?\s*/i, "").trim() || t("devices.stream.errorFallback"),
+      detail,
+      errorDetail: detail,
+      disconnected: false,
     };
   }
   if (clean.startsWith("异常:") || clean.startsWith("异常：")) {
+    const detail = clean.replace(/^异常[:：]\s*/, "").trim() || t("devices.stream.errorFallback");
     return {
       label: t("devices.stream.error"),
-      errorDetail: clean.replace(/^异常[:：]\s*/, "").trim() || t("devices.stream.errorFallback"),
+      detail,
+      errorDetail: detail,
+      disconnected: false,
     };
   }
-  return { label: clean, errorDetail: null };
+  return { label: clean, detail: clean, errorDetail: null, disconnected: false };
 }
 
 function formatCountdown(ms: number): string {
@@ -252,6 +276,9 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
     const [iosPower, setIosPower] = useState<IosSwiptStatePayload | null>(null);
     const [powerPending, setPowerPending] = useState(false);
     const [streamError, setStreamError] = useState<string | null>(null);
+    const [streamStatusDetail, setStreamStatusDetail] = useState("");
+    const [streamDisconnected, setStreamDisconnected] = useState(false);
+    const [hasFrame, setHasFrame] = useState(false);
     const [reconnectNonce, setReconnectNonce] = useState(0);
     const [toolsOpen, setToolsOpen] = useState(false);
     const [toolsInitialMode, setToolsInitialMode] = useState<ScreenToolsMode>("elements");
@@ -348,6 +375,9 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       setFps(0);
       setPaused(false);
       setStreamError(null);
+      setStreamStatusDetail("");
+      setStreamDisconnected(false);
+      setHasFrame(false);
       setXrayData(null);
       setProbeOpen(false);
       setLogcatOpen(false);
@@ -369,6 +399,9 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
 
     useEffect(() => {
       onPausedChangeRef.current?.(paused);
+      if (paused) {
+        setHasFrame(false);
+      }
     }, [paused]);
 
     useEffect(() => {
@@ -739,6 +772,8 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       (rawStatus: string) => {
         const parsed = parseStreamStatus(rawStatus, t);
         setStreamError(parsed.errorDetail);
+        setStreamStatusDetail(parsed.detail);
+        setStreamDisconnected(parsed.disconnected);
         onStatusChangeRef.current?.(parsed.label);
       },
       [t],
@@ -746,6 +781,9 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
 
     const handleReconnect = useCallback(() => {
       setStreamError(null);
+      setStreamStatusDetail("");
+      setStreamDisconnected(false);
+      setHasFrame(false);
       setPaused(false);
       setReconnectNonce((n) => n + 1);
     }, []);
@@ -1223,6 +1261,11 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
               stageClassName={stageClassName}
               maxHeight={fullscreen ? undefined : maxHeight}
               inspectOverlay={xrayData}
+              streamStatusLabel={streamStatusDetail}
+              streamError={streamError}
+              streamDisconnected={streamDisconnected}
+              onRetry={handleReconnect}
+              onFrameReadyChange={setHasFrame}
               onInspectPick={handleXrayPick}
               onUserGesture={handleUserGesture}
               onStatusChange={handleStreamStatus}
@@ -1532,7 +1575,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
           </div>
         )}
 
-        {!paused && streamError && (
+        {!paused && streamError && hasFrame && (
           <div
             role="alert"
             style={{

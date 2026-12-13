@@ -20,6 +20,7 @@ export interface ScrcpyPlayerCallbacks {
     detail?: string,
   ) => void;
   onSize: (width: number, height: number) => void;
+  onFrame?: () => void;
   onClipboard: (text: string) => void;
   onClipboardAck?: () => void;
   onScreenState?: (state: ScrcpyScreenSummary) => void;
@@ -143,6 +144,7 @@ type WorkerOutMessage =
       detailValue?: number;
     }
   | { type: "size"; width: number; height: number }
+  | { type: "frame" }
   | { type: "fps"; fps: number }
   | { type: "clipboard"; text: string }
   | { type: "clipboard_ack" }
@@ -224,6 +226,7 @@ export class ScrcpyWebCodecsPlayer {
   private height = 2400;
   private timestampUs = 0;
   private framesInSec = 0;
+  private hasRenderedFrame = false;
   private lastFrameAt = 0;
   private lastQueueResetAt = 0;
   private fpsTimer?: number;
@@ -273,6 +276,11 @@ export class ScrcpyWebCodecsPlayer {
           this.width = msg.width;
           this.height = msg.height;
           this.callbacks.onSize(msg.width, msg.height);
+        } else if (msg.type === "frame") {
+          if (!this.hasRenderedFrame) {
+            this.hasRenderedFrame = true;
+            this.callbacks.onFrame?.();
+          }
         } else if (msg.type === "fps") {
           this.callbacks.onFps(msg.fps);
         } else if (msg.type === "clipboard") {
@@ -992,6 +1000,10 @@ export class ScrcpyWebCodecsPlayer {
           this.callbacks.onSize(latest.displayWidth, latest.displayHeight);
         }
         this.ctx?.drawImage(latest, 0, 0);
+        if (!this.hasRenderedFrame) {
+          this.hasRenderedFrame = true;
+          this.callbacks.onFrame?.();
+        }
       } finally {
         latest.close();
       }

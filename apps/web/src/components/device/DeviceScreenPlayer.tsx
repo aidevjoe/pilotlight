@@ -1,5 +1,14 @@
 import type { DeviceActionEvent, DevicePlatform } from "@pilot/contracts";
-import { Camera, Moon, Sun } from "lucide-react";
+import {
+  AlertTriangle,
+  Camera,
+  Loader2,
+  Moon,
+  RefreshCw,
+  Smartphone,
+  Sun,
+  WifiOff,
+} from "lucide-react";
 import {
   type CSSProperties,
   forwardRef,
@@ -139,6 +148,11 @@ export interface DeviceScreenPlayerProps {
   maxHeight?: number | string;
   compactToolbar?: boolean;
   inspectOverlay?: DeviceInspectPayload | null;
+  streamStatusLabel?: string;
+  streamError?: string | null;
+  streamDisconnected?: boolean;
+  onRetry?: () => void;
+  onFrameReadyChange?: (ready: boolean) => void;
   onInspectPick?: (info: { label: string; snippet: string }) => void;
   onUserGesture?: (gesture: RecordedUserGesture) => void;
   onStatusChange?: (status: string) => void;
@@ -167,6 +181,11 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
       maxHeight,
       compactToolbar = false,
       inspectOverlay = null,
+      streamStatusLabel,
+      streamError = null,
+      streamDisconnected = false,
+      onRetry,
+      onFrameReadyChange,
       onInspectPick,
       onUserGesture,
       onStatusChange,
@@ -200,6 +219,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
     const [scriptGestures, setScriptGestures] = useState<ScriptGestureItem[]>([]);
     const [scriptPill, setScriptPill] = useState<{ id: number; text: string } | null>(null);
     const [activePlayer, setActivePlayer] = useState<ScrcpyWebCodecsPlayer | null>(null);
+    const [hasFrame, setHasFrame] = useState(false);
     const [hoveredXray, setHoveredXray] = useState<{
       key: string;
       label: string;
@@ -315,7 +335,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
 
     // 同步 SVG 叠加层位置与实际视频内容区域（自动扣除 object-fit: contain 黑边）
     useEffect(() => {
-      if (!active || !deviceId) {
+      if (!active || !deviceId || !hasFrame) {
         setOverlayBox(null);
         return;
       }
@@ -349,13 +369,14 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
       ro.observe(stage);
       ro.observe(target);
       return () => ro.disconnect();
-    }, [active, deviceId, platform, screenSize.width, screenSize.height]);
+    }, [active, deviceId, platform, hasFrame, screenSize.width, screenSize.height]);
 
     // 将可变回调与选项保存在 ref 中，避免切换「操控中/防误触」或父组件重渲染时断开重连视频流
     const latestRef = useRef({
       t,
       interactive,
       clipboardSync,
+      onFrameReadyChange,
       onUserGesture,
       onStatusChange,
       onFpsChange,
@@ -369,6 +390,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
       t,
       interactive,
       clipboardSync,
+      onFrameReadyChange,
       onUserGesture,
       onStatusChange,
       onFpsChange,
@@ -378,6 +400,11 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
       updateSize,
       updateSummary,
     };
+
+    const setFrameReady = useCallback((ready: boolean) => {
+      setHasFrame(ready);
+      latestRef.current.onFrameReadyChange?.(ready);
+    }, []);
 
     // 监听脚本操作事件（经由 SSE -> window CustomEvent 派发，不触发全局 Store 重渲染）
     useEffect(() => {
@@ -436,6 +463,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
     }, [active, deviceId, showScriptOverlay, refreshOverlayBox]);
 
     useEffect(() => {
+      setFrameReady(false);
       if (!active || !deviceId) {
         scrcpyRef.current?.stop();
         scrcpyRef.current = null;
@@ -448,11 +476,12 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
 
       if (platform === "ios") {
         setActivePlayer(null);
-        latestRef.current.onStatusChange?.(
+        const iosNormalStatus =
           iosStreamMode === "realtime"
             ? latestRef.current.t("devices.player.iosRealtime")
-            : latestRef.current.t("devices.player.iosPoll"),
-        );
+            : latestRef.current.t("devices.player.iosPoll");
+        let hadStreamError = false;
+        latestRef.current.onStatusChange?.(iosNormalStatus);
         const img = imgRef.current;
         if (!img) {
           return;
@@ -462,15 +491,22 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
           streamMode: iosStreamMode,
           intervalMs: iosPollIntervalMs,
           onFrame: (w, h) => {
+            setFrameReady(true);
             latestRef.current.updateSize(w, h);
             if (!latestRef.current.interactive) {
+              hadStreamError = false;
               latestRef.current.onStatusChange?.(`${w}×${h}`);
+            } else if (hadStreamError) {
+              hadStreamError = false;
+              latestRef.current.onStatusChange?.(iosNormalStatus);
             }
           },
-          onError: (msg) =>
+          onError: (msg) => {
+            hadStreamError = true;
             latestRef.current.onStatusChange?.(
               latestRef.current.t("devices.player.errorPrefix", { msg }),
-            ),
+            );
+          },
         });
         swiptRef.current = handle;
         return () => {
@@ -502,17 +538,28 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
       if (!HAS_WEBCODECS) {
         setActivePlayer(null);
         // WebCodecs 仅在安全上下文（https / localhost）可用；经 http://局域网IP 访问时降级为截图轮询
-        latestRef.current.onStatusChange?.(latestRef.current.t("devices.player.noWebCodecs"));
+        const pollNormalStatus = latestRef.current.t("devices.player.noWebCodecs");
+        let hadStreamError = false;
+        latestRef.current.onStatusChange?.(pollNormalStatus);
         const img = imgRef.current;
         if (!img) return;
         const handle = startSwiptViewer(deviceId, img, {
           mode: "screenshot",
           intervalMs: iosPollIntervalMs,
-          onFrame: (w, h) => latestRef.current.updateSize(w, h),
-          onError: (msg) =>
+          onFrame: (w, h) => {
+            setFrameReady(true);
+            latestRef.current.updateSize(w, h);
+            if (hadStreamError) {
+              hadStreamError = false;
+              latestRef.current.onStatusChange?.(pollNormalStatus);
+            }
+          },
+          onError: (msg) => {
+            hadStreamError = true;
             latestRef.current.onStatusChange?.(
               latestRef.current.t("devices.player.errorPrefix", { msg }),
-            ),
+            );
+          },
         });
         swiptRef.current = handle;
         fetchInitialScreenState();
@@ -532,6 +579,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
         onStatus: (st, detail) =>
           latestRef.current.onStatusChange?.(detail ? `${st}: ${detail}` : st),
         onSize: (w, h) => latestRef.current.updateSize(w, h),
+        onFrame: () => setFrameReady(true),
         onClipboard: (text) => {
           if (!latestRef.current.clipboardSync || !text) return;
           latestRef.current.onClipboardReceive?.(text);
@@ -573,11 +621,18 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
           void api.releaseScrcpy(deviceId).catch(() => {});
         }
       };
-    }, [active, deviceId, platform, holdScrcpy, iosStreamMode, iosPollIntervalMs]);
+    }, [active, deviceId, platform, holdScrcpy, iosStreamMode, iosPollIntervalMs, setFrameReady]);
 
     // 独立绑定画布交互事件：切换「操控中 / 防误触」时无需断开重建视频流与 Worker
     useEffect(() => {
-      if (!active || platform !== "android" || !HAS_WEBCODECS || !interactive || !activePlayer) {
+      if (
+        !active ||
+        !hasFrame ||
+        platform !== "android" ||
+        !HAS_WEBCODECS ||
+        !interactive ||
+        !activePlayer
+      ) {
         return;
       }
       const canvas = canvasRef.current;
@@ -585,7 +640,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
         return;
       }
       return activePlayer.bindCanvasEvents(canvas);
-    }, [active, platform, interactive, activePlayer]);
+    }, [active, hasFrame, platform, interactive, activePlayer]);
 
     useEffect(() => {
       if (!active || platform !== "android" || !HAS_WEBCODECS || !clipboardSync) {
@@ -728,6 +783,37 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
 
     const isScreenOff = screenSummary?.screenOn === false;
     const isAndroid = platform === "android";
+    const placeholderState = !active
+      ? {
+          tone: "muted" as const,
+          role: "status" as const,
+          title: t("devices.player.standbyTitle"),
+          detail: t("devices.player.standbyDetail"),
+          showRetry: false,
+        }
+      : streamError
+        ? {
+            tone: "danger" as const,
+            role: "alert" as const,
+            title: t("devices.console.streamErrorTitle"),
+            detail: streamError,
+            showRetry: Boolean(onRetry),
+          }
+        : streamDisconnected
+          ? {
+              tone: "warning" as const,
+              role: "status" as const,
+              title: t("devices.player.disconnectedTitle"),
+              detail: streamStatusLabel || t("devices.player.disconnectedHint"),
+              showRetry: Boolean(onRetry),
+            }
+          : {
+              tone: "loading" as const,
+              role: "status" as const,
+              title: t("devices.player.connectingTitle"),
+              detail: streamStatusLabel || t("devices.player.connectingHint"),
+              showRetry: false,
+            };
 
     return (
       <>
@@ -741,10 +827,12 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
               ref={imgRef}
               alt={t("devices.player.screenAlt")}
               className="pl-screen-img"
+              data-ready={hasFrame ? "true" : "false"}
+              aria-hidden={!hasFrame || undefined}
               draggable={false}
               onContextMenu={(e) => e.preventDefault()}
               onPointerDown={(e) => {
-                if (!interactive) return;
+                if (!interactive || !hasFrame) return;
                 e.preventDefault();
                 try {
                   e.currentTarget.setPointerCapture(e.pointerId);
@@ -756,7 +844,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
                 pointerDownRef.current = { x: e.clientX, y: e.clientY, ts: Date.now() };
               }}
               onPointerUp={(e) => {
-                if (!interactive) return;
+                if (!interactive || !hasFrame) return;
                 const start = pointerDownRef.current;
                 const img = imgRef.current;
                 if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
@@ -810,11 +898,42 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
               key={deviceId}
               ref={canvasRef}
               className="pl-screen-canvas"
+              data-ready={hasFrame ? "true" : "false"}
+              aria-hidden={!hasFrame || undefined}
               width={360}
               height={760}
-              tabIndex={interactive ? 0 : -1}
+              tabIndex={interactive && hasFrame ? 0 : -1}
               aria-label={t("devices.player.screenAlt")}
             />
+          )}
+          {!hasFrame && (
+            <div
+              className="pl-screen-placeholder"
+              data-tone={placeholderState.tone}
+              role={placeholderState.role}
+              aria-live={placeholderState.role === "status" ? "polite" : undefined}
+            >
+              <div className="pl-screen-placeholder-icon" aria-hidden="true">
+                {placeholderState.tone === "danger" ? (
+                  <AlertTriangle size={22} />
+                ) : placeholderState.tone === "warning" ? (
+                  <WifiOff size={22} />
+                ) : placeholderState.tone === "muted" ? (
+                  <Smartphone size={22} />
+                ) : (
+                  <Loader2 size={22} className="pl-spin" />
+                )}
+              </div>
+              <div className="pl-screen-placeholder-title">{placeholderState.title}</div>
+              <div className="pl-screen-placeholder-detail">{placeholderState.detail}</div>
+              {placeholderState.showRetry && onRetry && (
+                <div className="pl-screen-placeholder-actions">
+                  <Button size="sm" onClick={onRetry}>
+                    <RefreshCw size={12} /> {t("devices.console.retry")}
+                  </Button>
+                </div>
+              )}
+            </div>
           )}
           {ripples.map((r) => (
             <span
