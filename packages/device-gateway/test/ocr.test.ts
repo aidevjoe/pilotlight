@@ -364,4 +364,63 @@ describe("@pilot/device-gateway OCR", () => {
       process.off("uncaughtException", onUncaught);
     }
   });
+
+  it("does not resend on inference timeout and uses hot/cold timeouts", async () => {
+    let requests = 0;
+    const tcpServer = net.createServer((socket) => {
+      socket.on("data", () => {
+        requests += 1; // never reply
+      });
+    });
+    await new Promise<void>((resolve) => tcpServer.listen(0, "127.0.0.1", resolve));
+    const port = (tcpServer.address() as net.AddressInfo).port;
+    closables.push(() => new Promise<void>((resolve) => tcpServer.close(() => resolve())));
+
+    const client = new TcpOcrClient({
+      host: "127.0.0.1",
+      port,
+      coldTimeoutMs: 400,
+      hotTimeoutMs: 200,
+      keepWarm: false,
+    });
+    closables.push(async () => client.close());
+
+    const started = Date.now();
+    await expect(client.recognize(Uint8Array.from([1, 2, 3]))).rejects.toThrow(/cold.*not retried/);
+    expect(requests).toBe(1);
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+
+  it("sends keep-warm heartbeats while active and stops after the active window", async () => {
+    let requests = 0;
+    const tcpServer = net.createServer((socket) => {
+      socket.on("data", () => {
+        requests += 1;
+        const payload = Buffer.from(JSON.stringify({ nodes: [] }), "utf8");
+        const header = Buffer.allocUnsafe(4);
+        header.writeUInt32BE(payload.byteLength, 0);
+        socket.write(Buffer.concat([header, payload]));
+      });
+    });
+    await new Promise<void>((resolve) => tcpServer.listen(0, "127.0.0.1", resolve));
+    const port = (tcpServer.address() as net.AddressInfo).port;
+    closables.push(() => new Promise<void>((resolve) => tcpServer.close(() => resolve())));
+
+    const client = new TcpOcrClient({
+      host: "127.0.0.1",
+      port,
+      keepWarmIdleMs: 1_000,
+      keepWarmActiveMs: 2_500,
+    });
+    closables.push(async () => client.close());
+
+    await client.recognize(Uint8Array.from([1, 2, 3]));
+    await new Promise((resolve) => setTimeout(resolve, 2_200));
+    const duringActive = requests;
+    expect(duringActive).toBeGreaterThanOrEqual(2);
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    const afterStop = requests;
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    expect(requests).toBe(afterStop);
+  }, 15_000);
 });

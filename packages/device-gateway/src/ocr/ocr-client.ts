@@ -33,22 +33,46 @@ function recognition(
 
 class TransientOcrError extends OcrError {
   readonly errno?: string;
+  /** 连接已建立但在推理超时内未收到响应（不可原样重发：手机可能仍在处理上一张图）。 */
+  readonly inferenceTimedOut: boolean;
 
-  constructor(message: string, errno?: string, cause?: unknown) {
+  constructor(message: string, errno?: string, cause?: unknown, inferenceTimedOut = false) {
     super(errno === "ETIMEDOUT" ? "TIMEOUT" : "NETWORK", message, { cause, retryable: true });
     this.errno = errno;
+    this.inferenceTimedOut = inferenceTimedOut;
   }
 }
 
 export interface TcpOcrOptions {
   host: string;
   port?: number;
+  /** 兼容旧配置：同时作为连接 / 冷启动 / 热状态推理超时（单独项优先）。 */
   timeoutMs?: number;
+  /** TCP 连接超时，默认 2s：连不上即真故障，快速失败并触发 onRestart。 */
+  connectTimeoutMs?: number;
+  /** 冷启动（近期无成功识别）推理超时，默认 10s。 */
+  coldTimeoutMs?: number;
+  /** 热状态（`warmTtlMs` 内成功过）推理超时，默认 4s。 */
+  hotTimeoutMs?: number;
+  /** 距离上次成功识别多久内视为热状态，默认 30s。 */
+  warmTtlMs?: number;
+  /** 任务期间保温：空闲时发送极小图心跳，默认开启。 */
+  keepWarm?: boolean;
+  /** 空闲多久发一次心跳，默认 20s。 */
+  keepWarmIdleMs?: number;
+  /** 最近一次真实请求后持续保温的时长，默认 5min；之后停止心跳以省电。 */
+  keepWarmActiveMs?: number;
   retries?: number;
   budgetMs?: number;
   maxResponseBytes?: number;
   onRestart?: () => Promise<boolean>;
 }
+
+/** 64x64 纯白 JPEG，仅用于保温心跳。 */
+const WARMUP_JPEG = Buffer.from(
+  "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD0CiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD//2Q==",
+  "base64",
+);
 
 /**
  * 端侧 OCR Service 裸 TCP 客户端（按设备实例隔离，彻底无全局单例）：
@@ -58,7 +82,15 @@ export class TcpOcrClient implements OcrBackend {
   readonly name = "tcp";
   readonly host: string;
   readonly port: number;
+  /** 冷启动推理超时（兼容旧字段名）。 */
   readonly timeoutMs: number;
+  readonly connectTimeoutMs: number;
+  readonly coldTimeoutMs: number;
+  readonly hotTimeoutMs: number;
+  readonly warmTtlMs: number;
+  readonly keepWarm: boolean;
+  readonly keepWarmIdleMs: number;
+  readonly keepWarmActiveMs: number;
   readonly retries: number;
   readonly budgetMs: number;
   readonly maxResponseBytes: number;
@@ -66,6 +98,11 @@ export class TcpOcrClient implements OcrBackend {
   private readonly adapter: OcrAdapter = createAdapter("native");
   private readonly mutex = new AsyncMutex();
   private sock?: net.Socket;
+  private lastOkAt = 0;
+  private lastIoAt = 0;
+  private lastRealAt = 0;
+  private busy = false;
+  private warmTimer?: NodeJS.Timeout;
 
   constructor(options: TcpOcrOptions) {
     if (!options.host.trim()) {
@@ -73,14 +110,34 @@ export class TcpOcrClient implements OcrBackend {
     }
     this.host = options.host.trim();
     this.port = options.port ?? 18081;
-    this.timeoutMs = options.timeoutMs ?? 5_000;
+    this.connectTimeoutMs = options.connectTimeoutMs ?? options.timeoutMs ?? 2_000;
+    this.coldTimeoutMs = options.coldTimeoutMs ?? options.timeoutMs ?? 10_000;
+    this.hotTimeoutMs = options.hotTimeoutMs ?? options.timeoutMs ?? 4_000;
+    this.timeoutMs = this.coldTimeoutMs;
+    this.warmTtlMs = options.warmTtlMs ?? 30_000;
+    this.keepWarm = options.keepWarm ?? true;
+    this.keepWarmIdleMs = Math.max(1_000, options.keepWarmIdleMs ?? 20_000);
+    this.keepWarmActiveMs = options.keepWarmActiveMs ?? 300_000;
     this.retries = Math.max(0, options.retries ?? 2);
-    this.budgetMs = Math.max(0, options.budgetMs ?? 8_000);
+    this.budgetMs = Math.max(0, options.budgetMs ?? 15_000);
     this.maxResponseBytes = options.maxResponseBytes ?? 16 * 1024 * 1024;
     this.onRestart = options.onRestart;
   }
 
+  /** 释放连接并停止保温心跳。 */
   close(): void {
+    this.stopWarmTimer();
+    this.resetSocket();
+  }
+
+  private stopWarmTimer(): void {
+    if (this.warmTimer) {
+      clearInterval(this.warmTimer);
+      this.warmTimer = undefined;
+    }
+  }
+
+  private resetSocket(): void {
     const sock = this.sock;
     this.sock = undefined;
     if (sock && !sock.destroyed) {
@@ -92,7 +149,61 @@ export class TcpOcrClient implements OcrBackend {
     jpegBytes: Uint8Array,
     options: OcrRecognizeOptions = {},
   ): Promise<OcrRecognition> {
+    this.lastRealAt = Date.now();
+    this.ensureWarmTimer();
     return await this.mutex.runExclusive(async () => {
+      this.busy = true;
+      try {
+        return await this.recognizeLocked(jpegBytes, options);
+      } finally {
+        this.busy = false;
+        this.lastIoAt = Date.now();
+      }
+    });
+  }
+
+  private currentInferenceTimeoutMs(): number {
+    return Date.now() - this.lastOkAt <= this.warmTtlMs ? this.hotTimeoutMs : this.coldTimeoutMs;
+  }
+
+  /** 仅在任务活跃期间保温：空闲超过阈值就发极小图心跳，防止手机降频 / 模型被换出。 */
+  private ensureWarmTimer(): void {
+    if (!this.keepWarm || this.warmTimer) {
+      return;
+    }
+    const tick = Math.max(500, Math.floor(this.keepWarmIdleMs / 2));
+    this.warmTimer = setInterval(() => {
+      const now = Date.now();
+      if (now - this.lastRealAt > this.keepWarmActiveMs) {
+        this.stopWarmTimer();
+        return;
+      }
+      if (this.busy || now - this.lastIoAt < this.keepWarmIdleMs) {
+        return;
+      }
+      void this.mutex
+        .runExclusive(async () => {
+          this.busy = true;
+          try {
+            await this.roundtrip(WARMUP_JPEG, this.currentInferenceTimeoutMs());
+            this.lastOkAt = Date.now();
+          } catch {
+            // 心跳失败不影响真实请求（真实请求自带连接重建与重启逻辑）
+          } finally {
+            this.busy = false;
+            this.lastIoAt = Date.now();
+          }
+        })
+        .catch(() => {});
+    }, tick);
+    this.warmTimer.unref();
+  }
+
+  private async recognizeLocked(
+    jpegBytes: Uint8Array,
+    options: OcrRecognizeOptions,
+  ): Promise<OcrRecognition> {
+    {
       const started = Date.now();
       let attempt = 0;
       let restarted = false;
@@ -103,7 +214,8 @@ export class TcpOcrClient implements OcrBackend {
         }
         attempt += 1;
         try {
-          const payload = await this.roundtrip(jpegBytes);
+          const payload = await this.roundtrip(jpegBytes, this.currentInferenceTimeoutMs());
+          this.lastOkAt = Date.now();
           const imageSize = this.resolveImageSize(jpegBytes, options);
           const normalized = this.adapter.parse(payload, {
             imageSize,
@@ -125,22 +237,30 @@ export class TcpOcrClient implements OcrBackend {
             restarted = true;
             const recovered = await this.onRestart().catch(() => false);
             if (recovered) {
-              this.close();
+              this.resetSocket();
               continue;
             }
           }
           const spent = Date.now() - started;
-          if (attempt > this.retries || spent + this.timeoutMs > this.budgetMs) {
+          // 推理超时不原样重发：手机可能仍在处理上一张图，重发只会让负载翻倍。
+          if (error instanceof TransientOcrError && error.inferenceTimedOut) {
             throw new OcrError(
               ocrError.code,
-              `On-device OCR request failed: ${ocrError.message} (retried ${attempt - 1} times, ${spent}ms elapsed, ${this.host}:${this.port} still unavailable)`,
+              `On-device OCR request failed: ${ocrError.message} (${spent}ms elapsed, ${this.host}:${this.port} connected but did not respond; not retried)`,
+              { cause: error, detail: ocrError.detail },
+            );
+          }
+          if (attempt > this.retries || spent + this.connectTimeoutMs > this.budgetMs) {
+            throw new OcrError(
+              ocrError.code,
+              `On-device OCR request failed: ${ocrError.message} (retried ${attempt - 1} times, ${spent}ms elapsed, ${this.host}:${this.port} unreachable)`,
               { cause: error, detail: ocrError.detail },
             );
           }
           await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
         }
       }
-    });
+    }
   }
 
   private resolveImageSize(
@@ -177,9 +297,12 @@ export class TcpOcrClient implements OcrBackend {
         settled = true;
         socket.destroy();
         reject(
-          new TransientOcrError(`Connection to ${this.host}:${this.port} timed out`, "ETIMEDOUT"),
+          new TransientOcrError(
+            `Connection to ${this.host}:${this.port} timed out (>${this.connectTimeoutMs}ms)`,
+            "ETIMEDOUT",
+          ),
         );
-      }, this.timeoutMs);
+      }, this.connectTimeoutMs);
 
       socket.on("error", onConnectError);
       socket.once("connect", () => {
@@ -211,24 +334,32 @@ export class TcpOcrClient implements OcrBackend {
     });
   }
 
-  private async roundtrip(jpegBytes: Uint8Array): Promise<unknown> {
+  private async roundtrip(jpegBytes: Uint8Array, timeoutMs: number): Promise<unknown> {
     if (!this.sock || this.sock.destroyed) {
       this.sock = await this.connect();
     }
     try {
-      return await this.roundtripOnce(this.sock, jpegBytes);
+      return await this.roundtripOnce(this.sock, jpegBytes, timeoutMs);
     } catch (error) {
       if (!(error instanceof TransientOcrError)) {
         throw error;
       }
-      // 服务端空闲 60s 会主动断开连接；静默重建一次长连接再试
-      this.close();
+      // 丢弃该连接，避免迟到的响应污染下一次请求
+      this.resetSocket();
+      if (error.inferenceTimedOut) {
+        throw error;
+      }
+      // 服务端空闲 60s 会主动断开连接；仅对连接断开类错误静默重建一次长连接再试
       this.sock = await this.connect();
-      return await this.roundtripOnce(this.sock, jpegBytes);
+      return await this.roundtripOnce(this.sock, jpegBytes, timeoutMs);
     }
   }
 
-  private async roundtripOnce(socket: net.Socket, jpegBytes: Uint8Array): Promise<unknown> {
+  private async roundtripOnce(
+    socket: net.Socket,
+    jpegBytes: Uint8Array,
+    timeoutMs: number,
+  ): Promise<unknown> {
     const header = Buffer.allocUnsafe(4);
     header.writeUInt32BE(jpegBytes.byteLength, 0);
     const frame = Buffer.concat([header, jpegBytes]);
@@ -257,11 +388,13 @@ export class TcpOcrClient implements OcrBackend {
       const timer = setTimeout(() => {
         fail(
           new TransientOcrError(
-            `On-device OCR response timed out (>${this.timeoutMs}ms)`,
+            `On-device OCR response timed out (>${timeoutMs}ms, ${timeoutMs === this.hotTimeoutMs ? "hot" : "cold"})`,
             "ETIMEDOUT",
+            undefined,
+            true,
           ),
         );
-      }, this.timeoutMs);
+      }, timeoutMs);
 
       const onError = (err: NodeJS.ErrnoException) => {
         fail(new TransientOcrError(err.message, err.code, err));
