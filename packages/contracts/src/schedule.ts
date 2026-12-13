@@ -46,6 +46,8 @@ export interface ScheduleAccountRunConfig {
   staggerSeconds?: number;
   /** 跳过已标记为 `expired` 或 `invalid` 的异常账号（默认 true）。 */
   skipAbnormal?: boolean;
+  /** 可选：仅执行包含指定标签的账号子集（匹配任一标签即命中；为空表示全部启用账号）。 */
+  accountTags?: string[];
 }
 
 export interface ScheduleDefinition {

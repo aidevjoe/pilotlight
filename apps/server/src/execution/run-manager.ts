@@ -961,16 +961,26 @@ export class RunManager {
     const skipAbnormal = input.accountRun?.skipAbnormal !== false;
     const onlySet =
       input.onlyEnvIds && input.onlyEnvIds.length > 0 ? new Set(input.onlyEnvIds) : undefined;
+    const tagFilter =
+      !onlySet && input.accountRun?.accountTags && input.accountRun.accountTags.length > 0
+        ? new Set(input.accountRun.accountTags.map((t) => t.trim()).filter(Boolean))
+        : undefined;
     const accounts = allEnabled.filter((entry) => {
       if (onlySet) return onlySet.has(entry.id);
       if (skipAbnormal && entry.status !== "active") return false;
+      if (tagFilter && tagFilter.size > 0) {
+        const entryTags = entry.tags ?? [];
+        if (!entryTags.some((t) => tagFilter.has(t))) return false;
+      }
       return true;
     });
     if (accounts.length === 0) {
       throw new ValidationError(
         onlySet
           ? `No matching enabled env entries found for retry in '${envName}'`
-          : `No eligible active env entries found for '${envName}'; add or enable entries in Env Vars`,
+          : tagFilter && tagFilter.size > 0
+            ? `No eligible active env entries matching tags [${Array.from(tagFilter).join(", ")}] found for '${envName}'`
+            : `No eligible active env entries found for '${envName}'; add or enable entries in Env Vars`,
       );
     }
 

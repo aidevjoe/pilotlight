@@ -424,7 +424,7 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
         accountRun: {
           type: "object",
           description:
-            "Optional multi-account tuning ({ concurrency?, staggerSeconds?, skipAbnormal? }) for scripts declaring manifest.accountEnv",
+            "Optional multi-account tuning ({ concurrency?, staggerSeconds?, skipAbnormal?, accountTags? }) for scripts declaring manifest.accountEnv",
         },
       },
       required: ["id", "label", "steps"],
@@ -1004,6 +1004,17 @@ export async function executeMcpTool(
           args.accountRun && typeof args.accountRun === "object" && !Array.isArray(args.accountRun)
             ? (args.accountRun as Record<string, unknown>)
             : undefined;
+        const accountTags =
+          rawAccountRun && Array.isArray(rawAccountRun.accountTags)
+            ? Array.from(
+                new Set(
+                  rawAccountRun.accountTags
+                    .map((item) => (typeof item === "string" ? item.trim() : ""))
+                    .filter(Boolean)
+                    .map((item) => item.slice(0, 32)),
+                ),
+              ).slice(0, 20)
+            : [];
         const accountRun = rawAccountRun
           ? {
               concurrency:
@@ -1015,6 +1026,7 @@ export async function executeMcpTool(
                   ? Math.max(0, Math.min(300, Math.floor(rawAccountRun.staggerSeconds)))
                   : 0,
               skipAbnormal: rawAccountRun.skipAbnormal !== false,
+              ...(accountTags.length > 0 ? { accountTags } : {}),
             }
           : undefined;
         const def: ScheduleDefinition = {

@@ -138,6 +138,11 @@ export function ScheduleWindowCard({
           {accountEnv && (
             <Badge tone="info">{t("schedules.accountRunBadge", { envName: accountEnv })}</Badge>
           )}
+          {accountEnv && w.accountRun?.accountTags && w.accountRun.accountTags.length > 0 && (
+            <Badge tone="neutral">
+              {t("schedules.accountRunTagsBadge", { tags: w.accountRun.accountTags.join(", ") })}
+            </Badge>
+          )}
           {schedType === "cron" ? (
             <Badge tone="amber">{w.cronExpr}</Badge>
           ) : schedType === "interval" ? (

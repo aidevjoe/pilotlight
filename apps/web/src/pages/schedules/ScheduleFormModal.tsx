@@ -63,12 +63,14 @@ export function ScheduleFormModal({
 
   const [draft, setDraft] = useState<ScheduleDefinition | null>(initialDraft);
   const [tagsInput, setTagsInput] = useState("");
+  const [accountTagsInput, setAccountTagsInput] = useState("");
   const [savingWindow, setSavingWindow] = useState(false);
 
   useEffect(() => {
     if (!open || !initialDraft) return;
     setDraft(initialDraft);
     setTagsInput((initialDraft.tags ?? []).join(", "));
+    setAccountTagsInput((initialDraft.accountRun?.accountTags ?? []).join(", "));
   }, [open, initialDraft]);
 
   const detectedAccountEnv = useMemo(() => {
@@ -269,18 +271,29 @@ export function ScheduleFormModal({
       };
     }
 
+    const parsedAccountTags = Array.from(
+      new Set(
+        accountTagsInput
+          .split(/[,，]/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .map((s) => s.slice(0, 32)),
+      ),
+    ).slice(0, 20);
+
     const cleanAccountRun: ScheduleDefinition["accountRun"] =
-      detectedAccountEnv && draft.accountRun
+      detectedAccountEnv && (draft.accountRun || parsedAccountTags.length > 0)
         ? {
             concurrency: Math.max(
               1,
-              Math.min(8, Math.floor(draft.accountRun.concurrency ?? 1) || 1),
+              Math.min(8, Math.floor(draft.accountRun?.concurrency ?? 1) || 1),
             ),
             staggerSeconds: Math.max(
               0,
-              Math.min(300, Math.floor(draft.accountRun.staggerSeconds ?? 0) || 0),
+              Math.min(300, Math.floor(draft.accountRun?.staggerSeconds ?? 0) || 0),
             ),
-            skipAbnormal: draft.accountRun.skipAbnormal !== false,
+            skipAbnormal: draft.accountRun?.skipAbnormal !== false,
+            ...(parsedAccountTags.length > 0 ? { accountTags: parsedAccountTags } : {}),
           }
         : undefined;
 
@@ -585,6 +598,15 @@ export function ScheduleFormModal({
                   }
                 />
               </div>
+              <label className="pl-field" style={{ marginTop: 4 }}>
+                <span className="pl-label">{t("schedules.accountRunTags")}</span>
+                <input
+                  className="pl-input"
+                  value={accountTagsInput}
+                  onChange={(e) => setAccountTagsInput(e.target.value)}
+                  placeholder={t("schedules.accountRunTagsPlaceholder")}
+                />
+              </label>
             </div>
           )}
 

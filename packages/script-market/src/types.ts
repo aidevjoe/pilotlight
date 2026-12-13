@@ -42,7 +42,9 @@ export interface MarketPackageEntry {
   };
   entriesCount?: number;
   triggerMode?: "manual" | "queue" | "cooldown" | "hybrid";
-  platforms?: Array<"android" | "ios">;
+  platforms?: Array<"android" | "ios" | "headless">;
+  accountEnv?: string;
+  allowedEnv?: string[];
 }
 
 export interface MarketIndex {

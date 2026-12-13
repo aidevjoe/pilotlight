@@ -217,6 +217,68 @@ export interface RunSummaryItem {
   };
 }
 
+export interface RunHealthDailyPoint {
+  date: string;
+  total: number;
+  success: number;
+  failed: number;
+  stopped: number;
+  successRate: number | null;
+}
+
+export interface RunHealthFailingScript {
+  key: string;
+  label: string;
+  scriptId?: string;
+  totalRuns: number;
+  failedRuns: number;
+  successRate: number;
+  lastFailedAt: number;
+  lastError?: string;
+  lastRunId: string;
+}
+
+export interface RunHealthFailedBatch {
+  batchId: string;
+  label: string;
+  startedAt: number;
+  totalAccounts: number;
+  successCount: number;
+  expiredCount: number;
+  blockedCount: number;
+  failedCount: number;
+  retryableCount: number;
+}
+
+export interface RunHealthAbnormalEnv {
+  id: string;
+  name: string;
+  remark?: string;
+  status: "expired" | "invalid";
+  statusMessage?: string;
+  statusUpdatedAt?: number;
+}
+
+export interface RunHealthReport {
+  days: 7 | 14 | 30;
+  totals: {
+    totalRuns: number;
+    successRuns: number;
+    failedRuns: number;
+    stoppedRuns: number;
+    runningRuns: number;
+    successRate: number;
+    avgDurationMs: number;
+    p95DurationMs: number;
+    abnormalEnvCount: number;
+    failedBatchCount: number;
+  };
+  dailyTrend: RunHealthDailyPoint[];
+  failingScripts: RunHealthFailingScript[];
+  failedBatches: RunHealthFailedBatch[];
+  abnormalEnvs: RunHealthAbnormalEnv[];
+}
+
 export interface RunFailureSnapshotPayload {
   runId: string;
   deviceId: string;

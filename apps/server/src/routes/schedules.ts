@@ -412,6 +412,16 @@ export async function routeScheduleRequests(
     let accountRun: ScheduleDefinition["accountRun"];
     if (rawAccountRun && typeof rawAccountRun === "object" && !Array.isArray(rawAccountRun)) {
       const a = rawAccountRun as Record<string, unknown>;
+      const rawAccountTags = Array.isArray(a.accountTags)
+        ? Array.from(
+            new Set(
+              a.accountTags
+                .map((item) => (typeof item === "string" ? item.trim() : ""))
+                .filter(Boolean)
+                .map((item) => item.slice(0, 32)),
+            ),
+          ).slice(0, 20)
+        : [];
       accountRun = {
         concurrency:
           typeof a.concurrency === "number" && Number.isFinite(a.concurrency)
@@ -422,6 +432,7 @@ export async function routeScheduleRequests(
             ? Math.max(0, Math.min(300, Math.floor(a.staggerSeconds)))
             : 0,
         skipAbnormal: a.skipAbnormal !== false,
+        ...(rawAccountTags.length > 0 ? { accountTags: rawAccountTags } : {}),
       };
     }
     if (steps.length > 0) {

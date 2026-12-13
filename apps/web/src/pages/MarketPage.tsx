@@ -617,7 +617,7 @@ export function MarketPage() {
                         <span>{riskKey ? t(riskKey) : hit.audit.riskLevel}</span>
                       </div>
                       {hit.entry.permissions.length > 0 && (
-                        <div className="pl-row" style={{ gap: 6 }}>
+                        <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
                           {hit.entry.permissions.map((p) => (
                             <Badge
                               key={p}
@@ -626,6 +626,32 @@ export function MarketPage() {
                               {p}
                             </Badge>
                           ))}
+                        </div>
+                      )}
+                      {((hit.entry.allowedEnv && hit.entry.allowedEnv.length > 0) ||
+                        hit.entry.accountEnv) && (
+                        <div
+                          className="pl-row"
+                          style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}
+                        >
+                          <span className="muted" style={{ fontSize: 11.5 }}>
+                            {t("market.envAllowlistLabel")}:
+                          </span>
+                          {Array.from(
+                            new Set([
+                              ...(hit.entry.accountEnv ? [hit.entry.accountEnv] : []),
+                              ...(hit.entry.allowedEnv ?? []),
+                            ]),
+                          ).map((envName) => {
+                            const isAccountEnv = hit.entry.accountEnv === envName;
+                            return (
+                              <Badge key={envName} tone={isAccountEnv ? "amber" : "info"}>
+                                {isAccountEnv
+                                  ? `${envName} · ${t("market.accountEnvTag")}`
+                                  : envName}
+                              </Badge>
+                            );
+                          })}
                         </div>
                       )}
                     </div>

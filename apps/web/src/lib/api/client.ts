@@ -37,6 +37,7 @@ import type {
   QueuedRunItem,
   RecordedUserGesture,
   RunFailureSnapshotPayload,
+  RunHealthReport,
   RunSummaryItem,
   ScannedDeviceItem,
   ScrcpyScreenSummary,
@@ -191,6 +192,8 @@ export interface MarketSearchHitItem {
     entriesCount?: number;
     triggerMode?: ScriptTriggerModeItem;
     platforms?: ScriptPlatformItem[];
+    accountEnv?: string;
+    allowedEnv?: string[];
   };
   audit: {
     riskLevel: "low" | "medium" | "high";
@@ -657,6 +660,8 @@ export const api = {
     }>(`/api/runs/batches/${encodeURIComponent(batchId)}/retry-failed`, {
       method: "POST",
     }),
+  getRunHealth: (days: 7 | 14 | 30 = 7) =>
+    request<RunHealthReport>(`/api/runs/health?days=${days}`),
   batchSchedules: (ids: string[], action: "enable" | "disable" | "delete") =>
     request<{ action: string; updated?: number; deleted?: number }>("/api/schedules/batch", {
       method: "POST",
