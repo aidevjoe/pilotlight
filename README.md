@@ -54,6 +54,7 @@ Whether you are automating daily multi-device workflows, running mobile UI regre
 - **UI Tree + Offline OCR + Template Matching**: Locate elements by text, node attributes, or template images instead of fragile hardcoded coordinates across different screen sizes.
 - **Built-In HTTP Sessions & Local Crypto**: Use `ctx.http` (`getJson`, `postJson`, `postForm`, `postMultipart`, `createSession` with `CookieJar` & retries) and zero-permission `ctx.crypto` (MD5/SHA/HMAC/AES/RSA/UUID) natively inside the sandbox.
 - **Live Monitor, Structured Outputs & Templated Notifications**: Watch step-by-step decision logs and screen evidence in real time, attach structured JSON outputs (`ctx.run.setOutput`) and artifacts (`ctx.run.saveArtifact`) with multi-account summary tables in History, and push `{{output.xxx}}` templated run summaries or failure alerts with quiet hours and cooldown throttling.
+- **Bidirectional Webhooks, Payload Mapping & Sync Return**: Trigger scripts or schedules over high-entropy secret URLs with `explicit` / `passthrough` / `rules` payload-to-params mapping and optional synchronous waiting (`standard`, raw `output`, or custom `template` responses, including multi-account batch aggregation; see [Deployment & Security](docs/deployment.md#7-external-webhooks-payload-mapping--sync-return)).
 
 ## Quick Start
 

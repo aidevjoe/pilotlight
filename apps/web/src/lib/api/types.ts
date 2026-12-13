@@ -7,6 +7,8 @@ import type {
   OcrEngineInfo,
   OcrWarning,
   TargetKind,
+  WebhookParamMapping,
+  WebhookResponseMode,
 } from "@pilot/contracts";
 
 export type { HumanInterventionEvent };
@@ -511,6 +513,10 @@ export interface WebhookItem {
   entryId?: string;
   scheduleId?: string;
   defaultParams: Record<string, unknown>;
+  paramMapping: WebhookParamMapping;
+  defaultWaitSec: number;
+  responseMode: WebhookResponseMode;
+  responseTemplate?: string;
   enabled: boolean;
   triggerCount: number;
   lastTriggeredAt?: number;

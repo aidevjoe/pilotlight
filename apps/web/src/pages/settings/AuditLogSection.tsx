@@ -141,6 +141,14 @@ const FIELD_LABEL_KEY: Record<string, StaticMessageKey> = {
   enabled: "settings.audit.field.enabled",
   group: "settings.audit.field.group",
   status: "settings.audit.field.status",
+  targetKind: "settings.audit.field.targetKind",
+  targetId: "settings.audit.field.targetId",
+  entryId: "settings.audit.field.entryId",
+  defaultParams: "settings.audit.field.defaultParams",
+  paramMapping: "settings.audit.field.paramMapping",
+  defaultWaitSec: "settings.audit.field.defaultWaitSec",
+  responseMode: "settings.audit.field.responseMode",
+  responseTemplate: "settings.audit.field.responseTemplate",
 };
 
 function formatDateOnly(ts: number, locale: Locale): string {

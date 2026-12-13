@@ -54,6 +54,7 @@
 - **控件树 + 离线 OCR + 模板找图**：脚本可直接按文本、控件属性或模板图定位元素，无需写死分辨率坐标，换机型也能稳定运行。
 - **内置 HTTP 会话与本地密码学工具**：沙箱原生提供 `ctx.http`（`getJson`、`postJson`、`postForm`、`postMultipart`、带内存 `CookieJar` 与重试的 `createSession`）及免权限 `ctx.crypto`（MD5/SHA/HMAC/AES/RSA/UUID）。
 - **全链路运行记录、结构化产出与模板通知**：实时查看执行日志、决策依据与画面证据，支持通过 `ctx.run.setOutput` / `ctx.run.saveArtifact` 沉淀结构化产出与截图/文件附件（含多账号对比汇总表），并支持 `{{output.xxx}}` 自定义通知模板、免打扰时段与通知冷却。
+- **双向 Webhook 触发、入参映射与同步回传**：提供高熵密钥外部 Webhook 端点，支持将 JSON/表单/Query/Header 字段按 `explicit` / `passthrough` / `rules` 模式映射为脚本参数，并可选同步等待脚本或多账号批次完成后以标准信封、纯产出 JSON 或自定义模板格式直接返回结果（详见 [部署与安全运维指南](docs/deployment.zh-CN.md#7-webhook-外部触发参数映射与同步回传)）。
 
 ## 快速开始
 

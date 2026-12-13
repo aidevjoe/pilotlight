@@ -6,8 +6,13 @@ import {
   type AppConfig,
   type DevicePlatform,
   type NotificationChannelConfig,
+  normalizeWebhookParamMapping,
+  normalizeWebhookResponseMode,
+  normalizeWebhookWaitSec,
   type ScheduleDefinition,
   ValidationError,
+  type WebhookParamMapping,
+  type WebhookResponseMode,
 } from "@pilot/contracts";
 import { createZipBuffer, safeExtractZip } from "@pilot/script-runner";
 import type {
@@ -73,6 +78,10 @@ export interface BackupWebhookItem {
   entryId?: string;
   scheduleId?: string;
   defaultParams: Record<string, unknown>;
+  paramMapping?: WebhookParamMapping;
+  defaultWaitSec?: number;
+  responseMode?: WebhookResponseMode;
+  responseTemplate?: string;
   enabled: boolean;
 }
 
@@ -162,6 +171,10 @@ export async function exportConfigBackup(ctx: ControlPlaneContext): Promise<Conf
     ...(w.entryId ? { entryId: w.entryId } : {}),
     ...(w.scheduleId ? { scheduleId: w.scheduleId } : {}),
     defaultParams: { ...w.defaultParams },
+    paramMapping: w.paramMapping,
+    defaultWaitSec: w.defaultWaitSec,
+    responseMode: w.responseMode,
+    ...(w.responseTemplate ? { responseTemplate: w.responseTemplate } : {}),
     enabled: w.enabled,
   }));
 
@@ -652,6 +665,13 @@ export async function importConfigBackup(
       counts.webhooks.created += 1;
     }
     if (!dryRun) {
+      const rawResponseMode = normalizeWebhookResponseMode(item.responseMode);
+      const responseTemplate =
+        typeof item.responseTemplate === "string" && item.responseTemplate.trim()
+          ? item.responseTemplate.trim()
+          : undefined;
+      const responseMode =
+        rawResponseMode === "template" && !responseTemplate ? "standard" : rawResponseMode;
       ctx.webhookRepo.upsert({
         webhookId,
         name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : webhookId,
@@ -663,6 +683,10 @@ export async function importConfigBackup(
         entryId: typeof item.entryId === "string" ? item.entryId : undefined,
         scheduleId: typeof item.scheduleId === "string" ? item.scheduleId : undefined,
         defaultParams: isPlainRecord(item.defaultParams) ? item.defaultParams : {},
+        paramMapping: normalizeWebhookParamMapping(item.paramMapping),
+        defaultWaitSec: normalizeWebhookWaitSec(item.defaultWaitSec),
+        responseMode,
+        responseTemplate: responseTemplate ?? null,
         enabled: typeof item.enabled === "boolean" ? item.enabled : true,
       });
     }

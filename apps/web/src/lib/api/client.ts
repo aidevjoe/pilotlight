@@ -17,6 +17,8 @@ import type {
   ScheduleDefinition,
   ScriptRecord,
   TargetKind,
+  WebhookParamMapping,
+  WebhookResponseMode,
 } from "@pilot/contracts";
 import type { ScriptParamsSchema } from "../../components/scripts/ScriptParamsForm.js";
 import { translate } from "../i18n/index.js";
@@ -1200,6 +1202,10 @@ export const api = {
     entryId?: string;
     scheduleId?: string;
     defaultParams?: Record<string, unknown>;
+    paramMapping?: WebhookParamMapping;
+    defaultWaitSec?: number;
+    responseMode?: WebhookResponseMode;
+    responseTemplate?: string;
     enabled?: boolean;
   }) =>
     request<{ item: WebhookItem }>("/api/webhooks", {
@@ -1213,7 +1219,12 @@ export const api = {
       enabled: boolean;
       targetKind: TargetKind;
       targetId: string;
+      entryId: string | null;
       defaultParams: Record<string, unknown>;
+      paramMapping: WebhookParamMapping;
+      defaultWaitSec: number;
+      responseMode: WebhookResponseMode;
+      responseTemplate: string | null;
     }>,
   ) =>
     request<{ item: WebhookItem }>(`/api/webhooks/${encodeURIComponent(webhookId)}`, {

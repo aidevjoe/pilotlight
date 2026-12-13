@@ -127,3 +127,21 @@ Pilotlight 原生提供 **Model Context Protocol (MCP)** JSON-RPC 2.0 能力，�
 - **本地 stdio 桥接**：
   - 仅支持 stdio 的本地 MCP 客户端可运行 `pilot mcp --url http://127.0.0.1:7788 --token <token>`（或配置 `PILOT_SERVER_URL` 与 `PILOT_API_TOKEN`）。
 - **内置工具（30 项）与资源**：`pilot_status`、`pilot_list_devices`、`pilot_inspect_device`、`pilot_screenshot_device`、`pilot_get_foreground`、`pilot_device_gesture`、`pilot_open_app`、`pilot_open_url`、`pilot_list_scripts`、`pilot_get_script`、`pilot_save_script`、`pilot_toggle_script`、`pilot_rollback_script`、`pilot_delete_script`、`pilot_get_sdk_docs`、`pilot_eval_snippet`、`pilot_run_script`、`pilot_list_runs`、`pilot_get_run`（含结构化 `output` 与 `artifacts` 附件列表）、`pilot_get_run_health`、`pilot_retry_failed_batch`、`pilot_cancel_run`、`pilot_get_failure_snapshot`、`pilot_list_interventions`、`pilot_resolve_intervention`、`pilot_list_schedules`、`pilot_save_schedule`、`pilot_delete_schedule`、`pilot_list_env_vars`、`pilot_upsert_env_var`（返回值严格脱敏，覆盖已有变量值需显式传入 `overwriteValue: true`），同时暴露 MCP 资源 `pilotlight://sdk/types`。
+
+## 7. Webhook 外部触发、参数映射与同步回传
+
+在 **设置 → 安全组件 → Webhook 外部触发** 中创建的端点通过高熵随机密钥（`POST / GET /api/webhooks/trigger/:secret`）公开触发绑定脚本（含指定多入口 `entryId`）或定时计划，支持 **外部入参映射** 与 **双向同步回传**，可直接对接 Home Assistant、iOS 快捷指令、n8n、Dify、飞书/企微机器人等外部系统。
+
+- **多格式请求体解析**：自动解析 `application/json`、`application/x-www-form-urlencoded` 与 `text/plain` 请求体（单次上限 1 MB）。
+- **三种参数映射模式（优先级：`defaultParams` < 模式合并 < 显式规则）**：
+  - `explicit`（默认，向后兼容）：仅读取 `body.params` 与 `?params=<JSON>`。
+  - `passthrough`：将顶层 JSON / 表单 / Query 字段直接透传为脚本 `params`（自动剥离控制保留键 `targetId`、`waitSec`、`params`）。
+  - `rules`：仅注入 `defaultParams` 与显式映射规则命中的字段，适合严格白名单接入。此模式下 `targetId` 与 `waitSec` 控制覆盖仅读取 URL Query（`?targetId=...&waitSec=...`），忽略请求体中的同名业务字段以免与第三方 Payload 冲突。
+  - 显式规则支持点路径与数组索引（如 `body.data.items.0.id`、`query.action`、`header.X-Event`、`rawBody`、`$body`、`$query`）、类型强转（`auto` / `string` / `number` / `boolean` / `json`）、缺失默认值（`defaultValue`）与必填校验（`required`，缺失或转换失败返回 `HTTP 400` 及 `WEBHOOK_PARAM_MISSING` / `WEBHOOK_PARAM_INVALID`）。内置原型链保护并禁止读取 `Cookie`、`Authorization`、`Proxy-Authorization` 敏感请求头。
+- **同步回传与响应格式**：
+  - 支持在 Webhook 上配置默认同步等待时长 `defaultWaitSec`（`0–120` 秒，默认 `0` 异步立即返回 `HTTP 202`）；调用方也可通过 URL Query 参数 `?waitSec=...`（在 `explicit` / `passthrough` 模式下亦支持请求体 `waitSec`）动态覆盖（`waitSec=0` 强制异步）。超过等待时长仍未完成时安全返回 `HTTP 202` 并附带 `timedOut: true` 与 `runId`（含多账号批次 `batchId`），任务继续在后台执行。
+  - 同步完成后支持三种响应格式（单次运行与多账号批次均适用，脚本与定时计划 Webhook 均支持多账号扇出并在所有账号结束后汇总数值指标及 `batchRuns`）：
+    - `standard`（默认）：返回完整执行信封（`ok`、`status`、`runId`、`durationMs`、`summary`、`output`、`artifacts` 附件下载路径列表等）。
+    - `output`：成功时直接返回脚本 `ctx.run.setOutput(...)` 产出的纯 JSON 对象，失败时返回 `HTTP 500` 与结构化错误信息。
+    - `template`：无论执行成功或失败均按自定义模板渲染并返回 `HTTP 200`（调用方可在模板内通过 `{{ok}}`、`{{status}}`、`{{error}}` 表达状态；同时支持 `{{runId}}`、`{{durationMs}}`、`{{output.*}}`、`{{summary.*}}`、`{{artifacts.0.url}}` 等占位符；JSON 形态模板自动做字符串转义并返回 `application/json`，非 JSON 形态自动降级为 `text/plain`）。
+- **审计脱敏与配置备份**：审计日志仅记录映射命中的参数键名（`mappedParamKeys`），不落盘外部原始请求体或凭据；工作区配置备份与导入完整保留所有映射规则与同步回传配置。

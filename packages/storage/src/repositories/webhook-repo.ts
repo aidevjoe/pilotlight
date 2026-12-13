@@ -1,8 +1,18 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { normalizeTargetId, type TargetKind } from "@pilot/contracts";
+import {
+  DEFAULT_WEBHOOK_PARAM_MAPPING,
+  normalizeTargetId,
+  normalizeWebhookParamMapping,
+  normalizeWebhookResponseMode,
+  normalizeWebhookWaitSec,
+  type TargetKind,
+  type WebhookActionKind,
+  type WebhookParamMapping,
+  type WebhookResponseMode,
+} from "@pilot/contracts";
 import type { SqliteDatabase } from "../db.js";
 
-export type WebhookActionKind = "script" | "schedule";
+export type { WebhookActionKind };
 
 export interface WebhookRecord {
   webhookId: string;
@@ -15,6 +25,10 @@ export interface WebhookRecord {
   entryId?: string;
   scheduleId?: string;
   defaultParams: Record<string, unknown>;
+  paramMapping: WebhookParamMapping;
+  defaultWaitSec: number;
+  responseMode: WebhookResponseMode;
+  responseTemplate?: string;
   enabled: boolean;
   triggerCount: number;
   lastTriggeredAt?: number;
@@ -34,6 +48,10 @@ interface WebhookRow {
   entry_id: string | null;
   schedule_id: string | null;
   default_params_json: string;
+  param_mapping_json?: string | null;
+  default_wait_sec?: number | null;
+  response_mode?: string | null;
+  response_template?: string | null;
   enabled: number;
   trigger_count: number;
   last_triggered_at: number | null;
@@ -53,7 +71,20 @@ function parseJsonObj(raw: string): Record<string, unknown> {
   }
 }
 
+function parseParamMapping(raw: string | null | undefined): WebhookParamMapping {
+  if (!raw) return { ...DEFAULT_WEBHOOK_PARAM_MAPPING, rules: [] };
+  try {
+    return normalizeWebhookParamMapping(JSON.parse(raw));
+  } catch {
+    return { ...DEFAULT_WEBHOOK_PARAM_MAPPING, rules: [] };
+  }
+}
+
 function rowToRecord(row: WebhookRow): WebhookRecord {
+  const responseTemplate =
+    typeof row.response_template === "string" && row.response_template.trim()
+      ? row.response_template.trim()
+      : undefined;
   return {
     webhookId: row.webhook_id,
     name: row.name,
@@ -65,6 +96,10 @@ function rowToRecord(row: WebhookRow): WebhookRecord {
     entryId: row.entry_id ?? undefined,
     scheduleId: row.schedule_id ?? undefined,
     defaultParams: parseJsonObj(row.default_params_json),
+    paramMapping: parseParamMapping(row.param_mapping_json),
+    defaultWaitSec: normalizeWebhookWaitSec(row.default_wait_sec ?? 0),
+    responseMode: normalizeWebhookResponseMode(row.response_mode),
+    ...(responseTemplate ? { responseTemplate } : {}),
     enabled: Boolean(row.enabled),
     triggerCount: row.trigger_count,
     lastTriggeredAt: row.last_triggered_at ?? undefined,
@@ -104,6 +139,10 @@ export class WebhookRepository {
     entryId?: string;
     scheduleId?: string;
     defaultParams?: Record<string, unknown>;
+    paramMapping?: WebhookParamMapping;
+    defaultWaitSec?: number;
+    responseMode?: WebhookResponseMode;
+    responseTemplate?: string;
     enabled?: boolean;
   }): WebhookRecord {
     const now = Date.now();
@@ -111,14 +150,18 @@ export class WebhookRepository {
     const secret = `plwh_${randomBytes(20).toString("hex")}`;
     const enabled = input.enabled ?? true;
     const defaultParams = input.defaultParams ?? {};
+    const paramMapping = normalizeWebhookParamMapping(input.paramMapping);
+    const defaultWaitSec = normalizeWebhookWaitSec(input.defaultWaitSec ?? 0);
+    const responseMode = normalizeWebhookResponseMode(input.responseMode);
+    const responseTemplate = input.responseTemplate?.trim() || null;
     const targetKind: TargetKind = input.targetKind === "headless" ? "headless" : "device";
     const targetId = normalizeTargetId(targetKind, input.targetId);
 
     this.db.raw
       .prepare(
         `INSERT INTO webhooks
-          (webhook_id, name, secret, action_kind, target_kind, target_id, script_id, entry_id, schedule_id, default_params_json, enabled, trigger_count, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+          (webhook_id, name, secret, action_kind, target_kind, target_id, script_id, entry_id, schedule_id, default_params_json, param_mapping_json, default_wait_sec, response_mode, response_template, enabled, trigger_count, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
       )
       .run(
         webhookId,
@@ -131,6 +174,10 @@ export class WebhookRepository {
         input.entryId ?? null,
         input.scheduleId ?? null,
         JSON.stringify(defaultParams),
+        JSON.stringify(paramMapping),
+        defaultWaitSec,
+        responseMode,
+        responseTemplate,
         enabled ? 1 : 0,
         now,
         now,
@@ -154,6 +201,10 @@ export class WebhookRepository {
     entryId?: string;
     scheduleId?: string;
     defaultParams?: Record<string, unknown>;
+    paramMapping?: WebhookParamMapping;
+    defaultWaitSec?: number;
+    responseMode?: WebhookResponseMode;
+    responseTemplate?: string | null;
     enabled?: boolean;
   }): WebhookRecord {
     const now = Date.now();
@@ -162,12 +213,28 @@ export class WebhookRepository {
     const targetId = normalizeTargetId(targetKind, input.targetId);
     const enabled = input.enabled ?? existing?.enabled ?? true;
     const defaultParams = input.defaultParams ?? existing?.defaultParams ?? {};
+    const paramMapping =
+      input.paramMapping !== undefined
+        ? normalizeWebhookParamMapping(input.paramMapping)
+        : (existing?.paramMapping ?? { ...DEFAULT_WEBHOOK_PARAM_MAPPING, rules: [] });
+    const defaultWaitSec =
+      input.defaultWaitSec !== undefined
+        ? normalizeWebhookWaitSec(input.defaultWaitSec)
+        : (existing?.defaultWaitSec ?? 0);
+    const responseMode =
+      input.responseMode !== undefined
+        ? normalizeWebhookResponseMode(input.responseMode)
+        : (existing?.responseMode ?? "standard");
+    const responseTemplate =
+      input.responseTemplate === undefined
+        ? (existing?.responseTemplate ?? null)
+        : input.responseTemplate?.trim() || null;
 
     this.db.raw
       .prepare(
         `INSERT INTO webhooks
-          (webhook_id, name, secret, action_kind, target_kind, target_id, script_id, entry_id, schedule_id, default_params_json, enabled, trigger_count, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+          (webhook_id, name, secret, action_kind, target_kind, target_id, script_id, entry_id, schedule_id, default_params_json, param_mapping_json, default_wait_sec, response_mode, response_template, enabled, trigger_count, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
          ON CONFLICT(webhook_id) DO UPDATE SET
            name = excluded.name,
            secret = excluded.secret,
@@ -178,6 +245,10 @@ export class WebhookRepository {
            entry_id = excluded.entry_id,
            schedule_id = excluded.schedule_id,
            default_params_json = excluded.default_params_json,
+           param_mapping_json = excluded.param_mapping_json,
+           default_wait_sec = excluded.default_wait_sec,
+           response_mode = excluded.response_mode,
+           response_template = excluded.response_template,
            enabled = excluded.enabled,
            updated_at = excluded.updated_at`,
       )
@@ -192,6 +263,10 @@ export class WebhookRepository {
         input.entryId ?? null,
         input.scheduleId ?? null,
         JSON.stringify(defaultParams),
+        JSON.stringify(paramMapping),
+        defaultWaitSec,
+        responseMode,
+        responseTemplate,
         enabled ? 1 : 0,
         existing?.createdAt ?? now,
         now,
@@ -215,6 +290,10 @@ export class WebhookRepository {
       entryId?: string | null;
       scheduleId?: string | null;
       defaultParams?: Record<string, unknown>;
+      paramMapping?: WebhookParamMapping;
+      defaultWaitSec?: number;
+      responseMode?: WebhookResponseMode;
+      responseTemplate?: string | null;
       enabled?: boolean;
     },
   ): WebhookRecord | undefined {
@@ -237,12 +316,28 @@ export class WebhookRepository {
     const nextScheduleId =
       patch.scheduleId === undefined ? (existing.scheduleId ?? null) : patch.scheduleId;
     const nextParams = patch.defaultParams ?? existing.defaultParams;
+    const nextParamMapping =
+      patch.paramMapping !== undefined
+        ? normalizeWebhookParamMapping(patch.paramMapping)
+        : existing.paramMapping;
+    const nextDefaultWaitSec =
+      patch.defaultWaitSec !== undefined
+        ? normalizeWebhookWaitSec(patch.defaultWaitSec)
+        : existing.defaultWaitSec;
+    const nextResponseMode =
+      patch.responseMode !== undefined
+        ? normalizeWebhookResponseMode(patch.responseMode)
+        : existing.responseMode;
+    const nextResponseTemplate =
+      patch.responseTemplate === undefined
+        ? (existing.responseTemplate ?? null)
+        : patch.responseTemplate?.trim() || null;
     const nextEnabled = patch.enabled ?? existing.enabled;
 
     this.db.raw
       .prepare(
         `UPDATE webhooks
-         SET name = ?, action_kind = ?, target_kind = ?, target_id = ?, script_id = ?, entry_id = ?, schedule_id = ?, default_params_json = ?, enabled = ?, updated_at = ?
+         SET name = ?, action_kind = ?, target_kind = ?, target_id = ?, script_id = ?, entry_id = ?, schedule_id = ?, default_params_json = ?, param_mapping_json = ?, default_wait_sec = ?, response_mode = ?, response_template = ?, enabled = ?, updated_at = ?
          WHERE webhook_id = ?`,
       )
       .run(
@@ -254,6 +349,10 @@ export class WebhookRepository {
         nextEntryId,
         nextScheduleId,
         JSON.stringify(nextParams),
+        JSON.stringify(nextParamMapping),
+        nextDefaultWaitSec,
+        nextResponseMode,
+        nextResponseTemplate,
         nextEnabled ? 1 : 0,
         now,
         webhookId,

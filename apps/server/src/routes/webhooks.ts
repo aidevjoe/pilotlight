@@ -2,17 +2,27 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   DEFAULT_HEADLESS_POOL_ID,
   isHeadlessTargetId,
+  normalizeWebhookWaitSec,
+  renderWebhookResponseTemplate,
+  resolveWebhookParams,
   type TargetKind,
   ValidationError,
+  validateWebhookParamMapping,
+  validateWebhookResponseMode,
+  validateWebhookResponseTemplate,
+  validateWebhookWaitSec,
+  type WebhookActionKind,
 } from "@pilot/contracts";
-import type { WebhookActionKind } from "@pilot/storage";
+import type { RunRecord } from "@pilot/storage";
 import { recordAudit } from "../audit.js";
 import type { ControlPlaneContext } from "../context.js";
 import {
+  applySecurityHeaders,
   assertOptionalBooleanField,
   assertOptionalPlainObject,
   assertOptionalStringField,
   assertStringField,
+  PayloadTooLargeError,
   readJsonBody,
   safeDecodeURIComponent,
   sendJson,
@@ -20,20 +30,112 @@ import {
 
 const TERMINAL_RUN_STATUSES = new Set(["success", "failed", "stopped"]);
 const MAX_WEBHOOK_WAITERS = 32;
+const MAX_WEBHOOK_TRIGGER_BODY_BYTES = 1_000_000;
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 let activeWebhookWaiters = 0;
 
-async function waitForRunCompletion(
+interface WebhookArtifactSummary {
+  artifactId: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  createdAt: number;
+  url: string;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function parseUrlSearchParamsToObj(params: URLSearchParams): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, val] of params.entries()) {
+    if (FORBIDDEN_KEYS.has(key)) continue;
+    if (Object.hasOwn(out, key)) {
+      const existing = out[key];
+      if (Array.isArray(existing)) {
+        existing.push(val);
+      } else {
+        out[key] = [existing, val];
+      }
+    } else {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+async function readWebhookTriggerBody(
   req: IncomingMessage,
+  maxBytes = MAX_WEBHOOK_TRIGGER_BODY_BYTES,
+): Promise<{ body: unknown; rawBody: string }> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.byteLength;
+    if (total > maxBytes) {
+      throw new PayloadTooLargeError(`Request body exceeds limit (${maxBytes} bytes)`);
+    }
+    chunks.push(buf);
+  }
+
+  const rawBody = Buffer.concat(chunks).toString("utf8");
+  const trimmed = rawBody.trim();
+  if (!trimmed) {
+    return { body: {}, rawBody: "" };
+  }
+
+  const contentType = String(req.headers["content-type"] ?? "")
+    .split(";")[0]
+    ?.trim()
+    .toLowerCase();
+
+  if (contentType === "application/x-www-form-urlencoded") {
+    // 兼容未显式传 Content-Type: application/json 的 curl -d '{"..."}' 请求
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+      try {
+        return { body: JSON.parse(trimmed) as unknown, rawBody };
+      } catch {
+        // 按标准表单解析
+      }
+    }
+    const formObj = parseUrlSearchParamsToObj(new URLSearchParams(rawBody));
+    return { body: formObj, rawBody };
+  }
+
+  if (contentType?.startsWith("text/")) {
+    return { body: rawBody, rawBody };
+  }
+
+  if (!contentType || contentType === "application/json" || contentType.endsWith("+json")) {
+    try {
+      return { body: JSON.parse(trimmed) as unknown, rawBody };
+    } catch {
+      throw new ValidationError("Request body is not valid JSON");
+    }
+  }
+
+  // 其他未知 Content-Type 尝试按 JSON 解析，否则保留原始文本供 rawBody / $body 映射
+  try {
+    return { body: JSON.parse(trimmed) as unknown, rawBody };
+  } catch {
+    return { body: rawBody, rawBody };
+  }
+}
+
+async function waitForRunCompletion(
   res: ServerResponse,
   ctx: ControlPlaneContext,
   runId: string,
   waitMs: number,
-): Promise<ReturnType<ControlPlaneContext["runRepo"]["getRun"]>> {
+): Promise<RunRecord | undefined> {
   const initial = ctx.runRepo.getRun(runId);
   if (initial && TERMINAL_RUN_STATUSES.has(initial.status)) {
     return initial;
   }
-  if (activeWebhookWaiters >= MAX_WEBHOOK_WAITERS) {
+  if (res.destroyed || res.writableEnded || activeWebhookWaiters >= MAX_WEBHOOK_WAITERS) {
     return initial;
   }
   activeWebhookWaiters += 1;
@@ -45,7 +147,6 @@ async function waitForRunCompletion(
         settled = true;
         clearTimeout(timer);
         off();
-        req.off("close", done);
         res.off("close", done);
         resolve(ctx.runRepo.getRun(runId));
       };
@@ -56,7 +157,6 @@ async function waitForRunCompletion(
       });
       const timer = setTimeout(done, waitMs);
       timer.unref?.();
-      req.once("close", done);
       res.once("close", done);
       const check = ctx.runRepo.getRun(runId);
       if (check && TERMINAL_RUN_STATUSES.has(check.status)) {
@@ -66,6 +166,94 @@ async function waitForRunCompletion(
   } finally {
     activeWebhookWaiters = Math.max(0, activeWebhookWaiters - 1);
   }
+}
+
+async function waitForBatchCompletion(
+  res: ServerResponse,
+  ctx: ControlPlaneContext,
+  batchId: string,
+  expectedCount: number,
+  waitMs: number,
+): Promise<{ completed: boolean; runs: RunRecord[] }> {
+  const inspect = () => {
+    const runs = ctx.runRepo.listRuns({ batchId, limit: 500 });
+    const completed =
+      runs.length >= expectedCount && runs.every((r) => TERMINAL_RUN_STATUSES.has(r.status));
+    return { completed, runs };
+  };
+
+  const initial = inspect();
+  if (
+    initial.completed ||
+    res.destroyed ||
+    res.writableEnded ||
+    activeWebhookWaiters >= MAX_WEBHOOK_WAITERS
+  ) {
+    return initial;
+  }
+
+  activeWebhookWaiters += 1;
+  try {
+    return await new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        off();
+        res.off("close", done);
+        resolve(inspect());
+      };
+      const off = ctx.eventBus.on("run:updated", (evt) => {
+        if (!TERMINAL_RUN_STATUSES.has(evt.status)) return;
+        const current = inspect();
+        if (current.completed) {
+          done();
+        }
+      });
+      const timer = setTimeout(done, waitMs);
+      timer.unref?.();
+      res.once("close", done);
+      const check = inspect();
+      if (check.completed) {
+        done();
+      }
+    });
+  } finally {
+    activeWebhookWaiters = Math.max(0, activeWebhookWaiters - 1);
+  }
+}
+
+function mapArtifactsForWebhook(ctx: ControlPlaneContext, runId: string): WebhookArtifactSummary[] {
+  return ctx.runRepo.listArtifacts(runId).map((a) => ({
+    artifactId: a.artifactId,
+    name: a.name,
+    mimeType: a.mimeType,
+    sizeBytes: a.sizeBytes,
+    createdAt: a.createdAt,
+    url: `/api/runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(a.artifactId)}`,
+  }));
+}
+
+function extractRunErrorText(summary: Record<string, unknown>): string | undefined {
+  if (typeof summary.error === "string" && summary.error.trim()) return summary.error.trim();
+  if (typeof summary.reason === "string" && summary.reason.trim()) return summary.reason.trim();
+  if (Array.isArray(summary.errors) && typeof summary.errors[0] === "string") {
+    return summary.errors[0];
+  }
+  return undefined;
+}
+
+function sendRenderedTemplateResponse(
+  res: ServerResponse,
+  contentType: string,
+  body: string,
+): void {
+  res.statusCode = 200;
+  applySecurityHeaders(res);
+  res.setHeader("Content-Type", contentType);
+  res.setHeader("Cache-Control", "no-store");
+  res.end(body);
 }
 
 /**
@@ -113,10 +301,15 @@ export async function routePublicWebhookTrigger(
     return true;
   }
 
-  let body: Record<string, unknown> = {};
+  let body: unknown = {};
+  let rawBody = "";
   if (method === "POST") {
-    body = await readJsonBody<Record<string, unknown>>(req);
+    const parsedBody = await readWebhookTriggerBody(req);
+    body = parsedBody.body;
+    rawBody = parsedBody.rawBody;
   }
+  const bodyObj: Record<string, unknown> = isPlainObject(body) ? body : {};
+  const queryObj = parseUrlSearchParamsToObj(url.searchParams);
 
   let scheduleDef: ReturnType<ControlPlaneContext["scheduleRepo"]["getSchedule"]> | undefined;
   if (webhook.actionKind === "schedule") {
@@ -133,13 +326,15 @@ export async function routePublicWebhookTrigger(
     }
   }
 
+  const allowBodyControlKeys = webhook.paramMapping.mode !== "rules";
   const effectiveTargetKind: TargetKind =
     webhook.actionKind === "schedule"
       ? (scheduleDef?.targetKind ?? webhook.targetKind)
       : webhook.targetKind;
   const requestedTargetId =
-    assertOptionalStringField(body.targetId, "targetId", 128)?.trim() ||
-    url.searchParams.get("targetId")?.trim();
+    (allowBodyControlKeys
+      ? assertOptionalStringField(bodyObj.targetId, "targetId", 128)?.trim()
+      : undefined) || url.searchParams.get("targetId")?.trim();
 
   if (effectiveTargetKind === "device") {
     if (requestedTargetId && webhook.targetId && requestedTargetId !== webhook.targetId) {
@@ -183,7 +378,7 @@ export async function routePublicWebhookTrigger(
     }
   }
 
-  let queryParamsObj: Record<string, unknown> = {};
+  let queryParamsObj: Record<string, unknown> | undefined;
   const rawQueryParams = url.searchParams.get("params")?.trim();
   if (rawQueryParams) {
     try {
@@ -198,30 +393,113 @@ export async function routePublicWebhookTrigger(
       throw new ValidationError("Query parameter params is not valid JSON");
     }
   }
-  const bodyParams = assertOptionalPlainObject(body.params, "params") ?? {};
-  const mergedParams = { ...webhook.defaultParams, ...queryParamsObj, ...bodyParams };
-  const waitSecRaw = Number(body.waitSec ?? url.searchParams.get("waitSec") ?? 0);
-  const waitSec = Number.isFinite(waitSecRaw) ? Math.max(0, Math.min(60, waitSecRaw)) : 0;
+
+  // 在 explicit 模式下仍校验 body.params 类型，保持旧行为一致
+  if (webhook.paramMapping.mode === "explicit" && bodyObj.params !== undefined) {
+    assertOptionalPlainObject(bodyObj.params, "params");
+  }
+
+  const resolvedParams = resolveWebhookParams({
+    defaultParams: webhook.defaultParams,
+    mapping: webhook.paramMapping,
+    body,
+    rawBody,
+    query: queryObj,
+    queryParamsObj,
+    headers: req.headers,
+  });
+
+  if (!resolvedParams.ok) {
+    recordAudit(ctx, req, {
+      category: "webhook",
+      action: "webhook.trigger",
+      outcome: "failure",
+      resourceType: "webhook",
+      resourceId: webhook.webhookId,
+      resourceName: webhook.name,
+      summary: `Rejected trigger on webhook "${webhook.name}" due to invalid parameter "${resolvedParams.field}"`,
+      detail: {
+        reason: resolvedParams.code,
+        field: resolvedParams.field,
+      },
+      actor: { actorType: "webhook", actorId: webhook.webhookId, actorLabel: webhook.name },
+    });
+    sendJson(res, 400, {
+      error: resolvedParams.code,
+      field: resolvedParams.field,
+      message: resolvedParams.message,
+    });
+    return true;
+  }
+
+  const mergedParams = resolvedParams.params;
+  const hasParams = Object.keys(mergedParams).length > 0;
+
+  const hasExplicitBodyWait =
+    allowBodyControlKeys &&
+    bodyObj.waitSec !== undefined &&
+    bodyObj.waitSec !== null &&
+    bodyObj.waitSec !== "";
+  const rawQueryWait = url.searchParams.get("waitSec");
+  const hasExplicitQueryWait = rawQueryWait !== null && rawQueryWait.trim() !== "";
+  const waitSec = hasExplicitBodyWait
+    ? normalizeWebhookWaitSec(bodyObj.waitSec)
+    : hasExplicitQueryWait
+      ? normalizeWebhookWaitSec(rawQueryWait)
+      : normalizeWebhookWaitSec(webhook.defaultWaitSec);
 
   let runId: string;
   let initialStatus = "queued";
+  let batchId: string | undefined;
+  let batchSize: number | undefined;
 
   if (webhook.actionKind === "schedule" && scheduleDef) {
-    const steps = scheduleDef.steps.map((activityId) => ({ activityId }));
-    const started = await ctx.runManager.startQueueRun({
-      targetKind: effectiveTargetKind,
-      targetId: effectiveTargetId,
-      label: `Webhook: ${webhook.name} (${scheduleDef.label})`,
-      steps,
-      allowedTaskKinds: scheduleDef.taskKinds.length > 0 ? scheduleDef.taskKinds : undefined,
-      taskTimeoutSeconds: scheduleDef.taskTimeoutSeconds,
-      retryLimit: scheduleDef.retryLimit,
-      retryDelaySeconds: scheduleDef.retryDelaySeconds,
-      busyPolicy: "queue",
-      recovery: effectiveTargetKind === "headless" ? scheduleDef.recovery : undefined,
-    });
-    runId = started.runId;
-    initialStatus = started.status ?? "running";
+    const steps = scheduleDef.steps.map((activityId) => ({
+      activityId,
+      ...(hasParams ? { params: mergedParams } : {}),
+    }));
+    const scheduleAccountEnv =
+      effectiveTargetKind === "headless" ? ctx.runManager.resolveStepsAccountEnv(steps) : undefined;
+    if (scheduleAccountEnv) {
+      const batch = await ctx.runManager.startFanOutQueueRun({
+        targetKind: "headless",
+        targetId: effectiveTargetId,
+        steps,
+        label: `Webhook: ${webhook.name} (${scheduleDef.label})`,
+        envName: scheduleAccountEnv,
+        accountRun: scheduleDef.accountRun,
+        allowedTaskKinds: scheduleDef.taskKinds.length > 0 ? scheduleDef.taskKinds : undefined,
+        taskTimeoutSeconds: scheduleDef.taskTimeoutSeconds,
+        retryLimit: scheduleDef.retryLimit,
+        retryDelaySeconds: scheduleDef.retryDelaySeconds,
+        recovery: scheduleDef.recovery,
+      });
+      const first = batch.items[0];
+      if (!first) {
+        throw new ValidationError(
+          `No enabled account run started for schedule "${scheduleDef.label}"`,
+        );
+      }
+      runId = first.runId;
+      initialStatus = first.status ?? "running";
+      batchId = batch.batchId;
+      batchSize = batch.totalAccounts > 1 ? batch.totalAccounts : undefined;
+    } else {
+      const started = await ctx.runManager.startQueueRun({
+        targetKind: effectiveTargetKind,
+        targetId: effectiveTargetId,
+        label: `Webhook: ${webhook.name} (${scheduleDef.label})`,
+        steps,
+        allowedTaskKinds: scheduleDef.taskKinds.length > 0 ? scheduleDef.taskKinds : undefined,
+        taskTimeoutSeconds: scheduleDef.taskTimeoutSeconds,
+        retryLimit: scheduleDef.retryLimit,
+        retryDelaySeconds: scheduleDef.retryDelaySeconds,
+        busyPolicy: "queue",
+        recovery: effectiveTargetKind === "headless" ? scheduleDef.recovery : undefined,
+      });
+      runId = started.runId;
+      initialStatus = started.status ?? "running";
+    }
   } else {
     if (!webhook.scriptId) {
       throw new ValidationError("Webhook is not bound to a script");
@@ -239,55 +517,280 @@ export async function routePublicWebhookTrigger(
       targetId: effectiveTargetId,
       scriptId: webhook.scriptId,
       entryId: webhook.entryId,
-      params: Object.keys(mergedParams).length > 0 ? mergedParams : undefined,
+      params: hasParams ? mergedParams : undefined,
       busyPolicy: "queue",
     });
     runId = started.runId;
     initialStatus = started.status ?? "running";
+    batchId = started.batchId;
+    batchSize = started.batchSize;
   }
 
   ctx.webhookRepo.markTriggered(webhook.webhookId, runId);
-  recordAudit(ctx, req, {
-    category: "webhook",
-    action: "webhook.trigger",
-    resourceType: "webhook",
-    resourceId: webhook.webhookId,
-    resourceName: webhook.name,
-    summary: `Triggered webhook "${webhook.name}"`,
-    detail: {
-      actionKind: webhook.actionKind,
-      targetKind: effectiveTargetKind,
-      targetId: effectiveTargetId,
-      runId,
-    },
-    actor: { actorType: "webhook", actorId: webhook.webhookId, actorLabel: webhook.name },
-  });
+
+  const auditTrigger = (syncCompleted: boolean, timedOut: boolean) => {
+    recordAudit(ctx, req, {
+      category: "webhook",
+      action: "webhook.trigger",
+      resourceType: "webhook",
+      resourceId: webhook.webhookId,
+      resourceName: webhook.name,
+      summary: `Triggered webhook "${webhook.name}"`,
+      detail: {
+        actionKind: webhook.actionKind,
+        targetKind: effectiveTargetKind,
+        targetId: effectiveTargetId,
+        runId,
+        ...(batchId ? { batchId } : {}),
+        ...(resolvedParams.mappedKeys.length > 0
+          ? { mappedParamKeys: resolvedParams.mappedKeys }
+          : {}),
+        waitSec,
+        responseMode: webhook.responseMode,
+        syncCompleted,
+        timedOut,
+      },
+      actor: { actorType: "webhook", actorId: webhook.webhookId, actorLabel: webhook.name },
+    });
+  };
 
   if (waitSec > 0) {
-    const finalRun = await waitForRunCompletion(req, res, ctx, runId, waitSec * 1000);
-    if (finalRun && TERMINAL_RUN_STATUSES.has(finalRun.status)) {
-      sendJson(res, 200, {
-        ok: finalRun.status === "success",
+    // 多账号批次同步等待
+    if (batchId && batchSize && batchSize > 1) {
+      const batchRes = await waitForBatchCompletion(res, ctx, batchId, batchSize, waitSec * 1000);
+      if (batchRes.completed) {
+        const sortedRuns = [...batchRes.runs].sort((a, b) => a.startedAt - b.startedAt);
+        const batchRunItems = sortedRuns.map((r) => {
+          const artifacts = mapArtifactsForWebhook(ctx, r.runId);
+          return {
+            runId: r.runId,
+            status: r.status,
+            ...(r.account ? { account: r.account } : {}),
+            startedAt: r.startedAt,
+            finishedAt: r.finishedAt,
+            durationMs:
+              r.finishedAt !== undefined ? Math.max(0, r.finishedAt - r.startedAt) : undefined,
+            ...(r.output ? { output: r.output } : {}),
+            ...(artifacts.length > 0 ? { artifacts } : {}),
+          };
+        });
+        const allArtifacts = batchRunItems.flatMap((item) => item.artifacts ?? []);
+        let successCount = 0;
+        let failedCount = 0;
+        let stoppedCount = 0;
+        let expiredCount = 0;
+        let blockedCount = 0;
+        const numericTotals: Record<string, number> = {};
+        for (const r of sortedRuns) {
+          if (r.status === "success") successCount += 1;
+          else if (r.status === "stopped") stoppedCount += 1;
+          else failedCount += 1;
+          if (r.account?.accountOutcome === "expired") expiredCount += 1;
+          if (r.account?.accountOutcome === "blocked") blockedCount += 1;
+          if (r.output) {
+            for (const [k, v] of Object.entries(r.output)) {
+              if (FORBIDDEN_KEYS.has(k)) continue;
+              if (typeof v === "number" && Number.isFinite(v)) {
+                numericTotals[k] = (numericTotals[k] ?? 0) + v;
+              }
+            }
+          }
+        }
+        const ok = sortedRuns.length > 0 && sortedRuns.every((r) => r.status === "success");
+        const batchStatus = ok ? "success" : failedCount > 0 ? "failed" : "stopped";
+        const startedAt = sortedRuns[0]?.startedAt;
+        const finishedAt = sortedRuns.reduce<number | undefined>((max, r) => {
+          if (r.finishedAt === undefined) return max;
+          return max === undefined ? r.finishedAt : Math.max(max, r.finishedAt);
+        }, undefined);
+        const durationMs =
+          startedAt !== undefined && finishedAt !== undefined
+            ? Math.max(0, finishedAt - startedAt)
+            : undefined;
+        const aggregatedOutput: Record<string, unknown> = {
+          ...numericTotals,
+          totalAccounts: sortedRuns.length,
+          successCount,
+          failedCount,
+          stoppedCount,
+          expiredCount,
+          blockedCount,
+        };
+        const batchSummary: Record<string, unknown> = {
+          totalAccounts: sortedRuns.length,
+          successCount,
+          failedCount,
+          stoppedCount,
+        };
+
+        auditTrigger(true, false);
+        if (res.writableEnded || res.destroyed) return true;
+
+        if (webhook.responseMode === "output") {
+          if (ok) {
+            sendJson(res, 200, aggregatedOutput);
+          } else {
+            sendJson(res, 500, {
+              ok: false,
+              error: "WEBHOOK_RUN_FAILED",
+              webhookId: webhook.webhookId,
+              runId,
+              batchId,
+              status: batchStatus,
+              message: `Batch completed with ${failedCount} failed and ${stoppedCount} stopped run(s)`,
+              summary: batchSummary,
+              output: aggregatedOutput,
+            });
+          }
+          return true;
+        }
+
+        if (webhook.responseMode === "template" && webhook.responseTemplate) {
+          const rendered = renderWebhookResponseTemplate(webhook.responseTemplate, {
+            ok,
+            status: batchStatus,
+            webhookId: webhook.webhookId,
+            runId,
+            batchId,
+            targetKind: effectiveTargetKind,
+            targetId: effectiveTargetId,
+            durationMs,
+            output: aggregatedOutput,
+            summary: batchSummary,
+            error: ok ? undefined : `Batch failed (${failedCount} failed)`,
+            artifacts: allArtifacts,
+            batchRuns: batchRunItems,
+          });
+          sendRenderedTemplateResponse(res, rendered.contentType, rendered.body);
+          return true;
+        }
+
+        sendJson(res, 200, {
+          ok,
+          webhookId: webhook.webhookId,
+          runId,
+          batchId,
+          targetKind: effectiveTargetKind,
+          targetId: effectiveTargetId,
+          status: batchStatus,
+          startedAt,
+          finishedAt,
+          durationMs,
+          summary: batchSummary,
+          output: aggregatedOutput,
+          ...(allArtifacts.length > 0 ? { artifacts: allArtifacts } : {}),
+          batchRuns: batchRunItems,
+        });
+        return true;
+      }
+
+      auditTrigger(false, true);
+      if (res.writableEnded || res.destroyed) return true;
+      const latestRun = ctx.runRepo.getRun(runId);
+      sendJson(res, 202, {
+        ok: true,
+        timedOut: true,
+        waitSec,
         webhookId: webhook.webhookId,
         runId,
+        batchId,
+        targetKind: effectiveTargetKind,
+        targetId: effectiveTargetId,
+        status: latestRun?.status ?? initialStatus,
+      });
+      return true;
+    }
+
+    // 单次运行同步等待
+    const finalRun = await waitForRunCompletion(res, ctx, runId, waitSec * 1000);
+    if (finalRun && TERMINAL_RUN_STATUSES.has(finalRun.status)) {
+      const ok = finalRun.status === "success";
+      const durationMs =
+        finalRun.finishedAt !== undefined
+          ? Math.max(0, finalRun.finishedAt - finalRun.startedAt)
+          : undefined;
+      const artifacts = mapArtifactsForWebhook(ctx, runId);
+      const errorText = ok ? undefined : extractRunErrorText(finalRun.summary);
+
+      auditTrigger(true, false);
+      if (res.writableEnded || res.destroyed) return true;
+
+      if (webhook.responseMode === "output") {
+        if (ok) {
+          sendJson(res, 200, finalRun.output ?? {});
+        } else {
+          sendJson(res, 500, {
+            ok: false,
+            error: "WEBHOOK_RUN_FAILED",
+            webhookId: webhook.webhookId,
+            runId,
+            status: finalRun.status,
+            message: errorText ?? "Webhook run failed",
+            summary: finalRun.summary,
+            ...(finalRun.output ? { output: finalRun.output } : {}),
+          });
+        }
+        return true;
+      }
+
+      if (webhook.responseMode === "template" && webhook.responseTemplate) {
+        const rendered = renderWebhookResponseTemplate(webhook.responseTemplate, {
+          ok,
+          status: finalRun.status,
+          webhookId: webhook.webhookId,
+          runId,
+          targetKind: effectiveTargetKind,
+          targetId: effectiveTargetId,
+          durationMs,
+          output: finalRun.output ?? {},
+          summary: finalRun.summary,
+          error: errorText,
+          artifacts,
+        });
+        sendRenderedTemplateResponse(res, rendered.contentType, rendered.body);
+        return true;
+      }
+
+      sendJson(res, 200, {
+        ok,
+        webhookId: webhook.webhookId,
+        runId,
+        ...(batchId ? { batchId } : {}),
         targetKind: effectiveTargetKind,
         targetId: effectiveTargetId,
         status: finalRun.status,
         startedAt: finalRun.startedAt,
         finishedAt: finalRun.finishedAt,
-        durationMs: finalRun.finishedAt
-          ? Math.max(0, finalRun.finishedAt - finalRun.startedAt)
-          : undefined,
+        durationMs,
         summary: finalRun.summary,
+        ...(finalRun.output ? { output: finalRun.output } : {}),
+        ...(artifacts.length > 0 ? { artifacts } : {}),
       });
       return true;
     }
+
+    auditTrigger(false, true);
+    if (res.writableEnded || res.destroyed) return true;
+    sendJson(res, 202, {
+      ok: true,
+      timedOut: true,
+      waitSec,
+      webhookId: webhook.webhookId,
+      runId,
+      ...(batchId ? { batchId } : {}),
+      targetKind: effectiveTargetKind,
+      targetId: effectiveTargetId,
+      status: finalRun?.status ?? initialStatus,
+    });
+    return true;
   }
 
+  auditTrigger(false, false);
   sendJson(res, 202, {
     ok: true,
     webhookId: webhook.webhookId,
     runId,
+    ...(batchId ? { batchId } : {}),
     targetKind: effectiveTargetKind,
     targetId: effectiveTargetId,
     status: initialStatus,
@@ -379,6 +882,10 @@ export async function routeWebhookManagementRequests(
     }
 
     const defaultParams = assertOptionalPlainObject(body.defaultParams, "defaultParams") ?? {};
+    const paramMapping = validateWebhookParamMapping(body.paramMapping);
+    const defaultWaitSec = validateWebhookWaitSec(body.defaultWaitSec);
+    const responseMode = validateWebhookResponseMode(body.responseMode);
+    const responseTemplate = validateWebhookResponseTemplate(body.responseTemplate, responseMode);
     const enabled = assertOptionalBooleanField(body.enabled, "enabled") ?? true;
 
     const item = ctx.webhookRepo.create({
@@ -390,6 +897,10 @@ export async function routeWebhookManagementRequests(
       entryId: actionKind === "script" ? entryId : undefined,
       scheduleId: actionKind === "schedule" ? scheduleId : undefined,
       defaultParams,
+      paramMapping,
+      defaultWaitSec,
+      responseMode,
+      responseTemplate,
       enabled,
     });
     recordAudit(ctx, req, {
@@ -404,7 +915,12 @@ export async function routeWebhookManagementRequests(
         targetKind: item.targetKind,
         targetId: item.targetId,
         scriptId: item.scriptId,
+        entryId: item.entryId,
         scheduleId: item.scheduleId,
+        mappingMode: item.paramMapping.mode,
+        mappingRuleCount: item.paramMapping.rules.length,
+        defaultWaitSec: item.defaultWaitSec,
+        responseMode: item.responseMode,
         enabled: item.enabled,
       },
     });
@@ -448,6 +964,13 @@ export async function routeWebhookManagementRequests(
       }
       if (body.enabled !== undefined) {
         patch.enabled = assertOptionalBooleanField(body.enabled, "enabled");
+      }
+      if (body.entryId !== undefined && existing.actionKind === "script") {
+        if (body.entryId === null || body.entryId === "") {
+          patch.entryId = null;
+        } else {
+          patch.entryId = assertStringField(body.entryId, "entryId", 128).trim();
+        }
       }
       if (body.targetKind !== undefined) {
         const tk = assertStringField(body.targetKind, "targetKind", 16).trim();
@@ -494,6 +1017,28 @@ export async function routeWebhookManagementRequests(
       if (body.defaultParams !== undefined) {
         patch.defaultParams = assertOptionalPlainObject(body.defaultParams, "defaultParams") ?? {};
       }
+      if (body.paramMapping !== undefined) {
+        patch.paramMapping = validateWebhookParamMapping(body.paramMapping);
+      }
+      if (body.defaultWaitSec !== undefined) {
+        patch.defaultWaitSec = validateWebhookWaitSec(body.defaultWaitSec);
+      }
+      if (body.responseMode !== undefined) {
+        patch.responseMode = validateWebhookResponseMode(body.responseMode);
+      }
+      const effectiveResponseMode = patch.responseMode ?? existing.responseMode;
+      if (body.responseTemplate !== undefined || patch.responseMode !== undefined) {
+        const rawTemplate =
+          body.responseTemplate !== undefined ? body.responseTemplate : existing.responseTemplate;
+        const validatedTemplate = validateWebhookResponseTemplate(
+          rawTemplate,
+          effectiveResponseMode,
+        );
+        if (body.responseTemplate !== undefined) {
+          patch.responseTemplate = validatedTemplate ?? null;
+        }
+      }
+
       const item = ctx.webhookRepo.update(webhookId, patch);
       if (!item) {
         sendJson(res, 404, { error: "WEBHOOK_NOT_FOUND", webhookId });
@@ -511,6 +1056,9 @@ export async function routeWebhookManagementRequests(
           enabled: item.enabled,
           targetKind: item.targetKind,
           targetId: item.targetId,
+          mappingMode: item.paramMapping.mode,
+          defaultWaitSec: item.defaultWaitSec,
+          responseMode: item.responseMode,
         },
       });
       sendJson(res, 200, { item });

@@ -1633,7 +1633,7 @@ export class RunManager {
       if (!first) {
         throw new ValidationError(`No account run started for ${resolved.displayName}`);
       }
-      return batch.items.length > 1 ? { ...first, batchSize: batch.items.length } : first;
+      return batch.totalAccounts > 1 ? { ...first, batchSize: batch.totalAccounts } : first;
     }
 
     const dryRun = input.dryRun ?? false;

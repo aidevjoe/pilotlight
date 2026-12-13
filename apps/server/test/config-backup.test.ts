@@ -148,10 +148,20 @@ describe("config-backup", () => {
       actionKind: "script",
       targetKind: "headless",
       scriptId: "custom.demo",
+      defaultWaitSec: 30,
+      responseMode: "template",
+      responseTemplate: '{"ok": {{ok}}, "points": {{output.points}}}',
+      paramMapping: {
+        mode: "rules",
+        rules: [{ target: "user", source: "body.user.name", type: "string", required: true }],
+      },
     });
     const bundle = await exportConfigBackup(sourceCtx);
     expect(bundle.data.webhooks).toHaveLength(1);
     expect(bundle.data.webhooks?.[0]?.secret).toBe(createdWebhook.secret);
+    expect(bundle.data.webhooks?.[0]?.defaultWaitSec).toBe(30);
+    expect(bundle.data.webhooks?.[0]?.responseMode).toBe("template");
+    expect(bundle.data.webhooks?.[0]?.paramMapping?.rules).toHaveLength(1);
 
     const targetCtx = makeCtx();
     targetCtx.deviceRepo.upsert({
@@ -195,9 +205,15 @@ describe("config-backup", () => {
       "http://source-swipt-token@192.168.1.100:8080",
     );
     expect(targetCtx.notificationRepo.listChannels()[0]?.config.deviceKey).toBe("source-bark-key");
-    expect(targetCtx.webhookRepo.getById(createdWebhook.webhookId)?.secret).toBe(
-      createdWebhook.secret,
-    );
+    const restoredWh = targetCtx.webhookRepo.getById(createdWebhook.webhookId);
+    expect(restoredWh?.secret).toBe(createdWebhook.secret);
+    expect(restoredWh?.defaultWaitSec).toBe(30);
+    expect(restoredWh?.responseMode).toBe("template");
+    expect(restoredWh?.responseTemplate).toBe('{"ok": {{ok}}, "points": {{output.points}}}');
+    expect(restoredWh?.paramMapping).toEqual({
+      mode: "rules",
+      rules: [{ target: "user", source: "body.user.name", type: "string", required: true }],
+    });
   });
 
   it("exports and restores installed scripts via standard ZIP archive (backup.json + scripts/*.zip)", async () => {
@@ -245,5 +261,44 @@ export default defineHeadlessScript({ async run() { return { status: "done" }; }
     expect(restored?.name).toBe("Backup Demo");
     expect(restored?.enabled).toBe(false);
     expect(targetCtx.scriptMetaRepo.getSavedParams("custom.backup_demo")).toEqual({ retry: 3 });
+  });
+
+  it("clears stale webhook responseTemplate on merge overwrite and downgrades template mode without template", async () => {
+    const targetCtx = makeCtx();
+    const existing = targetCtx.webhookRepo.create({
+      name: "Existing Template Hook",
+      actionKind: "script",
+      targetKind: "headless",
+      scriptId: "custom.demo",
+      defaultWaitSec: 15,
+      responseMode: "template",
+      responseTemplate: '{"old": true}',
+    });
+
+    const sourceCtx = makeCtx();
+    const bundle = await exportConfigBackup(sourceCtx);
+    bundle.data.webhooks = [
+      {
+        webhookId: existing.webhookId,
+        name: "Updated Standard Hook",
+        secret: existing.secret,
+        actionKind: "script",
+        targetKind: "headless",
+        scriptId: "custom.demo",
+        defaultWaitSec: 20,
+        responseMode: "template",
+        enabled: true,
+      },
+    ];
+
+    const result = await importConfigBackup(targetCtx, bundle, {
+      dryRun: false,
+      strategy: "merge",
+    });
+    expect(result.counts.webhooks).toEqual({ created: 0, updated: 1, skipped: 0 });
+    const updated = targetCtx.webhookRepo.getById(existing.webhookId);
+    expect(updated?.name).toBe("Updated Standard Hook");
+    expect(updated?.responseMode).toBe("standard");
+    expect(updated?.responseTemplate).toBeUndefined();
   });
 });

@@ -388,6 +388,26 @@ export const SCHEMA_MIGRATIONS: readonly SchemaMigration[] = [
       }
     },
   },
+  {
+    version: 5,
+    description: "Add webhook parameter mapping, default sync wait timeout, and response mode",
+    up: (db) => {
+      const cols = db.prepare("PRAGMA table_info(webhooks)").all() as Array<{ name: string }>;
+      const names = new Set(cols.map((c) => c.name));
+      if (!names.has("param_mapping_json")) {
+        db.exec("ALTER TABLE webhooks ADD COLUMN param_mapping_json TEXT NOT NULL DEFAULT '{}';");
+      }
+      if (!names.has("default_wait_sec")) {
+        db.exec("ALTER TABLE webhooks ADD COLUMN default_wait_sec INTEGER NOT NULL DEFAULT 0;");
+      }
+      if (!names.has("response_mode")) {
+        db.exec("ALTER TABLE webhooks ADD COLUMN response_mode TEXT NOT NULL DEFAULT 'standard';");
+      }
+      if (!names.has("response_template")) {
+        db.exec("ALTER TABLE webhooks ADD COLUMN response_template TEXT;");
+      }
+    },
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = SCHEMA_MIGRATIONS.at(-1)?.version ?? 1;
