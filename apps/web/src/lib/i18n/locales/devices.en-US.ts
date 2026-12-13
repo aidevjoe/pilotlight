@@ -597,6 +597,14 @@ export const devicesEnUS: Record<keyof typeof devicesZhCN, string> = {
   "devices.form.deleteBtn": "Delete Device",
   "devices.form.deviceIdLabel": "Unique Device ID",
   "devices.form.deviceIdPlaceholder": "android:m20 or ios:my-iphone",
+  "devices.form.deviceIdImmutableHint":
+    "Immutable after creation; used for API, webhook, and schedule references",
+  "devices.form.deviceIdCreateHint":
+    "Optional. Auto-generated from name or address if left blank; immutable after creation.",
+  "devices.form.advancedExpand": "Advanced (Custom Device ID)",
+  "devices.form.advancedCollapse": "Hide Advanced Options",
+  "devices.form.copyId": "Copy ID",
+  "devices.form.copiedId": "Copied",
   "devices.form.nameLabel": "Display Name",
   "devices.form.namePlaceholder": "Leave blank to auto-detect model on test",
   "devices.form.platformLabel": "Platform",

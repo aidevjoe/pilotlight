@@ -1,10 +1,13 @@
 import type { DevicePlatform } from "@pilot/contracts";
 import {
+  Check,
   CheckCircle2,
+  Copy,
   Link2,
   PlugZap,
   RefreshCw,
   ShieldAlert,
+  SlidersHorizontal,
   Trash2,
   XCircle,
 } from "lucide-react";
@@ -21,14 +24,23 @@ import { useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
 
 export type DeviceFormTarget =
-  | { mode: "create"; preset?: ScannedDeviceItem }
-  | { mode: "edit"; device: FleetDeviceItem };
+  { mode: "create"; preset?: ScannedDeviceItem } | { mode: "edit"; device: FleetDeviceItem };
 
 interface DeviceFormModalProps {
   target: DeviceFormTarget | null;
   onClose: () => void;
   onSaved: (createdDeviceId?: string) => Promise<void>;
   onRequestDelete: (device: FleetDeviceItem) => void;
+}
+
+function buildDefaultDeviceId(
+  platform: DevicePlatform,
+  name: string,
+  transportAddr: string,
+): string {
+  const raw = name.trim() || transportAddr.trim() || "dev";
+  const slug = raw.replace(/[^a-zA-Z0-9._-]/g, "_").replace(/^_+|_+$/g, "") || "dev";
+  return `${platform}:${slug}`;
 }
 
 export function DeviceFormModal({
@@ -44,6 +56,9 @@ export function DeviceFormModal({
   const editing = target?.mode === "edit";
 
   const [deviceId, setDeviceId] = useState("");
+  const [deviceIdTouched, setDeviceIdTouched] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [copiedId, setCopiedId] = useState(false);
   const [name, setName] = useState("");
   const [platform, setPlatform] = useState<DevicePlatform>("android");
   const [transportAddr, setTransportAddr] = useState("");
@@ -76,11 +91,8 @@ export function DeviceFormModal({
           }
           if (!isEdit) {
             setDeviceId((prev) => {
-              if (!prev.trim() || prev === "android:dev" || prev === "ios:dev") {
-                const slug = (res.suggestedName || addr).replace(/[^a-zA-Z0-9._-]/g, "_");
-                return `${targetPlatform}:${slug}`;
-              }
-              return prev;
+              if (deviceIdTouched) return prev;
+              return buildDefaultDeviceId(targetPlatform, res.suggestedName || "", addr);
             });
           }
           pushToast(t("devices.form.probeSuccessToast"), {
@@ -109,7 +121,7 @@ export function DeviceFormModal({
         setProbing(false);
       }
     },
-    [pushToast, t],
+    [deviceIdTouched, pushToast, t],
   );
 
   const runProbe = () => void probeAddress(platform, transportAddr, editing);
@@ -122,6 +134,9 @@ export function DeviceFormModal({
     setPairAddr("");
     setPairingCode("");
     setPairResult(null);
+    setDeviceIdTouched(false);
+    setAdvancedOpen(false);
+    setCopiedId(false);
 
     if (!target) return;
     if (target.mode === "edit") {
@@ -135,13 +150,11 @@ export function DeviceFormModal({
     const preset = target.preset;
     const nextPlatform = preset?.platform ?? "android";
     const nextAddr = preset?.transportAddr ?? "";
+    const nextName = preset?.suggestedName ?? "";
     setPlatform(nextPlatform);
     setTransportAddr(nextAddr);
-    setName(preset?.suggestedName ?? "");
-    setDeviceId(
-      preset?.resolvedDeviceId ??
-        `${nextPlatform}:${(nextAddr || "dev").replace(/[^a-zA-Z0-9._-]/g, "_")}`,
-    );
+    setName(nextName);
+    setDeviceId(preset?.resolvedDeviceId ?? buildDefaultDeviceId(nextPlatform, nextName, nextAddr));
     if (preset?.state === "unauthorized" && nextPlatform === "android" && nextAddr) {
       void probeAddress(nextPlatform, nextAddr, false);
     }
@@ -229,6 +242,16 @@ export function DeviceFormModal({
     }
   };
 
+  const copyDeviceId = async () => {
+    try {
+      await navigator.clipboard.writeText(deviceId);
+      setCopiedId(true);
+      window.setTimeout(() => setCopiedId(false), 1500);
+    } catch {
+      pushToast(deviceId, { tone: "info" });
+    }
+  };
+
   const submitForm = async () => {
     if (savingDevice) return;
     setSavingDevice(true);
@@ -239,10 +262,11 @@ export function DeviceFormModal({
         onClose();
         await onSaved();
       } else {
-        await api.createDevice({ deviceId, name, platform, transportAddr });
+        const resolvedId = deviceId.trim() || buildDefaultDeviceId(platform, name, transportAddr);
+        await api.createDevice({ deviceId: resolvedId, name, platform, transportAddr });
         pushToast(t("devices.form.addedToast"), { tone: "success" });
         onClose();
-        await onSaved(deviceId);
+        await onSaved(resolvedId);
       }
     } catch (err) {
       pushToast(t("devices.form.saveFailedToast"), {
@@ -286,33 +310,63 @@ export function DeviceFormModal({
         </>
       }
     >
-      <label className="pl-field">
-        <span className="pl-label">{t("devices.form.deviceIdLabel")}</span>
-        <input
-          className="pl-input mono"
-          value={deviceId}
-          disabled={editing}
-          onChange={(e) => setDeviceId(e.target.value)}
-          placeholder={t("devices.form.deviceIdPlaceholder")}
-        />
-      </label>
-      <label className="pl-field">
-        <span className="pl-label">{t("devices.form.nameLabel")}</span>
-        <input
-          className="pl-input"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder={t("devices.form.namePlaceholder")}
-        />
-      </label>
+      {editing && (
+        <div
+          style={{
+            padding: "8px 10px",
+            borderRadius: 8,
+            background: "var(--bg-elevated)",
+            border: "1px solid var(--border-subtle)",
+            display: "flex",
+            flexDirection: "column",
+            gap: 4,
+          }}
+        >
+          <div className="pl-between" style={{ gap: 8 }}>
+            <div className="pl-row" style={{ gap: 8, minWidth: 0 }}>
+              <span className="muted" style={{ fontSize: 12, flexShrink: 0 }}>
+                {t("devices.form.deviceIdLabel")}
+              </span>
+              <code
+                className="mono"
+                style={{
+                  fontSize: 12.5,
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {deviceId}
+              </code>
+            </div>
+            <Button type="button" size="sm" variant="ghost" onClick={() => void copyDeviceId()}>
+              {copiedId ? <Check size={12} /> : <Copy size={12} />}
+              {copiedId ? t("devices.form.copiedId") : t("devices.form.copyId")}
+            </Button>
+          </div>
+          <div className="muted" style={{ fontSize: 11.5 }}>
+            {t("devices.form.deviceIdImmutableHint")}
+          </div>
+        </div>
+      )}
       <label className="pl-field">
         <span className="pl-label">{t("devices.form.platformLabel")}</span>
         <select
           className="pl-select"
           value={platform}
           onChange={(e) => {
-            setPlatform(e.target.value as DevicePlatform);
+            const nextPlatform = e.target.value as DevicePlatform;
+            setPlatform(nextPlatform);
             setProbeResult(null);
+            if (!editing && !deviceIdTouched && !target?.preset?.resolvedDeviceId) {
+              setDeviceId(
+                buildDefaultDeviceId(
+                  nextPlatform,
+                  name || probeResult?.suggestedName || "",
+                  transportAddr,
+                ),
+              );
+            }
           }}
         >
           <option value="android">Android (ADB + Scrcpy)</option>
@@ -327,8 +381,18 @@ export function DeviceFormModal({
             style={{ flex: 1 }}
             value={transportAddr}
             onChange={(e) => {
-              setTransportAddr(e.target.value);
+              const nextAddr = e.target.value;
+              setTransportAddr(nextAddr);
               setProbeResult(null);
+              if (!editing && !deviceIdTouched && !target?.preset?.resolvedDeviceId) {
+                setDeviceId(
+                  buildDefaultDeviceId(
+                    platform,
+                    name || probeResult?.suggestedName || "",
+                    nextAddr,
+                  ),
+                );
+              }
             }}
             placeholder={
               platform === "android"
@@ -345,6 +409,21 @@ export function DeviceFormModal({
           </Button>
         </div>
       </div>
+      <label className="pl-field">
+        <span className="pl-label">{t("devices.form.nameLabel")}</span>
+        <input
+          className="pl-input"
+          value={name}
+          onChange={(e) => {
+            const nextName = e.target.value;
+            setName(nextName);
+            if (!editing && !deviceIdTouched && !target?.preset?.resolvedDeviceId) {
+              setDeviceId(buildDefaultDeviceId(platform, nextName, transportAddr));
+            }
+          }}
+          placeholder={t("devices.form.namePlaceholder")}
+        />
+      </label>
 
       {probeResult && (
         <div
@@ -424,6 +503,50 @@ export function DeviceFormModal({
                 {t("devices.form.probeHint")}
               </div>
             )}
+        </div>
+      )}
+
+      {!editing && (
+        <div style={{ marginTop: 4 }}>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => setAdvancedOpen((v) => !v)}
+          >
+            <SlidersHorizontal size={13} />{" "}
+            {advancedOpen ? t("devices.form.advancedCollapse") : t("devices.form.advancedExpand")}
+          </Button>
+          {advancedOpen && (
+            <div
+              style={{
+                marginTop: 6,
+                padding: 10,
+                borderRadius: 8,
+                background: "var(--bg-elevated)",
+                border: "1px solid var(--border-subtle)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 6,
+              }}
+            >
+              <label className="pl-field" style={{ marginBottom: 0 }}>
+                <span className="pl-label">{t("devices.form.deviceIdLabel")}</span>
+                <input
+                  className="pl-input mono"
+                  value={deviceId}
+                  onChange={(e) => {
+                    setDeviceId(e.target.value);
+                    setDeviceIdTouched(true);
+                  }}
+                  placeholder={t("devices.form.deviceIdPlaceholder")}
+                />
+              </label>
+              <div className="muted" style={{ fontSize: 12 }}>
+                {t("devices.form.deviceIdCreateHint")}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
