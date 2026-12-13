@@ -431,9 +431,7 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
         title={t("settings.security.mcpCardTitle")}
         action={
           <div className="pl-row" style={{ gap: 6 }}>
-            <Badge tone="info">
-              {isHeadlessMode ? "MCP HTTP · 18 Tools (Headless)" : "MCP HTTP · 26 Tools"}
-            </Badge>
+            <Badge tone="info">MCP HTTP</Badge>
             <Button
               size="sm"
               disabled={testingMcp}
