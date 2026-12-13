@@ -281,11 +281,24 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
   },
   {
     name: "pilot_get_run",
-    description: "Get status, summary, and logs for a specific runId.",
+    description:
+      "Get status, summary, and recent (tail) logs for a specific runId, with truncation metadata.",
     inputSchema: {
       type: "object",
       properties: {
         runId: { type: "string", description: "Run ID" },
+        logLimit: {
+          type: "number",
+          description: "Max most-recent log events to return (1..500, default: 200)",
+        },
+        includeDebug: {
+          type: "boolean",
+          description: "Include debug-level events (default: false)",
+        },
+        includeEvidence: {
+          type: "boolean",
+          description: "Hydrate screen OCR/UI evidence snapshots on events (default: false)",
+        },
       },
       required: ["runId"],
       additionalProperties: false,
@@ -1031,7 +1044,18 @@ export async function executeMcpTool(
         if (!run) {
           throw new Error(`Run not found: ${runId}`);
         }
-        const events = ctx.runRepo.queryEvents({ runId, limit: 200 });
+        const logLimit =
+          typeof args.logLimit === "number" && Number.isFinite(args.logLimit)
+            ? Math.max(1, Math.min(500, Math.floor(args.logLimit)))
+            : 200;
+        const includeDebug = args.includeDebug === true;
+        const includeEvidence = args.includeEvidence === true;
+        const page = ctx.runRepo.tailEvents({
+          runId: run.runId,
+          limit: logLimit,
+          includeDebug,
+          includeEvidence,
+        });
         const artifacts = ctx.runRepo.listArtifacts(run.runId).map((a) => ({
           artifactId: a.artifactId,
           name: a.name,
@@ -1040,7 +1064,19 @@ export async function executeMcpTool(
           createdAt: a.createdAt,
           url: `/api/runs/${encodeURIComponent(a.runId)}/artifacts/${encodeURIComponent(a.artifactId)}`,
         }));
-        return okText({ run, events, artifacts });
+        return okText({
+          run,
+          events: page.items,
+          logMeta: {
+            totalCount: page.totalCount,
+            returnedCount: page.items.length,
+            hasMore: page.hasMore,
+            truncated: page.hasMore,
+            firstSeq: page.firstSeq,
+            lastSeq: page.lastSeq,
+          },
+          artifacts,
+        });
       }
 
       case "pilot_cancel_run": {
@@ -1461,13 +1497,15 @@ export async function executeMcpTool(
         const items = active.map((iv) => {
           const run = ctx.runRepo.getRun(iv.runId);
           const events = ctx.runRepo
-            .queryEvents({ runId: iv.runId, limit: 200 })
-            .slice(-recentLogLimit)
-            .map((e) => ({
+            .tailEvents({ runId: iv.runId, limit: recentLogLimit })
+            .items.map((e) => ({
+              seq: e.seq,
               ts: e.ts,
               level: e.level,
-              phase: e.phase,
-              line: e.line,
+              kind: e.kind,
+              message: e.message,
+              ...(e.reason ? { reason: e.reason } : {}),
+              ...(e.step ? { step: e.step } : {}),
             }));
           return {
             ...iv,

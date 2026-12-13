@@ -607,16 +607,70 @@ try {
         };
       },
     },
-    log: {
-      debug: (msg, meta) => console.log(`[DEBUG] ${msg}`, meta ?? ""),
-      info: (msg, meta) => console.log(`[INFO]  ${msg}`, meta ?? ""),
-      warn: (msg, meta) => console.log(`[WARN]  ${msg}`, meta ?? ""),
-      error: (msg, meta) => console.log(`[ERROR] ${msg}`, meta ?? ""),
-      act: (action, reason, meta) =>
-        console.log(`[ACT]   · ${action} | reason: ${reason}`, meta ?? ""),
-      decide: (decision, reason, meta) =>
-        console.log(`[DECIDE] · ${decision} | reason: ${reason}`, meta ?? ""),
-    },
+    log: (() => {
+      const secrets = new Set();
+      const stepStack = [];
+      const mask = (str) => {
+        let out = String(str ?? "");
+        for (const s of secrets) {
+          if (s && s.length >= 4) out = out.split(s).join("***");
+        }
+        return out;
+      };
+      const makeLogger = (bindings = {}) => {
+        const mergeMeta = (meta) => {
+          const merged = { ...bindings, ...(meta ?? {}) };
+          return Object.keys(merged).length > 0 ? merged : undefined;
+        };
+        const stepPrefix = () => (stepStack.length > 0 ? `[${stepStack.join(" > ")}] ` : "");
+        const api = {
+          debug: (msg, meta) => console.log(`[DEBUG] ${stepPrefix()}${mask(msg)}`, mergeMeta(meta) ?? ""),
+          info: (msg, meta) => console.log(`[INFO]  ${stepPrefix()}${mask(msg)}`, mergeMeta(meta) ?? ""),
+          warn: (msg, meta) => console.log(`[WARN]  ${stepPrefix()}${mask(msg)}`, mergeMeta(meta) ?? ""),
+          error: (msg, meta) => console.log(`[ERROR] ${stepPrefix()}${mask(msg)}`, mergeMeta(meta) ?? ""),
+          act: (action, reason, meta) =>
+            console.log(
+              `[ACT]   ${stepPrefix()}${mask(action)}${reason ? ` | reason: ${mask(reason)}` : ""}`,
+              mergeMeta(meta) ?? "",
+            ),
+          decide: (decision, reason, meta) =>
+            console.log(
+              `[DECIDE] ${stepPrefix()}${mask(decision)}${reason ? ` | reason: ${mask(reason)}` : ""}`,
+              mergeMeta(meta) ?? "",
+            ),
+          async step(title, fn, meta) {
+            const label = String(title ?? "").trim() || "step";
+            stepStack.push(label);
+            const t0 = Date.now();
+            console.log(`[STEP]  ${stepPrefix()}▶ ${mask(label)}`, mergeMeta(meta) ?? "");
+            try {
+              const res = await fn();
+              console.log(
+                `[STEP]  ${stepPrefix()}✓ ${mask(label)} (${Date.now() - t0}ms)`,
+                mergeMeta(meta) ?? "",
+              );
+              return res;
+            } catch (err) {
+              console.log(
+                `[STEP]  ${stepPrefix()}✗ ${mask(label)} (${Date.now() - t0}ms): ${mask(err instanceof Error ? err.message : String(err))}`,
+                mergeMeta(meta) ?? "",
+              );
+              throw err;
+            } finally {
+              stepStack.pop();
+            }
+          },
+          child: (extra) => makeLogger({ ...bindings, ...(extra ?? {}) }),
+          redact: (secret) => {
+            if (typeof secret === "string" && secret.trim().length >= 4) {
+              secrets.add(secret.trim());
+            }
+          },
+        };
+        return api;
+      };
+      return makeLogger();
+    })(),
     store: {
       async get(key) {
         const rec = kvStore.get(key);

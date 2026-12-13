@@ -277,7 +277,7 @@ export class DeviceSessionManager {
       !this.opts.leaseRepo.getOwner(deviceId)
     ) {
       if (this.opts.isDeviceCasting?.(deviceId)) {
-        trace.note("Device is casting; skipping post-run auto-lock");
+        trace.info("Device is casting; skipping post-run auto-lock");
         return;
       }
       const locked = await adapter.lockIfNeeded().catch(() => false);

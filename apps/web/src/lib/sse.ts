@@ -4,19 +4,23 @@ import type {
   LogEvent,
   TargetKind,
 } from "@pilot/contracts";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export function useSseLogStream(options: {
   enabled: boolean;
   targetKind?: TargetKind;
   targetId?: string;
   runId?: string;
+  /** 可选：读取已收到的最大日志序号，重建连接时通过 sinceSeq 补拉断线期间遗漏的日志。 */
+  getLastSeq?: () => number;
   onLog: (evt: LogEvent) => void;
   onRunUpdated?: () => void;
   onDeviceAction?: (evt: DeviceActionEvent) => void;
   onHumanIntervention?: (evt: HumanInterventionEvent) => void;
 }): boolean {
   const [connected, setConnected] = useState(false);
+  const getLastSeqRef = useRef(options.getLastSeq);
+  getLastSeqRef.current = options.getLastSeq;
 
   useEffect(() => {
     if (!options.enabled) {
@@ -27,6 +31,10 @@ export function useSseLogStream(options: {
     if (options.targetKind) q.set("targetKind", options.targetKind);
     if (options.targetId) q.set("targetId", options.targetId);
     if (options.runId) q.set("runId", options.runId);
+    const lastSeq = getLastSeqRef.current?.() ?? 0;
+    if (lastSeq > 0) {
+      q.set("sinceSeq", String(lastSeq));
+    }
     const qs = q.toString();
     const source = new EventSource(`/api/events/stream${qs ? `?${qs}` : ""}`);
 

@@ -1,9 +1,33 @@
 import type { LogEvent, ScreenEvidenceSnapshot } from "@pilot/contracts";
-import { Activity, ArrowDown, Check, ChevronDown, ChevronRight, Copy } from "lucide-react";
+import { Activity, ArrowDown, Camera, Check, ChevronDown, ChevronRight, Copy } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { api } from "../../lib/api/client.js";
 import { type StaticMessageKey, type TranslateFn, useI18n } from "../../lib/i18n/index.js";
 import { type BadgeTone, formatTimeShort } from "../../lib/labels.js";
 import { Badge, Button } from "../ui/index.js";
+
+/** 模块级帧快照 LRU 缓存（按 `${runId}:${frameSeq}` 去重，避免同帧反复请求）。 */
+const MAX_CACHED_FRAMES = 100;
+const screenFrameCache = new Map<string, ScreenEvidenceSnapshot>();
+
+function getCachedFrame(cacheKey: string): ScreenEvidenceSnapshot | undefined {
+  const hit = screenFrameCache.get(cacheKey);
+  if (hit) {
+    screenFrameCache.delete(cacheKey);
+    screenFrameCache.set(cacheKey, hit);
+  }
+  return hit;
+}
+
+function setCachedFrame(cacheKey: string, frame: ScreenEvidenceSnapshot): void {
+  screenFrameCache.delete(cacheKey);
+  screenFrameCache.set(cacheKey, frame);
+  while (screenFrameCache.size > MAX_CACHED_FRAMES) {
+    const oldest = screenFrameCache.keys().next().value;
+    if (oldest === undefined) break;
+    screenFrameCache.delete(oldest);
+  }
+}
 
 function formatScreenSource(src: string, t: TranslateFn): string {
   switch (src) {
@@ -18,58 +42,39 @@ function formatScreenSource(src: string, t: TranslateFn): string {
   }
 }
 
-function parseScreenEvidence(
-  machine: Record<string, unknown> | undefined,
-): ScreenEvidenceSnapshot | null {
-  if (!machine) return null;
-  const raw = machine.screen;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return null;
-  }
-  const s = raw as Partial<ScreenEvidenceSnapshot>;
-  if (!Array.isArray(s.nodes) && typeof s.packageName !== "string") {
-    return null;
-  }
-  return {
-    frameSeq: Number(s.frameSeq ?? 0),
-    capturedAt: Number(s.capturedAt ?? 0),
-    packageName: String(s.packageName ?? ""),
-    source: String(s.source ?? ""),
-    screenSize: String(s.screenSize ?? ""),
-    nodeCount: Number(s.nodeCount ?? (Array.isArray(s.nodes) ? s.nodes.length : 0)),
-    nodes: Array.isArray(s.nodes) ? s.nodes : [],
-    unpositionedText: Array.isArray(s.unpositionedText) ? s.unpositionedText : undefined,
-  };
-}
-
-function logLevelBadge(
+function levelBadgeMeta(
   level: LogEvent["level"],
-  phase: LogEvent["phase"],
   t: TranslateFn,
-): {
-  label: string;
-  tone: BadgeTone;
-} {
-  if (phase === "decide" || level === "decide") {
-    return { label: t("logs.level.decide"), tone: "info" };
-  }
+): { label: string; tone: BadgeTone } {
   switch (level) {
-    case "progress":
-    case "task":
-      return { label: t("logs.level.action"), tone: "amber" };
-    case "success":
-      return { label: t("logs.level.success"), tone: "success" };
-    case "skip":
-      return { label: t("logs.level.skip"), tone: "neutral" };
+    case "error":
+      return { label: t("logs.level.error"), tone: "danger" };
     case "warn":
       return { label: t("logs.level.warn"), tone: "warn" };
-    case "error":
-    case "interrupt":
-      return { label: t("logs.level.error"), tone: "danger" };
     case "debug":
       return { label: t("logs.level.debug"), tone: "neutral" };
     default:
       return { label: t("logs.level.info"), tone: "neutral" };
+  }
+}
+
+function kindBadgeMeta(
+  kind: LogEvent["kind"],
+  t: TranslateFn,
+): { label: string; tone: BadgeTone } | null {
+  switch (kind) {
+    case "decision":
+      return { label: t("logs.kind.decision"), tone: "info" };
+    case "action":
+      return { label: t("logs.kind.action"), tone: "amber" };
+    case "step":
+      return { label: t("logs.kind.step"), tone: "info" };
+    case "lifecycle":
+      return { label: t("logs.kind.lifecycle"), tone: "neutral" };
+    case "console":
+      return { label: t("logs.kind.console"), tone: "neutral" };
+    default:
+      return null;
   }
 }
 
@@ -90,30 +95,24 @@ export function matchesLogLevelFilter(evt: LogEvent, filter: LogLevelFilter): bo
     case "debug":
       return true;
     case "actions":
-      return (
-        evt.phase === "decide" ||
-        String(evt.phase) === "act" ||
-        evt.level === "decide" ||
-        evt.level === "progress" ||
-        evt.level === "task" ||
-        evt.level === "success"
-      );
+      return evt.kind === "decision" || evt.kind === "action" || evt.kind === "step";
     case "errors":
-      return evt.level === "warn" || evt.level === "error" || evt.level === "interrupt";
+      return evt.level === "warn" || evt.level === "error";
     default:
-      return evt.phase !== "machine" && evt.level !== "debug";
+      return evt.level !== "debug";
   }
 }
 
 function eventKey(evt: LogEvent, index: number): string {
-  return `${evt.seq ?? index}:${evt.ts}:${evt.line}`;
+  return evt.seq !== undefined ? `seq:${evt.seq}` : `${index}:${evt.ts}:${evt.kind}:${evt.message}`;
 }
 
 /**
  * 通用实时决策日志视图：
- * 1. 每行显示精确时间 (HH:MM:SS)、日志序号、决策/动作级别徽章与脚本来源；
- * 2. 支持查看决策详情与 OCR/控件树现场证据（全局开关或单条展开）；
- * 3. 智能吸底滚动：默认跟随最新日志，用户手动上滑翻看时自动暂停，回到底部或点按钮恢复。
+ * 1. 正交渲染 `level` (debug/info/warn/error) 与 `kind` (log/action/decision/lifecycle/console/step)；
+ * 2. 原生呈现结构化 `step` 路径、`reason` 依据与 `meta` 数据；
+ * 3. 屏幕证据帧按 `frameSeq` 懒加载并做客户端 LRU 缓存；
+ * 4. 智能吸底滚动：默认跟随最新日志，用户手动上滑翻看时自动暂停，回到底部或点按钮恢复。
  */
 export function LiveLogViewer({
   logs,
@@ -150,6 +149,9 @@ export function LiveLogViewer({
   const [pinnedToBottom, setPinnedToBottom] = useState(true);
   const [unreadCount, setUnreadCount] = useState(0);
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
+  const [frameState, setFrameState] = useState<
+    Record<string, { loading?: boolean; error?: boolean; data?: ScreenEvidenceSnapshot }>
+  >({});
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const copyPayload = useCallback((key: string, text: string) => {
@@ -162,6 +164,34 @@ export function LiveLogViewer({
         }, 1400);
       })
       .catch(() => {});
+  }, []);
+
+  const ensureScreenFrame = useCallback((runId: string, frameSeq: number) => {
+    const cacheKey = `${runId}:${frameSeq}`;
+    const cached = getCachedFrame(cacheKey);
+    if (cached) {
+      setFrameState((prev) =>
+        prev[cacheKey]?.data ? prev : { ...prev, [cacheKey]: { data: cached } },
+      );
+      return;
+    }
+    setFrameState((prev) => {
+      if (prev[cacheKey]?.loading || prev[cacheKey]?.data) return prev;
+      return { ...prev, [cacheKey]: { loading: true } };
+    });
+    void api
+      .getRunScreenFrame(runId, frameSeq)
+      .then((res) => {
+        if (res?.item) {
+          setCachedFrame(cacheKey, res.item);
+          setFrameState((prev) => ({ ...prev, [cacheKey]: { data: res.item } }));
+        } else {
+          setFrameState((prev) => ({ ...prev, [cacheKey]: { error: true } }));
+        }
+      })
+      .catch(() => {
+        setFrameState((prev) => ({ ...prev, [cacheKey]: { error: true } }));
+      });
   }, []);
 
   const markUserInteracting = useCallback(() => {
@@ -238,7 +268,6 @@ export function LiveLogViewer({
         setPinnedToBottom(false);
       }
     } else if (pinnedRef.current) {
-      // 内容高度增长或裁剪旧日志导致偏离底部，而非用户主动上滑：立即重新吸底
       autoScrollingRef.current = true;
       el.scrollTop = el.scrollHeight;
       lastScrollTopRef.current = el.scrollTop;
@@ -276,13 +305,15 @@ export function LiveLogViewer({
 
     const lastEvt = logs[logs.length - 1];
     const lastKey = lastEvt ? eventKey(lastEvt, logs.length - 1) : null;
-    const delta = logs.length > prevLenRef.current ? logs.length - prevLenRef.current : 1;
-    const changed = lastKey !== prevLastKeyRef.current || logs.length !== prevLenRef.current;
+    const prevLen = prevLenRef.current;
+    const prevLastKey = prevLastKeyRef.current;
     prevLenRef.current = logs.length;
     prevLastKeyRef.current = lastKey;
 
-    if (!changed) return;
+    // 若尾部日志未变（例如向上翻页加载更早日志 prepend），保持当前阅读位置不强制吸底、不误报未读数
+    if (lastKey === prevLastKey) return;
 
+    const delta = logs.length > prevLen ? logs.length - prevLen : 1;
     if (pinnedRef.current) {
       scrollToBottom(true);
     } else {
@@ -305,8 +336,26 @@ export function LiveLogViewer({
     return () => observer.disconnect();
   }, [scrollToBottom]);
 
-  const toggleExpand = (key: string) => {
-    setExpandedKeys((prev) => ({ ...prev, [key]: !prev[key] }));
+  // 全局展开详情时，对带 frameSeq 但尚未内联 screen 的可见帧做去重预拉（上限 10 帧防风暴）
+  useEffect(() => {
+    if (!showDetails) return;
+    let fetched = 0;
+    for (const evt of logs) {
+      if (evt.screen || evt.frameSeq === undefined || !evt.runId) continue;
+      const cacheKey = `${evt.runId}:${evt.frameSeq}`;
+      if (getCachedFrame(cacheKey) || frameState[cacheKey]) continue;
+      ensureScreenFrame(evt.runId, evt.frameSeq);
+      fetched += 1;
+      if (fetched >= 10) break;
+    }
+  }, [showDetails, logs, frameState, ensureScreenFrame]);
+
+  const toggleExpand = (key: string, evt: LogEvent) => {
+    const nextOpen = !expandedKeys[key];
+    setExpandedKeys((prev) => ({ ...prev, [key]: nextOpen }));
+    if (nextOpen && !evt.screen && evt.frameSeq !== undefined && evt.runId) {
+      ensureScreenFrame(evt.runId, evt.frameSeq);
+    }
   };
 
   const { suppressScriptTag, singleScriptTag } = useMemo(() => {
@@ -315,10 +364,10 @@ export function LiveLogViewer({
     }
     const distinct = new Set<string>();
     for (const evt of logs) {
-      const detail = evt.detail;
-      if (typeof detail?.scriptId === "string") {
+      const meta = evt.meta;
+      if (typeof meta?.scriptId === "string") {
         distinct.add(
-          `${detail.scriptId}${typeof detail.entryId === "string" ? `:${detail.entryId}` : ""}`,
+          `${meta.scriptId}${typeof meta.entryId === "string" ? `:${meta.entryId}` : ""}`,
         );
         if (distinct.size > 1) {
           return { suppressScriptTag: false, singleScriptTag: null as string | null };
@@ -376,30 +425,59 @@ export function LiveLogViewer({
           ) : (
             logs.map((evt, idx) => {
               const key = eventKey(evt, idx);
-              const lvlMeta = logLevelBadge(evt.level, evt.phase, t);
-              const detail = evt.detail;
+              const kindBadge = kindBadgeMeta(evt.kind, t);
+              const lvlBadge = levelBadgeMeta(evt.level, t);
+              const showSeparateLevel =
+                !kindBadge ||
+                evt.level === "error" ||
+                evt.level === "warn" ||
+                evt.level === "debug";
+
+              const meta = evt.meta;
               const scriptTag =
-                typeof detail?.scriptId === "string"
-                  ? `${detail.scriptId}${typeof detail.entryId === "string" ? `:${detail.entryId}` : ""}`
+                typeof meta?.scriptId === "string"
+                  ? `${meta.scriptId}${typeof meta.entryId === "string" ? `:${meta.entryId}` : ""}`
                   : null;
-              const extraDetail = detail
+              const extraMeta = meta
                 ? Object.fromEntries(
-                    Object.entries(detail).filter(([k]) => k !== "scriptId" && k !== "entryId"),
+                    Object.entries(meta).filter(([k]) => k !== "scriptId" && k !== "entryId"),
                   )
                 : {};
-              const hasExtra = Object.keys(extraDetail).length > 0;
-              const screenEvidence = parseScreenEvidence(evt.machine);
-              const otherMachine = evt.machine
-                ? Object.fromEntries(
-                    Object.entries(evt.machine).filter(([k]) => k !== "rawText" && k !== "screen"),
-                  )
-                : {};
-              const hasOtherMachine = Object.keys(otherMachine).length > 0;
-              const hasDecisionContext = hasExtra || Boolean(screenEvidence) || hasOtherMachine;
+              const hasExtraMeta = Object.keys(extraMeta).length > 0;
+
+              const frameCacheKey =
+                evt.frameSeq !== undefined && evt.runId ? `${evt.runId}:${evt.frameSeq}` : null;
+              const cachedOrStateFrame = frameCacheKey
+                ? (frameState[frameCacheKey]?.data ?? getCachedFrame(frameCacheKey))
+                : undefined;
+              const screenEvidence: ScreenEvidenceSnapshot | undefined =
+                evt.screen ?? cachedOrStateFrame;
+              const hasFrameRef = Boolean(screenEvidence || frameCacheKey);
+              const frameLoading = Boolean(
+                frameCacheKey && !screenEvidence && frameState[frameCacheKey]?.loading,
+              );
+              const frameError = Boolean(
+                frameCacheKey && !screenEvidence && frameState[frameCacheKey]?.error,
+              );
+
+              const hasExpandable = hasExtraMeta || hasFrameRef;
               const isExpanded = showDetails || Boolean(expandedKeys[key]);
 
               return (
-                <div key={key} className="pl-log-line">
+                <div
+                  key={key}
+                  className="pl-log-line"
+                  style={
+                    evt.kind === "step"
+                      ? {
+                          paddingTop: 4,
+                          paddingBottom: 4,
+                          borderLeft: "2px solid var(--accent-info, #3b82f6)",
+                          paddingLeft: 8,
+                        }
+                      : undefined
+                  }
+                >
                   <span
                     className="text-muted mono tabular"
                     style={{ flexShrink: 0, fontSize: 11.5 }}
@@ -408,12 +486,27 @@ export function LiveLogViewer({
                   </span>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
-                      <Badge tone={lvlMeta.tone}>{lvlMeta.label}</Badge>
+                      {kindBadge && <Badge tone={kindBadge.tone}>{kindBadge.label}</Badge>}
+                      {showSeparateLevel && <Badge tone={lvlBadge.tone}>{lvlBadge.label}</Badge>}
+                      {evt.step && evt.kind !== "step" && (
+                        <span
+                          className="text-muted mono"
+                          style={{
+                            fontSize: 11,
+                            padding: "0 5px",
+                            borderRadius: 4,
+                            background: "var(--bg-subtle)",
+                          }}
+                        >
+                          {evt.step}
+                        </span>
+                      )}
                       {scriptTag && !suppressScriptTag && <Badge tone="info">{scriptTag}</Badge>}
                       <span
                         style={{
+                          fontWeight: evt.kind === "step" ? 600 : undefined,
                           color:
-                            evt.level === "error" || evt.level === "interrupt"
+                            evt.level === "error"
                               ? "var(--status-danger)"
                               : evt.level === "warn"
                                 ? "var(--status-amber, #f59e0b)"
@@ -422,26 +515,67 @@ export function LiveLogViewer({
                                   : "inherit",
                         }}
                       >
-                        {evt.line}
+                        {evt.message}
                       </span>
-                      {hasDecisionContext && !showDetails && (
+                      {evt.reason && (
+                        <span className="text-muted" style={{ fontSize: 11.5 }}>
+                          — {evt.reason}
+                        </span>
+                      )}
+                      {hasExpandable && !showDetails && (
                         <button
                           type="button"
                           className="pl-log-ctx-btn"
                           data-open={isExpanded || undefined}
                           aria-expanded={isExpanded}
-                          onClick={() => toggleExpand(key)}
+                          onClick={() => toggleExpand(key, evt)}
                         >
                           {isExpanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-                          {t("logs.decisionContext")}
+                          {evt.frameSeq !== undefined && !hasExtraMeta ? (
+                            <>
+                              <Camera size={10} /> {t("logs.viewSnapshot", { seq: evt.frameSeq })}
+                            </>
+                          ) : (
+                            t("logs.decisionContext")
+                          )}
                         </button>
                       )}
                     </div>
-                    {isExpanded && hasExtra && (
-                      <div className="text-muted mono" style={{ fontSize: 11, marginTop: 3 }}>
-                        {t("logs.detailPrefix")} {JSON.stringify(extraDetail)}
+
+                    {isExpanded && hasExtraMeta && (
+                      <div className="pl-log-json-wrap" style={{ marginTop: 4 }}>
+                        <div className="pl-log-json-head">
+                          <span>{t("logs.detailPrefix")}</span>
+                          <button
+                            type="button"
+                            className="pl-diag-copy-btn"
+                            title={t("common.copy")}
+                            aria-label={t("common.copy")}
+                            onClick={() =>
+                              copyPayload(`${key}:meta`, JSON.stringify(extraMeta, null, 2))
+                            }
+                          >
+                            {copiedKey === `${key}:meta` ? <Check size={12} /> : <Copy size={12} />}
+                          </button>
+                        </div>
+                        <pre className="pl-log-json-pre mono">
+                          {JSON.stringify(extraMeta, null, 2)}
+                        </pre>
                       </div>
                     )}
+
+                    {isExpanded && frameLoading && (
+                      <div className="text-muted" style={{ fontSize: 11, marginTop: 4 }}>
+                        {t("logs.frameLoading")}
+                      </div>
+                    )}
+
+                    {isExpanded && frameError && (
+                      <div className="text-muted" style={{ fontSize: 11, marginTop: 4 }}>
+                        {t("logs.frameLoadFailed")}
+                      </div>
+                    )}
+
                     {isExpanded && screenEvidence && (
                       <div className="pl-log-evidence-card">
                         <div className="pl-between" style={{ gap: 8, flexWrap: "wrap" }}>
@@ -539,31 +673,6 @@ export function LiveLogViewer({
                             })()}
                           </div>
                         )}
-                      </div>
-                    )}
-                    {isExpanded && hasOtherMachine && (
-                      <div className="pl-log-json-wrap">
-                        <div className="pl-log-json-head">
-                          <span>{t("logs.structuredData")}</span>
-                          <button
-                            type="button"
-                            className="pl-diag-copy-btn"
-                            title={t("common.copy")}
-                            aria-label={t("common.copy")}
-                            onClick={() =>
-                              copyPayload(`${key}:machine`, JSON.stringify(otherMachine, null, 2))
-                            }
-                          >
-                            {copiedKey === `${key}:machine` ? (
-                              <Check size={12} />
-                            ) : (
-                              <Copy size={12} />
-                            )}
-                          </button>
-                        </div>
-                        <pre className="pl-log-json-pre mono">
-                          {JSON.stringify(otherMachine, null, 2)}
-                        </pre>
                       </div>
                     )}
                   </div>

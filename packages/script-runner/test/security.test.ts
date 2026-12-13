@@ -435,7 +435,7 @@ describe("@pilot/script-runner security & sandbox", () => {
     expect(gateway.logs.map((entry) => entry.message)).toEqual([
       "one",
       "two",
-      "Log limit reached (2 entries); further logs omitted",
+      "Log limit reached (2 entries); non-error logs omitted",
     ]);
   });
 
@@ -810,11 +810,19 @@ describe("@pilot/script-runner security & sandbox", () => {
     );
 
     expect(result.ok).toBe(true);
-    expect(gateway.logs.some((l) => l.message === "stdout line from console")).toBe(true);
-    expect(gateway.logs.some((l) => l.level === "decide" && l.reason === "测试日志链路")).toBe(
-      true,
-    );
-    expect(gateway.logs.some((l) => l.level === "act" && l.reason === "需要分辨率")).toBe(true);
+    expect(
+      gateway.logs.some((l) => l.kind === "console" && l.message === "stdout line from console"),
+    ).toBe(true);
+    expect(
+      gateway.logs.some(
+        (l) => l.level === "info" && l.kind === "decision" && l.reason === "测试日志链路",
+      ),
+    ).toBe(true);
+    expect(
+      gateway.logs.some(
+        (l) => l.level === "info" && l.kind === "action" && l.reason === "需要分辨率",
+      ),
+    ).toBe(true);
     expect(gateway.logs.filter((l) => l.level === "debug")).toHaveLength(45);
   });
 
@@ -1427,12 +1435,12 @@ describe("@pilot/script-runner security & sandbox", () => {
       device: new FakeDeviceHandle(),
       notify,
     });
-    gateway.registerSecret(secret);
+    gateway.addRedactedSecret(secret);
 
     gateway.emitLog({
       level: "info",
       message: `raw=${secret} encoded=${encoded}`,
-      data: { url: `https://example.com/?t=${encoded}` },
+      meta: { url: `https://example.com/?t=${encoded}` },
     });
 
     const res = await gateway.handleRequest({
@@ -1458,5 +1466,167 @@ describe("@pilot/script-runner security & sandbox", () => {
     expect(notify.messages[0]?.title).toContain("***");
     expect(notify.messages[0]?.body).not.toContain(encoded);
     expect(notify.messages[0]?.body).toContain("***");
+  });
+
+  it("supports ctx.log.step, ctx.log.child, ctx.log.redact, console.* bridging, and worker-side timestamps", async () => {
+    const { result, gateway } = await installAndRun(
+      tempDir,
+      {
+        id: "log-ergonomics",
+        name: "Log Ergonomics",
+        version: "1.0.0",
+        entry: "index.ts",
+        permissions: [],
+      },
+      `import { defineScript } from "@pilot/script-sdk";
+      export default defineScript({
+        async run(ctx) {
+          ctx.log.redact("dyn-secret-9999");
+          console.debug("dbg-console", { a: 1 });
+          console.warn("warn-console dyn-secret-9999");
+          console.error("err-console");
+          const child = ctx.log.child({ module: "auth" });
+          child.info("child event", { ok: true });
+          child.act("tap login");
+          child.decide("already signed in");
+
+          const val = await ctx.log.step("outer", async () => {
+            ctx.log.info("inside outer");
+            return await ctx.log.step("inner", async () => {
+              ctx.log.info("inside inner");
+              return 42;
+            });
+          });
+
+          let caught = false;
+          try {
+            await ctx.log.step("failing", async () => {
+              throw new Error("boom dyn-secret-9999");
+            });
+          } catch {
+            caught = true;
+          }
+          return { val, caught };
+        },
+      });`,
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.output).toEqual({ val: 42, caught: true });
+
+    // Worker-side timestamps are populated on every entry
+    expect(gateway.logs.every((l) => typeof l.ts === "number" && l.ts > 0)).toBe(true);
+
+    // Console bridging preserves level and kind=console + redaction
+    expect(
+      gateway.logs.some(
+        (l) => l.kind === "console" && l.level === "debug" && l.message.includes("dbg-console"),
+      ),
+    ).toBe(true);
+    const warnConsole = gateway.logs.find(
+      (l) => l.kind === "console" && l.level === "warn" && l.message.includes("warn-console"),
+    );
+    expect(warnConsole?.message).toContain("***");
+    expect(warnConsole?.message).not.toContain("dyn-secret-9999");
+    expect(
+      gateway.logs.some(
+        (l) => l.kind === "console" && l.level === "error" && l.message === "err-console",
+      ),
+    ).toBe(true);
+
+    // Child logger merges bindings and supports optional reason on act/decide
+    const childInfo = gateway.logs.find((l) => l.message === "child event");
+    expect(childInfo?.meta).toEqual({ module: "auth", ok: true });
+    expect(
+      gateway.logs.some(
+        (l) => l.kind === "action" && l.message === "tap login" && l.meta?.module === "auth",
+      ),
+    ).toBe(true);
+    expect(
+      gateway.logs.some(
+        (l) =>
+          l.kind === "decision" && l.message === "already signed in" && l.meta?.module === "auth",
+      ),
+    ).toBe(true);
+
+    // Nested steps set step path and emit step start / ok / error logs with durationMs
+    expect(gateway.logs.find((l) => l.message === "inside outer")?.step).toBe("outer");
+    expect(gateway.logs.find((l) => l.message === "inside inner")?.step).toBe("outer / inner");
+    const innerDone = gateway.logs.find(
+      (l) => l.kind === "step" && l.step === "outer / inner" && l.meta?.status === "ok",
+    );
+    expect(innerDone?.level).toBe("info");
+    expect(typeof innerDone?.meta?.durationMs).toBe("number");
+    const failStep = gateway.logs.find(
+      (l) => l.kind === "step" && l.step === "failing" && l.meta?.status === "error",
+    );
+    expect(failStep?.level).toBe("error");
+    expect(failStep?.reason).toContain("***");
+    expect(failStep?.reason).not.toContain("dyn-secret-9999");
+  });
+
+  it("enforces hard maxLogEntries cutoff with emergency budget, sliding rate guard, and field size clamping", () => {
+    const downstream: Array<{ level: string; kind?: string; message: string }> = [];
+    const gwCap = new CapabilityGateway({
+      manifest: { id: "cap.test", permissions: [] },
+      maxLogEntries: 3,
+      logger: {
+        log: (e) => downstream.push({ level: e.level, kind: e.kind, message: e.message }),
+      },
+    });
+
+    gwCap.emitLog({ level: "info", message: "m1" });
+    gwCap.emitLog({ level: "info", message: "m2" });
+    gwCap.emitLog({ level: "info", message: "m3" });
+    gwCap.emitLog({ level: "info", message: "m4-dropped" });
+    gwCap.emitLog({ level: "warn", message: "m5-dropped" });
+    // Emergency budget for maxLogEntries=3 is max(1, floor(0.3)) = 1 critical log
+    gwCap.emitLog({ level: "error", message: "fatal-1-kept" });
+    gwCap.emitLog({ level: "error", message: "fatal-2-dropped" });
+
+    const expectedMessages = [
+      "m1",
+      "m2",
+      "m3",
+      "Log limit reached (3 entries); non-error logs omitted",
+      "fatal-1-kept",
+    ];
+    expect(gwCap.logs.map((l) => l.message)).toEqual(expectedMessages);
+    expect(downstream.map((l) => l.message)).toEqual(expectedMessages);
+
+    // Sliding-window rate guard throttles normal logs while exempting error/lifecycle
+    const gwRate = new CapabilityGateway({
+      manifest: { id: "rate.test", permissions: [] },
+      maxLogEntries: 100,
+      maxLogsPerSecond: 3,
+    });
+    for (let i = 0; i < 6; i += 1) {
+      gwRate.emitLog({ level: "info", message: `burst-${i}` });
+    }
+    gwRate.emitLog({ level: "error", message: "urgent-error" });
+    gwRate.emitLog({ level: "info", kind: "lifecycle", message: "urgent-lifecycle" });
+
+    expect(gwRate.logs.filter((l) => l.message.startsWith("burst-"))).toHaveLength(3);
+    expect(gwRate.logs.some((l) => l.message.includes("Log rate limit reached (3/s)"))).toBe(true);
+    expect(gwRate.logs.some((l) => l.message === "urgent-error")).toBe(true);
+    expect(gwRate.logs.some((l) => l.message === "urgent-lifecycle")).toBe(true);
+
+    // Per-field size clamping protects DB & SSE against oversized messages/reasons/steps/meta
+    const gwClamp = new CapabilityGateway({
+      manifest: { id: "clamp.test", permissions: [] },
+    });
+    gwClamp.emitLog({
+      level: "info",
+      message: "a".repeat(10_000),
+      reason: "b".repeat(3_000),
+      step: "c".repeat(400),
+      meta: { huge: "d".repeat(25_000), small: 1 },
+    });
+    const entry = gwClamp.logs[0];
+    expect(entry?.message).toContain("truncated");
+    expect((entry?.message.length ?? 0) < 9_000).toBe(true);
+    expect(entry?.reason).toContain("truncated");
+    expect(entry?.step).toContain("truncated");
+    expect(entry?.meta?._truncated).toBe(true);
   });
 });

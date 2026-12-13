@@ -232,10 +232,13 @@ export const settingsZhCN = {
   "settings.runtime.headlessMaxConcurrency": "最大并发数 (1-64)",
   "settings.runtime.gatewayCard": "脚本能力网关限制",
   "settings.runtime.gatewayDesc":
-    "限制单次脚本运行的能力调用频率、HTTP 单次请求超时上限与日志保留条数；达到日志上限后会写入一条截断提示，后续日志仍会实时推送但不入库。",
+    "限制单次脚本运行的能力调用频率、HTTP 单次请求超时上限、日志级别与硬性条数上限；达到上限后写入一条截断告警并停止普通日志刷屏，仍保留少量 error 与生命周期关键日志。",
   "settings.runtime.maxCallsPerSec": "每秒最大调用",
   "settings.runtime.maxCallsTotal": "单次运行总调用上限",
-  "settings.runtime.maxLogEntries": "单次运行保留日志条数",
+  "settings.runtime.maxLogEntries": "单次运行日志条数硬上限",
+  "settings.runtime.logLevel": "脚本默认日志级别",
+  "settings.runtime.logLevelDesc":
+    "低于该级别的日志在网关与 TraceLogger 侧直接丢弃，不入库不推送。",
   "settings.runtime.httpMaxTimeoutMs": "单次 HTTP 请求超时上限 (ms)",
   "settings.runtime.httpProxy": "全局出站代理 (ctx.http)",
   "settings.runtime.httpProxyPlaceholder": "http://127.0.0.1:7890 或 socks5://127.0.0.1:7891",

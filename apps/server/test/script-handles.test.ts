@@ -87,7 +87,7 @@ describe("SessionNotifyHandle", () => {
     const sent: unknown[] = [];
     const session = {
       trace: {
-        note: (message: string) => {
+        info: (message: string) => {
           notes.push(message);
         },
       },

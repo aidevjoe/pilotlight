@@ -851,12 +851,12 @@ return { status: "done", summary: \`账号 \${ctx.run.account?.remark ?? "默认
   {
     id: "runtime.logNotify",
     category: "runtime",
-    title: "ctx.log.* 与 ctx.notify.send — 决策日志、调试分级与多渠道推送",
+    title: "ctx.log.* 与 ctx.notify.send — 结构化决策日志、步骤追踪、脱敏与多渠道推送",
     signature:
-      "ctx.log.{debug,info,warn,error}(message, meta?)\nctx.log.act(action, reason, meta?)\nctx.log.decide(decision, reason, meta?)\nctx.notify.send(message: string | NotifyMessage) => Promise<void>",
+      "ctx.log.{debug,info,warn,error}(message, meta?)\nctx.log.act(action, reason?, meta?)\nctx.log.decide(decision, reason?, meta?)\nctx.log.step<T>(title, fn, meta?) => Promise<T>\nctx.log.child(bindings) => ScriptLogApi\nctx.log.redact(secret: string) => void\nctx.notify.send(message: string | NotifyMessage) => Promise<void>",
     permission: "notify.send（仅 notify.send 需要；ctx.log 免权限且不占 RPC 限流配额）",
     summary:
-      "ctx.log 会自动附带 scriptId / entryId 来源标签并实时写入决策日志与 SSE 流（debug 归入调试层，console.log 也会自动桥接）；act/decide 用于记录「动作/判定｜因为…」因果链；ctx.notify.send 用于多渠道告警推送。试运行期间 notify 不会真实下发，只会在日志留下「[dry-run] 未推送通知：…」。",
+      "ctx.log 采用正交的 level（debug/info/warn/error）与 kind（log/action/decision/step/console/lifecycle）模型，并自动桥接 console.{debug,log,info,warn,error}。使用 ctx.log.step() 可嵌套包裹业务阶段并自动记录耗时与错误；ctx.log.child() 可创建携带公共上下文的子日志器；ctx.log.redact() 可在运行期动态注册敏感凭据（如登录换取的 token）防止泄露。ctx.notify.send 用于多渠道告警推送（试运行期间仅记录日志不真实下发）。",
     params: [
       {
         name: "message / action / decision",
@@ -867,22 +867,52 @@ return { status: "done", summary: \`账号 \${ctx.run.account?.remark ?? "默认
       {
         name: "reason",
         type: "string",
-        required: "必填 (act/decide)",
-        desc: "解释为什么执行该动作或判定该状态，便于人机排障。",
+        required: "可选 (act/decide)",
+        desc: "解释为什么执行该动作或判定该状态，结构化存储并在界面高亮展示。",
       },
       {
-        name: "meta",
+        name: "meta / bindings",
         type: "Record<string, unknown>",
-        required: "可选 (log)",
-        desc: "附带结构化上下文（自动持久化并在日志面板内联展示）。",
+        required: "可选 (log/child)",
+        desc: "附带结构化上下文（child 绑定的字段会自动合并进该子日志器的每条日志）。",
+      },
+      {
+        name: "title / fn",
+        type: "string / () => Promise<T> | T",
+        required: "必填 (step)",
+        desc: "步骤名称与执行体；嵌套调用会生成「父步骤 > 子步骤」路径并自动记录耗时（ms）。",
+      },
+      {
+        name: "secret",
+        type: "string",
+        required: "必填 (redact)",
+        desc: "需要动态脱敏的敏感字符串（长度 ≥ 4），后续日志及元信息均自动替换为 ***。",
       },
     ],
     returns: [
-      { field: "void", type: "Promise<void>", desc: "通知投递请求进入消息队列后 resolve。" },
+      {
+        field: "step()",
+        type: "Promise<T>",
+        desc: "透传 fn 的返回值；若 fn 抛错则在记录失败耗时后原样抛出。",
+      },
+      {
+        field: "child()",
+        type: "ScriptLogApi",
+        desc: "附带默认 meta 绑定的子日志器实例。",
+      },
+      {
+        field: "notify.send()",
+        type: "Promise<void>",
+        desc: "通知投递请求进入消息队列后 resolve。",
+      },
     ],
-    example: `ctx.log.debug("当前候选坐标", { x: 520, y: 1280 });
-ctx.log.decide("进入签到页", "识别到「立即签到」按钮");
-ctx.log.act("点击签到按钮", "满足每日首次签到条件", { x: 520, y: 1280 });
+    example: `const log = ctx.log.child({ module: "checkin" });
+await log.step("每日签到", async () => {
+  log.debug("当前候选坐标", { x: 520, y: 1280 });
+  log.decide("进入签到页", "识别到「立即签到」按钮");
+  log.act("点击签到按钮", "满足每日首次签到条件", { x: 520, y: 1280 });
+});
+log.redact(sessionToken); // 动态注册敏感值，避免后续日志泄露
 await ctx.notify.send({
   title: "示例应用出现滑块验证",
   body: "请尽快打开投屏手动滑过",

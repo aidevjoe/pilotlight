@@ -525,6 +525,7 @@ export class RunManager {
       targetId: target.id,
       runRepo: this.opts.runRepo,
       eventBus: this.opts.eventBus,
+      minLevel: this.opts.configRepo.getConfig().scriptGateway.logLevel,
     });
     const handle: ActiveRunHandle = {
       runId,
@@ -742,7 +743,7 @@ export class RunManager {
             const allRecoveryRuns: RecoveryRunRecord[] = [];
             const collectedOutput: Record<string, unknown> = {};
             if (orderPlan.note) {
-              trace.note(orderPlan.note);
+              trace.lifecycle("info", orderPlan.note);
             }
 
             const timeoutMsOverride =

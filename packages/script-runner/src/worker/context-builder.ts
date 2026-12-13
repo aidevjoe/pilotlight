@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type {
   DeviceApi,
   DeviceInfo,
@@ -19,6 +20,7 @@ import type {
   ScriptContext,
   ScriptEnvEntry,
   ScriptEnvStatus,
+  ScriptLogApi,
   ScriptRunInfo,
   ScrollDirection,
   ScrollUntilOptions,
@@ -28,6 +30,116 @@ import { createCryptoApi } from "./crypto-api.js";
 import { createHttpApi } from "./http-client.js";
 import { buildReadOpts, matchesNodeLocal, matchPattern } from "./matcher.js";
 import { RpcError, type ScriptRunInitInfo, type WorkerRpcClient } from "./protocol.js";
+
+const stepStackStorage = new AsyncLocalStorage<readonly string[]>();
+
+export function getCurrentStepPath(): string | undefined {
+  const stack = stepStackStorage.getStore();
+  return stack && stack.length > 0 ? stack.join(" / ") : undefined;
+}
+
+function createScriptLogApi(
+  rpc: WorkerRpcClient,
+  bindings?: Readonly<Record<string, unknown>>,
+): ScriptLogApi {
+  const mergeMeta = (meta?: Record<string, unknown>): Record<string, unknown> | undefined => {
+    if (!bindings && !meta) return undefined;
+    const merged = { ...(bindings ?? {}), ...(meta ?? {}) };
+    return Object.keys(merged).length > 0 ? merged : undefined;
+  };
+
+  const emitLog = (
+    level: "debug" | "info" | "warn" | "error",
+    kind: "log" | "action" | "decision" | "step",
+    message: string,
+    meta?: Record<string, unknown>,
+    reason?: string,
+    stepOverride?: string,
+    tsOverride?: number,
+  ) => {
+    const step = stepOverride ?? getCurrentStepPath();
+    const mergedMeta = mergeMeta(meta);
+    rpc.send({
+      type: "log",
+      ts: tsOverride ?? Date.now(),
+      level,
+      kind,
+      message: String(message ?? ""),
+      ...(reason !== undefined && reason !== "" ? { reason: String(reason) } : {}),
+      ...(step ? { step } : {}),
+      ...(mergedMeta ? { meta: mergedMeta } : {}),
+    });
+  };
+
+  const redact = (secret: string): void => {
+    if (typeof secret !== "string" || secret.trim().length < 4) return;
+    rpc.send({ type: "log-redact", secret });
+  };
+
+  const api: ScriptLogApi = {
+    debug: (message, meta) => emitLog("debug", "log", message, meta),
+    info: (message, meta) => emitLog("info", "log", message, meta),
+    warn: (message, meta) => emitLog("warn", "log", message, meta),
+    error: (message, meta) => emitLog("error", "log", message, meta),
+    act: (action, reason, meta) => emitLog("info", "action", action, meta, reason),
+    decide: (decision, reason, meta) => emitLog("info", "decision", decision, meta, reason),
+    async step<T>(
+      title: string,
+      fn: () => Promise<T> | T,
+      meta?: Record<string, unknown>,
+    ): Promise<T> {
+      const cleanTitle = String(title ?? "").trim() || "step";
+      const parentStack = stepStackStorage.getStore() ?? [];
+      const nextStack = [...parentStack, cleanTitle];
+      const stepPath = nextStack.join(" / ");
+      const startedAt = Date.now();
+      emitLog(
+        "info",
+        "step",
+        cleanTitle,
+        { ...(meta ?? {}), status: "start" },
+        undefined,
+        stepPath,
+        startedAt,
+      );
+      try {
+        const result = await stepStackStorage.run(nextStack, () => fn());
+        const durationMs = Math.max(0, Date.now() - startedAt);
+        emitLog(
+          "info",
+          "step",
+          cleanTitle,
+          { ...(meta ?? {}), status: "ok", durationMs },
+          undefined,
+          stepPath,
+        );
+        return result;
+      } catch (err) {
+        const durationMs = Math.max(0, Date.now() - startedAt);
+        const errMsg = err instanceof Error ? err.message : String(err);
+        emitLog(
+          "error",
+          "step",
+          cleanTitle,
+          { ...(meta ?? {}), status: "error", durationMs },
+          errMsg,
+          stepPath,
+        );
+        throw err;
+      }
+    },
+    child(extraBindings: Record<string, unknown>): ScriptLogApi {
+      const nextBindings =
+        extraBindings && typeof extraBindings === "object" && !Array.isArray(extraBindings)
+          ? Object.freeze({ ...(bindings ?? {}), ...extraBindings })
+          : bindings;
+      return createScriptLogApi(rpc, nextBindings);
+    },
+    redact,
+  };
+
+  return api;
+}
 
 function createDeviceApi(rpc: WorkerRpcClient): DeviceApi {
   return {
@@ -300,15 +412,6 @@ export function createScriptContext(
   const device = createDeviceApi(rpc);
   const screen = createScreenApi(rpc, device);
 
-  const emitLog = (
-    level: "debug" | "info" | "warn" | "error" | "act" | "decide",
-    message: string,
-    meta?: Record<string, unknown>,
-    reason?: string,
-  ) => {
-    rpc.send({ type: "log", level, message, reason, meta });
-  };
-
   const setOutput = (data: Record<string, unknown>): void => {
     if (!data || typeof data !== "object" || Array.isArray(data)) {
       throw new TypeError("ctx.run.setOutput(data) requires a plain key-value object");
@@ -385,14 +488,7 @@ export function createScriptContext(
       rpc.call<HumanInterventionResult>("human.wait", { message, options }),
     signal: rpc.signal,
     run: resolvedRun,
-    log: {
-      debug: (message, meta) => emitLog("debug", message, meta),
-      info: (message, meta) => emitLog("info", message, meta),
-      warn: (message, meta) => emitLog("warn", message, meta),
-      error: (message, meta) => emitLog("error", message, meta),
-      act: (action, reason, meta) => emitLog("act", action, meta, reason),
-      decide: (decision, reason, meta) => emitLog("decide", decision, meta, reason),
-    },
+    log: createScriptLogApi(rpc),
     store: {
       get: <T = unknown>(key: string) => rpc.call<T | undefined>("store.get", { key }),
       set: <T = unknown>(key: string, value: T, options?: { ttlSec?: number }) =>

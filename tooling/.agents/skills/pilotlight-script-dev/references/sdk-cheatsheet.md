@@ -25,7 +25,7 @@ export default defineScript<{ dryRun?: boolean }>({
 | `ctx.waitForHuman(msg, opts?)` | 暂停脚本并通知人工接管处理验证码/弹窗，点击继续后原地恢复 | 无 |
 | `ctx.signal` | `AbortSignal`，循环中应随时检测 `ctx.signal.aborted` | 无 |
 | `ctx.run` | 运行元信息与产出上报：`{ runId, entryId?, dryRun, targetKind, targetId, startedAt, account?, setOutput, saveArtifact }` | 无 |
-| `ctx.log` | `debug` / `info` / `warn` / `error` / `act` / `decide` 结构化决策日志 | 无 |
+| `ctx.log` | `debug` / `info` / `warn` / `error` / `act` / `decide` / `step` / `child` / `redact` 结构化日志 | 无 |
 | `ctx.store` | 脚本隔离持久化 KV（`get` / `set(k, v, { ttlSec? })` / `delete` / `list(prefix?)`） | `kv.rw` |
 | `ctx.env` | 最小权限环境变量与自动多账号凭据（`get` / `list` / `markCurrent` / `markStatus`，需 `accountEnv` 或 `allowedEnv` 白名单，日志自动脱敏） | `env.read` / `env.status` |
 | `ctx.notify` | 通过控制面渠道与规则发送告警通知（`send`） | `notify.send` |
@@ -73,10 +73,13 @@ export default defineScript<{ dryRun?: boolean }>({
 - `ctx.run.setOutput({ signedIn: true, pointsDelta: 50, balance: 1280 })` — 增量写入结构化产出（上限 64 KB，自动脱敏），用于历史卡片、多账号批次对比表与通知模板 `{{output.balance}}`
 - `await ctx.run.saveArtifact("done.png", await ctx.device.screenshot(), "image/png")` — 保存截图或 JSON/CSV 附件（单文件 ≤ 5 MB，单次最多 10 个），随历史过期自动清理
 
-### 决策日志 `ctx.log`
-- `ctx.log.decide(decision, reason, meta?)` → 记录状态判定及依据（`· 判定 <结论>｜因为<原因>`）
-- `ctx.log.act(action, reason, meta?)` → 记录执行动作及依据（`· <动作>｜因为<原因>`）
-- `ctx.log.debug / info / warn / error(msg, meta?)`
+### 结构化日志 `ctx.log`
+- `ctx.log.decide(decision, reason?, meta?)` → 记录状态判定及可选依据（`kind: "decision"`）
+- `ctx.log.act(action, reason?, meta?)` → 记录执行动作及可选依据（`kind: "action"`）
+- `ctx.log.step(title, fn, meta?)` → 包裹可嵌套业务步骤，自动记录开始、耗时与异常并附带 `step` 路径
+- `ctx.log.child(bindings)` → 创建附带公共 `meta` 绑定的子日志器
+- `ctx.log.redact(secret)` → 运行期动态注册敏感值（如换取的 token），后续日志自动脱敏为 `***`
+- `ctx.log.debug / info / warn / error(msg, meta?)`（`console.{debug,log,info,warn,error}` 同样自动桥接）
 
 ### 受控外网 `ctx.http` 与内置加解密 `ctx.crypto`
 ```ts

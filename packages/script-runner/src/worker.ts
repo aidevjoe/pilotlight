@@ -1,6 +1,7 @@
 import { pathToFileURL } from "node:url";
+import { format } from "node:util";
 import type { ScriptContext } from "@pilot/script-sdk";
-import { createScriptContext } from "./worker/context-builder.js";
+import { createScriptContext, getCurrentStepPath } from "./worker/context-builder.js";
 import { hardenNetworkSurface } from "./worker/network-guard.js";
 import {
   createWorkerRpcClient,
@@ -10,6 +11,34 @@ import {
 } from "./worker/protocol.js";
 
 const rpc = createWorkerRpcClient();
+
+/**
+ * 统一桥接脚本内的 `console.debug / log / info / warn / error` 到结构化 IPC 日志通道：
+ * - 保持与 `ctx.log.*` 的严格 FIFO 顺序，消除 stdout 与 IPC 并发乱序；
+ * - 保留各级别语义（`console.warn` -> `warn`，`console.error` -> `error`），修复此前 stderr 静默丢失；
+ * - 自动携带当前 `ctx.log.step` 上下文并经过网关脱敏、长度限制与限流保护。
+ */
+function patchConsoleToIpc(): void {
+  const emitConsole = (level: "debug" | "info" | "warn" | "error", args: unknown[]): void => {
+    const message = args.length > 0 ? format(...args) : "";
+    if (!message) return;
+    const step = getCurrentStepPath();
+    rpc.send({
+      type: "log",
+      ts: Date.now(),
+      level,
+      kind: "console",
+      message,
+      ...(step ? { step } : {}),
+    });
+  };
+
+  console.debug = (...args: unknown[]) => emitConsole("debug", args);
+  console.log = (...args: unknown[]) => emitConsole("info", args);
+  console.info = (...args: unknown[]) => emitConsole("info", args);
+  console.warn = (...args: unknown[]) => emitConsole("warn", args);
+  console.error = (...args: unknown[]) => emitConsole("error", args);
+}
 
 type ScriptExportTarget =
   | { run?: (ctx: ScriptContext) => Promise<unknown> | unknown }
@@ -92,7 +121,8 @@ process.on("message", (raw: ParentToWorkerMsg) => {
   }
 });
 
-// 必须在导入脚本 bundle 之前完成网络面加固（bundle 仅在收到 init 后动态 import）
+// 必须在导入脚本 bundle 之前完成网络面加固与 console 桥接（bundle 仅在收到 init 后动态 import）
 hardenNetworkSurface();
+patchConsoleToIpc();
 
 rpc.send({ type: "ready" });

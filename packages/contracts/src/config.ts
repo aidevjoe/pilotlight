@@ -1,3 +1,4 @@
+import type { LogLevel } from "./logging.js";
 import type { OcrCoordSpace, OcrMode, OcrProvider } from "./ocr.js";
 import type { ScrcpyPolicyConfig } from "./scrcpy.js";
 
@@ -62,17 +63,18 @@ export interface ConsoleConfig {
   port: number;
   allowedHosts: string[];
   maxHistoryRecords: number;
-  maxRecordLogLines: number;
   statusPushIntervalMs: number;
   autoCheckUpdates: boolean;
   ignoredUpdateVersion: string;
 }
 
-/** 脚本能力网关的调用限流、请求超时与内存保护参数。 */
+/** 脚本能力网关的调用限流、请求超时与日志保护参数。 */
 export interface ScriptGatewayConfig {
   maxCallsPerSecond: number;
   maxCallsTotal: number;
   maxLogEntries: number;
+  /** 脚本日志最低采集级别（低于该级别的脚本日志直接丢弃不落库；默认 debug）。 */
+  logLevel: LogLevel;
   /** ctx.http 单次请求超时上限（毫秒，默认 60_000，硬上限 300_000）。 */
   httpMaxTimeoutMs: number;
   /** 全局默认出站代理 URL（支持 http://、https://、socks5://、socks5h://；留空表示直连）。 */
@@ -179,7 +181,6 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     port: 8765,
     allowedHosts: ["127.0.0.1", "localhost", "[::1]", "::1"],
     maxHistoryRecords: 200,
-    maxRecordLogLines: 120,
     statusPushIntervalMs: 150,
     autoCheckUpdates: true,
     ignoredUpdateVersion: "",
@@ -188,6 +189,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     maxCallsPerSecond: 120,
     maxCallsTotal: 5000,
     maxLogEntries: 5000,
+    logLevel: "debug",
     httpMaxTimeoutMs: 60_000,
     httpProxy: "",
     httpNoProxy: "localhost,127.0.0.1,::1",

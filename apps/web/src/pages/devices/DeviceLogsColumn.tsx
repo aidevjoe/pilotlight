@@ -1,4 +1,4 @@
-import type { LogEvent } from "@pilot/contracts";
+import { formatLogEventText, type LogEvent } from "@pilot/contracts";
 import { Activity, Check, ChevronDown, ClipboardCopy, Eraser, Terminal } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DeviceLogcatPanel } from "../../components/device/DeviceLogcatPanel.js";
@@ -33,7 +33,7 @@ export function DeviceLogsColumn({
   activeTab,
   onTabChange,
 }: DeviceLogsColumnProps) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const { liveLogs } = useLiveLogs();
   const { pushToast } = useAppStore();
 
@@ -100,8 +100,9 @@ export function DeviceLogsColumn({
             runId: latest.runId,
             targetKind: "device",
             targetId: selectedDev.deviceId,
-            limit: 100,
-            includeMachine: true,
+            limit: 150,
+            tail: true,
+            includeDebug: true,
           })
           .catch(() => ({ items: [] as LogEvent[] }));
         if (!cancelled) {
@@ -125,13 +126,13 @@ export function DeviceLogsColumn({
     for (const evt of [...persistedDeviceLogs, ...sseForDevice]) {
       if (evt.ts <= logClearedAt) continue;
       if (!matchesLogLevelFilter(evt, logLevelFilter)) continue;
-      const key = `${evt.seq ?? ""}:${evt.ts}:${evt.line}`;
+      const key = evt.seq !== undefined ? `seq:${evt.seq}` : `${evt.ts}:${evt.kind}:${evt.message}`;
       if (!seen.has(key)) {
         seen.add(key);
         combined.push(evt);
       }
     }
-    return combined.slice(-120);
+    return combined.slice(-200);
   }, [selectedDev.deviceId, liveLogs, persistedDeviceLogs, logClearedAt, logLevelFilter]);
 
   const runBannerLabel = deviceActiveRun
@@ -237,12 +238,7 @@ export function DeviceLogsColumn({
                 title={t("devices.logs.copyBtn")}
                 aria-label={t("devices.logs.copyBtn")}
                 onClick={() => {
-                  const text = deviceLogRows
-                    .map(
-                      (evt) =>
-                        `[${new Date(evt.ts).toLocaleTimeString(locale, { hour12: false })}] ${evt.line}`,
-                    )
-                    .join("\n");
+                  const text = deviceLogRows.map((evt) => formatLogEventText(evt)).join("\n");
                   if (!text) return;
                   void navigator.clipboard
                     ?.writeText(text)

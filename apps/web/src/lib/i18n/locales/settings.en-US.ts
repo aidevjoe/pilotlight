@@ -254,10 +254,13 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.runtime.headlessMaxConcurrency": "Max Concurrency (1-64)",
   "settings.runtime.gatewayCard": "Script Gateway Quotas",
   "settings.runtime.gatewayDesc":
-    "Limits capability call rate, per-request HTTP timeout ceiling, and persisted log count per run. Once the log limit is reached, a truncation note is stored while live logs continue streaming.",
+    "Limits capability call rate, per-request HTTP timeout ceiling, minimum log level, and hard log cap per run. Once the cap is reached, normal logs are dropped after a truncation warning while a small emergency budget preserves error and lifecycle events.",
   "settings.runtime.maxCallsPerSec": "Max Calls / Second",
   "settings.runtime.maxCallsTotal": "Max Total Calls / Run",
-  "settings.runtime.maxLogEntries": "Max Persisted Logs / Run",
+  "settings.runtime.maxLogEntries": "Max Logs / Run (Hard Cap)",
+  "settings.runtime.logLevel": "Minimum Script Log Level",
+  "settings.runtime.logLevelDesc":
+    "Events below this level are dropped at the gateway and trace logger before storage or streaming.",
   "settings.runtime.httpMaxTimeoutMs": "Max HTTP Request Timeout (ms)",
   "settings.runtime.httpProxy": "Global Outbound Proxy (ctx.http)",
   "settings.runtime.httpProxyPlaceholder": "http://127.0.0.1:7890 or socks5://127.0.0.1:7891",

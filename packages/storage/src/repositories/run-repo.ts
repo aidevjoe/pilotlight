@@ -1,11 +1,16 @@
 import {
   type DeviceActionEvent,
+  LOG_LEVELS,
   type LogEvent,
+  type LogKind,
   type LogLevel,
   type LogQueryFilter,
+  type LogQueryResult,
+  meetsLogLevel,
   normalizeTargetId,
+  type ScreenEvidenceNode,
+  type ScreenEvidenceSnapshot,
   type TargetKind,
-  type TracePhase,
 } from "@pilot/contracts";
 import { parseJson, type SqliteDatabase } from "../db.js";
 
@@ -104,10 +109,28 @@ interface RunEventRow {
   target_id: string | null;
   ts: number;
   level: string;
-  phase: string;
-  line: string;
-  detail_json: string | null;
-  machine_json: string | null;
+  kind: string;
+  message: string;
+  reason: string | null;
+  step: string | null;
+  meta_json: string | null;
+  frame_seq: number | null;
+}
+
+interface RunScreenFrameRow {
+  run_id: string;
+  frame_seq: number;
+  captured_at: number;
+  package_name: string;
+  source: string;
+  screen_size: string;
+  node_count: number;
+  payload_json: string;
+}
+
+interface ScreenFramePayload {
+  nodes: ScreenEvidenceNode[];
+  unpositionedText?: string[];
 }
 
 function mapRunRow(row: RunRow, artifactCount?: number): RunRecord {
@@ -145,6 +168,43 @@ function mapArtifactRow(row: RunArtifactRow): RunArtifactRecord {
     sizeBytes: Number(row.size_bytes),
     relPath: String(row.rel_path),
     createdAt: Number(row.created_at),
+  };
+}
+
+function mapScreenFrameRow(row: RunScreenFrameRow): ScreenEvidenceSnapshot {
+  const payload = parseJson<ScreenFramePayload>(row.payload_json, { nodes: [] });
+  return {
+    frameSeq: Number(row.frame_seq),
+    capturedAt: Number(row.captured_at),
+    packageName: String(row.package_name),
+    source: String(row.source),
+    screenSize: String(row.screen_size),
+    nodeCount: Number(row.node_count),
+    nodes: Array.isArray(payload.nodes) ? payload.nodes : [],
+    ...(Array.isArray(payload.unpositionedText) && payload.unpositionedText.length > 0
+      ? { unpositionedText: payload.unpositionedText }
+      : {}),
+  };
+}
+
+function mapEventRow(row: RunEventRow): LogEvent {
+  const meta = row.meta_json
+    ? parseJson<Record<string, unknown> | undefined>(row.meta_json, undefined)
+    : undefined;
+  return {
+    seq: Number(row.seq),
+    runId: row.run_id ? String(row.run_id) : undefined,
+    targetKind:
+      row.target_kind === "headless" || row.target_kind === "device" ? row.target_kind : undefined,
+    targetId: row.target_id ? String(row.target_id) : undefined,
+    ts: Number(row.ts),
+    level: String(row.level) as LogLevel,
+    kind: (row.kind ? String(row.kind) : "log") as LogKind,
+    message: String(row.message),
+    ...(row.reason !== null ? { reason: String(row.reason) } : {}),
+    ...(row.step !== null ? { step: String(row.step) } : {}),
+    ...(meta ? { meta } : {}),
+    ...(row.frame_seq !== null ? { frameSeq: Number(row.frame_seq) } : {}),
   };
 }
 
@@ -395,11 +455,76 @@ export class RunRepository {
     return new Set(rows.map((r) => String(r.run_id)));
   }
 
+  // ── Deduplicated Screen Evidence Frames ────────────────────────────────────
+
+  saveScreenFrame(runId: string, snapshot: ScreenEvidenceSnapshot): void {
+    const payload: ScreenFramePayload = {
+      nodes: snapshot.nodes,
+      ...(snapshot.unpositionedText && snapshot.unpositionedText.length > 0
+        ? { unpositionedText: snapshot.unpositionedText }
+        : {}),
+    };
+    this.db.raw
+      .prepare(`
+        INSERT OR IGNORE INTO run_screen_frames (
+          run_id, frame_seq, captured_at, package_name, source, screen_size, node_count, payload_json
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        runId,
+        snapshot.frameSeq,
+        snapshot.capturedAt,
+        snapshot.packageName,
+        snapshot.source,
+        snapshot.screenSize,
+        snapshot.nodeCount,
+        JSON.stringify(payload),
+      );
+  }
+
+  getScreenFrame(runIdOrSuffix: string, frameSeq: number): ScreenEvidenceSnapshot | undefined {
+    const resolved = this.getRun(runIdOrSuffix);
+    const targetId = resolved ? resolved.runId : runIdOrSuffix;
+    const row = this.db.raw
+      .prepare("SELECT * FROM run_screen_frames WHERE run_id = ? AND frame_seq = ?")
+      .get(targetId, frameSeq) as RunScreenFrameRow | undefined;
+    return row ? mapScreenFrameRow(row) : undefined;
+  }
+
+  getScreenFrames(
+    runId: string,
+    frameSeqs: readonly number[],
+  ): Map<number, ScreenEvidenceSnapshot> {
+    const out = new Map<number, ScreenEvidenceSnapshot>();
+    const unique = Array.from(new Set(frameSeqs));
+    if (unique.length === 0) return out;
+    const CHUNK = 400;
+    for (let i = 0; i < unique.length; i += CHUNK) {
+      const batch = unique.slice(i, i + CHUNK);
+      const placeholders = batch.map(() => "?").join(", ");
+      const rows = this.db.queryAll<RunScreenFrameRow>(
+        `SELECT * FROM run_screen_frames WHERE run_id = ? AND frame_seq IN (${placeholders})`,
+        runId,
+        ...batch,
+      );
+      for (const row of rows) {
+        const mapped = mapScreenFrameRow(row);
+        out.set(mapped.frameSeq, mapped);
+      }
+    }
+    return out;
+  }
+
+  // ── Structured Log Events ──────────────────────────────────────────────────
+
   appendEvent(event: LogEvent): LogEvent {
     const res = this.db.raw
       .prepare(`
-        INSERT INTO run_events (run_id, target_kind, target_id, ts, level, phase, line, detail_json, machine_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO run_events (
+          run_id, target_kind, target_id, ts, level, kind, message, reason, step, meta_json, frame_seq
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         event.runId ?? null,
@@ -407,10 +532,12 @@ export class RunRepository {
         event.targetId ?? null,
         event.ts,
         event.level,
-        event.phase,
-        event.line,
-        event.detail ? JSON.stringify(event.detail) : null,
-        event.machine ? JSON.stringify(event.machine) : null,
+        event.kind,
+        event.message,
+        event.reason ?? null,
+        event.step ?? null,
+        event.meta ? JSON.stringify(event.meta) : null,
+        event.frameSeq ?? null,
       );
     return {
       ...event,
@@ -418,7 +545,10 @@ export class RunRepository {
     };
   }
 
-  queryEvents(filter: LogQueryFilter = {}): LogEvent[] {
+  private buildEventConditions(
+    filter: LogQueryFilter,
+    includeCursors: boolean,
+  ): { where: string; params: Array<string | number> } {
     const conditions: string[] = [];
     const params: Array<string | number> = [];
 
@@ -435,49 +565,170 @@ export class RunRepository {
       conditions.push("target_id = ?");
       params.push(filter.targetId);
     }
-    if (filter.sinceSeq !== undefined) {
-      conditions.push("seq > ?");
-      params.push(filter.sinceSeq);
+    if (includeCursors) {
+      if (filter.sinceSeq !== undefined && Number.isFinite(filter.sinceSeq)) {
+        conditions.push("seq > ?");
+        params.push(Math.floor(filter.sinceSeq));
+      }
+      if (filter.beforeSeq !== undefined && Number.isFinite(filter.beforeSeq)) {
+        conditions.push("seq < ?");
+        params.push(Math.floor(filter.beforeSeq));
+      }
     }
-    if (filter.levels && filter.levels.length > 0) {
-      const placeholders = filter.levels.map(() => "?").join(", ");
-      conditions.push(`level IN (${placeholders})`);
-      params.push(...filter.levels);
+
+    const effectiveLevels: LogLevel[] | undefined = (() => {
+      const minLevel = filter.minLevel;
+      if (filter.levels && filter.levels.length > 0) {
+        if (minLevel) {
+          return filter.levels.filter((lv) => meetsLogLevel(lv, minLevel));
+        }
+        return filter.levels;
+      }
+      if (minLevel) {
+        return LOG_LEVELS.filter((lv) => meetsLogLevel(lv, minLevel));
+      }
+      return undefined;
+    })();
+
+    if (effectiveLevels) {
+      if (effectiveLevels.length === 0) {
+        conditions.push("1 = 0");
+      } else {
+        const placeholders = effectiveLevels.map(() => "?").join(", ");
+        conditions.push(`level IN (${placeholders})`);
+        params.push(...effectiveLevels);
+      }
+    } else if (!filter.includeDebug) {
+      conditions.push("level != 'debug'");
     }
-    if (!filter.includeMachine && !filter.levels?.includes("debug")) {
-      conditions.push("phase != 'machine'");
+
+    if (filter.kinds && filter.kinds.length > 0) {
+      const placeholders = filter.kinds.map(() => "?").join(", ");
+      conditions.push(`kind IN (${placeholders})`);
+      params.push(...filter.kinds);
     }
+
     if (filter.grep) {
-      conditions.push("line LIKE ?");
-      params.push(`%${filter.grep}%`);
+      const pattern = `%${filter.grep}%`;
+      conditions.push("(message LIKE ? OR reason LIKE ? OR step LIKE ? OR meta_json LIKE ?)");
+      params.push(pattern, pattern, pattern, pattern);
     }
 
     const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-    const limit = Math.max(1, Math.min(2000, filter.limit ?? 200));
-    const sql = `SELECT * FROM run_events ${where} ORDER BY seq ASC LIMIT ?`;
-    params.push(limit);
+    return { where, params };
+  }
 
-    const rows = this.db.queryAll<RunEventRow>(sql, ...params);
-    return rows.map((row) => ({
-      seq: Number(row.seq),
-      runId: row.run_id ? String(row.run_id) : undefined,
-      targetKind:
-        row.target_kind === "headless" || row.target_kind === "device"
-          ? row.target_kind
-          : undefined,
-      targetId: row.target_id ? String(row.target_id) : undefined,
-      ts: Number(row.ts),
-      level: String(row.level) as LogLevel,
-      phase: String(row.phase) as TracePhase,
-      line: String(row.line),
-      detail: row.detail_json
-        ? parseJson<Record<string, unknown> | undefined>(row.detail_json, undefined)
-        : undefined,
-      machine:
-        filter.includeMachine && row.machine_json
-          ? parseJson<Record<string, unknown> | undefined>(row.machine_json, undefined)
-          : undefined,
-    }));
+  private hydrateScreenEvidence(items: LogEvent[]): void {
+    const byRun = new Map<string, number[]>();
+    for (const evt of items) {
+      if (evt.runId && evt.frameSeq !== undefined) {
+        let list = byRun.get(evt.runId);
+        if (!list) {
+          list = [];
+          byRun.set(evt.runId, list);
+        }
+        list.push(evt.frameSeq);
+      }
+    }
+    if (byRun.size === 0) return;
+
+    const loaded = new Map<string, Map<number, ScreenEvidenceSnapshot>>();
+    for (const [runId, seqs] of byRun.entries()) {
+      loaded.set(runId, this.getScreenFrames(runId, seqs));
+    }
+    for (const evt of items) {
+      if (evt.runId && evt.frameSeq !== undefined) {
+        const snap = loaded.get(evt.runId)?.get(evt.frameSeq);
+        if (snap) {
+          evt.screen = snap;
+        }
+      }
+    }
+  }
+
+  queryEventsPage(filter: LogQueryFilter = {}): LogQueryResult {
+    const limit = Math.max(1, Math.min(2000, Math.floor(filter.limit ?? 200)));
+    const order = filter.order === "desc" ? "DESC" : "ASC";
+
+    const countSpec = this.buildEventConditions(filter, false);
+    const countRow = this.db.raw
+      .prepare(`SELECT COUNT(*) AS cnt FROM run_events ${countSpec.where}`)
+      .get(...countSpec.params) as { cnt?: number } | undefined;
+    const totalCount = Number(countRow?.cnt ?? 0);
+
+    const pageSpec = this.buildEventConditions(filter, true);
+    const rows = this.db.queryAll<RunEventRow>(
+      `SELECT * FROM run_events ${pageSpec.where} ORDER BY seq ${order} LIMIT ?`,
+      ...pageSpec.params,
+      limit + 1,
+    );
+
+    const hasMore = rows.length > limit;
+    const sliced = hasMore ? rows.slice(0, limit) : rows;
+    const items = sliced.map(mapEventRow);
+
+    if (filter.includeEvidence) {
+      this.hydrateScreenEvidence(items);
+    }
+
+    const firstSeq = items[0]?.seq;
+    const lastSeq = items[items.length - 1]?.seq;
+    return {
+      items,
+      totalCount,
+      hasMore,
+      ...(firstSeq !== undefined ? { firstSeq } : {}),
+      ...(lastSeq !== undefined ? { lastSeq } : {}),
+    };
+  }
+
+  /**
+   * 真正的尾部日志查询：取满足条件（含可选 `beforeSeq` 游标）的最新 N 条事件，
+   * 并按时间正序（`seq ASC`）返回，便于直接展示或向上翻页拼接。
+   */
+  tailEvents(filter: Omit<LogQueryFilter, "order"> = {}): LogQueryResult {
+    const page = this.queryEventsPage({ ...filter, order: "desc" });
+    const items = page.items.slice().reverse();
+    const firstSeq = items[0]?.seq;
+    const lastSeq = items[items.length - 1]?.seq;
+    return {
+      items,
+      totalCount: page.totalCount,
+      hasMore: page.hasMore,
+      ...(firstSeq !== undefined ? { firstSeq } : {}),
+      ...(lastSeq !== undefined ? { lastSeq } : {}),
+    };
+  }
+
+  queryEvents(filter: LogQueryFilter = {}): LogEvent[] {
+    return this.queryEventsPage(filter).items;
+  }
+
+  /**
+   * 分批按 `sinceSeq` 拉取指定过滤条件下的全量日志（用于完整日志导出/下载，不受单页 2000 条限制）。
+   */
+  exportEvents(
+    filter: Omit<LogQueryFilter, "order" | "limit" | "beforeSeq"> = {},
+    maxTotal = 50_000,
+  ): LogEvent[] {
+    const out: LogEvent[] = [];
+    let cursor = filter.sinceSeq ?? 0;
+    const batchSize = 1000;
+    while (out.length < maxTotal) {
+      const remaining = maxTotal - out.length;
+      const page = this.queryEventsPage({
+        ...filter,
+        sinceSeq: cursor,
+        order: "asc",
+        limit: Math.min(batchSize, remaining),
+      });
+      if (page.items.length === 0) break;
+      out.push(...page.items);
+      const last = page.items[page.items.length - 1]?.seq;
+      if (last === undefined || !page.hasMore) break;
+      cursor = last;
+    }
+    return out;
   }
 
   markStaleRunning(reason = "Control plane exited unexpectedly; run interrupted"): number {
@@ -570,6 +821,9 @@ export class RunRepository {
         this.db.raw
           .prepare(`DELETE FROM run_failure_snapshots WHERE run_id IN (${placeholders})`)
           .run(...batch);
+        this.db.raw
+          .prepare(`DELETE FROM run_screen_frames WHERE run_id IN (${placeholders})`)
+          .run(...batch);
         const evtRes = this.db.raw
           .prepare(`DELETE FROM run_events WHERE run_id IN (${placeholders})`)
           .run(...batch);
@@ -593,7 +847,7 @@ export class RunRepository {
   }
 
   /**
-   * 清理已结束的历史 runs 及其关联 run_events，正在运行的记录会被保留。
+   * 清理已结束的历史 runs 及其关联 run_events / run_screen_frames，正在运行的记录会被保留。
    */
   clearRuns(options?: { targetKind?: TargetKind; targetId?: string }): {
     deletedRuns: number;
@@ -631,6 +885,9 @@ export class RunRepository {
           .run(...batch);
         this.db.raw
           .prepare(`DELETE FROM run_failure_snapshots WHERE run_id IN (${placeholders})`)
+          .run(...batch);
+        this.db.raw
+          .prepare(`DELETE FROM run_screen_frames WHERE run_id IN (${placeholders})`)
           .run(...batch);
         const evtRes = this.db.raw
           .prepare(`DELETE FROM run_events WHERE run_id IN (${placeholders})`)
@@ -770,7 +1027,7 @@ export class RunRepository {
   }
 
   /**
-   * 清理非运行中任务的决策日志事件；可选按 targetKind / targetId 过滤。
+   * 清理非运行中任务的日志事件及孤立的屏幕观测帧；可选按 targetKind / targetId 过滤。
    */
   clearEvents(options?: { targetKind?: TargetKind; targetId?: string }): number {
     const deleted = this.db.withTransaction(() => {
@@ -807,6 +1064,21 @@ export class RunRepository {
 
       const where = delConds.length > 0 ? `WHERE ${delConds.join(" AND ")}` : "";
       const res = this.db.raw.prepare(`DELETE FROM run_events ${where}`).run(...delParams);
+      // 同步清理已无关联日志事件的孤立屏幕帧（排除运行中任务）
+      if (runningIds.length > 0) {
+        const placeholders = runningIds.map(() => "?").join(", ");
+        this.db.raw
+          .prepare(
+            `DELETE FROM run_screen_frames WHERE run_id NOT IN (${placeholders}) AND NOT EXISTS (SELECT 1 FROM run_events WHERE run_events.run_id = run_screen_frames.run_id AND run_events.frame_seq = run_screen_frames.frame_seq)`,
+          )
+          .run(...runningIds);
+      } else {
+        this.db.raw
+          .prepare(
+            "DELETE FROM run_screen_frames WHERE NOT EXISTS (SELECT 1 FROM run_events WHERE run_events.run_id = run_screen_frames.run_id AND run_events.frame_seq = run_screen_frames.frame_seq)",
+          )
+          .run();
+      }
       return Number(res.changes);
     }, "IMMEDIATE");
 

@@ -883,12 +883,12 @@ return { status: "done", summary: \`Checked in for \${ctx.run.account?.remark ??
   {
     id: "runtime.logNotify",
     category: "runtime",
-    title: "ctx.log.* & ctx.notify.send — Decision Logs & Multi-Channel Alerts",
+    title: "ctx.log.* & ctx.notify.send — Structured Logs, Steps, Redaction & Alerts",
     signature:
-      "ctx.log.{debug,info,warn,error}(message, meta?)\nctx.log.act(action, reason, meta?)\nctx.log.decide(decision, reason, meta?)\nctx.notify.send(message: string | NotifyMessage) => Promise<void>",
+      "ctx.log.{debug,info,warn,error}(message, meta?)\nctx.log.act(action, reason?, meta?)\nctx.log.decide(decision, reason?, meta?)\nctx.log.step<T>(title, fn, meta?) => Promise<T>\nctx.log.child(bindings) => ScriptLogApi\nctx.log.redact(secret: string) => void\nctx.notify.send(message: string | NotifyMessage) => Promise<void>",
     permission: "notify.send (only for notify.send; ctx.log needs no permission or RPC quota)",
     summary:
-      "ctx.log automatically tags scriptId/entryId and streams entries to run history and SSE (console.log is also bridged). act/decide record causal action/decision chains. ctx.notify.send dispatches multi-channel alerts (suppressed and logged as [dry-run] during dry runs).",
+      "ctx.log uses orthogonal level (debug/info/warn/error) and kind (log/action/decision/step/console/lifecycle) fields and bridges console.{debug,log,info,warn,error} automatically. Wrap phases with ctx.log.step() for nested step paths and automatic timing, attach default metadata via ctx.log.child(), and mask runtime secrets with ctx.log.redact(). ctx.notify.send dispatches multi-channel alerts (suppressed during dry runs).",
     params: [
       {
         name: "message / action / decision",
@@ -900,21 +900,50 @@ return { status: "done", summary: \`Checked in for \${ctx.run.account?.remark ??
       {
         name: "reason",
         type: "string",
-        required: "Required (act/decide)",
-        requiredFlag: true,
-        desc: "Explains why the action or decision was made for easy troubleshooting.",
+        required: "Optional (act/decide)",
+        desc: "Explains why the action or decision was made, stored as a structured field.",
       },
       {
-        name: "meta",
+        name: "meta / bindings",
         type: "Record<string, unknown>",
-        required: "Optional (log)",
-        desc: "Structured metadata persisted and displayed inline in the log viewer.",
+        required: "Optional (log/child)",
+        desc: "Structured metadata persisted and rendered in the log viewer (child bindings merge into every entry).",
+      },
+      {
+        name: "title / fn",
+        type: "string / () => Promise<T> | T",
+        required: "Required (step)",
+        requiredFlag: true,
+        desc: "Step title and callback; nested calls build a step path and automatically record durationMs and errors.",
+      },
+      {
+        name: "secret",
+        type: "string",
+        required: "Required (redact)",
+        requiredFlag: true,
+        desc: "Runtime secret (length ≥ 4) to mask as *** in all subsequent logs and metadata.",
       },
     ],
-    returns: [{ field: "void", type: "Promise<void>", desc: "Resolves once queued for delivery." }],
-    example: `ctx.log.debug("Candidate coords", { x: 520, y: 1280 });
-ctx.log.decide("Open check-in page", "Detected Check-in button");
-ctx.log.act("Tap Check-in", "Daily first check-in eligible", { x: 520, y: 1280 });
+    returns: [
+      {
+        field: "step()",
+        type: "Promise<T>",
+        desc: "Returns fn's result; logs failure + duration and rethrows on error.",
+      },
+      {
+        field: "child()",
+        type: "ScriptLogApi",
+        desc: "Child logger with merged default metadata bindings.",
+      },
+      { field: "notify.send()", type: "Promise<void>", desc: "Resolves once queued for delivery." },
+    ],
+    example: `const log = ctx.log.child({ module: "checkin" });
+await log.step("Daily check-in", async () => {
+  log.debug("Candidate coords", { x: 520, y: 1280 });
+  log.decide("Open check-in page", "Detected Check-in button");
+  log.act("Tap Check-in", "Daily first check-in eligible", { x: 520, y: 1280 });
+});
+log.redact(sessionToken);
 await ctx.notify.send({
   title: "CAPTCHA detected in Demo App",
   body: "Open live screen casting to complete verification",

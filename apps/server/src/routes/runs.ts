@@ -1,8 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   DEFAULT_HEADLESS_POOL_ID,
+  formatLogEventText,
   isHeadlessTargetId,
+  LOG_KINDS,
   LOG_LEVELS,
+  type LogKind,
   type LogLevel,
   type PipelineStep,
   type TargetKind,
@@ -27,6 +30,7 @@ import {
 import { parseOptionalRecovery } from "../validation/recovery.js";
 
 const VALID_LOG_LEVELS = new Set<string>(LOG_LEVELS);
+const VALID_LOG_KINDS = new Set<string>(LOG_KINDS);
 const MAX_LIST_OUTPUT_BYTES = 4096;
 const SAFE_INLINE_ARTIFACT_MIMES = new Set([
   "image/png",
@@ -73,10 +77,29 @@ function encodeContentDispositionFilename(name: string): string {
 
 function parseLogLevels(raw: string | undefined): LogLevel[] | undefined {
   if (!raw) return undefined;
-  return raw
+  const list = raw
     .split(",")
-    .map((s) => s.trim())
+    .map((s) => s.trim().toLowerCase())
     .filter((s) => VALID_LOG_LEVELS.has(s)) as LogLevel[];
+  return list.length > 0 ? list : undefined;
+}
+
+function parseMinLogLevel(raw: string | undefined): LogLevel | undefined {
+  const val = raw?.trim().toLowerCase();
+  return val && VALID_LOG_LEVELS.has(val) ? (val as LogLevel) : undefined;
+}
+
+function parseLogKinds(raw: string | undefined): LogKind[] | undefined {
+  if (!raw) return undefined;
+  const list = raw
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => VALID_LOG_KINDS.has(s)) as LogKind[];
+  return list.length > 0 ? list : undefined;
+}
+
+function parseBoolParam(raw: string | null): boolean {
+  return raw === "1" || raw === "true";
 }
 
 function parseOptionalTargetKind(raw: string | null | undefined): TargetKind | undefined {
@@ -304,6 +327,90 @@ export async function routeRunRequests(
     return true;
   }
 
+  const frameMatch = /^\/api\/runs\/([^/]+)\/frames\/(\d+)$/.exec(pathname);
+  if (method === "GET" && frameMatch?.[1] && frameMatch?.[2]) {
+    const runId = safeDecodeURIComponent(frameMatch[1]).trim();
+    const frameSeq = Number(frameMatch[2]);
+    if (!Number.isInteger(frameSeq) || frameSeq <= 0) {
+      sendJson(res, 400, {
+        error: "INVALID_FRAME_SEQ",
+        message: "frameSeq must be a positive integer",
+      });
+      return true;
+    }
+    const item = ctx.runRepo.getScreenFrame(runId, frameSeq);
+    if (!item) {
+      sendJson(res, 404, { error: "FRAME_NOT_FOUND", runId, frameSeq });
+      return true;
+    }
+    res.setHeader("Cache-Control", "private, max-age=3600");
+    sendJson(res, 200, { item });
+    return true;
+  }
+
+  const logDownloadMatch = /^\/api\/runs\/([^/]+)\/logs\/download$/.exec(pathname);
+  if (method === "GET" && logDownloadMatch?.[1]) {
+    const runId = safeDecodeURIComponent(logDownloadMatch[1]).trim();
+    const run = ctx.runRepo.getRun(runId);
+    if (!run) {
+      sendJson(res, 404, { error: "RUN_NOT_FOUND", runId });
+      return true;
+    }
+    const format = (url.searchParams.get("format") ?? "text").trim().toLowerCase();
+    const rawDebug = url.searchParams.get("includeDebug");
+    const includeDebug = rawDebug === null ? true : rawDebug !== "0" && rawDebug !== "false";
+    const includeEvidence =
+      parseBoolParam(url.searchParams.get("evidence")) ||
+      parseBoolParam(url.searchParams.get("includeEvidence"));
+    const levels = parseLogLevels(url.searchParams.get("levels")?.trim());
+    const minLevel = parseMinLogLevel(url.searchParams.get("minLevel")?.trim());
+    const kinds = parseLogKinds(url.searchParams.get("kinds")?.trim());
+    const grep = url.searchParams.get("grep")?.trim() || undefined;
+
+    const items = ctx.runRepo.exportEvents({
+      runId: run.runId,
+      levels,
+      minLevel,
+      kinds,
+      includeDebug,
+      grep,
+      includeEvidence,
+    });
+
+    res.statusCode = 200;
+    applySecurityHeaders(res);
+    res.setHeader("Cache-Control", "no-store");
+    if (format === "jsonl") {
+      const filename = `${run.runId}.jsonl`;
+      res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; ${encodeContentDispositionFilename(filename)}`,
+      );
+      res.end(items.map((evt) => JSON.stringify(evt)).join("\n") + (items.length ? "\n" : ""));
+      return true;
+    }
+    const filename = `${run.runId}.log`;
+    const lines = [
+      `# Pilotlight Run Log · runId=${run.runId} · label=${run.label} · status=${run.status} · lines=${items.length}`,
+    ];
+    for (const evt of items) {
+      lines.push(formatLogEventText(evt, { includeSeq: true, includeMeta: true }));
+      if (includeEvidence && evt.screen) {
+        lines.push(
+          `       └ screen frame#${evt.screen.frameSeq} (${evt.screen.packageName}, ${evt.screen.source}, ${evt.screen.screenSize}, ${evt.screen.nodeCount} nodes)`,
+        );
+      }
+    }
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; ${encodeContentDispositionFilename(filename)}`,
+    );
+    res.end(`${lines.join("\n")}\n`);
+    return true;
+  }
+
   if (method === "GET" && pathname === "/api/runs/interventions") {
     sendJson(res, 200, { items: ctx.runManager.listActiveInterventions() });
     return true;
@@ -523,25 +630,40 @@ export async function routeRunRequests(
     const targetId = url.searchParams.get("targetId")?.trim() || undefined;
     const grep = url.searchParams.get("grep")?.trim() || undefined;
     const levels = parseLogLevels(url.searchParams.get("levels")?.trim());
+    const minLevel = parseMinLogLevel(url.searchParams.get("minLevel")?.trim());
+    const kinds = parseLogKinds(url.searchParams.get("kinds")?.trim());
+    const includeDebug = parseBoolParam(url.searchParams.get("includeDebug"));
     const sinceRaw = url.searchParams.get("sinceSeq");
     const sinceSeq = sinceRaw !== null ? Number(sinceRaw) : undefined;
+    const beforeRaw = url.searchParams.get("beforeSeq");
+    const beforeSeq = beforeRaw !== null ? Number(beforeRaw) : undefined;
     const limitRaw = url.searchParams.get("limit");
     const limit = limitRaw !== null ? Number(limitRaw) : undefined;
-    const includeMachine =
-      url.searchParams.get("includeMachine") === "1" ||
-      url.searchParams.get("includeMachine") === "true";
+    const orderRaw = url.searchParams.get("order")?.trim().toLowerCase();
+    const order = orderRaw === "desc" ? "desc" : orderRaw === "asc" ? "asc" : undefined;
+    const tail = parseBoolParam(url.searchParams.get("tail"));
+    const includeEvidence = parseBoolParam(url.searchParams.get("includeEvidence"));
 
-    const items = ctx.runRepo.queryEvents({
+    const baseFilter = {
       runId,
       targetKind,
       targetId,
       grep,
       levels,
+      minLevel,
+      kinds,
+      includeDebug,
       sinceSeq: sinceSeq !== undefined && Number.isFinite(sinceSeq) ? sinceSeq : undefined,
+      beforeSeq: beforeSeq !== undefined && Number.isFinite(beforeSeq) ? beforeSeq : undefined,
       limit: limit !== undefined && Number.isFinite(limit) ? limit : undefined,
-      includeMachine,
-    });
-    sendJson(res, 200, { items });
+      includeEvidence,
+    };
+
+    const result =
+      tail || (baseFilter.beforeSeq !== undefined && order !== "asc")
+        ? ctx.runRepo.tailEvents(baseFilter)
+        : ctx.runRepo.queryEventsPage({ ...baseFilter, order: order ?? "asc" });
+    sendJson(res, 200, result);
     return true;
   }
 
@@ -551,48 +673,81 @@ export async function routeRunRequests(
     const targetId = url.searchParams.get("targetId")?.trim() || undefined;
     const grep = url.searchParams.get("grep")?.trim() || undefined;
     const levels = parseLogLevels(url.searchParams.get("levels")?.trim());
+    const minLevel = parseMinLogLevel(url.searchParams.get("minLevel")?.trim());
+    const kinds = parseLogKinds(url.searchParams.get("kinds")?.trim());
+    const includeDebug = parseBoolParam(url.searchParams.get("includeDebug"));
     const sinceRaw = url.searchParams.get("sinceSeq");
     const sinceParsed = sinceRaw !== null ? Number(sinceRaw) : undefined;
     const sinceSeq = sinceParsed !== undefined && Number.isFinite(sinceParsed) ? sinceParsed : 0;
     const limitRaw = Number(url.searchParams.get("limit") ?? 200);
     const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(2000, limitRaw)) : 200;
-    const evidence =
-      url.searchParams.get("evidence") === "1" || url.searchParams.get("evidence") === "true";
+    const includeEvidence =
+      parseBoolParam(url.searchParams.get("evidence")) ||
+      parseBoolParam(url.searchParams.get("includeEvidence"));
     const format = (url.searchParams.get("format") ?? "text").trim().toLowerCase();
+    const download = parseBoolParam(url.searchParams.get("download"));
 
-    const items = ctx.runRepo.queryEvents({
+    const filter = {
       runId,
       targetKind,
       targetId,
       grep,
       levels,
-      sinceSeq,
+      minLevel,
+      kinds,
+      includeDebug,
       limit,
-      includeMachine: evidence,
-    });
-    const maxSeq = items.reduce((acc, evt) => Math.max(acc, evt.seq ?? 0), sinceSeq);
+      includeEvidence,
+    };
+    const page =
+      sinceSeq > 0
+        ? ctx.runRepo.queryEventsPage({ ...filter, sinceSeq, order: "asc" })
+        : ctx.runRepo.tailEvents(filter);
+    const maxSeq = page.lastSeq ?? sinceSeq;
 
     if (format === "json") {
-      sendJson(res, 200, { ok: true, maxSeq, items });
+      sendJson(res, 200, { ok: true, maxSeq, ...page });
       return true;
     }
 
-    const header = `# Showing ${items.length} line(s) (runId=${runId ?? "all"}), max seq=${maxSeq}${sinceSeq > 0 ? `, sinceSeq=${sinceSeq}` : ""}`;
-    const lines = [header];
-    for (const evt of items) {
-      const timeText = new Date(evt.ts).toISOString();
-      lines.push(
-        `${String(evt.seq ?? 0).padStart(6, " ")} ${timeText} ${evt.level.padEnd(9, " ")} ${evt.line}`,
-      );
-      if (evidence && evt.machine && Object.keys(evt.machine).length > 0) {
-        lines.push(`       └ meta: ${JSON.stringify(evt.machine)}`);
-      }
-    }
     res.statusCode = 200;
     applySecurityHeaders(res);
-    res.setHeader("Content-Type", "text/plain; charset=utf-8");
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Log-Seq", String(maxSeq));
+
+    if (format === "jsonl") {
+      res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+      if (download) {
+        const filename = `${runId ?? "pilotlight-logs"}.jsonl`;
+        res.setHeader(
+          "Content-Disposition",
+          `attachment; ${encodeContentDispositionFilename(filename)}`,
+        );
+      }
+      res.end(
+        page.items.map((evt) => JSON.stringify(evt)).join("\n") + (page.items.length ? "\n" : ""),
+      );
+      return true;
+    }
+
+    const header = `# Showing ${page.items.length}/${page.totalCount} line(s) (runId=${runId ?? "all"}), max seq=${maxSeq}${sinceSeq > 0 ? `, sinceSeq=${sinceSeq}` : ""}${page.hasMore ? " (more available)" : ""}`;
+    const lines = [header];
+    for (const evt of page.items) {
+      lines.push(formatLogEventText(evt, { includeSeq: true, includeMeta: includeEvidence }));
+      if (includeEvidence && evt.screen) {
+        lines.push(
+          `       └ screen frame#${evt.screen.frameSeq} (${evt.screen.packageName}, ${evt.screen.source}, ${evt.screen.screenSize}, ${evt.screen.nodeCount} nodes)`,
+        );
+      }
+    }
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    if (download) {
+      const filename = `${runId ?? "pilotlight-logs"}.log`;
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; ${encodeContentDispositionFilename(filename)}`,
+      );
+    }
     res.end(lines.join("\n"));
     return true;
   }

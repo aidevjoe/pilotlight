@@ -145,15 +145,31 @@ const V1_SCHEMA_SQL = `
     target_id TEXT,
     ts INTEGER NOT NULL,
     level TEXT NOT NULL,
-    phase TEXT NOT NULL,
-    line TEXT NOT NULL,
-    detail_json TEXT,
-    machine_json TEXT,
+    kind TEXT NOT NULL DEFAULT 'log',
+    message TEXT NOT NULL,
+    reason TEXT,
+    step TEXT,
+    meta_json TEXT,
+    frame_seq INTEGER,
     FOREIGN KEY (run_id) REFERENCES runs (run_id) ON DELETE CASCADE
   );
   CREATE INDEX IF NOT EXISTS idx_run_events_run_seq ON run_events (run_id, seq);
+  CREATE INDEX IF NOT EXISTS idx_run_events_run_level_seq ON run_events (run_id, level, seq);
   CREATE INDEX IF NOT EXISTS idx_run_events_target_seq ON run_events (target_id, seq);
   CREATE INDEX IF NOT EXISTS idx_run_events_kind_seq ON run_events (target_kind, seq);
+
+  CREATE TABLE IF NOT EXISTS run_screen_frames (
+    run_id TEXT NOT NULL,
+    frame_seq INTEGER NOT NULL,
+    captured_at INTEGER NOT NULL,
+    package_name TEXT NOT NULL,
+    source TEXT NOT NULL,
+    screen_size TEXT NOT NULL,
+    node_count INTEGER NOT NULL,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (run_id, frame_seq),
+    FOREIGN KEY (run_id) REFERENCES runs (run_id) ON DELETE CASCADE
+  );
 
   CREATE TABLE IF NOT EXISTS run_failure_snapshots (
     run_id TEXT PRIMARY KEY,

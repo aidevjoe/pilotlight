@@ -370,8 +370,21 @@ export interface ScriptLogApi {
   info(message: string, meta?: Record<string, unknown>): void;
   warn(message: string, meta?: Record<string, unknown>): void;
   error(message: string, meta?: Record<string, unknown>): void;
-  act(action: string, reason: string, meta?: Record<string, unknown>): void;
-  decide(decision: string, reason: string, meta?: Record<string, unknown>): void;
+  act(action: string, reason?: string, meta?: Record<string, unknown>): void;
+  decide(decision: string, reason?: string, meta?: Record<string, unknown>): void;
+  /**
+   * 声明一个命名步骤并自动记录开始、完成（含耗时）或失败日志；
+   * 回调作用域内的所有日志会自动携带当前 `step` 路径（支持嵌套，以 ` / ` 拼接）。
+   */
+  step<T>(title: string, fn: () => Promise<T> | T, meta?: Record<string, unknown>): Promise<T>;
+  /**
+   * 创建带固定预设元数据的子日志器，后续日志自动合并 `bindings`（单次调用传入的 `meta` 优先）。
+   */
+  child(bindings: Record<string, unknown>): ScriptLogApi;
+  /**
+   * 主动登记运行期动态生成的敏感值（如临时 token、sessionId），后续日志、产出与文本附件会自动脱敏为 `***`。
+   */
+  redact(secret: string): void;
 }
 
 export interface ScriptStoreSetOptions {

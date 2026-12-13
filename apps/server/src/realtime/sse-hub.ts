@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { TargetKind } from "@pilot/contracts";
 import type { TypedEventBus } from "@pilot/core";
+import type { RunRepository } from "@pilot/storage";
 import { applySecurityHeaders, sendJson } from "../http-utils.js";
 
 interface SseClient {
@@ -12,16 +13,35 @@ interface SseClient {
 
 const HEARTBEAT_INTERVAL_MS = 20_000;
 const MAX_SSE_CLIENTS = 100;
+const MAX_REPLAY_EVENTS = 500;
+
+function parsePositiveSeq(raw: string | string[] | null | undefined): number | undefined {
+  const val = Array.isArray(raw) ? raw[0] : raw;
+  if (!val) return undefined;
+  const parsed = Number(val.trim());
+  if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
+  return Math.floor(parsed);
+}
 
 export class SseEventHub {
   private readonly clients = new Set<SseClient>();
   private readonly unsubscribers: Array<() => void> = [];
   private readonly heartbeatTimer: NodeJS.Timeout;
 
-  constructor(eventBus: TypedEventBus) {
+  constructor(
+    eventBus: TypedEventBus,
+    private readonly runRepo?: RunRepository,
+  ) {
     this.unsubscribers.push(
       eventBus.on("log", (payload) => {
-        this.broadcast("log", payload, payload.targetKind, payload.targetId, payload.runId);
+        this.broadcast(
+          "log",
+          payload,
+          payload.targetKind,
+          payload.targetId,
+          payload.runId,
+          payload.seq,
+        );
       }),
       eventBus.on("run:updated", (payload) => {
         this.broadcast("run:updated", payload, payload.targetKind, payload.targetId, payload.runId);
@@ -73,6 +93,13 @@ export class SseEventHub {
     const targetKind: TargetKind | undefined =
       rawTargetKind === "headless" || rawTargetKind === "device" ? rawTargetKind : undefined;
 
+    const headerSeq = parsePositiveSeq(req.headers?.["last-event-id"]);
+    const querySeq = parsePositiveSeq(url.searchParams.get("sinceSeq"));
+    const resumeSinceSeq =
+      headerSeq !== undefined && querySeq !== undefined
+        ? Math.max(headerSeq, querySeq)
+        : (headerSeq ?? querySeq);
+
     res.statusCode = 200;
     applySecurityHeaders(res);
     res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
@@ -81,6 +108,28 @@ export class SseEventHub {
     res.setHeader("X-Accel-Buffering", "no");
     res.flushHeaders?.();
     res.write(`event: connected\ndata: ${JSON.stringify({ ts: Date.now() })}\n\n`);
+
+    // 断线补齐：根据 Last-Event-ID 或 ?sinceSeq= 补发错过的持久化日志事件
+    if (resumeSinceSeq !== undefined && this.runRepo) {
+      try {
+        const missed = this.runRepo.queryEventsPage({
+          targetKind,
+          targetId,
+          runId,
+          sinceSeq: resumeSinceSeq,
+          includeDebug: true,
+          order: "asc",
+          limit: MAX_REPLAY_EVENTS,
+        });
+        for (const evt of missed.items) {
+          if (res.writableEnded || res.destroyed) break;
+          const idLine = evt.seq !== undefined ? `id: ${evt.seq}\n` : "";
+          res.write(`${idLine}event: log\ndata: ${JSON.stringify(evt)}\n\n`);
+        }
+      } catch {
+        // 补发失败不应阻断实时连接建立
+      }
+    }
 
     const client: SseClient = { res, targetKind, targetId, runId };
     this.clients.add(client);
@@ -99,11 +148,13 @@ export class SseEventHub {
     targetKind?: TargetKind,
     targetId?: string,
     runId?: string,
+    eventId?: number,
   ): void {
     if (this.clients.size === 0) {
       return;
     }
-    const line = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+    const idPrefix = eventId !== undefined ? `id: ${eventId}\n` : "";
+    const line = `${idPrefix}event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
     for (const client of this.clients) {
       if (client.res.writableEnded || client.res.destroyed) {
         this.clients.delete(client);

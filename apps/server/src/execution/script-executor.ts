@@ -423,6 +423,7 @@ export class ScriptExecutor {
           maxCallsTotal: gatewayLimits.maxCallsTotal,
         },
         maxLogEntries: gatewayLimits.maxLogEntries,
+        logLevel: gatewayLimits.logLevel,
         httpPolicy: {
           maxTimeoutMs: gatewayLimits.httpMaxTimeoutMs,
           allowProxyFakeIp: gatewayLimits.allowProxyFakeIp === true,
@@ -493,15 +494,25 @@ export class ScriptExecutor {
               output: safeOutput,
             });
         claimed = persisted?.outcome.claimed ?? false;
-        input.trace.note(`Script ${resolved.displayName} completed (${res.durationMs}ms)`, {
-          output: safeOutput,
-          dryRun: effectiveDryRun || undefined,
-          cooldownNextRunAt: persisted?.entry.nextRunAt,
-        });
+        input.trace.lifecycle(
+          "info",
+          `Script ${resolved.displayName} completed (${res.durationMs}ms)`,
+          {
+            output: safeOutput,
+            dryRun: effectiveDryRun || undefined,
+            cooldownNextRunAt: persisted?.entry.nextRunAt,
+          },
+        );
       } else if (input.control.stoppedByUser) {
-        input.trace.note(`Script ${resolved.displayName} stopped by user (${res.durationMs}ms)`);
+        input.trace.lifecycle(
+          "warn",
+          `Script ${resolved.displayName} stopped by user (${res.durationMs}ms)`,
+        );
       } else {
-        input.trace.error(`Script ${resolved.displayName} failed: ${safeError ?? "Unknown error"}`);
+        input.trace.lifecycle(
+          "error",
+          `Script ${resolved.displayName} failed: ${safeError ?? "Unknown error"}`,
+        );
       }
 
       return {

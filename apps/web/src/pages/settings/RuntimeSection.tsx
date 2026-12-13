@@ -435,6 +435,28 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
             />
           </label>
           <label className="pl-field">
+            <span className="pl-label">{t("settings.runtime.logLevel")}</span>
+            <select
+              className="pl-select"
+              value={config.scriptGateway.logLevel ?? "debug"}
+              onChange={(e) =>
+                onChangeConfig({
+                  ...config,
+                  scriptGateway: {
+                    ...config.scriptGateway,
+                    logLevel: e.target.value as "debug" | "info" | "warn" | "error",
+                  },
+                })
+              }
+            >
+              <option value="debug">debug</option>
+              <option value="info">info</option>
+              <option value="warn">warn</option>
+              <option value="error">error</option>
+            </select>
+            <span className="pl-help-text">{t("settings.runtime.logLevelDesc")}</span>
+          </label>
+          <label className="pl-field">
             <span className="pl-label">{t("settings.runtime.httpMaxTimeoutMs")}</span>
             <input
               type="number"

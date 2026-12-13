@@ -306,26 +306,38 @@ describe("@pilot/storage", () => {
       runKind: "queue",
       label: "日常队列",
     });
+    runs.saveScreenFrame("20261202-abcd1234", {
+      frameSeq: 1,
+      capturedAt: 99,
+      packageName: "com.demo",
+      source: "ocr",
+      screenSize: "1080x2400",
+      nodeCount: 1,
+      nodes: [{ text: "进入", source: "ocr", bounds: [0, 0, 10, 10] }],
+    });
     runs.appendEvent({
       ts: 100,
       runId: "20261202-abcd1234",
       targetKind: "device",
       targetId: "dev-1",
-      level: "decide",
-      phase: "decide",
-      line: "ℹ️ · 判定 进入任务｜因为按钮可见",
-      detail: { x: 100, y: 200 },
-      machine: { frameId: 1 },
+      level: "info",
+      kind: "decision",
+      message: "进入任务",
+      reason: "按钮可见",
+      meta: { x: 100, y: 200 },
+      frameSeq: 1,
     });
     runs.finishRun("20261202-abcd1234", "success", { completedCount: 1 });
 
-    // Suffix match and machine field projection.
+    // Suffix match and screen evidence hydration.
     expect(runs.getRun("abcd1234")?.status).toBe("success");
-    const withoutMachine = runs.queryEvents({ runId: "abcd1234", includeMachine: false });
-    expect(withoutMachine).toHaveLength(1);
-    expect(withoutMachine[0]?.machine).toBeUndefined();
-    const withMachine = runs.queryEvents({ runId: "abcd1234", includeMachine: true });
-    expect(withMachine[0]?.machine).toEqual({ frameId: 1 });
+    const withoutEvidence = runs.queryEvents({ runId: "abcd1234", includeEvidence: false });
+    expect(withoutEvidence).toHaveLength(1);
+    expect(withoutEvidence[0]?.frameSeq).toBe(1);
+    expect(withoutEvidence[0]?.screen).toBeUndefined();
+    const withEvidence = runs.queryEvents({ runId: "abcd1234", includeEvidence: true });
+    expect(withEvidence[0]?.screen?.packageName).toBe("com.demo");
+    expect(withEvidence[0]?.screen?.nodes[0]?.text).toBe("进入");
 
     const notifications = new NotificationRepository(db);
     notifications.upsertChannel({
@@ -535,6 +547,7 @@ describe("@pilot/storage config validation", () => {
       maxCallsPerSecond: 120,
       maxCallsTotal: 5000,
       maxLogEntries: 5000,
+      logLevel: "debug",
       httpMaxTimeoutMs: 60_000,
       httpProxy: "",
       httpNoProxy: "localhost,127.0.0.1,::1",
@@ -832,9 +845,9 @@ describe("@pilot/storage runs script attribution", () => {
           targetKind: "device",
           targetId: "dev-1",
           level: "debug",
-          phase: "machine",
-          line: `frame ${j}`,
-          machine: payload,
+          kind: "log",
+          message: `frame ${j}`,
+          meta: payload,
         });
       }
       runs.finishRun(runId, "success");
@@ -881,9 +894,9 @@ describe("@pilot/storage runs script attribution", () => {
           targetKind: "device",
           targetId: "dev-1",
           level: "debug",
-          phase: "machine",
-          line: `legacy frame ${j}`,
-          machine: payload,
+          kind: "log",
+          message: `legacy frame ${j}`,
+          meta: payload,
         });
       }
       runs.finishRun(runId, "success");
@@ -897,6 +910,103 @@ describe("@pilot/storage runs script attribution", () => {
     const autoVacuum = db.raw.prepare("PRAGMA auto_vacuum;").get() as { auto_vacuum: number };
     expect(autoVacuum.auto_vacuum).toBe(2);
     expect(statSync(dbPath).size).toBeLessThan(sizeBefore);
+    db.close();
+  });
+
+  it("supports deduplicated run_screen_frames, true tail pagination, export, and multi-field grep", () => {
+    const db = new SqliteDatabase(":memory:");
+    const runs = new RunRepository(db);
+    runs.createRun({
+      runId: "run-log-ops",
+      targetKind: "device",
+      targetId: "dev-1",
+      runKind: "script",
+      label: "log ops",
+      startedAt: 100,
+    });
+
+    const frame = {
+      frameSeq: 1,
+      capturedAt: 100,
+      packageName: "com.example.shop",
+      source: "ocr" as const,
+      screenSize: "1080x2400",
+      nodeCount: 1,
+      nodes: [{ text: "签到", source: "ocr" as const, bounds: [1, 2, 3, 4] as const }],
+    };
+    runs.saveScreenFrame("run-log-ops", frame);
+    runs.saveScreenFrame("run-log-ops", frame);
+    const frameCount = db.raw
+      .prepare("SELECT COUNT(*) AS c FROM run_screen_frames WHERE run_id = 'run-log-ops'")
+      .get() as { c: number };
+    expect(Number(frameCount.c)).toBe(1);
+    expect(runs.getScreenFrame("run-log-ops", 1)?.packageName).toBe("com.example.shop");
+
+    for (let i = 1; i <= 10; i += 1) {
+      runs.appendEvent({
+        ts: 100 + i,
+        runId: "run-log-ops",
+        targetKind: "device",
+        targetId: "dev-1",
+        level: i % 3 === 0 ? "warn" : "info",
+        kind: i === 5 ? "decision" : "log",
+        message: `msg-${i}`,
+        reason: i === 5 ? "special-reason-hit" : undefined,
+        step: i === 7 ? "checkout > confirm" : undefined,
+        meta: i === 8 ? { tokenHint: "meta-needle" } : undefined,
+        frameSeq: i === 5 ? 1 : undefined,
+      });
+    }
+    runs.finishRun("run-log-ops", "success");
+
+    const tail1 = runs.tailEvents({ runId: "run-log-ops", limit: 4 });
+    expect(tail1.items.map((e) => e.message)).toEqual(["msg-7", "msg-8", "msg-9", "msg-10"]);
+    expect(tail1.hasMore).toBe(true);
+    expect(tail1.firstSeq).toBe(tail1.items[0]?.seq);
+
+    const tail2 = runs.tailEvents({
+      runId: "run-log-ops",
+      limit: 4,
+      beforeSeq: tail1.firstSeq,
+    });
+    expect(tail2.items.map((e) => e.message)).toEqual(["msg-3", "msg-4", "msg-5", "msg-6"]);
+    expect(tail2.hasMore).toBe(true);
+
+    const tail3 = runs.tailEvents({
+      runId: "run-log-ops",
+      limit: 4,
+      beforeSeq: tail2.firstSeq,
+    });
+    expect(tail3.items.map((e) => e.message)).toEqual(["msg-1", "msg-2"]);
+    expect(tail3.hasMore).toBe(false);
+
+    const page1 = runs.queryEventsPage({ runId: "run-log-ops", limit: 3 });
+    expect(page1.items.map((e) => e.message)).toEqual(["msg-1", "msg-2", "msg-3"]);
+    expect(page1.hasMore).toBe(true);
+    expect(page1.lastSeq).toBe(page1.items[2]?.seq);
+
+    expect(runs.queryEvents({ runId: "run-log-ops", grep: "special-reason-hit" })).toHaveLength(1);
+    expect(runs.queryEvents({ runId: "run-log-ops", grep: "checkout > confirm" })).toHaveLength(1);
+    expect(runs.queryEvents({ runId: "run-log-ops", grep: "meta-needle" })).toHaveLength(1);
+
+    const exported = runs.exportEvents({ runId: "run-log-ops", includeEvidence: true });
+    expect(exported).toHaveLength(10);
+    expect(exported[4]?.screen?.packageName).toBe("com.example.shop");
+
+    runs.createRun({
+      runId: "run-newer",
+      targetKind: "device",
+      targetId: "dev-1",
+      runKind: "script",
+      label: "newer",
+      startedAt: 500,
+    });
+    runs.finishRun("run-newer", "success");
+    runs.pruneHistory({ maxRuns: 1 });
+    const remainingFrames = db.raw.prepare("SELECT COUNT(*) AS c FROM run_screen_frames").get() as {
+      c: number;
+    };
+    expect(Number(remainingFrames.c)).toBe(0);
     db.close();
   });
 });

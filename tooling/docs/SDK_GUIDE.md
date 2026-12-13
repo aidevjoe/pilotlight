@@ -27,7 +27,7 @@ export default defineScript({
   - `"ocr"`: Takes a screenshot and runs OCR without dumping the UI tree (saves 1–3s per frame; ideal for polling short-lived banners or pages where UI tree dumps stall).
   - `"full"`: Combines UI tree + full-page OCR with deduplication. **Always use `"full"` for Canvas, WebView, or game UIs.**
   - Returned `nodes[]` always include `bounds` and `center` for clicking. When an OCR backend omits bounding boxes, recognized strings appear in `snapshot.unpositionedText` (`string[]`) for text assertions only.
-- **Screen evidence in logs**: Every read records the latest frame's text under `machine.screen` (both `nodes[]` and `unpositionedText[]`, without storing screenshots). Inspect via `pilot-dev.mjs logs <runId> --evidence`.
+- **Screen evidence in logs**: Every read stores the latest frame once in a deduplicated frame table (both `nodes[]` and `unpositionedText[]`, without storing screenshots), linked from log entries via `frameSeq`. Inspect via `pilot-dev.mjs logs <runId> --evidence` or expand on demand in the console.
 - **`minScore` & `region`**: `ctx.screen.read({ source: "full", minScore: 0.25, region: [0, 0.5, 1, 1] })` filters by minimum OCR confidence and a `0..1` normalized bounding region so identical labels in headers/footers are ignored.
 - **High-level matchers & waits**:
   - `ctx.screen.find(matcher, opts?)` / `findAll(matcher, opts?)` / `click(matcher, opts?)`: Match by `text` (string or RegExp), `textContains`, `resourceId`, `className`, `contentDesc`, `clickable`, or `region`.
@@ -60,11 +60,14 @@ Common primitives:
 
 ## 4. Structured Decision Logs (`ctx.log`)
 
-Use `decide` and `act` for meaningful branches and actions so the web console renders a clear step timeline:
+Logs use orthogonal `level` (`debug`/`info`/`warn`/`error`) and `kind` (`log`/`action`/`decision`/`step`/`console`/`lifecycle`) fields so the web console renders a clear step timeline:
 
-- `ctx.log.decide(decision, reason, meta?)`: Record decisions and their rationale.
-- `ctx.log.act(action, reason, meta?)`: Record device actions and target coordinates/context.
-- `ctx.log.info / warn / error / debug`: General progress and diagnostics (`debug` can be toggled in the log level filter).
+- `ctx.log.decide(decision, reason?, meta?)`: Record decisions and optional rationale.
+- `ctx.log.act(action, reason?, meta?)`: Record device actions, optional rationale, and target context.
+- `ctx.log.step(title, fn, meta?)`: Wrap nestable phases with automatic start/completion timing, error logging, and `step` path context.
+- `ctx.log.child(bindings)`: Create a child logger that attaches default metadata bindings.
+- `ctx.log.redact(secret)`: Register a runtime secret to mask as `***` in subsequent logs.
+- `ctx.log.info / warn / error / debug`: General progress and diagnostics (`console.{debug,log,info,warn,error}` are bridged automatically).
 
 ## 5. Return Values & Cooldown Scheduling (`ScriptRunOutcome`)
 

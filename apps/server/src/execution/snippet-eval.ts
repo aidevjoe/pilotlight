@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import {
   isHeadlessTargetId,
+  type LogKind,
+  type LogLevel,
   RunControl,
   type TargetKind,
   type TraceLoggerContract,
@@ -16,6 +18,7 @@ import {
   extractStructuredRunOutput,
   InMemoryArtifactHandle,
   type RunMode,
+  type ScriptLogEntry,
 } from "@pilot/script-runner";
 import {
   ALL_SCRIPT_PERMISSIONS,
@@ -52,9 +55,11 @@ export interface SnippetEvalResult {
   durationMs: number;
   logs: Array<{
     ts: number;
-    level: string;
+    level: LogLevel;
+    kind: LogKind;
     message: string;
     reason?: string;
+    step?: string;
     meta?: Record<string, unknown>;
   }>;
 }
@@ -103,29 +108,55 @@ export async function executeSnippetEval(
   });
 
   const logs: SnippetEvalResult["logs"] = [];
-  const pushLog = (
-    level: string,
-    message: string,
-    meta?: Record<string, unknown>,
-    reason?: string,
-  ) => {
-    if (logs.length >= 200) return;
+  const pushLog = (entry: ScriptLogEntry) => {
+    // 留出余量容纳 CapabilityGateway 的超限告警与应急 error/lifecycle 预算
+    if (logs.length >= 260) return;
     logs.push({
-      ts: Date.now(),
-      level,
-      message,
-      ...(reason ? { reason } : {}),
-      ...(meta ? { meta } : {}),
+      ts: entry.ts ?? Date.now(),
+      level: entry.level,
+      kind: entry.kind ?? "log",
+      message: entry.message,
+      ...(entry.reason ? { reason: entry.reason } : {}),
+      ...(entry.step ? { step: entry.step } : {}),
+      ...(entry.meta ? { meta: entry.meta } : {}),
     });
   };
 
   const memTrace: TraceLoggerContract = {
-    note: (msg, meta) => pushLog("info", msg, meta),
-    act: (msg, reason, meta) => pushLog("act", msg, meta, reason),
-    decide: (msg, reason, meta) => pushLog("decide", msg, meta, reason),
-    block: (_phase, title, next, detail) => pushLog("block", title, detail, next),
-    warn: (msg, meta) => pushLog("warn", msg, meta),
-    error: (msg, meta) => pushLog("error", msg, meta),
+    debug: (msg, meta, opts) =>
+      pushLog({ ts: opts?.ts, level: "debug", kind: "log", message: msg, step: opts?.step, meta }),
+    info: (msg, meta, opts) =>
+      pushLog({ ts: opts?.ts, level: "info", kind: "log", message: msg, step: opts?.step, meta }),
+    warn: (msg, meta, opts) =>
+      pushLog({ ts: opts?.ts, level: "warn", kind: "log", message: msg, step: opts?.step, meta }),
+    error: (msg, meta, opts) =>
+      pushLog({ ts: opts?.ts, level: "error", kind: "log", message: msg, step: opts?.step, meta }),
+    act: (msg, reason, meta, opts) =>
+      pushLog({
+        ts: opts?.ts,
+        level: "info",
+        kind: "action",
+        message: msg,
+        reason: reason ?? opts?.reason,
+        step: opts?.step,
+        meta,
+      }),
+    decide: (msg, reason, meta, opts) =>
+      pushLog({
+        ts: opts?.ts,
+        level: "info",
+        kind: "decision",
+        message: msg,
+        reason: reason ?? opts?.reason,
+        step: opts?.step,
+        meta,
+      }),
+    lifecycle: (level, msg, meta, opts) =>
+      pushLog({ ts: opts?.ts, level, kind: "lifecycle", message: msg, step: opts?.step, meta }),
+    console: (level, msg, meta, opts) =>
+      pushLog({ ts: opts?.ts, level, kind: "console", message: msg, step: opts?.step, meta }),
+    step: (level, msg, meta, opts) =>
+      pushLog({ ts: opts?.ts, level, kind: "step", message: msg, step: opts?.step, meta }),
   };
 
   const evalDir = await fsp.mkdtemp(path.join(os.tmpdir(), "pilot-eval-"));
@@ -229,7 +260,7 @@ export async function executeSnippetEval(
       notify: capabilities.notify,
       artifacts: memArtifacts,
       logger: {
-        log: (level, message, meta, reason) => pushLog(level, message, meta, reason),
+        log: (entry) => pushLog(entry),
       },
       signal: control.signal,
       rateLimit: {
@@ -237,6 +268,7 @@ export async function executeSnippetEval(
         maxCallsTotal: gatewayLimits.maxCallsTotal,
       },
       maxLogEntries: Math.min(200, gatewayLimits.maxLogEntries),
+      logLevel: gatewayLimits.logLevel,
       httpPolicy: {
         maxTimeoutMs: gatewayLimits.httpMaxTimeoutMs,
         allowProxyFakeIp: gatewayLimits.allowProxyFakeIp === true,

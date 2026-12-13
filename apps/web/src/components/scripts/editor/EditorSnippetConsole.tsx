@@ -146,10 +146,11 @@ export function EditorSnippetConsole({
             {evalResult.logs.map((log) => (
               <div key={log._key} className="pl-editor-snippet-log-line">
                 <span className="pl-editor-snippet-log-level" data-level={log.level.toLowerCase()}>
-                  [{log.level}]
+                  [{log.kind && log.kind !== "log" ? `${log.kind}:${log.level}` : log.level}]
                 </span>
+                {log.step && <span className="muted">[{log.step}]</span>}
                 <span>{log.message}</span>
-                {log.reason && <span className="muted">({log.reason})</span>}
+                {log.reason && <span className="muted">— {log.reason}</span>}
                 {log.meta !== undefined && (
                   <span className="muted">{JSON.stringify(log.meta)}</span>
                 )}

@@ -2,8 +2,11 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
   DEFAULT_HEADLESS_POOL_ID,
+  formatLogEventText,
   isHeadlessTargetId,
+  LOG_KINDS,
   LOG_LEVELS,
+  type LogKind,
   type LogLevel,
   type ScannedDevice,
   type TargetKind,
@@ -32,6 +35,7 @@ import {
 import { PilotMcpServer } from "./mcp-server.js";
 
 const VALID_LEVELS = new Set<string>(LOG_LEVELS);
+const VALID_KINDS = new Set<string>(LOG_KINDS);
 
 function readFlag(args: string[], flag: string): string | undefined {
   const idx = args.indexOf(flag);
@@ -59,7 +63,7 @@ Usage:
   pilot auth:reset-password (--password <newPass> | --password-stdin) [--username <name>] [--db <path>]
   pilot devices:scan  [--db <path>]
   pilot doctor        --device <id-or-addr> [--db <path>] [--assets-dir <dir>]
-  pilot logs          [--db <path>] [--run <id>] [--target <id> | --device <id> | --headless] [--level <a,b>] [--grep <text>] [--since <seq>] [--limit <n>] [--evidence]
+  pilot logs          [--db <path>] [--run <id>] [--target <id> | --device <id> | --headless] [--level <a,b>] [--kind <a,b>] [--debug] [--grep <text>] [--since <seq>] [--limit <n>] [--evidence]
   pilot mcp           [--url <serverUrl>] [--token <bearerToken>]
   pilot notify:test   --channel <id> [--message <text>] [--db <path>]
   pilot run           (--target <id> | --device <id> | --headless) [--script <scriptId[:entryId]>] [--dry-run] [--db <path>]
@@ -110,7 +114,7 @@ async function cmdRun(args: string[]): Promise<number> {
       assetsDir,
     });
     const unsubscribe = ctx.eventBus.on("log", (evt) => {
-      console.log(evt.line);
+      console.log(formatLogEventText(evt, { includeSeq: false }));
     });
     try {
       const target = scriptTargetRaw?.trim();
@@ -258,15 +262,23 @@ function cmdLogs(args: string[]): number {
   const targetId = targetFlag ?? (headless ? undefined : deviceId);
   const grep = readFlag(args, "--grep");
   const levelsArg = readFlag(args, "--level");
+  const kindsArg = readFlag(args, "--kind");
+  const includeDebug = hasFlag(args, "--debug");
   const sinceRaw = readFlag(args, "--since");
   const limitRaw = readFlag(args, "--limit");
-  const includeMachine = hasFlag(args, "--evidence");
+  const includeEvidence = hasFlag(args, "--evidence");
 
   const levels = levelsArg
     ? (levelsArg
         .split(",")
-        .map((s) => s.trim())
+        .map((s) => s.trim().toLowerCase())
         .filter((s) => VALID_LEVELS.has(s)) as LogLevel[])
+    : undefined;
+  const kinds = kindsArg
+    ? (kindsArg
+        .split(",")
+        .map((s) => s.trim().toLowerCase())
+        .filter((s) => VALID_KINDS.has(s)) as LogKind[])
     : undefined;
   const sinceSeq = sinceRaw !== undefined ? Number(sinceRaw) : undefined;
   const limit = limitRaw !== undefined ? Number(limitRaw) : 200;
@@ -274,29 +286,38 @@ function cmdLogs(args: string[]): number {
   const db = new SqliteDatabase(dbPath);
   try {
     const runRepo = new RunRepository(db);
-    const items = runRepo.queryEvents({
+    const validSince = sinceSeq !== undefined && Number.isFinite(sinceSeq) ? sinceSeq : undefined;
+    const filter = {
       runId,
       targetKind,
       targetId,
       grep,
-      levels,
-      sinceSeq: sinceSeq !== undefined && Number.isFinite(sinceSeq) ? sinceSeq : undefined,
+      levels: levels && levels.length > 0 ? levels : undefined,
+      kinds: kinds && kinds.length > 0 ? kinds : undefined,
+      includeDebug,
       limit: Number.isFinite(limit) ? limit : 200,
-      includeMachine,
-    });
+      includeEvidence,
+    };
+    const page =
+      validSince !== undefined
+        ? runRepo.queryEventsPage({ ...filter, sinceSeq: validSince, order: "asc" })
+        : runRepo.tailEvents(filter);
 
-    if (items.length === 0) {
+    if (page.items.length === 0) {
       console.log("No matching log events found.");
       return 0;
     }
 
-    const lastSeq = items[items.length - 1]?.seq ?? 0;
-    console.log(`# ${items.length} log event(s) (continue with --since ${lastSeq})`);
-    for (const evt of items) {
-      const clock = new Date(evt.ts).toTimeString().slice(0, 8);
-      console.log(`${String(evt.seq ?? 0).padStart(5)} ${clock} [${evt.level}] ${evt.line}`);
-      if (includeMachine && evt.machine) {
-        console.log(`      machine=${JSON.stringify(evt.machine)}`);
+    const lastSeq = page.lastSeq ?? 0;
+    console.log(
+      `# ${page.items.length}/${page.totalCount} log event(s)${page.hasMore ? " (more available)" : ""} (continue with --since ${lastSeq})`,
+    );
+    for (const evt of page.items) {
+      console.log(formatLogEventText(evt, { includeSeq: true, includeMeta: includeEvidence }));
+      if (includeEvidence && evt.screen) {
+        console.log(
+          `      screen frame#${evt.screen.frameSeq} (${evt.screen.packageName}, ${evt.screen.source}, ${evt.screen.screenSize}, ${evt.screen.nodeCount} nodes)`,
+        );
       }
     }
     return 0;

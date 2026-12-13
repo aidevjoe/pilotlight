@@ -2,8 +2,9 @@ import { fork } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import type { LogKind, LogLevel } from "@pilot/contracts";
 import type { ScriptManifest, ScriptParamsSchema } from "@pilot/script-sdk";
-import type { CapabilityGateway, ScriptLogLevel } from "./gateway.js";
+import type { CapabilityGateway } from "./gateway.js";
 import { validateScriptParams } from "./manifest.js";
 import type { ScriptRunInitInfo } from "./worker/protocol.js";
 
@@ -61,14 +62,18 @@ export interface IsolationDriver {
 }
 
 interface WorkerToParentMsg {
-  type: "ready" | "rpc-request" | "log" | "run-output" | "result";
+  type: "ready" | "rpc-request" | "log" | "log-redact" | "run-output" | "result";
   id?: string;
   method?: string;
   params?: Record<string, unknown>;
-  level?: ScriptLogLevel;
+  ts?: number;
+  level?: LogLevel;
+  kind?: LogKind;
   message?: string;
   reason?: string;
+  step?: string;
   meta?: Record<string, unknown>;
+  secret?: string;
   data?: Record<string, unknown>;
   ok?: boolean;
   output?: unknown;
@@ -194,13 +199,29 @@ export class L2SubprocessDriver implements IsolationDriver {
       } | null = null;
       let stderrBuf = "";
       let stdoutLineBuf = "";
+      let stderrLineBuf = "";
       let initialized = false;
 
-      const flushStdoutRemainder = () => {
-        const tail = stdoutLineBuf.trim();
+      const flushStreamRemainders = () => {
+        const stdoutTail = stdoutLineBuf.trim();
         stdoutLineBuf = "";
-        if (tail) {
-          input.gateway.emitLog({ level: "info", message: tail, meta: { source: "stdout" } });
+        if (stdoutTail) {
+          input.gateway.emitLog({
+            level: "info",
+            kind: "console",
+            message: stdoutTail,
+            meta: { source: "stdout" },
+          });
+        }
+        const stderrTail = stderrLineBuf.trim();
+        stderrLineBuf = "";
+        if (stderrTail) {
+          input.gateway.emitLog({
+            level: "error",
+            kind: "console",
+            message: stderrTail,
+            meta: { source: "stderr" },
+          });
         }
       };
 
@@ -242,7 +263,7 @@ export class L2SubprocessDriver implements IsolationDriver {
         settled = true;
         clearTimeout(timer);
         input.signal?.removeEventListener("abort", onAbort);
-        flushStdoutRemainder();
+        flushStreamRemainders();
         resolve(res);
       };
 
@@ -269,7 +290,7 @@ export class L2SubprocessDriver implements IsolationDriver {
 
       startTimer();
 
-      const MAX_STDOUT_LINE_BUF_CHARS = 256 * 1024;
+      const MAX_STREAM_LINE_BUF_CHARS = 256 * 1024;
       child.stdout?.on("data", (chunk: Buffer) => {
         stdoutLineBuf += chunk.toString("utf8");
         let nl = stdoutLineBuf.indexOf("\n");
@@ -277,16 +298,22 @@ export class L2SubprocessDriver implements IsolationDriver {
           const line = stdoutLineBuf.slice(0, nl).trim();
           stdoutLineBuf = stdoutLineBuf.slice(nl + 1);
           if (line) {
-            input.gateway.emitLog({ level: "info", message: line, meta: { source: "stdout" } });
+            input.gateway.emitLog({
+              level: "info",
+              kind: "console",
+              message: line,
+              meta: { source: "stdout" },
+            });
           }
           nl = stdoutLineBuf.indexOf("\n");
         }
-        if (stdoutLineBuf.length > MAX_STDOUT_LINE_BUF_CHARS) {
-          const truncated = stdoutLineBuf.slice(0, MAX_STDOUT_LINE_BUF_CHARS).trim();
+        if (stdoutLineBuf.length > MAX_STREAM_LINE_BUF_CHARS) {
+          const truncated = stdoutLineBuf.slice(0, MAX_STREAM_LINE_BUF_CHARS).trim();
           stdoutLineBuf = "";
           if (truncated) {
             input.gateway.emitLog({
               level: "warn",
+              kind: "console",
               message: `${truncated} [stdout line truncated]`,
               meta: { source: "stdout", truncated: true },
             });
@@ -295,8 +322,36 @@ export class L2SubprocessDriver implements IsolationDriver {
       });
 
       child.stderr?.on("data", (chunk: Buffer) => {
+        const text = chunk.toString("utf8");
         if (stderrBuf.length < 16_384) {
-          stderrBuf += chunk.toString("utf8");
+          stderrBuf += text.slice(0, Math.max(0, 16_384 - stderrBuf.length));
+        }
+        stderrLineBuf += text;
+        let nl = stderrLineBuf.indexOf("\n");
+        while (nl >= 0) {
+          const line = stderrLineBuf.slice(0, nl).trim();
+          stderrLineBuf = stderrLineBuf.slice(nl + 1);
+          if (line) {
+            input.gateway.emitLog({
+              level: "error",
+              kind: "console",
+              message: line,
+              meta: { source: "stderr" },
+            });
+          }
+          nl = stderrLineBuf.indexOf("\n");
+        }
+        if (stderrLineBuf.length > MAX_STREAM_LINE_BUF_CHARS) {
+          const truncated = stderrLineBuf.slice(0, MAX_STREAM_LINE_BUF_CHARS).trim();
+          stderrLineBuf = "";
+          if (truncated) {
+            input.gateway.emitLog({
+              level: "error",
+              kind: "console",
+              message: `${truncated} [stderr line truncated]`,
+              meta: { source: "stderr", truncated: true },
+            });
+          }
         }
       });
 
@@ -332,12 +387,22 @@ export class L2SubprocessDriver implements IsolationDriver {
           return;
         }
 
+        if (msg.type === "log-redact") {
+          if (typeof msg.secret === "string") {
+            input.gateway.addRedactedSecret(msg.secret);
+          }
+          return;
+        }
+
         if (msg.type === "log") {
           // 独立通道直接入库，不走 handleRequest，避免占用设备操作速率上限
           input.gateway.emitLog({
+            ts: typeof msg.ts === "number" && Number.isFinite(msg.ts) ? msg.ts : undefined,
             level: msg.level ?? "info",
+            kind: msg.kind ?? "log",
             message: String(msg.message ?? ""),
             reason: msg.reason,
+            step: msg.step,
             meta: msg.meta,
           });
           return;

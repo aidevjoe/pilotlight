@@ -1,11 +1,13 @@
-import type {
-  LogEvent,
-  LogLevel,
-  ScreenEvidenceNode,
-  ScreenEvidenceSnapshot,
-  TargetKind,
-  TraceLoggerContract,
-  TracePhase,
+import {
+  type LogEvent,
+  type LogKind,
+  type LogLevel,
+  meetsLogLevel,
+  type ScreenEvidenceNode,
+  type ScreenEvidenceSnapshot,
+  type TargetKind,
+  type TraceEmitOptions,
+  type TraceLoggerContract,
 } from "@pilot/contracts";
 import type { RunRepository } from "@pilot/storage";
 import type { TypedEventBus } from "./event-bus.js";
@@ -16,24 +18,14 @@ import type { TypedEventBus } from "./event-bus.js";
  */
 const SCREEN_EVIDENCE_TTL_MS = 8_000;
 
-const PACKAGE_AND_ACTIVITY_LABELS: Record<string, string> = {
-  "com.android.systemui": "System UI",
-};
-
-export function translateLogText(text: string): string {
-  let out = text;
-  for (const [raw, human] of Object.entries(PACKAGE_AND_ACTIVITY_LABELS)) {
-    out = out.replaceAll(raw, human);
-  }
-  return out;
-}
-
 export interface TraceLoggerOptions {
   runId?: string;
   targetKind?: TargetKind;
   targetId?: string;
   runRepo?: RunRepository;
   eventBus?: TypedEventBus;
+  /** 最低采集/广播日志级别，默认 `"debug"`。 */
+  minLevel?: LogLevel;
 }
 
 export class TraceLogger implements TraceLoggerContract {
@@ -42,8 +34,10 @@ export class TraceLogger implements TraceLoggerContract {
   private readonly targetId?: string;
   private readonly runRepo?: RunRepository;
   private readonly eventBus?: TypedEventBus;
+  private readonly minLevel: LogLevel;
   private frameSeq = 0;
   private latestScreen?: ScreenEvidenceSnapshot;
+  private latestScreenPersisted = false;
 
   constructor(options: TraceLoggerOptions = {}) {
     this.runId = options.runId;
@@ -51,6 +45,7 @@ export class TraceLogger implements TraceLoggerContract {
     this.targetId = options.targetId;
     this.runRepo = options.runRepo;
     this.eventBus = options.eventBus;
+    this.minLevel = options.minLevel ?? "debug";
   }
 
   recordScreenEvidence(obs: {
@@ -92,85 +87,139 @@ export class TraceLogger implements TraceLoggerContract {
       nodes: compactNodes,
       ...(unpositionedText.length > 0 ? { unpositionedText } : {}),
     };
+    this.latestScreenPersisted = false;
   }
 
   invalidateScreenEvidence(): void {
     this.latestScreen = undefined;
+    this.latestScreenPersisted = false;
   }
 
-  private currentScreenMachine(): Record<string, unknown> | undefined {
-    if (!this.latestScreen) {
+  /**
+   * 惰性去重落盘：仅当本帧确实被日志事件引用时才写入 `run_screen_frames` 一次，
+   * 事件本身只携带整数 `frameSeq` 引用，SSE 广播与日志行均不内联大体积画面 JSON。
+   */
+  private resolveScreenFrameSeq(attachScreen: boolean): number | undefined {
+    if (!attachScreen || !this.latestScreen) {
       return undefined;
     }
     if (Date.now() - this.latestScreen.capturedAt > SCREEN_EVIDENCE_TTL_MS) {
       return undefined;
     }
-    return { screen: this.latestScreen };
+    if (!this.latestScreenPersisted) {
+      if (this.runRepo && this.runId) {
+        this.runRepo.saveScreenFrame(this.runId, this.latestScreen);
+      }
+      this.latestScreenPersisted = true;
+    }
+    return this.latestScreen.frameSeq;
   }
 
   private emit(
     level: LogLevel,
-    phase: TracePhase,
-    rawText: string,
-    detail?: Record<string, unknown>,
-    machine?: Record<string, unknown>,
-  ): LogEvent {
+    kind: LogKind,
+    message: string,
+    meta?: Record<string, unknown>,
+    opts?: TraceEmitOptions,
+    defaultAttachScreen = false,
+  ): LogEvent | undefined {
+    if (kind !== "lifecycle" && !meetsLogLevel(level, this.minLevel)) {
+      return undefined;
+    }
+    const mergedMeta =
+      meta || opts?.meta
+        ? {
+            ...(meta ?? {}),
+            ...(opts?.meta ?? {}),
+          }
+        : undefined;
+    const cleanMeta = mergedMeta && Object.keys(mergedMeta).length > 0 ? mergedMeta : undefined;
+    const attachScreen = opts?.attachScreen ?? defaultAttachScreen;
+    const frameSeq = this.resolveScreenFrameSeq(attachScreen);
+
     const baseEvent: LogEvent = {
-      ts: Date.now(),
+      ts: typeof opts?.ts === "number" && Number.isFinite(opts.ts) ? opts.ts : Date.now(),
       runId: this.runId,
       targetKind: this.targetKind,
       targetId: this.targetId,
       level,
-      phase,
-      line: translateLogText(rawText),
-      detail,
-      machine: machine && Object.keys(machine).length > 0 ? machine : undefined,
+      kind,
+      message,
+      ...(opts?.reason ? { reason: opts.reason } : {}),
+      ...(opts?.step ? { step: opts.step } : {}),
+      ...(cleanMeta ? { meta: cleanMeta } : {}),
+      ...(frameSeq !== undefined ? { frameSeq } : {}),
     };
     const stored = this.runRepo ? this.runRepo.appendEvent(baseEvent) : baseEvent;
     this.eventBus?.emit("log", stored);
     return stored;
   }
 
-  debug(message: string, detail?: Record<string, unknown>): void {
-    this.emit("debug", "machine", message, detail, this.currentScreenMachine());
+  debug(message: string, meta?: Record<string, unknown>, opts?: TraceEmitOptions): void {
+    this.emit("debug", "log", message, meta, opts, true);
   }
 
-  act(action: string, reason: string, detail?: Record<string, unknown>): void {
-    this.emit("progress", "step", `${action} | ${reason}`, detail, this.currentScreenMachine());
+  info(message: string, meta?: Record<string, unknown>, opts?: TraceEmitOptions): void {
+    this.emit("info", "log", message, meta, opts, false);
   }
 
-  decide(decision: string, reason: string, detail?: Record<string, unknown>): void {
+  warn(message: string, meta?: Record<string, unknown>, opts?: TraceEmitOptions): void {
+    this.emit("warn", "log", message, meta, opts, false);
+  }
+
+  error(message: string, meta?: Record<string, unknown>, opts?: TraceEmitOptions): void {
+    this.emit("error", "log", message, meta, opts, true);
+  }
+
+  act(
+    action: string,
+    reason?: string,
+    meta?: Record<string, unknown>,
+    opts?: TraceEmitOptions,
+  ): void {
+    this.emit("info", "action", action, meta, { ...opts, reason: reason ?? opts?.reason }, true);
+  }
+
+  decide(
+    decision: string,
+    reason?: string,
+    meta?: Record<string, unknown>,
+    opts?: TraceEmitOptions,
+  ): void {
     this.emit(
-      "decide",
-      "decide",
-      `Decision: ${decision} | reason: ${reason}`,
-      detail,
-      this.currentScreenMachine(),
+      "info",
+      "decision",
+      decision,
+      meta,
+      { ...opts, reason: reason ?? opts?.reason },
+      true,
     );
   }
 
-  note(message: string, detail?: Record<string, unknown>): void {
-    this.emit("info", "step", message, detail);
+  lifecycle(
+    level: LogLevel,
+    message: string,
+    meta?: Record<string, unknown>,
+    opts?: TraceEmitOptions,
+  ): void {
+    this.emit(level, "lifecycle", message, meta, opts, false);
   }
 
-  block(phase: TracePhase, title: string, next?: string, detail?: Record<string, unknown>): void {
-    const level: LogLevel =
-      phase === "error" || phase === "interrupt"
-        ? "error"
-        : phase === "warn"
-          ? "warn"
-          : phase === "success"
-            ? "success"
-            : "task";
-    const text = next ? `${title} | next: ${next}` : title;
-    this.emit(level, phase, text, detail, this.currentScreenMachine());
+  console(
+    level: LogLevel,
+    message: string,
+    meta?: Record<string, unknown>,
+    opts?: TraceEmitOptions,
+  ): void {
+    this.emit(level, "console", message, meta, opts, false);
   }
 
-  warn(message: string, detail?: Record<string, unknown>): void {
-    this.emit("warn", "warn", message, detail, this.currentScreenMachine());
-  }
-
-  error(message: string, detail?: Record<string, unknown>): void {
-    this.emit("error", "error", message, detail, this.currentScreenMachine());
+  step(
+    level: LogLevel,
+    message: string,
+    meta?: Record<string, unknown>,
+    opts?: TraceEmitOptions,
+  ): void {
+    this.emit(level, "step", message, meta, opts, false);
   }
 }
