@@ -93,9 +93,12 @@ export class SseEventHub {
     const targetKind: TargetKind | undefined =
       rawTargetKind === "headless" || rawTargetKind === "device" ? rawTargetKind : undefined;
 
+    const headerSeq = parsePositiveSeq(req.headers?.["last-event-id"]);
+    const querySeq = parsePositiveSeq(url.searchParams.get("sinceSeq"));
     const resumeSinceSeq =
-      parsePositiveSeq(url.searchParams.get("sinceSeq")) ??
-      parsePositiveSeq(req.headers?.["last-event-id"]);
+      headerSeq !== undefined && querySeq !== undefined
+        ? Math.max(headerSeq, querySeq)
+        : (headerSeq ?? querySeq);
 
     res.statusCode = 200;
     applySecurityHeaders(res);

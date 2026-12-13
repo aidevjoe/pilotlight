@@ -27,7 +27,7 @@ flowchart LR
 | Package / App | Responsibility |
 | --- | --- |
 | `packages/contracts` | Zero-dependency shared domain types (`ExecutionTargetRef`, `TargetKind`, `ScheduleDefinition`, `RunRecord`, `LogEvent`, recovery, env vars, notifications, and optional device contracts) |
-| `packages/storage` | Unified target-first persistence layer built on Node 24's built-in `node:sqlite` (WAL + `IMMEDIATE` transactions), with unified `target_kind` / `target_id` tables (`schedules`, `schedule_states`, `patrol_states`, `runs` with structured `output_json`, `run_events`, `run_artifacts`, `webhooks`, `script_target_bindings`), multi-account `env_vars`, and append-only `audit_logs` |
+| `packages/storage` | Unified target-first persistence layer built on Node 24's built-in `node:sqlite` (WAL + `IMMEDIATE` transactions), with unified `target_kind` / `target_id` tables (`schedules`, `schedule_states`, `patrol_states`, `runs` with structured `output_json`, `run_events`, `run_screen_frames`, `run_artifacts`, `webhooks`, `script_target_bindings`), multi-account `env_vars`, and append-only `audit_logs` |
 | `packages/u2-client` | `u2.jar` JSON-RPC 2.0 client and Android UI selector / XPath engine |
 | `packages/device-gateway` | `CompositePlatformAdapter` dual-platform concurrency (Android ADB/Scrcpy/u2 + iOS Swipt mDNS discovery/gRPC-Web + OCR abstraction + asset SHA-256 verification) and device runtime engine (`AutomationSession`, `ScreenReader`, `HumanLike`, `TemplateMatcher`) |
 | `packages/core` | Pure target-agnostic orchestration primitives (schedule & Cron evaluation, `QueueScheduler`, `NotificationService`) with zero device-layer dependencies |

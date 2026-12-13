@@ -128,8 +128,8 @@ Commands:
       (supports --device or --headless; omit target for headless-only scripts).
       Waits for completion by default and prints decision logs.
 
-  logs <runId> [--evidence] [--limit 200]
-      View decision logs for a run (--evidence includes UI/OCR machine snapshots).
+  logs <runId> [--evidence] [--debug] [--level <a,b>] [--kind <a,b>] [--grep <text>] [--format text|json|jsonl] [--limit 200]
+      View structured logs for a run (--evidence includes UI/OCR screen snapshots).
 
   stop <runId>
       Stop a running task.`);
@@ -433,13 +433,21 @@ async function cmdLogs(baseUrl, token, runId, flags) {
   if (!runId) {
     throw new Error("Missing <runId>");
   }
+  const params = new URLSearchParams();
+  params.set("runId", runId);
   const limit = Number(flags.get("limit") ?? 200) || 200;
-  const evidence = flags.get("evidence") ? "&evidence=1" : "";
-  const { text } = await apiFetch(
-    baseUrl,
-    token,
-    `/api/logs/tail?runId=${encodeURIComponent(runId)}&limit=${limit}${evidence}`,
-  );
+  params.set("limit", String(limit));
+  if (flags.get("evidence")) params.set("evidence", "1");
+  if (flags.get("debug")) params.set("includeDebug", "1");
+  const levels = typeof flags.get("level") === "string" ? flags.get("level").trim() : "";
+  if (levels) params.set("levels", levels);
+  const kinds = typeof flags.get("kind") === "string" ? flags.get("kind").trim() : "";
+  if (kinds) params.set("kinds", kinds);
+  const grep = typeof flags.get("grep") === "string" ? flags.get("grep").trim() : "";
+  if (grep) params.set("grep", grep);
+  const format = typeof flags.get("format") === "string" ? flags.get("format").trim() : "";
+  if (format) params.set("format", format);
+  const { text } = await apiFetch(baseUrl, token, `/api/logs/tail?${params.toString()}`);
   console.log(text);
 }
 

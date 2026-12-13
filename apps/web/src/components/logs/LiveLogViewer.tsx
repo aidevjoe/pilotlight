@@ -305,13 +305,15 @@ export function LiveLogViewer({
 
     const lastEvt = logs[logs.length - 1];
     const lastKey = lastEvt ? eventKey(lastEvt, logs.length - 1) : null;
-    const delta = logs.length > prevLenRef.current ? logs.length - prevLenRef.current : 1;
-    const changed = lastKey !== prevLastKeyRef.current || logs.length !== prevLenRef.current;
+    const prevLen = prevLenRef.current;
+    const prevLastKey = prevLastKeyRef.current;
     prevLenRef.current = logs.length;
     prevLastKeyRef.current = lastKey;
 
-    if (!changed) return;
+    // 若尾部日志未变（例如向上翻页加载更早日志 prepend），保持当前阅读位置不强制吸底、不误报未读数
+    if (lastKey === prevLastKey) return;
 
+    const delta = logs.length > prevLen ? logs.length - prevLen : 1;
     if (pinnedRef.current) {
       scrollToBottom(true);
     } else {

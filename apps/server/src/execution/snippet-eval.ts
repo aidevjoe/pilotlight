@@ -109,7 +109,8 @@ export async function executeSnippetEval(
 
   const logs: SnippetEvalResult["logs"] = [];
   const pushLog = (entry: ScriptLogEntry) => {
-    if (logs.length >= 200) return;
+    // 留出余量容纳 CapabilityGateway 的超限告警与应急 error/lifecycle 预算
+    if (logs.length >= 260) return;
     logs.push({
       ts: entry.ts ?? Date.now(),
       level: entry.level,
