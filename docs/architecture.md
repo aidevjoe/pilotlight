@@ -36,7 +36,7 @@ flowchart LR
 | `packages/script-market` | Local folder, remote HTTPS `index.json`, and GitHub source resolution with SSRF protection, SHA-256 verification, and risk auditing |
 | `apps/server` | Target-agnostic control plane (`TargetRuntimeRegistry`, `RunManager`, `QueueManager`, `RecoveryOrchestrator`, pluggable `DeviceModule` instantiated and mounted only when `PILOT_MODE !== "headless"`, REST/SSE/WS, Session + Token auth, PWA hosting) |
 | `apps/web` | Responsive desktop + mobile PWA console (dark/light themes, `⌘K` command palette, upgraded CodeMirror editor with SDK autocomplete/lint/Quick Fix & live snippet eval, capability-driven headless/full UI) |
-| `apps/cli` | Operations CLI (`doctor`, `assets:verify`, `auth:reset-password`, `devices:scan`, `run` [`--target` / `--headless`], `logs`, `status`) |
+| `apps/cli` | Operations CLI (`doctor`, `assets:verify`, `auth:reset-password`, `devices:scan`, `run` [`--device` (alias `--target`) / `--headless`], `logs`, `status`) |
 
 ## Target-Agnostic Execution & Cross-Modal Recovery
 

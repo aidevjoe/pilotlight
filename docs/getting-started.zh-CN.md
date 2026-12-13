@@ -13,6 +13,8 @@
 | **iOS 设备（可选）** | [Swipt](https://github.com/swipt-automation/swipt) 客户端 | iOS 自动化通过 gRPC-Web 与 Swipt 通信，无需 Xcode |
 | **macOS Apple Vision OCR（可选）** | macOS 10.15+ | 仅在使用本机 macOS Apple Vision OCR 服务时需要 |
 
+> **使用 Docker 部署？** 请直接参考 [README 快速开始](../README.zh-CN.md#快速开始) 或 [部署指南](deployment.zh-CN.md)（镜像已内置 ADB 与 Android 资产），然后从 [接入设备](#5-连接设备无设备模式可跳过) 继续。注意：Docker 桥接网络下**扫描**发现不了手机，请手动填写 `IP:端口` 添加，排查可用 `docker exec pilotlight adb devices`。
+
 ## 2. 安装依赖与拉取运行时资产
 
 默认执行的 `npm run setup` 仅安装依赖并构建项目——**不会强制下载 Android 二进制资产**，无设备（Headless）与 iOS 部署可直接启动。端侧模板匹配依赖（`sharp`）亦已改为可选依赖并按需懒加载，仅在调用识图 API 时加载。
@@ -77,10 +79,44 @@ npm run dev:web
 
 ### Android 设备
 
-1. 在开发者选项中开启 **USB 调试**（部分厂商还需开启 **USB 调试（安全设置）** 以允许模拟触控）。
-2. 通过 USB 数据线连接，或使用 `adb connect <device-ip>:5555` 通过局域网无线调试连接。
-3. 在终端执行 `adb devices`，确认设备状态为 `device`。
-4. 在控制台进入 **设备管理**，点击 **扫描设备**，即可开启实时投屏控机。
+1. 开启**开发者选项**并打开 **USB 调试**。部分手机还需额外开关（见下方[机型差异与排查](#机型差异与排查)）。
+2. 通过 USB 数据线连接，**或**使用 Android 11+ 的**无线调试**：
+   - 设置 → 开发者选项 → **无线调试** → 开启，点击**使用配对码配对设备**。
+   - 在控制台打开**设备 → 添加设备**，展开**“首次无线连接？Android 11+ 配对码配对”**，填入配对 `IP:端口` 与 6 位配对码（命令行：`adb pair <ip>:<配对端口>`）。
+   - 然后用该页面顶部显示的**主**无线调试 `IP:端口` 连接。**该端口是随机的，每次开关无线调试或重启手机都会变化**，不是 `5555`。（老机型仍可先用 USB 执行一次 `adb tcpip 5555`，再 `adb connect <ip>:5555`。）
+3. 执行 `adb devices` 确认状态为 `device`（若为 `unauthorized`，请在手机上点击**允许**并勾选“始终允许”）。
+4. 在控制台打开**设备**，点击**扫描**，即可进入实时屏幕控制。
+5. 首次使用时 Pilotlight 会自动安装端侧助手（`io.pilotlight.agent`，约 14 MB，无桌面图标）并通过 `am instrument` 启动。请留意手机上可能弹出的**安装确认**，点击“安装 / 允许”。源码部署需先获取 APK：`npm run assets:fetch`（Docker `:latest` 镜像已内置）。
+
+> **建议：写脚本前先体检设备**：运行 `npm run cli -- doctor --device <id或地址>`，或使用设备卡片上的**连接检测**和**文字识别测试**按钮，会检查 ADB、端侧助手安装与 OCR 服务。
+
+**首次连接会发生什么：** 首次连接会推送并安装约 14 MB 的助手（Wi-Fi 下数秒），随后启动并最多等待约 12 秒让 OCR 端口就绪；之后第一次 OCR 调用可能因模型预热多花几秒。如果明显更久，请参考下方排查表。每当 `android-agent.apk` 变化，助手会自动更新。
+
+#### 机型差异与排查
+
+自动化任务需要长时间在后台运行，各厂商激进的省电策略是任务不稳定（OCR 偶发超时、助手被杀、无线调试端口变化）的头号原因。每台手机请按下方清单设置一次，并且**对你实际使用的每个机型**做 30–60 分钟的息屏长跑测试，再放心过夜运行。
+
+| 现象 | 原因 | 处理方式 |
+| --- | --- | --- |
+| `INSTALL_FAILED_USER_RESTRICTED` / 安装被静默取消 | 厂商限制 ADB 安装 | 小米 / 红米 / POCO（HyperOS / MIUI）：开启 **USB 调试（安全设置）** 与 **通过 USB 安装**（可能需登录小米账号 / 插 SIM 卡）。OPPO / realme / 一加：关闭**权限监控**或开启 **USB 安装**。vivo / iQOO：开启 **USB 调试（安全设置）**。然后重试，并在手机上确认安装弹窗。 |
+| `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | 设备已安装不同签名的助手 | Pilotlight 会自动卸载并重装；如仍失败，执行 `adb uninstall io.pilotlight.agent`。 |
+| 截图正常但点击 / 滑动无效 | 模拟输入被拦截 | 开启 **USB 调试（安全设置）**（小米 / vivo）或关闭**权限监控**（OPPO / 一加）。 |
+| 空闲后首次 OCR 很慢或超时 | CPU 降频 / 后台应用被冻结 | 将助手电池设为**无限制**（见下方清单）。任务运行期间 Pilotlight 会让模型保持热状态。 |
+| 息屏或过一会儿后助手 / OCR 服务消失 | 省电模式 / 应用冻结 | 按下方清单设置；同时关闭**省电模式 / 超级省电**与**自适应电池**。 |
+| 无线调试自动关闭、`No route to host`、设备反复离线 | 休眠断 Wi-Fi、无线调试超时自动关闭、端口随机变化 | 保持**休眠时 Wi-Fi 始终开启**；如有“自动关闭无线调试”选项请关闭；7×24 场景建议使用 USB 或 `adb tcpip 5555`；在路由器上为手机设置 DHCP 固定 IP。 |
+| 升级服务后手机再次要求授权 | ADB 密钥随容器丢失 | 保持挂载 `/data/runtime`（镜像把密钥存放在 `/data/runtime/home/.android`）。 |
+| 不同手机行为不一致 | 各 ROM 差异（HyperOS、ColorOS、OriginOS、One UI、Flyme 等） | 对每个用到的机型都做测试；留一台标准机型用于升级后回归。 |
+
+**Pilotlight 助手的电池与后台设置清单（每台手机都要做）：**
+
+1. 设置 → 应用 → *Pilotlight 助手* → **电池** → **无限制**（小米：*无限制*；三星：*永不休眠的应用*；OPPO / 一加 / realme：*允许后台活动*；vivo：*高耗电后台运行*；华为 / 荣耀：*手动管理*，开启自启动、关联启动、后台活动）。
+2. 允许**自启动**（小米“自启动”、OPPO / vivo“自启动管理”），让助手在重启后能自行恢复。
+3. 在**最近任务中锁定**该应用（多数 ROM 下拉 / 点锁形图标），避免“一键清理”将其杀掉。
+4. 关闭省电模式、自适应电池与该应用的电池优化。长时间运行请保持**充电**，并在开发者选项中开启**不锁定屏幕**（充电时）。
+5. 保持**休眠时 Wi-Fi 开启**；若有“自动切换到移动数据”选项请关闭。
+6. 修改任意设置后，在设备卡片上点击**更新 OCR**（或**拉起 OCR**）——或直接重启手机——再点击**文字识别测试**确认。
+
+若任务仍然失败，可查看 `adb logcat -s OcrInstrumentation OcrTcpServer OcrEngine`，关注 `[keepwarm]` 耗时与厂商的杀进程日志。
 
 ### iOS 设备
 
@@ -108,6 +144,7 @@ npm run cli -- doctor --device <id-or-addr>
 npm run cli -- devices:scan
 
 # 在真机或无设备（Headless）模式下运行脚本
+# 在真机或无设备 Headless 模式下运行脚本（--device 是 --target 的别名）
 npm run cli -- run --device <id> --script <scriptId>
 npm run cli -- run --headless --script <scriptId>
 

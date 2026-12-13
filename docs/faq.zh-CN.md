@@ -15,9 +15,10 @@ npm run assets:fetch
 该命令会自动下载并 SHA-256 校验 `assets/manifest.json` 中列出的全部资产。离线环境可将文件手动放入 `assets/` 后执行 `npm run verify:assets`。
 
 ## 3. Android 无线调试无法连接或频繁断连
-- 确认手机与宿主机处于同一局域网，且已开启 `adb tcpip 5555`（或系统无线调试）。
-- 在 Linux 上通过 Docker 部署时，请使用 `network_mode: host`，避免容器桥接网络阻断设备连接。
-- 先在宿主机执行 `adb devices` 确认在线，再到控制台重连。
+- **先配对（Android 11+）**：设置 → 开发者选项 → 无线调试 → *使用配对码配对设备*，然后在 **设备 → 添加设备** 中配对（或执行 `adb pair <ip>:<配对端口>`）。配对后再连接页面顶部的**主**无线调试 `IP:端口`。该端口是随机的，开关无线调试或重启手机都会变化；老机型可先用 USB 执行 `adb tcpip 5555` 获得固定端口。
+- 确认手机与服务端处于同一局域网，并保持休眠时 Wi-Fi 开启（见 [快速开始](getting-started.zh-CN.md#机型差异与排查) 中的电池清单）。
+- **Docker**：容器内有独立的 `adb` 与密钥，请用 `docker exec pilotlight adb devices` 检查，而不是宿主机的 `adb`。Linux 上请使用 `network_mode: host`；Docker Desktop（macOS / Windows）的桥接网络可以访问局域网 IP，但**扫描**发现不了设备，请手动填写 `IP:端口` 添加。
+- 请保持挂载 `/data/runtime`，ADB 密钥才能在升级容器后保留，否则手机需要重新授权。
 
 ## 4. iOS 设备扫描不到或提示 Swipt API 不可达
 - 确认手机上已安装并运行 [Swipt](https://github.com/swipt-automation/swipt)，且与主机处于同一局域网。
@@ -46,3 +47,15 @@ Android Scrcpy 实时视频流依赖浏览器 **WebCodecs（`VideoDecoder`）**�
 - 纯无设备部署不需要安装 ADB、拉取 Android 二进制资产、配置 USB 透传或开启 Docker `network_mode: host`。
 - 无设备脚本可完整使用 `ctx.http`（含内存 `CookieJar` 会话与自动重试）、`ctx.env`（多账号凭据管理与日志自动脱敏）、`ctx.crypto`、`ctx.store` 与 `ctx.notify`，并支持时间窗口、固定间隔与 Cron 定时调度。
 - 在无设备运行中调用 `ctx.device.*` 或 `ctx.screen.*` 会抛出 `UNSUPPORTED_IN_HEADLESS`。如果协议脚本在 Cookie 过期或风控时需要借助真机刷新凭据，可返回 `{ status: "blocked" }` 并在定时计划中配置 **跨模态恢复**，自动调度真机恢复脚本并在完成后重试。
+
+## 9. OCR 偶发超时（`On-device OCR response timed out`）
+手机空闲一段时间后的首次 OCR 会更慢（CPU 降频、模型内存页被换出）。Pilotlight 使用分级超时（连接 2 秒、冷启动推理 10 秒、热状态推理 4 秒），任务运行期间会用极小的心跳图保持模型热状态，并且**不会**把超时的图片原样重发。若超时频繁，请将助手的电池模式设为**无限制**，并参考 [快速开始](getting-started.zh-CN.md#机型差异与排查) 中的清单；日志排查见 [OCR 配置指南](ocr-setup.zh-CN.md#排错)。
+
+## 10. 首次连接时助手安装失败（`INSTALL_FAILED_*`）
+Pilotlight 通过 ADB 推送并安装 `io.pilotlight.agent`。多数失败源于厂商限制：请开启 **USB 调试（安全设置）** / **通过 USB 安装**（小米、vivo、OPPO），并在手机上确认弹窗。签名不一致的旧版本会被自动替换。完整的原因对照表见 [快速开始](getting-started.zh-CN.md#机型差异与排查)。
+
+## 11. 助手或 OCR 服务过一段时间就消失了
+厂商电池管理会冻结或杀掉后台应用。请将助手电池设为**无限制**、允许**自启动**、在最近任务中锁定，并关闭省电模式。在设备卡片上点击**拉起 OCR** 即可恢复。
+
+## 12. 端侧 OCR 支持中英文以外的语言吗？
+内置 PP-OCRv6 tiny 模型覆盖中文、英文、数字与带重音的拉丁字母；日文、韩文、西里尔字母在端侧不受支持，请改用 HTTP OCR 接口（PaddleOCR、RapidOCR、Umi-OCR 等）。详见 [OCR 配置指南](ocr-setup.zh-CN.md#支持的语言)。

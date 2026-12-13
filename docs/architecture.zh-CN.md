@@ -36,7 +36,7 @@ flowchart LR
 | `packages/script-market` | 本地目录、远程 HTTPS `index.json` 与 GitHub 源解析，内置 SSRF 防护、SHA-256 校验与风险审计 |
 | `apps/server` | 目标无关控制面服务（`TargetRuntimeRegistry`、`RunManager`、`QueueManager`、`RecoveryOrchestrator`，仅在 `PILOT_MODE !== "headless"` 时实例化并挂载可选 `DeviceModule`，提供 REST/SSE/WS、Session + Token 双轨鉴权与静态 PWA 托管） |
 | `apps/web` | 桌面 + 移动端自适应 PWA 控制台（暗黑/浅色双主题、`⌘K` 命令面板、支持 SDK 补全/Lint/快速修复与分栏片段调试的在线编辑器、基于后端能力自适应展示的无头/完整界面） |
-| `apps/cli` | 运维命令行（`doctor`、`assets:verify`、`auth:reset-password`、`devices:scan`、`run` [`--target` / `--headless`]、`logs`、`status`） |
+| `apps/cli` | 运维命令行（`doctor`、`assets:verify`、`auth:reset-password`、`devices:scan`、`run` [`--device`（别名 `--target`）/ `--headless`]、`logs`、`status`） |
 
 ## 目标无关执行架构与跨模态恢复
 

@@ -36,6 +36,7 @@ docker compose up -d
 - **纯无设备（NAS / 服务器）部署**：若仅运行无设备（`"platforms": ["headless"]`）的 HTTP 接口、协议或巡检脚本，推荐使用 `:headless` 镜像（或在完整镜像中设置 `PILOT_MODE=headless`）。无需 USB 透传也无需 `network_mode: host`，直接使用常规 `-p 8765:8765` 端口映射即可。
 - **局域网访问控制台**：`docker run -p 8765:8765` 会绑定宿主机所有网卡，局域网设备可通过 `http://<host-ip>:8765` 访问。`docker-compose.yml` 默认绑定 `127.0.0.1:8765:8765`（仅本机）；如需局域网访问，请改为 `8765:8765` 或 `network_mode: host`。
 - **局域网 Android / iOS 设备**：在 Linux 宿主机上建议启用 `network_mode: host`（Android 也可转发 `ADB_SERVER_SOCKET` 复用宿主机 ADB 服务），以便容器直接连通无线 ADB 并通过局域网 mDNS 组播（`224.0.0.251:5353`，`_swipt._tcp.local`）自动发现 Swipt iOS 设备，无需挂载宿主机 Swipt CLI 配置文件或安装 `avahi-daemon`。
+- **ADB 授权持久化**：Docker 镜像设置了 `HOME=/data/runtime/home`，ADB 的 RSA 密钥（`~/.android/adbkey`）保存在持久化的运行时卷中，重建或升级容器后手机无需重新授权或重新配对。（从旧镜像升级时会生成一次新密钥，每台手机需重新授权 / 配对一次。）请务必保持 `/data/runtime` 挂载。
 - **挂载运行时资产**：可将宿主机已校验的 `./assets` 目录以只读方式挂载至容器内 `/app/assets`（仅 Android 控机与端侧 OCR 需要）。
 
 ## 2. 环境变量
@@ -92,6 +93,8 @@ Android Scrcpy 实时投屏依赖浏览器 **WebCodecs（`VideoDecoder`）** 做
 - **防爆破限流**：同一 IP 在 5 分钟内连续 5 次登录失败会触发 `HTTP 429` 冷却。
 - **出站与脚本市场安全**：内置 SSRF 防护默认严格拦截私网、回环、链路本地及 `198.18.0.0/15` 代理 TUN Fake-IP 网段。在受信任的本地代理 TUN 环境下，如需放行解析到 Fake-IP 的公网域名，可显式设置 `PILOT_BLOCK_PROXY_FAKE_IP=false` 关闭（公网、多租户或运行第三方不可信脚本的环境中切勿关闭）。安装脚本前会自动展示高风险权限（含 `http.outbound`、`env.read` 等）审计提示。
 
+- **端侧助手的暴露面**：手机上的助手会在局域网监听 `18080`（HTTP）、`18081`（OCR 裸 TCP）和 `18082`（无线调试端口上报），且不做鉴权，依赖你的网络边界。请将手机放在受信任的局域网 / VLAN 中，切勿将这些端口映射到公网。
+
 ### 忘记管理员密码如何重置
 
 在宿主机或容器内执行以下 CLI 命令，所有已登录会话会立即失效：
@@ -109,4 +112,5 @@ node apps/cli/dist/index.js auth:reset-password --password NewPassword123
 全部持久化数据（SQLite 数据库、已安装脚本版本、配置与运行历史）均位于 `PILOT_RUNTIME_DIR`。
 
 - **备份**：归档 `PILOT_RUNTIME_DIR` 前建议短暂停服（或使用 `sqlite3 .backup` 在线热备），避免 WAL 快照不一致。
-- **升级**：拉取最新代码或 Docker 镜像后重启服务即可，内置 SQLite 迁移会自动执行。
+- **升级**：拉取最新代码或 Docker 镜像后重启服务即可，内置 SQLite 迁移会自动执行。端侧助手会在每台手机下次连接时自动更新（与 `assets/android-agent.apk` 比对 SHA-256），手机上无需任何手动操作。
+- **ADB 密钥**：只要保留 `/data/runtime`，升级后手机仍保持授权（密钥位于 `/data/runtime/home/.android`），请一并纳入备份。从该目录结构之前的旧镜像升级时会生成一次新密钥，每台手机需重新授权 / 配对一次。

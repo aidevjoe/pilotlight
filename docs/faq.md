@@ -15,9 +15,10 @@ npm run assets:fetch
 This downloads and SHA-256 verifies all assets listed in `assets/manifest.json`. In offline environments, place the files in `assets/` manually and run `npm run verify:assets`.
 
 ## 3. Android wireless debugging fails to connect or drops frequently
-- Ensure the phone and host are on the same LAN and `adb tcpip 5555` (or Wireless Debugging) is enabled.
-- When deploying with Docker on Linux, use `network_mode: host` so bridged container networking does not block device connections.
-- Verify `adb devices` on the host first, then reconnect in the console.
+- **Pair first (Android 11+)**: Settings → Developer options → Wireless debugging → *Pair device with pairing code*, then pair in **Devices → Add Device** (or `adb pair <ip>:<pair-port>`). Afterwards connect to the **main** Wireless debugging `IP:port`. That port is random and changes when Wireless debugging is toggled or the phone reboots; `adb tcpip 5555` (set up over USB once) gives a fixed port on older phones.
+- Ensure the phone and server are on the same LAN, and keep Wi-Fi on during sleep (see the battery checklist in [Getting Started](getting-started.md#phone-specific-notes-and-troubleshooting)).
+- **Docker**: the container has its own `adb` and keys. Check with `docker exec pilotlight adb devices` rather than the host's `adb`. On Linux use `network_mode: host`; on Docker Desktop (macOS/Windows) bridged networking can reach LAN IPs but **Scan** will not find devices — add them manually by `IP:port`.
+- Keep `/data/runtime` mounted so the ADB key survives container upgrades; otherwise phones must be re-authorized.
 
 ## 4. iOS device not discovered or reports Swipt API unreachable
 - Ensure [Swipt](https://github.com/swipt-automation/swipt) is installed, running, and serving on the same LAN.
@@ -46,3 +47,15 @@ Yes. Declare `"platforms": ["headless"]` in a script's `manifest.json` (or choos
 - No ADB installation, Android binary assets, USB passthrough, or Docker `network_mode: host` is required for Headless-only deployments.
 - Headless scripts have full access to `ctx.http` (including `createSession` with `CookieJar` and retries), `ctx.env` (managed multi-account credentials with automatic log redaction), `ctx.crypto`, `ctx.store`, and `ctx.notify`, and can be scheduled via Time Window, Fixed Interval, or Cron expressions.
 - Calling `ctx.device.*` or `ctx.screen.*` inside a headless run throws `UNSUPPORTED_IN_HEADLESS`. If a headless script needs a phone to refresh an expired cookie or pass a verification check, return `{ status: "blocked" }` and configure **Cross-Modal Recovery** on the schedule to automatically trigger a device recovery script and retry.
+
+## 9. OCR times out occasionally (`On-device OCR response timed out`)
+The first OCR after the phone has been idle is slower (CPU downclocking, model pages swapped out). Pilotlight uses tiered timeouts (connect 2 s, cold inference 10 s, warm inference 4 s), keeps the model warm with tiny heartbeat images while tasks are running, and does **not** blindly resend a timed-out image. If timeouts are frequent, set the agent's battery mode to **Unrestricted** and review the checklist in [Getting Started](getting-started.md#phone-specific-notes-and-troubleshooting). See [OCR Setup](ocr-setup.md#troubleshooting) for logs.
+
+## 10. The agent fails to install on first connection (`INSTALL_FAILED_*`)
+Pilotlight pushes and installs `io.pilotlight.agent` over ADB. Most failures are vendor restrictions: enable **USB debugging (Security settings)** / **Install via USB** (Xiaomi, vivo, OPPO) and confirm the prompt on the phone. A different-signature copy is replaced automatically. The full cause table is in [Getting Started](getting-started.md#phone-specific-notes-and-troubleshooting).
+
+## 11. The agent or OCR service disappears after a while
+Vendor battery managers freeze or kill background apps. Set the agent to **Unrestricted** battery, allow **Autostart**, lock it in Recents, and disable battery saver. Click **Start OCR** on the device card to bring it back.
+
+## 12. Does on-device OCR support languages other than Chinese and English?
+The built-in PP-OCRv6 tiny model covers Chinese, English, digits and Latin accented letters. Japanese, Korean and Cyrillic are not supported on-device — use an HTTP OCR API (PaddleOCR, RapidOCR, Umi-OCR…). See [OCR Setup](ocr-setup.md#supported-languages).

@@ -36,6 +36,7 @@ docker compose up -d
 - **Headless-only (NAS / server) deployments**: If you only run Headless (`"platforms": ["headless"]`) HTTP, protocol, or monitoring scripts, use the `:headless` image (or set `PILOT_MODE=headless`). Neither USB passthrough nor `network_mode: host` is needed—standard `-p 8765:8765` port mapping is sufficient.
 - **LAN console access**: `docker run -p 8765:8765` binds all host interfaces so LAN devices can reach `http://<host-ip>:8765`. `docker-compose.yml` defaults to `127.0.0.1:8765:8765` (localhost only); change to `8765:8765` or `network_mode: host` if LAN access is needed.
 - **LAN Android / iOS devices**: On Linux hosts, enable `network_mode: host` (or forward `ADB_SERVER_SOCKET` for Android) so the container can discover wireless ADB devices and receive LAN mDNS multicast (`224.0.0.251:5353`, `_swipt._tcp.local`) for Swipt iOS discovery directly without relying on host Swipt CLI config files or `avahi-daemon`.
+- **ADB authorization persistence**: The Docker image sets `HOME=/data/runtime/home`, so the ADB RSA key (`~/.android/adbkey`) lives in the persisted runtime volume. Recreating or upgrading the container keeps phones authorized — no re-pairing needed. (Upgrading from an older image generates a new key once; authorize or re-pair each phone one time.) Keep `/data/runtime` mounted.
 - **Mounting runtime assets**: You can mount a pre-verified host `./assets` directory read-only to `/app/assets` inside the container (only required for Android device control and OCR).
 
 ## 2. Environment Variables
@@ -92,6 +93,8 @@ When terminating HTTPS with Nginx or Caddy, make sure to:
 - **Brute-force rate limiting**: 5 consecutive failed logins from the same IP within 5 minutes trigger an `HTTP 429` cooldown.
 - **Outbound & Marketplace security**: Built-in SSRF protection strictly blocks private, loopback, link-local, and `198.18.0.0/15` proxy TUN Fake-IP ranges by default. In trusted local proxy TUN environments where public domains resolve to Fake-IPs, you can opt out by setting `PILOT_BLOCK_PROXY_FAKE_IP=false` (never disable in public, multi-tenant, or untrusted-script deployments). High-risk permissions (including `http.outbound` and `env.read`) are audited before script installation.
 
+- **On-device agent exposure**: The agent on each phone listens on the LAN (`18080` HTTP / `18081` raw TCP for OCR, `18082` for wireless-debug port reporting) without authentication, and relies on your network boundary. Keep phones on a trusted LAN/VLAN and never forward these ports to the internet.
+
 ### Resetting a Forgotten Admin Password
 
 Run the CLI command on the host or inside the container; all active sessions are invalidated immediately:
@@ -109,4 +112,5 @@ node apps/cli/dist/index.js auth:reset-password --password NewPassword123
 All persistent state (SQLite database, installed script versions, configuration, and run history) lives under `PILOT_RUNTIME_DIR`.
 
 - **Backup**: Briefly stop the server (or use `sqlite3 .backup` for online hot backup) before archiving `PILOT_RUNTIME_DIR` to avoid inconsistent WAL snapshots.
-- **Upgrade**: Pull the latest code or Docker image and restart the server; built-in SQLite migrations run automatically.
+- **Upgrade**: Pull the latest code or Docker image and restart the server; built-in SQLite migrations run automatically. The on-device agent is updated automatically the next time each phone connects (compared by SHA-256 against `assets/android-agent.apk`), so no manual step is needed on the phones.
+- **ADB keys**: Phones stay authorized across upgrades as long as `/data/runtime` is kept (keys live in `/data/runtime/home/.android`); include it in your backup. Upgrading from an image older than this layout generates a new key once — authorize or re-pair each phone one time.

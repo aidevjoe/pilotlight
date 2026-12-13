@@ -77,6 +77,8 @@ docker run -d --name pilotlight --restart unless-stopped \
 
 > Set `-e TZ=<your-timezone>` (e.g., `Asia/Shanghai` or `America/New_York`) so schedules and quiet hours match your local clock. **Running Headless-only scripts requires no physical phone, USB passthrough, or `--network host`**—use the `:headless` image (or set `-e PILOT_MODE=headless`) for a minimal footprint and a streamlined console without device/casting menus. On Linux hosts connecting to LAN wireless ADB or Swipt iOS devices, replace `-p 8765:8765` with `--network host`. Note that accessing the console over plain `http://<LAN-IP>:8765` falls back from WebCodecs Scrcpy streaming to screenshot polling because browsers restrict `VideoDecoder` to secure contexts (`https://` or `localhost`); use Tailscale Serve or Caddy HTTPS for full LAN casting—see [Deployment & Security](docs/deployment.md).
 
+> **Connecting Android phones from Docker:** pair the phone first (Android 11+ wireless debugging), then add it manually by `IP:port` — **Scan** cannot see LAN devices over bridged networking. Follow [Getting Started → Android Devices](docs/getting-started.md#android-devices) (including battery/background settings per phone brand) before running long tasks.
+
 ### Local Setup
 
 ```bash
@@ -141,7 +143,7 @@ See [Script Development](docs/script-development.md) for Headless mode (`ctx.env
 | `packages/script-market` | Local, HTTPS `index.json`, and GitHub script source resolvers with SSRF & permission checks |
 | `apps/server` | Control plane (REST API, SSE streams, WebSocket casting, auth middleware, PWA hosting) |
 | `apps/web` | Responsive desktop + mobile PWA console |
-| `apps/cli` | Operations CLI (`doctor`, `assets:verify`, `auth:reset-password`, `devices:scan`, `run` [device / `--headless`], `logs`, `status`) |
+| `apps/cli` | Operations CLI (`doctor`, `assets:verify`, `auth:reset-password`, `devices:scan`, `run` [`--device` (alias `--target`) / `--headless`], `logs`, `status`) |
 | `services/android-agent` | Android device-side agent (`io.pilotlight.agent`: offline PP-OCRv6 tiny OCR + wireless ADB auto-enable) |
 | `services/vision-ocr` | Native macOS Apple Vision HTTP OCR server (single Swift binary) |
 | `tooling/` | Scaffold and build toolchain for standalone script repositories, synced via `npm run check:sync` |

@@ -31,6 +31,33 @@ cd services/android-agent
 
 Copy the output APK to `assets/android-agent.apk` (or run `npm run agent:build` from the root to build and automatically update `assets/manifest.json` `size` and `sha256`).
 
+### Terminology
+
+The console buttons **Start OCR** / **Reinstall OCR** manage the *Pilotlight Agent* (`io.pilotlight.agent`) — the same app that provides on-device OCR. When the agent version on the phone differs from `assets/android-agent.apk` (compared by SHA-256), Pilotlight reinstalls it automatically the next time the device connects.
+
+### Supported Languages
+
+The bundled PP-OCRv6 tiny model recognizes **Chinese, English, digits, common punctuation and Latin accented letters**. Japanese kana, Korean Hangul and Cyrillic are **not** supported on-device — switch that platform to an **OCR API Service** (PaddleOCR, RapidOCR, Umi-OCR…) when you need them. A second on-device model is intentionally not shipped: it would increase memory use, startup time and cold-start latency.
+
+Tips for English UIs: small text (< ~12 px) may show spelling errors (for example `Follow` → `Folow`) while keeping a high score, so do not rely on the confidence value alone. In scripts prefer fuzzy or keyword matching (`textContains`, several spelling variants, or multi-language keyword lists) over exact equality.
+
+### Timeouts, Warm-up & Auto-Update
+
+- **Tiered timeouts**: connect 2 s · cold inference 10 s (no successful OCR in the last 30 s) · warm inference 4 s. A request that timed out after connecting is **not** resent (the phone may still be busy); only connection errors are retried and trigger an automatic agent restart.
+- **Warm-up**: on start the agent runs full detection + recognition on a synthetic image so the first real request is not slow.
+- **Keep-warm**: while tasks are running, Pilotlight sends a tiny heartbeat image after ~20 s of idleness (stopped 5 minutes after the last real request to save battery).
+- **Battery**: set the agent to *Unrestricted* battery on every phone (see [Getting Started](getting-started.md#phone-specific-notes-and-troubleshooting)).
+
+### Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| `On-device OCR service did not respond` | Click **Start OCR**; then `adb logcat -s OcrInstrumentation OcrTcpServer OcrEngine` |
+| `response timed out` right after idle | Battery set to *Unrestricted*? Look for `[keepwarm]` and `det=…ms, rec=…ms` lines in logcat |
+| Install fails (`INSTALL_FAILED_*`) | See the cause table in Getting Started; the error message names the setting to enable |
+| `APK not found` | Run `npm run assets:fetch`, use the `:latest` image, or point `PILOT_ASSETS_DIR` at a directory containing `android-agent.apk` |
+| Wrong or missing text | Try a higher-resolution screenshot region; for unsupported languages use an OCR API |
+
 ## 3. Local macOS Apple Vision OCR (Out of the Box)
 
 On macOS 10.15+, you can run the bundled single-file Swift Apple Vision OCR server with zero accounts or third-party models:

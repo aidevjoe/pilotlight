@@ -77,6 +77,8 @@ docker run -d --name pilotlight --restart unless-stopped \
 
 > 请按需将 `-e TZ=Asia/Shanghai` 设为你的本地时区，以确保定时计划与静默时段按本地时间触发。**仅运行无设备（Headless）脚本时无需任何物理手机、USB 透传或 `--network host`**，推荐直接使用 `:headless` 轻量镜像（或在完整镜像中设置 `-e PILOT_MODE=headless`），控制台会自动隐藏设备/投屏/识图入口并跳过设备资产告警。Linux 宿主机如需直连局域网无线 ADB / Swipt iOS 设备，将 `-p 8765:8765` 替换为 `--network host` 即可。若通过局域网其他设备访问后台，Android Scrcpy 实时投屏需在 HTTPS 安全上下文下启用 WebCodecs（直接用 `http://<局域网IP>:8765` 会自动降级为截图轮询），推荐使用 Tailscale Serve 或 Caddy 配置局域网 HTTPS，详见 [部署与安全运维指南](docs/deployment.zh-CN.md)。
 
+> **在 Docker 中连接 Android 手机：** 请先完成手机配对（Android 11+ 无线调试），再通过 `IP:端口` 手动添加设备——桥接网络下**扫描**发现不了局域网设备。运行长时间任务前，请先按 [快速开始 → Android 设备](docs/getting-started.zh-CN.md#android-设备) 完成各品牌手机的电池与后台设置。
+
 ### 本地源码运行
 
 ```bash
@@ -141,7 +143,7 @@ export default defineScript({
 | `packages/script-market` | 本地目录 / HTTPS `index.json` / GitHub 源解析、SHA-256 校验与 SSRF / 权限审计 |
 | `apps/server` | 统一控制面（REST API、SSE 决策/日志流、WebSocket 投屏、鉴权拦截与 PWA 托管） |
 | `apps/web` | 桌面 + 移动端 PWA Web 指挥台（暗黑/日间双主题、`⌘K` 快速跳转） |
-| `apps/cli` | 运维命令行（`doctor` / `assets:verify` / `auth:reset-password` / `devices:scan` / `run` [真机 / `--headless`] / `logs` / `status`） |
+| `apps/cli` | 运维命令行（`doctor` / `assets:verify` / `auth:reset-password` / `devices:scan` / `run` [`--device`（别名 `--target`）/ `--headless`] / `logs` / `status`） |
 | `services/android-agent` | Android 端侧常驻助手源码（`io.pilotlight.agent`，含 PP-OCRv6 tiny 离线 OCR 与无线 ADB 自动开启） |
 | `services/vision-ocr` | macOS 本机 Apple Vision OCR 服务（单文件 Swift 实现） |
 | `tooling/` | 独立业务脚本仓库的脚手架与构建工具链，随主仓同仓维护并通过 `npm run check:sync` 与 SDK 契约强同步 |
