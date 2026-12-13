@@ -6,8 +6,7 @@ import {
   type TargetKind,
 } from "@pilot/contracts";
 import { parseUiHierarchy, ScreenReader } from "@pilot/device-gateway";
-import { createZipBuffer } from "@pilot/script-runner";
-import { getSdkDts, type ScriptManifest, type ScriptPlatform } from "@pilot/script-sdk";
+import { getSdkDts, type ScriptPlatform } from "@pilot/script-sdk";
 import { cleanupScheduleReferences, cleanupScriptReferences } from "../cleanup-references.js";
 import type { ControlPlaneContext } from "../context.js";
 import { readJsonBody, sendJson } from "../http-utils.js";
@@ -15,9 +14,7 @@ import {
   buildScriptResponseItem,
   collectExportFiles,
   isEditableScriptTextFile,
-  normalizeEditorFilePath,
-  pruneOldScriptVersions,
-  syncInstalledVersionToRepos,
+  saveEditableScript,
 } from "../scripts/script-service.js";
 import { readCurrentAppVersion } from "../update-checker.js";
 import { ensureConnectedSlot, resolveDeviceOcrBackend } from "./devices/helpers.js";
@@ -756,108 +753,43 @@ export async function executeMcpTool(
       case "pilot_save_script": {
         const scriptId = requireString(args, "scriptId");
         const scriptName = requireString(args, "name");
-        const version =
-          typeof args.version === "string" && args.version.trim() ? args.version.trim() : "1.0.0";
-        const entryPath = normalizeEditorFilePath(
-          typeof args.entry === "string" && args.entry.trim() ? args.entry.trim() : "index.ts",
-        );
         const permissions = Array.isArray(args.permissions)
           ? args.permissions.filter((p): p is ScriptPermission => typeof p === "string")
-          : (["device.read", "ocr.read"] as ScriptPermission[]);
+          : undefined;
         const platforms = Array.isArray(args.platforms)
           ? args.platforms.filter(
               (p): p is ScriptPlatform => p === "android" || p === "ios" || p === "headless",
             )
           : undefined;
-        const existingActiveVer = ctx.scriptVersionRepo.getActive(scriptId);
-        const existingActiveManifest = existingActiveVer?.manifest as
-          | Partial<ScriptManifest>
-          | undefined;
-        const resolvedAccountEnv =
-          args.accountEnv !== undefined
-            ? typeof args.accountEnv === "string" && args.accountEnv.trim()
-              ? args.accountEnv.trim()
-              : undefined
-            : existingActiveManifest?.accountEnv;
-        const resolvedAllowedEnv =
-          args.allowedEnv !== undefined
-            ? Array.isArray(args.allowedEnv)
-              ? Array.from(
-                  new Set(
-                    args.allowedEnv
-                      .filter((v): v is string => typeof v === "string")
-                      .map((v) => v.trim())
-                      .filter(Boolean),
-                  ),
-                )
-              : undefined
-            : existingActiveManifest?.allowedEnv;
-        const manifest: ScriptManifest = {
-          id: scriptId,
+        const files = Array.isArray(args.files)
+          ? args.files.map((rawFile) => {
+              const f = asRecord(rawFile);
+              return {
+                path: requireString(f, "path"),
+                content: typeof f.content === "string" ? f.content : "",
+              };
+            })
+          : undefined;
+        const { item, installed } = await saveEditableScript(ctx, {
+          scriptId,
           name: scriptName,
-          version,
-          entry: entryPath,
+          version: typeof args.version === "string" ? args.version : undefined,
+          entry: typeof args.entry === "string" ? args.entry : undefined,
+          sourceCode: typeof args.sourceCode === "string" ? args.sourceCode : undefined,
+          files,
           permissions,
-          timeoutMs: typeof args.timeoutMs === "number" ? args.timeoutMs : 30_000,
-          ...(typeof args.description === "string" ? { description: args.description } : {}),
-          ...(platforms && platforms.length > 0 ? { platforms } : {}),
-          ...(resolvedAccountEnv ? { accountEnv: resolvedAccountEnv } : {}),
-          ...(resolvedAllowedEnv && resolvedAllowedEnv.length > 0
-            ? { allowedEnv: resolvedAllowedEnv }
-            : {}),
-          ...(existingActiveManifest?.entries ? { entries: existingActiveManifest.entries } : {}),
-        };
-        const zipEntries: Array<{ name: string; content: string | Buffer }> = [
-          { name: "manifest.json", content: JSON.stringify(manifest, null, 2) },
-        ];
-        const submitted = new Set<string>(["manifest.json"]);
-        let entrySourceCode = typeof args.sourceCode === "string" ? args.sourceCode : "";
-        if (Array.isArray(args.files) && args.files.length > 0) {
-          for (const rawFile of args.files) {
-            const f = asRecord(rawFile);
-            const safePath = normalizeEditorFilePath(requireString(f, "path"));
-            const content = typeof f.content === "string" ? f.content : "";
-            submitted.add(safePath);
-            zipEntries.push({ name: safePath, content });
-            if (safePath === entryPath) entrySourceCode = content;
-          }
-          if (!submitted.has(entryPath)) {
-            submitted.add(entryPath);
-            zipEntries.push({ name: entryPath, content: entrySourceCode });
-          }
-        } else {
-          submitted.add(entryPath);
-          zipEntries.push({ name: entryPath, content: entrySourceCode });
-        }
-        // 保留原激活版本中的二进制/非文本静态资源（如 assets/*.png 模板图），避免 AI 改源码时丢失
-        if (existingActiveVer) {
-          let prevDir = existingActiveVer.installDir;
-          try {
-            const onDisk = await ctx.scriptInstaller.getVersion(
-              scriptId,
-              existingActiveVer.version,
-            );
-            if (onDisk?.installDir) {
-              prevDir = onDisk.installDir;
-            }
-          } catch {
-            // 回退使用 DB 中记录的路径
-          }
-          for (const diskFile of collectExportFiles(prevDir)) {
-            if (submitted.has(diskFile.name) || isEditableScriptTextFile(diskFile.name)) {
-              continue;
-            }
-            submitted.add(diskFile.name);
-            zipEntries.push(diskFile);
-          }
-        }
-        const zipBuf = createZipBuffer(zipEntries);
-        const installed = await ctx.scriptInstaller.installZip(zipBuf, { activate: true });
-        const saved = syncInstalledVersionToRepos(ctx, installed, entrySourceCode, true);
-        await pruneOldScriptVersions(ctx, installed.id);
+          platforms,
+          timeoutMs: typeof args.timeoutMs === "number" ? args.timeoutMs : undefined,
+          description: typeof args.description === "string" ? args.description : undefined,
+          accountEnv: typeof args.accountEnv === "string" ? args.accountEnv : undefined,
+          allowedEnv: Array.isArray(args.allowedEnv)
+            ? args.allowedEnv.filter((v): v is string => typeof v === "string")
+            : undefined,
+          enabled: true,
+        });
         return okText({
           ok: true,
-          item: buildScriptResponseItem(ctx, saved),
+          item,
           version: installed.version,
         });
       }

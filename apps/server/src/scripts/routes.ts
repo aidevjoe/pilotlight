@@ -53,6 +53,7 @@ import {
   normalizeEditorFilePath,
   pruneOldScriptVersions,
   readEntrySource,
+  saveEditableScript,
   syncInstalledVersionToRepos,
 } from "./script-service.js";
 
@@ -226,123 +227,41 @@ const scriptRouter = new Router()
       assertOptionalStringField(body.entry, "entry", 128) ??
       assertOptionalStringField(body.manifest?.entry, "manifest.entry", 128) ??
       "index.ts";
-    const entryPath = normalizeEditorFilePath(entryRaw);
-    if (!/\.(?:ts|mts|js|mjs)$/i.test(entryPath)) {
-      throw new ValidationError("Entry file must be .ts, .mts, .js, or .mjs");
-    }
     const authorUrl = assertOptionalStringField(body.authorUrl, "authorUrl", 512);
     const repository = assertOptionalStringField(body.repository, "repository", 512);
-
-    const existingActiveVer = ctx.scriptVersionRepo.getActive(scriptId);
-    const existingActiveManifest = existingActiveVer?.manifest as
-      | Partial<ScriptManifest>
-      | undefined;
-
-    const permissions: SdkPermission[] = body.permissions ??
-      (body.manifest?.permissions as SdkPermission[] | undefined) ?? ["device.read", "ocr.read"];
-    const resolvedAccountEnv =
-      body.accountEnv !== undefined
-        ? body.accountEnv.trim() || undefined
-        : body.manifest?.accountEnv !== undefined
-          ? body.manifest.accountEnv.trim() || undefined
-          : existingActiveManifest?.accountEnv;
-    const rawAllowedEnv =
-      body.allowedEnv !== undefined
-        ? body.allowedEnv
-        : body.manifest?.allowedEnv !== undefined
-          ? body.manifest.allowedEnv
-          : existingActiveManifest?.allowedEnv;
-    const resolvedAllowedEnv = Array.isArray(rawAllowedEnv)
-      ? Array.from(new Set(rawAllowedEnv.map((v) => String(v).trim()).filter(Boolean)))
+    const files = Array.isArray(body.files)
+      ? body.files.map((f) => {
+          if (!f || typeof f.path !== "string") {
+            throw new ValidationError("One or more items in files are missing path");
+          }
+          return { path: f.path, content: typeof f.content === "string" ? f.content : "" };
+        })
       : undefined;
-    const manifest: ScriptManifest = {
-      id: scriptId,
+
+    const { item, installed } = await saveEditableScript(ctx, {
+      scriptId,
       name,
       version,
-      entry: entryPath,
-      permissions,
-      timeoutMs: body.timeoutMs ?? body.manifest?.timeoutMs ?? 30_000,
+      entry: entryRaw,
+      sourceCode: body.sourceCode,
+      files,
+      permissions: body.permissions ?? (body.manifest?.permissions as SdkPermission[] | undefined),
+      timeoutMs: body.timeoutMs ?? body.manifest?.timeoutMs,
       description: body.description ?? body.manifest?.description,
       author: body.author,
-      ...(authorUrl ? { authorUrl } : {}),
-      ...(repository ? { repository } : {}),
+      authorUrl,
+      repository,
       targetApp: body.targetApp,
       tags: body.tags,
       triggerMode: body.triggerMode,
       platforms: body.platforms,
       taskKinds: body.taskKinds,
-      ...(resolvedAccountEnv ? { accountEnv: resolvedAccountEnv } : {}),
-      ...(resolvedAllowedEnv && resolvedAllowedEnv.length > 0
-        ? { allowedEnv: resolvedAllowedEnv }
-        : {}),
+      accountEnv: body.accountEnv !== undefined ? body.accountEnv : body.manifest?.accountEnv,
+      allowedEnv: body.allowedEnv !== undefined ? body.allowedEnv : body.manifest?.allowedEnv,
       params: (body.params ?? body.manifest?.params) as ScriptManifest["params"],
-      ...(existingActiveManifest?.entries ? { entries: existingActiveManifest.entries } : {}),
-    };
-
-    const zipEntries: Array<{ name: string; content: string | Buffer }> = [
-      { name: "manifest.json", content: JSON.stringify(manifest, null, 2) },
-    ];
-    const submittedNames = new Set<string>(["manifest.json"]);
-    let entrySourceCode = body.sourceCode ?? "";
-
-    if (Array.isArray(body.files) && body.files.length > 0) {
-      if (body.files.length > 60) {
-        throw new ValidationError("Online editor supports at most 60 source files at once");
-      }
-      let totalBytes = 0;
-      for (const f of body.files) {
-        if (!f || typeof f.path !== "string") {
-          throw new ValidationError("One or more items in files are missing path");
-        }
-        const safePath = normalizeEditorFilePath(f.path);
-        if (submittedNames.has(safePath)) {
-          throw new ValidationError(`Duplicate file path: ${safePath}`);
-        }
-        const content = typeof f.content === "string" ? f.content : "";
-        totalBytes += Buffer.byteLength(content, "utf8");
-        if (totalBytes > 4 * 1024 * 1024) {
-          throw new ValidationError("Total source size exceeds 4MB limit");
-        }
-        submittedNames.add(safePath);
-        zipEntries.push({ name: safePath, content });
-        if (safePath === entryPath) {
-          entrySourceCode = content;
-        }
-      }
-      if (!submittedNames.has(entryPath)) {
-        submittedNames.add(entryPath);
-        zipEntries.push({ name: entryPath, content: entrySourceCode });
-      }
-    } else {
-      submittedNames.add(entryPath);
-      zipEntries.push({ name: entryPath, content: entrySourceCode });
-    }
-
-    // 保留原激活版本目录中的二进制/非文本静态资源（如 assets/*.png 模板图），避免在线修改源码时丢失
-    if (existingActiveVer) {
-      let prevDir = existingActiveVer.installDir;
-      try {
-        const onDisk = await ctx.scriptInstaller.getVersion(scriptId, existingActiveVer.version);
-        if (onDisk?.installDir) {
-          prevDir = onDisk.installDir;
-        }
-      } catch {
-        // 回退使用 DB 中记录的路径
-      }
-      for (const diskFile of collectExportFiles(prevDir)) {
-        if (submittedNames.has(diskFile.name) || isEditableScriptTextFile(diskFile.name)) {
-          continue;
-        }
-        submittedNames.add(diskFile.name);
-        zipEntries.push(diskFile);
-      }
-    }
-
-    const zipBuf = createZipBuffer(zipEntries);
-    const installed = await ctx.scriptInstaller.installZip(zipBuf, { activate: true });
-    const saved = syncInstalledVersionToRepos(ctx, installed, entrySourceCode, body.enabled);
-    await pruneOldScriptVersions(ctx, installed.id);
-    sendJson(res, 200, { item: buildScriptResponseItem(ctx, saved), version: installed });
+      enabled: body.enabled,
+    });
+    sendJson(res, 200, { item, version: installed });
   })
   // ---------- 脚本运行取消、子入口开关、参数/设备/启停/回滚/运行 ----------
   .post("/api/scripts/runs/:runId/cancel", ({ res, ctx, params }) => {

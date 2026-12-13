@@ -90,6 +90,155 @@ function parseContextProps(typesSrc) {
   return [...new Set(props)];
 }
 
+/**
+ * 使用 TypeScript AST 精确提取接口的顶层属性与方法名（零脆弱正则）。
+ */
+function parseInterfaceMembers(typesSrc, interfaceName) {
+  const sf = ts.createSourceFile("types.ts", typesSrc, ts.ScriptTarget.ESNext, true);
+  const members = [];
+  for (const stmt of sf.statements) {
+    if (ts.isInterfaceDeclaration(stmt) && stmt.name.text === interfaceName) {
+      for (const m of stmt.members) {
+        if ((ts.isPropertySignature(m) || ts.isMethodSignature(m)) && m.name) {
+          const name = ts.isIdentifier(m.name)
+            ? m.name.text
+            : ts.isStringLiteral(m.name)
+              ? m.name.text
+              : null;
+          if (name) members.push(name);
+        }
+      }
+    }
+  }
+  return [...new Set(members)];
+}
+
+// 内部/可选辅助元信息字段，无需强制全部写入 Manifest 简明文档表
+const OPTIONAL_MANIFEST_DOC_FIELDS = new Set(["authorUrl", "repository", "icon"]);
+// 仅在 manifest.json / ZIP 安装流转、不在单文件编辑器 SaveEditableScriptInput 顶层直接传的字段
+const SAVE_INPUT_SKIP_MANIFEST_FIELDS = new Set(["id", "entries"]);
+
+function checkManifestFieldSync(typesSrc, dtsSrc, issues) {
+  const manifestFields = parseInterfaceMembers(typesSrc, "ScriptManifest");
+  if (manifestFields.length === 0) {
+    issues.push("未能从 packages/script-sdk/src/types.ts 解析 ScriptManifest 字段列表");
+    return manifestFields;
+  }
+
+  for (const field of manifestFields) {
+    if (!dtsSrc.includes(field)) {
+      issues.push(`packages/script-sdk/src/dts.ts 缺少 ScriptManifest 字段 "${field}"`);
+    }
+  }
+
+  const scriptServicePath = path.join(pilotRoot, "apps/server/src/scripts/script-service.ts");
+  if (fs.existsSync(scriptServicePath)) {
+    const svcSrc = readText(scriptServicePath);
+    for (const field of manifestFields) {
+      if (SAVE_INPUT_SKIP_MANIFEST_FIELDS.has(field)) continue;
+      if (!svcSrc.includes(field)) {
+        issues.push(
+          `apps/server/src/scripts/script-service.ts (saveEditableScript) 缺少 ScriptManifest 字段 "${field}"`,
+        );
+      }
+    }
+  }
+
+  if (fs.existsSync(scriptsRepoRoot)) {
+    const manifestDocFiles = [
+      path.join(scriptsRepoRoot, "docs/MANIFEST.md"),
+      path.join(scriptsRepoRoot, "docs/MANIFEST.zh-CN.md"),
+      path.join(
+        scriptsRepoRoot,
+        ".agents/skills/pilotlight-script-dev/references/manifest-guide.md",
+      ),
+    ];
+    for (const file of manifestDocFiles) {
+      if (!fs.existsSync(file)) continue;
+      const content = readText(file);
+      for (const field of manifestFields) {
+        if (OPTIONAL_MANIFEST_DOC_FIELDS.has(field)) continue;
+        if (!content.includes(field)) {
+          issues.push(`${path.relative(pilotRoot, file)} 缺少 ScriptManifest 字段说明 "${field}"`);
+        }
+      }
+    }
+  }
+  return manifestFields;
+}
+
+const TRACKED_SDK_SUB_INTERFACES = [
+  { iface: "ScriptEnvApi", label: "ctx.env" },
+  { iface: "ScriptRunInfo", label: "ctx.run" },
+  { iface: "ScriptLogApi", label: "ctx.log" },
+  { iface: "ScriptStoreApi", label: "ctx.store" },
+  { iface: "HttpApi", label: "ctx.http" },
+  { iface: "NotifyApi", label: "ctx.notify" },
+  { iface: "ScriptCryptoApi", label: "ctx.crypto" },
+];
+
+function checkSdkSubApiSync(typesSrc, dtsSrc, webDocsSrc, issues) {
+  const webDocsEnPath = path.join(
+    pilotRoot,
+    "apps/web/src/components/scripts/scriptApiDocs.en-US.ts",
+  );
+  const editorExtPath = path.join(
+    pilotRoot,
+    "apps/web/src/components/scripts/codeEditorExtensions.ts",
+  );
+  const skillSdkPath = path.join(
+    scriptsRepoRoot,
+    ".agents/skills/pilotlight-script-dev/references/sdk-cheatsheet.md",
+  );
+
+  const targets = [
+    { rel: "packages/script-sdk/src/dts.ts", content: dtsSrc },
+    ...(fs.existsSync(editorExtPath)
+      ? [
+          {
+            rel: "apps/web/src/components/scripts/codeEditorExtensions.ts",
+            content: readText(editorExtPath),
+          },
+        ]
+      : []),
+    { rel: "apps/web/src/components/scripts/ScriptApiDocs.tsx", content: webDocsSrc },
+    ...(fs.existsSync(webDocsEnPath)
+      ? [
+          {
+            rel: "apps/web/src/components/scripts/scriptApiDocs.en-US.ts",
+            content: readText(webDocsEnPath),
+          },
+        ]
+      : []),
+    ...(fs.existsSync(skillSdkPath)
+      ? [
+          {
+            rel: "tooling/.agents/skills/pilotlight-script-dev/references/sdk-cheatsheet.md",
+            content: readText(skillSdkPath),
+          },
+        ]
+      : []),
+  ];
+
+  let totalMembers = 0;
+  for (const { iface, label } of TRACKED_SDK_SUB_INTERFACES) {
+    const members = parseInterfaceMembers(typesSrc, iface);
+    if (members.length === 0) {
+      issues.push(`未能从 packages/script-sdk/src/types.ts 解析 ${iface} 成员列表`);
+      continue;
+    }
+    totalMembers += members.length;
+    for (const member of members) {
+      for (const target of targets) {
+        if (!target.content.includes(member)) {
+          issues.push(`${target.rel} 缺少 ${label}.${member}（来自 ${iface}）`);
+        }
+      }
+    }
+  }
+  return totalMembers;
+}
+
 function checkForbiddenDocPatterns(issues) {
   const targets = [
     path.join(pilotRoot, "README.md"),
@@ -561,6 +710,8 @@ async function runSyncChecks() {
     }
   }
 
+  const manifestFields = checkManifestFieldSync(typesSrc, dtsSrc, issues);
+  const subApiMembers = checkSdkSubApiSync(typesSrc, dtsSrc, webDocsSrc, issues);
   checkForbiddenDocPatterns(issues);
   checkEnglishDocLinks(issues);
   checkChineseDocParityAndLinks(issues);
@@ -569,7 +720,7 @@ async function runSyncChecks() {
   checkMarkdownTsExamples(issues);
   checkToolingVersionSync(issues);
 
-  return { issues, permissions, contextProps };
+  return { issues, permissions, contextProps, manifestFields, subApiMembers };
 }
 
 if (isHook) {
@@ -604,7 +755,7 @@ if (isHook) {
   process.exit(0);
 }
 
-const { issues, permissions, contextProps } = await runSyncChecks();
+const { issues, permissions, contextProps, manifestFields, subApiMembers } = await runSyncChecks();
 if (issues.length > 0) {
   console.error(`[check:sync] 发现 ${issues.length} 处同步漂移：`);
   for (const issue of issues) {
@@ -614,5 +765,5 @@ if (issues.length > 0) {
 }
 
 console.log(
-  `[check:sync] 同步检查通过（${permissions.length} 项权限、${contextProps.length} 个 SDK Context 属性、环境变量、英文文档跳转与 TS 示例均已对齐）`,
+  `[check:sync] 同步检查通过（${permissions.length} 项权限、${contextProps.length} 个 Context 属性、${manifestFields.length} 个 Manifest 字段、${subApiMembers} 个核心 SDK 子成员、环境变量、双语文档与 TS 示例均已对齐）`,
 );

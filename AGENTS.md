@@ -24,12 +24,16 @@
 
 Any change affecting `@pilot/script-sdk`, sandbox permissions, `manifest.json` schema, environment variables, auth/password rules, OCR, script market/network policies, or console navigation must be synced before completion:
 
-1. **SDK / permissions / contract changes**: Update `packages/script-sdk/src/dts.ts`, `apps/web/src/components/scripts/ScriptApiDocs.tsx`, `tooling/docs/`, and `tooling/tools/validate-manifests.mjs`. Running `npm run build` automatically refreshes `tooling/sdk-types/index.d.ts`.
+1. **SDK / permissions / manifest / contract changes**:
+   - Update `packages/script-sdk/src/dts.ts`, `apps/web/src/components/scripts/codeEditorExtensions.ts` (editor autocomplete), `apps/web/src/components/scripts/ScriptApiDocs.tsx` + `scriptApiDocs.en-US.ts`, `tooling/docs/`, `tooling/.agents/skills/pilotlight-script-dev/references/`, and `tooling/tools/validate-manifests.mjs`.
+   - Keep script-saving logic centralized in `saveEditableScript` (`apps/server/src/scripts/script-service.ts`) so REST `POST /api/scripts`, MCP `pilot_save_script`, and `snippet-eval.ts` never drift.
+   - Running `npm run build` automatically refreshes `tooling/sdk-types/index.d.ts`.
+   - Before finishing any change to `packages/script-sdk` or `packages/contracts`, grep all consumers (`apps/server/src/routes/`, `apps/server/src/execution/`, `apps/web/src/components/scripts/`, `tooling/`) to verify no call site was missed.
 2. **Env vars / auth / deployment changes**: Update `docs/deployment.md` and `docs/getting-started.md`.
 3. **Script market / network policy / FAQ changes**: Update `docs/faq.md` and `docs/script-development.md`.
 4. **OCR / architecture changes**: Update `docs/ocr-setup.md` and `docs/architecture.md` as applicable.
 5. **Bilingual docs parity**: Whenever updating a document with a paired `*.zh-CN.md` (including `README.md`, `tooling/README.md`, and `docs/*.md`), keep both English and `*.zh-CN.md` versions in sync.
-6. Ensure `npm run check:sync` passes (verifies permissions, SDK context, deprecated terms, env vars, Node version, and TypeScript snippets in docs).
+6. Ensure `npm run check:sync` passes (verifies permissions, SDK context & sub-API members, `ScriptManifest` fields, deprecated terms, env vars, Node version, bilingual doc parity, and TypeScript snippets in docs).
 
 ## 4. Android Agent (`services/android-agent/`) Workflow
 

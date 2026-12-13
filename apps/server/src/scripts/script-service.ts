@@ -1,7 +1,15 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { type ScriptRecord, type StoredScriptManifest, ValidationError } from "@pilot/contracts";
-import type { ScriptManifest } from "@pilot/script-sdk";
+import { createZipBuffer } from "@pilot/script-runner";
+import type {
+  ScriptManifest,
+  ScriptPermission,
+  ScriptPlatform,
+  ScriptTargetApp,
+  ScriptTaskKindOption,
+  ScriptTriggerMode,
+} from "@pilot/script-sdk";
 import { SCRIPT_ROOT_ENTRY_KEY } from "@pilot/storage";
 import type { ControlPlaneContext } from "../context.js";
 import { mergeScriptEntriesState } from "./script-entries.js";
@@ -205,4 +213,146 @@ export async function pruneOldScriptVersions(
     }
   }
   return removed;
+}
+
+export interface SaveEditableScriptInput {
+  scriptId: string;
+  name: string;
+  version?: string;
+  entry?: string;
+  sourceCode?: string;
+  files?: Array<{ path: string; content: string }>;
+  permissions?: ScriptPermission[];
+  timeoutMs?: number;
+  description?: string;
+  author?: string;
+  authorUrl?: string;
+  repository?: string;
+  targetApp?: ScriptTargetApp;
+  tags?: string[];
+  triggerMode?: ScriptTriggerMode;
+  platforms?: ScriptPlatform[];
+  taskKinds?: ScriptTaskKindOption[];
+  accountEnv?: string;
+  allowedEnv?: string[];
+  params?: ScriptManifest["params"];
+  enabled?: boolean;
+}
+
+/**
+ * 统一的可编辑脚本保存入口（供 REST `POST /api/scripts` 与 MCP `pilot_save_script` 共用），
+ * 确保 manifest 字段组装、白名单保留、二进制资源保留、打包安装与版本淘汰在所有入口完全一致。
+ */
+export async function saveEditableScript(ctx: ControlPlaneContext, input: SaveEditableScriptInput) {
+  const entryPath = normalizeEditorFilePath(input.entry?.trim() || "index.ts");
+  if (!/\.(?:ts|mts|js|mjs)$/i.test(entryPath)) {
+    throw new ValidationError("Entry file must be .ts, .mts, .js, or .mjs");
+  }
+  const existingActiveVer = ctx.scriptVersionRepo.getActive(input.scriptId);
+  const existingActiveManifest = existingActiveVer?.manifest as Partial<ScriptManifest> | undefined;
+
+  const permissions: ScriptPermission[] = input.permissions ?? ["device.read", "ocr.read"];
+  const resolvedAccountEnv =
+    input.accountEnv !== undefined
+      ? input.accountEnv.trim() || undefined
+      : existingActiveManifest?.accountEnv;
+  const rawAllowedEnv =
+    input.allowedEnv !== undefined ? input.allowedEnv : existingActiveManifest?.allowedEnv;
+  const resolvedAllowedEnv = Array.isArray(rawAllowedEnv)
+    ? Array.from(new Set(rawAllowedEnv.map((v) => String(v).trim()).filter(Boolean)))
+    : undefined;
+
+  const manifest: ScriptManifest = {
+    id: input.scriptId,
+    name: input.name,
+    version: input.version?.trim() || "1.0.0",
+    entry: entryPath,
+    permissions,
+    timeoutMs: input.timeoutMs ?? 30_000,
+    ...(input.description !== undefined ? { description: input.description } : {}),
+    ...(existingActiveManifest?.icon ? { icon: existingActiveManifest.icon } : {}),
+    ...(input.author !== undefined ? { author: input.author } : {}),
+    ...(input.authorUrl ? { authorUrl: input.authorUrl } : {}),
+    ...(input.repository ? { repository: input.repository } : {}),
+    ...(input.targetApp !== undefined ? { targetApp: input.targetApp } : {}),
+    ...(input.tags !== undefined ? { tags: input.tags } : {}),
+    ...(input.triggerMode !== undefined ? { triggerMode: input.triggerMode } : {}),
+    ...(input.platforms && input.platforms.length > 0 ? { platforms: input.platforms } : {}),
+    ...(input.taskKinds !== undefined ? { taskKinds: input.taskKinds } : {}),
+    ...(resolvedAccountEnv ? { accountEnv: resolvedAccountEnv } : {}),
+    ...(resolvedAllowedEnv && resolvedAllowedEnv.length > 0
+      ? { allowedEnv: resolvedAllowedEnv }
+      : {}),
+    ...(input.params !== undefined ? { params: input.params } : {}),
+    ...(existingActiveManifest?.entries ? { entries: existingActiveManifest.entries } : {}),
+  };
+
+  const zipEntries: Array<{ name: string; content: string | Buffer }> = [
+    { name: "manifest.json", content: JSON.stringify(manifest, null, 2) },
+  ];
+  const submittedNames = new Set<string>(["manifest.json"]);
+  let entrySourceCode = input.sourceCode ?? "";
+
+  if (Array.isArray(input.files) && input.files.length > 0) {
+    if (input.files.length > 60) {
+      throw new ValidationError("Online editor supports at most 60 source files at once");
+    }
+    let totalBytes = 0;
+    for (const f of input.files) {
+      const safePath = normalizeEditorFilePath(f.path);
+      if (submittedNames.has(safePath)) {
+        throw new ValidationError(`Duplicate file path: ${safePath}`);
+      }
+      const content = typeof f.content === "string" ? f.content : "";
+      totalBytes += Buffer.byteLength(content, "utf8");
+      if (totalBytes > 4 * 1024 * 1024) {
+        throw new ValidationError("Total source size exceeds 4MB limit");
+      }
+      submittedNames.add(safePath);
+      zipEntries.push({ name: safePath, content });
+      if (safePath === entryPath) {
+        entrySourceCode = content;
+      }
+    }
+    if (!submittedNames.has(entryPath)) {
+      submittedNames.add(entryPath);
+      zipEntries.push({ name: entryPath, content: entrySourceCode });
+    }
+  } else {
+    submittedNames.add(entryPath);
+    zipEntries.push({ name: entryPath, content: entrySourceCode });
+  }
+
+  // 保留原激活版本目录中的二进制/非文本静态资源（如 assets/*.png 模板图），避免在线/MCP 修改源码时丢失
+  if (existingActiveVer) {
+    let prevDir = existingActiveVer.installDir;
+    try {
+      const onDisk = await ctx.scriptInstaller.getVersion(
+        input.scriptId,
+        existingActiveVer.version,
+      );
+      if (onDisk?.installDir) {
+        prevDir = onDisk.installDir;
+      }
+    } catch {
+      // 回退使用 DB 中记录的路径
+    }
+    for (const diskFile of collectExportFiles(prevDir)) {
+      if (submittedNames.has(diskFile.name) || isEditableScriptTextFile(diskFile.name)) {
+        continue;
+      }
+      submittedNames.add(diskFile.name);
+      zipEntries.push(diskFile);
+    }
+  }
+
+  const zipBuf = createZipBuffer(zipEntries);
+  const installed = await ctx.scriptInstaller.installZip(zipBuf, { activate: true });
+  const saved = syncInstalledVersionToRepos(ctx, installed, entrySourceCode, input.enabled);
+  await pruneOldScriptVersions(ctx, installed.id);
+  return {
+    item: buildScriptResponseItem(ctx, saved),
+    saved,
+    installed,
+  };
 }
