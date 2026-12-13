@@ -5,7 +5,7 @@ import { api } from "../../lib/api/client.js";
 import type { ActiveRunItem, FleetDeviceItem } from "../../lib/api/types.js";
 import { subscribeDeviceAction } from "../../lib/device-action-bus.js";
 import { useI18n } from "../../lib/i18n/index.js";
-import { formatPlatform } from "../../lib/labels.js";
+import { formatActiveRunLabel, formatPlatform } from "../../lib/labels.js";
 import { Badge, Button, EmptyState } from "../ui/index.js";
 
 export interface DeviceWallViewProps {
@@ -210,7 +210,7 @@ function DeviceWallTile({
     };
   }, [device.deviceId]);
 
-  const runningLabel = activeRun?.label ?? device.lease?.ownerLabel ?? null;
+  const runningLabel = formatActiveRunLabel(activeRun, device.lease?.ownerLabel);
   const isOffline = device.connectionStatus === "error" || !device.enabled;
   const isBusy = Boolean(runningLabel);
   const cannotAddSync = !synced && (isOffline || isBusy);

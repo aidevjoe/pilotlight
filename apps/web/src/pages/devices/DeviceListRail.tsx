@@ -4,7 +4,7 @@ import { hasScriptParams } from "../../components/scripts/ScriptParamsForm.js";
 import { Badge, Button, Card, EmptyState } from "../../components/ui/index.js";
 import type { ActiveRunItem, FleetDeviceItem, QueuedRunItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
-import { formatPlatform } from "../../lib/labels.js";
+import { formatActiveRunLabel, formatPlatform } from "../../lib/labels.js";
 import type { QuickRunEntry, QuickRunGroup, QuickRunState } from "./types.js";
 
 interface DeviceListRailProps {
@@ -94,7 +94,7 @@ export function DeviceListRail({
             const devIntervention = activeInterventions.find(
               (item) => item.deviceId === dev.deviceId && item.status === "waiting",
             );
-            const runningLabel = devActiveRun?.label ?? dev.lease?.ownerLabel ?? null;
+            const runningLabel = formatActiveRunLabel(devActiveRun, dev.lease?.ownerLabel);
             const isRunning = Boolean(runningLabel);
             const hasConnError = dev.connectionStatus === "error" && !isRunning;
             return (

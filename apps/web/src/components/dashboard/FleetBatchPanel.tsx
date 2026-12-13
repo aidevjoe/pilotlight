@@ -8,7 +8,12 @@ import type {
   StatusPayload,
 } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
-import { formatPlatform, formatRunStatus, formatTimeShort } from "../../lib/labels.js";
+import {
+  formatActiveRunLabel,
+  formatPlatform,
+  formatRunStatus,
+  formatTimeShort,
+} from "../../lib/labels.js";
 import {
   Badge,
   Button,
@@ -490,7 +495,7 @@ export function FleetBatchPanel({
                 ).length;
                 const last = latestRunByDevice.get(dev.deviceId);
                 const lastSt = last ? formatRunStatus(last.status) : null;
-                const runningLabel = active?.label ?? dev.lease?.ownerLabel ?? null;
+                const runningLabel = formatActiveRunLabel(active, dev.lease?.ownerLabel);
                 const hasErr = dev.connectionStatus === "error" && !runningLabel;
                 return (
                   <tr key={dev.deviceId}>

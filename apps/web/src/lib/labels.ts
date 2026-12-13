@@ -98,3 +98,42 @@ export function formatRunTarget(
   const id = item.targetId ?? "";
   return deviceNameMap.get(id) ?? id;
 }
+
+const LEGACY_SCRIPT_PREFIX_RE = /^Script:\s+/;
+
+export function normalizeRunLabel(label?: string | null): string {
+  const trimmed = label?.trim() ?? "";
+  return trimmed ? trimmed.replace(LEGACY_SCRIPT_PREFIX_RE, "") : "";
+}
+
+export function formatActiveRunLabel(
+  activeRun?: {
+    label?: string | null;
+    currentStepIndex?: number;
+    steps?: Array<{ label?: string; status?: string }>;
+  } | null,
+  fallbackOwnerLabel?: string | null,
+): string | null {
+  const baseLabel = normalizeRunLabel(activeRun?.label);
+  const steps = activeRun?.steps;
+  const currentStep =
+    steps && steps.length > 0
+      ? (steps.find((s) => s.status === "running") ??
+        steps[Math.max(0, Math.min(steps.length - 1, activeRun?.currentStepIndex ?? 0))])
+      : undefined;
+  const stepLabel = normalizeRunLabel(currentStep?.label);
+
+  if (baseLabel && stepLabel) {
+    if (
+      stepLabel === baseLabel ||
+      stepLabel.startsWith(`${baseLabel} · `) ||
+      stepLabel.startsWith(`${baseLabel}·`)
+    ) {
+      return stepLabel;
+    }
+    return `${baseLabel} · ${stepLabel}`;
+  }
+
+  const resolved = baseLabel || stepLabel || normalizeRunLabel(fallbackOwnerLabel);
+  return resolved || null;
+}

@@ -13,6 +13,7 @@ import { Card } from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
 import type { ActiveRunItem, FleetDeviceItem, RunSummaryItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
+import { formatActiveRunLabel, normalizeRunLabel } from "../../lib/labels.js";
 import { useLiveLogs } from "../../lib/logs-context.js";
 import { useAppStore } from "../../lib/store.js";
 import { formatRunElapsed } from "./types.js";
@@ -132,6 +133,10 @@ export function DeviceLogsColumn({
     }
     return combined.slice(-120);
   }, [selectedDev.deviceId, liveLogs, persistedDeviceLogs, logClearedAt, logLevelFilter]);
+
+  const runBannerLabel = deviceActiveRun
+    ? (formatActiveRunLabel(deviceActiveRun) ?? normalizeRunLabel(deviceActiveRun.label))
+    : normalizeRunLabel(lastDeviceRun?.label);
 
   return (
     <div className="pl-device-logs-col">
@@ -269,13 +274,10 @@ export function DeviceLogsColumn({
         ) : (
           <>
             {(deviceActiveRun || lastDeviceRun) && (
-              <div
-                className="pl-log-run-banner"
-                title={deviceActiveRun?.label ?? lastDeviceRun?.label}
-              >
+              <div className="pl-log-run-banner" title={runBannerLabel}>
                 {deviceActiveRun
-                  ? `${deviceActiveRun.label} · ${formatRunElapsed(deviceActiveRun.startedAt, nowMs)}`
-                  : `${lastDeviceRun?.label ?? ""}${
+                  ? `${runBannerLabel} · ${formatRunElapsed(deviceActiveRun.startedAt, nowMs)}`
+                  : `${runBannerLabel}${
                       lastDeviceRun?.finishedAt
                         ? t("devices.logs.elapsedPrefix", {
                             time: formatRunElapsed(
