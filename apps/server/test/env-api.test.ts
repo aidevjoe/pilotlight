@@ -329,4 +329,46 @@ describe("@pilot/server env & OpenAPI endpoints", () => {
     expect(runRec?.status).toBe("success");
     expect(runRec?.targetKind).toBe("headless");
   });
+
+  it("supports batch-create env vars with optional duplicate skipping", async () => {
+    const { baseUrl } = await bootServer();
+
+    const firstRes = await fetch(`${baseUrl}/api/env/batch-create`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        items: [
+          { name: "MY_COOKIE", value: "tok=1", remark: "Account 1", tags: ["batch"] },
+          { name: "MY_COOKIE", value: "tok=2", remark: "Account 2", tags: ["batch"] },
+          { name: "MY_COOKIE", value: "tok=1", remark: "Dup inside batch", tags: ["batch"] },
+        ],
+        skipDuplicate: true,
+      }),
+    });
+    expect(firstRes.status).toBe(201);
+    const firstBody = (await firstRes.json()) as {
+      created: number;
+      skipped: number;
+      items: Array<{ name: string }>;
+    };
+    expect(firstBody.created).toBe(2);
+    expect(firstBody.skipped).toBe(1);
+    expect(firstBody.items).toHaveLength(2);
+
+    const secondRes = await fetch(`${baseUrl}/api/env/batch-create`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        items: [
+          { name: "MY_COOKIE", value: "tok=2", remark: "Already exists" },
+          { name: "MY_COOKIE", value: "tok=3", remark: "Account 3" },
+        ],
+        skipDuplicate: true,
+      }),
+    });
+    expect(secondRes.status).toBe(201);
+    const secondBody = (await secondRes.json()) as { created: number; skipped: number };
+    expect(secondBody.created).toBe(1);
+    expect(secondBody.skipped).toBe(1);
+  });
 });

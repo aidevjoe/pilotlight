@@ -208,6 +208,13 @@ export const devicesZhCN = {
   "devices.player.hevcFallbackDecode": "H.265 解码不兼容，自动回退 H.264…",
   "devices.player.hevcFallbackConfig": "H.265 解码器配置失败，自动回退 H.264…",
   "devices.player.mjpegError": "MJPEG 实时流连接异常",
+  "devices.player.decodeError": "画面帧解析失败",
+  "devices.player.connectingTitle": "正在连接设备画面",
+  "devices.player.connectingHint": "正在等待首帧画面传输…",
+  "devices.player.standbyTitle": "画面待机中",
+  "devices.player.standbyDetail": "当前未拉取画面，返回此视图后将自动恢复。",
+  "devices.player.disconnectedTitle": "设备画面已断开",
+  "devices.player.disconnectedHint": "连接已中断，可等待自动重连或手动重试。",
 
   // DeviceScreenConsole
   "devices.console.iosCastOff": "iOS 投屏已关闭",

@@ -3,14 +3,16 @@ import {
   type PatrolEntryState,
   type ScheduleDefinition,
 } from "@pilot/contracts";
-import { CalendarClock, Plus } from "lucide-react";
+import { CalendarClock, Play, Plus, Power, PowerOff, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Button,
   Card,
   ConfirmDialog,
   EmptyState,
+  FilterChip,
   PageHeader,
+  SegmentedControl,
   Skeleton,
 } from "../components/ui/index.js";
 import { api, type SchedulePreviewItem, type ScriptListItem } from "../lib/api/client.js";
@@ -54,6 +56,14 @@ export function SchedulesPage() {
   const [busyActionKey, setBusyActionKey] = useState<string | null>(null);
   const [confirmDeleteWindow, setConfirmDeleteWindow] = useState<ScheduleDefinition | null>(null);
   const [confirmResetAll, setConfirmResetAll] = useState(false);
+
+  // Filter & batch selection state
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "enabled" | "disabled">("all");
+  const [tagFilter, setTagFilter] = useState<string>("__all__");
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -191,6 +201,175 @@ export function SchedulesPage() {
     () => new Map(preview.map((item) => [item.scheduleId, item])),
     [preview],
   );
+
+  const tagCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    let untagged = 0;
+    for (const w of windows) {
+      if (!w.tags || w.tags.length === 0) {
+        untagged += 1;
+      } else {
+        for (const tag of w.tags) {
+          counts.set(tag, (counts.get(tag) ?? 0) + 1);
+        }
+      }
+    }
+    return {
+      tags: Array.from(counts.entries()).sort((a, b) => a[0].localeCompare(b[0])),
+      untagged,
+    };
+  }, [windows]);
+
+  const filteredWindows = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return windows.filter((w) => {
+      if (statusFilter === "enabled" && !w.enabled) return false;
+      if (statusFilter === "disabled" && w.enabled) return false;
+      if (tagFilter === "__untagged__") {
+        if (w.tags && w.tags.length > 0) return false;
+      } else if (tagFilter !== "__all__") {
+        if (!w.tags?.includes(tagFilter)) return false;
+      }
+      if (!q) return true;
+      return (
+        w.label.toLowerCase().includes(q) ||
+        w.id.toLowerCase().includes(q) ||
+        (w.tags ?? []).some((tag) => tag.toLowerCase().includes(q))
+      );
+    });
+  }, [windows, searchQuery, statusFilter, tagFilter]);
+
+  useEffect(() => {
+    if (tagFilter === "__all__") return;
+    if (tagFilter === "__untagged__") {
+      if (tagCounts.untagged === 0) setTagFilter("__all__");
+      return;
+    }
+    if (!tagCounts.tags.some(([tag]) => tag === tagFilter)) {
+      setTagFilter("__all__");
+    }
+  }, [tagCounts, tagFilter]);
+
+  useEffect(() => {
+    const validIds = new Set(windows.map((w) => w.id));
+    setSelectedIds((prev) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (validIds.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [windows]);
+
+  const toggleSelectSchedule = useCallback((scheduleId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(scheduleId)) {
+        next.delete(scheduleId);
+      } else {
+        next.add(scheduleId);
+      }
+      return next;
+    });
+  }, []);
+
+  const allFilteredSelected =
+    filteredWindows.length > 0 && filteredWindows.every((w) => selectedIds.has(w.id));
+
+  const toggleSelectAllFiltered = () => {
+    if (allFilteredSelected) {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const w of filteredWindows) {
+          next.delete(w.id);
+        }
+        return next;
+      });
+    } else {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const w of filteredWindows) {
+          next.add(w.id);
+        }
+        return next;
+      });
+    }
+  };
+
+  const handleBatchStatus = async (action: "enable" | "disable") => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0 || batchBusy) return;
+    setBatchBusy(true);
+    try {
+      const res = await api.batchSchedules(ids, action);
+      const count = res.updated ?? ids.length;
+      pushToast(
+        action === "enable"
+          ? t("schedules.batchEnabledToast", { count })
+          : t("schedules.batchDisabledToast", { count }),
+        { tone: "success" },
+      );
+      setSelectedIds(new Set());
+      await load();
+    } catch (err) {
+      pushToast(t("schedules.batchActionFailed"), { tone: "danger", detail: String(err) });
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const handleBatchRun = async () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0 || batchBusy) return;
+    setBatchBusy(true);
+    let ok = 0;
+    let failed = 0;
+    try {
+      for (const id of ids) {
+        try {
+          await api.triggerSchedule(id);
+          ok += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+      pushToast(
+        failed > 0
+          ? t("schedules.batchTriggeredToast", { ok, failed })
+          : t("schedules.batchTriggeredOkToast", { ok }),
+        {
+          tone: failed > 0 && ok === 0 ? "danger" : failed > 0 ? "warn" : "success",
+        },
+      );
+      setSelectedIds(new Set());
+      await refreshStatus();
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const handleBatchDelete = async () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0 || batchBusy) return;
+    setBatchBusy(true);
+    try {
+      const res = await api.batchSchedules(ids, "delete");
+      pushToast(t("schedules.batchDeletedToast", { count: res.deleted ?? ids.length }), {
+        tone: "info",
+      });
+      setSelectedIds(new Set());
+      await load();
+    } catch (err) {
+      pushToast(t("schedules.batchActionFailed"), { tone: "danger", detail: String(err) });
+    } finally {
+      setBatchBusy(false);
+    }
+  };
 
   const openNew = () => {
     const next = makeDefaultDraft(
@@ -331,22 +510,153 @@ export function SchedulesPage() {
             <EmptyState title={t("schedules.emptyTitle")} detail={t("schedules.emptyDetail")} />
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              {windows.map((w) => (
-                <ScheduleWindowCard
-                  key={w.id}
-                  window={w}
-                  preview={previewByScheduleId.get(w.id)}
-                  deviceNameMap={deviceNameMap}
-                  targetLabelMap={targetLabelMap}
-                  isTriggering={busyActionKey === `trigger:${w.id}`}
-                  isHeadlessMode={isHeadlessMode}
-                  onToggleEnabled={(win, next) => void toggleWindowEnabled(win, next)}
-                  onDuplicate={openDuplicate}
-                  onEdit={openEdit}
-                  onTrigger={triggerWindow}
-                  onDelete={setConfirmDeleteWindow}
+              <div className="pl-between" style={{ flexWrap: "wrap", gap: 8 }}>
+                <div className="pl-row" style={{ flexWrap: "wrap", gap: 8 }}>
+                  <input
+                    type="search"
+                    className="pl-input"
+                    style={{ width: 220 }}
+                    placeholder={t("schedules.searchPlaceholder")}
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                  />
+                  <SegmentedControl<"all" | "enabled" | "disabled">
+                    ariaLabel={t("schedules.filterStatusAll")}
+                    value={statusFilter}
+                    onChange={setStatusFilter}
+                    options={[
+                      { value: "all", label: t("schedules.filterStatusAll") },
+                      { value: "enabled", label: t("schedules.filterStatusEnabled") },
+                      { value: "disabled", label: t("schedules.filterStatusDisabled") },
+                    ]}
+                  />
+                </div>
+                {filteredWindows.length > 0 && (
+                  <label className="pl-row" style={{ gap: 6, fontSize: 12, cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={allFilteredSelected}
+                      onChange={toggleSelectAllFiltered}
+                    />
+                    <span>{t("schedules.selectAll", { count: filteredWindows.length })}</span>
+                  </label>
+                )}
+              </div>
+
+              {tagCounts.tags.length > 0 && (
+                <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
+                  <FilterChip
+                    active={tagFilter === "__all__"}
+                    onClick={() => setTagFilter("__all__")}
+                  >
+                    {t("schedules.filterAllTags", { count: windows.length })}
+                  </FilterChip>
+                  {tagCounts.tags.map(([tag, count]) => (
+                    <FilterChip
+                      key={tag}
+                      active={tagFilter === tag}
+                      onClick={() => setTagFilter(tagFilter === tag ? "__all__" : tag)}
+                    >
+                      #{tag} ({count})
+                    </FilterChip>
+                  ))}
+                  {tagCounts.untagged > 0 && (
+                    <FilterChip
+                      active={tagFilter === "__untagged__"}
+                      onClick={() =>
+                        setTagFilter(tagFilter === "__untagged__" ? "__all__" : "__untagged__")
+                      }
+                    >
+                      {t("schedules.filterUntagged", { count: tagCounts.untagged })}
+                    </FilterChip>
+                  )}
+                </div>
+              )}
+
+              {selectedIds.size > 0 && (
+                <div
+                  className="pl-between"
+                  style={{
+                    flexWrap: "wrap",
+                    gap: 8,
+                    padding: "8px 12px",
+                    borderRadius: 8,
+                    background: "var(--bg-subtle)",
+                    border: "1px solid var(--border-subtle)",
+                  }}
+                >
+                  <strong style={{ fontSize: 13 }}>
+                    {t("schedules.batchSelected", { count: selectedIds.size })}
+                  </strong>
+                  <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
+                    <Button
+                      size="sm"
+                      disabled={batchBusy}
+                      onClick={() => void handleBatchStatus("enable")}
+                    >
+                      <Power size={13} /> {t("schedules.batchEnable")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={batchBusy}
+                      onClick={() => void handleBatchStatus("disable")}
+                    >
+                      <PowerOff size={13} /> {t("schedules.batchDisable")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={batchBusy}
+                      onClick={() => void handleBatchRun()}
+                    >
+                      <Play size={13} /> {t("schedules.batchRun")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      disabled={batchBusy}
+                      onClick={() => setConfirmBatchDelete(true)}
+                    >
+                      <Trash2 size={13} /> {t("schedules.batchDelete")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={batchBusy}
+                      onClick={() => setSelectedIds(new Set())}
+                    >
+                      {t("schedules.batchClear")}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {filteredWindows.length === 0 ? (
+                <EmptyState
+                  title={t("schedules.emptyFilteredTitle")}
+                  detail={t("schedules.emptyFilteredDetail")}
                 />
-              ))}
+              ) : (
+                filteredWindows.map((w) => (
+                  <ScheduleWindowCard
+                    key={w.id}
+                    window={w}
+                    preview={previewByScheduleId.get(w.id)}
+                    deviceNameMap={deviceNameMap}
+                    targetLabelMap={targetLabelMap}
+                    isTriggering={busyActionKey === `trigger:${w.id}`}
+                    isHeadlessMode={isHeadlessMode}
+                    selected={selectedIds.has(w.id)}
+                    onToggleSelect={toggleSelectSchedule}
+                    onTagClick={(tag) => setTagFilter(tagFilter === tag ? "__all__" : tag)}
+                    onToggleEnabled={(win, next) => void toggleWindowEnabled(win, next)}
+                    onDuplicate={openDuplicate}
+                    onEdit={openEdit}
+                    onTrigger={triggerWindow}
+                    onDelete={setConfirmDeleteWindow}
+                  />
+                ))
+              )}
             </div>
           )}
         </Card>
@@ -372,6 +682,7 @@ export function SchedulesPage() {
         deviceMap={deviceMap}
         availableTargetOptions={availableTargetOptions}
         targetOptionMap={targetOptionMap}
+        existingTags={tagCounts.tags.map(([tag]) => tag)}
         onClose={() => setModalOpen(false)}
         onSaved={load}
       />
@@ -399,6 +710,19 @@ export function SchedulesPage() {
             );
         }}
         onClose={() => setConfirmDeleteWindow(null)}
+      />
+
+      <ConfirmDialog
+        open={confirmBatchDelete}
+        title={t("schedules.batchDeleteConfirmTitle", { count: selectedIds.size })}
+        message={t("schedules.batchDeleteConfirmMsg")}
+        danger
+        confirmLabel={t("common.confirmDelete")}
+        onConfirm={() => {
+          setConfirmBatchDelete(false);
+          void handleBatchDelete();
+        }}
+        onClose={() => setConfirmBatchDelete(false)}
       />
 
       <ConfirmDialog

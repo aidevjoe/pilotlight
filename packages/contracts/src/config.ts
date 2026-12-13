@@ -75,6 +75,10 @@ export interface ScriptGatewayConfig {
   maxLogEntries: number;
   /** ctx.http 单次请求超时上限（毫秒，默认 60_000，硬上限 300_000）。 */
   httpMaxTimeoutMs: number;
+  /** 全局默认出站代理 URL（支持 http://、https://、socks5://、socks5h://；留空表示直连）。 */
+  httpProxy?: string;
+  /** 跳过全局代理的域名/主机后缀列表（逗号分隔，如 localhost,127.0.0.1,.internal.local）。 */
+  httpNoProxy?: string;
 }
 
 /** 运行历史与日志保留策略（定期裁剪过期记录，控制 SQLite 体积）。 */
@@ -179,6 +183,8 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     maxCallsTotal: 5000,
     maxLogEntries: 5000,
     httpMaxTimeoutMs: 60_000,
+    httpProxy: "",
+    httpNoProxy: "localhost,127.0.0.1,::1",
   },
   retention: {
     enabled: true,

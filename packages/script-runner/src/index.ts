@@ -1,5 +1,6 @@
 export * from "./gateway.js";
 export * from "./http-fetch.js";
+export * from "./http-proxy.js";
 export * from "./installer.js";
 export * from "./isolation.js";
 export * from "./manifest.js";

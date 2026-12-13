@@ -209,6 +209,10 @@ export async function executeSnippetEval(
       maxLogEntries: Math.min(200, gatewayLimits.maxLogEntries),
       httpPolicy: {
         maxTimeoutMs: gatewayLimits.httpMaxTimeoutMs,
+        ...(gatewayLimits.httpProxy?.trim()
+          ? { defaultProxy: gatewayLimits.httpProxy.trim() }
+          : {}),
+        ...(gatewayLimits.httpNoProxy?.trim() ? { noProxy: gatewayLimits.httpNoProxy.trim() } : {}),
       },
       scriptDir: evalDir,
     });

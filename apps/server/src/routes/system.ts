@@ -1,14 +1,18 @@
+import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { verifyAssets } from "@pilot/device-gateway";
+import { testProxyConnectivity } from "@pilot/script-runner";
 import type { DeepPartialAppConfig } from "@pilot/storage";
 import {
   type ConfigImportStrategy,
   exportConfigBackup,
+  exportConfigBackupZip,
   importConfigBackup,
+  parseConfigBackupZip,
 } from "../config-backup.js";
 import { toConfigView } from "../config-view.js";
 import type { ControlPlaneContext, PilotRuntimeMode } from "../context.js";
-import { readJsonBody, sendJson } from "../http-utils.js";
+import { readJsonBody, sendJson, writeRequestBodyToTempFile } from "../http-utils.js";
 import { checkForUpdates, readCurrentAppVersion } from "../update-checker.js";
 
 const ASSET_VERIFY_CACHE_TTL_MS = 30_000;
@@ -164,13 +168,48 @@ export async function routeSystemRequests(
     return true;
   }
 
+  if (method === "POST" && pathname === "/api/system/test-proxy") {
+    const body = await readJsonBody<{ proxyUrl?: unknown; timeoutMs?: unknown }>(req).catch(
+      () => ({}) as { proxyUrl?: unknown; timeoutMs?: unknown },
+    );
+    const rawUrl =
+      typeof body.proxyUrl === "string"
+        ? body.proxyUrl.trim()
+        : (ctx.configRepo.getConfig().scriptGateway.httpProxy ?? "").trim();
+    if (!rawUrl) {
+      sendJson(res, 200, { ok: false, latencyMs: 0, error: "Proxy URL is empty" });
+      return true;
+    }
+    const timeoutMs =
+      typeof body.timeoutMs === "number" && Number.isFinite(body.timeoutMs)
+        ? body.timeoutMs
+        : 5_000;
+    const result = await testProxyConnectivity(rawUrl, timeoutMs);
+    sendJson(res, 200, result);
+    return true;
+  }
+
   if (method === "GET" && pathname === "/api/system/config-backup") {
     const includeScripts =
       url.searchParams.get("includeScripts") === "1" ||
       url.searchParams.get("includeScripts") === "true";
-    const bundle = await exportConfigBackup(ctx, { includeScripts });
+    const dateStr = new Date().toISOString().slice(0, 10);
+
+    if (includeScripts) {
+      const zipBuf = await exportConfigBackupZip(ctx);
+      res.statusCode = 200;
+      res.setHeader("Content-Type", "application/zip");
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="pilotlight-backup-${dateStr}.zip"`,
+      );
+      res.setHeader("Content-Length", String(zipBuf.byteLength));
+      res.end(zipBuf);
+      return true;
+    }
+
+    const bundle = await exportConfigBackup(ctx);
     if (url.searchParams.get("download") === "1") {
-      const dateStr = new Date().toISOString().slice(0, 10);
       res.setHeader(
         "Content-Disposition",
         `attachment; filename="pilotlight-backup-${dateStr}.json"`,
@@ -181,6 +220,28 @@ export async function routeSystemRequests(
   }
 
   if (method === "POST" && pathname === "/api/system/config-backup/import") {
+    const contentType = String(req.headers["content-type"] ?? "").toLowerCase();
+    if (contentType.includes("zip") || contentType.includes("octet-stream")) {
+      const dryRun =
+        url.searchParams.get("dryRun") === "1" || url.searchParams.get("dryRun") === "true";
+      const strategy: ConfigImportStrategy =
+        url.searchParams.get("strategy") === "skip-existing" ? "skip-existing" : "merge";
+      const { filePath } = await writeRequestBodyToTempFile(req, ".zip", 64 * 1024 * 1024);
+      try {
+        const zipBytes = fs.readFileSync(filePath);
+        const { bundle, scriptZips } = await parseConfigBackupZip(zipBytes);
+        const report = await importConfigBackup(ctx, bundle, {
+          dryRun,
+          strategy,
+          scriptZips,
+        });
+        sendJson(res, 200, { ok: true, report });
+        return true;
+      } finally {
+        fs.rmSync(filePath, { force: true });
+      }
+    }
+
     const body = await readJsonBody<{
       bundle?: unknown;
       dryRun?: boolean;

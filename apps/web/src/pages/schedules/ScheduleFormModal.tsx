@@ -40,6 +40,7 @@ export interface ScheduleFormModalProps {
   deviceMap: ReadonlyMap<string, FleetDeviceItem>;
   availableTargetOptions: ScriptTargetOption[];
   targetOptionMap: ReadonlyMap<string, ScriptTargetOption>;
+  existingTags?: string[];
   onClose: () => void;
   onSaved: () => Promise<void>;
 }
@@ -53,6 +54,7 @@ export function ScheduleFormModal({
   deviceMap,
   availableTargetOptions,
   targetOptionMap,
+  existingTags = [],
   onClose,
   onSaved,
 }: ScheduleFormModalProps) {
@@ -60,11 +62,13 @@ export function ScheduleFormModal({
   const { isHeadlessMode, pushToast } = useAppStore();
 
   const [draft, setDraft] = useState<ScheduleDefinition | null>(initialDraft);
+  const [tagsInput, setTagsInput] = useState("");
   const [savingWindow, setSavingWindow] = useState(false);
 
   useEffect(() => {
     if (!open || !initialDraft) return;
     setDraft(initialDraft);
+    setTagsInput((initialDraft.tags ?? []).join(", "));
   }, [open, initialDraft]);
 
   const deviceRecoveryOptions = useMemo(
@@ -258,10 +262,20 @@ export function ScheduleFormModal({
 
     setSavingWindow(true);
     try {
+      const parsedTags = Array.from(
+        new Set(
+          tagsInput
+            .split(/[,，]/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+            .map((s) => s.slice(0, 32)),
+        ),
+      ).slice(0, 20);
       const win: ScheduleDefinition = {
         ...draft,
         id: draft.id.trim() || `sched-${Date.now().toString(36)}`,
         label: draft.label.trim() || t("schedules.defaultLabel"),
+        tags: parsedTags.length > 0 ? parsedTags : undefined,
         scheduleType,
         targetKind,
         time: cleanTime,
@@ -339,6 +353,42 @@ export function ScheduleFormModal({
                 onChange={(next) => setDraft({ ...draft, enabled: next })}
               />
             </div>
+          </div>
+
+          {/* 分组标签（可选） */}
+          <div className="pl-field">
+            <span className="pl-label">{t("schedules.fieldTags")}</span>
+            <input
+              className="pl-input"
+              value={tagsInput}
+              onChange={(e) => setTagsInput(e.target.value)}
+              placeholder={t("schedules.fieldTagsPlaceholder")}
+            />
+            {existingTags.length > 0 && (
+              <div className="pl-row" style={{ flexWrap: "wrap", gap: 6, marginTop: 4 }}>
+                {existingTags.map((tag) => {
+                  const currentList = tagsInput
+                    .split(/[,，]/)
+                    .map((s) => s.trim())
+                    .filter(Boolean);
+                  const active = currentList.includes(tag);
+                  return (
+                    <FilterChip
+                      key={tag}
+                      active={active}
+                      onClick={() => {
+                        const next = active
+                          ? currentList.filter((item) => item !== tag)
+                          : [...currentList, tag];
+                        setTagsInput(next.join(", "));
+                      }}
+                    >
+                      #{tag}
+                    </FilterChip>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* 运行目标：实体设备 / 无设备 (Headless)；纯无头模式下仅在编辑遗留设备计划时展示切换 */}

@@ -366,6 +366,26 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
     "This will permanently remove '{name}' ({remark}). Scripts will no longer read this credential.",
   "env.toast.loadFailed": "Failed to load environment variables",
   "env.toast.created": "Added variable '{name}'",
+  "env.bulk.btn": "Bulk Import",
+  "env.bulk.title": "Bulk Paste Import Variables",
+  "env.bulk.desc":
+    "Supports export KEY=VALUE or KEY=VALUE per line; # comment lines become the remark for the next variable. Set a default variable name to paste raw values line by line (e.g. multiple cookies).",
+  "env.bulk.defaultName": "Default Variable Name (optional)",
+  "env.bulk.defaultNamePlaceholder": "e.g. MY_COOKIE (for raw value lines)",
+  "env.bulk.defaultTags": "Tags (optional)",
+  "env.bulk.pasteLabel": "Paste content",
+  "env.bulk.pastePlaceholder":
+    '# Account 1\nexport MY_COOKIE="token=xxx; user=u1;"\n# Account 2\nMY_COOKIE=token=yyy; user=u2;',
+  "env.bulk.skipDuplicate": "Skip exact duplicate values already stored",
+  "env.bulk.previewSummaryValid": "Parsed {valid} valid item(s)",
+  "env.bulk.previewSummary": "Parsed {valid} valid item(s), {invalid} invalid line(s)",
+  "env.bulk.invalidLinesHint":
+    "Lines {lines} could not be parsed and will be skipped (use KEY=VALUE or set a default variable name).",
+  "env.bulk.confirmBtn": "Import {count}",
+  "env.bulk.toastEmpty": "No valid variables parsed to import",
+  "env.bulk.toastImported": "Imported {created} variable(s)",
+  "env.bulk.toastImportedWithSkip":
+    "Imported {created} variable(s), skipped {skipped} duplicate(s)",
   "env.toast.updated": "Updated variable '{name}'",
   "env.toast.saveFailed": "Failed to save variable",
   "env.toast.deleted": "Deleted variable",

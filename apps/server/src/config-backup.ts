@@ -1,3 +1,7 @@
+import { randomBytes } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
   type AppConfig,
   type DevicePlatform,
@@ -5,7 +9,7 @@ import {
   type ScheduleDefinition,
   ValidationError,
 } from "@pilot/contracts";
-import { createZipBuffer } from "@pilot/script-runner";
+import { createZipBuffer, safeExtractZip } from "@pilot/script-runner";
 import type {
   DeepPartialAppConfig,
   EnvVarRecord,
@@ -51,7 +55,8 @@ export interface BackupEnvVarItem {
 export interface BackupScriptItem {
   scriptId: string;
   enabled: boolean;
-  zipBase64: string;
+  /** ZIP 归档内的脚本包路径（如 `scripts/acme.demo.zip`）。 */
+  zipFile: string;
   targetBindings?: string[];
   entryEnabled?: Record<string, boolean>;
   savedParams?: Record<string, Record<string, unknown>>;
@@ -121,14 +126,10 @@ function isPlainRecord(val: unknown): val is Record<string, unknown> {
 }
 
 /**
- * 导出完整的工作区配置备份（包含系统参数、设备、定时调度、市场源、通知渠道/规则、环境变量，以及可选的已安装脚本）。
+ * 导出纯配置工作区备份（系统参数、设备、定时调度、市场源、通知渠道/规则、环境变量与 Webhook）。
  * 导出文件含完整密钥与凭据，可直接用于换机无损恢复，请妥善保管。
  */
-export async function exportConfigBackup(
-  ctx: ControlPlaneContext,
-  options: { includeScripts?: boolean } = {},
-): Promise<ConfigBackupBundle> {
-  const includeScripts = Boolean(options.includeScripts);
+export async function exportConfigBackup(ctx: ControlPlaneContext): Promise<ConfigBackupBundle> {
   const devices: BackupDeviceItem[] = ctx.deviceRepo.list().map((d) => ({
     deviceId: d.deviceId,
     platform: d.platform,
@@ -164,51 +165,13 @@ export async function exportConfigBackup(
     enabled: w.enabled,
   }));
 
-  let scripts: BackupScriptItem[] | undefined;
-  if (includeScripts) {
-    scripts = [];
-    for (const s of ctx.scriptRepo.list()) {
-      const activeVer = ctx.scriptVersionRepo.getActive(s.scriptId);
-      let zipEntries: Array<{ name: string; content: string | Buffer }> = [];
-      if (activeVer) {
-        let installDir = activeVer.installDir;
-        try {
-          const onDisk = await ctx.scriptInstaller.getVersion(s.scriptId, activeVer.version);
-          if (onDisk?.installDir) installDir = onDisk.installDir;
-        } catch {
-          // 回退使用 DB 中路径
-        }
-        zipEntries = collectExportFiles(installDir);
-      }
-      if (zipEntries.length === 0) {
-        const entryFile = s.manifest.entry || "index.ts";
-        zipEntries = [
-          { name: "manifest.json", content: JSON.stringify(s.manifest, null, 2) },
-          { name: entryFile, content: s.sourceCode || "" },
-        ];
-      }
-      const zipBuf = createZipBuffer(zipEntries);
-      const targetBindings = ctx.scriptMetaRepo.getTargetBindings(s.scriptId);
-      const entryEnabled = ctx.scriptMetaRepo.getEntryEnabledMap(s.scriptId);
-      const savedParams = ctx.scriptMetaRepo.getSavedParamsMap(s.scriptId);
-      scripts.push({
-        scriptId: s.scriptId,
-        enabled: s.enabled,
-        zipBase64: zipBuf.toString("base64"),
-        ...(targetBindings.length > 0 ? { targetBindings } : {}),
-        ...(Object.keys(entryEnabled).length > 0 ? { entryEnabled } : {}),
-        ...(Object.keys(savedParams).length > 0 ? { savedParams } : {}),
-      });
-    }
-  }
-
   return {
     format: CONFIG_BACKUP_FORMAT,
     schemaVersion: CONFIG_BACKUP_SCHEMA_VERSION,
     exportedAt: new Date().toISOString(),
     appVersion: readCurrentAppVersion(),
     mode: ctx.mode,
-    includesScripts: includeScripts,
+    includesScripts: false,
     data: {
       appConfig: ctx.configRepo.getConfig(),
       devices,
@@ -218,18 +181,154 @@ export async function exportConfigBackup(
       notificationRules,
       envVars,
       webhooks,
-      ...(scripts ? { scripts } : {}),
     },
   };
 }
 
+function buildSafeScriptArchivePath(scriptId: string, used: Set<string>): string {
+  const base = scriptId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120) || "script";
+  let candidate = `scripts/${base}.zip`;
+  let idx = 2;
+  while (used.has(candidate)) {
+    candidate = `scripts/${base}-${idx}.zip`;
+    idx += 1;
+  }
+  used.add(candidate);
+  return candidate;
+}
+
 /**
- * 校验并导入完整配置备份（支持 dryRun 确认统计与 merge / skip-existing 策略）。
+ * 导出标准 ZIP 归档备份（含全部已安装脚本与资产）：
+ * - `backup.json`：纯配置与脚本元数据；
+ * - `scripts/<scriptId>.zip`：各脚本原样二进制 ZIP 包。
+ */
+export async function exportConfigBackupZip(ctx: ControlPlaneContext): Promise<Buffer> {
+  const bundle = await exportConfigBackup(ctx);
+  const zipEntries: Array<{ name: string; content: string | Buffer }> = [];
+  const usedPaths = new Set<string>();
+  const archiveScripts: BackupScriptItem[] = [];
+
+  for (const s of ctx.scriptRepo.list()) {
+    const activeVer = ctx.scriptVersionRepo.getActive(s.scriptId);
+    let scriptFiles: Array<{ name: string; content: string | Buffer }> = [];
+    if (activeVer) {
+      let installDir = activeVer.installDir;
+      try {
+        const onDisk = await ctx.scriptInstaller.getVersion(s.scriptId, activeVer.version);
+        if (onDisk?.installDir) installDir = onDisk.installDir;
+      } catch {
+        // 回退使用 DB 中路径
+      }
+      scriptFiles = collectExportFiles(installDir);
+    }
+    if (scriptFiles.length === 0) {
+      const entryFile = s.manifest.entry || "index.ts";
+      scriptFiles = [
+        { name: "manifest.json", content: JSON.stringify(s.manifest, null, 2) },
+        { name: entryFile, content: s.sourceCode || "" },
+      ];
+    }
+    const zipFile = buildSafeScriptArchivePath(s.scriptId, usedPaths);
+    zipEntries.push({
+      name: zipFile,
+      content: createZipBuffer(scriptFiles),
+    });
+    const targetBindings = ctx.scriptMetaRepo.getTargetBindings(s.scriptId);
+    const entryEnabled = ctx.scriptMetaRepo.getEntryEnabledMap(s.scriptId);
+    const savedParams = ctx.scriptMetaRepo.getSavedParamsMap(s.scriptId);
+    archiveScripts.push({
+      scriptId: s.scriptId,
+      enabled: s.enabled,
+      zipFile,
+      ...(targetBindings.length > 0 ? { targetBindings } : {}),
+      ...(Object.keys(entryEnabled).length > 0 ? { entryEnabled } : {}),
+      ...(Object.keys(savedParams).length > 0 ? { savedParams } : {}),
+    });
+  }
+
+  const manifestBundle: ConfigBackupBundle = {
+    ...bundle,
+    includesScripts: true,
+    data: {
+      ...bundle.data,
+      scripts: archiveScripts,
+    },
+  };
+  zipEntries.unshift({
+    name: "backup.json",
+    content: `${JSON.stringify(manifestBundle, null, 2)}\n`,
+  });
+  return createZipBuffer(zipEntries);
+}
+
+/**
+ * 安全解包 ZIP 备份归档，返回 `backup.json` 对象及内嵌脚本包映射表。
+ */
+export async function parseConfigBackupZip(zipBytes: Uint8Array): Promise<{
+  bundle: unknown;
+  scriptZips: Map<string, Buffer>;
+}> {
+  const tempDir = path.join(
+    os.tmpdir(),
+    `pilotlight-backup-extract-${Date.now()}-${randomBytes(6).toString("hex")}`,
+  );
+  try {
+    await safeExtractZip(zipBytes, tempDir, {
+      maxFiles: 500,
+      maxTotalBytes: 128 * 1024 * 1024,
+    });
+    const backupJsonPath = path.join(tempDir, "backup.json");
+    if (!fs.existsSync(backupJsonPath)) {
+      throw new ValidationError("Backup ZIP archive is missing backup.json");
+    }
+    let bundle: unknown;
+    try {
+      bundle = JSON.parse(fs.readFileSync(backupJsonPath, "utf8"));
+    } catch {
+      throw new ValidationError("backup.json inside ZIP archive is not valid JSON");
+    }
+
+    const scriptZips = new Map<string, Buffer>();
+    if (isPlainRecord(bundle) && isPlainRecord(bundle.data) && Array.isArray(bundle.data.scripts)) {
+      const rootReal = fs.realpathSync(tempDir);
+      for (const item of bundle.data.scripts) {
+        if (!isPlainRecord(item) || typeof item.zipFile !== "string" || !item.zipFile.trim()) {
+          continue;
+        }
+        const rel = item.zipFile.trim().replace(/^\/+/, "");
+        const resolved = path.resolve(rootReal, rel);
+        if (!resolved.startsWith(`${rootReal}${path.sep}`)) {
+          throw new ValidationError(`Invalid script archive path in backup.json: ${item.zipFile}`);
+        }
+        if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
+          scriptZips.set(item.zipFile, fs.readFileSync(resolved));
+        }
+      }
+    }
+    return { bundle, scriptZips };
+  } catch (err) {
+    if (err instanceof ValidationError) {
+      throw err;
+    }
+    throw new ValidationError(
+      `Invalid backup ZIP archive: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * 校验并导入完整配置备份（支持 dryRun 确认统计、merge / skip-existing 策略，同时兼容 ZIP 归档与 JSON 格式）。
  */
 export async function importConfigBackup(
   ctx: ControlPlaneContext,
   rawBundle: unknown,
-  options: { dryRun?: boolean; strategy?: ConfigImportStrategy } = {},
+  options: {
+    dryRun?: boolean;
+    strategy?: ConfigImportStrategy;
+    scriptZips?: ReadonlyMap<string, Buffer>;
+  } = {},
 ): Promise<ConfigBackupImportReport> {
   const dryRun = Boolean(options.dryRun);
   const strategy: ConfigImportStrategy =
@@ -567,17 +666,23 @@ export async function importConfigBackup(
     }
   }
 
-  // 9. scripts (optional)
+  // 9. scripts (present in ZIP archive backups)
   const rawScripts = Array.isArray(data.scripts) ? data.scripts : [];
   for (const item of rawScripts) {
     if (
       !isPlainRecord(item) ||
       typeof item.scriptId !== "string" ||
       !item.scriptId.trim() ||
-      typeof item.zipBase64 !== "string" ||
-      !item.zipBase64.trim()
+      typeof item.zipFile !== "string" ||
+      !item.zipFile.trim()
     ) {
       warnings.push("Skipped invalid script entry");
+      counts.scripts.skipped += 1;
+      continue;
+    }
+    const zipBuf = options.scriptZips?.get(item.zipFile);
+    if (!zipBuf) {
+      warnings.push(`Skipped script '${item.scriptId.trim()}': missing archive '${item.zipFile}'`);
       counts.scripts.skipped += 1;
       continue;
     }
@@ -593,7 +698,6 @@ export async function importConfigBackup(
       counts.scripts.created += 1;
     }
     if (!dryRun) {
-      const zipBuf = Buffer.from(item.zipBase64, "base64");
       const installed = await ctx.scriptInstaller.installZip(zipBuf, { activate: true });
       const entrySource = readEntrySource(installed.installDir, installed.manifest.entry);
       const enabled = typeof item.enabled === "boolean" ? item.enabled : true;

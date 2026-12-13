@@ -4,7 +4,9 @@ import {
   CONFIG_BACKUP_FORMAT,
   CONFIG_BACKUP_SCHEMA_VERSION,
   exportConfigBackup,
+  exportConfigBackupZip,
   importConfigBackup,
+  parseConfigBackupZip,
 } from "../src/config-backup.js";
 import { createControlPlaneContext } from "../src/context.js";
 
@@ -198,7 +200,7 @@ describe("config-backup", () => {
     );
   });
 
-  it("optionally exports and restores installed scripts with params and target bindings", async () => {
+  it("exports and restores installed scripts via standard ZIP archive (backup.json + scripts/*.zip)", async () => {
     const sourceCtx = makeCtx();
     const { createZipBuffer } = await import("@pilot/script-runner");
     const { syncInstalledVersionToRepos } = await import("../src/scripts/script-service.js");
@@ -221,14 +223,22 @@ export default defineHeadlessScript({ async run() { return { status: "done" }; }
     syncInstalledVersionToRepos(sourceCtx, installed, entryCode, false);
     sourceCtx.scriptMetaRepo.setSavedParams(installed.id, { retry: 3 });
 
-    const bundle = await exportConfigBackup(sourceCtx, { includeScripts: true });
-    expect(bundle.includesScripts).toBe(true);
-    expect(bundle.data.scripts).toHaveLength(1);
+    const archiveBuf = await exportConfigBackupZip(sourceCtx);
+    const { bundle, scriptZips } = await parseConfigBackupZip(archiveBuf);
+    const parsedBundle = bundle as {
+      includesScripts?: boolean;
+      data: { scripts?: Array<{ scriptId: string; zipFile: string }> };
+    };
+    expect(parsedBundle.includesScripts).toBe(true);
+    expect(parsedBundle.data.scripts).toHaveLength(1);
+    expect(parsedBundle.data.scripts?.[0]?.zipFile).toBe("scripts/custom.backup_demo.zip");
+    expect(scriptZips.has("scripts/custom.backup_demo.zip")).toBe(true);
 
     const targetCtx = makeCtx();
     const report = await importConfigBackup(targetCtx, bundle, {
       dryRun: false,
       strategy: "merge",
+      scriptZips,
     });
     expect(report.counts.scripts).toEqual({ created: 1, updated: 0, skipped: 0 });
     const restored = targetCtx.scriptRepo.getById("custom.backup_demo");

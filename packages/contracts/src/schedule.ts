@@ -43,6 +43,8 @@ export interface ScheduleDefinition {
   id: string;
   label: string;
   enabled: boolean;
+  /** 可选：业务分组标签（如 ["签到", "监控"]），用于列表筛选与批量管理。 */
+  tags?: string[];
   /** 触发模式：时间窗口（默认）、固定间隔或 Cron 表达式。 */
   scheduleType?: ScheduleType;
   /** 执行目标类型：物理设备或无设备 Headless 执行池。 */

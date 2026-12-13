@@ -225,7 +225,7 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.runtime.backupSectionScripts": "Installed Scripts",
   "settings.runtime.backupIncludeScriptsTitle": "Include installed scripts",
   "settings.runtime.backupIncludeScriptsDesc":
-    "Bundle source code, image templates, and saved parameter overrides for installed scripts.",
+    "When enabled, exports a .zip archive (backup.json + raw scripts/*.zip packages); when disabled, exports config-only .json. Import accepts both .zip and .json.",
   "settings.runtime.backupConfirmImport": "Confirm Import",
   "settings.runtime.backupImportedToast": "Config imported ({count} item(s) applied)",
   "settings.runtime.backupImportFailed": "Failed to import config backup",
@@ -253,6 +253,17 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.runtime.maxCallsTotal": "Max Total Calls / Run",
   "settings.runtime.maxLogEntries": "Max Persisted Logs / Run",
   "settings.runtime.httpMaxTimeoutMs": "Max HTTP Request Timeout (ms)",
+  "settings.runtime.httpProxy": "Global Outbound Proxy (ctx.http)",
+  "settings.runtime.httpProxyPlaceholder": "http://127.0.0.1:7890 or socks5://127.0.0.1:7891",
+  "settings.runtime.httpProxyHint":
+    "Supports http://, https://, socks5://, socks5h:// (with optional auth). Leave empty for direct; scripts can override per request via options.proxy or pass false to bypass.",
+  "settings.runtime.httpProxyTestBtn": "Test Proxy",
+  "settings.runtime.httpProxyTesting": "Testing…",
+  "settings.runtime.httpProxyTestOk": "Proxy reachable ({ms} ms)",
+  "settings.runtime.httpProxyTestFailed": "Proxy connection failed",
+  "settings.runtime.httpNoProxy": "No-Proxy Domains",
+  "settings.runtime.httpNoProxyHint":
+    "Comma-separated hosts or domain suffixes that bypass the global proxy (e.g. localhost,127.0.0.1,.example.com).",
 
   // Security
   "settings.security.adminCard": "Admin Login Security",

@@ -297,6 +297,31 @@ function isProxyFakeIpBlockedByEnv(): boolean {
 }
 
 /**
+ * 走代理时的目标主机同步字面量 SSRF 校验（不触发本地 DNS 解析，避免 Clash Fake-IP 或隔离容器无本地 DNS 导致误拦截）：
+ * - 当 `allowPrivateNetworks` 为 false 时，拦截所有私网/回环/元数据 IP 字面量，以及 localhost / .local / .internal / 单标签主机名；
+ * - 合法公网域名交由代理远端解析。
+ */
+export function assertTargetHostAllowedForProxy(
+  hostname: string,
+  allowPrivateNetworks: boolean,
+): void {
+  if (allowPrivateNetworks) return;
+  const host = hostname.replace(/^\[|\]$/g, "");
+  const literal = net.isIP(host);
+  if (literal !== 0) {
+    if (isBlockedAddress(host)) {
+      throw new BlockedAddressError(`Blocked address for ctx.http.fetch: ${host}`);
+    }
+    return;
+  }
+  if (!isPublicDomainHostname(host)) {
+    throw new BlockedAddressError(
+      `Blocked non-public hostname for proxied ctx.http.fetch: ${host}`,
+    );
+  }
+}
+
+/**
  * 解析主机名并校验所有解析结果。
  * 只要任意一条 A/AAAA 记录落在禁止网段就整体拒绝，避免多记录绕过。
  * 默认严格拦截 198.18.0.0/15（代理 TUN Fake-IP 网段）；

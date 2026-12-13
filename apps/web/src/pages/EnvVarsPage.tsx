@@ -11,6 +11,7 @@ import {
   Plus,
   RotateCcw,
   Trash2,
+  Upload,
 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import {
@@ -27,6 +28,7 @@ import {
 } from "../components/ui/index.js";
 import { api } from "../lib/api/client.js";
 import type { EnvVarItem, EnvVarStatus } from "../lib/api/types.js";
+import { parseBulkEnvText } from "../lib/env-bulk-parse.js";
 import { useI18n } from "../lib/i18n/index.js";
 import { useAppStore } from "../lib/store.js";
 
@@ -71,6 +73,19 @@ export function EnvVarsPage() {
 
   // Delete confirmation
   const [confirmDelete, setConfirmDelete] = useState<EnvVarItem | null>(null);
+
+  // Bulk import modal state
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkText, setBulkText] = useState("");
+  const [bulkDefaultName, setBulkDefaultName] = useState("");
+  const [bulkTags, setBulkTags] = useState("");
+  const [bulkSkipDuplicate, setBulkSkipDuplicate] = useState(true);
+  const [bulkSaving, setBulkSaving] = useState(false);
+
+  const bulkParsed = useMemo(
+    () => parseBulkEnvText(bulkText, bulkDefaultName),
+    [bulkText, bulkDefaultName],
+  );
 
   const load = useCallback(async () => {
     try {
@@ -127,6 +142,61 @@ export function EnvVarsPage() {
     }
     return Array.from(map.entries());
   }, [filteredItems]);
+
+  const openBulkModal = () => {
+    setBulkText("");
+    setBulkDefaultName("");
+    setBulkTags("");
+    setBulkSkipDuplicate(true);
+    setBulkOpen(true);
+  };
+
+  const handleBulkImport = async () => {
+    if (bulkParsed.items.length === 0) {
+      pushToast(t("env.bulk.toastEmpty"), { tone: "warn" });
+      return;
+    }
+    const parsedTags = bulkTags
+      .split(/[,，]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    setBulkSaving(true);
+    try {
+      const payloadItems = bulkParsed.items.map((it) => ({
+        name: it.name,
+        value: it.value,
+        remark: it.remark,
+        tags: parsedTags,
+        enabled: true,
+      }));
+      let totalCreated = 0;
+      let totalSkipped = 0;
+      const CHUNK_SIZE = 200;
+      for (let i = 0; i < payloadItems.length; i += CHUNK_SIZE) {
+        const res = await api.batchCreateEnvVars({
+          items: payloadItems.slice(i, i + CHUNK_SIZE),
+          skipDuplicate: bulkSkipDuplicate,
+        });
+        totalCreated += res.created;
+        totalSkipped += res.skipped;
+      }
+      pushToast(
+        totalSkipped > 0
+          ? t("env.bulk.toastImportedWithSkip", { created: totalCreated, skipped: totalSkipped })
+          : t("env.bulk.toastImported", { created: totalCreated }),
+        { tone: "success" },
+      );
+      setBulkOpen(false);
+      await load();
+    } catch (err) {
+      pushToast(t("env.toast.saveFailed"), {
+        tone: "danger",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setBulkSaving(false);
+    }
+  };
 
   const openCreateModal = (presetName = "") => {
     setEditingItem(null);
@@ -367,9 +437,14 @@ export function EnvVarsPage() {
         title={t("env.page.title")}
         subtitle={t("env.page.subtitle")}
         actions={
-          <Button variant="primary" onClick={() => openCreateModal()}>
-            <Plus size={14} /> {t("env.page.newBtn")}
-          </Button>
+          <div className="pl-row" style={{ gap: 8 }}>
+            <Button onClick={openBulkModal}>
+              <Upload size={14} /> {t("env.bulk.btn")}
+            </Button>
+            <Button variant="primary" onClick={() => openCreateModal()}>
+              <Plus size={14} /> {t("env.page.newBtn")}
+            </Button>
+          </div>
         }
       />
 
@@ -808,6 +883,130 @@ export function EnvVarsPage() {
               onChange={setFormEnabled}
             />
           </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={bulkOpen}
+        title={t("env.bulk.title")}
+        onClose={() => !bulkSaving && setBulkOpen(false)}
+        footer={
+          <div className="pl-row" style={{ gap: 8 }}>
+            <Button onClick={() => setBulkOpen(false)} disabled={bulkSaving}>
+              {t("common.cancel")}
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => void handleBulkImport()}
+              disabled={bulkSaving || bulkParsed.items.length === 0}
+            >
+              {bulkSaving
+                ? t("common.saving")
+                : t("env.bulk.confirmBtn", { count: bulkParsed.items.length })}
+            </Button>
+          </div>
+        }
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <p className="pl-help-text" style={{ margin: 0 }}>
+            {t("env.bulk.desc")}
+          </p>
+
+          <div className="pl-grid pl-grid-2">
+            <label className="pl-field">
+              <span className="pl-label">{t("env.bulk.defaultName")}</span>
+              <input
+                className="pl-input mono"
+                list="env-bulk-name-options"
+                placeholder={t("env.bulk.defaultNamePlaceholder")}
+                value={bulkDefaultName}
+                onChange={(e) => setBulkDefaultName(e.target.value)}
+              />
+              <datalist id="env-bulk-name-options">
+                {existingNames.map((n) => (
+                  <option key={n} value={n} />
+                ))}
+              </datalist>
+            </label>
+            <label className="pl-field">
+              <span className="pl-label">{t("env.bulk.defaultTags")}</span>
+              <input
+                className="pl-input"
+                placeholder={t("env.modal.placeholderTags")}
+                value={bulkTags}
+                onChange={(e) => setBulkTags(e.target.value)}
+              />
+            </label>
+          </div>
+
+          <label className="pl-field">
+            <span className="pl-label">{t("env.bulk.pasteLabel")}</span>
+            <textarea
+              className="pl-textarea mono"
+              rows={7}
+              placeholder={t("env.bulk.pastePlaceholder")}
+              value={bulkText}
+              onChange={(e) => setBulkText(e.target.value)}
+            />
+          </label>
+
+          <div className="pl-between">
+            <span className="pl-label">{t("env.bulk.skipDuplicate")}</span>
+            <ToggleSwitch
+              checked={bulkSkipDuplicate}
+              ariaLabel={t("env.bulk.skipDuplicate")}
+              onChange={setBulkSkipDuplicate}
+            />
+          </div>
+
+          {(bulkParsed.items.length > 0 || bulkParsed.errors.length > 0) && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <div className="pl-between">
+                <span className="pl-label">
+                  {bulkParsed.errors.length > 0
+                    ? t("env.bulk.previewSummary", {
+                        valid: bulkParsed.items.length,
+                        invalid: bulkParsed.errors.length,
+                      })
+                    : t("env.bulk.previewSummaryValid", {
+                        valid: bulkParsed.items.length,
+                      })}
+                </span>
+              </div>
+              {bulkParsed.items.length > 0 && (
+                <div className="pl-table-wrap" style={{ maxHeight: 180, overflowY: "auto" }}>
+                  <table className="pl-table">
+                    <thead>
+                      <tr>
+                        <th>{t("env.modal.fieldName")}</th>
+                        <th>{t("env.col.value")}</th>
+                        <th>{t("env.col.remark")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {bulkParsed.items.slice(0, 50).map((it) => (
+                        <tr key={`${it.lineNumber}-${it.name}`}>
+                          <td className="mono">{it.name}</td>
+                          <td className="mono">{maskSecretValue(it.value)}</td>
+                          <td>{it.remark || "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {bulkParsed.errors.length > 0 && (
+                <div className="pl-help-text" style={{ color: "var(--danger)" }}>
+                  {t("env.bulk.invalidLinesHint", {
+                    lines: bulkParsed.errors
+                      .slice(0, 5)
+                      .map((e) => e.lineNumber)
+                      .join(", "),
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </Modal>
 

@@ -243,6 +243,26 @@ export interface SchedulePreviewItem {
   }>;
 }
 
+export interface ConfigBackupImportResponse {
+  ok: boolean;
+  report: {
+    dryRun: boolean;
+    strategy: "merge" | "skip-existing";
+    appliedAppConfig: boolean;
+    counts: {
+      devices: { created: number; updated: number; skipped: number };
+      schedules: { created: number; updated: number; skipped: number };
+      marketSources: { created: number; updated: number; skipped: number };
+      notificationChannels: { created: number; updated: number; skipped: number };
+      notificationRules: { created: number; updated: number; skipped: number };
+      envVars: { created: number; updated: number; skipped: number };
+      webhooks: { created: number; updated: number; skipped: number };
+      scripts: { created: number; updated: number; skipped: number };
+    };
+    warnings: string[];
+  };
+}
+
 export const api = {
   getHealth: () => request<{ ok: boolean; node: string }>("/healthz"),
   getStatus: () => request<StatusPayload>("/api/status"),
@@ -625,6 +645,11 @@ export const api = {
     request<{ deleted: boolean }>(`/api/schedules/${encodeURIComponent(scheduleId)}`, {
       method: "DELETE",
     }),
+  batchSchedules: (ids: string[], action: "enable" | "disable" | "delete") =>
+    request<{ action: string; updated?: number; deleted?: number }>("/api/schedules/batch", {
+      method: "POST",
+      body: JSON.stringify({ ids, action }),
+    }),
   triggerSchedule: (scheduleId: string, targetId?: string) =>
     request(`/api/schedules/${encodeURIComponent(scheduleId)}/trigger`, {
       method: "POST",
@@ -915,37 +940,77 @@ export const api = {
         body: JSON.stringify(opts ?? {}),
       },
     ),
-  exportConfigBackup: (opts?: { includeScripts?: boolean }) =>
-    request<Record<string, unknown>>(
-      `/api/system/config-backup${opts?.includeScripts ? "?includeScripts=1" : ""}`,
-    ),
+  testHttpProxy: (proxyUrl: string) =>
+    request<{
+      ok: boolean;
+      latencyMs: number;
+      protocol?: string;
+      host?: string;
+      port?: number;
+      error?: string;
+    }>("/api/system/test-proxy", {
+      method: "POST",
+      body: JSON.stringify({ proxyUrl }),
+    }),
+  exportConfigBackup: () => request<Record<string, unknown>>("/api/system/config-backup"),
+  exportConfigBackupZip: async (): Promise<{ blob: Blob; filename: string }> => {
+    const res = await fetch("/api/system/config-backup?includeScripts=1", {
+      credentials: "same-origin",
+    });
+    if (res.status === 401 && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("pilot:unauthorized"));
+    }
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new ApiError(res.status, text || `HTTP ${res.status}`);
+    }
+    const disposition = res.headers.get("content-disposition") ?? "";
+    const match = /filename="?([^"]+)"?/i.exec(disposition);
+    const filename = match?.[1] ?? `pilotlight-backup-${new Date().toISOString().slice(0, 10)}.zip`;
+    return { blob: await res.blob(), filename };
+  },
   importConfigBackup: (input: {
     bundle: unknown;
     dryRun?: boolean;
     strategy?: "merge" | "skip-existing";
   }) =>
-    request<{
-      ok: boolean;
-      report: {
-        dryRun: boolean;
-        strategy: "merge" | "skip-existing";
-        appliedAppConfig: boolean;
-        counts: {
-          devices: { created: number; updated: number; skipped: number };
-          schedules: { created: number; updated: number; skipped: number };
-          marketSources: { created: number; updated: number; skipped: number };
-          notificationChannels: { created: number; updated: number; skipped: number };
-          notificationRules: { created: number; updated: number; skipped: number };
-          envVars: { created: number; updated: number; skipped: number };
-          webhooks: { created: number; updated: number; skipped: number };
-          scripts: { created: number; updated: number; skipped: number };
-        };
-        warnings: string[];
-      };
-    }>("/api/system/config-backup/import", {
+    request<ConfigBackupImportResponse>("/api/system/config-backup/import", {
       method: "POST",
       body: JSON.stringify(input),
     }),
+  importConfigBackupZip: async (
+    file: File | Blob,
+    opts?: { dryRun?: boolean; strategy?: "merge" | "skip-existing" },
+  ): Promise<ConfigBackupImportResponse> => {
+    const qs = new URLSearchParams();
+    if (opts?.dryRun) qs.set("dryRun", "1");
+    if (opts?.strategy) qs.set("strategy", opts.strategy);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    const res = await fetch(`/api/system/config-backup/import${suffix}`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/zip",
+      },
+      body: file,
+    });
+    if (res.status === 401 && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("pilot:unauthorized"));
+    }
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const body = (await res.json()) as { message?: string; error?: string };
+        if (body?.message) msg = body.message;
+        else if (body?.error) msg = body.error;
+      } catch {
+        const text = await res.text().catch(() => "");
+        if (text) msg = text;
+      }
+      throw new ApiError(res.status, msg);
+    }
+    return (await res.json()) as ConfigBackupImportResponse;
+  },
   checkForUpdates: (force = false) =>
     request<UpdateCheckPayload>(`/api/system/update-check${force ? "?force=1" : ""}`),
   getAuthState: () =>
@@ -1165,6 +1230,20 @@ export const api = {
   deleteEnvVar: (id: string) =>
     request<{ deleted: boolean; id: string }>(`/api/env/${encodeURIComponent(id)}`, {
       method: "DELETE",
+    }),
+  batchCreateEnvVars: (input: {
+    items: Array<{
+      name: string;
+      value: string;
+      remark?: string;
+      tags?: string[];
+      enabled?: boolean;
+    }>;
+    skipDuplicate?: boolean;
+  }) =>
+    request<{ created: number; skipped: number; items: EnvVarItem[] }>("/api/env/batch-create", {
+      method: "POST",
+      body: JSON.stringify(input),
     }),
   batchToggleEnvVars: (ids: string[], enabled: boolean) =>
     request<{ updated: number }>("/api/env/batch-toggle", {

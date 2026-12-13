@@ -318,6 +318,7 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
     retries?: number;
     retryDelayMs?: number;
     followRedirects?: boolean;
+    proxy?: string | false;
   }
 
   export interface HttpMultipartPart {
@@ -344,6 +345,7 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
     timeoutMs?: number;
     retries?: number;
     retryDelayMs?: number;
+    proxy?: string | false;
   }
 
   export interface HttpSessionApi {

@@ -12,6 +12,9 @@ export interface ScheduleWindowCardProps {
   targetLabelMap: ReadonlyMap<string, string>;
   isTriggering: boolean;
   isHeadlessMode?: boolean;
+  selected?: boolean;
+  onToggleSelect?: (scheduleId: string) => void;
+  onTagClick?: (tag: string) => void;
   onToggleEnabled: (w: ScheduleDefinition, next: boolean) => void;
   onDuplicate: (w: ScheduleDefinition) => void;
   onEdit: (w: ScheduleDefinition) => void;
@@ -26,6 +29,9 @@ export function ScheduleWindowCard({
   targetLabelMap,
   isTriggering,
   isHeadlessMode = false,
+  selected = false,
+  onToggleSelect,
+  onTagClick,
   onToggleEnabled,
   onDuplicate,
   onEdit,
@@ -88,12 +94,36 @@ export function ScheduleWindowCard({
         padding: 12,
         borderRadius: 10,
         background: "var(--bg-elevated)",
-        border: "1px solid var(--border-subtle)",
+        border: selected ? "1px solid var(--accent-primary)" : "1px solid var(--border-subtle)",
       }}
     >
       <div className="pl-between" style={{ flexWrap: "wrap", gap: 8 }}>
         <div className="pl-row" style={{ flexWrap: "wrap" }}>
+          {onToggleSelect && (
+            <input
+              type="checkbox"
+              checked={selected}
+              aria-label={w.label}
+              onChange={() => onToggleSelect(w.id)}
+              style={{ cursor: "pointer", marginRight: 2 }}
+            />
+          )}
           <strong>{w.label}</strong>
+          {w.tags?.map((tag) => (
+            <button
+              key={tag}
+              type="button"
+              onClick={() => onTagClick?.(tag)}
+              style={{
+                background: "none",
+                border: "none",
+                padding: 0,
+                cursor: onTagClick ? "pointer" : "default",
+              }}
+            >
+              <Badge tone="neutral">#{tag}</Badge>
+            </button>
+          ))}
           {isHeadless && <Badge tone="info">{t("schedules.headlessBadge")}</Badge>}
           {deviceOnlyBlocked && (
             <span title={t("schedules.fullModeOnlyRunTitle")}>

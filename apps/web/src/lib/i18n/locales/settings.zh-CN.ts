@@ -204,7 +204,7 @@ export const settingsZhCN = {
   "settings.runtime.backupSectionScripts": "已安装脚本",
   "settings.runtime.backupIncludeScriptsTitle": "导出时包含已安装脚本",
   "settings.runtime.backupIncludeScriptsDesc":
-    "开启后将打包当前已安装脚本的源码、模板图片及运行参数；关闭则仅导出系统配置与规则。",
+    "开启后导出为 .zip 归档（含 backup.json 与 scripts/*.zip 脚本原包）；关闭则仅导出纯配置 .json。导入支持 .zip 与 .json。",
   "settings.runtime.backupConfirmImport": "确认导入",
   "settings.runtime.backupImportedToast": "配置导入完成（共生效 {count} 项）",
   "settings.runtime.backupImportFailed": "导入配置失败",
@@ -231,6 +231,17 @@ export const settingsZhCN = {
   "settings.runtime.maxCallsTotal": "单次运行总调用上限",
   "settings.runtime.maxLogEntries": "单次运行保留日志条数",
   "settings.runtime.httpMaxTimeoutMs": "单次 HTTP 请求超时上限 (ms)",
+  "settings.runtime.httpProxy": "全局出站代理 (ctx.http)",
+  "settings.runtime.httpProxyPlaceholder": "http://127.0.0.1:7890 或 socks5://127.0.0.1:7891",
+  "settings.runtime.httpProxyHint":
+    "支持 http://、https://、socks5://、socks5h://（含账密）。留空表示直连；脚本可通过 options.proxy 单次覆盖或传 false 跳过。",
+  "settings.runtime.httpProxyTestBtn": "测试连通",
+  "settings.runtime.httpProxyTesting": "测试中…",
+  "settings.runtime.httpProxyTestOk": "代理连通正常（{ms} ms）",
+  "settings.runtime.httpProxyTestFailed": "代理连接失败",
+  "settings.runtime.httpNoProxy": "跳过代理域名 (No Proxy)",
+  "settings.runtime.httpNoProxyHint":
+    "逗号分隔，命中后缀的主机将直连不走全局代理（如 localhost,127.0.0.1,.example.com）。",
 
   // 安全组件
   "settings.security.adminCard": "管理员登录安全",

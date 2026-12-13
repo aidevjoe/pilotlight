@@ -215,6 +215,13 @@ export const devicesEnUS: Record<keyof typeof devicesZhCN, string> = {
   "devices.player.hevcFallbackDecode": "H.265 decode unsupported, falling back to H.264…",
   "devices.player.hevcFallbackConfig": "H.265 decoder config failed, falling back to H.264…",
   "devices.player.mjpegError": "MJPEG live stream connection error",
+  "devices.player.decodeError": "Failed to decode screen frame",
+  "devices.player.connectingTitle": "Connecting to Device Screen",
+  "devices.player.connectingHint": "Waiting for the first frame…",
+  "devices.player.standbyTitle": "Screen Standby",
+  "devices.player.standbyDetail": "Stream is on standby and will resume automatically when active.",
+  "devices.player.disconnectedTitle": "Screen Disconnected",
+  "devices.player.disconnectedHint": "Connection interrupted. Wait for auto-reconnect or retry now.",
 
   // DeviceScreenConsole
   "devices.console.iosCastOff": "iOS Casting Disabled",

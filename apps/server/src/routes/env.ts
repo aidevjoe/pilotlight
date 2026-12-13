@@ -129,6 +129,59 @@ export async function routeEnvRequests(
     return true;
   }
 
+  if (method === "POST" && pathname === "/api/env/batch-create") {
+    const body = await readJsonBody<{
+      items?: Array<{
+        name?: string;
+        value?: string;
+        remark?: string;
+        tags?: string[];
+        enabled?: boolean;
+      }>;
+      skipDuplicate?: boolean;
+    }>(req);
+    if (!Array.isArray(body.items) || body.items.length === 0) {
+      throw new ValidationError("items (non-empty array) is required");
+    }
+    if (body.items.length > 200) {
+      throw new ValidationError("At most 200 env items can be imported at once");
+    }
+    const skipDuplicate = body.skipDuplicate === true;
+    const existingSet = new Set<string>();
+    if (skipDuplicate) {
+      for (const existing of ctx.envRepo.list()) {
+        existingSet.add(`${existing.name}\0${existing.value}`);
+      }
+    }
+    const validated = body.items.map((entry) => ({
+      name: assertValidEnvName(entry.name),
+      value: assertValidEnvValue(entry.value),
+      remark: typeof entry.remark === "string" ? entry.remark : "",
+      tags: parseOptionalTags(entry.tags),
+      enabled: entry.enabled !== false,
+    }));
+    const createdItems = [];
+    let skipped = 0;
+    for (const entry of validated) {
+      const dedupeKey = `${entry.name}\0${entry.value}`;
+      if (skipDuplicate && existingSet.has(dedupeKey)) {
+        skipped += 1;
+        continue;
+      }
+      const created = ctx.envRepo.create(entry);
+      createdItems.push(toMaskedEnvItem(created));
+      if (skipDuplicate) {
+        existingSet.add(dedupeKey);
+      }
+    }
+    sendJson(res, 201, {
+      created: createdItems.length,
+      skipped,
+      items: createdItems,
+    });
+    return true;
+  }
+
   if (method === "POST" && pathname === "/api/env/batch-toggle") {
     const body = await readJsonBody<{ ids?: string[]; enabled?: boolean }>(req);
     if (!Array.isArray(body.ids) || typeof body.enabled !== "boolean") {

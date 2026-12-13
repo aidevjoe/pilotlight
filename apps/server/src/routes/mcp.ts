@@ -369,6 +369,11 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
         id: { type: "string", description: "Schedule ID (e.g. sched-morning)" },
         label: { type: "string", description: "Display label" },
         enabled: { type: "boolean", description: "Whether schedule is enabled (default: true)" },
+        tags: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional grouping tags (e.g. ['checkin', 'monitor'])",
+        },
         scheduleType: {
           type: "string",
           enum: ["window", "interval", "cron"],
@@ -985,10 +990,20 @@ export async function executeMcpTool(
             ? args.scheduleType
             : "window";
         const time = typeof args.time === "string" && args.time.trim() ? args.time.trim() : "09:00";
+        const tags = Array.isArray(args.tags)
+          ? Array.from(
+              new Set(
+                args.tags
+                  .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+                  .map((s) => s.trim().slice(0, 32)),
+              ),
+            ).slice(0, 20)
+          : [];
         const def: ScheduleDefinition = {
           id,
           label,
           enabled: typeof args.enabled === "boolean" ? args.enabled : true,
+          ...(tags.length > 0 ? { tags } : {}),
           scheduleType,
           targetKind,
           targetIds,

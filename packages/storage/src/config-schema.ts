@@ -197,11 +197,42 @@ const CONSOLE_RULES = {
   ignoredUpdateVersion: (v: unknown, p: string) => assertString(v, p, 64),
 } as const;
 
+function assertOptionalProxyUrl(value: unknown, path: string): void {
+  assertString(value, path, 512);
+  const trimmed = (value as string).trim();
+  if (!trimmed) return;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    fail(path, "must be a valid proxy URL (e.g. http://127.0.0.1:7890 or socks5://127.0.0.1:7891)");
+  }
+  if (
+    parsed.protocol !== "http:" &&
+    parsed.protocol !== "https:" &&
+    parsed.protocol !== "socks5:" &&
+    parsed.protocol !== "socks5h:"
+  ) {
+    fail(path, "protocol must be http:, https:, socks5:, or socks5h:");
+  }
+  if (!parsed.hostname) {
+    fail(path, "must include a hostname");
+  }
+  if (parsed.port) {
+    const port = Number(parsed.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      fail(path, "port must be between 1 and 65535");
+    }
+  }
+}
+
 const SCRIPT_GATEWAY_RULES = {
   maxCallsPerSecond: (v: unknown, p: string) => assertInt(v, p, 1, 100_000),
   maxCallsTotal: (v: unknown, p: string) => assertInt(v, p, 1, 100_000_000),
   maxLogEntries: (v: unknown, p: string) => assertInt(v, p, 1, 1_000_000),
   httpMaxTimeoutMs: (v: unknown, p: string) => assertInt(v, p, 1_000, 300_000),
+  httpProxy: (v: unknown, p: string) => assertOptionalProxyUrl(v, p),
+  httpNoProxy: (v: unknown, p: string) => assertString(v, p, 1024),
 } as const;
 
 const RETENTION_RULES = {

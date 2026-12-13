@@ -230,4 +230,58 @@ describe("@pilot/server unified scheduling (headless + interval + cron)", () => 
     expect(item.intervalWindow).toEqual({ start: "09:00", end: "18:00" });
     expect(item.daysOfWeek).toEqual([1, 2, 3, 4, 5]);
   });
+
+  it("saves schedule tags and executes batch disable/enable/delete", async () => {
+    const { baseUrl } = await bootServerWithHeadlessScript();
+
+    for (const id of ["sched-tag-1", "sched-tag-2"]) {
+      const saveRes = await fetch(`${baseUrl}/api/schedules`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id,
+          label: `Job ${id}`,
+          enabled: true,
+          tags: ["monitor", "daily", "monitor"],
+          scheduleType: "interval",
+          targetKind: "headless",
+          intervalMinutes: 60,
+          steps: ["script:acme.headless-cron"],
+          targetIds: [],
+          taskKinds: [],
+        }),
+      });
+      expect(saveRes.status).toBe(200);
+      const { item } = (await saveRes.json()) as { item: { tags?: string[] } };
+      expect(item.tags).toEqual(["monitor", "daily"]);
+    }
+
+    const disableRes = await fetch(`${baseUrl}/api/schedules/batch`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: ["sched-tag-1", "sched-tag-2"], action: "disable" }),
+    });
+    expect(disableRes.status).toBe(200);
+    expect(await disableRes.json()).toEqual({ action: "disable", updated: 2 });
+
+    const enableRes = await fetch(`${baseUrl}/api/schedules/batch`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: ["sched-tag-1"], action: "enable" }),
+    });
+    expect(enableRes.status).toBe(200);
+    expect(await enableRes.json()).toEqual({ action: "enable", updated: 1 });
+
+    const delRes = await fetch(`${baseUrl}/api/schedules/batch`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: ["sched-tag-1", "sched-tag-2"], action: "delete" }),
+    });
+    expect(delRes.status).toBe(200);
+    expect(await delRes.json()).toEqual({ action: "delete", deleted: 2 });
+
+    const listRes = await fetch(`${baseUrl}/api/schedules`);
+    const listBody = (await listRes.json()) as { items: Array<{ id: string }> };
+    expect(listBody.items).toHaveLength(0);
+  });
 });

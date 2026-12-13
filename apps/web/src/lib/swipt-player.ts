@@ -40,6 +40,7 @@ export function startSwiptViewer(
   if (streamMode === "realtime") {
     const q = new URLSearchParams({ intervalMs: String(Math.max(120, intervalMs)) });
     img.onload = () => {
+      if (disposed) return;
       options.onFrame?.(img.naturalWidth || 390, img.naturalHeight || 844);
     };
     img.onerror = () => {
@@ -51,7 +52,9 @@ export function startSwiptViewer(
     return {
       stop() {
         disposed = true;
-        img.src = "";
+        img.onload = null;
+        img.onerror = null;
+        img.removeAttribute("src");
       },
       async tap(x: number, y: number) {
         await send({ kind: "tap", x: Math.round(x), y: Math.round(y) });
@@ -89,11 +92,21 @@ export function startSwiptViewer(
       if (disposed) return;
       const nextUrl = URL.createObjectURL(blob);
       img.onload = () => {
+        if (disposed) {
+          URL.revokeObjectURL(nextUrl);
+          return;
+        }
         options.onFrame?.(img.naturalWidth || 390, img.naturalHeight || 844);
         if (objectUrl) {
           URL.revokeObjectURL(objectUrl);
         }
         objectUrl = nextUrl;
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(nextUrl);
+        if (!disposed) {
+          options.onError?.(translate("devices.player.decodeError"));
+        }
       };
       img.src = nextUrl;
     } catch (err) {
@@ -113,6 +126,9 @@ export function startSwiptViewer(
     stop() {
       disposed = true;
       if (timer !== undefined) window.clearTimeout(timer);
+      img.onload = null;
+      img.onerror = null;
+      img.removeAttribute("src");
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     },
     async tap(x: number, y: number) {

@@ -197,6 +197,8 @@ describe("@pilot/server control plane", () => {
       maxCallsTotal: 5000,
       maxLogEntries: 5000,
       httpMaxTimeoutMs: 60_000,
+      httpProxy: "",
+      httpNoProxy: "localhost,127.0.0.1,::1",
     });
 
     const putCfg = await fetch(`${baseUrl}/api/config`, {
@@ -227,6 +229,8 @@ describe("@pilot/server control plane", () => {
       maxCallsTotal: 77,
       maxLogEntries: 9,
       httpMaxTimeoutMs: 45_000,
+      httpProxy: "",
+      httpNoProxy: "localhost,127.0.0.1,::1",
     });
 
     // Status & Patrols
@@ -1274,6 +1278,8 @@ describe("@pilot/server error mapping & input hardening", () => {
       maxCallsTotal: 5000,
       maxLogEntries: 5000,
       httpMaxTimeoutMs: 60_000,
+      httpProxy: "",
+      httpNoProxy: "localhost,127.0.0.1,::1",
     });
     expect(cfg.ocr.jpegQuality).toBe(80);
     expect(cfg.scrcpy.maxSize).toBe(960);

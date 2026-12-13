@@ -914,9 +914,9 @@ await ctx.notify.send({
       },
       {
         name: "options",
-        type: "{ method?, headers?, body?, timeoutMs?, responseType?, retries?, retryDelayMs?, followRedirects? }",
+        type: "{ method?, headers?, body?, timeoutMs?, responseType?, retries?, retryDelayMs?, followRedirects?, proxy? }",
         required: "Optional",
-        desc: "Request options including binary body/response, automatic retries, and redirect control. timeoutMs is the per-request timeout (default 30000ms), accepted range 100ms–httpMaxTimeoutMs (default ceiling 60000ms, configurable up to 300000ms); values outside the range are clamped with a warn log.",
+        desc: "Request options including binary body/response, automatic retries, redirect control, and per-request proxy override (http://, https://, socks5://, socks5h://, or false to bypass the global proxy). timeoutMs is the per-request timeout (default 30000ms), accepted range 100ms–httpMaxTimeoutMs (default ceiling 60000ms, configurable up to 300000ms); values outside the range are clamped with a warn log.",
       },
     ],
     returns: [

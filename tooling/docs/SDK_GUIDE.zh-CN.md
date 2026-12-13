@@ -110,7 +110,7 @@ return {
 L2 沙箱内禁用全局 `fetch`。请在 `manifest.json` 的 `permissions` 中声明 `"http.outbound"` 并调用经宿主机审计的网关接口：
 
 ```ts
-// CookieJar 会话 + 自动重试 + JSON 辅助方法
+// CookieJar 会话 + 自动重试 + JSON 辅助方法（可选传入 proxy 覆盖全局代理）
 const session = ctx.http.createSession({ baseUrl: "https://api.example.com" });
 const data = await session.postJson<{ ok: boolean }>(
   "/status",

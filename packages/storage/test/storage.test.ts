@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { ValidationError } from "@pilot/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   AuthTokenRepository,
@@ -480,9 +481,27 @@ describe("@pilot/storage config validation", () => {
       maxCallsTotal: 5000,
       maxLogEntries: 5000,
       httpMaxTimeoutMs: 60_000,
+      httpProxy: "",
+      httpNoProxy: "localhost,127.0.0.1,::1",
     });
     expect(cfg.ocr.jpegQuality).toBe(80);
     expect(cfg.scrcpy.maxSize).toBe(960);
+
+    // 校验 httpProxy 非法格式会被拒绝，合法格式可正常保存
+    expect(() => repo.saveConfig({ scriptGateway: { httpProxy: "127.0.0.1:7890" } })).toThrow(
+      ValidationError,
+    );
+    expect(() =>
+      repo.saveConfig({ scriptGateway: { httpProxy: "ftp://proxy.example.com:21" } }),
+    ).toThrow(ValidationError);
+    const savedWithProxy = repo.saveConfig({
+      scriptGateway: {
+        httpProxy: "socks5://127.0.0.1:7891",
+        httpNoProxy: "localhost,.internal.local",
+      },
+    });
+    expect(savedWithProxy.scriptGateway.httpProxy).toBe("socks5://127.0.0.1:7891");
+    expect(savedWithProxy.scriptGateway.httpNoProxy).toBe("localhost,.internal.local");
 
     db.close();
   });

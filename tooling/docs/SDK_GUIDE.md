@@ -110,7 +110,7 @@ If `manifest.json` defines a boolean `params.dryRun` field and the caller did no
 Global `fetch` is disabled inside the L2 sandbox. Declare `"http.outbound"` in `manifest.json` `permissions` and call the audited host gateway:
 
 ```ts
-// CookieJar session + retries + JSON helpers
+// CookieJar session + retries + JSON helpers (optional per-session/per-request proxy)
 const session = ctx.http.createSession({ baseUrl: "https://api.example.com" });
 const data = await session.postJson<{ ok: boolean }>(
   "/status",

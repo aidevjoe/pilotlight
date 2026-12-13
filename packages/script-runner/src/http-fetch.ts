@@ -1,9 +1,21 @@
 import http from "node:http";
 import https from "node:https";
+import type net from "node:net";
 import type { Readable } from "node:stream";
 import zlib from "node:zlib";
 import type { HttpRequestOptions, HttpResponse } from "@pilot/script-sdk";
 import {
+  buildProxyAuthHeader,
+  connectViaHttpProxyTunnel,
+  connectViaSocks5,
+  type ParsedProxyUrl,
+  ProxyConfigError,
+  parseProxyUrl,
+  shouldBypassProxy,
+  upgradeToTls,
+} from "./http-proxy.js";
+import {
+  assertTargetHostAllowedForProxy,
   BlockedAddressError,
   createPinnedLookup,
   type ResolvedHost,
@@ -20,6 +32,10 @@ export interface GuardedFetchPolicy {
   maxRedirects?: number;
   /** 单次 HTTP 请求超时上限（毫秒，默认 60_000，平台硬上限 300_000）。 */
   maxTimeoutMs?: number;
+  /** 全局默认出站代理 URL（支持 http://、https://、socks5://、socks5h://），管理员配置允许指向本机/内网代理。 */
+  defaultProxy?: string;
+  /** 跳过全局代理的域名/主机后缀列表（逗号分隔，如 localhost,127.0.0.1,.internal.local）。 */
+  noProxy?: string;
 }
 
 export const DEFAULT_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
@@ -204,80 +220,207 @@ interface RawResult {
   truncated: boolean;
 }
 
-function requestOnce(
+interface ResolvedProxyTarget {
+  proxy: ParsedProxyUrl;
+  resolved: ResolvedHost;
+}
+
+async function resolveEffectiveProxy(
+  targetUrl: URL,
+  proxyOption: string | false | undefined,
+  policy: GuardedFetchPolicy,
+): Promise<ResolvedProxyTarget | undefined> {
+  if (proxyOption === false) {
+    return undefined;
+  }
+  const allowPrivateNetworks = policy.allowPrivateNetworks === true;
+  if (typeof proxyOption === "string" && proxyOption.trim()) {
+    const proxy = parseProxyUrl(proxyOption);
+    // 脚本显式传入的代理地址同样遵循 SSRF 校验，防止未授权脚本借 proxy 探测宿主机内网端口
+    const resolved = await resolveAndAssertAllowedHost(proxy.hostname, allowPrivateNetworks);
+    return { proxy, resolved };
+  }
+  const globalProxy = policy.defaultProxy?.trim();
+  if (!globalProxy || shouldBypassProxy(targetUrl.hostname, policy.noProxy)) {
+    return undefined;
+  }
+  const proxy = parseProxyUrl(globalProxy);
+  // 管理员在系统设置中配置的全局代理允许指向本机/局域网代理（如 127.0.0.1:7890）
+  const resolved = await resolveAndAssertAllowedHost(proxy.hostname, true);
+  return { proxy, resolved };
+}
+
+function attachResponseHandlers(
+  req: http.ClientRequest,
+  res: http.IncomingMessage,
+  maxBytes: number,
+  resolve: (value: RawResult) => void,
+  reject: (err: unknown) => void,
+): void {
+  const status = res.statusCode ?? 0;
+  const responseHeaders = normalizeHeaders(res.headers);
+  const rawSetCookie = res.headers["set-cookie"];
+  const setCookies = Array.isArray(rawSetCookie)
+    ? [...rawSetCookie]
+    : typeof rawSetCookie === "string"
+      ? [rawSetCookie]
+      : [];
+  const encoding = (responseHeaders["content-encoding"] ?? "").trim().toLowerCase();
+  const declaredLen = Number(responseHeaders["content-length"]);
+  if (!encoding && Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+    res.destroy();
+    req.destroy();
+    resolve({
+      status,
+      headers: responseHeaders,
+      setCookies,
+      body: Buffer.alloc(0),
+      truncated: true,
+    });
+    return;
+  }
+  const decoder = createDecoder(encoding);
+  const source: Readable = decoder ? res.pipe(decoder) : res;
+  if (decoder) {
+    res.on("error", (err) => {
+      decoder.destroy(err);
+    });
+  }
+
+  readWithCap(source, maxBytes)
+    .then(({ body: buf, truncated }) => {
+      if (truncated) {
+        decoder?.destroy();
+        res.destroy();
+        req.destroy();
+      }
+      resolve({ status, headers: responseHeaders, setCookies, body: buf, truncated });
+    })
+    .catch((err) => {
+      decoder?.destroy();
+      res.destroy();
+      reject(err);
+    });
+}
+
+async function requestOnce(
   url: URL,
   method: string,
   headers: Record<string, string> | undefined,
   body: string | Buffer | Uint8Array | undefined,
   signal: AbortSignal,
-  resolved: ResolvedHost,
+  resolved: ResolvedHost | undefined,
   maxBytes: number,
+  proxyTarget?: ResolvedProxyTarget,
 ): Promise<RawResult> {
-  return new Promise((resolve, reject) => {
+  const targetHostname = url.hostname.replace(/^\[|\]$/g, "");
+  const targetPort = Number(url.port || (url.protocol === "https:" ? 443 : 80));
+
+  // 无代理：直连目标并固定已校验 IP
+  if (!proxyTarget) {
+    if (!resolved) {
+      throw new Error(`Missing resolved host for direct request: ${targetHostname}`);
+    }
+    return await new Promise((resolve, reject) => {
+      const mod = url.protocol === "https:" ? https : http;
+      const req = mod.request(
+        {
+          protocol: url.protocol,
+          hostname: targetHostname,
+          port: targetPort,
+          path: `${url.pathname}${url.search}`,
+          method,
+          headers,
+          lookup: createPinnedLookup(resolved),
+          signal,
+        },
+        (res) => attachResponseHandlers(req, res, maxBytes, resolve, reject),
+      );
+      req.on("error", reject);
+      if (body !== undefined) {
+        req.write(body);
+      }
+      req.end();
+    });
+  }
+
+  const { proxy, resolved: proxyResolved } = proxyTarget;
+
+  // HTTP/HTTPS 代理 + HTTP 明文目标：走标准正向代理请求（完整 URL 作为 request-target）
+  if ((proxy.protocol === "http:" || proxy.protocol === "https:") && url.protocol === "http:") {
+    return await new Promise((resolve, reject) => {
+      const proxyHeaders: Record<string, string> = {
+        Host: url.host,
+        ...(headers ?? {}),
+      };
+      const proxyAuth = buildProxyAuthHeader(proxy);
+      if (
+        proxyAuth &&
+        !Object.keys(proxyHeaders).some((k) => k.toLowerCase() === "proxy-authorization")
+      ) {
+        proxyHeaders["Proxy-Authorization"] = proxyAuth;
+      }
+      const mod = proxy.protocol === "https:" ? https : http;
+      const req = mod.request(
+        {
+          protocol: proxy.protocol,
+          hostname: proxy.hostname,
+          port: proxy.port,
+          path: url.href,
+          method,
+          headers: proxyHeaders,
+          lookup: createPinnedLookup(proxyResolved),
+          signal,
+        },
+        (res) => attachResponseHandlers(req, res, maxBytes, resolve, reject),
+      );
+      req.on("error", reject);
+      if (body !== undefined) {
+        req.write(body);
+      }
+      req.end();
+    });
+  }
+
+  // 隧道模式：HTTP/HTTPS CONNECT 代理到 HTTPS 目标，或 SOCKS5/SOCKS5h 代理到 HTTP/HTTPS 目标
+  let tunnelSocket: net.Socket;
+  if (proxy.protocol === "socks5:" || proxy.protocol === "socks5h:") {
+    tunnelSocket = await connectViaSocks5(proxy, proxyResolved, targetHostname, targetPort, signal);
+  } else {
+    tunnelSocket = await connectViaHttpProxyTunnel(
+      proxy,
+      proxyResolved,
+      targetHostname,
+      targetPort,
+      signal,
+    );
+  }
+
+  let transportSocket: net.Socket = tunnelSocket;
+  if (url.protocol === "https:") {
+    transportSocket = await upgradeToTls(tunnelSocket, targetHostname, signal);
+  }
+
+  return await new Promise((resolve, reject) => {
     const mod = url.protocol === "https:" ? https : http;
     const req = mod.request(
       {
         protocol: url.protocol,
-        hostname: url.hostname.replace(/^\[|\]$/g, ""),
-        port: url.port || (url.protocol === "https:" ? 443 : 80),
+        hostname: targetHostname,
+        port: targetPort,
         path: `${url.pathname}${url.search}`,
         method,
         headers,
-        lookup: createPinnedLookup(resolved),
+        agent: false,
+        createConnection: () => transportSocket,
         signal,
       },
-      (res) => {
-        const status = res.statusCode ?? 0;
-        const responseHeaders = normalizeHeaders(res.headers);
-        const rawSetCookie = res.headers["set-cookie"];
-        const setCookies = Array.isArray(rawSetCookie)
-          ? [...rawSetCookie]
-          : typeof rawSetCookie === "string"
-            ? [rawSetCookie]
-            : [];
-        const encoding = (responseHeaders["content-encoding"] ?? "").trim().toLowerCase();
-        const declaredLen = Number(responseHeaders["content-length"]);
-        if (!encoding && Number.isFinite(declaredLen) && declaredLen > maxBytes) {
-          res.destroy();
-          req.destroy();
-          resolve({
-            status,
-            headers: responseHeaders,
-            setCookies,
-            body: Buffer.alloc(0),
-            truncated: true,
-          });
-          return;
-        }
-        const decoder = createDecoder(encoding);
-        const source: Readable = decoder ? res.pipe(decoder) : res;
-        if (decoder) {
-          res.on("error", (err) => {
-            decoder.destroy(err);
-          });
-        }
-
-        readWithCap(source, maxBytes)
-          .then(({ body: buf, truncated }) => {
-            if (truncated) {
-              decoder?.destroy();
-              res.destroy();
-              req.destroy();
-            }
-            resolve({ status, headers: responseHeaders, setCookies, body: buf, truncated });
-          })
-          .catch((err) => {
-            decoder?.destroy();
-            res.destroy();
-            reject(err);
-          });
-      },
+      (res) => attachResponseHandlers(req, res, maxBytes, resolve, reject),
     );
-
     req.on("error", (err) => {
+      transportSocket.destroy();
       reject(err);
     });
-
     if (body !== undefined) {
       req.write(body);
     }
@@ -290,7 +433,11 @@ function isRetryableStatus(status: number): boolean {
 }
 
 function isRetryableError(err: unknown): boolean {
-  if (err instanceof BlockedAddressError || err instanceof ResponseTooLargeError) {
+  if (
+    err instanceof BlockedAddressError ||
+    err instanceof ResponseTooLargeError ||
+    err instanceof ProxyConfigError
+  ) {
     return false;
   }
   if (err && typeof err === "object" && "name" in err && err.name === "AbortError") {
@@ -351,8 +498,23 @@ async function performGuardedFetchOnce(
       throw new Error(`Unsupported protocol '${current.protocol}' in ctx.http.fetch`);
     }
 
-    const resolved = await resolveAndAssertAllowedHost(current.hostname, allowPrivateNetworks);
-    const result = await requestOnce(current, method, headers, body, signal, resolved, maxBytes);
+    const proxyTarget = await resolveEffectiveProxy(current, options.proxy, policy);
+    let resolved: ResolvedHost | undefined;
+    if (proxyTarget) {
+      assertTargetHostAllowedForProxy(current.hostname, allowPrivateNetworks);
+    } else {
+      resolved = await resolveAndAssertAllowedHost(current.hostname, allowPrivateNetworks);
+    }
+    const result = await requestOnce(
+      current,
+      method,
+      headers,
+      body,
+      signal,
+      resolved,
+      maxBytes,
+      proxyTarget,
+    );
     if (result.setCookies.length > 0) {
       collectedCookies.push(...result.setCookies);
       setCookiesByHop.push({ url: current.href, cookies: result.setCookies });
@@ -505,8 +667,23 @@ export async function performGuardedBinaryFetch(
       throw new Error(`Unsupported protocol '${current.protocol}'`);
     }
 
-    const resolved = await resolveAndAssertAllowedHost(current.hostname, allowPrivateNetworks);
-    const result = await requestOnce(current, method, headers, body, signal, resolved, maxBytes);
+    const proxyTarget = await resolveEffectiveProxy(current, options.proxy, policy);
+    let resolved: ResolvedHost | undefined;
+    if (proxyTarget) {
+      assertTargetHostAllowedForProxy(current.hostname, allowPrivateNetworks);
+    } else {
+      resolved = await resolveAndAssertAllowedHost(current.hostname, allowPrivateNetworks);
+    }
+    const result = await requestOnce(
+      current,
+      method,
+      headers,
+      body,
+      signal,
+      resolved,
+      maxBytes,
+      proxyTarget,
+    );
     if (result.truncated) {
       throw new ResponseTooLargeError(
         `Response body from ${current.origin}${current.pathname} exceeds max size (${maxBytes} bytes)`,

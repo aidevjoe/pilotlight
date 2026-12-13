@@ -313,6 +313,7 @@ export interface HttpRequestOptions {
   retries?: number;
   retryDelayMs?: number;
   followRedirects?: boolean;
+  proxy?: string | false;
 }
 
 export interface HttpMultipartPart {
@@ -339,6 +340,7 @@ export interface HttpSessionOptions {
   timeoutMs?: number;
   retries?: number;
   retryDelayMs?: number;
+  proxy?: string | false;
 }
 
 export interface HttpSessionApi {

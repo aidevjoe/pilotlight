@@ -345,6 +345,7 @@ export function createHttpApi(rpc: WorkerRpcClient): HttpApi {
           timeoutMs: sessionOpts?.timeoutMs,
           retries: sessionOpts?.retries,
           retryDelayMs: sessionOpts?.retryDelayMs,
+          proxy: sessionOpts?.proxy,
           ...options,
           method: currentMethod,
           body: currentBody,

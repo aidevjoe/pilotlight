@@ -407,6 +407,8 @@ export interface HttpRequestOptions {
   retryDelayMs?: number;
   /** 是否自动跟随 301/302/303/307/308 重定向，默认 `true`。 */
   followRedirects?: boolean;
+  /** 单次请求代理覆盖：传入 `http://`、`https://`、`socks5://`、`socks5h://` URL 使用指定代理；传 `false` 强制直连跳过全局代理；不传则继承会话或全局代理配置。 */
+  proxy?: string | false;
 }
 
 export interface HttpMultipartPart {
@@ -442,6 +444,8 @@ export interface HttpSessionOptions {
   retries?: number;
   /** 会话级默认重试退避间隔（毫秒）。 */
   retryDelayMs?: number;
+  /** 会话级默认代理覆盖（`http://`、`https://`、`socks5://`、`socks5h://` 或 `false` 强制直连）。 */
+  proxy?: string | false;
 }
 
 export interface HttpSessionApi {

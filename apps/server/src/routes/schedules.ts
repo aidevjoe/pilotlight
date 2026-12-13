@@ -393,10 +393,26 @@ export async function routeScheduleRequests(
           ? Math.floor(normalizedJitter.staggerSeconds)
           : 0,
     };
+    const rawTags = (raw as { tags?: unknown }).tags;
+    let tags: string[] | undefined;
+    if (Array.isArray(rawTags)) {
+      const deduped = Array.from(
+        new Set(
+          rawTags
+            .map((item) => (typeof item === "string" ? item.trim() : ""))
+            .filter(Boolean)
+            .map((item) => item.slice(0, 32)),
+        ),
+      ).slice(0, 20);
+      if (deduped.length > 0) {
+        tags = deduped;
+      }
+    }
     const saved = ctx.scheduleRepo.upsertSchedule({
       id,
       label: assertOptionalStringField(raw.label, "label", 128) || id,
       enabled: assertOptionalBooleanField(raw.enabled, "enabled") ?? true,
+      ...(tags ? { tags } : {}),
       scheduleType,
       targetKind,
       targetIds,
@@ -443,6 +459,52 @@ export async function routeScheduleRequests(
       );
     }
     sendJson(res, 200, { item: saved });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/schedules/batch") {
+    const body = await readJsonBody<{
+      ids?: unknown;
+      action?: unknown;
+    }>(req);
+    if (!Array.isArray(body.ids) || body.ids.length === 0) {
+      throw new ValidationError("ids (non-empty string[]) is required");
+    }
+    if (body.ids.length > 200) {
+      throw new ValidationError("At most 200 schedules can be updated in one batch");
+    }
+    const action = body.action;
+    if (action !== "enable" && action !== "disable" && action !== "delete") {
+      throw new ValidationError("action must be 'enable', 'disable', or 'delete'");
+    }
+    const uniqueIds = Array.from(
+      new Set(body.ids.map((id) => String(id ?? "").trim()).filter(Boolean)),
+    );
+    if (action === "delete") {
+      let deleted = 0;
+      for (const scheduleId of uniqueIds) {
+        if (ctx.scheduleRepo.deleteSchedule(scheduleId)) {
+          deleted += 1;
+          cleanupScheduleReferences(ctx, scheduleId);
+        }
+      }
+      sendJson(res, 200, { action, deleted });
+      return true;
+    }
+    const nextEnabled = action === "enable";
+    let updated = 0;
+    for (const scheduleId of uniqueIds) {
+      const existing = ctx.scheduleRepo.getSchedule(scheduleId);
+      if (!existing || existing.enabled === nextEnabled) continue;
+      const saved = ctx.scheduleRepo.upsertSchedule({ ...existing, enabled: nextEnabled });
+      ctx.scheduleRepo.resetNextFireForSchedule(
+        saved.id,
+        saved.targetKind === "headless" ? [DEFAULT_HEADLESS_POOL_ID] : saved.targetIds,
+        saved.targetKind === "headless" ? undefined : [DEFAULT_HEADLESS_POOL_ID],
+      );
+      updated += 1;
+    }
+    sendJson(res, 200, { action, updated });
     return true;
   }
 

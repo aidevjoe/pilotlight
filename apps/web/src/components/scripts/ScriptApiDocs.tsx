@@ -882,9 +882,9 @@ await ctx.notify.send({
       },
       {
         name: "options",
-        type: "{ method?, headers?, body?, timeoutMs?, responseType?, retries?, retryDelayMs?, followRedirects? }",
+        type: "{ method?, headers?, body?, timeoutMs?, responseType?, retries?, retryDelayMs?, followRedirects?, proxy? }",
         required: "可选",
-        desc: "支持二进制请求/响应（Uint8Array / responseType: 'bytes'）、自动重试与重定向控制。timeoutMs 为单次请求超时（默认 30000ms），有效区间 100~httpMaxTimeoutMs（平台默认上限 60000ms，最高可配至 300000ms）；超出区间会被自动钳制并输出 warn 日志。",
+        desc: "支持二进制请求/响应（Uint8Array / responseType: 'bytes'）、自动重试、重定向控制与代理覆盖（proxy 支持 http://、https://、socks5://、socks5h:// 或 false 跳过全局代理）。timeoutMs 为单次请求超时（默认 30000ms），有效区间 100~httpMaxTimeoutMs（平台默认上限 60000ms，最高可配至 300000ms）；超出区间会被自动钳制并输出 warn 日志。",
       },
     ],
     returns: [

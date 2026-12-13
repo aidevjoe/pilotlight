@@ -33,6 +33,7 @@ class ScrcpyWorkerEngine {
   private needKeyFrame = true;
   private timestampUs = 0;
   private framesInSec = 0;
+  private hasRenderedFrame = false;
   private lastFrameAt = 0;
   private lastQueueResetAt = 0;
   private fpsTimer?: ReturnType<typeof setInterval>;
@@ -251,6 +252,10 @@ class ScrcpyWorkerEngine {
           });
         }
         this.ctx?.drawImage(latest, 0, 0);
+        if (!this.hasRenderedFrame) {
+          this.hasRenderedFrame = true;
+          self.postMessage({ type: "frame" });
+        }
       } finally {
         latest.close();
       }

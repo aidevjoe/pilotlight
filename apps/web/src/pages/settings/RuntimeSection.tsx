@@ -20,11 +20,14 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
   const { pushToast, isHeadlessMode, refreshDevices, refreshStatus } = useAppStore();
   const { t } = useI18n();
   const [pruningHistory, setPruningHistory] = useState(false);
+  const [testingProxy, setTestingProxy] = useState(false);
   const [exportingBackup, setExportingBackup] = useState(false);
   const [includeScriptsInBackup, setIncludeScriptsInBackup] = useState(true);
   const [importingBackup, setImportingBackup] = useState(false);
   const [importStrategy, setImportStrategy] = useState<"merge" | "skip-existing">("merge");
-  const [pendingBundle, setPendingBundle] = useState<unknown>(null);
+  const [pendingSource, setPendingSource] = useState<
+    { kind: "zip"; file: File } | { kind: "json"; bundle: unknown } | null
+  >(null);
   const [pendingFileName, setPendingFileName] = useState("");
   const [previewReport, setPreviewReport] = useState<
     Awaited<ReturnType<typeof api.importConfigBackup>>["report"] | null
@@ -35,14 +38,23 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
     if (exportingBackup) return;
     setExportingBackup(true);
     try {
-      const bundle = await api.exportConfigBackup({ includeScripts: includeScriptsInBackup });
-      const blob = new Blob([`${JSON.stringify(bundle, null, 2)}\n`], {
-        type: "application/json",
-      });
+      let blob: Blob;
+      let filename: string;
+      if (includeScriptsInBackup) {
+        const res = await api.exportConfigBackupZip();
+        blob = res.blob;
+        filename = res.filename;
+      } else {
+        const bundle = await api.exportConfigBackup();
+        blob = new Blob([`${JSON.stringify(bundle, null, 2)}\n`], {
+          type: "application/json",
+        });
+        filename = `pilotlight-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      }
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `pilotlight-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = filename;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -58,13 +70,19 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
     }
   };
 
-  const runImportPreview = async (bundle: unknown, strategy: "merge" | "skip-existing") => {
+  const runImportPreview = async (
+    source: { kind: "zip"; file: File } | { kind: "json"; bundle: unknown },
+    strategy: "merge" | "skip-existing",
+  ) => {
     setImportingBackup(true);
     try {
-      const res = await api.importConfigBackup({ bundle, dryRun: true, strategy });
+      const res =
+        source.kind === "zip"
+          ? await api.importConfigBackupZip(source.file, { dryRun: true, strategy })
+          : await api.importConfigBackup({ bundle: source.bundle, dryRun: true, strategy });
       setPreviewReport(res.report);
     } catch (err) {
-      setPendingBundle(null);
+      setPendingSource(null);
       setPendingFileName("");
       setPreviewReport(null);
       pushToast(t("settings.runtime.backupPreviewFailed"), {
@@ -77,15 +95,21 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
   };
 
   const handleApplyImport = async () => {
-    if (!pendingBundle || importingBackup) return;
+    if (!pendingSource || importingBackup) return;
     setImportingBackup(true);
     try {
-      const res = await api.importConfigBackup({
-        bundle: pendingBundle,
-        dryRun: false,
-        strategy: importStrategy,
-      });
-      setPendingBundle(null);
+      const res =
+        pendingSource.kind === "zip"
+          ? await api.importConfigBackupZip(pendingSource.file, {
+              dryRun: false,
+              strategy: importStrategy,
+            })
+          : await api.importConfigBackup({
+              bundle: pendingSource.bundle,
+              dryRun: false,
+              strategy: importStrategy,
+            });
+      setPendingSource(null);
       setPendingFileName("");
       setPreviewReport(null);
       const c = res.report.counts;
@@ -380,6 +404,80 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
               }
             />
           </label>
+          <div className="pl-field">
+            <span className="pl-label">{t("settings.runtime.httpProxy")}</span>
+            <div className="pl-row" style={{ gap: 8 }}>
+              <input
+                type="text"
+                className="pl-input mono"
+                style={{ flex: 1 }}
+                placeholder={t("settings.runtime.httpProxyPlaceholder")}
+                value={config.scriptGateway.httpProxy ?? ""}
+                onChange={(e) =>
+                  onChangeConfig({
+                    ...config,
+                    scriptGateway: {
+                      ...config.scriptGateway,
+                      httpProxy: e.target.value,
+                    },
+                  })
+                }
+              />
+              <Button
+                size="sm"
+                disabled={testingProxy || !(config.scriptGateway.httpProxy ?? "").trim()}
+                onClick={async () => {
+                  const raw = (config.scriptGateway.httpProxy ?? "").trim();
+                  if (!raw) return;
+                  setTestingProxy(true);
+                  try {
+                    const res = await api.testHttpProxy(raw);
+                    if (res.ok) {
+                      pushToast(t("settings.runtime.httpProxyTestOk", { ms: res.latencyMs }), {
+                        tone: "success",
+                      });
+                    } else {
+                      pushToast(t("settings.runtime.httpProxyTestFailed"), {
+                        tone: "danger",
+                        detail: res.error,
+                      });
+                    }
+                  } catch (err) {
+                    pushToast(t("settings.runtime.httpProxyTestFailed"), {
+                      tone: "danger",
+                      detail: err instanceof Error ? err.message : String(err),
+                    });
+                  } finally {
+                    setTestingProxy(false);
+                  }
+                }}
+              >
+                {testingProxy
+                  ? t("settings.runtime.httpProxyTesting")
+                  : t("settings.runtime.httpProxyTestBtn")}
+              </Button>
+            </div>
+            <span className="pl-help-text">{t("settings.runtime.httpProxyHint")}</span>
+          </div>
+          <label className="pl-field">
+            <span className="pl-label">{t("settings.runtime.httpNoProxy")}</span>
+            <input
+              type="text"
+              className="pl-input mono"
+              placeholder="localhost,127.0.0.1,.internal.local"
+              value={config.scriptGateway.httpNoProxy ?? ""}
+              onChange={(e) =>
+                onChangeConfig({
+                  ...config,
+                  scriptGateway: {
+                    ...config.scriptGateway,
+                    httpNoProxy: e.target.value,
+                  },
+                })
+              }
+            />
+            <span className="pl-help-text">{t("settings.runtime.httpNoProxyHint")}</span>
+          </label>
         </div>
       </Card>
 
@@ -426,19 +524,31 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
             <input
               ref={fileInputRef}
               type="file"
-              accept="application/json,.json"
+              accept=".zip,.json,application/zip,application/json"
               style={{ display: "none" }}
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 e.target.value = "";
                 if (!file) return;
+                const isZip =
+                  file.name.toLowerCase().endsWith(".zip") ||
+                  file.type === "application/zip" ||
+                  file.type === "application/x-zip-compressed";
+                if (isZip) {
+                  const source = { kind: "zip" as const, file };
+                  setPendingSource(source);
+                  setPendingFileName(file.name);
+                  void runImportPreview(source, importStrategy);
+                  return;
+                }
                 void file
                   .text()
                   .then((text) => {
                     const parsed = JSON.parse(text) as unknown;
-                    setPendingBundle(parsed);
+                    const source = { kind: "json" as const, bundle: parsed };
+                    setPendingSource(source);
                     setPendingFileName(file.name);
-                    return runImportPreview(parsed, importStrategy);
+                    return runImportPreview(source, importStrategy);
                   })
                   .catch((err) => {
                     pushToast(t("settings.runtime.backupPreviewFailed"), {
@@ -489,8 +599,8 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
                 value={importStrategy}
                 onChange={(next) => {
                   setImportStrategy(next);
-                  if (pendingBundle) {
-                    void runImportPreview(pendingBundle, next);
+                  if (pendingSource) {
+                    void runImportPreview(pendingSource, next);
                   }
                 }}
                 options={[
@@ -578,7 +688,7 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
                 size="sm"
                 disabled={importingBackup}
                 onClick={() => {
-                  setPendingBundle(null);
+                  setPendingSource(null);
                   setPendingFileName("");
                   setPreviewReport(null);
                 }}
