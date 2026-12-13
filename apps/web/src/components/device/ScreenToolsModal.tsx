@@ -25,6 +25,11 @@ import type {
   ScriptAssetItem,
 } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
+import {
+  formatSelectorSnippet,
+  recommendSelectors,
+  type SelectorCandidate,
+} from "../../lib/smart-selector.js";
 import { AssetThumbPreview } from "../ui/AssetThumbPreview.js";
 import { Badge, Button, FilterChip, ToggleSwitch, useDialogLayer } from "../ui/index.js";
 
@@ -252,11 +257,31 @@ export function ScreenToolsModal({
 
   // Element inspector state
   const [pickedTarget, setPickedTarget] = useState<PickedTarget | null>(null);
+  const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(null);
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const [filterText, setFilterText] = useState("");
   const [showUiLayer, setShowUiLayer] = useState(true);
   const [showOcrLayer, setShowOcrLayer] = useState(true);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const pickedCandidates = useMemo<SelectorCandidate[]>(() => {
+    if (!pickedTarget || !data) return [];
+    return recommendSelectors(pickedTarget.node, data.nodes, data.width, data.height);
+  }, [pickedTarget, data]);
+
+  useEffect(() => {
+    setSelectedCandidateId(pickedCandidates[0]?.id ?? null);
+  }, [pickedCandidates]);
+
+  const activeCandidate = useMemo(
+    () => pickedCandidates.find((c) => c.id === selectedCandidateId) ?? pickedCandidates[0] ?? null,
+    [pickedCandidates, selectedCandidateId],
+  );
+
+  const matchedIndexSet = useMemo(
+    () => new Set(activeCandidate?.matchIndices ?? []),
+    [activeCandidate],
+  );
 
   // Coordinate / swipe picker state
   const [coordPick, setCoordPick] = useState<CoordPick | null>(null);
@@ -1282,6 +1307,25 @@ export function ScreenToolsModal({
                     >
                       <title>{t("devices.tools.svgTitle")}</title>
                       {mode === "elements" &&
+                        activeCandidate?.matcher.region &&
+                        data &&
+                        (() => {
+                          const [rx1, ry1, rx2, ry2] = activeCandidate.matcher.region;
+                          return (
+                            <rect
+                              x={rx1 * data.width}
+                              y={ry1 * data.height}
+                              width={Math.max(2, (rx2 - rx1) * data.width)}
+                              height={Math.max(2, (ry2 - ry1) * data.height)}
+                              fill="rgba(16, 185, 129, 0.06)"
+                              stroke="#10b981"
+                              strokeWidth={2.5}
+                              strokeDasharray="10 6"
+                              pointerEvents="none"
+                            />
+                          );
+                        })()}
+                      {mode === "elements" &&
                         filteredNodes.map(({ node, index }) => {
                           const [l, top, r, b] = node.bounds;
                           const w = Math.max(2, r - l);
@@ -1289,12 +1333,15 @@ export function ScreenToolsModal({
                           const key = `node-${index}`;
                           const isSelected =
                             pickedTarget?.kind === "node" && pickedTarget.index === index;
+                          const isSelectorHit = !isSelected && matchedIndexSet.has(index);
                           const isHovered = hoveredKey === key;
                           const stroke = isSelected
                             ? "#10b981"
-                            : node.source === "ocr"
+                            : isSelectorHit
                               ? "#f59e0b"
-                              : "#3b82f6";
+                              : node.source === "ocr"
+                                ? "#f59e0b"
+                                : "#3b82f6";
                           return (
                             // biome-ignore lint/a11y/useSemanticElements: SVG rect cannot be replaced by HTML <button>
                             <rect
@@ -1306,12 +1353,15 @@ export function ScreenToolsModal({
                               fill={
                                 isSelected
                                   ? "rgba(16, 185, 129, 0.24)"
-                                  : isHovered
-                                    ? "rgba(59, 130, 246, 0.18)"
-                                    : "transparent"
+                                  : isSelectorHit
+                                    ? "rgba(245, 158, 11, 0.22)"
+                                    : isHovered
+                                      ? "rgba(59, 130, 246, 0.18)"
+                                      : "transparent"
                               }
                               stroke={stroke}
-                              strokeWidth={isSelected ? 5 : isHovered ? 3.5 : 2}
+                              strokeWidth={isSelected ? 5 : isSelectorHit ? 4 : isHovered ? 3.5 : 2}
+                              strokeDasharray={isSelectorHit ? "8 5" : undefined}
                               style={{ cursor: "pointer" }}
                               role="button"
                               tabIndex={0}
@@ -1618,19 +1668,96 @@ export function ScreenToolsModal({
                             contentDesc: {pickedTarget.node.contentDesc}
                           </div>
                         )}
-                        <div className="pl-row" style={{ gap: 6 }}>
+                        {pickedCandidates.length > 0 && (
+                          <div
+                            style={{
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: 6,
+                              paddingTop: 4,
+                              borderTop: "1px dashed var(--border-subtle)",
+                            }}
+                          >
+                            <div className="pl-between" style={{ gap: 6 }}>
+                              <span
+                                className="pl-row muted"
+                                style={{ gap: 4, fontSize: 11.5, fontWeight: 600 }}
+                              >
+                                <Sparkles size={11} /> {t("devices.tools.selectorStrategies")}
+                              </span>
+                              {activeCandidate && (
+                                <Badge tone={activeCandidate.unique ? "success" : "warn"}>
+                                  {activeCandidate.unique
+                                    ? t("devices.tools.selectorUniqueHit")
+                                    : t("devices.tools.selectorMultiHit", {
+                                        count: activeCandidate.matchIndices.length,
+                                      })}
+                                </Badge>
+                              )}
+                            </div>
+                            <div className="pl-row" style={{ gap: 4, flexWrap: "wrap" }}>
+                              {pickedCandidates.map((cand) => {
+                                const kindLabel =
+                                  cand.kind === "resourceId"
+                                    ? "resourceId"
+                                    : cand.kind === "contentDesc"
+                                      ? "contentDesc"
+                                      : cand.kind === "ocr"
+                                        ? "OCR"
+                                        : "text";
+                                return (
+                                  <FilterChip
+                                    key={cand.id}
+                                    active={activeCandidate?.id === cand.id}
+                                    onClick={() => setSelectedCandidateId(cand.id)}
+                                  >
+                                    <span>
+                                      {kindLabel}
+                                      {cand.withRegion
+                                        ? ` + ${t("devices.tools.selectorRegionTag")}`
+                                        : ""}
+                                    </span>
+                                    <span style={{ opacity: 0.75, marginLeft: 4 }}>
+                                      {cand.unique ? "✓" : `×${cand.matchIndices.length}`}
+                                    </span>
+                                  </FilterChip>
+                                );
+                              })}
+                            </div>
+                            {activeCandidate && (
+                              <code
+                                className="mono"
+                                style={{
+                                  fontSize: 11,
+                                  padding: "4px 6px",
+                                  borderRadius: 6,
+                                  background: "var(--bg-sunken)",
+                                  border: "1px solid var(--border-subtle)",
+                                  overflowX: "auto",
+                                  whiteSpace: "nowrap",
+                                  display: "block",
+                                }}
+                              >
+                                {formatSelectorSnippet(activeCandidate.matcher, "click")}
+                              </code>
+                            )}
+                          </div>
+                        )}
+                        <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
                           <Button
                             size="sm"
                             variant="primary"
                             onClick={() =>
                               deliverCode(
                                 "click",
-                                buildMatcherSnippet(
-                                  pickedTarget.node,
-                                  data.width,
-                                  data.height,
-                                  "click",
-                                ),
+                                activeCandidate
+                                  ? formatSelectorSnippet(activeCandidate.matcher, "click")
+                                  : buildMatcherSnippet(
+                                      pickedTarget.node,
+                                      data.width,
+                                      data.height,
+                                      "click",
+                                    ),
                                 {
                                   label:
                                     pickedTarget.node.text ||
@@ -1647,13 +1774,44 @@ export function ScreenToolsModal({
                             size="sm"
                             onClick={() =>
                               deliverCode(
+                                "waitAndClick",
+                                activeCandidate
+                                  ? formatSelectorSnippet(activeCandidate.matcher, "waitAndClick")
+                                  : buildMatcherSnippet(
+                                      pickedTarget.node,
+                                      data.width,
+                                      data.height,
+                                      "click",
+                                    ).replace("ctx.screen.click(", "ctx.screen.waitAndClick("),
+                                {
+                                  label:
+                                    pickedTarget.node.text ||
+                                    pickedTarget.node.contentDesc ||
+                                    pickedTarget.node.resourceId,
+                                },
+                              )
+                            }
+                          >
+                            {copiedKey === "waitAndClick" ? (
+                              <Check size={12} />
+                            ) : (
+                              <Copy size={12} />
+                            )}{" "}
+                            {t("devices.tools.copyWaitAndClick")}
+                          </Button>
+                          <Button
+                            size="sm"
+                            onClick={() =>
+                              deliverCode(
                                 "find",
-                                buildMatcherSnippet(
-                                  pickedTarget.node,
-                                  data.width,
-                                  data.height,
-                                  "find",
-                                ),
+                                activeCandidate
+                                  ? formatSelectorSnippet(activeCandidate.matcher, "find")
+                                  : buildMatcherSnippet(
+                                      pickedTarget.node,
+                                      data.width,
+                                      data.height,
+                                      "find",
+                                    ),
                                 {
                                   label:
                                     pickedTarget.node.text ||

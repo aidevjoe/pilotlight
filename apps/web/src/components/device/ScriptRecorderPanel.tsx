@@ -20,6 +20,7 @@ import { api } from "../../lib/api/client.js";
 import type { RecordedUserGesture } from "../../lib/api/types.js";
 import { type TranslateFn, translate, useI18n } from "../../lib/i18n/index.js";
 import { formatPlatform } from "../../lib/labels.js";
+import { formatSelectorMatcherObject, type SelectorCandidate } from "../../lib/smart-selector.js";
 import { Badge, Button, SegmentedControl, ToggleSwitch } from "../ui/index.js";
 
 export interface RecordedStep {
@@ -30,6 +31,8 @@ export interface RecordedStep {
   /** 若开启智能反查，在点击位置命中的 UI/OCR 文本。 */
   matchedText?: string;
   matchedSource?: "ui" | "ocr";
+  /** 智能选择器候选（含 resourceId / contentDesc / 区域消歧 / OCR 源）。 */
+  selector?: SelectorCandidate;
   resolving?: boolean;
 }
 
@@ -153,7 +156,16 @@ export function generateRecordedScriptCode(
       }
       const g = step.gesture;
       if (g.kind === "tap" && g.nx !== undefined && g.ny !== undefined) {
-        if (step.matchedText) {
+        if (step.selector) {
+          const matcherObj = formatSelectorMatcherObject(step.selector.matcher);
+          const srcOpt = step.selector.matcher.readSource === "full" ? ', { source: "full" }' : "";
+          lines.push(
+            `    // ${t("devices.recorder.codeStepTapMatched", { index: i + 1, text: step.selector.displayLabel })}`,
+          );
+          lines.push(`    if (!(await ctx.screen.click(${matcherObj}${srcOpt}))) {`);
+          lines.push(`      await ctx.device.click(px(${fmtNorm(g.nx)}), py(${fmtNorm(g.ny)}));`);
+          lines.push("    }");
+        } else if (step.matchedText) {
           lines.push(
             `    // ${t("devices.recorder.codeStepTapMatched", { index: i + 1, text: step.matchedText })}`,
           );
@@ -431,10 +443,26 @@ export function ScriptRecorderPanel({
                         {t("devices.recorder.resolving")}
                       </Badge>
                     )}
-                    {!step.resolving && step.matchedSource && (
-                      <Badge tone={step.matchedSource === "ui" ? "success" : "info"}>
-                        {step.matchedSource.toUpperCase()}
+                    {!step.resolving && step.selector ? (
+                      <Badge tone={step.selector.unique ? "success" : "warn"}>
+                        {step.selector.kind === "resourceId"
+                          ? "ID"
+                          : step.selector.kind === "contentDesc"
+                            ? "DESC"
+                            : step.selector.kind === "ocr"
+                              ? "OCR"
+                              : "UI"}
+                        {step.selector.withRegion
+                          ? ` + ${t("devices.tools.selectorRegionTag")}`
+                          : ""}
                       </Badge>
+                    ) : (
+                      !step.resolving &&
+                      step.matchedSource && (
+                        <Badge tone={step.matchedSource === "ui" ? "success" : "info"}>
+                          {step.matchedSource.toUpperCase()}
+                        </Badge>
+                      )
                     )}
                     {idx > 0 && step.delayMs >= 600 && (
                       <span className="pl-recorder-delay-chip mono tabular">

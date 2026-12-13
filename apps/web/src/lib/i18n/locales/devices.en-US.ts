@@ -406,8 +406,13 @@ export const devicesEnUS: Record<keyof typeof devicesZhCN, string> = {
   "devices.tools.textLabel": "Text: ",
   "devices.tools.emptyText": "(empty)",
   "devices.tools.copyClick": "Copy click",
+  "devices.tools.copyWaitAndClick": "Copy waitAndClick",
   "devices.tools.copyFind": "Copy find",
   "devices.tools.copyXY": "Copy XY",
+  "devices.tools.selectorStrategies": "Smart Selectors",
+  "devices.tools.selectorUniqueHit": "Unique match",
+  "devices.tools.selectorMultiHit": "{count} matches",
+  "devices.tools.selectorRegionTag": "region",
   "devices.tools.pickHint":
     "Click a box on the screen or an item below to inspect and copy selector code.",
   "devices.tools.noTextNode": "(no-text node)",

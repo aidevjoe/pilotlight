@@ -49,6 +49,7 @@ import type {
   ScriptAssetItem,
 } from "../../lib/api/types.js";
 import { type TranslateFn, useI18n } from "../../lib/i18n/index.js";
+import { pickBestNodeAtPoint } from "../../lib/smart-selector.js";
 import { useAppStore } from "../../lib/store.js";
 import { Badge, Button, Drawer, EmptyState } from "../ui/index.js";
 import { DeviceLogcatPanel } from "./DeviceLogcatPanel.js";
@@ -494,32 +495,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       };
     }, [recording, smartLookup, deviceId, refreshRecordInspectCache]);
 
-    const matchNodeFromInspect = useCallback(
-      (res: DeviceInspectPayload, tapNx: number, tapNy: number) => {
-        const px = tapNx * res.width;
-        const py = tapNy * res.height;
-        let bestText: string | undefined;
-        let bestSource: "ui" | "ocr" | undefined;
-        let bestArea = Number.POSITIVE_INFINITY;
-        for (const node of res.nodes) {
-          const text = (node.text || node.contentDesc || "").trim();
-          if (!text || text.length > 32) continue;
-          const [l, top, r, b] = node.bounds;
-          const pad = 16;
-          if (px >= l - pad && px <= r + pad && py >= top - pad && py <= b + pad) {
-            const area = Math.max(1, (r - l) * (b - top));
-            if (area < bestArea) {
-              bestArea = area;
-              bestText = text;
-              bestSource = node.source;
-            }
-          }
-        }
-        return { bestText, bestSource };
-      },
-      [],
-    );
-
     const handleUserGesture = useCallback(
       (gesture: RecordedUserGesture) => {
         onUserGesture?.(gesture);
@@ -586,7 +561,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
               : null;
 
           if (cached && gesture.nx !== undefined && gesture.ny !== undefined) {
-            const { bestText, bestSource } = matchNodeFromInspect(cached, gesture.nx, gesture.ny);
+            const picked = pickBestNodeAtPoint(cached, gesture.nx, gesture.ny);
             setRecordedSteps((prev) => [
               ...prev,
               {
@@ -594,8 +569,9 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                 gesture,
                 delayMs,
                 resolving: false,
-                matchedText: bestText,
-                matchedSource: bestSource,
+                matchedText: picked?.bestText,
+                matchedSource: picked?.bestSource,
+                selector: picked?.candidate,
               },
             ]);
           } else {
@@ -615,15 +591,16 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
               void api
                 .inspectDevice(deviceId, { source: "auto", includeScreenshot: false })
                 .then((res) => {
-                  const { bestText, bestSource } = matchNodeFromInspect(res, tapNx, tapNy);
+                  const picked = pickBestNodeAtPoint(res, tapNx, tapNy);
                   setRecordedSteps((prev) =>
                     prev.map((s) =>
                       s.id === stepId
                         ? {
                             ...s,
                             resolving: false,
-                            matchedText: bestText,
-                            matchedSource: bestSource,
+                            matchedText: picked?.bestText,
+                            matchedSource: picked?.bestSource,
+                            selector: picked?.candidate,
                           }
                         : s,
                     ),
@@ -652,7 +629,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
         deviceId,
         deviceMap,
         effectiveSyncTargets,
-        matchNodeFromInspect,
         notifySyncWarning,
         onUserGesture,
         recording,
