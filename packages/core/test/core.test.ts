@@ -1,3 +1,4 @@
+import type { LogEvent } from "@pilot/contracts";
 import { RunRepository, SqliteDatabase } from "@pilot/storage";
 import { describe, expect, it } from "vitest";
 import { planQueueOrder, TraceLogger, TypedEventBus } from "../src/index.js";
@@ -15,8 +16,8 @@ describe("@pilot/core", () => {
     });
 
     const bus = new TypedEventBus();
-    const captured: string[] = [];
-    bus.on("log", (evt) => captured.push(evt.line));
+    const captured: LogEvent[] = [];
+    bus.on("log", (evt) => captured.push(evt));
 
     const logger = new TraceLogger({
       runId: "run-001",
@@ -38,21 +39,42 @@ describe("@pilot/core", () => {
     logger.debug("候选节点扫描", { count: 4 });
 
     expect(captured).toHaveLength(3);
-    expect(captured[1]).toContain("ℹ️ · Decision: 回到 System UI | reason: 页面存在签到入口");
-    expect(captured[2]).toContain("🔍 · 候选节点扫描");
+    expect(captured[1]).toMatchObject({
+      level: "info",
+      kind: "decision",
+      message: "回到 com.android.systemui",
+      reason: "页面存在签到入口",
+      frameSeq: 1,
+    });
+    expect(captured[1]?.screen).toBeUndefined();
+    expect(captured[2]).toMatchObject({
+      level: "debug",
+      kind: "log",
+      message: "候选节点扫描",
+      frameSeq: 1,
+    });
 
-    const defaultVisible = runRepo.queryEvents({ runId: "run-001", includeMachine: false });
-    expect(defaultVisible).toHaveLength(2);
-    const stored = runRepo.queryEvents({ runId: "run-001", includeMachine: true });
+    const withoutEvidence = runRepo.queryEvents({
+      runId: "run-001",
+      includeDebug: true,
+      includeEvidence: false,
+    });
+    expect(withoutEvidence).toHaveLength(3);
+    expect(withoutEvidence[1]?.screen).toBeUndefined();
+    expect(withoutEvidence[1]?.frameSeq).toBe(1);
+
+    const nonDebug = runRepo.queryEvents({ runId: "run-001", levels: ["info", "warn", "error"] });
+    expect(nonDebug).toHaveLength(2);
+
+    const stored = runRepo.queryEvents({
+      runId: "run-001",
+      includeDebug: true,
+      includeEvidence: true,
+    });
     expect(stored).toHaveLength(3);
-    expect(stored[0]?.machine).toBeUndefined();
-    const screenEv = stored[1]?.machine?.screen as {
-      packageName: string;
-      source: string;
-      nodes: Array<{ text: string; source: string }>;
-    };
-    expect(screenEv.packageName).toBe("com.example.shop");
-    expect(screenEv.nodes[0]?.text).toBe("立即签到");
+    expect(stored[0]?.screen).toBeUndefined();
+    expect(stored[1]?.screen?.packageName).toBe("com.example.shop");
+    expect(stored[1]?.screen?.nodes[0]?.text).toBe("立即签到");
     expect(stored[2]?.level).toBe("debug");
     db.close();
   });
@@ -89,25 +111,21 @@ describe("@pilot/core", () => {
     });
     logger.act("点击", "测试");
 
-    const stored = runRepo.queryEvents({ runId: "run-evidence", includeMachine: true });
-    const screen = stored[0]?.machine?.screen as {
-      nodeCount: number;
-      nodes: Array<{ text: string }>;
-      unpositionedText?: string[];
-      truncated?: boolean;
-    };
-    expect(screen.nodes).toHaveLength(58);
-    expect(screen.nodes[0]?.text).toBe("节点 0");
-    expect(screen.nodes[57]?.text).toBe("节点 59");
-    expect(screen.nodeCount).toBe(58);
-    expect(screen.unpositionedText).toEqual(["纯文本 A", "纯文本 B"]);
-    expect(screen.truncated).toBeUndefined();
+    const stored = runRepo.queryEvents({ runId: "run-evidence", includeEvidence: true });
+    const screen = stored[0]?.screen;
+    expect(screen).toBeDefined();
+    expect(screen?.nodes).toHaveLength(58);
+    expect(screen?.nodes[0]?.text).toBe("节点 0");
+    expect(screen?.nodes[57]?.text).toBe("节点 59");
+    expect(screen?.nodeCount).toBe(58);
+    expect(screen?.unpositionedText).toEqual(["纯文本 A", "纯文本 B"]);
 
     logger.invalidateScreenEvidence();
     logger.decide("继续", "未重新读屏前的纯逻辑判断");
-    const afterInvalidated = runRepo.queryEvents({ runId: "run-evidence", includeMachine: true });
+    const afterInvalidated = runRepo.queryEvents({ runId: "run-evidence", includeEvidence: true });
     expect(afterInvalidated).toHaveLength(2);
-    expect(afterInvalidated[1]?.machine?.screen).toBeUndefined();
+    expect(afterInvalidated[1]?.frameSeq).toBeUndefined();
+    expect(afterInvalidated[1]?.screen).toBeUndefined();
     db.close();
   });
 
@@ -149,5 +167,95 @@ describe("@pilot/core", () => {
       }),
     ).not.toThrow();
     expect(seen).toEqual([1, 2]);
+  });
+
+  it("persists screen frames lazily once per frameSeq and honors minLevel while exempting lifecycle", () => {
+    const db = new SqliteDatabase(":memory:");
+    const runRepo = new RunRepository(db);
+    runRepo.createRun({
+      runId: "run-lazy",
+      targetKind: "device",
+      targetId: "dev-1",
+      runKind: "script",
+      label: "lazy",
+    });
+    const logger = new TraceLogger({
+      runId: "run-lazy",
+      targetKind: "device",
+      targetId: "dev-1",
+      runRepo,
+    });
+
+    const countFrames = () =>
+      Number(
+        (
+          db.raw
+            .prepare("SELECT COUNT(*) AS c FROM run_screen_frames WHERE run_id = 'run-lazy'")
+            .get() as { c: number }
+        ).c,
+      );
+
+    // Recording screen evidence alone does not write a frame row until referenced by an event.
+    logger.recordScreenEvidence({
+      packageName: "com.demo.one",
+      source: "ocr",
+      width: 1080,
+      height: 2400,
+      capturedAt: Date.now(),
+      nodes: [{ text: "帧一", source: "ocr", bounds: [0, 0, 10, 10] }],
+    });
+    expect(countFrames()).toBe(0);
+
+    // Multiple events referencing the same frame persist only a single frame row.
+    logger.decide("动作一", "原因一");
+    logger.act("点击一", "原因二");
+    logger.debug("调试一");
+    expect(countFrames()).toBe(1);
+
+    // A second frame is persisted once when referenced.
+    logger.recordScreenEvidence({
+      packageName: "com.demo.two",
+      source: "ui",
+      width: 1080,
+      height: 2400,
+      capturedAt: Date.now(),
+      nodes: [{ text: "帧二", source: "ui", bounds: [0, 0, 20, 20] }],
+    });
+    logger.error("出错啦");
+    expect(countFrames()).toBe(2);
+
+    // minLevel filters debug/info but never drops lifecycle events.
+    runRepo.createRun({
+      runId: "run-min-level",
+      targetKind: "headless",
+      targetId: "headless:default",
+      runKind: "script",
+      label: "min-level",
+    });
+    const strictLogger = new TraceLogger({
+      runId: "run-min-level",
+      targetKind: "headless",
+      targetId: "headless:default",
+      runRepo,
+      minLevel: "warn",
+    });
+    strictLogger.debug("dropped debug");
+    strictLogger.info("dropped info");
+    strictLogger.console("info", "dropped console info");
+    strictLogger.step("info", "dropped step info");
+    strictLogger.lifecycle("info", "kept lifecycle");
+    strictLogger.warn("kept warn");
+    strictLogger.console("error", "kept console error");
+    strictLogger.step("error", "kept step error", { durationMs: 12 }, { step: "login" });
+
+    const kept = runRepo.queryEvents({ runId: "run-min-level" });
+    expect(kept.map((e) => `${e.level}:${e.kind}:${e.message}`)).toEqual([
+      "info:lifecycle:kept lifecycle",
+      "warn:log:kept warn",
+      "error:console:kept console error",
+      "error:step:kept step error",
+    ]);
+    expect(kept[3]?.step).toBe("login");
+    db.close();
   });
 });

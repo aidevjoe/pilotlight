@@ -172,7 +172,7 @@ export function createControlPlaneContext(options: {
     );
   }
 
-  const sseHub = new SseEventHub(eventBus);
+  const sseHub = new SseEventHub(eventBus, runRepo);
 
   const runtimeRegistry = new TargetRuntimeRegistry();
   runtimeRegistry.register(

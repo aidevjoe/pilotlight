@@ -284,8 +284,11 @@ export interface ScriptLogApi {
   info(message: string, meta?: Record<string, unknown>): void;
   warn(message: string, meta?: Record<string, unknown>): void;
   error(message: string, meta?: Record<string, unknown>): void;
-  act(action: string, reason: string, meta?: Record<string, unknown>): void;
-  decide(decision: string, reason: string, meta?: Record<string, unknown>): void;
+  act(action: string, reason?: string, meta?: Record<string, unknown>): void;
+  decide(decision: string, reason?: string, meta?: Record<string, unknown>): void;
+  step<T>(title: string, fn: () => Promise<T> | T, meta?: Record<string, unknown>): Promise<T>;
+  child(bindings: Record<string, unknown>): ScriptLogApi;
+  redact(secret: string): void;
 }
 
 export interface ScriptStoreSetOptions {

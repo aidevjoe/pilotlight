@@ -197,7 +197,8 @@ export class RecoveryOrchestrator {
         break;
       }
       if (input.dryRun) {
-        input.trace.note(
+        input.trace.lifecycle(
+          "info",
           `Headless script returned blocked (${blocked.message ?? "blocked"}); dry-run skipping device recovery ${recoveryTarget}`,
         );
         break;
@@ -282,7 +283,8 @@ export class RecoveryOrchestrator {
         break;
       }
 
-      input.trace.note(
+      input.trace.lifecycle(
+        "info",
         `Recovery run ${recSummary.runId} (${recoveryTarget} on ${deviceId}) succeeded`,
       );
 

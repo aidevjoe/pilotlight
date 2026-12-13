@@ -7,7 +7,8 @@ import type {
   AuditOutcome,
   DeviceLeaseRecord,
   DevicePlatform,
-  LogEvent,
+  LogLevel,
+  LogQueryResult,
   NotificationChannelConfig,
   NotificationDeliveryLog,
   OcrEngineInfo,
@@ -15,6 +16,7 @@ import type {
   PatrolEntryState,
   PipelineStep,
   ScheduleDefinition,
+  ScreenEvidenceSnapshot,
   ScriptRecord,
   TargetKind,
   WebhookParamMapping,
@@ -648,8 +650,15 @@ export const api = {
     targetKind?: TargetKind;
     grep?: string;
     levels?: string;
+    minLevel?: LogLevel;
+    kinds?: string;
+    includeDebug?: boolean;
+    sinceSeq?: number;
+    beforeSeq?: number;
+    order?: "asc" | "desc";
+    tail?: boolean;
     limit?: number;
-    includeMachine?: boolean;
+    includeEvidence?: boolean;
   }) => {
     const q = new URLSearchParams();
     if (opts?.runId) q.set("runId", opts.runId);
@@ -657,9 +666,41 @@ export const api = {
     if (opts?.targetKind) q.set("targetKind", opts.targetKind);
     if (opts?.grep) q.set("grep", opts.grep);
     if (opts?.levels) q.set("levels", opts.levels);
+    if (opts?.minLevel) q.set("minLevel", opts.minLevel);
+    if (opts?.kinds) q.set("kinds", opts.kinds);
+    if (opts?.includeDebug) q.set("includeDebug", "1");
+    if (opts?.sinceSeq !== undefined) q.set("sinceSeq", String(opts.sinceSeq));
+    if (opts?.beforeSeq !== undefined) q.set("beforeSeq", String(opts.beforeSeq));
+    if (opts?.order) q.set("order", opts.order);
+    if (opts?.tail) q.set("tail", "1");
     if (opts?.limit) q.set("limit", String(opts.limit));
-    if (opts?.includeMachine) q.set("includeMachine", "1");
-    return request<{ items: LogEvent[] }>(`/api/logs?${q.toString()}`);
+    if (opts?.includeEvidence) q.set("includeEvidence", "1");
+    return request<LogQueryResult>(`/api/logs?${q.toString()}`);
+  },
+  getRunScreenFrame: (runId: string, frameSeq: number) =>
+    request<{ item: ScreenEvidenceSnapshot }>(
+      `/api/runs/${encodeURIComponent(runId)}/frames/${encodeURIComponent(String(frameSeq))}`,
+    ),
+  getRunLogDownloadUrl: (
+    runId: string,
+    opts?: {
+      format?: "text" | "jsonl";
+      includeDebug?: boolean;
+      levels?: string;
+      kinds?: string;
+      grep?: string;
+      evidence?: boolean;
+    },
+  ) => {
+    const q = new URLSearchParams();
+    if (opts?.format) q.set("format", opts.format);
+    if (opts?.includeDebug) q.set("includeDebug", "1");
+    if (opts?.levels) q.set("levels", opts.levels);
+    if (opts?.kinds) q.set("kinds", opts.kinds);
+    if (opts?.grep) q.set("grep", opts.grep);
+    if (opts?.evidence) q.set("evidence", "1");
+    const qs = q.toString();
+    return `/api/runs/${encodeURIComponent(runId)}/logs/download${qs ? `?${qs}` : ""}`;
   },
   getLogTailText: async (opts?: {
     runId?: string;
@@ -667,9 +708,12 @@ export const api = {
     targetKind?: TargetKind;
     grep?: string;
     levels?: string;
+    kinds?: string;
+    includeDebug?: boolean;
     sinceSeq?: number;
     limit?: number;
     evidence?: boolean;
+    format?: "text" | "jsonl";
   }) => {
     const q = new URLSearchParams();
     if (opts?.runId) q.set("runId", opts.runId);
@@ -677,9 +721,12 @@ export const api = {
     if (opts?.targetKind) q.set("targetKind", opts.targetKind);
     if (opts?.grep) q.set("grep", opts.grep);
     if (opts?.levels) q.set("levels", opts.levels);
+    if (opts?.kinds) q.set("kinds", opts.kinds);
+    if (opts?.includeDebug) q.set("includeDebug", "1");
     if (opts?.sinceSeq !== undefined) q.set("sinceSeq", String(opts.sinceSeq));
     if (opts?.limit) q.set("limit", String(opts.limit));
     if (opts?.evidence) q.set("evidence", "1");
+    if (opts?.format) q.set("format", opts.format);
     const res = await fetch(`/api/logs/tail?${q.toString()}`, {
       credentials: "same-origin",
     });

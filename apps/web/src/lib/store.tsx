@@ -396,7 +396,7 @@ function applyThemeToDom(pref: ThemePreference): "dark" | "light" {
 
 export function AppStoreProvider({ children }: { children: ReactNode }) {
   const { canFetchProtected } = useAuth();
-  const { appendLiveLog } = useLogsActions();
+  const { appendLiveLog, getLastSeq } = useLogsActions();
 
   const initialRoute = parseLocationHash();
   const [tab, setTabState] = useState<NavTab>(initialRoute.tab);
@@ -1010,6 +1010,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const sseConnected = useSseLogStream({
     enabled: typeof EventSource !== "undefined" && canFetchProtected,
+    getLastSeq,
     onLog: appendLiveLog,
     onRunUpdated: onSseRunUpdated,
     onDeviceAction: onSseDeviceAction,

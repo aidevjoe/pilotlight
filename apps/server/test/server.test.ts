@@ -189,6 +189,7 @@ describe("@pilot/server control plane", () => {
         maxCallsPerSecond: number;
         maxCallsTotal: number;
         maxLogEntries: number;
+        logLevel?: string;
         httpMaxTimeoutMs: number;
         allowProxyFakeIp?: boolean;
       };
@@ -197,6 +198,7 @@ describe("@pilot/server control plane", () => {
       maxCallsPerSecond: 120,
       maxCallsTotal: 5000,
       maxLogEntries: 5000,
+      logLevel: "debug",
       httpMaxTimeoutMs: 60_000,
       httpProxy: "",
       httpNoProxy: "localhost,127.0.0.1,::1",
@@ -223,6 +225,7 @@ describe("@pilot/server control plane", () => {
         maxCallsPerSecond: number;
         maxCallsTotal: number;
         maxLogEntries: number;
+        logLevel?: string;
         httpMaxTimeoutMs: number;
         allowProxyFakeIp?: boolean;
       };
@@ -232,6 +235,7 @@ describe("@pilot/server control plane", () => {
       maxCallsPerSecond: 7,
       maxCallsTotal: 77,
       maxLogEntries: 9,
+      logLevel: "debug",
       httpMaxTimeoutMs: 45_000,
       httpProxy: "",
       httpNoProxy: "localhost,127.0.0.1,::1",
@@ -515,7 +519,7 @@ describe("@pilot/server control plane", () => {
     expect(tailRes.headers.get("content-type")).toContain("text/plain");
     expect(Number(tailRes.headers.get("x-log-seq"))).toBeGreaterThanOrEqual(0);
     const tailText = await tailRes.text();
-    expect(tailText).toContain("# Showing");
+    expect(tailText).toContain("# 显示 示例任务 已完成");
 
     // A4：iosCast.mode = "off" 时拒绝 Swipt 投屏请求
     await fetch(`${baseUrl}/api/devices`, {
@@ -1056,6 +1060,120 @@ describe("@pilot/server control plane", () => {
     expect(unlockTriggered).toBe(1);
     expect(clickAttempts).toBe(2);
   });
+
+  it("serves frame evidence lookup, true-tail pagination, multi-format tail, and log download APIs", async () => {
+    const inst = await startControlPlane({
+      dbPath: ":memory:",
+      assetsDir: resolveDefaultAssetsDir(),
+      host: "127.0.0.1",
+      port: 0,
+      enableBackgroundSchedulers: false,
+    });
+    instances.push(inst);
+    const baseUrl = `http://${inst.address.host}:${inst.address.port}`;
+
+    const { runRepo } = inst.context;
+    runRepo.createRun({
+      runId: "run-api-logs",
+      targetKind: "device",
+      targetId: "android:demo",
+      runKind: "script",
+      label: "API Logs Test",
+      startedAt: 1000,
+    });
+    runRepo.saveScreenFrame("run-api-logs", {
+      frameSeq: 2,
+      capturedAt: 1001,
+      packageName: "com.demo.shop",
+      source: "ocr",
+      screenSize: "1080x2400",
+      nodeCount: 1,
+      nodes: [{ text: "确认按钮", source: "ocr", bounds: [10, 20, 30, 40] }],
+    });
+    for (let i = 1; i <= 6; i += 1) {
+      runRepo.appendEvent({
+        ts: 1000 + i * 10,
+        runId: "run-api-logs",
+        targetKind: "device",
+        targetId: "android:demo",
+        level: i === 6 ? "error" : "info",
+        kind: i === 4 ? "decision" : "log",
+        message: `entry-${i}`,
+        reason: i === 4 ? "matched-btn" : undefined,
+        frameSeq: i === 4 ? 2 : undefined,
+      });
+    }
+    runRepo.finishRun("run-api-logs", "success");
+
+    const frameOk = await fetch(`${baseUrl}/api/runs/run-api-logs/frames/2`);
+    expect(frameOk.status).toBe(200);
+    const frameJson = (await frameOk.json()) as {
+      item: { frameSeq: number; packageName: string; nodes: Array<{ text: string }> };
+    };
+    expect(frameJson.item.frameSeq).toBe(2);
+    expect(frameJson.item.packageName).toBe("com.demo.shop");
+    expect(frameJson.item.nodes[0]?.text).toBe("确认按钮");
+
+    expect((await fetch(`${baseUrl}/api/runs/run-api-logs/frames/999`)).status).toBe(404);
+
+    const tailPageRes = await fetch(`${baseUrl}/api/logs?runId=run-api-logs&tail=1&limit=3`);
+    expect(tailPageRes.status).toBe(200);
+    const tailPage = (await tailPageRes.json()) as {
+      items: Array<{ seq: number; message: string }>;
+      hasMore: boolean;
+      firstSeq?: number;
+    };
+    expect(tailPage.items.map((i) => i.message)).toEqual(["entry-4", "entry-5", "entry-6"]);
+    expect(tailPage.hasMore).toBe(true);
+    expect(tailPage.firstSeq).toBe(tailPage.items[0]?.seq);
+
+    const olderPageRes = await fetch(
+      `${baseUrl}/api/logs?runId=run-api-logs&tail=1&limit=3&beforeSeq=${tailPage.firstSeq}`,
+    );
+    const olderPage = (await olderPageRes.json()) as {
+      items: Array<{ message: string }>;
+      hasMore: boolean;
+    };
+    expect(olderPage.items.map((i) => i.message)).toEqual(["entry-1", "entry-2", "entry-3"]);
+    expect(olderPage.hasMore).toBe(false);
+
+    const decisionOnly = (await (
+      await fetch(`${baseUrl}/api/logs?runId=run-api-logs&kinds=decision`)
+    ).json()) as { items: Array<{ message: string; kind: string }> };
+    expect(decisionOnly.items.map((i) => i.message)).toEqual(["entry-4"]);
+
+    const tailJsonRes = await fetch(
+      `${baseUrl}/api/logs/tail?runId=run-api-logs&limit=2&format=json`,
+    );
+    expect(tailJsonRes.status).toBe(200);
+    const tailJson = (await tailJsonRes.json()) as { items: Array<{ message: string }> };
+    expect(tailJson.items.map((i) => i.message)).toEqual(["entry-5", "entry-6"]);
+
+    const tailJsonlRes = await fetch(
+      `${baseUrl}/api/logs/tail?runId=run-api-logs&limit=2&format=jsonl`,
+    );
+    expect(tailJsonlRes.status).toBe(200);
+    expect(tailJsonlRes.headers.get("content-type")).toContain("application/x-ndjson");
+    const jsonlLines = (await tailJsonlRes.text()).trim().split("\n");
+    expect(jsonlLines).toHaveLength(2);
+    expect((JSON.parse(jsonlLines[1] ?? "{}") as { message: string }).message).toBe("entry-6");
+
+    const dlTextRes = await fetch(`${baseUrl}/api/runs/run-api-logs/logs/download?format=text`);
+    expect(dlTextRes.status).toBe(200);
+    expect(dlTextRes.headers.get("content-disposition")).toContain("attachment;");
+    expect(await dlTextRes.text()).toContain("entry-1");
+
+    const dlJsonlRes = await fetch(
+      `${baseUrl}/api/runs/run-api-logs/logs/download?format=jsonl&evidence=1`,
+    );
+    expect(dlJsonlRes.status).toBe(200);
+    expect(dlJsonlRes.headers.get("content-disposition")).toContain(".jsonl");
+    const dlLines = (await dlJsonlRes.text()).trim().split("\n");
+    expect(dlLines).toHaveLength(6);
+    expect(
+      (JSON.parse(dlLines[3] ?? "{}") as { screen?: { packageName: string } }).screen?.packageName,
+    ).toBe("com.demo.shop");
+  });
 });
 
 describe("@pilot/server error mapping & input hardening", () => {
@@ -1287,6 +1405,7 @@ describe("@pilot/server error mapping & input hardening", () => {
         maxCallsPerSecond: number;
         maxCallsTotal: number;
         maxLogEntries: number;
+        logLevel?: string;
         httpMaxTimeoutMs: number;
         allowProxyFakeIp?: boolean;
       };
@@ -1297,6 +1416,7 @@ describe("@pilot/server error mapping & input hardening", () => {
       maxCallsPerSecond: 120,
       maxCallsTotal: 5000,
       maxLogEntries: 5000,
+      logLevel: "debug",
       httpMaxTimeoutMs: 60_000,
       httpProxy: "",
       httpNoProxy: "localhost,127.0.0.1,::1",
@@ -1605,8 +1725,8 @@ describe("@pilot/server history retention", () => {
         targetId: "dev-1",
         ts: 1_000 + i,
         level: "info",
-        phase: "finish",
-        line: `line-${i}`,
+        kind: "lifecycle",
+        message: `line-${i}`,
       });
     }
 

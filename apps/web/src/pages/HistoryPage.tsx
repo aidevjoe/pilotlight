@@ -5,8 +5,10 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   ClipboardCopy,
   Copy,
+  Download,
   Eye,
   Paperclip,
   Play,
@@ -51,7 +53,11 @@ export function HistoryPage() {
 
   const [runs, setRuns] = useState<RunSummaryItem[]>([]);
   const [logs, setLogs] = useState<LogEvent[]>([]);
+  const [logsTotalCount, setLogsTotalCount] = useState(0);
+  const [logsHasMore, setLogsHasMore] = useState(false);
+  const [logsFirstSeq, setLogsFirstSeq] = useState<number | undefined>(undefined);
   const [logsLoading, setLogsLoading] = useState(false);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [deviceFilter, setDeviceFilter] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [runSearch, setRunSearch] = useState("");
@@ -59,7 +65,9 @@ export function HistoryPage() {
 
   const [grep, setGrep] = useState("");
   const [levels, setLevels] = useState("");
-  const [includeMachine, setIncludeMachine] = useState(false);
+  const [kinds, setKinds] = useState("");
+  const [includeDebug, setIncludeDebug] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
   const [activeRun, setActiveRun] = useState<RunSummaryItem | null>(null);
   const [activeArtifacts, setActiveArtifacts] = useState<RunArtifactItem[]>([]);
   const [activeFullOutput, setActiveFullOutput] = useState<Record<string, unknown> | undefined>(
@@ -97,6 +105,8 @@ export function HistoryPage() {
     [deviceFilter, pushToast, t],
   );
 
+  const effectiveIncludeDebug = includeDebug || levels === "debug";
+
   const loadLogs = useCallback(
     async (runId?: string) => {
       setLogsLoading(true);
@@ -105,18 +115,64 @@ export function HistoryPage() {
           runId: runId ?? (activeRunId || undefined),
           grep: grep.trim() || undefined,
           levels: levels.trim() || undefined,
-          includeMachine,
+          kinds: kinds.trim() || undefined,
+          includeDebug: effectiveIncludeDebug,
+          tail: true,
           limit: 200,
         });
         setLogs(res.items);
+        setLogsTotalCount(res.totalCount ?? res.items.length);
+        setLogsHasMore(Boolean(res.hasMore));
+        setLogsFirstSeq(res.firstSeq);
       } catch (err) {
         pushToast(t("history.queryLogsFailed"), { tone: "danger", detail: String(err) });
       } finally {
         setLogsLoading(false);
       }
     },
-    [activeRunId, grep, includeMachine, levels, pushToast, t],
+    [activeRunId, effectiveIncludeDebug, grep, kinds, levels, pushToast, t],
   );
+
+  const loadEarlierLogs = useCallback(async () => {
+    if (!activeRunId || !logsHasMore || logsFirstSeq === undefined || loadingEarlier) return;
+    setLoadingEarlier(true);
+    try {
+      const res = await api.queryLogs({
+        runId: activeRunId,
+        grep: grep.trim() || undefined,
+        levels: levels.trim() || undefined,
+        kinds: kinds.trim() || undefined,
+        includeDebug: effectiveIncludeDebug,
+        tail: true,
+        beforeSeq: logsFirstSeq,
+        limit: 200,
+      });
+      setLogs((prev) => {
+        const seen = new Set(prev.map((item) => item.seq));
+        const prepended = res.items.filter((item) => !seen.has(item.seq));
+        return [...prepended, ...prev];
+      });
+      setLogsHasMore(Boolean(res.hasMore));
+      if (res.firstSeq !== undefined) {
+        setLogsFirstSeq(res.firstSeq);
+      }
+    } catch (err) {
+      pushToast(t("history.queryLogsFailed"), { tone: "danger", detail: String(err) });
+    } finally {
+      setLoadingEarlier(false);
+    }
+  }, [
+    activeRunId,
+    effectiveIncludeDebug,
+    grep,
+    kinds,
+    levels,
+    loadingEarlier,
+    logsFirstSeq,
+    logsHasMore,
+    pushToast,
+    t,
+  ]);
 
   useEffect(() => {
     if (isHeadlessMode && deviceFilter && deviceFilter !== DEFAULT_HEADLESS_POOL_ID) {
@@ -172,6 +228,9 @@ export function HistoryPage() {
   useEffect(() => {
     if (!activeRunId) {
       setLogs([]);
+      setLogsTotalCount(0);
+      setLogsHasMore(false);
+      setLogsFirstSeq(undefined);
       return;
     }
     const timer = window.setTimeout(
@@ -221,7 +280,9 @@ export function HistoryPage() {
         runId: activeRunId,
         grep: grep.trim() || undefined,
         levels: levels.trim() || undefined,
-        evidence: includeMachine,
+        kinds: kinds.trim() || undefined,
+        includeDebug: effectiveIncludeDebug,
+        evidence: showDetails,
         limit: 500,
       });
       await navigator.clipboard?.writeText(text);
@@ -229,6 +290,24 @@ export function HistoryPage() {
     } catch (err) {
       pushToast(t("history.logsCopyFailed"), { tone: "danger", detail: String(err) });
     }
+  };
+
+  const downloadRunLogs = (format: "text" | "jsonl" = "text") => {
+    if (!activeRunId) return;
+    const url = api.getRunLogDownloadUrl(activeRunId, {
+      format,
+      includeDebug: effectiveIncludeDebug,
+      levels: levels.trim() || undefined,
+      kinds: kinds.trim() || undefined,
+      grep: grep.trim() || undefined,
+      evidence: showDetails,
+    });
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `run-${activeRunId}.${format === "jsonl" ? "jsonl" : "log"}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
   };
 
   const copyRunErrors = () => {
@@ -798,7 +877,10 @@ export function HistoryPage() {
                   value: "steps",
                   label: t("history.tabSteps", { count: activeRun.summary.steps?.length ?? 0 }),
                 },
-                { value: "logs", label: t("history.tabLogs", { count: logs.length }) },
+                {
+                  value: "logs",
+                  label: t("history.tabLogs", { count: logsTotalCount || logs.length }),
+                },
               ]}
             />
 
@@ -1001,35 +1083,73 @@ export function HistoryPage() {
                     />
                     <select
                       className="pl-select"
-                      style={{ width: 136, height: 32, fontSize: 12.5 }}
+                      style={{ width: 124, height: 32, fontSize: 12.5 }}
                       value={levels}
                       onChange={(e) => setLevels(e.target.value)}
                     >
                       <option value="">{t("history.allLevels")}</option>
-                      <option value="decide,progress">{t("history.levelDecideProgress")}</option>
-                      <option value="error,warn">{t("history.levelWarnError")}</option>
+                      <option value="info,warn,error">{t("history.levelInfoUp")}</option>
+                      <option value="warn,error">{t("history.levelWarnError")}</option>
                       <option value="debug">{t("history.levelDebug")}</option>
+                    </select>
+                    <select
+                      className="pl-select"
+                      style={{ width: 128, height: 32, fontSize: 12.5 }}
+                      value={kinds}
+                      onChange={(e) => setKinds(e.target.value)}
+                    >
+                      <option value="">{t("history.allKinds")}</option>
+                      <option value="decision,action">{t("history.kindActions")}</option>
+                      <option value="step">{t("history.kindSteps")}</option>
+                      <option value="console">{t("history.kindConsole")}</option>
+                      <option value="lifecycle">{t("history.kindLifecycle")}</option>
                     </select>
                   </div>
                   <div className="pl-between" style={{ gap: 8, flexWrap: "wrap" }}>
-                    <FilterChip
-                      active={includeMachine}
-                      onClick={() => setIncludeMachine((v) => !v)}
-                    >
-                      {isHeadlessMode || isHeadlessRun(activeRun)
-                        ? t("history.includeMachineHeadless")
-                        : t("history.includeMachine")}
-                    </FilterChip>
-                    <div className="pl-row" style={{ gap: 6 }}>
+                    <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                      <FilterChip
+                        active={effectiveIncludeDebug}
+                        onClick={() => setIncludeDebug((v) => !v)}
+                      >
+                        {t("history.includeDebug")}
+                      </FilterChip>
+                      <FilterChip active={showDetails} onClick={() => setShowDetails((v) => !v)}>
+                        {isHeadlessMode || isHeadlessRun(activeRun)
+                          ? t("history.includeEvidenceHeadless")
+                          : t("history.includeEvidence")}
+                      </FilterChip>
+                    </div>
+                    <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
                       <Button size="sm" disabled={logsLoading} onClick={() => void loadLogs()}>
                         <Search size={12} /> {t("history.filterBtn")}
                       </Button>
                       <Button size="sm" onClick={() => void copyDiagnosticLogs()}>
                         <ClipboardCopy size={12} /> {t("history.copyDiagLogs")}
                       </Button>
+                      <Button size="sm" onClick={() => downloadRunLogs("text")}>
+                        <Download size={12} /> {t("history.downloadLogs")}
+                      </Button>
                     </div>
                   </div>
                 </div>
+
+                {logsTotalCount > 0 && (logsHasMore || logsTotalCount > logs.length) && (
+                  <div className="pl-between" style={{ gap: 8, fontSize: 12 }}>
+                    <span className="text-muted tabular">
+                      {t("history.showingRange", { shown: logs.length, total: logsTotalCount })}
+                    </span>
+                    {logsHasMore && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={loadingEarlier}
+                        onClick={() => void loadEarlierLogs()}
+                      >
+                        <ChevronUp size={12} /> {t("history.loadEarlier")}
+                      </Button>
+                    )}
+                  </div>
+                )}
 
                 {logsLoading && logs.length === 0 ? (
                   <div className="pl-drawer-section">
@@ -1041,7 +1161,7 @@ export function HistoryPage() {
                 ) : (
                   <LiveLogViewer
                     logs={logs}
-                    showDetails={includeMachine}
+                    showDetails={showDetails}
                     maxHeight="58dvh"
                     ariaLabel={t("history.logsAria")}
                     emptyText={t("history.logsEmpty")}

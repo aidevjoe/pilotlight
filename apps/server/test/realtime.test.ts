@@ -288,9 +288,9 @@ describe("@pilot/server P3 realtime (Policy, WS Scrcpy, SSE)", () => {
                 targetKind: "device",
                 targetId: "dev-sse",
                 runId: "r-sse",
-                level: "decide",
-                phase: "decide",
-                line: "ℹ️ · 判定 SSE推送成功",
+                level: "info",
+                kind: "decision",
+                message: "SSE推送成功",
               });
             }
             if (collected.includes("SSE推送成功")) {
@@ -304,8 +304,86 @@ describe("@pilot/server P3 realtime (Policy, WS Scrcpy, SSE)", () => {
     });
 
     expect(sseData).toContain("event: connected");
+    expect(sseData).toContain("id: 1");
     expect(sseData).toContain("event: log");
     expect(sseData).toContain("SSE推送成功");
+  });
+
+  it("replays missed persisted log events on SSE reconnect via Last-Event-ID and sinceSeq", async () => {
+    const inst = await startControlPlane({
+      dbPath: ":memory:",
+      host: "127.0.0.1",
+      port: 0,
+      enableBackgroundSchedulers: false,
+    });
+    instances.push(inst);
+
+    const { runRepo } = inst.context;
+    runRepo.createRun({
+      runId: "r-replay",
+      targetKind: "device",
+      targetId: "dev-replay",
+      runKind: "script",
+      label: "replay",
+    });
+    const e1 = runRepo.appendEvent({
+      ts: 1001,
+      runId: "r-replay",
+      targetKind: "device",
+      targetId: "dev-replay",
+      level: "info",
+      kind: "log",
+      message: "first-event",
+    });
+    runRepo.appendEvent({
+      ts: 1002,
+      runId: "r-replay",
+      targetKind: "device",
+      targetId: "dev-replay",
+      level: "info",
+      kind: "log",
+      message: "missed-event-2",
+    });
+    runRepo.appendEvent({
+      ts: 1003,
+      runId: "r-replay",
+      targetKind: "device",
+      targetId: "dev-replay",
+      level: "warn",
+      kind: "log",
+      message: "missed-event-3",
+    });
+
+    const readReplay = (pathAndQuery: string, headers?: Record<string, string>) =>
+      new Promise<string>((resolve, reject) => {
+        const req = http.get(
+          `http://${inst.address.host}:${inst.address.port}${pathAndQuery}`,
+          { headers },
+          (res) => {
+            let collected = "";
+            res.on("data", (chunk: Buffer) => {
+              collected += chunk.toString("utf8");
+              if (collected.includes("missed-event-3")) {
+                req.destroy();
+                resolve(collected);
+              }
+            });
+          },
+        );
+        req.on("error", reject);
+      });
+
+    const byHeader = await readReplay("/api/events/stream?runId=r-replay", {
+      "Last-Event-ID": String(e1.seq),
+    });
+    expect(byHeader).not.toContain("first-event");
+    expect(byHeader).toContain("missed-event-2");
+    expect(byHeader).toContain("missed-event-3");
+
+    const byQuery = await readReplay(`/api/events/stream?runId=r-replay&sinceSeq=${e1.seq}`);
+    expect(byQuery).not.toContain("first-event");
+    expect(byQuery).toContain("missed-event-2");
+    expect(byQuery).toContain("missed-event-3");
   });
 
   it("enforces Bearer header authentication and rejects query token on WebSocket Scrcpy upgrades", async () => {

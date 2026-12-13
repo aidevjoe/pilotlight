@@ -21,12 +21,14 @@ import { normalizeText } from "./observation.js";
 
 const NOOP_TRACE: TraceLoggerContract = {
   debug() {},
-  act() {},
-  decide() {},
-  note() {},
-  block() {},
+  info() {},
   warn() {},
   error() {},
+  act() {},
+  decide() {},
+  lifecycle() {},
+  console() {},
+  step() {},
 };
 
 export function pageTextKey(observation: Observation): string {

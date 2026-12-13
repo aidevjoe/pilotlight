@@ -22,7 +22,7 @@ import type {
   LogHandle,
   NotifyHandle,
   RunMode,
-  ScriptLogLevel,
+  ScriptLogEntry,
   StoreHandle,
 } from "@pilot/script-runner";
 import type {
@@ -665,7 +665,7 @@ export class SessionNotifyHandle implements NotifyHandle {
   async send(message: NotifyMessage): Promise<void> {
     if (this.runMode === "dryRun") {
       this.intercepted.push(message);
-      this.session.trace.note(
+      this.session.trace.info(
         `[dry-run] Skipped notification: ${message.title ?? "Script Notification"} / ${message.body}`,
         { dryRun: true, level: message.level ?? "info" },
       );
@@ -698,7 +698,7 @@ export class TraceNotifyHandle implements NotifyHandle {
   async send(message: NotifyMessage): Promise<void> {
     if (this.runMode === "dryRun") {
       this.intercepted.push(message);
-      this.trace.note(
+      this.trace.info(
         `[dry-run] Skipped notification: ${message.title ?? "Script Notification"} / ${message.body}`,
         { dryRun: true, level: message.level ?? "info" },
       );
@@ -728,35 +728,58 @@ export class TraceLogHandle implements LogHandle {
     private readonly contextMeta?: { scriptId: string; entryId?: string },
   ) {}
 
-  log(
-    level: ScriptLogLevel,
-    message: string,
-    meta?: Record<string, unknown>,
-    reason?: string,
-  ): void {
-    const mergedMeta = this.contextMeta ? { ...this.contextMeta, ...(meta ?? {}) } : meta;
-    switch (level) {
-      case "debug":
-        if (this.trace.debug) {
-          this.trace.debug(message, mergedMeta);
+  log(entry: ScriptLogEntry): void {
+    const mergedMeta = this.contextMeta
+      ? { ...this.contextMeta, ...(entry.meta ?? {}) }
+      : entry.meta;
+    const opts = {
+      ...(entry.step ? { step: entry.step } : {}),
+      ...(entry.reason ? { reason: entry.reason } : {}),
+      ...(entry.ts ? { ts: entry.ts } : {}),
+    };
+    switch (entry.kind) {
+      case "action":
+        this.trace.act(entry.message, entry.reason, mergedMeta, opts);
+        break;
+      case "decision":
+        this.trace.decide(entry.message, entry.reason, mergedMeta, opts);
+        break;
+      case "lifecycle":
+        this.trace.lifecycle(entry.level, entry.message, mergedMeta, opts);
+        break;
+      case "console":
+        if (this.trace.console) {
+          this.trace.console(entry.level, entry.message, mergedMeta, opts);
         } else {
-          this.trace.note(message, mergedMeta);
+          this.trace.info(entry.message, mergedMeta, opts);
         }
         break;
-      case "act":
-        this.trace.act(message, reason || "Script action", mergedMeta);
-        break;
-      case "decide":
-        this.trace.decide(message, reason || "Script decision", mergedMeta);
-        break;
-      case "warn":
-        this.trace.warn(message, mergedMeta);
-        break;
-      case "error":
-        this.trace.error(message, mergedMeta);
+      case "step":
+        if (this.trace.step) {
+          this.trace.step(entry.level, entry.message, mergedMeta, opts);
+        } else {
+          this.trace.info(entry.message, mergedMeta, opts);
+        }
         break;
       default:
-        this.trace.note(message, mergedMeta);
+        switch (entry.level) {
+          case "debug":
+            if (this.trace.debug) {
+              this.trace.debug(entry.message, mergedMeta, opts);
+            } else {
+              this.trace.info(entry.message, mergedMeta, opts);
+            }
+            break;
+          case "warn":
+            this.trace.warn(entry.message, mergedMeta, opts);
+            break;
+          case "error":
+            this.trace.error(entry.message, mergedMeta, opts);
+            break;
+          default:
+            this.trace.info(entry.message, mergedMeta, opts);
+            break;
+        }
         break;
     }
   }
@@ -820,7 +843,7 @@ export class EnvVarHandle implements EnvHandle {
   async markStatus(id: string, status: ScriptEnvStatus, message?: string): Promise<void> {
     this.markedStatuses.set(id, status);
     if (this.runMode === "dryRun") {
-      this.trace?.note(
+      this.trace?.info(
         `[dry-run] Skipped env.markStatus(${id}, ${status})${message ? `: ${message}` : ""}`,
         { dryRun: true, envId: id, status },
       );

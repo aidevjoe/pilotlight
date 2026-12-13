@@ -1,4 +1,4 @@
-import { type AppConfig, ValidationError } from "@pilot/contracts";
+import { type AppConfig, LOG_LEVELS, ValidationError } from "@pilot/contracts";
 import type { DeepPartialAppConfig } from "./repositories/config-repo.js";
 
 /**
@@ -191,7 +191,6 @@ const CONSOLE_RULES = {
   port: (v: unknown, p: string) => assertInt(v, p, 1, 65_535),
   allowedHosts: (v: unknown, p: string) => assertStringArray(v, p, 64, 255),
   maxHistoryRecords: (v: unknown, p: string) => assertInt(v, p, 1, 100_000),
-  maxRecordLogLines: (v: unknown, p: string) => assertInt(v, p, 1, 100_000),
   statusPushIntervalMs: (v: unknown, p: string) => assertInt(v, p, 50, 60_000),
   autoCheckUpdates: (v: unknown, p: string) => assertBoolean(v, p),
   ignoredUpdateVersion: (v: unknown, p: string) => assertString(v, p, 64),
@@ -230,6 +229,7 @@ const SCRIPT_GATEWAY_RULES = {
   maxCallsPerSecond: (v: unknown, p: string) => assertInt(v, p, 1, 100_000),
   maxCallsTotal: (v: unknown, p: string) => assertInt(v, p, 1, 100_000_000),
   maxLogEntries: (v: unknown, p: string) => assertInt(v, p, 1, 1_000_000),
+  logLevel: (v: unknown, p: string) => assertEnum(v, p, LOG_LEVELS),
   httpMaxTimeoutMs: (v: unknown, p: string) => assertInt(v, p, 1_000, 300_000),
   httpProxy: (v: unknown, p: string) => assertOptionalProxyUrl(v, p),
   httpNoProxy: (v: unknown, p: string) => assertString(v, p, 1024),

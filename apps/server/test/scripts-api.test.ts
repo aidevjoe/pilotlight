@@ -1126,9 +1126,9 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
 
     // 平台 dry-run 自动把脚本声明的业务演练参数置为 true（调用方未显式传值时）
     const logsJson = (await (await fetch(`${baseUrl}/api/logs?runId=${started.runId}`)).json()) as {
-      items: Array<{ line?: string }>;
+      items: Array<{ message?: string }>;
     };
-    const lines = logsJson.items.map((l) => l.line ?? "");
+    const lines = logsJson.items.map((l) => l.message ?? "");
     expect(lines.some((l) => l.includes("businessDryRun=true"))).toBe(true);
     // 通知被拦下并留下可审计的日志，而不是静默丢弃
     expect(lines.some((l) => l.includes("[dry-run] Skipped notification"))).toBe(true);

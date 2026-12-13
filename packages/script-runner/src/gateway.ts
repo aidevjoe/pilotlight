@@ -1,6 +1,13 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import {
+  LOG_KINDS,
+  LOG_LEVELS,
+  type LogKind,
+  type LogLevel,
+  meetsLogLevel,
+} from "@pilot/contracts";
 import type {
   DeviceInfo,
   DeviceKey,
@@ -34,6 +41,17 @@ import { matchTemplateImage } from "./vision/template-matcher.js";
 const DEFAULT_MAX_CALLS_PER_SECOND = 120;
 const DEFAULT_MAX_CALLS_TOTAL = 5000;
 const DEFAULT_MAX_LOG_ENTRIES = 5000;
+const DEFAULT_MAX_LOGS_PER_SECOND = 200;
+
+/** 单条日志字段长度/字节保护上限，防止单条大 JSON 撑爆 DB 与 SSE。 */
+export const MAX_LOG_MESSAGE_CHARS = 8 * 1024;
+export const MAX_LOG_REASON_CHARS = 2 * 1024;
+export const MAX_LOG_STEP_CHARS = 256;
+export const MAX_LOG_META_BYTES = 16 * 1024;
+const RAW_LOG_TEXT_HARD_CAP = 128 * 1024;
+
+const VALID_LOG_LEVEL_SET = new Set<string>(LOG_LEVELS);
+const VALID_LOG_KIND_SET = new Set<string>(LOG_KINDS);
 
 /** 单次运行结构化产出 JSON 最大字节数（64 KB）。 */
 export const MAX_RUN_OUTPUT_BYTES = 64 * 1024;
@@ -438,22 +456,26 @@ export interface NotifyHandle {
   send(message: NotifyMessage): Promise<void>;
 }
 
-export type ScriptLogLevel = "debug" | "info" | "warn" | "error" | "act" | "decide";
-
 export interface ScriptLogEntry {
-  level: ScriptLogLevel;
+  ts?: number;
+  level: LogLevel;
+  kind?: LogKind;
   message: string;
   reason?: string;
+  step?: string;
   meta?: Record<string, unknown>;
 }
 
 export interface LogHandle {
-  log(
-    level: ScriptLogLevel,
-    message: string,
-    meta?: Record<string, unknown>,
-    reason?: string,
-  ): void;
+  log(entry: ScriptLogEntry): void;
+}
+
+function clampLogText(text: string, maxChars: number, originalLength: number): string {
+  if (text.length <= maxChars && originalLength <= RAW_LOG_TEXT_HARD_CAP) {
+    return text;
+  }
+  const omitted = Math.max(0, originalLength - maxChars);
+  return `${text.slice(0, maxChars)}…[truncated ${omitted} chars]`;
 }
 
 export interface FakeDeviceAction {
@@ -717,8 +739,12 @@ export interface CapabilityGatewayOptions {
     maxCallsPerSecond?: number;
     maxCallsTotal?: number;
   };
-  /** 保留在 gateway.logs 中的最大日志条数；超出后写入一条截断提示。 */
+  /** 单次运行允许输出的脚本日志最大条数；超限后同时截断 gateway.logs 与下游 logger，仅保留小额 error/lifecycle 应急预算。 */
   maxLogEntries?: number;
+  /** 单次运行脚本日志的最低记录级别（默认 `debug`，即全部保留）。 */
+  logLevel?: LogLevel;
+  /** 脚本日志滑动 1s 窗口限速上限（默认 200 条/秒，error 与 lifecycle 豁免）。 */
+  maxLogsPerSecond?: number;
   /** ctx.http.fetch 的出站安全策略（默认拒绝回环/私网地址，响应体上限 2 MiB）。 */
   httpPolicy?: GuardedFetchPolicy;
   /** 脚本解压安装目录，用于安全解析 screen.findImage("assets/xxx.png") 相对路径。 */
@@ -741,16 +767,24 @@ export class CapabilityGateway {
   private readonly maxCallsPerSecond: number;
   private readonly maxCallsTotal: number;
   private readonly maxLogEntries: number;
+  private readonly maxEmergencyErrorLogs: number;
+  private readonly minLogLevel: LogLevel;
+  private readonly maxLogsPerSecond: number;
   private readonly httpPolicy: GuardedFetchPolicy;
   private readonly scriptDir?: string;
   private readonly recentTimestamps: number[] = [];
+  private readonly recentLogTimestamps: number[] = [];
   private readonly secretsToRedact = new Set<string>();
   private runOutput: Record<string, unknown> = {};
   private runOutputTruncatedWarned = false;
   private artifactCount = 0;
   private artifactTotalBytes = 0;
   private totalCalls = 0;
+  private emittedLogCount = 0;
+  private emergencyErrorLogCount = 0;
   private logLimitNoticeEmitted = false;
+  private rateDroppedCount = 0;
+  private lastRateLimitNoticeAt = 0;
 
   readonly logs: ScriptLogEntry[] = [];
 
@@ -776,6 +810,11 @@ export class CapabilityGateway {
       return undefined;
     }
     return { ...this.runOutput };
+  }
+
+  /** 动态注册额外需要脱敏的敏感字符串（供 `ctx.log.redact(secret)` 调用）。 */
+  addRedactedSecret(secret: string): void {
+    this.registerSecret(secret);
   }
 
   private registerSecret(value: string | undefined): void {
@@ -820,31 +859,125 @@ export class CapabilityGateway {
     return value;
   }
 
-  emitLog(entry: ScriptLogEntry): void {
-    const safeEntry: ScriptLogEntry =
-      this.secretsToRedact.size === 0
-        ? entry
-        : {
-            level: entry.level,
-            message: this.redactText(entry.message),
-            ...(entry.reason !== undefined ? { reason: this.redactText(entry.reason) } : {}),
-            ...(entry.meta !== undefined
-              ? { meta: this.redactUnknown(entry.meta) as Record<string, unknown> }
-              : {}),
-          };
-    // 日志直通独立通道：不消耗业务 RPC 限流配额，只保留内存保护上限
-    if (this.logs.length < this.maxLogEntries) {
-      this.logs.push(safeEntry);
-    } else if (!this.logLimitNoticeEmitted) {
-      this.logLimitNoticeEmitted = true;
-      const notice: ScriptLogEntry = {
-        level: "warn",
-        message: `Log limit reached (${this.maxLogEntries} entries); further logs omitted`,
-      };
-      this.logs.push(notice);
-      this.logger?.log(notice.level, notice.message, notice.meta, notice.reason);
+  private normalizeLogEntry(entry: ScriptLogEntry): ScriptLogEntry {
+    const level: LogLevel = VALID_LOG_LEVEL_SET.has(entry.level) ? entry.level : "info";
+    const kind: LogKind = entry.kind && VALID_LOG_KIND_SET.has(entry.kind) ? entry.kind : "log";
+    const ts =
+      typeof entry.ts === "number" && Number.isFinite(entry.ts) ? Math.floor(entry.ts) : undefined;
+
+    const rawMsg = String(entry.message ?? "");
+    const safeRawMsg =
+      rawMsg.length > RAW_LOG_TEXT_HARD_CAP ? rawMsg.slice(0, RAW_LOG_TEXT_HARD_CAP) : rawMsg;
+    const message = clampLogText(this.redactText(safeRawMsg), MAX_LOG_MESSAGE_CHARS, rawMsg.length);
+
+    let reason: string | undefined;
+    if (entry.reason !== undefined) {
+      const rawReason = String(entry.reason);
+      const safeRawReason =
+        rawReason.length > RAW_LOG_TEXT_HARD_CAP
+          ? rawReason.slice(0, RAW_LOG_TEXT_HARD_CAP)
+          : rawReason;
+      reason = clampLogText(this.redactText(safeRawReason), MAX_LOG_REASON_CHARS, rawReason.length);
     }
-    this.logger?.log(safeEntry.level, safeEntry.message, safeEntry.meta, safeEntry.reason);
+
+    let step: string | undefined;
+    if (entry.step !== undefined) {
+      const rawStep = String(entry.step).trim();
+      if (rawStep) {
+        const safeRawStep =
+          rawStep.length > RAW_LOG_TEXT_HARD_CAP
+            ? rawStep.slice(0, RAW_LOG_TEXT_HARD_CAP)
+            : rawStep;
+        step = clampLogText(this.redactText(safeRawStep), MAX_LOG_STEP_CHARS, rawStep.length);
+      }
+    }
+
+    let meta: Record<string, unknown> | undefined;
+    if (isPlainRecord(entry.meta)) {
+      const redactedMeta = this.redactUnknown(entry.meta);
+      if (isPlainRecord(redactedMeta)) {
+        const clamped = clampRunOutput(redactedMeta, MAX_LOG_META_BYTES);
+        meta = clamped.data;
+        if (clamped.truncated) {
+          meta._truncated = true;
+        }
+      }
+    }
+
+    return {
+      ...(ts !== undefined ? { ts } : {}),
+      level,
+      kind,
+      message,
+      ...(reason !== undefined ? { reason } : {}),
+      ...(step !== undefined ? { step } : {}),
+      ...(meta !== undefined && Object.keys(meta).length > 0 ? { meta } : {}),
+    };
+  }
+
+  emitLog(entry: ScriptLogEntry): void {
+    const safeEntry = this.normalizeLogEntry(entry);
+    const level = safeEntry.level;
+    const kind = safeEntry.kind ?? "log";
+    const isCritical = level === "error" || kind === "lifecycle";
+
+    // 1. 级别过滤（lifecycle 事件始终保留）
+    if (kind !== "lifecycle" && !meetsLogLevel(level, this.minLogLevel)) {
+      return;
+    }
+
+    // 2. 硬性总条数保护：超限后同时停止写入 gateway.logs 与下游 logger，
+    //    但为 error / lifecycle 保留小额应急预算，确保末尾失败/异常原因可见。
+    if (this.emittedLogCount >= this.maxLogEntries) {
+      if (!this.logLimitNoticeEmitted) {
+        this.logLimitNoticeEmitted = true;
+        const notice: ScriptLogEntry = {
+          level: "warn",
+          kind: "lifecycle",
+          message: `Log limit reached (${this.maxLogEntries} entries); non-error logs omitted`,
+        };
+        this.logs.push(notice);
+        this.logger?.log(notice);
+      }
+      if (!isCritical || this.emergencyErrorLogCount >= this.maxEmergencyErrorLogs) {
+        return;
+      }
+      this.emergencyErrorLogCount += 1;
+      this.logs.push(safeEntry);
+      this.logger?.log(safeEntry);
+      return;
+    }
+
+    // 3. 高频限速保护（滑动 1s 窗口；error 与 lifecycle 豁免）
+    if (!isCritical) {
+      const now = Date.now();
+      const cutoff = now - 1000;
+      while (this.recentLogTimestamps[0] !== undefined && this.recentLogTimestamps[0] < cutoff) {
+        this.recentLogTimestamps.shift();
+      }
+      if (this.recentLogTimestamps.length >= this.maxLogsPerSecond) {
+        this.rateDroppedCount += 1;
+        if (now - this.lastRateLimitNoticeAt >= 5000) {
+          const dropped = this.rateDroppedCount;
+          this.rateDroppedCount = 0;
+          this.lastRateLimitNoticeAt = now;
+          const notice: ScriptLogEntry = {
+            level: "warn",
+            kind: "lifecycle",
+            message: `Log rate limit reached (${this.maxLogsPerSecond}/s); throttling high-frequency logs`,
+            meta: { dropped },
+          };
+          this.logs.push(notice);
+          this.logger?.log(notice);
+        }
+        return;
+      }
+      this.recentLogTimestamps.push(now);
+    }
+
+    this.emittedLogCount += 1;
+    this.logs.push(safeEntry);
+    this.logger?.log(safeEntry);
   }
 
   constructor(options: CapabilityGatewayOptions) {
@@ -881,6 +1014,10 @@ export class CapabilityGateway {
     );
     this.maxCallsTotal = toPositiveInt(options.rateLimit?.maxCallsTotal, DEFAULT_MAX_CALLS_TOTAL);
     this.maxLogEntries = toPositiveInt(options.maxLogEntries, DEFAULT_MAX_LOG_ENTRIES);
+    this.maxEmergencyErrorLogs = Math.min(50, Math.max(1, Math.floor(this.maxLogEntries * 0.1)));
+    this.minLogLevel =
+      options.logLevel && VALID_LOG_LEVEL_SET.has(options.logLevel) ? options.logLevel : "debug";
+    this.maxLogsPerSecond = toPositiveInt(options.maxLogsPerSecond, DEFAULT_MAX_LOGS_PER_SECOND);
     this.httpPolicy = options.httpPolicy ?? {};
     this.scriptDir = options.scriptDir;
   }
@@ -1287,11 +1424,15 @@ export class CapabilityGateway {
         return await this.human.waitForHuman(message, options);
       }
       case "log.emit": {
-        const level = (params.level ?? "info") as ScriptLogLevel;
+        const ts =
+          typeof params.ts === "number" && Number.isFinite(params.ts) ? params.ts : undefined;
+        const level = (params.level ?? "info") as LogLevel;
+        const kind = (params.kind ?? "log") as LogKind;
         const message = String(params.message ?? "");
         const reason = typeof params.reason === "string" ? params.reason : undefined;
+        const step = typeof params.step === "string" ? params.step : undefined;
         const meta = params.meta as Record<string, unknown> | undefined;
-        this.emitLog({ level, message, reason, meta });
+        this.emitLog({ ts, level, kind, message, reason, step, meta });
         return null;
       }
       case "run.saveArtifact": {

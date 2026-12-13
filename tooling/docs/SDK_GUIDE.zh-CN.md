@@ -27,7 +27,7 @@ export default defineScript({
   - `"ocr"`：直接截屏并运行 OCR，跳过控件树拉取（每帧可省 1–3 秒；适合轮询短时横幅或控件树易卡死的页面）。
   - `"full"`：合并控件树与全屏 OCR 并去重。**Canvas、WebView 或游戏类界面请始终使用 `"full"`。**
   - 返回的 `nodes[]` 均包含 `bounds` 与 `center` 供点击。若 OCR 后端未返回坐标框，识别到的纯文本会进入 `snapshot.unpositionedText`（`string[]`），仅用于文本断言。
-- **日志中的屏幕证据**：每次读屏都会把最新一帧的文本记录在 `machine.screen` 下（含 `nodes[]` 与 `unpositionedText[]`，不存截图）。可通过 `pilot-dev.mjs logs <runId> --evidence` 查看。
+- **日志中的屏幕证据**：每次读屏都会将最新一帧去重保存在独立帧表（含 `nodes[]` 与 `unpositionedText[]`，不存截图），日志条目仅通过 `frameSeq` 按需关联。可通过 `pilot-dev.mjs logs <runId> --evidence` 或前端按需展开查看。
 - **`minScore` 与 `region`**：`ctx.screen.read({ source: "full", minScore: 0.25, region: [0, 0.5, 1, 1] })` 可按最小 OCR 置信度与 `0..1` 归一化区域过滤，忽略顶栏/底栏中的同名干扰文案。
 - **高级匹配与等待方法**：
   - `ctx.screen.find(matcher, opts?)` / `findAll(matcher, opts?)` / `click(matcher, opts?)`：支持按 `text`（字符串或正则）、`textContains`、`resourceId`、`className`、`contentDesc`、`clickable` 或 `region` 匹配。
@@ -60,11 +60,14 @@ if (dev.platform === "ios") {
 
 ## 4. 结构化决策日志（`ctx.log`）
 
-对关键分支与操作使用 `decide` 与 `act`，Web 控制台会据此渲染清晰的步骤时间线：
+日志模型由正交的 `level`（`debug`/`info`/`warn`/`error`）与 `kind`（`log`/`action`/`decision`/`step`/`console`/`lifecycle`）构成，Web 控制台会据此渲染清晰的步骤时间线：
 
-- `ctx.log.decide(decision, reason, meta?)`：记录决策结论与依据。
-- `ctx.log.act(action, reason, meta?)`：记录设备动作、目标坐标与上下文。
-- `ctx.log.info / warn / error / debug`：常规进度与诊断日志（可在日志级别筛选器中切换显示 `debug`）。
+- `ctx.log.decide(decision, reason?, meta?)`：记录决策结论与可选依据。
+- `ctx.log.act(action, reason?, meta?)`：记录设备动作、可选依据与目标上下文。
+- `ctx.log.step(title, fn, meta?)`：包裹可嵌套执行步骤，自动记录开始/完成耗时与错误，并为内部日志附带 `step` 路径。
+- `ctx.log.child(bindings)`：创建自动合并默认 `meta` 的子日志器。
+- `ctx.log.redact(secret)`：动态注册运行期敏感值，后续日志中自动脱敏为 `***`。
+- `ctx.log.info / warn / error / debug`：常规进度与诊断日志（`console.{debug,log,info,warn,error}` 也会自动桥接）。
 
 ## 5. 返回值与冷却调度（`ScriptRunOutcome`）
 

@@ -4,6 +4,8 @@ import type {
   DevicePlatform,
   DeviceRecord,
   HumanInterventionEvent,
+  LogKind,
+  LogLevel,
   OcrEngineInfo,
   OcrWarning,
   TargetKind,
@@ -527,9 +529,11 @@ export interface WebhookItem {
 
 export interface DeviceEvalSnippetLogItem {
   ts: number;
-  level: string;
+  level: LogLevel;
+  kind: LogKind;
   message: string;
   reason?: string;
+  step?: string;
   meta?: Record<string, unknown>;
 }
 

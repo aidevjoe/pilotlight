@@ -582,6 +582,29 @@ describe("@pilot/web console app", () => {
           { status: 200 },
         );
       }
+      if (url.startsWith("/api/runs/run-keep-1/frames/3")) {
+        return new Response(
+          JSON.stringify({
+            item: {
+              frameSeq: 3,
+              capturedAt: 1733240999000,
+              packageName: "com.example.shopapp",
+              source: "mixed",
+              screenSize: "1206x2622",
+              nodeCount: 1,
+              nodes: [
+                {
+                  text: "示例目标节点",
+                  source: "ocr",
+                  bounds: [100, 200, 300, 260],
+                  score: 0.99,
+                },
+              ],
+            },
+          }),
+          { status: 200 },
+        );
+      }
       if (url.startsWith("/api/logs?")) {
         return new Response(
           JSON.stringify({
@@ -589,29 +612,14 @@ describe("@pilot/web console app", () => {
               {
                 seq: 12,
                 ts: 1733241000000,
-                level: "decide",
-                phase: "decide",
-                line: "· 判定 日志已保留｜因为已完成检查",
-                detail: { matchRule: "check-ok" },
-                machine: {
-                  screen: {
-                    frameSeq: 3,
-                    capturedAt: 1733240999000,
-                    packageName: "com.example.shopapp",
-                    source: "mixed",
-                    screenSize: "1206x2622",
-                    nodeCount: 1,
-                    nodes: [
-                      {
-                        text: "示例目标节点",
-                        source: "ocr",
-                        bounds: [100, 200, 300, 260],
-                        score: 0.99,
-                      },
-                    ],
-                  },
-                },
-                deviceId: "android:m20",
+                level: "info",
+                kind: "decision",
+                message: "日志已保留",
+                reason: "已完成检查",
+                meta: { matchRule: "check-ok" },
+                frameSeq: 3,
+                targetKind: "device",
+                targetId: "android:m20",
                 runId: "run-keep-1",
               },
             ],
@@ -705,17 +713,18 @@ describe("@pilot/web console app", () => {
     });
     expect(container.textContent).toContain("本次任务日志");
     expect(container.textContent).toContain("决策");
-    expect(container.textContent).toContain("决策依据");
+    expect(container.textContent).toContain("详情");
     expect(container.textContent).toContain("日志已保留");
     expect(container.textContent).not.toContain("当前没有正在运行的任务");
 
-    // Expand 决策依据 and assert structured OCR/UI snapshot renders
+    // Expand 详情 and assert structured OCR/UI snapshot lazy-loads & renders
     const evidenceToggle = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("决策依据"),
+      b.textContent?.includes("详情"),
     );
     expect(evidenceToggle).toBeDefined();
     await act(async () => {
       evidenceToggle?.click();
+      await new Promise((r) => setTimeout(r, 40));
     });
     expect(container.textContent).toContain("OCR + 控件树");
     expect(container.textContent).toContain("示例目标节点");
@@ -1084,11 +1093,13 @@ describe("@pilot/web console app", () => {
               {
                 seq: 101,
                 ts: 1733241000000,
-                level: "act",
-                phase: "act",
-                line: "· 点击 确认按钮｜因为匹配到目标控件",
-                detail: { scriptId: "demo.quick", entryId: "demo-subtask" },
-                deviceId: "android:m20",
+                level: "info",
+                kind: "action",
+                message: "点击 确认按钮",
+                reason: "匹配到目标控件",
+                meta: { scriptId: "demo.quick", entryId: "demo-subtask" },
+                targetKind: "device",
+                targetId: "android:m20",
                 runId: "run-android-last",
               },
             ],

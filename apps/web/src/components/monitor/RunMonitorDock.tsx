@@ -125,7 +125,7 @@ function summarizeRunStep(
 
 export function RunMonitorDock() {
   const { t } = useI18n();
-  const { liveLogs, clearLiveLogs } = useLiveLogs();
+  const { liveLogs, getLogsForRun, clearLiveLogs } = useLiveLogs();
   const {
     status,
     isHeadlessMode,
@@ -233,7 +233,7 @@ export function RunMonitorDock() {
           }
           setMissingRunId(null);
           const logsRes = await api
-            .queryLogs({ runId: matched.runId, limit: 150, includeMachine: true })
+            .queryLogs({ runId: matched.runId, limit: 200, tail: true, includeDebug: true })
             .catch(() => ({ items: [] as LogEvent[] }));
           if (!cancelled) {
             setPersistedLogs(logsRes.items);
@@ -252,7 +252,7 @@ export function RunMonitorDock() {
         }
         setPinnedRunId(matched.runId);
         const logsRes = await api
-          .queryLogs({ runId: matched.runId, limit: 150, includeMachine: true })
+          .queryLogs({ runId: matched.runId, limit: 200, tail: true, includeDebug: true })
           .catch(() => ({ items: [] as LogEvent[] }));
         if (!cancelled) {
           setPersistedLogs(logsRes.items);
@@ -389,15 +389,20 @@ export function RunMonitorDock() {
   }, [monitorOpen]);
 
   const filteredLogs = useMemo(() => {
+    const scopedLiveLogs =
+      onlyCurrentRunLogs && displayRun ? getLogsForRun(displayRun.runId) : liveLogs;
     const basePool: LogEvent[] =
       !selectedActiveRun && persistedLogs.length > 0
         ? persistedLogs
         : (() => {
-            if (persistedLogs.length === 0) return liveLogs;
+            if (persistedLogs.length === 0) return scopedLiveLogs;
             const seen = new Set<string>();
             const merged: LogEvent[] = [];
-            for (const item of [...persistedLogs, ...liveLogs]) {
-              const key = `${item.seq ?? ""}:${item.ts}:${item.line}`;
+            for (const item of [...persistedLogs, ...scopedLiveLogs]) {
+              const key =
+                item.seq !== undefined
+                  ? `seq:${item.seq}`
+                  : `${item.ts}:${item.kind}:${item.message}`;
               if (!seen.has(key)) {
                 seen.add(key);
                 merged.push(item);
@@ -409,8 +414,16 @@ export function RunMonitorDock() {
     if (onlyCurrentRunLogs && displayRun) {
       rows = rows.filter((evt) => evt.runId === displayRun.runId);
     }
-    return rows.slice(-120);
-  }, [liveLogs, persistedLogs, selectedActiveRun, onlyCurrentRunLogs, logLevelFilter, displayRun]);
+    return rows.slice(-200);
+  }, [
+    liveLogs,
+    getLogsForRun,
+    persistedLogs,
+    selectedActiveRun,
+    onlyCurrentRunLogs,
+    logLevelFilter,
+    displayRun,
+  ]);
 
   const handleStopRun = useCallback(
     async (runId: string) => {
@@ -436,8 +449,9 @@ export function RunMonitorDock() {
     try {
       const text = await api.getLogTailText({
         runId: displayRun.runId,
+        includeDebug: logLevelFilter === "debug",
         evidence: true,
-        limit: 120,
+        limit: 200,
       });
       const stepSummary = summarizeRunStep(displayRun, t);
       const targetLabel = isHeadlessDisplay
@@ -452,7 +466,7 @@ export function RunMonitorDock() {
         detail: err instanceof Error ? err.message : String(err),
       });
     }
-  }, [displayRun, isHeadlessDisplay, pushToast, t]);
+  }, [displayRun, isHeadlessDisplay, logLevelFilter, pushToast, t]);
 
   const resolvedStreamStatus = streamStatus ?? t("monitor.statusConnecting");
   const isStreamConnected = resolvedStreamStatus === t("monitor.statusConnected");
