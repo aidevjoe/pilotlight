@@ -1,5 +1,6 @@
 package io.pilotlight.agent;
 
+import android.graphics.BitmapFactory;
 import android.util.Log;
 
 import java.io.DataInputStream;
@@ -52,6 +53,17 @@ public class OcrTcpServer {
         pool.shutdownNow();
     }
 
+    private static boolean isHeartbeat(byte[] jpeg) {
+        try {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, opts);
+            return opts.outWidth > 0 && opts.outWidth <= 64 && opts.outHeight > 0 && opts.outHeight <= 64;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private void handle(Socket client) {
         try {
             client.setSoTimeout(60000); // 空闲 60s 关闭，避免线程泄漏同时减少任务间隔内的重连
@@ -74,13 +86,19 @@ public class OcrTcpServer {
                 din.readFully(jpeg);
 
                 long t0 = System.nanoTime();
+                // 控制台保温心跳（≤64x64 的极小图）：跑一次合成文字的完整推理保持热状态，
+                // 响应仍为合法 OCR JSON，协议无需变更。
+                boolean heartbeat = isHeartbeat(jpeg);
+                if (heartbeat) {
+                    engine.keepWarm();
+                }
                 String json = engine.recognize(jpeg).toString();
                 long ms = (System.nanoTime() - t0) / 1_000_000;
                 byte[] resp = json.getBytes(StandardCharsets.UTF_8);
                 dout.writeInt(resp.length);
                 dout.write(resp);
                 dout.flush();
-                Log.d(TAG, "tcp ocr " + ms + "ms, bytes=" + len + ", resp=" + resp.length);
+                Log.i(TAG, "tcp ocr " + (heartbeat ? "[keepwarm] " : "") + ms + "ms, bytes=" + len + ", resp=" + resp.length);
             }
         } catch (java.net.SocketTimeoutException e) {
             Log.d(TAG, "idle timeout");

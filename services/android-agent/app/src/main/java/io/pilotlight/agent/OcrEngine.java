@@ -4,6 +4,9 @@ import android.app.ActivityManager;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
 import android.os.Build;
 import android.os.Process;
 import android.util.Log;
@@ -54,6 +57,10 @@ public class OcrEngine {
     private static final String ASSET_DET = "ppocr/PP-OCRv6_det_tiny.onnx";
     private static final String ASSET_REC = "ppocr/PP-OCRv6_rec_tiny.onnx";
     private static final String ASSET_DICT_FALLBACK = "ppocr/ppocrv6_tiny_dict.txt";
+
+    private static final int WARMUP_PASSES = 2;
+    private static final int WARMUP_W = 540;
+    private static final int WARMUP_H = 480;
 
     // DBNet 检测超参（长边 640 相比 960 像素量减少约 55%，识别仍从原图裁剪）
     private static final int DET_MAX_SIDE = 640;
@@ -107,6 +114,9 @@ public class OcrEngine {
     private String recInputName;
     private List<String> dict;
     private boolean closed = false;
+    // 预热 / 保温专用：跳过并不写入全帧缓存，确保每次都真正跑完 det + rec
+    private volatile boolean warming = false;
+    private int warmSeq = 0;
     private byte[] lastFrameSig;
     private int lastFrameW;
     private int lastFrameH;
@@ -121,21 +131,56 @@ public class OcrEngine {
         this.appContext = context.getApplicationContext();
     }
 
-    /** 预热：加载 ONNX 会话与词表，并用小图触发一次内存分配。 */
+    /**
+     * 预热：加载 ONNX 会话与词表，并用带文字的合成截图跑完整的 det + rec 流程。
+     * 纯白小图只会触发 det（无文本框，rec 不会执行），rec 会话首次推理的内存分配仍留给第一次真实请求，
+     * 这正是“冷启动超时”的来源之一，所以这里必须画出文字让两条推理路径都被执行。
+     */
     public void warmup() {
         try {
             synchronized (lock) {
                 ensureInitializedLocked();
             }
-            Bitmap bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888);
-            try {
-                recognizeBitmap(bmp);
-            } finally {
-                bmp.recycle();
+            for (int i = 0; i < WARMUP_PASSES; i++) {
+                runWarmPass();
             }
             Log.i(TAG, "PP-OCRv6-tiny ONNX 预热完成，词表大小=" + (dict != null ? dict.size() : 0));
         } catch (Exception e) {
             Log.w(TAG, "PP-OCRv6-tiny 预热失败: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * 保温：控制台在任务期间发来的极小心跳图会触发它，
+     * 让推理线程、CPU 频率与模型内存页保持活跃，下一次真实请求不再冷启动。
+     */
+    public void keepWarm() {
+        try {
+            runWarmPass();
+        } catch (Exception e) {
+            Log.w(TAG, "keepWarm 失败: " + e.getMessage());
+        }
+    }
+
+    private void runWarmPass() throws Exception {
+        Bitmap bmp = Bitmap.createBitmap(WARMUP_W, WARMUP_H, Bitmap.Config.ARGB_8888);
+        try {
+            Canvas canvas = new Canvas(bmp);
+            canvas.drawColor(Color.WHITE);
+            Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            paint.setColor(Color.BLACK);
+            paint.setTextSize(48f);
+            canvas.drawText("Pilotlight OCR warmup 12345", 24f, 120f, paint);
+            canvas.drawText("The quick brown fox 67890", 24f, 260f, paint);
+            canvas.drawText("文字识别预热 #" + (++warmSeq % 97), 24f, 400f, paint);
+            warming = true;
+            try {
+                recognizeBitmap(bmp);
+            } finally {
+                warming = false;
+            }
+        } finally {
+            bmp.recycle();
         }
     }
 
@@ -351,7 +396,7 @@ public class OcrEngine {
                 int fw = src.getWidth();
                 int fh = src.getHeight();
                 byte[] frameSig = computeFrameSignature(src);
-                if (lastFrameJson != null && lastFrameSig != null
+                if (!warming && lastFrameJson != null && lastFrameSig != null
                         && lastFrameW == fw && lastFrameH == fh
                         && isFrameSimilar(lastFrameSig, frameSig)) {
                     long tHit = System.currentTimeMillis();
@@ -388,7 +433,7 @@ public class OcrEngine {
                         + ", nodes=" + nodes.length());
                 JSONObject out = new JSONObject();
                 out.put("nodes", nodes);
-                if (fw >= 128 && fh >= 128) {
+                if (!warming && fw >= 128 && fh >= 128) {
                     lastFrameW = fw;
                     lastFrameH = fh;
                     lastFrameSig = frameSig;
