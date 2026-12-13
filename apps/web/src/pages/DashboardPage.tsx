@@ -1,11 +1,9 @@
 import { DEFAULT_HEADLESS_POOL_ID } from "@pilot/contracts";
 import {
   Activity,
-  AlertTriangle,
   CalendarClock,
   Check,
   Code2,
-  KeyRound,
   Play,
   RefreshCw,
   Smartphone,
@@ -14,6 +12,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { FleetBatchPanel } from "../components/dashboard/FleetBatchPanel.js";
+import { TaskHealthBoard } from "../components/dashboard/TaskHealthBoard.js";
 import { ExecutionQueuePanel } from "../components/monitor/ExecutionQueuePanel.js";
 import { Badge, Button, Card, EmptyState, PageHeader, Skeleton } from "../components/ui/index.js";
 import { api } from "../lib/api/client.js";
@@ -49,8 +48,13 @@ export function DashboardPage() {
 
   const [runs, setRuns] = useState<RunSummaryItem[]>([]);
   const [scheduleCount, setScheduleCount] = useState<number>(0);
+  const [nextSchedule, setNextSchedule] = useState<{ label: string; nextFireAt: number } | null>(
+    null,
+  );
+  const [recentFilter, setRecentFilter] = useState<"all" | "failed">("all");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [healthRefreshKey, setHealthRefreshKey] = useState(0);
   const [stoppingRunId, setStoppingRunId] = useState<string | null>(null);
   const [quickStartDismissed, setQuickStartDismissed] = useState<boolean>(() => {
     try {
@@ -71,12 +75,27 @@ export function DashboardPage() {
 
   const load = useCallback(async () => {
     try {
-      const [runRes, schedRes] = await Promise.all([
-        api.listRuns(30),
+      const [runRes, schedRes, previewRes] = await Promise.all([
+        api.listRuns(40),
         api.listSchedules().catch(() => ({ items: [] })),
+        api.previewSchedules().catch(() => ({ items: [] })),
       ]);
       setRuns(runRes.items);
-      setScheduleCount(schedRes.items.filter((w) => w.enabled).length);
+      const enabledSchedules = schedRes.items.filter((w) => w.enabled);
+      setScheduleCount(enabledSchedules.length);
+      const nowMs = Date.now();
+      let earliest: { label: string; nextFireAt: number } | null = null;
+      for (const item of previewRes.items ?? []) {
+        if (!item.enabled) continue;
+        for (const t of item.perTarget ?? []) {
+          if (typeof t.nextFireAt === "number" && t.nextFireAt > nowMs) {
+            if (!earliest || t.nextFireAt < earliest.nextFireAt) {
+              earliest = { label: item.label || item.scheduleId, nextFireAt: t.nextFireAt };
+            }
+          }
+        }
+      }
+      setNextSchedule(earliest);
     } catch (err) {
       pushToast(t("dashboard.loadFailed"), {
         tone: "danger",
@@ -144,7 +163,93 @@ export function DashboardPage() {
     return ids;
   }, [queuedRuns]);
   const activeRunCount = status?.activeRuns.length ?? 0;
-  const expiredEnvCount = status?.env?.expiredCount ?? 0;
+
+  type RecentRow =
+    | { kind: "single"; key: string; run: RunSummaryItem }
+    | {
+        kind: "batch";
+        key: string;
+        batchId: string;
+        label: string;
+        targetRun: RunSummaryItem;
+        startedAt: number;
+        finishedAt?: number;
+        total: number;
+        successCount: number;
+        expiredCount: number;
+        blockedCount: number;
+        failedCount: number;
+        runningCount: number;
+        hasFailure: boolean;
+      };
+
+  const recentRows = useMemo<RecentRow[]>(() => {
+    const rows: RecentRow[] = [];
+    const batchIdxMap = new Map<string, number>();
+    for (const r of runs) {
+      if (r.batchId) {
+        const existingIdx = batchIdxMap.get(r.batchId);
+        const outcome = r.account?.accountOutcome;
+        const isExpired = outcome === "expired";
+        const isBlocked = outcome === "blocked";
+        const isFailed =
+          outcome === "failed" || (!isExpired && !isBlocked && r.status === "failed");
+        const isRunning = r.status === "running" || r.status === "queued";
+        const isSuccess =
+          outcome === "success" ||
+          (!isExpired && !isBlocked && !isFailed && r.status === "success");
+        if (existingIdx !== undefined) {
+          const row = rows[existingIdx];
+          if (row && row.kind === "batch") {
+            row.total += 1;
+            if (isSuccess) row.successCount += 1;
+            if (isExpired) row.expiredCount += 1;
+            if (isBlocked) row.blockedCount += 1;
+            if (isFailed) row.failedCount += 1;
+            if (isRunning) row.runningCount += 1;
+            if (isExpired || isBlocked || isFailed) {
+              row.hasFailure = true;
+              row.targetRun = r;
+            }
+            if (r.startedAt < row.startedAt) row.startedAt = r.startedAt;
+            if (
+              typeof r.finishedAt === "number" &&
+              (row.finishedAt === undefined || r.finishedAt > row.finishedAt)
+            ) {
+              row.finishedAt = r.finishedAt;
+            }
+          }
+        } else {
+          batchIdxMap.set(r.batchId, rows.length);
+          rows.push({
+            kind: "batch",
+            key: `batch:${r.batchId}`,
+            batchId: r.batchId,
+            label: r.label.replace(/\s*\[[^\]]+\]\s*$/, "").trim() || r.label,
+            targetRun: r,
+            startedAt: r.startedAt,
+            finishedAt: r.finishedAt,
+            total: 1,
+            successCount: isSuccess ? 1 : 0,
+            expiredCount: isExpired ? 1 : 0,
+            blockedCount: isBlocked ? 1 : 0,
+            failedCount: isFailed ? 1 : 0,
+            runningCount: isRunning ? 1 : 0,
+            hasFailure: isExpired || isBlocked || isFailed,
+          });
+        }
+      } else {
+        rows.push({ kind: "single", key: r.runId, run: r });
+      }
+    }
+    const filtered =
+      recentFilter === "failed"
+        ? rows.filter((row) =>
+            row.kind === "batch" ? row.hasFailure : row.run.status === "failed",
+          )
+        : rows;
+    return filtered.slice(0, 8);
+  }, [runs, recentFilter]);
 
   return (
     <>
@@ -157,6 +262,7 @@ export function DashboardPage() {
               disabled={refreshing}
               onClick={() => {
                 setRefreshing(true);
+                setHealthRefreshKey((k) => k + 1);
                 void Promise.all([refreshStatus(), refreshDevices(), load()]).finally(() =>
                   setRefreshing(false),
                 );
@@ -170,22 +276,6 @@ export function DashboardPage() {
           </>
         }
       />
-
-      {expiredEnvCount > 0 && (
-        <Card>
-          <div className="pl-between" style={{ flexWrap: "wrap", gap: 10 }}>
-            <div className="pl-row" style={{ gap: 8 }}>
-              <AlertTriangle size={16} style={{ color: "var(--status-danger)", flexShrink: 0 }} />
-              <span style={{ fontSize: 13.5, fontWeight: 500 }}>
-                {t("dashboard.envExpiredAlert", { count: expiredEnvCount })}
-              </span>
-            </div>
-            <Button size="sm" variant="danger" onClick={() => setTab("env")}>
-              <KeyRound size={12} /> {t("dashboard.envExpiredAction")}
-            </Button>
-          </div>
-        </Card>
-      )}
 
       {!loading &&
         !devicesLoading &&
@@ -407,13 +497,38 @@ export function DashboardPage() {
             </span>
           </div>
           <div className="pl-kpi-val">{scheduleCount}</div>
-          <div className="pl-kpi-foot">
+          <div className="pl-kpi-foot" style={{ flexWrap: "wrap", gap: 6 }}>
             <Button size="sm" onClick={() => setTab("schedules")}>
               <CalendarClock size={12} /> {t("dashboard.kpiViewSchedules")}
             </Button>
+            {nextSchedule && (
+              <span
+                className="muted truncate tabular"
+                style={{ fontSize: 11.5, maxWidth: "100%" }}
+                title={t("dashboard.kpiNextSchedule", {
+                  time: formatTimeShort(nextSchedule.nextFireAt),
+                  label: nextSchedule.label,
+                })}
+              >
+                {t("dashboard.kpiNextSchedule", {
+                  time: formatTimeShort(nextSchedule.nextFireAt),
+                  label: nextSchedule.label,
+                })}
+              </span>
+            )}
           </div>
         </Card>
       </div>
+
+      <TaskHealthBoard
+        refreshKey={healthRefreshKey}
+        onInspectRun={(runId) => navigate("history", runId)}
+        onOpenEnvPage={() => setTab("env")}
+        onNotify={pushToast}
+        onAfterRetry={async () => {
+          await Promise.all([refreshStatus(), load()]);
+        }}
+      />
 
       {status && status.activeRuns.length > 0 && (
         <Card title={t("dashboard.activeRunsTitle", { count: status.activeRuns.length })}>
@@ -520,68 +635,253 @@ export function DashboardPage() {
       <Card
         title={t("dashboard.recentRunsTitle")}
         action={
-          <Button size="sm" onClick={() => setTab("history")}>
-            {t("dashboard.viewAllHistory")}
-          </Button>
+          <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
+            <div className="pl-segmented pl-segmented--compact" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={recentFilter === "all"}
+                className="pl-segmented-btn"
+                data-active={recentFilter === "all" ? "true" : undefined}
+                onClick={() => setRecentFilter("all")}
+              >
+                {t("dashboard.recentFilterAll")}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={recentFilter === "failed"}
+                className="pl-segmented-btn"
+                data-active={recentFilter === "failed" ? "true" : undefined}
+                onClick={() => setRecentFilter("failed")}
+              >
+                {t("dashboard.recentFilterFailed")}
+              </button>
+            </div>
+            <Button size="sm" onClick={() => setTab("history")}>
+              {t("dashboard.viewAllHistory")}
+            </Button>
+          </div>
         }
       >
         {loading ? (
           <Skeleton rows={3} />
-        ) : runs.length === 0 ? (
-          <EmptyState title={t("dashboard.noRecentRuns")} />
+        ) : recentRows.length === 0 ? (
+          <EmptyState
+            title={
+              recentFilter === "failed" ? t("dashboard.noFailedRuns") : t("dashboard.noRecentRuns")
+            }
+          />
         ) : (
-          <div className="pl-table-wrap">
-            <table className="pl-table">
-              <thead>
-                <tr>
-                  <th>{t("dashboard.colTask")}</th>
-                  <th>{t("dashboard.colDevice")}</th>
-                  <th>{t("dashboard.colKind")}</th>
-                  <th>{t("dashboard.colStatus")}</th>
-                  <th>{t("dashboard.colDuration")}</th>
-                  <th>{t("dashboard.colStartedAt")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {runs.slice(0, 8).map((r) => {
-                  const st = formatRunStatus(r.status);
-                  const dur = r.finishedAt ? r.finishedAt - r.startedAt : undefined;
+          <>
+            {/* Desktop table view (>= 640px) */}
+            <div className="pl-table-wrap pl-recent-run-desktop">
+              <table className="pl-table">
+                <thead>
+                  <tr>
+                    <th>{t("dashboard.colTask")}</th>
+                    <th>{t("dashboard.colDevice")}</th>
+                    <th>{t("dashboard.colKind")}</th>
+                    <th>{t("dashboard.colStatus")}</th>
+                    <th>{t("dashboard.colDuration")}</th>
+                    <th>{t("dashboard.colStartedAt")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {recentRows.map((row) => {
+                    if (row.kind === "batch") {
+                      const dur = row.finishedAt ? row.finishedAt - row.startedAt : undefined;
+                      return (
+                        <tr
+                          key={row.key}
+                          tabIndex={0}
+                          style={{ cursor: "pointer" }}
+                          title={t("dashboard.clickToInspectRun")}
+                          onClick={() => navigate("history", row.targetRun.runId)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              navigate("history", row.targetRun.runId);
+                            }
+                          }}
+                        >
+                          <td>
+                            <span className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                              <span>{row.label}</span>
+                              <Badge tone="neutral">
+                                {t("history.batchBadge", { count: row.total })}
+                              </Badge>
+                            </span>
+                          </td>
+                          <td>
+                            <Badge tone="info">{t("schedules.headlessBadge")}</Badge>
+                          </td>
+                          <td>{formatRunKind(row.targetRun.runKind)}</td>
+                          <td>
+                            <span className="pl-row" style={{ gap: 4, flexWrap: "wrap" }}>
+                              {row.successCount > 0 && (
+                                <Badge tone="success">
+                                  {t("history.accountOutcomeSuccess", { count: row.successCount })}
+                                </Badge>
+                              )}
+                              {row.expiredCount > 0 && (
+                                <Badge tone="danger">
+                                  {t("history.accountOutcomeExpired", { count: row.expiredCount })}
+                                </Badge>
+                              )}
+                              {row.blockedCount > 0 && (
+                                <Badge tone="warn">
+                                  {t("history.accountOutcomeBlocked", { count: row.blockedCount })}
+                                </Badge>
+                              )}
+                              {row.failedCount > 0 && (
+                                <Badge tone="danger">
+                                  {t("history.accountOutcomeFailed", { count: row.failedCount })}
+                                </Badge>
+                              )}
+                              {row.runningCount > 0 && (
+                                <Badge tone="info" dot pulse>
+                                  {t("history.accountOutcomeRunning", { count: row.runningCount })}
+                                </Badge>
+                              )}
+                            </span>
+                          </td>
+                          <td className="tabular muted">{formatDuration(dur)}</td>
+                          <td className="tabular muted">{formatTimeShort(row.startedAt)}</td>
+                        </tr>
+                      );
+                    }
+                    const r = row.run;
+                    const st = formatRunStatus(r.status);
+                    const dur = r.finishedAt ? r.finishedAt - r.startedAt : undefined;
+                    return (
+                      <tr
+                        key={row.key}
+                        tabIndex={0}
+                        style={{ cursor: "pointer" }}
+                        title={t("dashboard.clickToInspectRun")}
+                        onClick={() => navigate("history", r.runId)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            navigate("history", r.runId);
+                          }
+                        }}
+                      >
+                        <td>{r.label}</td>
+                        <td>
+                          {isHeadlessTarget(r) ? (
+                            <Badge tone="info">{t("schedules.headlessBadge")}</Badge>
+                          ) : (
+                            formatRunTarget(r, deviceNameMap)
+                          )}
+                        </td>
+                        <td>{formatRunKind(r.runKind)}</td>
+                        <td>
+                          <Badge tone={st.tone} dot pulse={r.status === "running"}>
+                            {st.label}
+                          </Badge>
+                        </td>
+                        <td className="tabular muted">{formatDuration(dur)}</td>
+                        <td className="tabular muted">{formatTimeShort(r.startedAt)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile card list (< 640px) */}
+            <div className="pl-recent-run-mobile">
+              {recentRows.map((row) => {
+                if (row.kind === "batch") {
+                  const dur = row.finishedAt ? row.finishedAt - row.startedAt : undefined;
                   return (
-                    <tr
-                      key={r.runId}
-                      tabIndex={0}
-                      style={{ cursor: "pointer" }}
-                      title={t("dashboard.clickToInspectRun")}
-                      onClick={() => navigate("history", r.runId)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          navigate("history", r.runId);
-                        }
-                      }}
+                    <button
+                      key={row.key}
+                      type="button"
+                      className="pl-recent-run-card"
+                      onClick={() => navigate("history", row.targetRun.runId)}
                     >
-                      <td>{r.label}</td>
-                      <td>
-                        {isHeadlessTarget(r) ? (
-                          <Badge tone="info">{t("schedules.headlessBadge")}</Badge>
-                        ) : (
-                          formatRunTarget(r, deviceNameMap)
-                        )}
-                      </td>
-                      <td>{formatRunKind(r.runKind)}</td>
-                      <td>
-                        <Badge tone={st.tone} dot pulse={r.status === "running"}>
-                          {st.label}
+                      <div className="pl-between" style={{ gap: 8 }}>
+                        <span
+                          className="truncate"
+                          style={{ fontWeight: 600, fontSize: 13, minWidth: 0 }}
+                        >
+                          {row.label}
+                        </span>
+                        <Badge tone="neutral">
+                          {t("history.batchBadge", { count: row.total })}
                         </Badge>
-                      </td>
-                      <td className="tabular muted">{formatDuration(dur)}</td>
-                      <td className="tabular muted">{formatTimeShort(r.startedAt)}</td>
-                    </tr>
+                      </div>
+                      <div className="pl-row" style={{ gap: 4, flexWrap: "wrap" }}>
+                        {row.successCount > 0 && (
+                          <Badge tone="success">
+                            {t("history.accountOutcomeSuccess", { count: row.successCount })}
+                          </Badge>
+                        )}
+                        {row.expiredCount > 0 && (
+                          <Badge tone="danger">
+                            {t("history.accountOutcomeExpired", { count: row.expiredCount })}
+                          </Badge>
+                        )}
+                        {row.blockedCount > 0 && (
+                          <Badge tone="warn">
+                            {t("history.accountOutcomeBlocked", { count: row.blockedCount })}
+                          </Badge>
+                        )}
+                        {row.failedCount > 0 && (
+                          <Badge tone="danger">
+                            {t("history.accountOutcomeFailed", { count: row.failedCount })}
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="pl-between muted tabular" style={{ fontSize: 11.5 }}>
+                        <span>{t("schedules.headlessBadge")}</span>
+                        <span>
+                          {formatDuration(dur)} · {formatTimeShort(row.startedAt)}
+                        </span>
+                      </div>
+                    </button>
                   );
-                })}
-              </tbody>
-            </table>
-          </div>
+                }
+                const r = row.run;
+                const st = formatRunStatus(r.status);
+                const dur = r.finishedAt ? r.finishedAt - r.startedAt : undefined;
+                return (
+                  <button
+                    key={row.key}
+                    type="button"
+                    className="pl-recent-run-card"
+                    onClick={() => navigate("history", r.runId)}
+                  >
+                    <div className="pl-between" style={{ gap: 8 }}>
+                      <span
+                        className="truncate"
+                        style={{ fontWeight: 600, fontSize: 13, minWidth: 0 }}
+                      >
+                        {r.label}
+                      </span>
+                      <Badge tone={st.tone} dot pulse={r.status === "running"}>
+                        {st.label}
+                      </Badge>
+                    </div>
+                    <div className="pl-between muted tabular" style={{ fontSize: 11.5 }}>
+                      <span className="truncate">
+                        {isHeadlessTarget(r)
+                          ? t("schedules.headlessBadge")
+                          : formatRunTarget(r, deviceNameMap)}{" "}
+                        · {formatRunKind(r.runKind)}
+                      </span>
+                      <span style={{ flexShrink: 0 }}>
+                        {formatDuration(dur)} · {formatTimeShort(r.startedAt)}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </>
         )}
       </Card>
     </>

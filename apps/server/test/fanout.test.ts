@@ -291,17 +291,17 @@ export default defineHeadlessScript({
         id: "sched-conflict-account-env",
         label: "Conflicting accountEnv schedule",
         enabled: true,
-        scheduleType: "daily",
+        scheduleType: "interval",
+        intervalMinutes: 60,
         targetKind: "headless",
-        targetIds: ["headless:default"],
-        time: "09:00",
-        steps: [
-          { activityId: "script:acme.fanout-demo" },
-          { activityId: "script:acme.editor-env-test" },
-        ],
+        targetIds: [],
+        taskKinds: [],
+        steps: ["script:acme.fanout-demo", "script:acme.editor-env-test"],
       }),
     });
     expect(conflictSchedRes.status).toBe(400);
+    const conflictText = await conflictSchedRes.text();
+    expect(conflictText).toContain("accountEnv");
 
     // Snippet eval inherits scriptId's allowedEnv and still blocks undeclared env names
     inst.context.envRepo.create({ name: "EXTRA_TOKEN", value: "tok-allowed-123", enabled: true });
@@ -335,5 +335,76 @@ export default defineHeadlessScript({
     const evalBlockedBody = (await evalBlockedRes.json()) as { ok: boolean; error?: string };
     expect(evalBlockedBody.ok).toBe(false);
     expect(evalBlockedBody.error).toContain("OTHER_SECRET");
+
+    // Schedule accountTags subset filtering: only accounts matching the tag should run
+    const taggedEnv = inst.context.envRepo.create({
+      name: "MY_COOKIE",
+      value: "cookie_ok",
+      remark: "Account VIP",
+      tags: ["vip"],
+      enabled: true,
+    });
+    const tagSchedRes = await fetch(`${baseUrl}/api/schedules`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: "sched-vip-only",
+        label: "VIP Only Checkin",
+        enabled: true,
+        scheduleType: "interval",
+        intervalMinutes: 60,
+        targetKind: "headless",
+        targetIds: [],
+        taskKinds: [],
+        steps: ["script:acme.fanout-demo"],
+        accountRun: {
+          concurrency: 1,
+          staggerSeconds: 0,
+          skipAbnormal: true,
+          accountTags: ["vip"],
+        },
+      }),
+    });
+    expect(tagSchedRes.status).toBe(200);
+    const vipTrigRes = await fetch(`${baseUrl}/api/schedules/sched-vip-only/trigger`, {
+      method: "POST",
+    });
+    expect(vipTrigRes.status).toBe(202);
+    const vipTrigBody = (await vipTrigRes.json()) as {
+      totalAccounts: number;
+      items: Array<{ runId: string; account?: { envId: string } }>;
+    };
+    expect(vipTrigBody.totalAccounts).toBe(1);
+    expect(vipTrigBody.items[0]?.account?.envId).toBe(taggedEnv.id);
+    if (vipTrigBody.items[0]?.runId) {
+      await inst.context.runManager.waitForRun(vipTrigBody.items[0].runId);
+    }
+
+    // GET /api/runs/health returns 7-day trend, totals, failing scripts, failed batches, and abnormal envs
+    const healthRes = await fetch(`${baseUrl}/api/runs/health?days=7`);
+    expect(healthRes.status).toBe(200);
+    const healthBody = (await healthRes.json()) as {
+      days: number;
+      totals: {
+        totalRuns: number;
+        successRuns: number;
+        failedRuns: number;
+        abnormalEnvCount: number;
+      };
+      dailyTrend: Array<{ date: string; total: number }>;
+      failingScripts: Array<{ label: string; failedRuns: number }>;
+      failedBatches: Array<{ batchId: string; retryableCount: number }>;
+      abnormalEnvs: Array<{ name: string; status: string }>;
+    };
+    expect(healthBody.days).toBe(7);
+    expect(healthBody.dailyTrend).toHaveLength(7);
+    expect(healthBody.totals.totalRuns).toBeGreaterThanOrEqual(4);
+    expect(healthBody.totals.successRuns).toBeGreaterThanOrEqual(2);
+    expect(healthBody.totals.failedRuns).toBeGreaterThanOrEqual(1);
+    expect(healthBody.failingScripts.length).toBeGreaterThanOrEqual(1);
+    expect(healthBody.failedBatches.length).toBeGreaterThanOrEqual(1);
+    expect(
+      healthBody.abnormalEnvs.some((e) => e.name === "MY_COOKIE" && e.status === "expired"),
+    ).toBe(true);
   });
 });

@@ -9305,6 +9305,148 @@ button {
   font-weight: 600;
 }
 
+/* ================= Dashboard Health & Responsive Recent Runs ================= */
+.pl-health-stat-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  overflow: hidden;
+}
+
+.pl-health-stat-cell {
+  padding: 10px 14px;
+  min-width: 0;
+  border-right: 1px solid var(--border-subtle);
+}
+
+.pl-health-stat-cell:last-child {
+  border-right: none;
+}
+
+.pl-health-stat-cell--alert {
+  background: color-mix(in srgb, var(--status-danger-soft) 45%, var(--bg-elevated));
+}
+
+.pl-health-trend-box {
+  padding: 11px 14px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+}
+
+.pl-health-trend-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.pl-health-ok-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.pl-health-anomaly-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.pl-health-anomaly-card {
+  padding: 11px 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pl-health-anomaly-item {
+  text-align: left;
+  padding: 7px 9px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  cursor: pointer;
+  color: inherit;
+  width: 100%;
+  transition: border-color var(--transition-fast);
+}
+
+.pl-health-anomaly-item:hover {
+  border-color: var(--border-strong);
+}
+
+.pl-recent-run-desktop {
+  display: block;
+}
+
+.pl-recent-run-mobile {
+  display: none;
+}
+
+.pl-recent-run-card {
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pl-recent-run-card:active {
+  background: var(--bg-hover);
+}
+
+@media (max-width: 639px) {
+  .pl-health-stat-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pl-health-stat-cell {
+    padding: 9px 11px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .pl-health-stat-cell:nth-child(2n) {
+    border-right: none;
+  }
+
+  .pl-health-stat-cell:nth-last-child(-n + 2) {
+    border-bottom: none;
+  }
+
+  .pl-health-anomaly-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .pl-recent-run-desktop {
+    display: none;
+  }
+
+  .pl-recent-run-mobile {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

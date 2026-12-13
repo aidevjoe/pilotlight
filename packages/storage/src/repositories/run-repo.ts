@@ -224,9 +224,11 @@ export class RunRepository {
     targetId?: string;
     scriptId?: string;
     batchId?: string;
+    sinceMs?: number;
     limit?: number;
   }): RunRecord[] {
-    const limit = Math.max(1, Math.min(500, options?.limit ?? 50));
+    const maxLimit = options?.sinceMs !== undefined ? 5000 : 500;
+    const limit = Math.max(1, Math.min(maxLimit, options?.limit ?? 50));
     const conditions: string[] = [];
     const params: Array<string | number> = [];
     if (options?.targetKind) {
@@ -244,6 +246,10 @@ export class RunRepository {
     if (options?.batchId) {
       conditions.push("batch_id = ?");
       params.push(options.batchId);
+    }
+    if (options?.sinceMs !== undefined && Number.isFinite(options.sinceMs)) {
+      conditions.push("started_at >= ?");
+      params.push(Math.floor(options.sinceMs));
     }
     const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
     const rows = this.db.queryAll<RunRow>(
