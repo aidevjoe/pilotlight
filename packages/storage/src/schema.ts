@@ -325,6 +325,25 @@ const V1_SCHEMA_SQL = `
   CREATE INDEX IF NOT EXISTS idx_env_vars_name_sort
     ON env_vars (name, sort_order, created_at);
 
+  CREATE TABLE IF NOT EXISTS cookie_sync_sources (
+    source_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    ingest_key TEXT NOT NULL UNIQUE,
+    uuid TEXT NOT NULL,
+    password TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    rules_json TEXT NOT NULL DEFAULT '[]',
+    sync_count INTEGER NOT NULL DEFAULT 0,
+    last_sync_at INTEGER,
+    last_sync_status TEXT,
+    last_sync_message TEXT,
+    last_sync_stats_json TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_cookie_sync_sources_ingest_key
+    ON cookie_sync_sources (ingest_key);
+
   CREATE TABLE IF NOT EXISTS audit_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts INTEGER NOT NULL,
@@ -363,6 +382,12 @@ export function initSchema(db: DatabaseSync): void {
   db.exec("BEGIN IMMEDIATE;");
   try {
     db.exec(V1_SCHEMA_SQL);
+    const cookieSyncCols = db.prepare("PRAGMA table_info(cookie_sync_sources)").all() as Array<{
+      name?: string;
+    }>;
+    if (!cookieSyncCols.some((c) => c.name === "last_sync_stats_json")) {
+      db.exec("ALTER TABLE cookie_sync_sources ADD COLUMN last_sync_stats_json TEXT;");
+    }
     db.exec(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION};`);
     db.exec("COMMIT;");
   } catch (error) {

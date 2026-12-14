@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  CloudDownload,
   Copy,
   Eye,
   EyeOff,
@@ -14,6 +15,7 @@ import {
   Upload,
 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { CookieSyncDrawer } from "../components/env/CookieSyncDrawer.js";
 import {
   Badge,
   Button,
@@ -27,7 +29,7 @@ import {
   ToggleSwitch,
 } from "../components/ui/index.js";
 import { api } from "../lib/api/client.js";
-import type { EnvVarItem, EnvVarStatus } from "../lib/api/types.js";
+import type { CookieSyncSourceItem, EnvVarItem, EnvVarStatus } from "../lib/api/types.js";
 import { parseBulkEnvText } from "../lib/env-bulk-parse.js";
 import { useI18n } from "../lib/i18n/index.js";
 import { useAppStore } from "../lib/store.js";
@@ -48,6 +50,7 @@ export function EnvVarsPage() {
   const { pushToast } = useAppStore();
 
   const [items, setItems] = useState<EnvVarItem[]>([]);
+  const [cookieSyncSources, setCookieSyncSources] = useState<CookieSyncSourceItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
@@ -76,6 +79,7 @@ export function EnvVarsPage() {
 
   // Bulk import modal state
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [cookieSyncOpen, setCookieSyncOpen] = useState(false);
   const [bulkText, setBulkText] = useState("");
   const [bulkDefaultName, setBulkDefaultName] = useState("");
   const [bulkTags, setBulkTags] = useState("");
@@ -89,8 +93,12 @@ export function EnvVarsPage() {
 
   const load = useCallback(async () => {
     try {
-      const res = await api.listEnvVars();
+      const [res, syncRes] = await Promise.all([
+        api.listEnvVars(),
+        api.listCookieSyncSources().catch(() => ({ items: [] as CookieSyncSourceItem[] })),
+      ]);
       setItems(res.items);
+      setCookieSyncSources(syncRes.items);
       setRevealedValues({});
     } catch (err) {
       pushToast(t("env.toast.loadFailed"), {
@@ -113,6 +121,23 @@ export function EnvVarsPage() {
     }
     return Array.from(names).sort();
   }, [items]);
+
+  const managedByCookieSync = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const src of cookieSyncSources) {
+      if (!src.enabled) continue;
+      for (const rule of src.rules) {
+        if (!rule.enabled) continue;
+        const key = `${rule.envName}\0${rule.envRemark}`;
+        const list = map.get(key) ?? [];
+        if (!list.includes(src.name)) {
+          list.push(src.name);
+          map.set(key, list);
+        }
+      }
+    }
+    return map;
+  }, [cookieSyncSources]);
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -438,6 +463,9 @@ export function EnvVarsPage() {
         subtitle={t("env.page.subtitle")}
         actions={
           <div className="pl-row" style={{ gap: 8 }}>
+            <Button onClick={() => setCookieSyncOpen(true)}>
+              <CloudDownload size={14} /> {t("env.cookieSync.btn")}
+            </Button>
             <Button onClick={openBulkModal}>
               <Upload size={14} /> {t("env.bulk.btn")}
             </Button>
@@ -664,6 +692,32 @@ export function EnvVarsPage() {
                                 <strong style={{ fontSize: 13.5, fontWeight: 600 }}>
                                   {item.remark || t("env.row.defaultRemark", { index: idx + 1 })}
                                 </strong>
+                                {(() => {
+                                  const syncNames = managedByCookieSync.get(
+                                    `${item.name}\0${item.remark}`,
+                                  );
+                                  if (!syncNames || syncNames.length === 0) return null;
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={() => setCookieSyncOpen(true)}
+                                      title={t("env.cookieSync.managedTitle", {
+                                        sources: syncNames.join(", "),
+                                      })}
+                                      style={{
+                                        background: "transparent",
+                                        border: 0,
+                                        padding: 0,
+                                        cursor: "pointer",
+                                      }}
+                                    >
+                                      <Badge tone="info">
+                                        <CloudDownload size={10} />{" "}
+                                        {t("env.cookieSync.managedBadge")}
+                                      </Badge>
+                                    </button>
+                                  );
+                                })()}
                                 {(() => {
                                   const counts = new Map<string, number>();
                                   return item.tags.map((tag) => {
@@ -1009,6 +1063,17 @@ export function EnvVarsPage() {
           )}
         </div>
       </Modal>
+
+      <CookieSyncDrawer
+        open={cookieSyncOpen}
+        onClose={() => {
+          setCookieSyncOpen(false);
+          void load();
+        }}
+        existingEnvNames={existingNames}
+        existingEnvItems={items}
+        onSynced={() => void load()}
+      />
 
       <ConfirmDialog
         open={Boolean(confirmDelete)}

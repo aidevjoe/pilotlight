@@ -10,6 +10,10 @@ import {
   routeProtectedAuthRequests,
   routePublicAuthRequests,
 } from "./routes/auth.js";
+import {
+  routeCookieSyncManagementRequests,
+  routePublicCookieCloudIngest,
+} from "./routes/cookie-sync.js";
 import { routeDeviceRequests } from "./routes/devices.js";
 import { routeEnvRequests } from "./routes/env.js";
 import { routeMarketRequests } from "./routes/market.js";
@@ -61,6 +65,11 @@ export async function routeHttpRequest(
 
   // 公开 Android 端侧端口上报入口（通过每设备独立 HMAC token 鉴权）
   if (await routePublicAgentRequests(req, res, ctx, method, url)) {
+    return;
+  }
+
+  // 公开 CookieCloud 单向接收入口（通过路径密钥 + UUID 白名单鉴权，支持局域网 CORS/PNA）
+  if (await routePublicCookieCloudIngest(req, res, ctx, method, url)) {
     return;
   }
 
@@ -116,6 +125,7 @@ export async function routeHttpRequest(
     routeProtectedAuthRequests,
     routeAuditRequests,
     routeWebhookManagementRequests,
+    routeCookieSyncManagementRequests,
     routeEnvRequests,
     routeScriptPlatformRequests,
     routeMarketRequests,

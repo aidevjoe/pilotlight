@@ -29,6 +29,9 @@ import { translate } from "../i18n/index.js";
 import type {
   AssetCheckReport,
   BroadcastGesturePayload,
+  CookieSyncCaptureState,
+  CookieSyncRule,
+  CookieSyncSourceItem,
   DeviceEvalSnippetPayload,
   DeviceFileUploadPayload,
   DeviceForegroundPayload,
@@ -342,6 +345,7 @@ export interface ConfigBackupImportResponse {
       notificationRules: { created: number; updated: number; skipped: number };
       envVars: { created: number; updated: number; skipped: number };
       webhooks: { created: number; updated: number; skipped: number };
+      cookieSyncSources?: { created: number; updated: number; skipped: number };
       scripts: { created: number; updated: number; skipped: number };
     };
     warnings: string[];
@@ -1433,6 +1437,65 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ ids }),
     }),
+
+  // CookieCloud Sync Sources
+  listCookieSyncSources: () =>
+    request<{ items: CookieSyncSourceItem[] }>("/api/cookie-sync/sources"),
+  createCookieSyncSource: (input: {
+    name: string;
+    uuid?: string;
+    password?: string;
+    enabled?: boolean;
+    rules?: CookieSyncRule[];
+  }) =>
+    request<{ item: CookieSyncSourceItem }>("/api/cookie-sync/sources", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  updateCookieSyncSource: (
+    sourceId: string,
+    patch: Partial<{
+      name: string;
+      uuid: string;
+      password: string;
+      enabled: boolean;
+      rules: CookieSyncRule[];
+    }>,
+  ) =>
+    request<{ item: CookieSyncSourceItem }>(
+      `/api/cookie-sync/sources/${encodeURIComponent(sourceId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      },
+    ),
+  rotateCookieSyncCredentials: (sourceId: string, rotatePassword = false) =>
+    request<{ item: CookieSyncSourceItem }>(
+      `/api/cookie-sync/sources/${encodeURIComponent(sourceId)}/rotate`,
+      {
+        method: "POST",
+        body: JSON.stringify({ rotatePassword }),
+      },
+    ),
+  deleteCookieSyncSource: (sourceId: string) =>
+    request<{ deleted: boolean; sourceId: string }>(
+      `/api/cookie-sync/sources/${encodeURIComponent(sourceId)}`,
+      { method: "DELETE" },
+    ),
+  startCookieSyncCapture: (sourceId: string) =>
+    request<{ capture: CookieSyncCaptureState }>(
+      `/api/cookie-sync/sources/${encodeURIComponent(sourceId)}/capture/start`,
+      { method: "POST" },
+    ),
+  getCookieSyncCapture: (sourceId: string) =>
+    request<{ capture: CookieSyncCaptureState }>(
+      `/api/cookie-sync/sources/${encodeURIComponent(sourceId)}/capture`,
+    ),
+  clearCookieSyncCapture: (sourceId: string) =>
+    request<{ capture: CookieSyncCaptureState }>(
+      `/api/cookie-sync/sources/${encodeURIComponent(sourceId)}/capture`,
+      { method: "DELETE" },
+    ),
 
   // Audit Logs
   listAuditLogs: (opts?: AuditLogQueryParams) => {

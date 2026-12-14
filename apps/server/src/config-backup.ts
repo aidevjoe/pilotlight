@@ -4,9 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import {
   type AppConfig,
+  type CookieSyncRule,
   DEFAULT_HEADLESS_POOL_ID,
   type DevicePlatform,
   type NotificationChannelConfig,
+  normalizeCookieSyncRules,
   normalizeWebhookParamMapping,
   normalizeWebhookResponseMode,
   normalizeWebhookWaitSec,
@@ -92,6 +94,16 @@ export interface BackupWebhookItem {
   enabled: boolean;
 }
 
+export interface BackupCookieSyncSourceItem {
+  sourceId: string;
+  name: string;
+  ingestKey: string;
+  uuid: string;
+  password: string;
+  enabled: boolean;
+  rules: CookieSyncRule[];
+}
+
 export interface ConfigBackupBundle {
   format: typeof CONFIG_BACKUP_FORMAT;
   schemaVersion: typeof CONFIG_BACKUP_SCHEMA_VERSION;
@@ -108,6 +120,7 @@ export interface ConfigBackupBundle {
     notificationRules: Omit<NotificationRuleRecord, "updatedAt">[];
     envVars: BackupEnvVarItem[];
     webhooks?: BackupWebhookItem[];
+    cookieSyncSources?: BackupCookieSyncSourceItem[];
     scripts?: BackupScriptItem[];
   };
 }
@@ -132,6 +145,7 @@ export interface ConfigBackupImportReport {
     notificationRules: SectionImportCounts;
     envVars: SectionImportCounts;
     webhooks: SectionImportCounts;
+    cookieSyncSources: SectionImportCounts;
     scripts: SectionImportCounts;
   };
   warnings: string[];
@@ -184,6 +198,15 @@ export async function exportConfigBackup(ctx: ControlPlaneContext): Promise<Conf
     ...(w.responseTemplate ? { responseTemplate: w.responseTemplate } : {}),
     enabled: w.enabled,
   }));
+  const cookieSyncSources: BackupCookieSyncSourceItem[] = ctx.cookieSyncRepo.list().map((s) => ({
+    sourceId: s.sourceId,
+    name: s.name,
+    ingestKey: s.ingestKey,
+    uuid: s.uuid,
+    password: s.password,
+    enabled: s.enabled,
+    rules: s.rules,
+  }));
 
   return {
     format: CONFIG_BACKUP_FORMAT,
@@ -201,6 +224,7 @@ export async function exportConfigBackup(ctx: ControlPlaneContext): Promise<Conf
       notificationRules,
       envVars,
       webhooks,
+      cookieSyncSources,
     },
   };
 }
@@ -443,6 +467,7 @@ export async function importConfigBackup(
     notificationRules: { created: 0, updated: 0, skipped: 0 },
     envVars: { created: 0, updated: 0, skipped: 0 },
     webhooks: { created: 0, updated: 0, skipped: 0 },
+    cookieSyncSources: { created: 0, updated: 0, skipped: 0 },
     scripts: { created: 0, updated: 0, skipped: 0 },
   };
 
@@ -762,6 +787,58 @@ export async function importConfigBackup(
     });
   }
 
+  // 8b. cookieSyncSources
+  const plannedCookieSyncSources: Array<
+    Parameters<ControlPlaneContext["cookieSyncRepo"]["upsert"]>[0]
+  > = [];
+  const plannedIngestKeys = new Set<string>();
+  const rawCookieSyncSources = Array.isArray(data.cookieSyncSources) ? data.cookieSyncSources : [];
+  for (const item of rawCookieSyncSources) {
+    if (
+      !isPlainRecord(item) ||
+      typeof item.sourceId !== "string" ||
+      !item.sourceId.trim() ||
+      typeof item.ingestKey !== "string" ||
+      !item.ingestKey.trim() ||
+      typeof item.uuid !== "string" ||
+      !item.uuid.trim() ||
+      typeof item.password !== "string" ||
+      !item.password.trim()
+    ) {
+      warnings.push("Skipped invalid cookie sync source entry");
+      counts.cookieSyncSources.skipped += 1;
+      continue;
+    }
+    const sourceId = item.sourceId.trim();
+    const ingestKey = item.ingestKey.trim();
+    const existing = ctx.cookieSyncRepo.getById(sourceId);
+    if (existing && strategy === "skip-existing") {
+      counts.cookieSyncSources.skipped += 1;
+      continue;
+    }
+    const keyOwner = ctx.cookieSyncRepo.getByIngestKey(ingestKey);
+    if ((keyOwner && keyOwner.sourceId !== sourceId) || plannedIngestKeys.has(ingestKey)) {
+      warnings.push(`Skipped cookie sync source '${sourceId}': duplicate ingestKey`);
+      counts.cookieSyncSources.skipped += 1;
+      continue;
+    }
+    plannedIngestKeys.add(ingestKey);
+    if (existing) {
+      counts.cookieSyncSources.updated += 1;
+    } else {
+      counts.cookieSyncSources.created += 1;
+    }
+    plannedCookieSyncSources.push({
+      sourceId,
+      name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : sourceId,
+      ingestKey,
+      uuid: item.uuid.trim(),
+      password: item.password.trim(),
+      enabled: typeof item.enabled === "boolean" ? item.enabled : true,
+      rules: normalizeCookieSyncRules(item.rules),
+    });
+  }
+
   // 9. scripts（前置校验脚本 ZIP 内 manifest.id 与 backup scriptId 一致）
   interface PlannedScript {
     scriptId: string;
@@ -960,6 +1037,10 @@ export async function importConfigBackup(
 
       for (const wh of plannedWebhooks) {
         ctx.webhookRepo.upsert(wh);
+      }
+
+      for (const cc of plannedCookieSyncSources) {
+        ctx.cookieSyncRepo.upsert(cc);
       }
 
       for (const staged of stagedScripts) {

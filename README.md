@@ -39,6 +39,7 @@ Whether you are automating daily multi-device workflows, running mobile UI regre
 - **Device & Headless (No-Device) Execution**: Run scripts across physical Android/iOS devices or declare `"platforms": ["headless"]` to execute HTTP, API, and patrol scripts directly in the L2 sandbox without attaching any phone.
 - **Single Runs, Batch Queues & Parallel Dispatch**: Trigger individual scripts or drag-and-drop ordered/randomized batch queues across multiple targets concurrently, with automatic queueing, cancel/stop, and JSON-schema parameter forms.
 - **Env & Multi-Account Credential Center**: Store multi-account tokens, cookies, and secrets with drag-and-drop ordering, health status tracking (`active` / `expired` / `invalid`), and automatic secret redaction in logs via `ctx.env`.
+- **Built-in CookieCloud One-Way Credential Sync**: Receive encrypted Cookie & `localStorage` pushes directly from the [CookieCloud](https://github.com/easychen/CookieCloud) browser extension over LAN or HTTPS (no separate relay server, `/get` disabled, raw dumps never persisted), extract by multi-domain rules with zero-value key capture, auto-recover `expired` credentials, and optionally re-trigger headless scripts.
 
 ### Flexible Schedules, Cooldown Patrols & Cross-Modal Recovery
 - **Window, Interval & Cron Scheduling**: Trigger device or headless scripts on randomized daily/weekly/monthly time windows, fixed intervals (`1..10080` min), or standard 5/6-field Cron expressions (including `@hourly`/`@daily`/`@weekly`/`@monthly` macros).

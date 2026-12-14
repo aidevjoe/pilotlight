@@ -10,6 +10,7 @@ import {
   AuditRepository,
   AuthTokenRepository,
   ConfigRepository,
+  CookieSyncRepository,
   DeviceRepository,
   EnvRepository,
   KvRepository,
@@ -67,6 +68,7 @@ export interface ControlPlaneContext {
   marketSourceRepo: MarketSourceRepository;
   kvRepo: KvRepository;
   envRepo: EnvRepository;
+  cookieSyncRepo: CookieSyncRepository;
   notificationRepo: NotificationRepository;
   notificationRuleRepo: NotificationRuleRepository;
   authTokenRepo: AuthTokenRepository;
@@ -122,6 +124,7 @@ export function createControlPlaneContext(options: {
   const marketSourceRepo = new MarketSourceRepository(db);
   const kvRepo = new KvRepository(db);
   const envRepo = new EnvRepository(db);
+  const cookieSyncRepo = new CookieSyncRepository(db);
   const notificationRepo = new NotificationRepository(db);
   const notificationRuleRepo = new NotificationRuleRepository(db);
   const authTokenRepo = new AuthTokenRepository(db);
@@ -258,6 +261,7 @@ export function createControlPlaneContext(options: {
     marketSourceRepo,
     kvRepo,
     envRepo,
+    cookieSyncRepo,
     notificationRepo,
     notificationRuleRepo,
     authTokenRepo,

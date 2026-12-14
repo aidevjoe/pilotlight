@@ -586,3 +586,63 @@ export interface EnvVarItem {
   createdAt: number;
   updatedAt: number;
 }
+
+export type CookieSyncSourceType = "cookie" | "localStorage";
+export type CookieSyncValueMode = "pair" | "raw";
+export type CookieSyncTriggerMode = "none" | "on_recovery" | "on_change";
+
+export interface CookieSyncRule {
+  id: string;
+  enabled: boolean;
+  domains: string[];
+  sourceType: CookieSyncSourceType;
+  keys: string[];
+  requireAllKeys: boolean;
+  valueMode: CookieSyncValueMode;
+  envName: string;
+  envRemark: string;
+  envTags: string[];
+  triggerMode: CookieSyncTriggerMode;
+  triggerScriptId?: string;
+  triggerEntryId?: string;
+}
+
+export interface CookieSyncLastStats {
+  updated: number;
+  unchanged: number;
+  skipped: number;
+  triggered: number;
+  domainCount: number;
+  errorCode?: string;
+}
+
+export interface CookieSyncSourceItem {
+  sourceId: string;
+  name: string;
+  ingestKey: string;
+  uuid: string;
+  password: string;
+  enabled: boolean;
+  rules: CookieSyncRule[];
+  syncCount: number;
+  lastSyncAt?: number;
+  lastSyncStatus?: "ok" | "error";
+  lastSyncMessage?: string;
+  lastSyncStats?: CookieSyncLastStats;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CookieSyncCapturedDomain {
+  domain: string;
+  cookieKeys: string[];
+  localStorageKeys: string[];
+}
+
+export interface CookieSyncCaptureState {
+  status: "idle" | "listening" | "captured";
+  expiresAt?: number;
+  capturedAt?: number;
+  domains?: CookieSyncCapturedDomain[];
+  totalDomainCount?: number;
+}

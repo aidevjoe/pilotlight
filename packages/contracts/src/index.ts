@@ -1,5 +1,6 @@
 export * from "./audit.js";
 export * from "./config.js";
+export * from "./cookie-sync.js";
 export * from "./device.js";
 export * from "./errors.js";
 export * from "./lease.js";

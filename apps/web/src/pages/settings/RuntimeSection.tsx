@@ -747,10 +747,11 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
                       ["notificationRules", t("settings.runtime.backupSectionRules")],
                       ["envVars", t("settings.runtime.backupSectionEnvVars")],
                       ["webhooks", t("settings.runtime.backupSectionWebhooks")],
+                      ["cookieSyncSources", t("settings.runtime.backupSectionCookieSync")],
                       ["scripts", t("settings.runtime.backupSectionScripts")],
                     ] as const
                   ).map(([key, label]) => {
-                    const c = previewReport.counts[key];
+                    const c = previewReport.counts[key] ?? { created: 0, updated: 0, skipped: 0 };
                     return (
                       <tr key={key}>
                         <td>{label}</td>

@@ -4,6 +4,7 @@ export * from "./repositories/admin-auth-repo.js";
 export * from "./repositories/audit-repo.js";
 export * from "./repositories/auth-token-repo.js";
 export * from "./repositories/config-repo.js";
+export * from "./repositories/cookie-sync-repo.js";
 export * from "./repositories/device-repo.js";
 export * from "./repositories/env-repo.js";
 export * from "./repositories/kv-repo.js";
