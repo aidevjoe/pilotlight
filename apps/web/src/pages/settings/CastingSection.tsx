@@ -87,6 +87,8 @@ export function CastingSection({
                 <option value="balanced">{t("settings.casting.qualityBalanced")}</option>
                 <option value="sharp">{t("settings.casting.qualitySharp")}</option>
                 <option value="ultra">{t("settings.casting.qualityUltra")}</option>
+                <option value="tablet">{t("settings.casting.qualityTablet")}</option>
+                <option value="uhd">{t("settings.casting.qualityUhd")}</option>
                 <option value="custom">{t("settings.casting.qualityCustom")}</option>
               </select>
             }

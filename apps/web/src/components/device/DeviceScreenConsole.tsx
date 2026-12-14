@@ -1,8 +1,17 @@
-import type { AppConfig, DevicePlatform } from "@pilot/contracts";
+import {
+  type AppConfig,
+  type DevicePlatform,
+  type DeviceScrcpyOverride,
+  detectScrcpyQualityPreset,
+  extractDeviceScrcpyOverride,
+  SCRCPY_QUALITY_PRESETS,
+  type ScrcpyQualityPresetKey,
+} from "@pilot/contracts";
 import {
   AlertTriangle,
-  Bell,
+  Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Circle,
@@ -20,7 +29,9 @@ import {
   Play,
   Radio,
   RefreshCw,
+  RotateCw,
   ScanSearch,
+  Settings2,
   ShieldAlert,
   Square,
   Sun,
@@ -103,6 +114,7 @@ export interface DeviceScreenConsoleProps {
   onStatusChange?: (status: string) => void;
   onPausedChange?: (paused: boolean) => void;
   onToolboxStateChange?: (state: ConsoleToolboxState) => void;
+  onSizeChange?: (size: { width: number; height: number }) => void;
   onScreenSummaryChange?: (summary: ScrcpyScreenSummary | null) => void;
   onIosPowerChange?: (state: IosSwiptStatePayload | null) => void;
   onOcrTest?: (deviceId: string) => void;
@@ -222,6 +234,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       onStatusChange,
       onPausedChange,
       onToolboxStateChange,
+      onSizeChange,
       onScreenSummaryChange,
       onIosPowerChange,
       onOpenSettings,
@@ -235,7 +248,8 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
     ref,
   ) {
     const { t } = useI18n();
-    const { activeInterventions, refreshStatus, devices, activeRuns } = useAppStore();
+    const { activeInterventions, refreshStatus, refreshDevices, devices, activeRuns } =
+      useAppStore();
     const playerRef = useRef<DeviceScreenPlayerHandle | null>(null);
     const broadcastQueueRef = useRef<Promise<void>>(Promise.resolve());
     const broadcastPendingCountRef = useRef(0);
@@ -303,15 +317,120 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
     const [uploadingFileName, setUploadingFileName] = useState<string | null>(null);
     const [probeOpen, setProbeOpen] = useState(false);
     const [logcatOpen, setLogcatOpen] = useState(false);
+    const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
+    const [qualitySaving, setQualitySaving] = useState(false);
+    const qualityMenuRef = useRef<HTMLDivElement | null>(null);
 
     const onStatusChangeRef = useRef(onStatusChange);
     const onPausedChangeRef = useRef(onPausedChange);
+    const onSizeChangeRef = useRef(onSizeChange);
     const onScreenSummaryChangeRef = useRef(onScreenSummaryChange);
     const onIosPowerChangeRef = useRef(onIosPowerChange);
     onStatusChangeRef.current = onStatusChange;
     onPausedChangeRef.current = onPausedChange;
+    onSizeChangeRef.current = onSizeChange;
     onScreenSummaryChangeRef.current = onScreenSummaryChange;
     onIosPowerChangeRef.current = onIosPowerChange;
+
+    const currentDevice = useMemo(
+      () => devices.find((d) => d.deviceId === deviceId) ?? null,
+      [devices, deviceId],
+    );
+    const deviceScrcpyOverride = useMemo(
+      () => extractDeviceScrcpyOverride(currentDevice?.metadata),
+      [currentDevice?.metadata],
+    );
+    const activeQualityPreset = useMemo<"inherit" | ScrcpyQualityPresetKey | "custom">(() => {
+      if (!deviceScrcpyOverride) return "inherit";
+      if (deviceScrcpyOverride.preset && deviceScrcpyOverride.preset !== "custom") {
+        return deviceScrcpyOverride.preset;
+      }
+      if (
+        deviceScrcpyOverride.maxSize !== undefined &&
+        deviceScrcpyOverride.maxFps !== undefined &&
+        deviceScrcpyOverride.videoBitRate !== undefined &&
+        deviceScrcpyOverride.iFrameInterval !== undefined
+      ) {
+        return detectScrcpyQualityPreset({
+          maxSize: deviceScrcpyOverride.maxSize,
+          maxFps: deviceScrcpyOverride.maxFps,
+          videoBitRate: deviceScrcpyOverride.videoBitRate,
+          iFrameInterval: deviceScrcpyOverride.iFrameInterval,
+        });
+      }
+      return "custom";
+    }, [deviceScrcpyOverride]);
+
+    const handleScreenSizeChange = useCallback((next: { width: number; height: number }) => {
+      setScreenSize(next);
+      onSizeChangeRef.current?.(next);
+    }, []);
+
+    useEffect(() => {
+      if (!qualityMenuOpen) return;
+      const onPointerDown = (e: PointerEvent) => {
+        const target = e.target as Node;
+        if (qualityMenuRef.current && !qualityMenuRef.current.contains(target)) {
+          setQualityMenuOpen(false);
+        }
+      };
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === "Escape") {
+          setQualityMenuOpen(false);
+        }
+      };
+      document.addEventListener("pointerdown", onPointerDown);
+      document.addEventListener("keydown", onKeyDown);
+      return () => {
+        document.removeEventListener("pointerdown", onPointerDown);
+        document.removeEventListener("keydown", onKeyDown);
+      };
+    }, [qualityMenuOpen]);
+
+    const handleApplyDeviceQuality = useCallback(
+      async (preset: "inherit" | ScrcpyQualityPresetKey) => {
+        if (qualitySaving || platform !== "android") return;
+        setQualityMenuOpen(false);
+        setQualitySaving(true);
+        try {
+          const nextOverride: DeviceScrcpyOverride | null =
+            preset === "inherit"
+              ? null
+              : {
+                  preset,
+                  ...SCRCPY_QUALITY_PRESETS[preset],
+                  ...(deviceScrcpyOverride?.videoCodec
+                    ? { videoCodec: deviceScrcpyOverride.videoCodec }
+                    : {}),
+                };
+          await api.updateDevice(deviceId, { scrcpyOverride: nextOverride });
+          await refreshDevices();
+          onNotify?.(t("devices.console.qualityUpdatedToast"), {
+            tone: "success",
+            detail:
+              preset === "inherit"
+                ? t("devices.console.qualityInherit")
+                : `${SCRCPY_QUALITY_PRESETS[preset].maxSize}p · ${SCRCPY_QUALITY_PRESETS[preset].maxFps}fps`,
+          });
+        } catch (err) {
+          onNotify?.(t("devices.console.qualityUpdateFailed"), {
+            tone: "danger",
+            detail: err instanceof Error ? err.message : String(err),
+          });
+        } finally {
+          setQualitySaving(false);
+        }
+      },
+      [
+        deviceId,
+        deviceScrcpyOverride?.videoCodec,
+        onNotify,
+        platform,
+        qualitySaving,
+        refreshDevices,
+        t,
+      ],
+    );
 
     const iosCastDisabled = platform === "ios" && iosCastMode === "off";
 
@@ -381,6 +500,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       setXrayData(null);
       setProbeOpen(false);
       setLogcatOpen(false);
+      setQualityMenuOpen(false);
       setRecording(false);
       setRecorderDrawerOpen(false);
       setRecordedSteps([]);
@@ -1169,11 +1289,14 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       );
     }
 
+    const isLandscape = hasFrame && screenSize.width > screenSize.height;
+
     return (
       // biome-ignore lint/a11y/noStaticElementInteractions: 容器仅承接 APK/文件拖放区域事件
       <div
         ref={consoleRef}
         className="pl-screen-console"
+        data-orientation={isLandscape ? "landscape" : "portrait"}
         data-fullscreen={fullscreen ? "true" : undefined}
         data-stretch={fullscreen && fsStretch ? "true" : undefined}
         data-dragging={draggingFile ? "true" : undefined}
@@ -1270,7 +1393,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
               onUserGesture={handleUserGesture}
               onStatusChange={handleStreamStatus}
               onFpsChange={setFps}
-              onSizeChange={setScreenSize}
+              onSizeChange={handleScreenSizeChange}
               onScreenSummaryChange={handleScreenSummary}
               onNotify={onNotify}
             />
@@ -1478,11 +1601,11 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                     <button
                       type="button"
                       className="pl-fs-btn pl-fs-btn-icon"
-                      title={t("devices.console.fsNotify")}
-                      aria-label={t("devices.console.fsNotify")}
-                      onClick={() => playerRef.current?.expandNotifications()}
+                      title={t("devices.console.fsRotate")}
+                      aria-label={t("devices.console.fsRotate")}
+                      onClick={() => playerRef.current?.rotateDevice()}
                     >
-                      <Bell size={15} />
+                      <RotateCw size={15} />
                     </button>
                   </>
                 )}
@@ -1635,6 +1758,30 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                 <span>Home</span>
               </button>
             )}
+            {platform === "android" && HAS_WEBCODECS && (
+              <>
+                <button
+                  type="button"
+                  className="pl-console-seg-btn pl-console-seg-compact"
+                  title={t("devices.console.recentTitle")}
+                  aria-label={t("devices.console.recentTitle")}
+                  onClick={() => playerRef.current?.pressAppSwitch()}
+                >
+                  <Layers size={13} />
+                  <span>{t("devices.console.recent")}</span>
+                </button>
+                <button
+                  type="button"
+                  className="pl-console-seg-btn pl-console-seg-compact"
+                  title={t("devices.console.rotateTitle")}
+                  aria-label={t("devices.console.rotateTitle")}
+                  onClick={() => playerRef.current?.rotateDevice()}
+                >
+                  <RotateCw size={13} />
+                  <span>{t("devices.console.rotate")}</span>
+                </button>
+              </>
+            )}
             {platform === "android" && (
               <button
                 type="button"
@@ -1685,17 +1832,113 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
           </div>
 
           <div className="pl-console-meta">
-            <span className="pl-console-telemetry mono tabular">
-              <span>
-                {screenSize.width}×{screenSize.height}
+            {platform === "android" ? (
+              <div className="pl-console-popover-wrap" ref={qualityMenuRef}>
+                <button
+                  type="button"
+                  className="pl-console-quality-trigger mono tabular"
+                  data-custom={activeQualityPreset !== "inherit" ? "true" : undefined}
+                  disabled={qualitySaving}
+                  aria-haspopup="menu"
+                  aria-expanded={qualityMenuOpen}
+                  title={t("devices.console.qualityBtnTitle")}
+                  onClick={() => setQualityMenuOpen((v) => !v)}
+                >
+                  <span>
+                    {screenSize.width}×{screenSize.height}
+                  </span>
+                  {fps > 0 && (
+                    <>
+                      <span className="pl-console-dot" aria-hidden="true" />
+                      <span>{fps} FPS</span>
+                    </>
+                  )}
+                  {activeQualityPreset !== "inherit" && (
+                    <span className="pl-console-quality-tag">
+                      {activeQualityPreset === "custom"
+                        ? t("devices.console.qualityCustomTag")
+                        : `${SCRCPY_QUALITY_PRESETS[activeQualityPreset].maxSize}p`}
+                    </span>
+                  )}
+                  <ChevronDown size={11} className="pl-console-quality-caret" aria-hidden="true" />
+                </button>
+                {qualityMenuOpen && (
+                  <div
+                    className="pl-console-popover pl-console-popover-right pl-console-quality-menu"
+                    role="menu"
+                  >
+                    <div className="pl-console-popover-head">
+                      {t("devices.console.qualityMenuTitle")}
+                    </div>
+                    {(
+                      [
+                        {
+                          key: "inherit",
+                          label: t("devices.console.qualityInherit"),
+                          tag: t("devices.console.qualityGlobalTag"),
+                        },
+                        { key: "smooth", label: t("settings.casting.qualitySmooth") },
+                        { key: "balanced", label: t("settings.casting.qualityBalanced") },
+                        { key: "sharp", label: t("settings.casting.qualitySharp") },
+                        { key: "ultra", label: t("settings.casting.qualityUltra") },
+                        { key: "tablet", label: t("settings.casting.qualityTablet") },
+                        { key: "uhd", label: t("settings.casting.qualityUhd") },
+                      ] as const
+                    ).map((opt) => {
+                      const selected = activeQualityPreset === opt.key;
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={selected}
+                          className="pl-toolbox-item"
+                          data-active={selected ? "true" : undefined}
+                          onClick={() => void handleApplyDeviceQuality(opt.key)}
+                        >
+                          <span className="pl-console-quality-check" aria-hidden="true">
+                            {selected ? <Check size={13} /> : null}
+                          </span>
+                          <span>{opt.label}</span>
+                          {"tag" in opt && opt.tag && (
+                            <span className="pl-toolbox-item-badge">{opt.tag}</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                    {onOpenSettings && (
+                      <>
+                        <div className="pl-toolbox-divider" aria-hidden="true" />
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="pl-toolbox-item"
+                          onClick={() => {
+                            setQualityMenuOpen(false);
+                            onOpenSettings();
+                          }}
+                        >
+                          <Settings2 size={13} />
+                          <span>{t("devices.console.qualityOpenGlobal")}</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <span className="pl-console-telemetry mono tabular">
+                <span>
+                  {screenSize.width}×{screenSize.height}
+                </span>
+                {fps > 0 && (
+                  <>
+                    <span className="pl-console-dot" aria-hidden="true" />
+                    <span>{fps} FPS</span>
+                  </>
+                )}
               </span>
-              {fps > 0 && (
-                <>
-                  <span className="pl-console-dot" aria-hidden="true" />
-                  <span>{fps} FPS</span>
-                </>
-              )}
-            </span>
+            )}
             <div className="pl-console-meta-actions">
               <button
                 type="button"

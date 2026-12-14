@@ -1,4 +1,12 @@
-import type { DevicePlatform } from "@pilot/contracts";
+import {
+  type DevicePlatform,
+  type DeviceScrcpyOverride,
+  detectScrcpyQualityPreset,
+  extractDeviceScrcpyOverride,
+  SCRCPY_QUALITY_PRESETS,
+  type ScrcpyQualityPresetKey,
+  type ScrcpyVideoCodecPreference,
+} from "@pilot/contracts";
 import { CheckCircle2, PlugZap, RefreshCw, ShieldAlert, Trash2, XCircle } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -61,6 +69,15 @@ export function DeviceFormModal({
   const [name, setName] = useState("");
   const [platform, setPlatform] = useState<DevicePlatform>("android");
   const [transportAddr, setTransportAddr] = useState("");
+  const [castingPreset, setCastingPreset] = useState<"inherit" | ScrcpyQualityPresetKey | "custom">(
+    "inherit",
+  );
+  const [castingCodec, setCastingCodec] = useState<"inherit" | ScrcpyVideoCodecPreference>(
+    "inherit",
+  );
+  const [existingCustomOverride, setExistingCustomOverride] = useState<DeviceScrcpyOverride | null>(
+    null,
+  );
   const [savingDevice, setSavingDevice] = useState(false);
 
   const [probing, setProbing] = useState(false);
@@ -147,8 +164,35 @@ export function DeviceFormModal({
       setName(target.device.name);
       setPlatform(target.device.platform);
       setTransportAddr(target.device.transportAddr);
+      const override = extractDeviceScrcpyOverride(target.device.metadata);
+      setExistingCustomOverride(override);
+      if (!override) {
+        setCastingPreset("inherit");
+        setCastingCodec("inherit");
+      } else {
+        const resolvedPreset =
+          override.preset && override.preset !== "custom"
+            ? override.preset
+            : override.maxSize !== undefined &&
+                override.maxFps !== undefined &&
+                override.videoBitRate !== undefined &&
+                override.iFrameInterval !== undefined
+              ? detectScrcpyQualityPreset({
+                  maxSize: override.maxSize,
+                  maxFps: override.maxFps,
+                  videoBitRate: override.videoBitRate,
+                  iFrameInterval: override.iFrameInterval,
+                })
+              : "inherit";
+        setCastingPreset(resolvedPreset);
+        setCastingCodec(override.videoCodec ?? "inherit");
+      }
       return;
     }
+
+    setExistingCustomOverride(null);
+    setCastingPreset("inherit");
+    setCastingCodec("inherit");
 
     const preset = target.preset;
     const nextPlatform = preset?.platform ?? "android";
@@ -262,12 +306,33 @@ export function DeviceFormModal({
     }
   };
 
+  const buildScrcpyOverridePayload = (): DeviceScrcpyOverride | null | undefined => {
+    if (platform !== "android") return undefined;
+    if (castingPreset === "inherit" && castingCodec === "inherit") {
+      return null;
+    }
+    const next: DeviceScrcpyOverride = {};
+    if (castingPreset === "custom" && existingCustomOverride) {
+      Object.assign(next, existingCustomOverride, { preset: "custom" as const });
+    } else if (castingPreset !== "inherit" && castingPreset !== "custom") {
+      next.preset = castingPreset;
+      Object.assign(next, SCRCPY_QUALITY_PRESETS[castingPreset]);
+    }
+    if (castingCodec !== "inherit") {
+      next.videoCodec = castingCodec;
+    } else {
+      delete next.videoCodec;
+    }
+    return Object.keys(next).length > 0 ? next : null;
+  };
+
   const submitForm = async () => {
     if (savingDevice) return;
     setSavingDevice(true);
     try {
+      const scrcpyOverride = buildScrcpyOverridePayload();
       if (editing) {
-        await api.updateDevice(deviceId, { name, platform, transportAddr });
+        await api.updateDevice(deviceId, { name, platform, transportAddr, scrcpyOverride });
         pushToast(t("devices.form.updatedToast"), { tone: "success" });
         onClose();
         await onSaved();
@@ -281,6 +346,7 @@ export function DeviceFormModal({
           platform,
           transportAddr,
           hardwareSerial,
+          scrcpyOverride: scrcpyOverride ?? undefined,
         });
         pushToast(t("devices.form.addedToast"), { tone: "success" });
         onClose();
@@ -494,6 +560,56 @@ export function DeviceFormModal({
           </label>
           <div className="muted" style={{ fontSize: 12 }}>
             {t("devices.form.deviceIdCreateHint")}
+          </div>
+        </CollapsibleSection>
+      )}
+
+      {platform === "android" && (
+        <CollapsibleSection
+          key={`casting:${modalSessionKey}`}
+          title={t("devices.form.castingSection")}
+          defaultOpen={castingPreset !== "inherit" || castingCodec !== "inherit"}
+        >
+          <div className="pl-grid pl-grid-2">
+            <label className="pl-field" style={{ marginBottom: 0 }}>
+              <span className="pl-label">{t("devices.form.castingPresetLabel")}</span>
+              <select
+                className="pl-select"
+                value={castingPreset}
+                onChange={(e) =>
+                  setCastingPreset(e.target.value as "inherit" | ScrcpyQualityPresetKey | "custom")
+                }
+              >
+                <option value="inherit">{t("devices.form.castingInherit")}</option>
+                <option value="smooth">{t("settings.casting.qualitySmooth")}</option>
+                <option value="balanced">{t("settings.casting.qualityBalanced")}</option>
+                <option value="sharp">{t("settings.casting.qualitySharp")}</option>
+                <option value="ultra">{t("settings.casting.qualityUltra")}</option>
+                <option value="tablet">{t("settings.casting.qualityTablet")}</option>
+                <option value="uhd">{t("settings.casting.qualityUhd")}</option>
+                {castingPreset === "custom" && (
+                  <option value="custom">{t("settings.casting.qualityCustom")}</option>
+                )}
+              </select>
+            </label>
+            <label className="pl-field" style={{ marginBottom: 0 }}>
+              <span className="pl-label">{t("devices.form.castingCodecLabel")}</span>
+              <select
+                className="pl-select"
+                value={castingCodec}
+                onChange={(e) =>
+                  setCastingCodec(e.target.value as "inherit" | ScrcpyVideoCodecPreference)
+                }
+              >
+                <option value="inherit">{t("devices.form.castingCodecInherit")}</option>
+                <option value="auto">{t("settings.casting.codecAuto")}</option>
+                <option value="h264">H.264</option>
+                <option value="h265">H.265</option>
+              </select>
+            </label>
+          </div>
+          <div className="muted" style={{ fontSize: 12 }}>
+            {t("devices.form.castingPresetHint")}
           </div>
         </CollapsibleSection>
       )}

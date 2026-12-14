@@ -106,6 +106,8 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.casting.qualityBalanced": "Balanced (960p · 24fps)",
   "settings.casting.qualitySharp": "Sharp HD (1280p · 30fps)",
   "settings.casting.qualityUltra": "Ultra Smooth (1080p · 60fps)",
+  "settings.casting.qualityTablet": "Tablet HD (1600p · 30fps)",
+  "settings.casting.qualityUhd": "Large Screen UHD (1920p · 60fps)",
   "settings.casting.qualityCustom": "Custom parameters",
   "settings.casting.videoCodec": "Video Codec",
   "settings.casting.videoCodecDesc":

@@ -35,6 +35,20 @@ import type {
   QuickRunState,
 } from "./devices/types.js";
 
+const STAGE_LAYOUT_STORAGE_KEY = "pilotlight.devices.stageLayout";
+
+type StageLayoutPref = "auto" | "wide" | "split";
+
+function loadStageLayoutPref(): StageLayoutPref {
+  try {
+    const raw = window.localStorage.getItem(STAGE_LAYOUT_STORAGE_KEY);
+    if (raw === "wide" || raw === "split" || raw === "auto") return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return "auto";
+}
+
 export function DevicesPage() {
   const { t } = useI18n();
   const {
@@ -72,6 +86,10 @@ export function DevicesPage() {
   const [selectedId, setSelectedId] = useState<string>("");
   const [streamPaused, setStreamPaused] = useState(false);
   const [logsTab, setLogsTab] = useState<DeviceLogsTab>("run");
+  const [stageScreenSize, setStageScreenSize] = useState<{ width: number; height: number } | null>(
+    null,
+  );
+  const [stageLayoutPref, setStageLayoutPref] = useState<StageLayoutPref>(loadStageLayoutPref);
   const screenConsoleRef = useRef<DeviceScreenConsoleHandle | null>(null);
 
   const [formTarget, setFormTarget] = useState<DeviceFormTarget | null>(null);
@@ -126,6 +144,12 @@ export function DevicesPage() {
     });
   }, [subTab, devices, activeDeviceId]);
 
+  useEffect(() => {
+    if (selectedId && selectedId !== activeDeviceId) {
+      setActiveDeviceId(selectedId);
+    }
+  }, [selectedId, activeDeviceId, setActiveDeviceId]);
+
   const selectedDev = useMemo(
     () => devices.find((d) => d.deviceId === selectedId) ?? null,
     [devices, selectedId],
@@ -136,6 +160,37 @@ export function DevicesPage() {
       setLogsTab("run");
     }
   }, [selectedDev?.platform, logsTab]);
+
+  const selectedDeviceId = selectedDev?.deviceId ?? "";
+  useEffect(() => {
+    if (!selectedDeviceId) {
+      setStageScreenSize(null);
+      return;
+    }
+    setStageScreenSize(null);
+  }, [selectedDeviceId]);
+
+  const isStageLandscape = Boolean(
+    stageScreenSize && stageScreenSize.width > stageScreenSize.height,
+  );
+  const isWideStageLayout =
+    stageLayoutPref === "wide" || (stageLayoutPref === "auto" && isStageLandscape);
+
+  const handleToggleWideLayout = useCallback(() => {
+    const next: StageLayoutPref = isWideStageLayout
+      ? isStageLandscape
+        ? "split"
+        : "auto"
+      : isStageLandscape
+        ? "auto"
+        : "wide";
+    setStageLayoutPref(next);
+    try {
+      window.localStorage.setItem(STAGE_LAYOUT_STORAGE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  }, [isStageLandscape, isWideStageLayout]);
 
   const deviceActiveRun = useMemo(() => {
     if (!selectedDev) return null;
@@ -591,7 +646,7 @@ export function DevicesPage() {
           }}
         />
       ) : (
-        <div className="pl-split-workbench">
+        <div className="pl-split-workbench" data-layout={isWideStageLayout ? "wide" : "split"}>
           <DeviceListRail
             devices={devices}
             selectedDev={selectedDev}
@@ -630,6 +685,10 @@ export function DevicesPage() {
               streamPaused={streamPaused}
               logcatActive={logsTab === "logcat"}
               onToggleLogcat={() => setLogsTab((prev) => (prev === "logcat" ? "run" : "logcat"))}
+              isWideLayout={isWideStageLayout}
+              autoLandscape={stageLayoutPref === "auto" && isStageLandscape}
+              onToggleWideLayout={handleToggleWideLayout}
+              onScreenSizeChange={setStageScreenSize}
               screenConsoleRef={screenConsoleRef}
               onPausedChange={setStreamPaused}
               onToggleSyncTarget={handleWorkbenchToggleSync}

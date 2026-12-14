@@ -2,11 +2,13 @@ import type { AppConfig } from "@pilot/contracts";
 import {
   Camera,
   CircleDot,
+  Columns3,
   Compass,
   Crop,
   Crosshair,
   HeartPulse,
   Maximize2,
+  PanelTop,
   Radio,
   ScanSearch,
   Terminal,
@@ -39,9 +41,13 @@ interface DeviceStageColumnProps {
   syncTargetIds: string[];
   streamPaused: boolean;
   logcatActive?: boolean;
+  isWideLayout?: boolean;
+  autoLandscape?: boolean;
   screenConsoleRef: RefObject<DeviceScreenConsoleHandle | null>;
   onPausedChange: (paused: boolean) => void;
   onToggleLogcat?: () => void;
+  onToggleWideLayout?: () => void;
+  onScreenSizeChange?: (size: { width: number; height: number }) => void;
   onToggleSyncTarget: (id: string) => void;
   onClearSyncTargets: () => void;
   onOpenCastingSettings: () => void;
@@ -57,9 +63,13 @@ export function DeviceStageColumn({
   syncTargetIds,
   streamPaused,
   logcatActive,
+  isWideLayout = false,
+  autoLandscape = false,
   screenConsoleRef,
   onPausedChange,
   onToggleLogcat,
+  onToggleWideLayout,
+  onScreenSizeChange,
   onToggleSyncTarget,
   onClearSyncTargets,
   onOpenCastingSettings,
@@ -376,6 +386,28 @@ export function DeviceStageColumn({
                   </div>
                 )}
               </div>
+              {onToggleWideLayout && (
+                <button
+                  type="button"
+                  className="pl-stage-icon-btn pl-stage-wide-toggle"
+                  data-active={isWideLayout ? "true" : undefined}
+                  title={
+                    isWideLayout
+                      ? autoLandscape
+                        ? `${t("devices.stage.wideLayoutDisable")} (${t("devices.stage.wideLayoutAutoTag")})`
+                        : t("devices.stage.wideLayoutDisable")
+                      : t("devices.stage.wideLayoutEnable")
+                  }
+                  aria-label={
+                    isWideLayout
+                      ? t("devices.stage.wideLayoutDisable")
+                      : t("devices.stage.wideLayoutEnable")
+                  }
+                  onClick={onToggleWideLayout}
+                >
+                  {isWideLayout ? <Columns3 size={14} /> : <PanelTop size={14} />}
+                </button>
+              )}
               <button
                 type="button"
                 className="pl-stage-icon-btn"
@@ -465,6 +497,7 @@ export function DeviceStageColumn({
           onToggleExternalLogcat={onToggleLogcat}
           onStatusChange={setStreamStatus}
           onPausedChange={onPausedChange}
+          onSizeChange={onScreenSizeChange}
           onToolboxStateChange={setToolboxState}
           onScreenSummaryChange={setScreenSummary}
           onIosPowerChange={setIosPowerState}

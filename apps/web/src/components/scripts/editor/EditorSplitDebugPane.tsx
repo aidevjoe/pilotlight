@@ -1,5 +1,14 @@
 import type { AppConfigView } from "@pilot/contracts";
-import { CircleDot, Compass, Crop, Crosshair, ScanSearch, Terminal } from "lucide-react";
+import {
+  CircleDot,
+  Compass,
+  Crop,
+  Crosshair,
+  PanelRightClose,
+  PanelRightOpen,
+  ScanSearch,
+  Terminal,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../../lib/api/client.js";
 import type { FleetDeviceItem, ScriptAssetItem } from "../../../lib/api/types.js";
@@ -16,6 +25,9 @@ export interface EditorSplitDebugPaneProps {
   debugDevice: FleetDeviceItem | null;
   editingExisting: boolean;
   scriptId: string;
+  widePreview?: boolean;
+  onToggleWidePreview?: () => void;
+  onLandscapeChange?: (landscape: boolean) => void;
   onSelectDevice: (deviceId: string) => void;
   onInsertCode: (snippet: string, label?: string) => void;
   onAssetsChanged?: (scriptId: string, assets: ScriptAssetItem[]) => void;
@@ -31,6 +43,9 @@ export function EditorSplitDebugPane({
   debugDevice,
   editingExisting,
   scriptId,
+  widePreview = false,
+  onToggleWidePreview,
+  onLandscapeChange,
   onSelectDevice,
   onInsertCode,
   onAssetsChanged,
@@ -64,6 +79,15 @@ export function EditorSplitDebugPane({
     };
   }, [active]);
 
+  const debugDeviceId = debugDevice?.deviceId ?? "";
+  useEffect(() => {
+    if (!debugDeviceId) {
+      onLandscapeChange?.(false);
+      return;
+    }
+    onLandscapeChange?.(false);
+  }, [debugDeviceId, onLandscapeChange]);
+
   return (
     <aside className="pl-editor-device-pane" aria-label={t("scripts.editor.devicePaneAria")}>
       <div className="pl-between" style={{ gap: 8 }}>
@@ -93,6 +117,26 @@ export function EditorSplitDebugPane({
             )}
           </select>
         </div>
+        {onToggleWidePreview && (
+          <button
+            type="button"
+            className="pl-editor-debug-tool-btn pl-editor-wide-toggle"
+            data-active={widePreview ? "true" : undefined}
+            title={
+              widePreview
+                ? t("devices.stage.widePreviewDisable")
+                : t("devices.stage.widePreviewEnable")
+            }
+            aria-label={
+              widePreview
+                ? t("devices.stage.widePreviewDisable")
+                : t("devices.stage.widePreviewEnable")
+            }
+            onClick={onToggleWidePreview}
+          >
+            {widePreview ? <PanelRightClose size={13} /> : <PanelRightOpen size={13} />}
+          </button>
+        )}
       </div>
 
       {debugDevice && (
@@ -186,6 +230,7 @@ export function EditorSplitDebugPane({
           clipboardSyncEnabled={appConfig?.scrcpy.clipboardSync ?? true}
           defaultScriptId={editingExisting ? scriptId : undefined}
           onToolboxStateChange={setToolboxState}
+          onSizeChange={(sz) => onLandscapeChange?.(sz.width > sz.height)}
           onInsertCode={onInsertCode}
           onAssetsChanged={onAssetsChanged}
           onNotify={onNotify}

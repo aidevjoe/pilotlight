@@ -1,4 +1,9 @@
-import type { AppConfigView } from "@pilot/contracts";
+import {
+  type AppConfigView,
+  detectScrcpyQualityPreset,
+  SCRCPY_QUALITY_PRESETS,
+  type ScrcpyQualityPresetKey,
+} from "@pilot/contracts";
 import {
   Bell,
   Cpu,
@@ -21,14 +26,9 @@ export type SettingsSection =
   | "audit"
   | "about";
 
-export const SCRCPY_PRESETS = {
-  smooth: { maxSize: 720, maxFps: 15, videoBitRate: 1_000_000, iFrameInterval: 4 },
-  balanced: { maxSize: 960, maxFps: 24, videoBitRate: 2_000_000, iFrameInterval: 4 },
-  sharp: { maxSize: 1280, maxFps: 30, videoBitRate: 4_000_000, iFrameInterval: 2 },
-  ultra: { maxSize: 1080, maxFps: 60, videoBitRate: 4_000_000, iFrameInterval: 2 },
-} as const;
+export const SCRCPY_PRESETS = SCRCPY_QUALITY_PRESETS;
 
-export type QualityPresetKey = keyof typeof SCRCPY_PRESETS | "custom";
+export type QualityPresetKey = ScrcpyQualityPresetKey | "custom";
 
 export interface OcrSecretsDraft {
   apiKey: string;
@@ -61,17 +61,7 @@ export async function loadOcrTestSample(): Promise<string> {
 }
 
 export function detectQualityPreset(scrcpy: AppConfigView["scrcpy"]): QualityPresetKey {
-  for (const [key, preset] of Object.entries(SCRCPY_PRESETS)) {
-    if (
-      scrcpy.maxSize === preset.maxSize &&
-      scrcpy.maxFps === preset.maxFps &&
-      scrcpy.videoBitRate === preset.videoBitRate &&
-      scrcpy.iFrameInterval === preset.iFrameInterval
-    ) {
-      return key as keyof typeof SCRCPY_PRESETS;
-    }
-  }
-  return "custom";
+  return detectScrcpyQualityPreset(scrcpy);
 }
 
 export function serializeServerConfig(

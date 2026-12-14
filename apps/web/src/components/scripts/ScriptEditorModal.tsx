@@ -164,6 +164,8 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
   const [activeTab, setActiveTab] = useState<EditorTab>("code");
   const [fullscreen, setFullscreen] = useState(false);
   const [splitDebug, setSplitDebug] = useState(false);
+  const [debugPreviewPref, setDebugPreviewPref] = useState<"auto" | "wide" | "compact">("auto");
+  const [debugDeviceLandscape, setDebugDeviceLandscape] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [wordWrap, setWordWrap] = useState(false);
   const [cursorInfo, setCursorInfo] = useState<CodeEditorCursorInfo>({
@@ -208,6 +210,19 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
       setSplitDebug(false);
     }
   }, [isHeadlessOnly, isHeadlessMode, splitDebug]);
+
+  const debugPreviewWide =
+    debugPreviewPref === "wide" || (debugPreviewPref === "auto" && debugDeviceLandscape);
+
+  const handleToggleDebugPreviewWide = useCallback(() => {
+    setDebugPreviewPref((prev) => {
+      const currentlyWide = prev === "wide" || (prev === "auto" && debugDeviceLandscape);
+      if (currentlyWide) {
+        return debugDeviceLandscape ? "compact" : "auto";
+      }
+      return debugDeviceLandscape ? "auto" : "wide";
+    });
+  }, [debugDeviceLandscape]);
 
   const compatibleDebugDevices = useMemo(
     () =>
@@ -615,7 +630,10 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
           )}
 
           {activeTab === "code" && (
-            <div className={splitDebug ? "pl-editor-split-layout" : "pl-editor-left-col"}>
+            <div
+              className={splitDebug ? "pl-editor-split-layout" : "pl-editor-left-col"}
+              data-wide-preview={splitDebug && debugPreviewWide ? "true" : undefined}
+            >
               <div className="pl-editor-left-col">
                 <div
                   className="pl-editor-code-layout"
@@ -862,6 +880,9 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                   debugDevice={debugDevice}
                   editingExisting={editingExisting}
                   scriptId={scriptId}
+                  widePreview={debugPreviewWide}
+                  onToggleWidePreview={handleToggleDebugPreviewWide}
+                  onLandscapeChange={setDebugDeviceLandscape}
                   onSelectDevice={setDebugDeviceId}
                   onInsertCode={handleInsertSnippet}
                   onAssetsChanged={handleAssetsChanged}

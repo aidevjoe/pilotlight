@@ -7,6 +7,7 @@ import type {
   AuditOutcome,
   DeviceLeaseRecord,
   DevicePlatform,
+  DeviceScrcpyOverride,
   LogLevel,
   LogQueryResult,
   NotificationChannelConfig,
@@ -372,6 +373,7 @@ export const api = {
     transportAddr: string;
     hardwareSerial?: string;
     enabled?: boolean;
+    scrcpyOverride?: DeviceScrcpyOverride | null;
   }) =>
     request<{ item: FleetDeviceItem }>("/api/devices", {
       method: "POST",
@@ -384,6 +386,7 @@ export const api = {
       name: string;
       transportAddr: string;
       enabled: boolean;
+      scrcpyOverride: DeviceScrcpyOverride | null;
     }>,
   ) =>
     request<{ item: FleetDeviceItem }>(`/api/devices/${encodeURIComponent(deviceId)}`, {

@@ -95,6 +95,8 @@ export const settingsZhCN = {
   "settings.casting.qualityBalanced": "均衡推荐 (960p · 24fps)",
   "settings.casting.qualitySharp": "高清优先 (1280p · 30fps)",
   "settings.casting.qualityUltra": "高刷丝滑 (1080p · 60fps)",
+  "settings.casting.qualityTablet": "平板高清 (1600p · 30fps)",
+  "settings.casting.qualityUhd": "大屏极清 (1920p · 60fps)",
   "settings.casting.qualityCustom": "自定义参数",
   "settings.casting.videoCodec": "视频编码",
   "settings.casting.videoCodecDesc":
