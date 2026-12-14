@@ -523,8 +523,10 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
   "env.cookieSync.ruleEnvRemark": "Account Remark (optional)",
   "env.cookieSync.ruleTriggerMode": "Auto-Trigger Script on Sync",
   "env.cookieSync.ruleTriggerNone": "Do not trigger",
-  "env.cookieSync.ruleTriggerRecovery": "Only when recovering expired/invalid",
+  "env.cookieSync.ruleTriggerRecovery": "Only when recovering expired/invalid (Recommended)",
   "env.cookieSync.ruleTriggerChange": "Whenever value changes",
+  "env.cookieSync.ruleTriggerChangeWarn":
+    "Warning: runs on every extracted value change. Leaving the key whitelist empty or including volatile fields (e.g. expire_in, timestamps, analytics cookies) may cause repeated runs; prefer recovery-only trigger or whitelist only stable auth keys.",
   "env.cookieSync.ruleTriggerScript": "Script (Headless)",
   "env.cookieSync.ruleTriggerScriptPlaceholder": "Select a script",
   "env.cookieSync.toastLoadFailed": "Failed to load CookieCloud sync sources",

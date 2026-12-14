@@ -508,8 +508,10 @@ export const coreZhCN = {
   "env.cookieSync.ruleEnvRemark": "账号备注（区分多账号）",
   "env.cookieSync.ruleTriggerMode": "同步后自动触发脚本",
   "env.cookieSync.ruleTriggerNone": "不自动触发",
-  "env.cookieSync.ruleTriggerRecovery": "仅失效恢复时触发",
+  "env.cookieSync.ruleTriggerRecovery": "仅失效恢复时触发（推荐）",
   "env.cookieSync.ruleTriggerChange": "每次值变化时触发",
+  "env.cookieSync.ruleTriggerChangeWarn":
+    "注意：每次提取值变化都会触发运行。若白名单留空或包含 expire_in、时间戳、统计类等易变 Cookie，可能导致重复触发；建议优先使用「仅失效恢复时触发」，或在白名单中仅填稳定鉴权字段。",
   "env.cookieSync.ruleTriggerScript": "触发脚本（Headless）",
   "env.cookieSync.ruleTriggerScriptPlaceholder": "请选择脚本",
   "env.cookieSync.toastLoadFailed": "加载 CookieCloud 同步源失败",

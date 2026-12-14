@@ -1474,6 +1474,20 @@ export function CookieSyncDrawer({
                         </label>
                       )}
                     </div>
+                    {rule.triggerMode === "on_change" && (
+                      <div
+                        className="pl-row"
+                        style={{
+                          fontSize: 11.5,
+                          color: "var(--status-warn)",
+                          gap: 6,
+                          alignItems: "flex-start",
+                        }}
+                      >
+                        <AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 2 }} />
+                        <span>{t("env.cookieSync.ruleTriggerChangeWarn")}</span>
+                      </div>
+                    )}
                   </div>
                 );
               })
