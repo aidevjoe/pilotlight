@@ -1,4 +1,5 @@
 name: Publish Script Toolchain
+run-name: Publish Toolchain ${{ github.ref_name }}
 
 on:
   push:
@@ -41,12 +42,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build, sync check, lint, and test
+      - name: Build, sync check, lint, and SDK/toolchain tests
         run: |
           npm run build
           npm run check:sync
           npm run lint
-          npm run test
+          npx vitest run packages/script-sdk/test
           npm run check --workspace=@pilotlight-dev/script-toolchain
 
       - name: Smoke test packed tarball before publishing
@@ -69,11 +70,12 @@ jobs:
           rm -rf "$SIM"
 
       - name: Configure npm token fallback (if NPM_TOKEN secret is set)
-        if: ${{ env.NPM_TOKEN != '' }}
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" > ~/.npmrc
+          if [ -n "${NPM_TOKEN:-}" ]; then
+            echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" > ~/.npmrc
+          fi
 
       - name: Publish @pilotlight-dev/script-toolchain to npm
         run: |

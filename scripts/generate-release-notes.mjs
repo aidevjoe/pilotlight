@@ -28,13 +28,14 @@ if (scope === "tooling") logArgs.push("--", "tooling");
 
 const rawLog = git(logArgs);
 const sections = [
+  { title: "Breaking Changes", items: [] },
   { title: "Features", items: [] },
   { title: "Bug Fixes", items: [] },
   { title: "Performance & Refactoring", items: [] },
   { title: "Documentation", items: [] },
   { title: "Maintenance", items: [] },
 ];
-const ignoreRe = /^chore\((?:release|tooling)\):\s*(?:v\d|release\b|publish\b)/i;
+const ignoreRe = /^chore\((?:release|tooling)\):\s*(?:v\d|tooling-v\d|release\b|publish\b)/i;
 const convRe = /^([a-z]+)(?:\(([^)]+)\))?(!)?:\s*(.+)$/i;
 
 for (const line of rawLog ? rawLog.split(/\r?\n/) : []) {
@@ -47,14 +48,16 @@ for (const line of rawLog ? rawLog.split(/\r?\n/) : []) {
   const m = convRe.exec(subject);
   const type = m?.[1]?.toLowerCase() ?? "";
   const sc = m?.[2]?.trim();
+  const isBreaking = Boolean(m?.[3]);
   const desc = m?.[4]?.trim() ?? subject;
   const item = sc ? `**${sc}**: ${desc} (\`${hash}\`)` : `${desc} (\`${hash}\`)`;
 
-  if (type === "feat") sections[0].items.push(item);
-  else if (type === "fix") sections[1].items.push(item);
-  else if (type === "perf" || type === "refactor") sections[2].items.push(item);
-  else if (type === "docs") sections[3].items.push(item);
-  else sections[4].items.push(item);
+  if (isBreaking) sections[0].items.push(item);
+  else if (type === "feat") sections[1].items.push(item);
+  else if (type === "fix") sections[2].items.push(item);
+  else if (type === "perf" || type === "refactor") sections[3].items.push(item);
+  else if (type === "docs") sections[4].items.push(item);
+  else sections[5].items.push(item);
 }
 
 const md = [];
