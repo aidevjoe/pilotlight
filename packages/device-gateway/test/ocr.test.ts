@@ -61,7 +61,13 @@ describe("@pilot/device-gateway OCR", () => {
     const port = (tcpServer.address() as net.AddressInfo).port;
     closables.push(() => new Promise<void>((resolve) => tcpServer.close(() => resolve())));
 
-    const client = new TcpOcrClient({ host: "127.0.0.1", port, timeoutMs: 2_000 });
+    const client = new TcpOcrClient({
+      host: "127.0.0.1",
+      port,
+      connectTimeoutMs: 2_000,
+      coldTimeoutMs: 2_000,
+      hotTimeoutMs: 2_000,
+    });
     closables.push(async () => client.close());
 
     const r1 = await client.recognize(Uint8Array.from([1, 2, 3]));
@@ -92,7 +98,9 @@ describe("@pilot/device-gateway OCR", () => {
     const client = new TcpOcrClient({
       host: "127.0.0.1",
       port,
-      timeoutMs: 1_500,
+      connectTimeoutMs: 1_500,
+      coldTimeoutMs: 1_500,
+      hotTimeoutMs: 1_500,
       onRestart: async () => {
         restarted = true;
         recoveredServer = net.createServer((sock) => {
@@ -342,7 +350,13 @@ describe("@pilot/device-gateway OCR", () => {
     };
     process.on("uncaughtException", onUncaught);
 
-    const client = new TcpOcrClient({ host: "127.0.0.1", port, timeoutMs: 2_000 });
+    const client = new TcpOcrClient({
+      host: "127.0.0.1",
+      port,
+      connectTimeoutMs: 2_000,
+      coldTimeoutMs: 2_000,
+      hotTimeoutMs: 2_000,
+    });
     closables.push(async () => client.close());
 
     try {

@@ -484,7 +484,7 @@ export interface TemplateMatchHitItem {
 export interface DeviceTemplateMatchPayload {
   ok: boolean;
   deviceId: string;
-  source?: "snapshot" | "live";
+  source: "snapshot" | "live";
   width: number;
   height: number;
   elapsedMs: number;

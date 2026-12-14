@@ -483,11 +483,11 @@ export function ScreenToolsModal({
     };
   }, [imgSrc]);
 
-  // 解码实测找图返回的实时截图帧（仅「真机实时」模式或兼容旧版返回 screenshotBase64 时启用）
+  // 解码实测找图返回的实时截图帧（仅「真机实时」模式启用）
   useEffect(() => {
     if (
-      matchResult?.source === "snapshot" ||
-      !matchResult?.screenshotBase64 ||
+      matchResult?.source !== "live" ||
+      !matchResult.screenshotBase64 ||
       !matchResult.screenshotMime
     ) {
       setMatchedImgEl(null);
@@ -507,11 +507,7 @@ export function ScreenToolsModal({
     };
   }, [matchResult]);
 
-  const isLiveMatchFrame = Boolean(
-    matchResult &&
-      matchedImgEl &&
-      (matchResult.source ? matchResult.source === "live" : Boolean(matchResult.screenshotBase64)),
-  );
+  const isLiveMatchFrame = Boolean(matchResult?.source === "live" && matchedImgEl);
 
   const normalizedSelection = useMemo<NormalizedRect | null>(() => {
     if (!selection || naturalSize.width === 0 || naturalSize.height === 0) return null;
@@ -850,10 +846,7 @@ export function ScreenToolsModal({
       setMatchResult(res);
       const topScore = res.hits[0]?.score ?? 0;
       const isSelfMatchHint =
-        (res.source === "snapshot" || useSnapshot) &&
-        !maskEnabled &&
-        res.hits.length === 1 &&
-        topScore >= 0.995;
+        res.source === "snapshot" && !maskEnabled && res.hits.length === 1 && topScore >= 0.995;
       onNotify?.(
         res.hits.length > 0
           ? t("devices.template.testHit", {
@@ -1906,7 +1899,7 @@ export function ScreenToolsModal({
                   {matchResult && (
                     <>
                       <Badge tone={matchResult.hits.length > 0 ? "success" : "neutral"}>
-                        {isLiveMatchFrame || matchResult.source === "live"
+                        {matchResult.source === "live"
                           ? t("devices.template.matchBadgeLive", {
                               count: matchResult.hits.length,
                               ms: matchResult.elapsedMs,

@@ -46,8 +46,6 @@ class TransientOcrError extends OcrError {
 export interface TcpOcrOptions {
   host: string;
   port?: number;
-  /** 兼容旧配置：同时作为连接 / 冷启动 / 热状态推理超时（单独项优先）。 */
-  timeoutMs?: number;
   /** TCP 连接超时，默认 2s：连不上即真故障，快速失败并触发 onRestart。 */
   connectTimeoutMs?: number;
   /** 冷启动（近期无成功识别）推理超时，默认 10s。 */
@@ -82,8 +80,6 @@ export class TcpOcrClient implements OcrBackend {
   readonly name = "tcp";
   readonly host: string;
   readonly port: number;
-  /** 冷启动推理超时（兼容旧字段名）。 */
-  readonly timeoutMs: number;
   readonly connectTimeoutMs: number;
   readonly coldTimeoutMs: number;
   readonly hotTimeoutMs: number;
@@ -110,10 +106,9 @@ export class TcpOcrClient implements OcrBackend {
     }
     this.host = options.host.trim();
     this.port = options.port ?? 18081;
-    this.connectTimeoutMs = options.connectTimeoutMs ?? options.timeoutMs ?? 2_000;
-    this.coldTimeoutMs = options.coldTimeoutMs ?? options.timeoutMs ?? 10_000;
-    this.hotTimeoutMs = options.hotTimeoutMs ?? options.timeoutMs ?? 4_000;
-    this.timeoutMs = this.coldTimeoutMs;
+    this.connectTimeoutMs = options.connectTimeoutMs ?? 2_000;
+    this.coldTimeoutMs = options.coldTimeoutMs ?? 10_000;
+    this.hotTimeoutMs = options.hotTimeoutMs ?? 4_000;
     this.warmTtlMs = options.warmTtlMs ?? 30_000;
     this.keepWarm = options.keepWarm ?? true;
     this.keepWarmIdleMs = Math.max(1_000, options.keepWarmIdleMs ?? 20_000);

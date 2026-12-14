@@ -1,7 +1,6 @@
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { ValidationError } from "@pilot/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -256,12 +255,10 @@ describe("@pilot/storage", () => {
       enabled: true,
       targetKind: "device",
       targetIds: [],
-      time: "08:00",
       jitter: {
         enabled: true,
         mode: "window",
-        windowStart: "08:00",
-        windowEnd: "08:15",
+        windows: [{ start: "08:00", end: "08:15" }],
         offsetMin: -600,
         offsetMax: 600,
         granularity: "second",
@@ -863,53 +860,6 @@ describe("@pilot/storage runs script attribution", () => {
     expect(sizeAfter).toBeLessThan(sizeBefore);
     const freelist = db.raw.prepare("PRAGMA freelist_count;").get() as { freelist_count: number };
     expect(freelist.freelist_count).toBe(0);
-    db.close();
-  });
-
-  it("migrates legacy auto_vacuum=NONE databases and shrinks them on prune", () => {
-    const dbPath = createTempDbPath();
-    // 先用默认 auto_vacuum=0 (NONE) 初始化一个模拟存量老库
-    const legacyRaw = new DatabaseSync(dbPath);
-    legacyRaw.exec("PRAGMA auto_vacuum = NONE;");
-    legacyRaw.exec("CREATE TABLE legacy_marker (id INTEGER PRIMARY KEY);");
-    legacyRaw.close();
-
-    const db = new SqliteDatabase(dbPath);
-    const runs = new RunRepository(db);
-    const payload = { blob: "y".repeat(4096) };
-    for (let i = 0; i < 4; i += 1) {
-      const runId = `legacy-run-${i}`;
-      runs.createRun({
-        runId,
-        targetKind: "device",
-        targetId: "dev-1",
-        runKind: "script",
-        label: `legacy ${i}`,
-        startedAt: 2_000 + i * 100,
-      });
-      for (let j = 0; j < 20; j += 1) {
-        runs.appendEvent({
-          ts: 2_000 + i * 100 + j,
-          runId,
-          targetKind: "device",
-          targetId: "dev-1",
-          level: "debug",
-          kind: "log",
-          message: `legacy frame ${j}`,
-          meta: payload,
-        });
-      }
-      runs.finishRun(runId, "success");
-    }
-    db.raw.exec("PRAGMA wal_checkpoint(TRUNCATE);");
-    const sizeBefore = statSync(dbPath).size;
-
-    const pruned = runs.pruneHistory({ maxRuns: 1 });
-    expect(pruned.deletedRuns).toBe(3);
-
-    const autoVacuum = db.raw.prepare("PRAGMA auto_vacuum;").get() as { auto_vacuum: number };
-    expect(autoVacuum.auto_vacuum).toBe(2);
-    expect(statSync(dbPath).size).toBeLessThan(sizeBefore);
     db.close();
   });
 

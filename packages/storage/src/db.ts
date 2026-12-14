@@ -44,21 +44,13 @@ export class SqliteDatabase {
 
   /**
    * 回收已删除记录释放的空闲页并截断 WAL，真正缩小磁盘上的 .sqlite / .sqlite-wal 文件体积。
-   * - 新库（auto_vacuum = INCREMENTAL）：直接执行 incremental_vacuum，低开销原地收缩；
-   * - 存量老库（auto_vacuum = NONE）：首次触发时切换为 INCREMENTAL 并执行一次 VACUUM 完成迁移与收缩。
    */
   reclaimSpace(): void {
     if (this.path === ":memory:") {
       return;
     }
     try {
-      const row = this.queryGet<{ auto_vacuum?: number }>("PRAGMA auto_vacuum");
-      if (Number(row?.auto_vacuum ?? 0) !== 2) {
-        this.raw.exec("PRAGMA auto_vacuum = INCREMENTAL;");
-        this.raw.exec("VACUUM;");
-      } else {
-        this.raw.exec("PRAGMA incremental_vacuum;");
-      }
+      this.raw.exec("PRAGMA incremental_vacuum;");
       this.raw.exec("PRAGMA wal_checkpoint(TRUNCATE);");
       this.raw.exec("PRAGMA optimize;");
     } catch {
