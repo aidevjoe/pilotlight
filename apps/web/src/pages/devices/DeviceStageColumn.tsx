@@ -9,7 +9,6 @@ import {
   HeartPulse,
   Maximize2,
   PanelTop,
-  Radio,
   ScanSearch,
   Terminal,
   Wrench,
@@ -21,7 +20,7 @@ import {
   type DeviceScreenConsoleHandle,
 } from "../../components/device/DeviceScreenConsole.js";
 import { HAS_WEBCODECS } from "../../components/device/DeviceScreenPlayer.js";
-import { Badge, Button, Card } from "../../components/ui/index.js";
+import { Badge, Card } from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
 import type {
   FleetDeviceItem,
@@ -34,11 +33,9 @@ import { DeviceDiagnosticsDrawer } from "./DeviceDiagnosticsDrawer.js";
 
 interface DeviceStageColumnProps {
   selectedDev: FleetDeviceItem;
-  devices: FleetDeviceItem[];
   appConfig: AppConfig | null;
   monitorOpen: boolean;
   hasActiveRun: boolean;
-  syncTargetIds: string[];
   streamPaused: boolean;
   logcatActive?: boolean;
   isWideLayout?: boolean;
@@ -48,19 +45,15 @@ interface DeviceStageColumnProps {
   onToggleLogcat?: () => void;
   onToggleWideLayout?: () => void;
   onScreenSizeChange?: (size: { width: number; height: number }) => void;
-  onToggleSyncTarget: (id: string) => void;
-  onClearSyncTargets: () => void;
   onOpenCastingSettings: () => void;
   onScriptCreated: () => void;
 }
 
 export function DeviceStageColumn({
   selectedDev,
-  devices,
   appConfig,
   monitorOpen,
   hasActiveRun,
-  syncTargetIds,
   streamPaused,
   logcatActive,
   isWideLayout = false,
@@ -70,13 +63,11 @@ export function DeviceStageColumn({
   onToggleLogcat,
   onToggleWideLayout,
   onScreenSizeChange,
-  onToggleSyncTarget,
-  onClearSyncTargets,
   onOpenCastingSettings,
   onScriptCreated,
 }: DeviceStageColumnProps) {
   const { t } = useI18n();
-  const { pushToast, activeRuns } = useAppStore();
+  const { pushToast } = useAppStore();
 
   const [diagOpen, setDiagOpen] = useState(false);
   const [ocrTriggerSeq, setOcrTriggerSeq] = useState(0);
@@ -427,60 +418,6 @@ export function DeviceStageColumn({
           </p>
         )}
 
-        {devices.length > 1 && (
-          <div role="toolbar" className="pl-sync-bar" aria-label={t("devices.stage.syncAria")}>
-            <span className="pl-row" style={{ gap: 4, color: "var(--text-secondary)" }}>
-              <Radio size={12} />
-              <span>{t("devices.stage.syncTo")}</span>
-            </span>
-            {devices
-              .filter((d) => d.deviceId !== selectedDev.deviceId)
-              .map((d) => {
-                const checked = syncTargetIds.includes(d.deviceId);
-                const isOffline = d.connectionStatus === "error" || !d.enabled;
-                const isBusy =
-                  Boolean(d.lease) ||
-                  activeRuns.some((r) => r.targetKind === "device" && r.targetId === d.deviceId);
-                const disabledAdd = !checked && (isOffline || isBusy);
-                const chipTitle = isOffline
-                  ? t("devices.stage.syncOfflineHint")
-                  : isBusy
-                    ? t("devices.stage.syncBusyHint")
-                    : undefined;
-                return (
-                  <button
-                    key={d.deviceId}
-                    type="button"
-                    className="pl-filter-chip"
-                    data-active={checked ? "true" : undefined}
-                    disabled={disabledAdd}
-                    title={chipTitle}
-                    onClick={() => onToggleSyncTarget(d.deviceId)}
-                  >
-                    {(isOffline || isBusy) && (
-                      <span
-                        className="pl-sync-chip-dot"
-                        data-status={isOffline ? "offline" : "busy"}
-                        aria-hidden="true"
-                      />
-                    )}
-                    <span>{d.name}</span>
-                  </button>
-                );
-              })}
-            {syncTargetIds.filter((id) => id !== selectedDev.deviceId).length > 0 && (
-              <Button
-                size="sm"
-                variant="ghost"
-                style={{ height: 24, minHeight: 24, padding: "0 6px" }}
-                onClick={onClearSyncTargets}
-              >
-                {t("devices.stage.clearSync")}
-              </Button>
-            )}
-          </div>
-        )}
-
         <DeviceScreenConsole
           ref={screenConsoleRef}
           deviceId={selectedDev.deviceId}
@@ -492,7 +429,6 @@ export function DeviceStageColumn({
           clipboardSyncEnabled={clipboardSyncEnabled}
           holdScrcpy
           hasActiveRun={hasActiveRun}
-          syncTargetIds={syncTargetIds}
           externalLogcatOpen={logcatActive}
           onToggleExternalLogcat={onToggleLogcat}
           onStatusChange={setStreamStatus}

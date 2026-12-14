@@ -465,8 +465,20 @@ export const api = {
         body: JSON.stringify({ on }),
       },
     ),
-  screenshotUrl: (deviceId: string) =>
-    `/api/devices/${encodeURIComponent(deviceId)}/screenshot?t=${Date.now()}`,
+  screenshotUrl: (
+    deviceId: string,
+    opts?: { maxWidth?: number; quality?: number; format?: "webp" | "jpeg" },
+  ) => {
+    const base = `/api/devices/${encodeURIComponent(deviceId)}/screenshot`;
+    if (opts && (opts.maxWidth || opts.quality || opts.format)) {
+      const params = new URLSearchParams();
+      if (opts.maxWidth) params.set("maxWidth", String(opts.maxWidth));
+      if (opts.quality) params.set("quality", String(opts.quality));
+      if (opts.format) params.set("format", opts.format);
+      return `${base}?${params.toString()}`;
+    }
+    return `${base}?t=${Date.now()}`;
+  },
   fetchScreenshotBlob: async (deviceId: string): Promise<{ blob: Blob; mime: string }> => {
     const res = await fetch(
       `/api/devices/${encodeURIComponent(deviceId)}/screenshot?t=${Date.now()}`,

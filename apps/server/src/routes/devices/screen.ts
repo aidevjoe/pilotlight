@@ -18,6 +18,12 @@ import {
   resolveSwiptIosDevice,
   tryAcquireSwiptStreamSlot,
 } from "./helpers.js";
+import {
+  buildScreenshotThumbnail,
+  captureScreenshotCached,
+  computeRawEtag,
+  detectRawMime,
+} from "./screenshot-cache.js";
 
 function assertIosCastEnabled(ctx: ControlPlaneContext, res: RouteContext["res"]): boolean {
   if (ctx.configRepo.getConfig().iosCast.mode === "off") {
@@ -41,34 +47,99 @@ function resolveSwiptTargetId(ctx: ControlPlaneContext, rawId: string): string {
   return firstIos.deviceId;
 }
 
-async function handleScreenshot({ res, ctx, url, params }: RouteContext): Promise<void> {
+function parseClampedInt(raw: string | null, min: number, max: number): number | null {
+  if (!raw) return null;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed)) return null;
+  return Math.max(min, Math.min(max, parsed));
+}
+
+async function handleScreenshot({ req, res, ctx, url, params }: RouteContext): Promise<void> {
   const dm = requireDeviceModule(ctx);
   const deviceId = params.id ?? "";
   dm.markDeviceCastActivity(deviceId);
   const { slot } = await ensureConnectedSlot(ctx, deviceId);
-  let img: Uint8Array;
+
+  const formatParam = url.searchParams.get("format");
+  const maxWidth = parseClampedInt(url.searchParams.get("maxWidth"), 120, 1440);
+  const quality = parseClampedInt(url.searchParams.get("quality"), 30, 95) ?? 72;
+
+  let rawBytes: Uint8Array;
+  let rawEtag: string;
   try {
-    img = await slot.adapter.screenshot();
+    if (maxWidth !== null && formatParam !== "json") {
+      const entry = await captureScreenshotCached(deviceId, () => slot.adapter.screenshot(), 300);
+      rawBytes = entry.bytes;
+      rawEtag = entry.rawEtag;
+    } else {
+      rawBytes = await slot.adapter.screenshot();
+      rawEtag = computeRawEtag(rawBytes);
+    }
   } catch (err) {
     dm.reportDeviceConnectionError(deviceId, err);
     throw err;
   }
   dm.reportDeviceConnectionOk(deviceId);
-  const isJpeg = img[0] === 0xff && img[1] === 0xd8;
-  if (url.searchParams.get("format") === "json") {
+
+  if (formatParam === "json") {
+    const mime = detectRawMime(rawBytes);
     sendJson(res, 200, {
       ok: true,
       deviceId,
-      mime: isJpeg ? "image/jpeg" : "image/png",
-      base64: Buffer.from(img).toString("base64"),
+      mime,
+      base64: Buffer.from(rawBytes).toString("base64"),
     });
     return;
   }
+
+  let outBytes = rawBytes;
+  let outMime: "image/webp" | "image/jpeg" | "image/png" = detectRawMime(rawBytes);
+  let etag = `W/"${rawEtag}"`;
+
+  if (maxWidth !== null) {
+    const acceptHeader = String(req.headers.accept ?? "");
+    const targetFormat: "webp" | "jpeg" =
+      formatParam === "jpeg"
+        ? "jpeg"
+        : formatParam === "webp" || acceptHeader.includes("image/webp")
+          ? "webp"
+          : "jpeg";
+    const expectedEtag = `W/"${rawEtag}-${maxWidth}-${quality}-${targetFormat}"`;
+    const ifNoneMatch = req.headers["if-none-match"];
+    if (typeof ifNoneMatch === "string" && ifNoneMatch === expectedEtag) {
+      res.statusCode = 304;
+      applySecurityHeaders(res);
+      res.setHeader("ETag", expectedEtag);
+      res.setHeader("Cache-Control", "no-cache");
+      res.end();
+      return;
+    }
+
+    const thumb = await buildScreenshotThumbnail(
+      { bytes: rawBytes, rawEtag, capturedAt: Date.now() },
+      { maxWidth, quality, format: targetFormat },
+    );
+    outBytes = thumb.bytes;
+    outMime = thumb.mime;
+    etag = thumb.etag;
+  }
+
+  const ifNoneMatch = req.headers["if-none-match"];
+  if (typeof ifNoneMatch === "string" && ifNoneMatch === etag) {
+    res.statusCode = 304;
+    applySecurityHeaders(res);
+    res.setHeader("ETag", etag);
+    res.setHeader("Cache-Control", "no-cache");
+    res.end();
+    return;
+  }
+
   res.statusCode = 200;
   applySecurityHeaders(res);
-  res.setHeader("Content-Type", isJpeg ? "image/jpeg" : "image/png");
-  res.setHeader("Cache-Control", "no-store");
-  res.end(Buffer.from(img));
+  res.setHeader("Content-Type", outMime);
+  res.setHeader("ETag", etag);
+  res.setHeader("Cache-Control", "no-cache");
+  res.end(Buffer.from(outBytes));
 }
 
 export const devicesScreenRouter = new Router()

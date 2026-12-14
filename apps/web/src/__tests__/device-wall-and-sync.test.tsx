@@ -8,6 +8,7 @@ import { DeviceWallView } from "../components/device/DeviceWallView.js";
 import { api } from "../lib/api/client.js";
 import type { ActiveRunItem, FleetDeviceItem, RecordedUserGesture } from "../lib/api/types.js";
 import { I18nProvider } from "../lib/i18n/index.js";
+import { ScrcpyWebCodecsPlayer } from "../lib/scrcpy-player.js";
 
 const mockStoreState: {
   activeInterventions: unknown[];
@@ -163,7 +164,7 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
 
     expect(container.textContent).toContain("已停用");
     expect(container.textContent).toContain("已选群控 1 台");
-    expect(container.textContent).toContain("再勾选 1 台或打开其它设备主控台生效");
+    expect(container.textContent).toContain("再勾选 1 台即可开启分屏群控");
 
     const clearBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
       (b) => b.textContent?.trim() === "清空",
@@ -174,16 +175,34 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
     });
     expect(onClearSyncTargets).toHaveBeenCalledTimes(1);
 
-    const syncButtons = Array.from(
-      container.querySelectorAll<HTMLButtonElement>("button.pl-wall-sync-btn"),
+    const findSyncBtnFor = (name: string) => {
+      const tile = Array.from(container.querySelectorAll<HTMLElement>(".pl-wall-tile")).find(
+        (el) => el.querySelector(".pl-device-name")?.textContent === name,
+      );
+      return tile?.querySelector<HTMLButtonElement>("button.pl-wall-sync-btn");
+    };
+
+    const tiles = Array.from(container.querySelectorAll<HTMLElement>(".pl-wall-tile"));
+    expect(tiles).toHaveLength(4);
+    // Smart sort places Busy > Offline > Idle > Disabled by default
+    expect(tiles[0]?.querySelector(".pl-device-name")?.textContent).toBe("Busy Phone");
+    expect(tiles[1]?.querySelector(".pl-device-name")?.textContent).toBe("iPhone Demo");
+    expect(tiles[2]?.querySelector(".pl-device-name")?.textContent).toBe("Android A");
+    expect(tiles[3]?.querySelector(".pl-device-name")?.textContent).toBe("Disabled Phone");
+
+    expect(findSyncBtnFor("Android A")?.disabled).toBe(false);
+    expect(findSyncBtnFor("iPhone Demo")?.disabled).toBe(true);
+    expect(findSyncBtnFor("iPhone Demo")?.title).toContain("连接异常");
+    expect(findSyncBtnFor("Busy Phone")?.disabled).toBe(true);
+    expect(findSyncBtnFor("Busy Phone")?.title).toContain("正在执行脚本");
+    expect(findSyncBtnFor("Disabled Phone")?.disabled).toBe(true);
+
+    // Disabled device must not poll screenshot endpoint
+    const fetchMock = vi.mocked(globalThis.fetch);
+    const fetchedUrls = fetchMock.mock.calls.map(([u]) => String(u));
+    expect(fetchedUrls.some((u) => u.includes("android%3Aoff") || u.includes("android:off"))).toBe(
+      false,
     );
-    expect(syncButtons).toHaveLength(4);
-    expect(syncButtons[0]?.disabled).toBe(false);
-    expect(syncButtons[1]?.disabled).toBe(true);
-    expect(syncButtons[1]?.title).toContain("连接异常");
-    expect(syncButtons[2]?.disabled).toBe(true);
-    expect(syncButtons[2]?.title).toContain("正在执行脚本");
-    expect(syncButtons[3]?.disabled).toBe(true);
 
     await act(async () => {
       root.render(
@@ -202,14 +221,265 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
       await Promise.resolve();
     });
 
-    const syncButtonsAfter = Array.from(
-      container.querySelectorAll<HTMLButtonElement>("button.pl-wall-sync-btn"),
-    );
-    expect(syncButtonsAfter[1]?.disabled).toBe(false);
+    // 2 devices in auto mode uses large adaptive tile sizing
+    const grid = container.querySelector<HTMLElement>(".pl-wall-grid");
+    expect(grid?.dataset.size).toBe("lg");
+    expect(grid?.dataset.count).toBe("few");
+
+    const offlineSyncBtn = findSyncBtnFor("iPhone Demo");
+    expect(offlineSyncBtn?.disabled).toBe(false);
     await act(async () => {
-      syncButtonsAfter[1]?.click();
+      offlineSyncBtn?.click();
     });
     expect(onToggleSyncTarget).toHaveBeenCalledWith("ios:demo");
+  });
+
+  it("supports manual size override, pause toggle, and select-all-idle sync + open sync console", async () => {
+    localStorage.clear();
+    localStorage.setItem("pilotlight:locale", "zh-CN");
+    const devA = makeDevice({ deviceId: "dev-a", name: "Phone A" });
+    const devB = makeDevice({ deviceId: "dev-b", name: "Phone B" });
+    const onToggleSyncTarget = vi.fn();
+    const onOpenDevice = vi.fn();
+
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <DeviceWallView
+            devices={[devA, devB]}
+            activeRuns={[]}
+            activeInterventions={[]}
+            syncTargetIds={[]}
+            onToggleSyncTarget={onToggleSyncTarget}
+            onOpenDevice={onOpenDevice}
+          />
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+    });
+
+    // Switch size manually to "sm" via compact select
+    const sizeSelect = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="监控墙卡片尺寸"]',
+    );
+    expect(sizeSelect).not.toBeNull();
+    await act(async () => {
+      if (sizeSelect) {
+        sizeSelect.value = "sm";
+        sizeSelect.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    });
+    expect(container.querySelector<HTMLElement>(".pl-wall-grid")?.dataset.size).toBe("sm");
+    expect(localStorage.getItem("pl.wall.sizeMode")).toBe("sm");
+
+    // Select all idle devices for sync
+    const selectAllIdleBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((b) => b.textContent?.includes("全选空闲群控"));
+    expect(selectAllIdleBtn).toBeDefined();
+    await act(async () => {
+      selectAllIdleBtn?.click();
+    });
+    expect(onToggleSyncTarget).toHaveBeenCalledWith("dev-a");
+    expect(onToggleSyncTarget).toHaveBeenCalledWith("dev-b");
+
+    // Pause button toggles state
+    const pauseBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="暂停画面刷新"]',
+    );
+    expect(pauseBtn).not.toBeNull();
+    await act(async () => {
+      pauseBtn?.click();
+    });
+    expect(
+      container.querySelector<HTMLButtonElement>('button[aria-label="恢复画面刷新"]'),
+    ).not.toBeNull();
+  });
+
+  it("requests downscaled thumbnails and reuses cached frame on HTTP 304 Not Modified", async () => {
+    localStorage.clear();
+    localStorage.setItem("pilotlight:locale", "zh-CN");
+    const createObjectURL = vi.fn(() => "blob:mock-frame-1");
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", { ...URL, createObjectURL, revokeObjectURL });
+
+    let callCount = 0;
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      callCount += 1;
+      if (callCount === 1) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ etag: 'W/"abc-480-72-webp"' }),
+          blob: async () => new Blob(["img-bytes"], { type: "image/webp" }),
+        } as unknown as Response;
+      }
+      expect((init?.headers as Record<string, string>)?.["If-None-Match"]).toBe(
+        'W/"abc-480-72-webp"',
+      );
+      return {
+        ok: false,
+        status: 304,
+        headers: new Headers({ etag: 'W/"abc-480-72-webp"' }),
+      } as unknown as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const devA = makeDevice({ deviceId: "dev-thumb", name: "Thumb Phone" });
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <DeviceWallView
+            devices={[devA]}
+            activeRuns={[]}
+            activeInterventions={[]}
+            syncTargetIds={[]}
+            onToggleSyncTarget={vi.fn()}
+            onOpenDevice={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    const firstUrl = String(fetchMock.mock.calls[0]?.[0] ?? "");
+    expect(firstUrl).toContain("maxWidth=480");
+    expect(firstUrl).toContain("quality=72");
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(container.querySelector<HTMLImageElement>(".pl-wall-img")?.src).toBe(
+      "blob:mock-frame-1",
+    );
+  });
+
+  it("caps live Android scrcpy streams at 6 slots, falls back for iOS/overflow, and stops on pause", async () => {
+    localStorage.clear();
+    localStorage.setItem("pilotlight:locale", "zh-CN");
+    vi.stubGlobal("VideoDecoder", class MockVideoDecoder {});
+    const startSpy = vi
+      .spyOn(ScrcpyWebCodecsPlayer.prototype, "start")
+      .mockImplementation(() => {});
+    const stopSpy = vi.spyOn(ScrcpyWebCodecsPlayer.prototype, "stop").mockImplementation(() => {});
+
+    const devices: FleetDeviceItem[] = [
+      ...Array.from({ length: 8 }, (_, idx) =>
+        makeDevice({ deviceId: `android:${idx + 1}`, name: `Android ${idx + 1}` }),
+      ),
+      makeDevice({ deviceId: "ios:1", name: "iPhone 1", platform: "ios" }),
+    ];
+
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <DeviceWallView
+            devices={devices}
+            activeRuns={[]}
+            activeInterventions={[]}
+            syncTargetIds={[]}
+            onToggleSyncTarget={vi.fn()}
+            onOpenDevice={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+    });
+
+    const rateSelect = container.querySelector<HTMLSelectElement>('select[aria-label="刷新频率"]');
+    expect(rateSelect).not.toBeNull();
+    await act(async () => {
+      if (rateSelect) {
+        rateSelect.value = "live";
+        rateSelect.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      await Promise.resolve();
+    });
+
+    // Only 6 Android devices receive live canvas slots
+    expect(container.querySelectorAll("canvas.pl-wall-canvas")).toHaveLength(6);
+    expect(startSpy).toHaveBeenCalledTimes(6);
+
+    // Pausing immediately stops all live players and unmounts canvases
+    const pauseBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="暂停画面刷新"]',
+    );
+    await act(async () => {
+      pauseBtn?.click();
+      await Promise.resolve();
+    });
+    expect(container.querySelectorAll("canvas.pl-wall-canvas")).toHaveLength(0);
+    expect(stopSpy).toHaveBeenCalledTimes(6);
+  });
+
+  it("opens Master-Slave split sync view inside DeviceWallView, switches master, and toggles sync pause", async () => {
+    localStorage.clear();
+    localStorage.setItem("pilotlight:locale", "zh-CN");
+    const devA = makeDevice({ deviceId: "android:a", name: "Master A" });
+    const devB = makeDevice({ deviceId: "android:b", name: "Follower B" });
+
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <DeviceWallView
+            devices={[devA, devB]}
+            activeRuns={[]}
+            activeInterventions={[]}
+            syncTargetIds={["android:a", "android:b"]}
+            onToggleSyncTarget={vi.fn()}
+            onOpenDevice={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+    });
+
+    const startSyncBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent?.includes("开始群控"),
+    );
+    expect(startSyncBtn).toBeDefined();
+
+    await act(async () => {
+      startSyncBtn?.click();
+      await Promise.resolve();
+    });
+
+    // Split view opens with Master A on left and Follower B on right
+    expect(container.querySelector(".pl-wall-sync-split")).not.toBeNull();
+    expect(container.querySelector(".pl-wall-master-pane")?.textContent).toContain("Master A");
+    expect(container.querySelector(".pl-wall-slaves-pane")?.textContent).toContain("Follower B");
+
+    // Pause sync toggles master-only badge
+    const pauseSyncBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent?.includes("暂停同步"),
+    );
+    await act(async () => {
+      pauseSyncBtn?.click();
+    });
+    expect(container.querySelector(".pl-wall-master-pane")?.textContent).toContain("仅操作主控");
+
+    // Clicking "设为主控" swaps Follower B into left master pane
+    const makeMasterBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent?.includes("设为主控"),
+    );
+    await act(async () => {
+      makeMasterBtn?.click();
+    });
+    expect(container.querySelector(".pl-wall-master-pane")?.textContent).toContain("Follower B");
+    expect(container.querySelector(".pl-wall-slaves-pane")?.textContent).toContain("Master A");
   });
 });
 

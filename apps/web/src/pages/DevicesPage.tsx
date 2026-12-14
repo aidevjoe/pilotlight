@@ -58,7 +58,6 @@ export function DevicesPage() {
     activeDeviceId,
     setActiveDeviceId,
     syncTargetIds,
-    setSyncTargetIds,
     toggleSyncTarget,
     clearSyncTargets,
     status,
@@ -76,7 +75,13 @@ export function DevicesPage() {
     stopScopeRuns,
   } = useAppStore();
 
-  const [viewMode, setViewMode] = useState<"workbench" | "wall">("workbench");
+  const viewMode: "workbench" | "wall" = subTab === "wall" ? "wall" : "workbench";
+  const setViewMode = useCallback(
+    (next: "workbench" | "wall") => {
+      navigate("devices", next === "wall" ? "wall" : null);
+    },
+    [navigate],
+  );
   const [scanned, setScanned] = useState<ScannedDeviceItem[]>([]);
   const [scanModalOpen, setScanModalOpen] = useState(false);
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
@@ -99,20 +104,6 @@ export function DevicesPage() {
   const [paramRunning, setParamRunning] = useState(false);
   const [stoppingKey, setStoppingKey] = useState<string | null>(null);
 
-  // 在单机控台取消某个同步目标时，若列表中仅剩当前主控机自身（幽灵选中态），一并清空
-  const handleWorkbenchToggleSync = useCallback(
-    (id: string) => {
-      setSyncTargetIds((prev) => {
-        const next = prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id];
-        if (selectedId && next.length === 1 && next[0] === selectedId) {
-          return [];
-        }
-        return next;
-      });
-    },
-    [selectedId, setSyncTargetIds],
-  );
-
   const loadAux = useCallback(async () => {
     const [cfg, scRes] = await Promise.all([
       api.getConfig().catch(() => null),
@@ -132,7 +123,6 @@ export function DevicesPage() {
   useEffect(() => {
     if (subTab && devices.some((d) => d.deviceId === subTab)) {
       setSelectedId(subTab);
-      setViewMode("workbench");
       return;
     }
     setSelectedId((prev) => {
@@ -638,12 +628,15 @@ export function DevicesPage() {
           activeRuns={activeRuns}
           activeInterventions={activeInterventions}
           syncTargetIds={syncTargetIds}
+          appConfig={appConfig}
           onToggleSyncTarget={toggleSyncTarget}
           onClearSyncTargets={clearSyncTargets}
           onOpenDevice={(dev) => {
             selectDevice(dev);
             setViewMode("workbench");
           }}
+          onOpenCastingSettings={() => navigate("settings", "casting")}
+          onNotify={pushToast}
         />
       ) : (
         <div className="pl-split-workbench" data-layout={isWideStageLayout ? "wide" : "split"}>
@@ -677,11 +670,9 @@ export function DevicesPage() {
           {selectedDev && (
             <DeviceStageColumn
               selectedDev={selectedDev}
-              devices={devices}
               appConfig={appConfig}
               monitorOpen={monitorOpen}
               hasActiveRun={Boolean(deviceActiveRun)}
-              syncTargetIds={syncTargetIds}
               streamPaused={streamPaused}
               logcatActive={logsTab === "logcat"}
               onToggleLogcat={() => setLogsTab((prev) => (prev === "logcat" ? "run" : "logcat"))}
@@ -691,8 +682,6 @@ export function DevicesPage() {
               onScreenSizeChange={setStageScreenSize}
               screenConsoleRef={screenConsoleRef}
               onPausedChange={setStreamPaused}
-              onToggleSyncTarget={handleWorkbenchToggleSync}
-              onClearSyncTargets={clearSyncTargets}
               onOpenCastingSettings={() => navigate("settings", "casting")}
               onScriptCreated={() => void loadAux()}
             />
