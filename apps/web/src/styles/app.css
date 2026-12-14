@@ -2648,6 +2648,7 @@ button {
 
 .pl-log-line {
   display: flex;
+  align-items: baseline;
   gap: 8px;
   padding: 3px 0;
   border-bottom: 1px dashed var(--border-subtle);
