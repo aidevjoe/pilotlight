@@ -8561,6 +8561,10 @@ button {
   min-width: 0;
 }
 
+.pl-drawer-kv-cell--wide {
+  grid-column: 1 / -1;
+}
+
 .pl-drawer-kv-label {
   font-size: 11.5px;
   color: var(--text-muted);
@@ -9805,6 +9809,51 @@ button {
   word-break: break-word;
   max-height: 180px;
   overflow-y: auto;
+}
+
+.pl-log-group-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 4px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--text-muted);
+}
+
+.pl-log-group-divider:first-child {
+  margin-top: 2px;
+}
+
+.pl-log-group-divider::before,
+.pl-log-group-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border-subtle);
+}
+
+.pl-log-group-divider::before {
+  flex: 0 0 12px;
+}
+
+.pl-log-group-divider-label {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.pl-log-group-divider-raw {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
 }
 
 /* ---------- Diagnostics Sticky Header Subtitle ---------- */

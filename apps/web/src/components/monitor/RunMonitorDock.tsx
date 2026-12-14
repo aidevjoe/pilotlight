@@ -808,7 +808,7 @@ export function RunMonitorDock() {
                       <LiveLogViewer
                         logs={filteredLogs}
                         showDetails={logLevelFilter === "debug"}
-                        hideRedundantScriptTag={onlyCurrentRunLogs}
+                        steps={displayRun?.steps}
                         fillHeight
                         minHeight={280}
                         maxHeight="58dvh"

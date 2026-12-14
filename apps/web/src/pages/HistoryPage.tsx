@@ -1164,6 +1164,7 @@ export function HistoryPage() {
                   <LiveLogViewer
                     logs={logs}
                     showDetails={showDetails}
+                    steps={activeRun?.summary.steps}
                     maxHeight="58dvh"
                     ariaLabel={t("history.logsAria")}
                     emptyText={t("history.logsEmpty")}

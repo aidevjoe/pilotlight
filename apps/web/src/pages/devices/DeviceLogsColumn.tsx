@@ -13,7 +13,7 @@ import { Card } from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
 import type { ActiveRunItem, FleetDeviceItem, RunSummaryItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
-import { formatActiveRunLabel, normalizeRunLabel } from "../../lib/labels.js";
+import { formatActiveRunLabel } from "../../lib/labels.js";
 import { useLiveLogs } from "../../lib/logs-context.js";
 import { useAppStore } from "../../lib/store.js";
 import { formatRunElapsed } from "./types.js";
@@ -76,12 +76,15 @@ export function DeviceLogsColumn({
   useEffect(() => {
     if (!selectedDev.deviceId) return;
     setLogClearedAt(0);
+    setLastDeviceRun(null);
+    setPersistedDeviceLogs([]);
   }, [selectedDev.deviceId]);
 
   const activeRunIdForDevice = deviceActiveRun?.runId ?? null;
   useEffect(() => {
     if (activeRunIdForDevice) {
       setLastDeviceRun(null);
+      setPersistedDeviceLogs([]);
       return;
     }
     let cancelled = false;
@@ -117,13 +120,19 @@ export function DeviceLogsColumn({
     };
   }, [selectedDev.deviceId, activeRunIdForDevice]);
 
+  const scopedRunId = deviceActiveRun?.runId ?? lastDeviceRun?.runId ?? null;
+  const scopedSteps = deviceActiveRun?.steps ?? lastDeviceRun?.summary?.steps;
+
   const deviceLogRows = useMemo(() => {
-    const sseForDevice = liveLogs.filter(
-      (evt) => evt.targetKind !== "headless" && evt.targetId === selectedDev.deviceId,
-    );
+    const sseForDevice = liveLogs.filter((evt) => {
+      if (evt.targetKind === "headless" || evt.targetId !== selectedDev.deviceId) return false;
+      if (scopedRunId && evt.runId && evt.runId !== scopedRunId) return false;
+      return true;
+    });
     const seen = new Set<string>();
     const combined: LogEvent[] = [];
     for (const evt of [...persistedDeviceLogs, ...sseForDevice]) {
+      if (scopedRunId && evt.runId && evt.runId !== scopedRunId) continue;
       if (evt.ts <= logClearedAt) continue;
       if (!matchesLogLevelFilter(evt, logLevelFilter)) continue;
       const key = evt.seq !== undefined ? `seq:${evt.seq}` : `${evt.ts}:${evt.kind}:${evt.message}`;
@@ -133,11 +142,18 @@ export function DeviceLogsColumn({
       }
     }
     return combined.slice(-200);
-  }, [selectedDev.deviceId, liveLogs, persistedDeviceLogs, logClearedAt, logLevelFilter]);
+  }, [
+    selectedDev.deviceId,
+    scopedRunId,
+    liveLogs,
+    persistedDeviceLogs,
+    logClearedAt,
+    logLevelFilter,
+  ]);
 
   const runBannerLabel = deviceActiveRun
-    ? (formatActiveRunLabel(deviceActiveRun) ?? normalizeRunLabel(deviceActiveRun.label))
-    : normalizeRunLabel(lastDeviceRun?.label);
+    ? (formatActiveRunLabel(deviceActiveRun) ?? deviceActiveRun.label.trim())
+    : (lastDeviceRun?.label?.trim() ?? "");
 
   return (
     <div className="pl-device-logs-col">
@@ -295,7 +311,7 @@ export function DeviceLogsColumn({
             <LiveLogViewer
               logs={deviceLogRows}
               showDetails={logLevelFilter === "debug"}
-              hideRedundantScriptTag
+              steps={scopedSteps}
               fillHeight
               minHeight={360}
               maxHeight="58dvh"
