@@ -4,7 +4,7 @@ import type {
   PlatformAdapter,
   ScannedDevice,
 } from "@pilot/contracts";
-import { AndroidPlatformAdapter } from "./android-platform.js";
+import { AndroidPlatformAdapter, type EnsureConnectedOptions } from "./android-platform.js";
 import { SwiptIOSPlatform } from "./ios/swipt-ios.js";
 
 export interface CompositePlatformOptions {
@@ -47,6 +47,7 @@ export class CompositePlatformAdapter implements PlatformAdapter {
     deviceId: string,
     transportAddr: string,
     platformHint?: DevicePlatform,
+    androidOptions?: EnsureConnectedOptions,
   ): Promise<DeviceAdapter> {
     let platform = platformHint;
     if (!platform) {
@@ -69,8 +70,12 @@ export class CompositePlatformAdapter implements PlatformAdapter {
         }
       }
     }
-    return platform === "ios"
-      ? await this.ios.connect(deviceId, transportAddr)
-      : await this.android.connect(deviceId, transportAddr);
+    if (platform === "ios") {
+      return await this.ios.connect(deviceId, transportAddr);
+    }
+    if (this.android instanceof AndroidPlatformAdapter) {
+      return await this.android.connect(deviceId, transportAddr, androidOptions);
+    }
+    return await this.android.connect(deviceId, transportAddr);
   }
 }

@@ -48,6 +48,13 @@ export interface AndroidPlatformOptions {
   mdnsTimeoutMs?: number;
 }
 
+export interface EnsureConnectedOptions {
+  /** 已知硬件稳定标识（如 `android:<serial>`），端口/IP 切换前用于防错配校验。 */
+  expectedSerial?: string;
+  /** 当旧端口离线且本地查询失败时，是否启用局域网 mDNS 发现兜底（默认 true）。 */
+  allowMdns?: boolean;
+}
+
 export interface AndroidProbeResult {
   ok: boolean;
   state: DeviceConnectionState;
@@ -393,8 +400,48 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
     return found;
   }
 
+  private async matchesExpectedSerial(
+    candidateAddr: string,
+    expectedSerial?: string,
+  ): Promise<boolean> {
+    const expected = expectedSerial?.trim().toLowerCase();
+    if (!expected) {
+      return true;
+    }
+    const actual = (await this.probeStableKey(candidateAddr).catch(() => "")).trim().toLowerCase();
+    if (!actual) {
+      return false;
+    }
+    return actual === expected;
+  }
+
+  /**
+   * 直接验证单个候选地址是否在线且硬件序列号一致（供端侧 Push 上报校验使用，不触发 mDNS 广播）。
+   */
+  async verifyCandidateAddress(
+    candidateAddr: string,
+    expectedSerial?: string,
+  ): Promise<{ ok: boolean; serial?: string; state: DeviceConnectionState }> {
+    const addr = candidateAddr.trim();
+    if (!addr || !NETWORK_ADDR_RE.test(addr)) {
+      return { ok: false, state: "unknown" };
+    }
+    await this.executor.run(["connect", addr], 8_000).catch(() => undefined);
+    const state = await this.waitOnline(addr, Math.min(this.waitOnlineMs, 2_000));
+    if (state !== "online") {
+      return { ok: false, state };
+    }
+    const serial = (await this.probeStableKey(addr).catch(() => "")).trim() || undefined;
+    const expected = expectedSerial?.trim().toLowerCase();
+    if (expected && (!serial || serial.toLowerCase() !== expected)) {
+      return { ok: false, serial, state: "unknown" };
+    }
+    return { ok: true, serial, state: "online" };
+  }
+
   async ensureConnected(
     transportAddr: string,
+    options?: EnsureConnectedOptions,
   ): Promise<{ transportAddr: string; state: DeviceConnectionState }> {
     const addr = transportAddr.trim();
     if (!addr) {
@@ -419,25 +466,35 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
       );
     }
 
-    // 尝试问设备端 APK 上报的随机无线调试端口（18082）
+    // 尝试多级恢复：18082/18080 端侧上报 → 同机已在线 ADB 通道 → 局域网 mDNS 发现
     if (netMatch?.[1] && netMatch[2]) {
       const host = netMatch[1];
       const port = netMatch[2];
+      const expectedSerial = options?.expectedSerial?.trim() || undefined;
+
+      // 1) 询问设备端 APK 上报的随机无线调试端口（18082，兜底 18080）
       const reported = await this.portReporter(host, ADB_REPORT_PORT);
       if (reported > 0 && reported !== Number(port)) {
         const candidate = `${host}:${reported}`;
         const connRes = await this.executor.run(["connect", candidate], 10_000);
         if (connRes.exitCode === 0) {
           const candState = await this.waitOnline(candidate, this.waitOnlineMs);
-          if (candState === "online") {
+          if (
+            candState === "online" &&
+            (await this.matchesExpectedSerial(candidate, expectedSerial))
+          ) {
             return { transportAddr: candidate, state: "online" };
           }
         }
       }
 
-      // 尝试借同机另一条在线无线调试通道执行 adb tcpip <port>
-      if (/refused|not found|closed|failed to connect/i.test(connectMsg)) {
-        for (const candidate of await this.sameHostOnlineAddrs(host, port)) {
+      // 2) 检查 adb devices -l 中同机另一条已在线通道
+      const onlinePeers = await this.sameHostOnlineAddrs(host, port).catch(() => [] as string[]);
+      if (port === "5555" && /refused|not found|closed|failed to connect/i.test(connectMsg)) {
+        for (const candidate of onlinePeers) {
+          if (!(await this.matchesExpectedSerial(candidate, expectedSerial))) {
+            continue;
+          }
           const tcpipRes = await this.executor.run(["-s", candidate, "tcpip", port], 10_000);
           if (tcpipRes.exitCode !== 0) {
             continue;
@@ -449,6 +506,56 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
             return { transportAddr: addr, state: "online" };
           }
           break;
+        }
+      }
+      // 随机无线调试端口（或 tcpip 未切回 5555 时）：直接复用同机已在线端口
+      for (const candidate of onlinePeers) {
+        if (await this.matchesExpectedSerial(candidate, expectedSerial)) {
+          return { transportAddr: candidate, state: "online" };
+        }
+      }
+
+      // 3) 局域网 mDNS 发现兜底（优先按硬件序列号匹配，可跨 DHCP IP 漂移恢复；其次按同 IP 匹配）
+      if (options?.allowMdns !== false && this.mdnsBrowser) {
+        const mdnsDevices = await this.mdnsBrowser({
+          timeoutMs: Math.min(this.mdnsTimeoutMs, 1_500),
+        }).catch(() => [] as AndroidMdnsDevice[]);
+        const rawExpectedSerial = expectedSerial?.replace(/^android:/i, "").toLowerCase();
+        const candidates: string[] = [];
+
+        if (rawExpectedSerial) {
+          for (const dev of mdnsDevices) {
+            if (
+              dev.connectAddr &&
+              dev.connectAddr !== addr &&
+              dev.serial?.toLowerCase() === rawExpectedSerial
+            ) {
+              candidates.push(dev.connectAddr);
+            }
+          }
+        }
+        for (const dev of mdnsDevices) {
+          if (
+            dev.connectAddr &&
+            dev.connectAddr !== addr &&
+            dev.host.toLowerCase() === host.toLowerCase() &&
+            !candidates.includes(dev.connectAddr)
+          ) {
+            candidates.push(dev.connectAddr);
+          }
+        }
+
+        for (const candidate of candidates) {
+          const connRes = await this.executor.run(["connect", candidate], 10_000);
+          if (connRes.exitCode === 0) {
+            const candState = await this.waitOnline(candidate, this.waitOnlineMs);
+            if (
+              candState === "online" &&
+              (await this.matchesExpectedSerial(candidate, expectedSerial))
+            ) {
+              return { transportAddr: candidate, state: "online" };
+            }
+          }
         }
       }
     }
@@ -580,8 +687,12 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
     };
   }
 
-  async connect(deviceId: string, transportAddr: string): Promise<DeviceAdapter> {
-    const resolved = await this.ensureConnected(transportAddr);
+  async connect(
+    deviceId: string,
+    transportAddr: string,
+    options?: EnsureConnectedOptions,
+  ): Promise<DeviceAdapter> {
+    const resolved = await this.ensureConnected(transportAddr, options);
     const bridge = createU2AdbBridge(resolved.transportAddr, this.executor);
     const client = new U2Client({
       deviceId,

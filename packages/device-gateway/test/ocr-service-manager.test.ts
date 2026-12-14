@@ -1,4 +1,5 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -8,6 +9,7 @@ import {
   isInstallSuccess,
   OcrServiceManager,
   parseInstallFailureCode,
+  syncAgentReportConfig,
 } from "../src/ocr/ocr-service-manager.js";
 
 type Handler = (args: readonly string[]) => Partial<AdbCommandResult> | undefined;
@@ -144,5 +146,58 @@ describe("OcrServiceManager install flow", () => {
     });
     const mgr = new OcrServiceManager({ apkPath: apk, executor: adb });
     expect(await mgr.needsUpdate("android:t", "10.0.0.2:5555")).toBe(false);
+  });
+
+  it("passes report callback extras to am instrument and syncs config via HTTP", async () => {
+    const adb = new FakeAdb(() => ({ exitCode: 0, stdout: "" }));
+    const mgr = new OcrServiceManager({ apkPath: apk, executor: adb });
+    await mgr.start("192.168.1.100:38439", {
+      reportUrl: "http://192.168.1.10:8765/api/agent/report-port",
+      deviceId: "android:tablet-1",
+      token: "tok-abc-123",
+    });
+
+    expect(adb.calls[0]).toContain("-e report_url http://192.168.1.10:8765/api/agent/report-port");
+    expect(adb.calls[0]).toContain("-e report_device_id android:tablet-1");
+    expect(adb.calls[0]).toContain("-e report_token tok-abc-123");
+
+    let received: Record<string, unknown> | undefined;
+    const srv = http.createServer((req, res) => {
+      if (req.method === "POST" && req.url === "/agent-config") {
+        let buf = "";
+        req.on("data", (chunk) => {
+          buf += chunk.toString();
+        });
+        req.on("end", () => {
+          received = JSON.parse(buf) as Record<string, unknown>;
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: true }));
+        });
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", () => resolve()));
+    const addr = srv.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+    try {
+      const ok = await syncAgentReportConfig(
+        "127.0.0.1",
+        {
+          reportUrl: "http://192.168.1.10:8765/api/agent/report-port",
+          deviceId: "android:tablet-1",
+          token: "tok-abc-123",
+        },
+        port,
+      );
+      expect(ok).toBe(true);
+      expect(received).toEqual({
+        reportUrl: "http://192.168.1.10:8765/api/agent/report-port",
+        deviceId: "android:tablet-1",
+        token: "tok-abc-123",
+      });
+    } finally {
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
   });
 });

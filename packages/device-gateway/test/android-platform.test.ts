@@ -353,6 +353,8 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
 
     const offlineAdapter = new AndroidPlatformAdapter({
       waitOnlineMs: 20,
+      mdnsBrowser: false,
+      queryReportedPort: async () => 0,
       executor: createMockExecutor((args) => {
         const joined = args.join(" ");
         if (joined === "connect 192.168.1.102:5555") {
@@ -792,5 +794,109 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
           c.includes("settings put system user_rotation 1"),
       ),
     ).toBe(true);
+  });
+
+  it("adopts already-online random wireless port on same host and checks expectedSerial", async () => {
+    const adapter = new AndroidPlatformAdapter({
+      waitOnlineMs: 30,
+      mdnsBrowser: false,
+      queryReportedPort: async () => 0,
+      executor: createMockExecutor((args) => {
+        const joined = args.join(" ");
+        if (joined === "connect 192.168.1.100:35113") {
+          return {
+            exitCode: 1,
+            stdout: "",
+            stderr: "Connection refused",
+            combined: "Connection refused",
+          };
+        }
+        if (joined === "-s 192.168.1.100:35113 get-state") {
+          return { exitCode: 1, stdout: "", stderr: "offline", combined: "offline" };
+        }
+        if (joined === "devices -l") {
+          return {
+            exitCode: 0,
+            stdout:
+              "List of devices attached\n192.168.1.100:38439 device product:demo model:DEMO\n",
+            stderr: "",
+            combined: "",
+          };
+        }
+        if (joined === "-s 192.168.1.100:38439 shell getprop ro.serialno") {
+          return { exitCode: 0, stdout: "DEMO123456\n", stderr: "", combined: "DEMO123456" };
+        }
+        return { exitCode: 1, stdout: "", stderr: "", combined: "" };
+      }),
+    });
+
+    const ok = await adapter.ensureConnected("192.168.1.100:35113", {
+      expectedSerial: "android:DEMO123456",
+    });
+    expect(ok).toEqual({ transportAddr: "192.168.1.100:38439", state: "online" });
+
+    // Refuses to hijack when hardware serial mismatches
+    await expect(
+      adapter.ensureConnected("192.168.1.100:35113", { expectedSerial: "android:OTHER9999" }),
+    ).rejects.toThrow(/offline|unknown/i);
+  });
+
+  it("falls back to LAN mDNS matching expectedSerial across IP and port drift", async () => {
+    const adapter = new AndroidPlatformAdapter({
+      waitOnlineMs: 30,
+      queryReportedPort: async () => 0,
+      mdnsBrowser: async () => [
+        {
+          connectAddr: "192.168.1.150:42100",
+          transport: "tls",
+          host: "192.168.1.150",
+          instanceName: "adb-TABSERIAL88-abc123",
+          serial: "TABSERIAL88",
+          txt: {},
+        },
+      ],
+      executor: createMockExecutor((args) => {
+        const joined = args.join(" ");
+        if (joined === "devices -l") {
+          return { exitCode: 0, stdout: "List of devices attached\n", stderr: "", combined: "" };
+        }
+        if (joined === "connect 192.168.1.150:42100") {
+          return { exitCode: 0, stdout: "connected", stderr: "", combined: "connected" };
+        }
+        if (joined === "-s 192.168.1.150:42100 get-state") {
+          return { exitCode: 0, stdout: "device\n", stderr: "", combined: "device" };
+        }
+        if (joined === "-s 192.168.1.150:42100 shell getprop ro.serialno") {
+          return { exitCode: 0, stdout: "TABSERIAL88\n", stderr: "", combined: "TABSERIAL88" };
+        }
+        return {
+          exitCode: 1,
+          stdout: "",
+          stderr: "Connection refused",
+          combined: "Connection refused",
+        };
+      }),
+    });
+
+    const recovered = await adapter.ensureConnected("192.168.1.100:35113", {
+      expectedSerial: "android:TABSERIAL88",
+    });
+    expect(recovered).toEqual({ transportAddr: "192.168.1.150:42100", state: "online" });
+
+    const verifyOk = await adapter.verifyCandidateAddress(
+      "192.168.1.150:42100",
+      "android:TABSERIAL88",
+    );
+    expect(verifyOk).toEqual({
+      ok: true,
+      serial: "android:TABSERIAL88",
+      state: "online",
+    });
+
+    const verifyMismatch = await adapter.verifyCandidateAddress(
+      "192.168.1.150:42100",
+      "android:WRONG_SERIAL",
+    );
+    expect(verifyMismatch.ok).toBe(false);
   });
 });

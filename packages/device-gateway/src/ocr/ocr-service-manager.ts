@@ -7,8 +7,15 @@ import { resolveDefaultAssetsDir, sha256File } from "../assets.js";
 export const OCR_PACKAGE = "io.pilotlight.agent";
 export const OCR_INSTRUMENTATION = `${OCR_PACKAGE}/.OcrInstrumentation`;
 export const OCR_DEVICE_APK_PATH = "/data/local/tmp/android-agent.apk";
+export const OCR_HTTP_PORT = 18080;
 export const OCR_TCP_PORT = 18081;
 export const ADB_REPORT_PORT = 18082;
+
+export interface AgentReportConfig {
+  reportUrl: string;
+  deviceId: string;
+  token: string;
+}
 
 export function extractHostFromAddr(transportAddr: string): string {
   const value = transportAddr.trim();
@@ -50,15 +57,15 @@ export async function probeTcpPort(
   });
 }
 
-export async function queryReportedAdbPort(
+async function fetchReportedAdbPortOnce(
   host: string,
-  reportPort = ADB_REPORT_PORT,
-  timeoutMs = 2_000,
+  portNum: number,
+  timeoutMs: number,
 ): Promise<number> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`http://${host}:${reportPort}/adb-port`, {
+    const res = await fetch(`http://${host}:${portNum}/adb-port`, {
       signal: controller.signal,
     });
     if (!res.ok) {
@@ -69,6 +76,56 @@ export async function queryReportedAdbPort(
     return Number.isInteger(port) && port > 0 && port <= 65535 ? port : 0;
   } catch {
     return 0;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function queryReportedAdbPort(
+  host: string,
+  reportPort = ADB_REPORT_PORT,
+  timeoutMs = 2_000,
+): Promise<number> {
+  if (reportPort !== ADB_REPORT_PORT) {
+    return await fetchReportedAdbPortOnce(host, reportPort, timeoutMs);
+  }
+  // 并行查询 18082 主端点与 18080 兜底端点，避免目标不可达时串联等待双倍超时
+  const [primary, fallback] = await Promise.all([
+    fetchReportedAdbPortOnce(host, ADB_REPORT_PORT, timeoutMs),
+    fetchReportedAdbPortOnce(host, OCR_HTTP_PORT, Math.min(timeoutMs, 1_500)),
+  ]);
+  return primary > 0 ? primary : fallback;
+}
+
+export async function syncAgentReportConfig(
+  host: string,
+  config: AgentReportConfig,
+  httpPort = OCR_HTTP_PORT,
+  timeoutMs = 2_000,
+): Promise<boolean> {
+  if (!config.reportUrl.trim() || !config.deviceId.trim() || !config.token.trim()) {
+    return false;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`http://${host}:${httpPort}/agent-config`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        reportUrl: config.reportUrl.trim(),
+        deviceId: config.deviceId.trim(),
+        token: config.token.trim(),
+      }),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      return false;
+    }
+    const payload = (await res.json().catch(() => ({}))) as { ok?: unknown };
+    return payload.ok === true;
+  } catch {
+    return false;
   } finally {
     clearTimeout(timer);
   }
@@ -134,6 +191,7 @@ export class OcrServiceManager {
   private readonly executor: AdbExecutor;
   private localHashCache?: { mtimeMs: number; size: number; sha256: string };
   private readonly verifiedHashes = new Map<string, string>();
+  private readonly syncedReportConfigs = new Map<string, string>();
 
   constructor(options: OcrServiceManagerOptions = {}) {
     this.apkPath = options.apkPath ?? path.join(resolveDefaultAssetsDir(), "android-agent.apk");
@@ -144,6 +202,7 @@ export class OcrServiceManager {
 
   invalidateDevice(deviceId: string): void {
     this.verifiedHashes.delete(deviceId);
+    this.syncedReportConfigs.delete(deviceId);
   }
 
   async localSha256(): Promise<string> {
@@ -300,11 +359,27 @@ export class OcrServiceManager {
     this.verifiedHashes.set(deviceId, local);
   }
 
-  async start(transportAddr: string): Promise<void> {
-    const res = await this.executor.run(
-      ["-s", transportAddr, "shell", "am", "instrument", OCR_INSTRUMENTATION],
-      15_000,
-    );
+  async start(transportAddr: string, reportConfig?: AgentReportConfig): Promise<void> {
+    const args = ["-s", transportAddr, "shell", "am", "instrument"];
+    if (
+      reportConfig?.reportUrl.trim() &&
+      reportConfig.deviceId.trim() &&
+      reportConfig.token.trim()
+    ) {
+      args.push(
+        "-e",
+        "report_url",
+        reportConfig.reportUrl.trim(),
+        "-e",
+        "report_device_id",
+        reportConfig.deviceId.trim(),
+        "-e",
+        "report_token",
+        reportConfig.token.trim(),
+      );
+    }
+    args.push(OCR_INSTRUMENTATION);
+    const res = await this.executor.run(args, 15_000);
     const lower = res.combined.toLowerCase();
     if (
       res.exitCode !== 0 ||
@@ -336,29 +411,59 @@ export class OcrServiceManager {
     );
   }
 
-  async ensureRunning(deviceId: string, transportAddr: string): Promise<string> {
+  async ensureRunning(
+    deviceId: string,
+    transportAddr: string,
+    reportConfig?: AgentReportConfig,
+  ): Promise<string> {
     const host = extractHostFromAddr(transportAddr);
     const outdated = await this.needsUpdate(deviceId, transportAddr);
     if (!outdated && (await probeTcpPort(host, this.tcpPort, 1_000))) {
+      if (reportConfig?.reportUrl.trim()) {
+        const cfgKey = `${host}|${reportConfig.reportUrl.trim()}|${reportConfig.deviceId.trim()}`;
+        if (this.syncedReportConfigs.get(deviceId) !== cfgKey) {
+          const synced = await syncAgentReportConfig(host, reportConfig);
+          if (synced) {
+            this.syncedReportConfigs.set(deviceId, cfgKey);
+          }
+        }
+      }
       return host;
     }
     if (outdated) {
       await this.stop(transportAddr);
       await this.install(deviceId, transportAddr);
     }
-    await this.start(transportAddr);
+    await this.start(transportAddr, reportConfig);
     await this.waitReady(host);
+    if (reportConfig?.reportUrl.trim()) {
+      this.syncedReportConfigs.set(
+        deviceId,
+        `${host}|${reportConfig.reportUrl.trim()}|${reportConfig.deviceId.trim()}`,
+      );
+    }
     return host;
   }
 
-  async restart(deviceId: string, transportAddr: string): Promise<string> {
+  async restart(
+    deviceId: string,
+    transportAddr: string,
+    reportConfig?: AgentReportConfig,
+  ): Promise<string> {
     const host = extractHostFromAddr(transportAddr);
+    this.syncedReportConfigs.delete(deviceId);
     await this.stop(transportAddr);
     if (await this.needsUpdate(deviceId, transportAddr)) {
       await this.install(deviceId, transportAddr);
     }
-    await this.start(transportAddr);
+    await this.start(transportAddr, reportConfig);
     await this.waitReady(host);
+    if (reportConfig?.reportUrl.trim()) {
+      this.syncedReportConfigs.set(
+        deviceId,
+        `${host}|${reportConfig.reportUrl.trim()}|${reportConfig.deviceId.trim()}`,
+      );
+    }
     return host;
   }
 }
