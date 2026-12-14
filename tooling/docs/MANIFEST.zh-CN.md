@@ -11,6 +11,7 @@
 | `id` | 是 | `string` | 全局唯一标识，推荐 `<author>.<script-name>`（例如 `alice.daily-sign`；仅允许小写字母、数字、`.`、`_`、`-`） |
 | `name` | 是 | `string` | 控制台展示名称 |
 | `version` | 是 | `string` | 语义化版本号（例如 `1.0.0`）；每次发布需递增 |
+| `minPilotVersion` | 否 | `string` | 要求的最低 Pilotlight 宿主语义化版本号（例如 `1.2.0`）；安装与打包前强制校验，市场源据此自动降级选择兼容历史版 |
 | `entry` | 是 | `string` | 源码入口文件（例如 `index.ts` 或 `src/index.ts`）；打包后自动重写为 `index.mjs` |
 | `permissions` | 是 | `ScriptPermission[]` | 声明所需能力，由 Pilotlight 沙箱强制校验并在安装时展示给用户 |
 | `author` | 否 | `string` | 作者标识 |
@@ -121,3 +122,31 @@
 ```
 
 在 `src/index.ts` 中导出对应的命名入口（`export const dailyCheckin = ...`、`export const bubblePatrol = ...`）。打包后的 ZIP 共享公共代码，而每个子入口均保留独立的启用状态与队列配置。
+
+## 兼容历史版本声明（`compat-releases.json`）
+
+当脚本新版本提高了 `minPilotVersion` 时，可在 `manifest.json` 同目录下添加可选的 `compat-releases.json`，让仍运行旧版 Pilotlight 的用户通过市场源 `dist/index.json` 自动发现并安装兼容的历史版本：
+
+```json
+[
+  {
+    "version": "1.2.0",
+    "minPilotVersion": "0.4.0",
+    "sha256": "<64-char-hex-sha256>",
+    "downloadUrl": "https://github.com/<owner>/<repo>/releases/download/v1.2.0/alice.daily-sign-1.2.0.zip",
+    "permissions": ["device.read", "device.input"],
+    "updatedAt": "2026-04-01T00:00:00.000Z"
+  }
+]
+```
+
+| 字段 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- |
+| `version` | 是 | `string` | 历史语义化版本号（不可与 `manifest.json` 的 `version` 或其他条目重复） |
+| `minPilotVersion` | 否 | `string` | 该历史版本要求的最低 Pilotlight 宿主语义化版本号 |
+| `sha256` | 是 | `string` | 历史版本 ZIP 包的 64 位十六进制 SHA-256 校验和 |
+| `downloadUrl` | 是 | `string` | 绝对 HTTPS 下载地址，或相对市场索引基址的路径 |
+| `permissions` | 否 | `ScriptPermission[]` | 该历史版本的权限快照（用于旧宿主安装前的风险审计与授权确认） |
+| `updatedAt` | 否 | `string` | 可选的历史版本发布时间（ISO-8601） |
+
+`pilot-scripts validate` 与 `pilot-scripts build` 会自动校验 `compat-releases.json`；使用 `pilot-scripts release --min-pilot <x.y.z>` 提高最低宿主版本时，CLI 也会自动输出可复用的条目模板。

@@ -465,6 +465,7 @@ export function createScriptContext(
     startedAt: runInfo?.startedAt ?? Date.now(),
     targetKind: runInfo?.targetKind ?? "device",
     targetId: runInfo?.targetId ?? "",
+    pilotVersion: runInfo?.pilotVersion ?? "",
     ...(runInfo?.account
       ? {
           account: Object.freeze({

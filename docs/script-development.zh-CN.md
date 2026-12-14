@@ -87,6 +87,7 @@ export default defineHeadlessScript<{ envName?: string }>({
   - `PILOT_TOKEN`：在控制台 **设置 → 安全组件 → API 访问令牌** 创建的 Bearer Token（关闭鉴权时可留空）
 - CLI 命令行参数（`--url`、`--token`）与已导出的 Shell 环境变量始终优先于 `.env.local`。
 - 发布新版本至 GitHub Release 时，运行 `npm run release -- scripts/<id> patch --push`（或运行 `npm run release -- --check` 校验已变更脚本是否已递增 `manifest.json` 版本号）。
+- **宿主版本兼容性**：当脚本使用了新版本 SDK 能力或权限时，请在 `manifest.json` 中声明 `"minPilotVersion": "<x.y.z>"`。旧版 Pilotlight 宿主会在解包校验与 esbuild 打包之前拦截不兼容的 ZIP 并返回 `INCOMPATIBLE_PILOT_VERSION` 错误；市场源可通过可选的 `compat-releases.json` 保留历史兼容版本（`compatReleases`），让旧版宿主自动降级安装最高兼容版本。若需渐进增强兼容旧宿主，可在运行时读取 `ctx.run.pilotVersion` 或做能力探测（`typeof ctx.xxx === "function"`）。
 
 ## 关于 `tooling/` 目录
 

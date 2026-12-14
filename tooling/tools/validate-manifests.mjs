@@ -19,7 +19,9 @@ const VALID_PERMISSIONS = new Set([
 const VALID_PLATFORMS = new Set(["android", "ios", "headless"]);
 const VALID_MODES = new Set(["manual", "queue", "cooldown", "hybrid"]);
 const ID_RE = /^[a-z0-9][a-z0-9._-]*$/;
-const SEMVER_RE = /^\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.-]+)?$/;
+const SEMVER_RE =
+  /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+const SHA256_RE = /^[a-f0-9]{64}$/i;
 
 const errors = [];
 const seenIds = new Map();
@@ -77,6 +79,15 @@ for (const dir of dirs) {
 
   if (typeof m.version === "string" && !SEMVER_RE.test(m.version)) {
     fail(manifestPath, `Invalid semver version "${m.version}" (expected e.g. 1.0.0)`);
+  }
+
+  if (m.minPilotVersion !== undefined) {
+    if (typeof m.minPilotVersion !== "string" || !SEMVER_RE.test(m.minPilotVersion.trim())) {
+      fail(
+        manifestPath,
+        `Invalid semver minPilotVersion "${String(m.minPilotVersion)}" (expected e.g. 1.2.0)`,
+      );
+    }
   }
 
   let entryExists = false;
@@ -241,6 +252,88 @@ for (const dir of dirs) {
             manifestPath,
             `Failed to analyze entry exports with esbuild: ${err instanceof Error ? err.message : String(err)}`,
           );
+        }
+      }
+    }
+  }
+
+  const compatPath = path.join(dir, "compat-releases.json");
+  if (fs.existsSync(compatPath)) {
+    let rawCompat;
+    try {
+      rawCompat = JSON.parse(fs.readFileSync(compatPath, "utf8"));
+    } catch (err) {
+      fail(
+        compatPath,
+        `Failed to parse JSON: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      rawCompat = null;
+    }
+    if (rawCompat !== null) {
+      if (!Array.isArray(rawCompat)) {
+        fail(compatPath, "compat-releases.json must be a JSON array");
+      } else {
+        const manifestVersion = typeof m.version === "string" ? m.version.trim() : "";
+        const seenCompatVersions = new Set(manifestVersion ? [manifestVersion] : []);
+        for (const [idx, item] of rawCompat.entries()) {
+          if (!item || typeof item !== "object" || Array.isArray(item)) {
+            fail(compatPath, `compat-releases[${idx}] must be a JSON object`);
+            continue;
+          }
+          if (typeof item.version !== "string" || !SEMVER_RE.test(item.version.trim())) {
+            fail(
+              compatPath,
+              `compat-releases[${idx}] has invalid semver version "${String(item.version)}" (expected e.g. 1.0.0)`,
+            );
+          } else {
+            const compatVer = item.version.trim();
+            if (compatVer === manifestVersion) {
+              fail(
+                compatPath,
+                `compat-releases[${idx}] version "${compatVer}" collides with manifest.json version`,
+              );
+            } else if (seenCompatVersions.has(compatVer)) {
+              fail(compatPath, `compat-releases[${idx}] has duplicate version "${compatVer}"`);
+            } else {
+              seenCompatVersions.add(compatVer);
+            }
+          }
+          if (item.minPilotVersion !== undefined) {
+            if (
+              typeof item.minPilotVersion !== "string" ||
+              !SEMVER_RE.test(item.minPilotVersion.trim())
+            ) {
+              fail(
+                compatPath,
+                `compat-releases[${idx}] has invalid semver minPilotVersion "${String(item.minPilotVersion)}" (expected e.g. 1.2.0)`,
+              );
+            }
+          }
+          if (typeof item.sha256 !== "string" || !SHA256_RE.test(item.sha256.trim())) {
+            fail(compatPath, `compat-releases[${idx}] must have a valid 64-char hex sha256`);
+          }
+          if (typeof item.downloadUrl !== "string" || !item.downloadUrl.trim()) {
+            fail(compatPath, `compat-releases[${idx}] must have a non-empty downloadUrl`);
+          }
+          if (item.permissions !== undefined) {
+            if (!Array.isArray(item.permissions)) {
+              fail(compatPath, `compat-releases[${idx}] permissions must be an array of strings`);
+            } else {
+              for (const perm of item.permissions) {
+                if (typeof perm !== "string" || !VALID_PERMISSIONS.has(perm)) {
+                  fail(
+                    compatPath,
+                    `compat-releases[${idx}] has unknown permission "${String(perm)}"`,
+                  );
+                }
+              }
+            }
+          }
+          if (item.updatedAt !== undefined) {
+            if (typeof item.updatedAt !== "string" || !item.updatedAt.trim()) {
+              fail(compatPath, `compat-releases[${idx}] updatedAt must be a non-empty string`);
+            }
+          }
         }
       }
     }

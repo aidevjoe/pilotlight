@@ -15,7 +15,12 @@ import {
   type WebhookParamMapping,
   type WebhookResponseMode,
 } from "@pilot/contracts";
-import { createZipBuffer, parseManifest, safeExtractZip } from "@pilot/script-runner";
+import {
+  checkMinPilotVersion,
+  createZipBuffer,
+  parseManifest,
+  safeExtractZip,
+} from "@pilot/script-runner";
 import type {
   DeepPartialAppConfig,
   EnvVarRecord,
@@ -337,9 +342,20 @@ export async function parseConfigBackupZip(zipBytes: Uint8Array): Promise<{
  * 从脚本 ZIP 包中解包并校验 `manifest.json`，提取真实的 `id` 与 `version`。
  * 用于在写入数据库与安装脚本前做前置一致性校验（防止备份条目 scriptId 与归档内 manifest.id 不一致）。
  */
+type ScriptZipManifestMeta =
+  | { compatible: true; id: string; version: string }
+  | {
+      compatible: false;
+      id?: string;
+      version?: string;
+      requiredPilotVersion: string;
+      currentPilotVersion: string;
+    };
+
 async function readManifestMetaFromScriptZip(
   zipBytes: Uint8Array,
-): Promise<{ id: string; version: string }> {
+  currentPilotVersion: string,
+): Promise<ScriptZipManifestMeta> {
   const tempDir = path.join(
     os.tmpdir(),
     `pilotlight-script-inspect-${Date.now()}-${randomBytes(6).toString("hex")}`,
@@ -359,8 +375,20 @@ async function readManifestMetaFromScriptZip(
     } catch {
       throw new ValidationError("manifest.json inside script archive is not valid JSON");
     }
+    if (isPlainRecord(rawManifest) && typeof rawManifest.minPilotVersion === "string") {
+      const compat = checkMinPilotVersion(rawManifest.minPilotVersion, currentPilotVersion);
+      if (!compat.compatible && compat.requiredPilotVersion && compat.currentPilotVersion) {
+        return {
+          compatible: false,
+          id: typeof rawManifest.id === "string" ? rawManifest.id.trim() : undefined,
+          version: typeof rawManifest.version === "string" ? rawManifest.version.trim() : undefined,
+          requiredPilotVersion: compat.requiredPilotVersion,
+          currentPilotVersion: compat.currentPilotVersion,
+        };
+      }
+    }
     const parsed = parseManifest(rawManifest);
-    return { id: parsed.id, version: parsed.version };
+    return { compatible: true, id: parsed.id, version: parsed.version };
   } catch (err) {
     if (err instanceof ValidationError) {
       throw err;
@@ -770,7 +798,14 @@ export async function importConfigBackup(
       counts.scripts.skipped += 1;
       continue;
     }
-    const manifestMeta = await readManifestMetaFromScriptZip(zipBuf);
+    const manifestMeta = await readManifestMetaFromScriptZip(zipBuf, readCurrentAppVersion());
+    if (!manifestMeta.compatible) {
+      warnings.push(
+        `Skipped script '${scriptId}'${manifestMeta.version ? ` (v${manifestMeta.version})` : ""}: requires Pilotlight >= ${manifestMeta.requiredPilotVersion}, current version is ${manifestMeta.currentPilotVersion}`,
+      );
+      counts.scripts.skipped += 1;
+      continue;
+    }
     if (manifestMeta.id !== scriptId) {
       throw new ValidationError(
         `Script archive '${item.zipFile}' manifest.id '${manifestMeta.id}' does not match backup scriptId '${scriptId}'`,

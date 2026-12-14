@@ -8,6 +8,7 @@ import {
   MarketClient,
   type MarketIndex,
   MarketVerificationError,
+  resolveCompatibleMarketRelease,
   verifyPackageBeforeInstall,
 } from "@pilot/script-market";
 import { createZipBuffer, packageTemplate, ScriptInstaller } from "@pilot/script-runner";
@@ -379,5 +380,219 @@ describe("@pilot/script-market", () => {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it("resolves host compatibility, auto-falls back to highest compatible compatRelease, and blocks incompatible explicit/unbacked installs", async () => {
+    const makePkgZip = (version: string, minPilotVersion: string, perms: string[] = []) =>
+      createZipBuffer([
+        {
+          name: "manifest.json",
+          content: JSON.stringify({
+            id: "acme.compat-pkg",
+            name: "Compat Pkg",
+            version,
+            minPilotVersion,
+            entry: "index.ts",
+            platforms: ["headless"],
+            permissions: perms,
+          }),
+        },
+        { name: "index.ts", content: `export default { run: () => "${version}" };` },
+      ]);
+
+    const v1Zip = makePkgZip("1.0.0", "0.3.0", []);
+    const v15Zip = makePkgZip("1.5.0", "0.4.0", []);
+    const v2Zip = makePkgZip("2.0.0", "1.0.0", ["http.outbound"]);
+    const noFallbackZip = createZipBuffer([
+      {
+        name: "manifest.json",
+        content: JSON.stringify({
+          id: "acme.only-new",
+          name: "Only New",
+          version: "3.0.0",
+          minPilotVersion: "2.0.0",
+          entry: "index.ts",
+          platforms: ["headless"],
+          permissions: [],
+        }),
+      },
+      { name: "index.ts", content: `export default { run: () => "3.0.0" };` },
+    ]);
+
+    fs.writeFileSync(path.join(localRepoDir, "compat-1.0.0.zip"), v1Zip);
+    fs.writeFileSync(path.join(localRepoDir, "compat-1.5.0.zip"), v15Zip);
+    fs.writeFileSync(path.join(localRepoDir, "compat-2.0.0.zip"), v2Zip);
+    fs.writeFileSync(path.join(localRepoDir, "only-new-3.0.0.zip"), noFallbackZip);
+
+    const index: MarketIndex = {
+      schemaVersion: 1,
+      updatedAt: new Date().toISOString(),
+      packages: [
+        {
+          id: "acme.compat-pkg",
+          name: "Compat Pkg",
+          version: "2.0.0",
+          minPilotVersion: "1.0.0",
+          description: "Multi-release script",
+          author: "Pilotlight",
+          sha256: computeSha256(v2Zip),
+          downloadUrl: "compat-2.0.0.zip",
+          permissions: ["http.outbound"],
+          updatedAt: new Date().toISOString(),
+          compatReleases: [
+            {
+              version: "1.0.0",
+              minPilotVersion: "0.3.0",
+              sha256: computeSha256(v1Zip),
+              downloadUrl: "compat-1.0.0.zip",
+              permissions: [],
+            },
+            {
+              version: "1.5.0",
+              minPilotVersion: "0.4.0",
+              sha256: computeSha256(v15Zip),
+              downloadUrl: "compat-1.5.0.zip",
+              permissions: [],
+            },
+          ],
+        },
+        {
+          id: "acme.only-new",
+          name: "Only New",
+          version: "3.0.0",
+          minPilotVersion: "2.0.0",
+          description: "Requires 2.0.0",
+          author: "Pilotlight",
+          sha256: computeSha256(noFallbackZip),
+          downloadUrl: "only-new-3.0.0.zip",
+          permissions: [],
+          updatedAt: new Date().toISOString(),
+        },
+      ],
+    };
+    fs.writeFileSync(path.join(localRepoDir, "index.json"), JSON.stringify(index, null, 2));
+
+    // Direct helper check: picks 1.5.0 (highest compatible) for host 0.4.1
+    const firstPkg = index.packages[0];
+    expect(firstPkg).toBeDefined();
+    if (!firstPkg) {
+      throw new Error("Expected first package in index");
+    }
+    const directCompat = resolveCompatibleMarketRelease(firstPkg, "0.4.1");
+    expect(directCompat).toMatchObject({
+      compatible: false,
+      requiredPilotVersion: "1.0.0",
+      currentPilotVersion: "0.4.1",
+      fallbackRelease: { version: "1.5.0" },
+    });
+
+    const client = new MarketClient({
+      currentPilotVersion: "0.4.1",
+      sources: [{ id: "local-main", name: "Local Market", kind: "local", dirPath: localRepoDir }],
+    });
+    const hits = await client.search();
+    const compatHit = hits.find((h) => h.entry.id === "acme.compat-pkg");
+    expect(compatHit?.compatibility?.compatible).toBe(false);
+    expect(compatHit?.compatibility?.fallbackRelease?.version).toBe("1.5.0");
+
+    const onlyNewHit = hits.find((h) => h.entry.id === "acme.only-new");
+    expect(onlyNewHit?.compatibility?.compatible).toBe(false);
+    expect(onlyNewHit?.compatibility?.fallbackRelease).toBeUndefined();
+
+    const installer = new ScriptInstaller({ runtimeDir, currentPilotVersion: "0.4.1" });
+
+    // Auto-fallback installs v1.5.0 without requiring confirmUnsafe (v1.5.0 has no sensitive perms)
+    const installedFallback = await client.install("acme.compat-pkg", { installer });
+    expect(installedFallback.installed.version).toBe("1.5.0");
+
+    // Explicit request for incompatible v2.0.0 throws INCOMPATIBLE_PILOT_VERSION
+    await expect(
+      client.install("acme.compat-pkg", { installer, version: "2.0.0", confirmUnsafe: true }),
+    ).rejects.toSatisfy((err: unknown) => {
+      return (
+        err instanceof MarketVerificationError &&
+        err.code === "INCOMPATIBLE_PILOT_VERSION" &&
+        err.details?.requiredPilotVersion === "1.0.0" &&
+        err.details?.currentPilotVersion === "0.4.1"
+      );
+    });
+
+    // Package with no compatible fallback throws INCOMPATIBLE_PILOT_VERSION
+    await expect(client.install("acme.only-new", { installer })).rejects.toMatchObject({
+      code: "INCOMPATIBLE_PILOT_VERSION",
+      details: { requiredPilotVersion: "2.0.0", currentPilotVersion: "0.4.1" },
+    });
+
+    // Search filters (maxRisk / permission) evaluate fallbackRelease permissions when latest falls back
+    const lowRiskOnOldHost = await client.search({ maxRisk: "low" });
+    expect(lowRiskOnOldHost.some((h) => h.entry.id === "acme.compat-pkg")).toBe(true);
+    const outboundOnOldHost = await client.search({ permission: "http.outbound" });
+    expect(outboundOnOldHost.some((h) => h.entry.id === "acme.compat-pkg")).toBe(false);
+  });
+
+  it("installs an explicit version from a secondary source when the first source's matching version is incompatible", async () => {
+    const repoA = path.join(tempDir, "repo-a");
+    const repoB = path.join(tempDir, "repo-b");
+    fs.mkdirSync(repoA, { recursive: true });
+    fs.mkdirSync(repoB, { recursive: true });
+
+    const makeZip = (minPilotVersion: string, tag: string) =>
+      createZipBuffer([
+        {
+          name: "manifest.json",
+          content: JSON.stringify({
+            id: "acme.dual-source",
+            name: "Dual Source",
+            version: "1.0.0",
+            minPilotVersion,
+            entry: "index.ts",
+            platforms: ["headless"],
+            permissions: [],
+          }),
+        },
+        { name: "index.ts", content: `export default { run: () => "${tag}" };` },
+      ]);
+
+    const zipA = makeZip("2.0.0", "source-a");
+    const zipB = makeZip("0.4.0", "source-b");
+    fs.writeFileSync(path.join(repoA, "dual-1.0.0.zip"), zipA);
+    fs.writeFileSync(path.join(repoB, "dual-1.0.0.zip"), zipB);
+
+    const writeIndex = (dir: string, zip: Uint8Array, minPilotVersion: string) => {
+      const idx: MarketIndex = {
+        schemaVersion: 1,
+        updatedAt: new Date().toISOString(),
+        packages: [
+          {
+            id: "acme.dual-source",
+            name: "Dual Source",
+            version: "1.0.0",
+            minPilotVersion,
+            description: "Dual source test",
+            author: "Pilotlight",
+            sha256: computeSha256(zip),
+            downloadUrl: "dual-1.0.0.zip",
+            permissions: [],
+            updatedAt: new Date().toISOString(),
+          },
+        ],
+      };
+      fs.writeFileSync(path.join(dir, "index.json"), JSON.stringify(idx, null, 2));
+    };
+    writeIndex(repoA, zipA, "2.0.0");
+    writeIndex(repoB, zipB, "0.4.0");
+
+    const client = new MarketClient({
+      currentPilotVersion: "0.4.1",
+      sources: [
+        { id: "src-a", name: "Source A", kind: "local", dirPath: repoA },
+        { id: "src-b", name: "Source B", kind: "local", dirPath: repoB },
+      ],
+    });
+    const installer = new ScriptInstaller({ runtimeDir, currentPilotVersion: "0.4.1" });
+
+    const res = await client.install("acme.dual-source", { installer, version: "1.0.0" });
+    expect(res.sourceId).toBe("src-b");
+    expect(res.installed.manifest.minPilotVersion).toBe("0.4.0");
   });
 });

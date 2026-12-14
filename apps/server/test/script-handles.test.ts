@@ -1,7 +1,23 @@
+import type { RunControl, TraceLoggerContract } from "@pilot/contracts";
 import type { AutomationSession } from "@pilot/device-gateway";
-import type { KvRepository } from "@pilot/storage";
+import {
+  type L2SubprocessDriver,
+  ScriptInstallError,
+  type ScriptInstaller,
+} from "@pilot/script-runner";
+import type {
+  ConfigRepository,
+  KvRepository,
+  PatrolRepository,
+  ScriptRepository,
+  ScriptVersionRepository,
+} from "@pilot/storage";
 import { describe, expect, it } from "vitest";
+import type { TargetRuntimeRegistry } from "../src/execution/runtime/registry.js";
+import type { RunExecutionLease } from "../src/execution/runtime/types.js";
+import { ScriptExecutor } from "../src/execution/script-executor.js";
 import { KvStoreHandle, SessionNotifyHandle } from "../src/scripts/session-device-handle.js";
+import { readCurrentAppVersion } from "../src/update-checker.js";
 
 /** 极简 KV 替身：只记录真实存储的读写，用于断言 dry-run 是否落盘。 */
 class FakeKvRepo {
@@ -117,5 +133,148 @@ describe("SessionNotifyHandle", () => {
 
     expect(sent).toHaveLength(1);
     expect(notify.intercepted).toHaveLength(0);
+  });
+});
+
+describe("ScriptExecutor minPilotVersion runtime guard", () => {
+  it("rejects executeInline with INCOMPATIBLE_PILOT_VERSION before invoking subprocess driver", async () => {
+    let driverCalls = 0;
+    const manifest = {
+      id: "acme.future-exec",
+      name: "Future Exec",
+      version: "2.0.0",
+      minPilotVersion: "99.0.0",
+      entry: "index.ts",
+      platforms: ["headless"],
+      permissions: [],
+    };
+    const executor = new ScriptExecutor({
+      configRepo: {} as ConfigRepository,
+      patrolRepo: {} as PatrolRepository,
+      scriptRepo: {
+        getById: () => ({
+          scriptId: "acme.future-exec",
+          name: "Future Exec",
+          version: "2.0.0",
+          enabled: true,
+          manifest,
+          sourceCode: "export default { async run() {} };",
+        }),
+      } as unknown as ScriptRepository,
+      scriptVersionRepo: {
+        getActive: () => ({
+          scriptId: "acme.future-exec",
+          version: "2.0.0",
+          manifest,
+          installDir: "/tmp/unused",
+          bundlePath: "/tmp/unused/bundle.mjs",
+        }),
+      } as unknown as ScriptVersionRepository,
+      scriptInstaller: {
+        getVersion: async () => null,
+      } as unknown as ScriptInstaller,
+      scriptDriver: {
+        run: async () => {
+          driverCalls += 1;
+          return { ok: true, durationMs: 1 };
+        },
+      } as unknown as L2SubprocessDriver,
+      runtimeRegistry: {} as TargetRuntimeRegistry,
+    });
+
+    const controller = new AbortController();
+    await expect(
+      executor.executeInline({
+        runId: "run-guard-1",
+        target: { kind: "headless", id: "headless:default" },
+        lease: {
+          createCapabilities: async () => {
+            throw new Error("should not create capabilities for incompatible script");
+          },
+        } as unknown as RunExecutionLease,
+        scriptId: "acme.future-exec",
+        dryRun: false,
+        control: { signal: controller.signal, stoppedByUser: false } as RunControl,
+        trace: { lifecycle: () => {} } as unknown as TraceLoggerContract,
+      }),
+    ).rejects.toSatisfy((err: unknown) => {
+      return (
+        err instanceof ScriptInstallError &&
+        err.code === "INCOMPATIBLE_PILOT_VERSION" &&
+        err.details?.requiredPilotVersion === "99.0.0" &&
+        err.details?.currentPilotVersion === readCurrentAppVersion()
+      );
+    });
+    expect(driverCalls).toBe(0);
+  });
+
+  it("prioritizes INCOMPATIBLE_PILOT_VERSION over unknown future permissions/platforms on downgrade", async () => {
+    const manifest = {
+      id: "acme.future-downgrade",
+      name: "Future Downgrade",
+      version: "3.0.0",
+      minPilotVersion: "99.0.0",
+      entry: "index.ts",
+      platforms: ["future-os"],
+      permissions: ["future.capability"],
+    };
+    const executor = new ScriptExecutor({
+      configRepo: {} as ConfigRepository,
+      patrolRepo: {} as PatrolRepository,
+      scriptRepo: {
+        getById: () => ({
+          scriptId: "acme.future-downgrade",
+          name: "Future Downgrade",
+          version: "3.0.0",
+          enabled: true,
+          manifest,
+          sourceCode: "export default { async run() {} };",
+        }),
+      } as unknown as ScriptRepository,
+      scriptVersionRepo: {
+        getActive: () => ({
+          scriptId: "acme.future-downgrade",
+          version: "3.0.0",
+          manifest,
+          installDir: "/tmp/unused",
+          bundlePath: "/tmp/unused/bundle.mjs",
+        }),
+      } as unknown as ScriptVersionRepository,
+      scriptInstaller: {
+        getVersion: async () => null,
+      } as unknown as ScriptInstaller,
+      scriptDriver: {
+        run: async () => ({ ok: true, durationMs: 1 }),
+      } as unknown as L2SubprocessDriver,
+      runtimeRegistry: {} as TargetRuntimeRegistry,
+    });
+
+    expect(() => executor.resolveAndValidateScriptTarget("acme.future-downgrade")).toThrow(
+      ScriptInstallError,
+    );
+
+    const controller = new AbortController();
+    await expect(
+      executor.executeInline({
+        runId: "run-guard-2",
+        target: { kind: "headless", id: "headless:default" },
+        lease: {
+          createCapabilities: async () => {
+            throw new Error("should not create capabilities for incompatible script");
+          },
+        } as unknown as RunExecutionLease,
+        scriptId: "acme.future-downgrade",
+        dryRun: false,
+        control: { signal: controller.signal, stoppedByUser: false } as RunControl,
+        trace: { lifecycle: () => {} } as unknown as TraceLoggerContract,
+      }),
+    ).rejects.toSatisfy((err: unknown) => {
+      return (
+        err instanceof ScriptInstallError &&
+        err.code === "INCOMPATIBLE_PILOT_VERSION" &&
+        err.details?.requiredPilotVersion === "99.0.0" &&
+        err.details?.currentPilotVersion === readCurrentAppVersion()
+      );
+    });
   });
 });

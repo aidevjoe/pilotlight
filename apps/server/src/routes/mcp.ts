@@ -161,6 +161,11 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
           type: "string",
           description: "Optional semver version (default: 1.0.0)",
         },
+        minPilotVersion: {
+          type: "string",
+          description:
+            "Optional minimum Pilotlight host version required by this script (SemVer, e.g. 0.8.0)",
+        },
         description: { type: "string", description: "Optional script description" },
         permissions: {
           type: "array",
@@ -427,7 +432,12 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
           items: { type: "string" },
           description: "Steps to execute (e.g. ['script:custom.demo'])",
         },
-        time: { type: "string", description: "Trigger time HH:MM (default: 09:00)" },
+        times: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "Daily trigger times in HH:MM format (default: ['09:00'], e.g. ['09:00', '21:00'])",
+        },
         intervalMinutes: { type: "number", description: "Interval in minutes (for interval mode)" },
         cronExpr: {
           type: "string",
@@ -909,6 +919,8 @@ export async function executeMcpTool(
           scriptId,
           name: scriptName,
           version: typeof args.version === "string" ? args.version : undefined,
+          minPilotVersion:
+            typeof args.minPilotVersion === "string" ? args.minPilotVersion : undefined,
           entry: typeof args.entry === "string" ? args.entry : undefined,
           sourceCode: typeof args.sourceCode === "string" ? args.sourceCode : undefined,
           files,
@@ -1240,14 +1252,13 @@ export async function executeMcpTool(
           id,
           label,
         };
-        // 新建默认 window 调度且未显式传入 time 时沿用工具文档默认值 09:00
+        // 新建默认 window 调度且未显式传入 times 时沿用工具文档默认值 ["09:00"]
         if (
           !existingSched &&
           (payload.scheduleType === undefined || payload.scheduleType === "window") &&
-          payload.time === undefined &&
           payload.times === undefined
         ) {
-          payload.time = "09:00";
+          payload.times = ["09:00"];
         }
         const { saved, prev: prevSched } = saveSchedule(ctx, payload, { preserveExisting: true });
         recordMcpAudit(ctx, req, {

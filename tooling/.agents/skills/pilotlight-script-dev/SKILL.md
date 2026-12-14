@@ -52,7 +52,8 @@ description: >-
    npm run new -- <author>.<name> --headless [--suite] [--mode manual|queue|cooldown|hybrid]
    ```
 3. 按需精简 `permissions`（只声明实际调用的最小权限集），详情见 [`references/manifest-guide.md`](./references/manifest-guide.md)。
-4. 将可变配置（如 `maxTasks`、`keyword`、`envName`、`dryRun`）写入 `manifest.json`（或单条 `entry`）的 `params` JSON Schema（可配 `placeholder` 提示），控制台会自动渲染表单并记住用户输入。
+4. 若脚本依赖新版 Pilotlight 才引入的 SDK API 或字段，在 `manifest.json` 中声明 `minPilotVersion`；对外发布且提高最低宿主版本时，可用 `npm run release -- scripts/<folder> minor --min-pilot <x.y.z>` 并在同目录维护 `compat-releases.json`，让旧宿主自动降级安装兼容历史版。
+5. 将可变配置（如 `maxTasks`、`keyword`、`envName`、`dryRun`）写入 `manifest.json`（或单条 `entry`）的 `params` JSON Schema（可配 `placeholder` 提示），控制台会自动渲染表单并记住用户输入。
 
 ### 第 4 步：遵循平台规范编写代码
 编码细节与常见坑位见 [`references/sdk-cheatsheet.md`](./references/sdk-cheatsheet.md) 与 [`references/patterns-and-pitfalls.md`](./references/patterns-and-pitfalls.md)，核心铁律：
@@ -64,7 +65,7 @@ description: >-
 - **严格遵守 L2 沙箱边界**：不要引入第三方 npm 运行时依赖或访问宿主本地文件；外网请求必须声明 `"http.outbound"` 并调用 `ctx.http.*`（沙箱内全局 `fetch` 已禁用）。
 
 ### 第 5 步：零真机 Mock 与静态门禁
-1. 本地模拟遍历核心分支：
+1. 本地模拟遍历核心分支（如需测试基于 `ctx.run.pilotVersion` 的版本分支，可设置 `PILOT_VERSION=<x.y.z>`）：
    ```bash
    # 真机脚本 Mock 试跑
    npm run dev:run -- scripts/<folder> --texts "立即签到,跳过" --params '{"dryRun":true}'

@@ -27,6 +27,7 @@ import {
   type ScriptPermission,
 } from "@pilot/script-sdk";
 import { EnvVarHandle, KvStoreHandle } from "../scripts/session-device-handle.js";
+import { readCurrentAppVersion } from "../update-checker.js";
 import type { ExecutionQueueManager } from "./queue-manager.js";
 import type { TargetRuntimeRegistry } from "./runtime/registry.js";
 import type { RunManagerOptions } from "./types.js";
@@ -293,6 +294,7 @@ export async function executeSnippetEval(
         dryRun,
         targetKind: target.kind,
         targetId: target.id,
+        pilotVersion: readCurrentAppVersion(),
         startedAt: Date.now(),
       },
     });

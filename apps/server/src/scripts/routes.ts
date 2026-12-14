@@ -214,6 +214,7 @@ const scriptRouter = new Router()
       scriptId?: string;
       name?: string;
       version?: string;
+      minPilotVersion?: string;
       entry?: string;
       runtime?: ScriptRecord["runtime"];
       sourceCode?: string;
@@ -263,10 +264,15 @@ const scriptRouter = new Router()
       : undefined;
 
     const prevScript = ctx.scriptRepo.getById(scriptId);
+    const minPilotVersion =
+      body.minPilotVersion !== undefined
+        ? (assertOptionalStringField(body.minPilotVersion, "minPilotVersion", 64) ?? "")
+        : assertOptionalStringField(body.manifest?.minPilotVersion, "manifest.minPilotVersion", 64);
     const { item, installed } = await saveEditableScript(ctx, {
       scriptId,
       name,
       version,
+      minPilotVersion,
       entry: entryRaw,
       sourceCode: body.sourceCode,
       files,
@@ -747,6 +753,9 @@ const scriptRouter = new Router()
         id: item.scriptId,
         name: item.name,
         version: item.version,
+        ...(item.manifest.minPilotVersion
+          ? { minPilotVersion: item.manifest.minPilotVersion }
+          : {}),
         entry: item.manifest.entry || "index.ts",
         permissions: item.manifest.permissions,
         timeoutMs: item.manifest.timeoutMs,

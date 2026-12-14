@@ -86,6 +86,7 @@ export interface ScriptManifest {
   version: string;
   entry: string;
   permissions: ScriptPermission[];
+  minPilotVersion?: string;
   params?: ScriptParamsSchema;
   author?: string;
   authorUrl?: string;
@@ -488,6 +489,7 @@ export interface ScriptRunInfo {
   readonly startedAt: number;
   readonly targetKind: ScriptTargetKind;
   readonly targetId: string;
+  readonly pilotVersion: string;
   readonly account?: ScriptRunAccountInfo;
   setOutput(data: Record<string, unknown>): void;
   saveArtifact(

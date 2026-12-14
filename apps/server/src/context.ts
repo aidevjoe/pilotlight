@@ -38,6 +38,7 @@ import { TargetRuntimeRegistry } from "./execution/runtime/registry.js";
 import { SchedulerDaemon } from "./execution/scheduler-daemon.js";
 import { SseEventHub } from "./realtime/sse-hub.js";
 import type { ScrcpyClientFactory } from "./realtime/ws-scrcpy.js";
+import { readCurrentAppVersion } from "./update-checker.js";
 import { parseBoolEnv } from "./utils.js";
 
 export type { DeviceConnectionState, DeviceConnectionStatus };
@@ -139,9 +140,11 @@ export function createControlPlaneContext(options: {
   });
   notificationService.attachToEventBus(eventBus);
 
+  const currentPilotVersion = readCurrentAppVersion();
   const scriptInstaller = new ScriptInstaller({
     // runtimeDir 即脚本根目录：<runtime>/scripts/<scriptId>/<version>
     runtimeDir: path.join(runtimeDir, "scripts"),
+    currentPilotVersion,
   });
   const scriptDriver = new L2SubprocessDriver({
     defaultTimeoutMs: 30_000,
@@ -150,6 +153,7 @@ export function createControlPlaneContext(options: {
   const marketClient = new MarketClient({
     allowPrivateNetworks: parseBoolEnv(process.env.PILOT_MARKET_ALLOW_PRIVATE_NETWORKS),
     allowProxyFakeIp: () => configRepo.getConfig().scriptGateway.allowProxyFakeIp === true,
+    currentPilotVersion,
   });
   for (const src of marketSourceRepo.list({ enabledOnly: true })) {
     const effectiveLocation = src.resolvedLocation ?? src.location;

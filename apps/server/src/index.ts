@@ -5,6 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { type PlatformAdapter, ValidationError } from "@pilot/contracts";
 import { resolveDefaultAssetsDir } from "@pilot/device-gateway";
+import { MarketVerificationError } from "@pilot/script-market";
 import {
   ManifestValidationError,
   ScriptInstallError,
@@ -76,6 +77,8 @@ export interface HttpErrorPayload {
   statusCode: number;
   error: string;
   message: string;
+  requiredPilotVersion?: string;
+  currentPilotVersion?: string;
 }
 
 export function toHttpError(error: unknown): HttpErrorPayload {
@@ -95,6 +98,25 @@ export function toHttpError(error: unknown): HttpErrorPayload {
       statusCode: CONFLICT_INSTALL_CODES.has(error.code) ? 409 : 400,
       error: error.code,
       message,
+      ...(error.details?.requiredPilotVersion
+        ? { requiredPilotVersion: error.details.requiredPilotVersion }
+        : {}),
+      ...(error.details?.currentPilotVersion
+        ? { currentPilotVersion: error.details.currentPilotVersion }
+        : {}),
+    };
+  }
+  if (error instanceof MarketVerificationError) {
+    return {
+      statusCode: CONFLICT_INSTALL_CODES.has(error.code) ? 409 : 400,
+      error: error.code,
+      message,
+      ...(error.details?.requiredPilotVersion
+        ? { requiredPilotVersion: error.details.requiredPilotVersion }
+        : {}),
+      ...(error.details?.currentPilotVersion
+        ? { currentPilotVersion: error.details.currentPilotVersion }
+        : {}),
     };
   }
   if (error instanceof ZipSecurityError) {
@@ -198,6 +220,10 @@ export async function startControlPlane(
       sendJson(res, mapped.statusCode, {
         error: mapped.error,
         message: mapped.message,
+        ...(mapped.requiredPilotVersion
+          ? { requiredPilotVersion: mapped.requiredPilotVersion }
+          : {}),
+        ...(mapped.currentPilotVersion ? { currentPilotVersion: mapped.currentPilotVersion } : {}),
       });
     });
   });

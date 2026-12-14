@@ -1,3 +1,4 @@
+import { compareSemver, isValidSemver, STRICT_SEMVER_RE } from "@pilot/contracts";
 import {
   ALL_SCRIPT_PERMISSIONS,
   type ScriptEntryDescriptor,
@@ -12,7 +13,44 @@ import {
 } from "@pilot/script-sdk";
 
 const VALID_ID_RE = /^[a-z0-9][a-z0-9._-]{1,63}$/;
-const VALID_VERSION_RE = /^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/;
+export const VALID_SEMVER_RE = STRICT_SEMVER_RE;
+const VALID_VERSION_RE = VALID_SEMVER_RE;
+
+export interface PilotCompatibilityResult {
+  compatible: boolean;
+  requiredPilotVersion?: string;
+  currentPilotVersion?: string;
+}
+
+/**
+ * 校验脚本声明的最低主程序版本 `minPilotVersion` 与当前运行宿主版本的兼容性。
+ * 当任一方为空或非标准 SemVer（如开发态占位）时返回兼容，避免误拦。
+ */
+export function checkMinPilotVersion(
+  minPilotVersion: string | undefined,
+  currentPilotVersion: string | undefined,
+): PilotCompatibilityResult {
+  const required = typeof minPilotVersion === "string" ? minPilotVersion.trim() : "";
+  const current = typeof currentPilotVersion === "string" ? currentPilotVersion.trim() : "";
+  if (!required || !isValidSemver(required, { allowLeadingV: true })) {
+    return {
+      compatible: true,
+      ...(current ? { currentPilotVersion: current } : {}),
+    };
+  }
+  if (!current || !isValidSemver(current, { allowLeadingV: true })) {
+    return {
+      compatible: true,
+      requiredPilotVersion: required,
+      ...(current ? { currentPilotVersion: current } : {}),
+    };
+  }
+  return {
+    compatible: compareSemver(current, required) >= 0,
+    requiredPilotVersion: required,
+    currentPilotVersion: current,
+  };
+}
 const VALID_ENTRY_EXT_RE = /\.(?:ts|mts|js|mjs)$/i;
 const VALID_EXPORT_NAME_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const VALID_TRIGGER_MODES = new Set<ScriptTriggerMode>(["manual", "queue", "cooldown", "hybrid"]);
@@ -533,6 +571,26 @@ export function parseManifest(raw: unknown): ScriptManifest {
     timeoutMs = raw.timeoutMs;
   }
 
+  let minPilotVersion: string | undefined;
+  if (raw.minPilotVersion !== undefined) {
+    if (typeof raw.minPilotVersion !== "string") {
+      throw new ManifestValidationError(
+        "manifest.minPilotVersion must be a semver string (e.g. 0.8.0)",
+        "minPilotVersion",
+      );
+    }
+    const trimmedMin = raw.minPilotVersion.trim();
+    if (trimmedMin) {
+      if (!VALID_VERSION_RE.test(trimmedMin)) {
+        throw new ManifestValidationError(
+          "manifest.minPilotVersion must be semver (e.g. 0.8.0)",
+          "minPilotVersion",
+        );
+      }
+      minPilotVersion = trimmedMin;
+    }
+  }
+
   const permissions = [...seen];
   const entries = validateEntries(raw.entries);
   const accountEnv = validateAccountEnv(raw.accountEnv, "manifest.accountEnv");
@@ -543,6 +601,7 @@ export function parseManifest(raw: unknown): ScriptManifest {
     version,
     entry,
     permissions,
+    ...(minPilotVersion ? { minPilotVersion } : {}),
     params: validateParamsSchema(raw.params),
     author: assertOptionalString(raw, "author", 128),
     authorUrl: assertOptionalHttpUrl(raw, "authorUrl"),

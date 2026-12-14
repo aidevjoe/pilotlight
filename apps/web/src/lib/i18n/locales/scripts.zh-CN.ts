@@ -112,6 +112,10 @@ export const scriptsZhCN = {
   "scripts.editor.fieldDisplayName": "显示名称",
   "scripts.editor.fieldLanguage": "脚本语言（主入口后缀）",
   "scripts.editor.fieldVersion": "版本号",
+  "scripts.editor.fieldMinPilotVersion": "最低 Pilotlight 版本（可选）",
+  "scripts.editor.placeholderMinPilotVersion": "留空不限，例如: 1.2.0",
+  "scripts.editor.hintMinPilotVersion":
+    "填写 SemVer 版本号（如 1.2.0）；低于该版本的 Pilotlight 将阻止安装并提示升级",
   "scripts.editor.fieldTimeout": "超时时间 (ms)",
   "scripts.editor.fieldTriggerMode": "执行模式",
   "scripts.editor.triggerManual": "仅手动执行",
@@ -323,6 +327,7 @@ export const scriptsZhCN = {
   "scripts.detail.title": "脚本详情 · {name}",
   "scripts.detail.scriptId": "脚本 ID",
   "scripts.detail.versionAndAuthor": "版本与作者",
+  "scripts.detail.minPilotVersionLabel": "最低宿主版本",
   "scripts.detail.viewSource": "查看源码",
   "scripts.detail.permissions": "所需权限",
   "scripts.detail.patrolDevices": "后台自动巡检设备",
@@ -387,6 +392,8 @@ export const scriptsZhCN = {
   "scripts.toast.errUnsupportedExt": "仅支持 .ts / .js / .json / .md 等文本源码文件",
   "scripts.toast.errFileExists": "文件 {path} 已存在",
   "scripts.toast.errFormatParams": "参数 Schema JSON 格式化失败：{detail}",
+  "scripts.toast.errMinPilotVersion":
+    "最低 Pilotlight 版本格式无效，请填写 SemVer 版本号（如 1.2.0）或留空",
   "scripts.toast.errTimeoutRange": "超时时间必须是 1000 ~ 3600000 之间的毫秒数",
   "scripts.toast.errParamsObject":
     "运行参数 Schema 必须是 JSON 对象（例如包含 type 与 properties）",

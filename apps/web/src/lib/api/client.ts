@@ -106,6 +106,7 @@ export interface ScriptTemplateItem {
     id: string;
     name: string;
     version: string;
+    minPilotVersion?: string;
     description?: string;
     permissions: string[];
     platforms?: ScriptPlatformItem[];
@@ -147,6 +148,7 @@ export interface ScriptEntryItem {
 }
 
 export interface ScriptListItem extends ScriptRecord {
+  minPilotVersion?: string;
   author?: string;
   authorUrl?: string;
   repository?: string;
@@ -183,6 +185,22 @@ export interface MarketSourceItem {
   error?: string;
 }
 
+export interface MarketPackageReleaseItem {
+  version: string;
+  minPilotVersion?: string;
+  sha256: string;
+  downloadUrl: string;
+  permissions?: string[];
+  updatedAt?: string;
+}
+
+export interface MarketPackageCompatibilityItem {
+  compatible: boolean;
+  currentPilotVersion?: string;
+  requiredPilotVersion?: string;
+  fallbackRelease?: MarketPackageReleaseItem;
+}
+
 export interface MarketSearchHitItem {
   sourceId: string;
   sourceName: string;
@@ -191,6 +209,8 @@ export interface MarketSearchHitItem {
     id: string;
     name: string;
     version: string;
+    minPilotVersion?: string;
+    compatReleases?: MarketPackageReleaseItem[];
     description: string;
     author: string;
     authorUrl?: string;
@@ -213,6 +233,7 @@ export interface MarketSearchHitItem {
     requiresConfirmation: boolean;
     reasons: string[];
   };
+  compatibility?: MarketPackageCompatibilityItem;
 }
 
 export interface NotificationRuleItem {
@@ -245,7 +266,6 @@ export interface SchedulePreviewItem {
   enabled: boolean;
   scheduleType?: "window" | "interval" | "cron";
   targetKind: TargetKind;
-  time: string;
   times?: string[];
   daysOfWeek?: number[];
   daysOfMonth?: number[];
@@ -834,6 +854,7 @@ export const api = {
     scriptId: string;
     name: string;
     version: string;
+    minPilotVersion?: string;
     entry?: string;
     runtime?: ScriptRecord["runtime"];
     sourceCode: string;

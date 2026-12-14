@@ -7,6 +7,7 @@
 | `id` | 是 | `string` | 唯一标识（仅小写字母、数字、`.`、`_`、`-`，推荐 `<作者>.<脚本名>`） |
 | `name` | 是 | `string` | 控制台展示名称 |
 | `version` | 是 | `string` | 语义化版本号（如 `1.0.0`），发布升级必须递增 |
+| `minPilotVersion` | 否 | `string` | 最低兼容的 Pilotlight 宿主版本（如 `1.2.0`），安装前拦截低版本宿主并支持市场历史兼容版回退 |
 | `entry` | 是 | `string` | 源码入口文件（如 `index.ts` 或 `src/index.ts`） |
 | `permissions` | 是 | `ScriptPermission[]` | L2 沙箱权限白名单（最小权限原则） |
 | `author` | 否 | `string` | 作者标识 |

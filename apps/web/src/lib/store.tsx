@@ -27,6 +27,7 @@ import { useAuth } from "./auth-context.js";
 import { emitDeviceAction } from "./device-action-bus.js";
 import { translate } from "./i18n/index.js";
 import { useLogsActions } from "./logs-context.js";
+import { resolveEffectiveMarketHit } from "./market-compat.js";
 import { compareSemver } from "./semver.js";
 import { useSseLogStream } from "./sse.js";
 
@@ -171,6 +172,9 @@ export interface ScriptUpdateItem {
   requiresConfirmation: boolean;
   sensitivePermissions: string[];
   author?: string;
+  fallbackRelease?: boolean;
+  latestUpstreamVersion?: string;
+  requiredPilotVersion?: string;
 }
 
 export type BeforeNavigateGuard = (nextTab: NavTab, nextSubTab: string | null) => boolean;
@@ -713,21 +717,30 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       for (const hit of marketRes.items ?? []) {
         const installed = installedMap.get(hit.entry.id);
         if (!installed) continue;
-        if (compareSemver(hit.entry.version, installed.version) <= 0) continue;
+        const resolved = resolveEffectiveMarketHit(hit);
+        if (resolved.isCompletelyIncompatible) continue;
+        if (compareSemver(resolved.effectiveVersion, installed.version) <= 0) continue;
         const existing = updates[hit.entry.id];
-        if (existing && compareSemver(hit.entry.version, existing.latestVersion) <= 0) {
+        if (existing && compareSemver(resolved.effectiveVersion, existing.latestVersion) <= 0) {
           continue;
         }
         updates[hit.entry.id] = {
           scriptId: hit.entry.id,
           name: installed.name || hit.entry.name,
           currentVersion: installed.version,
-          latestVersion: hit.entry.version,
+          latestVersion: resolved.effectiveVersion,
           sourceId: hit.sourceId,
           sourceName: hit.sourceName,
-          requiresConfirmation: hit.audit.requiresConfirmation,
-          sensitivePermissions: hit.audit.sensitivePermissions,
+          requiresConfirmation: resolved.effectiveRequiresConfirmation,
+          sensitivePermissions: resolved.effectiveSensitivePermissions,
           author: hit.entry.author,
+          ...(resolved.fallbackRelease
+            ? {
+                fallbackRelease: true,
+                latestUpstreamVersion: hit.entry.version,
+                requiredPilotVersion: resolved.requiredPilotVersion,
+              }
+            : {}),
         };
       }
       setScriptUpdates(updates);

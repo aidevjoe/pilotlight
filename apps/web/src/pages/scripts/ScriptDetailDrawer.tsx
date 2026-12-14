@@ -160,6 +160,17 @@ export function ScriptDetailDrawer({
                 {detailScript.author ? ` · ${detailScript.author}` : ""}
               </div>
             </div>
+            {(detailScript.minPilotVersion ?? detailScript.manifest.minPilotVersion) && (
+              <div className="pl-drawer-kv-cell pl-drawer-kv-cell--wide">
+                <div className="pl-drawer-kv-label">{t("scripts.detail.minPilotVersionLabel")}</div>
+                <div className="pl-drawer-kv-val">
+                  <span className="mono">
+                    Pilotlight ≥ v
+                    {detailScript.minPilotVersion ?? detailScript.manifest.minPilotVersion}
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
 
           {detailScript.description && (

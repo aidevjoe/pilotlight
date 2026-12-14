@@ -87,6 +87,7 @@ Script repositories created with `npx @pilotlight-dev/script-toolchain init` wor
   - `PILOT_TOKEN`: Bearer API token created under **Settings → Security → API Access Tokens** (optional when auth is disabled)
 - CLI flags (`--url`, `--token`) and exported shell variables always take precedence over `.env.local`.
 - To publish a new version to GitHub Releases, run `npm run release -- scripts/<id> patch --push` (or `npm run release -- --check` to verify changed scripts bumped their `manifest.json` version).
+- **Host Version Compatibility**: When a script relies on newly added SDK capabilities or permissions, declare `"minPilotVersion": "<x.y.z>"` in `manifest.json`. Older Pilotlight hosts reject incompatible ZIP packages before bundling with a clear `INCOMPATIBLE_PILOT_VERSION` error, while marketplace sources can include historical `compatReleases` (via optional `compat-releases.json`) so older hosts automatically install the highest compatible release instead. For optional progressive enhancement, inspect `ctx.run.pilotVersion` or feature-detect methods (`typeof ctx.xxx === "function"`).
 
 ## About the `tooling/` Directory
 

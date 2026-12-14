@@ -267,6 +267,19 @@ export const automationZhCN = {
   "market.platformAll": "全部平台",
   "market.fullModeOnlyBadge": "仅完整模式",
   "market.fullModeOnlyHint": "仅支持物理设备，在当前 Headless 模式下无法直接运行",
+  "market.incompatiblePilotBadge": "需 Pilotlight ≥ {required}",
+  "market.incompatiblePilotHint":
+    "该脚本要求 Pilotlight ≥ v{required}（当前宿主版本 v{current}），请先升级 Pilotlight",
+  "market.fallbackReleaseBadge": "可装兼容版 v{version}",
+  "market.fallbackReleaseHint":
+    "最新版 v{latest} 需要 Pilotlight ≥ v{required}（当前 v{current}），将自动安装兼容历史版 v{fallback}",
+  "market.fallbackInstalledDetail":
+    "已安装兼容历史版 v{fallback}（最新版 v{latest} 需 Pilotlight ≥ v{required}）",
+  "market.upgradedFallbackDetail":
+    "已从 v{prev} 升级至兼容历史版 v{fallback}（最新版 v{latest} 需 Pilotlight ≥ v{required}）",
+  "market.minPilotVersionMeta": "Pilotlight ≥ v{version}",
+  "market.latestMinPilotVersionMeta": "最新版 v{latest} 需 Pilotlight ≥ v{version}",
+  "market.btnNeedUpgradePilot": "需升级 Pilotlight",
   "market.riskAll": "全部风险",
   "market.riskLowOnly": "仅低风险",
   "market.riskLowMedium": "低/中风险",

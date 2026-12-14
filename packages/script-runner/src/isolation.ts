@@ -372,6 +372,7 @@ export class L2SubprocessDriver implements IsolationDriver {
                 startedAt,
                 targetKind: "device",
                 targetId: "",
+                pilotVersion: "",
               },
             });
           } catch (err) {

@@ -4,16 +4,23 @@ import path from "node:path";
 import { compareSemver } from "@pilot/contracts";
 import type { ScriptManifest, ScriptPermission } from "@pilot/script-sdk";
 import * as esbuild from "esbuild";
-import { parseManifest } from "./manifest.js";
+import { checkMinPilotVersion, parseManifest } from "./manifest.js";
 import { DEFAULT_MAX_ZIP_BYTES, DEFAULT_MAX_ZIP_FILES, safeExtractZip } from "./zip.js";
+
+export interface ScriptInstallErrorDetails {
+  requiredPilotVersion?: string;
+  currentPilotVersion?: string;
+}
 
 export class ScriptInstallError extends Error {
   readonly code: string;
+  readonly details?: ScriptInstallErrorDetails;
 
-  constructor(code: string, message: string) {
+  constructor(code: string, message: string, details?: ScriptInstallErrorDetails) {
     super(message);
     this.name = "ScriptInstallError";
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -39,12 +46,16 @@ export interface ScriptInstallerOptions {
   runtimeDir: string;
   maxFiles?: number;
   maxTotalBytes?: number;
+  /** 当前运行宿主 Pilotlight 版本（SemVer 或 getter），用于安装前拦截高版本脚本。 */
+  currentPilotVersion?: string | (() => string);
 }
 
 export interface InstallZipOptions {
   expectedSha256?: string;
   expectedPermissions?: readonly ScriptPermission[];
   activate?: boolean;
+  /** 可选覆盖本次安装的宿主版本（默认使用 ScriptInstallerOptions.currentPilotVersion）。 */
+  currentPilotVersion?: string;
 }
 
 const VIRTUAL_SDK_SOURCE = `
@@ -247,11 +258,26 @@ export class ScriptInstaller {
   readonly runtimeDir: string;
   private readonly maxFiles: number;
   private readonly maxTotalBytes: number;
+  private readonly currentPilotVersion?: string | (() => string);
 
   constructor(options: ScriptInstallerOptions) {
     this.runtimeDir = path.resolve(options.runtimeDir);
     this.maxFiles = options.maxFiles ?? DEFAULT_MAX_ZIP_FILES;
     this.maxTotalBytes = options.maxTotalBytes ?? DEFAULT_MAX_ZIP_BYTES;
+    this.currentPilotVersion = options.currentPilotVersion;
+  }
+
+  private resolveCurrentPilotVersion(override?: string): string | undefined {
+    if (typeof override === "string" && override.trim()) {
+      return override.trim();
+    }
+    if (typeof this.currentPilotVersion === "function") {
+      const val = this.currentPilotVersion();
+      return typeof val === "string" && val.trim() ? val.trim() : undefined;
+    }
+    return typeof this.currentPilotVersion === "string" && this.currentPilotVersion.trim()
+      ? this.currentPilotVersion.trim()
+      : undefined;
   }
 
   /** 脚本根目录即 `runtimeDir` 本身：`<runtimeDir>/<scriptId>/<version>`。 */
@@ -335,6 +361,31 @@ export class ScriptInstaller {
           "INVALID_MANIFEST",
           `Invalid manifest.json JSON: ${err instanceof Error ? err.message : String(err)}`,
         );
+      }
+
+      // 必须在 parseManifest（权限/平台白名单校验）和 esbuild 打包之前先校验 minPilotVersion：
+      // 新版脚本可能使用了老版本宿主尚不认识的新权限或新 SDK 导出，提前给出清晰升级提示。
+      const rawMinPilotVersion =
+        rawManifest && typeof rawManifest === "object" && !Array.isArray(rawManifest)
+          ? (rawManifest as Record<string, unknown>).minPilotVersion
+          : undefined;
+      if (typeof rawMinPilotVersion === "string" && rawMinPilotVersion.trim()) {
+        const hostVersion = this.resolveCurrentPilotVersion(options.currentPilotVersion);
+        const compat = checkMinPilotVersion(rawMinPilotVersion, hostVersion);
+        if (!compat.compatible && compat.requiredPilotVersion && compat.currentPilotVersion) {
+          const rawName =
+            (rawManifest as Record<string, unknown>).name ??
+            (rawManifest as Record<string, unknown>).id ??
+            "This script";
+          throw new ScriptInstallError(
+            "INCOMPATIBLE_PILOT_VERSION",
+            `Script "${String(rawName)}" requires Pilotlight >= ${compat.requiredPilotVersion}, but current version is ${compat.currentPilotVersion}. Please upgrade Pilotlight first.`,
+            {
+              requiredPilotVersion: compat.requiredPilotVersion,
+              currentPilotVersion: compat.currentPilotVersion,
+            },
+          );
+        }
       }
 
       const manifest = parseManifest(rawManifest);
@@ -561,7 +612,11 @@ export class ScriptInstaller {
     return this.getVersion(scriptId, pointer.activeVersion);
   }
 
-  async activateVersion(scriptId: string, version: string): Promise<InstalledScriptVersion> {
+  async activateVersion(
+    scriptId: string,
+    version: string,
+    options?: { currentPilotVersion?: string },
+  ): Promise<InstalledScriptVersion> {
     const record = await this.getVersion(scriptId, version);
     if (!record) {
       throw new ScriptInstallError(
@@ -569,11 +624,27 @@ export class ScriptInstaller {
         `Version '${version}' of '${scriptId}' is not installed`,
       );
     }
+    const hostVersion = this.resolveCurrentPilotVersion(options?.currentPilotVersion);
+    const compat = checkMinPilotVersion(record.manifest.minPilotVersion, hostVersion);
+    if (!compat.compatible && compat.requiredPilotVersion && compat.currentPilotVersion) {
+      throw new ScriptInstallError(
+        "INCOMPATIBLE_PILOT_VERSION",
+        `Script "${record.name}" (${record.id}@${record.version}) requires Pilotlight >= ${compat.requiredPilotVersion}, but current version is ${compat.currentPilotVersion}. Please upgrade Pilotlight first.`,
+        {
+          requiredPilotVersion: compat.requiredPilotVersion,
+          currentPilotVersion: compat.currentPilotVersion,
+        },
+      );
+    }
     this.writeActivePointer(scriptId, version);
     return record;
   }
 
-  async rollback(scriptId: string, targetVersion?: string): Promise<InstalledScriptVersion> {
+  async rollback(
+    scriptId: string,
+    targetVersion?: string,
+    options?: { currentPilotVersion?: string },
+  ): Promise<InstalledScriptVersion> {
     const pointer = this.readActivePointer(scriptId);
     const versions = await this.listVersions(scriptId);
     if (versions.length === 0) {
@@ -602,7 +673,7 @@ export class ScriptInstaller {
       chosen = fallback.version;
     }
 
-    return this.activateVersion(scriptId, chosen);
+    return this.activateVersion(scriptId, chosen, options);
   }
 
   async uninstallVersion(scriptId: string, version: string): Promise<void> {

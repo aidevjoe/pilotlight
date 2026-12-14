@@ -5,8 +5,19 @@ interface ParsedSemver {
   prerelease: string[];
 }
 
+export const STRICT_SEMVER_RE =
+  /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
 const SEMVER_RE =
   /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
+export function isValidSemver(version: string, options?: { allowLeadingV?: boolean }): boolean {
+  const trimmed = version.trim();
+  if (!trimmed) {
+    return false;
+  }
+  return options?.allowLeadingV ? SEMVER_RE.test(trimmed) : STRICT_SEMVER_RE.test(trimmed);
+}
 
 function parseSemver(version: string): ParsedSemver | undefined {
   const match = SEMVER_RE.exec(version.trim());

@@ -280,6 +280,19 @@ export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
   "market.platformAll": "All Platforms",
   "market.fullModeOnlyBadge": "Full Mode Only",
   "market.fullModeOnlyHint": "Requires a physical device and cannot run directly in Headless mode",
+  "market.incompatiblePilotBadge": "Requires Pilotlight ≥ {required}",
+  "market.incompatiblePilotHint":
+    "Requires Pilotlight ≥ v{required} (current host v{current}). Upgrade Pilotlight first.",
+  "market.fallbackReleaseBadge": "Compat v{version}",
+  "market.fallbackReleaseHint":
+    "Latest v{latest} requires Pilotlight ≥ v{required} (current v{current}); compatible release v{fallback} will be installed instead.",
+  "market.fallbackInstalledDetail":
+    "Installed compatible release v{fallback} (latest v{latest} requires Pilotlight ≥ v{required})",
+  "market.upgradedFallbackDetail":
+    "Updated from v{prev} to compatible release v{fallback} (latest v{latest} requires Pilotlight ≥ v{required})",
+  "market.minPilotVersionMeta": "Pilotlight ≥ v{version}",
+  "market.latestMinPilotVersionMeta": "Latest v{latest} requires Pilotlight ≥ v{version}",
+  "market.btnNeedUpgradePilot": "Upgrade Pilotlight",
   "market.riskAll": "All Risk Levels",
   "market.riskLowOnly": "Low Risk Only",
   "market.riskLowMedium": "Low / Medium Risk",

@@ -30,6 +30,7 @@ import {
 } from "../lib/api/client.js";
 import { useAuth } from "../lib/auth-context.js";
 import { type StaticMessageKey, useI18n } from "../lib/i18n/index.js";
+import { resolveEffectiveMarketHit } from "../lib/market-compat.js";
 import { compareSemver } from "../lib/semver.js";
 import { useAppStore } from "../lib/store.js";
 
@@ -201,7 +202,8 @@ export function MarketPage() {
           `${hit.entry.id} ${hit.entry.name} ${hit.entry.description} ${hit.entry.author} ${(hit.entry.tags ?? []).join(" ")}`.toLowerCase();
         if (!hay.includes(needle)) return false;
       }
-      if (maxRisk && (RISK_ORDER[hit.audit.riskLevel] ?? 99) > maxRiskRank) {
+      const resolved = resolveEffectiveMarketHit(hit);
+      if (maxRisk && (RISK_ORDER[resolved.effectiveRiskLevel] ?? 99) > maxRiskRank) {
         return false;
       }
       if (platformFilter) {
@@ -318,24 +320,43 @@ export function MarketPage() {
   };
 
   const installPkg = async (hit: MarketSearchHitItem, confirmUnsafe = false) => {
-    const key = `${hit.sourceId}:${hit.entry.id}:${hit.entry.version}`;
+    const resolved = resolveEffectiveMarketHit(hit);
+    if (resolved.isCompletelyIncompatible) return;
+    const targetVersion = resolved.effectiveVersion;
+    const key = `${hit.sourceId}:${hit.entry.id}:${targetVersion}`;
     if (installingKey) return;
     setInstallingKey(key);
     try {
       const res = await api.installMarketPackage({
         packageId: hit.entry.id,
-        version: hit.entry.version,
+        version: targetVersion,
         sourceId: hit.sourceId,
         confirmUnsafe,
       });
       clearScriptUpdate(hit.entry.id);
       if (res.upgraded && res.previousVersion) {
-        pushToast(t("market.upgradedToast", { name: hit.entry.name, version: hit.entry.version }), {
+        pushToast(t("market.upgradedToast", { name: hit.entry.name, version: targetVersion }), {
           tone: "success",
-          detail: t("market.upgradedDetail", { prev: res.previousVersion }),
+          detail: resolved.fallbackRelease
+            ? t("market.upgradedFallbackDetail", {
+                prev: res.previousVersion,
+                fallback: targetVersion,
+                latest: hit.entry.version,
+                required: resolved.requiredPilotVersion ?? "-",
+              })
+            : t("market.upgradedDetail", { prev: res.previousVersion }),
         });
       } else {
-        pushToast(t("market.installedToast", { name: hit.entry.name }), { tone: "success" });
+        pushToast(t("market.installedToast", { name: hit.entry.name }), {
+          tone: "success",
+          detail: resolved.fallbackRelease
+            ? t("market.fallbackInstalledDetail", {
+                fallback: targetVersion,
+                latest: hit.entry.version,
+                required: resolved.requiredPilotVersion ?? "-",
+              })
+            : undefined,
+        });
       }
       navigate("automation", "installed");
     } catch (err) {
@@ -491,12 +512,16 @@ export function MarketPage() {
           <div className="pl-grid pl-grid-2">
             {filteredHits.map((hit) => {
               const installed = installedMap.get(hit.entry.id);
+              const resolved = resolveEffectiveMarketHit(hit);
               const isUpgrade =
-                installed !== undefined && compareSemver(hit.entry.version, installed.version) > 0;
-              const riskKey = RISK_LABEL_KEYS[hit.audit.riskLevel];
+                !resolved.isCompletelyIncompatible &&
+                installed !== undefined &&
+                compareSemver(resolved.effectiveVersion, installed.version) > 0;
+              const riskKey = RISK_LABEL_KEYS[resolved.effectiveRiskLevel];
               const hitKey = `${hit.sourceId}:${hit.entry.id}:${hit.entry.version}`;
-              const isInstallingThis = installingKey === hitKey;
-              const hasSensitive = hit.audit.sensitivePermissions.length > 0;
+              const installKey = `${hit.sourceId}:${hit.entry.id}:${resolved.effectiveVersion}`;
+              const isInstallingThis = installingKey === installKey;
+              const hasSensitive = resolved.effectiveSensitivePermissions.length > 0;
               const isExpanded = expandedPkgKeys.has(hitKey);
               const authorHref = safeExternalUrl(hit.entry.authorUrl);
               const repoHref = safeExternalUrl(hit.entry.repository);
@@ -556,6 +581,36 @@ export function MarketPage() {
                     <div className="pl-market-pkg-title-group">
                       <strong className="pl-market-pkg-name">{hit.entry.name}</strong>
                       <span className="pl-market-pkg-ver mono">v{hit.entry.version}</span>
+                      {resolved.isCompletelyIncompatible && (
+                        <span
+                          title={t("market.incompatiblePilotHint", {
+                            required: resolved.requiredPilotVersion ?? "-",
+                            current: resolved.currentPilotVersion ?? "-",
+                          })}
+                        >
+                          <Badge tone="danger">
+                            {t("market.incompatiblePilotBadge", {
+                              required: resolved.requiredPilotVersion ?? "-",
+                            })}
+                          </Badge>
+                        </span>
+                      )}
+                      {!resolved.isLatestCompatible && resolved.fallbackRelease && (
+                        <span
+                          title={t("market.fallbackReleaseHint", {
+                            latest: hit.entry.version,
+                            required: resolved.requiredPilotVersion ?? "-",
+                            current: resolved.currentPilotVersion ?? "-",
+                            fallback: resolved.fallbackRelease.version,
+                          })}
+                        >
+                          <Badge tone="warn">
+                            {t("market.fallbackReleaseBadge", {
+                              version: resolved.fallbackRelease.version,
+                            })}
+                          </Badge>
+                        </span>
+                      )}
                       {isIncompatibleHeadless && (
                         <span title={t("market.fullModeOnlyHint")}>
                           <Badge tone="warn">{t("market.fullModeOnlyBadge")}</Badge>
@@ -566,7 +621,7 @@ export function MarketPage() {
                       <Badge tone="info">
                         {t("market.upgradeAvailable", {
                           from: installed.version,
-                          to: hit.entry.version,
+                          to: resolved.effectiveVersion,
                         })}
                       </Badge>
                     ) : installed ? (
@@ -614,14 +669,54 @@ export function MarketPage() {
                       <div className="pl-market-pkg-details-meta mono">
                         <span>ID: {hit.entry.id}</span>
                         <span className="pl-market-pkg-meta-sep">·</span>
-                        <span>{riskKey ? t(riskKey) : hit.audit.riskLevel}</span>
+                        <span>{riskKey ? t(riskKey) : resolved.effectiveRiskLevel}</span>
+                        {resolved.fallbackRelease ? (
+                          <>
+                            {resolved.effectiveMinPilotVersion && (
+                              <>
+                                <span className="pl-market-pkg-meta-sep">·</span>
+                                <span>
+                                  {t("market.minPilotVersionMeta", {
+                                    version: resolved.effectiveMinPilotVersion,
+                                  })}
+                                </span>
+                              </>
+                            )}
+                            {resolved.requiredPilotVersion && (
+                              <>
+                                <span className="pl-market-pkg-meta-sep">·</span>
+                                <span>
+                                  {t("market.latestMinPilotVersionMeta", {
+                                    latest: hit.entry.version,
+                                    version: resolved.requiredPilotVersion,
+                                  })}
+                                </span>
+                              </>
+                            )}
+                          </>
+                        ) : (
+                          hit.entry.minPilotVersion && (
+                            <>
+                              <span className="pl-market-pkg-meta-sep">·</span>
+                              <span>
+                                {t("market.minPilotVersionMeta", {
+                                  version: hit.entry.minPilotVersion,
+                                })}
+                              </span>
+                            </>
+                          )
+                        )}
                       </div>
-                      {hit.entry.permissions.length > 0 && (
+                      {resolved.effectivePermissions.length > 0 && (
                         <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
-                          {hit.entry.permissions.map((p) => (
+                          {resolved.effectivePermissions.map((p) => (
                             <Badge
                               key={p}
-                              tone={hit.audit.sensitivePermissions.includes(p) ? "warn" : "neutral"}
+                              tone={
+                                resolved.effectiveSensitivePermissions.includes(p)
+                                  ? "warn"
+                                  : "neutral"
+                              }
                             >
                               {p}
                             </Badge>
@@ -669,9 +764,9 @@ export function MarketPage() {
                       <span>
                         {hasSensitive ? t("market.sensitivePerms") : t("market.normalPerms")}
                       </span>
-                      {hit.entry.permissions.length > 0 && (
+                      {resolved.effectivePermissions.length > 0 && (
                         <span className="pl-market-pkg-perm-count">
-                          ({hit.entry.permissions.length})
+                          ({resolved.effectivePermissions.length})
                         </span>
                       )}
                       <ChevronDown size={13} className="pl-market-pkg-chevron" />
@@ -680,12 +775,25 @@ export function MarketPage() {
                     <Button
                       size="sm"
                       className="pl-market-pkg-action"
-                      variant={installed && !isUpgrade ? "default" : "primary"}
-                      disabled={Boolean(installingKey)}
+                      variant={
+                        resolved.isCompletelyIncompatible || (installed && !isUpgrade)
+                          ? "default"
+                          : "primary"
+                      }
+                      disabled={Boolean(installingKey) || resolved.isCompletelyIncompatible}
+                      title={
+                        resolved.isCompletelyIncompatible
+                          ? t("market.incompatiblePilotHint", {
+                              required: resolved.requiredPilotVersion ?? "-",
+                              current: resolved.currentPilotVersion ?? "-",
+                            })
+                          : undefined
+                      }
                       onClick={() => {
+                        if (resolved.isCompletelyIncompatible) return;
                         if (installed) {
                           setConfirmOverwriteHit(hit);
-                        } else if (hit.audit.requiresConfirmation) {
+                        } else if (resolved.effectiveRequiresConfirmation) {
                           setConfirmSensitiveHit(hit);
                         } else {
                           void installPkg(hit, false);
@@ -693,23 +801,25 @@ export function MarketPage() {
                       }}
                     >
                       <Download size={12} />{" "}
-                      {isInstallingThis
-                        ? isUpgrade
-                          ? t("market.btnUpgrading")
-                          : installed
-                            ? t("market.btnReinstalling")
-                            : t("market.btnInstalling")
-                        : hit.audit.requiresConfirmation
+                      {resolved.isCompletelyIncompatible
+                        ? t("market.btnNeedUpgradePilot")
+                        : isInstallingThis
                           ? isUpgrade
-                            ? t("market.btnAuthorizeUpgrade")
+                            ? t("market.btnUpgrading")
                             : installed
-                              ? t("market.btnAuthorizeReinstall")
-                              : t("market.btnAuthorizeInstall")
-                          : isUpgrade
-                            ? t("market.btnUpgrade")
-                            : installed
-                              ? t("market.btnReinstall")
-                              : t("market.btnInstall")}
+                              ? t("market.btnReinstalling")
+                              : t("market.btnInstalling")
+                          : resolved.effectiveRequiresConfirmation
+                            ? isUpgrade
+                              ? t("market.btnAuthorizeUpgrade")
+                              : installed
+                                ? t("market.btnAuthorizeReinstall")
+                                : t("market.btnAuthorizeInstall")
+                            : isUpgrade
+                              ? t("market.btnUpgrade")
+                              : installed
+                                ? t("market.btnReinstall")
+                                : t("market.btnInstall")}
                     </Button>
                   </div>
                 </div>
@@ -787,6 +897,7 @@ export function MarketPage() {
         message={
           confirmOverwriteHit
             ? (() => {
+                const resolved = resolveEffectiveMarketHit(confirmOverwriteHit);
                 const declaredEnvs = Array.from(
                   new Set([
                     ...(confirmOverwriteHit.entry.accountEnv
@@ -802,11 +913,11 @@ export function MarketPage() {
                   installedVersion: installedMap.get(confirmOverwriteHit.entry.id)?.version ?? "-",
                   sourceName: confirmOverwriteHit.sourceName,
                   sourceKind: confirmOverwriteHit.sourceKind === "local" ? "local" : "http",
-                  nextVersion: confirmOverwriteHit.entry.version,
+                  nextVersion: resolved.effectiveVersion,
                   sensitiveSuffix:
-                    confirmOverwriteHit.audit.sensitivePermissions.length > 0
+                    resolved.effectiveSensitivePermissions.length > 0
                       ? t("market.confirmOverwriteSensitiveSuffix", {
-                          perms: confirmOverwriteHit.audit.sensitivePermissions.join(", "),
+                          perms: resolved.effectiveSensitivePermissions.join(", "),
                         })
                       : "",
                   envSuffix:
@@ -820,7 +931,8 @@ export function MarketPage() {
         confirmLabel={t("market.confirmOverwriteBtn")}
         onConfirm={() => {
           if (!confirmOverwriteHit) return;
-          void installPkg(confirmOverwriteHit, confirmOverwriteHit.audit.requiresConfirmation);
+          const resolved = resolveEffectiveMarketHit(confirmOverwriteHit);
+          void installPkg(confirmOverwriteHit, resolved.effectiveRequiresConfirmation);
           setConfirmOverwriteHit(null);
         }}
         onClose={() => setConfirmOverwriteHit(null)}
@@ -834,6 +946,7 @@ export function MarketPage() {
         message={
           confirmSensitiveHit
             ? (() => {
+                const resolved = resolveEffectiveMarketHit(confirmSensitiveHit);
                 const declaredEnvs = Array.from(
                   new Set([
                     ...(confirmSensitiveHit.entry.accountEnv
@@ -843,10 +956,10 @@ export function MarketPage() {
                   ]),
                 );
                 return t("market.confirmSensitiveMsg", {
-                  version: confirmSensitiveHit.entry.version,
+                  version: resolved.effectiveVersion,
                   sourceName: confirmSensitiveHit.sourceName,
                   perms:
-                    confirmSensitiveHit.audit.sensitivePermissions.join(", ") ||
+                    resolved.effectiveSensitivePermissions.join(", ") ||
                     t("market.highRiskFallback"),
                   envSuffix:
                     declaredEnvs.length > 0

@@ -91,6 +91,7 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
     version: string;
     entry: string;
     permissions: ScriptPermission[];
+    minPilotVersion?: string;
     params?: ScriptParamsSchema;
     author?: string;
     authorUrl?: string;
@@ -493,6 +494,7 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
     readonly startedAt: number;
     readonly targetKind: ScriptTargetKind;
     readonly targetId: string;
+    readonly pilotVersion: string;
     readonly account?: ScriptRunAccountInfo;
     setOutput(data: Record<string, unknown>): void;
     saveArtifact(

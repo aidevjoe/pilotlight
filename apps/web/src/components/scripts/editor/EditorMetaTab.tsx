@@ -18,6 +18,8 @@ export interface EditorMetaTabProps {
   version: string;
   onVersionChange: (v: string) => void;
   onBumpVersion: () => void;
+  minPilotVersion: string;
+  onMinPilotVersionChange: (v: string) => void;
   timeoutMs: string;
   onTimeoutMsChange: (v: string) => void;
   triggerMode: ScriptTriggerModeItem;
@@ -60,6 +62,8 @@ export function EditorMetaTab({
   version,
   onVersionChange,
   onBumpVersion,
+  minPilotVersion,
+  onMinPilotVersionChange,
   timeoutMs,
   onTimeoutMsChange,
   triggerMode,
@@ -210,6 +214,18 @@ export function EditorMetaTab({
               +0.0.1
             </Button>
           </div>
+        </label>
+        <label className="pl-field">
+          <span className="pl-label">{t("scripts.editor.fieldMinPilotVersion")}</span>
+          <input
+            className="pl-input mono"
+            placeholder={t("scripts.editor.placeholderMinPilotVersion")}
+            value={minPilotVersion}
+            onChange={(e) => onMinPilotVersionChange(e.target.value)}
+          />
+          <span className="muted" style={{ fontSize: 11.5 }}>
+            {t("scripts.editor.hintMinPilotVersion")}
+          </span>
         </label>
         <label className="pl-field">
           <span className="pl-label">{t("scripts.editor.fieldTimeout")}</span>

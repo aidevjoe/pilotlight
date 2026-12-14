@@ -1,7 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { compareSemver } from "@pilot/contracts";
-import { performGuardedBinaryFetch, type ScriptInstaller } from "@pilot/script-runner";
+import {
+  checkMinPilotVersion,
+  performGuardedBinaryFetch,
+  type ScriptInstaller,
+} from "@pilot/script-runner";
 import type { ScriptPermission } from "@pilot/script-sdk";
 import type {
   MarketIndex,
@@ -11,7 +15,13 @@ import type {
   MarketSource,
   PermissionRiskLevel,
 } from "./types.js";
-import { auditPermissions, verifyPackageBeforeInstall } from "./verify.js";
+import {
+  applyMarketReleaseToEntry,
+  auditPermissions,
+  MarketVerificationError,
+  resolveCompatibleMarketRelease,
+  verifyPackageBeforeInstall,
+} from "./verify.js";
 
 export interface MarketSearchQuery {
   text?: string;
@@ -26,6 +36,8 @@ export interface MarketInstallOptions {
   version?: string;
   sourceId?: string;
   confirmUnsafe?: boolean;
+  /** 可选覆盖本次安装的宿主版本（默认使用 MarketClientOptions.currentPilotVersion）。 */
+  currentPilotVersion?: string;
 }
 
 export interface MarketClientOptions {
@@ -39,6 +51,8 @@ export interface MarketClientOptions {
   allowProxyFakeIp?: boolean | (() => boolean);
   /** 远程 HTTP 索引的内存缓存 TTL（毫秒，默认 5 分钟；传 0 禁用缓存）。 */
   indexCacheTtlMs?: number;
+  /** 当前运行的 Pilotlight 主程序版本（SemVer 或 getter），用于市场索引兼容性判定与自动回退兼容版本。 */
+  currentPilotVersion?: string | (() => string);
 }
 
 const DEFAULT_MAX_PACKAGE_BYTES = 16 * 1024 * 1024;
@@ -108,6 +122,7 @@ export class MarketClient {
   private readonly allowPrivateNetworks: boolean;
   private readonly allowProxyFakeIp: boolean | (() => boolean);
   private readonly indexCacheTtlMs: number;
+  private readonly currentPilotVersion?: string | (() => string);
   private readonly indexCache = new Map<string, CachedIndexEntry>();
   private readonly inflightIndexes = new Map<string, Promise<MarketIndex>>();
 
@@ -115,6 +130,7 @@ export class MarketClient {
     this.customFetchImpl = options.fetchImpl;
     this.allowPrivateNetworks = options.allowPrivateNetworks === true;
     this.allowProxyFakeIp = options.allowProxyFakeIp ?? false;
+    this.currentPilotVersion = options.currentPilotVersion;
     this.maxPackageBytes = Math.max(
       1024,
       Math.floor(options.maxPackageBytes ?? DEFAULT_MAX_PACKAGE_BYTES),
@@ -126,6 +142,19 @@ export class MarketClient {
     for (const source of options.sources ?? []) {
       this.addSource(source);
     }
+  }
+
+  private resolveCurrentPilotVersion(override?: string): string | undefined {
+    if (typeof override === "string" && override.trim()) {
+      return override.trim();
+    }
+    if (typeof this.currentPilotVersion === "function") {
+      const val = this.currentPilotVersion();
+      return typeof val === "string" && val.trim() ? val.trim() : undefined;
+    }
+    return typeof this.currentPilotVersion === "string" && this.currentPilotVersion.trim()
+      ? this.currentPilotVersion.trim()
+      : undefined;
   }
 
   addSource(source: MarketSource): void {
@@ -194,6 +223,7 @@ export class MarketClient {
       return [];
     }
 
+    const currentPilotVersion = this.resolveCurrentPilotVersion();
     const results = await Promise.allSettled(
       targets.map(async (source) => {
         const index = await this.loadSourceIndex(source, opts);
@@ -203,6 +233,9 @@ export class MarketClient {
           sourceKind: source.kind,
           entry,
           audit: auditPermissions(entry.permissions),
+          ...(currentPilotVersion
+            ? { compatibility: resolveCompatibleMarketRelease(entry, currentPilotVersion) }
+            : {}),
         }));
       }),
     );
@@ -237,10 +270,16 @@ export class MarketClient {
           return false;
         }
       }
-      if (query.permission && !hit.entry.permissions.includes(query.permission)) {
+      const fallbackPerms =
+        hit.compatibility?.compatible === false
+          ? hit.compatibility.fallbackRelease?.permissions
+          : undefined;
+      const effectivePermissions = fallbackPerms ?? hit.entry.permissions;
+      const effectiveAudit = fallbackPerms ? auditPermissions(fallbackPerms) : hit.audit;
+      if (query.permission && !effectivePermissions.includes(query.permission)) {
         return false;
       }
-      if (query.maxRisk && RISK_ORDER[hit.audit.riskLevel] > RISK_ORDER[query.maxRisk]) {
+      if (query.maxRisk && RISK_ORDER[effectiveAudit.riskLevel] > RISK_ORDER[query.maxRisk]) {
         return false;
       }
       return true;
@@ -249,37 +288,104 @@ export class MarketClient {
 
   async install(packageId: string, options: MarketInstallOptions): Promise<MarketInstallResult> {
     const hits = await this.fetchIndex(options.sourceId);
-    const matching = hits.filter(
-      (h) =>
-        h.entry.id === packageId &&
-        (options.version === undefined || h.entry.version === options.version),
-    );
-    if (matching.length === 0) {
-      throw new Error(
-        `Package '${packageId}'${options.version ? `@${options.version}` : ""} not found in market sources`,
+    const currentPilotVersion = this.resolveCurrentPilotVersion(options.currentPilotVersion);
+    const byId = hits.filter((h) => h.entry.id === packageId);
+
+    let targetSourceId: string | undefined;
+    let targetEntry: MarketPackageEntry | undefined;
+
+    if (options.version !== undefined) {
+      const explicitCandidates: Array<{ sourceId: string; entry: MarketPackageEntry }> = [];
+      for (const hit of byId) {
+        if (hit.entry.version === options.version) {
+          explicitCandidates.push({ sourceId: hit.sourceId, entry: hit.entry });
+        } else {
+          const rel = hit.entry.compatReleases?.find((r) => r.version === options.version);
+          if (rel) {
+            explicitCandidates.push({
+              sourceId: hit.sourceId,
+              entry: applyMarketReleaseToEntry(hit.entry, rel),
+            });
+          }
+        }
+      }
+      const compatiblePicked = explicitCandidates.find(
+        (candidate) =>
+          checkMinPilotVersion(candidate.entry.minPilotVersion, currentPilotVersion).compatible,
       );
+      const picked = compatiblePicked ?? explicitCandidates[0];
+      if (!picked) {
+        throw new Error(`Package '${packageId}@${options.version}' not found in market sources`);
+      }
+      if (!compatiblePicked) {
+        const compat = checkMinPilotVersion(picked.entry.minPilotVersion, currentPilotVersion);
+        throw new MarketVerificationError(
+          "INCOMPATIBLE_PILOT_VERSION",
+          `Package '${picked.entry.id}@${picked.entry.version}' requires Pilotlight >= ${compat.requiredPilotVersion ?? "newer"}, but current version is ${compat.currentPilotVersion ?? "unknown"}. Please upgrade Pilotlight first.`,
+          undefined,
+          {
+            requiredPilotVersion: compat.requiredPilotVersion,
+            currentPilotVersion: compat.currentPilotVersion,
+          },
+        );
+      }
+      targetSourceId = picked.sourceId;
+      targetEntry = picked.entry;
+    } else {
+      if (byId.length === 0) {
+        throw new Error(`Package '${packageId}' not found in market sources`);
+      }
+      byId.sort((a, b) => compareSemver(b.entry.version, a.entry.version));
+      const compatibleCandidates: Array<{ sourceId: string; entry: MarketPackageEntry }> = [];
+      for (const hit of byId) {
+        const compat = resolveCompatibleMarketRelease(hit.entry, currentPilotVersion);
+        if (compat.compatible) {
+          compatibleCandidates.push({ sourceId: hit.sourceId, entry: hit.entry });
+        } else if (compat.fallbackRelease) {
+          compatibleCandidates.push({
+            sourceId: hit.sourceId,
+            entry: applyMarketReleaseToEntry(hit.entry, compat.fallbackRelease),
+          });
+        }
+      }
+      compatibleCandidates.sort((a, b) => compareSemver(b.entry.version, a.entry.version));
+      const best = compatibleCandidates[0];
+      if (!best) {
+        const newest = byId[0];
+        if (!newest) {
+          throw new Error(`Package '${packageId}' not found in market sources`);
+        }
+        const compat = resolveCompatibleMarketRelease(newest.entry, currentPilotVersion);
+        throw new MarketVerificationError(
+          "INCOMPATIBLE_PILOT_VERSION",
+          `Package '${newest.entry.id}@${newest.entry.version}' requires Pilotlight >= ${compat.requiredPilotVersion ?? "newer"}, but current version is ${compat.currentPilotVersion ?? "unknown"}. Please upgrade Pilotlight first.`,
+          undefined,
+          {
+            requiredPilotVersion: compat.requiredPilotVersion,
+            currentPilotVersion: compat.currentPilotVersion,
+          },
+        );
+      }
+      targetSourceId = best.sourceId;
+      targetEntry = best.entry;
     }
 
-    matching.sort((a, b) => compareSemver(b.entry.version, a.entry.version));
-    const target = matching[0];
-    if (!target) {
-      throw new Error(`Package '${packageId}' not found`);
-    }
-    const source = this.requireSource(target.sourceId);
-    const zipBytes = await this.downloadPackage(source, target.entry);
+    const source = this.requireSource(targetSourceId);
+    const zipBytes = await this.downloadPackage(source, targetEntry);
 
-    const verified = verifyPackageBeforeInstall(target.entry, zipBytes, {
+    const verified = verifyPackageBeforeInstall(targetEntry, zipBytes, {
       confirmUnsafe: options.confirmUnsafe,
     });
 
     const installed = await options.installer.installZip(zipBytes, {
       expectedSha256: verified.sha256,
-      expectedPermissions: target.entry.permissions,
+      expectedPermissions: targetEntry.permissions,
+      ...(currentPilotVersion ? { currentPilotVersion } : {}),
     });
 
     return {
       sourceId: source.id,
-      entry: target.entry,
+      entry: targetEntry,
       installed,
       audit: verified.audit,
     };

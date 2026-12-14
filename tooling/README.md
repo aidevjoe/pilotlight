@@ -36,13 +36,13 @@ All commands are exposed via the `pilot-scripts` binary and wired into the gener
 | --- | --- |
 | `pilot-scripts init <name>` | Scaffold a new script repository, install dependencies, and install the Agent Skill |
 | `pilot-scripts new <id>` | Generate a single script, `--headless` no-device script, or `--suite` multi-entry skeleton |
-| `pilot-scripts validate` | Validate every `scripts/*/manifest.json` against the Pilotlight schema |
-| `pilot-scripts build` | Bundle scripts with `esbuild`, package ZIP archives, compute SHA-256, and generate `dist/index.json` |
+| `pilot-scripts validate` | Validate every `scripts/*/manifest.json` and optional `compat-releases.json` against the Pilotlight schema |
+| `pilot-scripts build` | Bundle scripts with `esbuild`, package ZIP archives, compute SHA-256, merge `compat-releases.json`, and generate `dist/index.json` |
 | `pilot-scripts build --flat` | Output `dist/index.json` and `dist/*.zip` flatly for GitHub Releases |
 | `pilot-scripts dev:run` | Run a script locally with mocked device/screen nodes or in `--headless` mode (no phone required) |
 | `pilot-scripts dev:inspect` | Capture live UI hierarchy and OCR nodes from a device connected to Pilotlight |
 | `pilot-scripts dev:push` | Bundle, push, and dry-run a script on a connected device (`--device`) or in `--headless` mode via Pilotlight |
-| `pilot-scripts release` | Bump a script's `manifest.json` version, run checks/flat-build, and tag/push for GitHub Releases (`--check`, `--push`) |
+| `pilot-scripts release` | Bump `manifest.json` version (and optional `--min-pilot <x.y.z>` / `--clear-min-pilot`), run checks/flat-build, and tag/push for GitHub Releases (`--check`, `--push`) |
 | `pilot-scripts sync-sdk` | Pull the latest `@pilot/script-sdk` type declarations from a running Pilotlight server |
 | `pilot-scripts skill:install` | Install or refresh the bundled AI Agent Skill (`.agents/skills/pilotlight-script-dev`) |
 | `pilot-scripts doctor` | Verify repository structure and bundled SDK types |
@@ -67,7 +67,7 @@ npm run check
 
 Repositories created with `init` include `.github/workflows/release.yml`, which runs `pilot-scripts build --flat` and uploads `dist/index.json` and `dist/*.zip` as GitHub Release assets.
 
-1. Bump `version` in `manifest.json`.
+1. Bump `version` in `manifest.json` (or run `npm run release -- scripts/<name> minor --min-pilot <x.y.z>` when raising the minimum host version; add a sibling `compat-releases.json` if you want older Pilotlight users to keep installing the previous compatible release automatically).
 2. Push a matching Git tag:
    ```bash
    git tag -a v1.0.0 -m "Release v1.0.0"
@@ -101,6 +101,7 @@ All CLI commands automatically load `.env` and `.env.local` from your script rep
 | `PILOT_URL` | `http://127.0.0.1:8765` | Target Pilotlight server URL for `dev:inspect`, `dev:push`, and `sync-sdk` |
 | `PILOT_TOKEN` | Empty | Unified Bearer API token for `dev:inspect`, `dev:push`, and `sync-sdk` when authentication is enabled |
 | `PILOT_API_TOKEN` | Empty | Legacy alias for `PILOT_TOKEN` (kept for backward compatibility) |
+| `PILOT_VERSION` | `0.0.0-local` | Mock host version injected into `ctx.run.pilotVersion` during local `dev:run` execution |
 
 ## Documentation
 

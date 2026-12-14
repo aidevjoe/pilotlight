@@ -24,6 +24,21 @@ const scriptsRoot = path.join(repoRoot, "scripts");
 const outDir = path.resolve(process.env.PILOTLIGHT_MARKET_OUT?.trim() || path.join(repoRoot, "dist"));
 const packagesOutDir = flatOutput ? outDir : path.join(outDir, "packages");
 
+const VALID_PERMISSIONS = new Set([
+  "device.read",
+  "device.input",
+  "device.shell",
+  "ocr.read",
+  "kv.rw",
+  "env.read",
+  "env.status",
+  "notify.send",
+  "http.outbound",
+]);
+const STRICT_SEMVER_RE =
+  /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+const SHA256_RE = /^[a-f0-9]{64}$/i;
+
 const LFH_SIGNATURE = 0x04034b50;
 const CD_SIGNATURE = 0x02014b50;
 const EOCD_SIGNATURE = 0x06054b50;
@@ -196,10 +211,109 @@ for (const dir of scriptDirs) {
         : []),
     ]),
   );
+  const compatReleasesPath = path.join(dir, "compat-releases.json");
+  let compatReleases;
+  if (fs.existsSync(compatReleasesPath)) {
+    let rawCompat;
+    try {
+      rawCompat = JSON.parse(fs.readFileSync(compatReleasesPath, "utf8"));
+    } catch (err) {
+      throw new Error(
+        `Failed to parse ${compatReleasesPath}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    if (!Array.isArray(rawCompat)) {
+      throw new Error(`compat-releases.json in ${dir} must be a JSON array`);
+    }
+    const seenVersions = new Set([String(manifest.version).trim()]);
+    const normalizedCompat = [];
+    for (const [idx, item] of rawCompat.entries()) {
+      const label = `${compatReleasesPath}[${idx}]`;
+      if (!item || typeof item !== "object" || Array.isArray(item)) {
+        throw new Error(`${label} must be a JSON object`);
+      }
+      if (typeof item.version !== "string" || !STRICT_SEMVER_RE.test(item.version.trim())) {
+        throw new Error(
+          `${label} has invalid semver version "${String(item.version)}" (expected e.g. 1.0.0)`,
+        );
+      }
+      const compatVersion = item.version.trim();
+      if (seenVersions.has(compatVersion)) {
+        throw new Error(
+          `${label} has duplicate or colliding version "${compatVersion}" (conflicts with manifest.version or another compat release)`,
+        );
+      }
+      seenVersions.add(compatVersion);
+
+      let compatMinPilot;
+      if (item.minPilotVersion !== undefined) {
+        if (
+          typeof item.minPilotVersion !== "string" ||
+          !STRICT_SEMVER_RE.test(item.minPilotVersion.trim())
+        ) {
+          throw new Error(
+            `${label} has invalid semver minPilotVersion "${String(item.minPilotVersion)}"`,
+          );
+        }
+        compatMinPilot = item.minPilotVersion.trim();
+      }
+
+      if (typeof item.sha256 !== "string" || !SHA256_RE.test(item.sha256.trim())) {
+        throw new Error(`${label} must have a valid 64-char hex sha256`);
+      }
+      const compatSha256 = item.sha256.trim().toLowerCase();
+
+      if (typeof item.downloadUrl !== "string" || !item.downloadUrl.trim()) {
+        throw new Error(`${label} must have a non-empty downloadUrl`);
+      }
+      const cleanUrl = item.downloadUrl.trim();
+      const resolvedCompatUrl =
+        !/^https?:\/\//i.test(cleanUrl) && normalizedBaseUrl
+          ? `${normalizedBaseUrl}/${cleanUrl.replace(/^\/+/, "")}`
+          : cleanUrl;
+
+      let compatPermissions;
+      if (item.permissions !== undefined) {
+        if (!Array.isArray(item.permissions)) {
+          throw new Error(`${label} permissions must be an array of strings`);
+        }
+        for (const perm of item.permissions) {
+          if (typeof perm !== "string" || !VALID_PERMISSIONS.has(perm)) {
+            throw new Error(`${label} has unknown permission "${String(perm)}"`);
+          }
+        }
+        compatPermissions = [...item.permissions];
+      }
+
+      let compatUpdatedAt;
+      if (item.updatedAt !== undefined) {
+        if (typeof item.updatedAt !== "string" || !item.updatedAt.trim()) {
+          throw new Error(`${label} updatedAt must be a non-empty string`);
+        }
+        compatUpdatedAt = item.updatedAt.trim();
+      }
+
+      normalizedCompat.push({
+        version: compatVersion,
+        ...(compatMinPilot ? { minPilotVersion: compatMinPilot } : {}),
+        sha256: compatSha256,
+        downloadUrl: resolvedCompatUrl,
+        ...(compatPermissions !== undefined ? { permissions: compatPermissions } : {}),
+        ...(compatUpdatedAt ? { updatedAt: compatUpdatedAt } : {}),
+      });
+    }
+    if (normalizedCompat.length > 0) {
+      compatReleases = normalizedCompat;
+    }
+  }
+
   indexPackages.push({
     id: manifest.id,
     name: manifest.name,
     version: manifest.version,
+    ...(typeof manifest.minPilotVersion === "string" && manifest.minPilotVersion.trim()
+      ? { minPilotVersion: manifest.minPilotVersion.trim() }
+      : {}),
     description: manifest.description ?? "",
     author: manifest.author ?? "community",
     sha256,
@@ -215,6 +329,7 @@ for (const dir of scriptDirs) {
       ? { accountEnv: manifest.accountEnv.trim() }
       : {}),
     ...(mergedAllowedEnv.length > 0 ? { allowedEnv: mergedAllowedEnv } : {}),
+    ...(compatReleases ? { compatReleases } : {}),
   });
 
   console.log(

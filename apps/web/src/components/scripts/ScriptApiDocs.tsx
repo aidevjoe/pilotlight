@@ -627,9 +627,9 @@ ctx.log.info("电池状态", { exitCode: res.exitCode, out: res.stdout });`,
     category: "runtime",
     title: "ctx.sleep / ctx.sleepRandom / ctx.signal / ctx.run — 节奏控制、结构化产出与运行附件",
     signature:
-      "ctx.sleep(ms: number) => Promise<void>\nctx.sleepRandom(minMs: number, maxMs: number) => Promise<void>\nctx.signal: AbortSignal\nctx.run: { readonly runId: string; readonly entryId?: string; readonly dryRun: boolean; readonly targetKind: 'device' | 'headless'; readonly targetId: string; readonly startedAt: number; readonly account?: ScriptRunAccountInfo; setOutput(data: Record<string, unknown>): void; saveArtifact(name: string, content: Uint8Array | string, mimeType?: string): Promise<ScriptArtifactInfo> }",
+      "ctx.sleep(ms: number) => Promise<void>\nctx.sleepRandom(minMs: number, maxMs: number) => Promise<void>\nctx.signal: AbortSignal\nctx.run: { readonly runId: string; readonly entryId?: string; readonly dryRun: boolean; readonly targetKind: 'device' | 'headless'; readonly targetId: string; readonly startedAt: number; readonly pilotVersion: string; readonly account?: ScriptRunAccountInfo; setOutput(data: Record<string, unknown>): void; saveArtifact(name: string, content: Uint8Array | string, mimeType?: string): Promise<ScriptArtifactInfo> }",
     summary:
-      "沙箱中请务必用 ctx.sleep 或 ctx.sleepRandom（随机区间抖动，模拟自然人工节奏）替代原生 setTimeout，并在循环中检查 ctx.signal.aborted。ctx.run 提供本次运行的只读元信息（runId、entryId、dryRun、targetKind、targetId、startedAt 及 account），并通过 ctx.run.setOutput() 上报结构化产出（自动脱敏，上限 64 KB，用于历史 KV 卡片、多账号汇总表及通知模板 {{output.xxx}}）以及 ctx.run.saveArtifact() 保存关键截图或 JSON/CSV 附件（随历史自动过期清理）。",
+      "沙箱中请务必用 ctx.sleep 或 ctx.sleepRandom（随机区间抖动，模拟自然人工节奏）替代原生 setTimeout，并在循环中检查 ctx.signal.aborted。ctx.run 提供本次运行的只读元信息（runId、entryId、dryRun、targetKind、targetId、startedAt、pilotVersion 及 account），并通过 ctx.run.setOutput() 上报结构化产出（自动脱敏，上限 64 KB，用于历史 KV 卡片、多账号汇总表及通知模板 {{output.xxx}}）以及 ctx.run.saveArtifact() 保存关键截图或 JSON/CSV 附件（随历史自动过期清理）。",
     params: [
       { name: "ms", type: "number", required: "必填 (sleep)", desc: "固定等待毫秒数（>0）。" },
       {

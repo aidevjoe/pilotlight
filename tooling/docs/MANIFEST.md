@@ -11,6 +11,7 @@ Every script directory must contain a `manifest.json` describing the script's id
 | `id` | Yes | `string` | Globally unique identifier, recommended `<author>.<script-name>` (e.g., `alice.daily-sign`; lowercase letters, digits, `.`, `_`, `-` only) |
 | `name` | Yes | `string` | Display name shown in the console |
 | `version` | Yes | `string` | Semantic version (e.g., `1.0.0`); increment on every release |
+| `minPilotVersion` | No | `string` | Minimum required Pilotlight host SemVer (e.g., `1.2.0`); verified before install/bundling and used for marketplace fallback |
 | `entry` | Yes | `string` | Source entry file (e.g., `index.ts` or `src/index.ts`); rewritten to `index.mjs` automatically when bundled |
 | `permissions` | Yes | `ScriptPermission[]` | Declared capabilities enforced by the Pilotlight sandbox and surfaced to users during installation |
 | `author` | No | `string` | Author identifier |
@@ -121,3 +122,31 @@ When one app has multiple tasks sharing common navigation or popup-dismissal hel
 ```
 
 Export matching named entries from `src/index.ts` (`export const dailyCheckin = ...`, `export const bubblePatrol = ...`). The bundled ZIP shares common code while each entry keeps independent enable and queue settings.
+
+## Compatible Historical Releases (`compat-releases.json`)
+
+When a new script release raises `minPilotVersion`, you can add an optional `compat-releases.json` file alongside `manifest.json` so older Pilotlight installations automatically discover and install the highest compatible historical release from `dist/index.json`:
+
+```json
+[
+  {
+    "version": "1.2.0",
+    "minPilotVersion": "0.4.0",
+    "sha256": "<64-char-hex-sha256>",
+    "downloadUrl": "https://github.com/<owner>/<repo>/releases/download/v1.2.0/alice.daily-sign-1.2.0.zip",
+    "permissions": ["device.read", "device.input"],
+    "updatedAt": "2026-04-01T00:00:00.000Z"
+  }
+]
+```
+
+| Field | Required | Type | Description |
+| --- | --- | --- | --- |
+| `version` | Yes | `string` | Historical SemVer version (must not duplicate another entry or collide with `manifest.json` `version`) |
+| `minPilotVersion` | No | `string` | Minimum Pilotlight host SemVer required by this historical release |
+| `sha256` | Yes | `string` | 64-character hex SHA-256 checksum of the historical ZIP archive |
+| `downloadUrl` | Yes | `string` | Absolute HTTPS URL or path relative to the market index base URL |
+| `permissions` | No | `ScriptPermission[]` | Permission snapshot for that historical release (used for risk audit and confirmation prompts) |
+| `updatedAt` | No | `string` | Optional ISO-8601 timestamp for the historical release |
+
+Both `pilot-scripts validate` and `pilot-scripts build` validate `compat-releases.json` automatically, and `pilot-scripts release --min-pilot <x.y.z>` prints a starter snippet whenever `minPilotVersion` is raised.

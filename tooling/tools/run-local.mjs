@@ -591,6 +591,7 @@ try {
       targetKind,
       targetId,
       startedAt,
+      pilotVersion: process.env.PILOT_VERSION?.trim() || "0.0.0-local",
       setOutput(data) {
         console.log("[OUTPUT]", JSON.stringify(data));
       },

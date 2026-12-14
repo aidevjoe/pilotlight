@@ -48,6 +48,8 @@ export interface ScriptEditorModalProps {
   version: string;
   onVersionChange: (v: string) => void;
   onBumpVersion: () => void;
+  minPilotVersion: string;
+  onMinPilotVersionChange: (v: string) => void;
   scriptLang: "ts" | "js";
   onScriptLangChange: (lang: "ts" | "js") => void;
   entryPath: string;
@@ -109,6 +111,8 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
     version,
     onVersionChange,
     onBumpVersion,
+    minPilotVersion,
+    onMinPilotVersionChange,
     scriptLang,
     onScriptLangChange,
     entryPath,
@@ -250,6 +254,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
         scriptId,
         scriptName,
         version,
+        minPilotVersion,
         scriptLang,
         entryPath,
         files,
@@ -270,6 +275,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
       scriptId,
       scriptName,
       version,
+      minPilotVersion,
       scriptLang,
       entryPath,
       files,
@@ -879,6 +885,8 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
               version={version}
               onVersionChange={onVersionChange}
               onBumpVersion={onBumpVersion}
+              minPilotVersion={minPilotVersion}
+              onMinPilotVersionChange={onMinPilotVersionChange}
               timeoutMs={timeoutMs}
               onTimeoutMsChange={onTimeoutMsChange}
               triggerMode={triggerMode}

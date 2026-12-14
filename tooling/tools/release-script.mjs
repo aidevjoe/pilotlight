@@ -3,7 +3,7 @@
  * Release helper for user script repositories powered by @pilotlight-dev/script-toolchain.
  *
  * Usage:
- *   pilot-scripts release <scriptDir|scriptId> <patch|minor|major|x.y.z> [--tag vX.Y.Z] [--push] [--dry-run]
+ *   pilot-scripts release <scriptDir|scriptId> <patch|minor|major|x.y.z> [--min-pilot <x.y.z> | --clear-min-pilot] [--tag vX.Y.Z] [--push] [--dry-run]
  *   pilot-scripts release --check
  */
 
@@ -13,8 +13,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const repoRoot = process.cwd();
+const repoRoot = path.resolve(process.env.PILOTLIGHT_SCRIPTS_ROOT?.trim() || process.cwd());
 const scriptsRoot = path.join(repoRoot, "scripts");
+
+const SEMVER_RE =
+  /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 const argv = process.argv.slice(2);
 const flags = new Map();
@@ -29,7 +32,7 @@ for (let i = 0; i < argv.length; i += 1) {
     } else {
       const key = token.slice(2);
       const next = argv[i + 1];
-      if (key === "tag" && next && !next.startsWith("--")) {
+      if ((key === "tag" || key === "min-pilot") && next && !next.startsWith("--")) {
         flags.set(key, next);
         i += 1;
       } else {
@@ -45,11 +48,12 @@ for (let i = 0; i < argv.length; i += 1) {
 
 function printUsage() {
   console.log(`Usage:
-  pilot-scripts release <scriptDir|scriptId> <patch|minor|major|x.y.z> [--tag vX.Y.Z] [--push] [--dry-run]
+  pilot-scripts release <scriptDir|scriptId> <patch|minor|major|x.y.z> [--min-pilot <x.y.z> | --clear-min-pilot] [--tag vX.Y.Z] [--push] [--dry-run]
   pilot-scripts release --check
 
 Examples:
   npm run release -- scripts/daily-sign patch
+  npm run release -- scripts/daily-sign minor --min-pilot 1.2.0
   npm run release -- alice.daily-sign minor --push
   npm run release -- --check`);
 }
@@ -88,8 +92,44 @@ function listScripts() {
   return results;
 }
 
+function compareSemver(a, b) {
+  const parse = (raw) => {
+    const clean = String(raw).trim().replace(/^v/i, "").split("+", 1)[0];
+    const [core, pre = ""] = clean.split("-", 2);
+    const [maj = 0, min = 0, pat = 0] = core.split(".").map((n) => Number.parseInt(n, 10) || 0);
+    return { maj, min, pat, pre: pre ? pre.split(".") : [] };
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  if (pa.maj !== pb.maj) return pa.maj - pb.maj;
+  if (pa.min !== pb.min) return pa.min - pb.min;
+  if (pa.pat !== pb.pat) return pa.pat - pb.pat;
+  if (pa.pre.length === 0 && pb.pre.length === 0) return 0;
+  if (pa.pre.length === 0) return 1;
+  if (pb.pre.length === 0) return -1;
+  const len = Math.max(pa.pre.length, pb.pre.length);
+  for (let i = 0; i < len; i += 1) {
+    const ia = pa.pre[i];
+    const ib = pb.pre[i];
+    if (ia === undefined) return -1;
+    if (ib === undefined) return 1;
+    const na = /^\d+$/.test(ia) ? Number(ia) : null;
+    const nb = /^\d+$/.test(ib) ? Number(ib) : null;
+    if (na !== null && nb !== null) {
+      if (na !== nb) return na - nb;
+    } else if (na !== null) {
+      return -1;
+    } else if (nb !== null) {
+      return 1;
+    } else if (ia !== ib) {
+      return ia < ib ? -1 : 1;
+    }
+  }
+  return 0;
+}
+
 function computeNextVersion(current, spec) {
-  if (/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(spec)) {
+  if (SEMVER_RE.test(spec)) {
     return spec;
   }
   const m = /^(\d+)\.(\d+)\.(\d+)/.exec(current);
@@ -171,23 +211,88 @@ if (!matched) {
   process.exit(1);
 }
 
+const rawMinPilotFlag = flags.get("min-pilot");
+const clearMinPilotFlag = Boolean(flags.get("clear-min-pilot"));
+if (rawMinPilotFlag === true) {
+  console.error("[release] --min-pilot requires a semver version (e.g. --min-pilot 1.2.0)");
+  process.exit(1);
+}
+const requestedMinPilot = typeof rawMinPilotFlag === "string" ? rawMinPilotFlag.trim() : "";
+if (clearMinPilotFlag && requestedMinPilot) {
+  console.error("[release] Cannot combine --min-pilot with --clear-min-pilot");
+  process.exit(1);
+}
+if (requestedMinPilot && !SEMVER_RE.test(requestedMinPilot)) {
+  console.error(
+    `[release] Invalid --min-pilot semver version "${requestedMinPilot}" (expected e.g. 1.2.0)`,
+  );
+  process.exit(1);
+}
+const clearMinPilot = clearMinPilotFlag || rawMinPilotFlag === "";
+const hasMinPilotChange = clearMinPilot || Boolean(requestedMinPilot);
+
 const currentVersion = String(matched.manifest.version ?? "0.0.0");
 const nextVersion = computeNextVersion(currentVersion, versionSpec);
+const prevMinPilot =
+  typeof matched.manifest.minPilotVersion === "string"
+    ? matched.manifest.minPilotVersion.trim()
+    : "";
+const nextMinPilot = clearMinPilot
+  ? ""
+  : requestedMinPilot
+    ? requestedMinPilot
+    : prevMinPilot;
+const minPilotRaised =
+  Boolean(nextMinPilot) && (!prevMinPilot || compareSemver(nextMinPilot, prevMinPilot) > 0);
 const tag =
   typeof flags.get("tag") === "string" ? String(flags.get("tag")) : `v${nextVersion}`;
 const dryRun = Boolean(flags.get("dry-run"));
 const shouldPush = Boolean(flags.get("push"));
 
+function printCompatReminder() {
+  const compatFile = path.posix.join(
+    matched.relDir.split(path.sep).join("/"),
+    "compat-releases.json",
+  );
+  const templateEntry = {
+    version: currentVersion,
+    ...(prevMinPilot ? { minPilotVersion: prevMinPilot } : {}),
+    sha256: `<sha256-of-${matched.manifest.id}-${currentVersion}.zip>`,
+    downloadUrl: `https://github.com/<owner>/<repo>/releases/download/v${currentVersion}/${matched.manifest.id}-${currentVersion}.zip`,
+    permissions: Array.isArray(matched.manifest.permissions) ? matched.manifest.permissions : [],
+  };
+  console.log(
+    `\n[release] Notice: minPilotVersion was raised (${prevMinPilot || "none"} -> ${nextMinPilot}).`,
+  );
+  console.log(
+    `[release] To keep older Pilotlight users on v${currentVersion} automatically, record it in ${compatFile}:`,
+  );
+  console.log(JSON.stringify([templateEntry], null, 2));
+}
+
 console.log(
   `[release] ${matched.manifest.id} (${matched.relDir}): ${currentVersion} -> ${nextVersion}`,
 );
+if (hasMinPilotChange) {
+  console.log(
+    `[release] minPilotVersion: ${prevMinPilot || "(none)"} -> ${nextMinPilot || "(none)"}`,
+  );
+}
 
 if (dryRun) {
   console.log(`[release] --dry-run mode (target tag: ${tag}); no files modified.`);
+  if (minPilotRaised) {
+    printCompatReminder();
+  }
   process.exit(0);
 }
 
 matched.manifest.version = nextVersion;
+if (clearMinPilot) {
+  delete matched.manifest.minPilotVersion;
+} else if (requestedMinPilot) {
+  matched.manifest.minPilotVersion = requestedMinPilot;
+}
 fs.writeFileSync(matched.manifestPath, `${JSON.stringify(matched.manifest, null, 2)}\n`, "utf8");
 
 // Validate and flat-build
@@ -221,7 +326,13 @@ if (shouldPush) {
     stdio: "inherit",
   });
   console.log(`\n[release] Pushed ${tag}; GitHub Actions will package and publish the Release.`);
+  if (minPilotRaised) {
+    printCompatReminder();
+  }
 } else {
+  if (minPilotRaised) {
+    printCompatReminder();
+  }
   console.log("\n[release] Version bumped and validated! Push the tag to trigger a GitHub Release:");
   console.log(`  git add ${relManifest}`);
   console.log(`  git commit -m "chore(release): ${matched.manifest.id}@${nextVersion}"`);

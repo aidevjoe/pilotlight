@@ -176,8 +176,8 @@ const CTX_ROOT_MEMBERS: readonly SdkMemberSpec[] = [
     type: "property",
     detailZh: "ScriptRunInfo · 本次运行元信息",
     detailEn: "ScriptRunInfo · current run metadata",
-    infoZh: "包含 runId、entryId、dryRun、startedAt、targetKind 与 targetId。",
-    infoEn: "Contains runId, entryId, dryRun, startedAt, targetKind, and targetId.",
+    infoZh: "包含 runId、entryId、dryRun、startedAt、targetKind、targetId 与 pilotVersion。",
+    infoEn: "Contains runId, entryId, dryRun, startedAt, targetKind, targetId, and pilotVersion.",
     boost: 46,
   },
 ];
@@ -958,6 +958,14 @@ const CTX_RUN_MEMBERS: readonly SdkMemberSpec[] = [
     detailEn: "string | undefined · target ID",
     infoZh: "当前运行目标 ID（设备 ID 或 headless:default）。",
     infoEn: "Active execution target ID (device ID or headless:default).",
+  },
+  {
+    label: "pilotVersion",
+    type: "property",
+    detailZh: "string · 宿主 Pilotlight 版本号",
+    detailEn: "string · host Pilotlight version",
+    infoZh: "当前宿主的 Pilotlight SemVer 版本号，用于运行期能力探测与版本兼容判断。",
+    infoEn: "Current host Pilotlight SemVer version for runtime capability detection.",
   },
   {
     label: "account",

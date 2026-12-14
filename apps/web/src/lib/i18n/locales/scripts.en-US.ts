@@ -117,6 +117,10 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.editor.fieldDisplayName": "Display Name",
   "scripts.editor.fieldLanguage": "Language (entry extension)",
   "scripts.editor.fieldVersion": "Version",
+  "scripts.editor.fieldMinPilotVersion": "Min Pilotlight Version (optional)",
+  "scripts.editor.placeholderMinPilotVersion": "Blank = any, e.g. 1.2.0",
+  "scripts.editor.hintMinPilotVersion":
+    "SemVer version (e.g. 1.2.0); older Pilotlight hosts will block installation and prompt to upgrade",
   "scripts.editor.fieldTimeout": "Timeout (ms)",
   "scripts.editor.fieldTriggerMode": "Trigger Mode",
   "scripts.editor.triggerManual": "Manual only",
@@ -336,6 +340,7 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.detail.title": "Script Details · {name}",
   "scripts.detail.scriptId": "Script ID",
   "scripts.detail.versionAndAuthor": "Version & Author",
+  "scripts.detail.minPilotVersionLabel": "Min Host Version",
   "scripts.detail.viewSource": "Source",
   "scripts.detail.permissions": "Required Permissions",
   "scripts.detail.patrolDevices": "Background Auto-Patrol Devices",
@@ -402,6 +407,8 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
     "Only text source files (.ts, .js, .json, .md, etc.) are supported",
   "scripts.toast.errFileExists": "File {path} already exists",
   "scripts.toast.errFormatParams": "Failed to format schema JSON: {detail}",
+  "scripts.toast.errMinPilotVersion":
+    "Invalid min Pilotlight version; enter a SemVer version (e.g. 1.2.0) or leave blank",
   "scripts.toast.errTimeoutRange": "Timeout must be between 1000 and 3600000 ms",
   "scripts.toast.errParamsObject":
     "Parameters Schema must be a JSON object (e.g. with type and properties)",

@@ -16,6 +16,7 @@ import {
 } from "../../lib/api/client.js";
 import type { FleetDeviceItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
+import { isValidSemver } from "../../lib/semver.js";
 import { useAppStore } from "../../lib/store.js";
 import {
   buildDefaultHeadlessTemplate,
@@ -45,6 +46,7 @@ export function useScriptEditorState({
   const [scriptId, setScriptId] = useState("");
   const [scriptName, setScriptName] = useState("");
   const [version, setVersion] = useState("1.0.0");
+  const [minPilotVersion, setMinPilotVersion] = useState("");
   const [scriptLang, setScriptLang] = useState<"ts" | "js">("ts");
   const [description, setDescription] = useState("");
   const [timeoutMs, setTimeoutMs] = useState("30000");
@@ -82,6 +84,7 @@ export function useScriptEditorState({
       setScriptId(existing.scriptId);
       setScriptName(existing.name);
       setVersion(existing.version);
+      setMinPilotVersion(existing.minPilotVersion ?? existing.manifest.minPilotVersion ?? "");
       setScriptLang(isJs ? "js" : "ts");
       setEntryPath(resolvedEntry);
       setEditorFiles([{ path: resolvedEntry, content: fallbackContent }]);
@@ -137,6 +140,7 @@ export function useScriptEditorState({
       setScriptId(`custom.script_${Date.now().toString(36)}`);
       setScriptName(t("scripts.toast.newScriptDefaultName"));
       setVersion("1.0.0");
+      setMinPilotVersion("");
       setScriptLang("ts");
       setEntryPath("index.ts");
       setEditorFiles([
@@ -280,6 +284,11 @@ export function useScriptEditorState({
 
   const saveScript = async (opts?: { dryRun?: boolean }) => {
     setEditorError(null);
+    const cleanMinPilotVersion = minPilotVersion.trim();
+    if (cleanMinPilotVersion && !isValidSemver(cleanMinPilotVersion)) {
+      setEditorError(t("scripts.toast.errMinPilotVersion"));
+      return;
+    }
     const parsedTimeout = Number(timeoutMs.trim());
     if (!Number.isFinite(parsedTimeout) || parsedTimeout < 1000 || parsedTimeout > 3_600_000) {
       setEditorError(t("scripts.toast.errTimeoutRange"));
@@ -343,6 +352,7 @@ export function useScriptEditorState({
         scriptId: cleanId,
         name: cleanName,
         version: version.trim() || "1.0.0",
+        minPilotVersion: cleanMinPilotVersion,
         entry: resolvedEntry,
         runtime: "L2-subprocess",
         sourceCode: entrySource,
@@ -437,6 +447,8 @@ export function useScriptEditorState({
       version,
       onVersionChange: setVersion,
       onBumpVersion: () => setVersion((v) => bumpPatchVersion(v)),
+      minPilotVersion,
+      onMinPilotVersionChange: setMinPilotVersion,
       scriptLang,
       onScriptLangChange: handleScriptLangChange,
       entryPath,

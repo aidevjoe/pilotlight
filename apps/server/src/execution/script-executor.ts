@@ -10,10 +10,12 @@ import type { AutomationSession } from "@pilot/device-gateway";
 import type { L2SubprocessDriver, ScriptInstaller } from "@pilot/script-runner";
 import {
   CapabilityGateway,
+  checkMinPilotVersion,
   extractStructuredRunOutput,
   parseManifest,
   type RunMode,
   resolveScriptEntry,
+  ScriptInstallError,
 } from "@pilot/script-runner";
 import type {
   ScriptEnvStatus,
@@ -38,6 +40,7 @@ import {
   parseScriptTargetId,
 } from "../scripts/script-entries.js";
 import { EnvVarHandle, KvStoreHandle } from "../scripts/session-device-handle.js";
+import { readCurrentAppVersion } from "../update-checker.js";
 import type { RunArtifactStore } from "./artifact-store.js";
 import type { TargetRuntimeRegistry } from "./runtime/registry.js";
 import type { RunExecutionLease } from "./runtime/types.js";
@@ -166,6 +169,39 @@ export class ScriptExecutor {
     }
   }
 
+  private assertPilotVersionCompatible(
+    rawManifest: unknown,
+    fallback: { id: string; name: string; version: string },
+  ): string {
+    const currentPilotVersion = readCurrentAppVersion();
+    const record =
+      rawManifest && typeof rawManifest === "object" && !Array.isArray(rawManifest)
+        ? (rawManifest as Record<string, unknown>)
+        : undefined;
+    const minPilotVersion =
+      typeof record?.minPilotVersion === "string" ? record.minPilotVersion : undefined;
+    const compat = checkMinPilotVersion(minPilotVersion, currentPilotVersion);
+    if (!compat.compatible && compat.requiredPilotVersion && compat.currentPilotVersion) {
+      const id =
+        typeof record?.id === "string" && record.id.trim() ? record.id.trim() : fallback.id;
+      const name =
+        typeof record?.name === "string" && record.name.trim() ? record.name.trim() : fallback.name;
+      const version =
+        typeof record?.version === "string" && record.version.trim()
+          ? record.version.trim()
+          : fallback.version;
+      throw new ScriptInstallError(
+        "INCOMPATIBLE_PILOT_VERSION",
+        `Script "${name}" (${id}@${version}) requires Pilotlight >= ${compat.requiredPilotVersion}, but current version is ${compat.currentPilotVersion}. Please upgrade Pilotlight first.`,
+        {
+          requiredPilotVersion: compat.requiredPilotVersion,
+          currentPilotVersion: compat.currentPilotVersion,
+        },
+      );
+    }
+    return currentPilotVersion;
+  }
+
   resolveAndValidateScriptTarget(scriptId: string, entryId?: string): ResolvedScriptTarget {
     const script = this.deps.scriptRepo.getById(scriptId);
     if (!script) {
@@ -175,6 +211,11 @@ export class ScriptExecutor {
       throw new ValidationError(`Script is disabled: ${scriptId}`);
     }
     const activeVersion = this.deps.scriptVersionRepo?.getActive(script.scriptId);
+    this.assertPilotVersionCompatible(activeVersion ? activeVersion.manifest : script.manifest, {
+      id: script.scriptId,
+      name: script.name,
+      version: activeVersion?.version ?? script.version,
+    });
     let manifest: ScriptManifest | undefined;
     let entryExport: string | undefined;
     let paramsSchema: ScriptManifest["params"] | undefined;
@@ -371,6 +412,11 @@ export class ScriptExecutor {
     );
 
     try {
+      const currentPilotVersion = this.assertPilotVersionCompatible(installedVersion.manifest, {
+        id: script.scriptId,
+        name: script.name,
+        version: installedVersion.version,
+      });
       const manifest = parseManifest(installedVersion.manifest);
       const entryResolved = resolveScriptEntry(manifest, input.entryId);
       const { scriptDir, bundlePath } = installedVersion;
@@ -472,6 +518,7 @@ export class ScriptExecutor {
           dryRun: effectiveDryRun,
           targetKind: input.target.kind,
           targetId: input.target.id,
+          pilotVersion: currentPilotVersion,
           startedAt: Date.now(),
           ...(input.account ? { account: input.account } : {}),
         },

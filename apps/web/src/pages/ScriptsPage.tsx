@@ -1010,7 +1010,17 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
       await load();
       pushToast(
         t("scripts.toast.updateUpgraded", { name: item.name, version: item.latestVersion }),
-        { tone: "success" },
+        {
+          tone: "success",
+          detail: item.fallbackRelease
+            ? t("market.upgradedFallbackDetail", {
+                prev: item.currentVersion,
+                fallback: item.latestVersion,
+                latest: item.latestUpstreamVersion ?? item.latestVersion,
+                required: item.requiredPilotVersion ?? "-",
+              })
+            : undefined,
+        },
       );
     } catch (err) {
       pushToast(t("scripts.toast.updateFailed"), {

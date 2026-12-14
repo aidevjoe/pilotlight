@@ -20,6 +20,22 @@ export interface HttpMarketSource {
 
 export type MarketSource = LocalMarketSource | HttpMarketSource;
 
+export interface MarketPackageRelease {
+  version: string;
+  minPilotVersion?: string;
+  sha256: string;
+  downloadUrl: string;
+  permissions?: ScriptPermission[];
+  updatedAt?: string;
+}
+
+export interface MarketPackageCompatibility {
+  compatible: boolean;
+  requiredPilotVersion?: string;
+  currentPilotVersion?: string;
+  fallbackRelease?: MarketPackageRelease;
+}
+
 export interface MarketPackageEntry {
   id: string;
   name: string;
@@ -31,6 +47,8 @@ export interface MarketPackageEntry {
   sha256: string;
   downloadUrl: string;
   permissions: ScriptPermission[];
+  minPilotVersion?: string;
+  compatReleases?: MarketPackageRelease[];
   rating?: number;
   updatedAt: string;
   tags?: string[];
@@ -69,6 +87,7 @@ export interface MarketSearchHit {
   sourceKind: MarketSource["kind"];
   entry: MarketPackageEntry;
   audit: PermissionAuditResult;
+  compatibility?: MarketPackageCompatibility;
 }
 
 export interface MarketInstallResult {

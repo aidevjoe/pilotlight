@@ -109,6 +109,8 @@ export interface ScriptManifest {
   version: string;
   entry: string;
   permissions: ScriptPermission[];
+  /** 可选：声明该脚本要求的最低 Pilotlight 主程序版本（SemVer，如 `"0.8.0"`）。安装前由宿主校验，低于此版本将给出清晰升级提示。 */
+  minPilotVersion?: string;
   params?: ScriptParamsSchema;
   author?: string;
   authorUrl?: string;
@@ -625,6 +627,8 @@ export interface ScriptRunInfo {
   readonly startedAt: number;
   readonly targetKind: ScriptTargetKind;
   readonly targetId: string;
+  /** 当前运行该脚本的 Pilotlight 主程序版本（SemVer，如 `"0.8.0"`），用于运行期版本探测与渐进降级。 */
+  readonly pilotVersion: string;
   /** 多账号扇出模式下的当前账号上下文；普通单次运行为 `undefined`。 */
   readonly account?: ScriptRunAccountInfo;
   /**

@@ -91,6 +91,7 @@ export function buildScriptResponseItem(ctx: ControlPlaneContext, item: ScriptRe
   const entries = mergeScriptEntriesState(activeManifest, overrides, savedParamsMap);
   return {
     ...item,
+    minPilotVersion: activeManifest?.minPilotVersion ?? item.manifest.minPilotVersion,
     author: activeManifest?.author,
     authorUrl: activeManifest?.authorUrl,
     repository: activeManifest?.repository,
@@ -149,6 +150,9 @@ export function syncInstalledVersionToRepos(
     scriptId: installed.id,
     name: installed.name,
     version: installed.version,
+    ...(installed.manifest.minPilotVersion
+      ? { minPilotVersion: installed.manifest.minPilotVersion }
+      : {}),
     entry: installed.manifest.entry,
     permissions: installed.manifest.permissions,
     timeoutMs: installed.manifest.timeoutMs,
@@ -219,6 +223,7 @@ export interface SaveEditableScriptInput {
   scriptId: string;
   name: string;
   version?: string;
+  minPilotVersion?: string;
   entry?: string;
   sourceCode?: string;
   files?: Array<{ path: string; content: string }>;
@@ -252,6 +257,10 @@ export async function saveEditableScript(ctx: ControlPlaneContext, input: SaveEd
   const existingActiveManifest = existingActiveVer?.manifest as Partial<ScriptManifest> | undefined;
 
   const permissions: ScriptPermission[] = input.permissions ?? ["device.read", "ocr.read"];
+  const resolvedMinPilotVersion =
+    input.minPilotVersion !== undefined
+      ? input.minPilotVersion.trim() || undefined
+      : existingActiveManifest?.minPilotVersion;
   const resolvedAccountEnv =
     input.accountEnv !== undefined
       ? input.accountEnv.trim() || undefined
@@ -268,6 +277,7 @@ export async function saveEditableScript(ctx: ControlPlaneContext, input: SaveEd
     version: input.version?.trim() || "1.0.0",
     entry: entryPath,
     permissions,
+    ...(resolvedMinPilotVersion ? { minPilotVersion: resolvedMinPilotVersion } : {}),
     timeoutMs: input.timeoutMs ?? 30_000,
     ...(input.description !== undefined ? { description: input.description } : {}),
     ...(existingActiveManifest?.icon ? { icon: existingActiveManifest.icon } : {}),
@@ -379,6 +389,9 @@ export async function rollbackScriptVersion(
     scriptId: rolled.id,
     name: rolled.name,
     version: rolled.version,
+    ...(rolled.manifest.minPilotVersion
+      ? { minPilotVersion: rolled.manifest.minPilotVersion }
+      : {}),
     entry: rolled.manifest.entry,
     permissions: rolled.manifest.permissions,
     timeoutMs: rolled.manifest.timeoutMs,

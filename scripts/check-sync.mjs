@@ -667,6 +667,7 @@ async function runSyncChecks() {
 
     const newScriptPath = path.join(scriptsRepoRoot, "tools/new-script.mjs");
     const runLocalPath = path.join(scriptsRepoRoot, "tools/run-local.mjs");
+    const buildMarketPath = path.join(scriptsRepoRoot, "tools/build-market.mjs");
     for (const file of [validatePath, manifestDocPath, manifestDocZhPath, skillManifestPath]) {
       if (!fs.existsSync(file)) continue;
       const content = readText(file);
@@ -681,6 +682,16 @@ async function runSyncChecks() {
         if (!content.includes(platform)) {
           issues.push(
             `${path.relative(path.dirname(pilotRoot), file)} is missing platform "${platform}"`,
+          );
+        }
+      }
+    }
+    if (fs.existsSync(buildMarketPath)) {
+      const content = readText(buildMarketPath);
+      for (const perm of permissions) {
+        if (!content.includes(perm)) {
+          issues.push(
+            `${path.relative(path.dirname(pilotRoot), buildMarketPath)} is missing permission "${perm}"`,
           );
         }
       }

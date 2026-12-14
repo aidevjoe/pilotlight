@@ -34,13 +34,13 @@ npm run new -- alice.myshop-suite --suite --platforms android,ios
 | --- | --- |
 | `pilot-scripts init <name>` | 新建脚本仓库、安装依赖并安装 Agent Skill |
 | `pilot-scripts new <id>` | 生成单脚本、`--headless` 无设备脚本或 `--suite` 多入口套件骨架 |
-| `pilot-scripts validate` | 校验所有 `scripts/*/manifest.json` 字段与权限声明 |
-| `pilot-scripts build` | 用 `esbuild` 打包单文件 `index.mjs`、生成 ZIP、计算 SHA-256 并输出 `dist/index.json` |
+| `pilot-scripts validate` | 校验所有 `scripts/*/manifest.json` 及可选 `compat-releases.json` 字段与权限声明 |
+| `pilot-scripts build` | 用 `esbuild` 打包单文件 `index.mjs`、生成 ZIP、计算 SHA-256、合并 `compat-releases.json` 并输出 `dist/index.json` |
 | `pilot-scripts build --flat` | 扁平输出 `dist/index.json` 与 `dist/*.zip`，用于 GitHub Release 附件 |
 | `pilot-scripts dev:run` | 零真机本地模拟试跑（支持真机 Mock 与 `--headless` 无设备模式） |
 | `pilot-scripts dev:inspect` | 从运行中的 Pilotlight 抓取真机控件树与 OCR 合并节点 |
 | `pilot-scripts dev:push` | 编译、推送并在真机（`--device`）或无设备模式（`--headless`）下演练执行，自动拉取决策日志 |
-| `pilot-scripts release` | 升级脚本 `manifest.json` 版本号、校验打包并打标签发布（支持 `--check`、`--push`） |
+| `pilot-scripts release` | 升级 `manifest.json` 版本号（支持 `--min-pilot <x.y.z>` / `--clear-min-pilot`）、校验打包并打标签发布（支持 `--check`、`--push`） |
 | `pilot-scripts sync-sdk` | 从运行中的 Pilotlight 同步最新 `@pilot/script-sdk` 类型声明 |
 | `pilot-scripts skill:install` | 安装或刷新内置 AI Agent 开发 Skill（`.agents/skills/pilotlight-script-dev`） |
 | `pilot-scripts doctor` | 检查仓库目录结构与内置 SDK 类型声明 |
@@ -65,7 +65,7 @@ npm run check
 
 由 `init` 创建的仓库已内置 `.github/workflows/release.yml`，推送 `v*` 标签后会自动执行 `pilot-scripts build --flat` 并把 `dist/index.json` 与 `dist/*.zip` 发布为 Release 附件：
 
-1. 更新 `manifest.json` 中的 `version`。
+1. 更新 `manifest.json` 中的 `version`（若提高了最低宿主版本，推荐直接运行 `npm run release -- scripts/<name> minor --min-pilot <x.y.z>`；如需让旧版 Pilotlight 自动降级安装上一兼容版，可在同目录维护 `compat-releases.json`）。
 2. 推送对应版本的 Git Tag：
    ```bash
    git tag -a v1.0.0 -m "Release v1.0.0"
@@ -99,6 +99,7 @@ npm run sync:sdk -- --url http://127.0.0.1:8765
 | `PILOT_URL` | `http://127.0.0.1:8765` | `dev:inspect`、`dev:push` 与 `sync-sdk` 连接的 Pilotlight 服务地址 |
 | `PILOT_TOKEN` | 空 | 统一的 Bearer API Token，供 `dev:inspect`、`dev:push` 与 `sync-sdk` 在开启鉴权时使用 |
 | `PILOT_API_TOKEN` | 空 | `PILOT_TOKEN` 的向后兼容别名 |
+| `PILOT_VERSION` | `0.0.0-local` | 本地 `dev:run` 模拟试跑时注入 `ctx.run.pilotVersion` 的宿主版本号 |
 
 ## 进阶文档
 

@@ -13,6 +13,7 @@ export interface StoredScriptManifest {
   scriptId: string;
   name: string;
   version: string;
+  minPilotVersion?: string;
   entry: string;
   permissions: ScriptPermission[];
   timeoutMs?: number;

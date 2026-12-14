@@ -641,9 +641,9 @@ ctx.log.info("Battery status", { exitCode: res.exitCode, out: res.stdout });`,
     title:
       "ctx.sleep / ctx.sleepRandom / ctx.signal / ctx.run — Pacing, Structured Output & Artifacts",
     signature:
-      "ctx.sleep(ms: number) => Promise<void>\nctx.sleepRandom(minMs: number, maxMs: number) => Promise<void>\nctx.signal: AbortSignal\nctx.run: { readonly runId: string; readonly entryId?: string; readonly dryRun: boolean; readonly targetKind: 'device' | 'headless'; readonly targetId: string; readonly startedAt: number; readonly account?: ScriptRunAccountInfo; setOutput(data: Record<string, unknown>): void; saveArtifact(name: string, content: Uint8Array | string, mimeType?: string): Promise<ScriptArtifactInfo> }",
+      "ctx.sleep(ms: number) => Promise<void>\nctx.sleepRandom(minMs: number, maxMs: number) => Promise<void>\nctx.signal: AbortSignal\nctx.run: { readonly runId: string; readonly entryId?: string; readonly dryRun: boolean; readonly targetKind: 'device' | 'headless'; readonly targetId: string; readonly startedAt: number; readonly pilotVersion: string; readonly account?: ScriptRunAccountInfo; setOutput(data: Record<string, unknown>): void; saveArtifact(name: string, content: Uint8Array | string, mimeType?: string): Promise<ScriptArtifactInfo> }",
     summary:
-      "Always use ctx.sleep or ctx.sleepRandom (randomized jitter for human-like pacing) instead of raw setTimeout inside the sandbox, and check ctx.signal.aborted in loops. ctx.run exposes active run metadata plus ctx.run.setOutput() for structured KV outputs (64 KB max, auto-redacted, rendered in history cards, batch tables, and {{output.xxx}} notification templates) and ctx.run.saveArtifact() for screenshots or JSON/CSV artifacts (auto-pruned with history retention).",
+      "Always use ctx.sleep or ctx.sleepRandom (randomized jitter for human-like pacing) instead of raw setTimeout inside the sandbox, and check ctx.signal.aborted in loops. ctx.run exposes active run metadata (including pilotVersion for host version detection) plus ctx.run.setOutput() for structured KV outputs (64 KB max, auto-redacted, rendered in history cards, batch tables, and {{output.xxx}} notification templates) and ctx.run.saveArtifact() for screenshots or JSON/CSV artifacts (auto-pruned with history retention).",
     params: [
       {
         name: "ms",
