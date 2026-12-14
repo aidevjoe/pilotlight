@@ -269,15 +269,12 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
 
   // ScriptsPage — Cards, Entries & Batch bar
   "scripts.card.selectAria": "Select {name}",
-  "scripts.card.autoPatrolTitle": "Configure background auto-patrol devices",
+  "scripts.card.autoPatrolTitle": "Configure background auto-patrol targets",
   "scripts.card.autoPatrolPrefix": "Auto Patrol: ",
-  "scripts.card.deviceCount": "{count} devices",
+  "scripts.card.deviceCount": "{count} targets",
   "scripts.card.autoPatrolDisabledTitle":
-    "No devices selected for auto-patrol — click to configure",
+    "No patrol targets selected — click to select devices or Headless",
   "scripts.card.autoPatrolDisabled": "Auto Patrol Off",
-  "scripts.card.autoPatrolHeadless": "Auto Patrol: Headless",
-  "scripts.card.autoPatrolHeadlessTitle":
-    "Pure Headless cooldown scripts do not require device bindings and auto-patrol in the background once triggered",
   "scripts.card.queuedMulti": "Queued ({count})",
   "scripts.card.queuedPos": "Queue #{pos}",
   "scripts.card.disabled": "Disabled",
@@ -343,11 +340,9 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.detail.minPilotVersionLabel": "Min Host Version",
   "scripts.detail.viewSource": "Source",
   "scripts.detail.permissions": "Required Permissions",
-  "scripts.detail.patrolDevices": "Background Auto-Patrol Devices",
+  "scripts.detail.patrolDevices": "Background Auto-Patrol Targets",
   "scripts.detail.patrolHint":
-    "Background cooldown patrol runs only on selected devices; if none are selected, the script only runs manually.",
-  "scripts.detail.patrolHeadlessHint":
-    "Pure Headless scripts do not require device bindings; cooldown patrol runs automatically in the background once triggered, or can be driven by schedules.",
+    "Background cooldown patrol runs only on selected devices or Headless; if none are selected, it will not auto-patrol (manual runs and schedules still work).",
   "scripts.detail.patrolNoCompatibleDevices": "No compatible registered devices for this platform",
   "scripts.detail.versionsHeader": "Installed Versions & Rollback ({count}, keeps latest 3)",
   "scripts.detail.pruneOldVersions": "Prune Old Versions",
@@ -453,8 +448,8 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.toast.dtsDownloadFailed": "Failed to download SDK types",
   "scripts.toast.toggleScriptFailed": "Failed to toggle script state",
   "scripts.toast.toggleEntryFailed": "Failed to toggle task state",
-  "scripts.toast.patrolBound": "Enabled auto-patrol ({count} devices)",
-  "scripts.toast.patrolUnbound": "Disabled background auto-patrol (no devices selected)",
+  "scripts.toast.patrolBound": "Enabled auto-patrol ({count} targets)",
+  "scripts.toast.patrolUnbound": "Disabled background auto-patrol (no targets selected)",
   "scripts.toast.saveBindingFailed": "Failed to save device binding",
   "scripts.toast.rolledBack": "Rolled back to v{version}",
   "scripts.toast.rollbackFailed": "Rollback failed",

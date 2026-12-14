@@ -258,14 +258,11 @@ export const scriptsZhCN = {
 
   // ScriptsPage — Cards, Entries & Batch bar
   "scripts.card.selectAria": "选择 {name}",
-  "scripts.card.autoPatrolTitle": "点击调整后台自动巡检设备",
+  "scripts.card.autoPatrolTitle": "点击调整后台自动巡检目标",
   "scripts.card.autoPatrolPrefix": "自动巡检：",
-  "scripts.card.deviceCount": "{count} 台设备",
-  "scripts.card.autoPatrolDisabledTitle": "未勾选设备时不会自动巡检，点击去勾选",
+  "scripts.card.deviceCount": "{count} 个目标",
+  "scripts.card.autoPatrolDisabledTitle": "未勾选巡检目标时不会自动巡检，点击去勾选设备或 Headless",
   "scripts.card.autoPatrolDisabled": "未启用自动巡检",
-  "scripts.card.autoPatrolHeadless": "自动巡检：Headless",
-  "scripts.card.autoPatrolHeadlessTitle":
-    "纯 Headless 冷却脚本无需绑定设备，首次触发或进入冷却后将由后台自动巡检",
   "scripts.card.queuedMulti": "排队 ({count})",
   "scripts.card.queuedPos": "队列 #{pos}",
   "scripts.card.disabled": "已停用",
@@ -330,11 +327,9 @@ export const scriptsZhCN = {
   "scripts.detail.minPilotVersionLabel": "最低宿主版本",
   "scripts.detail.viewSource": "查看源码",
   "scripts.detail.permissions": "所需权限",
-  "scripts.detail.patrolDevices": "后台自动巡检设备",
+  "scripts.detail.patrolDevices": "后台自动巡检目标",
   "scripts.detail.patrolHint":
-    "仅对勾选的设备自动触发后台冷却巡检；全部不选时不会后台自动执行（仅支持手动运行）。",
-  "scripts.detail.patrolHeadlessHint":
-    "纯 Headless 脚本无需绑定设备；触发进入冷却后将由后台自动巡检，也可通过定时计划周期触发。",
+    "仅对勾选的设备或 Headless 目标自动触发后台冷却巡检；全部不选时不会后台自动执行（仍可手动运行或由定时计划触发）。",
   "scripts.detail.patrolNoCompatibleDevices": "暂无兼容该脚本平台的已登记设备",
   "scripts.detail.versionsHeader": "安装版本与回滚 ({count}，自动保留最近 3 个)",
   "scripts.detail.pruneOldVersions": "清理全部旧版本",
@@ -438,8 +433,8 @@ export const scriptsZhCN = {
   "scripts.toast.dtsDownloadFailed": "下载类型文件失败",
   "scripts.toast.toggleScriptFailed": "切换脚本状态失败",
   "scripts.toast.toggleEntryFailed": "切换状态失败",
-  "scripts.toast.patrolBound": "已开启自动巡检 ({count} 台设备)",
-  "scripts.toast.patrolUnbound": "已关闭后台自动巡检（未勾选任何设备）",
+  "scripts.toast.patrolBound": "已开启自动巡检 ({count} 个目标)",
+  "scripts.toast.patrolUnbound": "已关闭后台自动巡检（未勾选任何目标）",
   "scripts.toast.saveBindingFailed": "保存绑定失败",
   "scripts.toast.rolledBack": "已回滚至 v{version}",
   "scripts.toast.rollbackFailed": "回滚失败",

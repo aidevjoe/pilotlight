@@ -75,8 +75,9 @@ export const settingsZhCN = {
   "settings.general.scriptOverlayDesc":
     "脚本运行期间在投屏画面上实时叠加点击波纹、滑动轨迹与按键提示，与人工操作视觉区分",
   "settings.general.patrolCardTitle": "后台调度",
-  "settings.general.patrolTitle": "冷却自动复跑",
-  "settings.general.patrolDesc": "按冷却模式脚本返回的下次执行时间自动触发复跑，无需人工值守",
+  "settings.general.patrolTitle": "冷却自动巡检",
+  "settings.general.patrolDesc":
+    "开启后，已勾选巡检目标的冷却模式脚本将按返回冷却时间自动复跑，无需人工值守",
 
   // 设备投屏
   "settings.casting.androidCard": "Android 投屏与物理屏控制 (Scrcpy)",

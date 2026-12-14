@@ -1629,9 +1629,10 @@ describe("@pilot/web console app", () => {
     expect(dryRunBtnAfter?.disabled).toBe(true);
   });
 
-  it("0 设备环境下 Headless 脚本支持自动巡检展示、立即巡检、批量执行与查看日志提示", async () => {
+  it("0 设备环境下 Headless 脚本默认不自动巡检，支持显式勾选开启、立即巡检、批量执行与查看日志提示", async () => {
     const patrolBodies: unknown[] = [];
     const runBodies: unknown[] = [];
+    let boundTargets: string[] = [];
     const customFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
       const method = init?.method ?? "GET";
@@ -1676,12 +1677,21 @@ describe("@pilot/web console app", () => {
                 },
                 platforms: ["headless"],
                 triggerMode: "cooldown",
+                targetDevices: boundTargets,
                 enabled: true,
                 createdAt: 1,
                 updatedAt: 1,
               },
             ],
           }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/scripts/headless.monitor/devices" && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { deviceIds?: string[] };
+        boundTargets = Array.isArray(body.deviceIds) ? body.deviceIds : [];
+        return new Response(
+          JSON.stringify({ scriptId: "headless.monitor", targetDevices: boundTargets }),
           { status: 200 },
         );
       }
@@ -1739,9 +1749,28 @@ describe("@pilot/web console app", () => {
       await new Promise((r) => setTimeout(r, 30));
     });
 
-    // 纯 Headless 冷却脚本应展示「自动巡检：Headless」而非「未启用自动巡检」
+    // 新装未绑定的纯 Headless 冷却脚本默认展示「未启用自动巡检」，点击详情抽屉勾选 Headless 后才变为「自动巡检：Headless」
+    expect(container.textContent).toContain("未启用自动巡检");
+    expect(container.textContent).not.toContain("自动巡检：Headless");
+
+    const openDetailBadge = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button.pl-badge-btn"),
+    ).find((b) => b.textContent?.includes("未启用自动巡检"));
+    expect(openDetailBadge).toBeDefined();
+    await act(async () => {
+      openDetailBadge?.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    const headlessChip = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent?.trim() === "Headless",
+    );
+    expect(headlessChip).toBeDefined();
+    await act(async () => {
+      headlessChip?.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(boundTargets).toEqual(["headless:default"]);
     expect(container.textContent).toContain("自动巡检：Headless");
-    expect(container.textContent).not.toContain("未启用自动巡检");
 
     // 点击顶部「立即巡检」应发起 targetKind: "headless" 请求，且 Toast 按钮为「查看日志」而非「查看画面」
     const patrolBtn = Array.from(container.querySelectorAll("button")).find((b) =>

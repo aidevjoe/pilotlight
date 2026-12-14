@@ -101,15 +101,10 @@ export class HeadlessTargetRuntime implements TargetRuntime {
     const explicitlyBound =
       input.boundDevices.includes(input.targetId) ||
       input.boundDevices.some((id) => isHeadlessTargetId(id));
-    const isHeadlessOnlyUnbound =
-      input.boundDevices.length === 0 &&
-      Array.isArray(input.platforms) &&
-      input.platforms.length === 1 &&
-      input.platforms[0] === "headless";
-    if (explicitlyBound || isHeadlessOnlyUnbound) {
-      return (input.existing?.nextRunAt ?? 0) <= input.nowMs;
+    if (!explicitlyBound) {
+      return false;
     }
-    return Boolean(input.existing && (input.existing.nextRunAt ?? 0) <= input.nowMs);
+    return (input.existing?.nextRunAt ?? 0) <= input.nowMs;
   }
 
   notifyTargetStateChanged(_targetId: string): void {

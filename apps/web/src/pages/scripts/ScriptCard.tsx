@@ -153,15 +153,6 @@ export function ScriptCard({
                   : t("scripts.card.deviceCount", { count: boundCount })}
               </Badge>
             </button>
-          ) : hasCooldownMode && isHeadlessOnly(sc.platforms) ? (
-            <button
-              type="button"
-              className="pl-badge-btn"
-              onClick={() => onOpenDetail(sc.scriptId)}
-              title={t("scripts.card.autoPatrolHeadlessTitle")}
-            >
-              <Badge tone="info">{t("scripts.card.autoPatrolHeadless")}</Badge>
-            </button>
           ) : hasCooldownMode ? (
             <button
               type="button"

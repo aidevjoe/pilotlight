@@ -18,7 +18,6 @@ import { formatPlatform } from "../../lib/labels.js";
 import {
   buildPermissionOptions,
   formatInstalledAt,
-  isHeadlessOnly,
   safeExternalUrl,
   summarizePlatforms,
   supportsDevicePlatform,
@@ -255,60 +254,49 @@ export function ScriptDetailDrawer({
                 <strong>{t("scripts.detail.patrolDevices")}</strong>
               </span>
             </div>
-            {isHeadlessOnly(detailScript.platforms) ? (
-              <>
-                <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
-                  <Badge tone="info">{t("schedules.headlessTargetText")}</Badge>
-                </div>
-                <div className="muted" style={{ fontSize: 12 }}>
-                  {t("scripts.detail.patrolHeadlessHint")}
-                </div>
-              </>
-            ) : (
-              (() => {
-                const canBindHeadless = supportsHeadless(detailScript.platforms);
-                const compatibleDetailDevices = devices.filter((d) =>
-                  supportsDevicePlatform(detailScript.platforms, d),
-                );
-                const current = detailScript.targetDevices ?? [];
-                return (
-                  <>
-                    <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
-                      {!canBindHeadless && compatibleDetailDevices.length === 0 ? (
-                        <span className="muted" style={{ fontSize: 12 }}>
-                          {t("scripts.detail.patrolNoCompatibleDevices")}
-                        </span>
-                      ) : (
-                        <>
-                          {canBindHeadless && (
-                            <FilterChip
-                              active={current.includes(DEFAULT_HEADLESS_POOL_ID)}
-                              onClick={() =>
-                                onTogglePatrolTarget(detailScript, DEFAULT_HEADLESS_POOL_ID)
-                              }
-                            >
-                              {t("schedules.headlessBadge")}
-                            </FilterChip>
-                          )}
-                          {compatibleDetailDevices.map((d) => (
-                            <FilterChip
-                              key={d.deviceId}
-                              active={current.includes(d.deviceId)}
-                              onClick={() => onTogglePatrolTarget(detailScript, d.deviceId)}
-                            >
-                              {d.name} · {formatPlatform(d.platform)}
-                            </FilterChip>
-                          ))}
-                        </>
-                      )}
-                    </div>
-                    <div className="muted" style={{ fontSize: 12 }}>
-                      {t("scripts.detail.patrolHint")}
-                    </div>
-                  </>
-                );
-              })()
-            )}
+            {(() => {
+              const canBindHeadless = supportsHeadless(detailScript.platforms);
+              const compatibleDetailDevices = devices.filter((d) =>
+                supportsDevicePlatform(detailScript.platforms, d),
+              );
+              const current = detailScript.targetDevices ?? [];
+              return (
+                <>
+                  <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
+                    {!canBindHeadless && compatibleDetailDevices.length === 0 ? (
+                      <span className="muted" style={{ fontSize: 12 }}>
+                        {t("scripts.detail.patrolNoCompatibleDevices")}
+                      </span>
+                    ) : (
+                      <>
+                        {canBindHeadless && (
+                          <FilterChip
+                            active={current.includes(DEFAULT_HEADLESS_POOL_ID)}
+                            onClick={() =>
+                              onTogglePatrolTarget(detailScript, DEFAULT_HEADLESS_POOL_ID)
+                            }
+                          >
+                            {t("schedules.headlessBadge")}
+                          </FilterChip>
+                        )}
+                        {compatibleDetailDevices.map((d) => (
+                          <FilterChip
+                            key={d.deviceId}
+                            active={current.includes(d.deviceId)}
+                            onClick={() => onTogglePatrolTarget(detailScript, d.deviceId)}
+                          >
+                            {d.name} · {formatPlatform(d.platform)}
+                          </FilterChip>
+                        ))}
+                      </>
+                    )}
+                  </div>
+                  <div className="muted" style={{ fontSize: 12 }}>
+                    {t("scripts.detail.patrolHint")}
+                  </div>
+                </>
+              );
+            })()}
           </section>
 
           {/* 版本历史卡片 */}

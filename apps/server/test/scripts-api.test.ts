@@ -1026,6 +1026,70 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
     expect(
       inst.context.runManager.listDuePatrolTargets({ kind: "device", id: "android:u1" }),
     ).not.toContain("script:acme.auto-cooldown");
+
+    // 纯 Headless 冷却脚本同样遵守显式 Opt-in：新安装且未绑定 headless:default 时不自动巡检，
+    // 即使存在历史 patrol_states 也不抢跑；显式绑定后才到期，取消绑定立刻停止。
+    const headlessZip = createZipBuffer([
+      {
+        name: "manifest.json",
+        content: JSON.stringify({
+          id: "acme.headless-cooldown",
+          name: "无头冷却巡检",
+          version: "1.0.0",
+          entry: "index.ts",
+          triggerMode: "cooldown",
+          platforms: ["headless"],
+          permissions: ["http.outbound"],
+        }),
+      },
+      {
+        name: "index.ts",
+        content: `import { defineScript } from "@pilot/script-sdk"; export default defineScript(async () => ({ status: "waiting", nextRunAfterSec: 120, reason: "ok" }));`,
+      },
+    ]);
+    await fetch(`${baseUrl}/api/scripts/install-zip`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ zipBase64: headlessZip.toString("base64") }),
+    });
+    expect(
+      inst.context.runManager.listDuePatrolTargets({ kind: "headless", id: "headless:default" }),
+    ).not.toContain("script:acme.headless-cooldown");
+
+    inst.context.patrolRepo.saveEntry({
+      targetKind: "headless",
+      targetId: "headless:default",
+      activityId: "script:acme.headless-cooldown",
+      state: "waiting",
+      reason: "历史手动试跑残留",
+      nextRunAt: Date.now() - 60_000,
+      lastRunAt: Date.now() - 120_000,
+      failStreak: 0,
+      dayKey: "2026-12-05",
+    });
+    expect(
+      inst.context.runManager.listDuePatrolTargets({ kind: "headless", id: "headless:default" }),
+    ).not.toContain("script:acme.headless-cooldown");
+
+    const bindHeadlessRes = await fetch(`${baseUrl}/api/scripts/acme.headless-cooldown/devices`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deviceIds: ["headless:default"] }),
+    });
+    expect(bindHeadlessRes.status).toBe(200);
+    expect(
+      inst.context.runManager.listDuePatrolTargets({ kind: "headless", id: "headless:default" }),
+    ).toContain("script:acme.headless-cooldown");
+
+    const unbindHeadlessRes = await fetch(`${baseUrl}/api/scripts/acme.headless-cooldown/devices`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deviceIds: [] }),
+    });
+    expect(unbindHeadlessRes.status).toBe(200);
+    expect(
+      inst.context.runManager.listDuePatrolTargets({ kind: "headless", id: "headless:default" }),
+    ).not.toContain("script:acme.headless-cooldown");
   });
 
   it("dry-run 不落 KV、不写巡检调度", async () => {
