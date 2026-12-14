@@ -150,6 +150,8 @@ export function CookieSyncDrawer({
   const [selectedCaptureKeys, setSelectedCaptureKeys] = useState<
     Record<string, { sourceType: CookieSyncSourceType; keys: string[] }>
   >({});
+  const [ruleSearchBySource, setRuleSearchBySource] = useState<Record<string, string>>({});
+  const [expandedRuleKeys, setExpandedRuleKeys] = useState<Record<string, boolean>>({});
   const [nowTs, setNowTs] = useState(() => Date.now());
 
   // Create / Edit modal state
@@ -1206,58 +1208,175 @@ export function CookieSyncDrawer({
                     </div>
                   )}
 
-                  {/* Rule chips summary with live target env status */}
-                  {src.rules.length > 0 && (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                      {src.rules.map((r) => {
-                        const domainsDisplay = r.domains.join(", ");
-                        const envItem = envLookup.get(`${r.envName}\0${r.envRemark}`);
-                        return (
-                          <div
-                            key={r.id}
-                            className="pl-between"
-                            style={{
-                              fontSize: 12,
-                              padding: "5px 8px",
-                              borderRadius: 6,
-                              background: "var(--bg-canvas)",
-                              border: "1px solid var(--border-subtle)",
-                              opacity: r.enabled ? 1 : 0.55,
-                              gap: 8,
-                            }}
-                          >
-                            <span className="mono" style={{ minWidth: 0, wordBreak: "break-all" }}>
-                              {domainsDisplay} ({r.sourceType})
-                              {r.keys.length > 0 ? ` [${r.keys.join(", ")}]` : ""}
-                            </span>
-                            <div className="pl-row" style={{ gap: 6, flexShrink: 0 }}>
-                              <span className="mono" style={{ fontWeight: 600 }}>
-                                → {r.envName}
-                                {r.envRemark ? ` (${r.envRemark})` : ""}
-                              </span>
-                              {envItem && (
-                                <Badge
-                                  tone={
-                                    envItem.status === "expired"
-                                      ? "danger"
-                                      : envItem.status === "invalid"
-                                        ? "warn"
-                                        : "success"
-                                  }
-                                >
-                                  {envItem.status === "expired"
-                                    ? t("env.status.expired")
-                                    : envItem.status === "invalid"
-                                      ? t("env.status.invalid")
-                                      : t("env.status.active")}
-                                </Badge>
-                              )}
+                  {/* Rule summary cards with live target env status */}
+                  {src.rules.length > 0 &&
+                    (() => {
+                      const ruleQuery = (ruleSearchBySource[src.sourceId] ?? "")
+                        .trim()
+                        .toLowerCase();
+                      const statusRank = (envItem: EnvVarItem | undefined): number => {
+                        if (!envItem) return 0;
+                        if (envItem.status === "expired") return 2;
+                        if (envItem.status === "invalid") return 1;
+                        return 0;
+                      };
+                      const enriched = src.rules.map((r) => ({
+                        rule: r,
+                        envItem: envLookup.get(`${r.envName}\0${r.envRemark}`),
+                      }));
+                      const filtered = ruleQuery
+                        ? enriched.filter(({ rule }) => {
+                            return (
+                              rule.envName.toLowerCase().includes(ruleQuery) ||
+                              rule.envRemark.toLowerCase().includes(ruleQuery) ||
+                              rule.sourceType.toLowerCase().includes(ruleQuery) ||
+                              rule.domains.some((d) => d.toLowerCase().includes(ruleQuery)) ||
+                              rule.keys.some((k) => k.toLowerCase().includes(ruleQuery))
+                            );
+                          })
+                        : enriched;
+                      const sorted = [...filtered].sort(
+                        (a, b) => statusRank(b.envItem) - statusRank(a.envItem),
+                      );
+                      const MAX_INLINE_KEYS = 4;
+
+                      return (
+                        <div className="pl-cs-rules-section">
+                          {src.rules.length > 5 && (
+                            <input
+                              type="search"
+                              className="pl-input pl-cs-rule-search"
+                              placeholder={t("env.cookieSync.ruleSearchPlaceholder")}
+                              value={ruleSearchBySource[src.sourceId] ?? ""}
+                              onChange={(e) =>
+                                setRuleSearchBySource((prev) => ({
+                                  ...prev,
+                                  [src.sourceId]: e.target.value,
+                                }))
+                              }
+                            />
+                          )}
+
+                          {sorted.length === 0 ? (
+                            <div className="pl-cs-rule-empty muted">
+                              {t("env.cookieSync.ruleSearchEmpty")}
                             </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                          ) : (
+                            <div className="pl-cs-rule-list">
+                              {sorted.map(({ rule: r, envItem }) => {
+                                const domainsDisplay = r.domains.join(", ");
+                                const expandKey = `${src.sourceId}:${r.id}`;
+                                const isExpanded = Boolean(expandedRuleKeys[expandKey]);
+                                const hiddenCount =
+                                  !isExpanded && r.keys.length > MAX_INLINE_KEYS
+                                    ? r.keys.length - MAX_INLINE_KEYS
+                                    : 0;
+                                const visibleKeys =
+                                  hiddenCount > 0 ? r.keys.slice(0, MAX_INLINE_KEYS) : r.keys;
+                                const alertTone =
+                                  envItem && envItem.status !== "active"
+                                    ? envItem.status
+                                    : undefined;
+
+                                return (
+                                  <div
+                                    key={r.id}
+                                    className="pl-cs-rule-card"
+                                    data-alert={alertTone}
+                                    data-disabled={!r.enabled || undefined}
+                                  >
+                                    <div className="pl-cs-rule-head">
+                                      <div className="pl-cs-rule-target">
+                                        <span className="pl-cs-rule-env mono">{r.envName}</span>
+                                        {r.envRemark && (
+                                          <span className="pl-cs-rule-remark">{r.envRemark}</span>
+                                        )}
+                                      </div>
+                                      <div className="pl-cs-rule-status">
+                                        {envItem && (
+                                          <Badge
+                                            tone={
+                                              envItem.status === "expired"
+                                                ? "danger"
+                                                : envItem.status === "invalid"
+                                                  ? "warn"
+                                                  : "success"
+                                            }
+                                            dot={envItem.status !== "active"}
+                                          >
+                                            {envItem.status === "expired"
+                                              ? t("env.status.expired")
+                                              : envItem.status === "invalid"
+                                                ? t("env.status.invalid")
+                                                : t("env.status.active")}
+                                          </Badge>
+                                        )}
+                                        <button
+                                          type="button"
+                                          className="pl-env-icon-btn pl-cs-rule-edit-btn"
+                                          title={t("common.edit")}
+                                          aria-label={t("common.edit")}
+                                          onClick={() => openEditModal(src)}
+                                        >
+                                          <Pencil size={12} />
+                                        </button>
+                                      </div>
+                                    </div>
+
+                                    <div className="pl-cs-rule-meta">
+                                      <span className="pl-cs-type-pill">{r.sourceType}</span>
+                                      <span className="pl-cs-rule-domain mono">
+                                        {domainsDisplay}
+                                      </span>
+                                      {visibleKeys.length > 0 && (
+                                        <div className="pl-cs-key-list">
+                                          {visibleKeys.map((k) => (
+                                            <span key={k} className="pl-cs-key-pill mono">
+                                              {k}
+                                            </span>
+                                          ))}
+                                          {hiddenCount > 0 && (
+                                            <button
+                                              type="button"
+                                              className="pl-cs-key-more"
+                                              title={t("env.cookieSync.ruleKeysExpand", {
+                                                count: hiddenCount,
+                                              })}
+                                              onClick={() =>
+                                                setExpandedRuleKeys((prev) => ({
+                                                  ...prev,
+                                                  [expandKey]: true,
+                                                }))
+                                              }
+                                            >
+                                              +{hiddenCount}
+                                            </button>
+                                          )}
+                                          {isExpanded && r.keys.length > MAX_INLINE_KEYS && (
+                                            <button
+                                              type="button"
+                                              className="pl-cs-key-more"
+                                              onClick={() =>
+                                                setExpandedRuleKeys((prev) => ({
+                                                  ...prev,
+                                                  [expandKey]: false,
+                                                }))
+                                              }
+                                            >
+                                              {t("env.cookieSync.ruleKeysCollapse")}
+                                            </button>
+                                          )}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                   {/* Last sync footer + diagnostic hint */}
                   <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
