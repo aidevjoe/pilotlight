@@ -9136,6 +9136,15 @@ button {
   color: var(--status-info);
 }
 
+.pl-scan-hint[data-tone="neutral"] {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+}
+
+.pl-scan-item[data-offline="true"] {
+  opacity: 0.76;
+}
+
 /* ---------- OCR API Test Result Card ---------- */
 .pl-ocr-result-card {
   padding: 12px 14px;

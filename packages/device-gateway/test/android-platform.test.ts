@@ -11,7 +11,9 @@ import {
   DNS_TYPE_PTR,
   DNS_TYPE_SRV,
   DNS_TYPE_TXT,
+  enumerateUnicastMdnsPeers,
   extractAndroidSerialFromMdnsInstance,
+  isPrivateLanIpv4,
   type ParsedDnsRecord,
   parsePowerState,
 } from "../src/index.js";
@@ -563,5 +565,46 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
     const online = await adapter.listOnlineDevices();
     expect(online).toHaveLength(1);
     expect(mdnsCalls).toBe(1);
+  });
+
+  it("enumerates unicast mDNS peers only for non-virtual private /24 LAN interfaces", () => {
+    expect(isPrivateLanIpv4("192.168.1.10")).toBe(true);
+    expect(isPrivateLanIpv4("10.0.0.5")).toBe(true);
+    expect(isPrivateLanIpv4("172.16.0.5")).toBe(true);
+    expect(isPrivateLanIpv4("100.64.0.1")).toBe(false);
+    expect(isPrivateLanIpv4("8.8.8.8")).toBe(false);
+
+    const lanPeers = enumerateUnicastMdnsPeers({
+      name: "eth0",
+      address: "192.168.1.10",
+      netmask: "255.255.255.0",
+    });
+    expect(lanPeers).toHaveLength(253);
+    expect(lanPeers).toContain("192.168.1.1");
+    expect(lanPeers).toContain("192.168.1.254");
+    expect(lanPeers).not.toContain("192.168.1.10");
+
+    // Virtual NICs and oversized /16 or CGNAT interfaces must be skipped
+    expect(
+      enumerateUnicastMdnsPeers({
+        name: "docker0",
+        address: "172.17.0.1",
+        netmask: "255.255.0.0",
+      }),
+    ).toEqual([]);
+    expect(
+      enumerateUnicastMdnsPeers({
+        name: "tailscale0",
+        address: "100.64.10.20",
+        netmask: "255.255.255.255",
+      }),
+    ).toEqual([]);
+    expect(
+      enumerateUnicastMdnsPeers({
+        name: "eth0",
+        address: "10.0.0.5",
+        netmask: "255.255.0.0",
+      }),
+    ).toEqual([]);
   });
 });

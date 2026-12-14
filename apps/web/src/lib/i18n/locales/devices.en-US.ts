@@ -638,15 +638,19 @@ export const devicesEnUS: Record<keyof typeof devicesZhCN, string> = {
   "devices.scan.iosTokenRequiredBadge": "Token Required",
   "devices.scan.iosUnauthorizedHint":
     "This iOS device requires authentication. Click Add and enter the address as http://<token>@host:port.",
-  "devices.scan.discoveredBadge": "LAN Discovered",
+  "devices.scan.discoveredBadge": "Wireless · Pair",
+  "devices.scan.discoveredTcpBadge": "Direct TCP",
   "devices.scan.pairingReadyBadge": "Ready to Pair",
   "devices.scan.pairPortLabel": "Pair {addr}",
   "devices.scan.discoveredHint":
-    "Discovered via LAN mDNS (not yet connected to ADB). Test directly if already paired; for first-time setup, open Wireless debugging → Pair device with pairing code on the phone.",
+    "First-time wireless setup: click Pair / Add with your phone's pairing code; if already paired, test directly.",
   "devices.scan.discoveredPairReadyHint":
-    "Discovered via LAN mDNS with an active pairing port. Click Pair / Add and enter the 6-digit pairing code shown on the phone.",
+    "Pairing port detected. Click Pair / Add and enter the 6-digit code to pair and connect automatically.",
   "devices.scan.discoveredTcpHint":
-    "Discovered via LAN mDNS. Click Add, test the connection, and approve the debugging prompt on the phone.",
+    "Fixed TCP port (no pairing code needed). Click Add, test connection, and tap Allow on the phone.",
+  "devices.scan.phantomEmulatorHint":
+    "Often caused by a Linux host service occupying ports 5555–5585 under host networking; set ADB_LOCAL_TRANSPORT_MAX_PORT=5554 to hide.",
+  "devices.scan.manualAdd": "Add Manually",
   "devices.scan.pairAndAdd": "Pair / Add",
   "devices.scan.updateConfig": "Update",
   "devices.scan.addDevice": "Add",

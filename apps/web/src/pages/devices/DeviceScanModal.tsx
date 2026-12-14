@@ -1,4 +1,4 @@
-import { AlertTriangle, Radar, RefreshCw, Smartphone, Wifi } from "lucide-react";
+import { AlertTriangle, Info, Plus, Radar, RefreshCw, Smartphone, Wifi } from "lucide-react";
 import { Badge, Button, EmptyState, Modal, Skeleton } from "../../components/ui/index.js";
 import type { ScannedDeviceItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
@@ -10,7 +10,35 @@ interface DeviceScanModalProps {
   scanning: boolean;
   onRescan: () => void;
   onSelectScanned: (item: ScannedDeviceItem) => void;
+  onAddManual?: () => void;
   onClose: () => void;
+}
+
+function scanSortRank(item: ScannedDeviceItem): number {
+  if (item.state === "online") return 0;
+  if (item.state === "unauthorized") return 1;
+  if (item.state === "discovered") {
+    if (item.info.includes("mdns:tcp")) return 2;
+    if (item.pairAddr) return 3;
+    return 4;
+  }
+  return 5;
+}
+
+function isPhantomOfflineEmulator(item: ScannedDeviceItem): boolean {
+  return (
+    item.platform === "android" &&
+    item.state === "offline" &&
+    /^emulator-\d+$/i.test(item.transportAddr) &&
+    !item.info.includes("model:")
+  );
+}
+
+function extractDisplaySerial(hardwareSerial?: string | null): string | null {
+  if (!hardwareSerial) return null;
+  const trimmed = hardwareSerial.trim();
+  if (!trimmed) return null;
+  return trimmed.replace(/^(?:android|ios):/i, "");
 }
 
 export function DeviceScanModal({
@@ -19,18 +47,27 @@ export function DeviceScanModal({
   scanning,
   onRescan,
   onSelectScanned,
+  onAddManual,
   onClose,
 }: DeviceScanModalProps) {
   const { t } = useI18n();
 
-  const newDevices = scanned.filter((s) => !s.resolvedDeviceId);
-  const configuredDevices = scanned.filter((s) => Boolean(s.resolvedDeviceId));
+  const sorted = [...scanned].sort((a, b) => {
+    const rankDiff = scanSortRank(a) - scanSortRank(b);
+    if (rankDiff !== 0) return rankDiff;
+    return a.transportAddr.localeCompare(b.transportAddr);
+  });
+
+  const newDevices = sorted.filter((s) => !s.resolvedDeviceId);
+  const configuredDevices = sorted.filter((s) => Boolean(s.resolvedDeviceId));
   const showGroupHeaders = newDevices.length > 0 && configuredDevices.length > 0;
 
   const renderDeviceRow = (s: ScannedDeviceItem) => {
     const isConfigured = Boolean(s.resolvedDeviceId);
     const isDiscovered = s.state === "discovered";
     const isMdnsTcp = s.info.includes("mdns:tcp");
+    const isPhantomEmulator = isPhantomOfflineEmulator(s);
+    const displaySerial = extractDisplaySerial(s.hardwareSerial);
     const statusTone =
       s.state === "online"
         ? "success"
@@ -49,7 +86,9 @@ export function DeviceScanModal({
           : isDiscovered
             ? s.pairAddr
               ? t("devices.scan.pairingReadyBadge")
-              : t("devices.scan.discoveredBadge")
+              : isMdnsTcp
+                ? t("devices.scan.discoveredTcpBadge")
+                : t("devices.scan.discoveredBadge")
             : t("devices.diag.offline");
     const actionLabel = isConfigured
       ? t("devices.scan.updateConfig")
@@ -57,11 +96,20 @@ export function DeviceScanModal({
         ? t("devices.scan.pairAndAdd")
         : t("devices.scan.addDevice");
 
+    const metaParts = [s.transportAddr];
+    if (displaySerial && displaySerial !== s.transportAddr) {
+      metaParts.push(`SN ${displaySerial}`);
+    }
+    if (s.pairAddr && s.pairAddr !== s.transportAddr) {
+      metaParts.push(t("devices.scan.pairPortLabel", { addr: s.pairAddr }));
+    }
+
     return (
       <div
         key={`${s.platform}-${s.transportAddr}`}
         className="pl-scan-item"
         data-configured={isConfigured ? "true" : undefined}
+        data-offline={s.state === "offline" || s.state === "unknown" ? "true" : undefined}
       >
         <div className="pl-scan-item-main">
           <div className="pl-scan-item-head">
@@ -79,17 +127,12 @@ export function DeviceScanModal({
                 </Badge>
                 {isConfigured && <Badge tone="neutral">{t("devices.scan.configuredBadge")}</Badge>}
               </div>
-              <div className="pl-scan-item-addr mono">
-                {s.transportAddr}
-                {s.pairAddr && s.pairAddr !== s.transportAddr
-                  ? ` · ${t("devices.scan.pairPortLabel", { addr: s.pairAddr })}`
-                  : ""}
-              </div>
+              <div className="pl-scan-item-addr mono">{metaParts.join(" · ")}</div>
             </div>
           </div>
           <Button
             size="sm"
-            variant={isConfigured ? "default" : "primary"}
+            variant={isConfigured || s.state === "offline" ? "default" : "primary"}
             onClick={() => onSelectScanned(s)}
             style={{ flexShrink: 0 }}
           >
@@ -120,6 +163,13 @@ export function DeviceScanModal({
             </span>
           </div>
         )}
+
+        {isPhantomEmulator && (
+          <div className="pl-scan-hint" data-tone="neutral">
+            <Info size={13} style={{ flexShrink: 0, marginTop: 1 }} aria-hidden="true" />
+            <span>{t("devices.scan.phantomEmulatorHint")}</span>
+          </div>
+        )}
       </div>
     );
   };
@@ -131,6 +181,12 @@ export function DeviceScanModal({
       onClose={onClose}
       footer={
         <>
+          {onAddManual && (
+            <Button onClick={onAddManual} style={{ marginRight: "auto" }}>
+              <Plus size={13} />
+              {t("devices.scan.manualAdd")}
+            </Button>
+          )}
           <Button
             variant={scanned.length === 0 && !scanning ? "primary" : "default"}
             onClick={onRescan}

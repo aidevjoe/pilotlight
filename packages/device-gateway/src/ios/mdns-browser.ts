@@ -564,22 +564,107 @@ export function collectSwiptServices(
   });
 }
 
-function listActiveIpv4Interfaces(): string[] {
+export interface ActiveIpv4Interface {
+  name: string;
+  address: string;
+  netmask: string;
+}
+
+const VIRTUAL_INTERFACE_RE =
+  /^(?:docker\d*|br-[0-9a-f]+|virbr\d*|veth[0-9a-z]*|tailscale\d*|utun\d*|tun\d*|tap\d*|wg\d*|zt[0-9a-z]*|podman\d*|cni\d*|flannel\.?\d*|kube-?ipvs\d*|lo\d*)$/i;
+
+function parseIpv4ToUint32(ip: string): number | undefined {
+  const parts = ip.split(".");
+  if (parts.length !== 4) {
+    return undefined;
+  }
+  let value = 0;
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) {
+      return undefined;
+    }
+    const octet = Number.parseInt(part, 10);
+    if (octet < 0 || octet > 255) {
+      return undefined;
+    }
+    value = (value * 256 + octet) >>> 0;
+  }
+  return value;
+}
+
+function uint32ToIpv4(value: number): string {
+  return `${(value >>> 24) & 0xff}.${(value >>> 16) & 0xff}.${(value >>> 8) & 0xff}.${value & 0xff}`;
+}
+
+export function isPrivateLanIpv4(ip: string): boolean {
+  const parts = ip.split(".").map((n) => Number.parseInt(n, 10));
+  if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) {
+    return false;
+  }
+  const [a = 0, b = 0] = parts;
+  if (a === 10) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  return false;
+}
+
+/**
+ * 枚举非虚拟 RFC 1918 小网段（如 `/24`，主机数 <= maxHosts）中的同网段邻居 IP，
+ * 供 RFC 6762 §6.7 单播 mDNS 兜底探测（兼容 Wi-Fi 省电或路由器丢弃 224.0.0.251 组播的设备）。
+ */
+export function enumerateUnicastMdnsPeers(iface: ActiveIpv4Interface, maxHosts = 254): string[] {
+  if (!iface.name || VIRTUAL_INTERFACE_RE.test(iface.name.trim())) {
+    return [];
+  }
+  if (!isPrivateLanIpv4(iface.address)) {
+    return [];
+  }
+  const ipInt = parseIpv4ToUint32(iface.address);
+  const maskInt = parseIpv4ToUint32(iface.netmask);
+  if (ipInt === undefined || maskInt === undefined || maskInt === 0) {
+    return [];
+  }
+  const invMask = ~maskInt >>> 0;
+  // 校验子网掩码连续有效（invMask + 1 必须为 2 的幂）
+  if (((invMask + 1) & invMask) !== 0) {
+    return [];
+  }
+  const hostCount = invMask - 1;
+  if (hostCount < 1 || hostCount > maxHosts) {
+    return [];
+  }
+  const networkInt = (ipInt & maskInt) >>> 0;
+  const broadcastInt = (networkInt | invMask) >>> 0;
+  const peers: string[] = [];
+  for (let addr = networkInt + 1; addr < broadcastInt; addr += 1) {
+    if (addr === ipInt) {
+      continue;
+    }
+    peers.push(uint32ToIpv4(addr));
+  }
+  return peers;
+}
+
+function listActiveIpv4Interfaces(): ActiveIpv4Interface[] {
   const interfaces = os.networkInterfaces();
-  const addrs: string[] = [];
-  for (const entries of Object.values(interfaces)) {
+  const seen = new Set<string>();
+  const result: ActiveIpv4Interface[] = [];
+  for (const [name, entries] of Object.entries(interfaces)) {
     if (!entries) {
       continue;
     }
     for (const info of entries) {
-      if (info.family === "IPv4" && !info.internal && info.address) {
-        if (!addrs.includes(info.address)) {
-          addrs.push(info.address);
-        }
+      if (info.family === "IPv4" && !info.internal && info.address && !seen.has(info.address)) {
+        seen.add(info.address);
+        result.push({
+          name,
+          address: info.address,
+          netmask: info.netmask || "255.255.255.0",
+        });
       }
     }
   }
-  return addrs;
+  return result;
 }
 
 function tryBindSocket(socket: Socket, port: number, address?: string): Promise<boolean> {
@@ -684,14 +769,20 @@ export interface MdnsQueryOptions {
   serviceTypes: readonly string[];
   timeoutMs?: number;
   signal?: AbortSignal;
+  /**
+   * 是否对非虚拟 RFC 1918 小网段（如 `/24`）补发轻量 UDP 5353 单播 mDNS 查询（RFC 6762 §6.7），
+   * 解决部分 Android 手机省电模式或路由器过滤 `224.0.0.251` 组播导致漏扫的问题。默认开启。
+   */
+  unicastLanFallback?: boolean;
 }
 
 /**
- * 通过纯 UDP 组播（`224.0.0.251:5353`）并行查询一组 DNS-SD 服务类型的 mDNS 记录，
+ * 通过纯 UDP 组播（`224.0.0.251:5353`）+ 受限私有 `/24` 单播兜底并行查询一组 DNS-SD 服务类型的 mDNS 记录，
  * 不依赖 avahi-daemon 或原生模块。
  */
 export async function queryMdnsRecords(options: MdnsQueryOptions): Promise<ParsedDnsRecord[]> {
   const timeoutMs = Math.max(100, options.timeoutMs ?? DEFAULT_MDNS_BROWSE_TIMEOUT_MS);
+  const unicastLanFallback = options.unicastLanFallback ?? true;
   const uniqueServices = Array.from(
     new Set(options.serviceTypes.map((svc) => svc.trim()).filter(Boolean)),
   );
@@ -706,8 +797,9 @@ export async function queryMdnsRecords(options: MdnsQueryOptions): Promise<Parse
     return serviceSuffixes.some((sfx) => normalized.endsWith(sfx));
   };
 
-  const interfaces = listActiveIpv4Interfaces().slice(0, 16);
-  const ephemeralSockets: Socket[] = [];
+  const ifaceInfos = listActiveIpv4Interfaces().slice(0, 16);
+  const interfaceAddrs = ifaceInfos.map((item) => item.address);
+  const ephemeralBindings: Array<{ sock: Socket; iface?: ActiveIpv4Interface }> = [];
   const sockets: Socket[] = [];
   const records: ParsedDnsRecord[] = [];
   const queriedFollowUps = new Set<string>();
@@ -717,18 +809,18 @@ export async function queryMdnsRecords(options: MdnsQueryOptions): Promise<Parse
 
   // 为每个活跃 IPv4 网卡创建独立绑定的临时 UDP socket：
   // 既确保 QU 单播回包源 IP 与局域网网卡一致，也彻底避免多网卡切换 IP_MULTICAST_IF 的竞态。
-  for (const iface of interfaces) {
+  for (const iface of ifaceInfos) {
     const sock = dgram.createSocket({ type: "udp4", reuseAddr: true });
     sock.on("error", () => {});
-    const bound = await tryBindSocket(sock, 0, iface);
+    const bound = await tryBindSocket(sock, 0, iface.address);
     if (bound) {
       try {
         sock.setMulticastTTL(255);
-        sock.setMulticastInterface(iface);
+        sock.setMulticastInterface(iface.address);
       } catch {
         // ignore
       }
-      ephemeralSockets.push(sock);
+      ephemeralBindings.push({ sock, iface });
       sockets.push(sock);
     } else {
       try {
@@ -739,12 +831,12 @@ export async function queryMdnsRecords(options: MdnsQueryOptions): Promise<Parse
     }
   }
 
-  if (ephemeralSockets.length === 0) {
+  if (ephemeralBindings.length === 0) {
     const fallbackSocket = dgram.createSocket({ type: "udp4", reuseAddr: true });
     fallbackSocket.on("error", () => {});
     const bound = await tryBindSocket(fallbackSocket, 0);
     if (bound) {
-      ephemeralSockets.push(fallbackSocket);
+      ephemeralBindings.push({ sock: fallbackSocket });
       sockets.push(fallbackSocket);
     } else {
       try {
@@ -765,16 +857,16 @@ export async function queryMdnsRecords(options: MdnsQueryOptions): Promise<Parse
     } catch {
       // ignore
     }
-    if (interfaces.length === 0) {
+    if (interfaceAddrs.length === 0) {
       try {
         multicastSocket.addMembership(MDNS_MULTICAST_ADDR);
       } catch {
         // ignore
       }
     } else {
-      for (const iface of interfaces) {
+      for (const ifaceAddr of interfaceAddrs) {
         try {
-          multicastSocket.addMembership(MDNS_MULTICAST_ADDR, iface);
+          multicastSocket.addMembership(MDNS_MULTICAST_ADDR, ifaceAddr);
         } catch {
           // 某些虚拟网卡不支持组播成员加入，忽略即可
         }
@@ -806,97 +898,125 @@ export async function queryMdnsRecords(options: MdnsQueryOptions): Promise<Parse
   }
 
   const sendMulticastPacket = multicastBound
-    ? createInterfacePacketSender(multicastSocket, interfaces, () => closed)
+    ? createInterfacePacketSender(multicastSocket, interfaceAddrs, () => closed)
     : undefined;
 
-  const sendQuestions = (questions: readonly DnsQuestion[]) => {
+  // 每个问题单独成包（QDCOUNT=1），兼容只解析首个问题的极简/嵌入式 mDNS 协议栈。
+  const sendQuestions = (
+    questions: readonly DnsQuestion[],
+    directUnicastTarget?: { sock: Socket; ip: string },
+  ) => {
     if (closed || questions.length === 0) {
       return;
     }
-    if (ephemeralSockets.length > 0) {
-      const quPacket = encodeDnsQuery(questions.map((q) => ({ ...q, unicastResponse: true })));
-      for (const sock of ephemeralSockets) {
-        if (closed) break;
-        try {
-          sock.send(quPacket, 0, quPacket.byteLength, MDNS_PORT, MDNS_MULTICAST_ADDR);
-        } catch {
-          // ignore send failure on virtual/unreachable interface
+    for (const q of questions) {
+      if (closed) break;
+      if (ephemeralBindings.length > 0) {
+        const quPacket = encodeDnsQuery([{ ...q, unicastResponse: true }]);
+        for (const { sock } of ephemeralBindings) {
+          if (closed) break;
+          try {
+            sock.send(quPacket, 0, quPacket.byteLength, MDNS_PORT, MDNS_MULTICAST_ADDR);
+          } catch {
+            // ignore send failure on virtual/unreachable interface
+          }
+        }
+        if (directUnicastTarget) {
+          try {
+            directUnicastTarget.sock.send(
+              quPacket,
+              0,
+              quPacket.byteLength,
+              MDNS_PORT,
+              directUnicastTarget.ip,
+            );
+          } catch {
+            // ignore
+          }
         }
       }
-    }
-    if (sendMulticastPacket) {
-      const qmPacket = encodeDnsQuery(questions.map((q) => ({ ...q, unicastResponse: false })));
-      sendMulticastPacket(qmPacket);
+      if (sendMulticastPacket) {
+        const qmPacket = encodeDnsQuery([{ ...q, unicastResponse: false }]);
+        sendMulticastPacket(qmPacket);
+      }
     }
   };
 
-  const handleMessage = (msg: Buffer) => {
-    if (records.length >= MAX_MDNS_RECORDS) {
-      return;
-    }
-    const parsed = parseDnsPacket(msg);
-    if (parsed.length === 0) {
-      return;
-    }
-    // 过滤无关局域网 mDNS 广播，避免 AirPlay / 智能家居等噪音耗尽记录上限；保留全部 A/AAAA 供 SRV 目标解析
-    const relevant = parsed.filter((rec) => {
-      if (rec.type === DNS_TYPE_A || rec.type === DNS_TYPE_AAAA) {
-        return true;
+  const makeMessageHandler =
+    (receivingSocket: Socket) => (msg: Buffer, rinfo: dgram.RemoteInfo) => {
+      if (records.length >= MAX_MDNS_RECORDS) {
+        return;
       }
-      if (rec.type === DNS_TYPE_PTR) {
-        return normalizedServices.has(normalizeDnsName(rec.name));
+      const parsed = parseDnsPacket(msg);
+      if (parsed.length === 0) {
+        return;
       }
-      return matchesServiceInstance(rec.name);
-    });
-    if (relevant.length === 0) {
-      return;
-    }
-
-    const remainingCapacity = MAX_MDNS_RECORDS - records.length;
-    const accepted = relevant.slice(0, remainingCapacity);
-    records.push(...accepted);
-
-    for (const rec of accepted) {
-      if (rec.type === DNS_TYPE_SRV) {
-        resolvedSrv.add(normalizeDnsName(rec.name));
-      } else if (rec.type === DNS_TYPE_A) {
-        resolvedHostA.add(normalizeDnsName(rec.name));
-      }
-    }
-
-    // 针对只回了 PTR 或只回了 SRV 未附带 A 的设备，立即补发单次精确查询（受上限约束防洪泛）
-    const followUps: DnsQuestion[] = [];
-    for (const rec of accepted) {
-      if (queriedFollowUps.size >= MAX_MDNS_FOLLOWUP_QUERIES) {
-        break;
-      }
-      if (rec.type === DNS_TYPE_PTR && normalizedServices.has(normalizeDnsName(rec.name))) {
-        const instKey = normalizeDnsName(rec.target);
-        if (instKey && !resolvedSrv.has(instKey) && !queriedFollowUps.has(`srv:${instKey}`)) {
-          queriedFollowUps.add(`srv:${instKey}`);
-          followUps.push(
-            { name: rec.target, type: DNS_TYPE_SRV },
-            { name: rec.target, type: DNS_TYPE_TXT },
-          );
+      // 过滤无关局域网 mDNS 广播，避免 AirPlay / 智能家居等噪音耗尽记录上限；保留全部 A/AAAA 供 SRV 目标解析
+      const relevant = parsed.filter((rec) => {
+        if (rec.type === DNS_TYPE_A || rec.type === DNS_TYPE_AAAA) {
+          return true;
         }
-      } else if (rec.type === DNS_TYPE_SRV) {
-        const hostKey = normalizeDnsName(rec.target);
-        if (hostKey && !resolvedHostA.has(hostKey) && !queriedFollowUps.has(`a:${hostKey}`)) {
-          queriedFollowUps.add(`a:${hostKey}`);
-          followUps.push(
-            { name: rec.target, type: DNS_TYPE_A },
-            { name: rec.target, type: DNS_TYPE_AAAA },
-          );
+        if (rec.type === DNS_TYPE_PTR) {
+          return normalizedServices.has(normalizeDnsName(rec.name));
+        }
+        return matchesServiceInstance(rec.name);
+      });
+      if (relevant.length === 0) {
+        return;
+      }
+
+      const remainingCapacity = MAX_MDNS_RECORDS - records.length;
+      const accepted = relevant.slice(0, remainingCapacity);
+      records.push(...accepted);
+
+      for (const rec of accepted) {
+        if (rec.type === DNS_TYPE_SRV) {
+          resolvedSrv.add(normalizeDnsName(rec.name));
+        } else if (rec.type === DNS_TYPE_A) {
+          resolvedHostA.add(normalizeDnsName(rec.name));
         }
       }
-    }
-    if (followUps.length > 0) {
-      sendQuestions(followUps);
-    }
-  };
 
+      // 针对只回了 PTR 或只回了 SRV 未附带 A 的设备，立即补发单次精确查询（受上限约束防洪泛）
+      const followUps: DnsQuestion[] = [];
+      for (const rec of accepted) {
+        if (queriedFollowUps.size >= MAX_MDNS_FOLLOWUP_QUERIES) {
+          break;
+        }
+        if (rec.type === DNS_TYPE_PTR && normalizedServices.has(normalizeDnsName(rec.name))) {
+          const instKey = normalizeDnsName(rec.target);
+          if (instKey && !resolvedSrv.has(instKey) && !queriedFollowUps.has(`srv:${instKey}`)) {
+            queriedFollowUps.add(`srv:${instKey}`);
+            followUps.push(
+              { name: rec.target, type: DNS_TYPE_SRV },
+              { name: rec.target, type: DNS_TYPE_TXT },
+            );
+          }
+        } else if (rec.type === DNS_TYPE_SRV) {
+          const hostKey = normalizeDnsName(rec.target);
+          if (hostKey && !resolvedHostA.has(hostKey) && !queriedFollowUps.has(`a:${hostKey}`)) {
+            queriedFollowUps.add(`a:${hostKey}`);
+            followUps.push(
+              { name: rec.target, type: DNS_TYPE_A },
+              { name: rec.target, type: DNS_TYPE_AAAA },
+            );
+          }
+        }
+      }
+      if (followUps.length > 0) {
+        const directTarget =
+          rinfo.address && isSafeMdnsHost(rinfo.address) && receivingSocket !== multicastSocket
+            ? { sock: receivingSocket, ip: rinfo.address }
+            : undefined;
+        sendQuestions(followUps, directTarget);
+      }
+    };
+
+  const listeners = new Map<Socket, (msg: Buffer, rinfo: dgram.RemoteInfo) => void>();
   for (const sock of sockets) {
-    sock.on("message", handleMessage);
+    const listener = makeMessageHandler(sock);
+    listeners.set(sock, listener);
+    sock.on("message", listener);
   }
 
   return await new Promise<ParsedDnsRecord[]>((resolve) => {
@@ -905,6 +1025,18 @@ export async function queryMdnsRecords(options: MdnsQueryOptions): Promise<Parse
       name,
       type: DNS_TYPE_PTR,
     }));
+    const activeTimers = new Set<ReturnType<typeof setTimeout>>();
+
+    const scheduleTimer = (fn: () => void, delayMs: number) => {
+      const timer = setTimeout(() => {
+        activeTimers.delete(timer);
+        if (!closed) {
+          fn();
+        }
+      }, delayMs);
+      timer.unref?.();
+      activeTimers.add(timer);
+    };
 
     const cleanupAndFinish = () => {
       if (settled) {
@@ -912,13 +1044,17 @@ export async function queryMdnsRecords(options: MdnsQueryOptions): Promise<Parse
       }
       settled = true;
       closed = true;
-      for (const timer of retryTimers) {
+      for (const timer of activeTimers) {
         clearTimeout(timer);
       }
+      activeTimers.clear();
       clearTimeout(finishTimer);
       options.signal?.removeEventListener("abort", cleanupAndFinish);
       for (const sock of sockets) {
-        sock.removeListener("message", handleMessage);
+        const listener = listeners.get(sock);
+        if (listener) {
+          sock.removeListener("message", listener);
+        }
         try {
           sock.close();
         } catch {
@@ -928,26 +1064,69 @@ export async function queryMdnsRecords(options: MdnsQueryOptions): Promise<Parse
       resolve(records);
     };
 
-    const retryDelays: number[] = [];
+    // 受限私有 /24 局域网单播兜底：分批（每批 32 台，间隔 10ms）发往 <peer>:5353，
+    // 最多扫 2 张合格物理/桥接局域网网卡，不拥塞内核 UDP 缓冲区。
+    const startUnicastLanSweep = () => {
+      if (!unicastLanFallback || closed) {
+        return;
+      }
+      const unicastPacket = encodeDnsQuery(
+        initialQuestions.map((q) => ({ ...q, unicastResponse: true })),
+      );
+      let sweptIfaces = 0;
+      for (const { sock, iface } of ephemeralBindings) {
+        if (!iface || sweptIfaces >= 2) {
+          break;
+        }
+        const peers = enumerateUnicastMdnsPeers(iface);
+        if (peers.length === 0) {
+          continue;
+        }
+        sweptIfaces += 1;
+        const batchSize = 32;
+        const sendBatch = (offset: number) => {
+          if (closed || offset >= peers.length) {
+            return;
+          }
+          const end = Math.min(offset + batchSize, peers.length);
+          for (let i = offset; i < end; i += 1) {
+            const peer = peers[i];
+            if (!peer || closed) {
+              break;
+            }
+            try {
+              sock.send(unicastPacket, 0, unicastPacket.byteLength, MDNS_PORT, peer);
+            } catch {
+              // ignore unreachable peer / buffer transient error
+            }
+          }
+          if (end < peers.length && !closed) {
+            scheduleTimer(() => sendBatch(end), 10);
+          }
+        };
+        sendBatch(0);
+      }
+    };
+
     if (timeoutMs >= 600) {
-      retryDelays.push(Math.min(400, Math.floor(timeoutMs / 3)));
+      scheduleTimer(
+        () => sendQuestions(initialQuestions),
+        Math.min(400, Math.floor(timeoutMs / 3)),
+      );
     }
     if (timeoutMs >= 1_200) {
-      retryDelays.push(Math.min(1_000, Math.floor((timeoutMs * 3) / 5)));
+      scheduleTimer(
+        () => sendQuestions(initialQuestions),
+        Math.min(1_000, Math.floor((timeoutMs * 3) / 5)),
+      );
     }
-    const retryTimers = retryDelays.map((delay) => {
-      const timer = setTimeout(() => {
-        sendQuestions(initialQuestions);
-      }, delay);
-      timer.unref?.();
-      return timer;
-    });
 
     const finishTimer = setTimeout(cleanupAndFinish, timeoutMs);
     finishTimer.unref?.();
 
     options.signal?.addEventListener("abort", cleanupAndFinish, { once: true });
     sendQuestions(initialQuestions);
+    startUnicastLanSweep();
   });
 }
 

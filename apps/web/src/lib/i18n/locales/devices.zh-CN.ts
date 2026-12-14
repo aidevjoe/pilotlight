@@ -619,15 +619,19 @@ export const devicesZhCN = {
   "devices.scan.iosTokenRequiredBadge": "需要 Token",
   "devices.scan.iosUnauthorizedHint":
     "该 iOS 设备已启用访问鉴权，点击「添加设备」后请将地址修改为 http://<token>@host:port 格式并测试连接。",
-  "devices.scan.discoveredBadge": "局域网已发现",
+  "devices.scan.discoveredBadge": "无线调试 · 需配对",
+  "devices.scan.discoveredTcpBadge": "免配对直连",
   "devices.scan.pairingReadyBadge": "等待配对",
   "devices.scan.pairPortLabel": "配对端口 {addr}",
   "devices.scan.discoveredHint":
-    "已通过局域网 mDNS 发现该设备（尚未连接到 ADB）。若已配对可直接测试连接；首次连接请在手机「无线调试 → 使用配对码配对设备」获取配对端口与 6 位码。",
+    "首次连接点「配对 / 添加」输入手机无线调试配对码；已配对可直接测试连接。",
   "devices.scan.discoveredPairReadyHint":
-    "已通过局域网 mDNS 发现该设备及配对端口；点击「配对 / 添加」后填入手机上的 6 位配对码即可完成配对并自动测试连接。",
+    "已发现配对端口，点「配对 / 添加」填入 6 位配对码即可自动完成连接。",
   "devices.scan.discoveredTcpHint":
-    "已通过局域网 mDNS 发现该设备，点击「添加设备」后测试连接并在手机上确认调试授权。",
+    "固定 TCP 端口（无需配对码），点「添加设备」测试连接并在手机点「允许」。",
+  "devices.scan.phantomEmulatorHint":
+    "多为 Linux host 网络下宿主机服务占用 5555–5585 端口导致，容器加 ADB_LOCAL_TRANSPORT_MAX_PORT=5554 可隐藏。",
+  "devices.scan.manualAdd": "手动添加",
   "devices.scan.pairAndAdd": "配对 / 添加",
   "devices.scan.updateConfig": "更新配置",
   "devices.scan.addDevice": "添加设备",

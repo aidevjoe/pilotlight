@@ -656,6 +656,7 @@ export function DevicesPage() {
         scanning={scanning}
         onRescan={() => void handleScan()}
         onSelectScanned={openCreate}
+        onAddManual={() => openCreate()}
         onClose={() => setScanModalOpen(false)}
       />
 
