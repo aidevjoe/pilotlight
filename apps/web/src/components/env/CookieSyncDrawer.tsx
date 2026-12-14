@@ -1697,10 +1697,13 @@ export function CookieSyncDrawer({
                           color: "var(--status-warn)",
                           gap: 6,
                           alignItems: "flex-start",
+                          flexWrap: "nowrap",
                         }}
                       >
                         <AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 2 }} />
-                        <span>{t("env.cookieSync.ruleTriggerChangeWarn")}</span>
+                        <span style={{ minWidth: 0, flex: 1 }}>
+                          {t("env.cookieSync.ruleTriggerChangeWarn")}
+                        </span>
                       </div>
                     )}
                   </div>
