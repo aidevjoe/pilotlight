@@ -1,4 +1,10 @@
-import { ValidationError } from "@pilot/contracts";
+import {
+  type DeviceScrcpyOverride,
+  extractDeviceScrcpyOverride,
+  isScrcpyQualityPresetKey,
+  SCRCPY_QUALITY_PRESETS,
+  ValidationError,
+} from "@pilot/contracts";
 import { OCR_TCP_PORT, SwiptClient, SwiptError, sanitizeSwiptAddress } from "@pilot/device-gateway";
 import { recordAudit } from "../../audit.js";
 import { cleanupDeviceReferences } from "../../cleanup-references.js";
@@ -18,6 +24,89 @@ import {
   requireDeviceModule,
   resolveAndroidAdapter,
 } from "./helpers.js";
+
+function assertOptionalIntRange(
+  value: unknown,
+  field: string,
+  min: number,
+  max: number,
+): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new ValidationError(`Invalid ${field}: expected a number`);
+  }
+  const rounded = Math.round(value);
+  if (rounded < min || rounded > max) {
+    throw new ValidationError(`Invalid ${field}: must be between ${min} and ${max}`);
+  }
+  return rounded;
+}
+
+function parseScrcpyOverrideInput(raw: unknown): DeviceScrcpyOverride | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null) return null;
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    throw new ValidationError("scrcpyOverride must be an object or null");
+  }
+  const obj = raw as Record<string, unknown>;
+  const out: DeviceScrcpyOverride = {};
+
+  if (obj.preset !== undefined) {
+    if (obj.preset === "custom") {
+      out.preset = "custom";
+    } else if (isScrcpyQualityPresetKey(obj.preset)) {
+      out.preset = obj.preset;
+      Object.assign(out, SCRCPY_QUALITY_PRESETS[obj.preset]);
+    } else {
+      throw new ValidationError(`Invalid scrcpyOverride.preset: ${String(obj.preset)}`);
+    }
+  }
+
+  const maxSize = assertOptionalIntRange(obj.maxSize, "scrcpyOverride.maxSize", 320, 4096);
+  if (maxSize !== undefined) out.maxSize = maxSize;
+
+  const maxFps = assertOptionalIntRange(obj.maxFps, "scrcpyOverride.maxFps", 1, 120);
+  if (maxFps !== undefined) out.maxFps = maxFps;
+
+  const videoBitRate = assertOptionalIntRange(
+    obj.videoBitRate,
+    "scrcpyOverride.videoBitRate",
+    100_000,
+    50_000_000,
+  );
+  if (videoBitRate !== undefined) out.videoBitRate = videoBitRate;
+
+  const iFrameInterval = assertOptionalIntRange(
+    obj.iFrameInterval,
+    "scrcpyOverride.iFrameInterval",
+    1,
+    60,
+  );
+  if (iFrameInterval !== undefined) out.iFrameInterval = iFrameInterval;
+
+  if (obj.videoCodec !== undefined) {
+    if (obj.videoCodec !== "auto" && obj.videoCodec !== "h264" && obj.videoCodec !== "h265") {
+      throw new ValidationError(`Invalid scrcpyOverride.videoCodec: ${String(obj.videoCodec)}`);
+    }
+    out.videoCodec = obj.videoCodec;
+  }
+
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+function applyScrcpyOverrideToMetadata(
+  base: Record<string, unknown> | undefined,
+  override: DeviceScrcpyOverride | null | undefined,
+): Record<string, unknown> | undefined {
+  if (override === undefined) return undefined;
+  const next: Record<string, unknown> = { ...(base ?? {}) };
+  if (override === null) {
+    delete next.scrcpy;
+  } else {
+    next.scrcpy = override;
+  }
+  return next;
+}
 
 export const devicesCrudRouter = new Router()
   .get("/api/devices", ({ res, ctx }) => {
@@ -316,6 +405,8 @@ export const devicesCrudRouter = new Router()
     const deviceId = assertStringField(body.deviceId, "deviceId", 128);
     const transportAddr = assertStringField(body.transportAddr, "transportAddr", 256);
     const existed = ctx.deviceRepo.getById(deviceId);
+    const scrcpyOverride = parseScrcpyOverrideInput(body.scrcpyOverride);
+    const nextMetadata = applyScrcpyOverrideToMetadata(existed?.metadata, scrcpyOverride);
     const saved = ctx.deviceRepo.upsert({
       deviceId,
       platform: assertDevicePlatform(body.platform, "android"),
@@ -323,6 +414,7 @@ export const devicesCrudRouter = new Router()
       transportAddr,
       hardwareSerial: assertOptionalStringField(body.hardwareSerial, "hardwareSerial", 128),
       enabled: assertOptionalBooleanField(body.enabled, "enabled") ?? true,
+      metadata: nextMetadata,
     });
     if (saved.enabled && saved.platform === "android") {
       dm.getPolicy(saved.deviceId).evaluate();
@@ -459,6 +551,9 @@ export const devicesCrudRouter = new Router()
       throw new ValidationError(`Unregistered device: ${deviceId}`);
     }
     const body = await readJsonBody<Record<string, unknown>>(req);
+    const prevOverride = extractDeviceScrcpyOverride(existing.metadata);
+    const scrcpyOverride = parseScrcpyOverrideInput(body.scrcpyOverride);
+    const nextMetadata = applyScrcpyOverrideToMetadata(existing.metadata, scrcpyOverride);
     const saved = ctx.deviceRepo.upsert({
       deviceId,
       platform:
@@ -474,7 +569,11 @@ export const devicesCrudRouter = new Router()
           ? existing.hardwareSerial
           : (assertOptionalStringField(body.hardwareSerial, "hardwareSerial", 128) ?? ""),
       enabled: assertOptionalBooleanField(body.enabled, "enabled") ?? existing.enabled,
+      metadata: nextMetadata,
     });
+    const nextOverride = extractDeviceScrcpyOverride(saved.metadata);
+    const scrcpyOverrideChanged =
+      scrcpyOverride !== undefined && JSON.stringify(prevOverride) !== JSON.stringify(nextOverride);
     if (saved.transportAddr !== existing.transportAddr) {
       dm.clearDeviceConnectionState(deviceId);
     }
@@ -483,6 +582,11 @@ export const devicesCrudRouter = new Router()
     }
     if (saved.enabled && saved.platform === "android") {
       dm.getPolicy(saved.deviceId).evaluate();
+      if (scrcpyOverrideChanged && dm.scrcpyHub.isStreamRunning(saved.deviceId)) {
+        await dm.scrcpyHub
+          .restartDeviceStream(saved.deviceId, { resetFallback: true })
+          .catch(() => {});
+      }
     } else {
       dm.disposePolicy(saved.deviceId);
     }

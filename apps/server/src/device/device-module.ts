@@ -1,7 +1,12 @@
 import type { IncomingMessage } from "node:http";
 import path from "node:path";
 import type { Duplex } from "node:stream";
-import type { AppConfig, PlatformAdapter } from "@pilot/contracts";
+import {
+  type AppConfig,
+  extractDeviceScrcpyOverride,
+  type PlatformAdapter,
+  resolveDeviceScrcpyParams,
+} from "@pilot/contracts";
 import type { TypedEventBus } from "@pilot/core";
 import {
   AndroidPlatformAdapter,
@@ -95,13 +100,17 @@ export class DeviceModule {
           throw new Error(`Unregistered device: ${deviceId}`);
         }
         const scrcpyCfg = opts.configRepo.getConfig().scrcpy;
+        const resolved = resolveDeviceScrcpyParams(
+          scrcpyCfg,
+          extractDeviceScrcpyOverride(rec.metadata),
+        );
         return {
           transportAddr: rec.transportAddr,
-          maxSize: scrcpyCfg.maxSize,
-          maxFps: scrcpyCfg.maxFps,
-          videoBitRate: scrcpyCfg.videoBitRate,
-          iFrameInterval: scrcpyCfg.iFrameInterval,
-          videoCodec: scrcpyCfg.videoCodec ?? "auto",
+          maxSize: resolved.maxSize,
+          maxFps: resolved.maxFps,
+          videoBitRate: resolved.videoBitRate,
+          iFrameInterval: resolved.iFrameInterval,
+          videoCodec: resolved.videoCodec,
           powerOffOnClose: scrcpyCfg.powerOffOnClose,
         };
       });
@@ -113,7 +122,26 @@ export class DeviceModule {
       },
       undefined,
       {
-        getScrcpyConfig: () => opts.configRepo.getConfig().scrcpy,
+        getScrcpyConfig: (deviceId) => {
+          const base = opts.configRepo.getConfig().scrcpy;
+          if (!deviceId) {
+            return base;
+          }
+          const rec = opts.deviceRepo.getById(deviceId);
+          const override = extractDeviceScrcpyOverride(rec?.metadata);
+          if (!override) {
+            return base;
+          }
+          const resolved = resolveDeviceScrcpyParams(base, override);
+          return {
+            ...base,
+            maxSize: resolved.maxSize,
+            maxFps: resolved.maxFps,
+            videoBitRate: resolved.videoBitRate,
+            iFrameInterval: resolved.iFrameInterval,
+            videoCodec: resolved.videoCodec,
+          };
+        },
         readPowerState: async (deviceId) => {
           const rec = opts.deviceRepo.getById(deviceId);
           if (rec?.platform !== "android" || !this.androidAdapter) {
@@ -140,6 +168,13 @@ export class DeviceModule {
             return false;
           }
           return await this.androidAdapter.setScreenOffTimeout(rec.transportAddr, timeoutMs);
+        },
+        rotateDevice: async (deviceId) => {
+          const rec = opts.deviceRepo.getById(deviceId);
+          if (rec?.platform !== "android" || !this.androidAdapter) {
+            return { ok: false, applied: false };
+          }
+          return await this.androidAdapter.rotateDevice(rec.transportAddr);
         },
         onStreamReady: (deviceId) => {
           this.reportDeviceConnectionOk(deviceId);

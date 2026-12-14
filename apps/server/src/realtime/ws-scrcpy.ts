@@ -53,11 +53,14 @@ export interface ScrcpyScreenStateSummary {
 }
 
 export interface ScrcpyGuardOptions {
-  getScrcpyConfig?: () => ScrcpyPolicyConfig;
+  getScrcpyConfig?: (deviceId?: string) => ScrcpyPolicyConfig;
   readPowerState?: (deviceId: string) => Promise<AndroidPowerState | null>;
   wakeupDevice?: (deviceId: string) => Promise<void>;
   unlockKeyguard?: (deviceId: string) => Promise<{ wasLocked: boolean; unlocked: boolean }>;
   setScreenOffTimeout?: (deviceId: string, timeoutMs: number) => Promise<boolean>;
+  rotateDevice?: (
+    deviceId: string,
+  ) => Promise<{ ok: boolean; applied: boolean; lockedByApp?: boolean } | boolean>;
   onStreamReady?: (deviceId: string) => void;
   onStreamError?: (deviceId: string, message: string) => void;
 }
@@ -435,7 +438,7 @@ export class DeviceStreamChannel {
   }
 
   private resolveEffectiveCodec(): "h264" | "h265" {
-    const pref = this.guardOptions.getScrcpyConfig?.().videoCodec ?? "auto";
+    const pref = this.guardOptions.getScrcpyConfig?.(this.deviceId).videoCodec ?? "auto";
     if (pref === "h264") {
       return "h264";
     }
@@ -498,7 +501,7 @@ export class DeviceStreamChannel {
       }
     });
 
-    const pref = this.guardOptions.getScrcpyConfig?.().videoCodec ?? "auto";
+    const pref = this.guardOptions.getScrcpyConfig?.(this.deviceId).videoCodec ?? "auto";
     if (!this.client?.running) {
       this.videoCodec = this.resolveEffectiveCodec();
     }
@@ -650,7 +653,7 @@ export class DeviceStreamChannel {
     this.clearReconnectTimer();
 
     this.startPromise = (async () => {
-      const pref = this.guardOptions.getScrcpyConfig?.().videoCodec ?? "auto";
+      const pref = this.guardOptions.getScrcpyConfig?.(this.deviceId).videoCodec ?? "auto";
       const codec = this.resolveEffectiveCodec();
       try {
         try {
@@ -1073,9 +1076,26 @@ export class DeviceStreamChannel {
         case "collapse_panels":
           await client.collapsePanels?.();
           break;
-        case "rotate":
-          await client.rotateDevice?.();
+        case "rotate": {
+          const raw = await this.guardOptions.rotateDevice?.(this.deviceId).catch(() => false);
+          const result =
+            typeof raw === "boolean"
+              ? { ok: raw, applied: raw, lockedByApp: false }
+              : (raw ?? { ok: false, applied: false, lockedByApp: false });
+          if (result.ok && result.applied) {
+            // 旋转后主动请求关键帧与最新分辨率配置，静止画面也能实时同步方向变化
+            await client.resetVideo().catch(() => {});
+          } else if (result.ok && result.lockedByApp) {
+            this.sendText(sub.ws, {
+              type: "control_notice",
+              code: "rotate_locked_by_app",
+            });
+          } else {
+            await client.rotateDevice?.();
+            await client.resetVideo().catch(() => {});
+          }
           break;
+        }
         case "wakeup":
           await client.pressWakeup();
           break;
@@ -1096,7 +1116,7 @@ export class DeviceStreamChannel {
           break;
         }
         case "fallback_h264": {
-          const pref = this.guardOptions.getScrcpyConfig?.().videoCodec ?? "auto";
+          const pref = this.guardOptions.getScrcpyConfig?.(this.deviceId).videoCodec ?? "auto";
           if (pref === "auto" && this.videoCodec === "h265" && !this.hevcFallbackToH264) {
             this.hevcFallbackToH264 = true;
             void this.restart().catch((err) => {
