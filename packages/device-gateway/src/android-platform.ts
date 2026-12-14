@@ -136,6 +136,60 @@ export function parsePowerState(output: string): AndroidPowerState {
   };
 }
 
+export interface AndroidRotateResult {
+  ok: boolean;
+  applied: boolean;
+  rotation?: number;
+  lockedByApp?: boolean;
+}
+
+/** 从多屏 `dumpsys window displays` 输出中提取主屏（mDisplayId=0）分段，避免虚拟屏/副屏干扰。 */
+function extractPrimaryDisplaySection(output: string): string {
+  const startMatch = /Display:\s*mDisplayId=0\b/.exec(output);
+  if (!startMatch || startMatch.index === undefined) {
+    return output;
+  }
+  const rest = output.slice(startMatch.index);
+  const nextMatch = /\n\s*Display:\s*mDisplayId=[1-9]\d*\b/.exec(rest.slice(1));
+  if (!nextMatch || nextMatch.index === undefined) {
+    return rest;
+  }
+  return rest.slice(0, nextMatch.index + 1);
+}
+
+function parseRotationState(output: string): {
+  currentRot: number;
+  userMode: "free" | "lock";
+  userRot: number;
+} {
+  const section = extractPrimaryDisplaySection(output);
+  let currentRot = 0;
+  const curMatch = /mCurrentRotation=ROTATION_(0|90|180|270)/.exec(section);
+  if (curMatch) {
+    currentRot =
+      curMatch[1] === "90" ? 1 : curMatch[1] === "180" ? 2 : curMatch[1] === "270" ? 3 : 0;
+  } else {
+    const idx = /mCurrentRotation=([0-3])/.exec(section);
+    if (idx) currentRot = Number(idx[1]);
+  }
+
+  const userMode: "free" | "lock" = /mUserRotationMode=USER_ROTATION_LOCKED/.test(section)
+    ? "lock"
+    : "free";
+
+  let userRot = currentRot;
+  const userMatch = /mUserRotation=ROTATION_(0|90|180|270)/.exec(section);
+  if (userMatch) {
+    userRot =
+      userMatch[1] === "90" ? 1 : userMatch[1] === "180" ? 2 : userMatch[1] === "270" ? 3 : 0;
+  } else {
+    const idx = /mUserRotation=([0-3])/.exec(section);
+    if (idx) userRot = Number(idx[1]);
+  }
+
+  return { currentRot, userMode, userRot };
+}
+
 export class AndroidPlatformAdapter implements PlatformAdapter {
   readonly name = "android-adb-u2";
   readonly platform = "android" as const;
@@ -611,6 +665,96 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
       return false;
     }
     return !/securityexception|exception|permission denied|error:/i.test(res.combined);
+  }
+
+  /**
+   * 切换并锁定 Android 显示方向（0° 竖屏 ↔ 90° 横屏）。
+   * 执行后复查实际屏幕方向：若前台 App 声明锁定方向导致未生效，则立即恢复原旋转设置
+   * （避免留下“延迟旋转”待切换页面时突然误转），并返回 lockedByApp=true 供前端提示。
+   */
+  async rotateDevice(transportAddr: string, verifyDelayMs = 280): Promise<AndroidRotateResult> {
+    const readDisplays = async () =>
+      await this.executor
+        .run(["-s", transportAddr, "shell", "dumpsys", "window", "displays"], 5_000)
+        .catch(() => undefined);
+
+    const beforeRes = await readDisplays();
+    const before =
+      beforeRes?.exitCode === 0
+        ? parseRotationState(beforeRes.combined)
+        : { currentRot: 0, userMode: "free" as const, userRot: 0 };
+    const nextRot = before.currentRot === 1 || before.currentRot === 3 ? 0 : 1;
+
+    const wmCommandSucceeded = (res: { exitCode: number; combined: string } | undefined): boolean =>
+      Boolean(
+        res?.exitCode === 0 &&
+          !/unknown command|bad display|invalid|securityexception|exception|permission denied|error:/i.test(
+            res.combined,
+          ),
+      );
+
+    const applyRotation = async (mode: "free" | "lock", rot: number): Promise<boolean> => {
+      // Android 13+/14+ (含 Flyme 等新版 ROM): `wm user-rotation -d 0 [free|lock <rot>]`
+      const modernArgs =
+        mode === "free"
+          ? ["-s", transportAddr, "shell", "wm", "user-rotation", "-d", "0", "free"]
+          : ["-s", transportAddr, "shell", "wm", "user-rotation", "-d", "0", "lock", String(rot)];
+      if (wmCommandSucceeded(await this.executor.run(modernArgs, 5_000).catch(() => undefined))) {
+        return true;
+      }
+
+      // Android 11–12 (含部分 MIUI/平板 ROM): `wm set-user-rotation [free|lock <rot>]`
+      const legacyWmArgs =
+        mode === "free"
+          ? ["-s", transportAddr, "shell", "wm", "set-user-rotation", "free"]
+          : ["-s", transportAddr, "shell", "wm", "set-user-rotation", "lock", String(rot)];
+      if (wmCommandSucceeded(await this.executor.run(legacyWmArgs, 5_000).catch(() => undefined))) {
+        return true;
+      }
+
+      // Android 9–10 兜底: settings put system
+      const cmd =
+        mode === "free"
+          ? "settings put system accelerometer_rotation 1"
+          : `settings put system accelerometer_rotation 0 && settings put system user_rotation ${rot}`;
+      const fallbackRes = await this.executor
+        .run(["-s", transportAddr, "shell", cmd], 5_000)
+        .catch(() => undefined);
+      if (fallbackRes?.exitCode !== 0) {
+        return false;
+      }
+      return !/securityexception|exception|permission denied|error:/i.test(fallbackRes.combined);
+    };
+
+    const appliedCmd = await applyRotation("lock", nextRot);
+    if (!appliedCmd) {
+      return { ok: false, applied: false };
+    }
+
+    if (beforeRes?.exitCode === 0) {
+      if (verifyDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, verifyDelayMs));
+      }
+      const afterRes = await readDisplays();
+      if (afterRes?.exitCode === 0) {
+        const after = parseRotationState(afterRes.combined);
+        const targetIsLandscape = nextRot === 1;
+        const actualIsLandscape = after.currentRot === 1 || after.currentRot === 3;
+        if (actualIsLandscape !== targetIsLandscape) {
+          // 前台 App 锁定了方向：立即复原 user-rotation，避免离开该页面时突然延迟旋转
+          await applyRotation(before.userMode, before.userRot).catch(() => false);
+          return {
+            ok: true,
+            applied: false,
+            rotation: after.currentRot,
+            lockedByApp: true,
+          };
+        }
+        return { ok: true, applied: true, rotation: after.currentRot };
+      }
+    }
+
+    return { ok: true, applied: true, rotation: nextRot };
   }
 
   /**

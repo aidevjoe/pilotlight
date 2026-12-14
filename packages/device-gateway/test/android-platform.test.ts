@@ -630,4 +630,167 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
       }),
     ).toEqual([]);
   });
+
+  it("rotates Android display across modern wm user-rotation, legacy wm set-user-rotation, and settings fallback", async () => {
+    // 1. Android 13+/14+ (`wm user-rotation -d 0`) + multi-display output ignores virtual display 2
+    const modernCmds: string[] = [];
+    let modernRot = "ROTATION_0";
+    const modernAdapter = new AndroidPlatformAdapter({
+      executor: createMockExecutor((args) => {
+        const joined = args.join(" ");
+        modernCmds.push(joined);
+        if (joined.includes("dumpsys window displays")) {
+          const out = [
+            "Display: mDisplayId=2",
+            "  mCurrentRotation=ROTATION_90",
+            "  mUserRotationMode=USER_ROTATION_LOCKED mUserRotation=ROTATION_90",
+            "Display: mDisplayId=0",
+            `  mCurrentRotation=${modernRot}`,
+            "  mUserRotationMode=USER_ROTATION_FREE mUserRotation=ROTATION_0",
+          ].join("\n");
+          return { exitCode: 0, stdout: out, stderr: "", combined: out };
+        }
+        if (joined.includes("wm user-rotation -d 0 lock 1")) {
+          modernRot = "ROTATION_90";
+          return { exitCode: 0, stdout: "", stderr: "", combined: "" };
+        }
+        if (joined.includes("wm user-rotation -d 0 lock 0")) {
+          modernRot = "ROTATION_0";
+          return { exitCode: 0, stdout: "", stderr: "", combined: "" };
+        }
+        return { exitCode: 1, stdout: "", stderr: "", combined: "" };
+      }),
+    });
+
+    expect(await modernAdapter.rotateDevice("192.168.1.100:5555", 0)).toEqual({
+      ok: true,
+      applied: true,
+      rotation: 1,
+    });
+    expect(modernCmds.some((c) => c.includes("wm user-rotation -d 0 lock 1"))).toBe(true);
+    expect(await modernAdapter.rotateDevice("192.168.1.100:5555", 0)).toEqual({
+      ok: true,
+      applied: true,
+      rotation: 0,
+    });
+    expect(modernCmds.some((c) => c.includes("wm user-rotation -d 0 lock 0"))).toBe(true);
+
+    // 2. Android 11–12 (`wm set-user-rotation`) fallback when `wm user-rotation` is unknown
+    const cmds: string[] = [];
+    let currentRot = "ROTATION_0";
+    const adapter = new AndroidPlatformAdapter({
+      executor: createMockExecutor((args) => {
+        const joined = args.join(" ");
+        cmds.push(joined);
+        if (joined.includes("dumpsys window displays")) {
+          return {
+            exitCode: 0,
+            stdout: `mCurrentRotation=${currentRot}\nmUserRotationMode=USER_ROTATION_FREE\n`,
+            stderr: "",
+            combined: `mCurrentRotation=${currentRot}\nmUserRotationMode=USER_ROTATION_FREE\n`,
+          };
+        }
+        if (joined.includes("wm user-rotation")) {
+          return {
+            exitCode: 1,
+            stdout: "",
+            stderr: "Error: Unknown command: user-rotation",
+            combined: "Error: Unknown command: user-rotation",
+          };
+        }
+        if (joined.includes("wm set-user-rotation lock 1")) {
+          currentRot = "ROTATION_90";
+          return { exitCode: 0, stdout: "", stderr: "", combined: "" };
+        }
+        if (joined.includes("wm set-user-rotation lock 0")) {
+          currentRot = "ROTATION_0";
+          return { exitCode: 0, stdout: "", stderr: "", combined: "" };
+        }
+        return { exitCode: 1, stdout: "", stderr: "", combined: "" };
+      }),
+    });
+
+    expect(await adapter.rotateDevice("192.168.1.100:5555", 0)).toEqual({
+      ok: true,
+      applied: true,
+      rotation: 1,
+    });
+    expect(cmds.some((c) => c.includes("wm set-user-rotation lock 1"))).toBe(true);
+    expect(await adapter.rotateDevice("192.168.1.100:5555", 0)).toEqual({
+      ok: true,
+      applied: true,
+      rotation: 0,
+    });
+    expect(cmds.some((c) => c.includes("wm set-user-rotation lock 0"))).toBe(true);
+
+    // 3. When foreground app locks orientation, roll back user-rotation immediately so leaving the app does not surprise-rotate
+    const lockedCmds: string[] = [];
+    const lockedAdapter = new AndroidPlatformAdapter({
+      executor: createMockExecutor((args) => {
+        const joined = args.join(" ");
+        lockedCmds.push(joined);
+        if (joined.includes("dumpsys window displays")) {
+          return {
+            exitCode: 0,
+            stdout:
+              "mCurrentRotation=ROTATION_0\nmUserRotationMode=USER_ROTATION_FREE mUserRotation=ROTATION_0\n",
+            stderr: "",
+            combined:
+              "mCurrentRotation=ROTATION_0\nmUserRotationMode=USER_ROTATION_FREE mUserRotation=ROTATION_0\n",
+          };
+        }
+        return { exitCode: 0, stdout: "", stderr: "", combined: "" };
+      }),
+    });
+    expect(await lockedAdapter.rotateDevice("192.168.1.100:5555", 0)).toEqual({
+      ok: true,
+      applied: false,
+      rotation: 0,
+      lockedByApp: true,
+    });
+    expect(lockedCmds.some((c) => c.includes("wm user-rotation -d 0 lock 1"))).toBe(true);
+    expect(lockedCmds.some((c) => c.includes("wm user-rotation -d 0 free"))).toBe(true);
+
+    // 4. Fallback to settings put system when neither wm rotation command is supported
+    const fallbackCmds: string[] = [];
+    let legacyRot = "ROTATION_0";
+    const legacyAdapter = new AndroidPlatformAdapter({
+      executor: createMockExecutor((args) => {
+        const joined = args.join(" ");
+        fallbackCmds.push(joined);
+        if (joined.includes("dumpsys window displays")) {
+          return {
+            exitCode: 0,
+            stdout: `mCurrentRotation=${legacyRot}\n`,
+            stderr: "",
+            combined: `mCurrentRotation=${legacyRot}\n`,
+          };
+        }
+        if (joined.includes("wm user-rotation") || joined.includes("wm set-user-rotation")) {
+          return {
+            exitCode: 1,
+            stdout: "",
+            stderr: "Error: Unknown command",
+            combined: "Error: Unknown command",
+          };
+        }
+        if (joined.includes("user_rotation 1")) {
+          legacyRot = "ROTATION_90";
+        }
+        return { exitCode: 0, stdout: "", stderr: "", combined: "" };
+      }),
+    });
+    expect(await legacyAdapter.rotateDevice("192.168.1.100:5555", 0)).toEqual({
+      ok: true,
+      applied: true,
+      rotation: 1,
+    });
+    expect(
+      fallbackCmds.some(
+        (c) =>
+          c.includes("settings put system accelerometer_rotation 0") &&
+          c.includes("settings put system user_rotation 1"),
+      ),
+    ).toBe(true);
+  });
 });
