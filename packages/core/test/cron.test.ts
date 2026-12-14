@@ -57,14 +57,12 @@ function makeBaseSchedule(overrides: Partial<ScheduleDefinition> = {}): Schedule
     enabled: true,
     targetKind: "device",
     targetIds: [],
-    time: "08:00",
+    times: ["08:00"],
     jitter: {
       enabled: false,
       mode: "off",
       offsetMin: 0,
       offsetMax: 0,
-      windowStart: "08:00",
-      windowEnd: "09:00",
       granularity: "minute",
       deviceStagger: false,
       staggerSeconds: 0,
@@ -142,7 +140,7 @@ describe("QueueScheduler unified scheduling modes", () => {
     // 2026-06-12 is Friday (5), 13 Sat (6), 14 Sun (0), 15 Mon (1)
     const fridayNight = new Date(2026, 5, 12, 22, 0, 0, 0).getTime();
     const win = makeBaseSchedule({
-      time: "09:00",
+      times: ["09:00"],
       daysOfWeek: [1, 3, 5],
     });
     const repo = createMemoryScheduleRepo([win]);

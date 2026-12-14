@@ -96,13 +96,13 @@ export function ScheduleTriggerSection({
         prevMode === "window"
           ? getEffectiveWindows(draft).map((item) => item.start)
           : getEffectiveTimes(draft);
+      const { windows: _dropWindows, ...restJitter } = draft.jitter;
       setTimeSlotKeys(makeSlotKeys(times.length));
       onChangeDraft({
         ...draft,
-        time: times[0] ?? "09:00",
         times,
         jitter: {
-          ...draft.jitter,
+          ...restJitter,
           enabled: mode === "offset",
           mode,
         },
@@ -112,37 +112,20 @@ export function ScheduleTriggerSection({
         Array.isArray(draft.jitter.windows) && draft.jitter.windows.length > 0
           ? draft.jitter.windows
           : null;
-      const isLegacyDefault =
-        draft.jitter.windowStart === "00:00" && draft.jitter.windowEnd === "00:10";
-      const curTimes = getEffectiveTimes(draft);
-      let nextWindows: TimeWindowRange[];
-      if (existingWindows) {
-        nextWindows = existingWindows;
-      } else if (
-        !isLegacyDefault &&
-        HHMM_RE.test(draft.jitter.windowStart) &&
-        HHMM_RE.test(draft.jitter.windowEnd) &&
-        curTimes.length <= 1 &&
-        curTimes[0] === draft.jitter.windowStart
-      ) {
-        nextWindows = [{ start: draft.jitter.windowStart, end: draft.jitter.windowEnd }];
-      } else {
-        nextWindows = curTimes.map((tVal) => {
+      const nextWindows: TimeWindowRange[] =
+        existingWindows ??
+        getEffectiveTimes(draft).map((tVal) => {
           const start = HHMM_RE.test(tVal) ? tVal : "09:00";
           return { start, end: addMinutesHHMM(start, 30) };
         });
-      }
-      const first = nextWindows[0] ?? { start: "09:00", end: "09:30" };
       setWindowSlotKeys(makeSlotKeys(nextWindows.length));
       onChangeDraft({
         ...draft,
-        time: first.start,
+        times: undefined,
         jitter: {
           ...draft.jitter,
           enabled: true,
           mode: "window",
-          windowStart: first.start,
-          windowEnd: first.end,
           windows: nextWindows,
         },
       });
@@ -154,7 +137,6 @@ export function ScheduleTriggerSection({
     next[index] = value;
     onChangeDraft({
       ...draft,
-      time: next[0] ?? draft.time,
       times: next,
     });
   };
@@ -166,7 +148,6 @@ export function ScheduleTriggerSection({
     setTimeSlotKeys((prev) => [...prev, ...makeSlotKeys(1)]);
     onChangeDraft({
       ...draft,
-      time: next[0] ?? draft.time,
       times: next,
     });
   };
@@ -178,7 +159,6 @@ export function ScheduleTriggerSection({
     setTimeSlotKeys((prev) => prev.filter((_, idx) => idx !== index));
     onChangeDraft({
       ...draft,
-      time: next[0] ?? "09:00",
       times: next,
     });
   };
@@ -187,14 +167,10 @@ export function ScheduleTriggerSection({
     const next = getEffectiveWindows(draft).map((item, idx) =>
       idx === index ? { ...item, [field]: value } : item,
     );
-    const first = next[0] ?? { start: "09:00", end: "09:30" };
     onChangeDraft({
       ...draft,
-      time: first.start,
       jitter: {
         ...draft.jitter,
-        windowStart: first.start,
-        windowEnd: first.end,
         windows: next,
       },
     });
@@ -204,15 +180,11 @@ export function ScheduleTriggerSection({
     const cur = getEffectiveWindows(draft);
     if (cur.length >= 12) return;
     const next = [...cur, suggestNextWindow(cur)];
-    const first = next[0] ?? { start: "09:00", end: "09:30" };
     setWindowSlotKeys((prev) => [...prev, ...makeSlotKeys(1)]);
     onChangeDraft({
       ...draft,
-      time: first.start,
       jitter: {
         ...draft.jitter,
-        windowStart: first.start,
-        windowEnd: first.end,
         windows: next,
       },
     });
@@ -222,15 +194,11 @@ export function ScheduleTriggerSection({
     const cur = getEffectiveWindows(draft);
     if (cur.length <= 1) return;
     const next = cur.filter((_, idx) => idx !== index);
-    const first = next[0] ?? { start: "09:00", end: "09:30" };
     setWindowSlotKeys((prev) => prev.filter((_, idx) => idx !== index));
     onChangeDraft({
       ...draft,
-      time: first.start,
       jitter: {
         ...draft.jitter,
-        windowStart: first.start,
-        windowEnd: first.end,
         windows: next,
       },
     });

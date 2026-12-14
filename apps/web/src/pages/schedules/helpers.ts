@@ -62,16 +62,15 @@ export function getEffectiveTimes(w: ScheduleDefinition): string[] {
   if (Array.isArray(w.times) && w.times.length > 0) {
     return w.times;
   }
-  return [w.time || "09:00"];
+  return ["09:00"];
 }
 
 export function getEffectiveWindows(w: ScheduleDefinition): TimeWindowRange[] {
   if (Array.isArray(w.jitter.windows) && w.jitter.windows.length > 0) {
     return w.jitter.windows;
   }
-  const start = w.jitter.windowStart || w.time || "09:00";
-  const end = w.jitter.windowEnd || addMinutesHHMM(start, 30);
-  return [{ start, end }];
+  const start = w.times?.[0] || "09:00";
+  return [{ start, end: addMinutesHHMM(start, 30) }];
 }
 
 export function suggestNextTime(existing: string[]): string {
@@ -146,13 +145,10 @@ export function makeDefaultDraft(
     enabled: true,
     scheduleType: "window",
     targetKind,
-    time: "09:00",
     times: ["09:00"],
     jitter: {
       enabled: true,
       mode: "offset",
-      windowStart: "09:00",
-      windowEnd: "09:30",
       offsetMin: 0,
       offsetMax: 300,
       granularity: "second",

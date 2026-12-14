@@ -93,7 +93,6 @@ export async function routeScheduleRequests(
         enabled: schedule.enabled,
         scheduleType: schedule.scheduleType,
         targetKind: schedule.targetKind,
-        time: schedule.time,
         times: schedule.times,
         daysOfWeek: schedule.daysOfWeek,
         daysOfMonth: schedule.daysOfMonth,

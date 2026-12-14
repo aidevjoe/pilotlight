@@ -232,7 +232,7 @@ export default defineHeadlessScript({
           label: "MCP Schedule",
           targetKind: "headless",
           steps: ["script:custom.demo"],
-          time: "08:30",
+          times: ["08:30"],
         },
       },
     });
@@ -487,7 +487,7 @@ export default defineHeadlessScript({ async run() { return { status: "done" }; }
           label: "Bad Time",
           targetKind: "headless",
           steps: ["script:custom.demo"],
-          time: "99:99",
+          times: ["99:99"],
         },
       },
     });
@@ -519,13 +519,10 @@ export default defineHeadlessScript({ async run() { return { status: "done" }; }
       scheduleType: "window",
       targetKind: "device",
       targetIds: ["android:dev-1"],
-      time: "08:00",
       times: ["08:00"],
       jitter: {
         enabled: true,
         mode: "offset",
-        windowStart: "08:00",
-        windowEnd: "09:00",
         offsetMin: -180,
         offsetMax: 180,
         granularity: "second",
@@ -559,13 +556,13 @@ export default defineHeadlessScript({ async run() { return { status: "done" }; }
         arguments: {
           id: "sched-rich",
           label: "Rich Schedule Updated",
-          time: "10:30",
+          times: ["10:30"],
         },
       },
     });
     expect((partialRes?.result as { isError?: boolean } | undefined)?.isError).toBeUndefined();
     const updatedSched = ctx.scheduleRepo.getSchedule("sched-rich");
-    expect(updatedSched?.time).toBe("10:30");
+    expect(updatedSched?.times).toEqual(["10:30"]);
     expect(updatedSched?.targetIds).toEqual(["android:dev-1"]);
     expect(updatedSched?.retryLimit).toBe(3);
     expect(updatedSched?.overlap).toBe("queue");

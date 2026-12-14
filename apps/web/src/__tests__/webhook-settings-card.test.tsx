@@ -647,12 +647,10 @@ describe("WebhookSettingsCard refactored UX", () => {
           enabled: true,
           targetKind: "device",
           targetIds: [],
-          time: "09:00",
+          times: ["09:00"],
           jitter: {
             enabled: false,
             mode: "off",
-            windowStart: "09:00",
-            windowEnd: "09:00",
             offsetMin: 0,
             offsetMax: 0,
             granularity: "minute",

@@ -18,12 +18,7 @@ import {
 import { api, type SchedulePreviewItem, type ScriptListItem } from "../lib/api/client.js";
 import { useI18n } from "../lib/i18n/index.js";
 import { useAppStore } from "../lib/store.js";
-import {
-  getEffectiveWindows,
-  getTriggerMode,
-  makeDefaultDraft,
-  type ScriptTargetOption,
-} from "./schedules/helpers.js";
+import { makeDefaultDraft, type ScriptTargetOption } from "./schedules/helpers.js";
 import { PatrolTasksCard } from "./schedules/PatrolTasksCard.js";
 import { ScheduleFormModal } from "./schedules/ScheduleFormModal.js";
 import { ScheduleWindowCard } from "./schedules/ScheduleWindowCard.js";
@@ -384,32 +379,13 @@ export function SchedulesPage() {
   };
 
   const openEdit = (w: ScheduleDefinition) => {
-    const cloned = structuredClone(w);
-    if (!cloned.times || cloned.times.length === 0) {
-      cloned.times = [cloned.time || "09:00"];
-    }
-    if (
-      getTriggerMode(cloned) === "window" &&
-      (!cloned.jitter.windows || cloned.jitter.windows.length === 0)
-    ) {
-      cloned.jitter.windows = getEffectiveWindows(cloned);
-    }
-    openModalWithDraft(cloned, true);
+    openModalWithDraft(structuredClone(w), true);
   };
 
   const openDuplicate = (w: ScheduleDefinition) => {
     const cloned = structuredClone(w);
     cloned.id = `sched-${Date.now().toString(36)}`;
     cloned.label = `${w.label}${t("schedules.duplicateSuffix")}`;
-    if (!cloned.times || cloned.times.length === 0) {
-      cloned.times = [cloned.time || "09:00"];
-    }
-    if (
-      getTriggerMode(cloned) === "window" &&
-      (!cloned.jitter.windows || cloned.jitter.windows.length === 0)
-    ) {
-      cloned.jitter.windows = getEffectiveWindows(cloned);
-    }
     openModalWithDraft(cloned, false);
   };
 

@@ -156,7 +156,7 @@ describe("@pilot/server audit log API & instrumentation", () => {
             label: "MCP Audit Schedule",
             enabled: true,
             targetKind: "headless",
-            time: "09:00",
+            times: ["09:00"],
             steps: ["script:acme.noop"],
           },
         },

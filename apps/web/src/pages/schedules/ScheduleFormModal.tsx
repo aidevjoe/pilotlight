@@ -185,7 +185,6 @@ export function ScheduleFormModal({
       return;
     }
     const mode = getTriggerMode(draft);
-    let cleanTime = draft.time.trim() || "09:00";
     let cleanTimes: string[] | undefined;
     let cleanWindows: TimeWindowRange[] | undefined;
     let cleanIntervalMinutes: number | undefined;
@@ -208,7 +207,6 @@ export function ScheduleFormModal({
         }
         cleanIntervalWindow = { start: ws, end: we };
       }
-      cleanTime = cleanIntervalWindow?.start ?? "00:00";
       cleanTimes = undefined;
     } else if (scheduleType === "cron") {
       cleanCronExpr = (draft.cronExpr ?? "").trim();
@@ -216,7 +214,6 @@ export function ScheduleFormModal({
         pushToast(t("schedules.errCronRequired"), { tone: "danger" });
         return;
       }
-      cleanTime = "00:00";
       cleanTimes = undefined;
     } else if (mode === "window") {
       const rawWindows = getEffectiveWindows(draft).map((item) => ({
@@ -240,7 +237,6 @@ export function ScheduleFormModal({
       }
       deduped.sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
       cleanWindows = deduped;
-      cleanTime = deduped[0]?.start ?? "09:00";
       cleanTimes = undefined;
     } else {
       const rawTimes = getEffectiveTimes(draft).map((item) => item.trim());
@@ -252,7 +248,6 @@ export function ScheduleFormModal({
       }
       const deduped = Array.from(new Set(rawTimes)).sort();
       cleanTimes = deduped;
-      cleanTime = deduped[0] ?? "09:00";
     }
 
     let cleanRecovery: ScheduleDefinition["recovery"];
@@ -308,6 +303,7 @@ export function ScheduleFormModal({
             .map((s) => s.slice(0, 32)),
         ),
       ).slice(0, 20);
+      const { windows: _dropWindows, ...restJitter } = draft.jitter;
       const win: ScheduleDefinition = {
         ...draft,
         id: draft.id.trim() || `sched-${Date.now().toString(36)}`,
@@ -315,7 +311,6 @@ export function ScheduleFormModal({
         tags: parsedTags.length > 0 ? parsedTags : undefined,
         scheduleType,
         targetKind,
-        time: cleanTime,
         times: cleanTimes,
         intervalMinutes: cleanIntervalMinutes,
         intervalWindow: cleanIntervalWindow,
@@ -326,12 +321,10 @@ export function ScheduleFormModal({
         jitter:
           scheduleType === "window" && mode === "window" && cleanWindows
             ? {
-                ...draft.jitter,
-                windowStart: cleanWindows[0]?.start ?? "09:00",
-                windowEnd: cleanWindows[0]?.end ?? "09:30",
+                ...restJitter,
                 windows: cleanWindows,
               }
-            : draft.jitter,
+            : restJitter,
       };
       await api.saveSchedule(win);
       pushToast(t("schedules.savedToast"), { tone: "success" });

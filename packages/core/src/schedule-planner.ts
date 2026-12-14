@@ -71,8 +71,7 @@ export interface QueueSchedulerOptions {
 }
 
 export function resolveScheduleTimes(schedule: ScheduleDefinition): string[] {
-  const raw =
-    Array.isArray(schedule.times) && schedule.times.length > 0 ? schedule.times : [schedule.time];
+  const raw = Array.isArray(schedule.times) ? schedule.times : [];
   const seen = new Set<string>();
   const valid: string[] = [];
   for (const item of raw) {
@@ -82,17 +81,14 @@ export function resolveScheduleTimes(schedule: ScheduleDefinition): string[] {
     valid.push(clean);
   }
   if (valid.length === 0) {
-    return [schedule.time || "09:00"];
+    return ["09:00"];
   }
   valid.sort((a, b) => parseHmsSeconds(a) - parseHmsSeconds(b));
   return valid;
 }
 
 export function resolveScheduleWindows(schedule: ScheduleDefinition): TimeWindowRange[] {
-  const raw =
-    Array.isArray(schedule.jitter.windows) && schedule.jitter.windows.length > 0
-      ? schedule.jitter.windows
-      : [{ start: schedule.jitter.windowStart, end: schedule.jitter.windowEnd }];
+  const raw = Array.isArray(schedule.jitter.windows) ? schedule.jitter.windows : [];
   const seen = new Set<string>();
   const valid: TimeWindowRange[] = [];
   for (const item of raw) {
@@ -105,9 +101,7 @@ export function resolveScheduleWindows(schedule: ScheduleDefinition): TimeWindow
     valid.push({ start, end });
   }
   if (valid.length === 0) {
-    const fallbackStart = schedule.jitter.windowStart || schedule.time || "09:00";
-    const fallbackEnd = schedule.jitter.windowEnd || fallbackStart;
-    return [{ start: fallbackStart, end: fallbackEnd }];
+    return [{ start: "09:00", end: "09:00" }];
   }
   valid.sort((a, b) => parseHmsSeconds(a.start) - parseHmsSeconds(b.start));
   return valid;
@@ -164,7 +158,7 @@ export class QueueScheduler {
     slot?: string | TimeWindowRange,
   ): number {
     const jitter = schedule.jitter;
-    const baseTimeStr = typeof slot === "string" ? slot : schedule.time;
+    const baseTimeStr = typeof slot === "string" ? slot : (schedule.times?.[0] ?? "09:00");
     let seconds: number;
 
     if (!jitter.enabled || jitter.mode === "off") {
@@ -177,7 +171,7 @@ export class QueueScheduler {
       const range =
         typeof slot === "object" && slot !== null
           ? slot
-          : { start: jitter.windowStart, end: jitter.windowEnd };
+          : (jitter.windows?.[0] ?? { start: baseTimeStr, end: baseTimeStr });
       const start = parseHmsSeconds(range.start, baseTimeStr);
       let end = parseHmsSeconds(range.end, baseTimeStr);
       if (end < start) {
@@ -203,8 +197,7 @@ export class QueueScheduler {
     slot: string | TimeWindowRange,
   ): number {
     const jitter = schedule.jitter;
-    let seconds =
-      typeof slot === "string" ? parseHmsSeconds(slot) : parseHmsSeconds(slot.start, schedule.time);
+    let seconds = typeof slot === "string" ? parseHmsSeconds(slot) : parseHmsSeconds(slot.start);
     if (typeof slot === "string" && jitter.enabled && jitter.mode === "offset") {
       seconds += Math.min(jitter.offsetMin, jitter.offsetMax);
     }

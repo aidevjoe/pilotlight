@@ -79,8 +79,8 @@ export function ScheduleWindowCard({
               ? winRanges.length > 1
                 ? t("schedules.windowsSummaryTag", { count: winRanges.length })
                 : t("schedules.windowSummaryTag", {
-                    start: winRanges[0]?.start ?? w.jitter.windowStart,
-                    end: winRanges[0]?.end ?? w.jitter.windowEnd,
+                    start: winRanges[0]?.start ?? "09:00",
+                    end: winRanges[0]?.end ?? "09:30",
                   })
               : mode === "offset"
                 ? t("schedules.offsetSummaryTag", {

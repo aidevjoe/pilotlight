@@ -15,9 +15,7 @@ export interface TimeWindowRange {
 export interface JitterConfig {
   enabled: boolean;
   mode: JitterMode;
-  windowStart: string;
-  windowEnd: string;
-  /** 可选：按时间段随机模式下的多个时间段（如 [{ start: "09:00", end: "09:30" }, { start: "21:00", end: "21:30" }]）。 */
+  /** 按时间段随机模式下的触发时段列表（仅 mode === "window" 时有效，如 [{ start: "09:00", end: "09:30" }]）。 */
   windows?: TimeWindowRange[];
   offsetMin: number;
   offsetMax: number;
@@ -62,9 +60,7 @@ export interface ScheduleDefinition {
   targetKind: TargetKind;
   /** 绑定的目标 ID 列表（空数组表示该 targetKind 下所有可用目标）。 */
   targetIds: string[];
-  /** 主触发时间（HH:MM）；多时间点模式下同步保存为 times[0]，按时间段随机模式下同步保存为 windowStart。 */
-  time: string;
-  /** 可选：每日多个触发时间点（HH:MM 数组，如 ["09:00", "21:00"]）。 */
+  /** 每日触发时间点列表（HH:MM 数组，如 ["09:00"] 或 ["09:00", "21:00"]；仅 scheduleType === "window" 且非时间段随机模式时有效）。 */
   times?: string[];
   /** 可选：按周重复（0=周日 .. 6=周六）；为空表示每天。 */
   daysOfWeek?: number[];

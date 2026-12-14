@@ -24,8 +24,6 @@ const DEFAULT_JITTER: JitterConfig = {
   mode: "off",
   offsetMin: -120,
   offsetMax: 120,
-  windowStart: "08:00",
-  windowEnd: "09:00",
   granularity: "minute",
   deviceStagger: false,
   staggerSeconds: 0,
@@ -136,9 +134,6 @@ export function normalizeAndValidateSchedule(
         ? { ...prev.jitter }
         : { ...DEFAULT_JITTER };
 
-  let time =
-    assertOptionalStringField(raw.time, "time", 16) ??
-    (sameModeAsPrev && prev ? prev.time : "00:00");
   let times: string[] | undefined;
   let normalizedJitter: JitterConfig = rawJitter;
   let intervalMinutes: number | undefined;
@@ -178,7 +173,6 @@ export function normalizeAndValidateSchedule(
       }
       intervalWindow = { start: ws, end: we };
     }
-    time = intervalWindow?.start ?? "00:00";
     times = undefined;
   } else if (scheduleType === "cron") {
     const rawCron =
@@ -188,91 +182,66 @@ export function normalizeAndValidateSchedule(
     if (!check.ok) {
       throw new ValidationError(check.error ?? "Invalid cron expression");
     }
-    time = "00:00";
     times = undefined;
   } else {
-    const explicitFixedTime =
-      raw.jitter === undefined && (raw.time !== undefined || raw.times !== undefined);
+    const explicitFixedTime = raw.jitter === undefined && raw.times !== undefined;
     const isWindowMode =
       Boolean(rawJitter?.enabled && rawJitter?.mode === "window") &&
       !(preserve && explicitFixedTime);
     if (isWindowMode && rawJitter) {
-      const rawWindows = Array.isArray(rawJitter.windows) ? rawJitter.windows : [];
+      if (!Array.isArray(rawJitter.windows) || rawJitter.windows.length === 0) {
+        throw new ValidationError("Field jitter.windows must be a non-empty array of time ranges");
+      }
+      if (rawJitter.windows.length > 12) {
+        throw new ValidationError("At most 12 random time ranges are supported");
+      }
       const normalizedWindows: Array<{ start: string; end: string }> = [];
       const seenWin = new Set<string>();
-      if (rawWindows.length > 0) {
-        if (rawWindows.length > 12) {
-          throw new ValidationError("At most 12 random time ranges are supported");
-        }
-        for (const item of rawWindows) {
-          const rec = item as unknown as Record<string, unknown> | null;
-          const ws = assertStringField(rec?.start, "jitter.windows[].start", 16);
-          const we = assertStringField(rec?.end, "jitter.windows[].end", 16);
-          if (!HHMM_RE.test(ws) || !HHMM_RE.test(we)) {
-            throw new ValidationError(
-              "Random time range start/end must be in HH:MM format (00:00 - 23:59)",
-            );
-          }
-          const key = `${ws}-${we}`;
-          if (!seenWin.has(key)) {
-            seenWin.add(key);
-            normalizedWindows.push({ start: ws, end: we });
-          }
-        }
-        normalizedWindows.sort((a, b) => a.start.localeCompare(b.start));
-      } else {
-        const ws = assertStringField(rawJitter.windowStart, "jitter.windowStart", 16);
-        const we = assertStringField(rawJitter.windowEnd, "jitter.windowEnd", 16);
+      for (const item of rawJitter.windows) {
+        const rec = item as unknown as Record<string, unknown> | null;
+        const ws = assertStringField(rec?.start, "jitter.windows[].start", 16);
+        const we = assertStringField(rec?.end, "jitter.windows[].end", 16);
         if (!HHMM_RE.test(ws) || !HHMM_RE.test(we)) {
           throw new ValidationError(
             "Random time range start/end must be in HH:MM format (00:00 - 23:59)",
           );
         }
-        normalizedWindows.push({ start: ws, end: we });
+        const key = `${ws}-${we}`;
+        if (!seenWin.has(key)) {
+          seenWin.add(key);
+          normalizedWindows.push({ start: ws, end: we });
+        }
       }
-      const firstWin = normalizedWindows[0];
-      if (!firstWin) {
-        throw new ValidationError("At least one random time range is required");
-      }
+      normalizedWindows.sort((a, b) => a.start.localeCompare(b.start));
       normalizedJitter = {
         ...rawJitter,
-        windowStart: firstWin.start,
-        windowEnd: firstWin.end,
         windows: normalizedWindows,
       };
-      time = firstWin.start;
       times = undefined;
     } else {
       if (preserve && explicitFixedTime && normalizedJitter?.mode === "window") {
-        normalizedJitter = { ...normalizedJitter, enabled: false, mode: "off" };
+        normalizedJitter = { ...normalizedJitter, enabled: false, mode: "off", windows: undefined };
       }
       const rawTimes =
         raw.times !== undefined
           ? assertOptionalStringArray(raw.times, "times", 24)
-          : raw.time === undefined && sameModeAsPrev
+          : sameModeAsPrev
             ? prev?.times
             : undefined;
-      if (rawTimes && rawTimes.length > 0) {
-        const deduped = Array.from(new Set(rawTimes.map((t) => t.trim()).filter(Boolean)));
-        for (const t of deduped) {
-          if (!HHMM_RE.test(t)) {
-            throw new ValidationError(
-              `Trigger time "${t}" must be in HH:MM format (00:00 - 23:59)`,
-            );
-          }
-        }
-        deduped.sort();
-        times = deduped;
-        time = deduped[0] ?? time;
-      } else {
-        const rawTimeVal =
-          raw.time !== undefined ? raw.time : sameModeAsPrev ? prev?.time : undefined;
-        time = assertStringField(rawTimeVal, "time", 16);
-        if (!HHMM_RE.test(time)) {
-          throw new ValidationError("Field time must be in HH:MM format (00:00 - 23:59)");
-        }
-        times = [time];
+      if (!rawTimes || rawTimes.length === 0) {
+        throw new ValidationError("Field times must be a non-empty array of HH:MM strings");
       }
+      const deduped = Array.from(new Set(rawTimes.map((t) => t.trim()).filter(Boolean)));
+      if (deduped.length === 0) {
+        throw new ValidationError("Field times must be a non-empty array of HH:MM strings");
+      }
+      for (const t of deduped) {
+        if (!HHMM_RE.test(t)) {
+          throw new ValidationError(`Trigger time "${t}" must be in HH:MM format (00:00 - 23:59)`);
+        }
+      }
+      deduped.sort();
+      times = deduped;
     }
   }
 
@@ -349,23 +318,22 @@ export function normalizeAndValidateSchedule(
     3600,
   );
 
+  const sanitizedJitterEnabled = Boolean(normalizedJitter?.enabled);
+  const sanitizedJitterMode: JitterConfig["mode"] =
+    normalizedJitter?.mode === "window" ||
+    normalizedJitter?.mode === "offset" ||
+    normalizedJitter?.mode === "off"
+      ? normalizedJitter.mode
+      : "off";
   const sanitizedJitter: JitterConfig = {
-    enabled: Boolean(normalizedJitter?.enabled),
-    mode:
-      normalizedJitter?.mode === "window" ||
-      normalizedJitter?.mode === "offset" ||
-      normalizedJitter?.mode === "off"
-        ? normalizedJitter.mode
-        : "off",
-    windowStart:
-      typeof normalizedJitter?.windowStart === "string"
-        ? normalizedJitter.windowStart
-        : DEFAULT_JITTER.windowStart,
-    windowEnd:
-      typeof normalizedJitter?.windowEnd === "string"
-        ? normalizedJitter.windowEnd
-        : DEFAULT_JITTER.windowEnd,
-    ...(normalizedJitter?.windows ? { windows: normalizedJitter.windows } : {}),
+    enabled: sanitizedJitterEnabled,
+    mode: sanitizedJitterMode,
+    ...(scheduleType === "window" &&
+    sanitizedJitterEnabled &&
+    sanitizedJitterMode === "window" &&
+    normalizedJitter?.windows?.length
+      ? { windows: normalizedJitter.windows }
+      : {}),
     offsetMin:
       typeof normalizedJitter?.offsetMin === "number" && Number.isFinite(normalizedJitter.offsetMin)
         ? normalizedJitter.offsetMin
@@ -450,8 +418,7 @@ export function normalizeAndValidateSchedule(
     scheduleType,
     targetKind,
     targetIds,
-    time,
-    times,
+    ...(times ? { times } : {}),
     daysOfWeek,
     daysOfMonth,
     intervalMinutes,
@@ -475,8 +442,7 @@ export function shouldResetNextFire(prev: ScheduleDefinition, saved: ScheduleDef
   return (
     prev.scheduleType !== saved.scheduleType ||
     prev.targetKind !== saved.targetKind ||
-    prev.time !== saved.time ||
-    JSON.stringify(prev.times ?? [prev.time]) !== JSON.stringify(saved.times ?? [saved.time]) ||
+    JSON.stringify(prev.times ?? null) !== JSON.stringify(saved.times ?? null) ||
     JSON.stringify(prev.daysOfWeek ?? null) !== JSON.stringify(saved.daysOfWeek ?? null) ||
     JSON.stringify(prev.daysOfMonth ?? null) !== JSON.stringify(saved.daysOfMonth ?? null) ||
     prev.intervalMinutes !== saved.intervalMinutes ||
