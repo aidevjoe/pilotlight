@@ -44,6 +44,7 @@ export interface SnippetEvalInput {
   timeoutMs?: number;
   dryRun?: boolean;
   params?: Record<string, unknown>;
+  includeArtifactContent?: boolean;
 }
 
 export interface SnippetEvalResult {
@@ -51,6 +52,7 @@ export interface SnippetEvalResult {
   output?: unknown;
   structuredOutput?: Record<string, unknown>;
   artifacts?: ScriptArtifactInfo[];
+  artifactContents?: Array<ScriptArtifactInfo & { content: Uint8Array }>;
   error?: string;
   errorCode?: string;
   durationMs: number;
@@ -311,11 +313,22 @@ export async function executeSnippetEval(
       }),
     );
 
+    const artifactContents = input.includeArtifactContent
+      ? memArtifacts.items.map((a) => ({
+          artifactId: a.artifactId,
+          name: a.name,
+          mimeType: a.mimeType,
+          sizeBytes: a.sizeBytes,
+          content: a.content,
+        }))
+      : undefined;
+
     return {
       ok: res.ok,
       output: safeReturnOutput ?? structuredOutput,
       ...(structuredOutput ? { structuredOutput } : {}),
       ...(artifactList.length > 0 ? { artifacts: artifactList } : {}),
+      ...(artifactContents && artifactContents.length > 0 ? { artifactContents } : {}),
       error: res.error !== undefined ? gateway.redactText(res.error) : undefined,
       errorCode: res.errorCode,
       durationMs: res.durationMs,

@@ -46,6 +46,19 @@ export class KvRepository {
     return Number(res.changes);
   }
 
+  /**
+   * 列出指定命名空间及其子命名空间（`<namespace>:*`，如多账号隔离的 `script:<id>:env:<envId>`）。
+   */
+  listNamespacesByPrefix(namespace: string): string[] {
+    const escaped = namespace.replace(/[\\%_]/g, "\\$&");
+    const rows = this.db.raw
+      .prepare(
+        "SELECT DISTINCT namespace FROM kv_store WHERE namespace = ? OR namespace LIKE ? ESCAPE '\\' ORDER BY namespace ASC",
+      )
+      .all(namespace, `${escaped}:%`) as Array<{ namespace: string }>;
+    return rows.map((r) => String(r.namespace));
+  }
+
   listByNamespace(namespace: string): Record<string, unknown> {
     const rows = this.db.raw
       .prepare("SELECT key, value_json FROM kv_store WHERE namespace = ? ORDER BY key ASC")

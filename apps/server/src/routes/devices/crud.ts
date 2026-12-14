@@ -5,7 +5,7 @@ import {
   SCRCPY_QUALITY_PRESETS,
   ValidationError,
 } from "@pilot/contracts";
-import { OCR_TCP_PORT, SwiptClient, SwiptError, sanitizeSwiptAddress } from "@pilot/device-gateway";
+import { SwiptClient, SwiptError, sanitizeSwiptAddress } from "@pilot/device-gateway";
 import { recordAudit } from "../../audit.js";
 import { cleanupDeviceReferences } from "../../cleanup-references.js";
 import {
@@ -16,11 +16,10 @@ import {
   sendJson,
 } from "../../http-utils.js";
 import { Router } from "../../router.js";
-import { extractTransportHost } from "../../utils.js";
 import {
   assertDevicePlatform,
   ensureConnectedSlot,
-  probeTcpEndpoint,
+  probeDeviceHealth,
   requireDeviceModule,
   resolveAndroidAdapter,
 } from "./helpers.js";
@@ -449,86 +448,9 @@ export const devicesCrudRouter = new Router()
     sendJson(res, 200, { items: ctx.leaseRepo.listActive() });
   })
   .get("/api/devices/:id/health", async ({ res, ctx, params }) => {
-    const dm = requireDeviceModule(ctx);
     const deviceId = params.id ?? "";
-    const rec = ctx.deviceRepo.getById(deviceId);
-    if (!rec) {
-      throw new ValidationError(`Unregistered device: ${deviceId}`);
-    }
-    if (rec.platform === "ios") {
-      const started = Date.now();
-      let iosState: "online" | "offline" | "unauthorized" = "offline";
-      let iosError: string | undefined;
-      try {
-        // 已注册 iOS 设备直接探活，不触发全局 mDNS 扫描
-        await new SwiptClient({ serial: rec.transportAddr, timeoutMs: 2_000 }).getInfo();
-        iosState = "online";
-      } catch (err) {
-        if (err instanceof SwiptError && err.code === "SWIPT_UNAUTHORIZED") {
-          iosState = "unauthorized";
-        }
-        iosError = err instanceof Error ? err.message : String(err);
-      }
-      if (iosState === "online") {
-        dm.reportDeviceConnectionOk(deviceId);
-      } else {
-        dm.reportDeviceConnectionError(
-          deviceId,
-          iosError || `Swipt API unreachable: ${sanitizeSwiptAddress(rec.transportAddr)}`,
-        );
-      }
-      sendJson(res, 200, {
-        deviceId,
-        platform: "ios",
-        transportAddr: sanitizeSwiptAddress(rec.transportAddr),
-        adbState: iosState,
-        ocrHost: "swipt-vision",
-        ocrPort: 0,
-        ocrOk: iosState === "online",
-        ocrLatencyMs: Math.max(1, Date.now() - started),
-        ocrError: iosError,
-        lease: ctx.leaseRepo.getOwner(deviceId) ?? null,
-        scrcpyRunning: false,
-      });
-      return;
-    }
-
-    const host = extractTransportHost(rec.transportAddr, rec.transportAddr);
-
-    const androidAdapter = resolveAndroidAdapter(ctx);
-    const [adbState, ocrProbe] = await Promise.all([
-      (androidAdapter ? androidAdapter.scanAdbDevices() : dm.platformAdapter.scanDevices())
-        .then((list) => {
-          const st = list.find((d) => d.transportAddr === rec.transportAddr)?.state;
-          return !st || st === "discovered" ? "offline" : st;
-        })
-        .catch(() => "unknown" as const),
-      probeTcpEndpoint(host, OCR_TCP_PORT, 2_000),
-    ]);
-    if (adbState === "online") {
-      dm.reportDeviceConnectionOk(deviceId);
-    } else if (adbState === "unauthorized") {
-      dm.reportDeviceConnectionError(
-        deviceId,
-        `Device is unauthorized for ADB debugging; tap Allow on the phone (${rec.transportAddr})`,
-      );
-    } else if (adbState === "offline") {
-      dm.reportDeviceConnectionError(deviceId, `ADB device offline (${rec.transportAddr})`);
-    }
-
-    sendJson(res, 200, {
-      deviceId,
-      platform: "android",
-      transportAddr: rec.transportAddr,
-      adbState,
-      ocrHost: host,
-      ocrPort: OCR_TCP_PORT,
-      ocrOk: ocrProbe.ok,
-      ocrLatencyMs: ocrProbe.latencyMs,
-      ocrError: ocrProbe.error,
-      lease: ctx.leaseRepo.getOwner(deviceId) ?? null,
-      scrcpyRunning: dm.scrcpyHub.isStreamRunning(deviceId),
-    });
+    const health = await probeDeviceHealth(ctx, deviceId);
+    sendJson(res, 200, health);
   })
   .post("/api/devices/:id/connect", async ({ res, ctx, params }) => {
     const deviceId = params.id ?? "";

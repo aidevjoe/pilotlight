@@ -1,13 +1,4 @@
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import path from "node:path";
 import {
   DEFAULT_HEADLESS_POOL_ID,
   isHeadlessTargetId,
@@ -49,10 +40,10 @@ import { mergeScriptEntriesState } from "./script-entries.js";
 import {
   buildScriptResponseItem,
   collectExportFiles,
+  installScriptZip,
   isEditableScriptTextFile,
-  normalizeEditorFilePath,
   pruneOldScriptVersions,
-  readEntrySource,
+  resolveScriptAssetContext,
   rollbackScriptVersion,
   saveEditableScript,
   syncInstalledVersionToRepos,
@@ -70,47 +61,6 @@ async function readBinaryBody(req: IncomingMessage, maxBytes = 12 * 1024 * 1024)
     chunks.push(buf);
   }
   return Buffer.concat(chunks);
-}
-
-async function resolveScriptAssetContext(ctx: ControlPlaneContext, scriptId: string) {
-  const item = ctx.scriptRepo.getById(scriptId);
-  if (!item) {
-    return null;
-  }
-  const activeVer = ctx.scriptVersionRepo.getActive(scriptId);
-  if (!activeVer) {
-    throw new ValidationError(
-      `Script ${scriptId} has no active version directory yet; save the script first`,
-    );
-  }
-  let installDir = activeVer.installDir;
-  try {
-    const onDisk = await ctx.scriptInstaller.getVersion(scriptId, activeVer.version);
-    if (onDisk?.installDir) installDir = onDisk.installDir;
-  } catch {
-    // 回退使用 DB 中记录的路径
-  }
-  const rootReal = realpathSync(installDir);
-
-  const resolveSafeAssetTarget = (rawPath: string) => {
-    const rel = normalizeEditorFilePath(rawPath);
-    if (!/\.(?:png|jpe?g|webp)$/i.test(rel)) {
-      throw new ValidationError("Image assets must be .png, .jpg, .jpeg, or .webp");
-    }
-    const full = path.resolve(rootReal, rel);
-    if (full !== rootReal && !full.startsWith(`${rootReal}${path.sep}`)) {
-      throw new ValidationError(`Asset path escapes script directory: ${rawPath}`);
-    }
-    return { rel, full };
-  };
-
-  const listAssets = () =>
-    collectExportFiles(rootReal)
-      .filter((f) => f.name !== "manifest.json" && !isEditableScriptTextFile(f.name))
-      .map((f) => ({ path: f.name, sizeBytes: f.content.byteLength }))
-      .sort((a, b) => a.path.localeCompare(b.path));
-
-  return { activeVer, rootReal, resolveSafeAssetTarget, listAssets };
 }
 
 const scriptRouter = new Router()
@@ -175,33 +125,29 @@ const scriptRouter = new Router()
       expectedSha256 = url.searchParams.get("expectedSha256")?.trim() || undefined;
     }
 
-    const installed = await ctx.scriptInstaller.installZip(zipBuffer, {
+    const { item, record, installed, upgraded, previousVersion } = await installScriptZip(ctx, {
+      zipBuffer,
       expectedSha256,
       activate: true,
     });
-    const prevRecord = ctx.scriptRepo.getById(installed.id);
-    const previousVersion = prevRecord?.version;
-    const entrySource = readEntrySource(installed.installDir, installed.manifest.entry);
-    const record = syncInstalledVersionToRepos(ctx, installed, entrySource);
-    await pruneOldScriptVersions(ctx, installed.id);
     recordAudit(ctx, req, {
       category: "script",
       action: "script.install_zip",
       resourceType: "script",
       resourceId: record.scriptId,
       resourceName: record.name,
-      summary: `${previousVersion ? "Upgraded" : "Installed"} script "${record.name}" from ZIP (v${record.version})`,
+      summary: `${upgraded ? "Upgraded" : "Installed"} script "${record.name}" from ZIP (v${record.version})`,
       detail: {
         version: record.version,
-        upgraded: Boolean(previousVersion),
+        upgraded,
         previousVersion,
         permissions: record.manifest.permissions,
       },
     });
     sendJson(res, 200, {
-      item: buildScriptResponseItem(ctx, record),
+      item,
       version: installed,
-      upgraded: Boolean(previousVersion),
+      upgraded,
       previousVersion,
     });
   })
@@ -590,31 +536,16 @@ const scriptRouter = new Router()
       });
       return;
     }
-    const { rel, full } = assetCtx.resolveSafeAssetTarget(rawAssetPath);
-    if (!existsSync(full)) {
-      sendJson(res, 404, { error: "ASSET_NOT_FOUND", path: rel });
+    const asset = assetCtx.readAsset(rawAssetPath);
+    if (!asset) {
+      sendJson(res, 404, { error: "ASSET_NOT_FOUND", path: rawAssetPath });
       return;
     }
-    const realTarget = realpathSync(full);
-    if (
-      realTarget !== assetCtx.rootReal &&
-      !realTarget.startsWith(`${assetCtx.rootReal}${path.sep}`)
-    ) {
-      throw new ValidationError(`Asset symlink escapes script directory: ${rel}`);
-    }
-    const buf = readFileSync(realTarget);
-    const ext = path.extname(rel).toLowerCase();
-    const mime =
-      ext === ".jpg" || ext === ".jpeg"
-        ? "image/jpeg"
-        : ext === ".webp"
-          ? "image/webp"
-          : "image/png";
     res.statusCode = 200;
     applySecurityHeaders(res);
-    res.setHeader("Content-Type", mime);
+    res.setHeader("Content-Type", asset.mimeType);
     res.setHeader("Cache-Control", "no-store");
-    res.end(buf);
+    res.end(asset.bytes);
   })
   .post("/api/scripts/:id/assets", async ({ req, res, ctx, params }) => {
     const scriptId = params.id ?? "";
@@ -629,20 +560,11 @@ const scriptRouter = new Router()
     );
     const rawAssetPath = assertStringField(body.assetPath, "assetPath", 200).trim();
     const rawB64 = assertStringField(body.imageBase64, "imageBase64", 10 * 1024 * 1024).trim();
-    const { rel, full } = assetCtx.resolveSafeAssetTarget(rawAssetPath);
-    const cleanedB64 = rawB64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
-    const bytes = Buffer.from(cleanedB64, "base64");
-    if (bytes.byteLength < 16 || bytes.byteLength > 6 * 1024 * 1024) {
-      throw new ValidationError("Image asset size must be between 16B and 6MB");
-    }
-    mkdirSync(path.dirname(full), { recursive: true });
-    writeFileSync(full, bytes);
+    const saved = assetCtx.writeAsset(rawAssetPath, rawB64);
     sendJson(res, 200, {
       ok: true,
       scriptId,
-      path: rel,
-      sizeBytes: bytes.byteLength,
-      assets: assetCtx.listAssets(),
+      ...saved,
     });
   })
   .delete("/api/scripts/:id/assets", async ({ res, ctx, url, params }) => {
@@ -656,20 +578,8 @@ const scriptRouter = new Router()
     if (!rawAssetPath) {
       throw new ValidationError("Missing asset path to delete");
     }
-    const { rel, full } = assetCtx.resolveSafeAssetTarget(rawAssetPath);
-    let deleted = false;
-    if (existsSync(full)) {
-      const realTarget = realpathSync(full);
-      if (
-        realTarget !== assetCtx.rootReal &&
-        !realTarget.startsWith(`${assetCtx.rootReal}${path.sep}`)
-      ) {
-        throw new ValidationError(`Asset symlink escapes script directory: ${rel}`);
-      }
-      unlinkSync(realTarget);
-      deleted = true;
-    }
-    sendJson(res, 200, { ok: true, deleted, scriptId, path: rel, assets: assetCtx.listAssets() });
+    const removed = assetCtx.deleteAsset(rawAssetPath);
+    sendJson(res, 200, { ok: true, scriptId, ...removed });
   })
   // ---------- 脚本文件列表与导出 ----------
   .get("/api/scripts/:id/files", async ({ res, ctx, params }) => {

@@ -637,6 +637,10 @@ export async function routeRunRequests(
     const sinceSeq = sinceRaw !== null ? Number(sinceRaw) : undefined;
     const beforeRaw = url.searchParams.get("beforeSeq");
     const beforeSeq = beforeRaw !== null ? Number(beforeRaw) : undefined;
+    const minFrameRaw = url.searchParams.get("minFrameSeq");
+    const minFrameSeq = minFrameRaw !== null ? Number(minFrameRaw) : undefined;
+    const maxFrameRaw = url.searchParams.get("maxFrameSeq");
+    const maxFrameSeq = maxFrameRaw !== null ? Number(maxFrameRaw) : undefined;
     const limitRaw = url.searchParams.get("limit");
     const limit = limitRaw !== null ? Number(limitRaw) : undefined;
     const orderRaw = url.searchParams.get("order")?.trim().toLowerCase();
@@ -655,6 +659,10 @@ export async function routeRunRequests(
       includeDebug,
       sinceSeq: sinceSeq !== undefined && Number.isFinite(sinceSeq) ? sinceSeq : undefined,
       beforeSeq: beforeSeq !== undefined && Number.isFinite(beforeSeq) ? beforeSeq : undefined,
+      minFrameSeq:
+        minFrameSeq !== undefined && Number.isFinite(minFrameSeq) ? minFrameSeq : undefined,
+      maxFrameSeq:
+        maxFrameSeq !== undefined && Number.isFinite(maxFrameSeq) ? maxFrameSeq : undefined,
       limit: limit !== undefined && Number.isFinite(limit) ? limit : undefined,
       includeEvidence,
     };

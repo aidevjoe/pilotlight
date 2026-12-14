@@ -71,6 +71,10 @@ export interface LogQueryFilter {
   grep?: string;
   sinceSeq?: number;
   beforeSeq?: number;
+  /** 可选：仅保留关联帧号 >= minFrameSeq 的日志事件。 */
+  minFrameSeq?: number;
+  /** 可选：仅保留关联帧号 <= maxFrameSeq 的日志事件。 */
+  maxFrameSeq?: number;
   /** 排序方向：`"asc"` 从旧到新（默认），`"desc"` 从新到旧。 */
   order?: "asc" | "desc";
   limit?: number;

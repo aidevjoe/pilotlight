@@ -614,6 +614,16 @@ export class RunRepository {
       params.push(pattern, pattern, pattern, pattern);
     }
 
+    if (filter.minFrameSeq !== undefined && Number.isFinite(filter.minFrameSeq)) {
+      conditions.push("frame_seq >= ?");
+      params.push(Math.floor(filter.minFrameSeq));
+    }
+
+    if (filter.maxFrameSeq !== undefined && Number.isFinite(filter.maxFrameSeq)) {
+      conditions.push("frame_seq <= ?");
+      params.push(Math.floor(filter.maxFrameSeq));
+    }
+
     const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
     return { where, params };
   }

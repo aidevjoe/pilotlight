@@ -1,4 +1,13 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { type ScriptRecord, type StoredScriptManifest, ValidationError } from "@pilot/contracts";
 import { createZipBuffer } from "@pilot/script-runner";
@@ -82,15 +91,22 @@ export function collectExportFiles(
   return files;
 }
 
-export function buildScriptResponseItem(ctx: ControlPlaneContext, item: ScriptRecord) {
+export function buildScriptResponseItem(
+  ctx: ControlPlaneContext,
+  item: ScriptRecord,
+  options?: { includeSource?: boolean },
+) {
   const versions = ctx.scriptVersionRepo.listByScript(item.scriptId);
   const activeVer = versions.find((v) => v.isActive) ?? versions[0];
   const activeManifest = activeVer?.manifest as Partial<ScriptManifest> | undefined;
   const overrides = ctx.scriptMetaRepo.getEntryEnabledMap(item.scriptId);
   const savedParamsMap = ctx.scriptMetaRepo.getSavedParamsMap(item.scriptId);
   const entries = mergeScriptEntriesState(activeManifest, overrides, savedParamsMap);
+  const includeSource = options?.includeSource !== false;
+  const { sourceCode, ...itemWithoutSource } = item;
   return {
-    ...item,
+    ...itemWithoutSource,
+    ...(includeSource ? { sourceCode } : {}),
     minPilotVersion: activeManifest?.minPilotVersion ?? item.manifest.minPilotVersion,
     author: activeManifest?.author,
     authorUrl: activeManifest?.authorUrl,
@@ -367,6 +383,66 @@ export async function saveEditableScript(ctx: ControlPlaneContext, input: SaveEd
   };
 }
 
+export interface InstallScriptZipInput {
+  zipBuffer: Buffer;
+  expectedSha256?: string;
+  activate?: boolean;
+  includeSource?: boolean;
+}
+
+/**
+ * 统一的脚本 ZIP 整包安装入口（供 REST `POST /api/scripts/install-zip` 与 MCP `pilot_install_zip` 共用），
+ * 负责 ZIP 校验安装、数据库同步、历史版本淘汰与升级态判定。
+ */
+export async function installScriptZip(ctx: ControlPlaneContext, input: InstallScriptZipInput) {
+  const activate = input.activate !== false;
+  const installed = await ctx.scriptInstaller.installZip(input.zipBuffer, {
+    expectedSha256: input.expectedSha256,
+    activate,
+  });
+  const prevRecord = ctx.scriptRepo.getById(installed.id);
+  const previousVersion = prevRecord?.version;
+  const activeVersionBefore = ctx.scriptVersionRepo.getActive(installed.id);
+  const overwritingActive =
+    activeVersionBefore !== undefined && activeVersionBefore.version === installed.version;
+  const effectiveActivate = activate || overwritingActive;
+
+  let record: ScriptRecord;
+  if (effectiveActivate) {
+    const entrySource = readEntrySource(installed.installDir, installed.manifest.entry);
+    record = syncInstalledVersionToRepos(ctx, installed, entrySource);
+  } else {
+    if (!prevRecord) {
+      await ctx.scriptInstaller.uninstallVersion(installed.id, installed.version).catch(() => {});
+      throw new ValidationError(
+        `Script "${installed.id}" is not yet installed; first-time installation requires activate: true`,
+      );
+    }
+    ctx.scriptVersionRepo.upsertVersion({
+      scriptId: installed.id,
+      version: installed.version,
+      manifest: installed.manifest as unknown as Record<string, unknown>,
+      installDir: installed.installDir,
+      bundlePath: installed.bundlePath,
+      packageSha256: installed.packageSha256,
+      bundleSha256: installed.bundleSha256,
+      isActive: false,
+      installedAt: installed.installedAt,
+    });
+    record = prevRecord;
+  }
+
+  await pruneOldScriptVersions(ctx, installed.id);
+  return {
+    item: buildScriptResponseItem(ctx, record, { includeSource: input.includeSource }),
+    record,
+    installed,
+    upgraded: Boolean(previousVersion),
+    previousVersion,
+    activated: effectiveActivate,
+  };
+}
+
 /**
  * 统一的脚本版本回滚入口（供 REST `POST /api/scripts/:id/rollback` 与 MCP `pilot_rollback_script` 共用）。
  */
@@ -412,5 +488,136 @@ export async function rollbackScriptVersion(
   return {
     item: buildScriptResponseItem(ctx, updated),
     rolled,
+  };
+}
+
+export interface ScriptAssetSummary {
+  path: string;
+  sizeBytes: number;
+}
+
+export interface ScriptAssetReadResult {
+  path: string;
+  mimeType: "image/png" | "image/jpeg" | "image/webp";
+  sizeBytes: number;
+  bytes: Buffer;
+}
+
+/**
+ * 统一的脚本静态图片资产操作上下文（供 REST `/api/scripts/:id/assets` 与 MCP 资产工具共用），
+ * 保证路径遍历防护、符号链接逃逸校验、扩展名白名单与体积上限完全一致。
+ */
+export async function resolveScriptAssetContext(ctx: ControlPlaneContext, scriptId: string) {
+  const item = ctx.scriptRepo.getById(scriptId);
+  if (!item) {
+    return null;
+  }
+  const activeVer = ctx.scriptVersionRepo.getActive(scriptId);
+  if (!activeVer) {
+    throw new ValidationError(
+      `Script ${scriptId} has no active version directory yet; save the script first`,
+    );
+  }
+  let installDir = activeVer.installDir;
+  try {
+    const onDisk = await ctx.scriptInstaller.getVersion(scriptId, activeVer.version);
+    if (onDisk?.installDir) installDir = onDisk.installDir;
+  } catch {
+    // 回退使用 DB 中记录的路径
+  }
+  const rootReal = realpathSync(installDir);
+
+  const resolveSafeAssetTarget = (rawPath: string) => {
+    const rel = normalizeEditorFilePath(rawPath);
+    if (!/\.(?:png|jpe?g|webp)$/i.test(rel)) {
+      throw new ValidationError("Image assets must be .png, .jpg, .jpeg, or .webp");
+    }
+    const full = path.resolve(rootReal, rel);
+    if (full !== rootReal && !full.startsWith(`${rootReal}${path.sep}`)) {
+      throw new ValidationError(`Asset path escapes script directory: ${rawPath}`);
+    }
+    return { rel, full };
+  };
+
+  const listAssets = (): ScriptAssetSummary[] =>
+    collectExportFiles(rootReal)
+      .filter((f) => f.name !== "manifest.json" && !isEditableScriptTextFile(f.name))
+      .map((f) => ({ path: f.name, sizeBytes: f.content.byteLength }))
+      .sort((a, b) => a.path.localeCompare(b.path));
+
+  const readAsset = (rawPath: string): ScriptAssetReadResult | null => {
+    const { rel, full } = resolveSafeAssetTarget(rawPath);
+    if (!existsSync(full)) {
+      return null;
+    }
+    const realTarget = realpathSync(full);
+    if (realTarget !== rootReal && !realTarget.startsWith(`${rootReal}${path.sep}`)) {
+      throw new ValidationError(`Asset symlink escapes script directory: ${rel}`);
+    }
+    const bytes = readFileSync(realTarget);
+    const ext = path.extname(rel).toLowerCase();
+    const mimeType =
+      ext === ".jpg" || ext === ".jpeg"
+        ? "image/jpeg"
+        : ext === ".webp"
+          ? "image/webp"
+          : "image/png";
+    return { path: rel, mimeType, sizeBytes: bytes.byteLength, bytes };
+  };
+
+  const writeAsset = (
+    rawPath: string,
+    rawBase64: string,
+  ): { path: string; sizeBytes: number; assets: ScriptAssetSummary[] } => {
+    const { rel, full } = resolveSafeAssetTarget(rawPath);
+    const cleanedB64 = rawBase64.trim().replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
+    const bytes = Buffer.from(cleanedB64, "base64");
+    if (bytes.byteLength < 16 || bytes.byteLength > 6 * 1024 * 1024) {
+      throw new ValidationError("Image asset size must be between 16B and 6MB");
+    }
+    const parentDir = path.dirname(full);
+    mkdirSync(parentDir, { recursive: true });
+    const realParent = realpathSync(parentDir);
+    if (realParent !== rootReal && !realParent.startsWith(`${rootReal}${path.sep}`)) {
+      throw new ValidationError(`Asset directory symlink escapes script directory: ${rel}`);
+    }
+    if (existsSync(full)) {
+      if (lstatSync(full).isSymbolicLink()) {
+        throw new ValidationError(`Refusing to overwrite symlinked asset: ${rel}`);
+      }
+      const realTarget = realpathSync(full);
+      if (realTarget !== rootReal && !realTarget.startsWith(`${rootReal}${path.sep}`)) {
+        throw new ValidationError(`Asset symlink escapes script directory: ${rel}`);
+      }
+    }
+    writeFileSync(full, bytes);
+    return { path: rel, sizeBytes: bytes.byteLength, assets: listAssets() };
+  };
+
+  const deleteAsset = (
+    rawPath: string,
+  ): { path: string; deleted: boolean; assets: ScriptAssetSummary[] } => {
+    const { rel, full } = resolveSafeAssetTarget(rawPath);
+    let deleted = false;
+    if (existsSync(full)) {
+      const realTarget = realpathSync(full);
+      if (realTarget !== rootReal && !realTarget.startsWith(`${rootReal}${path.sep}`)) {
+        throw new ValidationError(`Asset symlink escapes script directory: ${rel}`);
+      }
+      unlinkSync(realTarget);
+      deleted = true;
+    }
+    return { path: rel, deleted, assets: listAssets() };
+  };
+
+  return {
+    item,
+    activeVer,
+    rootReal,
+    resolveSafeAssetTarget,
+    listAssets,
+    readAsset,
+    writeAsset,
+    deleteAsset,
   };
 }

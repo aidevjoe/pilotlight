@@ -1,12 +1,19 @@
 import net from "node:net";
 import { type DevicePlatform, type OcrBackend, ValidationError } from "@pilot/contracts";
 import {
+  AdbCliRunner,
   AndroidPlatformAdapter,
+  assertValidAndroidPackageName,
   CompositePlatformAdapter,
   createOcrBackend,
   type DeviceSlot,
+  escapeAndroidShellArg,
+  OCR_TCP_PORT,
   resolveOcrMode,
+  SwiptClient,
+  SwiptError,
   SwiptIOSDevice,
+  sanitizeSwiptAddress,
 } from "@pilot/device-gateway";
 import type { ControlPlaneContext } from "../../context.js";
 import type { DeviceModule } from "../../device/device-module.js";
@@ -211,4 +218,219 @@ export function resolveDeviceOcrBackend(
     host,
     deviceBackend: iosAdapter?.ocrBackend(),
   });
+}
+
+export interface DeviceHealthProbeResult {
+  deviceId: string;
+  platform: DevicePlatform;
+  transportAddr: string;
+  adbState: string;
+  ocrHost: string;
+  ocrPort: number;
+  ocrOk: boolean;
+  ocrLatencyMs?: number;
+  ocrError?: string;
+  lease: ReturnType<ControlPlaneContext["leaseRepo"]["getOwner"]> | null;
+  scrcpyRunning: boolean;
+}
+
+/**
+ * 统一的设备健康探针（供 REST `GET /api/devices/:id/health` 与 MCP `pilot_device_diagnose` 共用）。
+ */
+export async function probeDeviceHealth(
+  ctx: ControlPlaneContext,
+  deviceId: string,
+): Promise<DeviceHealthProbeResult> {
+  const dm = requireDeviceModule(ctx);
+  const rec = ctx.deviceRepo.getById(deviceId);
+  if (!rec) {
+    throw new ValidationError(`Unregistered device: ${deviceId}`);
+  }
+  if (rec.platform === "ios") {
+    const started = Date.now();
+    let iosState: "online" | "offline" | "unauthorized" = "offline";
+    let iosError: string | undefined;
+    try {
+      await new SwiptClient({ serial: rec.transportAddr, timeoutMs: 2_000 }).getInfo();
+      iosState = "online";
+    } catch (err) {
+      if (err instanceof SwiptError && err.code === "SWIPT_UNAUTHORIZED") {
+        iosState = "unauthorized";
+      }
+      iosError = err instanceof Error ? err.message : String(err);
+    }
+    if (iosState === "online") {
+      dm.reportDeviceConnectionOk(deviceId);
+    } else {
+      dm.reportDeviceConnectionError(
+        deviceId,
+        iosError || `Swipt API unreachable: ${sanitizeSwiptAddress(rec.transportAddr)}`,
+      );
+    }
+    return {
+      deviceId,
+      platform: "ios",
+      transportAddr: sanitizeSwiptAddress(rec.transportAddr),
+      adbState: iosState,
+      ocrHost: "swipt-vision",
+      ocrPort: 0,
+      ocrOk: iosState === "online",
+      ocrLatencyMs: Math.max(1, Date.now() - started),
+      ocrError: iosError,
+      lease: ctx.leaseRepo.getOwner(deviceId) ?? null,
+      scrcpyRunning: false,
+    };
+  }
+
+  const host = extractTransportHost(rec.transportAddr, rec.transportAddr);
+  const androidAdapter = resolveAndroidAdapter(ctx);
+  const [adbState, ocrProbe] = await Promise.all([
+    (androidAdapter ? androidAdapter.scanAdbDevices() : dm.platformAdapter.scanDevices())
+      .then((list) => {
+        const st = list.find((d) => d.transportAddr === rec.transportAddr)?.state;
+        return !st || st === "discovered" ? "offline" : st;
+      })
+      .catch(() => "unknown" as const),
+    probeTcpEndpoint(host, OCR_TCP_PORT, 2_000),
+  ]);
+  if (adbState === "online") {
+    dm.reportDeviceConnectionOk(deviceId);
+  } else if (adbState === "unauthorized") {
+    dm.reportDeviceConnectionError(
+      deviceId,
+      `Device is unauthorized for ADB debugging; tap Allow on the phone (${rec.transportAddr})`,
+    );
+  } else if (adbState === "offline") {
+    dm.reportDeviceConnectionError(deviceId, `ADB device offline (${rec.transportAddr})`);
+  }
+
+  return {
+    deviceId,
+    platform: "android",
+    transportAddr: rec.transportAddr,
+    adbState,
+    ocrHost: host,
+    ocrPort: OCR_TCP_PORT,
+    ocrOk: ocrProbe.ok,
+    ocrLatencyMs: ocrProbe.latencyMs,
+    ocrError: ocrProbe.error,
+    lease: ctx.leaseRepo.getOwner(deviceId) ?? null,
+    scrcpyRunning: dm.scrcpyHub.isStreamRunning(deviceId),
+  };
+}
+
+/**
+ * 统一的 Android 端侧 OCR 拉起/重启入口（供 REST `POST /api/devices/:id/ocr/ensure` 与 MCP `pilot_device_diagnose` 共用）。
+ */
+export async function ensureDeviceOcr(
+  ctx: ControlPlaneContext,
+  deviceId: string,
+  options?: { forceRestart?: boolean },
+): Promise<{
+  ok: true;
+  deviceId: string;
+  host: string;
+  port: number;
+  restarted: boolean;
+  sha256: string;
+}> {
+  const dm = requireDeviceModule(ctx);
+  const rec = ctx.deviceRepo.getById(deviceId);
+  if (!rec) {
+    throw new ValidationError(`Unregistered device: ${deviceId}`);
+  }
+  if (rec.platform !== "android") {
+    throw new ValidationError(
+      `Device ${deviceId} uses platform ${rec.platform}; on-device OCR recovery is not applicable`,
+    );
+  }
+  const restarted = Boolean(options?.forceRestart);
+  const host = restarted
+    ? await dm.ocrManager.restart(rec.deviceId, rec.transportAddr)
+    : await dm.ocrManager.ensureRunning(rec.deviceId, rec.transportAddr);
+  const sha256 = await dm.ocrManager.localSha256().catch(() => "");
+  return {
+    ok: true,
+    deviceId,
+    host,
+    port: dm.ocrManager.tcpPort,
+    restarted,
+    sha256,
+  };
+}
+
+/**
+ * 强停设备上的指定应用（Android `am force-stop`，iOS 明确提示平台限制）。
+ */
+export async function stopDeviceApp(
+  ctx: ControlPlaneContext,
+  deviceId: string,
+  packageName: string,
+): Promise<void> {
+  const rec = ctx.deviceRepo.getById(deviceId);
+  if (!rec) {
+    throw new ValidationError(`Unregistered device: ${deviceId}`);
+  }
+  if (rec.platform !== "android") {
+    throw new ValidationError(
+      `Force-stopping apps is only supported on Android devices (device ${deviceId} is ${rec.platform})`,
+    );
+  }
+  const safePkg = assertValidAndroidPackageName(packageName);
+  const res = await new AdbCliRunner().run(
+    ["-s", rec.transportAddr, "shell", `am force-stop ${escapeAndroidShellArg(safePkg)}`],
+    8_000,
+  );
+  if (res.exitCode !== 0) {
+    throw new Error(res.stderr.trim() || `am force-stop exited with code ${res.exitCode}`);
+  }
+}
+
+/**
+ * 唤醒设备屏幕（iOS Swipt 解锁唤醒；Android 幂等发送 KEYCODE_WAKEUP 并在投屏运行中点亮显示）。
+ */
+export async function wakeDeviceScreen(
+  ctx: ControlPlaneContext,
+  deviceId: string,
+): Promise<Record<string, unknown>> {
+  const dm = requireDeviceModule(ctx);
+  const rec = ctx.deviceRepo.getById(deviceId);
+  if (!rec) {
+    throw new ValidationError(`Unregistered device: ${deviceId}`);
+  }
+  if (rec.platform === "ios") {
+    const iosDevice = await resolveSwiptIosDevice(ctx, deviceId);
+    iosDevice.setManualLocked(false);
+    const unlocked = await iosDevice.ensureUnlocked();
+    return {
+      ok: unlocked.unlocked,
+      deviceId,
+      platform: "ios",
+      ...unlocked,
+    };
+  }
+  const res = await new AdbCliRunner().run(
+    ["-s", rec.transportAddr, "shell", "input", "keyevent", "224"],
+    5_000,
+  );
+  if (res.exitCode !== 0) {
+    throw new Error(res.stderr.trim() || `KEYCODE_WAKEUP failed with code ${res.exitCode}`);
+  }
+  let scrcpyDisplayOn: boolean | undefined;
+  if (dm.scrcpyHub.isStreamRunning(deviceId)) {
+    await dm.scrcpyHub
+      .setDeviceDisplayPower(deviceId, true)
+      .then(() => {
+        scrcpyDisplayOn = true;
+      })
+      .catch(() => {
+        scrcpyDisplayOn = false;
+      });
+  }
+  return {
+    ok: true,
+    deviceId,
+    platform: "android",
+    ...(scrcpyDisplayOn !== undefined ? { scrcpyDisplayOn } : {}),
+  };
 }

@@ -1,5 +1,16 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { DEFAULT_HEADLESS_POOL_ID, type ScriptPermission, type TargetKind } from "@pilot/contracts";
+import {
+  DEFAULT_HEADLESS_POOL_ID,
+  DEVICE_KEYS,
+  isDeviceKey,
+  LOG_KINDS,
+  LOG_LEVELS,
+  type LogKind,
+  type LogLevel,
+  type ScriptPermission,
+  type TargetKind,
+  type TextNode,
+} from "@pilot/contracts";
 import { parseUiHierarchy, ScreenReader } from "@pilot/device-gateway";
 import { getSdkDts, type ScriptPlatform } from "@pilot/script-sdk";
 import { recordMcpAudit } from "../audit.js";
@@ -11,12 +22,27 @@ import { saveSchedule } from "../schedules/schedule-service.js";
 import {
   buildScriptResponseItem,
   collectExportFiles,
+  installScriptZip,
   isEditableScriptTextFile,
+  resolveScriptAssetContext,
   rollbackScriptVersion,
   saveEditableScript,
 } from "../scripts/script-service.js";
+import { unwrapTtlValue } from "../scripts/session-device-handle.js";
 import { readCurrentAppVersion } from "../update-checker.js";
-import { ensureConnectedSlot, resolveDeviceOcrBackend } from "./devices/helpers.js";
+import {
+  detectImageMime,
+  executeTemplateMatch,
+  parseNormalizedRegion,
+} from "../vision/template-match-service.js";
+import {
+  ensureConnectedSlot,
+  ensureDeviceOcr,
+  probeDeviceHealth,
+  resolveDeviceOcrBackend,
+  stopDeviceApp,
+  wakeDeviceScreen,
+} from "./devices/helpers.js";
 
 export const MCP_PROTOCOL_VERSION = "2024-11-05";
 
@@ -67,7 +93,7 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: "pilot_inspect_device",
     description:
-      "Inspect a device's current screen to retrieve UI hierarchy and/or OCR nodes with bounds and resourceIds.",
+      "Inspect a device's current screen to retrieve UI hierarchy and/or OCR nodes with bounds and resourceIds (supports minScore, normalized ROI region, same-frame multimodal screenshot, and raw hierarchy XML).",
     inputSchema: {
       type: "object",
       properties: {
@@ -76,6 +102,27 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
           type: "string",
           enum: ["auto", "tree", "ocr", "full"],
           description: "Inspection source (default: auto)",
+        },
+        minScore: {
+          type: "number",
+          description: "Optional minimum OCR confidence score (0..1) to include",
+        },
+        region: {
+          type: "array",
+          items: { type: "number" },
+          minItems: 4,
+          maxItems: 4,
+          description:
+            "Optional normalized ROI [x1, y1, x2, y2] in 0..1 to filter returned nodes by center point",
+        },
+        includeScreenshot: {
+          type: "boolean",
+          description:
+            "Attach the same-frame device screenshot as a multimodal image block (default: false)",
+        },
+        includeHierarchy: {
+          type: "boolean",
+          description: "Include raw UI hierarchy XML string in the response (default: false)",
         },
       },
       required: ["deviceId"],
@@ -98,21 +145,51 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: "pilot_device_gesture",
     description:
-      "Send a normalized gesture (tap, swipe, back, home, or input_text) to a connected device.",
+      "Send a normalized gesture or hardware input (tap, long_click, double_click, swipe, back, home, press_key, input_text, or wake) to a connected device.",
     inputSchema: {
       type: "object",
       properties: {
         deviceId: { type: "string", description: "Target device ID" },
         kind: {
           type: "string",
-          enum: ["tap", "swipe", "back", "home", "input_text"],
-          description: "Gesture kind",
+          enum: [
+            "tap",
+            "long_click",
+            "double_click",
+            "swipe",
+            "back",
+            "home",
+            "press_key",
+            "input_text",
+            "wake",
+          ],
+          description: "Gesture or input kind",
         },
-        nx: { type: "number", description: "Normalized X coordinate (0..1) for tap/swipe start" },
-        ny: { type: "number", description: "Normalized Y coordinate (0..1) for tap/swipe start" },
+        nx: {
+          type: "number",
+          description: "Normalized X coordinate (0..1) for tap/long_click/double_click/swipe start",
+        },
+        ny: {
+          type: "number",
+          description: "Normalized Y coordinate (0..1) for tap/long_click/double_click/swipe start",
+        },
         nx2: { type: "number", description: "Normalized X coordinate (0..1) for swipe end" },
         ny2: { type: "number", description: "Normalized Y coordinate (0..1) for swipe end" },
-        durationMs: { type: "number", description: "Swipe duration in milliseconds" },
+        durationMs: {
+          type: "number",
+          description:
+            "Duration in milliseconds for swipe (default: 300) or long_click (default: 600)",
+        },
+        intervalMs: {
+          type: "number",
+          description: "Interval in milliseconds between taps for double_click (default: 80)",
+        },
+        key: {
+          type: "string",
+          enum: [...DEVICE_KEYS],
+          description:
+            "Key name when kind is press_key (return, enter, back, home, tab, delete, space)",
+        },
         text: { type: "string", description: "Text to input when kind is input_text" },
       },
       required: ["deviceId", "kind"],
@@ -121,17 +198,38 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
   },
   {
     name: "pilot_list_scripts",
-    description: "List all installed Pilotlight scripts with platforms, permissions, and entries.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    description:
+      "List all installed Pilotlight scripts with platforms, permissions, entries, and version history (omits sourceCode by default to keep responses compact).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        includeSource: {
+          type: "boolean",
+          description: "Include entry sourceCode for each script (default: false)",
+        },
+      },
+      additionalProperties: false,
+    },
   },
   {
     name: "pilot_get_script",
     description:
-      "Read an installed script's manifest metadata and editable source files (e.g. index.ts).",
+      "Read an installed script's manifest metadata, installed versions, image assets list, filePaths, and (optionally) editable source files.",
     inputSchema: {
       type: "object",
       properties: {
         scriptId: { type: "string", description: "Installed script ID" },
+        includeSource: {
+          type: "boolean",
+          description:
+            "Include editable source file contents in files[] (default: true; set false for lightweight metadata/filePaths/assets/versions only)",
+        },
+        paths: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "Optional list of specific text file paths to return when includeSource is true (e.g. ['index.ts', 'src/popup.ts'])",
+        },
       },
       required: ["scriptId"],
       additionalProperties: false,
@@ -247,6 +345,16 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
           description: "Optional env var allowlist for ctx.env during snippet eval",
         },
         timeoutMs: { type: "number", description: "Timeout in ms (default: 20000)" },
+        dryRun: {
+          type: "boolean",
+          description:
+            "Run snippet in dry-run mode (isolates ctx.store writes and device side effects where applicable; default: false)",
+        },
+        includeArtifacts: {
+          type: "boolean",
+          description:
+            "Return artifacts saved via ctx.run.saveArtifact as multimodal image blocks and inline UTF-8 textArtifacts (default: true)",
+        },
         params: {
           type: "object",
           additionalProperties: true,
@@ -259,7 +367,8 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
   },
   {
     name: "pilot_run_script",
-    description: "Start a script run on a specific device or the headless execution pool.",
+    description:
+      "Start a script run on a specific device or the headless execution pool, with optional dryRun, busyPolicy, and synchronous waitSec completion.",
     inputSchema: {
       type: "object",
       properties: {
@@ -274,6 +383,20 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
           description: "Execution target kind (default: device if deviceId is set, else headless)",
         },
         entryId: { type: "string", description: "Optional multi-entry ID" },
+        dryRun: {
+          type: "boolean",
+          description: "Run script in dry-run mode (default: false)",
+        },
+        busyPolicy: {
+          type: "string",
+          enum: ["queue", "reject"],
+          description: "Policy when target device/pool is busy (default: queue)",
+        },
+        waitSec: {
+          type: "number",
+          description:
+            "Optional synchronous wait timeout in seconds (0..120, default: 0). When > 0, waits for completion and returns final run record, artifacts, and recentEvents.",
+        },
         params: {
           type: "object",
           description: "Optional script parameter overrides",
@@ -287,22 +410,60 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: "pilot_get_run",
     description:
-      "Get status, summary, and recent (tail) logs for a specific runId, with truncation metadata.",
+      "Get status, summary, artifacts list, and filtered logs for a specific runId (supports levels, kinds, grep, seq cursors, and frameRange filtering).",
     inputSchema: {
       type: "object",
       properties: {
         runId: { type: "string", description: "Run ID" },
         logLimit: {
           type: "number",
-          description: "Max most-recent log events to return (1..500, default: 200)",
+          description: "Max log events to return (1..500, default: 200)",
         },
         includeDebug: {
           type: "boolean",
           description: "Include debug-level events (default: false)",
         },
+        levels: {
+          type: "array",
+          items: { type: "string", enum: ["debug", "info", "warn", "error"] },
+          description: "Optional exact log level allowlist",
+        },
+        minLevel: {
+          type: "string",
+          enum: ["debug", "info", "warn", "error"],
+          description: "Optional minimum log level threshold",
+        },
+        kinds: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["log", "action", "decision", "lifecycle", "console", "step"],
+          },
+          description: "Optional log event kind filter",
+        },
+        grep: {
+          type: "string",
+          description: "Optional substring filter across message, reason, step, and meta",
+        },
+        sinceSeq: {
+          type: "number",
+          description: "Forward pagination cursor: return events with seq > sinceSeq (ascending)",
+        },
+        beforeSeq: {
+          type: "number",
+          description: "Backward pagination cursor: return latest events with seq < beforeSeq",
+        },
+        frameRange: {
+          type: "array",
+          items: { type: "number" },
+          minItems: 2,
+          maxItems: 2,
+          description: "Optional inclusive [minFrameSeq, maxFrameSeq] filter on event frameSeq",
+        },
         includeEvidence: {
           type: "boolean",
-          description: "Hydrate screen OCR/UI evidence snapshots on events (default: false)",
+          description:
+            "Hydrate screen OCR/UI evidence snapshots inline on every event (default: false; prefer pilot_get_run_frame for single-frame inspection)",
         },
       },
       required: ["runId"],
@@ -341,7 +502,8 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
   },
   {
     name: "pilot_open_app",
-    description: "Launch an application on a connected device by packageName / bundleId.",
+    description:
+      "Launch, force-stop, or restart an application on a connected device by packageName / bundleId.",
     inputSchema: {
       type: "object",
       properties: {
@@ -349,6 +511,11 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
         packageName: {
           type: "string",
           description: "Android package name or iOS bundle ID",
+        },
+        action: {
+          type: "string",
+          enum: ["start", "stop", "restart"],
+          description: "App lifecycle action (default: start; stop/restart are Android-only)",
         },
       },
       required: ["deviceId", "packageName"],
@@ -652,6 +819,258 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
       additionalProperties: false,
     },
   },
+  {
+    name: "pilot_match_template",
+    description:
+      "Match a template image (installed script asset or base64) against a live device screen or an offline frame (saved run artifact, failure snapshot, or screenshotBase64) and return ranked candidate hits with scores and bounds. Lower threshold (e.g. 0.2) to inspect below-threshold candidates.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        scriptId: {
+          type: "string",
+          description: "Script ID owning the template asset (pair with assetPath)",
+        },
+        assetPath: {
+          type: "string",
+          description: "Relative template asset path inside script (e.g. 'assets/close.png')",
+        },
+        templateBase64: {
+          type: "string",
+          description:
+            "Raw base64 (or data URI) template image (alternative to scriptId + assetPath)",
+        },
+        deviceId: {
+          type: "string",
+          description:
+            "Connected device ID to capture a live frame (omit when matching an offline frame)",
+        },
+        runId: {
+          type: "string",
+          description: "Run ID of an offline image artifact (pair with artifactId)",
+        },
+        artifactId: {
+          type: "string",
+          description: "Image artifact ID saved by ctx.run.saveArtifact (pair with runId)",
+        },
+        failureSnapshotRunId: {
+          type: "string",
+          description:
+            "Run ID whose saved failure snapshot image should be used as the target frame",
+        },
+        screenshotBase64: {
+          type: "string",
+          description: "Offline target screenshot as base64 (or data URI)",
+        },
+        logicalSize: {
+          type: "object",
+          properties: {
+            width: { type: "number" },
+            height: { type: "number" },
+          },
+          description:
+            "Optional logical screen dimensions for scaling offline screenshot coordinates",
+        },
+        threshold: {
+          type: "number",
+          description: "Minimum similarity score (0.1..0.99; default 0.85, or 0.68 for edge mode)",
+        },
+        mode: {
+          type: "string",
+          enum: ["auto", "pixel", "edge", "mask"],
+          description: "Template matching mode (default: auto)",
+        },
+        region: {
+          type: "array",
+          items: { type: "number" },
+          minItems: 4,
+          maxItems: 4,
+          description: "Normalized ROI [x1, y1, x2, y2] in 0..1",
+        },
+        scales: {
+          type: "array",
+          items: { type: "number" },
+          description: "Relative multi-scale factors, e.g. [0.9, 1.0, 1.1] (max 12)",
+        },
+        templateBaseWidth: {
+          type: "number",
+          description: "Reference screen width in pixels where the template was captured",
+        },
+        grayscale: {
+          type: "boolean",
+          description: "Use grayscale matching (default: true; set false to distinguish colors)",
+        },
+        maxResults: {
+          type: "number",
+          description: "Maximum candidate hits to return after NMS (1..50, default: 10)",
+        },
+        includeScreenshot: {
+          type: "boolean",
+          description:
+            "Also attach the target screenshot as a multimodal image block (default: false)",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_get_script_asset",
+    description:
+      "Read an installed script's image asset (e.g. 'assets/close.png' from pilot_get_script) as a multimodal image block plus metadata.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        scriptId: { type: "string", description: "Installed script ID" },
+        path: {
+          type: "string",
+          description: "Relative image asset path (e.g. 'assets/close.png')",
+        },
+      },
+      required: ["scriptId", "path"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_put_script_asset",
+    description:
+      "Upload, replace, or delete an image asset (.png/.jpg/.jpeg/.webp) in an installed script's active version directory without repackaging the whole script.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        scriptId: { type: "string", description: "Installed script ID" },
+        path: {
+          type: "string",
+          description: "Relative image asset path (e.g. 'assets/close.png')",
+        },
+        contentBase64: {
+          type: "string",
+          description: "Base64-encoded image bytes (or data URI); required unless delete is true",
+        },
+        delete: {
+          type: "boolean",
+          description: "Set true to delete the image asset instead of writing it (default: false)",
+        },
+      },
+      required: ["scriptId", "path"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_get_run_artifact",
+    description:
+      "Retrieve the content of a saved run artifact (from pilot_get_run's artifacts list). Returns a multimodal image block for images or UTF-8 text for JSON/CSV/plain-text artifacts.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        runId: { type: "string", description: "Run ID" },
+        artifactId: { type: "string", description: "Artifact ID from pilot_get_run" },
+      },
+      required: ["runId", "artifactId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_get_run_frame",
+    description:
+      "Read a specific deduplicated screen observation frame (UI/OCR nodes, packageName, screenSize, unpositionedText) by runId and frameSeq.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        runId: { type: "string", description: "Run ID" },
+        frameSeq: {
+          type: "number",
+          description: "Positive integer frame sequence number (e.g. 137)",
+        },
+      },
+      required: ["runId", "frameSeq"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_script_store",
+    description:
+      "Inspect or clean a script's private persistent KV store (ctx.store), automatically unwrapping TTL envelopes and optionally spanning account namespaces.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        scriptId: { type: "string", description: "Installed script ID" },
+        action: {
+          type: "string",
+          enum: ["list", "get", "delete", "clear"],
+          description: "KV store action",
+        },
+        key: { type: "string", description: "Key name (required when action is get or delete)" },
+        prefix: {
+          type: "string",
+          description: "Optional key prefix filter when action is list",
+        },
+        accountEnvId: {
+          type: "string",
+          description:
+            "Optional account env ID to target isolated namespace script:<scriptId>:env:<accountEnvId>",
+        },
+        includeAccountNamespaces: {
+          type: "boolean",
+          description:
+            "When action is list or clear without accountEnvId, also span all script:<scriptId>:env:* account namespaces (default: false)",
+        },
+      },
+      required: ["scriptId", "action"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_device_diagnose",
+    description:
+      "Run a unified device health probe (ADB/Swipt transport state, OCR reachability/latency, lease, scrcpy) and optionally self-heal by reconnecting or ensuring/restarting Android on-device OCR.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        deviceId: { type: "string", description: "Registered target device ID" },
+        reconnect: {
+          type: "boolean",
+          description:
+            "Force-reconnect the device transport slot before the final health probe (default: false)",
+        },
+        ensureOcr: {
+          type: "boolean",
+          description: "Ensure Android on-device OCR service is running (default: false)",
+        },
+        forceRestartOcr: {
+          type: "boolean",
+          description:
+            "Force-restart Android on-device OCR service (implies ensureOcr; default: false)",
+        },
+      },
+      required: ["deviceId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_install_zip",
+    description:
+      "Install or upgrade a complete Pilotlight script ZIP archive (manifest.json, multi-file source, and binary assets) from base64.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        zipBase64: {
+          type: "string",
+          description:
+            "Base64-encoded ZIP package (supports optional data:application/zip;base64, prefix)",
+        },
+        expectedSha256: {
+          type: "string",
+          description: "Optional expected hex SHA-256 digest of the raw ZIP bytes",
+        },
+        activate: {
+          type: "boolean",
+          description:
+            "Activate the installed version immediately (default: true; set false to stage a new version for an already-installed script without activating)",
+        },
+      },
+      required: ["zipBase64"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 export const DEVICE_ONLY_MCP_TOOL_NAMES = new Set<string>([
@@ -663,6 +1082,8 @@ export const DEVICE_ONLY_MCP_TOOL_NAMES = new Set<string>([
   "pilot_open_app",
   "pilot_open_url",
   "pilot_get_failure_snapshot",
+  "pilot_match_template",
+  "pilot_device_diagnose",
 ]);
 
 export function getAvailableMcpTools(ctx: ControlPlaneContext): readonly McpToolDefinition[] {
@@ -699,6 +1120,29 @@ function clamp01(val: unknown): number {
   const n = Number(val ?? 0);
   if (!Number.isFinite(n)) return 0;
   return Math.max(0, Math.min(1, n));
+}
+
+function filterInspectNodes(
+  nodes: readonly TextNode[],
+  width: number,
+  height: number,
+  region?: [number, number, number, number],
+  minScore?: number,
+): TextNode[] {
+  return nodes.filter((node) => {
+    if (minScore !== undefined && node.score < minScore) {
+      return false;
+    }
+    if (region && width > 0 && height > 0) {
+      const [rx1, ry1, rx2, ry2] = region;
+      const cx = (node.bounds[0] + node.bounds[2]) / 2 / width;
+      const cy = (node.bounds[1] + node.bounds[3]) / 2 / height;
+      if (cx < rx1 || cx > rx2 || cy < ry1 || cy > ry2) {
+        return false;
+      }
+    }
+    return true;
+  });
 }
 
 function okText(data: unknown): McpToolCallResult {
@@ -749,35 +1193,105 @@ export async function executeMcpTool(
           args.source === "tree" || args.source === "ocr" || args.source === "full"
             ? args.source
             : "auto";
+        let minScore: number | undefined;
+        if (args.minScore !== undefined) {
+          const parsedMinScore = Number(args.minScore);
+          if (!Number.isFinite(parsedMinScore) || parsedMinScore < 0 || parsedMinScore > 1) {
+            throw new Error("minScore must be a finite number between 0 and 1");
+          }
+          minScore = parsedMinScore;
+        }
+        let region: [number, number, number, number] | undefined;
+        if (args.region !== undefined) {
+          region = parseNormalizedRegion(args.region);
+          if (!region) {
+            throw new Error("region must be [x1, y1, x2, y2] in 0..1 with x2 > x1 and y2 > y1");
+          }
+        }
+        const includeScreenshot = args.includeScreenshot === true;
+        const includeHierarchy = args.includeHierarchy === true;
         const { rec, slot } = await ensureConnectedSlot(ctx, deviceId);
+
+        const buildInspectResult = (
+          payload: Record<string, unknown>,
+          screenshotBytes?: Uint8Array,
+        ): McpToolCallResult => {
+          if (screenshotBytes && screenshotBytes.byteLength > 0) {
+            return {
+              content: [
+                {
+                  type: "image",
+                  data: Buffer.from(screenshotBytes).toString("base64"),
+                  mimeType: detectImageMime(screenshotBytes),
+                },
+                { type: "text", text: JSON.stringify(payload, null, 2) },
+              ],
+            };
+          }
+          return okText(payload);
+        };
+
         if (source === "tree") {
           const size = await slot.adapter.getDisplaySize();
           const xml = await slot.adapter.dumpHierarchy();
           const parsed = parseUiHierarchy(xml, size.width, size.height);
-          return okText({
-            deviceId,
-            platform: rec.platform,
-            width: size.width,
-            height: size.height,
-            packageName: parsed.packageName,
-            source: "ui",
-            nodeCount: parsed.nodes.length,
-            nodes: parsed.nodes,
-          });
+          const nodes = filterInspectNodes(parsed.nodes, size.width, size.height, region, minScore);
+          const screenshotBytes = includeScreenshot ? await slot.adapter.screenshot() : undefined;
+          return buildInspectResult(
+            {
+              deviceId,
+              platform: rec.platform,
+              width: size.width,
+              height: size.height,
+              packageName: parsed.packageName,
+              source: "ui",
+              nodeCount: nodes.length,
+              ...(region || minScore !== undefined ? { totalNodeCount: parsed.nodes.length } : {}),
+              ...(region ? { region } : {}),
+              ...(minScore !== undefined ? { minScore } : {}),
+              nodes,
+              ...(includeHierarchy ? { hierarchyXml: xml } : {}),
+            },
+            screenshotBytes,
+          );
         }
         const ocrBackend = resolveDeviceOcrBackend(ctx, rec, slot);
         const reader = new ScreenReader(slot.adapter, ocrBackend);
-        const obs = await reader.read({ source });
-        return okText({
-          deviceId,
-          platform: rec.platform,
-          width: obs.width,
-          height: obs.height,
-          packageName: obs.packageName,
-          source: obs.source,
-          nodeCount: obs.nodes.length,
-          nodes: obs.nodes,
+        const obs = await reader.read({
+          source,
+          ...(minScore !== undefined ? { minScore } : {}),
         });
+        const nodes = filterInspectNodes(obs.nodes, obs.width, obs.height, region, minScore);
+        const [screenshotBytes, hierarchyXml] = await Promise.all([
+          includeScreenshot ? (obs.image ?? slot.adapter.screenshot()) : Promise.resolve(undefined),
+          includeHierarchy
+            ? slot.adapter.dumpHierarchy().catch(() => "")
+            : Promise.resolve(undefined),
+        ]);
+        return buildInspectResult(
+          {
+            deviceId,
+            platform: rec.platform,
+            width: obs.width,
+            height: obs.height,
+            packageName: obs.packageName,
+            source: obs.source,
+            nodeCount: nodes.length,
+            ...(region || minScore !== undefined ? { totalNodeCount: obs.nodes.length } : {}),
+            ...(region ? { region } : {}),
+            ...(minScore !== undefined ? { minScore } : {}),
+            nodes,
+            ...(obs.unpositionedText && obs.unpositionedText.length > 0
+              ? { unpositionedText: obs.unpositionedText }
+              : {}),
+            ...(obs.ocrWarnings && obs.ocrWarnings.length > 0
+              ? { ocrWarnings: obs.ocrWarnings }
+              : {}),
+            ...(obs.ocrEngine ? { ocrEngine: obs.ocrEngine } : {}),
+            ...(includeHierarchy ? { hierarchyXml } : {}),
+          },
+          screenshotBytes,
+        );
       }
 
       case "pilot_screenshot_device": {
@@ -788,7 +1302,7 @@ export async function executeMcpTool(
           slot.adapter.getDisplaySize(),
           slot.adapter.currentApp().catch(() => ""),
         ]);
-        const mimeType = image[0] === 0xff && image[1] === 0xd8 ? "image/jpeg" : "image/png";
+        const mimeType = detectImageMime(image);
         return {
           content: [
             {
@@ -811,49 +1325,89 @@ export async function executeMcpTool(
       case "pilot_device_gesture": {
         const deviceId = requireString(args, "deviceId");
         const kind = requireString(args, "kind");
-        const { slot } = await ensureConnectedSlot(ctx, deviceId);
-        const size = await slot.adapter.getDisplaySize();
         let resultPayload: Record<string, unknown>;
-        if (kind === "tap") {
-          const x = Math.round(clamp01(args.nx) * size.width);
-          const y = Math.round(clamp01(args.ny) * size.height);
-          await slot.adapter.click(x, y);
-          resultPayload = { ok: true, deviceId, kind, x, y };
-        } else if (kind === "swipe") {
-          const x1 = Math.round(clamp01(args.nx) * size.width);
-          const y1 = Math.round(clamp01(args.ny) * size.height);
-          const x2 = Math.round(clamp01(args.nx2) * size.width);
-          const y2 = Math.round(clamp01(args.ny2) * size.height);
-          const durSec = Math.max(0.05, Math.min(5, Number(args.durationMs ?? 300) / 1000));
-          await slot.adapter.swipe(x1, y1, x2, y2, durSec);
-          resultPayload = { ok: true, deviceId, kind, x1, y1, x2, y2, durSec };
-        } else if (kind === "back") {
-          await slot.adapter.back();
-          resultPayload = { ok: true, deviceId, kind };
-        } else if (kind === "home") {
-          await slot.adapter.pressKey("home");
-          resultPayload = { ok: true, deviceId, kind };
-        } else if (kind === "input_text") {
-          const text = typeof args.text === "string" ? args.text : "";
-          await slot.adapter.inputText(text);
-          resultPayload = { ok: true, deviceId, kind, length: text.length };
+        let auditDetail: Record<string, unknown> = { kind };
+        if (kind === "wake") {
+          const wakeResult = await wakeDeviceScreen(ctx, deviceId);
+          resultPayload = { ...wakeResult, kind };
         } else {
-          throw new Error(`Unsupported gesture kind: ${kind}`);
+          const { slot } = await ensureConnectedSlot(ctx, deviceId);
+          if (kind === "tap") {
+            const size = await slot.adapter.getDisplaySize();
+            const x = Math.round(clamp01(args.nx) * size.width);
+            const y = Math.round(clamp01(args.ny) * size.height);
+            await slot.adapter.click(x, y);
+            resultPayload = { ok: true, deviceId, kind, x, y };
+          } else if (kind === "long_click") {
+            const size = await slot.adapter.getDisplaySize();
+            const x = Math.round(clamp01(args.nx) * size.width);
+            const y = Math.round(clamp01(args.ny) * size.height);
+            const durationMs = Math.max(100, Math.min(5000, Number(args.durationMs ?? 600) || 600));
+            const durSec = durationMs / 1000;
+            await slot.adapter.swipe(x, y, x, y, durSec, "drag");
+            resultPayload = { ok: true, deviceId, kind, x, y, durationMs };
+          } else if (kind === "double_click") {
+            const size = await slot.adapter.getDisplaySize();
+            const x = Math.round(clamp01(args.nx) * size.width);
+            const y = Math.round(clamp01(args.ny) * size.height);
+            const intervalMs = Math.max(20, Math.min(500, Number(args.intervalMs ?? 80) || 80));
+            await slot.adapter.click(x, y);
+            await new Promise<void>((resolve) => setTimeout(resolve, intervalMs));
+            await slot.adapter.click(x, y);
+            resultPayload = { ok: true, deviceId, kind, x, y, intervalMs };
+          } else if (kind === "swipe") {
+            const size = await slot.adapter.getDisplaySize();
+            const x1 = Math.round(clamp01(args.nx) * size.width);
+            const y1 = Math.round(clamp01(args.ny) * size.height);
+            const x2 = Math.round(clamp01(args.nx2) * size.width);
+            const y2 = Math.round(clamp01(args.ny2) * size.height);
+            const rawDurMs = Number(args.durationMs ?? 300);
+            const durSec = Math.max(
+              0.05,
+              Math.min(5, (Number.isFinite(rawDurMs) ? rawDurMs : 300) / 1000),
+            );
+            await slot.adapter.swipe(x1, y1, x2, y2, durSec);
+            resultPayload = { ok: true, deviceId, kind, x1, y1, x2, y2, durSec };
+          } else if (kind === "back") {
+            await slot.adapter.back();
+            resultPayload = { ok: true, deviceId, kind };
+          } else if (kind === "home") {
+            await slot.adapter.pressKey("home");
+            resultPayload = { ok: true, deviceId, kind };
+          } else if (kind === "press_key") {
+            const key = requireString(args, "key");
+            if (!isDeviceKey(key)) {
+              throw new Error(`Unsupported key "${key}". Allowed keys: ${DEVICE_KEYS.join(", ")}`);
+            }
+            await slot.adapter.pressKey(key);
+            resultPayload = { ok: true, deviceId, kind, key };
+            auditDetail = { kind, key };
+          } else if (kind === "input_text") {
+            const text = typeof args.text === "string" ? args.text : "";
+            await slot.adapter.inputText(text);
+            resultPayload = { ok: true, deviceId, kind, length: text.length };
+          } else {
+            throw new Error(`Unsupported gesture kind: ${kind}`);
+          }
         }
         recordMcpAudit(ctx, req, {
           toolName: name,
           category: "device",
           action: "device.gesture",
+          outcome: resultPayload.ok === false ? "failure" : "success",
           resourceType: "device",
           resourceId: deviceId,
           summary: `Sent gesture "${kind}" to device "${deviceId}" via MCP`,
-          detail: { kind },
+          detail: auditDetail,
         });
         return okText(resultPayload);
       }
 
       case "pilot_list_scripts": {
-        const items = ctx.scriptRepo.list().map((s) => buildScriptResponseItem(ctx, s));
+        const includeSource = args.includeSource === true;
+        const items = ctx.scriptRepo
+          .list()
+          .map((s) => buildScriptResponseItem(ctx, s, { includeSource }));
         return okText({ items });
       }
 
@@ -863,9 +1417,20 @@ export async function executeMcpTool(
         if (!item) {
           throw new Error(`Script not found: ${scriptId}`);
         }
-        const activeVer = ctx.scriptVersionRepo.getActive(scriptId);
+        const includeSource = args.includeSource !== false;
+        const pathFilter = Array.isArray(args.paths)
+          ? new Set(
+              args.paths
+                .filter((p): p is string => typeof p === "string")
+                .map((p) => p.trim().replace(/\\/g, "/"))
+                .filter(Boolean),
+            )
+          : null;
+        const versions = ctx.scriptVersionRepo.listByScript(scriptId);
+        const activeVer = versions.find((v) => v.isActive) ?? versions[0];
         const entryFile = item.manifest.entry || "index.ts";
-        const files: Array<{ path: string; content: string }> = [];
+        const allTextFiles: Array<{ path: string; content: string; sizeBytes: number }> = [];
+        const assets: Array<{ path: string; sizeBytes: number }> = [];
         if (activeVer) {
           let installDir = activeVer.installDir;
           try {
@@ -877,20 +1442,52 @@ export async function executeMcpTool(
           for (const diskFile of collectExportFiles(installDir)) {
             if (diskFile.name === "manifest.json") continue;
             if (isEditableScriptTextFile(diskFile.name)) {
-              files.push({ path: diskFile.name, content: diskFile.content.toString("utf8") });
+              allTextFiles.push({
+                path: diskFile.name,
+                content: diskFile.content.toString("utf8"),
+                sizeBytes: diskFile.content.byteLength,
+              });
+            } else {
+              assets.push({ path: diskFile.name, sizeBytes: diskFile.content.byteLength });
             }
           }
         }
-        if (files.length === 0) {
-          files.push({ path: entryFile, content: item.sourceCode || "" });
+        if (allTextFiles.length === 0) {
+          const fallbackSrc = item.sourceCode || "";
+          allTextFiles.push({
+            path: entryFile,
+            content: fallbackSrc,
+            sizeBytes: Buffer.byteLength(fallbackSrc, "utf8"),
+          });
         }
+        allTextFiles.sort((a, b) => {
+          if (a.path === entryFile) return -1;
+          if (b.path === entryFile) return 1;
+          return a.path.localeCompare(b.path);
+        });
+        assets.sort((a, b) => a.path.localeCompare(b.path));
+        const filePaths = allTextFiles.map((f) => ({ path: f.path, sizeBytes: f.sizeBytes }));
+        const files = includeSource
+          ? allTextFiles
+              .filter((f) => !pathFilter || pathFilter.size === 0 || pathFilter.has(f.path))
+              .map((f) => ({ path: f.path, content: f.content }))
+          : undefined;
         return okText({
           scriptId,
           name: item.name,
           version: activeVer?.version ?? item.version,
+          enabled: item.enabled,
           entry: entryFile,
-          manifest: item.manifest,
-          files,
+          manifest: activeVer?.manifest ?? item.manifest,
+          versions: versions.map((v) => ({
+            version: v.version,
+            isActive: v.isActive,
+            packageSha256: v.packageSha256,
+            installedAt: v.installedAt,
+          })),
+          filePaths,
+          assets,
+          ...(files !== undefined ? { files } : {}),
         });
       }
 
@@ -979,6 +1576,8 @@ export async function executeMcpTool(
               .filter(Boolean)
           : undefined;
         const timeoutMs = typeof args.timeoutMs === "number" ? args.timeoutMs : 20_000;
+        const dryRun = args.dryRun === true;
+        const includeArtifacts = args.includeArtifacts !== false;
         const params =
           args.params && typeof args.params === "object" && !Array.isArray(args.params)
             ? (args.params as Record<string, unknown>)
@@ -993,7 +1592,9 @@ export async function executeMcpTool(
           accountEnv,
           allowedEnv,
           timeoutMs,
+          dryRun,
           params,
+          includeArtifactContent: includeArtifacts,
         });
         recordMcpAudit(ctx, req, {
           toolName: name,
@@ -1009,11 +1610,65 @@ export async function executeMcpTool(
             language,
             scriptId,
             permissions,
+            dryRun,
             ok: result.ok,
             durationMs: result.durationMs,
           },
         });
-        return okText(result);
+        const { artifactContents, ...publicResult } = result;
+        if (includeArtifacts && artifactContents && artifactContents.length > 0) {
+          const imageBlocks: McpContentItem[] = [];
+          const textArtifacts: Array<{
+            name: string;
+            mimeType: string;
+            sizeBytes: number;
+            truncated: boolean;
+            text: string;
+          }> = [];
+          const MAX_SNIPPET_ARTIFACT_TEXT_CHARS = 100_000;
+          for (const art of artifactContents) {
+            const baseMime = art.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+            if (
+              baseMime === "image/png" ||
+              baseMime === "image/jpeg" ||
+              baseMime === "image/webp" ||
+              baseMime === "image/gif"
+            ) {
+              imageBlocks.push({
+                type: "image",
+                data: Buffer.from(art.content).toString("base64"),
+                mimeType: baseMime,
+              });
+            } else if (
+              baseMime.startsWith("text/") ||
+              baseMime === "application/json" ||
+              baseMime === "application/xml" ||
+              baseMime === "application/x-ndjson"
+            ) {
+              const rawText = Buffer.from(art.content).toString("utf8");
+              const truncated = rawText.length > MAX_SNIPPET_ARTIFACT_TEXT_CHARS;
+              textArtifacts.push({
+                name: art.name,
+                mimeType: art.mimeType,
+                sizeBytes: art.sizeBytes,
+                truncated,
+                text: truncated ? rawText.slice(0, MAX_SNIPPET_ARTIFACT_TEXT_CHARS) : rawText,
+              });
+            }
+          }
+          const finalPayload =
+            textArtifacts.length > 0 ? { ...publicResult, textArtifacts } : publicResult;
+          if (imageBlocks.length > 0) {
+            return {
+              content: [
+                ...imageBlocks,
+                { type: "text", text: JSON.stringify(finalPayload, null, 2) },
+              ],
+            };
+          }
+          return okText(finalPayload);
+        }
+        return okText(publicResult);
       }
 
       case "pilot_run_script": {
@@ -1028,11 +1683,28 @@ export async function executeMcpTool(
           throw new Error("deviceId is required when targetKind is device");
         }
         const entryId = typeof args.entryId === "string" ? args.entryId.trim() : undefined;
+        const dryRun = args.dryRun === true;
+        const busyPolicy =
+          args.busyPolicy === "reject"
+            ? "reject"
+            : args.busyPolicy === "queue"
+              ? "queue"
+              : undefined;
+        let waitSec = 0;
+        if (args.waitSec !== undefined) {
+          const parsedWait = Number(args.waitSec);
+          if (!Number.isFinite(parsedWait) || parsedWait < 0 || parsedWait > 120) {
+            throw new Error("waitSec must be a finite number between 0 and 120");
+          }
+          waitSec = parsedWait;
+        }
         const run = await ctx.runManager.startScriptRun({
           targetKind,
           targetId,
           scriptId,
           entryId,
+          dryRun,
+          busyPolicy,
           params:
             args.params && typeof args.params === "object" && !Array.isArray(args.params)
               ? (args.params as Record<string, unknown>)
@@ -1045,8 +1717,56 @@ export async function executeMcpTool(
           resourceType: "script",
           resourceId: scriptId,
           summary: `Started script "${scriptId}" on ${targetKind}:${targetId} via MCP`,
-          detail: { targetKind, targetId, entryId, runId: run.runId, batchId: run.batchId },
+          detail: {
+            targetKind,
+            targetId,
+            entryId,
+            dryRun,
+            busyPolicy,
+            waitSec,
+            runId: run.runId,
+            batchId: run.batchId,
+          },
         });
+        if (waitSec > 0) {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            await Promise.race([
+              ctx.runManager.waitForRun(run.runId),
+              new Promise<void>((resolve) => {
+                timer = setTimeout(resolve, Math.round(waitSec * 1000));
+              }),
+            ]);
+          } finally {
+            if (timer) clearTimeout(timer);
+          }
+          const finalRun = ctx.runRepo.getRun(run.runId) ?? null;
+          const artifacts = ctx.runRepo.listArtifacts(run.runId).map((a) => ({
+            artifactId: a.artifactId,
+            name: a.name,
+            mimeType: a.mimeType,
+            sizeBytes: a.sizeBytes,
+            createdAt: a.createdAt,
+            url: `/api/runs/${encodeURIComponent(a.runId)}/artifacts/${encodeURIComponent(a.artifactId)}`,
+          }));
+          const recentEvents = ctx.runRepo.tailEvents({
+            runId: run.runId,
+            limit: 50,
+            includeDebug: false,
+            includeEvidence: false,
+          }).items;
+          const completed =
+            finalRun !== null && finalRun.status !== "queued" && finalRun.status !== "running";
+          return okText({
+            ok: true,
+            ...run,
+            waited: true,
+            completed,
+            run: finalRun,
+            artifacts,
+            recentEvents,
+          });
+        }
         return okText({ ok: true, ...run });
       }
 
@@ -1062,12 +1782,62 @@ export async function executeMcpTool(
             : 200;
         const includeDebug = args.includeDebug === true;
         const includeEvidence = args.includeEvidence === true;
-        const page = ctx.runRepo.tailEvents({
+        const validLevels = new Set<string>(LOG_LEVELS);
+        const validKinds = new Set<string>(LOG_KINDS);
+        const levels = Array.isArray(args.levels)
+          ? (args.levels
+              .filter((v): v is string => typeof v === "string")
+              .map((v) => v.trim().toLowerCase())
+              .filter((v) => validLevels.has(v)) as LogLevel[])
+          : undefined;
+        const minLevelRaw =
+          typeof args.minLevel === "string" ? args.minLevel.trim().toLowerCase() : "";
+        const minLevel = validLevels.has(minLevelRaw) ? (minLevelRaw as LogLevel) : undefined;
+        const kinds = Array.isArray(args.kinds)
+          ? (args.kinds
+              .filter((v): v is string => typeof v === "string")
+              .map((v) => v.trim().toLowerCase())
+              .filter((v) => validKinds.has(v)) as LogKind[])
+          : undefined;
+        const grep =
+          typeof args.grep === "string" && args.grep.trim() ? args.grep.trim() : undefined;
+        const sinceSeq =
+          typeof args.sinceSeq === "number" && Number.isFinite(args.sinceSeq)
+            ? Math.floor(args.sinceSeq)
+            : undefined;
+        const beforeSeq =
+          typeof args.beforeSeq === "number" && Number.isFinite(args.beforeSeq)
+            ? Math.floor(args.beforeSeq)
+            : undefined;
+        let minFrameSeq: number | undefined;
+        let maxFrameSeq: number | undefined;
+        if (Array.isArray(args.frameRange) && args.frameRange.length === 2) {
+          const rawStart = Number(args.frameRange[0]);
+          const rawEnd = Number(args.frameRange[1]);
+          if (!Number.isFinite(rawStart) || !Number.isFinite(rawEnd)) {
+            throw new Error("frameRange must be a [minFrameSeq, maxFrameSeq] pair of numbers");
+          }
+          minFrameSeq = Math.floor(Math.min(rawStart, rawEnd));
+          maxFrameSeq = Math.floor(Math.max(rawStart, rawEnd));
+        }
+        const baseFilter = {
           runId: run.runId,
           limit: logLimit,
           includeDebug,
           includeEvidence,
-        });
+          ...(levels && levels.length > 0 ? { levels } : {}),
+          ...(minLevel ? { minLevel } : {}),
+          ...(kinds && kinds.length > 0 ? { kinds } : {}),
+          ...(grep ? { grep } : {}),
+          ...(sinceSeq !== undefined ? { sinceSeq } : {}),
+          ...(beforeSeq !== undefined ? { beforeSeq } : {}),
+          ...(minFrameSeq !== undefined ? { minFrameSeq } : {}),
+          ...(maxFrameSeq !== undefined ? { maxFrameSeq } : {}),
+        };
+        const page =
+          sinceSeq !== undefined && beforeSeq === undefined
+            ? ctx.runRepo.queryEventsPage({ ...baseFilter, order: "asc" })
+            : ctx.runRepo.tailEvents(baseFilter);
         const artifacts = ctx.runRepo.listArtifacts(run.runId).map((a) => ({
           artifactId: a.artifactId,
           name: a.name,
@@ -1146,18 +1916,28 @@ export async function executeMcpTool(
       case "pilot_open_app": {
         const deviceId = requireString(args, "deviceId");
         const packageName = requireString(args, "packageName");
-        const { slot } = await ensureConnectedSlot(ctx, deviceId);
-        await slot.adapter.startApp(packageName);
+        const action = args.action === "stop" || args.action === "restart" ? args.action : "start";
+        if (action === "stop") {
+          await stopDeviceApp(ctx, deviceId, packageName);
+        } else if (action === "restart") {
+          await stopDeviceApp(ctx, deviceId, packageName);
+          await new Promise<void>((resolve) => setTimeout(resolve, 300));
+          const { slot } = await ensureConnectedSlot(ctx, deviceId);
+          await slot.adapter.startApp(packageName);
+        } else {
+          const { slot } = await ensureConnectedSlot(ctx, deviceId);
+          await slot.adapter.startApp(packageName);
+        }
         recordMcpAudit(ctx, req, {
           toolName: name,
           category: "device",
           action: "device.open_app",
           resourceType: "device",
           resourceId: deviceId,
-          summary: `Opened app "${packageName}" on device "${deviceId}" via MCP`,
-          detail: { packageName },
+          summary: `${action === "stop" ? "Stopped" : action === "restart" ? "Restarted" : "Opened"} app "${packageName}" on device "${deviceId}" via MCP`,
+          detail: { packageName, action },
         });
-        return okText({ ok: true, deviceId, packageName });
+        return okText({ ok: true, deviceId, packageName, action });
       }
 
       case "pilot_open_url": {
@@ -1565,6 +2345,441 @@ export async function executeMcpTool(
         return okText({ ok: true, runId, action });
       }
 
+      case "pilot_match_template": {
+        const result = await executeTemplateMatch(ctx, {
+          imageBase64: typeof args.templateBase64 === "string" ? args.templateBase64 : undefined,
+          scriptId: typeof args.scriptId === "string" ? args.scriptId : undefined,
+          assetPath: typeof args.assetPath === "string" ? args.assetPath : undefined,
+          deviceId: typeof args.deviceId === "string" ? args.deviceId : undefined,
+          screenshotBase64:
+            typeof args.screenshotBase64 === "string" ? args.screenshotBase64 : undefined,
+          runId: typeof args.runId === "string" ? args.runId : undefined,
+          artifactId: typeof args.artifactId === "string" ? args.artifactId : undefined,
+          failureSnapshotRunId:
+            typeof args.failureSnapshotRunId === "string" ? args.failureSnapshotRunId : undefined,
+          logicalSize:
+            args.logicalSize && typeof args.logicalSize === "object"
+              ? (args.logicalSize as { width?: unknown; height?: unknown })
+              : undefined,
+          threshold: args.threshold,
+          mode: args.mode,
+          region: args.region,
+          scales: args.scales,
+          templateBaseWidth: args.templateBaseWidth,
+          grayscale: args.grayscale,
+          maxResults: args.maxResults,
+        });
+        const payload = {
+          ok: true,
+          source: result.source,
+          ...(result.deviceId ? { deviceId: result.deviceId } : {}),
+          width: result.width,
+          height: result.height,
+          elapsedMs: result.elapsedMs,
+          mode: result.mode,
+          threshold: result.threshold,
+          hitCount: result.hits.length,
+          hits: result.hits,
+        };
+        if (args.includeScreenshot === true) {
+          return {
+            content: [
+              {
+                type: "image",
+                data: Buffer.from(result.screenshotBytes).toString("base64"),
+                mimeType: result.screenshotMime,
+              },
+              { type: "text", text: JSON.stringify(payload, null, 2) },
+            ],
+          };
+        }
+        return okText(payload);
+      }
+
+      case "pilot_get_script_asset": {
+        const scriptId = requireString(args, "scriptId");
+        const assetPath = requireString(args, "path");
+        const assetCtx = await resolveScriptAssetContext(ctx, scriptId);
+        if (!assetCtx) {
+          throw new Error(`Script not found: ${scriptId}`);
+        }
+        const asset = assetCtx.readAsset(assetPath);
+        if (!asset) {
+          throw new Error(`Asset not found: ${scriptId}/${assetPath}`);
+        }
+        return {
+          content: [
+            {
+              type: "image",
+              data: asset.bytes.toString("base64"),
+              mimeType: asset.mimeType,
+            },
+            {
+              type: "text",
+              text: JSON.stringify(
+                {
+                  scriptId,
+                  version: assetCtx.activeVer.version,
+                  path: asset.path,
+                  mimeType: asset.mimeType,
+                  sizeBytes: asset.sizeBytes,
+                },
+                null,
+                2,
+              ),
+            },
+          ],
+        };
+      }
+
+      case "pilot_put_script_asset": {
+        const scriptId = requireString(args, "scriptId");
+        const assetPath = requireString(args, "path");
+        const assetCtx = await resolveScriptAssetContext(ctx, scriptId);
+        if (!assetCtx) {
+          throw new Error(`Script not found: ${scriptId}`);
+        }
+        if (args.delete === true) {
+          const removed = assetCtx.deleteAsset(assetPath);
+          recordMcpAudit(ctx, req, {
+            toolName: name,
+            category: "script",
+            action: "script.asset_delete",
+            resourceType: "script",
+            resourceId: scriptId,
+            resourceName: assetCtx.item.name,
+            summary: `Deleted asset "${removed.path}" from script "${assetCtx.item.name}" via MCP`,
+            detail: { path: removed.path, deleted: removed.deleted },
+          });
+          return okText({ ok: true, scriptId, ...removed });
+        }
+        const contentBase64 = requireString(args, "contentBase64");
+        const saved = assetCtx.writeAsset(assetPath, contentBase64);
+        recordMcpAudit(ctx, req, {
+          toolName: name,
+          category: "script",
+          action: "script.asset_put",
+          resourceType: "script",
+          resourceId: scriptId,
+          resourceName: assetCtx.item.name,
+          summary: `Updated asset "${saved.path}" on script "${assetCtx.item.name}" via MCP`,
+          detail: { path: saved.path, sizeBytes: saved.sizeBytes },
+        });
+        return okText({ ok: true, scriptId, ...saved });
+      }
+
+      case "pilot_get_run_artifact": {
+        const runId = requireString(args, "runId");
+        const artifactId = requireString(args, "artifactId");
+        const record = ctx.runRepo.getArtifact(runId, artifactId);
+        if (!record) {
+          throw new Error(`Artifact not found: ${runId}/${artifactId}`);
+        }
+        const content = ctx.artifactStore.readContent(record);
+        if (!content) {
+          throw new Error(`Artifact file missing on disk: ${runId}/${artifactId}`);
+        }
+        const baseMime = record.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+        const meta = {
+          runId: record.runId,
+          artifactId: record.artifactId,
+          name: record.name,
+          mimeType: record.mimeType,
+          sizeBytes: record.sizeBytes,
+          createdAt: record.createdAt,
+        };
+        if (
+          baseMime === "image/png" ||
+          baseMime === "image/jpeg" ||
+          baseMime === "image/webp" ||
+          baseMime === "image/gif"
+        ) {
+          return {
+            content: [
+              {
+                type: "image",
+                data: content.toString("base64"),
+                mimeType: baseMime,
+              },
+              { type: "text", text: JSON.stringify(meta, null, 2) },
+            ],
+          };
+        }
+        const isTextLike =
+          baseMime.startsWith("text/") ||
+          baseMime === "application/json" ||
+          baseMime === "application/xml" ||
+          baseMime === "application/x-ndjson";
+        if (isTextLike) {
+          const MAX_TEXT_CHARS = 200_000;
+          const rawText = content.toString("utf8");
+          const truncated = rawText.length > MAX_TEXT_CHARS;
+          return okText({
+            ...meta,
+            encoding: "utf8",
+            truncated,
+            text: truncated ? rawText.slice(0, MAX_TEXT_CHARS) : rawText,
+          });
+        }
+        const MAX_BINARY_INLINE_BYTES = 2 * 1024 * 1024;
+        if (content.byteLength > MAX_BINARY_INLINE_BYTES) {
+          return okText({
+            ...meta,
+            truncated: true,
+            message:
+              "Binary artifact exceeds 2MB inline MCP limit; download via REST /api/runs/:runId/artifacts/:artifactId",
+          });
+        }
+        return okText({
+          ...meta,
+          encoding: "base64",
+          contentBase64: content.toString("base64"),
+        });
+      }
+
+      case "pilot_get_run_frame": {
+        const runId = requireString(args, "runId");
+        const frameSeqRaw = Number(args.frameSeq);
+        if (!Number.isInteger(frameSeqRaw) || frameSeqRaw <= 0) {
+          throw new Error("frameSeq must be a positive integer");
+        }
+        const frame = ctx.runRepo.getScreenFrame(runId, frameSeqRaw);
+        if (!frame) {
+          throw new Error(`Screen frame #${frameSeqRaw} not found for runId: ${runId}`);
+        }
+        return okText({ runId, frame });
+      }
+
+      case "pilot_script_store": {
+        const scriptId = requireString(args, "scriptId");
+        if (!ctx.scriptRepo.getById(scriptId)) {
+          throw new Error(`Script not found: ${scriptId}`);
+        }
+        const action = requireString(args, "action");
+        const accountEnvId =
+          typeof args.accountEnvId === "string" && args.accountEnvId.trim()
+            ? args.accountEnvId.trim()
+            : undefined;
+        const includeAccountNamespaces = !accountEnvId && args.includeAccountNamespaces === true;
+        const baseNamespace = `script:${scriptId}`;
+        const targetNamespace = accountEnvId
+          ? `${baseNamespace}:env:${accountEnvId}`
+          : baseNamespace;
+        const envPrefix = `${baseNamespace}:env:`;
+        const now = Date.now();
+
+        if (action === "list") {
+          const keyPrefix = typeof args.prefix === "string" ? args.prefix : "";
+          const namespaces = includeAccountNamespaces
+            ? ctx.kvRepo.listNamespacesByPrefix(baseNamespace)
+            : [targetNamespace];
+          const entries: Array<{
+            namespace: string;
+            accountEnvId?: string;
+            key: string;
+            value: unknown;
+            expiresAt?: number;
+          }> = [];
+          for (const ns of namespaces) {
+            const rawMap = ctx.kvRepo.listByNamespace(ns);
+            const nsAccountEnvId = ns.startsWith(envPrefix)
+              ? ns.slice(envPrefix.length)
+              : undefined;
+            for (const [k, raw] of Object.entries(rawMap)) {
+              if (keyPrefix && !k.startsWith(keyPrefix)) continue;
+              const unwrapped = unwrapTtlValue(raw, now);
+              if (unwrapped.expired) {
+                ctx.kvRepo.delete(ns, k);
+                continue;
+              }
+              entries.push({
+                namespace: ns,
+                ...(nsAccountEnvId ? { accountEnvId: nsAccountEnvId } : {}),
+                key: k,
+                value: unwrapped.value,
+                ...(unwrapped.expiresAt !== undefined ? { expiresAt: unwrapped.expiresAt } : {}),
+              });
+            }
+          }
+          return okText({
+            scriptId,
+            namespace: targetNamespace,
+            includeAccountNamespaces,
+            count: entries.length,
+            entries,
+          });
+        }
+
+        if (action === "get") {
+          const key = requireString(args, "key");
+          const raw = ctx.kvRepo.get(targetNamespace, key);
+          if (raw === undefined) {
+            return okText({ scriptId, namespace: targetNamespace, key, found: false });
+          }
+          const unwrapped = unwrapTtlValue(raw, now);
+          if (unwrapped.expired) {
+            ctx.kvRepo.delete(targetNamespace, key);
+            return okText({
+              scriptId,
+              namespace: targetNamespace,
+              key,
+              found: false,
+              expired: true,
+            });
+          }
+          return okText({
+            scriptId,
+            namespace: targetNamespace,
+            key,
+            found: true,
+            value: unwrapped.value,
+            ...(unwrapped.expiresAt !== undefined ? { expiresAt: unwrapped.expiresAt } : {}),
+          });
+        }
+
+        if (action === "delete") {
+          const key = requireString(args, "key");
+          const deleted = ctx.kvRepo.delete(targetNamespace, key);
+          recordMcpAudit(ctx, req, {
+            toolName: name,
+            category: "script",
+            action: "script.store_delete",
+            resourceType: "script",
+            resourceId: scriptId,
+            summary: `Deleted store key "${key}" from script "${scriptId}" via MCP`,
+            detail: { namespace: targetNamespace, key, deleted },
+          });
+          return okText({ ok: true, scriptId, namespace: targetNamespace, key, deleted });
+        }
+
+        if (action === "clear") {
+          const cleared = includeAccountNamespaces
+            ? ctx.kvRepo.deleteByNamespacePrefix(baseNamespace)
+            : ctx.kvRepo.deleteByNamespace(targetNamespace);
+          recordMcpAudit(ctx, req, {
+            toolName: name,
+            category: "script",
+            action: "script.store_clear",
+            resourceType: "script",
+            resourceId: scriptId,
+            summary: `Cleared ${cleared} store entries for script "${scriptId}" via MCP`,
+            detail: { namespace: targetNamespace, includeAccountNamespaces, cleared },
+          });
+          return okText({
+            ok: true,
+            scriptId,
+            namespace: targetNamespace,
+            includeAccountNamespaces,
+            cleared,
+          });
+        }
+
+        throw new Error(`Unsupported store action: ${action}`);
+      }
+
+      case "pilot_device_diagnose": {
+        const deviceId = requireString(args, "deviceId");
+        const reconnect = args.reconnect === true;
+        const forceRestartOcr = args.forceRestartOcr === true;
+        const ensureOcr = args.ensureOcr === true || forceRestartOcr;
+        const actions: Array<{ action: string; ok: boolean; detail?: unknown; error?: string }> =
+          [];
+        if (reconnect) {
+          try {
+            await ensureConnectedSlot(ctx, deviceId, true);
+            actions.push({ action: "reconnect", ok: true });
+          } catch (err) {
+            actions.push({
+              action: "reconnect",
+              ok: false,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
+        if (ensureOcr) {
+          const actionName = forceRestartOcr ? "force_restart_ocr" : "ensure_ocr";
+          try {
+            const ocrRes = await ensureDeviceOcr(ctx, deviceId, {
+              forceRestart: forceRestartOcr,
+            });
+            actions.push({ action: actionName, ok: true, detail: ocrRes });
+          } catch (err) {
+            actions.push({
+              action: actionName,
+              ok: false,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
+        const health = await probeDeviceHealth(ctx, deviceId);
+        const connectionState = ctx.deviceModule?.getDeviceConnectionState(deviceId) ?? null;
+        if (reconnect || ensureOcr) {
+          recordMcpAudit(ctx, req, {
+            toolName: name,
+            category: "device",
+            action: "device.diagnose",
+            outcome: actions.every((a) => a.ok) ? "success" : "failure",
+            resourceType: "device",
+            resourceId: deviceId,
+            summary: `Diagnosed device "${deviceId}" with recovery actions via MCP`,
+            detail: { reconnect, ensureOcr, forceRestartOcr, actions },
+          });
+        }
+        return okText({
+          ...health,
+          connectionState,
+          ...(actions.length > 0 ? { actions } : {}),
+        });
+      }
+
+      case "pilot_install_zip": {
+        const rawBase64 = requireString(args, "zipBase64");
+        const cleaned = rawBase64.replace(/^data:[^;]+;base64,/, "").trim();
+        const zipBuffer = Buffer.from(cleaned, "base64");
+        if (zipBuffer.byteLength < 4) {
+          throw new Error("zipBase64 decoded to an empty or invalid ZIP payload");
+        }
+        if (zipBuffer.byteLength > 12 * 1024 * 1024) {
+          throw new Error("Decoded ZIP package exceeds maximum allowed size (12MB)");
+        }
+        const expectedSha256 =
+          typeof args.expectedSha256 === "string" && args.expectedSha256.trim()
+            ? args.expectedSha256.trim()
+            : undefined;
+        const activate = args.activate !== false;
+        const result = await installScriptZip(ctx, {
+          zipBuffer,
+          expectedSha256,
+          activate,
+          includeSource: false,
+        });
+        recordMcpAudit(ctx, req, {
+          toolName: name,
+          category: "script",
+          action: "script.install_zip",
+          resourceType: "script",
+          resourceId: result.installed.id,
+          summary: `${result.upgraded ? "Upgraded" : "Installed"} script "${result.installed.id}@${result.installed.version}" from ZIP via MCP`,
+          detail: {
+            version: result.installed.version,
+            previousVersion: result.previousVersion,
+            upgraded: result.upgraded,
+            activated: result.activated,
+            packageSha256: result.installed.packageSha256,
+          },
+        });
+        return okText({
+          ok: true,
+          scriptId: result.installed.id,
+          version: result.installed.version,
+          upgraded: result.upgraded,
+          previousVersion: result.previousVersion ?? null,
+          activated: result.activated,
+          packageSha256: result.installed.packageSha256,
+          item: result.item,
+        });
+      }
+
       default:
         return {
           isError: true,
@@ -1700,7 +2915,7 @@ export async function routeMcpRequests(
   }
   let rawBody: unknown;
   try {
-    rawBody = await readJsonBody<unknown>(req, 8 * 1024 * 1024);
+    rawBody = await readJsonBody<unknown>(req, 20 * 1024 * 1024);
   } catch {
     sendJson(res, 400, {
       jsonrpc: "2.0",

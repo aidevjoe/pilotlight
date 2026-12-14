@@ -78,14 +78,17 @@ function isTtlEnvelope(raw: unknown): raw is TtlEnvelope {
   );
 }
 
-function unwrapTtlValue(raw: unknown, nowMs: number): { expired: boolean; value: unknown } {
+export function unwrapTtlValue(
+  raw: unknown,
+  nowMs: number,
+): { expired: boolean; value: unknown; expiresAt?: number } {
   if (!isTtlEnvelope(raw)) {
     return { expired: false, value: raw };
   }
   if (nowMs >= raw.exp) {
-    return { expired: true, value: undefined };
+    return { expired: true, value: undefined, expiresAt: raw.exp };
   }
-  return { expired: false, value: raw.v };
+  return { expired: false, value: raw.v, expiresAt: raw.exp };
 }
 
 function wrapTtlValue(value: unknown, options?: ScriptStoreSetOptions): unknown {

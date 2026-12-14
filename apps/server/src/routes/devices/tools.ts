@@ -13,9 +13,7 @@ import {
   ScreenReader,
   spawnAdbLogcat,
 } from "@pilot/device-gateway";
-import { matchTemplateImage } from "@pilot/script-runner";
 import type { ScriptPermission } from "@pilot/script-sdk";
-import type { ControlPlaneContext } from "../../context.js";
 import {
   applySecurityHeaders,
   assertOptionalBooleanField,
@@ -28,148 +26,27 @@ import {
 } from "../../http-utils.js";
 import { Router } from "../../router.js";
 import { toScreenNode } from "../../scripts/session-device-handle.js";
+import { executeTemplateMatch } from "../../vision/template-match-service.js";
 import {
   activeDeviceStreamCleanups,
   activeLogcatCleanups,
   ensureConnectedSlot,
+  ensureDeviceOcr,
   MAX_LOGCAT_STREAMS,
-  requireDeviceModule,
   resolveDeviceOcrBackend,
 } from "./helpers.js";
-
-function decodeBase64Image(raw: string): Uint8Array {
-  const cleaned = raw.trim().replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
-  return new Uint8Array(Buffer.from(cleaned, "base64"));
-}
-
-function readImageDimensions(bytes: Uint8Array): { width: number; height: number } | undefined {
-  if (
-    bytes.byteLength >= 24 &&
-    bytes[0] === 0x89 &&
-    bytes[1] === 0x50 &&
-    bytes[2] === 0x4e &&
-    bytes[3] === 0x47
-  ) {
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const width = view.getUint32(16, false);
-    const height = view.getUint32(20, false);
-    if (width > 0 && height > 0) return { width, height };
-  }
-  if (bytes.byteLength >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
-    let offset = 2;
-    while (offset + 8 < bytes.byteLength) {
-      if (bytes[offset] !== 0xff) {
-        offset += 1;
-        continue;
-      }
-      const marker = bytes[offset + 1];
-      if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
-        const height = ((bytes[offset + 5] ?? 0) << 8) | (bytes[offset + 6] ?? 0);
-        const width = ((bytes[offset + 7] ?? 0) << 8) | (bytes[offset + 8] ?? 0);
-        if (width > 0 && height > 0) return { width, height };
-        break;
-      }
-      const segLen = ((bytes[offset + 2] ?? 0) << 8) | (bytes[offset + 3] ?? 0);
-      if (segLen < 2) break;
-      offset += 2 + segLen;
-    }
-  }
-  return undefined;
-}
-
-function parseLogicalSize(raw: unknown): { width: number; height: number } | undefined {
-  if (!raw || typeof raw !== "object") return undefined;
-  const obj = raw as { width?: unknown; height?: unknown };
-  const width = Math.round(Number(obj.width));
-  const height = Math.round(Number(obj.height));
-  if (Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0) {
-    return { width, height };
-  }
-  return undefined;
-}
-
-function parseNormalizedRegion(raw: unknown): [number, number, number, number] | undefined {
-  if (!Array.isArray(raw) || raw.length !== 4) return undefined;
-  const nums = raw.map((v) => Math.max(0, Math.min(1, Number(v) || 0)));
-  if ((nums[2] ?? 0) <= (nums[0] ?? 0) || (nums[3] ?? 0) <= (nums[1] ?? 0)) {
-    return undefined;
-  }
-  return [nums[0] ?? 0, nums[1] ?? 0, nums[2] ?? 1, nums[3] ?? 1];
-}
-
-async function resolveImageBytesFromRequest(
-  ctx: ControlPlaneContext,
-  body: { imageBase64?: string; scriptId?: string; assetPath?: string },
-): Promise<Uint8Array | null> {
-  if (typeof body.imageBase64 === "string" && body.imageBase64.trim()) {
-    return decodeBase64Image(body.imageBase64);
-  }
-  if (body.scriptId && body.assetPath) {
-    const scriptId = assertStringField(body.scriptId, "scriptId", 128).trim();
-    const assetPath = assertStringField(body.assetPath, "assetPath", 200)
-      .trim()
-      .replace(/\\/g, "/");
-    if (
-      assetPath.startsWith("/") ||
-      assetPath.split("/").some((p) => !p || p === "." || p === "..")
-    ) {
-      throw new ValidationError(`Invalid asset path: ${assetPath}`);
-    }
-    const activeVer = ctx.scriptVersionRepo.getActive(scriptId);
-    if (!activeVer) {
-      throw new ValidationError(`Script ${scriptId} has no active version`);
-    }
-    let installDir = activeVer.installDir;
-    try {
-      const onDisk = await ctx.scriptInstaller.getVersion(scriptId, activeVer.version);
-      if (onDisk?.installDir) installDir = onDisk.installDir;
-    } catch {
-      // ignore
-    }
-    const rootReal = await fs.realpath(installDir);
-    const candidate = path.resolve(rootReal, assetPath);
-    if (candidate !== rootReal && !candidate.startsWith(`${rootReal}${path.sep}`)) {
-      throw new ValidationError(`Asset path escapes script directory: ${assetPath}`);
-    }
-    const realTarget = await fs.realpath(candidate);
-    if (realTarget !== rootReal && !realTarget.startsWith(`${rootReal}${path.sep}`)) {
-      throw new ValidationError(`Asset symlink escapes script directory: ${assetPath}`);
-    }
-    return new Uint8Array(await fs.readFile(realTarget));
-  }
-  return null;
-}
 
 export const devicesToolsRouter = new Router()
   // ---------- 设备 OCR 诊断与恢复 ----------
   .post("/api/devices/:id/ocr/ensure", async ({ req, res, ctx, params }) => {
-    const dm = requireDeviceModule(ctx);
     const deviceId = params.id ?? "";
-    const rec = ctx.deviceRepo.getById(deviceId);
-    if (!rec) {
-      throw new ValidationError(`Unregistered device: ${deviceId}`);
-    }
-    if (rec.platform !== "android") {
-      throw new ValidationError(
-        `Device ${deviceId} uses platform ${rec.platform}; on-device OCR recovery is not applicable`,
-      );
-    }
     const body = await readJsonBody<{ forceRestart?: boolean }>(req).catch(() => ({
       forceRestart: false,
     }));
-    const restarted = Boolean(body.forceRestart);
-    const host = restarted
-      ? await dm.ocrManager.restart(rec.deviceId, rec.transportAddr)
-      : await dm.ocrManager.ensureRunning(rec.deviceId, rec.transportAddr);
-    const sha256 = await dm.ocrManager.localSha256().catch(() => "");
-    sendJson(res, 200, {
-      ok: true,
-      deviceId,
-      host,
-      port: dm.ocrManager.tcpPort,
-      restarted,
-      sha256,
+    const result = await ensureDeviceOcr(ctx, deviceId, {
+      forceRestart: Boolean(body.forceRestart),
     });
+    sendJson(res, 200, result);
   })
   .post("/api/devices/:id/ocr/test", async ({ res, ctx, params }) => {
     const deviceId = params.id ?? "";
@@ -384,77 +261,30 @@ export const devicesToolsRouter = new Router()
       threshold?: number;
       mode?: "auto" | "pixel" | "edge" | "mask";
       region?: [number, number, number, number];
+      scales?: number[];
+      templateBaseWidth?: number;
       grayscale?: boolean;
+      maxResults?: number;
     }>(req, 16 * 1024 * 1024);
 
-    const tplBytes = await resolveImageBytesFromRequest(ctx, body);
-    if (!tplBytes || tplBytes.byteLength < 16) {
-      throw new ValidationError(
-        "Missing valid template image data (imageBase64 or scriptId + assetPath)",
-      );
-    }
-
-    const started = Date.now();
-    const thresholdRaw = Number(body.threshold ?? 0.85);
-    const threshold = Number.isFinite(thresholdRaw)
-      ? Math.max(0.1, Math.min(0.99, thresholdRaw))
-      : 0.85;
-    const mode =
-      body.mode === "pixel" || body.mode === "edge" || body.mode === "mask" ? body.mode : "auto";
-    const region = parseNormalizedRegion(body.region);
-
-    const hasSnapshot =
-      typeof body.screenshotBase64 === "string" && body.screenshotBase64.trim().length > 0;
-    if (hasSnapshot) {
-      const shotBytes = decodeBase64Image(body.screenshotBase64 ?? "");
-      if (shotBytes.byteLength < 16) {
-        throw new ValidationError("Missing valid screenshotBase64 image data");
-      }
-      const detectedDims = readImageDimensions(shotBytes);
-      const logicalSize = parseLogicalSize(body.logicalSize) ?? detectedDims;
-      const hits = await matchTemplateImage(shotBytes, tplBytes, {
-        threshold,
-        mode,
-        region,
-        grayscale: body.grayscale ?? true,
-        maxResults: 10,
-        ...(logicalSize ? { logicalSize } : {}),
-      });
-      sendJson(res, 200, {
-        ok: true,
-        deviceId,
-        source: "snapshot" as const,
-        width: logicalSize?.width ?? detectedDims?.width ?? 0,
-        height: logicalSize?.height ?? detectedDims?.height ?? 0,
-        elapsedMs: Math.max(1, Date.now() - started),
-        hits,
-      });
-      return;
-    }
-
-    const { slot } = await ensureConnectedSlot(ctx, deviceId);
-    const [shotBytes, logicalSize] = await Promise.all([
-      slot.adapter.screenshot(),
-      slot.adapter.getDisplaySize(),
-    ]);
-    const hits = await matchTemplateImage(shotBytes, tplBytes, {
-      threshold,
-      mode,
-      region,
-      grayscale: body.grayscale ?? true,
-      maxResults: 10,
-      logicalSize,
+    const result = await executeTemplateMatch(ctx, {
+      ...body,
+      deviceId,
     });
     sendJson(res, 200, {
       ok: true,
       deviceId,
-      source: "live" as const,
-      width: logicalSize.width,
-      height: logicalSize.height,
-      elapsedMs: Math.max(1, Date.now() - started),
-      hits,
-      screenshotMime: shotBytes[0] === 0xff && shotBytes[1] === 0xd8 ? "image/jpeg" : "image/png",
-      screenshotBase64: Buffer.from(shotBytes).toString("base64"),
+      source: result.source,
+      width: result.width,
+      height: result.height,
+      elapsedMs: result.elapsedMs,
+      hits: result.hits,
+      ...(result.source === "live"
+        ? {
+            screenshotMime: result.screenshotMime,
+            screenshotBase64: Buffer.from(result.screenshotBytes).toString("base64"),
+          }
+        : {}),
     });
   })
   // ---------- Android Logcat SSE 与清理 ----------
