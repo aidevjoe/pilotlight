@@ -290,6 +290,7 @@ export async function startControlPlane(
 
   if (options.enableBackgroundSchedulers !== false) {
     context.schedulerDaemon.start();
+    context.cookieSyncPullScheduler.start();
     context.deviceModule?.start();
   }
 
@@ -299,6 +300,7 @@ export async function startControlPlane(
     address: { host, port: boundPort },
     async close() {
       context.schedulerDaemon.stop();
+      context.cookieSyncPullScheduler.stop();
       await context.runManager.stopAll();
       await context.deviceModule?.close();
       context.sseHub.closeAll();

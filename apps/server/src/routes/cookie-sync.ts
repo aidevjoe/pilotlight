@@ -6,7 +6,9 @@ import {
   COOKIE_SYNC_CAPTURE_TTL_MS,
   type CookieSyncCapturedDomain,
   type CookieSyncCaptureState,
+  type CookieSyncMode,
   ValidationError,
+  validateCookieSyncPollInterval,
   validateCookieSyncRules,
 } from "@pilot/contracts";
 import { recordAudit } from "../audit.js";
@@ -16,6 +18,7 @@ import {
   decryptCookieCloudPayload,
   extractPayloadStructure,
 } from "../cookie-sync/cookiecloud.js";
+import { normalizeRemoteCookieCloudUrl } from "../cookie-sync/pull-sync.js";
 import {
   applySecurityHeaders,
   assertOptionalBooleanField,
@@ -86,6 +89,26 @@ function startCaptureSession(ctx: ControlPlaneContext, sourceId: string): Cookie
   const expiresAt = Date.now() + COOKIE_SYNC_CAPTURE_TTL_MS;
   map.set(sourceId, { status: "listening", expiresAt });
   return { status: "listening", expiresAt };
+}
+
+function setCapturedSession(
+  ctx: ControlPlaneContext,
+  sourceId: string,
+  capture: CookieSyncCaptureState,
+): void {
+  const map = getCaptureMap(ctx);
+  if (!map.has(sourceId) && map.size >= MAX_CAPTURE_SESSIONS) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey) map.delete(oldestKey);
+  }
+  const now = Date.now();
+  map.set(sourceId, {
+    status: "captured",
+    capturedAt: capture.capturedAt ?? now,
+    expiresAt: capture.expiresAt ?? now + COOKIE_SYNC_CAPTURE_RESULT_TTL_MS,
+    domains: capture.domains ?? [],
+    totalDomainCount: capture.totalDomainCount ?? capture.domains?.length ?? 0,
+  });
 }
 
 function clearCaptureSession(ctx: ControlPlaneContext, sourceId: string): void {
@@ -302,7 +325,7 @@ export async function routePublicCookieCloudIngest(
   if (method === "GET" && pingMatch?.[1]) {
     const ingestKey = safeDecodeURIComponent(pingMatch[1], "ingestKey").trim();
     const source = ingestKey ? ctx.cookieSyncRepo.getByIngestKey(ingestKey) : undefined;
-    if (!source?.enabled) {
+    if (!source?.enabled || source.mode !== "push") {
       sendCookieCloudJson(req, res, 404, {
         action: "error",
         error: "NOT_FOUND",
@@ -333,7 +356,7 @@ export async function routePublicCookieCloudIngest(
     }
 
     const source = ingestKey ? ctx.cookieSyncRepo.getByIngestKey(ingestKey) : undefined;
-    if (!source?.enabled) {
+    if (!source?.enabled || source.mode !== "push") {
       sendCookieCloudJson(req, res, 403, {
         action: "error",
         error: "FORBIDDEN",
@@ -468,19 +491,43 @@ export async function routeCookieSyncManagementRequests(
   if (method === "POST" && pathname === "/api/cookie-sync/sources") {
     const body = await readJsonBody<{
       name?: unknown;
+      mode?: unknown;
+      remoteUrl?: unknown;
+      pollIntervalMin?: unknown;
       uuid?: unknown;
       password?: unknown;
       enabled?: unknown;
       rules?: unknown;
     }>(req);
     const name = assertStringField(body.name, "name", 128);
-    const uuid = assertOptionalStringField(body.uuid, "uuid", 128);
-    const password = assertOptionalStringField(body.password, "password", 128);
+    const modeRaw = body.mode ?? "push";
+    if (modeRaw !== "push" && modeRaw !== "pull") {
+      throw new ValidationError('Field mode must be "push" or "pull"');
+    }
+    const mode: CookieSyncMode = modeRaw;
+    let remoteUrl: string | undefined;
+    let uuid: string | undefined;
+    let password: string | undefined;
+    let pollIntervalMin: number | undefined;
+    if (mode === "pull") {
+      remoteUrl = normalizeRemoteCookieCloudUrl(
+        assertStringField(body.remoteUrl, "remoteUrl", 512),
+      );
+      uuid = assertStringField(body.uuid, "uuid", 128);
+      password = assertStringField(body.password, "password", 128);
+      pollIntervalMin = validateCookieSyncPollInterval(body.pollIntervalMin);
+    } else {
+      uuid = assertOptionalStringField(body.uuid, "uuid", 128);
+      password = assertOptionalStringField(body.password, "password", 128);
+    }
     const enabled = assertOptionalBooleanField(body.enabled, "enabled");
     const rules = body.rules !== undefined ? validateCookieSyncRules(body.rules) : [];
 
     const item = ctx.cookieSyncRepo.create({
       name,
+      mode,
+      remoteUrl,
+      pollIntervalMin,
       uuid,
       password,
       enabled,
@@ -493,11 +540,55 @@ export async function routeCookieSyncManagementRequests(
       resourceType: "cookie_sync_source",
       resourceId: item.sourceId,
       resourceName: item.name,
-      summary: `Created CookieCloud sync source "${item.name}" (${item.rules.length} rule(s))`,
-      detail: { enabled: item.enabled, ruleCount: item.rules.length },
+      summary: `Created CookieCloud sync source "${item.name}" (${item.mode}, ${item.rules.length} rule(s))`,
+      detail: { mode: item.mode, enabled: item.enabled, ruleCount: item.rules.length },
     });
 
     sendJson(res, 201, { item });
+    return true;
+  }
+
+  const pullNowMatch = /^\/api\/cookie-sync\/sources\/([^/]+)\/pull$/.exec(pathname);
+  if (method === "POST" && pullNowMatch?.[1]) {
+    const sourceId = safeDecodeURIComponent(pullNowMatch[1], "sourceId").trim();
+    const existing = ctx.cookieSyncRepo.getById(sourceId);
+    if (!existing) {
+      sendJson(res, 404, {
+        error: "NOT_FOUND",
+        message: `CookieCloud sync source not found: ${sourceId}`,
+      });
+      return true;
+    }
+    if (existing.mode !== "pull") {
+      throw new ValidationError("Manual pull is only available for pull-mode CookieCloud sources");
+    }
+    const outcome = await ctx.cookieSyncPullScheduler.syncSource(sourceId, {
+      force: true,
+      reason: "manual",
+    });
+    const updatedItem = ctx.cookieSyncRepo.getById(sourceId) ?? existing;
+    recordAudit(ctx, req, {
+      category: "env",
+      action: "cookie_sync.pull",
+      resourceType: "cookie_sync_source",
+      resourceId: updatedItem.sourceId,
+      resourceName: updatedItem.name,
+      outcome: outcome.ok ? "success" : "failure",
+      summary: outcome.ok
+        ? `Pulled CookieCloud sync source "${updatedItem.name}" (${outcome.message})`
+        : `Failed to pull CookieCloud sync source "${updatedItem.name}": ${outcome.message}`,
+      detail: {
+        ...(outcome.stats ? { stats: outcome.stats } : {}),
+        ...(outcome.errorCode ? { errorCode: outcome.errorCode } : {}),
+      },
+    });
+    sendJson(res, outcome.ok ? 200 : 502, {
+      ok: outcome.ok,
+      item: updatedItem,
+      message: outcome.message,
+      ...(outcome.stats ? { stats: outcome.stats } : {}),
+      ...(outcome.errorCode ? { errorCode: outcome.errorCode } : {}),
+    });
     return true;
   }
 
@@ -510,6 +601,23 @@ export async function routeCookieSyncManagementRequests(
         error: "NOT_FOUND",
         message: `CookieCloud sync source not found: ${sourceId}`,
       });
+      return true;
+    }
+    if (existing.mode === "pull") {
+      const outcome = await ctx.cookieSyncPullScheduler.syncSource(sourceId, {
+        force: true,
+        captureStructure: true,
+        reason: "capture",
+      });
+      if (!outcome.ok || !outcome.capture) {
+        sendJson(res, 502, {
+          error: outcome.errorCode ?? "PULL_FAILED",
+          message: outcome.message,
+        });
+        return true;
+      }
+      setCapturedSession(ctx, sourceId, outcome.capture);
+      sendJson(res, 200, { capture: outcome.capture });
       return true;
     }
     const capture = startCaptureSession(ctx, sourceId);
@@ -573,8 +681,19 @@ export async function routeCookieSyncManagementRequests(
   if (itemMatch?.[1]) {
     const sourceId = safeDecodeURIComponent(itemMatch[1], "sourceId").trim();
     if (method === "PATCH") {
+      const existing = ctx.cookieSyncRepo.getById(sourceId);
+      if (!existing) {
+        sendJson(res, 404, {
+          error: "NOT_FOUND",
+          message: `CookieCloud sync source not found: ${sourceId}`,
+        });
+        return true;
+      }
       const body = await readJsonBody<{
         name?: unknown;
+        mode?: unknown;
+        remoteUrl?: unknown;
+        pollIntervalMin?: unknown;
         uuid?: unknown;
         password?: unknown;
         enabled?: unknown;
@@ -582,6 +701,9 @@ export async function routeCookieSyncManagementRequests(
       }>(req);
       const patch: {
         name?: string;
+        mode?: CookieSyncMode;
+        remoteUrl?: string | null;
+        pollIntervalMin?: number;
         uuid?: string;
         password?: string;
         enabled?: boolean;
@@ -589,6 +711,34 @@ export async function routeCookieSyncManagementRequests(
       } = {};
       if (body.name !== undefined) {
         patch.name = assertStringField(body.name, "name", 128);
+      }
+      if (body.mode !== undefined) {
+        if (body.mode !== "push" && body.mode !== "pull") {
+          throw new ValidationError('Field mode must be "push" or "pull"');
+        }
+        patch.mode = body.mode;
+      }
+      const nextMode: CookieSyncMode = patch.mode ?? existing.mode;
+      if (body.remoteUrl !== undefined) {
+        if (body.remoteUrl === null || body.remoteUrl === "") {
+          patch.remoteUrl = null;
+        } else {
+          patch.remoteUrl = normalizeRemoteCookieCloudUrl(
+            assertStringField(body.remoteUrl, "remoteUrl", 512),
+          );
+        }
+      }
+      if (nextMode === "pull") {
+        const effectiveRemote =
+          patch.remoteUrl !== undefined ? patch.remoteUrl : existing.remoteUrl;
+        if (!effectiveRemote) {
+          throw new ValidationError(
+            "Field remoteUrl is required for pull-mode CookieCloud sources",
+          );
+        }
+      }
+      if (body.pollIntervalMin !== undefined) {
+        patch.pollIntervalMin = validateCookieSyncPollInterval(body.pollIntervalMin);
       }
       if (body.uuid !== undefined) {
         patch.uuid = assertStringField(body.uuid, "uuid", 128);
@@ -611,6 +761,7 @@ export async function routeCookieSyncManagementRequests(
         });
         return true;
       }
+      ctx.cookieSyncPullScheduler.clearSourceState(sourceId);
       const changedFields = Object.keys(patch);
       recordAudit(ctx, req, {
         category: "env",
@@ -619,7 +770,7 @@ export async function routeCookieSyncManagementRequests(
         resourceId: updated.sourceId,
         resourceName: updated.name,
         summary: `Updated CookieCloud sync source "${updated.name}" (${changedFields.join(", ") || "fields"})`,
-        detail: { changedFields, ruleCount: updated.rules.length },
+        detail: { changedFields, mode: updated.mode, ruleCount: updated.rules.length },
       });
       sendJson(res, 200, { item: updated });
       return true;
@@ -636,6 +787,7 @@ export async function routeCookieSyncManagementRequests(
         return true;
       }
       clearCaptureSession(ctx, sourceId);
+      ctx.cookieSyncPullScheduler.clearSourceState(sourceId);
       recordAudit(ctx, req, {
         category: "env",
         action: "cookie_sync.delete",

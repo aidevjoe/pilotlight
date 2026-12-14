@@ -1,4 +1,5 @@
 import { createCipheriv, createHash, randomBytes } from "node:crypto";
+import { createServer, type Server } from "node:http";
 import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { exportConfigBackup, importConfigBackup } from "../src/config-backup.js";
@@ -11,12 +12,19 @@ import {
 import { type ControlPlaneInstance, startControlPlane } from "../src/index.js";
 
 const instances: ControlPlaneInstance[] = [];
+const mockServers: Server[] = [];
 
 afterEach(async () => {
   while (instances.length > 0) {
     const inst = instances.pop();
     if (inst) {
       await inst.close();
+    }
+  }
+  while (mockServers.length > 0) {
+    const srv = mockServers.pop();
+    if (srv) {
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
     }
   }
 });
@@ -492,5 +500,168 @@ describe("@pilot/server CookieCloud sync routes", () => {
     const restored = inst.context.cookieSyncRepo.getById(source.sourceId);
     expect(restored?.ingestKey).toBe(source.ingestKey);
     expect(restored?.rules).toHaveLength(2);
+  });
+
+  it("supports Pull mode (subscribe to existing CookieCloud server), instant key capture, expiry-triggered pull, and SSRF guard", async () => {
+    const remoteUuid = "existing-cc-uuid-99";
+    const remotePwd = "existing-cc-password";
+    let remoteCookieVal = "pull-sid-v1";
+
+    // Spin up a mock existing CookieCloud server supporting GET /get/:uuid
+    const mockRemote = createServer((req, res) => {
+      if (req.method === "GET" && req.url === `/get/${remoteUuid}`) {
+        const payload: CookieCloudDecryptedPayload = {
+          cookie_data: {
+            "portal.example.org": [
+              { name: "sid", value: remoteCookieVal, domain: ".portal.example.org" },
+              { name: "uid", value: "77", domain: ".portal.example.org" },
+            ],
+          },
+        };
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            encrypted: encryptAes128Fixed(remoteUuid, remotePwd, payload),
+            crypto_type: "aes-128-cbc-fixed",
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end("Not Found");
+    });
+    mockServers.push(mockRemote);
+    await new Promise<void>((resolve) => mockRemote.listen(0, "127.0.0.1", () => resolve()));
+    const remoteAddr = mockRemote.address();
+    const remotePort = typeof remoteAddr === "object" && remoteAddr ? remoteAddr.port : 0;
+    const remoteBaseUrl = `http://127.0.0.1:${remotePort}`;
+
+    const inst = await startControlPlane({
+      host: "127.0.0.1",
+      port: 0,
+      dbPath: ":memory:",
+      mode: "headless",
+      enableBackgroundSchedulers: false,
+    });
+    instances.push(inst);
+    const baseUrl = `http://${inst.address.host}:${inst.address.port}`;
+
+    // 1. SSRF guard rejects cloud metadata remoteUrl
+    const ssrfRes = await fetch(`${baseUrl}/api/cookie-sync/sources`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Bad Metadata",
+        mode: "pull",
+        remoteUrl: "http://169.254.169.254/latest",
+        uuid: remoteUuid,
+        password: remotePwd,
+      }),
+    });
+    expect(ssrfRes.status).toBe(400);
+
+    // 2. Create pull-mode sync source
+    const createRes = await fetch(`${baseUrl}/api/cookie-sync/sources`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Existing NAS CookieCloud",
+        mode: "pull",
+        remoteUrl: `${remoteBaseUrl}/`,
+        pollIntervalMin: 30,
+        uuid: remoteUuid,
+        password: remotePwd,
+        rules: [
+          {
+            id: "r_pull",
+            enabled: true,
+            domains: ["portal.example.org"],
+            sourceType: "cookie",
+            keys: ["sid", "uid"],
+            valueMode: "pair",
+            envName: "PORTAL_COOKIE",
+            envRemark: "main",
+            triggerMode: "none",
+          },
+        ],
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const { item: pullSource } = (await createRes.json()) as {
+      item: { sourceId: string; mode: string; remoteUrl: string; ingestKey: string };
+    };
+    expect(pullSource.mode).toBe("pull");
+    expect(pullSource.remoteUrl).toBe(remoteBaseUrl);
+
+    // Push endpoint is disabled for pull-mode sources
+    const pushRejected = await fetch(`${baseUrl}/api/cookiecloud/${pullSource.ingestKey}/update`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ uuid: remoteUuid, encrypted: "x" }),
+    });
+    expect(pushRejected.status).toBe(403);
+
+    // 3. Instant key-name capture in pull mode returns captured structure immediately (zero values)
+    const capRes = await fetch(
+      `${baseUrl}/api/cookie-sync/sources/${pullSource.sourceId}/capture/start`,
+      { method: "POST" },
+    );
+    expect(capRes.status).toBe(200);
+    const capText = await capRes.text();
+    expect(capText).not.toContain("pull-sid-v1");
+    const capData = JSON.parse(capText) as {
+      capture: { status: string; domains: Array<{ domain: string; cookieKeys: string[] }> };
+    };
+    expect(capData.capture.status).toBe("captured");
+    expect(capData.capture.domains[0]).toEqual({
+      domain: "portal.example.org",
+      cookieKeys: ["sid", "uid"],
+      localStorageKeys: [],
+    });
+
+    // 4. Manual Pull sync fetches, decrypts, and writes env var
+    const pullRes = await fetch(`${baseUrl}/api/cookie-sync/sources/${pullSource.sourceId}/pull`, {
+      method: "POST",
+    });
+    expect(pullRes.status).toBe(200);
+    const pullBody = (await pullRes.json()) as {
+      ok: boolean;
+      stats: { updated: number; domainCount: number };
+    };
+    expect(pullBody.ok).toBe(true);
+    expect(pullBody.stats.updated).toBe(1);
+
+    const envItems = inst.context.envRepo.list({ name: "PORTAL_COOKIE" });
+    expect(envItems).toHaveLength(1);
+    expect(envItems[0]?.value).toBe("sid=pull-sid-v1; uid=77");
+
+    // 5. Env expiry triggers on-demand pull and recovers fresh cookie automatically
+    remoteCookieVal = "pull-sid-v2-refreshed";
+    const envId = envItems[0]?.id ?? "";
+    expect(envId).not.toBe("");
+    inst.context.envRepo.markStatus(envId, "expired", "401 Unauthorized");
+    inst.context.cookieSyncPullScheduler.triggerForExpiredEnv(envId);
+
+    // Wait briefly for the async expiry-triggered pull to complete
+    await vi.waitFor(() => {
+      const refreshed = inst.context.envRepo.getById(envId);
+      expect(refreshed?.status).toBe("active");
+      expect(refreshed?.value).toBe("sid=pull-sid-v2-refreshed; uid=77");
+    });
+
+    // 6. Backup export & restore preserves pull mode, remoteUrl, and pollIntervalMin
+    const backup = await exportConfigBackup(inst.context);
+    expect(backup.data.cookieSyncSources?.[0]?.mode).toBe("pull");
+    expect(backup.data.cookieSyncSources?.[0]?.remoteUrl).toBe(remoteBaseUrl);
+    inst.context.cookieSyncRepo.delete(pullSource.sourceId);
+    const restore = await importConfigBackup(inst.context, backup, {
+      dryRun: false,
+      strategy: "merge",
+    });
+    expect(restore.counts.cookieSyncSources.created).toBe(1);
+    const restoredPull = inst.context.cookieSyncRepo.getById(pullSource.sourceId);
+    expect(restoredPull?.mode).toBe("pull");
+    expect(restoredPull?.remoteUrl).toBe(remoteBaseUrl);
+    expect(restoredPull?.pollIntervalMin).toBe(30);
   });
 });

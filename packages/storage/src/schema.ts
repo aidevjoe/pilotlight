@@ -328,7 +328,10 @@ const V1_SCHEMA_SQL = `
   CREATE TABLE IF NOT EXISTS cookie_sync_sources (
     source_id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
+    mode TEXT NOT NULL DEFAULT 'push',
     ingest_key TEXT NOT NULL UNIQUE,
+    remote_url TEXT,
+    poll_interval_min INTEGER NOT NULL DEFAULT 30,
     uuid TEXT NOT NULL,
     password TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
@@ -385,8 +388,17 @@ export function initSchema(db: DatabaseSync): void {
     const cookieSyncCols = db.prepare("PRAGMA table_info(cookie_sync_sources)").all() as Array<{
       name?: string;
     }>;
-    if (!cookieSyncCols.some((c) => c.name === "last_sync_stats_json")) {
-      db.exec("ALTER TABLE cookie_sync_sources ADD COLUMN last_sync_stats_json TEXT;");
+    const existingCols = new Set(cookieSyncCols.map((c) => c.name));
+    const optionalCols: Array<[string, string]> = [
+      ["mode", "TEXT NOT NULL DEFAULT 'push'"],
+      ["remote_url", "TEXT"],
+      ["poll_interval_min", "INTEGER NOT NULL DEFAULT 30"],
+      ["last_sync_stats_json", "TEXT"],
+    ];
+    for (const [col, def] of optionalCols) {
+      if (!existingCols.has(col)) {
+        db.exec(`ALTER TABLE cookie_sync_sources ADD COLUMN ${col} ${def};`);
+      }
     }
     db.exec(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION};`);
     db.exec("COMMIT;");

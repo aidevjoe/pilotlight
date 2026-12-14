@@ -587,6 +587,7 @@ export interface EnvVarItem {
   updatedAt: number;
 }
 
+export type CookieSyncMode = "push" | "pull";
 export type CookieSyncSourceType = "cookie" | "localStorage";
 export type CookieSyncValueMode = "pair" | "raw";
 export type CookieSyncTriggerMode = "none" | "on_recovery" | "on_change";
@@ -619,7 +620,10 @@ export interface CookieSyncLastStats {
 export interface CookieSyncSourceItem {
   sourceId: string;
   name: string;
+  mode: CookieSyncMode;
   ingestKey: string;
+  remoteUrl?: string;
+  pollIntervalMin: number;
   uuid: string;
   password: string;
   enabled: boolean;

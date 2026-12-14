@@ -27,6 +27,7 @@ import {
   type SqliteDatabase,
   WebhookRepository,
 } from "@pilot/storage";
+import { CookieSyncPullScheduler } from "./cookie-sync/pull-sync.js";
 import {
   type DeviceConnectionState,
   type DeviceConnectionStatus,
@@ -87,6 +88,7 @@ export interface ControlPlaneContext {
   deviceModule?: DeviceModule;
   runManager: RunManager;
   schedulerDaemon: SchedulerDaemon;
+  cookieSyncPullScheduler: CookieSyncPullScheduler;
   applyConfigUpdate(prev: AppConfig, next: AppConfig): Promise<void>;
   assetsDir: string;
   webDistDir?: string;
@@ -212,6 +214,8 @@ export function createControlPlaneContext(options: {
     runtimeRegistry.register(deviceModule.runtime);
   }
 
+  const cookieSyncPullScheduler = new CookieSyncPullScheduler();
+
   const runManager = new RunManager({
     configRepo,
     patrolRepo,
@@ -231,6 +235,7 @@ export function createControlPlaneContext(options: {
     gateway: deviceModule?.gateway,
     deviceSessions: deviceModule?.deviceSessions,
     interventions: deviceModule?.interventions,
+    onEnvUnhealthy: (envId) => cookieSyncPullScheduler.triggerForExpiredEnv(envId),
   });
 
   const schedulerDaemon = new SchedulerDaemon({
@@ -244,7 +249,7 @@ export function createControlPlaneContext(options: {
     runtimeRegistry,
   });
 
-  return {
+  const ctx: ControlPlaneContext = {
     db,
     runtimeDir,
     mode,
@@ -279,10 +284,13 @@ export function createControlPlaneContext(options: {
     deviceModule,
     runManager,
     schedulerDaemon,
+    cookieSyncPullScheduler,
     async applyConfigUpdate(prev, next) {
       await deviceModule?.applyConfigUpdate(prev, next);
     },
     assetsDir,
     webDistDir,
   };
+  cookieSyncPullScheduler.attachContext(ctx);
+  return ctx;
 }

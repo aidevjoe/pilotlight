@@ -71,6 +71,7 @@ export interface ScriptExecutorDeps {
   scriptDriver?: L2SubprocessDriver;
   artifactStore?: RunArtifactStore;
   runtimeRegistry: TargetRuntimeRegistry;
+  onEnvUnhealthy?: (envId: string, status: "expired" | "invalid") => void;
 }
 
 /**
@@ -443,6 +444,7 @@ export class ScriptExecutor {
             input.account
               ? { envId: input.account.envId, envName: input.account.envName }
               : undefined,
+            this.deps.onEnvUnhealthy,
           )
         : undefined;
       const gateway = new CapabilityGateway({

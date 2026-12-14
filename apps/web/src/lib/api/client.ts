@@ -30,6 +30,8 @@ import type {
   AssetCheckReport,
   BroadcastGesturePayload,
   CookieSyncCaptureState,
+  CookieSyncLastStats,
+  CookieSyncMode,
   CookieSyncRule,
   CookieSyncSourceItem,
   DeviceEvalSnippetPayload,
@@ -1443,6 +1445,9 @@ export const api = {
     request<{ items: CookieSyncSourceItem[] }>("/api/cookie-sync/sources"),
   createCookieSyncSource: (input: {
     name: string;
+    mode?: CookieSyncMode;
+    remoteUrl?: string;
+    pollIntervalMin?: number;
     uuid?: string;
     password?: string;
     enabled?: boolean;
@@ -1456,6 +1461,9 @@ export const api = {
     sourceId: string,
     patch: Partial<{
       name: string;
+      mode: CookieSyncMode;
+      remoteUrl: string | null;
+      pollIntervalMin: number;
       uuid: string;
       password: string;
       enabled: boolean;
@@ -1469,6 +1477,16 @@ export const api = {
         body: JSON.stringify(patch),
       },
     ),
+  pullCookieSyncSource: (sourceId: string) =>
+    request<{
+      ok: boolean;
+      item: CookieSyncSourceItem;
+      message: string;
+      stats?: CookieSyncLastStats;
+      errorCode?: string;
+    }>(`/api/cookie-sync/sources/${encodeURIComponent(sourceId)}/pull`, {
+      method: "POST",
+    }),
   rotateCookieSyncCredentials: (sourceId: string, rotatePassword = false) =>
     request<{ item: CookieSyncSourceItem }>(
       `/api/cookie-sync/sources/${encodeURIComponent(sourceId)}/rotate`,

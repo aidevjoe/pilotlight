@@ -202,6 +202,7 @@ export class RunManager {
       scriptDriver: opts.scriptDriver,
       artifactStore: opts.artifactStore,
       runtimeRegistry: this.runtimeRegistry,
+      onEnvUnhealthy: opts.onEnvUnhealthy,
     });
 
     if (opts.deviceRepo) {

@@ -168,6 +168,7 @@ export interface RunManagerOptions {
   onDeviceStateChange?: (deviceId: string) => void;
   onDeviceConnectionOk?: (deviceId: string) => void;
   onDeviceConnectionError?: (deviceId: string, error: string) => void;
+  onEnvUnhealthy?: (envId: string, status: "expired" | "invalid") => void;
   leaseHeartbeatIntervalMs?: number;
   /** 单台设备待执行队列上限，默认 20。 */
   maxDeviceQueueSize?: number;

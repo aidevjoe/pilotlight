@@ -4,10 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import {
   type AppConfig,
+  type CookieSyncMode,
   type CookieSyncRule,
   DEFAULT_HEADLESS_POOL_ID,
   type DevicePlatform,
   type NotificationChannelConfig,
+  normalizeCookieSyncPollInterval,
   normalizeCookieSyncRules,
   normalizeWebhookParamMapping,
   normalizeWebhookResponseMode,
@@ -32,6 +34,7 @@ import type {
   WebhookRecord,
 } from "@pilot/storage";
 import type { ControlPlaneContext, PilotRuntimeMode } from "./context.js";
+import { normalizeRemoteCookieCloudUrl } from "./cookie-sync/pull-sync.js";
 import { normalizeAndValidateSchedule, shouldResetNextFire } from "./schedules/schedule-service.js";
 import {
   collectExportFiles,
@@ -97,7 +100,10 @@ export interface BackupWebhookItem {
 export interface BackupCookieSyncSourceItem {
   sourceId: string;
   name: string;
+  mode: CookieSyncMode;
   ingestKey: string;
+  remoteUrl?: string;
+  pollIntervalMin: number;
   uuid: string;
   password: string;
   enabled: boolean;
@@ -201,7 +207,10 @@ export async function exportConfigBackup(ctx: ControlPlaneContext): Promise<Conf
   const cookieSyncSources: BackupCookieSyncSourceItem[] = ctx.cookieSyncRepo.list().map((s) => ({
     sourceId: s.sourceId,
     name: s.name,
+    mode: s.mode,
     ingestKey: s.ingestKey,
+    ...(s.remoteUrl ? { remoteUrl: s.remoteUrl } : {}),
+    pollIntervalMin: s.pollIntervalMin,
     uuid: s.uuid,
     password: s.password,
     enabled: s.enabled,
@@ -822,6 +831,25 @@ export async function importConfigBackup(
       counts.cookieSyncSources.skipped += 1;
       continue;
     }
+    const mode: CookieSyncMode = item.mode === "pull" ? "pull" : "push";
+    let remoteUrl: string | undefined;
+    if (mode === "pull") {
+      const rawRemote = typeof item.remoteUrl === "string" ? item.remoteUrl.trim() : "";
+      if (!rawRemote) {
+        warnings.push(`Skipped pull-mode cookie sync source '${sourceId}': missing remoteUrl`);
+        counts.cookieSyncSources.skipped += 1;
+        continue;
+      }
+      try {
+        remoteUrl = normalizeRemoteCookieCloudUrl(rawRemote);
+      } catch (err) {
+        warnings.push(
+          `Skipped pull-mode cookie sync source '${sourceId}': ${err instanceof Error ? err.message : "invalid remoteUrl"}`,
+        );
+        counts.cookieSyncSources.skipped += 1;
+        continue;
+      }
+    }
     plannedIngestKeys.add(ingestKey);
     if (existing) {
       counts.cookieSyncSources.updated += 1;
@@ -831,7 +859,10 @@ export async function importConfigBackup(
     plannedCookieSyncSources.push({
       sourceId,
       name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : sourceId,
+      mode,
       ingestKey,
+      ...(remoteUrl ? { remoteUrl } : {}),
+      pollIntervalMin: normalizeCookieSyncPollInterval(item.pollIntervalMin),
       uuid: item.uuid.trim(),
       password: item.password.trim(),
       enabled: typeof item.enabled === "boolean" ? item.enabled : true,
@@ -1041,6 +1072,7 @@ export async function importConfigBackup(
 
       for (const cc of plannedCookieSyncSources) {
         ctx.cookieSyncRepo.upsert(cc);
+        ctx.cookieSyncPullScheduler.clearSourceState(cc.sourceId);
       }
 
       for (const staged of stagedScripts) {

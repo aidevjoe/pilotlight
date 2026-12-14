@@ -738,6 +738,7 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.audit.act.cookie_sync.create": "Created CookieCloud sync source",
   "settings.audit.act.cookie_sync.update": "Updated CookieCloud sync source",
   "settings.audit.act.cookie_sync.rotate": "Rotated CookieCloud credentials",
+  "settings.audit.act.cookie_sync.pull": "Manually pulled CookieCloud source",
   "settings.audit.act.cookie_sync.delete": "Deleted CookieCloud sync source",
   "settings.audit.act.script.install_template": "Installed script from template",
   "settings.audit.act.script.install_zip": "Installed script from ZIP",

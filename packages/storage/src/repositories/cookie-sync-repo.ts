@@ -1,8 +1,10 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import {
   type CookieSyncLastStats,
+  type CookieSyncMode,
   type CookieSyncRule,
   type CookieSyncSource,
+  normalizeCookieSyncPollInterval,
   normalizeCookieSyncRules,
 } from "@pilot/contracts";
 import type { SqliteDatabase } from "../db.js";
@@ -12,7 +14,10 @@ export type CookieSyncSourceRecord = CookieSyncSource;
 interface CookieSyncSourceRow {
   source_id: string;
   name: string;
+  mode?: string | null;
   ingest_key: string;
+  remote_url?: string | null;
+  poll_interval_min?: number | null;
   uuid: string;
   password: string;
   enabled: number;
@@ -58,10 +63,16 @@ function rowToRecord(row: CookieSyncSourceRow): CookieSyncSourceRecord {
       ? row.last_sync_status
       : undefined;
   const lastSyncStats = parseStats(row.last_sync_stats_json);
+  const mode: CookieSyncMode = row.mode === "pull" ? "pull" : "push";
+  const remoteUrl =
+    typeof row.remote_url === "string" && row.remote_url.trim() ? row.remote_url.trim() : undefined;
   return {
     sourceId: row.source_id,
     name: row.name,
+    mode,
     ingestKey: row.ingest_key,
+    ...(remoteUrl ? { remoteUrl } : {}),
+    pollIntervalMin: normalizeCookieSyncPollInterval(row.poll_interval_min),
     uuid: row.uuid,
     password: row.password,
     enabled: Boolean(row.enabled),
@@ -98,6 +109,13 @@ export class CookieSyncRepository {
     return rows.map(rowToRecord);
   }
 
+  listEnabledPullSources(): CookieSyncSourceRecord[] {
+    const rows = this.db.queryAll<CookieSyncSourceRow>(
+      "SELECT * FROM cookie_sync_sources WHERE mode = 'pull' AND enabled = 1 ORDER BY created_at DESC",
+    );
+    return rows.map(rowToRecord);
+  }
+
   getById(sourceId: string): CookieSyncSourceRecord | undefined {
     const row = this.db.queryGet<CookieSyncSourceRow>(
       "SELECT * FROM cookie_sync_sources WHERE source_id = ?",
@@ -116,6 +134,9 @@ export class CookieSyncRepository {
 
   create(input: {
     name: string;
+    mode?: CookieSyncMode;
+    remoteUrl?: string;
+    pollIntervalMin?: number;
     uuid?: string;
     password?: string;
     enabled?: boolean;
@@ -123,7 +144,10 @@ export class CookieSyncRepository {
   }): CookieSyncSourceRecord {
     const now = Date.now();
     const sourceId = `cc_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+    const mode: CookieSyncMode = input.mode === "pull" ? "pull" : "push";
     const ingestKey = generateIngestKey();
+    const remoteUrl = mode === "pull" ? input.remoteUrl?.trim() || null : null;
+    const pollIntervalMin = normalizeCookieSyncPollInterval(input.pollIntervalMin);
     const uuid = input.uuid?.trim() || generateCookieCloudUuid();
     const password = input.password?.trim() || generateCookieCloudPassword();
     const enabled = input.enabled ?? true;
@@ -132,13 +156,16 @@ export class CookieSyncRepository {
     this.db.raw
       .prepare(
         `INSERT INTO cookie_sync_sources
-          (source_id, name, ingest_key, uuid, password, enabled, rules_json, sync_count, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+          (source_id, name, mode, ingest_key, remote_url, poll_interval_min, uuid, password, enabled, rules_json, sync_count, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
       )
       .run(
         sourceId,
         input.name.trim(),
+        mode,
         ingestKey,
+        remoteUrl,
+        pollIntervalMin,
         uuid,
         password,
         enabled ? 1 : 0,
@@ -160,7 +187,10 @@ export class CookieSyncRepository {
   upsert(input: {
     sourceId: string;
     name: string;
+    mode?: CookieSyncMode;
     ingestKey: string;
+    remoteUrl?: string;
+    pollIntervalMin?: number;
     uuid: string;
     password: string;
     enabled?: boolean;
@@ -168,6 +198,9 @@ export class CookieSyncRepository {
   }): CookieSyncSourceRecord {
     const now = Date.now();
     const existing = this.getById(input.sourceId);
+    const mode: CookieSyncMode = input.mode === "pull" ? "pull" : "push";
+    const remoteUrl = mode === "pull" ? input.remoteUrl?.trim() || null : null;
+    const pollIntervalMin = normalizeCookieSyncPollInterval(input.pollIntervalMin);
     const rules = normalizeCookieSyncRules(input.rules ?? []);
     const enabled = input.enabled ?? true;
 
@@ -175,12 +208,15 @@ export class CookieSyncRepository {
       this.db.raw
         .prepare(
           `UPDATE cookie_sync_sources
-           SET name = ?, ingest_key = ?, uuid = ?, password = ?, enabled = ?, rules_json = ?, updated_at = ?
+           SET name = ?, mode = ?, ingest_key = ?, remote_url = ?, poll_interval_min = ?, uuid = ?, password = ?, enabled = ?, rules_json = ?, updated_at = ?
            WHERE source_id = ?`,
         )
         .run(
           input.name.trim(),
+          mode,
           input.ingestKey.trim(),
+          remoteUrl,
+          pollIntervalMin,
           input.uuid.trim(),
           input.password.trim(),
           enabled ? 1 : 0,
@@ -192,13 +228,16 @@ export class CookieSyncRepository {
       this.db.raw
         .prepare(
           `INSERT INTO cookie_sync_sources
-            (source_id, name, ingest_key, uuid, password, enabled, rules_json, sync_count, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+            (source_id, name, mode, ingest_key, remote_url, poll_interval_min, uuid, password, enabled, rules_json, sync_count, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
         )
         .run(
           input.sourceId,
           input.name.trim(),
+          mode,
           input.ingestKey.trim(),
+          remoteUrl,
+          pollIntervalMin,
           input.uuid.trim(),
           input.password.trim(),
           enabled ? 1 : 0,
@@ -218,6 +257,9 @@ export class CookieSyncRepository {
     sourceId: string,
     patch: {
       name?: string;
+      mode?: CookieSyncMode;
+      remoteUrl?: string | null;
+      pollIntervalMin?: number;
       uuid?: string;
       password?: string;
       enabled?: boolean;
@@ -228,6 +270,18 @@ export class CookieSyncRepository {
     if (!existing) return undefined;
     const now = Date.now();
     const nextName = patch.name !== undefined ? patch.name.trim() : existing.name;
+    const nextMode: CookieSyncMode =
+      patch.mode !== undefined ? (patch.mode === "pull" ? "pull" : "push") : existing.mode;
+    const nextRemoteUrl =
+      nextMode === "pull"
+        ? patch.remoteUrl !== undefined
+          ? patch.remoteUrl?.trim() || null
+          : (existing.remoteUrl ?? null)
+        : null;
+    const nextPollIntervalMin =
+      patch.pollIntervalMin !== undefined
+        ? normalizeCookieSyncPollInterval(patch.pollIntervalMin)
+        : existing.pollIntervalMin;
     const nextUuid = patch.uuid !== undefined ? patch.uuid.trim() : existing.uuid;
     const nextPassword = patch.password !== undefined ? patch.password.trim() : existing.password;
     const nextEnabled = patch.enabled !== undefined ? patch.enabled : existing.enabled;
@@ -237,11 +291,14 @@ export class CookieSyncRepository {
     this.db.raw
       .prepare(
         `UPDATE cookie_sync_sources
-         SET name = ?, uuid = ?, password = ?, enabled = ?, rules_json = ?, updated_at = ?
+         SET name = ?, mode = ?, remote_url = ?, poll_interval_min = ?, uuid = ?, password = ?, enabled = ?, rules_json = ?, updated_at = ?
          WHERE source_id = ?`,
       )
       .run(
         nextName,
+        nextMode,
+        nextRemoteUrl,
+        nextPollIntervalMin,
         nextUuid,
         nextPassword,
         nextEnabled ? 1 : 0,

@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  CloudDownload,
   Copy,
   ExternalLink,
   Eye,
@@ -19,6 +20,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type ScriptListItem } from "../../lib/api/client.js";
 import type {
   CookieSyncCaptureState,
+  CookieSyncMode,
   CookieSyncRule,
   CookieSyncSourceItem,
   CookieSyncSourceType,
@@ -36,6 +38,7 @@ import {
   EmptyState,
   FilterChip,
   Modal,
+  SegmentedControl,
   Skeleton,
   ToggleSwitch,
 } from "../ui/index.js";
@@ -137,6 +140,8 @@ export function CookieSyncDrawer({
   const [loading, setLoading] = useState(false);
   const [revealedPasswords, setRevealedPasswords] = useState<Record<string, boolean>>({});
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [pullingIds, setPullingIds] = useState<Record<string, boolean>>({});
+  const [capturingIds, setCapturingIds] = useState<Record<string, boolean>>({});
 
   // Per-source ephemeral structure capture state
   const [capturesBySource, setCapturesBySource] = useState<Record<string, CookieSyncCaptureState>>(
@@ -151,6 +156,9 @@ export function CookieSyncDrawer({
   const [modalOpen, setModalOpen] = useState(false);
   const [editingSource, setEditingSource] = useState<CookieSyncSourceItem | null>(null);
   const [formName, setFormName] = useState("");
+  const [formMode, setFormMode] = useState<CookieSyncMode>("push");
+  const [formRemoteUrl, setFormRemoteUrl] = useState("");
+  const [formPollIntervalMin, setFormPollIntervalMin] = useState(30);
   const [formUuid, setFormUuid] = useState("");
   const [formPassword, setFormPassword] = useState("");
   const [showAdvancedCreds, setShowAdvancedCreds] = useState(false);
@@ -284,6 +292,9 @@ export function CookieSyncDrawer({
   const openCreateModal = () => {
     setEditingSource(null);
     setFormName("");
+    setFormMode("push");
+    setFormRemoteUrl("");
+    setFormPollIntervalMin(30);
     setFormUuid("");
     setFormPassword("");
     setShowAdvancedCreds(false);
@@ -298,6 +309,9 @@ export function CookieSyncDrawer({
   ) => {
     setEditingSource(source);
     setFormName(source.name);
+    setFormMode(source.mode);
+    setFormRemoteUrl(source.remoteUrl ?? "");
+    setFormPollIntervalMin(source.pollIntervalMin ?? 30);
     setFormUuid(source.uuid);
     setFormPassword(source.password);
     setShowAdvancedCreds(false);
@@ -322,6 +336,13 @@ export function CookieSyncDrawer({
     const name = formName.trim();
     if (!name) {
       pushToast(t("env.cookieSync.toastNameRequired"), { tone: "warn" });
+      return;
+    }
+    if (
+      formMode === "pull" &&
+      (!formRemoteUrl.trim() || !formUuid.trim() || !formPassword.trim())
+    ) {
+      pushToast(t("env.cookieSync.toastRemoteRequired"), { tone: "warn" });
       return;
     }
 
@@ -368,11 +389,26 @@ export function CookieSyncDrawer({
 
     setSaving(true);
     try {
+      const pullFields =
+        formMode === "pull"
+          ? {
+              remoteUrl: formRemoteUrl.trim(),
+              pollIntervalMin: formPollIntervalMin,
+              uuid: formUuid.trim(),
+              password: formPassword.trim(),
+            }
+          : {
+              ...(showAdvancedCreds && formUuid.trim() ? { uuid: formUuid.trim() } : {}),
+              ...(showAdvancedCreds && formPassword.trim()
+                ? { password: formPassword.trim() }
+                : {}),
+            };
       if (editingSource) {
         await api.updateCookieSyncSource(editingSource.sourceId, {
           name,
-          ...(showAdvancedCreds && formUuid.trim() ? { uuid: formUuid.trim() } : {}),
-          ...(showAdvancedCreds && formPassword.trim() ? { password: formPassword.trim() } : {}),
+          mode: formMode,
+          ...(formMode === "push" ? { remoteUrl: null } : {}),
+          ...pullFields,
           enabled: formEnabled,
           rules: compiledRules,
         });
@@ -380,12 +416,15 @@ export function CookieSyncDrawer({
       } else {
         await api.createCookieSyncSource({
           name,
-          ...(showAdvancedCreds && formUuid.trim() ? { uuid: formUuid.trim() } : {}),
-          ...(showAdvancedCreds && formPassword.trim() ? { password: formPassword.trim() } : {}),
+          mode: formMode,
+          ...pullFields,
           enabled: formEnabled,
           rules: compiledRules,
         });
-        pushToast(t("env.cookieSync.toastCreated"), { tone: "success" });
+        pushToast(
+          formMode === "pull" ? t("env.cookieSync.toastUpdated") : t("env.cookieSync.toastCreated"),
+          { tone: "success" },
+        );
       }
       setModalOpen(false);
       await loadData();
@@ -413,16 +452,60 @@ export function CookieSyncDrawer({
     }
   };
 
-  const handleStartCapture = async (sourceId: string) => {
+  const handlePullNow = async (source: CookieSyncSourceItem) => {
+    if (pullingIds[source.sourceId]) return;
+    setPullingIds((prev) => ({ ...prev, [source.sourceId]: true }));
     try {
-      const { capture } = await api.startCookieSyncCapture(sourceId);
-      setNowTs(Date.now());
-      setCapturesBySource((prev) => ({ ...prev, [sourceId]: capture }));
-      pushToast(t("env.cookieSync.captureStartedToast"), { tone: "info" });
+      const res = await api.pullCookieSyncSource(source.sourceId);
+      setSources((prev) => prev.map((s) => (s.sourceId === source.sourceId ? res.item : s)));
+      pushToast(t("env.cookieSync.toastPullSuccess"), {
+        tone: "success",
+        detail: renderLastSyncSummary(res.item),
+      });
+      onSynced?.();
     } catch (err) {
-      pushToast(t("env.cookieSync.toastLoadFailed"), {
+      await loadData();
+      pushToast(t("env.cookieSync.toastPullFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setPullingIds((prev) => {
+        const next = { ...prev };
+        delete next[source.sourceId];
+        return next;
+      });
+    }
+  };
+
+  const handleStartCapture = async (source: CookieSyncSourceItem) => {
+    if (capturingIds[source.sourceId]) return;
+    setCapturingIds((prev) => ({ ...prev, [source.sourceId]: true }));
+    try {
+      const { capture } = await api.startCookieSyncCapture(source.sourceId);
+      setNowTs(Date.now());
+      setCapturesBySource((prev) => ({ ...prev, [source.sourceId]: capture }));
+      pushToast(
+        capture.status === "captured"
+          ? t("env.cookieSync.captureDoneToast")
+          : t("env.cookieSync.captureStartedToast"),
+        { tone: capture.status === "captured" ? "success" : "info" },
+      );
+    } catch (err) {
+      pushToast(
+        source.mode === "pull"
+          ? t("env.cookieSync.toastPullFailed")
+          : t("env.cookieSync.toastLoadFailed"),
+        {
+          tone: "danger",
+          detail: err instanceof Error ? err.message : String(err),
+        },
+      );
+    } finally {
+      setCapturingIds((prev) => {
+        const next = { ...prev };
+        delete next[source.sourceId];
+        return next;
       });
     }
   };
@@ -503,6 +586,9 @@ export function CookieSyncDrawer({
       if (st.errorCode === "DECRYPT_FAILED") {
         return t("env.cookieSync.statsDecryptFailed");
       }
+      if (st.errorCode === "PULL_FAILED") {
+        return src.lastSyncMessage || t("env.cookieSync.toastPullFailed");
+      }
       const base = t("env.cookieSync.statsSummary", {
         updated: st.updated,
         unchanged: st.unchanged,
@@ -514,6 +600,14 @@ export function CookieSyncDrawer({
         : base;
     }
     return src.lastSyncMessage;
+  };
+
+  const formatPollInterval = (minutes: number): string => {
+    if (minutes <= 0) return t("env.cookieSync.pollManualOnly");
+    if (minutes >= 60 && minutes % 60 === 0) {
+      return t("env.cookieSync.pollEveryHours", { hours: minutes / 60 });
+    }
+    return t("env.cookieSync.pollEveryMinutes", { minutes });
   };
 
   return (
@@ -625,6 +719,11 @@ export function CookieSyncDrawer({
                   <div className="pl-between" style={{ gap: 8, flexWrap: "wrap" }}>
                     <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
                       <strong style={{ fontSize: 14 }}>{src.name}</strong>
+                      <Badge tone={src.mode === "pull" ? "info" : "neutral"}>
+                        {src.mode === "pull"
+                          ? `${t("env.cookieSync.badgePull")} · ${formatPollInterval(src.pollIntervalMin)}`
+                          : t("env.cookieSync.badgePush")}
+                      </Badge>
                       <Badge tone="neutral">
                         {t("env.cookieSync.ruleCount", { count: src.rules.length })}
                       </Badge>
@@ -644,15 +743,17 @@ export function CookieSyncDrawer({
                         ariaLabel={src.name}
                         onChange={(next) => void handleToggleEnabled(src, next)}
                       />
-                      <Button
-                        size="sm"
-                        iconOnly
-                        title={t("env.cookieSync.rotateBtn")}
-                        aria-label={t("env.cookieSync.rotateBtn")}
-                        onClick={() => setConfirmRotate(src)}
-                      >
-                        <RefreshCw size={12} />
-                      </Button>
+                      {src.mode === "push" && (
+                        <Button
+                          size="sm"
+                          iconOnly
+                          title={t("env.cookieSync.rotateBtn")}
+                          aria-label={t("env.cookieSync.rotateBtn")}
+                          onClick={() => setConfirmRotate(src)}
+                        >
+                          <RefreshCw size={12} />
+                        </Button>
+                      )}
                       <Button
                         size="sm"
                         iconOnly
@@ -675,7 +776,7 @@ export function CookieSyncDrawer({
                     </div>
                   </div>
 
-                  {/* Connection Info: 4 distinct stacked rows with strict overflow containment */}
+                  {/* Connection Info: Push (copy into extension) vs Pull (subscribed remote server) */}
                   <div
                     style={{
                       display: "flex",
@@ -701,7 +802,9 @@ export function CookieSyncDrawer({
                     >
                       <div style={{ minWidth: 0, flex: 1, overflow: "hidden" }}>
                         <div className="muted" style={{ fontSize: 11 }}>
-                          {t("env.cookieSync.serverUrl")}
+                          {src.mode === "pull"
+                            ? t("env.cookieSync.remoteUrlLabel")
+                            : t("env.cookieSync.serverUrl")}
                         </div>
                         <div
                           className="mono"
@@ -711,9 +814,9 @@ export function CookieSyncDrawer({
                             textOverflow: "ellipsis",
                             whiteSpace: "nowrap",
                           }}
-                          title={serverUrl}
+                          title={src.mode === "pull" ? (src.remoteUrl ?? "") : serverUrl}
                         >
-                          {serverUrl}
+                          {src.mode === "pull" ? (src.remoteUrl ?? "—") : serverUrl}
                         </div>
                       </div>
                       <div style={{ flexShrink: 0 }}>
@@ -721,12 +824,14 @@ export function CookieSyncDrawer({
                           size="sm"
                           iconOnly
                           title={t("common.copy")}
-                          aria-label={`${t("common.copy")} ${t("env.cookieSync.serverUrl")}`}
+                          aria-label={`${t("common.copy")} ${src.mode === "pull" ? t("env.cookieSync.remoteUrlLabel") : t("env.cookieSync.serverUrl")}`}
                           onClick={() =>
                             void copyText(
                               `url:${src.sourceId}`,
-                              serverUrl,
-                              t("env.cookieSync.serverUrl"),
+                              src.mode === "pull" ? (src.remoteUrl ?? "") : serverUrl,
+                              src.mode === "pull"
+                                ? t("env.cookieSync.remoteUrlLabel")
+                                : t("env.cookieSync.serverUrl"),
                             )
                           }
                         >
@@ -891,8 +996,21 @@ export function CookieSyncDrawer({
                     )}
                   </div>
 
-                  {/* Action bar: quick add rule + live key capture */}
+                  {/* Action bar: pull now (pull mode) + quick add rule + live key capture */}
                   <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
+                    {src.mode === "pull" && (
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        disabled={Boolean(pullingIds[src.sourceId])}
+                        onClick={() => void handlePullNow(src)}
+                      >
+                        <CloudDownload size={12} />{" "}
+                        {pullingIds[src.sourceId]
+                          ? t("env.cookieSync.pullingBtn")
+                          : t("env.cookieSync.pullNowBtn")}
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       onClick={() => openEditModal(src, { domainsText: "", envName: "" })}
@@ -904,8 +1022,15 @@ export function CookieSyncDrawer({
                         <X size={12} /> {t("env.cookieSync.captureStop")} ({remainingSec}s)
                       </Button>
                     ) : (
-                      <Button size="sm" onClick={() => void handleStartCapture(src.sourceId)}>
-                        <Radar size={12} /> {t("env.cookieSync.captureBtn")}
+                      <Button
+                        size="sm"
+                        disabled={Boolean(capturingIds[src.sourceId])}
+                        onClick={() => void handleStartCapture(src)}
+                      >
+                        <Radar size={12} />{" "}
+                        {src.mode === "pull"
+                          ? t("env.cookieSync.capturePullBtn")
+                          : t("env.cookieSync.captureBtn")}
                       </Button>
                     )}
                     {isCaptured && (
@@ -1192,6 +1317,24 @@ export function CookieSyncDrawer({
         }
       >
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <div className="pl-field">
+            <span className="pl-label">{t("env.cookieSync.modeLabel")}</span>
+            <SegmentedControl<CookieSyncMode>
+              ariaLabel={t("env.cookieSync.modeLabel")}
+              value={formMode}
+              onChange={setFormMode}
+              options={[
+                { value: "push", label: t("env.cookieSync.modePush") },
+                { value: "pull", label: t("env.cookieSync.modePull") },
+              ]}
+            />
+            <span className="muted" style={{ fontSize: 12 }}>
+              {formMode === "pull"
+                ? t("env.cookieSync.modePullDesc")
+                : t("env.cookieSync.modePushDesc")}
+            </span>
+          </div>
+
           <label className="pl-field">
             <span className="pl-label">{t("env.cookieSync.fieldName")}</span>
             <input
@@ -1202,39 +1345,27 @@ export function CookieSyncDrawer({
             />
           </label>
 
-          {!editingSource && !showAdvancedCreds && (
-            <div className="muted" style={{ fontSize: 12 }}>
-              {t("env.cookieSync.autoGenHint")}
-            </div>
-          )}
+          {formMode === "pull" ? (
+            <>
+              <label className="pl-field">
+                <span className="pl-label">{t("env.cookieSync.fieldRemoteUrl")}</span>
+                <input
+                  className="pl-input mono"
+                  placeholder={t("env.cookieSync.placeholderRemoteUrl")}
+                  value={formRemoteUrl}
+                  onChange={(e) => setFormRemoteUrl(e.target.value)}
+                />
+              </label>
 
-          <div>
-            <button
-              type="button"
-              className="pl-row muted"
-              style={{
-                background: "transparent",
-                border: 0,
-                padding: 0,
-                fontSize: 12,
-                gap: 4,
-              }}
-              onClick={() => setShowAdvancedCreds((v) => !v)}
-            >
-              {showAdvancedCreds ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-              <span>{t("env.cookieSync.advancedCredentials")}</span>
-            </button>
-            {showAdvancedCreds && (
               <div
                 style={{
                   display: "grid",
                   gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
                   gap: 10,
-                  marginTop: 8,
                 }}
               >
                 <label className="pl-field">
-                  <span className="pl-label">{t("env.cookieSync.fieldUuid")}</span>
+                  <span className="pl-label">{t("env.cookieSync.fieldUuidRequired")}</span>
                   <input
                     className="pl-input mono"
                     autoComplete="off"
@@ -1243,7 +1374,7 @@ export function CookieSyncDrawer({
                   />
                 </label>
                 <label className="pl-field">
-                  <span className="pl-label">{t("env.cookieSync.fieldPassword")}</span>
+                  <span className="pl-label">{t("env.cookieSync.fieldPasswordRequired")}</span>
                   <input
                     className="pl-input mono"
                     autoComplete="off"
@@ -1252,8 +1383,92 @@ export function CookieSyncDrawer({
                   />
                 </label>
               </div>
-            )}
-          </div>
+
+              <label className="pl-field">
+                <span className="pl-label">{t("env.cookieSync.fieldPollInterval")}</span>
+                <select
+                  className="pl-input"
+                  value={formPollIntervalMin}
+                  onChange={(e) => setFormPollIntervalMin(Number(e.target.value))}
+                >
+                  <option value={0}>{t("env.cookieSync.pollManualOnly")}</option>
+                  <option value={5}>{t("env.cookieSync.pollEveryMinutes", { minutes: 5 })}</option>
+                  <option value={15}>
+                    {t("env.cookieSync.pollEveryMinutes", { minutes: 15 })}
+                  </option>
+                  <option value={30}>
+                    {t("env.cookieSync.pollEveryMinutes", { minutes: 30 })}
+                  </option>
+                  <option value={60}>{t("env.cookieSync.pollEveryHours", { hours: 1 })}</option>
+                  <option value={360}>{t("env.cookieSync.pollEveryHours", { hours: 6 })}</option>
+                  <option value={1440}>{t("env.cookieSync.pollEveryHours", { hours: 24 })}</option>
+                  {![0, 5, 15, 30, 60, 360, 1440].includes(formPollIntervalMin) && (
+                    <option value={formPollIntervalMin}>
+                      {formatPollInterval(formPollIntervalMin)}
+                    </option>
+                  )}
+                </select>
+                <span className="muted" style={{ fontSize: 11.5 }}>
+                  {t("env.cookieSync.pollHint")}
+                </span>
+              </label>
+            </>
+          ) : (
+            <>
+              {!editingSource && !showAdvancedCreds && (
+                <div className="muted" style={{ fontSize: 12 }}>
+                  {t("env.cookieSync.autoGenHint")}
+                </div>
+              )}
+
+              <div>
+                <button
+                  type="button"
+                  className="pl-row muted"
+                  style={{
+                    background: "transparent",
+                    border: 0,
+                    padding: 0,
+                    fontSize: 12,
+                    gap: 4,
+                  }}
+                  onClick={() => setShowAdvancedCreds((v) => !v)}
+                >
+                  {showAdvancedCreds ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                  <span>{t("env.cookieSync.advancedCredentials")}</span>
+                </button>
+                {showAdvancedCreds && (
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                      gap: 10,
+                      marginTop: 8,
+                    }}
+                  >
+                    <label className="pl-field">
+                      <span className="pl-label">{t("env.cookieSync.fieldUuid")}</span>
+                      <input
+                        className="pl-input mono"
+                        autoComplete="off"
+                        value={formUuid}
+                        onChange={(e) => setFormUuid(e.target.value)}
+                      />
+                    </label>
+                    <label className="pl-field">
+                      <span className="pl-label">{t("env.cookieSync.fieldPassword")}</span>
+                      <input
+                        className="pl-input mono"
+                        autoComplete="off"
+                        value={formPassword}
+                        onChange={(e) => setFormPassword(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
 
           <div className="pl-between">
             <span className="pl-label">{t("env.cookieSync.fieldEnabled")}</span>

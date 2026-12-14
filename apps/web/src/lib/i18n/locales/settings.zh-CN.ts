@@ -704,6 +704,7 @@ export const settingsZhCN = {
   "settings.audit.act.cookie_sync.create": "新建 CookieCloud 同步源",
   "settings.audit.act.cookie_sync.update": "更新 CookieCloud 同步源",
   "settings.audit.act.cookie_sync.rotate": "重置 CookieCloud 连接凭据",
+  "settings.audit.act.cookie_sync.pull": "手动拉取 CookieCloud 同步源",
   "settings.audit.act.cookie_sync.delete": "删除 CookieCloud 同步源",
   "settings.audit.act.script.install_template": "从模板创建脚本",
   "settings.audit.act.script.install_zip": "上传 ZIP 安装脚本",

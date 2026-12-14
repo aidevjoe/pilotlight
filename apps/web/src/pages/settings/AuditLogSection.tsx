@@ -96,6 +96,7 @@ const ACTION_LABEL_KEY: Record<string, StaticMessageKey> = {
   "cookie_sync.create": "settings.audit.act.cookie_sync.create",
   "cookie_sync.update": "settings.audit.act.cookie_sync.update",
   "cookie_sync.rotate": "settings.audit.act.cookie_sync.rotate",
+  "cookie_sync.pull": "settings.audit.act.cookie_sync.pull",
   "cookie_sync.delete": "settings.audit.act.cookie_sync.delete",
   "script.install_template": "settings.audit.act.script.install_template",
   "script.install_zip": "settings.audit.act.script.install_zip",

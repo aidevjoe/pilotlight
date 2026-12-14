@@ -805,6 +805,7 @@ export class EnvVarHandle implements EnvHandle {
     private readonly runMode: RunMode = "live",
     private readonly trace?: TraceLoggerContract,
     private readonly scopedAccount?: { envId: string; envName: string },
+    private readonly onEnvUnhealthy?: (envId: string, status: "expired" | "invalid") => void,
   ) {}
 
   getMarkedStatus(envId: string): ScriptEnvStatus | undefined {
@@ -853,6 +854,9 @@ export class EnvVarHandle implements EnvHandle {
       return;
     }
     this.envRepo.markStatus(id, status, message);
+    if (status === "expired" || status === "invalid") {
+      this.onEnvUnhealthy?.(id, status);
+    }
   }
 
   async markCurrent(status: ScriptEnvStatus, message?: string): Promise<void> {

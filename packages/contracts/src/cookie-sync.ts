@@ -1,5 +1,8 @@
 import { ValidationError } from "./errors.js";
 
+export const COOKIE_SYNC_MODES = ["push", "pull"] as const;
+export type CookieSyncMode = (typeof COOKIE_SYNC_MODES)[number];
+
 export const COOKIE_SYNC_SOURCE_TYPES = ["cookie", "localStorage"] as const;
 export type CookieSyncSourceType = (typeof COOKIE_SYNC_SOURCE_TYPES)[number];
 
@@ -12,6 +15,9 @@ export type CookieSyncTriggerMode = (typeof COOKIE_SYNC_TRIGGER_MODES)[number];
 export const MAX_COOKIE_SYNC_RULES = 100;
 export const MAX_COOKIE_SYNC_KEYS_PER_RULE = 100;
 export const MAX_COOKIE_SYNC_DOMAINS_PER_RULE = 20;
+export const DEFAULT_COOKIE_SYNC_POLL_INTERVAL_MIN = 30;
+export const MIN_COOKIE_SYNC_POLL_INTERVAL_MIN = 5;
+export const MAX_COOKIE_SYNC_POLL_INTERVAL_MIN = 1440;
 export const COOKIE_SYNC_CAPTURE_TTL_MS = 120_000;
 export const COOKIE_SYNC_CAPTURE_RESULT_TTL_MS = 300_000;
 
@@ -49,7 +55,13 @@ export interface CookieSyncLastStats {
 export interface CookieSyncSource {
   sourceId: string;
   name: string;
+  /** `push`: Pilotlight 兼任单向接收端；`pull`: 订阅已有 CookieCloud 服务器定期/按需拉取。 */
+  mode: CookieSyncMode;
   ingestKey: string;
+  /** Pull 模式下的远端 CookieCloud 服务器地址（如 `https://ccc.ft07.com` 或局域网地址）。 */
+  remoteUrl?: string;
+  /** Pull 模式下的自动拉取间隔（分钟）；`0` 表示仅手动/失效按需拉取，合法范围 `0` 或 `5..1440`。 */
+  pollIntervalMin: number;
   uuid: string;
   password: string;
   enabled: boolean;
@@ -61,6 +73,34 @@ export interface CookieSyncSource {
   lastSyncStats?: CookieSyncLastStats;
   createdAt: number;
   updatedAt: number;
+}
+
+export function normalizeCookieSyncPollInterval(raw: unknown): number {
+  if (raw === undefined || raw === null || raw === "") {
+    return DEFAULT_COOKIE_SYNC_POLL_INTERVAL_MIN;
+  }
+  const n = Math.floor(Number(raw));
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.min(
+    MAX_COOKIE_SYNC_POLL_INTERVAL_MIN,
+    Math.max(MIN_COOKIE_SYNC_POLL_INTERVAL_MIN, n),
+  );
+}
+
+export function validateCookieSyncPollInterval(raw: unknown): number {
+  if (raw === undefined || raw === null) {
+    return DEFAULT_COOKIE_SYNC_POLL_INTERVAL_MIN;
+  }
+  if (typeof raw !== "number" || !Number.isFinite(raw) || !Number.isInteger(raw)) {
+    throw new ValidationError("pollIntervalMin must be an integer");
+  }
+  if (raw === 0) return 0;
+  if (raw < MIN_COOKIE_SYNC_POLL_INTERVAL_MIN || raw > MAX_COOKIE_SYNC_POLL_INTERVAL_MIN) {
+    throw new ValidationError(
+      `pollIntervalMin must be 0 (manual only) or between ${MIN_COOKIE_SYNC_POLL_INTERVAL_MIN} and ${MAX_COOKIE_SYNC_POLL_INTERVAL_MIN} minutes`,
+    );
+  }
+  return raw;
 }
 
 export interface CookieSyncCapturedDomain {
