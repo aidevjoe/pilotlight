@@ -25,16 +25,21 @@ import android.util.Log;
 public class OcrInstrumentation extends Instrumentation {
     private static final String TAG = "OcrInstrumentation";
     private static final int PORT = 18080;
+    /** 标记当前主进程是否已有 OcrInstrumentation 在运行，避免辅助功能重绑时重复拉起独立 :adbport 进程。 */
+    public static volatile boolean ACTIVE = false;
 
     private OcrEngine engine;
     private OcrHttpServer server;
     private OcrTcpServer tcpServer;
+    private AdbPortReporter portReporter;
     private PowerManager.WakeLock wakeLock;
+    private Bundle launchArgs;
 
     @Override
     public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
-        Log.i(TAG, "onCreate, arguments=" + arguments);
+        this.launchArgs = arguments;
+        Log.i(TAG, "onCreate, arguments=" + (arguments != null ? arguments.keySet() : "null"));
         // start() 会切到 instrumentation 自己的 Looper 线程并回调 onStart()
         start();
     }
@@ -42,6 +47,7 @@ public class OcrInstrumentation extends Instrumentation {
     @Override
     public void onStart() {
         super.onStart();
+        ACTIVE = true;
         Log.i(TAG, "onStart, pid=" + android.os.Process.myPid());
 
         // 持有部分唤醒锁：设备息屏时 CPU 仍可用，避免 OCR 中途被 Doze 冻结。
@@ -86,15 +92,26 @@ public class OcrInstrumentation extends Instrumentation {
             Log.w(TAG, "ADB boot accessibility service failed: " + e.getMessage());
         }
 
-        // am instrument 会先 force-stop 整个包，把开机时启动的端口上报服务也杀掉；
-        // 这里在 instrumentation 稳定后补拉一次。服务在 :adbport 独立进程，
-        // OCR 的 /stop 不会顺带干掉它。
+        // 持久化服务端传入的端口主动上报配置（am instrument -e report_url ... -e report_device_id ... -e report_token ...）
+        if (launchArgs != null) {
+            String reportUrl = launchArgs.getString("report_url");
+            String reportDeviceId = launchArgs.getString("report_device_id");
+            String reportToken = launchArgs.getString("report_token");
+            if (reportUrl != null && !reportUrl.isEmpty()
+                    && reportDeviceId != null && !reportDeviceId.isEmpty()
+                    && reportToken != null && !reportToken.isEmpty()) {
+                AdbPortReporter.saveReportConfig(getContext(), reportUrl, reportDeviceId, reportToken);
+            }
+        }
+
+        // 直接在 WakeLock 保护的 Instrumentation 主进程内托管端口发现、18082 查询与主动推送上报，
+        // 避免再起一个 40MB 独立 :adbport 进程被 LMK 杀掉或被定制 ROM 冻结。
         try {
-            Context context = getContext();
-            context.startForegroundService(new Intent(context, AdbPortService.class));
-            Log.i(TAG, "ADB port reporter requested");
+            portReporter = new AdbPortReporter(getContext());
+            portReporter.start();
+            Log.i(TAG, "in-process ADB port reporter started");
         } catch (Exception e) {
-            Log.w(TAG, "ADB port reporter failed: " + e.getMessage());
+            Log.w(TAG, "in-process ADB port reporter failed: " + e.getMessage());
         }
 
         engine = new OcrEngine(getContext());
@@ -102,7 +119,7 @@ public class OcrInstrumentation extends Instrumentation {
         new Thread(engine::warmup, "ocr-warmup").start();
 
         try {
-            server = new OcrHttpServer(PORT, engine, this::finishFromServer);
+            server = new OcrHttpServer(PORT, engine, this::finishFromServer, getContext(), portReporter);
             server.start();
             Log.i(TAG, "HTTP server started on 0.0.0.0:" + PORT);
         } catch (Exception e) {
@@ -124,20 +141,29 @@ public class OcrInstrumentation extends Instrumentation {
     /** 由 HTTP /stop 端点触发，必须在非 HTTP 工作线程调 finish()。 */
     private void finishFromServer() {
         new Thread(() -> {
+            ACTIVE = false;
             Log.i(TAG, "stop requested, finishing");
             if (server != null) server.stop();
             if (tcpServer != null) tcpServer.stop();
+            if (portReporter != null) portReporter.stop();
             if (engine != null) engine.close();
             if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+            // 显式 /stop OCR 时，交接给独立的 AdbPortService 继续保活 18082
+            try {
+                Context context = getContext();
+                context.startForegroundService(new Intent(context, AdbPortService.class));
+            } catch (Exception ignore) {}
             finish(0, null);
         }, "ocr-stop").start();
     }
 
     @Override
     public void onDestroy() {
+        ACTIVE = false;
         Log.i(TAG, "onDestroy");
         if (server != null) server.stop();
         if (tcpServer != null) tcpServer.stop();
+        if (portReporter != null) portReporter.stop();
         if (engine != null) engine.close();
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         super.onDestroy();

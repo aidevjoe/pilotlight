@@ -18,8 +18,8 @@ public class AdbBootAccessibilityService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
-        Log.i(TAG, "系统已绑定，恢复无线调试");
-        AdbBootReceiver.enableAdbWifiAndStartReporter(getApplicationContext());
+        Log.i(TAG, "系统已绑定，检查并按需恢复无线调试");
+        AdbBootReceiver.enableAdbWifiAndStartReporter(getApplicationContext(), false);
     }
 
     @Override

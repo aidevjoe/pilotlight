@@ -108,21 +108,28 @@ echo "· ANDROID_HOME=$ANDROID_HOME"
 cp app/build/outputs/apk/debug/app-debug.apk ../../assets/android-agent.apk
 echo "· Updated assets/android-agent.apk"
 
-# Automatically update size and sha256 in assets/manifest.json
+# Automatically update version, size and sha256 in assets/manifest.json
 node -e '
 const fs = require("node:fs");
 const crypto = require("node:crypto");
 const apkPath = "../../assets/android-agent.apk";
 const manifestPath = "../../assets/manifest.json";
+const gradlePath = "app/build.gradle";
 const buf = fs.readFileSync(apkPath);
 const sha256 = crypto.createHash("sha256").update(buf).digest("hex");
+const gradleText = fs.readFileSync(gradlePath, "utf8");
+const verMatch = /versionName\s+["\x27]([^"\x27]+)["\x27]/.exec(gradleText);
 const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
 const item = manifest.assets.find((a) => a.filename === "android-agent.apk");
 if (item) {
+  if (verMatch?.[1]) {
+    item.version = verMatch[1];
+    item.tag = "agent-v" + verMatch[1];
+  }
   item.size = buf.length;
   item.sha256 = sha256;
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
-  console.log("· Updated assets/manifest.json (size=" + buf.length + ", sha256=" + sha256 + ")");
+  console.log("· Updated assets/manifest.json (version=" + item.version + ", tag=" + item.tag + ", size=" + buf.length + ", sha256=" + sha256 + ")");
 }
 '
 echo "· Done. To publish a new APK release, upload assets/android-agent.apk to GitHub Release assets."

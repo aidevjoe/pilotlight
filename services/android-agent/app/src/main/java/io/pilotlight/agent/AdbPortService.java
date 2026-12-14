@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
 import android.util.Log;
 
 /**
@@ -21,11 +22,23 @@ public class AdbPortService extends Service {
     private static final String TAG = "OcrAdbPortService";
     private static final String CHANNEL = "ocr-adb-port";
     private AdbPortReporter reporter;
+    private PowerManager.WakeLock bootWakeLock;
 
     @Override
     public void onCreate() {
         super.onCreate();
         startForeground(1, notification());
+        // 开机兜底窗口内申请限时唤醒锁（2 分钟），确保完成本机 NSD 解析并主动推送给服务端，不被 ROM 冻结。
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                bootWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pilotlight:adbport-boot");
+                bootWakeLock.setReferenceCounted(false);
+                bootWakeLock.acquire(120_000L);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "bootWakeLock failed: " + e.getMessage());
+        }
         reporter = new AdbPortReporter(this);
         reporter.start();
         Log.i(TAG, "started");
@@ -39,6 +52,9 @@ public class AdbPortService extends Service {
     @Override
     public void onDestroy() {
         if (reporter != null) reporter.stop();
+        if (bootWakeLock != null && bootWakeLock.isHeld()) {
+            try { bootWakeLock.release(); } catch (Exception ignore) {}
+        }
         super.onDestroy();
     }
 

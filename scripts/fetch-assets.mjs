@@ -31,9 +31,27 @@ const force = args.has("--force");
 const verifyOnly = args.has("--verify-only");
 
 const repo = process.env.PILOT_ASSETS_REPO || "aidevjoe/pilotlight";
-const tag = process.env.PILOT_ASSETS_TAG || "assets-v1";
-const defaultBaseUrl = ["https://github.com", repo, "releases", "download", tag].join("/");
-const baseUrl = (process.env.PILOT_ASSETS_BASE_URL || defaultBaseUrl).replace(/\/+$/, "");
+const envTag = process.env.PILOT_ASSETS_TAG?.trim();
+const envBaseUrl = process.env.PILOT_ASSETS_BASE_URL?.trim().replace(/\/+$/, "");
+
+function resolveAssetUrl(asset) {
+  if (asset.downloadUrl) {
+    return asset.downloadUrl;
+  }
+  const encoded = encodeURIComponent(asset.filename);
+  if (envBaseUrl) {
+    return `${envBaseUrl}/${encoded}`;
+  }
+  const assetTag = envTag || (typeof asset.tag === "string" && asset.tag.trim()) || "assets-v1";
+  return [
+    "https://github.com",
+    repo,
+    "releases",
+    "download",
+    encodeURIComponent(assetTag),
+    encoded,
+  ].join("/");
+}
 
 async function sha256File(filePath) {
   const hash = createHash("sha256");
@@ -104,7 +122,7 @@ async function main() {
       continue;
     }
 
-    const url = asset.downloadUrl || `${baseUrl}/${encodeURIComponent(asset.filename)}`;
+    const url = resolveAssetUrl(asset);
     console.log(`[download] ${asset.filename} <- ${url}`);
     try {
       await downloadFile(url, filePath);

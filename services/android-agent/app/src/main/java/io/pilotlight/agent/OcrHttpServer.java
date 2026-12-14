@@ -1,5 +1,6 @@
 package io.pilotlight.agent;
 
+import android.content.Context;
 import android.util.Log;
 
 import org.json.JSONObject;
@@ -27,15 +28,28 @@ public class OcrHttpServer {
     private final ServerSocket serverSocket;
     private final ExecutorService pool = Executors.newCachedThreadPool();
     private final Runnable onStop;
+    private final Context appContext;
+    private final AdbPortReporter portReporter;
     private volatile boolean running = true;
 
     public OcrHttpServer(int port, OcrEngine engine) throws Exception {
-        this(port, engine, null);
+        this(port, engine, null, null, null);
     }
 
     public OcrHttpServer(int port, OcrEngine engine, Runnable onStop) throws Exception {
+        this(port, engine, onStop, null, null);
+    }
+
+    public OcrHttpServer(
+            int port,
+            OcrEngine engine,
+            Runnable onStop,
+            Context context,
+            AdbPortReporter portReporter) throws Exception {
         this.engine = engine;
         this.onStop = onStop;
+        this.appContext = context != null ? context.getApplicationContext() : null;
+        this.portReporter = portReporter;
         // 绑定 0.0.0.0 让容器可以直连设备 IP，不依赖 adb forward。
         this.serverSocket = new ServerSocket(port);
         Log.i(TAG, "listening on 0.0.0.0:" + port);
@@ -81,9 +95,11 @@ public class OcrHttpServer {
                 }
                 if (cur == -1) { eof = true; } // 客户端主动关闭
                 if (eof) break;
-                String headers = hbuf.toString(StandardCharsets.ISO_8859_1);
+                // 兼容 Android 8~12（API < 33）：ByteArrayOutputStream.toString(Charset) 仅 API 33+ 可用
+                String headers = new String(hbuf.toByteArray(), StandardCharsets.ISO_8859_1);
                 String[] lines = headers.split("\r\n");
-                String[] req = lines[0].split(" ");
+                String[] req = lines.length > 0 ? lines[0].split(" ") : new String[0];
+                if (req.length < 2) break;
                 String method = req[0], path = req[1];
 
                 int contentLength = 0;
@@ -107,6 +123,25 @@ public class OcrHttpServer {
                 String out;
                 if ("GET".equals(method) && "/ping".equals(path)) {
                     out = "{\"ok\":true,\"service\":\"ocr\",\"mode\":\"instrumentation\"}";
+                } else if ("GET".equals(method) && "/adb-port".equals(path)) {
+                    out = portReporter != null
+                            ? portReporter.buildStatusJson().toString()
+                            : "{\"ok\":true,\"service\":\"adb-port\"}";
+                } else if ("POST".equals(method) && "/agent-config".equals(path)) {
+                    if (appContext == null) {
+                        out = "{\"ok\":false,\"error\":\"no context\"}";
+                    } else {
+                        JSONObject cfg = new JSONObject(new String(body, 0, off, StandardCharsets.UTF_8));
+                        boolean saved = AdbPortReporter.saveReportConfig(
+                                appContext,
+                                cfg.optString("reportUrl", ""),
+                                cfg.optString("deviceId", ""),
+                                cfg.optString("token", ""));
+                        if (saved && portReporter != null) {
+                            portReporter.reloadReportConfigAndPush();
+                        }
+                        out = saved ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"invalid config\"}";
+                    }
                 } else if ("GET".equals(method) && "/stop".equals(path)) {
                     out = "{\"ok\":true,\"stopping\":true}";
                     // 先回包再停，否则客户端读不到响应
@@ -131,7 +166,7 @@ public class OcrHttpServer {
             Log.d(TAG, "connection closed after " + served + " requests");
         } catch (java.net.SocketTimeoutException e) {
             Log.d(TAG, "idle timeout after " + served + " requests");
-        } catch (Exception e) {
+        } catch (Throwable e) {
             Log.e(TAG, "handle: " + e.getMessage(), e);
             String msg = String.valueOf(e.getMessage()).replace("\"", "'").replace("\n", " ");
             respond(client, 500, "{\"error\":\"" + msg + "\"}", false);

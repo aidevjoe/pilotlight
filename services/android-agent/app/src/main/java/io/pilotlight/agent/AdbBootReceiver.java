@@ -3,6 +3,7 @@ package io.pilotlight.agent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 
@@ -21,23 +22,45 @@ import android.util.Log;
 public class AdbBootReceiver extends BroadcastReceiver {
     private static final String TAG = "OcrAdbBoot";
 
-    /** 开机 receiver 和无界面辅助功能服务共用同一套恢复逻辑。 */
+    private static final long BOOT_WINDOW_MS = 180_000L;
+
+    /** 开机 receiver 入口（强制翻转无线调试开关以应对 Android 14 重启后假开启状态）。 */
     public static void enableAdbWifiAndStartReporter(Context context) {
+        enableAdbWifiAndStartReporter(context, true);
+    }
+
+    /**
+     * 开机 receiver 和无界面辅助功能服务共用同一套恢复逻辑。
+     *
+     * @param forceToggle true 表示明确处于开机广播；false（如 APK 升级后辅助功能重绑）时，
+     *                    若设备已稳定运行且无线调试本来就是开启状态，绝不翻转开关以免打断当前 ADB 端口。
+     */
+    public static void enableAdbWifiAndStartReporter(Context context, boolean forceToggle) {
         try {
-            // 重启后这两个值可能还是 1，但 adbd 不会因为“写同值”重新拉起无线调试；
-            // 必须先清零再置一，让它收到一次真实变化后再监听随机端口。
             android.content.ContentResolver resolver = context.getContentResolver();
-            Settings.Global.putInt(resolver, "adb_enabled", 0);
-            Settings.Global.putInt(resolver, "adb_wifi_enabled", 0);
-            Settings.Global.putInt(resolver, "adb_enabled", 1);
-            Settings.Global.putInt(resolver, "adb_wifi_enabled", 1);
+            boolean inBootWindow = SystemClock.elapsedRealtime() < BOOT_WINDOW_MS;
+            int adbWifi = Settings.Global.getInt(resolver, "adb_wifi_enabled", 0);
+            int adbEnabled = Settings.Global.getInt(resolver, "adb_enabled", 0);
+            boolean needToggle = forceToggle || inBootWindow || adbWifi == 0 || adbEnabled == 0;
+
+            if (needToggle) {
+                // 重启后这两个值可能还是 1，但 adbd 不会因为“写同值”重新拉起无线调试；
+                // 必须先清零再置一，让它收到一次真实变化后再监听随机端口。
+                Settings.Global.putInt(resolver, "adb_enabled", 0);
+                Settings.Global.putInt(resolver, "adb_wifi_enabled", 0);
+                Settings.Global.putInt(resolver, "adb_enabled", 1);
+                Settings.Global.putInt(resolver, "adb_wifi_enabled", 1);
+                Log.i(TAG, "开机恢复无线调试开关：adb_enabled=1, adb_wifi_enabled=1");
+            } else {
+                Log.i(TAG, "无线调试已开启且非开机窗口，跳过开关翻转以避免重置当前端口");
+            }
             // 部分定制 ROM（如 Flyme）的自启动列表没有标准 API：尝试写入后台自启动兼容标记，
             // 写不了不影响主流程。
             Settings.Secure.putInt(resolver, context.getPackageName() + "_op_56", 4);
-            Log.i(TAG, "开机恢复无线调试开关：adb_enabled=1, adb_wifi_enabled=1");
-            // 无线调试起来后端口是随机的；起一个前台服务把端口报到 18082，
-            // 宿主机/容器连不上 5555 时直接查这个端口，不再依赖局域网 mDNS。
-            context.startForegroundService(new Intent(context, AdbPortService.class));
+            // 若 OcrInstrumentation 主进程已在运行，由它直接托管 18082 与 Push 上报，不再重复起 :adbport。
+            if (!OcrInstrumentation.ACTIVE) {
+                context.startForegroundService(new Intent(context, AdbPortService.class));
+            }
         } catch (SecurityException exc) {
             // 权限没授上就明确报错；主机侧能从日志里看到为什么没自动开。
             Log.e(TAG, "无法写 ADB 全局设置，请先 adb shell pm grant "

@@ -18,9 +18,10 @@
     {
       "id": "android-agent",
       "filename": "android-agent.apk",
-      "version": "2.0-ppocrv6-tiny",
-      "size": 41926910,
-      "sha256": "fbea49b96c173c6a777fc77332962db846e0d2dc52f2605e8534c1cf608ca662"
+      "version": "2.1.0",
+      "tag": "agent-v2.1.0",
+      "size": 37520406,
+      "sha256": "b8790fbe2e905d33597f6c91fac0ec6af28ae5d9fe49d706582cf2b5d69bae9d"
     }
   ]
 }

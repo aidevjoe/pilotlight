@@ -8,6 +8,7 @@ export interface AssetEntry {
   id: string;
   filename: string;
   version: string;
+  tag?: string;
   size: number;
   sha256: string;
 }
