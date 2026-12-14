@@ -134,6 +134,13 @@ export class DeviceModule {
           }
           return await this.androidAdapter.unlockKeyguardIfNeeded(rec.transportAddr);
         },
+        setScreenOffTimeout: async (deviceId, timeoutMs) => {
+          const rec = opts.deviceRepo.getById(deviceId);
+          if (rec?.platform !== "android" || !this.androidAdapter) {
+            return false;
+          }
+          return await this.androidAdapter.setScreenOffTimeout(rec.transportAddr, timeoutMs);
+        },
         onStreamReady: (deviceId) => {
           this.reportDeviceConnectionOk(deviceId);
           const policy = this.getPolicy(deviceId);

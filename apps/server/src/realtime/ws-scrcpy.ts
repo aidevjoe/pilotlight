@@ -27,6 +27,11 @@ const FRAME_STALL_MS = 10_000;
 const RESET_VIDEO_COOLDOWN_MS = 8_000;
 const BACKPRESSURE_RESET_COOLDOWN_MS = 3_000;
 const UNLOCK_RETRY_COOLDOWN_MS = 60_000;
+const UNPLUGGED_MIN_SCREEN_TIMEOUT_MS = 300_000;
+const UNPLUGGED_TARGET_SCREEN_TIMEOUT_MS = 1_800_000;
+const RECOVERY_BURST_WINDOW_MS = 60_000;
+const RECOVERY_BURST_LIMIT = 3;
+const RECOVERY_BURST_COOLDOWN_MS = 60_000;
 const AUTO_RECONNECT_DELAYS_MS = [1_500, 3_000, 6_000, 10_000] as const;
 
 function rejectUpgrade(socket: Duplex, status: number, reason: string): void {
@@ -52,6 +57,7 @@ export interface ScrcpyGuardOptions {
   readPowerState?: (deviceId: string) => Promise<AndroidPowerState | null>;
   wakeupDevice?: (deviceId: string) => Promise<void>;
   unlockKeyguard?: (deviceId: string) => Promise<{ wasLocked: boolean; unlocked: boolean }>;
+  setScreenOffTimeout?: (deviceId: string, timeoutMs: number) => Promise<boolean>;
   onStreamReady?: (deviceId: string) => void;
   onStreamError?: (deviceId: string, message: string) => void;
 }
@@ -118,6 +124,9 @@ export class DeviceStreamChannel {
   private manualOnUntil = 0;
   private unlockBlockedUntil = 0;
   private lastScreenOn: boolean | null = null;
+  private savedScreenOffTimeoutMs: number | null = null;
+  private timeoutAdjustAttempted = false;
+  private recoveryTimestamps: number[] = [];
   private guardTimer?: NodeJS.Timeout;
   private reconnectTimer?: NodeJS.Timeout;
   private reconnectAttempts = 0;
@@ -296,6 +305,30 @@ export class DeviceStreamChannel {
         return;
       }
 
+      // Android 的 stay_awake 仅在插电时生效；未插电且息屏超时过短（如 15s）会导致反复超时休眠与守护唤醒闪屏。
+      // 投屏期间临时延长为 30 分钟，断开投屏时自动恢复原始值。
+      if (
+        !this.timeoutAdjustAttempted &&
+        powerState.isPowered === false &&
+        powerState.screenOffTimeoutMs !== null &&
+        powerState.screenOffTimeoutMs > 0 &&
+        powerState.screenOffTimeoutMs < UNPLUGGED_MIN_SCREEN_TIMEOUT_MS &&
+        this.guardOptions.setScreenOffTimeout
+      ) {
+        this.timeoutAdjustAttempted = true;
+        const ok = await this.guardOptions
+          .setScreenOffTimeout(this.deviceId, UNPLUGGED_TARGET_SCREEN_TIMEOUT_MS)
+          .catch(() => false);
+        if (ok) {
+          this.savedScreenOffTimeoutMs = powerState.screenOffTimeoutMs;
+          this.screenSummary = {
+            ...this.screenSummary,
+            note: `Unplugged device had ${Math.round(powerState.screenOffTimeoutMs / 1000)}s sleep timeout; temporarily extended to 30m during cast`,
+          };
+          this.broadcastScreenState();
+        }
+      }
+
       if (powerState.isKeyguardShowing === true || !powerState.isAwake) {
         if (now < this.unlockBlockedUntil) {
           const leftSec = Math.max(1, Math.ceil((this.unlockBlockedUntil - now) / 1000));
@@ -310,6 +343,29 @@ export class DeviceStreamChannel {
           this.broadcastScreenState();
           return;
         }
+
+        // 连续闪屏熔断：60s 内重复触发休眠唤醒 >= 3 次时暂停自动唤醒，避免无限黑屏↔亮屏循环
+        this.recoveryTimestamps = this.recoveryTimestamps.filter(
+          (ts) => now - ts < RECOVERY_BURST_WINDOW_MS,
+        );
+        if (this.recoveryTimestamps.length >= RECOVERY_BURST_LIMIT) {
+          this.unlockBlockedUntil = now + RECOVERY_BURST_COOLDOWN_MS;
+          this.recoveryTimestamps = [];
+          this.screenSummary = {
+            ...this.screenSummary,
+            awake: powerState.isAwake,
+            locked: powerState.isKeyguardShowing,
+            screenOn: powerState.screenOn,
+            known: true,
+            note:
+              powerState.isPowered === false
+                ? "Device is unplugged and keeps sleeping; auto-wakeup paused for 60s — plug in charger or increase system sleep timeout"
+                : "Repeated sleep/lock loop detected; auto-wakeup paused for 60s",
+          };
+          this.broadcastScreenState();
+          return;
+        }
+        this.recoveryTimestamps.push(now);
 
         this.screenSummary.recoveries += 1;
         await client
@@ -644,6 +700,15 @@ export class DeviceStreamChannel {
     this.firstFrameHandled = false;
     this.manualOnUntil = 0;
     this.reconnectAttempts = 0;
+    this.recoveryTimestamps = [];
+    if (!this.restarting) {
+      const origTimeout = this.savedScreenOffTimeoutMs;
+      this.savedScreenOffTimeoutMs = null;
+      this.timeoutAdjustAttempted = false;
+      if (origTimeout !== null) {
+        await this.guardOptions.setScreenOffTimeout?.(this.deviceId, origTimeout).catch(() => {});
+      }
+    }
     if (client) {
       await client.stop().catch(() => {});
     }

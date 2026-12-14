@@ -724,4 +724,95 @@ describe("@pilot/server P3 realtime (Policy, WS Scrcpy, SSE)", () => {
     );
     expect(isTransientSocketError(new TypeError("boom"))).toBe(false);
   });
+
+  it("temporarily extends short screen_off_timeout on unplugged devices, restores on stop, and circuit-breaks sleep loops", async () => {
+    const timeoutCalls: number[] = [];
+    let wakeupCount = 0;
+    let powerState = {
+      wakefulness: "Awake",
+      isAwake: true,
+      isKeyguardShowing: false,
+      displayState: "OFF",
+      screenOn: false,
+      isPowered: false,
+      screenOffTimeoutMs: 15_000,
+      rawOk: true,
+    };
+
+    const channel = new DeviceStreamChannel(
+      "dev-unplugged-1",
+      (deviceId) => ({
+        deviceId,
+        running: true,
+        start: async () => {},
+        stop: async () => {},
+        injectTouch: async () => {},
+        injectScroll: async () => {},
+        injectKeycode: async () => {},
+        pressBack: async () => {},
+        pressHome: async () => {},
+        pressWakeup: async () => {
+          wakeupCount += 1;
+        },
+        setDisplayPower: async () => {},
+        resetVideo: async () => {},
+        setClipboard: async () => 1n,
+        getClipboard: async () => {},
+      }),
+      undefined,
+      undefined,
+      {
+        getScrcpyConfig: () => ({
+          mode: "on_demand",
+          maxSize: 960,
+          maxFps: 24,
+          videoBitRate: 2_000_000,
+          iFrameInterval: 4,
+          videoCodec: "h264",
+          powerOffOnClose: true,
+          screenGuard: true,
+          screenGuardInterval: 1,
+          screenGuardHold: 30,
+          idleTimeoutSec: 30,
+          taskHoldSec: 30,
+        }),
+        readPowerState: async () => powerState,
+        unlockKeyguard: async () => ({ wasLocked: false, unlocked: true }),
+        setScreenOffTimeout: async (_id, ms) => {
+          timeoutCalls.push(ms);
+          return true;
+        },
+      },
+    );
+
+    await channel.ensureStarted();
+    const tick = () => (channel as unknown as { runGuardTick: () => Promise<void> }).runGuardTick();
+    const forceDue = () => {
+      (channel as unknown as { lastPowerCheckAt: number }).lastPowerCheckAt = 0;
+    };
+
+    // First tick sees unplugged device with 15s timeout -> extends to 30m (1_800_000ms)
+    forceDue();
+    await tick();
+    expect(timeoutCalls).toEqual([1_800_000]);
+    expect(channel.getScreenSummary().note).toContain("15s sleep timeout");
+
+    // Simulate repeated sleep loop (3 recoveries allowed, 4th trips 60s circuit breaker)
+    powerState = {
+      ...powerState,
+      wakefulness: "Asleep",
+      isAwake: false,
+      screenOn: false,
+    };
+    for (let i = 0; i < 4; i += 1) {
+      forceDue();
+      await tick();
+    }
+    expect(wakeupCount).toBe(3);
+    expect(channel.getScreenSummary().note).toContain("auto-wakeup paused for 60s");
+
+    // Stopping channel restores the original 15s timeout
+    await channel.stop();
+    expect(timeoutCalls).toEqual([1_800_000, 15_000]);
+  });
 });

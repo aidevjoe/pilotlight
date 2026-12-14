@@ -165,7 +165,7 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
 
   it("parses Flyme/Android power & keyguard state safely via readPowerState", async () => {
     const awakeLocked = parsePowerState(
-      "mWakefulness=Awake\nDisplay Power: state=ON\n---PILOT-WINDOW---\nisKeyguardShowing=true",
+      "mWakefulness=Awake\nmIsPowered=false\nmScreenOffTimeoutSetting=15000\nDisplay Power: state=ON\n---PILOT-WINDOW---\nisKeyguardShowing=true",
     );
     expect(awakeLocked).toEqual({
       wakefulness: "Awake",
@@ -173,6 +173,8 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
       isKeyguardShowing: true,
       displayState: "ON",
       screenOn: true,
+      isPowered: false,
+      screenOffTimeoutMs: 15_000,
       rawOk: true,
     });
 
@@ -181,6 +183,8 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
       isAwake: false,
       isKeyguardShowing: true,
       screenOn: null,
+      isPowered: null,
+      screenOffTimeoutMs: null,
       rawOk: true,
     });
 
@@ -197,6 +201,8 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
       isKeyguardShowing: null,
       displayState: null,
       screenOn: null,
+      isPowered: null,
+      screenOffTimeoutMs: null,
       rawOk: false,
     });
 
@@ -206,7 +212,8 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
         if (joined.includes("dumpsys window displays")) {
           return {
             exitCode: 0,
-            stdout: "mWakefulness=Asleep\n---PILOT-WINDOW---\nDisplay Power: state=OFF\n",
+            stdout:
+              "mWakefulness=Asleep\nmIsPowered=true\nmScreenOffTimeoutSetting=60000\n---PILOT-WINDOW---\nDisplay Power: state=OFF\n",
             stderr: "",
             combined: "",
           };
@@ -217,6 +224,17 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
             stdout: "  isKeyguardShowing=false\n",
             stderr: "",
             combined: "",
+          };
+        }
+        if (joined.includes("settings put system screen_off_timeout 1800000")) {
+          return { exitCode: 0, stdout: "", stderr: "", combined: "" };
+        }
+        if (joined.includes("settings put system screen_off_timeout 15000")) {
+          return {
+            exitCode: 0,
+            stdout: "",
+            stderr: "SecurityException: Permission denial",
+            combined: "SecurityException: Permission denial",
           };
         }
         return { exitCode: 1, stdout: "", stderr: "", combined: "" };
@@ -230,8 +248,13 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
       isKeyguardShowing: false,
       displayState: "OFF",
       screenOn: false,
+      isPowered: true,
+      screenOffTimeoutMs: 60_000,
       rawOk: true,
     });
+    expect(await adapter.setScreenOffTimeout("192.168.1.100:5555", 1_800_000)).toBe(true);
+    expect(await adapter.setScreenOffTimeout("192.168.1.100:5555", 15_000)).toBe(false);
+    expect(await adapter.setScreenOffTimeout("192.168.1.100:5555", 100)).toBe(false);
   });
 
   it("unlocks keyguard with adb input swipe when keyguard is showing", async () => {

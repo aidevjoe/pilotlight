@@ -70,6 +70,8 @@ export interface AndroidPowerState {
   isKeyguardShowing: boolean | null;
   displayState: string | null;
   screenOn: boolean | null;
+  isPowered: boolean | null;
+  screenOffTimeoutMs: number | null;
   rawOk: boolean;
 }
 
@@ -85,6 +87,8 @@ export function parsePowerState(output: string): AndroidPowerState {
       isKeyguardShowing: null,
       displayState: null,
       screenOn: null,
+      isPowered: null,
+      screenOffTimeoutMs: null,
       rawOk: false,
     };
   }
@@ -112,12 +116,22 @@ export function parsePowerState(output: string): AndroidPowerState {
     screenOn = false;
   }
 
+  const poweredMatch = /mIsPowered=(true|false)/.exec(output);
+  const isPowered = poweredMatch?.[1] ? poweredMatch[1] === "true" : null;
+
+  const timeoutMatch = /mScreenOffTimeoutSetting=(\d+)/.exec(output);
+  const parsedTimeout = timeoutMatch?.[1] ? Number.parseInt(timeoutMatch[1], 10) : Number.NaN;
+  const screenOffTimeoutMs =
+    Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : null;
+
   return {
     wakefulness,
     isAwake: wakefulness === "Awake",
     isKeyguardShowing,
     displayState,
     screenOn,
+    isPowered,
+    screenOffTimeoutMs,
     rawOk: Boolean(wakeMatch || keyguardMatch || displayMatch),
   };
 }
@@ -567,6 +581,36 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
   /** 通过 ADB 注入 KEYCODE_WAKEUP(224) 唤醒设备（仅唤醒，不切换开关态）。 */
   async wakeupDevice(transportAddr: string): Promise<void> {
     await this.executor.run(["-s", transportAddr, "shell", "input", "keyevent", "224"], 5_000);
+  }
+
+  /**
+   * 调整系统自动息屏超时（`settings put system screen_off_timeout`），
+   * 用于未插电投屏时临时防短超时（如 15s）反复触发休眠，并在投屏结束时恢复原值。
+   */
+  async setScreenOffTimeout(transportAddr: string, timeoutMs: number): Promise<boolean> {
+    const ms = Math.round(timeoutMs);
+    if (!Number.isFinite(ms) || ms < 5_000 || ms > 2_147_483_647) {
+      return false;
+    }
+    const res = await this.executor
+      .run(
+        [
+          "-s",
+          transportAddr,
+          "shell",
+          "settings",
+          "put",
+          "system",
+          "screen_off_timeout",
+          String(ms),
+        ],
+        5_000,
+      )
+      .catch(() => undefined);
+    if (res?.exitCode !== 0) {
+      return false;
+    }
+    return !/securityexception|exception|permission denied|error:/i.test(res.combined);
   }
 
   /**
