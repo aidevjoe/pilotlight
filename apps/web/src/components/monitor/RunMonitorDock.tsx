@@ -132,6 +132,7 @@ export function RunMonitorDock() {
     queuedRuns,
     activeInterventions,
     devices,
+    activeDeviceId: storeActiveDeviceId,
     navigate,
     monitorOpen,
     monitorRunId,
@@ -189,8 +190,15 @@ export function RunMonitorDock() {
     if (requestedRunId) {
       return activeRuns.find((r) => r.runId === requestedRunId) ?? null;
     }
-    return activeRuns.length > 0 ? (activeRuns[0] ?? null) : null;
-  }, [activeRuns, requestedRunId]);
+    if (activeRuns.length === 0) return null;
+    if (storeActiveDeviceId) {
+      const forSelectedDevice = activeRuns.find(
+        (r) => r.targetKind === "device" && r.targetId === storeActiveDeviceId,
+      );
+      if (forSelectedDevice) return forSelectedDevice;
+    }
+    return activeRuns[0] ?? null;
+  }, [activeRuns, requestedRunId, storeActiveDeviceId]);
 
   // 当有新活动任务被选中时锁定 pinnedRunId，并在任务结束后保留现场结果与日志
   useEffect(() => {
@@ -201,6 +209,11 @@ export function RunMonitorDock() {
       setPersistedLogs([]);
     }
   }, [selectedActiveRun]);
+
+  const hasScopedDevice = useMemo(
+    () => Boolean(storeActiveDeviceId && devices.some((d) => d.deviceId === storeActiveDeviceId)),
+    [storeActiveDeviceId, devices],
+  );
 
   useEffect(() => {
     if (!monitorOpen || selectedActiveRun) return;
@@ -241,7 +254,9 @@ export function RunMonitorDock() {
           return;
         }
 
-        const res = await api.listRuns(15);
+        const res = hasScopedDevice
+          ? await api.listRuns(15, storeActiveDeviceId, "device")
+          : await api.listRuns(15);
         if (cancelled) return;
         const matched = res.items[0] ?? null;
         setFinishedRun(matched);
@@ -265,7 +280,7 @@ export function RunMonitorDock() {
     return () => {
       cancelled = true;
     };
-  }, [monitorOpen, selectedActiveRun, requestedRunId]);
+  }, [monitorOpen, selectedActiveRun, requestedRunId, storeActiveDeviceId, hasScopedDevice]);
 
   const displayRun = useMemo(() => {
     if (selectedActiveRun) {
@@ -343,13 +358,23 @@ export function RunMonitorDock() {
     [displayIntervention, interventionBusy, pushToast, refreshStatus, t],
   );
 
-  const selectedDevice = useMemo(() => {
-    if (displayRun?.targetKind !== "device" || !displayRun.targetId) return null;
-    return devices.find((d) => d.deviceId === displayRun.targetId) ?? null;
-  }, [devices, displayRun]);
+  const idleSelectedDevice = useMemo(() => {
+    if (displayRun || isHeadlessMode || !storeActiveDeviceId) return null;
+    return devices.find((d) => d.deviceId === storeActiveDeviceId) ?? null;
+  }, [displayRun, isHeadlessMode, storeActiveDeviceId, devices]);
 
-  const activeDeviceId =
-    hideDeviceStage || displayRun?.targetKind !== "device" ? null : displayRun.targetId || null;
+  const selectedDevice = useMemo(() => {
+    if (displayRun?.targetKind === "device" && displayRun.targetId) {
+      return devices.find((d) => d.deviceId === displayRun.targetId) ?? null;
+    }
+    return idleSelectedDevice;
+  }, [devices, displayRun, idleSelectedDevice]);
+
+  const activeDeviceId = hideDeviceStage
+    ? null
+    : displayRun?.targetKind === "device"
+      ? displayRun.targetId || null
+      : (idleSelectedDevice?.deviceId ?? null);
   const activePlatform = selectedDevice?.platform ?? "android";
 
   useEffect(() => {
@@ -578,6 +603,42 @@ export function RunMonitorDock() {
                     </Button>
                   }
                 />
+              ) : idleSelectedDevice ? (
+                <div className="pl-monitor-grid">
+                  <section className="pl-monitor-left" aria-label={t("monitor.leftPaneAria")}>
+                    <EmptyState title={t("monitor.emptyTitle")} detail={t("monitor.emptyDetail")} />
+                  </section>
+                  <section className="pl-monitor-stage-card" aria-label={t("monitor.stageAria")}>
+                    <header className="pl-stage-header">
+                      <div className="pl-stage-identity">
+                        <strong className="pl-stage-title">{idleSelectedDevice.name}</strong>
+                        <Badge tone={isStreamConnected ? "success" : "amber"}>
+                          {activePlatform === "ios" && iosCastMode === "off"
+                            ? t("monitor.iosCastOff")
+                            : resolvedStreamStatus}
+                        </Badge>
+                      </div>
+                    </header>
+                    <DeviceScreenConsole
+                      deviceId={idleSelectedDevice.deviceId}
+                      platform={activePlatform}
+                      active={monitorOpen}
+                      variant="dock"
+                      iosCastMode={iosCastMode}
+                      iosAutoUnlock={iosAutoUnlock}
+                      hasActiveRun={false}
+                      stageClassName="pl-screen-stage pl-monitor-screen-stage"
+                      onStatusChange={setStreamStatus}
+                      onScreenSummaryChange={setScreenSummary}
+                      onIosPowerChange={setIosPowerState}
+                      onOpenSettings={() => {
+                        closeMonitor();
+                        navigate("settings", "casting");
+                      }}
+                      onNotify={pushToast}
+                    />
+                  </section>
+                </div>
               ) : (
                 <EmptyState
                   title={t("monitor.emptyTitle")}
