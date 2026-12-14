@@ -61,6 +61,10 @@ export interface ScrcpyGuardOptions {
   rotateDevice?: (
     deviceId: string,
   ) => Promise<{ ok: boolean; applied: boolean; lockedByApp?: boolean } | boolean>;
+  /**
+   * 启动前或连接类错误时的设备地址自愈钩子（返回 true 表示已恢复到可用地址，可立即重试）。
+   */
+  prepareDeviceConnection?: (deviceId: string) => Promise<boolean>;
   onStreamReady?: (deviceId: string) => void;
   onStreamError?: (deviceId: string, message: string) => void;
 }
@@ -643,6 +647,12 @@ export class DeviceStreamChannel {
     await client.start();
   }
 
+  private isConnectionFailureMessage(message: string): boolean {
+    return /not connected|offline|connection refused|not online|device .* not found|failed to connect/i.test(
+      message,
+    );
+  }
+
   async ensureStarted(): Promise<void> {
     if (this.client?.running) {
       return;
@@ -655,12 +665,32 @@ export class DeviceStreamChannel {
     this.startPromise = (async () => {
       const pref = this.guardOptions.getScrcpyConfig?.(this.deviceId).videoCodec ?? "auto";
       const codec = this.resolveEffectiveCodec();
+      const startWithRecovery = async (targetCodec: "h264" | "h265") => {
+        try {
+          await this.startWithCodec(targetCodec);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (this.guardOptions.prepareDeviceConnection && this.isConnectionFailureMessage(msg)) {
+            this.client = undefined;
+            this.lastConfigFrame = undefined;
+            this.clearGopCache();
+            const recovered = await this.guardOptions
+              .prepareDeviceConnection(this.deviceId)
+              .catch(() => false);
+            if (recovered) {
+              await this.startWithCodec(targetCodec);
+              return;
+            }
+          }
+          throw err;
+        }
+      };
       try {
         try {
-          await this.startWithCodec(codec);
+          await startWithRecovery(codec);
         } catch (firstError) {
-          if (pref === "auto" && codec === "h265") {
-            const firstMsg = firstError instanceof Error ? firstError.message : String(firstError);
+          const firstMsg = firstError instanceof Error ? firstError.message : String(firstError);
+          if (pref === "auto" && codec === "h265" && !this.isConnectionFailureMessage(firstMsg)) {
             console.warn(
               `[scrcpy:${this.deviceId}] H.265 startup failed, falling back to H.264: ${firstMsg}`,
             );
@@ -668,7 +698,7 @@ export class DeviceStreamChannel {
             this.client = undefined;
             this.lastConfigFrame = undefined;
             this.clearGopCache();
-            await this.startWithCodec("h264");
+            await startWithRecovery("h264");
           } else {
             throw firstError;
           }

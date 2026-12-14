@@ -496,18 +496,26 @@ export const devicesCrudRouter = new Router()
     const nextOverride = extractDeviceScrcpyOverride(saved.metadata);
     const scrcpyOverrideChanged =
       scrcpyOverride !== undefined && JSON.stringify(prevOverride) !== JSON.stringify(nextOverride);
-    if (saved.transportAddr !== existing.transportAddr) {
+    const addrChanged = saved.transportAddr !== existing.transportAddr;
+    if (addrChanged) {
       dm.clearDeviceConnectionState(deviceId);
+      dm.invalidateDeviceCache(deviceId);
+      const staleSlot = dm.gateway.getSlot(deviceId);
+      if (staleSlot && staleSlot.transportAddr !== saved.transportAddr) {
+        await dm.gateway.unregister(deviceId).catch(() => {});
+      }
     }
     if (!saved.enabled) {
       ctx.runManager.clearQueue("device", deviceId, "Device disabled; queued runs cancelled");
     }
     if (saved.enabled && saved.platform === "android") {
       dm.getPolicy(saved.deviceId).evaluate();
-      if (scrcpyOverrideChanged && dm.scrcpyHub.isStreamRunning(saved.deviceId)) {
+      if ((scrcpyOverrideChanged || addrChanged) && dm.scrcpyHub.isStreamRunning(saved.deviceId)) {
         await dm.scrcpyHub
           .restartDeviceStream(saved.deviceId, { resetFallback: true })
           .catch(() => {});
+      } else if (addrChanged && dm.scrcpyHub.getViewerCount(saved.deviceId) > 0) {
+        await dm.scrcpyHub.ensureDeviceStream(saved.deviceId).catch(() => {});
       }
     } else {
       dm.disposePolicy(saved.deviceId);
@@ -543,6 +551,7 @@ export const devicesCrudRouter = new Router()
     ctx.scriptMetaRepo.removeTargetFromAllScripts(deviceId);
     const refCleanup = cleanupDeviceReferences(ctx, deviceId);
     dm.disposePolicy(deviceId);
+    await dm.scrcpyHub.stopDeviceStream(deviceId).catch(() => {});
     const deleted = ctx.deviceRepo.delete(deviceId);
     await dm.gateway.unregister(deviceId);
     dm.invalidateDeviceCache(deviceId);

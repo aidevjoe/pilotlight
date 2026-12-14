@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { setRequestActor } from "./audit.js";
 import type { ControlPlaneContext } from "./context.js";
 import { sendJson, serveStaticSpa } from "./http-utils.js";
+import { routePublicAgentRequests } from "./routes/agent.js";
 import { routeAuditRequests } from "./routes/audit.js";
 import {
   checkRequestAuth,
@@ -55,6 +56,11 @@ export async function routeHttpRequest(
 
   // 公开 Webhook 触发入口（通过高熵随机 secret 鉴权）
   if (await routePublicWebhookTrigger(req, res, ctx, method, url)) {
+    return;
+  }
+
+  // 公开 Android 端侧端口上报入口（通过每设备独立 HMAC token 鉴权）
+  if (await routePublicAgentRequests(req, res, ctx, method, url)) {
     return;
   }
 

@@ -286,6 +286,7 @@ export async function startControlPlane(
 
   const addr = server.address();
   const boundPort = typeof addr === "object" && addr ? addr.port : port;
+  context.deviceModule?.setServerListenPort(boundPort);
 
   if (options.enableBackgroundSchedulers !== false) {
     context.schedulerDaemon.start();

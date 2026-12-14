@@ -1,18 +1,25 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
+import { networkInterfaces } from "node:os";
 import path from "node:path";
 import type { Duplex } from "node:stream";
 import {
   type AppConfig,
+  type DeviceRecord,
   extractDeviceScrcpyOverride,
   type PlatformAdapter,
   resolveDeviceScrcpyParams,
 } from "@pilot/contracts";
 import type { TypedEventBus } from "@pilot/core";
 import {
+  type AgentReportConfig,
   AndroidPlatformAdapter,
   CompositePlatformAdapter,
   DeviceGateway,
   OcrServiceManager,
+  probeTcpPort,
+  resolveOcrMode,
   SwiptClient,
 } from "@pilot/device-gateway";
 import type {
@@ -30,6 +37,7 @@ import type { SessionFactory } from "../execution/types.js";
 import { type PolicyTaskTime, ScrcpyPolicyController } from "../realtime/scrcpy-policy.js";
 import { type ScrcpyClientFactory, ScrcpyStreamHub } from "../realtime/ws-scrcpy.js";
 import { disposeActiveDeviceStreams } from "../routes/devices.js";
+import { extractTransportHost } from "../utils.js";
 
 export type DeviceConnectionStatus = "unknown" | "online" | "error";
 
@@ -41,11 +49,77 @@ export interface DeviceConnectionState {
   nextRetryAt?: number;
 }
 
+export interface RecoverDeviceAddressResult {
+  ok: boolean;
+  record?: DeviceRecord;
+  changed?: boolean;
+  error?: string;
+}
+
+export interface ReportedPortResult {
+  ok: boolean;
+  updated: boolean;
+  transportAddr?: string;
+  error?: string;
+}
+
 /** 离线/异常设备后台自动重试的指数退避阶梯：1m -> 2m -> 5m -> 15m 封顶。 */
 const DEVICE_BACKOFF_STEPS_MS = [60_000, 120_000, 300_000, 900_000] as const;
+/** 端侧 android-agent 后台拉起失败的指数退避：2m -> 5m -> 15m。 */
+const AGENT_HEAL_BACKOFF_MS = [120_000, 300_000, 900_000] as const;
+const WATCHDOG_INTERVAL_MS = 60_000;
+const WATCHDOG_INITIAL_DELAY_MS = 3_000;
+const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+
+function isPrivateLanIpv4(ip: string): boolean {
+  const m = IPV4_RE.exec(ip);
+  if (!m) return false;
+  const a = Number(m[1]);
+  const b = Number(m[2]);
+  if (a === 10) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  return false;
+}
+
+function pickReachableServerIpv4(targetHost: string): string | undefined {
+  const host = targetHost.trim();
+  if (host === "127.0.0.1" || host === "localhost") {
+    return "127.0.0.1";
+  }
+  const candidates: string[] = [];
+  const nets = networkInterfaces();
+  for (const entries of Object.values(nets)) {
+    if (!entries) continue;
+    for (const entry of entries) {
+      if (entry.family === "IPv4" && !entry.internal && entry.address) {
+        candidates.push(entry.address);
+      }
+    }
+  }
+  if (candidates.length === 0) {
+    return undefined;
+  }
+  const targetMatch = IPV4_RE.exec(host);
+  if (targetMatch) {
+    const prefix24 = `${targetMatch[1]}.${targetMatch[2]}.${targetMatch[3]}.`;
+    const same24 = candidates.find((ip) => ip.startsWith(prefix24));
+    if (same24) return same24;
+    const prefix16 = `${targetMatch[1]}.${targetMatch[2]}.`;
+    const same16 = candidates.find((ip) => ip.startsWith(prefix16));
+    if (same16) return same16;
+  }
+  const nonDockerPrivate = candidates.find(
+    (ip) => isPrivateLanIpv4(ip) && !ip.startsWith("172.17."),
+  );
+  if (nonDockerPrivate) return nonDockerPrivate;
+  const anyPrivate = candidates.find((ip) => isPrivateLanIpv4(ip));
+  return anyPrivate ?? candidates[0];
+}
 
 export interface DeviceModuleOptions {
   assetsDir: string;
+  runtimeDir?: string;
   platformAdapter?: PlatformAdapter;
   scrcpyClientFactory?: ScrcpyClientFactory;
   sessionFactory?: SessionFactory;
@@ -76,7 +150,18 @@ export class DeviceModule {
   private readonly activeCastStreams = new Map<string, number>();
   private readonly lastCastActivityAt = new Map<string, number>();
   private readonly deviceConnectionStates = new Map<string, DeviceConnectionState>();
+  private readonly recoveringDevices = new Map<string, Promise<RecoverDeviceAddressResult>>();
+  private readonly serialBackfillInFlight = new Set<string>();
+  private readonly agentHealState = new Map<
+    string,
+    { lastCheckAt: number; nextAttemptAt: number; failures: number }
+  >();
   private readonly androidAdapter?: AndroidPlatformAdapter;
+  private boundServerPort?: number;
+  private agentSecret?: string;
+  private watchdogInitialTimer?: NodeJS.Timeout;
+  private watchdogTimer?: NodeJS.Timeout;
+  private watchdogRunning = false;
 
   constructor(private readonly opts: DeviceModuleOptions) {
     this.platformAdapter = opts.platformAdapter ?? new CompositePlatformAdapter();
@@ -176,8 +261,16 @@ export class DeviceModule {
           }
           return await this.androidAdapter.rotateDevice(rec.transportAddr);
         },
+        prepareDeviceConnection: async (deviceId) => {
+          const res = await this.recoverDeviceAddress(deviceId, { allowMdns: true });
+          return res.ok;
+        },
         onStreamReady: (deviceId) => {
           this.reportDeviceConnectionOk(deviceId);
+          const rec = opts.deviceRepo.getById(deviceId);
+          if (rec?.platform === "android") {
+            void this.backfillHardwareSerialIfMissing(deviceId, rec.transportAddr);
+          }
           const policy = this.getPolicy(deviceId);
           policy.notifyConnected();
           policy.evaluate();
@@ -203,6 +296,11 @@ export class DeviceModule {
       onDeviceConnectionOk: (deviceId) => this.reportDeviceConnectionOk(deviceId),
       onDeviceConnectionError: (deviceId, message) =>
         this.reportDeviceConnectionError(deviceId, message),
+      onTransportAddrResolved: (deviceId, newAddr) => {
+        this.persistRecoveredTransportAddr(deviceId, newAddr);
+      },
+      getAgentReportConfig: (deviceId, transportAddr) =>
+        this.buildAgentReportConfig(deviceId, transportAddr),
     });
 
     this.interventions = new HumanInterventionManager(opts.deviceRepo, opts.eventBus);
@@ -226,6 +324,268 @@ export class DeviceModule {
       getDeviceConnectionState: (deviceId) => this.getDeviceConnectionState(deviceId),
       probeDeviceReachable: (deviceId) => this.probeDeviceReachable(deviceId),
     });
+  }
+
+  setServerListenPort(port: number): void {
+    if (Number.isInteger(port) && port > 0 && port <= 65535) {
+      this.boundServerPort = port;
+    }
+  }
+
+  private getAgentSecret(): string {
+    if (this.agentSecret) {
+      return this.agentSecret;
+    }
+    const dir = this.opts.runtimeDir?.trim();
+    if (dir) {
+      const secretPath = path.join(dir, ".agent-secret");
+      try {
+        const existing = readFileSync(secretPath, "utf8").trim();
+        if (existing.length >= 32) {
+          this.agentSecret = existing;
+          return existing;
+        }
+      } catch {
+        // 文件不存在时自动生成
+      }
+      const generated = randomBytes(32).toString("hex");
+      try {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(secretPath, `${generated}\n`, { mode: 0o600 });
+      } catch {
+        // 无法落盘时回退进程内密钥
+      }
+      this.agentSecret = generated;
+      return generated;
+    }
+    this.agentSecret = randomBytes(32).toString("hex");
+    return this.agentSecret;
+  }
+
+  getAgentReportToken(deviceId: string): string {
+    return createHmac("sha256", this.getAgentSecret()).update(deviceId).digest("hex");
+  }
+
+  verifyAgentReportToken(deviceId: string, token: string): boolean {
+    const provided = token.trim();
+    if (!deviceId || !provided) {
+      return false;
+    }
+    const expected = this.getAgentReportToken(deviceId);
+    const a = Buffer.from(provided, "utf8");
+    const b = Buffer.from(expected, "utf8");
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+
+  buildAgentReportConfig(
+    deviceId: string,
+    targetTransportAddr?: string,
+  ): AgentReportConfig | undefined {
+    const port = this.boundServerPort;
+    if (!port) {
+      return undefined;
+    }
+    const addr = targetTransportAddr ?? this.opts.deviceRepo.getById(deviceId)?.transportAddr ?? "";
+    const targetHost = extractTransportHost(addr, addr);
+    const serverIp = pickReachableServerIpv4(targetHost);
+    if (!serverIp) {
+      return undefined;
+    }
+    return {
+      reportUrl: `http://${serverIp}:${port}/api/agent/report-port`,
+      deviceId,
+      token: this.getAgentReportToken(deviceId),
+    };
+  }
+
+  /**
+   * 将恢复出的最新设备传输地址（以及可选硬件序列号）持久化到 SQLite，
+   * 并清理旧连接槽与缓存，同时通过 SSE 通知前端刷新。
+   */
+  persistRecoveredTransportAddr(
+    deviceId: string,
+    newAddr: string,
+    probedSerial?: string,
+  ): DeviceRecord | undefined {
+    const rec = this.opts.deviceRepo.getById(deviceId);
+    if (!rec) {
+      return undefined;
+    }
+    const normalized = newAddr.trim();
+    let updated = rec;
+    let changed = false;
+
+    if (normalized && normalized !== rec.transportAddr) {
+      updated = this.opts.deviceRepo.updateTransportAddr(deviceId, normalized) ?? rec;
+      changed = true;
+      this.deviceSessions.invalidateDeviceCache(deviceId);
+      const staleSlot = this.gateway.getSlot(deviceId);
+      if (staleSlot && staleSlot.transportAddr !== normalized) {
+        void this.gateway.unregister(deviceId).catch(() => {});
+      }
+      console.log(
+        `[device:${deviceId}] Auto-updated transport address: ${rec.transportAddr} -> ${normalized}`,
+      );
+    }
+
+    const serial = probedSerial?.trim();
+    if (serial && !updated.hardwareSerial) {
+      updated = this.opts.deviceRepo.upsert({
+        deviceId: updated.deviceId,
+        platform: updated.platform,
+        name: updated.name,
+        hardwareSerial: serial,
+        transportAddr: updated.transportAddr,
+        aliases: updated.aliases,
+        enabled: updated.enabled,
+        metadata: updated.metadata,
+        lastSeenAt: Date.now(),
+      });
+      changed = true;
+    }
+
+    if (changed) {
+      this.opts.eventBus.emit("device:updated", { deviceId, status: "idle" });
+    }
+    return updated;
+  }
+
+  async backfillHardwareSerialIfMissing(deviceId: string, transportAddr: string): Promise<void> {
+    if (!this.androidAdapter || this.serialBackfillInFlight.has(deviceId)) {
+      return;
+    }
+    const rec = this.opts.deviceRepo.getById(deviceId);
+    if (rec?.platform !== "android" || rec.hardwareSerial) {
+      return;
+    }
+    this.serialBackfillInFlight.add(deviceId);
+    try {
+      const serial = await this.androidAdapter.probeStableKey(transportAddr).catch(() => "");
+      if (serial) {
+        // 重新读取最新记录，避免异步探测期间并发 Push/恢复的新地址被旧值覆盖
+        const latest = this.opts.deviceRepo.getById(deviceId);
+        if (latest && !latest.hardwareSerial) {
+          this.persistRecoveredTransportAddr(deviceId, latest.transportAddr, serial);
+        }
+      }
+    } finally {
+      this.serialBackfillInFlight.delete(deviceId);
+    }
+  }
+
+  /**
+   * 统一的 Android 设备端口漂移自愈入口（并发去重）：
+   * 依次通过当前端口、18082/18080 上报接口、同机在线 ADB 通道与局域网 mDNS 恢复连接，
+   * 成功发现新地址时自动回写数据库并刷新状态。
+   */
+  async recoverDeviceAddress(
+    deviceId: string,
+    options?: { allowMdns?: boolean },
+  ): Promise<RecoverDeviceAddressResult> {
+    const existing = this.recoveringDevices.get(deviceId);
+    if (existing) {
+      return await existing;
+    }
+    const promise = (async (): Promise<RecoverDeviceAddressResult> => {
+      const rec = this.opts.deviceRepo.getById(deviceId);
+      if (!rec) {
+        return { ok: false, error: `Unregistered device: ${deviceId}` };
+      }
+      if (rec.platform !== "android" || !this.androidAdapter) {
+        return { ok: false, record: rec, error: "Android adapter unavailable" };
+      }
+      try {
+        const resolved = await this.androidAdapter.ensureConnected(rec.transportAddr, {
+          expectedSerial: rec.hardwareSerial,
+          allowMdns: options?.allowMdns ?? true,
+        });
+        const changed = resolved.transportAddr !== rec.transportAddr;
+        const updated = this.persistRecoveredTransportAddr(deviceId, resolved.transportAddr) ?? rec;
+        this.reportDeviceConnectionOk(deviceId);
+        void this.backfillHardwareSerialIfMissing(deviceId, updated.transportAddr);
+        return { ok: true, record: updated, changed };
+      } catch (err) {
+        const error = err instanceof Error ? err.message : String(err);
+        return { ok: false, record: rec, error };
+      }
+    })();
+
+    this.recoveringDevices.set(deviceId, promise);
+    try {
+      return await promise;
+    } finally {
+      this.recoveringDevices.delete(deviceId);
+    }
+  }
+
+  /**
+   * 处理端侧 android-agent 主动推送上报的新无线调试端口：
+   * 实测验证 ADB 在线且硬件序列号匹配后，自动更新数据库并按需重连 Scrcpy。
+   */
+  async handleReportedAndroidPort(
+    deviceId: string,
+    input: { port: number; candidateHosts: string[] },
+  ): Promise<ReportedPortResult> {
+    const rec = this.opts.deviceRepo.getById(deviceId);
+    if (rec?.platform !== "android" || !rec.enabled) {
+      return { ok: false, updated: false, error: `Active Android device not found: ${deviceId}` };
+    }
+    if (!this.androidAdapter) {
+      return { ok: false, updated: false, error: "Android adapter unavailable" };
+    }
+
+    const candidates = Array.from(
+      new Set(
+        input.candidateHosts
+          .map((h) => h.trim())
+          .filter(Boolean)
+          .map((h) => `${h}:${input.port}`),
+      ),
+    );
+    if (candidates.length === 0) {
+      return { ok: false, updated: false, error: "No valid candidate host provided" };
+    }
+
+    // 幂等快路径：上报的地址与库内一致且当前已在线，直接确认不重复打 ADB
+    const connState = this.deviceConnectionStates.get(deviceId);
+    if (candidates.includes(rec.transportAddr) && connState?.status === "online") {
+      return { ok: true, updated: false, transportAddr: rec.transportAddr };
+    }
+
+    let lastError = "Reported ADB port could not be verified online";
+    for (const candidate of candidates) {
+      const verified = await this.androidAdapter.verifyCandidateAddress(
+        candidate,
+        rec.hardwareSerial,
+      );
+      if (!verified.ok) {
+        lastError =
+          verified.serial && rec.hardwareSerial && verified.serial !== rec.hardwareSerial
+            ? "Hardware serial mismatch on reported address"
+            : `ADB verification failed for ${candidate} (state: ${verified.state})`;
+        continue;
+      }
+      const changed = candidate !== rec.transportAddr;
+      const updated = this.persistRecoveredTransportAddr(deviceId, candidate, verified.serial);
+      this.reportDeviceConnectionOk(deviceId);
+      if (changed) {
+        if (this.scrcpyHub.isStreamRunning(deviceId)) {
+          void this.scrcpyHub
+            .restartDeviceStream(deviceId, { resetFallback: true })
+            .catch(() => {});
+        } else if (this.scrcpyHub.getViewerCount(deviceId) > 0) {
+          void this.scrcpyHub.ensureDeviceStream(deviceId).catch(() => {});
+        }
+        this.getPolicy(deviceId).evaluate();
+      }
+      return {
+        ok: true,
+        updated: changed,
+        transportAddr: updated?.transportAddr ?? candidate,
+      };
+    }
+
+    return { ok: false, updated: false, error: lastError };
   }
 
   getDeviceConnectionState(deviceId: string): DeviceConnectionState | undefined {
@@ -273,6 +633,8 @@ export class DeviceModule {
   clearDeviceConnectionState(deviceId: string): void {
     const hadError = this.deviceConnectionStates.get(deviceId)?.status === "error";
     this.deviceConnectionStates.delete(deviceId);
+    this.agentHealState.delete(deviceId);
+    this.ocrManager.invalidateDevice(deviceId);
     if (hadError) {
       this.opts.eventBus.emit("device:updated", { deviceId, status: "idle" });
     }
@@ -297,20 +659,20 @@ export class DeviceModule {
     }
 
     try {
-      const androidAdapter =
-        this.platformAdapter instanceof AndroidPlatformAdapter
-          ? this.platformAdapter
-          : this.platformAdapter instanceof CompositePlatformAdapter &&
-              this.platformAdapter.android instanceof AndroidPlatformAdapter
-            ? this.platformAdapter.android
-            : undefined;
-      const scanned = androidAdapter
-        ? await androidAdapter.scanAdbDevices()
+      const scanned = this.androidAdapter
+        ? await this.androidAdapter.scanAdbDevices()
         : await this.platformAdapter.scanDevices();
       const found = scanned.find((d) => d.transportAddr === rec.transportAddr);
       if (found?.state === "online") {
         this.reportDeviceConnectionOk(deviceId);
+        void this.backfillHardwareSerialIfMissing(deviceId, rec.transportAddr);
         return { ok: true };
+      }
+      if (this.androidAdapter) {
+        const recovered = await this.recoverDeviceAddress(deviceId, { allowMdns: true });
+        if (recovered.ok) {
+          return { ok: true };
+        }
       }
       const message = `ADB device offline (${rec.transportAddr})`;
       this.reportDeviceConnectionError(deviceId, message);
@@ -418,6 +780,151 @@ export class DeviceModule {
         this.getPolicy(dev.deviceId).evaluate();
       }
     }
+    this.startWatchdog();
+  }
+
+  private startWatchdog(): void {
+    if (this.watchdogTimer || this.watchdogInitialTimer || !this.androidAdapter) {
+      return;
+    }
+    this.watchdogInitialTimer = setTimeout(() => {
+      this.watchdogInitialTimer = undefined;
+      void this.runSelfHealTick();
+    }, WATCHDOG_INITIAL_DELAY_MS);
+    this.watchdogInitialTimer.unref?.();
+
+    this.watchdogTimer = setInterval(() => {
+      void this.runSelfHealTick();
+    }, WATCHDOG_INTERVAL_MS);
+    this.watchdogTimer.unref?.();
+  }
+
+  private stopWatchdog(): void {
+    if (this.watchdogInitialTimer) {
+      clearTimeout(this.watchdogInitialTimer);
+      this.watchdogInitialTimer = undefined;
+    }
+    if (this.watchdogTimer) {
+      clearInterval(this.watchdogTimer);
+      this.watchdogTimer = undefined;
+    }
+  }
+
+  /**
+   * 后台设备自愈巡检（公开以便测试直接触发）：
+   * 1. 对已启用但离线/端口漂移的 Android 设备，按退避窗口自动发现新端口并更新数据库；
+   * 2. 对在线的 Android 设备，定期检测端侧 android-agent (:18081) 是否存活，被系统杀掉时自动重拉并下发 Push 配置。
+   */
+  async runSelfHealTick(): Promise<void> {
+    if (this.watchdogRunning || !this.androidAdapter) {
+      return;
+    }
+    this.watchdogRunning = true;
+    try {
+      const devices = this.opts.deviceRepo
+        .list({ enabledOnly: true })
+        .filter((d) => d.platform === "android");
+      if (devices.length === 0) {
+        return;
+      }
+
+      const scanned = await this.androidAdapter.scanAdbDevices().catch(() => []);
+      const onlineAddrs = new Set(
+        scanned.filter((d) => d.state === "online").map((d) => d.transportAddr),
+      );
+      const ocrMode = resolveOcrMode(this.opts.configRepo.getConfig().ocr, "android");
+      const now = Date.now();
+
+      for (const dev of devices) {
+        // 正在执行自动化任务时跳过，避免干扰任务租约
+        if (this.opts.leaseRepo.getOwner(dev.deviceId)) {
+          continue;
+        }
+
+        let activeAddr = dev.transportAddr;
+        let isOnline = onlineAddrs.has(activeAddr);
+
+        if (!isOnline) {
+          const conn = this.deviceConnectionStates.get(dev.deviceId);
+          if (conn?.status === "error" && conn.nextRetryAt && now < conn.nextRetryAt) {
+            continue;
+          }
+          const recovered = await this.recoverDeviceAddress(dev.deviceId, { allowMdns: true });
+          if (recovered.ok && recovered.record) {
+            isOnline = true;
+            activeAddr = recovered.record.transportAddr;
+            this.getPolicy(dev.deviceId).evaluate();
+            if (recovered.changed && this.scrcpyHub.getViewerCount(dev.deviceId) > 0) {
+              void this.scrcpyHub.ensureDeviceStream(dev.deviceId).catch(() => {});
+            }
+          } else {
+            this.reportDeviceConnectionError(
+              dev.deviceId,
+              recovered.error ?? `ADB device offline (${dev.transportAddr})`,
+            );
+            continue;
+          }
+        } else {
+          this.reportDeviceConnectionOk(dev.deviceId);
+          void this.backfillHardwareSerialIfMissing(dev.deviceId, activeAddr);
+        }
+
+        if (!isOnline || ocrMode !== "device") {
+          continue;
+        }
+
+        const healState = this.agentHealState.get(dev.deviceId);
+        if (healState && healState.nextAttemptAt > now) {
+          continue;
+        }
+
+        const host = extractTransportHost(activeAddr, "");
+        if (!host) {
+          continue;
+        }
+        const reportConfig = this.buildAgentReportConfig(dev.deviceId, activeAddr);
+        const agentAlive = await probeTcpPort(host, this.ocrManager.tcpPort, 800);
+        if (!agentAlive) {
+          try {
+            await this.ocrManager.ensureRunning(dev.deviceId, activeAddr, reportConfig);
+            this.agentHealState.set(dev.deviceId, {
+              lastCheckAt: Date.now(),
+              nextAttemptAt: 0,
+              failures: 0,
+            });
+            console.log(
+              `[device:${dev.deviceId}] Auto-restarted on-device android-agent on ${host}`,
+            );
+          } catch (err) {
+            const failures = (healState?.failures ?? 0) + 1;
+            const backoffMs =
+              AGENT_HEAL_BACKOFF_MS[Math.min(failures - 1, AGENT_HEAL_BACKOFF_MS.length - 1)] ??
+              900_000;
+            this.agentHealState.set(dev.deviceId, {
+              lastCheckAt: Date.now(),
+              nextAttemptAt: Date.now() + backoffMs,
+              failures,
+            });
+            const msg = err instanceof Error ? err.message : String(err);
+            console.warn(`[device:${dev.deviceId}] Auto-restart android-agent failed: ${msg}`);
+          }
+        } else {
+          // 端侧进程存活时，确保 Push 上报配置已热同步（仅首次或地址变更后同步一次）
+          if (reportConfig) {
+            await this.ocrManager
+              .ensureRunning(dev.deviceId, activeAddr, reportConfig)
+              .catch(() => {});
+          }
+          this.agentHealState.set(dev.deviceId, {
+            lastCheckAt: Date.now(),
+            nextAttemptAt: 0,
+            failures: 0,
+          });
+        }
+      }
+    } finally {
+      this.watchdogRunning = false;
+    }
   }
 
   disposePolicy(deviceId: string): void {
@@ -487,6 +994,7 @@ export class DeviceModule {
   }
 
   async close(): Promise<void> {
+    this.stopWatchdog();
     this.disposeAllPolicies();
     disposeActiveDeviceStreams();
     await this.scrcpyHub.close();

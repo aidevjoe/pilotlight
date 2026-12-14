@@ -11,6 +11,7 @@ import {
 } from "@pilot/contracts";
 import type { TypedEventBus } from "@pilot/core";
 import {
+  type AgentReportConfig,
   AndroidPlatformAdapter,
   AutomationSession,
   CompositePlatformAdapter,
@@ -44,6 +45,8 @@ export interface DeviceSessionManagerOptions {
   isDeviceCasting?: (deviceId: string) => boolean;
   onDeviceConnectionOk?: (deviceId: string) => void;
   onDeviceConnectionError?: (deviceId: string, error: string) => void;
+  onTransportAddrResolved?: (deviceId: string, newAddr: string) => void;
+  getAgentReportConfig?: (deviceId: string, transportAddr: string) => AgentReportConfig | undefined;
   leaseHeartbeatIntervalMs?: number;
 }
 
@@ -305,9 +308,9 @@ export class DeviceSessionManager {
       cached = undefined;
     }
 
+    let effectiveAddr = rec.transportAddr;
     if (!cached) {
       let slot = currentSlot;
-      const ocrHost = extractTransportHost(rec.transportAddr, rec.transportAddr);
       const ocrPlatform = rec.platform === "ios" ? "ios" : "android";
       const ocrMode = resolveOcrMode(cfg.ocr, ocrPlatform);
       const needsDeviceOcr = ocrMode === "device" && rec.platform === "android";
@@ -315,18 +318,34 @@ export class DeviceSessionManager {
       if (!slot || slot.transportAddr !== rec.transportAddr) {
         let adapter: DeviceAdapter;
         try {
+          const androidOpts =
+            rec.platform === "android" && rec.hardwareSerial
+              ? { expectedSerial: rec.hardwareSerial }
+              : undefined;
           adapter =
             this.opts.platformAdapter instanceof CompositePlatformAdapter
               ? await this.opts.platformAdapter.connect(
                   rec.deviceId,
                   rec.transportAddr,
                   rec.platform,
+                  androidOpts,
                 )
-              : await this.opts.platformAdapter.connect(rec.deviceId, rec.transportAddr);
+              : this.opts.platformAdapter instanceof AndroidPlatformAdapter
+                ? await this.opts.platformAdapter.connect(
+                    rec.deviceId,
+                    rec.transportAddr,
+                    androidOpts,
+                  )
+                : await this.opts.platformAdapter.connect(rec.deviceId, rec.transportAddr);
         } catch (error) {
           const msg = error instanceof Error ? error.message : String(error);
           this.opts.onDeviceConnectionError?.(input.deviceId, msg);
           throw error;
+        }
+
+        effectiveAddr = adapter.transportAddr || rec.transportAddr;
+        if (effectiveAddr !== rec.transportAddr) {
+          this.opts.onTransportAddrResolved?.(rec.deviceId, effectiveAddr);
         }
 
         if (adapter instanceof SwiptIOSDevice) {
@@ -335,7 +354,8 @@ export class DeviceSessionManager {
 
         if (!input.skipOcrEnsure && needsDeviceOcr && this.opts.ocrManager) {
           try {
-            await this.opts.ocrManager.ensureRunning(rec.deviceId, rec.transportAddr);
+            const reportCfg = this.opts.getAgentReportConfig?.(rec.deviceId, effectiveAddr);
+            await this.opts.ocrManager.ensureRunning(rec.deviceId, effectiveAddr, reportCfg);
           } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
             input.trace.error(`On-device OCR startup recovery failed: ${msg}`);
@@ -346,12 +366,14 @@ export class DeviceSessionManager {
 
         slot = this.opts.gateway.registerAdapter(adapter);
       } else {
+        effectiveAddr = slot.transportAddr || rec.transportAddr;
         if (slot.adapter instanceof SwiptIOSDevice) {
           slot.adapter.setOcrEnabled(ocrMode === "device");
         }
         if (!input.skipOcrEnsure && needsDeviceOcr && this.opts.ocrManager) {
           try {
-            await this.opts.ocrManager.ensureRunning(rec.deviceId, rec.transportAddr);
+            const reportCfg = this.opts.getAgentReportConfig?.(rec.deviceId, effectiveAddr);
+            await this.opts.ocrManager.ensureRunning(rec.deviceId, effectiveAddr, reportCfg);
           } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
             input.trace.error(`On-device OCR health-check recovery failed: ${msg}`);
@@ -361,6 +383,7 @@ export class DeviceSessionManager {
         }
       }
 
+      const ocrHost = extractTransportHost(effectiveAddr, effectiveAddr);
       const ocr = createOcrBackend({
         config: cfg.ocr,
         platform: ocrPlatform,
@@ -370,18 +393,23 @@ export class DeviceSessionManager {
         onRestart:
           rec.platform === "android" && this.opts.ocrManager
             ? async () => {
-                await this.opts.ocrManager?.restart(rec.deviceId, rec.transportAddr);
+                const latestAddr =
+                  this.opts.deviceRepo.getById(rec.deviceId)?.transportAddr ?? effectiveAddr;
+                const reportCfg = this.opts.getAgentReportConfig?.(rec.deviceId, latestAddr);
+                await this.opts.ocrManager?.restart(rec.deviceId, latestAddr, reportCfg);
                 return true;
               }
             : undefined,
       });
       const screen = new ScreenReader(slot.adapter, ocr);
-      cached = { transportAddr: rec.transportAddr, device: slot.adapter, screen };
+      cached = { transportAddr: effectiveAddr, device: slot.adapter, screen };
       this.deviceScreens.set(input.deviceId, cached);
     }
 
+    const activeRec =
+      effectiveAddr === rec.transportAddr ? rec : { ...rec, transportAddr: effectiveAddr };
     try {
-      await this.prepareDeviceForRun(rec, cached.device, input.trace);
+      await this.prepareDeviceForRun(activeRec, cached.device, input.trace);
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       this.opts.onDeviceConnectionError?.(input.deviceId, msg);

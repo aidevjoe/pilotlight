@@ -177,7 +177,7 @@ export async function ensureConnectedSlot(
   slot: DeviceSlot;
 }> {
   const dm = requireDeviceModule(ctx);
-  const rec = ctx.deviceRepo.getById(deviceId);
+  let rec = ctx.deviceRepo.getById(deviceId);
   if (!rec) {
     throw new ValidationError(`Unregistered device: ${deviceId}`);
   }
@@ -185,18 +185,35 @@ export async function ensureConnectedSlot(
   if (forceReconnect || !slot || slot.transportAddr !== rec.transportAddr) {
     let adapter: Awaited<ReturnType<DeviceModule["platformAdapter"]["connect"]>>;
     try {
+      const androidOpts =
+        rec.platform === "android" && rec.hardwareSerial
+          ? { expectedSerial: rec.hardwareSerial }
+          : undefined;
       adapter =
         dm.platformAdapter instanceof CompositePlatformAdapter
-          ? await dm.platformAdapter.connect(rec.deviceId, rec.transportAddr, rec.platform)
-          : await dm.platformAdapter.connect(rec.deviceId, rec.transportAddr);
+          ? await dm.platformAdapter.connect(
+              rec.deviceId,
+              rec.transportAddr,
+              rec.platform,
+              androidOpts,
+            )
+          : dm.platformAdapter instanceof AndroidPlatformAdapter
+            ? await dm.platformAdapter.connect(rec.deviceId, rec.transportAddr, androidOpts)
+            : await dm.platformAdapter.connect(rec.deviceId, rec.transportAddr);
     } catch (err) {
       dm.reportDeviceConnectionError(deviceId, err);
       throw err;
+    }
+    if (adapter.transportAddr && adapter.transportAddr !== rec.transportAddr) {
+      rec = dm.persistRecoveredTransportAddr(deviceId, adapter.transportAddr) ?? rec;
     }
     slot = dm.gateway.registerAdapter(adapter);
     // 新 adapter 已替换旧连接，DeviceModule 缓存的 device/screen 必须同步作废
     dm.invalidateDeviceCache(deviceId);
     dm.reportDeviceConnectionOk(deviceId);
+    if (rec.platform === "android") {
+      void dm.backfillHardwareSerialIfMissing(deviceId, rec.transportAddr);
+    }
   }
   return { rec, slot };
 }
@@ -282,32 +299,44 @@ export async function probeDeviceHealth(
     };
   }
 
-  const host = extractTransportHost(rec.transportAddr, rec.transportAddr);
+  let activeRec = rec;
   const androidAdapter = resolveAndroidAdapter(ctx);
-  const [adbState, ocrProbe] = await Promise.all([
-    (androidAdapter ? androidAdapter.scanAdbDevices() : dm.platformAdapter.scanDevices())
-      .then((list) => {
-        const st = list.find((d) => d.transportAddr === rec.transportAddr)?.state;
-        return !st || st === "discovered" ? "offline" : st;
-      })
-      .catch(() => "unknown" as const),
-    probeTcpEndpoint(host, OCR_TCP_PORT, 2_000),
-  ]);
+  let adbState = await (androidAdapter
+    ? androidAdapter.scanAdbDevices()
+    : dm.platformAdapter.scanDevices()
+  )
+    .then((list) => {
+      const st = list.find((d) => d.transportAddr === activeRec.transportAddr)?.state;
+      return !st || st === "discovered" ? "offline" : st;
+    })
+    .catch(() => "unknown" as const);
+
+  if (adbState === "offline" && androidAdapter) {
+    const recovered = await dm.recoverDeviceAddress(deviceId, { allowMdns: true });
+    if (recovered.ok && recovered.record) {
+      activeRec = recovered.record;
+      adbState = "online";
+    }
+  }
+
+  const host = extractTransportHost(activeRec.transportAddr, activeRec.transportAddr);
+  const ocrProbe = await probeTcpEndpoint(host, OCR_TCP_PORT, 2_000);
   if (adbState === "online") {
     dm.reportDeviceConnectionOk(deviceId);
+    void dm.backfillHardwareSerialIfMissing(deviceId, activeRec.transportAddr);
   } else if (adbState === "unauthorized") {
     dm.reportDeviceConnectionError(
       deviceId,
-      `Device is unauthorized for ADB debugging; tap Allow on the phone (${rec.transportAddr})`,
+      `Device is unauthorized for ADB debugging; tap Allow on the phone (${activeRec.transportAddr})`,
     );
   } else if (adbState === "offline") {
-    dm.reportDeviceConnectionError(deviceId, `ADB device offline (${rec.transportAddr})`);
+    dm.reportDeviceConnectionError(deviceId, `ADB device offline (${activeRec.transportAddr})`);
   }
 
   return {
     deviceId,
     platform: "android",
-    transportAddr: rec.transportAddr,
+    transportAddr: activeRec.transportAddr,
     adbState,
     ocrHost: host,
     ocrPort: OCR_TCP_PORT,
@@ -344,10 +373,14 @@ export async function ensureDeviceOcr(
       `Device ${deviceId} uses platform ${rec.platform}; on-device OCR recovery is not applicable`,
     );
   }
+  const recovered = await dm.recoverDeviceAddress(deviceId, { allowMdns: true }).catch(() => null);
+  const activeAddr =
+    recovered?.ok && recovered.record ? recovered.record.transportAddr : rec.transportAddr;
+  const reportConfig = dm.buildAgentReportConfig(rec.deviceId, activeAddr);
   const restarted = Boolean(options?.forceRestart);
   const host = restarted
-    ? await dm.ocrManager.restart(rec.deviceId, rec.transportAddr)
-    : await dm.ocrManager.ensureRunning(rec.deviceId, rec.transportAddr);
+    ? await dm.ocrManager.restart(rec.deviceId, activeAddr, reportConfig)
+    : await dm.ocrManager.ensureRunning(rec.deviceId, activeAddr, reportConfig);
   const sha256 = await dm.ocrManager.localSha256().catch(() => "");
   return {
     ok: true,

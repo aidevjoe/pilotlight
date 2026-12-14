@@ -191,6 +191,7 @@ export function createControlPlaneContext(options: {
     mode === "full"
       ? new DeviceModule({
           assetsDir,
+          runtimeDir,
           platformAdapter: options.platformAdapter,
           scrcpyClientFactory: options.scrcpyClientFactory,
           sessionFactory: options.sessionFactory,
