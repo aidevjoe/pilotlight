@@ -1,6 +1,6 @@
 {
   "name": "@pilot/core",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
@@ -12,8 +12,8 @@
     }
   },
   "dependencies": {
-    "@pilot/contracts": "0.4.1",
-    "@pilot/storage": "0.4.1"
+    "@pilot/contracts": "0.5.0",
+    "@pilot/storage": "0.5.0"
   },
   "files": [
     "dist"
