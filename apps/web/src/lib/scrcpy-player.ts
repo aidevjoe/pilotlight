@@ -23,6 +23,7 @@ export interface ScrcpyPlayerCallbacks {
   onFrame?: () => void;
   onClipboard: (text: string) => void;
   onClipboardAck?: () => void;
+  onControlNotice?: (code: string, message?: string) => void;
   onScreenState?: (state: ScrcpyScreenSummary) => void;
   onTouchFeedback?: (nx: number, ny: number) => void;
   onUserGesture?: (gesture: RecordedUserGesture) => void;
@@ -65,9 +66,27 @@ const ANDROID_KEY_MAP: Record<string, number> = {
   "`": 68,
 };
 
-function mapDomKeyToAndroidKeycode(
-  e: KeyboardEvent,
+const MAC_CMD_TO_CTRL_KEYS: Record<string, number> = {
+  a: 29, // KEYCODE_A
+  c: 31, // KEYCODE_C
+  x: 52, // KEYCODE_X
+  y: 53, // KEYCODE_Y
+  z: 54, // KEYCODE_Z
+};
+
+export function mapDomKeyToAndroidKeycode(
+  e: Pick<KeyboardEvent, "key" | "shiftKey" | "altKey" | "ctrlKey" | "metaKey">,
 ): { keycode: number; metastate: number } | null {
+  // macOS Cmd+A/C/X/Z/Y -> Android Ctrl+A/C/X/Z/Y（Cmd+V 留给原生 paste 走剪贴板粘贴）
+  if (e.metaKey && !e.ctrlKey && !e.altKey) {
+    const cmdKeycode = MAC_CMD_TO_CTRL_KEYS[e.key.toLowerCase()];
+    if (cmdKeycode !== undefined) {
+      const metastate = 0x1000 | (e.shiftKey ? 0x01 : 0);
+      return { keycode: cmdKeycode, metastate };
+    }
+    return null;
+  }
+
   const mapped = ANDROID_KEY_MAP[e.key];
   let metastate = 0;
   if (e.shiftKey) metastate |= 0x01; // META_SHIFT_ON
@@ -91,6 +110,31 @@ function mapDomKeyToAndroidKeycode(
     }
   }
   return null;
+}
+
+const PINCH_POINTER_A = 0x5001;
+const PINCH_POINTER_B = 0x5002;
+const PINCH_END_IDLE_MS = 180;
+
+/** 根据捏合中心与半径计算屏幕安全边界内的双指对称触控坐标。 */
+export function computePinchPoints(
+  centerX: number,
+  centerY: number,
+  radius: number,
+  screenWidth: number,
+  screenHeight: number,
+): { x1: number; y1: number; x2: number; y2: number } {
+  const maxX = Math.max(1, screenWidth - 1);
+  const maxY = Math.max(1, screenHeight - 1);
+  const safeRadius = Math.max(8, Math.min(radius, Math.floor(maxX / 2) - 4));
+  const cx = Math.max(safeRadius + 2, Math.min(maxX - safeRadius - 2, Math.round(centerX)));
+  const cy = Math.max(2, Math.min(maxY - 2, Math.round(centerY)));
+  return {
+    x1: Math.max(0, Math.min(maxX, Math.round(cx - safeRadius))),
+    y1: cy,
+    x2: Math.max(0, Math.min(maxX, Math.round(cx + safeRadius))),
+    y2: cy,
+  };
 }
 
 export const SCRCPY_ACTION_DOWN = 0;
@@ -148,6 +192,7 @@ type WorkerOutMessage =
   | { type: "fps"; fps: number }
   | { type: "clipboard"; text: string }
   | { type: "clipboard_ack" }
+  | { type: "control_notice"; code: string; message?: string }
   | { type: "screen_state"; state: ScrcpyScreenSummary };
 
 function parseCssPx(value: string | undefined): number {
@@ -287,6 +332,8 @@ export class ScrcpyWebCodecsPlayer {
           this.callbacks.onClipboard(msg.text);
         } else if (msg.type === "clipboard_ack") {
           this.callbacks.onClipboardAck?.();
+        } else if (msg.type === "control_notice") {
+          this.callbacks.onControlNotice?.(msg.code, msg.message);
         } else if (msg.type === "screen_state") {
           this.callbacks.onScreenState?.(msg.state);
         }
@@ -324,9 +371,13 @@ export class ScrcpyWebCodecsPlayer {
           return;
         }
         // 降级到主线程 WebCodecs 渲染（如测试环境或不支持 OffscreenCanvas 的浏览器）
-        this.ctx =
-          this.canvas.getContext("2d", { alpha: false, desynchronized: true }) ??
-          this.canvas.getContext("2d");
+        try {
+          this.ctx =
+            this.canvas.getContext("2d", { alpha: false, desynchronized: true }) ??
+            this.canvas.getContext("2d");
+        } catch {
+          this.ctx = null;
+        }
         this.connectSocket();
       });
   }
@@ -599,9 +650,14 @@ export class ScrcpyWebCodecsPlayer {
    * - 右键（contextmenu）：返回键
    * - 滚轮按压（中键 auxclick）：Home 键回桌面
    * - 滚轮/触控板滑动（wheel）：rAF 累加合并后发送 9 字节二进制滚轮帧
-   * - 聚焦画布时的桌面键盘直输与 Esc 返回
+   * - Ctrl+滚轮 / 触控板双指捏合（wheel + ctrlKey）：双指对称触控帧模拟原生缩放
+   * - 聚焦画布时的桌面键盘直输、macOS Cmd 快捷键与中文 IME 直打
    */
-  bindCanvasEvents(canvas: HTMLCanvasElement): () => void {
+  bindCanvasEvents(
+    canvas: HTMLCanvasElement,
+    options?: { keyTarget?: HTMLInputElement | null },
+  ): () => void {
+    const keyTarget = options?.keyTarget ?? null;
     const activePointers = new Map<
       number,
       { x: number; y: number; startNx: number; startNy: number; downAt: number }
@@ -620,6 +676,18 @@ export class ScrcpyWebCodecsPlayer {
     let wheelGestureClientX = 0;
     let wheelGestureClientY = 0;
     let wheelGestureTimer: number | undefined;
+
+    let pinchState: {
+      cx: number;
+      cy: number;
+      radius: number;
+      minRadius: number;
+      maxRadius: number;
+      dirty: boolean;
+    } | null = null;
+    let pinchRafId: number | undefined;
+    let pinchEndTimer: number | undefined;
+    let isImeComposing = false;
 
     const flushMoves = () => {
       moveRafId = undefined;
@@ -675,6 +743,47 @@ export class ScrcpyWebCodecsPlayer {
       });
     };
 
+    const flushPinch = () => {
+      pinchRafId = undefined;
+      if (!pinchState?.dirty) {
+        return;
+      }
+      pinchState.dirty = false;
+      const pts = computePinchPoints(
+        pinchState.cx,
+        pinchState.cy,
+        pinchState.radius,
+        this.width,
+        this.height,
+      );
+      this.sendTouchPoint(SCRCPY_ACTION_MOVE, pts.x1, pts.y1, PINCH_POINTER_A);
+      this.sendTouchPoint(SCRCPY_ACTION_MOVE, pts.x2, pts.y2, PINCH_POINTER_B);
+    };
+
+    const endPinch = (action: number) => {
+      if (pinchEndTimer !== undefined) {
+        window.clearTimeout(pinchEndTimer);
+        pinchEndTimer = undefined;
+      }
+      if (pinchRafId !== undefined) {
+        cancelAnimationFrame(pinchRafId);
+        pinchRafId = undefined;
+      }
+      if (!pinchState) {
+        return;
+      }
+      const pts = computePinchPoints(
+        pinchState.cx,
+        pinchState.cy,
+        pinchState.radius,
+        this.width,
+        this.height,
+      );
+      pinchState = null;
+      this.sendTouchPoint(action, pts.x1, pts.y1, PINCH_POINTER_A);
+      this.sendTouchPoint(action, pts.x2, pts.y2, PINCH_POINTER_B);
+    };
+
     const onPointerDown = (e: PointerEvent) => {
       if (e.pointerType === "mouse" && e.button !== 0) {
         if (e.button === 1) {
@@ -685,7 +794,7 @@ export class ScrcpyWebCodecsPlayer {
       e.preventDefault();
       if (e.pointerType === "mouse") {
         try {
-          canvas.focus({ preventScroll: true });
+          (keyTarget ?? canvas).focus({ preventScroll: true });
         } catch {
           // Ignore focus errors
         }
@@ -805,6 +914,60 @@ export class ScrcpyWebCodecsPlayer {
       const scale = e.deltaMode === 1 ? 28 : e.deltaMode === 2 ? 120 : 1;
       const scaledX = e.deltaX * scale;
       const scaledY = e.deltaY * scale;
+
+      // Ctrl + 滚轮 或 macOS 触控板双指捏合：用双指对称触控帧模拟原生 Pinch-to-Zoom
+      if (e.ctrlKey && this.width > 0 && this.height > 0) {
+        const mapped = this.mapClientToDevice(canvas, e.clientX, e.clientY);
+        if (!mapped) {
+          return;
+        }
+        const shortSide = Math.min(this.width, this.height);
+        const minRadius = Math.max(16, Math.round(shortSide * 0.04));
+        const maxRadius = Math.max(minRadius + 24, Math.floor(this.width * 0.44));
+        const initRadius = Math.max(
+          minRadius + 16,
+          Math.min(maxRadius - 16, Math.round(shortSide * 0.18)),
+        );
+
+        if (!pinchState) {
+          pinchState = {
+            cx: mapped.x,
+            cy: mapped.y,
+            radius: initRadius,
+            minRadius,
+            maxRadius,
+            dirty: false,
+          };
+          const startPts = computePinchPoints(
+            pinchState.cx,
+            pinchState.cy,
+            pinchState.radius,
+            this.width,
+            this.height,
+          );
+          this.sendTouchPoint(SCRCPY_ACTION_DOWN, startPts.x1, startPts.y1, PINCH_POINTER_A);
+          this.sendTouchPoint(SCRCPY_ACTION_DOWN, startPts.x2, startPts.y2, PINCH_POINTER_B);
+        }
+
+        const stepPx = -scaledY * Math.max(0.8, shortSide / 420);
+        const nextRadius = Math.max(
+          pinchState.minRadius,
+          Math.min(pinchState.maxRadius, pinchState.radius + stepPx),
+        );
+        if (Math.abs(nextRadius - pinchState.radius) >= 0.5) {
+          pinchState.radius = nextRadius;
+          pinchState.dirty = true;
+          if (pinchRafId === undefined) {
+            pinchRafId = requestAnimationFrame(flushPinch);
+          }
+        }
+        if (pinchEndTimer !== undefined) {
+          window.clearTimeout(pinchEndTimer);
+        }
+        pinchEndTimer = window.setTimeout(() => endPinch(SCRCPY_ACTION_UP), PINCH_END_IDLE_MS);
+        return;
+      }
+
       wheelPendingX += scaledX;
       wheelPendingY += scaledY;
       wheelLastClientX = e.clientX;
@@ -825,10 +988,10 @@ export class ScrcpyWebCodecsPlayer {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.metaKey) {
+      if (e.isComposing || isImeComposing || e.key === "Process" || e.keyCode === 229) {
         return;
       }
-      if (e.ctrlKey && e.key.toLowerCase() === "v") {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") {
         return;
       }
       if (e.key === "Escape") {
@@ -845,7 +1008,16 @@ export class ScrcpyWebCodecsPlayer {
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.isComposing || e.metaKey || e.key === "Escape") {
+      if (
+        e.isComposing ||
+        isImeComposing ||
+        e.key === "Process" ||
+        e.keyCode === 229 ||
+        e.key === "Escape"
+      ) {
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") {
         return;
       }
       const mapped = mapDomKeyToAndroidKeycode(e);
@@ -854,6 +1026,36 @@ export class ScrcpyWebCodecsPlayer {
       }
       e.preventDefault();
       this.sendKey(1, mapped.keycode, mapped.metastate);
+    };
+
+    const onCompositionStart = () => {
+      isImeComposing = true;
+    };
+
+    const onCompositionEnd = (e: CompositionEvent) => {
+      isImeComposing = false;
+      const text = e.data || keyTarget?.value || "";
+      if (keyTarget) {
+        keyTarget.value = "";
+      }
+      if (text) {
+        this.sendClipboard(text, true);
+      }
+    };
+
+    const onImeInput = (e: Event) => {
+      if (isImeComposing || !keyTarget) {
+        return;
+      }
+      const inputEvent = e as InputEvent;
+      if (inputEvent.isComposing || inputEvent.inputType === "insertCompositionText") {
+        return;
+      }
+      const text = keyTarget.value;
+      keyTarget.value = "";
+      if (text) {
+        this.sendClipboard(text, true);
+      }
     };
 
     canvas.addEventListener("pointerdown", onPointerDown);
@@ -867,6 +1069,13 @@ export class ScrcpyWebCodecsPlayer {
     canvas.addEventListener("wheel", onWheel, { passive: false });
     canvas.addEventListener("keydown", onKeyDown);
     canvas.addEventListener("keyup", onKeyUp);
+    if (keyTarget) {
+      keyTarget.addEventListener("keydown", onKeyDown);
+      keyTarget.addEventListener("keyup", onKeyUp);
+      keyTarget.addEventListener("compositionstart", onCompositionStart);
+      keyTarget.addEventListener("compositionend", onCompositionEnd);
+      keyTarget.addEventListener("input", onImeInput);
+    }
 
     return () => {
       if (moveRafId !== undefined) {
@@ -878,6 +1087,7 @@ export class ScrcpyWebCodecsPlayer {
       if (wheelGestureTimer !== undefined) {
         window.clearTimeout(wheelGestureTimer);
       }
+      endPinch(SCRCPY_ACTION_CANCEL);
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerup", onPointerUp);
@@ -889,6 +1099,14 @@ export class ScrcpyWebCodecsPlayer {
       canvas.removeEventListener("wheel", onWheel);
       canvas.removeEventListener("keydown", onKeyDown);
       canvas.removeEventListener("keyup", onKeyUp);
+      if (keyTarget) {
+        keyTarget.removeEventListener("keydown", onKeyDown);
+        keyTarget.removeEventListener("keyup", onKeyUp);
+        keyTarget.removeEventListener("compositionstart", onCompositionStart);
+        keyTarget.removeEventListener("compositionend", onCompositionEnd);
+        keyTarget.removeEventListener("input", onImeInput);
+        keyTarget.value = "";
+      }
     };
   }
 
@@ -922,6 +1140,7 @@ export class ScrcpyWebCodecsPlayer {
         height?: number;
         codec?: "h264" | "h265";
         text?: string;
+        code?: string;
         message?: string;
       };
       if (msg.codec === "h264" || msg.codec === "h265") {
@@ -950,6 +1169,8 @@ export class ScrcpyWebCodecsPlayer {
         this.callbacks.onClipboardAck?.();
       } else if (msg.type === "screen_state") {
         this.callbacks.onScreenState?.(msg as unknown as ScrcpyScreenSummary);
+      } else if (msg.type === "control_notice" && msg.code) {
+        this.callbacks.onControlNotice?.(msg.code, msg.message);
       } else if (msg.type === "control_error" || msg.type === "stream_error") {
         this.callbacks.onStatus("error", msg.message);
       }

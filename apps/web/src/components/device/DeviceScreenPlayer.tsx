@@ -200,6 +200,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
     const { t } = useI18n();
     const stageRef = useRef<HTMLDivElement | null>(null);
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
+    const imeInputRef = useRef<HTMLInputElement | null>(null);
     const imgRef = useRef<HTMLImageElement | null>(null);
     const scrcpyRef = useRef<ScrcpyWebCodecsPlayer | null>(null);
     const swiptRef = useRef<SwiptViewerHandle | null>(null);
@@ -603,6 +604,16 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
             tone: "success",
           });
         },
+        onControlNotice: (code, message) => {
+          if (code === "rotate_locked_by_app") {
+            latestRef.current.onNotify?.(latestRef.current.t("devices.player.rotateLockedByApp"), {
+              tone: "info",
+              detail: latestRef.current.t("devices.player.rotateLockedByAppDetail"),
+            });
+          } else if (message) {
+            latestRef.current.onNotify?.(message, { tone: "info" });
+          }
+        },
         onScreenState: (st) => latestRef.current.updateSummary(st),
         onTouchFeedback: (nx, ny) => latestRef.current.triggerRipple(nx, ny),
         onUserGesture: (g) => latestRef.current.onUserGesture?.(g),
@@ -639,7 +650,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
       if (!canvas) {
         return;
       }
-      return activePlayer.bindCanvasEvents(canvas);
+      return activePlayer.bindCanvasEvents(canvas, { keyTarget: imeInputRef.current });
     }, [active, hasFrame, platform, interactive, activePlayer]);
 
     useEffect(() => {
@@ -647,8 +658,10 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
         return;
       }
       const onPaste = (e: ClipboardEvent) => {
-        const tag = (document.activeElement?.tagName ?? "").toUpperCase();
-        if (tag === "INPUT" || tag === "TEXTAREA") return;
+        const activeEl = document.activeElement;
+        const isImeProxy = Boolean(imeInputRef.current && activeEl === imeInputRef.current);
+        const tag = (activeEl?.tagName ?? "").toUpperCase();
+        if (!isImeProxy && (tag === "INPUT" || tag === "TEXTAREA")) return;
         const text = e.clipboardData?.getData("text");
         if (!text) return;
         e.preventDefault();
@@ -893,19 +906,34 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
                 pointerDownRef.current = null;
               }}
             />
-          ) : (
-            <canvas
-              key={deviceId}
-              ref={canvasRef}
-              className="pl-screen-canvas"
-              data-ready={hasFrame ? "true" : "false"}
-              aria-hidden={!hasFrame || undefined}
-              width={360}
-              height={760}
-              tabIndex={interactive && hasFrame ? 0 : -1}
-              aria-label={t("devices.player.screenAlt")}
-            />
-          )}
+          ) : active ? (
+            <>
+              <canvas
+                key={deviceId}
+                ref={canvasRef}
+                className="pl-screen-canvas"
+                data-ready={hasFrame ? "true" : "false"}
+                aria-hidden={!hasFrame || undefined}
+                width={360}
+                height={760}
+                tabIndex={interactive && hasFrame ? 0 : -1}
+                aria-label={t("devices.player.screenAlt")}
+              />
+              {interactive && hasFrame && (
+                <input
+                  ref={imeInputRef}
+                  type="text"
+                  className="pl-ime-proxy"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  tabIndex={-1}
+                  aria-hidden="true"
+                />
+              )}
+            </>
+          ) : null}
           {!hasFrame && (
             <div
               className="pl-screen-placeholder"

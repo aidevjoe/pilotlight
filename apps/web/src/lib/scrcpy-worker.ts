@@ -360,6 +360,7 @@ class ScrcpyWorkerEngine {
         height?: number;
         codec?: "h264" | "h265";
         text?: string;
+        code?: string;
         message?: string;
       };
       if (msg.codec === "h264" || msg.codec === "h265") {
@@ -386,6 +387,8 @@ class ScrcpyWorkerEngine {
         self.postMessage({ type: "clipboard_ack" });
       } else if (msg.type === "screen_state") {
         self.postMessage({ type: "screen_state", state: msg });
+      } else if (msg.type === "control_notice" && msg.code) {
+        self.postMessage({ type: "control_notice", code: msg.code, message: msg.message });
       } else if (msg.type === "control_error" || msg.type === "stream_error") {
         self.postMessage({ type: "status", status: "error", detail: msg.message });
       }
