@@ -1,4 +1,4 @@
-import { AlertTriangle, Radar, RefreshCw, Smartphone } from "lucide-react";
+import { AlertTriangle, Radar, RefreshCw, Smartphone, Wifi } from "lucide-react";
 import { Badge, Button, EmptyState, Modal, Skeleton } from "../../components/ui/index.js";
 import type { ScannedDeviceItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
@@ -29,8 +29,16 @@ export function DeviceScanModal({
 
   const renderDeviceRow = (s: ScannedDeviceItem) => {
     const isConfigured = Boolean(s.resolvedDeviceId);
+    const isDiscovered = s.state === "discovered";
+    const isMdnsTcp = s.info.includes("mdns:tcp");
     const statusTone =
-      s.state === "online" ? "success" : s.state === "unauthorized" ? "warn" : "danger";
+      s.state === "online"
+        ? "success"
+        : s.state === "unauthorized"
+          ? "warn"
+          : isDiscovered
+            ? "info"
+            : "danger";
     const statusLabel =
       s.state === "online"
         ? t("devices.diag.online")
@@ -38,7 +46,16 @@ export function DeviceScanModal({
           ? s.platform === "ios"
             ? t("devices.scan.iosTokenRequiredBadge")
             : t("devices.diag.unauthorized")
-          : t("devices.diag.offline");
+          : isDiscovered
+            ? s.pairAddr
+              ? t("devices.scan.pairingReadyBadge")
+              : t("devices.scan.discoveredBadge")
+            : t("devices.diag.offline");
+    const actionLabel = isConfigured
+      ? t("devices.scan.updateConfig")
+      : isDiscovered && s.platform === "android" && !isMdnsTcp
+        ? t("devices.scan.pairAndAdd")
+        : t("devices.scan.addDevice");
 
     return (
       <div
@@ -62,7 +79,12 @@ export function DeviceScanModal({
                 </Badge>
                 {isConfigured && <Badge tone="neutral">{t("devices.scan.configuredBadge")}</Badge>}
               </div>
-              <div className="pl-scan-item-addr mono">{s.transportAddr}</div>
+              <div className="pl-scan-item-addr mono">
+                {s.transportAddr}
+                {s.pairAddr && s.pairAddr !== s.transportAddr
+                  ? ` · ${t("devices.scan.pairPortLabel", { addr: s.pairAddr })}`
+                  : ""}
+              </div>
             </div>
           </div>
           <Button
@@ -71,7 +93,7 @@ export function DeviceScanModal({
             onClick={() => onSelectScanned(s)}
             style={{ flexShrink: 0 }}
           >
-            {isConfigured ? t("devices.scan.updateConfig") : t("devices.scan.addDevice")}
+            {actionLabel}
           </Button>
         </div>
 
@@ -82,6 +104,19 @@ export function DeviceScanModal({
               {s.platform === "ios"
                 ? t("devices.scan.iosUnauthorizedHint")
                 : t("devices.scan.unauthorizedHint")}
+            </span>
+          </div>
+        )}
+
+        {isDiscovered && s.platform === "android" && (
+          <div className="pl-scan-hint" data-tone="info">
+            <Wifi size={13} style={{ flexShrink: 0, marginTop: 1 }} aria-hidden="true" />
+            <span>
+              {s.pairAddr
+                ? t("devices.scan.discoveredPairReadyHint")
+                : isMdnsTcp
+                  ? t("devices.scan.discoveredTcpHint")
+                  : t("devices.scan.discoveredHint")}
             </span>
           </div>
         )}

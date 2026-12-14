@@ -619,6 +619,16 @@ export const devicesZhCN = {
   "devices.scan.iosTokenRequiredBadge": "需要 Token",
   "devices.scan.iosUnauthorizedHint":
     "该 iOS 设备已启用访问鉴权，点击「添加设备」后请将地址修改为 http://<token>@host:port 格式并测试连接。",
+  "devices.scan.discoveredBadge": "局域网已发现",
+  "devices.scan.pairingReadyBadge": "等待配对",
+  "devices.scan.pairPortLabel": "配对端口 {addr}",
+  "devices.scan.discoveredHint":
+    "已通过局域网 mDNS 发现该设备（尚未连接到 ADB）。若已配对可直接测试连接；首次连接请在手机「无线调试 → 使用配对码配对设备」获取配对端口与 6 位码。",
+  "devices.scan.discoveredPairReadyHint":
+    "已通过局域网 mDNS 发现该设备及配对端口；点击「配对 / 添加」后填入手机上的 6 位配对码即可完成配对并自动测试连接。",
+  "devices.scan.discoveredTcpHint":
+    "已通过局域网 mDNS 发现该设备，点击「添加设备」后测试连接并在手机上确认调试授权。",
+  "devices.scan.pairAndAdd": "配对 / 添加",
   "devices.scan.updateConfig": "更新配置",
   "devices.scan.addDevice": "添加设备",
   "devices.form.authSuccessToast": "手机已完成授权，连接成功",
@@ -631,6 +641,7 @@ export const devicesZhCN = {
   "devices.form.pairInputWarn": "请填写配对地址与 6 位配对码",
   "devices.form.pairSuccessToast": "无线调试配对成功",
   "devices.form.pairSuccessDetail": "请在上方填写设备「IP 地址和端口」并点击测试连接",
+  "devices.form.pairSuccessAutoTestDetail": "已自动触发上方连接地址的连通性测试",
   "devices.form.pairFailedToast": "配对失败",
   "devices.form.pairErrToast": "配对请求失败",
   "devices.form.updatedToast": "设备配置已更新",

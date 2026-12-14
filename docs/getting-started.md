@@ -81,9 +81,10 @@ When opening `http://localhost:8765` for the first time, you will be guided thro
 
 1. Enable **Developer options**, then turn on **USB debugging**. Some phones need extra switches (see [Phone-specific notes and troubleshooting](#phone-specific-notes-and-troubleshooting)).
 2. Connect via USB cable, **or** use Android 11+ **Wireless debugging**:
-   - Settings → Developer options → **Wireless debugging** → on, then tap **Pair device with pairing code**.
-   - In the console open **Devices → Add Device**, expand **First-time wireless? Pair with Android 11+ code**, and enter the pairing `IP:port` and 6-digit code. (CLI: `adb pair <ip>:<pair-port>`.)
-   - Then connect with the **main** Wireless debugging `IP:port` shown at the top of that screen. **This port is random and changes whenever Wireless debugging is toggled or the phone reboots** — it is not `5555`. (On older phones, `adb tcpip 5555` over USB once, then `adb connect <ip>:5555`, still works.)
+   - Settings → Developer options → **Wireless debugging** → on (same LAN).
+   - Open **Devices** in the console and click **Scan** — Pilotlight automatically discovers Android phones advertising Wireless debugging via LAN mDNS (`_adb-tls-connect._tcp.local` / `_adb-tls-pairing._tcp.local`), even before pairing.
+   - For first-time wireless setup, tap **Pair device with pairing code** on the phone, click **Pair / Add** on the discovered device (or **Add Device** → expand **First-time wireless? Pair with Android 11+ code**), and enter the pairing `IP:port` and 6-digit code. (CLI: `adb pair <ip>:<pair-port>`.)
+   - Then connect with the **main** Wireless debugging `IP:port` shown at the top of that screen (pre-filled when selected from Scan). **This port is random and changes whenever Wireless debugging is toggled or the phone reboots** — it is not `5555`. (On older phones, `adb tcpip 5555` over USB once, then `adb connect <ip>:5555`, still works.)
 3. Run `adb devices` and verify the state is `device` (`unauthorized` → tap **Allow** on the phone and tick *Always allow from this computer*).
 4. Open **Devices** in the console, click **Scan**, and open live screen control.
 5. On first use Pilotlight automatically installs the on-device agent (`io.pilotlight.agent`, ~14 MB, no launcher icon) and starts it with `am instrument`. Watch for a possible **install confirmation prompt** on the phone and tap *Install / Allow*. Source deployments need the APK first: `npm run assets:fetch` (the Docker `:latest` image already bundles it).

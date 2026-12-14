@@ -2,7 +2,17 @@ import { describe, expect, it } from "vitest";
 import {
   type AdbCommandResult,
   type AdbExecutor,
+  ANDROID_ADB_TCP_SERVICE,
+  ANDROID_ADB_TLS_CONNECT_SERVICE,
+  ANDROID_ADB_TLS_PAIRING_SERVICE,
   AndroidPlatformAdapter,
+  collectAndroidMdnsDevices,
+  DNS_TYPE_A,
+  DNS_TYPE_PTR,
+  DNS_TYPE_SRV,
+  DNS_TYPE_TXT,
+  extractAndroidSerialFromMdnsInstance,
+  type ParsedDnsRecord,
   parsePowerState,
 } from "../src/index.js";
 
@@ -20,6 +30,7 @@ function createMockExecutor(responder: (args: readonly string[]) => AdbCommandRe
 describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
   it("parses adb devices -l output into ScannedDevice records", async () => {
     const adapter = new AndroidPlatformAdapter({
+      mdnsBrowser: false,
       executor: createMockExecutor((args) => {
         expect(args).toEqual(["devices", "-l"]);
         return {
@@ -364,5 +375,193 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
 
     const failRes = await adapter.pairDevice("192.168.1.100:37123", "000000");
     expect(failRes.ok).toBe(false);
+  });
+
+  it("collects and merges Android wireless debugging mDNS records safely", () => {
+    const connectInst = `adb-DEMO123456-a1B2c3.${ANDROID_ADB_TLS_CONNECT_SERVICE}`;
+    const pairInst = `studio-pair1234.${ANDROID_ADB_TLS_PAIRING_SERVICE}`;
+    const tcpInst = `legacy-phone.${ANDROID_ADB_TCP_SERVICE}`;
+    const unsafeInst = `adb-EVIL123456-x1Y2z3.${ANDROID_ADB_TLS_CONNECT_SERVICE}`;
+
+    const records: ParsedDnsRecord[] = [
+      {
+        type: DNS_TYPE_PTR,
+        name: ANDROID_ADB_TLS_CONNECT_SERVICE,
+        labels: ["_adb-tls-connect", "_tcp", "local"],
+        target: connectInst,
+        targetLabels: ["adb-DEMO123456-a1B2c3", "_adb-tls-connect", "_tcp", "local"],
+      },
+      {
+        type: DNS_TYPE_SRV,
+        name: connectInst,
+        labels: ["adb-DEMO123456-a1B2c3", "_adb-tls-connect", "_tcp", "local"],
+        priority: 0,
+        weight: 0,
+        port: 41234,
+        target: "Test-Android.local",
+      },
+      {
+        type: DNS_TYPE_TXT,
+        name: connectInst,
+        labels: ["adb-DEMO123456-a1B2c3", "_adb-tls-connect", "_tcp", "local"],
+        txt: { v: "ADB_SECURE_SERVICE_VERSION" },
+      },
+      {
+        type: DNS_TYPE_A,
+        name: "Test-Android.local",
+        labels: ["Test-Android", "local"],
+        address: "192.168.1.100",
+      },
+      {
+        type: DNS_TYPE_PTR,
+        name: ANDROID_ADB_TLS_PAIRING_SERVICE,
+        labels: ["_adb-tls-pairing", "_tcp", "local"],
+        target: pairInst,
+        targetLabels: ["studio-pair1234", "_adb-tls-pairing", "_tcp", "local"],
+      },
+      {
+        type: DNS_TYPE_SRV,
+        name: pairInst,
+        labels: ["studio-pair1234", "_adb-tls-pairing", "_tcp", "local"],
+        priority: 0,
+        weight: 0,
+        port: 37123,
+        target: "Test-Android.local",
+      },
+      {
+        type: DNS_TYPE_PTR,
+        name: ANDROID_ADB_TCP_SERVICE,
+        labels: ["_adb", "_tcp", "local"],
+        target: tcpInst,
+        targetLabels: ["legacy-phone", "_adb", "_tcp", "local"],
+      },
+      {
+        type: DNS_TYPE_SRV,
+        name: tcpInst,
+        labels: ["legacy-phone", "_adb", "_tcp", "local"],
+        priority: 0,
+        weight: 0,
+        port: 5555,
+        target: "Legacy-Phone.local",
+      },
+      {
+        type: DNS_TYPE_TXT,
+        name: tcpInst,
+        labels: ["legacy-phone", "_adb", "_tcp", "local"],
+        txt: { name: "Demo Legacy Phone" },
+      },
+      {
+        type: DNS_TYPE_A,
+        name: "Legacy-Phone.local",
+        labels: ["Legacy-Phone", "local"],
+        address: "192.168.1.101",
+      },
+      // SSRF / loopback guard: must be ignored
+      {
+        type: DNS_TYPE_SRV,
+        name: unsafeInst,
+        labels: ["adb-EVIL123456-x1Y2z3", "_adb-tls-connect", "_tcp", "local"],
+        priority: 0,
+        weight: 0,
+        port: 44444,
+        target: "evil.local",
+      },
+      {
+        type: DNS_TYPE_A,
+        name: "evil.local",
+        labels: ["evil", "local"],
+        address: "127.0.0.1",
+      },
+    ];
+
+    expect(extractAndroidSerialFromMdnsInstance("adb-DEMO123456-a1B2c3")).toBe("DEMO123456");
+    expect(extractAndroidSerialFromMdnsInstance("adb-DEMO123456")).toBe("DEMO123456");
+    expect(extractAndroidSerialFromMdnsInstance("studio-pair1234")).toBeUndefined();
+
+    const discovered = collectAndroidMdnsDevices(records);
+    expect(discovered).toHaveLength(2);
+    expect(discovered[0]).toMatchObject({
+      connectAddr: "192.168.1.100:41234",
+      pairAddr: "192.168.1.100:37123",
+      transport: "tls",
+      serial: "DEMO123456",
+      displayName: "Test-Android",
+    });
+    expect(discovered[1]).toMatchObject({
+      connectAddr: "192.168.1.101:5555",
+      pairAddr: undefined,
+      transport: "tcp",
+      displayName: "Demo Legacy Phone",
+    });
+  });
+
+  it("merges mDNS-discovered Android devices into scanDevices and deduplicates connected ones", async () => {
+    let mdnsCalls = 0;
+    const adapter = new AndroidPlatformAdapter({
+      mdnsBrowser: async () => {
+        mdnsCalls += 1;
+        return [
+          {
+            connectAddr: "192.168.1.100:41234",
+            pairAddr: "192.168.1.100:37123",
+            transport: "tls",
+            host: "192.168.1.100",
+            hostname: "Already-Connected.local",
+            instanceName: "adb-CONN0001-a1B2c3",
+            serial: "CONN0001",
+            displayName: "Already-Connected",
+            txt: {},
+          },
+          {
+            connectAddr: "192.168.1.102:42555",
+            pairAddr: "192.168.1.102:38111",
+            transport: "tls",
+            host: "192.168.1.102",
+            hostname: "Unpaired-Phone.local",
+            instanceName: "adb-NEW0002-d4E5f6",
+            serial: "NEW0002",
+            displayName: "Unpaired-Phone",
+            txt: {},
+          },
+        ];
+      },
+      executor: createMockExecutor((args) => {
+        if (args[0] === "devices") {
+          return {
+            exitCode: 0,
+            stdout: [
+              "List of devices attached",
+              "192.168.1.100:41234     device product:demo model:DEMO_PHONE transport_id:1",
+            ].join("\n"),
+            stderr: "",
+            combined: "",
+          };
+        }
+        return { exitCode: 1, stdout: "", stderr: "", combined: "" };
+      }),
+    });
+
+    const scanned = await adapter.scanDevices();
+    expect(mdnsCalls).toBe(1);
+    expect(scanned).toHaveLength(2);
+    expect(scanned[0]).toMatchObject({
+      transportAddr: "192.168.1.100:41234",
+      state: "online",
+      hardwareSerial: "android:CONN0001",
+      pairAddr: "192.168.1.100:37123",
+    });
+    expect(scanned[1]).toMatchObject({
+      transportAddr: "192.168.1.102:42555",
+      state: "discovered",
+      platform: "android",
+      hardwareSerial: "android:NEW0002",
+      pairAddr: "192.168.1.102:38111",
+      info: "mdns:tls pair:192.168.1.102:38111 name:Unpaired-Phone",
+    });
+
+    // listOnlineDevices uses fast scanAdbDevices and does not re-trigger mDNS
+    const online = await adapter.listOnlineDevices();
+    expect(online).toHaveLength(1);
+    expect(mdnsCalls).toBe(1);
   });
 });

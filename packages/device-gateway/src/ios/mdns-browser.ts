@@ -90,7 +90,7 @@ export type ParsedDnsRecord =
       address: string;
     };
 
-function normalizeDnsName(name: string): string {
+export function normalizeDnsName(name: string): string {
   return name.trim().replace(/\.+$/, "").toLowerCase();
 }
 
@@ -325,7 +325,7 @@ export function parseDnsPacket(buf: Buffer): ParsedDnsRecord[] {
   return records;
 }
 
-function extractInstanceName(labels: readonly string[], serviceType: string): string {
+export function extractInstanceName(labels: readonly string[], serviceType: string): string {
   const serviceLabels = normalizeDnsName(serviceType).split(".").filter(Boolean);
   if (labels.length > serviceLabels.length) {
     const suffix = labels.slice(labels.length - serviceLabels.length).map((s) => s.toLowerCase());
@@ -336,7 +336,7 @@ function extractInstanceName(labels: readonly string[], serviceType: string): st
   return labels[0] ?? "";
 }
 
-function pickBestHost(
+export function pickBestHost(
   target: string,
   aMap: Map<string, string[]>,
   aaaaMap: Map<string, string[]>,
@@ -358,7 +358,7 @@ function pickBestHost(
   return target.trim().replace(/\.+$/, "");
 }
 
-function isIpv4Literal(host: string): boolean {
+export function isIpv4Literal(host: string): boolean {
   return net.isIPv4(host);
 }
 
@@ -582,7 +582,7 @@ function listActiveIpv4Interfaces(): string[] {
   return addrs;
 }
 
-function tryBindSocket(socket: Socket, port: number): Promise<boolean> {
+function tryBindSocket(socket: Socket, port: number, address?: string): Promise<boolean> {
   return new Promise((resolve) => {
     const onError = () => {
       socket.removeListener("listening", onListening);
@@ -595,7 +595,11 @@ function tryBindSocket(socket: Socket, port: number): Promise<boolean> {
     socket.once("error", onError);
     socket.once("listening", onListening);
     try {
-      socket.bind(port);
+      if (address) {
+        socket.bind(port, address);
+      } else {
+        socket.bind(port);
+      }
     } catch {
       socket.removeListener("error", onError);
       socket.removeListener("listening", onListening);
@@ -604,61 +608,150 @@ function tryBindSocket(socket: Socket, port: number): Promise<boolean> {
   });
 }
 
-function sendPacketAcrossInterfaces(
+function createInterfacePacketSender(
   socket: Socket,
-  packet: Buffer,
   interfaces: readonly string[],
-): void {
-  if (interfaces.length === 0) {
-    try {
-      socket.send(packet, 0, packet.byteLength, MDNS_PORT, MDNS_MULTICAST_ADDR);
-    } catch {
-      // ignore send failure on restricted network
+  isClosed: () => boolean,
+): (packet: Buffer) => void {
+  const queue: Buffer[] = [];
+  let draining = false;
+
+  const drainNextPacket = () => {
+    if (isClosed()) {
+      queue.length = 0;
+      draining = false;
+      return;
     }
-    return;
-  }
-  for (const iface of interfaces) {
-    try {
-      socket.setMulticastInterface(iface);
-      socket.send(packet, 0, packet.byteLength, MDNS_PORT, MDNS_MULTICAST_ADDR);
-    } catch {
-      // 忽略虚拟网卡/不可达接口发送失败，继续遍历其他活跃接口
+    const packet = queue.shift();
+    if (!packet) {
+      draining = false;
+      return;
     }
-  }
+    if (interfaces.length === 0) {
+      try {
+        socket.send(packet, 0, packet.byteLength, MDNS_PORT, MDNS_MULTICAST_ADDR, () => {
+          drainNextPacket();
+        });
+      } catch {
+        drainNextPacket();
+      }
+      return;
+    }
+    // 串行切换 IP_MULTICAST_IF 并等待前一次异步 send 完成，同时排队多个并发查询包，
+    // 避免多网卡（如 docker0 + LAN + tailscale0）下后续同步 setsockopt 覆盖前包的发包出口。
+    let index = 0;
+    const sendNextInterface = () => {
+      while (index < interfaces.length) {
+        if (isClosed()) {
+          queue.length = 0;
+          draining = false;
+          return;
+        }
+        const iface = interfaces[index++];
+        if (!iface) {
+          continue;
+        }
+        try {
+          socket.setMulticastInterface(iface);
+          socket.send(packet, 0, packet.byteLength, MDNS_PORT, MDNS_MULTICAST_ADDR, () => {
+            sendNextInterface();
+          });
+          return;
+        } catch {
+          // 忽略虚拟网卡/不可达接口发送失败，继续遍历其他活跃接口
+        }
+      }
+      drainNextPacket();
+    };
+    sendNextInterface();
+  };
+
+  return (packet: Buffer) => {
+    if (isClosed()) {
+      return;
+    }
+    if (queue.length < 32) {
+      queue.push(packet);
+    }
+    if (!draining) {
+      draining = true;
+      drainNextPacket();
+    }
+  };
+}
+
+export interface MdnsQueryOptions {
+  serviceTypes: readonly string[];
+  timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 /**
- * 通过纯 UDP 组播（`224.0.0.251:5353`）浏览局域网中的 `_swipt._tcp.local` 服务，
+ * 通过纯 UDP 组播（`224.0.0.251:5353`）并行查询一组 DNS-SD 服务类型的 mDNS 记录，
  * 不依赖 avahi-daemon 或原生模块。
  */
-export async function browseSwiptMdns(
-  options: SwiptMdnsBrowseOptions = {},
-): Promise<SwiptDiscoveredService[]> {
+export async function queryMdnsRecords(options: MdnsQueryOptions): Promise<ParsedDnsRecord[]> {
   const timeoutMs = Math.max(100, options.timeoutMs ?? DEFAULT_MDNS_BROWSE_TIMEOUT_MS);
-  const serviceType = options.serviceType ?? SWIPT_MDNS_SERVICE;
-  const normalizedService = normalizeDnsName(serviceType);
-
-  if (options.signal?.aborted) {
+  const uniqueServices = Array.from(
+    new Set(options.serviceTypes.map((svc) => svc.trim()).filter(Boolean)),
+  );
+  if (uniqueServices.length === 0 || options.signal?.aborted) {
     return [];
   }
 
-  const interfaces = listActiveIpv4Interfaces();
+  const normalizedServices = new Set(uniqueServices.map(normalizeDnsName));
+  const serviceSuffixes = Array.from(normalizedServices, (svc) => `.${svc}`);
+  const matchesServiceInstance = (name: string): boolean => {
+    const normalized = normalizeDnsName(name);
+    return serviceSuffixes.some((sfx) => normalized.endsWith(sfx));
+  };
+
+  const interfaces = listActiveIpv4Interfaces().slice(0, 16);
+  const ephemeralSockets: Socket[] = [];
   const sockets: Socket[] = [];
   const records: ParsedDnsRecord[] = [];
   const queriedFollowUps = new Set<string>();
   const resolvedSrv = new Set<string>();
   const resolvedHostA = new Set<string>();
+  let closed = false;
 
-  const ephemeralSocket = dgram.createSocket({ type: "udp4", reuseAddr: true });
-  ephemeralSocket.on("error", () => {});
-  const ephemeralBound = await tryBindSocket(ephemeralSocket, 0);
-  if (ephemeralBound) {
-    sockets.push(ephemeralSocket);
-  } else {
-    try {
-      ephemeralSocket.close();
-    } catch {
-      // ignore
+  // 为每个活跃 IPv4 网卡创建独立绑定的临时 UDP socket：
+  // 既确保 QU 单播回包源 IP 与局域网网卡一致，也彻底避免多网卡切换 IP_MULTICAST_IF 的竞态。
+  for (const iface of interfaces) {
+    const sock = dgram.createSocket({ type: "udp4", reuseAddr: true });
+    sock.on("error", () => {});
+    const bound = await tryBindSocket(sock, 0, iface);
+    if (bound) {
+      try {
+        sock.setMulticastTTL(255);
+        sock.setMulticastInterface(iface);
+      } catch {
+        // ignore
+      }
+      ephemeralSockets.push(sock);
+      sockets.push(sock);
+    } else {
+      try {
+        sock.close();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  if (ephemeralSockets.length === 0) {
+    const fallbackSocket = dgram.createSocket({ type: "udp4", reuseAddr: true });
+    fallbackSocket.on("error", () => {});
+    const bound = await tryBindSocket(fallbackSocket, 0);
+    if (bound) {
+      ephemeralSockets.push(fallbackSocket);
+      sockets.push(fallbackSocket);
+    } else {
+      try {
+        fallbackSocket.close();
+      } catch {
+        // ignore
+      }
     }
   }
 
@@ -700,17 +793,40 @@ export async function browseSwiptMdns(
     return [];
   }
 
+  if (options.signal?.aborted) {
+    closed = true;
+    for (const sock of sockets) {
+      try {
+        sock.close();
+      } catch {
+        // ignore
+      }
+    }
+    return [];
+  }
+
+  const sendMulticastPacket = multicastBound
+    ? createInterfacePacketSender(multicastSocket, interfaces, () => closed)
+    : undefined;
+
   const sendQuestions = (questions: readonly DnsQuestion[]) => {
-    if (questions.length === 0) {
+    if (closed || questions.length === 0) {
       return;
     }
-    if (ephemeralBound) {
+    if (ephemeralSockets.length > 0) {
       const quPacket = encodeDnsQuery(questions.map((q) => ({ ...q, unicastResponse: true })));
-      sendPacketAcrossInterfaces(ephemeralSocket, quPacket, interfaces);
+      for (const sock of ephemeralSockets) {
+        if (closed) break;
+        try {
+          sock.send(quPacket, 0, quPacket.byteLength, MDNS_PORT, MDNS_MULTICAST_ADDR);
+        } catch {
+          // ignore send failure on virtual/unreachable interface
+        }
+      }
     }
-    if (multicastBound) {
+    if (sendMulticastPacket) {
       const qmPacket = encodeDnsQuery(questions.map((q) => ({ ...q, unicastResponse: false })));
-      sendPacketAcrossInterfaces(multicastSocket, qmPacket, interfaces);
+      sendMulticastPacket(qmPacket);
     }
   };
 
@@ -722,8 +838,22 @@ export async function browseSwiptMdns(
     if (parsed.length === 0) {
       return;
     }
+    // 过滤无关局域网 mDNS 广播，避免 AirPlay / 智能家居等噪音耗尽记录上限；保留全部 A/AAAA 供 SRV 目标解析
+    const relevant = parsed.filter((rec) => {
+      if (rec.type === DNS_TYPE_A || rec.type === DNS_TYPE_AAAA) {
+        return true;
+      }
+      if (rec.type === DNS_TYPE_PTR) {
+        return normalizedServices.has(normalizeDnsName(rec.name));
+      }
+      return matchesServiceInstance(rec.name);
+    });
+    if (relevant.length === 0) {
+      return;
+    }
+
     const remainingCapacity = MAX_MDNS_RECORDS - records.length;
-    const accepted = parsed.slice(0, remainingCapacity);
+    const accepted = relevant.slice(0, remainingCapacity);
     records.push(...accepted);
 
     for (const rec of accepted) {
@@ -740,7 +870,7 @@ export async function browseSwiptMdns(
       if (queriedFollowUps.size >= MAX_MDNS_FOLLOWUP_QUERIES) {
         break;
       }
-      if (rec.type === DNS_TYPE_PTR && normalizeDnsName(rec.name) === normalizedService) {
+      if (rec.type === DNS_TYPE_PTR && normalizedServices.has(normalizeDnsName(rec.name))) {
         const instKey = normalizeDnsName(rec.target);
         if (instKey && !resolvedSrv.has(instKey) && !queriedFollowUps.has(`srv:${instKey}`)) {
           queriedFollowUps.add(`srv:${instKey}`);
@@ -769,16 +899,22 @@ export async function browseSwiptMdns(
     sock.on("message", handleMessage);
   }
 
-  return await new Promise<SwiptDiscoveredService[]>((resolve) => {
+  return await new Promise<ParsedDnsRecord[]>((resolve) => {
     let settled = false;
-    const initialQuestions: DnsQuestion[] = [{ name: serviceType, type: DNS_TYPE_PTR }];
+    const initialQuestions: DnsQuestion[] = uniqueServices.map((name) => ({
+      name,
+      type: DNS_TYPE_PTR,
+    }));
 
     const cleanupAndFinish = () => {
       if (settled) {
         return;
       }
       settled = true;
-      if (retryTimer) clearTimeout(retryTimer);
+      closed = true;
+      for (const timer of retryTimers) {
+        clearTimeout(timer);
+      }
       clearTimeout(finishTimer);
       options.signal?.removeEventListener("abort", cleanupAndFinish);
       for (const sock of sockets) {
@@ -789,19 +925,23 @@ export async function browseSwiptMdns(
           // ignore
         }
       }
-      resolve(collectSwiptServices(records, serviceType));
+      resolve(records);
     };
 
-    const retryTimer =
-      timeoutMs >= 600
-        ? setTimeout(
-            () => {
-              sendQuestions(initialQuestions);
-            },
-            Math.min(400, Math.floor(timeoutMs / 3)),
-          )
-        : undefined;
-    retryTimer?.unref?.();
+    const retryDelays: number[] = [];
+    if (timeoutMs >= 600) {
+      retryDelays.push(Math.min(400, Math.floor(timeoutMs / 3)));
+    }
+    if (timeoutMs >= 1_200) {
+      retryDelays.push(Math.min(1_000, Math.floor((timeoutMs * 3) / 5)));
+    }
+    const retryTimers = retryDelays.map((delay) => {
+      const timer = setTimeout(() => {
+        sendQuestions(initialQuestions);
+      }, delay);
+      timer.unref?.();
+      return timer;
+    });
 
     const finishTimer = setTimeout(cleanupAndFinish, timeoutMs);
     finishTimer.unref?.();
@@ -809,4 +949,20 @@ export async function browseSwiptMdns(
     options.signal?.addEventListener("abort", cleanupAndFinish, { once: true });
     sendQuestions(initialQuestions);
   });
+}
+
+/**
+ * 通过纯 UDP 组播（`224.0.0.251:5353`）浏览局域网中的 `_swipt._tcp.local` 服务，
+ * 不依赖 avahi-daemon 或原生模块。
+ */
+export async function browseSwiptMdns(
+  options: SwiptMdnsBrowseOptions = {},
+): Promise<SwiptDiscoveredService[]> {
+  const serviceType = options.serviceType ?? SWIPT_MDNS_SERVICE;
+  const records = await queryMdnsRecords({
+    serviceTypes: [serviceType],
+    timeoutMs: options.timeoutMs,
+    signal: options.signal,
+  });
+  return collectSwiptServices(records, serviceType);
 }

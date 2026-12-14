@@ -1,6 +1,7 @@
 export type DevicePlatform = "android" | "ios";
 
-export type DeviceConnectionState = "online" | "offline" | "unauthorized" | "unknown";
+export type DeviceConnectionState =
+  "online" | "offline" | "unauthorized" | "discovered" | "unknown";
 
 export interface DisplaySize {
   width: number;
@@ -27,6 +28,8 @@ export interface ScannedDevice {
   platform: DevicePlatform;
   info: string;
   hardwareSerial?: string;
+  /** Android 11+ wireless debugging pairing endpoint (`ip:pairPort`) discovered via LAN mDNS. */
+  pairAddr?: string;
 }
 
 export interface DumpHierarchyOptions {

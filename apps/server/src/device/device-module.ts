@@ -255,7 +255,16 @@ export class DeviceModule {
     }
 
     try {
-      const scanned = await this.platformAdapter.scanDevices();
+      const androidAdapter =
+        this.platformAdapter instanceof AndroidPlatformAdapter
+          ? this.platformAdapter
+          : this.platformAdapter instanceof CompositePlatformAdapter &&
+              this.platformAdapter.android instanceof AndroidPlatformAdapter
+            ? this.platformAdapter.android
+            : undefined;
+      const scanned = androidAdapter
+        ? await androidAdapter.scanAdbDevices()
+        : await this.platformAdapter.scanDevices();
       const found = scanned.find((d) => d.transportAddr === rec.transportAddr);
       if (found?.state === "online") {
         this.reportDeviceConnectionOk(deviceId);

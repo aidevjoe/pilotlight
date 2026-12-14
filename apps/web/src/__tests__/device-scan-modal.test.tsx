@@ -32,6 +32,23 @@ const scannedFixtures: ScannedDeviceItem[] = [
     suggestedName: "Offline-iPhone",
     resolvedDeviceId: null,
   },
+  {
+    transportAddr: "192.168.1.102:41234",
+    state: "discovered",
+    platform: "android",
+    info: "mdns:tls name:Test-Android",
+    suggestedName: "Test-Android",
+    resolvedDeviceId: null,
+  },
+  {
+    transportAddr: "192.168.1.103:42555",
+    state: "discovered",
+    platform: "android",
+    info: "mdns:tls pair:192.168.1.103:37123 name:Pairing-Android",
+    suggestedName: "Pairing-Android",
+    pairAddr: "192.168.1.103:37123",
+    resolvedDeviceId: null,
+  },
 ];
 
 describe("DeviceScanModal platform-aware status and title", () => {
@@ -78,24 +95,32 @@ describe("DeviceScanModal platform-aware status and title", () => {
 
   it("shows neutral title and platform-specific unauthorized hints in zh-CN", async () => {
     const text = await mount("zh-CN");
-    expect(text).toContain("设备扫描结果 (3)");
+    expect(text).toContain("设备扫描结果 (5)");
     expect(text).not.toContain("在线设备扫描结果");
     expect(text).toContain("需要 Token");
     expect(text).toContain("http://<token>@host:port");
     expect(text).toContain("待手机授权");
     expect(text).toContain("允许」USB / 无线调试");
     expect(text).toContain("离线");
+    expect(text).toContain("局域网已发现");
+    expect(text).toContain("等待配对");
+    expect(text).toContain("配对端口 192.168.1.103:37123");
+    expect(text).toContain("配对 / 添加");
   });
 
   it("shows neutral title and platform-specific unauthorized hints in en-US", async () => {
     const text = await mount("en-US");
-    expect(text).toContain("Scanned Devices (3)");
+    expect(text).toContain("Scanned Devices (5)");
     expect(text).not.toContain("Scanned Online Devices");
     expect(text).toContain("Token Required");
     expect(text).toContain("http://<token>@host:port");
     expect(text).toContain("Unauthorized");
     expect(text).toContain("USB/Wireless debugging");
     expect(text).toContain("Offline");
+    expect(text).toContain("LAN Discovered");
+    expect(text).toContain("Ready to Pair");
+    expect(text).toContain("Pair 192.168.1.103:37123");
+    expect(text).toContain("Pair / Add");
   });
 
   it("shows scanning progress instead of empty state while scanning with zero devices", async () => {

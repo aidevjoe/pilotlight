@@ -1,4 +1,5 @@
 export * from "./adb/adb-client.js";
+export * from "./adb/android-mdns.js";
 export * from "./android-platform.js";
 export * from "./assets.js";
 export * from "./gateway.js";

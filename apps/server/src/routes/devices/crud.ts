@@ -403,10 +403,13 @@ export const devicesCrudRouter = new Router()
 
     const host = extractTransportHost(rec.transportAddr, rec.transportAddr);
 
+    const androidAdapter = resolveAndroidAdapter(ctx);
     const [adbState, ocrProbe] = await Promise.all([
-      dm.platformAdapter
-        .scanDevices()
-        .then((list) => list.find((d) => d.transportAddr === rec.transportAddr)?.state ?? "offline")
+      (androidAdapter ? androidAdapter.scanAdbDevices() : dm.platformAdapter.scanDevices())
+        .then((list) => {
+          const st = list.find((d) => d.transportAddr === rec.transportAddr)?.state;
+          return !st || st === "discovered" ? "offline" : st;
+        })
         .catch(() => "unknown" as const),
       probeTcpEndpoint(host, OCR_TCP_PORT, 2_000),
     ]);

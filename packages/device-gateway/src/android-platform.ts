@@ -8,6 +8,13 @@ import {
 } from "@pilot/contracts";
 import { U2Client } from "@pilot/u2-client";
 import { AdbCliRunner, type AdbExecutor, createU2AdbBridge } from "./adb/adb-client.js";
+import {
+  type AndroidMdnsBrowser,
+  type AndroidMdnsDevice,
+  browseAndroidMdns,
+  DEFAULT_ANDROID_MDNS_TIMEOUT_MS,
+  extractAndroidSerialFromMdnsInstance,
+} from "./adb/android-mdns.js";
 import { resolveDefaultAssetsDir } from "./assets.js";
 import { ADB_REPORT_PORT, queryReportedAdbPort } from "./ocr/ocr-service-manager.js";
 
@@ -36,6 +43,9 @@ export interface AndroidPlatformOptions {
   u2JarPath?: string;
   queryReportedPort?: (host: string, reportPort?: number) => Promise<number>;
   waitOnlineMs?: number;
+  /** 局域网 Android 无线调试 mDNS 发现函数；传 `false` 可禁用 mDNS 发现。 */
+  mdnsBrowser?: AndroidMdnsBrowser | false;
+  mdnsTimeoutMs?: number;
 }
 
 export interface AndroidProbeResult {
@@ -120,15 +130,23 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
   private readonly u2JarPath: string;
   private readonly portReporter: (host: string, reportPort?: number) => Promise<number>;
   private readonly waitOnlineMs: number;
+  private readonly mdnsBrowser?: AndroidMdnsBrowser;
+  private readonly mdnsTimeoutMs: number;
 
   constructor(options: AndroidPlatformOptions = {}) {
     this.executor = options.executor ?? new AdbCliRunner();
     this.u2JarPath = options.u2JarPath ?? path.join(resolveDefaultAssetsDir(), "u2.jar");
     this.portReporter = options.queryReportedPort ?? queryReportedAdbPort;
     this.waitOnlineMs = options.waitOnlineMs ?? 3_000;
+    this.mdnsBrowser =
+      options.mdnsBrowser === false ? undefined : (options.mdnsBrowser ?? browseAndroidMdns);
+    this.mdnsTimeoutMs = options.mdnsTimeoutMs ?? DEFAULT_ANDROID_MDNS_TIMEOUT_MS;
   }
 
-  async scanDevices(): Promise<ScannedDevice[]> {
+  /**
+   * 仅读取本机 `adb devices -l` 列表（不触发局域网 mDNS 组播等待），供探活与内部恢复路径复用。
+   */
+  async scanAdbDevices(): Promise<ScannedDevice[]> {
     const res = await this.executor.run(["devices", "-l"], 15_000);
     if (res.exitCode !== 0) {
       throw new Error(`adb devices -l failed: ${res.combined}`);
@@ -149,8 +167,93 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
     return devices;
   }
 
+  async scanDevices(): Promise<ScannedDevice[]> {
+    const [adbDevices, mdnsDevices] = await Promise.all([
+      this.scanAdbDevices(),
+      this.mdnsBrowser
+        ? this.mdnsBrowser({ timeoutMs: this.mdnsTimeoutMs }).catch(() => [] as AndroidMdnsDevice[])
+        : Promise.resolve([] as AndroidMdnsDevice[]),
+    ]);
+
+    if (mdnsDevices.length === 0) {
+      return adbDevices;
+    }
+
+    const merged = adbDevices.map((item) => ({ ...item }));
+    const findMatchedAdb = (mdnsDev: AndroidMdnsDevice): ScannedDevice | undefined => {
+      const connectKey = mdnsDev.connectAddr?.toLowerCase();
+      const pairKey = mdnsDev.pairAddr?.toLowerCase();
+      const instancePrefix = `${mdnsDev.instanceName.toLowerCase()}.`;
+      const serialLower = mdnsDev.serial?.toLowerCase();
+
+      return merged.find((adbDev) => {
+        const adbAddrLower = adbDev.transportAddr.toLowerCase();
+        if (connectKey && adbAddrLower === connectKey) {
+          return true;
+        }
+        if (pairKey && adbAddrLower === pairKey) {
+          return true;
+        }
+        if (adbAddrLower.startsWith(instancePrefix)) {
+          return true;
+        }
+        if (serialLower && adbAddrLower.includes("._adb")) {
+          const adbInstance = adbDev.transportAddr.split(".")[0] ?? "";
+          const adbSerial = extractAndroidSerialFromMdnsInstance(adbInstance);
+          if (adbSerial?.toLowerCase() === serialLower) {
+            return true;
+          }
+        }
+        return false;
+      });
+    };
+
+    for (const mdnsDev of mdnsDevices) {
+      const existing = findMatchedAdb(mdnsDev);
+      if (existing) {
+        if (!existing.hardwareSerial && mdnsDev.serial) {
+          existing.hardwareSerial = `android:${mdnsDev.serial}`;
+        }
+        if (!existing.pairAddr && mdnsDev.pairAddr) {
+          existing.pairAddr = mdnsDev.pairAddr;
+        }
+        continue;
+      }
+
+      const transportAddr = mdnsDev.connectAddr ?? mdnsDev.pairAddr;
+      if (!transportAddr) {
+        continue;
+      }
+
+      const modeTag =
+        !mdnsDev.connectAddr && mdnsDev.pairAddr
+          ? "mdns:pairing-only"
+          : mdnsDev.transport === "tcp"
+            ? "mdns:tcp"
+            : "mdns:tls";
+      const infoParts = [modeTag];
+      if (mdnsDev.pairAddr && mdnsDev.pairAddr !== transportAddr) {
+        infoParts.push(`pair:${mdnsDev.pairAddr}`);
+      }
+      if (mdnsDev.displayName) {
+        infoParts.push(`name:${mdnsDev.displayName}`);
+      }
+
+      merged.push({
+        transportAddr,
+        state: "discovered",
+        platform: "android",
+        info: infoParts.join(" "),
+        hardwareSerial: mdnsDev.serial ? `android:${mdnsDev.serial}` : undefined,
+        pairAddr: mdnsDev.pairAddr,
+      });
+    }
+
+    return merged;
+  }
+
   async listOnlineDevices(): Promise<ScannedDevice[]> {
-    return (await this.scanDevices()).filter((item) => item.state === "online");
+    return (await this.scanAdbDevices()).filter((item) => item.state === "online");
   }
 
   async getDeviceState(transportAddr: string): Promise<DeviceConnectionState> {
@@ -348,7 +451,7 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
     const state = await this.waitOnline(addr, waitMs);
 
     if (state === "online") {
-      const scanned = await this.scanDevices().catch(() => [] as ScannedDevice[]);
+      const scanned = await this.scanAdbDevices().catch(() => [] as ScannedDevice[]);
       const matched = scanned.find((item) => item.transportAddr === addr);
       const modelMatch = matched ? /model:([^\s]+)/.exec(matched.info) : null;
       const suggestedName = modelMatch?.[1] ? modelMatch[1].replaceAll("_", " ") : undefined;

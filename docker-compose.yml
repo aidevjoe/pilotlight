@@ -34,6 +34,8 @@ services:
       # - PILOT_TRUST_PROXY=true
       # 如仅在受信任的纯内网环境运行且希望免登录，可显式关闭：
       # - PILOT_AUTH_DISABLED=true
+      # Linux host 网络下若宿主机服务占用 5555–5585 导致出现假 emulator-55xx offline，可取消注释：
+      # - ADB_LOCAL_TRANSPORT_MAX_PORT=5554
     volumes:
       # 持久化 SQLite 数据库与已安装脚本包
       - ./.runtime:/data/runtime

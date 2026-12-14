@@ -9131,6 +9131,11 @@ button {
   line-height: 1.45;
 }
 
+.pl-scan-hint[data-tone="info"] {
+  background: var(--status-info-soft);
+  color: var(--status-info);
+}
+
 /* ---------- OCR API Test Result Card ---------- */
 .pl-ocr-result-card {
   padding: 12px 14px;

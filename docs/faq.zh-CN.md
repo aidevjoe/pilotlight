@@ -15,9 +15,9 @@ npm run assets:fetch
 该命令会自动下载并 SHA-256 校验 `assets/manifest.json` 中列出的全部资产。离线环境可将文件手动放入 `assets/` 后执行 `npm run verify:assets`。
 
 ## 3. Android 无线调试无法连接或频繁断连
-- **先配对（Android 11+）**：设置 → 开发者选项 → 无线调试 → *使用配对码配对设备*，然后在 **设备 → 添加设备** 中配对（或执行 `adb pair <ip>:<配对端口>`）。配对后再连接页面顶部的**主**无线调试 `IP:端口`。该端口是随机的，开关无线调试或重启手机都会变化；老机型可先用 USB 执行 `adb tcpip 5555` 获得固定端口。
+- **自动发现与配对（Android 11+）**：在同局域网的手机上开启 设置 → 开发者选项 → **无线调试**，在控制台 **设备** 页面点击 **扫描** —— Pilotlight 通过纯 UDP 局域网 mDNS 组播（`224.0.0.251:5353`，`_adb-tls-connect._tcp.local` / `_adb-tls-pairing._tcp.local`）直接发现未配对设备，不依赖容器内 `adb mdns` 或 `avahi-daemon`。首次连接时在手机打开 **使用配对码配对设备**，点击扫描结果中的 **配对 / 添加**（若手机已打开配对弹窗会自动预填配对端口），输入 6 位配对码即可完成配对并测试连接。主无线调试端口为随机端口，开关无线调试或重启手机后会变化；老机型可先用 USB 执行 `adb tcpip 5555` 获得固定端口。
 - 确认手机与服务端处于同一局域网，并保持休眠时 Wi-Fi 开启（见 [快速开始](getting-started.zh-CN.md#机型差异与排查) 中的电池清单）。
-- **Docker**：容器内有独立的 `adb` 与密钥，请用 `docker exec pilotlight adb devices` 检查，而不是宿主机的 `adb`。Linux 上请使用 `network_mode: host`；Docker Desktop（macOS / Windows）的桥接网络可以访问局域网 IP，但**扫描**发现不了设备，请手动填写 `IP:端口` 添加。
+- **Docker**：容器内有独立的 `adb` 与密钥，请用 `docker exec pilotlight adb devices` 检查，而不是宿主机的 `adb`。Linux 上请使用 `network_mode: host` 以接收局域网 mDNS 组播；Docker Desktop（macOS / Windows）的桥接网络可以访问局域网 IP，但**扫描**收不到局域网 mDNS 广播，请手动填写 `IP:端口` 添加。若 Linux 宿主机在 `network_mode: host` 下有系统服务占用了 `5555–5585` 端口并导致扫描出现假 `emulator-55xx offline` 占位设备，可在容器环境变量中设置 `ADB_LOCAL_TRANSPORT_MAX_PORT=5554`。
 - 请保持挂载 `/data/runtime`，ADB 密钥才能在升级容器后保留，否则手机需要重新授权。
 
 ## 4. iOS 设备扫描不到或提示 Swipt API 不可达

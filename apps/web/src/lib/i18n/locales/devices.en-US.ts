@@ -638,6 +638,16 @@ export const devicesEnUS: Record<keyof typeof devicesZhCN, string> = {
   "devices.scan.iosTokenRequiredBadge": "Token Required",
   "devices.scan.iosUnauthorizedHint":
     "This iOS device requires authentication. Click Add and enter the address as http://<token>@host:port.",
+  "devices.scan.discoveredBadge": "LAN Discovered",
+  "devices.scan.pairingReadyBadge": "Ready to Pair",
+  "devices.scan.pairPortLabel": "Pair {addr}",
+  "devices.scan.discoveredHint":
+    "Discovered via LAN mDNS (not yet connected to ADB). Test directly if already paired; for first-time setup, open Wireless debugging → Pair device with pairing code on the phone.",
+  "devices.scan.discoveredPairReadyHint":
+    "Discovered via LAN mDNS with an active pairing port. Click Pair / Add and enter the 6-digit pairing code shown on the phone.",
+  "devices.scan.discoveredTcpHint":
+    "Discovered via LAN mDNS. Click Add, test the connection, and approve the debugging prompt on the phone.",
+  "devices.scan.pairAndAdd": "Pair / Add",
   "devices.scan.updateConfig": "Update",
   "devices.scan.addDevice": "Add",
   "devices.form.authSuccessToast": "Device authorized and connected",
@@ -650,6 +660,7 @@ export const devicesEnUS: Record<keyof typeof devicesZhCN, string> = {
   "devices.form.pairInputWarn": "Please enter pairing address and 6-digit code",
   "devices.form.pairSuccessToast": "Wireless debugging paired",
   "devices.form.pairSuccessDetail": "Enter the device's IP:port above and click Test",
+  "devices.form.pairSuccessAutoTestDetail": "Automatically testing the connection address above",
   "devices.form.pairFailedToast": "Pairing failed",
   "devices.form.pairErrToast": "Pairing request failed",
   "devices.form.updatedToast": "Device updated",

@@ -35,7 +35,7 @@ docker compose up -d
 
 - **纯无设备（NAS / 服务器）部署**：若仅运行无设备（`"platforms": ["headless"]`）的 HTTP 接口、协议或巡检脚本，推荐使用 `:headless` 镜像（或在完整镜像中设置 `PILOT_MODE=headless`）。无需 USB 透传也无需 `network_mode: host`，直接使用常规 `-p 8765:8765` 端口映射即可。
 - **局域网访问控制台**：`docker run -p 8765:8765` 会绑定宿主机所有网卡，局域网设备可通过 `http://<host-ip>:8765` 访问。`docker-compose.yml` 默认绑定 `127.0.0.1:8765:8765`（仅本机）；如需局域网访问，请改为 `8765:8765` 或 `network_mode: host`。
-- **局域网 Android / iOS 设备**：在 Linux 宿主机上建议启用 `network_mode: host`（Android 也可转发 `ADB_SERVER_SOCKET` 复用宿主机 ADB 服务），以便容器直接连通无线 ADB 并通过局域网 mDNS 组播（`224.0.0.251:5353`，`_swipt._tcp.local`）自动发现 Swipt iOS 设备，无需挂载宿主机 Swipt CLI 配置文件或安装 `avahi-daemon`。
+- **局域网 Android / iOS 设备**：在 Linux 宿主机上建议启用 `network_mode: host`（Android 也可转发 `ADB_SERVER_SOCKET` 复用宿主机 ADB 服务），以便容器接收局域网 mDNS 组播（`224.0.0.251:5353`），直接自动发现 Android 无线调试（`_adb-tls-connect._tcp.local`、`_adb-tls-pairing._tcp.local`）与 Swipt iOS（`_swipt._tcp.local`）设备，无需依赖 `adb mdns`、宿主机 Swipt CLI 配置文件或安装 `avahi-daemon`。若宿主机系统服务占用了 `5555–5585` 端口导致 `adb devices` 出现假 `emulator-55xx offline` 占位设备，可添加环境变量 `ADB_LOCAL_TRANSPORT_MAX_PORT=5554`。
 - **ADB 授权持久化**：Docker 镜像设置了 `HOME=/data/runtime/home`，ADB 的 RSA 密钥（`~/.android/adbkey`）保存在持久化的运行时卷中，重建或升级容器后手机无需重新授权或重新配对。（从旧镜像升级时会生成一次新密钥，每台手机需重新授权 / 配对一次。）请务必保持 `/data/runtime` 挂载。
 - **挂载运行时资产**：可将宿主机已校验的 `./assets` 目录以只读方式挂载至容器内 `/app/assets`（仅 Android 控机与端侧 OCR 需要）。
 

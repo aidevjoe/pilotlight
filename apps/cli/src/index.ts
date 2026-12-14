@@ -226,7 +226,11 @@ async function cmdDevicesScan(args: string[]): Promise<number> {
 
     console.log(`Detected ${scanned.length} device(s):`);
     for (const dev of scanned) {
-      const resolvedId = deviceRepo.resolveDeviceId(dev.transportAddr) ?? "(unregistered)";
+      const resolvedId =
+        deviceRepo.resolveDeviceId(dev.transportAddr, {
+          platform: dev.platform,
+          hardwareSerial: dev.hardwareSerial,
+        }) ?? "(unregistered)";
       console.log(
         `- [${dev.platform}] ${dev.transportAddr.padEnd(24)} state=${dev.state.padEnd(12)} deviceId=${resolvedId} ${dev.info}`,
       );

@@ -99,6 +99,7 @@ export interface ScannedDeviceItem {
   info: string;
   suggestedName: string;
   hardwareSerial?: string | null;
+  pairAddr?: string;
   resolvedDeviceId: string | null;
 }
 

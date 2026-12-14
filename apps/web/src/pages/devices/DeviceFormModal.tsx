@@ -1,6 +1,6 @@
 import type { DevicePlatform } from "@pilot/contracts";
 import { CheckCircle2, PlugZap, RefreshCw, ShieldAlert, Trash2, XCircle } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Badge,
   Button,
@@ -70,6 +70,14 @@ export function DeviceFormModal({
   const [pairingCode, setPairingCode] = useState("");
   const [pairing, setPairing] = useState(false);
   const [pairResult, setPairResult] = useState<DevicePairPayload | null>(null);
+  const autoProbeTimerRef = useRef<number | null>(null);
+
+  const clearAutoProbeTimer = useCallback(() => {
+    if (autoProbeTimerRef.current !== null) {
+      window.clearTimeout(autoProbeTimerRef.current);
+      autoProbeTimerRef.current = null;
+    }
+  }, []);
 
   const probeAddress = useCallback(
     async (targetPlatform: DevicePlatform, rawAddr: string, isEdit: boolean) => {
@@ -125,6 +133,7 @@ export function DeviceFormModal({
 
   // 初始化或重置弹窗表单状态
   useEffect(() => {
+    clearAutoProbeTimer();
     setProbeResult(null);
     setAuthPolling(false);
     setPairAddr("");
@@ -143,16 +152,22 @@ export function DeviceFormModal({
 
     const preset = target.preset;
     const nextPlatform = preset?.platform ?? "android";
-    const nextAddr = preset?.transportAddr ?? "";
-    const nextName = preset?.suggestedName ?? "";
+    const isPairingOnly = Boolean(preset?.info?.includes("mdns:pairing-only"));
+    const nextAddr = isPairingOnly ? "" : (preset?.transportAddr ?? "");
+    const nextName =
+      preset?.suggestedName && preset.suggestedName !== preset.transportAddr
+        ? preset.suggestedName
+        : "";
     setPlatform(nextPlatform);
     setTransportAddr(nextAddr);
     setName(nextName);
+    setPairAddr(preset?.pairAddr ?? (isPairingOnly ? (preset?.transportAddr ?? "") : ""));
     setDeviceId(preset?.resolvedDeviceId ?? buildDefaultDeviceId(nextPlatform, nextName, nextAddr));
     if (preset?.state === "unauthorized" && nextPlatform === "android" && nextAddr) {
       void probeAddress(nextPlatform, nextAddr, false);
     }
-  }, [target, probeAddress]);
+    return clearAutoProbeTimer;
+  }, [target, probeAddress, clearAutoProbeTimer]);
 
   // Android 设备待手机授权时，每 2 秒静默轮询（最长 30 秒）
   useEffect(() => {
@@ -219,10 +234,21 @@ export function DeviceFormModal({
       const res = await api.pairDevice({ pairAddr: addr, pairingCode: code });
       setPairResult(res);
       if (res.ok) {
+        const targetConnectAddr = transportAddr.trim();
+        const shouldAutoProbe = Boolean(targetConnectAddr && targetConnectAddr !== addr);
         pushToast(t("devices.form.pairSuccessToast"), {
           tone: "success",
-          detail: t("devices.form.pairSuccessDetail"),
+          detail: shouldAutoProbe
+            ? t("devices.form.pairSuccessAutoTestDetail")
+            : t("devices.form.pairSuccessDetail"),
         });
+        if (shouldAutoProbe) {
+          clearAutoProbeTimer();
+          autoProbeTimerRef.current = window.setTimeout(() => {
+            autoProbeTimerRef.current = null;
+            void probeAddress("android", targetConnectAddr, editing);
+          }, 400);
+        }
       } else {
         pushToast(t("devices.form.pairFailedToast"), { tone: "danger", detail: res.message });
       }
@@ -247,7 +273,15 @@ export function DeviceFormModal({
         await onSaved();
       } else {
         const resolvedId = deviceId.trim() || buildDefaultDeviceId(platform, name, transportAddr);
-        await api.createDevice({ deviceId: resolvedId, name, platform, transportAddr });
+        const hardwareSerial =
+          target?.mode === "create" ? (target.preset?.hardwareSerial ?? undefined) : undefined;
+        await api.createDevice({
+          deviceId: resolvedId,
+          name,
+          platform,
+          transportAddr,
+          hardwareSerial,
+        });
         pushToast(t("devices.form.addedToast"), { tone: "success" });
         onClose();
         await onSaved(resolvedId);
@@ -465,7 +499,16 @@ export function DeviceFormModal({
       )}
 
       {platform === "android" && (
-        <CollapsibleSection key={`pair:${modalSessionKey}`} title={t("devices.form.pairExpand")}>
+        <CollapsibleSection
+          key={`pair:${modalSessionKey}`}
+          title={t("devices.form.pairExpand")}
+          defaultOpen={Boolean(
+            target?.mode === "create" &&
+              target.preset?.platform === "android" &&
+              (target.preset.state === "discovered" || Boolean(target.preset.pairAddr)) &&
+              !target.preset.info.includes("mdns:tcp"),
+          )}
+        >
           <div className="muted" style={{ fontSize: 12 }}>
             {t("devices.form.pairGuide")}
           </div>
