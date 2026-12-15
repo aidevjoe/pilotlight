@@ -25,7 +25,7 @@ import type {
 } from "./api/types.js";
 import { useAuth } from "./auth-context.js";
 import { emitDeviceAction } from "./device-action-bus.js";
-import { translate } from "./i18n/index.js";
+import { getActiveLocale, translate } from "./i18n/index.js";
 import { useLogsActions } from "./logs-context.js";
 import { resolveEffectiveMarketHit } from "./market-compat.js";
 import { compareSemver } from "./semver.js";
@@ -830,6 +830,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         }
         if (typeof cfg?.console?.ignoredUpdateVersion === "string") {
           setIgnoredUpdateVersionState(cfg.console.ignoredUpdateVersion);
+        }
+        const activeLocale = getActiveLocale();
+        if (cfg?.console?.locale !== activeLocale) {
+          void api.saveConfig({ console: { locale: activeLocale } }).catch(() => {
+            // 忽略后台语言同步失败
+          });
         }
       })
       .catch(() => {

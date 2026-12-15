@@ -14,6 +14,13 @@ describe("notification templates & run.finished routing", () => {
       runId: "run-42",
       metadata: {
         eventType: "run.finished",
+        target: {
+          id: "android:test-1",
+          kind: "device",
+          name: "Test-Tablet",
+          transportAddr: "192.168.1.100:38491",
+        },
+        step: { index: 3, total: 7, label: "Walk Task" },
         output: { signedIn: true, pointsDelta: 50, balance: 1280, nested: { tier: "gold" } },
         run: { id: "run-42", label: "Daily Check-in", status: "success", durationMs: 320 },
         account: { remark: "Main Account", envName: "MY_COOKIE" },
@@ -23,10 +30,12 @@ describe("notification templates & run.finished routing", () => {
 
     expect(
       renderNotificationTemplate(
-        "[{{account.remark}}] {{run.label}}: +{{output.pointsDelta}} (balance={{output.balance}}, tier={{output.nested.tier}})",
+        "[{{target.name}} {{target.transportAddr}}] ({{step.index}}/{{step.total}}) [{{account.remark}}] {{run.label}}: +{{output.pointsDelta}} (balance={{output.balance}}, tier={{output.nested.tier}})",
         event,
       ),
-    ).toBe("[Main Account] Daily Check-in: +50 (balance=1280, tier=gold)");
+    ).toBe(
+      "[Test-Tablet 192.168.1.100:38491] (3/7) [Main Account] Daily Check-in: +50 (balance=1280, tier=gold)",
+    );
 
     // Missing keys and prototype traversal degrade safely to empty string
     expect(

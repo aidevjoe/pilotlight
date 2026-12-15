@@ -120,7 +120,7 @@ export class HeadlessTargetRuntime implements TargetRuntime {
     return {
       isLeaseLost: () => false,
       prepareSession: async () => undefined,
-      createStepSession: () => undefined,
+      createStepSession: async () => undefined,
       createCapabilities: async ({ runId, scriptId, entryId, runMode, trace }) => ({
         notify: new TraceNotifyHandle(
           trace,

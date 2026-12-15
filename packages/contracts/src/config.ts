@@ -58,6 +58,8 @@ export interface PatrolConfig {
   enabled: boolean;
 }
 
+export type AppLocale = "zh-CN" | "en-US";
+
 export interface ConsoleConfig {
   host: string;
   port: number;
@@ -66,6 +68,8 @@ export interface ConsoleConfig {
   statusPushIntervalMs: number;
   autoCheckUpdates: boolean;
   ignoredUpdateVersion: string;
+  /** 管理后台与系统通知语言（由后台设置同步，默认 zh-CN）。 */
+  locale: AppLocale;
 }
 
 /** 脚本能力网关的调用限流、请求超时与日志保护参数。 */
@@ -184,6 +188,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     statusPushIntervalMs: 150,
     autoCheckUpdates: true,
     ignoredUpdateVersion: "",
+    locale: "zh-CN",
   },
   scriptGateway: {
     maxCallsPerSecond: 120,

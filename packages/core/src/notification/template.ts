@@ -53,6 +53,10 @@ export function renderNotificationTemplate(
     event.metadata && typeof event.metadata === "object"
       ? (event.metadata as Record<string, unknown>)
       : {};
+  const metaTarget =
+    meta.target && typeof meta.target === "object" && !Array.isArray(meta.target)
+      ? (meta.target as Record<string, unknown>)
+      : undefined;
   const scope: Record<string, unknown> = {
     title: event.title,
     body: event.body,
@@ -61,7 +65,10 @@ export function renderNotificationTemplate(
     target: {
       id: event.targetId ?? "",
       kind: event.targetKind ?? "",
+      name: typeof metaTarget?.name === "string" ? metaTarget.name : (event.targetId ?? ""),
+      transportAddr: typeof metaTarget?.transportAddr === "string" ? metaTarget.transportAddr : "",
     },
+    step: meta.step && typeof meta.step === "object" ? meta.step : {},
     output: meta.output && typeof meta.output === "object" ? meta.output : {},
     run: meta.run && typeof meta.run === "object" ? meta.run : { id: event.runId ?? "" },
     account: meta.account && typeof meta.account === "object" ? meta.account : {},

@@ -43,11 +43,13 @@ export interface RunExecutionLease {
     baseSession: AutomationSession | undefined,
     input: {
       runId: string;
+      activityId?: string;
       dryRun: boolean;
+      forceReconnect?: boolean;
       trace: TraceLoggerContract;
       control: RunControl;
     },
-  ): AutomationSession | undefined;
+  ): Promise<AutomationSession | undefined>;
   createCapabilities(input: {
     runId: string;
     scriptId: string;

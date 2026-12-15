@@ -5,7 +5,8 @@ import {
   ToggleSwitch,
 } from "../../components/settings/SettingsControls.js";
 import { Badge, Card, Skeleton } from "../../components/ui/index.js";
-import { type LocalePreference, useI18n } from "../../lib/i18n/index.js";
+import { api } from "../../lib/api/client.js";
+import { type LocalePreference, resolveLocale, useI18n } from "../../lib/i18n/index.js";
 import { type ThemePreference, useAppStore } from "../../lib/store.js";
 
 export interface GeneralSectionProps {
@@ -41,7 +42,16 @@ export function GeneralSection({ config, loading, onChangeConfig }: GeneralSecti
               <SegmentedControl<LocalePreference>
                 ariaLabel={t("settings.general.languageTitle")}
                 value={preference}
-                onChange={setPreference}
+                onChange={(next) => {
+                  setPreference(next);
+                  const resolved = resolveLocale(next);
+                  void api
+                    .saveConfig({ console: { locale: resolved } })
+                    .then((saved) => onChangeConfig(saved))
+                    .catch(() => {
+                      // 本地语言已切换，后台同步失败时忽略，避免阻断交互
+                    });
+                }}
                 options={[
                   { value: "zh-CN", label: t("settings.general.languageZh") },
                   { value: "en-US", label: t("settings.general.languageEn") },

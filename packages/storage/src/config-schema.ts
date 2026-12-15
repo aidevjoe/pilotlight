@@ -194,6 +194,7 @@ const CONSOLE_RULES = {
   statusPushIntervalMs: (v: unknown, p: string) => assertInt(v, p, 50, 60_000),
   autoCheckUpdates: (v: unknown, p: string) => assertBoolean(v, p),
   ignoredUpdateVersion: (v: unknown, p: string) => assertString(v, p, 64),
+  locale: (v: unknown, p: string) => assertEnum(v, p, ["zh-CN", "en-US"]),
 } as const;
 
 function assertOptionalProxyUrl(value: unknown, path: string): void {

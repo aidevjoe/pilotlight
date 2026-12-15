@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  type AppLocale,
   type ExecutionTargetRef,
   type HumanInterventionEvent,
   isHeadlessTargetId,
@@ -22,6 +23,20 @@ import { DeviceSessionManager } from "./device-session.js";
 import { HumanInterventionManager } from "./intervention-manager.js";
 import { ExecutionQueueManager } from "./queue-manager.js";
 import { RecoveryOrchestrator } from "./recovery-orchestrator.js";
+import {
+  buildBatchFailedNotification,
+  buildBatchFinishedNotification,
+  buildPatrolFinishedNotification,
+  buildPatrolStepFailedNotification,
+  buildQueueFinishedNotification,
+  buildQueueStepFailedNotification,
+  buildScriptFailedNotification,
+  buildScriptFinishedNotification,
+  formatOutputBrief,
+  isConnectionErrorMessage,
+  type NotificationTargetInfo,
+  normalizeAppLocale,
+} from "./run-notifications.js";
 import { DeviceTargetRuntime } from "./runtime/device-runtime.js";
 import { HeadlessTargetRuntime } from "./runtime/headless-runtime.js";
 import { TargetRuntimeRegistry } from "./runtime/registry.js";
@@ -73,30 +88,6 @@ async function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
     };
     signal.addEventListener("abort", onAbort, { once: true });
   });
-}
-
-function formatScalarPreview(value: unknown): string | undefined {
-  if (typeof value === "string") {
-    const t = value.trim();
-    return t.length > 48 ? `${t.slice(0, 48)}…` : t;
-  }
-  if (typeof value === "number" || typeof value === "boolean") {
-    return String(value);
-  }
-  return undefined;
-}
-
-function formatOutputBrief(output?: Record<string, unknown>, maxItems = 5): string {
-  if (!output) return "";
-  const parts: string[] = [];
-  for (const [k, v] of Object.entries(output)) {
-    const text = formatScalarPreview(v);
-    if (text !== undefined) {
-      parts.push(`${k}: ${text}`);
-      if (parts.length >= maxItems) break;
-    }
-  }
-  return parts.join(" · ");
 }
 
 function mergeRunOutputMap(
@@ -500,6 +491,27 @@ export class RunManager {
     }
   }
 
+  private getNotificationLocale(): AppLocale {
+    return normalizeAppLocale(this.opts.configRepo.getConfig().console?.locale);
+  }
+
+  private resolveNotificationTarget(target: ResolvedExecutionTarget): NotificationTargetInfo {
+    if (target.kind === "device") {
+      const latest = this.opts.deviceRepo?.getById(target.id);
+      return {
+        kind: target.kind,
+        id: target.id,
+        name: latest?.name ?? target.displayName,
+        transportAddr: latest?.transportAddr ?? target.deviceRec?.transportAddr,
+      };
+    }
+    return {
+      kind: target.kind,
+      id: target.id,
+      name: target.displayName,
+    };
+  }
+
   /**
    * 统一的目标无关运行生命周期：
    * TargetRuntime 租约 -> 会话准备 -> 执行体 -> 终态落库 -> 释放租约与队列派发。
@@ -524,6 +536,7 @@ export class RunManager {
       control: RunControl;
       trace: TraceLoggerContract;
       session?: AutomationSession;
+      setSession: (next: AutomationSession | undefined) => void;
     }) => Promise<void>;
   }): ActiveRunHandle {
     const { runId, target, runKind, label, dryRun, startedAt, steps } = input;
@@ -586,6 +599,9 @@ export class RunManager {
           control,
           trace,
           session,
+          setSession: (next) => {
+            session = next;
+          },
         });
       } finally {
         lease.release(runId);
@@ -744,7 +760,7 @@ export class RunManager {
           batchId: input.batchId,
           account: input.account,
           firstActivityId: plannedSteps[0]?.activityId ?? "",
-          execute: async ({ handle, lease, control, trace, session }) => {
+          execute: async ({ handle, lease, control, trace, session, setSession }) => {
             let completedCount = 0;
             let failedCount = 0;
             let lastMarkedAccountStatus: ScriptEnvStatus | undefined;
@@ -763,6 +779,8 @@ export class RunManager {
                 : undefined;
             const maxRetries = Math.max(0, Math.min(10, Math.floor(input.retryLimit ?? 0)));
             const retryDelayMs = Math.max(0, Math.floor((input.retryDelaySeconds ?? 0) * 1000));
+            let activeSession = session;
+            let lastStepHadConnectionError = false;
 
             for (let idx = 0; idx < plannedSteps.length; idx++) {
               const step = plannedSteps[idx];
@@ -793,16 +811,27 @@ export class RunManager {
                 continue;
               }
 
-              const stepSession =
-                idx === 0
-                  ? session
-                  : lease.createStepSession(session, { runId, dryRun, trace, control });
+              let stepSession =
+                idx === 0 && !lastStepHadConnectionError
+                  ? activeSession
+                  : await lease.createStepSession(activeSession, {
+                      runId,
+                      activityId: step.activityId,
+                      dryRun,
+                      forceReconnect: lastStepHadConnectionError,
+                      trace,
+                      control,
+                    });
+              activeSession = stepSession;
+              setSession(stepSession);
+              lastStepHadConnectionError = false;
 
               const stepStart = Date.now();
               let stepSucceeded = false;
               let stepBlocked = false;
               let lastError: string | undefined;
               let lastStepOutput: Record<string, unknown> | undefined;
+              let attemptsUsed = 0;
               const recoveryBudget = {
                 remaining: Math.max(
                   1,
@@ -815,7 +844,18 @@ export class RunManager {
                   if (control.shouldStop) break;
                   await sleepAbortable(retryDelayMs, control.signal);
                   if (control.shouldStop) break;
+                  stepSession = await lease.createStepSession(stepSession, {
+                    runId,
+                    activityId: step.activityId,
+                    dryRun,
+                    forceReconnect: isConnectionErrorMessage(lastError),
+                    trace,
+                    control,
+                  });
+                  activeSession = stepSession;
+                  setSession(stepSession);
                 }
+                attemptsUsed = attempt + 1;
                 try {
                   const stepRes = await this.executeStepScript({
                     runId,
@@ -891,49 +931,42 @@ export class RunManager {
               } else if (!stoppedByUser) {
                 failedCount += 1;
                 const errText = lastError ?? "Script execution failed";
+                lastStepHadConnectionError = isConnectionErrorMessage(errText);
                 errors.push(`${step.activityId}: ${errText}`);
+                let stepCapturedSnapshot = false;
                 if (!capturedFailureSnapshot && !dryRun) {
-                  capturedFailureSnapshot = await lease.captureFailureSnapshot({
+                  stepCapturedSnapshot = await lease.captureFailureSnapshot({
                     runId,
                     session: stepSession,
                     errorMessage: errText,
                   });
+                  capturedFailureSnapshot = stepCapturedSnapshot;
                 }
                 if (!input.suppressIndividualNotification) {
-                  this.opts.eventBus.emit("notification:emit", {
-                    title: `Step failed: ${stepLabels.get(step.activityId) ?? step.activityId}`,
-                    body: errText,
-                    severity: "error",
-                    targetKind: target.kind,
-                    targetId: target.id,
-                    runId,
-                    dedupKey: `run.failed:${step.activityId}:${target.id}`,
-                    metadata: {
-                      eventType: "run.failed",
+                  this.opts.eventBus.emit(
+                    "notification:emit",
+                    buildQueueStepFailedNotification({
+                      locale: this.getNotificationLocale(),
+                      target: this.resolveNotificationTarget(target),
+                      runId,
+                      runLabel: label,
+                      stepIndex: idx + 1,
+                      totalSteps: plannedSteps.length,
+                      stepLabel: stepLabels.get(step.activityId) ?? step.activityId,
+                      activityId: step.activityId,
                       scriptId: scriptTarget.scriptId,
                       entryId: scriptTarget.entryId,
-                      ...(lastStepOutput ? { output: lastStepOutput } : {}),
-                      run: {
-                        id: runId,
-                        label,
-                        status: "failed",
-                        durationMs,
-                        scriptId: scriptTarget.scriptId,
-                        ...(scriptTarget.entryId ? { entryId: scriptTarget.entryId } : {}),
-                      },
-                      ...(input.account
-                        ? {
-                            account: {
-                              envId: input.account.envId,
-                              envName: input.account.envName,
-                              remark: input.account.remark ?? "",
-                              outcome: "failed",
-                            },
-                          }
-                        : {}),
-                    },
-                    ts: Date.now(),
-                  });
+                      durationMs,
+                      attempts: attemptsUsed || 1,
+                      maxRetries,
+                      completedCount,
+                      failedCount,
+                      errorText: errText,
+                      hasFailureSnapshot: stepCapturedSnapshot,
+                      output: lastStepOutput,
+                      account: input.account,
+                    }),
+                  );
                 }
               }
             }
@@ -958,7 +991,7 @@ export class RunManager {
               (status === "failed" && !dryRun && !control.stoppedByUser
                 ? await lease.captureFailureSnapshot({
                     runId,
-                    session,
+                    session: activeSession,
                     errorMessage: reason,
                   })
                 : false);
@@ -1012,42 +1045,25 @@ export class RunManager {
               finalOutput,
             );
             if (status === "success" && !dryRun && !input.suppressIndividualNotification) {
-              const outputBrief = formatOutputBrief(finalOutput);
               const durationMs = Math.max(0, finishedAt - startedAt);
-              this.opts.eventBus.emit("notification:emit", {
-                title: `Run finished: ${label}`,
-                body: outputBrief || reason || "Run completed successfully",
-                severity: "info",
-                targetKind: target.kind,
-                targetId: target.id,
-                runId,
-                dedupKey: `run.finished:${runId}`,
-                metadata: {
-                  eventType: "run.finished",
-                  ...(attribution.scriptId ? { scriptId: attribution.scriptId } : {}),
-                  ...(attribution.entryId ? { entryId: attribution.entryId } : {}),
-                  ...(finalOutput ? { output: finalOutput } : {}),
-                  run: {
-                    id: runId,
-                    label,
-                    status,
-                    durationMs,
-                    ...(attribution.scriptId ? { scriptId: attribution.scriptId } : {}),
-                    ...(attribution.entryId ? { entryId: attribution.entryId } : {}),
-                  },
-                  ...(finalAccountMeta
-                    ? {
-                        account: {
-                          envId: finalAccountMeta.envId,
-                          envName: finalAccountMeta.envName,
-                          remark: finalAccountMeta.remark ?? "",
-                          outcome: finalAccountMeta.accountOutcome ?? "success",
-                        },
-                      }
-                    : {}),
-                },
-                ts: finishedAt,
-              });
+              this.opts.eventBus.emit(
+                "notification:emit",
+                buildQueueFinishedNotification({
+                  locale: this.getNotificationLocale(),
+                  target: this.resolveNotificationTarget(target),
+                  runId,
+                  runLabel: label,
+                  completedCount,
+                  totalSteps: plannedSteps.length,
+                  durationMs,
+                  reason,
+                  scriptId: attribution.scriptId,
+                  entryId: attribution.entryId,
+                  output: finalOutput,
+                  account: finalAccountMeta,
+                  ts: finishedAt,
+                }),
+              );
             }
             this.opts.eventBus.emit("run:updated", {
               runId,
@@ -1264,63 +1280,46 @@ export class RunManager {
           ...batchTotals,
         };
         if (expiredRemarks.length > 0 || blockedRemarks.length > 0 || failedRemarks.length > 0) {
-          const lines: string[] = [
-            `共 ${batchRuns.length} 个账号：成功 ${okCount}，过期 ${expiredRemarks.length}，受阻 ${blockedRemarks.length}，失败 ${failedRemarks.length}`,
-          ];
-          if (expiredRemarks.length > 0) lines.push(`已过期：${expiredRemarks.join("、")}`);
-          if (blockedRemarks.length > 0) lines.push(`受阻：${blockedRemarks.join("、")}`);
-          if (failedRemarks.length > 0) lines.push(`失败：${failedRemarks.join("、")}`);
-          this.opts.eventBus.emit("notification:emit", {
-            title: `多账号批次异常：${input.label}`,
-            body: lines.join("\n"),
-            severity: failedRemarks.length > 0 || expiredRemarks.length > 0 ? "error" : "warn",
-            targetKind: target.kind,
-            targetId: target.id,
-            runId: allRunIds[0],
-            dedupKey: `fanout.batch:${batchId}`,
-            metadata: {
-              eventType: "run.failed",
+          this.opts.eventBus.emit(
+            "notification:emit",
+            buildBatchFailedNotification({
+              locale: this.getNotificationLocale(),
+              target: this.resolveNotificationTarget(target),
               batchId,
               envName,
-              output: batchOutput,
-              run: {
-                id: allRunIds[0] ?? batchId,
-                label: input.label,
-                status: "failed",
-              },
-            },
-            ts: Date.now(),
-          });
+              runId: allRunIds[0],
+              label: input.label,
+              totalAccounts: batchRuns.length,
+              successCount: okCount,
+              expiredRemarks,
+              blockedRemarks,
+              failedRemarks,
+              batchOutput,
+            }),
+          );
         } else if (!input.dryRun && batchRuns.length > 0) {
-          const lines: string[] = [`共 ${batchRuns.length} 个账号全部成功`];
+          const accountDetails: string[] = [];
           for (const r of batchRuns) {
-            if (r.output && lines.length <= 10) {
+            if (r.output && accountDetails.length < 10) {
               const tag = r.account?.remark || r.account?.envId?.slice(0, 8) || r.label;
               const brief = formatOutputBrief(r.output, 3);
-              if (brief) lines.push(`${tag}: ${brief}`);
+              if (brief) accountDetails.push(`${tag}: ${brief}`);
             }
           }
-          this.opts.eventBus.emit("notification:emit", {
-            title: `多账号批次完成：${input.label}`,
-            body: lines.join("\n"),
-            severity: "info",
-            targetKind: target.kind,
-            targetId: target.id,
-            runId: allRunIds[0],
-            dedupKey: `fanout.batch.finished:${batchId}`,
-            metadata: {
-              eventType: "run.finished",
+          this.opts.eventBus.emit(
+            "notification:emit",
+            buildBatchFinishedNotification({
+              locale: this.getNotificationLocale(),
+              target: this.resolveNotificationTarget(target),
               batchId,
               envName,
-              output: batchOutput,
-              run: {
-                id: allRunIds[0] ?? batchId,
-                label: input.label,
-                status: "success",
-              },
-            },
-            ts: Date.now(),
-          });
+              runId: allRunIds[0],
+              label: input.label,
+              totalAccounts: batchRuns.length,
+              accountDetails,
+              batchOutput,
+            }),
+          );
         }
       };
 
@@ -1513,12 +1512,14 @@ export class RunManager {
           scriptId: patrolAttribution.scriptId,
           entryId: patrolAttribution.entryId,
           firstActivityId: targetIds[0] ?? "",
-          execute: async ({ handle, lease, control, trace, session }) => {
+          execute: async ({ handle, lease, control, trace, session, setSession }) => {
             let claimedCount = 0;
             let capturedFailureSnapshot = false;
             const errors: string[] = [];
             const allRecoveryRuns: RecoveryRunRecord[] = [];
             const collectedOutput: Record<string, unknown> = {};
+            let activeSession = session;
+            let lastStepHadConnectionError = false;
 
             for (let idx = 0; idx < targetIds.length; idx++) {
               const id = targetIds[idx];
@@ -1538,6 +1539,19 @@ export class RunManager {
               if (liveStep) liveStep.status = "running";
               const scriptTarget = parseScriptTargetId(id);
 
+              if (idx > 0 || lastStepHadConnectionError) {
+                activeSession = await lease.createStepSession(activeSession, {
+                  runId,
+                  activityId: id,
+                  dryRun,
+                  forceReconnect: lastStepHadConnectionError,
+                  trace,
+                  control,
+                });
+                setSession(activeSession);
+                lastStepHadConnectionError = false;
+              }
+
               try {
                 if (scriptTarget) {
                   const res = await this.executeStepScript({
@@ -1547,7 +1561,7 @@ export class RunManager {
                     scriptId: scriptTarget.scriptId,
                     entryId: scriptTarget.entryId,
                     dryRun,
-                    session,
+                    session: activeSession,
                     control,
                     trace,
                   });
@@ -1559,81 +1573,86 @@ export class RunManager {
                   }
                   if (res.claimed) claimedCount += 1;
                   const stoppedByUser = control.stoppedByUser;
+                  const stepDurationMs = Math.max(0, Date.now() - stepStart);
                   if (liveStep) {
                     liveStep.completedCount = res.claimed ? 1 : 0;
-                    liveStep.durationMs = Math.max(0, Date.now() - stepStart);
+                    liveStep.durationMs = stepDurationMs;
                     liveStep.status = stoppedByUser ? "stopped" : res.ok ? "success" : "failed";
                     liveStep.error = stoppedByUser ? undefined : res.error;
                   }
                   if (!res.ok && !stoppedByUser) {
                     const errText = res.error ?? "Execution failed";
+                    lastStepHadConnectionError = isConnectionErrorMessage(errText);
                     errors.push(`${id}: ${errText}`);
+                    let stepCapturedSnapshot = false;
                     if (!capturedFailureSnapshot && !dryRun) {
-                      capturedFailureSnapshot = await lease.captureFailureSnapshot({
+                      stepCapturedSnapshot = await lease.captureFailureSnapshot({
                         runId,
-                        session,
+                        session: activeSession,
                         errorMessage: errText,
                       });
+                      capturedFailureSnapshot = stepCapturedSnapshot;
                     }
-                    this.opts.eventBus.emit("notification:emit", {
-                      title: `Patrol failed: ${targetLabels.get(id) ?? id}`,
-                      body: errText,
-                      severity: "error",
-                      targetKind: target.kind,
-                      targetId: target.id,
-                      runId,
-                      dedupKey: `run.failed:${id}:${target.id}`,
-                      metadata: {
-                        eventType: "run.failed",
+                    this.opts.eventBus.emit(
+                      "notification:emit",
+                      buildPatrolStepFailedNotification({
+                        locale: this.getNotificationLocale(),
+                        target: this.resolveNotificationTarget(target),
+                        runId,
+                        runLabel: label,
+                        stepIndex: idx + 1,
+                        totalSteps: targetIds.length,
+                        stepLabel: targetLabels.get(id) ?? id,
+                        activityId: id,
                         scriptId: scriptTarget.scriptId,
                         entryId: scriptTarget.entryId,
-                        ...(res.structuredOutput ? { output: res.structuredOutput } : {}),
-                        run: {
-                          id: runId,
-                          label,
-                          status: "failed",
-                          durationMs: Math.max(0, Date.now() - stepStart),
-                          scriptId: scriptTarget.scriptId,
-                          ...(scriptTarget.entryId ? { entryId: scriptTarget.entryId } : {}),
-                        },
-                      },
-                      ts: Date.now(),
-                    });
+                        durationMs: stepDurationMs,
+                        errorText: errText,
+                        hasFailureSnapshot: stepCapturedSnapshot,
+                        output: res.structuredOutput,
+                      }),
+                    );
                   }
                 }
               } catch (error) {
                 const msg = error instanceof Error ? error.message : String(error);
                 const stoppedByUser = control.stoppedByUser;
+                const stepDurationMs = Math.max(0, Date.now() - stepStart);
                 if (liveStep) {
                   liveStep.status = stoppedByUser ? "stopped" : "failed";
-                  liveStep.durationMs = Math.max(0, Date.now() - stepStart);
+                  liveStep.durationMs = stepDurationMs;
                   liveStep.error = stoppedByUser ? undefined : msg;
                 }
                 if (!stoppedByUser) {
+                  lastStepHadConnectionError = isConnectionErrorMessage(msg);
                   errors.push(`${id}: ${msg}`);
+                  let stepCapturedSnapshot = false;
                   if (!capturedFailureSnapshot && !dryRun) {
-                    capturedFailureSnapshot = await lease.captureFailureSnapshot({
+                    stepCapturedSnapshot = await lease.captureFailureSnapshot({
                       runId,
-                      session,
+                      session: activeSession,
                       errorMessage: msg,
                     });
+                    capturedFailureSnapshot = stepCapturedSnapshot;
                   }
-                  this.opts.eventBus.emit("notification:emit", {
-                    title: `Patrol failed: ${targetLabels.get(id) ?? id}`,
-                    body: msg,
-                    severity: "error",
-                    targetKind: target.kind,
-                    targetId: target.id,
-                    runId,
-                    dedupKey: `run.failed:${id}:${target.id}`,
-                    metadata: {
-                      eventType: "run.failed",
-                      ...(scriptTarget
-                        ? { scriptId: scriptTarget.scriptId, entryId: scriptTarget.entryId }
-                        : {}),
-                    },
-                    ts: Date.now(),
-                  });
+                  this.opts.eventBus.emit(
+                    "notification:emit",
+                    buildPatrolStepFailedNotification({
+                      locale: this.getNotificationLocale(),
+                      target: this.resolveNotificationTarget(target),
+                      runId,
+                      runLabel: label,
+                      stepIndex: idx + 1,
+                      totalSteps: targetIds.length,
+                      stepLabel: targetLabels.get(id) ?? id,
+                      activityId: id,
+                      scriptId: scriptTarget?.scriptId,
+                      entryId: scriptTarget?.entryId,
+                      durationMs: stepDurationMs,
+                      errorText: msg,
+                      hasFailureSnapshot: stepCapturedSnapshot,
+                    }),
+                  );
                 }
               }
             }
@@ -1651,7 +1670,7 @@ export class RunManager {
               (status === "failed" && !dryRun && !control.stoppedByUser
                 ? await lease.captureFailureSnapshot({
                     runId,
-                    session,
+                    session: activeSession,
                     errorMessage:
                       errors[0] ?? (leaseLost ? "Device lease lost; run aborted" : undefined),
                   })
@@ -1675,32 +1694,23 @@ export class RunManager {
               finalOutput,
             );
             if (status === "success" && !dryRun) {
-              const outputBrief = formatOutputBrief(finalOutput);
               const durationMs = Math.max(0, finishedAt - startedAt);
-              this.opts.eventBus.emit("notification:emit", {
-                title: `Patrol finished: ${label}`,
-                body: outputBrief || `Checked ${targetIds.length}, claimed ${claimedCount}`,
-                severity: "info",
-                targetKind: target.kind,
-                targetId: target.id,
-                runId,
-                dedupKey: `run.finished:${runId}`,
-                metadata: {
-                  eventType: "run.finished",
-                  ...(patrolAttribution.scriptId ? { scriptId: patrolAttribution.scriptId } : {}),
-                  ...(patrolAttribution.entryId ? { entryId: patrolAttribution.entryId } : {}),
-                  ...(finalOutput ? { output: finalOutput } : {}),
-                  run: {
-                    id: runId,
-                    label,
-                    status,
-                    durationMs,
-                    ...(patrolAttribution.scriptId ? { scriptId: patrolAttribution.scriptId } : {}),
-                    ...(patrolAttribution.entryId ? { entryId: patrolAttribution.entryId } : {}),
-                  },
-                },
-                ts: finishedAt,
-              });
+              this.opts.eventBus.emit(
+                "notification:emit",
+                buildPatrolFinishedNotification({
+                  locale: this.getNotificationLocale(),
+                  target: this.resolveNotificationTarget(target),
+                  runId,
+                  runLabel: label,
+                  checkedCount: targetIds.length,
+                  claimedCount,
+                  durationMs,
+                  scriptId: patrolAttribution.scriptId,
+                  entryId: patrolAttribution.entryId,
+                  output: finalOutput,
+                  ts: finishedAt,
+                }),
+              );
             }
             this.opts.eventBus.emit("run:updated", {
               runId,
@@ -1839,30 +1849,23 @@ export class RunManager {
                 : false;
 
             if (!res.ok && !stoppedByUser) {
-              this.opts.eventBus.emit("notification:emit", {
-                title: `Script failed: ${resolved.displayName}`,
-                body: res.error ?? "Unknown error",
-                severity: "error",
-                targetKind: target.kind,
-                targetId: target.id,
-                runId,
-                dedupKey: `run.failed:${activityId}:${target.id}`,
-                metadata: {
-                  eventType: "run.failed",
+              this.opts.eventBus.emit(
+                "notification:emit",
+                buildScriptFailedNotification({
+                  locale: this.getNotificationLocale(),
+                  target: this.resolveNotificationTarget(target),
+                  runId,
+                  runLabel: label,
+                  displayName: resolved.displayName,
+                  activityId,
                   scriptId: script.scriptId,
                   entryId: input.entryId,
-                  ...(res.structuredOutput ? { output: res.structuredOutput } : {}),
-                  run: {
-                    id: runId,
-                    label,
-                    status: "failed",
-                    durationMs: res.durationMs,
-                    scriptId: script.scriptId,
-                    ...(input.entryId ? { entryId: input.entryId } : {}),
-                  },
-                },
-                ts: Date.now(),
-              });
+                  durationMs: res.durationMs,
+                  errorText: res.error ?? "Unknown error",
+                  hasFailureSnapshot,
+                  output: res.structuredOutput,
+                }),
+              );
             }
 
             const finalOutput = res.structuredOutput
@@ -1891,7 +1894,6 @@ export class RunManager {
               finalOutput,
             );
             if (status === "success" && !dryRun) {
-              const outputBrief = formatOutputBrief(finalOutput);
               const summaryText =
                 res.output &&
                 typeof res.output === "object" &&
@@ -1899,32 +1901,22 @@ export class RunManager {
                 typeof (res.output as { summary?: unknown }).summary === "string"
                   ? (res.output as { summary: string }).summary.trim() || undefined
                   : undefined;
-              this.opts.eventBus.emit("notification:emit", {
-                title: `Script finished: ${resolved.displayName}`,
-                body:
-                  [summaryText, outputBrief].filter(Boolean).join(" · ") ||
-                  `Completed in ${res.durationMs}ms`,
-                severity: "info",
-                targetKind: target.kind,
-                targetId: target.id,
-                runId,
-                dedupKey: `run.finished:${runId}`,
-                metadata: {
-                  eventType: "run.finished",
+              this.opts.eventBus.emit(
+                "notification:emit",
+                buildScriptFinishedNotification({
+                  locale: this.getNotificationLocale(),
+                  target: this.resolveNotificationTarget(target),
+                  runId,
+                  runLabel: label,
+                  displayName: resolved.displayName,
                   scriptId: script.scriptId,
                   entryId: input.entryId,
-                  ...(finalOutput ? { output: finalOutput } : {}),
-                  run: {
-                    id: runId,
-                    label,
-                    status,
-                    durationMs: res.durationMs,
-                    scriptId: script.scriptId,
-                    ...(input.entryId ? { entryId: input.entryId } : {}),
-                  },
-                },
-                ts: finishedAt,
-              });
+                  durationMs: res.durationMs,
+                  summaryText,
+                  output: finalOutput,
+                  ts: finishedAt,
+                }),
+              );
             }
             this.opts.eventBus.emit("run:updated", {
               runId,

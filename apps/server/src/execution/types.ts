@@ -44,6 +44,7 @@ export interface SessionFactoryInput {
   activityId: string;
   dryRun: boolean;
   skipOcrEnsure?: boolean;
+  forceReconnect?: boolean;
   trace: TraceLoggerContract;
   control: RunControl;
 }

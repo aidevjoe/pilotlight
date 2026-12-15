@@ -229,9 +229,42 @@ export class DeviceTargetRuntime implements TargetRuntime {
           trace,
           control,
         }),
-      createStepSession: (baseSession, { runId, dryRun, trace, control }) => {
+      createStepSession: async (
+        baseSession,
+        { runId, activityId, dryRun, forceReconnect, trace, control },
+      ) => {
         if (!baseSession) {
           return undefined;
+        }
+        const staleCheck = this.opts.deviceSessions.isDeviceSessionStale(
+          deviceId,
+          baseSession.device,
+        );
+        if (forceReconnect || staleCheck.stale) {
+          if (staleCheck.reason === "addr-changed") {
+            trace.info(
+              `Device ${deviceId} transport address changed (${staleCheck.currentAddr ?? "unknown"} -> ${staleCheck.latestAddr ?? "unknown"}); refreshing session`,
+            );
+          } else if (staleCheck.reason === "adapter-replaced") {
+            trace.info(`Device ${deviceId} adapter was replaced; refreshing session`);
+          } else if (forceReconnect) {
+            trace.info(`Refreshing device session for ${deviceId} after connection error`);
+          }
+          try {
+            return await this.opts.deviceSessions.resolveDeviceSession({
+              deviceId,
+              runId,
+              activityId: activityId ?? "",
+              dryRun,
+              // 若地址已变化或网关已替换为新 adapter，直接复用最新登记地址/槽位即可，避免拆掉健康新连接
+              forceReconnect: Boolean(forceReconnect && !staleCheck.stale),
+              trace,
+              control,
+            });
+          } catch (error) {
+            const msg = error instanceof Error ? error.message : String(error);
+            trace.warn(`Failed to refresh device session for ${deviceId}: ${msg}`);
+          }
         }
         return new AutomationSession({
           deviceId,

@@ -75,6 +75,40 @@ export class DeviceSessionManager {
   }
 
   /**
+   * 检测当前会话持有的设备适配器是否已过期（如无线调试重启后端口变更，或网关已替换 adapter 实例）。
+   */
+  isDeviceSessionStale(
+    deviceId: string,
+    adapter: DeviceAdapter,
+  ): {
+    stale: boolean;
+    reason?: "addr-changed" | "adapter-replaced";
+    currentAddr?: string;
+    latestAddr?: string;
+  } {
+    const rec = this.opts.deviceRepo.getById(deviceId);
+    const currentAddr = adapter.transportAddr;
+    if (rec?.transportAddr && currentAddr && rec.transportAddr !== currentAddr) {
+      return {
+        stale: true,
+        reason: "addr-changed",
+        currentAddr,
+        latestAddr: rec.transportAddr,
+      };
+    }
+    const currentSlot = this.opts.gateway.getSlot(deviceId);
+    if (currentSlot?.adapter && currentSlot.adapter !== adapter) {
+      return {
+        stale: true,
+        reason: "adapter-replaced",
+        currentAddr,
+        latestAddr: currentSlot.transportAddr || rec?.transportAddr,
+      };
+    }
+    return { stale: false, currentAddr, latestAddr: rec?.transportAddr };
+  }
+
+  /**
    * 丢弃缓存的设备适配器与 ScreenReader。
    * 设备连接被外部替换（强制重连）或注销后调用；不传 deviceId 时清空全部。
    */
@@ -297,8 +331,12 @@ export class DeviceSessionManager {
 
     const rec = this.getDeviceOrThrow(input.deviceId);
     const cfg = this.opts.configRepo.getConfig();
-    let cached = this.deviceScreens.get(input.deviceId);
+    let cached = input.forceReconnect ? undefined : this.deviceScreens.get(input.deviceId);
     const currentSlot = this.opts.gateway.getSlot(input.deviceId);
+
+    if (input.forceReconnect) {
+      this.deviceScreens.delete(input.deviceId);
+    }
 
     // 缓存有效性必须同时满足「地址未变」与「仍是网关当前登记的 adapter 实例」
     if (
@@ -315,7 +353,7 @@ export class DeviceSessionManager {
       const ocrMode = resolveOcrMode(cfg.ocr, ocrPlatform);
       const needsDeviceOcr = ocrMode === "device" && rec.platform === "android";
 
-      if (!slot || slot.transportAddr !== rec.transportAddr) {
+      if (input.forceReconnect || !slot || slot.transportAddr !== rec.transportAddr) {
         let adapter: DeviceAdapter;
         try {
           const androidOpts =
