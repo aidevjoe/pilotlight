@@ -7291,17 +7291,20 @@ button {
 .pl-wall-tile-foot {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
   min-width: 0;
 }
 
 .pl-wall-tile-foot .pl-badge {
-  flex-shrink: 0;
+  display: flex;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .pl-wall-run-label {
-  max-width: 110px;
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
