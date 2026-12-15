@@ -39,7 +39,7 @@
 - **真机 + 无设备（Headless）双模运行**：既可驱动物理 Android/iOS 真机，也可声明 `"platforms": ["headless"]` 在 L2 沙箱中免手机独立运行 HTTP 协议、Webhook 与巡检脚本。
 - **单步运行、批量队列与并发排队**：支持单步执行或拖拽编排有序/随机批量队列，跨多目标并发下发、忙碌自动排队、一键中止以及基于 JSON Schema 的可视化参数表单。
 - **环境变量与多账号凭据中心**：集中托管多账号 Cookie、Token 与密钥，支持启停、拖拽排序、健康状态追踪（`active` / `expired` / `invalid`），并通过 `ctx.env` 在日志中自动脱敏。
-- **内置 CookieCloud 凭据自动同步（推送 + 订阅双模式）**：既可让 Pilotlight 直接兼任单向 [CookieCloud](https://github.com/easychen/CookieCloud) 接收端（免自建中转站、支持局域网与 HTTPS、禁用 `/get` 拉取），也可直接订阅已有 CookieCloud 服务器（定时拉取 + 失效按需秒拉，与 MoviePilot / 青龙等和平共存）；两种模式均只在内存解密且原始包绝不落盘，支持多域名规则、无明文键名捕获、失效变量自动恢复与可选联动复跑。
+- **内置 CookieCloud 凭据自动同步（推送 + 订阅双模式）**：既可让 Pilotlight 直接兼任单向 [CookieCloud](https://github.com/easychen/CookieCloud) 接收端（免自建中转站、支持局域网与 HTTPS、禁用 `/get` 拉取），也可直接订阅已有 CookieCloud 服务器（定时拉取 + 失效按需秒拉）；两种模式均只在内存解密且原始包绝不落盘，支持多域名规则、无明文键名捕获、失效变量自动恢复与可选联动复跑。
 
 ### 多模式定时计划、冷却巡检与跨模态恢复
 - **时间窗口、固定间隔与 Cron 调度**：支持真机与无设备任务的每日/按周/按月随机抖动窗口、固定间隔（`1..10080` 分钟，可选生效时段）以及 5/6 位 Cron 表达式（支持 `@hourly`/`@daily`/`@weekly`/`@monthly` 宏）。
@@ -54,7 +54,7 @@
 ### 屏幕理解、HTTP/加密 SDK 与运行监控
 - **控件树 + 离线 OCR + 模板找图**：脚本可直接按文本、控件属性或模板图定位元素，无需写死分辨率坐标，换机型也能稳定运行。
 - **内置 HTTP 会话与本地密码学工具**：沙箱原生提供 `ctx.http`（`getJson`、`postJson`、`postForm`、`postMultipart`、带内存 `CookieJar` 与重试的 `createSession`）及免权限 `ctx.crypto`（MD5/SHA/HMAC/AES/RSA/UUID）。
-- **全链路运行记录、结构化产出与模板通知**：实时查看执行日志、决策依据与画面证据，支持通过 `ctx.run.setOutput` / `ctx.run.saveArtifact` 沉淀结构化产出与截图/文件附件（含多账号对比汇总表），并支持 `{{output.xxx}}` 自定义通知模板、免打扰时段与通知冷却。
+- **全链路运行记录、结构化产出、定时汇总与失败截图直达**：实时查看执行日志、决策依据与画面证据，支持通过 `ctx.run.setOutput` / `ctx.run.saveArtifact` 沉淀结构化产出与截图/文件附件（含多账号对比汇总表），并支持 `{{output.xxx}}` 自定义通知模板、免打扰缓冲汇总、每日定时产出日报，以及失败现场截图直达（Telegram / 企微 / 飞书 / 钉钉 / Bark / Webhook）。
 - **双向 Webhook 触发、入参映射与同步回传**：提供高熵密钥外部 Webhook 端点，支持将 JSON/表单/Query/Header 字段按 `explicit` / `passthrough` / `rules` 模式映射为脚本参数，并可选同步等待脚本或多账号批次完成后以标准信封、纯产出 JSON 或自定义模板格式直接返回结果（详见 [部署与安全运维指南](docs/deployment.zh-CN.md#7-webhook-外部触发参数映射与同步回传)）。
 
 ## 快速开始
@@ -126,7 +126,7 @@ export default defineScript({
 ## 技术亮点与架构
 
 - **统一设备驱动与无设备运行时**：Android 基于自研 `u2.jar` JSON-RPC 2.0 与 Scrcpy 5.0；iOS 基于 [Swipt](https://github.com/swipt-automation/swipt) gRPC-Web 与原生 Vision OCR；无设备（Headless）脚本可免手机直接在 L2 沙箱中执行。
-- **L2 隔离沙箱与能力门禁**：脚本通过 `esbuild` 打包并在 Node.js `--permission` 独立子进程中受限运行，内置权限白名单（`device.*`、`ocr.read`、`kv.rw`、`env.read`、`env.status`、`http.outbound`、`notify.send`）、凭据自动脱敏、调用限流、SSRF 出站管控与 `SIGKILL` 强制中止。
+- **L2 隔离沙箱与能力门禁**：脚本通过 `esbuild` 打包并在 Node.js `--permission` 独立子进程中受限运行，内置权限白名单（`device.*`、`ocr.read`、`kv.rw`、`env.read`、`env.status`、`env.write`、`http.outbound`、`notify.send`）、凭据自动脱敏、调用限流、SSRF 出站管控与 `SIGKILL` 强制中止。
 - **可插拔 OCR 后端**：Android 内置纯离线 **ONNX Runtime + PP-OCRv6 tiny** 端侧助手（零 GMS / ML Kit 依赖），同时支持 macOS Apple Vision OCR 及 PaddleOCR / RapidOCR / Umi-OCR 等 HTTP OCR 服务。
 - **零外部数据库依赖**：基于 Node 24 内置 `node:sqlite`（WAL 模式）持久化，开箱支持单管理员 `HttpOnly` Session Cookie + API Bearer Token 双轨鉴权、CSRF / 防爆破保护以及支持 JSON / CSV 导出的只追加安全审计日志。
 

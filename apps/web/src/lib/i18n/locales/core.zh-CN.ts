@@ -470,8 +470,7 @@ export const coreZhCN = {
   "env.toast.nameRequired": "请输入合法的变量名（字母或下划线开头）",
   "env.cookieSync.btn": "同步",
   "env.cookieSync.title": "CookieCloud 同步中心",
-  "env.cookieSync.subtitle":
-    "支持内置单向接收（免额外服务器）与订阅已有 CookieCloud 服务器（兼容 MoviePilot / 青龙共存）",
+  "env.cookieSync.subtitle": "支持内置单向接收（免额外服务器）与订阅已有 CookieCloud 服务器",
   "env.cookieSync.securityNote":
     "两种模式均只在内存中解密并只写入命中规则的字段，原始 Cookie 包绝不落盘；内置接收模式已禁用 /get 拉取。建议在 CookieCloud 插件中设置「同步域名关键词」白名单。",
   "env.cookieSync.modeLabel": "工作模式",
@@ -480,7 +479,7 @@ export const coreZhCN = {
   "env.cookieSync.modePushDesc":
     "适合未部署 CookieCloud 服务器的用户：Pilotlight 直接接收浏览器插件推送，免额外部署、实时同步。",
   "env.cookieSync.modePullDesc":
-    "适合已有 CookieCloud 服务器的用户（如公共服或 NAS 自建）：不改动插件和 MoviePilot / 青龙等现有配置，定期或失效时按需拉取。",
+    "适合已有 CookieCloud 服务器的用户（如公共服或 NAS 自建）：不改动插件等现有配置，定期或失效时按需拉取。",
   "env.cookieSync.badgePush": "内置接收",
   "env.cookieSync.badgePull": "订阅拉取",
   "env.cookieSync.fieldRemoteUrl": "已有 CookieCloud 服务器地址",

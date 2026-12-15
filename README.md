@@ -54,7 +54,7 @@ Whether you are automating daily multi-device workflows, running mobile UI regre
 ### Screen Recognition, HTTP/Crypto SDK & Monitoring
 - **UI Tree + Offline OCR + Template Matching**: Locate elements by text, node attributes, or template images instead of fragile hardcoded coordinates across different screen sizes.
 - **Built-In HTTP Sessions & Local Crypto**: Use `ctx.http` (`getJson`, `postJson`, `postForm`, `postMultipart`, `createSession` with `CookieJar` & retries) and zero-permission `ctx.crypto` (MD5/SHA/HMAC/AES/RSA/UUID) natively inside the sandbox.
-- **Live Monitor, Structured Outputs & Templated Notifications**: Watch step-by-step decision logs and screen evidence in real time, attach structured JSON outputs (`ctx.run.setOutput`) and artifacts (`ctx.run.saveArtifact`) with multi-account summary tables in History, and push `{{output.xxx}}` templated run summaries or failure alerts with quiet hours and cooldown throttling.
+- **Live Monitor, Structured Outputs, Digest & Screenshot Alerts**: Watch step-by-step decision logs and screen evidence in real time, attach structured JSON outputs (`ctx.run.setOutput`) and artifacts (`ctx.run.saveArtifact`) with multi-account summary tables in History, and push `{{output.xxx}}` templated alerts, quiet-hours buffered digests, scheduled daily output digests, and automatic failure screenshots across Telegram, WeCom, Feishu, DingTalk, Bark, and Webhook.
 - **Bidirectional Webhooks, Payload Mapping & Sync Return**: Trigger scripts or schedules over high-entropy secret URLs with `explicit` / `passthrough` / `rules` payload-to-params mapping and optional synchronous waiting (`standard`, raw `output`, or custom `template` responses, including multi-account batch aggregation; see [Deployment & Security](docs/deployment.md#7-external-webhooks-payload-mapping--sync-return)).
 
 ## Quick Start
@@ -126,7 +126,7 @@ See [Script Development](docs/script-development.md) for Headless mode (`ctx.env
 ## Technical Highlights & Architecture
 
 - **Unified Device & Headless Runtime**: Controls Android via custom `u2.jar` JSON-RPC 2.0 + Scrcpy 5.0, iOS via [Swipt](https://github.com/swipt-automation/swipt) gRPC-Web + native Vision OCR, and Headless scripts directly inside the L2 sandbox without physical devices.
-- **L2 Sandbox & Capability Gateway**: Bundles scripts with `esbuild` and executes them in isolated Node.js `--permission` subprocesses with explicit capability grants (`device.*`, `ocr.read`, `kv.rw`, `env.read`, `env.status`, `http.outbound`, `notify.send`), automatic secret redaction, rate limiting, SSRF-hardened outbound HTTP, and `SIGKILL` termination.
+- **L2 Sandbox & Capability Gateway**: Bundles scripts with `esbuild` and executes them in isolated Node.js `--permission` subprocesses with explicit capability grants (`device.*`, `ocr.read`, `kv.rw`, `env.read`, `env.status`, `env.write`, `http.outbound`, `notify.send`), automatic secret redaction, rate limiting, SSRF-hardened outbound HTTP, and `SIGKILL` termination.
 - **Pluggable OCR Backends**: Ships with an offline Android on-device OCR service powered by **ONNX Runtime Android + PP-OCRv6 tiny** (zero GMS / ML Kit dependencies), plus macOS Apple Vision OCR and HTTP adapters for PaddleOCR, RapidOCR, Umi-OCR, and custom OCR APIs.
 - **Zero External Database**: Uses Node 24's built-in `node:sqlite` (WAL mode) with single-admin `HttpOnly` Session Cookie + API Bearer Token authentication, CSRF origin checks, brute-force rate limiting, and an append-only security audit log with JSON/CSV export.
 
