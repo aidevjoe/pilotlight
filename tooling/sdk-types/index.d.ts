@@ -315,6 +315,8 @@ export interface NotifyApi {
   send(message: string | NotifyMessage): Promise<void>;
 }
 
+export type HttpImpersonateProfile = "chrome" | "firefox" | "okhttp" | "ios18";
+
 export interface HttpRequestOptions {
   method?: string;
   headers?: Record<string, string>;
@@ -325,6 +327,7 @@ export interface HttpRequestOptions {
   retryDelayMs?: number;
   followRedirects?: boolean;
   proxy?: string | false;
+  impersonate?: HttpImpersonateProfile | false;
 }
 
 export interface HttpMultipartPart {
@@ -352,6 +355,7 @@ export interface HttpSessionOptions {
   retries?: number;
   retryDelayMs?: number;
   proxy?: string | false;
+  impersonate?: HttpImpersonateProfile | false;
 }
 
 export interface HttpSessionApi {

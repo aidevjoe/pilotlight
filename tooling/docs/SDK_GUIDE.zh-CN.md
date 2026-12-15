@@ -132,6 +132,7 @@ const res = await ctx.http.fetch("https://api.example.com/raw", {
 安全护栏：
 - `getJson` / `postJson` 在非 2xx 或非法 JSON 时抛出异常；`fetch` 返回 `{ status, ok, headers, text }`。
 - 仅允许 `http` 与 `https`；默认拦截回环、私网、链路本地及云元数据地址（并在每一跳重定向时重新校验）。
+- **TLS / HTTP2 指纹模拟（`impersonate`）**：可在 `createSession()` 或单次请求选项中传入 `impersonate: "chrome" | "firefox" | "okhttp" | "ios18"` 模拟真实浏览器/客户端的 TLS（JA3/JA4）与 HTTP/2 指纹（默认关闭；在会话内单次传 `impersonate: false` 可退回原生 Node 栈）。启用时建议勿手动覆写冲突的 `User-Agent` / `Sec-CH-UA*` 请求头。每一跳重定向前仍由宿主网关强制做 SSRF 校验，但底层 Rust 传输层自行解析 DNS，不提供严格 TCP 级 DNS pinning。
 - 默认超时 30 秒；单次请求超时上限默认 60 秒，可在 **设置 → 运行数据 → 脚本能力网关限制** 中调整至最高 300 秒（超出范围时自动钳制并输出 `warn` 日志）；响应体超过 2 MiB 会抛出 `RESPONSE_TOO_LARGE`。
 
 - **环境变量、最小权限白名单、受控写回与自动多账号（`ctx.env`）**：申请 `"env.read"`、`"env.status"` 或 `"env.write"` 时必须在 `manifest.json` 中声明 `"accountEnv"` 或 `"allowedEnv"` 白名单，访问白名单外的变量会被网关拒绝（读出与写入值均自动在日志脱敏）。声明 `"accountEnv": "MY_COOKIE"` 后，脚本只需按单账号编写 `await ctx.env.get("MY_COOKIE")`、`await ctx.env.markCurrent("expired", "...")` 与 `ctx.run.account`，平台会在手动运行、定时调度、Webhook、MCP 全入口自动按账号隔离 `ctx.store` 并并发执行。具备 `"env.write"` 权限的脚本还可调用 `await ctx.env.set(name, freshValue, options?)` 或 `await ctx.env.setCurrent(freshValue)` 受控写回新凭据并自动重置为 `"active"`。

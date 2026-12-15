@@ -28,11 +28,11 @@ RUN npm config set registry "${NPM_REGISTRY}" \
          rm -rf node_modules/sharp node_modules/@img \
                 packages/*/node_modules/sharp packages/*/node_modules/@img; \
          mkdir -p /app/assets; \
-         node --input-type=module -e 'await Promise.all([import("esbuild"), import("./packages/script-runner/dist/index.js"), import("./apps/server/dist/index.js")])'; \
+         node --input-type=module -e 'await Promise.all([import("esbuild"), import("impit"), import("./packages/script-runner/dist/index.js"), import("./apps/server/dist/index.js")])'; \
        else \
          rm -rf node_modules/@img/sharp-linuxmusl-* node_modules/@img/sharp-libvips-linuxmusl-*; \
          cp -a /tmp/assets-src /app/assets; \
-         node --input-type=module -e 'await Promise.all([import("sharp"), import("esbuild"), import("./packages/script-runner/dist/index.js"), import("./apps/server/dist/index.js")])'; \
+         node --input-type=module -e 'await Promise.all([import("sharp"), import("esbuild"), import("impit"), import("./packages/script-runner/dist/index.js"), import("./apps/server/dist/index.js")])'; \
        fi \
     && rm -rf /tmp/assets-src
 

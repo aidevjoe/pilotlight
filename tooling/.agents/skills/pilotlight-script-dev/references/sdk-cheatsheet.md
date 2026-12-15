@@ -30,7 +30,7 @@ export default defineScript<{ dryRun?: boolean }>({
 | `ctx.env` | 最小权限环境变量与自动多账号凭据（`get` / `list` / `markCurrent` / `markStatus` / `set` / `setCurrent`，需 `accountEnv` 或 `allowedEnv` 白名单，日志自动脱敏） | `env.read` / `env.status` / `env.write` |
 | `ctx.notify` | 通过控制面渠道与规则发送告警通知（`send`） | `notify.send` |
 | `ctx.ai` | BYOK 多模型 AI 推理与视觉兜底（`capabilities` / `ask` / `vision` / `locate`） | `ai.invoke`（`capabilities` 免权限） |
-| `ctx.http` | 受控外网代理 `fetch` / `getJson` / `postJson` / `postForm` / `postMultipart` / `createSession`（CookieJar + 重试 + 二进制） | `http.outbound` |
+| `ctx.http` | 受控外网代理 `fetch` / `getJson` / `postJson` / `postForm` / `postMultipart` / `createSession`（CookieJar + 重试 + 二进制 + 可选 `impersonate` TLS/HTTP2 指纹模拟） | `http.outbound` |
 | `ctx.crypto` | 零权限本地加解密：`md5` / `sha1` / `sha256` / `sha512` / `hmac` / `aesEncrypt` / `aesDecrypt` / `rsaEncrypt` / `randomUUID` / `randomBytes` | 无 |
 | `ctx.params` | 运行时传入的参数对象（由 `manifest.json` 的 `params` 渲染表单或命令行指定） | 无 |
 
@@ -85,11 +85,14 @@ export default defineScript<{ dryRun?: boolean }>({
 
 ### 受控外网 `ctx.http` 与内置加解密 `ctx.crypto`
 ```ts
-// 1. CookieJar 会话 + Form/Multipart + 指数退避重试 + 二进制下载
-const session = ctx.http.createSession({ baseUrl: "https://api.example.com" });
+// 1. CookieJar 会话 + Form/Multipart + 指数退避重试 + 二进制下载 + 可选 TLS/HTTP2 指纹模拟
+const session = ctx.http.createSession({
+  baseUrl: "https://api.example.com",
+  impersonate: "chrome", // 可选："chrome" | "firefox" | "okhttp" | "ios18" | false
+});
 await session.postForm("/login", { user: "alice" }, { retries: 2 });
 const data = await session.postJson<{ ok: boolean }>("/hook", { runId: ctx.run.runId });
-const img = await session.fetch("/captcha.png", { responseType: "bytes" });
+const img = await session.fetch("/captcha.png", { responseType: "bytes", impersonate: false });
 
 // 2. 零权限本地加解密（无 RPC 配额消耗）
 const sign = ctx.crypto.hmac("sha256", "secret", `${Date.now()}:${ctx.crypto.randomUUID()}`);
@@ -97,7 +100,7 @@ const enc = ctx.crypto.aesEncrypt("hi", ctx.crypto.sha256("k").slice(0, 32), {
   algorithm: "aes-256-gcm",
 });
 ```
-单次超时上限 `30_000ms`，响应体上限 2 MiB（超限抛 `RESPONSE_TOO_LARGE`），仅支持 `http/https`，私网/回环地址会被拒绝。
+单次超时默认 `30_000ms`（上限默认 `60_000ms`，可配至 `300_000ms`），响应体上限 2 MiB（超限抛 `RESPONSE_TOO_LARGE`），仅支持 `http/https`，私网/回环地址会被拒绝；启用 `impersonate` 时避免手动覆写冲突的 `User-Agent`/`Sec-CH-UA` 请求头。
 
 ### BYOK AI 推理与视觉兜底 `ctx.ai`
 - `const caps = await ctx.ai.capabilities()` → `{ text, vision, remainingCalls, maxCallsPerRun, tiers }`（免权限，用于优雅降级与配额感知）

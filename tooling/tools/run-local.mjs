@@ -263,9 +263,24 @@ try {
     return true;
   };
 
+  const VALID_IMPERSONATE_PROFILES = new Set(["chrome", "firefox", "okhttp", "ios18"]);
+  const parseMockImpersonate = (raw) => {
+    if (raw === undefined || raw === null || raw === false) return undefined;
+    if (typeof raw === "string" && VALID_IMPERSONATE_PROFILES.has(raw)) return raw;
+    const err = new Error(
+      `Unsupported impersonate profile '${String(raw)}' (supported: chrome, firefox, okhttp, ios18)`,
+    );
+    err.name = "InvalidImpersonateProfileError";
+    err.code = "INVALID_IMPERSONATE_PROFILE";
+    throw err;
+  };
+
   const mockHttpFetch = async (url, opts = {}) => {
     const method = (opts.method ?? "GET").toUpperCase();
-    console.log(`[MOCK http.fetch] ${method} ${url}`);
+    const impersonate = parseMockImpersonate(opts.impersonate);
+    console.log(
+      `[MOCK http.fetch] ${method} ${url}${impersonate ? ` [impersonate=${impersonate}]` : ""}`,
+    );
     return {
       ok: true,
       status: 200,
@@ -283,7 +298,8 @@ try {
       if (!baseUrl || /^https?:\/\//i.test(url)) return url;
       return `${baseUrl}/${String(url).replace(/^\/+/, "")}`;
     };
-    const fetchFn = (url, opts = {}) => mockHttpFetch(resolveUrl(url), opts);
+    const fetchFn = (url, opts = {}) =>
+      mockHttpFetch(resolveUrl(url), { impersonate: sessionOpts.impersonate, ...opts });
     return {
       fetch: fetchFn,
       async getJson(url, opts = {}) {
