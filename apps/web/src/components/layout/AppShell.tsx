@@ -26,7 +26,8 @@ import {
   Sun,
   X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useAuth } from "../../lib/auth-context.js";
 import { type StaticMessageKey, useI18n } from "../../lib/i18n/index.js";
 import { type NavTab, useAppStore } from "../../lib/store.js";
@@ -274,6 +275,13 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const moreSheetRef = useRef<HTMLElement | null>(null);
   const closeMore = () => setMoreOpen(false);
+  const openCommandPalette = useCallback(() => {
+    flushSync(() => {
+      setMoreOpen(false);
+      setCmdOpen(true);
+    });
+    document.querySelector<HTMLInputElement>(".pl-cmd-input")?.focus({ preventScroll: true });
+  }, []);
   useDialogLayer(moreOpen, moreSheetRef, closeMore);
   useSheetSwipeDismiss(moreSheetRef, closeMore, moreOpen, 1023);
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
@@ -526,7 +534,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <button
               type="button"
               className="pl-topbar-search pl-desktop-only"
-              onClick={() => setCmdOpen(true)}
+              onClick={openCommandPalette}
               title={t("nav.quickSearchTitle")}
             >
               <Search size={13} />
@@ -540,10 +548,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               className="pl-topbar-icon-btn pl-mobile-only"
               aria-label={t("nav.quickSearch")}
               title={t("nav.quickSearchTitle")}
-              onClick={() => {
-                setMoreOpen(false);
-                setCmdOpen(true);
-              }}
+              onClick={openCommandPalette}
             >
               <Search size={15} />
             </Button>

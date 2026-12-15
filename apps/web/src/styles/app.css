@@ -19,7 +19,7 @@
 html,
 body,
 #root {
-  height: 100%;
+  min-height: 100%;
   margin: 0;
   padding: 0;
   background: var(--bg-canvas);
@@ -29,6 +29,17 @@ body,
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   overflow-x: clip;
+}
+
+html.pl-dialog-open {
+  overscroll-behavior: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  html.pl-dialog-open,
+  html.pl-dialog-open body {
+    overflow: hidden;
+  }
 }
 
 button,
@@ -1368,6 +1379,8 @@ button {
   align-items: center;
   justify-content: center;
   padding: var(--space-4);
+  overscroll-behavior: contain;
+  touch-action: none;
 }
 
 .pl-modal {
@@ -1869,6 +1882,8 @@ button {
   background: var(--bg-overlay);
   display: flex;
   justify-content: flex-end;
+  overscroll-behavior: contain;
+  touch-action: none;
 }
 
 .pl-drawer-backdrop--elevated {
@@ -9057,6 +9072,8 @@ button {
   padding: 0;
   background: rgba(0, 0, 0, 0.38);
   backdrop-filter: blur(2px);
+  overscroll-behavior: contain;
+  touch-action: none;
 }
 
 .pl-bottom-more-sheet {
@@ -11038,9 +11055,17 @@ button {
   }
   .pl-cmd-backdrop {
     align-items: flex-start;
-    padding: 16px 12px 12px;
+    padding: calc(env(safe-area-inset-top) + 12px) 12px calc(env(safe-area-inset-bottom) + 12px);
   }
-  .pl-cmd-item-hint {
+  .pl-cmd-dialog {
+    max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px);
+  }
+  .pl-cmd-input {
+    font-size: 16px;
+  }
+  .pl-cmd-item-hint,
+  .pl-cmd-hints,
+  .pl-cmd-search .pl-kbd {
     display: none;
   }
 }
@@ -12611,6 +12636,8 @@ button {
     border: 0;
     border-top: 1px solid var(--border-strong);
     border-radius: 16px 16px 0 0;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
     animation: pl-sheet-up 200ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 

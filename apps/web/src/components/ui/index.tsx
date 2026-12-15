@@ -15,6 +15,7 @@ import {
   type InputHTMLAttributes,
   type ReactNode,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -281,11 +282,10 @@ const FOCUSABLE_SELECTOR = [
 
 const dialogLayerStack: symbol[] = [];
 let bodyLockCount = 0;
-let savedBodyOverflow = "";
 
 /**
  * 统一管理弹窗/抽屉的层级栈：
- * - 引用计数锁定 body 滚动，嵌套弹窗关闭时不会提前解锁
+ * - 通过根元素 class 引用计数锁定背景滚动（避免 iOS PWA 下 body overflow:hidden 裁切底部安全区）
  * - 仅栈顶弹层响应 Escape，避免嵌套 ConfirmDialog 一次把外层一起关掉
  * - Tab / Shift+Tab 焦点循环限制在当前 dialog 内
  * - 关闭后恢复打开前的触发焦点
@@ -304,8 +304,7 @@ export function useDialogLayer(
     dialogLayerStack.push(token);
 
     if (bodyLockCount === 0) {
-      savedBodyOverflow = document.body.style.overflow;
-      document.body.style.overflow = "hidden";
+      document.documentElement.classList.add("pl-dialog-open");
     }
     bodyLockCount += 1;
 
@@ -369,7 +368,7 @@ export function useDialogLayer(
       }
       bodyLockCount = Math.max(0, bodyLockCount - 1);
       if (bodyLockCount === 0) {
-        document.body.style.overflow = savedBodyOverflow;
+        document.documentElement.classList.remove("pl-dialog-open");
       }
       if (previousFocus?.isConnected) {
         previousFocus.focus({ preventScroll: true });
@@ -897,10 +896,10 @@ export function CommandPalette({
     return sections;
   }, [filtered]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (open) {
       setActiveIndex(0);
-      window.setTimeout(() => inputRef.current?.focus(), 0);
+      inputRef.current?.focus({ preventScroll: true });
     } else {
       setQuery("");
     }
