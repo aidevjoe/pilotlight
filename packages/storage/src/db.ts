@@ -1,9 +1,38 @@
-import { mkdirSync } from "node:fs";
+import { chmodSync, closeSync, constants, mkdirSync, openSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync, type SQLInputValue, type StatementResultingChanges } from "node:sqlite";
 import { initSchema } from "./schema.js";
 
 export type TransactionMode = "DEFERRED" | "IMMEDIATE" | "EXCLUSIVE";
+
+function precreateDatabaseFile(resolvedPath: string): void {
+  if (process.platform === "win32") {
+    return;
+  }
+  try {
+    const fd = openSync(
+      resolvedPath,
+      constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY,
+      0o600,
+    );
+    closeSync(fd);
+  } catch {
+    // Ignore EEXIST (already created) or unsupported filesystems
+  }
+}
+
+function hardenDatabaseFilePermissions(resolvedPath: string): void {
+  if (process.platform === "win32") {
+    return;
+  }
+  for (const target of [resolvedPath, `${resolvedPath}-wal`, `${resolvedPath}-shm`]) {
+    try {
+      chmodSync(target, 0o600);
+    } catch {
+      // Ignore ENOENT (file not created yet) or unsupported filesystems (e.g. SMB/CIFS mounts)
+    }
+  }
+}
 
 export class SqliteDatabase {
   readonly path: string;
@@ -12,19 +41,24 @@ export class SqliteDatabase {
 
   constructor(dbPath: string) {
     this.path = dbPath;
-    if (dbPath !== ":memory:") {
-      mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
+    const resolvedPath = dbPath === ":memory:" ? null : path.resolve(dbPath);
+    if (resolvedPath) {
+      mkdirSync(path.dirname(resolvedPath), { recursive: true, mode: 0o700 });
+      precreateDatabaseFile(resolvedPath);
     }
     this.raw = new DatabaseSync(dbPath);
 
     this.raw.exec("PRAGMA foreign_keys = ON;");
     this.raw.exec("PRAGMA busy_timeout = 5000;");
-    if (dbPath !== ":memory:") {
+    if (resolvedPath) {
       this.raw.exec("PRAGMA auto_vacuum = INCREMENTAL;");
       this.raw.exec("PRAGMA journal_mode = WAL;");
     }
 
     initSchema(this.raw);
+    if (resolvedPath) {
+      hardenDatabaseFilePermissions(resolvedPath);
+    }
   }
 
   /** 执行返回多行的参数化只读查询，收口 node:sqlite 行类型断言。 */
@@ -56,6 +90,7 @@ export class SqliteDatabase {
     } catch {
       // 忽略只读或锁忙等非致命回收异常，留待下次清理周期重试
     }
+    hardenDatabaseFilePermissions(path.resolve(this.path));
   }
 
   withTransaction<T>(fn: () => T, mode: TransactionMode = "DEFERRED"): T {

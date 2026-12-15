@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ValidationError } from "@pilot/contracts";
@@ -88,6 +88,33 @@ describe("@pilot/storage", () => {
 
     // 重复打开同一数据库文件应幂等无异常
     const reopened = new SqliteDatabase(dbPath);
+    reopened.close();
+  });
+
+  it("sets owner-only permissions (0700 dir, 0600 db/wal/shm) on file databases", () => {
+    if (process.platform === "win32") {
+      return;
+    }
+    const baseDir = mkdtempSync(path.join(os.tmpdir(), "pilot-storage-perm-"));
+    tempDirs.push(baseDir);
+    const nestedDir = path.join(baseDir, "db-dir");
+    const dbPath = path.join(nestedDir, "pilotlight.sqlite");
+
+    const db = new SqliteDatabase(dbPath);
+    expect(statSync(nestedDir).mode & 0o777).toBe(0o700);
+    expect(statSync(dbPath).mode & 0o777).toBe(0o600);
+    for (const sidecar of [`${dbPath}-wal`, `${dbPath}-shm`]) {
+      if (existsSync(sidecar)) {
+        expect(statSync(sidecar).mode & 0o777).toBe(0o600);
+      }
+    }
+    db.close();
+
+    chmodSync(dbPath, 0o644);
+    expect(statSync(dbPath).mode & 0o777).toBe(0o644);
+
+    const reopened = new SqliteDatabase(dbPath);
+    expect(statSync(dbPath).mode & 0o777).toBe(0o600);
     reopened.close();
   });
 
