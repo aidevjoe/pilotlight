@@ -1042,6 +1042,81 @@ const enc = ctx.crypto.aesEncrypt(
 );
 ctx.log.info("签名完成", { sign, iv: enc.iv });`,
   },
+  {
+    id: "runtime.ai",
+    category: "runtime",
+    title: "ctx.ai.{capabilities, ask, vision, locate} — BYOK 多模型 AI 推理与视觉兜底",
+    signature:
+      "ctx.ai.capabilities() => Promise<ScriptAiCapabilities>\nctx.ai.ask<T = unknown>(prompt: string, options?: ScriptAiAskOptions) => Promise<ScriptAiResult<T>>\nctx.ai.vision<T = unknown>(prompt: string, options?: ScriptAiVisionOptions) => Promise<ScriptAiResult<T>>\nctx.ai.locate(target: string, options?: ScriptAiLocateOptions) => Promise<ScriptAiLocateResult>",
+    permission:
+      "ai.invoke（capabilities() 免权限；vision/locate 省略 image 自动截图时还需 device.read）",
+    summary:
+      "通过平台在「设置 → AI 模型」托管的 OpenAI 兼容模型池（BYOK）提供脚本级 AI 兜底能力。支持文本问答/JSON 提取（ask）、识图分析（vision）与视觉定位屏幕坐标（locate）。平台自动处理多 Provider 路由、按 tier 选模、失败自动转移、单次运行调用配额保护与 ctx.env 凭据脱敏；建议在调用视觉能力前先用 ctx.ai.capabilities() 检测 caps.vision 以便无视觉模型时平滑降级。",
+    params: [
+      {
+        name: "prompt / target",
+        type: "string",
+        required: "必填",
+        desc: "ask/vision 为业务提示词；locate 为待定位目标的自然语言描述（如「弹窗右上角白色关闭按钮」）。",
+      },
+      {
+        name: "options.json / jsonSchema",
+        type: "boolean / Record<string, unknown>",
+        required: "可选 (ask/vision)",
+        defaultVal: "false",
+        desc: "开启 json 或传入 jsonSchema 时自动要求模型输出 JSON 并解析至 result.json（兼容不支持 response_format 的模型）。",
+      },
+      {
+        name: "options.tier / reasoning / system",
+        type: "'fast' | 'balanced' | 'strong' / 'off' | 'low' | 'medium' | 'high' / string",
+        required: "可选",
+        desc: "按语义档位优先选模、指定思考强度（reasoning，不支持时自动降级兼容），或补充领域背景系统提示词。",
+      },
+      {
+        name: "options.image / mimeType",
+        type: "Uint8Array / string",
+        required: "可选 (vision/locate)",
+        desc: "自定义图片字节与 MIME 类型；在设备模式下省略时自动调用截屏（需 device.read 权限）。",
+      },
+      {
+        name: "options.hint / minConfidence",
+        type: "string / number",
+        required: "可选 (locate)",
+        defaultVal: "minConfidence = 0.5",
+        desc: "补充视觉位置线索与最低置信度阈值（0~1），低于阈值或未找到时返回 found: false。",
+      },
+    ],
+    returns: [
+      {
+        field: "capabilities()",
+        type: "{ text, vision, remainingCalls, maxCallsPerRun, tiers }",
+        desc: "当前运行可用文本/视觉 AI 能力、剩余调用次数、单次上限与可用档位列表；未配置或无权限时安全返回全 false / 0 / []。",
+      },
+      {
+        field: "ask() / vision()",
+        type: "{ text, json?, reasoning?, model, providerName, durationMs, failoverFrom?, usage? }",
+        desc: "模型返回文本（自动剥离思考标签并提取至 reasoning）、解析后的 json 对象、命中 Provider 名称、故障转移记录与用量信息。",
+      },
+      {
+        field: "locate()",
+        type: "{ found, x?, y?, normalizedX?, normalizedY?, confidence, reason?, reasoning?, model, providerName, durationMs, failoverFrom? }",
+        desc: "found 为 true 且存在 x/y 时可直接传给 ctx.device.click(pos.x, pos.y)。",
+      },
+    ],
+    example: `const caps = await ctx.ai.capabilities();
+if (caps.vision) {
+  const closePos = await ctx.ai.locate("弹窗右上角的白色关闭图标", {
+    minConfidence: 0.65,
+    tier: "fast",
+  });
+  if (closePos.found && closePos.x !== undefined && closePos.y !== undefined) {
+    await ctx.device.click(closePos.x, closePos.y);
+  }
+} else {
+  // 无视觉模型时平滑降级到传统返回键或人工协助
+  await ctx.device.back();
+}`,
+  },
 ];
 
 const MULTI_ENTRY_MANIFEST = `{

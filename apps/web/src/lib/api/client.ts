@@ -1,4 +1,12 @@
 import type {
+  AiCapabilitiesSummary,
+  AiModelOption,
+  AiProviderPublicView,
+  AiProviderTestResult,
+  AiReasoningMode,
+  AiRoutingConfig,
+  AiTier,
+  AiUsageSummary,
   AppConfigView,
   AuditActorType,
   AuditCategory,
@@ -353,6 +361,7 @@ export interface ConfigBackupImportResponse {
       envVars: { created: number; updated: number; skipped: number };
       webhooks: { created: number; updated: number; skipped: number };
       cookieSyncSources?: { created: number; updated: number; skipped: number };
+      aiProviders?: { created: number; updated: number; skipped: number };
       scripts: { created: number; updated: number; skipped: number };
     };
     warnings: string[];
@@ -1074,6 +1083,10 @@ export const api = {
   // Notifications
   listChannels: () =>
     request<{ items: NotificationChannelConfig[] }>("/api/notifications/channels"),
+  revealChannelSecrets: (channelId: string) =>
+    request<{ channelId: string; secrets: Record<string, string> }>(
+      `/api/notifications/channels/${encodeURIComponent(channelId)}/reveal`,
+    ),
   saveChannel: (ch: Omit<NotificationChannelConfig, "updatedAt">) =>
     request<{ item: NotificationChannelConfig }>("/api/notifications/channels", {
       method: "POST",
@@ -1141,6 +1154,10 @@ export const api = {
 
   // Settings & Auth
   getConfig: () => request<AppConfigView>("/api/config"),
+  revealConfigSecrets: () =>
+    request<{ ocr: { apiKey?: string; appCode?: string; secretKey?: string } }>(
+      "/api/config/secrets/reveal",
+    ),
   saveConfig: (patch: Record<string, unknown>) =>
     request<AppConfigView>("/api/config", { method: "PUT", body: JSON.stringify(patch) }),
   pruneHistory: (opts?: { keepDays?: number; maxRuns?: number }) =>
@@ -1597,4 +1614,133 @@ export const api = {
       match?.[1] ?? `pilotlight-audit-${new Date().toISOString().slice(0, 10)}.${format}`;
     return { blob: await res.blob(), filename };
   },
+
+  // AI Providers & Routing (BYOK)
+  listAiProviders: () =>
+    request<{
+      items: AiProviderPublicView[];
+      routing: AiRoutingConfig;
+      capabilities: AiCapabilitiesSummary;
+      usage?: AiUsageSummary;
+    }>("/api/ai/providers"),
+  getAiUsage: () =>
+    request<{
+      usage: AiUsageSummary;
+    }>("/api/ai/usage"),
+  fetchAiModels: (input: { providerId?: string; baseUrl?: string; apiKey?: string }) =>
+    request<{
+      models: AiModelOption[];
+    }>("/api/ai/models", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  createAiProvider: (input: {
+    providerId?: string;
+    name: string;
+    baseUrl: string;
+    apiKey?: string;
+    enabled?: boolean;
+    timeoutMs?: number;
+    models: Array<{
+      id?: string;
+      model: string;
+      label?: string;
+      supportsVision?: boolean;
+      tier?: AiTier;
+      reasoningMode?: AiReasoningMode;
+      priority?: number;
+      maxTokens?: number;
+      enabled?: boolean;
+      lastTestOk?: boolean;
+      lastTestError?: string;
+    }>;
+  }) =>
+    request<{
+      item: AiProviderPublicView;
+      routing: AiRoutingConfig;
+      capabilities: AiCapabilitiesSummary;
+    }>("/api/ai/providers", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  updateAiProvider: (
+    providerId: string,
+    patch: Partial<{
+      name: string;
+      baseUrl: string;
+      apiKey: string;
+      clearApiKey: boolean;
+      enabled: boolean;
+      timeoutMs: number;
+      models: Array<{
+        id?: string;
+        model: string;
+        label?: string;
+        supportsVision?: boolean;
+        tier?: AiTier;
+        reasoningMode?: AiReasoningMode;
+        priority?: number;
+        maxTokens?: number | null;
+        enabled?: boolean;
+        lastTestOk?: boolean;
+        lastTestError?: string;
+      }>;
+    }>,
+  ) =>
+    request<{
+      item: AiProviderPublicView;
+      routing: AiRoutingConfig;
+      capabilities: AiCapabilitiesSummary;
+    }>(`/api/ai/providers/${encodeURIComponent(providerId)}`, {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    }),
+  deleteAiProvider: (providerId: string) =>
+    request<{
+      deleted: boolean;
+      providerId: string;
+      routing: AiRoutingConfig;
+      capabilities: AiCapabilitiesSummary;
+    }>(`/api/ai/providers/${encodeURIComponent(providerId)}`, {
+      method: "DELETE",
+    }),
+  testAiProvider: (providerId: string, opts?: { modelId?: string; skipVision?: boolean }) =>
+    request<{
+      result: AiProviderTestResult;
+      item?: AiProviderPublicView;
+    }>(`/api/ai/providers/${encodeURIComponent(providerId)}/test`, {
+      method: "POST",
+      body: JSON.stringify(opts ?? {}),
+    }),
+  revealAiProviderKey: (providerId: string) =>
+    request<{ providerId: string; apiKey: string }>(
+      `/api/ai/providers/${encodeURIComponent(providerId)}/reveal`,
+    ),
+  testAiProviderDraft: (input: {
+    providerId?: string;
+    name?: string;
+    baseUrl: string;
+    apiKey?: string;
+    clearApiKey?: boolean;
+    model: string;
+    supportsVision?: boolean;
+    reasoningMode?: AiReasoningMode;
+    timeoutMs?: number;
+    skipVision?: boolean;
+    probeVision?: boolean;
+  }) =>
+    request<{
+      result: AiProviderTestResult;
+    }>("/api/ai/providers/test", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  saveAiRouting: (patch: Partial<AiRoutingConfig>) =>
+    request<{
+      routing: AiRoutingConfig;
+      capabilities: AiCapabilitiesSummary;
+    }>("/api/ai/routing", {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    }),
 };

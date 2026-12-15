@@ -221,6 +221,9 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.perm.envWrite.label": "Write Env Vars & Credentials",
   "scripts.perm.envWrite.desc":
     "Write refreshed cookies or tokens back to allowlisted env vars via ctx.env.set / setCurrent",
+  "scripts.perm.aiInvoke.label": "Invoke Platform AI",
+  "scripts.perm.aiInvoke.desc":
+    "Call configured OpenAI-compatible models via ctx.ai.ask / vision / locate (per-run quota enforced, env secrets auto-redacted)",
   "scripts.perm.riskNormal": "Normal",
   "scripts.perm.riskAction": "Action",
   "scripts.perm.riskHigh": "High Risk",

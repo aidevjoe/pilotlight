@@ -10,7 +10,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useState } from "react";
-import { Badge, Button, Card, ConfirmDialog } from "../../components/ui/index.js";
+import { Badge, Button, Card, ConfirmDialog, SecretInput } from "../../components/ui/index.js";
 import { type AuthTokenItem, api } from "../../lib/api/client.js";
 import type { AssetCheckReport } from "../../lib/api/types.js";
 import { useAuth } from "../../lib/auth-context.js";
@@ -170,28 +170,26 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
                   placeholder="admin"
                 />
               </label>
-              <label className="pl-field">
+              <div className="pl-field">
                 <span className="pl-label">{t("auth.setupPasswordLabel")}</span>
-                <input
-                  type="password"
+                <SecretInput
                   className="pl-input"
                   autoComplete="new-password"
                   value={setupPassword}
-                  onChange={(e) => setSetupPassword(e.target.value)}
+                  onChange={setSetupPassword}
                   placeholder={t("auth.passwordPlaceholder")}
                 />
-              </label>
-              <label className="pl-field">
+              </div>
+              <div className="pl-field">
                 <span className="pl-label">{t("auth.confirmPasswordLabel")}</span>
-                <input
-                  type="password"
+                <SecretInput
                   className="pl-input"
                   autoComplete="new-password"
                   value={setupConfirm}
-                  onChange={(e) => setSetupConfirm(e.target.value)}
+                  onChange={setSetupConfirm}
                   placeholder={t("auth.confirmPasswordPlaceholder")}
                 />
-              </label>
+              </div>
             </div>
             <div>
               <Button type="submit" size="sm" variant="primary" disabled={setupBusy}>
@@ -209,39 +207,36 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
             style={{ display: "flex", flexDirection: "column", gap: 12 }}
           >
             <div className="pl-grid pl-grid-3">
-              <label className="pl-field">
+              <div className="pl-field">
                 <span className="pl-label">{t("settings.security.currentPassword")}</span>
-                <input
-                  type="password"
+                <SecretInput
                   className="pl-input"
                   autoComplete="current-password"
                   value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  onChange={setCurrentPassword}
                   placeholder={t("settings.security.currentPasswordPlaceholder")}
                 />
-              </label>
-              <label className="pl-field">
+              </div>
+              <div className="pl-field">
                 <span className="pl-label">{t("settings.security.newPassword")}</span>
-                <input
-                  type="password"
+                <SecretInput
                   className="pl-input"
                   autoComplete="new-password"
                   value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
+                  onChange={setNewPassword}
                   placeholder={t("settings.security.newPasswordPlaceholder")}
                 />
-              </label>
-              <label className="pl-field">
+              </div>
+              <div className="pl-field">
                 <span className="pl-label">{t("settings.security.confirmNewPassword")}</span>
-                <input
-                  type="password"
+                <SecretInput
                   className="pl-input"
                   autoComplete="new-password"
                   value={confirmNewPassword}
-                  onChange={(e) => setConfirmNewPassword(e.target.value)}
+                  onChange={setConfirmNewPassword}
                   placeholder={t("settings.security.confirmNewPasswordPlaceholder")}
                 />
-              </label>
+              </div>
             </div>
             <div className="pl-between" style={{ flexWrap: "wrap" }}>
               <Button type="submit" size="sm" variant="primary" disabled={passwordBusy}>

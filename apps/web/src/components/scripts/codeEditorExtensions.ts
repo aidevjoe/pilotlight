@@ -114,6 +114,18 @@ const CTX_ROOT_MEMBERS: readonly SdkMemberSpec[] = [
     boost: 64,
   },
   {
+    label: "ai",
+    type: "property",
+    detailZh: "ScriptAiApi · BYOK AI 推理与视觉兜底",
+    detailEn: "ScriptAiApi · BYOK AI text, vision & locate",
+    infoZh:
+      "调用平台托管的 OpenAI 兼容多模型池（文本问答、识图判断与屏幕元素视觉定位）；capabilities 免权限，其余需 ai.invoke。",
+    infoEn:
+      "Invoke configured OpenAI-compatible AI providers (text, vision, and visual element locate); capabilities is free, others require ai.invoke.",
+    permission: "ai.invoke",
+    boost: 62,
+  },
+  {
     label: "crypto",
     type: "property",
     detailZh: "ScriptCryptoApi · 零权限加解密",
@@ -1043,6 +1055,56 @@ const CTX_SIGNAL_MEMBERS: readonly SdkMemberSpec[] = [
   },
 ];
 
+const CTX_AI_MEMBERS: readonly SdkMemberSpec[] = [
+  {
+    label: "capabilities",
+    type: "method",
+    snippet: "capabilities()",
+    detailZh: "() => Promise<ScriptAiCapabilities> · 免权限探测",
+    detailEn: "() => Promise<ScriptAiCapabilities> · probe without permission",
+    infoZh:
+      "免权限探测当前平台可用 AI 能力与配额（{ text, vision, remainingCalls, maxCallsPerRun, tiers }），供脚本做优雅降级。",
+    infoEn:
+      "Check available AI capabilities & quota ({ text, vision, remainingCalls, maxCallsPerRun, tiers }) for graceful fallback without requiring ai.invoke.",
+  },
+  {
+    label: "ask",
+    type: "method",
+    snippet: 'ask("${1:请根据以下文本提取关键信息}", { json: ${2:true}, tier: "${3:fast}" })',
+    detailZh: "ai.invoke · 文本问答 / 结构化提取",
+    detailEn: "ai.invoke · text / structured JSON query",
+    infoZh:
+      "调用文本模型进行问答或 JSON 提取（支持 json / jsonSchema / tier / reasoning / system，自动路由转移、剥离思考标签与入参脱敏）。",
+    infoEn:
+      "Query a text model with optional json/jsonSchema/tier/reasoning/system, automatic routing/failover, reasoning extraction, and secret redaction.",
+    permission: "ai.invoke",
+  },
+  {
+    label: "vision",
+    type: "method",
+    snippet: 'vision("${1:判断当前页面是否出现广告弹窗并给出关闭方式}", { json: ${2:true} })',
+    detailZh: "ai.invoke · 视觉理解（可自动截图）",
+    detailEn: "ai.invoke · vision analysis (auto-screenshot)",
+    infoZh:
+      "将当前屏幕截图或自定义 image 字节发给视觉模型理解；未传 image 时自动截屏（需 device.read），支持 reasoning。无视觉模型时抛 AI_VISION_NOT_CONFIGURED / AI_VISION_UNSUPPORTED。",
+    infoEn:
+      "Analyze a screenshot or custom image bytes with a vision model; auto-captures screen when image is omitted (requires device.read), supports reasoning.",
+    permission: "ai.invoke",
+  },
+  {
+    label: "locate",
+    type: "method",
+    snippet: 'locate("${1:弹窗右上角透明关闭按钮}", { minConfidence: ${2:0.6} })',
+    detailZh: "ai.invoke · 视觉定位屏幕元素坐标",
+    detailEn: "ai.invoke · visually locate UI element",
+    infoZh:
+      "在传统控件树/OCR 失效时用视觉模型定位目标元素，自动换算为设备像素坐标 { found, x?, y?, normalizedX?, normalizedY?, confidence, reason?, reasoning?, failoverFrom? }。",
+    infoEn:
+      "Locate a UI element visually when tree/OCR fails; returns { found, x?, y?, normalizedX?, normalizedY?, confidence, reason?, reasoning?, failoverFrom? }.",
+    permission: "ai.invoke",
+  },
+];
+
 const MEMBER_MAP: Record<string, readonly SdkMemberSpec[]> = {
   ctx: CTX_ROOT_MEMBERS,
   "ctx.screen": CTX_SCREEN_MEMBERS,
@@ -1054,6 +1116,7 @@ const MEMBER_MAP: Record<string, readonly SdkMemberSpec[]> = {
   "ctx.env": CTX_ENV_MEMBERS,
   "ctx.log": CTX_LOG_MEMBERS,
   "ctx.notify": CTX_NOTIFY_MEMBERS,
+  "ctx.ai": CTX_AI_MEMBERS,
   "ctx.crypto": CTX_CRYPTO_MEMBERS,
   "ctx.run": CTX_RUN_MEMBERS,
   "ctx.signal": CTX_SIGNAL_MEMBERS,
@@ -1285,7 +1348,7 @@ export function createPilotCompletionSource(getContext: () => PilotEditorContext
 
     // 3. ctx. / ctx.screen. / ctx.device.app. 等链式成员补全
     const memberMatch = context.matchBefore(
-      /\bctx(?:\.(?:screen|device(?:\.(?:app|clipboard))?|http|store|env|log|notify|crypto|run|signal))?\.[A-Za-z_$]*$/,
+      /\bctx(?:\.(?:screen|device(?:\.(?:app|clipboard))?|http|store|env|log|notify|ai|crypto|run|signal))?\.[A-Za-z_$]*$/,
     );
     if (memberMatch) {
       const lastDot = memberMatch.text.lastIndexOf(".");
@@ -1458,6 +1521,10 @@ const PERMISSION_RULES: readonly PermissionRule[] = [
   {
     pattern: /\bctx\.notify\.send\s*\(/g,
     permission: "notify.send",
+  },
+  {
+    pattern: /\bctx\.ai\.(?:ask|vision|locate)\s*\(/g,
+    permission: "ai.invoke",
   },
   {
     pattern: /\bctx\.env\.(?:get|list)\s*\(/g,

@@ -46,6 +46,9 @@ export const coreZhCN = {
   "common.noData": "暂无数据",
   "common.none": "暂无",
   "common.optional": "可选",
+  "common.revealSecret": "显示明文",
+  "common.hideSecret": "隐藏明文",
+  "common.revealFailed": "读取明文失败",
 
   // 主导航与快捷跳转
   "nav.mainAria": "主导航",
@@ -99,6 +102,7 @@ export const coreZhCN = {
   "quickJump.settingsCasting": "设置 · 设备投屏",
   "quickJump.settingsRecognition": "设置 · 视觉识别",
   "quickJump.settingsNotifications": "设置 · 消息通知",
+  "quickJump.settingsAi": "设置 · AI 模型",
   "quickJump.settingsRuntime": "设置 · 运行数据",
   "quickJump.settingsSecurity": "设置 · 安全组件",
   "quickJump.settingsAudit": "设置 · 审计日志",

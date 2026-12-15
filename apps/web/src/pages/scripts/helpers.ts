@@ -108,6 +108,13 @@ export function buildPermissionOptions(t: TranslateFn): readonly ScriptPermissio
       riskLabel: t("scripts.perm.riskHigh"),
       riskTone: "warn",
     },
+    {
+      id: "ai.invoke",
+      label: t("scripts.perm.aiInvoke.label"),
+      desc: t("scripts.perm.aiInvoke.desc"),
+      riskLabel: t("scripts.perm.riskAction"),
+      riskTone: "info",
+    },
   ] as const;
 }
 

@@ -748,6 +748,7 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
                       ["envVars", t("settings.runtime.backupSectionEnvVars")],
                       ["webhooks", t("settings.runtime.backupSectionWebhooks")],
                       ["cookieSyncSources", t("settings.runtime.backupSectionCookieSync")],
+                      ["aiProviders", t("settings.runtime.backupSectionAiProviders")],
                       ["scripts", t("settings.runtime.backupSectionScripts")],
                     ] as const
                   ).map(([key, label]) => {

@@ -215,6 +215,9 @@ export const scriptsZhCN = {
   "scripts.perm.envWrite.label": "受控写回环境变量与凭据",
   "scripts.perm.envWrite.desc":
     "通过 ctx.env.set / setCurrent 向白名单内的环境变量回写刷新后的 Cookie 或 Token",
+  "scripts.perm.aiInvoke.label": "调用平台托管 AI",
+  "scripts.perm.aiInvoke.desc":
+    "通过 ctx.ai.ask / vision / locate 调用已配置的 OpenAI 兼容模型（受单次调用配额限制，敏感环境变量自动脱敏）",
   "scripts.perm.riskNormal": "常规",
   "scripts.perm.riskAction": "操作",
   "scripts.perm.riskHigh": "敏感高风险",

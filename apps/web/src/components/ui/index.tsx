@@ -23,6 +23,7 @@ import {
 import { useI18n } from "../../lib/i18n/index.js";
 import type { ToastItem } from "../../lib/store.js";
 
+export { SecretInput, type SecretInputProps } from "./SecretInput.js";
 export { type SortableChipItem, SortableChips, type SortableChipsProps } from "./SortableChips.js";
 export { TimeInput, type TimeInputProps } from "./TimeInput.js";
 

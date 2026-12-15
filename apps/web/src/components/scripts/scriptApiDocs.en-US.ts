@@ -1077,6 +1077,82 @@ const enc = ctx.crypto.aesEncrypt(
 );
 ctx.log.info("Signed payload", { sign, iv: enc.iv });`,
   },
+  {
+    id: "runtime.ai",
+    category: "runtime",
+    title: "ctx.ai.{capabilities, ask, vision, locate} — BYOK Multi-Provider AI & Visual Fallback",
+    signature:
+      "ctx.ai.capabilities() => Promise<ScriptAiCapabilities>\nctx.ai.ask<T = unknown>(prompt: string, options?: ScriptAiAskOptions) => Promise<ScriptAiResult<T>>\nctx.ai.vision<T = unknown>(prompt: string, options?: ScriptAiVisionOptions) => Promise<ScriptAiResult<T>>\nctx.ai.locate(target: string, options?: ScriptAiLocateOptions) => Promise<ScriptAiLocateResult>",
+    permission:
+      "ai.invoke (capabilities() needs no permission; vision/locate auto-screenshot also needs device.read)",
+    summary:
+      "Invokes the host's configured BYOK OpenAI-compatible model pool (Settings → AI Models) for text reasoning/JSON extraction (ask), visual analysis (vision), and visual element localization (locate). Handles multi-provider routing, semantic tier selection, automatic failover, per-run call quotas, and ctx.env secret redaction. Call ctx.ai.capabilities() first to check caps.vision and degrade gracefully when only text models are configured.",
+    params: [
+      {
+        name: "prompt / target",
+        type: "string",
+        required: "Required",
+        requiredFlag: true,
+        desc: "Business prompt for ask/vision, or a natural-language target description for locate (e.g. 'white close icon at top-right of the modal').",
+      },
+      {
+        name: "options.json / jsonSchema",
+        type: "boolean / Record<string, unknown>",
+        required: "Optional (ask/vision)",
+        defaultVal: "false",
+        desc: "Enable json or pass a jsonSchema to request and parse structured JSON into result.json (gracefully falls back if provider rejects response_format).",
+      },
+      {
+        name: "options.tier / reasoning / system",
+        type: "'fast' | 'balanced' | 'strong' / 'off' | 'low' | 'medium' | 'high' / string",
+        required: "Optional",
+        desc: "Prefer a semantic speed/quality tier, specify reasoning effort (auto-strips & retries if provider rejects), or supply domain-specific system instructions.",
+      },
+      {
+        name: "options.image / mimeType",
+        type: "Uint8Array / string",
+        required: "Optional (vision/locate)",
+        desc: "Custom image bytes and MIME type; when omitted in device mode, automatically captures a screenshot (requires device.read).",
+      },
+      {
+        name: "options.hint / minConfidence",
+        type: "string / number",
+        required: "Optional (locate)",
+        defaultVal: "minConfidence = 0.5",
+        desc: "Optional visual hint and minimum confidence threshold (0–1); returns found: false when not found or below threshold.",
+      },
+    ],
+    returns: [
+      {
+        field: "capabilities()",
+        type: "{ text, vision, remainingCalls, maxCallsPerRun, tiers }",
+        desc: "Available text/vision AI capabilities, remaining per-run quota, max quota, and active tiers; safely returns false / 0 / [] when unconfigured or unpermitted.",
+      },
+      {
+        field: "ask() / vision()",
+        type: "{ text, json?, reasoning?, model, providerName, durationMs, failoverFrom?, usage? }",
+        desc: "Model response text (thinking tags stripped into reasoning), parsed json object, matched provider name, failover trace, duration, and token usage.",
+      },
+      {
+        field: "locate()",
+        type: "{ found, x?, y?, normalizedX?, normalizedY?, confidence, reason?, reasoning?, model, providerName, durationMs, failoverFrom? }",
+        desc: "When found is true with x/y coordinates, pass directly to ctx.device.click(pos.x, pos.y).",
+      },
+    ],
+    example: `const caps = await ctx.ai.capabilities();
+if (caps.vision) {
+  const closePos = await ctx.ai.locate("white close icon at top-right of the popup", {
+    minConfidence: 0.65,
+    tier: "fast",
+  });
+  if (closePos.found && closePos.x !== undefined && closePos.y !== undefined) {
+    await ctx.device.click(closePos.x, closePos.y);
+  }
+} else {
+  // Gracefully fall back when no vision model is configured
+  await ctx.device.back();
+}`,
+  },
 ];
 
 export const MULTI_ENTRY_MANIFEST_EN = `{

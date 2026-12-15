@@ -111,6 +111,7 @@ function SettingsWorkspace() {
     "general",
     "casting",
     "recognition",
+    "ai",
     "notifications",
     "runtime",
     "security",

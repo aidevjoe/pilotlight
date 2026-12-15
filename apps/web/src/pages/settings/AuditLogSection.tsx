@@ -48,7 +48,14 @@ const TIME_RANGE_MS: Record<Exclude<TimeRangeKey, "all">, number> = {
   "30d": 30 * 24 * 60 * 60 * 1000,
 };
 
-const SENSITIVE_READ_ACTIONS = new Set(["env.reveal", "backup.export", "audit.export"]);
+const SENSITIVE_READ_ACTIONS = new Set([
+  "env.reveal",
+  "ai.provider_reveal",
+  "notification.channel_reveal",
+  "config.secrets_reveal",
+  "backup.export",
+  "audit.export",
+]);
 
 const CATEGORY_LABEL_KEY: Record<AuditCategory, StaticMessageKey> = {
   auth: "settings.audit.cat.auth",
@@ -58,6 +65,7 @@ const CATEGORY_LABEL_KEY: Record<AuditCategory, StaticMessageKey> = {
   webhook: "settings.audit.cat.webhook",
   device: "settings.audit.cat.device",
   notification: "settings.audit.cat.notification",
+  ai: "settings.audit.cat.ai",
   system: "settings.audit.cat.system",
 };
 
@@ -142,10 +150,17 @@ const ACTION_LABEL_KEY: Record<string, StaticMessageKey> = {
   "device.diagnose": "settings.audit.act.device.diagnose",
   "device.shell": "settings.audit.act.device.shell",
   "notification.channel_save": "settings.audit.act.notification.channel_save",
+  "notification.channel_reveal": "settings.audit.act.notification.channel_reveal",
   "notification.channel_delete": "settings.audit.act.notification.channel_delete",
   "notification.rule_save": "settings.audit.act.notification.rule_save",
   "notification.rule_delete": "settings.audit.act.notification.rule_delete",
+  "ai.provider_save": "settings.audit.act.ai.provider_save",
+  "ai.provider_reveal": "settings.audit.act.ai.provider_reveal",
+  "ai.provider_delete": "settings.audit.act.ai.provider_delete",
+  "ai.provider_test": "settings.audit.act.ai.provider_test",
+  "ai.routing_save": "settings.audit.act.ai.routing_save",
   "config.update": "settings.audit.act.config.update",
+  "config.secrets_reveal": "settings.audit.act.config.secrets_reveal",
   "history.prune": "settings.audit.act.history.prune",
   "backup.export": "settings.audit.act.backup.export",
   "backup.import": "settings.audit.act.backup.import",

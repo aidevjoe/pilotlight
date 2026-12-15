@@ -13,6 +13,7 @@ import {
   ScrollText,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
 } from "lucide-react";
 import { type StaticMessageKey, translate } from "../../lib/i18n/index.js";
 
@@ -20,6 +21,7 @@ export type SettingsSection =
   | "general"
   | "casting"
   | "recognition"
+  | "ai"
   | "notifications"
   | "runtime"
   | "security"
@@ -101,6 +103,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
     items: [
       { id: "casting", labelKey: "settings.section.casting.label", icon: Monitor },
       { id: "recognition", labelKey: "settings.section.recognition.label", icon: ScanText },
+      { id: "ai", labelKey: "settings.section.ai.label", icon: Sparkles },
       { id: "notifications", labelKey: "settings.section.notifications.label", icon: Bell },
     ],
   },
@@ -130,6 +133,10 @@ export const SECTION_META: Record<
   recognition: {
     titleKey: "settings.section.recognition.title",
     subtitleKey: "settings.section.recognition.subtitle",
+  },
+  ai: {
+    titleKey: "settings.section.ai.title",
+    subtitleKey: "settings.section.ai.subtitle",
   },
   notifications: {
     titleKey: "settings.section.notifications.title",

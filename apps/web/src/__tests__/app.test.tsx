@@ -147,9 +147,6 @@ describe("@pilot/web console app", () => {
                 timeoutMs: 8000,
                 coordSpace: "auto",
                 maxResponseBytes: 16777216,
-                hasApiKey: false,
-                hasAppCode: false,
-                hasSecretKey: false,
               },
             },
             scrcpy: {
@@ -1025,9 +1022,6 @@ describe("@pilot/web console app", () => {
                 timeoutMs: 8000,
                 coordSpace: "auto",
                 maxResponseBytes: 16777216,
-                hasApiKey: false,
-                hasAppCode: false,
-                hasSecretKey: false,
               },
             },
             scrcpy: {
@@ -1399,9 +1393,6 @@ describe("@pilot/web console app", () => {
                 timeoutMs: 8000,
                 coordSpace: "auto",
                 maxResponseBytes: 16777216,
-                hasApiKey: false,
-                hasAppCode: false,
-                hasSecretKey: false,
               },
             },
             scrcpy: {
@@ -1935,9 +1926,6 @@ describe("@pilot/web console app", () => {
                 timeoutMs: 8000,
                 coordSpace: "auto",
                 maxResponseBytes: 16777216,
-                hasApiKey: false,
-                hasAppCode: false,
-                hasSecretKey: false,
               },
             },
             scrcpy: {
@@ -2112,9 +2100,6 @@ describe("@pilot/web console app", () => {
                 timeoutMs: 8000,
                 coordSpace: "auto",
                 maxResponseBytes: 16777216,
-                hasApiKey: false,
-                hasAppCode: false,
-                hasSecretKey: false,
               },
             },
             scrcpy: {

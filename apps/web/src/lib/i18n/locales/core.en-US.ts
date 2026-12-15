@@ -48,6 +48,9 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
   "common.noData": "No data",
   "common.none": "None",
   "common.optional": "Optional",
+  "common.revealSecret": "Reveal secret",
+  "common.hideSecret": "Hide secret",
+  "common.revealFailed": "Failed to reveal secret",
 
   // Navigation & quick jump
   "nav.mainAria": "Main navigation",
@@ -102,6 +105,7 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
   "quickJump.settingsCasting": "Settings · Screen Casting",
   "quickJump.settingsRecognition": "Settings · Vision & OCR",
   "quickJump.settingsNotifications": "Settings · Notifications",
+  "quickJump.settingsAi": "Settings · AI Models",
   "quickJump.settingsRuntime": "Settings · Runtime & Data",
   "quickJump.settingsSecurity": "Settings · Security",
   "quickJump.settingsAudit": "Settings · Audit Log",

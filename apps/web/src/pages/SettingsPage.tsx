@@ -7,6 +7,7 @@ import type { AssetCheckReport } from "../lib/api/types.js";
 import { useI18n } from "../lib/i18n/index.js";
 import { type NavTab, useAppStore } from "../lib/store.js";
 import { AboutSection } from "./settings/AboutSection.js";
+import { AiSection } from "./settings/AiSection.js";
 import { AuditLogSection } from "./settings/AuditLogSection.js";
 import { CastingSection } from "./settings/CastingSection.js";
 import { GeneralSection } from "./settings/GeneralSection.js";
@@ -288,6 +289,7 @@ export function SettingsPage({
             {loading &&
             section !== "about" &&
             section !== "general" &&
+            section !== "ai" &&
             section !== "security" &&
             section !== "audit" ? (
               [0, 1].map((cardIdx) => (
@@ -334,6 +336,8 @@ export function SettingsPage({
                 onChangeOcrSecrets={setOcrSecrets}
                 parseOcrHeaders={parseOcrHeaders}
               />
+            ) : section === "ai" ? (
+              <AiSection />
             ) : section === "runtime" && config ? (
               <RuntimeSection config={config} onChangeConfig={setConfig} />
             ) : section === "security" ? (

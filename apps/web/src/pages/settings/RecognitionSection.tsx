@@ -1,7 +1,7 @@
 import type { AppConfigView } from "@pilot/contracts";
 import { AlertTriangle, Check, CheckCircle2, Copy, RefreshCw, XCircle } from "lucide-react";
 import { useState } from "react";
-import { Badge, Button, Card } from "../../components/ui/index.js";
+import { Badge, Button, Card, SecretInput } from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
 import type { OcrTestResult } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
@@ -272,44 +272,36 @@ export function RecognitionSection({
           </label>
 
           <div className="pl-grid pl-grid-2">
-            <label className="pl-field">
+            <div className="pl-field">
               <span className="pl-label">
                 API Key{" "}
-                {config.ocr.api.hasApiKey ? (
+                {config.ocr.api.apiKeyMasked ? (
                   <Badge tone="success">{t("settings.ocr.configured")}</Badge>
                 ) : null}
               </span>
-              <input
-                type="password"
-                className="pl-input mono"
-                placeholder={
-                  config.ocr.api.hasApiKey
-                    ? t("settings.ocr.replaceSecretPlaceholder")
-                    : t("common.optional")
-                }
+              <SecretInput
                 value={ocrSecrets.apiKey}
-                onChange={(e) => onChangeOcrSecrets({ ...ocrSecrets, apiKey: e.target.value })}
+                savedMasked={config.ocr.api.apiKeyMasked}
+                placeholder={t("common.optional")}
+                onRevealSaved={async () => (await api.revealConfigSecrets()).ocr.apiKey ?? ""}
+                onChange={(next) => onChangeOcrSecrets({ ...ocrSecrets, apiKey: next })}
               />
-            </label>
-            <label className="pl-field">
+            </div>
+            <div className="pl-field">
               <span className="pl-label">
                 AppCode{" "}
-                {config.ocr.api.hasAppCode ? (
+                {config.ocr.api.appCodeMasked ? (
                   <Badge tone="success">{t("settings.ocr.configured")}</Badge>
                 ) : null}
               </span>
-              <input
-                type="password"
-                className="pl-input mono"
-                placeholder={
-                  config.ocr.api.hasAppCode
-                    ? t("settings.ocr.replaceSecretPlaceholder")
-                    : t("common.optional")
-                }
+              <SecretInput
                 value={ocrSecrets.appCode}
-                onChange={(e) => onChangeOcrSecrets({ ...ocrSecrets, appCode: e.target.value })}
+                savedMasked={config.ocr.api.appCodeMasked}
+                placeholder={t("common.optional")}
+                onRevealSaved={async () => (await api.revealConfigSecrets()).ocr.appCode ?? ""}
+                onChange={(next) => onChangeOcrSecrets({ ...ocrSecrets, appCode: next })}
               />
-            </label>
+            </div>
           </div>
           <p className="pl-help-text">{t("settings.ocr.secretHint")}</p>
 

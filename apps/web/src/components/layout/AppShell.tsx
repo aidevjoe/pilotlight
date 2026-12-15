@@ -22,6 +22,7 @@ import {
   Shield,
   SlidersHorizontal,
   Smartphone,
+  Sparkles,
   Store,
   Sun,
   X,
@@ -201,6 +202,15 @@ const QUICK_JUMP_ITEMS: QuickJumpItem[] = [
     hint: "ocr / template / vision",
     tab: "settings",
     subTab: "recognition",
+  },
+  {
+    id: "settings.ai",
+    labelKey: "quickJump.settingsAi",
+    groupKey: "quickJump.groupSettings",
+    icon: <Sparkles size={15} />,
+    hint: "ai / llm / byok / openai / vision",
+    tab: "settings",
+    subTab: "ai",
   },
   {
     id: "settings.notifications",

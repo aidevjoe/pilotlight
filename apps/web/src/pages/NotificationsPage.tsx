@@ -17,6 +17,7 @@ import {
   FilterChip,
   Modal,
   PageHeader,
+  SecretInput,
   TimeInput,
   ToggleSwitch,
 } from "../components/ui/index.js";
@@ -82,7 +83,7 @@ function summarizeChannelTarget(ch: NotificationChannelConfig, t: TranslateFn): 
       const endpoint = strVal(cfg, "endpoint");
       if (endpoint) return endpoint;
       const serverUrl = strVal(cfg, "serverUrl");
-      const hasKey = Boolean(cfg.hasDeviceKey) || Boolean(strVal(cfg, "deviceKey"));
+      const hasKey = Boolean(strVal(cfg, "deviceKeyMasked")) || Boolean(strVal(cfg, "deviceKey"));
       if (serverUrl && hasKey) {
         return t("notify.target.barkKeyConfigured", { url: serverUrl.replace(/\/+$/, "") });
       }
@@ -134,12 +135,12 @@ export function NotificationsPage() {
   // 推送渠道弹窗状态
   const [chModal, setChModal] = useState(false);
   const [editingChannel, setEditingChannel] = useState(false);
-  const [editingSecretFlags, setEditingSecretFlags] = useState({
-    hasSecret: false,
-    hasBotToken: false,
-    hasDeviceKey: false,
-    hasAppSecret: false,
-  });
+  const [editingSecretMasks, setEditingSecretMasks] = useState<{
+    secretMasked?: string;
+    botTokenMasked?: string;
+    deviceKeyMasked?: string;
+    appSecretMasked?: string;
+  }>({});
   const [confirmDeleteChannel, setConfirmDeleteChannel] =
     useState<NotificationChannelConfig | null>(null);
   const [confirmDeleteRule, setConfirmDeleteRule] = useState<NotificationRuleItem | null>(null);
@@ -245,12 +246,7 @@ export function NotificationsPage() {
 
   const openCreateChannel = () => {
     setEditingChannel(false);
-    setEditingSecretFlags({
-      hasSecret: false,
-      hasBotToken: false,
-      hasDeviceKey: false,
-      hasAppSecret: false,
-    });
+    setEditingSecretMasks({});
     setChId(`ch-${Date.now().toString(36)}`);
     setChType("bark");
     setChName(t("notify.defaultBarkName"));
@@ -262,11 +258,11 @@ export function NotificationsPage() {
   const openEditChannel = (ch: NotificationChannelConfig) => {
     const cfg = ch.config ?? {};
     setEditingChannel(true);
-    setEditingSecretFlags({
-      hasSecret: Boolean(cfg.hasSecret),
-      hasBotToken: Boolean(cfg.hasBotToken),
-      hasDeviceKey: Boolean(cfg.hasDeviceKey),
-      hasAppSecret: Boolean(cfg.hasAppSecret),
+    setEditingSecretMasks({
+      secretMasked: strVal(cfg, "secretMasked") || undefined,
+      botTokenMasked: strVal(cfg, "botTokenMasked") || undefined,
+      deviceKeyMasked: strVal(cfg, "deviceKeyMasked") || undefined,
+      appSecretMasked: strVal(cfg, "appSecretMasked") || undefined,
     });
     setChId(ch.channelId);
     setChType(ch.type);
@@ -325,7 +321,7 @@ export function NotificationsPage() {
       if (sound) extra.sound = sound;
       if (icon) extra.icon = icon;
 
-      if (rawKey || (editingChannel && editingSecretFlags.hasDeviceKey)) {
+      if (rawKey || (editingChannel && Boolean(editingSecretMasks.deviceKeyMasked))) {
         return {
           serverUrl: rawUrl || "https://api.day.app",
           ...(rawKey ? { deviceKey: rawKey } : {}),
@@ -369,7 +365,8 @@ export function NotificationsPage() {
     if (chType === "telegram") {
       const botToken = tgBotToken.trim();
       const chatId = tgChatId.trim();
-      const hasToken = Boolean(botToken) || (editingChannel && editingSecretFlags.hasBotToken);
+      const hasToken =
+        Boolean(botToken) || (editingChannel && Boolean(editingSecretMasks.botTokenMasked));
       if (!hasToken || !chatId) throw new Error(t("notify.errTelegramFields"));
       const out: Record<string, unknown> = { chatId, ...(botToken ? { botToken } : {}) };
       if (tgApiBase.trim()) out.apiBase = tgApiBase.trim();
@@ -1453,25 +1450,23 @@ export function NotificationsPage() {
                 onChange={(e) => setBarkUrlInput(e.target.value)}
               />
             </label>
-            <label className="pl-field">
+            <div className="pl-field">
               <span className="pl-label">
                 {t("notify.fieldBarkKey")}{" "}
-                {editingSecretFlags.hasDeviceKey && (
+                {editingSecretMasks.deviceKeyMasked && (
                   <Badge tone="success">{t("settings.ocr.configured")}</Badge>
                 )}
               </span>
-              <input
-                type="password"
-                className="pl-input mono"
-                placeholder={
-                  editingSecretFlags.hasDeviceKey
-                    ? t("notify.secretReplacePlaceholder")
-                    : t("notify.fieldBarkKeyPlaceholder")
-                }
+              <SecretInput
+                savedMasked={editingSecretMasks.deviceKeyMasked}
+                placeholder={t("notify.fieldBarkKeyPlaceholder")}
                 value={barkDeviceKey}
-                onChange={(e) => setBarkDeviceKey(e.target.value)}
+                onRevealSaved={async () =>
+                  (await api.revealChannelSecrets(chId)).secrets.deviceKey ?? ""
+                }
+                onChange={setBarkDeviceKey}
               />
-            </label>
+            </div>
             <div className="pl-grid pl-grid-2">
               <label className="pl-field">
                 <span className="pl-label">{t("notify.fieldBarkGroup")}</span>
@@ -1540,23 +1535,23 @@ export function NotificationsPage() {
               />
             </label>
             {chType !== "wecom" && (
-              <label className="pl-field">
+              <div className="pl-field">
                 <span className="pl-label">
                   {t("notify.fieldBotSecret")}{" "}
-                  {editingSecretFlags.hasSecret && (
+                  {editingSecretMasks.secretMasked && (
                     <Badge tone="success">{t("settings.ocr.configured")}</Badge>
                   )}
                 </span>
-                <input
-                  type="password"
-                  className="pl-input mono"
-                  placeholder={
-                    editingSecretFlags.hasSecret ? t("notify.secretReplacePlaceholder") : "SEC..."
-                  }
+                <SecretInput
+                  savedMasked={editingSecretMasks.secretMasked}
+                  placeholder="SEC..."
                   value={botSecret}
-                  onChange={(e) => setBotSecret(e.target.value)}
+                  onRevealSaved={async () =>
+                    (await api.revealChannelSecrets(chId)).secrets.secret ?? ""
+                  }
+                  onChange={setBotSecret}
                 />
-              </label>
+              </div>
             )}
             {chType === "feishu" && (
               <>
@@ -1570,25 +1565,23 @@ export function NotificationsPage() {
                       onChange={(e) => setFeishuAppId(e.target.value)}
                     />
                   </label>
-                  <label className="pl-field">
+                  <div className="pl-field">
                     <span className="pl-label">
                       {t("notify.fieldFeishuAppSecret")}{" "}
-                      {editingSecretFlags.hasAppSecret && (
+                      {editingSecretMasks.appSecretMasked && (
                         <Badge tone="success">{t("settings.ocr.configured")}</Badge>
                       )}
                     </span>
-                    <input
-                      type="password"
-                      className="pl-input mono"
-                      placeholder={
-                        editingSecretFlags.hasAppSecret
-                          ? t("notify.secretReplacePlaceholder")
-                          : "app_secret"
-                      }
+                    <SecretInput
+                      savedMasked={editingSecretMasks.appSecretMasked}
+                      placeholder="app_secret"
                       value={feishuAppSecret}
-                      onChange={(e) => setFeishuAppSecret(e.target.value)}
+                      onRevealSaved={async () =>
+                        (await api.revealChannelSecrets(chId)).secrets.appSecret ?? ""
+                      }
+                      onChange={setFeishuAppSecret}
                     />
-                  </label>
+                  </div>
                 </div>
                 <p className="pl-help-text" style={{ marginTop: -4 }}>
                   {t("notify.feishuImageHint")}
@@ -1601,25 +1594,23 @@ export function NotificationsPage() {
         {chType === "telegram" && (
           <>
             <div className="pl-grid pl-grid-2">
-              <label className="pl-field">
+              <div className="pl-field">
                 <span className="pl-label">
                   Bot Token{" "}
-                  {editingSecretFlags.hasBotToken && (
+                  {editingSecretMasks.botTokenMasked && (
                     <Badge tone="success">{t("settings.ocr.configured")}</Badge>
                   )}
                 </span>
-                <input
-                  type="password"
-                  className="pl-input mono"
-                  placeholder={
-                    editingSecretFlags.hasBotToken
-                      ? t("notify.secretReplacePlaceholder")
-                      : "123456:ABC-DEF..."
-                  }
+                <SecretInput
+                  savedMasked={editingSecretMasks.botTokenMasked}
+                  placeholder="123456:ABC-DEF..."
                   value={tgBotToken}
-                  onChange={(e) => setTgBotToken(e.target.value)}
+                  onRevealSaved={async () =>
+                    (await api.revealChannelSecrets(chId)).secrets.botToken ?? ""
+                  }
+                  onChange={setTgBotToken}
                 />
-              </label>
+              </div>
               <label className="pl-field">
                 <span className="pl-label">Chat ID</span>
                 <input
