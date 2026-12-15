@@ -140,10 +140,12 @@ describe("@pilot/server control plane", () => {
     const updDev = await fetch(`${baseUrl}/api/devices/android%3Ademo`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: "测试Android主力", transportAddr: "127.0.0.1:19999" }),
+      body: JSON.stringify({ name: "Test Android Primary", transportAddr: "127.0.0.1:19999" }),
     });
     expect(updDev.status).toBe(200);
-    expect(((await updDev.json()) as { item: { name: string } }).item.name).toBe("测试Android主力");
+    expect(((await updDev.json()) as { item: { name: string } }).item.name).toBe(
+      "Test Android Primary",
+    );
 
     const healthJson = (await (
       await fetch(`${baseUrl}/api/devices/android%3Ademo/health`)
@@ -316,13 +318,13 @@ describe("@pilot/server control plane", () => {
             capturedAt: Date.now(),
             nodes: [
               {
-                text: "示例页面",
+                text: "Demo Page",
                 bounds: [100, 120, 420, 180] as const,
                 source: "ocr" as const,
                 score: 1,
               },
               {
-                text: "开始执行",
+                text: "Start",
                 bounds: [300, 900, 620, 970] as const,
                 source: "ocr" as const,
                 score: 1,
@@ -337,13 +339,13 @@ describe("@pilot/server control plane", () => {
             capturedAt: Date.now(),
             nodes: [
               {
-                text: "示例任务页",
+                text: "Demo Task Page",
                 bounds: [100, 120, 420, 180] as const,
                 source: "ocr" as const,
                 score: 1,
               },
               {
-                text: "状态已完成",
+                text: "Status Complete",
                 bounds: [300, 900, 620, 970] as const,
                 source: "ocr" as const,
                 score: 1,
@@ -385,7 +387,12 @@ describe("@pilot/server control plane", () => {
                 source: "ocr",
                 capturedAt: Date.now(),
                 nodes: [
-                  { text: "状态已完成", bounds: [300, 900, 620, 970], source: "ocr", score: 1 },
+                  {
+                    text: "Status Complete",
+                    bounds: [300, 900, 620, 970],
+                    source: "ocr",
+                    score: 1,
+                  },
                 ],
               },
           },
@@ -403,15 +410,15 @@ describe("@pilot/server control plane", () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        scriptId: "demo.checkin",
-        name: "示例任务",
+        scriptId: "demo.sync",
+        name: "Demo Task",
         version: "1.0.0",
         triggerMode: "hybrid",
         permissions: ["device.read", "ocr.read"],
         sourceCode: `
           export default async function run(ctx) {
             await ctx.screen.read({ source: "auto" });
-            ctx.log.info("# 显示 示例任务 已完成");
+            ctx.log.info("# Demo Task completed");
             return { status: "done", claimed: false, summary: "ok" };
           }
         `,
@@ -429,14 +436,14 @@ describe("@pilot/server control plane", () => {
       }),
     });
 
-    // 1. Trigger single script queue run (script:demo.checkin)
+    // 1. Trigger single script queue run (script:demo.sync)
     const startRes = await fetch(`${baseUrl}/api/runs/start`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         targetKind: "device",
         targetId: "android:runner",
-        activityId: "script:demo.checkin",
+        activityId: "script:demo.sync",
       }),
     });
     expect(startRes.status).toBe(202);
@@ -450,7 +457,7 @@ describe("@pilot/server control plane", () => {
       body: JSON.stringify({
         targetKind: "device",
         targetId: "android:runner",
-        activityIds: ["script:demo.checkin"],
+        activityIds: ["script:demo.sync"],
       }),
     });
     expect(patrolRes.status).toBe(202);
@@ -508,7 +515,7 @@ describe("@pilot/server control plane", () => {
     };
     expect(detailJson.item.runId).toBe(startJson.item.runId);
     expect(detailJson.item.status).toBe("success");
-    expect(detailJson.item.summary.steps?.[0]?.activityId).toBe("script:demo.checkin");
+    expect(detailJson.item.summary.steps?.[0]?.activityId).toBe("script:demo.sync");
     expect(detailJson.item.summary.steps?.[0]?.status).toBe("success");
 
     // GET /api/logs/tail 纯文本与 X-Log-Seq 响应头
@@ -519,7 +526,7 @@ describe("@pilot/server control plane", () => {
     expect(tailRes.headers.get("content-type")).toContain("text/plain");
     expect(Number(tailRes.headers.get("x-log-seq"))).toBeGreaterThanOrEqual(0);
     const tailText = await tailRes.text();
-    expect(tailText).toContain("# 显示 示例任务 已完成");
+    expect(tailText).toContain("# Demo Task completed");
 
     // A4：iosCast.mode = "off" 时拒绝 Swipt 投屏请求
     await fetch(`${baseUrl}/api/devices`, {
@@ -553,7 +560,7 @@ describe("@pilot/server control plane", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         id: "manual-win",
-        label: "手工测试窗口",
+        label: "Manual Test Window",
         enabled: true,
         times: ["08:00"],
         jitter: {
@@ -571,7 +578,7 @@ describe("@pilot/server control plane", () => {
         taskTimeoutSeconds: 0,
         retryLimit: 0,
         retryDelaySeconds: 10,
-        steps: ["script:demo.checkin"],
+        steps: ["script:demo.sync"],
         targetIds: ["android:runner"],
         taskKinds: [],
       }),
@@ -664,7 +671,7 @@ describe("@pilot/server control plane", () => {
       currentApp: async () => "com.demo.app",
       screenshot: async () => Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]),
       dumpHierarchy: async () =>
-        `<hierarchy><node package="com.demo.app" text="立即签到" resource-id="com.demo.app:id/sign" class="android.widget.Button" content-desc="签到" clickable="true" bounds="[100,200][300,280]" /></hierarchy>`,
+        `<hierarchy><node package="com.demo.app" text="Primary Action" resource-id="com.demo.app:id/sign" class="android.widget.Button" content-desc="Action" clickable="true" bounds="[100,200][300,280]" /></hierarchy>`,
       click: async () => {},
       swipe: async () => {},
       swipePoints: async () => {},
@@ -729,11 +736,11 @@ describe("@pilot/server control plane", () => {
     expect(data.packageName).toBe("com.demo.app");
     expect(data.nodeCount).toBe(1);
     expect(data.nodes[0]).toMatchObject({
-      text: "立即签到",
+      text: "Primary Action",
       center: { x: 200, y: 240 },
       resourceId: "com.demo.app:id/sign",
       className: "android.widget.Button",
-      contentDesc: "签到",
+      contentDesc: "Action",
       clickable: true,
     });
     expect(data.screenshotMime).toBe("image/jpeg");
@@ -917,7 +924,7 @@ describe("@pilot/server control plane", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         scriptId: "ios.smoke",
-        name: "iOS 烟雾脚本",
+        name: "iOS Smoke Script",
         version: "1.0.0",
         platforms: ["ios"],
         permissions: ["device.read"],
@@ -1086,7 +1093,7 @@ describe("@pilot/server control plane", () => {
       source: "ocr",
       screenSize: "1080x2400",
       nodeCount: 1,
-      nodes: [{ text: "确认按钮", source: "ocr", bounds: [10, 20, 30, 40] }],
+      nodes: [{ text: "Confirm Button", source: "ocr", bounds: [10, 20, 30, 40] }],
     });
     for (let i = 1; i <= 6; i += 1) {
       runRepo.appendEvent({
@@ -1110,7 +1117,7 @@ describe("@pilot/server control plane", () => {
     };
     expect(frameJson.item.frameSeq).toBe(2);
     expect(frameJson.item.packageName).toBe("com.demo.shop");
-    expect(frameJson.item.nodes[0]?.text).toBe("确认按钮");
+    expect(frameJson.item.nodes[0]?.text).toBe("Confirm Button");
 
     expect((await fetch(`${baseUrl}/api/runs/run-api-logs/frames/999`)).status).toBe(404);
 
@@ -1235,37 +1242,37 @@ describe("@pilot/server error mapping & input hardening", () => {
       {
         path: "/api/runs/start",
         payload: { targetKind: "device", targetId: "dev-x", steps: "abc" },
-        label: "steps 字符串",
+        label: "steps string",
       },
       {
         path: "/api/runs/start",
         payload: { targetKind: "device", targetId: "dev-x", steps: { a: 1 } },
-        label: "steps 对象",
+        label: "steps object",
       },
       {
         path: "/api/runs/start",
         payload: { targetKind: "device", targetId: "dev-x", steps: [{ activityId: 42 }] },
-        label: "activityId 数字",
+        label: "activityId number",
       },
       {
         path: "/api/runs/start",
         payload: { targetKind: "device", targetId: { a: 1 } },
-        label: "targetId 对象",
+        label: "targetId object",
       },
       {
         path: "/api/runs/script",
         payload: { targetKind: "device", targetId: "dev-x", scriptId: {} },
-        label: "scriptId 对象",
+        label: "scriptId object",
       },
       {
         path: "/api/runs/patrol",
         payload: { targetKind: "device", targetId: "dev-x", activityIds: "abc" },
-        label: "activityIds 字符串",
+        label: "activityIds string",
       },
       {
         path: "/api/devices",
         payload: { deviceId: "dev-x", transportAddr: 123 },
-        label: "transportAddr 数字",
+        label: "transportAddr number",
       },
     ];
 
@@ -1671,7 +1678,7 @@ describe("@pilot/server script lifecycle consistency", () => {
       targetKind: "device",
       targetId: "dev-1",
       runKind: "queue",
-      label: "跨脚本队列",
+      label: "Cross-Script Queue",
     });
 
     const detailA = (await (await fetch(`${baseUrl}/api/scripts/script-a`)).json()) as {

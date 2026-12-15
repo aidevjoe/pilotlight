@@ -50,12 +50,12 @@ describe("LiveLogViewer", () => {
     const logs: LogEvent[] = [
       makeLog({
         seq: 1,
-        message: "开始浏览商品",
+        message: "Start step alpha",
         meta: { scriptId: "example.suite", entryId: "browse" },
       }),
       makeLog({
         seq: 2,
-        message: "继续浏览下一页",
+        message: "Continue to next page",
         meta: { scriptId: "example.suite", entryId: "browse" },
       }),
     ];
@@ -87,38 +87,38 @@ describe("LiveLogViewer", () => {
     const logs: LogEvent[] = [
       makeLog({
         seq: 1,
-        message: "打开签到页",
-        meta: { scriptId: "example.suite", entryId: "checkin" },
+        message: "Open primary screen",
+        meta: { scriptId: "example.suite", entryId: "primary" },
       }),
       makeLog({
         seq: 2,
-        message: "点击立即签到",
-        meta: { scriptId: "example.suite", entryId: "checkin" },
+        message: "Click primary action",
+        meta: { scriptId: "example.suite", entryId: "primary" },
       }),
       makeLog({
         seq: 3,
         kind: "lifecycle",
-        message: "系统保活检查",
+        message: "System heartbeat check",
       }),
       makeLog({
         seq: 4,
-        message: "签到完成",
-        meta: { scriptId: "example.suite", entryId: "checkin" },
+        message: "Primary step done",
+        meta: { scriptId: "example.suite", entryId: "primary" },
       }),
       makeLog({
         seq: 5,
-        message: "开始逛商品",
+        message: "Start secondary step",
         meta: { scriptId: "example.suite", entryId: "browse" },
       }),
       makeLog({
         seq: 6,
-        message: "浏览结束",
+        message: "Secondary step done",
         meta: { scriptId: "example.suite", entryId: "browse" },
       }),
     ];
     const steps = [
-      { activityId: "script:example.suite:checkin", label: "示例套装 · 每日签到" },
-      { activityId: "script:example.suite:browse", label: "示例套装 · 逛商品" },
+      { activityId: "script:example.suite:primary", label: "Demo Suite · Primary" },
+      { activityId: "script:example.suite:browse", label: "Demo Suite · Secondary" },
     ];
 
     const el = mount(
@@ -131,12 +131,12 @@ describe("LiveLogViewer", () => {
     expect(dividers).toHaveLength(2);
     expect(
       dividers.map((d) => d.querySelector(".pl-log-group-divider-label")?.textContent),
-    ).toEqual(["每日签到", "逛商品"]);
+    ).toEqual(["Primary", "Secondary"]);
     expect(dividers.map((d) => d.getAttribute("title"))).toEqual([
-      "example.suite:checkin",
+      "example.suite:primary",
       "example.suite:browse",
     ]);
-    expect(el.textContent).not.toContain("example.suite:checkin");
+    expect(el.textContent).not.toContain("example.suite:primary");
     expect(el.textContent).not.toContain("example.suite:browse");
     expect(el.querySelectorAll(".pl-log-group-divider-raw")).toHaveLength(0);
 
@@ -151,19 +151,19 @@ describe("LiveLogViewer", () => {
     const rawTags = Array.from(el.querySelectorAll(".pl-log-group-divider-raw")).map(
       (n) => n.textContent,
     );
-    expect(rawTags).toEqual(["example.suite:checkin", "example.suite:browse"]);
+    expect(rawTags).toEqual(["example.suite:primary", "example.suite:browse"]);
   });
 
   it("falls back to short entryId for multi-entry suites when steps are omitted", () => {
     const logs: LogEvent[] = [
       makeLog({
         seq: 1,
-        message: "步骤一",
-        meta: { scriptId: "example.suite", entryId: "checkin" },
+        message: "Step one",
+        meta: { scriptId: "example.suite", entryId: "primary" },
       }),
       makeLog({
         seq: 2,
-        message: "步骤二",
+        message: "Step two",
         meta: { scriptId: "example.suite", entryId: "browse" },
       }),
     ];
@@ -177,7 +177,7 @@ describe("LiveLogViewer", () => {
     const dividerLabels = Array.from(el.querySelectorAll(".pl-log-group-divider-label")).map(
       (n) => n.textContent,
     );
-    expect(dividerLabels).toEqual(["checkin", "browse"]);
+    expect(dividerLabels).toEqual(["primary", "browse"]);
     expect(el.textContent).not.toContain("example.suite:");
   });
 
@@ -185,18 +185,18 @@ describe("LiveLogViewer", () => {
     const logs: LogEvent[] = [
       makeLog({
         seq: 1,
-        message: "队列第一步",
-        meta: { scriptId: "example.suite", entryId: "checkin" },
+        message: "Queue step one",
+        meta: { scriptId: "example.suite", entryId: "primary" },
       }),
       makeLog({
         seq: 2,
-        message: "队列第二步",
+        message: "Queue step two",
         meta: { scriptId: "example.other" },
       }),
     ];
     const steps = [
-      { activityId: "script:example.suite:checkin", label: "示例套装 · 每日签到" },
-      { activityId: "script:example.other", label: "独立任务 B" },
+      { activityId: "script:example.suite:primary", label: "Demo Suite · Primary" },
+      { activityId: "script:example.other", label: "Standalone Task B" },
     ];
 
     const el = mount(
@@ -208,24 +208,24 @@ describe("LiveLogViewer", () => {
     const dividerLabels = Array.from(el.querySelectorAll(".pl-log-group-divider-label")).map(
       (n) => n.textContent,
     );
-    expect(dividerLabels).toEqual(["示例套装 · 每日签到", "独立任务 B"]);
-    expect(el.textContent).not.toContain("example.suite:checkin");
+    expect(dividerLabels).toEqual(["Demo Suite · Primary", "Standalone Task B"]);
+    expect(el.textContent).not.toContain("example.suite:primary");
     expect(el.textContent).not.toContain("example.other");
   });
 
   it("formats long millisecond durations, compacts snapshot buttons, and clamps long reasons until clicked", () => {
     const longReason =
-      "全部OCR节点：09:30 示例页面@26 | 每日签到@162 | 领取奖励@160 | 任务大厅@160 | 立即前往@160 | 浏览商品得金币@210 | 限时福利中心@260 | 连续签到领好礼@310";
+      "All OCR nodes: 09:30 Demo Page@26 | Primary Action@162 | Confirm@160 | Task List@160 | Open Now@160 | Catalog View@210 | Details Center@260 | Status Summary@310";
     const logs: LogEvent[] = [
       makeLog({
         seq: 1,
         kind: "lifecycle",
-        message: "Script 示例应用 · 每日任务 completed (308806ms)",
+        message: "Script Demo App · Scheduled Job completed (308806ms)",
       }),
       makeLog({
         seq: 2,
         kind: "decision",
-        message: "没有可做的任务了",
+        message: "No remaining steps",
         reason: longReason,
         frameSeq: 174,
       }),

@@ -133,7 +133,7 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
         targetKind: "device",
         targetId: "android:busy",
         runKind: "script",
-        label: "签到任务",
+        label: "Demo Task",
         startedAt: Date.now(),
         dryRun: false,
       },

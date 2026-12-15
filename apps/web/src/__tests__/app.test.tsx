@@ -525,7 +525,7 @@ describe("@pilot/web console app", () => {
                     keyword: {
                       type: "string",
                       title: "关键词",
-                      placeholder: "例如：签到",
+                      placeholder: "e.g. demo-job",
                     },
                     dryRun: {
                       type: "boolean",
@@ -768,7 +768,7 @@ describe("@pilot/web console app", () => {
     expect(container.textContent).toContain("最大步数");
     expect(container.textContent).toContain("仅演练");
     expect(container.querySelector('input[type="number"]')?.getAttribute("placeholder")).toBe("5");
-    expect(container.querySelector('input[placeholder="例如：签到"]')).toBeTruthy();
+    expect(container.querySelector('input[placeholder="e.g. demo-job"]')).toBeTruthy();
     expect(container.textContent).toContain("执行目标:");
     expect(container.textContent).toContain("保存");
 

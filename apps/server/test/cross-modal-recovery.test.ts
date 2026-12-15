@@ -69,8 +69,8 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
 
     // Install headless script: reads DEMO_COOKIE; if expired -> marks expired & returns blocked; if fresh -> succeeds
     const headlessManifest = {
-      id: "acme.hl-checkin",
-      name: "Headless Checkin",
+      id: "acme.hl-sync",
+      name: "Headless Sync",
       version: "1.0.0",
       entry: "index.ts",
       platforms: ["headless" as const],
@@ -106,7 +106,7 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
                 };
               }
               await ctx.env.markStatus(entry.id, "active");
-              return { status: "done", summary: "checkin ok with fresh cookie" };
+              return { status: "done", summary: "sync ok with fresh cookie" };
             },
           });`,
         },
@@ -247,7 +247,7 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
   it("triggers physical-device recovery from schedule recovery config and retries headless step to success", async () => {
     const run = await runManager.startScriptRun({
       targetKind: "headless",
-      scriptId: "acme.hl-checkin",
+      scriptId: "acme.hl-sync",
       recovery: {
         enabled: true,
         recoveryStep: "script:acme.device-refresh",
@@ -271,7 +271,7 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
       }>;
     };
     expect(result.output?.status).toBe("done");
-    expect(result.output?.summary).toBe("checkin ok with fresh cookie");
+    expect(result.output?.summary).toBe("sync ok with fresh cookie");
     expect(result.recoveryRuns).toHaveLength(1);
     expect(result.recoveryRuns?.[0]?.runId).toBeTruthy();
     expect(result.recoveryRuns?.[0]?.deviceId).toBe("dev-recovery-1");
@@ -285,7 +285,7 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
   it("triggers physical-device recovery from script-returned outcome.recovery hint without schedule config", async () => {
     const run = await runManager.startScriptRun({
       targetKind: "headless",
-      scriptId: "acme.hl-checkin",
+      scriptId: "acme.hl-sync",
       params: { useHint: true },
     });
 
@@ -307,10 +307,10 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
   it("ignores self-referential recovery target to prevent recovery loops", async () => {
     const run = await runManager.startScriptRun({
       targetKind: "headless",
-      scriptId: "acme.hl-checkin",
+      scriptId: "acme.hl-sync",
       recovery: {
         enabled: true,
-        recoveryStep: "script:acme.hl-checkin",
+        recoveryStep: "script:acme.hl-sync",
         deviceId: "dev-recovery-1",
         maxAttempts: 2,
       },
@@ -363,7 +363,7 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
 
     const run = await runManager.startScriptRun({
       targetKind: "headless",
-      scriptId: "acme.hl-checkin",
+      scriptId: "acme.hl-sync",
       recovery: {
         enabled: true,
         recoveryStep: "script:acme.hl-only-recovery",
@@ -382,7 +382,7 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
       runManager.startScriptRun({
         targetKind: "headless",
         targetId: "dev-recovery-1",
-        scriptId: "acme.hl-checkin",
+        scriptId: "acme.hl-sync",
       }),
     ).rejects.toThrow(/headless:/);
 
@@ -435,7 +435,7 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
       steps: [{ activityId: "script:acme.hl-slow" }],
     });
     expect(runManager.isScriptInUse("acme.hl-slow").activeRunIds).toContain(queueRun.runId);
-    expect(runManager.isScriptInUse("acme.hl-checkin").activeRunIds).toEqual([]);
+    expect(runManager.isScriptInUse("acme.hl-sync").activeRunIds).toEqual([]);
 
     runManager.stopRun(queueRun.runId);
     await runManager.waitForRun(queueRun.runId);
@@ -458,8 +458,8 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
     });
 
     const hlManifest = {
-      id: "acme.hl-multi-checkin",
-      name: "Multi Account Checkin",
+      id: "acme.hl-multi-sync",
+      name: "Multi Account Sync",
       version: "1.0.0",
       entry: "index.ts",
       platforms: ["headless" as const],
@@ -569,7 +569,7 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
 
     const run = await runManager.startScriptRun({
       targetKind: "headless",
-      scriptId: "acme.hl-multi-checkin",
+      scriptId: "acme.hl-multi-sync",
       account: {
         envId: accMain.id,
         envName: "MULTI_COOKIE",

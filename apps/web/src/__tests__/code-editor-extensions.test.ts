@@ -73,7 +73,7 @@ describe("codeEditorExtensions", () => {
     it("completes image asset paths inside findImage", () => {
       const ctxData: PilotEditorContext = {
         locale: "zh-CN",
-        assets: ["assets/checkin.png", "assets/popup.webp", "notes/readme.txt"],
+        assets: ["assets/button.png", "assets/popup.webp", "notes/readme.txt"],
       };
       const source = createPilotCompletionSource(() => ctxData);
 
@@ -81,7 +81,7 @@ describe("codeEditorExtensions", () => {
       const imgState = createTsState(imgDoc);
       const imgRes = source(new CompletionContext(imgState, imgDoc.length, false));
       expect(imgRes?.options.map((o) => o.label)).toEqual([
-        "assets/checkin.png",
+        "assets/button.png",
         "assets/popup.webp",
       ]);
     });
@@ -98,7 +98,7 @@ describe("codeEditorExtensions", () => {
       const ctxData: PilotEditorContext = {
         locale: "zh-CN",
         permissions: ["http.outbound"],
-        assets: ["assets/checkin.png"],
+        assets: ["assets/button.png"],
         isHeadless: true,
       };
       const source = createPilotCompletionSource(() => ctxData);

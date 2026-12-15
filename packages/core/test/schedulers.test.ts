@@ -47,7 +47,7 @@ describe("@pilot/core QueueScheduler & time-utils", () => {
 
     const schedule: ScheduleDefinition = {
       id: "morning",
-      label: "早间队列",
+      label: "Morning Queue",
       enabled: true,
       targetKind: "device",
       targetIds: [],
@@ -124,7 +124,7 @@ describe("@pilot/core QueueScheduler & time-utils", () => {
     const repo = new ScheduleRepository(db);
     repo.upsertSchedule({
       id: "morning",
-      label: "早间",
+      label: "Morning",
       enabled: true,
       targetKind: "device",
       targetIds: [],
@@ -170,7 +170,7 @@ describe("@pilot/core QueueScheduler & time-utils", () => {
     const repo = new ScheduleRepository(db);
     const schedule: ScheduleDefinition = {
       id: "bad-trigger",
-      label: "异常窗口",
+      label: "Invalid Window",
       enabled: true,
       targetKind: "device",
       targetIds: [],
@@ -214,7 +214,7 @@ describe("@pilot/core QueueScheduler & time-utils", () => {
     const repo = new ScheduleRepository(db);
     const noCatchupWin: ScheduleDefinition = {
       id: "no-catchup",
-      label: "不补跑",
+      label: "No Catchup",
       enabled: true,
       targetKind: "device",
       targetIds: ["dev-a"],
@@ -239,7 +239,7 @@ describe("@pilot/core QueueScheduler & time-utils", () => {
     const catchupWin: ScheduleDefinition = {
       ...noCatchupWin,
       id: "with-catchup",
-      label: "允许补跑",
+      label: "Allow Catchup",
       catchup: true,
       catchupWindowSeconds: 600,
     };
@@ -300,7 +300,7 @@ describe("@pilot/core QueueScheduler & time-utils", () => {
     const repo = new ScheduleRepository(db);
     const multiWin: ScheduleDefinition = {
       id: "twice-daily",
-      label: "早晚任务",
+      label: "Twice Daily Task",
       enabled: true,
       targetKind: "device",
       targetIds: ["dev-a"],
@@ -360,7 +360,7 @@ describe("@pilot/core QueueScheduler & time-utils", () => {
     const repo = new ScheduleRepository(db);
     const multiWindowPlan: ScheduleDefinition = {
       id: "multi-window",
-      label: "早晚随机窗口",
+      label: "Twice Daily Jitter Window",
       enabled: true,
       targetKind: "device",
       targetIds: ["dev-a"],
@@ -423,7 +423,7 @@ describe("@pilot/core QueueScheduler & time-utils", () => {
     const repo = new ScheduleRepository(db);
     const schedule: ScheduleDefinition = {
       id: "overlap-guard",
-      label: "防重入与挂起清理",
+      label: "Reentrancy and Hang Cleanup",
       enabled: true,
       targetKind: "device",
       targetIds: ["dev-a"],

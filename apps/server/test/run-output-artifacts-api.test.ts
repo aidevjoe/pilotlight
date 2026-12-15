@@ -41,8 +41,8 @@ describe("@pilot/server run output & artifacts API", () => {
       targetKind: "headless",
       targetId: "headless:default",
       runKind: "script",
-      label: "Daily Check-in",
-      scriptId: "demo.checkin",
+      label: "Daily Sync",
+      scriptId: "demo.sync",
     });
     const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     const pngInfo = await ctx.artifactStore.save("run-art-1", {

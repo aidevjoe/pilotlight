@@ -125,7 +125,7 @@ describe("@pilot/script-sdk", () => {
 
   it("matches screen nodes by text, regex, substring, resourceId, and source", () => {
     const node: ScreenNode = {
-      text: "立即执行 100 次",
+      text: "Run Now 100 times",
       bounds: [100, 200, 300, 260],
       center: { x: 200, y: 230 },
       source: "ocr",
@@ -135,11 +135,11 @@ describe("@pilot/script-sdk", () => {
     };
 
     const matchers: Array<[NodeMatcher, boolean]> = [
-      [{ text: "立即执行 100 次" }, true],
-      [{ text: /执行\s+\d+\s+次/ }, true],
-      [{ textContains: "100 次", source: "ocr" }, true],
+      [{ text: "Run Now 100 times" }, true],
+      [{ text: /Now\s+\d+\s+times/ }, true],
+      [{ textContains: "100 times", source: "ocr" }, true],
       [{ resourceId: "com.demo:id/action_btn", clickable: true }, true],
-      [{ text: "取消" }, false],
+      [{ text: "Cancel" }, false],
       [{ source: "ui" }, false],
     ];
 
@@ -154,27 +154,27 @@ describe("@pilot/script-sdk", () => {
       center: { x: 50, y: 50 },
       source: "ui",
     };
-    expect(matchesNode(nodeWithoutText, { textContains: "任意文本" })).toBe(false);
+    expect(matchesNode(nodeWithoutText, { textContains: "any text" })).toBe(false);
   });
 
   it("filters nodes by normalized region when screenSize is provided", () => {
     const screenSize = { width: 1000, height: 2000 };
     const bottomNode: ScreenNode = {
-      text: "确认",
+      text: "Confirm",
       bounds: [400, 1700, 600, 1800],
       center: { x: 500, y: 1750 },
       source: "ui",
       score: 1,
     };
 
-    expect(matchesNode(bottomNode, { text: "确认", region: [0, 0.8, 1, 1] }, screenSize)).toBe(
+    expect(matchesNode(bottomNode, { text: "Confirm", region: [0, 0.8, 1, 1] }, screenSize)).toBe(
       true,
     );
-    expect(matchesNode(bottomNode, { text: "确认", region: [0, 0, 1, 0.5] }, screenSize)).toBe(
+    expect(matchesNode(bottomNode, { text: "Confirm", region: [0, 0, 1, 0.5] }, screenSize)).toBe(
       false,
     );
     // Without screenSize, region filtering is skipped gracefully
-    expect(matchesNode(bottomNode, { text: "确认", region: [0, 0, 1, 0.5] })).toBe(true);
+    expect(matchesNode(bottomNode, { text: "Confirm", region: [0, 0, 1, 0.5] })).toBe(true);
   });
 
   it("checks exported permission list and structural types", () => {

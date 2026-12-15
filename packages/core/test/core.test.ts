@@ -12,7 +12,7 @@ describe("@pilot/core", () => {
       targetKind: "device",
       targetId: "dev-1",
       runKind: "queue",
-      label: "测试",
+      label: "Test Run",
     });
 
     const bus = new TypedEventBus();
@@ -26,31 +26,38 @@ describe("@pilot/core", () => {
       runRepo,
       eventBus: bus,
     });
-    logger.decide("回到 com.android.systemui", "没有前置画面时不应写入伪造证据", { x: 1 });
+    logger.decide(
+      "Return to com.android.systemui",
+      "No prior screen should not write synthetic evidence",
+      { x: 1 },
+    );
     logger.recordScreenEvidence({
       packageName: "com.example.shop",
       source: "mixed",
       width: 1080,
       height: 2400,
       capturedAt: Date.now(),
-      nodes: [{ text: "立即签到", source: "ocr", bounds: [100, 200, 300, 260], score: 0.96 }],
+      nodes: [{ text: "Primary Action", source: "ocr", bounds: [100, 200, 300, 260], score: 0.96 }],
     });
-    logger.decide("回到 com.android.systemui", "页面存在签到入口", { x: 500, y: 600 });
-    logger.debug("候选节点扫描", { count: 4 });
+    logger.decide("Return to com.android.systemui", "Target entry visible on screen", {
+      x: 500,
+      y: 600,
+    });
+    logger.debug("Scan candidate nodes", { count: 4 });
 
     expect(captured).toHaveLength(3);
     expect(captured[1]).toMatchObject({
       level: "info",
       kind: "decision",
-      message: "回到 com.android.systemui",
-      reason: "页面存在签到入口",
+      message: "Return to com.android.systemui",
+      reason: "Target entry visible on screen",
       frameSeq: 1,
     });
     expect(captured[1]?.screen).toBeUndefined();
     expect(captured[2]).toMatchObject({
       level: "debug",
       kind: "log",
-      message: "候选节点扫描",
+      message: "Scan candidate nodes",
       frameSeq: 1,
     });
 
@@ -74,7 +81,7 @@ describe("@pilot/core", () => {
     expect(stored).toHaveLength(3);
     expect(stored[0]?.screen).toBeUndefined();
     expect(stored[1]?.screen?.packageName).toBe("com.example.shop");
-    expect(stored[1]?.screen?.nodes[0]?.text).toBe("立即签到");
+    expect(stored[1]?.screen?.nodes[0]?.text).toBe("Primary Action");
     expect(stored[2]?.level).toBe("debug");
     db.close();
   });
@@ -87,7 +94,7 @@ describe("@pilot/core", () => {
       targetKind: "device",
       targetId: "dev-1",
       runKind: "queue",
-      label: "测试",
+      label: "Test Run",
     });
     const logger = new TraceLogger({
       runId: "run-evidence",
@@ -96,7 +103,7 @@ describe("@pilot/core", () => {
       runRepo,
     });
     const nodes = Array.from({ length: 60 }, (_, i) => ({
-      text: i === 7 || i === 41 ? "   " : ` 节点 ${i} `,
+      text: i === 7 || i === 41 ? "   " : ` Node ${i} `,
       source: "ocr" as const,
       bounds: [i, 0, i + 1, 1] as const,
     }));
@@ -107,21 +114,21 @@ describe("@pilot/core", () => {
       height: 2400,
       capturedAt: Date.now(),
       nodes,
-      unpositionedText: [" 纯文本 A ", "   ", "\t", "纯文本 B"],
+      unpositionedText: [" Plain Text A ", "   ", "\t", "Plain Text B"],
     });
-    logger.act("点击", "测试");
+    logger.act("Click", "test");
 
     const stored = runRepo.queryEvents({ runId: "run-evidence", includeEvidence: true });
     const screen = stored[0]?.screen;
     expect(screen).toBeDefined();
     expect(screen?.nodes).toHaveLength(58);
-    expect(screen?.nodes[0]?.text).toBe("节点 0");
-    expect(screen?.nodes[57]?.text).toBe("节点 59");
+    expect(screen?.nodes[0]?.text).toBe("Node 0");
+    expect(screen?.nodes[57]?.text).toBe("Node 59");
     expect(screen?.nodeCount).toBe(58);
-    expect(screen?.unpositionedText).toEqual(["纯文本 A", "纯文本 B"]);
+    expect(screen?.unpositionedText).toEqual(["Plain Text A", "Plain Text B"]);
 
     logger.invalidateScreenEvidence();
-    logger.decide("继续", "未重新读屏前的纯逻辑判断");
+    logger.decide("Continue", "Logic decision before next screen read");
     const afterInvalidated = runRepo.queryEvents({ runId: "run-evidence", includeEvidence: true });
     expect(afterInvalidated).toHaveLength(2);
     expect(afterInvalidated[1]?.frameSeq).toBeUndefined();
@@ -202,14 +209,14 @@ describe("@pilot/core", () => {
       width: 1080,
       height: 2400,
       capturedAt: Date.now(),
-      nodes: [{ text: "帧一", source: "ocr", bounds: [0, 0, 10, 10] }],
+      nodes: [{ text: "Frame 1", source: "ocr", bounds: [0, 0, 10, 10] }],
     });
     expect(countFrames()).toBe(0);
 
     // Multiple events referencing the same frame persist only a single frame row.
-    logger.decide("动作一", "原因一");
-    logger.act("点击一", "原因二");
-    logger.debug("调试一");
+    logger.decide("Action 1", "Reason 1");
+    logger.act("Click 1", "Reason 2");
+    logger.debug("Debug 1");
     expect(countFrames()).toBe(1);
 
     // A second frame is persisted once when referenced.
@@ -219,9 +226,9 @@ describe("@pilot/core", () => {
       width: 1080,
       height: 2400,
       capturedAt: Date.now(),
-      nodes: [{ text: "帧二", source: "ui", bounds: [0, 0, 20, 20] }],
+      nodes: [{ text: "Frame 2", source: "ui", bounds: [0, 0, 20, 20] }],
     });
-    logger.error("出错啦");
+    logger.error("Unexpected error");
     expect(countFrames()).toBe(2);
 
     // minLevel filters debug/info but never drops lifecycle events.

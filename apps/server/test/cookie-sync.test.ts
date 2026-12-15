@@ -29,7 +29,7 @@ afterEach(async () => {
   }
 });
 
-/** 生成与 CryptoJS.AES.encrypt(json, md5(uuid + '-' + password).slice(0,16)) 完全一致的 legacy 密文 */
+/** Build legacy ciphertext compatible with CryptoJS.AES.encrypt(json, md5(uuid + '-' + password).slice(0,16)) */
 function encryptLegacy(uuid: string, password: string, payload: unknown): string {
   const passphrase = Buffer.from(
     createHash("md5").update(`${uuid}-${password}`, "utf8").digest("hex").slice(0, 16),
@@ -46,7 +46,7 @@ function encryptLegacy(uuid: string, password: string, payload: unknown): string
   return Buffer.concat([Buffer.from("Salted__", "ascii"), salt, encrypted]).toString("base64");
 }
 
-/** 生成 CookieCloud v0.3+ aes-128-cbc-fixed 格式密文 */
+/** Build CookieCloud v0.3+ aes-128-cbc-fixed ciphertext */
 function encryptAes128Fixed(uuid: string, password: string, payload: unknown): string {
   const key = Buffer.from(
     createHash("md5").update(`${uuid}-${password}`, "utf8").digest("hex").slice(0, 16),
@@ -74,14 +74,14 @@ describe("CookieCloud crypto & extraction helpers", () => {
 
     const legacyEnc = encryptLegacy(uuid, password, sample);
     expect(decryptCookieCloudPayload(uuid, password, legacyEnc, "legacy")).toEqual(sample);
-    // 自动探测 legacy
+    // Auto-detect legacy format
     expect(decryptCookieCloudPayload(uuid, password, legacyEnc)).toEqual(sample);
 
     const fixedEnc = encryptAes128Fixed(uuid, password, sample);
     expect(decryptCookieCloudPayload(uuid, password, fixedEnc, "aes-128-cbc-fixed")).toEqual(
       sample,
     );
-    // 自动探测 aes-128-cbc-fixed
+    // Auto-detect aes-128-cbc-fixed format
     expect(decryptCookieCloudPayload(uuid, password, fixedEnc)).toEqual(sample);
 
     expect(() => decryptCookieCloudPayload(uuid, "wrong-password", fixedEnc)).toThrow();
@@ -285,7 +285,7 @@ describe("@pilot/server CookieCloud sync routes", () => {
             envName: "SITE_COOKIE",
             envRemark: "acct-a",
             triggerMode: "on_recovery",
-            triggerScriptId: "daily-checkin",
+            triggerScriptId: "daily-sync",
           },
           {
             id: "r_ls",
@@ -402,7 +402,7 @@ describe("@pilot/server CookieCloud sync routes", () => {
     expect(startRunSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         targetKind: "headless",
-        scriptId: "daily-checkin",
+        scriptId: "daily-sync",
       }),
     );
 

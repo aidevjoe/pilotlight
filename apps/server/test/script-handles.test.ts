@@ -45,7 +45,7 @@ function asRepo(fake: FakeKvRepo): KvRepository {
 }
 
 describe("KvStoreHandle", () => {
-  it("dry-run 期间写入只进内存层，绝不落盘", async () => {
+  it("keeps writes in memory during dry-run without persisting to storage", async () => {
     const repo = new FakeKvRepo();
     const store = new KvStoreHandle(asRepo(repo), "pdd.billion-coupon", "dryRun");
 
@@ -55,7 +55,7 @@ describe("KvStoreHandle", () => {
     expect(repo.data.size).toBe(0);
   });
 
-  it("dry-run 期间读回自己刚写的值，保证分支保真", async () => {
+  it("reads back overlay writes during dry-run to preserve branch fidelity", async () => {
     const repo = new FakeKvRepo();
     const store = new KvStoreHandle(asRepo(repo), "pdd.billion-coupon", "dryRun");
 
@@ -66,7 +66,7 @@ describe("KvStoreHandle", () => {
     expect(repo.setCalls).toBe(0);
   });
 
-  it("dry-run 期间未写过的 key 仍读真实存储", async () => {
+  it("reads untouched keys from backing storage during dry-run", async () => {
     const repo = new FakeKvRepo();
     repo.data.set("script:pdd.billion-coupon:lit:2026-12-05", { done: true });
     const store = new KvStoreHandle(asRepo(repo), "pdd.billion-coupon", "dryRun");
@@ -74,7 +74,7 @@ describe("KvStoreHandle", () => {
     expect(await store.get("lit:2026-12-05")).toEqual({ done: true });
   });
 
-  it("dry-run 期间 delete 只做 tombstone，不影响真实数据", async () => {
+  it("tombstones deletes during dry-run without mutating backing storage", async () => {
     const repo = new FakeKvRepo();
     repo.data.set("script:pdd.billion-coupon:cursor", 42);
     const store = new KvStoreHandle(asRepo(repo), "pdd.billion-coupon", "dryRun");
@@ -86,7 +86,7 @@ describe("KvStoreHandle", () => {
     expect(repo.data.get("script:pdd.billion-coupon:cursor")).toBe(42);
   });
 
-  it("live 模式写入真实落盘", async () => {
+  it("persists writes to backing storage in live mode", async () => {
     const repo = new FakeKvRepo();
     const store = new KvStoreHandle(asRepo(repo), "pdd.billion-coupon");
 
@@ -114,22 +114,22 @@ describe("SessionNotifyHandle", () => {
     return { session, notes, sent };
   }
 
-  it("dry-run 期间只收集，不触发真实推送通道", async () => {
+  it("collects notifications during dry-run without dispatching live channels", async () => {
     const { session, notes, sent } = fakeSession();
     const notify = new SessionNotifyHandle(session, "dryRun");
 
-    await notify.send({ title: "巡检命中", body: "第 1 次命中", level: "warn" });
+    await notify.send({ title: "Patrol match", body: "First match", level: "warn" });
 
     expect(sent).toHaveLength(0);
     expect(notify.intercepted).toHaveLength(1);
     expect(notes[0]).toContain("[dry-run]");
   });
 
-  it("live 模式真实推送", async () => {
+  it("dispatches notifications in live mode", async () => {
     const { session, sent } = fakeSession();
     const notify = new SessionNotifyHandle(session);
 
-    await notify.send({ title: "巡检命中", body: "第 1 次命中" });
+    await notify.send({ title: "Patrol match", body: "First match" });
 
     expect(sent).toHaveLength(1);
     expect(notify.intercepted).toHaveLength(0);

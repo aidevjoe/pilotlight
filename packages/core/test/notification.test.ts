@@ -89,8 +89,8 @@ describe("@pilot/core NotificationService & adapters", () => {
 
     const service = new NotificationService({ notificationRepo: repo });
     await service.emit({
-      title: "任务告警",
-      body: "设备离线",
+      title: "Task Alert",
+      body: "Device Offline",
       severity: "error",
       dedupKey: "dev-1:offline",
       ts: Date.now(),
@@ -113,8 +113,8 @@ describe("@pilot/core NotificationService & adapters", () => {
 
     // Dedup check: second emit with same dedupKey within window is skipped
     await service.emit({
-      title: "任务告警",
-      body: "设备离线",
+      title: "Task Alert",
+      body: "Device Offline",
       severity: "error",
       dedupKey: "dev-1:offline",
       ts: Date.now(),
@@ -155,11 +155,16 @@ describe("@pilot/core NotificationService & adapters", () => {
     service.attachToEventBus(bus);
 
     // Warn suppressed at 03:00
-    await service.emit({ title: "普通告警", body: "skip", severity: "warn", ts: nightMs });
+    await service.emit({ title: "Normal Warning", body: "skip", severity: "warn", ts: nightMs });
     expect(hits).toHaveLength(0);
 
     // Critical breaks through quiet hours
-    await service.emit({ title: "严重故障", body: "critical", severity: "critical", ts: nightMs });
+    await service.emit({
+      title: "Critical Failure",
+      body: "critical",
+      severity: "critical",
+      ts: nightMs,
+    });
     expect(hits).toHaveLength(1);
 
     // sendTest works directly

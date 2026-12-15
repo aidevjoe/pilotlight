@@ -137,7 +137,7 @@ export default defineHeadlessScript({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         id: "sched-fanout-1",
-        label: "Daily Checkin",
+        label: "Daily Sync",
         enabled: true,
         scheduleType: "interval",
         targetKind: "headless",
@@ -349,7 +349,7 @@ export default defineHeadlessScript({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         id: "sched-vip-only",
-        label: "VIP Only Checkin",
+        label: "Priority Sync",
         enabled: true,
         scheduleType: "interval",
         intervalMinutes: 60,

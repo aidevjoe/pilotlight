@@ -52,7 +52,7 @@ function encodeImagePart(bytes: Uint8Array): Buffer {
 
 const PNG_1X1 = Buffer.from("89504e470d0a1a0a0000000d4948445200000492000009e40802000000", "hex");
 
-describe("Swipt iOS 适配器与双平台并发", () => {
+describe("Swipt iOS adapter and dual-platform concurrency", () => {
   const cleanups: Array<() => Promise<void> | void> = [];
 
   afterEach(async () => {
@@ -61,7 +61,7 @@ describe("Swipt iOS 适配器与双平台并发", () => {
     }
   });
 
-  it("覆盖 gRPC-Web 编解码、SwiptIOSDevice 全操作与 SwiptNativeOCR", async () => {
+  it("covers gRPC-Web codec, SwiptIOSDevice operations, and SwiptNativeOCR", async () => {
     const evalCalls: string[] = [];
     let authHeader = "";
 
@@ -96,7 +96,7 @@ describe("Swipt iOS 适配器与双平台并发", () => {
         if (code.includes("recognizeText(")) {
           const val = encodeValuePart({
             app: "com.example.app",
-            lines: [{ text: "示例首页", frame: [100, 200, 80, 30], confidence: 0.98 }],
+            lines: [{ text: "Demo Home", frame: [100, 200, 80, 30], confidence: 0.98 }],
           });
           res.end(
             Buffer.concat([
@@ -124,11 +124,16 @@ describe("Swipt iOS 适配器与双平台并发", () => {
               role: "Application",
               frame: [0, 0, 390, 844],
               children: [
-                { role: "Button", label: "领取奖励", frame: [100, 200, 120, 40] },
-                { role: "StaticText", label: "屏外文字", offScreen: true, frame: [10, 10, 50, 20] },
+                { role: "Button", label: "Confirm Action", frame: [100, 200, 120, 40] },
+                {
+                  role: "StaticText",
+                  label: "Offscreen label",
+                  offScreen: true,
+                  frame: [10, 10, 50, 20],
+                },
                 {
                   role: "textField",
-                  placeholder: "输入想买的商品",
+                  placeholder: "Enter search query",
                   frame: [56, 125, 260, 26],
                   focused: true,
                   traits: ["webContent", "textEntry"],
@@ -201,13 +206,13 @@ describe("Swipt iOS 适配器与双平台并发", () => {
     expect(evalCalls.some((c) => c.includes("recognizeText("))).toBe(true);
     const ocrResult = await device.ocrBackend().recognize(img);
     expect(ocrResult.nodes).toHaveLength(1);
-    expect(ocrResult.nodes[0]?.text).toBe("示例首页");
+    expect(ocrResult.nodes[0]?.text).toBe("Demo Home");
     expect(ocrResult.nodes[0]?.bounds).toEqual([300, 600, 540, 690]);
     expect(ocrResult.engine).toMatchObject({ platform: "ios", mode: "device" });
 
     const xml = await device.dumpHierarchy();
-    expect(xml).toContain('text="领取奖励"');
-    expect(xml).not.toContain("屏外文字");
+    expect(xml).toContain('text="Confirm Action"');
+    expect(xml).not.toContain("Offscreen label");
 
     await device.click(300, 600);
     expect(evalCalls.some((c) => c.includes("input.tap([100,200])"))).toBe(true);
@@ -258,17 +263,17 @@ describe("Swipt iOS 适配器与双平台并发", () => {
 
     await device.startApp("com.example.app");
     await device.startUrl("example://home", "com.example.app");
-    await device.inputText("测试文本");
+    await device.inputText("sample text");
     const inputCall = evalCalls.find((code) => code.includes("accessibility.setText(target")) ?? "";
     // snapshot 能枚举到 WebView 内 textField 时直接 setText，不走剪贴板兜底。
-    expect(inputCall).toContain('accessibility.setText(target, "测试文本")');
+    expect(inputCall).toContain('accessibility.setText(target, "sample text")');
     expect(inputCall).toContain('n.role === "textField"');
     expect(inputCall).not.toContain("setPasteboard");
     const frameOnly = await device.screenshotFrame();
     expect(frameOnly.byteLength).toBe(PNG_1X1.byteLength);
   });
 
-  it("CompositePlatformAdapter 支持 Android 与 iOS 同时扫描与独立建槽并发", async () => {
+  it("CompositePlatformAdapter scans Android and iOS concurrently with isolated slots", async () => {
     const fakeAndroidAdapter: PlatformAdapter = {
       name: "fake-android",
       platform: "android",
@@ -357,7 +362,7 @@ describe("Swipt iOS 适配器与双平台并发", () => {
     await gateway.disposeAll();
   });
 
-  it("SwiptClient 支持 stream 流式读取", async () => {
+  it("SwiptClient supports streaming responses", async () => {
     const server = createServer((_req, res) => {
       res.writeHead(200, { "content-type": "application/grpc-web+proto" });
       res.write(grpcDataFrame(encodeImagePart(PNG_1X1)));
@@ -376,7 +381,7 @@ describe("Swipt iOS 适配器与双平台并发", () => {
     expect(received).toEqual(["image", "value"]);
   });
 
-  it("ensureUnlocked 与 lockIfNeeded 准确处理已解锁、需解锁及 Swipt 未开启自动解锁场景", async () => {
+  it("ensureUnlocked and lockIfNeeded handle unlocked, locked, and auto-unlock disabled states", async () => {
     let locked = false;
     let stayLocked = false;
     let displayState = "on";
@@ -511,7 +516,7 @@ describe("Swipt iOS 适配器与双平台并发", () => {
     expect(stateAfterUnlock.manualLocked).toBe(false);
   });
 
-  it("OCR API 模式只编码 JPEG，不触发 Swipt 端侧识别", async () => {
+  it("OCR API mode encodes JPEG only without triggering on-device Swipt OCR", async () => {
     const evalCalls: string[] = [];
     const server = createServer(async (req, res) => {
       const chunks: Buffer[] = [];
@@ -563,7 +568,7 @@ describe("Swipt iOS 适配器与双平台并发", () => {
     await expect(device.ocrBackend().recognize(img)).rejects.toThrow(/OCR API mode/);
   });
 
-  it("SwiptIOSPlatform.scanDevices 通过注入 mDNS 浏览器完成发现、去重、鉴权判定与脱敏", async () => {
+  it("SwiptIOSPlatform.scanDevices discovers, deduplicates, checks auth, and redacts via injected mDNS", async () => {
     // 1. 正常在线设备
     const onlineServer = createServer((req, res) => {
       if (req.url === "/swipt.SystemService/GetInfo") {
@@ -735,7 +740,7 @@ describe("Swipt iOS 适配器与双平台并发", () => {
     }
   });
 
-  it("resolveSwiptTarget 支持带 scheme 与裸 host:port，拒绝非法输入且不再提及 Swipt CLI", () => {
+  it("resolveSwiptTarget accepts scheme and bare host:port and rejects invalid input without mentioning CLI", () => {
     const lanHost = "192.168.1.100";
 
     expect(resolveSwiptTarget(`http://${lanHost}:45605`)).toEqual({
@@ -781,7 +786,7 @@ describe("Swipt iOS 适配器与双平台并发", () => {
     expect(credErr?.message).not.toContain("secret-tok-xyz");
   });
 
-  it("纯 JS mDNS 编解码正确处理 RFC 1035 指针压缩、PTR/SRV/TXT/A 归并与去重", () => {
+  it("pure JS mDNS codec handles RFC 1035 pointer compression and PTR/SRV/TXT/A deduplication", () => {
     const queryBuf = encodeDnsQuery([
       { name: SWIPT_MDNS_SERVICE, type: DNS_TYPE_PTR, unicastResponse: true },
     ]);
@@ -879,7 +884,7 @@ describe("Swipt iOS 适配器与双平台并发", () => {
     expect(slugifySwiptLabel("  My Test's iPhone (2) ")).toBe("my-test-s-iphone-2");
   });
 
-  it("CompositePlatformAdapter 整合真实 SwiptIOSPlatform（注入 mDNS）与 Android 适配器", async () => {
+  it("CompositePlatformAdapter integrates real SwiptIOSPlatform with injected mDNS and Android adapter", async () => {
     const server = createServer((req, res) => {
       if (req.url === "/swipt.SystemService/GetInfo") {
         const infoPayload = Buffer.concat([

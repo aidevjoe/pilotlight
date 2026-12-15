@@ -588,24 +588,24 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
 
     const bundleManifest = {
       id: "acme.demo-pack",
-      name: "示例多入口套件",
+      name: "Sample Multi-Entry Suite",
       version: "1.0.0",
       entry: "index.ts",
       author: "tester",
       permissions: ["device.read"],
-      targetApp: { id: "demo-app", name: "示例应用", androidPkg: "com.example.demo" },
+      targetApp: { id: "demo-app", name: "Demo App", androidPkg: "com.example.demo" },
       triggerMode: "hybrid",
       entries: [
         {
           id: "task-a",
-          name: "任务 A (动态冷却)",
+          name: "Task A (Dynamic Cooldown)",
           exportName: "taskA",
           triggerMode: "cooldown",
           defaultEnabled: true,
         },
         {
           id: "task-b",
-          name: "任务 B (单次)",
+          name: "Task B (One-Shot)",
           exportName: "taskB",
           triggerMode: "queue",
           defaultEnabled: true,
@@ -622,7 +622,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
           import { defineScript } from "@pilot/script-sdk";
           export const taskA = defineScript({
             async run() {
-              return { status: "waiting", nextRunAfterSec: 600, reason: "任务冷却中" };
+              return { status: "waiting", nextRunAfterSec: 600, reason: "Task cooling down" };
             },
           });
           export const taskB = defineScript({
@@ -650,7 +650,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
       }>;
     };
     const pack = scriptsJson.items.find((s) => s.scriptId === "acme.demo-pack");
-    expect(pack?.targetApp?.name).toBe("示例应用");
+    expect(pack?.targetApp?.name).toBe("Demo App");
     expect(pack?.entries).toHaveLength(2);
 
     // Toggle task-b off -> running task-b fails with 400
@@ -710,7 +710,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
     );
     expect(patrolEntry).toBeDefined();
     expect(patrolEntry?.state).toBe("waiting");
-    expect(patrolEntry?.reason).toBe("任务冷却中");
+    expect(patrolEntry?.reason).toBe("Task cooling down");
     expect((patrolEntry?.nextRunAt ?? 0) - beforeMs).toBeGreaterThanOrEqual(590_000);
 
     // 试运行同样返回 waiting，但不得改写冷却调度（否则会推迟/跳过正式执行）
@@ -808,7 +808,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
           version: "1.0.0",
           entry: "index.ts",
           platforms: ["ios"],
-          taskKinds: [{ id: "sign", label: "签到" }],
+          taskKinds: [{ id: "sync", label: "Sync" }],
           permissions: ["device.read"],
           timeoutMs: 10_000,
         }),
@@ -837,7 +837,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
     expect(v1Json.upgraded).toBe(false);
     expect(v1Json.previousVersion).toBeUndefined();
     expect(v1Json.item.platforms).toEqual(["ios"]);
-    expect(v1Json.item.taskKinds).toEqual([{ id: "sign", label: "签到" }]);
+    expect(v1Json.item.taskKinds).toEqual([{ id: "sync", label: "Sync" }]);
 
     // Incompatible platform rejected with 400 on direct script run & queue run
     const badDirect = await fetch(`${baseUrl}/api/scripts/acme.ios-only/run`, {
@@ -875,7 +875,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
           version: "1.1.0",
           entry: "index.ts",
           platforms: ["ios"],
-          taskKinds: [{ id: "sign", label: "签到" }],
+          taskKinds: [{ id: "sync", label: "Sync" }],
           permissions: ["device.read"],
           timeoutMs: 10_000,
         }),
@@ -957,7 +957,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
       targetId: "android:u1",
       activityId: "script:acme.auto-cooldown",
       state: "waiting",
-      reason: "历史手动运行残留",
+      reason: "Stale manual run state",
       nextRunAt: Date.now() - 60_000,
       lastRunAt: Date.now() - 120_000,
       failStreak: 0,
@@ -991,7 +991,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
         name: "manifest.json",
         content: JSON.stringify({
           id: "acme.cross-cooldown",
-          name: "跨平台冷却脚本",
+          name: "Cross-Platform Cooldown Script",
           version: "1.0.0",
           entry: "index.ts",
           triggerMode: "cooldown",
@@ -1034,7 +1034,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
         name: "manifest.json",
         content: JSON.stringify({
           id: "acme.headless-cooldown",
-          name: "无头冷却巡检",
+          name: "Headless Cooldown Patrol",
           version: "1.0.0",
           entry: "index.ts",
           triggerMode: "cooldown",
@@ -1061,7 +1061,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
       targetId: "headless:default",
       activityId: "script:acme.headless-cooldown",
       state: "waiting",
-      reason: "历史手动试跑残留",
+      reason: "Stale manual probe state",
       nextRunAt: Date.now() - 60_000,
       lastRunAt: Date.now() - 120_000,
       failStreak: 0,
@@ -1092,7 +1092,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
     ).not.toContain("script:acme.headless-cooldown");
   });
 
-  it("dry-run 不落 KV、不写巡检调度", async () => {
+  it("dry-run skips KV persistence and patrol schedule writes", async () => {
     const tmpDir = fs.realpathSync(mkdtempSync(path.join(os.tmpdir(), "pilot-api-dryrun-")));
     cleanups.push(() => rmSync(tmpDir, { recursive: true, force: true }));
 
@@ -1131,7 +1131,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
         name: "manifest.json",
         content: JSON.stringify({
           id: "acme.dry-check",
-          name: "试运行副作用探针",
+          name: "Dry-Run Side-Effect Probe",
           version: "1.0.0",
           entry: "index.ts",
           author: "tester",
@@ -1140,7 +1140,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
           params: {
             type: "object",
             properties: {
-              dryRun: { type: "boolean", title: "业务演练" },
+              dryRun: { type: "boolean", title: "Dry Run Mode" },
             },
           },
         }),
@@ -1155,8 +1155,8 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
               const n = Number((await ctx.store.get("runCount")) ?? 0) + 1;
               await ctx.store.set("runCount", n);
               await ctx.store.set("lastRunAt", new Date().toISOString());
-              await ctx.notify.send({ title: "试运行", body: "不应真实下发" });
-              return { status: "waiting", nextRunAfterSec: 600, reason: "冷却中" };
+              await ctx.notify.send({ title: "Dry Run", body: "Should not be delivered" });
+              return { status: "waiting", nextRunAfterSec: 600, reason: "Cooling down" };
             },
           });
         `,
@@ -1175,7 +1175,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
       body: JSON.stringify({ targetKind: "device", targetId: "dev-dry", dryRun: true }),
     });
     if (runRes.status !== 202) {
-      throw new Error(`dry-run 启动失败: ${runRes.status} ${await runRes.text()}`);
+      throw new Error(`dry-run start failed: ${runRes.status} ${await runRes.text()}`);
     }
     const { item: started } = (await runRes.json()) as { item: { runId: string } };
     await inst.context.runManager.waitForRun(started.runId);

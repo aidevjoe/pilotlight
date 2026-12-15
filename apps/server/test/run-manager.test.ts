@@ -68,23 +68,23 @@ function buildHarness(
   deviceRepo.upsert({
     deviceId: "dev-1",
     platform: "android",
-    name: "测试机",
+    name: "Test Device",
     transportAddr: "127.0.0.1:5555",
     enabled: true,
   });
 
   const manifest = {
     id: "s1",
-    name: "脚本一",
+    name: "Script One",
     version: "1.0.0",
     entry: "index.ts",
     permissions: ["device.read"],
     timeoutMs: 30_000,
-    entries: [{ id: "daily", name: "每日任务", exportName: "daily" }],
+    entries: [{ id: "daily", name: "Scheduled Job", exportName: "daily" }],
   };
   scriptRepo.upsert({
     scriptId: "s1",
-    name: "脚本一",
+    name: "Script One",
     version: "1.0.0",
     runtime: "L2-subprocess",
     sourceCode: "export default {run(){}}",
@@ -154,7 +154,7 @@ function buildHarness(
           deviceId: "dev-1",
           platform: "android",
           transportAddr: "127.0.0.1:5555",
-          name: "测试机",
+          name: "Test Device",
         } as never,
         screen: {} as never,
         trace: {} as never,
@@ -221,7 +221,7 @@ describe("@pilot/server RunManager lease handling", () => {
       targetKind: "device",
       targetId: "dev-1",
       activityId: "script:s1",
-      label: "探测",
+      label: "Probe",
     });
     await h.runManager.waitForRun(summary.runId);
     await new Promise((r) => setTimeout(r, 20));
@@ -309,14 +309,14 @@ describe("@pilot/server RunManager lease handling", () => {
     });
     // 等驱动真正进入运行后再停止，确保命中 abort → SIGKILL 路径
     await new Promise((r) => setTimeout(r, 20));
-    const stopped = h.runManager.stopRun(summary.runId, "用户取消脚本执行");
+    const stopped = h.runManager.stopRun(summary.runId, "User cancelled script run");
     expect(stopped.stopped).toBe(true);
     await h.runManager.waitForRun(summary.runId);
     await new Promise((r) => setTimeout(r, 20));
 
     const rec = h.runRepo.getRun(summary.runId);
     expect(rec?.status).toBe("stopped");
-    expect(rec?.summary.reason).toBe("用户取消脚本执行");
+    expect(rec?.summary.reason).toBe("User cancelled script run");
     expect(rec?.summary.error).toBeUndefined();
     // 用户主动取消是预期行为，不产生错误告警
     expect(h.notifications).toHaveLength(0);
@@ -407,11 +407,11 @@ describe("@pilot/server RunManager lease handling", () => {
           name: "manifest.json",
           content: JSON.stringify({
             id: "s1",
-            name: "脚本一",
+            name: "Script One",
             version: "1.0.0",
             entry: "index.ts",
             permissions: ["device.read"],
-            entries: [{ id: "daily", name: "每日任务", exportName: "daily" }],
+            entries: [{ id: "daily", name: "Scheduled Job", exportName: "daily" }],
           }),
         },
         { name: "index.ts", content: "export function daily() { return 1; }" },
@@ -452,7 +452,7 @@ describe("@pilot/server RunManager device session cache", () => {
     deviceRepo.upsert({
       deviceId: "dev-1",
       platform: "android",
-      name: "测试机",
+      name: "Test Device",
       transportAddr: "127.0.0.1:5555",
       enabled: true,
     });
@@ -672,7 +672,7 @@ describe("@pilot/server RunManager device task queue", () => {
     });
 
     await new Promise((r) => setTimeout(r, 10));
-    const stopRes = h.runManager.stopRun(r1.runId, "只停当前");
+    const stopRes = h.runManager.stopRun(r1.runId, "stop current only");
     expect(stopRes.stopped).toBe(true);
 
     await Promise.all([h.runManager.waitForRun(r1.runId), h.runManager.waitForRun(r2.runId)]);
@@ -723,7 +723,7 @@ describe("@pilot/server RunManager device task queue", () => {
     expect(reordered.items.map((q) => q.runId)).toEqual([r4.runId, r2.runId, r3.runId]);
 
     // 单独移出 r2 -> 队列变为 [r4, r3]
-    const removed = h.runManager.stopRun(r2.runId, "移出队列");
+    const removed = h.runManager.stopRun(r2.runId, "removed from queue");
     expect(removed.stopped).toBe(true);
     expect(h.runRepo.getRun(r2.runId)?.status).toBe("stopped");
     expect(
@@ -798,13 +798,13 @@ describe("@pilot/server RunManager device task queue", () => {
     const scriptRepo = new ScriptRepository(db);
     scriptRepo.upsert({
       scriptId: "s1",
-      name: "脚本一",
+      name: "Script One",
       version: "1.0.0",
       runtime: "L2-subprocess",
       sourceCode: "export default {run(){}}",
       manifest: {
         id: "s1",
-        name: "脚本一",
+        name: "Script One",
         version: "1.0.0",
         entry: "index.ts",
         permissions: ["device.read"],
@@ -824,7 +824,7 @@ describe("@pilot/server RunManager device task queue", () => {
       gateway: new DeviceGateway(),
       platformAdapter: {
         connect: async () => {
-          throw new Error("Swipt API 不可达：http://test-iphone.local:45605（fetch failed）");
+          throw new Error("Swipt API unreachable: http://test-iphone.local:45605 (fetch failed)");
         },
       } as never,
       eventBus: new TypedEventBus(),
@@ -843,7 +843,7 @@ describe("@pilot/server RunManager device task queue", () => {
 
     expect(connErrors.length).toBeGreaterThanOrEqual(1);
     expect(connErrors[0]?.deviceId).toBe("ios:iphone");
-    expect(connErrors[0]?.error).toContain("Swipt API 不可达");
+    expect(connErrors[0]?.error).toContain("Swipt API unreachable");
     db.close();
   });
 });
@@ -878,7 +878,7 @@ describe("@pilot/server SchedulerDaemon offline backoff & pre-flight probe", () 
       nextRetryAt?: number;
     } = {
       status: "error",
-      lastError: "Swipt API 不可达",
+      lastError: "Swipt API unreachable",
       updatedAt: 1_000,
       nextRetryAt: 61_000,
     };
@@ -909,11 +909,11 @@ describe("@pilot/server SchedulerDaemon offline backoff & pre-flight probe", () 
           }
           connState = {
             status: "error",
-            lastError: "Swipt API 不可达",
+            lastError: "Swipt API unreachable",
             updatedAt: 61_000,
             nextRetryAt: 181_000,
           };
-          return { ok: false, error: "Swipt API 不可达" };
+          return { ok: false, error: "Swipt API unreachable" };
         },
       }),
     );

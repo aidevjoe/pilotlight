@@ -114,13 +114,13 @@ function createSeededRng(seed: number): () => number {
 describe("@pilot/device-gateway runtime (ScreenReader, HumanLike, AutomationSession)", () => {
   it("finds nodes, resolves nearest title, reads PNG/JPEG sizes, and detects offline errors", () => {
     const titleNode: TextNode = {
-      text: "看视频60秒 (2/6)",
+      text: "Item 60s (2/6)",
       bounds: [80, 420, 520, 470],
       source: "ocr",
       score: 0.98,
     };
     const actionNode: TextNode = {
-      text: "去完成",
+      text: "Start",
       bounds: [780, 500, 960, 560],
       source: "ui",
       score: 1,
@@ -134,9 +134,9 @@ describe("@pilot/device-gateway runtime (ScreenReader, HumanLike, AutomationSess
       capturedAt: Date.now(),
     };
 
-    expect(findNode(obs, "  去 完 成 ", { exact: true })).toEqual(actionNode);
-    expect(findAllNodes(obs, "60秒")).toHaveLength(1);
-    expect(nearestTitle(obs.nodes, actionNode)).toBe("看视频60秒 (2/6)");
+    expect(findNode(obs, "  S t a r t ", { exact: true })).toEqual(actionNode);
+    expect(findAllNodes(obs, "60s")).toHaveLength(1);
+    expect(nearestTitle(obs.nodes, actionNode)).toBe("Item 60s (2/6)");
 
     const pngHeader = Buffer.from(
       "89504e470d0a1a0a0000000d49484452000004380000092c0802000000",
@@ -146,7 +146,7 @@ describe("@pilot/device-gateway runtime (ScreenReader, HumanLike, AutomationSess
     expect(readJpegSize(makeMinimalJpeg(1080, 2348))).toEqual({ width: 1080, height: 2348 });
     expect(readJpegSize(Uint8Array.from([1, 2, 3]))).toBeUndefined();
     expect(looksOffline(new Error("device offline: adb server killed"))).toBe(true);
-    expect(looksOffline(new Error("未确认进入目标页面"))).toBe(false);
+    expect(looksOffline(new Error("target screen not confirmed"))).toBe(false);
   });
 
   it("filters oversized containers and preserves floating overlay OCR nodes", () => {
@@ -154,7 +154,7 @@ describe("@pilot/device-gateway runtime (ScreenReader, HumanLike, AutomationSess
       <hierarchy rotation="0">
         <node package="" text="RootContainer" bounds="[0,0][1080,2400]" />
         <node package="com.example.app" text="banner_thumb.jpg" bounds="[50,200][300,300]" />
-        <node package="com.example.app" text="去完成" content-desc="任务按钮" resource-id="com.example.app:id/btn_go" class="android.widget.Button" clickable="true" bounds="[700,500][920,580]" />
+        <node package="com.example.app" text="Start" content-desc="Action Button" resource-id="com.example.app:id/btn_go" class="android.widget.Button" clickable="true" bounds="[700,500][920,580]" />
       </hierarchy>
     `;
     const parsed = parseUiHierarchy(xml, 1080, 2400);
@@ -165,11 +165,16 @@ describe("@pilot/device-gateway runtime (ScreenReader, HumanLike, AutomationSess
       { text: "12500", bounds: [100, 400, 300, 460], source: "ui", score: 1 },
     ];
     const ocrNodes: TextNode[] = [
-      { text: "恭喜额外获得奖励", bounds: [216, 420, 600, 490], source: "ocr", score: 0.96 },
+      {
+        text: "Bonus confirmation banner",
+        bounds: [216, 420, 600, 490],
+        source: "ocr",
+        score: 0.96,
+      },
       { text: "12500", bounds: [105, 405, 295, 455], source: "ocr", score: 0.99 },
     ];
     mergeMissingOcrNodes(ocrNodes, uiNodes);
-    expect(uiNodes.map((n) => n.text)).toEqual(["12500", "恭喜额外获得奖励"]);
+    expect(uiNodes.map((n) => n.text)).toEqual(["12500", "Bonus confirmation banner"]);
   });
 
   it("maps ScreenReader sources, supports readPageAndVisual, minScore, and enforces readTimeoutMs", async () => {
@@ -181,7 +186,7 @@ describe("@pilot/device-gateway runtime (ScreenReader, HumanLike, AutomationSess
       recognize: async () => {
         ocrCalls += 1;
         return ocrResult([
-          { text: "OCR节点", bounds: [100, 600, 400, 660], source: "ocr", score: 0.9 },
+          { text: "OCR node", bounds: [100, 600, 400, 660], source: "ocr", score: 0.9 },
         ]);
       },
     };
@@ -220,7 +225,7 @@ describe("@pilot/device-gateway runtime (ScreenReader, HumanLike, AutomationSess
   it("computes HumanLike click bounds & bezier swipe and enforces AutomationSession settle & RunControl", async () => {
     const human = new HumanLike({ enabled: true, rng: createSeededRng(42) });
     const node: TextNode = {
-      text: "去完成",
+      text: "Start",
       bounds: [700, 500, 900, 580],
       source: "ui",
       score: 1,
@@ -249,17 +254,17 @@ describe("@pilot/device-gateway runtime (ScreenReader, HumanLike, AutomationSess
       screen: {
         read: async () => {
           readCount += 1;
-          return readCount === 1 ? obsWithText(["加载中"]) : obsWithText(["任务列表", "去完成"]);
+          return readCount === 1 ? obsWithText(["Loading"]) : obsWithText(["Task list", "Start"]);
         },
       },
       sleepFn: async () => {},
     });
     const settled = await session.settle({ maxFrames: 10, maxWaitMs: 5_000 });
     expect(readCount).toBe(3);
-    expect(settled.nodes.map((n) => n.text)).toEqual(["任务列表", "去完成"]);
+    expect(settled.nodes.map((n) => n.text)).toEqual(["Task list", "Start"]);
 
     const control = new RunControl();
-    control.stop("手动中断");
+    control.stop("manual abort");
     const stoppedSession = new AutomationSession({
       deviceId: "dev-1",
       runId: "r-stop",

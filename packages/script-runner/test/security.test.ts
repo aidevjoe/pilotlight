@@ -492,21 +492,21 @@ describe("@pilot/script-runner security & sandbox", () => {
 
     const manifestRaw = {
       id: "acme.multi-suite",
-      name: "多任务示例套件",
+      name: "Multi-Task Demo Suite",
       version: "1.0.0",
       entry: "index.ts",
       permissions: ["device.read", "ocr.read"],
       targetApp: {
         id: "demo-app",
-        name: "示例应用",
+        name: "Demo App",
         androidPkg: "com.example.demo",
       },
-      tags: ["示例", "套件"],
+      tags: ["demo", "suite"],
       triggerMode: "hybrid",
       entries: [
         {
           id: "daily-task",
-          name: "每日打卡",
+          name: "Daily Sync",
           exportName: "dailyTask",
           triggerMode: "queue",
           defaultEnabled: true,
@@ -514,7 +514,7 @@ describe("@pilot/script-runner security & sandbox", () => {
         },
         {
           id: "cooldown-patrol",
-          name: "定时领奖励",
+          name: "Scheduled Monitor",
           exportName: "cooldownPatrol",
           triggerMode: "cooldown",
           defaultEnabled: true,
@@ -522,7 +522,7 @@ describe("@pilot/script-runner security & sandbox", () => {
       ],
     };
     const parsed = parseManifest(manifestRaw);
-    expect(parsed.targetApp?.name).toBe("示例应用");
+    expect(parsed.targetApp?.name).toBe("Demo App");
     expect(parsed.entries).toHaveLength(2);
     expect(resolveScriptEntry(parsed, "daily-task").exportName).toBe("dailyTask");
 
@@ -600,7 +600,7 @@ describe("@pilot/script-runner security & sandbox", () => {
       entry: "index.ts",
       permissions: ["device.read"],
       platforms: ["android"],
-      taskKinds: [{ id: "sign", label: "签到" }],
+      taskKinds: [{ id: "sync", label: "Sync" }],
       entries: [
         {
           id: "inherited",
@@ -612,18 +612,18 @@ describe("@pilot/script-runner security & sandbox", () => {
           name: "iOS Override",
           exportName: "override",
           platforms: ["ios"],
-          taskKinds: [{ id: "browse", label: "浏览" }],
+          taskKinds: [{ id: "monitor", label: "Monitor" }],
         },
       ],
     });
     expect(parsed.platforms).toEqual(["android"]);
-    expect(parsed.taskKinds).toEqual([{ id: "sign", label: "签到" }]);
+    expect(parsed.taskKinds).toEqual([{ id: "sync", label: "Sync" }]);
     const e1 = resolveScriptEntry(parsed, "inherited");
     const e2 = resolveScriptEntry(parsed, "override");
     expect(e1.platforms).toEqual(["android"]);
-    expect(e1.taskKinds).toEqual([{ id: "sign", label: "签到" }]);
+    expect(e1.taskKinds).toEqual([{ id: "sync", label: "Sync" }]);
     expect(e2.platforms).toEqual(["ios"]);
-    expect(e2.taskKinds).toEqual([{ id: "browse", label: "浏览" }]);
+    expect(e2.taskKinds).toEqual([{ id: "monitor", label: "Monitor" }]);
 
     expect(() =>
       parseManifest({
@@ -643,7 +643,7 @@ describe("@pilot/script-runner security & sandbox", () => {
         version: "1.0.0",
         entry: "index.ts",
         permissions: ["device.read"],
-        taskKinds: [{ id: "", label: "缺失ID" }],
+        taskKinds: [{ id: "", label: "Missing ID" }],
       }),
     ).toThrow(ManifestValidationError);
   });
@@ -798,8 +798,8 @@ describe("@pilot/script-runner security & sandbox", () => {
       export default defineScript({
         async run(ctx) {
           console.log("stdout line from console");
-          ctx.log.decide("允许执行", "测试日志链路");
-          ctx.log.act("读取尺寸", "需要分辨率", { step: 1 });
+          ctx.log.decide("Allow execution", "Test log pipeline");
+          ctx.log.act("Read size", "Need resolution", { step: 1 });
           for (let i = 0; i < 45; i += 1) {
             ctx.log.debug("burst debug", { i });
           }
@@ -815,12 +815,12 @@ describe("@pilot/script-runner security & sandbox", () => {
     ).toBe(true);
     expect(
       gateway.logs.some(
-        (l) => l.level === "info" && l.kind === "decision" && l.reason === "测试日志链路",
+        (l) => l.level === "info" && l.kind === "decision" && l.reason === "Test log pipeline",
       ),
     ).toBe(true);
     expect(
       gateway.logs.some(
-        (l) => l.level === "info" && l.kind === "action" && l.reason === "需要分辨率",
+        (l) => l.level === "info" && l.kind === "action" && l.reason === "Need resolution",
       ),
     ).toBe(true);
     expect(gateway.logs.filter((l) => l.level === "debug")).toHaveLength(45);
@@ -1295,14 +1295,14 @@ describe("@pilot/script-runner security & sandbox", () => {
     const device = new FakeDeviceHandle();
     device.mockSnapshot.nodes = [
       {
-        text: "顶部确认",
+        text: "Top Confirm",
         bounds: [400, 100, 600, 180],
         center: { x: 500, y: 140 },
         source: "ui",
         score: 1,
       },
       {
-        text: "底部确认",
+        text: "Bottom Confirm",
         bounds: [400, 2000, 600, 2100],
         center: { x: 500, y: 2050 },
         source: "ui",
@@ -1347,15 +1347,15 @@ describe("@pilot/script-runner security & sandbox", () => {
           async run(ctx) {
             // 1. screen region filtering + click + waitAny + waitGone + scrollUntil
             const clicked = await ctx.screen.click(
-              { textContains: "确认", region: [0, 0.7, 1, 1] },
+              { textContains: "Confirm", region: [0, 0.7, 1, 1] },
             );
             const anyHit = await ctx.screen.waitAny(
-              { top: { text: "顶部确认" }, missing: { text: "不存在" } },
+              { top: { text: "Top Confirm" }, missing: { text: "Nonexistent" } },
               { timeoutMs: 500 },
             );
-            const gone = await ctx.screen.waitGone({ text: "不存在" }, { timeoutMs: 300 });
+            const gone = await ctx.screen.waitGone({ text: "Nonexistent" }, { timeoutMs: 300 });
             const scrolled = await ctx.screen.scrollUntil(
-              { text: "顶部确认" },
+              { text: "Top Confirm" },
               { direction: "down", maxSwipes: 2, settleMs: 10 },
             );
 
@@ -1407,10 +1407,10 @@ describe("@pilot/script-runner security & sandbox", () => {
 
       expect(result.ok).toBe(true);
       expect(result.output).toEqual({
-        clickedText: "底部确认",
+        clickedText: "Bottom Confirm",
         anyKey: "top",
         gone: true,
-        scrolledText: "顶部确认",
+        scrolledText: "Top Confirm",
         clip: "clip-val",
         appReady: true,
         runHasStartedAt: true,

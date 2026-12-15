@@ -251,7 +251,7 @@ describe("@pilot/storage", () => {
     const schedules = new ScheduleRepository(db);
     schedules.upsertSchedule({
       id: "morning",
-      label: "早间",
+      label: "Morning",
       enabled: true,
       targetKind: "device",
       targetIds: [],
@@ -301,7 +301,7 @@ describe("@pilot/storage", () => {
       targetKind: "device",
       targetId: "dev-1",
       runKind: "queue",
-      label: "日常队列",
+      label: "Routine queue",
     });
     runs.saveScreenFrame("20261202-abcd1234", {
       frameSeq: 1,
@@ -310,7 +310,7 @@ describe("@pilot/storage", () => {
       source: "ocr",
       screenSize: "1080x2400",
       nodeCount: 1,
-      nodes: [{ text: "进入", source: "ocr", bounds: [0, 0, 10, 10] }],
+      nodes: [{ text: "Enter", source: "ocr", bounds: [0, 0, 10, 10] }],
     });
     runs.appendEvent({
       ts: 100,
@@ -319,8 +319,8 @@ describe("@pilot/storage", () => {
       targetId: "dev-1",
       level: "info",
       kind: "decision",
-      message: "进入任务",
-      reason: "按钮可见",
+      message: "Enter task",
+      reason: "button visible",
       meta: { x: 100, y: 200 },
       frameSeq: 1,
     });
@@ -334,7 +334,7 @@ describe("@pilot/storage", () => {
     expect(withoutEvidence[0]?.screen).toBeUndefined();
     const withEvidence = runs.queryEvents({ runId: "abcd1234", includeEvidence: true });
     expect(withEvidence[0]?.screen?.packageName).toBe("com.demo");
-    expect(withEvidence[0]?.screen?.nodes[0]?.text).toBe("进入");
+    expect(withEvidence[0]?.screen?.nodes[0]?.text).toBe("Enter");
 
     const notifications = new NotificationRepository(db);
     notifications.upsertChannel({
@@ -348,7 +348,7 @@ describe("@pilot/storage", () => {
       channelId: "bark-main",
       dedupKey: "dev-1:offline",
       severity: "error",
-      title: "设备离线",
+      title: "Device offline",
       status: "sent",
     });
     expect(notifications.findRecentByDedupKey("dev-1:offline", 0)?.status).toBe("sent");
@@ -732,7 +732,7 @@ describe("@pilot/storage runs script attribution", () => {
       targetKind: "device",
       targetId: "dev-1",
       runKind: "script",
-      label: "脚本A",
+      label: "Script A",
       scriptId: "script-a",
       entryId: "daily",
     });
@@ -741,7 +741,7 @@ describe("@pilot/storage runs script attribution", () => {
       targetKind: "device",
       targetId: "dev-1",
       runKind: "script",
-      label: "脚本B",
+      label: "Script B",
       scriptId: "script-b",
     });
     runs.createRun({
@@ -749,7 +749,7 @@ describe("@pilot/storage runs script attribution", () => {
       targetKind: "device",
       targetId: "dev-2",
       runKind: "queue",
-      label: "跨脚本队列",
+      label: "Cross-script queue",
     });
 
     const all = runs.listRuns({ limit: 50 });
@@ -787,7 +787,7 @@ describe("@pilot/storage runs script attribution", () => {
       targetKind: "device",
       targetId: "dev-1",
       runKind: "script",
-      label: "上次进程崩溃时残留",
+      label: "Orphaned from previous crash",
       summary: { ok: false, step: 3 },
     });
     runs.createRun({
@@ -795,7 +795,7 @@ describe("@pilot/storage runs script attribution", () => {
       targetKind: "device",
       targetId: "dev-1",
       runKind: "script",
-      label: "已完成",
+      label: "Completed",
     });
     runs.finishRun("run-ok", "success", { ok: true });
 
@@ -882,7 +882,7 @@ describe("@pilot/storage runs script attribution", () => {
       source: "ocr" as const,
       screenSize: "1080x2400",
       nodeCount: 1,
-      nodes: [{ text: "签到", source: "ocr" as const, bounds: [1, 2, 3, 4] as const }],
+      nodes: [{ text: "Action", source: "ocr" as const, bounds: [1, 2, 3, 4] as const }],
     };
     runs.saveScreenFrame("run-log-ops", frame);
     runs.saveScreenFrame("run-log-ops", frame);

@@ -41,7 +41,7 @@ describe("@pilot/device-gateway OCR", () => {
           buf = buf.subarray(4 + len);
           const payload = Buffer.from(
             JSON.stringify({
-              nodes: [{ text: `识别文本#${myConn}`, bounds: [10, 20, 100, 60], score: 0.95 }],
+              nodes: [{ text: `Detected text #${myConn}`, bounds: [10, 20, 100, 60], score: 0.95 }],
             }),
             "utf8",
           );
@@ -71,17 +71,17 @@ describe("@pilot/device-gateway OCR", () => {
     closables.push(async () => client.close());
 
     const r1 = await client.recognize(Uint8Array.from([1, 2, 3]));
-    expect(r1.nodes[0]?.text).toBe("识别文本#1");
+    expect(r1.nodes[0]?.text).toBe("Detected text #1");
 
     // Wait a tick for server socket destroy, then client should silently reconnect on next call
     await new Promise((resolve) => setTimeout(resolve, 30));
     const r2 = await client.recognize(Uint8Array.from([4, 5, 6]));
-    expect(r2.nodes[0]?.text).toBe("识别文本#2");
+    expect(r2.nodes[0]?.text).toBe("Detected text #2");
     expect(connectionCount).toBe(2);
 
     // Subsequent call reuses connection #2
     const r3 = await client.recognize(Uint8Array.from([7, 8, 9]));
-    expect(r3.nodes[0]?.text).toBe("识别文本#2");
+    expect(r3.nodes[0]?.text).toBe("Detected text #2");
     expect(connectionCount).toBe(2);
   });
 
@@ -111,7 +111,9 @@ describe("@pilot/device-gateway OCR", () => {
               const len = buf.readUInt32BE(0);
               if (buf.byteLength >= 4 + len) {
                 const body = Buffer.from(
-                  JSON.stringify({ nodes: [{ text: "已恢复", bounds: [0, 0, 10, 10], score: 1 }] }),
+                  JSON.stringify({
+                    nodes: [{ text: "Recovered", bounds: [0, 0, 10, 10], score: 1 }],
+                  }),
                 );
                 const hdr = Buffer.allocUnsafe(4);
                 hdr.writeUInt32BE(body.byteLength, 0);
@@ -134,7 +136,7 @@ describe("@pilot/device-gateway OCR", () => {
 
     const result = await client.recognize(Uint8Array.from([0xff, 0xd8]));
     expect(restarted).toBe(true);
-    expect(result.nodes[0]?.text).toBe("已恢复");
+    expect(result.nodes[0]?.text).toBe("Recovered");
   });
 
   it("supports HttpOcrClient and queryReportedAdbPort", async () => {
@@ -152,7 +154,7 @@ describe("@pilot/device-gateway OCR", () => {
         res.setHeader("Content-Type", "application/json");
         res.end(
           JSON.stringify({
-            nodes: [{ text: "确认按钮", bounds: [100, 200, 300, 260], score: 0.99 }],
+            nodes: [{ text: "Confirm Button", bounds: [100, 200, 300, 260], score: 0.99 }],
           }),
         );
         return;
@@ -171,7 +173,7 @@ describe("@pilot/device-gateway OCR", () => {
     const pngMagic = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]);
     const result = await httpOcr.recognize(pngMagic);
     expect(result.nodes).toHaveLength(1);
-    expect(result.nodes[0]?.text).toBe("确认按钮");
+    expect(result.nodes[0]?.text).toBe("Confirm Button");
     expect(result.engine.provider).toBe("custom");
     expect(ocrContentType).toBe("image/png");
   });
@@ -185,7 +187,7 @@ describe("@pilot/device-gateway OCR", () => {
           results: [
             [
               {
-                text: "操作成功",
+                text: "Operation Succeeded",
                 confidence: 0.96,
                 text_region: [
                   [10, 20],
@@ -212,7 +214,7 @@ describe("@pilot/device-gateway OCR", () => {
       width: 1000,
       height: 2000,
     });
-    expect(result.nodes[0]).toMatchObject({ text: "操作成功", score: 0.96 });
+    expect(result.nodes[0]).toMatchObject({ text: "Operation Succeeded", score: 0.96 });
     expect(result.nodes[0]?.bounds).toEqual([10, 20, 110, 60]);
     expect(result.unpositioned).toHaveLength(0);
     expect(result.warnings).toEqual([]);
@@ -223,7 +225,7 @@ describe("@pilot/device-gateway OCR", () => {
     const server = http.createServer((req, res) => {
       req.resume();
       res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify({ data: ["第一行", "第二行"] }));
+      res.end(JSON.stringify({ data: ["Line One", "Line Two"] }));
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const port = (server.address() as net.AddressInfo).port;
@@ -232,7 +234,7 @@ describe("@pilot/device-gateway OCR", () => {
     const client = new HttpOcrClient({ url: `http://127.0.0.1:${port}/ocr` });
     const result = await client.recognize(Uint8Array.from([1, 2, 3]));
     expect(result.nodes).toHaveLength(0);
-    expect(result.unpositioned.map((l) => l.text)).toEqual(["第一行", "第二行"]);
+    expect(result.unpositioned.map((l) => l.text)).toEqual(["Line One", "Line Two"]);
     expect(result.warnings[0]?.code).toBe("NO_COORDINATES");
   });
 

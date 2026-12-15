@@ -163,7 +163,7 @@ describe("@pilot/server P3 realtime (Policy, WS Scrcpy, SSE)", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         deviceId: "dev-ws-1",
-        name: "WS 测试机",
+        name: "WS Test Device",
         platform: "android",
         transportAddr: "127.0.0.1:5555",
       }),
@@ -216,13 +216,13 @@ describe("@pilot/server P3 realtime (Policy, WS Scrcpy, SSE)", () => {
       width: 960,
       height: 2133,
     });
-    savedCallbacks?.onDeviceMessage?.({ type: "clipboard", text: "手机剪贴板" });
+    savedCallbacks?.onDeviceMessage?.({ type: "clipboard", text: "device clipboard" });
 
     ws.send(JSON.stringify({ type: "touch", action: 0, x: 500, y: 1200 }));
     ws.send(JSON.stringify({ type: "back" }));
     ws.send(JSON.stringify({ type: "home" }));
     ws.send(JSON.stringify({ type: "unlock" }));
-    ws.send(JSON.stringify({ type: "clipboard:set", text: "电脑文本", paste: true }));
+    ws.send(JSON.stringify({ type: "clipboard:set", text: "host text", paste: true }));
 
     await new Promise((r) => setTimeout(r, 380));
 
@@ -236,10 +236,12 @@ describe("@pilot/server P3 realtime (Policy, WS Scrcpy, SSE)", () => {
     expect(recordedActions).toContain("home");
     expect(recordedActions).toContain("wakeup");
     expect(recordedActions).toContain("swipeUp");
-    expect(recordedActions).toContain("clipboard:电脑文本");
+    expect(recordedActions).toContain("clipboard:host text");
     expect(recordedActions).toContain("power:false");
     expect(textMessages.some((m) => m.type === "screen_state" && m.screenOn === false)).toBe(true);
-    expect(textMessages.some((m) => m.type === "clipboard" && m.text === "手机剪贴板")).toBe(true);
+    expect(textMessages.some((m) => m.type === "clipboard" && m.text === "device clipboard")).toBe(
+      true,
+    );
     expect(textMessages.some((m) => m.type === "clipboard_sent" && m.sequence === "7")).toBe(true);
 
     // 验证 HTTP 物理屏控制接口与配置热更新重连
@@ -290,10 +292,10 @@ describe("@pilot/server P3 realtime (Policy, WS Scrcpy, SSE)", () => {
                 runId: "r-sse",
                 level: "info",
                 kind: "decision",
-                message: "SSE推送成功",
+                message: "SSE push succeeded",
               });
             }
-            if (collected.includes("SSE推送成功")) {
+            if (collected.includes("SSE push succeeded")) {
               req.destroy();
               resolve(collected);
             }
@@ -306,7 +308,7 @@ describe("@pilot/server P3 realtime (Policy, WS Scrcpy, SSE)", () => {
     expect(sseData).toContain("event: connected");
     expect(sseData).toContain("id: 1");
     expect(sseData).toContain("event: log");
-    expect(sseData).toContain("SSE推送成功");
+    expect(sseData).toContain("SSE push succeeded");
   });
 
   it("replays missed persisted log events on SSE reconnect via Last-Event-ID and sinceSeq", async () => {

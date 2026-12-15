@@ -27,7 +27,7 @@ const mockInspectPayload: DeviceInspectPayload = {
   nodes: [
     {
       source: "ui",
-      text: "去完成",
+      text: "Start",
       bounds: [100, 200, 300, 260],
       center: { x: 200, y: 230 },
     },

@@ -56,13 +56,13 @@ vi.mock("../lib/store.js", () => ({
 const sampleScripts: ScriptListItem[] = [
   {
     scriptId: "hl.sync-hook",
-    name: "同步回传脚本",
+    name: "Sync Script",
     version: "1.0.0",
     runtime: "L2-subprocess",
     sourceCode: "",
     manifest: {
       scriptId: "hl.sync-hook",
-      name: "同步回传脚本",
+      name: "Sync Script",
       version: "1.0.0",
       entry: "index.ts",
       permissions: [],
@@ -73,8 +73,8 @@ const sampleScripts: ScriptListItem[] = [
     platforms: ["headless"],
     entries: [
       {
-        id: "checkin",
-        name: "每日签到",
+        id: "primary",
+        name: "Primary Job",
         enabled: true,
         params: {
           type: "object",
@@ -141,7 +141,7 @@ const firstWebhook: WebhookItem = {
   targetKind: "headless",
   targetId: "headless:default",
   scriptId: "hl.sync-hook",
-  entryId: "checkin",
+  entryId: "primary",
   defaultParams: { repo: "pilotlight" },
   paramMapping: {
     mode: "rules",
@@ -225,7 +225,7 @@ describe("WebhookSettingsCard refactored UX", () => {
 
     const syncRowText = rows[0]?.textContent ?? "";
     expect(syncRowText).toContain("GitHub Push 同步");
-    expect(syncRowText).toContain("同步回传脚本 / 每日签到");
+    expect(syncRowText).toContain("Sync Script / Primary Job");
     expect(syncRowText).toContain("等待结果 · 30s");
     expect(syncRowText).toContain("仅返回结果");
     expect(syncRowText).toContain("2 条提取规则");
@@ -272,11 +272,11 @@ describe("WebhookSettingsCard refactored UX", () => {
     });
 
     const entrySelect = Array.from(dialog?.querySelectorAll("select") ?? []).find((s) =>
-      Array.from(s.options).some((o) => o.value === "checkin"),
+      Array.from(s.options).some((o) => o.value === "primary"),
     );
     expect(entrySelect).toBeTruthy();
     await act(async () => {
-      if (entrySelect) setInputValue(entrySelect, "checkin");
+      if (entrySelect) setInputValue(entrySelect, "primary");
     });
 
     // Script declared params should be displayed immediately, and live curl preview should include them
@@ -363,7 +363,7 @@ describe("WebhookSettingsCard refactored UX", () => {
         name: "快捷指令回传",
         actionKind: "script",
         scriptId: "hl.sync-hook",
-        entryId: "checkin",
+        entryId: "primary",
         defaultWaitSec: 30,
         responseMode: "template",
         responseTemplate: '{"ok":{{ok}}}',
@@ -470,7 +470,7 @@ describe("WebhookSettingsCard refactored UX", () => {
         "wh-1",
         expect.objectContaining({
           name: "GitHub Push 同步",
-          entryId: "checkin",
+          entryId: "primary",
           defaultWaitSec: 60,
           responseMode: "output",
           defaultParams: { repo: "pilotlight" },
@@ -545,10 +545,10 @@ describe("WebhookSettingsCard refactored UX", () => {
     expect(dialog).toBeTruthy();
 
     const entrySelect = Array.from(dialog?.querySelectorAll("select") ?? []).find((s) =>
-      Array.from(s.options).some((o) => o.value === "checkin"),
+      Array.from(s.options).some((o) => o.value === "primary"),
     );
     await act(async () => {
-      if (entrySelect) setInputValue(entrySelect, "checkin");
+      if (entrySelect) setInputValue(entrySelect, "primary");
     });
 
     // Structured parameter table with monospace JSON Schema code types (no Chinese "文本"/"数字")

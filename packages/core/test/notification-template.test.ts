@@ -6,7 +6,7 @@ import { NotificationService, renderNotificationTemplate } from "../src/index.js
 describe("notification templates & run.finished routing", () => {
   it("renders nested output, run, and account placeholders safely without eval", () => {
     const event: NotificationEvent = {
-      title: "Script finished: Daily Check-in",
+      title: "Script finished: Daily Sync",
       body: "signedIn: true · balance: 1280",
       severity: "info",
       targetKind: "headless",
@@ -22,7 +22,7 @@ describe("notification templates & run.finished routing", () => {
         },
         step: { index: 3, total: 7, label: "Walk Task" },
         output: { signedIn: true, pointsDelta: 50, balance: 1280, nested: { tier: "gold" } },
-        run: { id: "run-42", label: "Daily Check-in", status: "success", durationMs: 320 },
+        run: { id: "run-42", label: "Daily Sync", status: "success", durationMs: 320 },
         account: { remark: "Main Account", envName: "MY_COOKIE" },
       },
       ts: Date.now(),
@@ -34,7 +34,7 @@ describe("notification templates & run.finished routing", () => {
         event,
       ),
     ).toBe(
-      "[Test-Tablet 192.168.1.100:38491] (3/7) [Main Account] Daily Check-in: +50 (balance=1280, tier=gold)",
+      "[Test-Tablet 192.168.1.100:38491] (3/7) [Main Account] Daily Sync: +50 (balance=1280, tier=gold)",
     );
 
     // Missing keys and prototype traversal degrade safely to empty string
@@ -75,7 +75,7 @@ describe("notification templates & run.finished routing", () => {
     });
 
     const finishedEvent: NotificationEvent = {
-      title: "Script finished: Check-in",
+      title: "Script finished: Sync",
       body: "balance: 1280",
       severity: "info",
       targetKind: "headless",
@@ -84,7 +84,7 @@ describe("notification templates & run.finished routing", () => {
       metadata: {
         eventType: "run.finished",
         output: { pointsDelta: 50, balance: 1280 },
-        run: { label: "Check-in", status: "success" },
+        run: { label: "Sync", status: "success" },
         account: { remark: "VIP" },
       },
       ts: Date.now(),
@@ -97,7 +97,7 @@ describe("notification templates & run.finished routing", () => {
     // Add explicit rule with templates for run.finished
     ruleRepo.upsert({
       ruleId: "rule-finished",
-      name: "Check-in Summary",
+      name: "Sync Summary",
       enabled: true,
       events: ["run.finished"],
       minSeverity: "info",
@@ -110,7 +110,7 @@ describe("notification templates & run.finished routing", () => {
 
     await service.emit(finishedEvent);
     expect(sent).toHaveLength(1);
-    expect(sent[0]?.title).toBe("Check-in (VIP)");
+    expect(sent[0]?.title).toBe("Sync (VIP)");
     expect(sent[0]?.body).toBe("Delta: +50, Balance: 1280");
     db.close();
   });

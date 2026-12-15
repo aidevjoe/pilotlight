@@ -5,11 +5,11 @@ describe("formatActiveRunLabel", () => {
   it("deduplicates single-script runs whose run label matches step label", () => {
     expect(
       formatActiveRunLabel({
-        label: "Demo Suite · Daily Check-in",
+        label: "Demo Suite · Primary Job",
         currentStepIndex: 0,
-        steps: [{ label: "Demo Suite · Daily Check-in", status: "running" }],
+        steps: [{ label: "Demo Suite · Primary Job", status: "running" }],
       }),
-    ).toBe("Demo Suite · Daily Check-in");
+    ).toBe("Demo Suite · Primary Job");
   });
 
   it("avoids repeating schedule name when step label already starts with it", () => {
@@ -17,17 +17,17 @@ describe("formatActiveRunLabel", () => {
       formatActiveRunLabel({
         label: "Demo App",
         currentStepIndex: 0,
-        steps: [{ label: "Demo App · Task Suite · Check-in", status: "running" }],
+        steps: [{ label: "Demo App · Task Suite · Primary", status: "running" }],
       }),
-    ).toBe("Demo App · Task Suite · Check-in");
+    ).toBe("Demo App · Task Suite · Primary");
 
     expect(
       formatActiveRunLabel({
         label: "Demo App",
         currentStepIndex: 0,
-        steps: [{ label: "Demo App·Check-in", status: "running" }],
+        steps: [{ label: "Demo App·Primary", status: "running" }],
       }),
-    ).toBe("Demo App·Check-in");
+    ).toBe("Demo App·Primary");
   });
 
   it("combines schedule label and active step label when distinct", () => {

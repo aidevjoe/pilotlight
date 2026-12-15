@@ -48,12 +48,12 @@ afterEach(async () => {
 describe("@pilot/u2-client", () => {
   it("builds UiSelector bitmask payloads accurately", () => {
     const payload = buildSelectorPayload({
-      text: "立即执行",
+      text: "Run Now",
       clickable: true,
       resourceId: "com.example.alpha:id/btn",
     });
     expect(payload.mask).toBe(1 | 4096 | 2097152);
-    expect(payload.text).toBe("立即执行");
+    expect(payload.text).toBe("Run Now");
     expect(payload.clickable).toBe(true);
     expect(payload.childOrSibling).toEqual([]);
   });
@@ -62,13 +62,13 @@ describe("@pilot/u2-client", () => {
     const xml = `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
       <hierarchy rotation="0">
         <node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.example.alpha" bounds="[0,0][1080,2400]">
-          <node index="1" text="立即执行" content-desc="" resource-id="com.example.alpha:id/cta" class="android.widget.Button" package="com.example.alpha" bounds="[700,500][900,580]" />
+          <node index="1" text="Run Now" content-desc="" resource-id="com.example.alpha:id/cta" class="android.widget.Button" package="com.example.alpha" bounds="[700,500][900,580]" />
         </node>
       </hierarchy>`;
 
     const matches = queryXPath(
       xml,
-      '//node[@text="立即执行" or @resource-id="com.example.alpha:id/cta"]',
+      '//node[@text="Run Now" or @resource-id="com.example.alpha:id/cta"]',
     );
     expect(matches).toHaveLength(1);
     expect(matches[0]?.center).toEqual([800, 540]);
@@ -80,8 +80,8 @@ describe("@pilot/u2-client", () => {
       <!-- comment with <node text="ignored" /> -->
       <hierarchy rotation="0">
         <node index="0" text="A &amp; B &gt; C &#x4e2d;&#10;行" content-desc='quote &quot;ok&quot; > 0' resource-id="com.example:id/item_1" clickable="true" package="com.example" bounds="[10,20][110,120]" />
-        <node index="1" text="开始同步" content-desc="" resource-id="com.example:id/item_2" clickable="true" package="com.example" bounds="[200,300][400,380]" />
-        <node index="2" text="已完成" content-desc="" resource-id="com.example:id/item_3" clickable="false" package="com.example" bounds="[200,400][400,480]" />
+        <node index="1" text="Start Sync" content-desc="" resource-id="com.example:id/item_2" clickable="true" package="com.example" bounds="[200,300][400,380]" />
+        <node index="2" text="Completed" content-desc="" resource-id="com.example:id/item_3" clickable="false" package="com.example" bounds="[200,400][400,480]" />
       </hierarchy>`;
 
     const decoded = queryXPath(xml, '//node[contains(@text, "A & B > C 中")]');
@@ -91,17 +91,17 @@ describe("@pilot/u2-client", () => {
 
     const compound = queryXPath(
       xml,
-      '/hierarchy/node[@clickable="true" and starts-with(@text, "开始") and not(@text="已完成")]',
+      '/hierarchy/node[@clickable="true" and starts-with(@text, "Start") and not(@text="Completed")]',
     );
     expect(compound).toHaveLength(1);
     expect(compound[0]?.resourceId).toBe("com.example:id/item_2");
 
     const positional = queryXPath(xml, '//node[@clickable="true"][2]');
     expect(positional).toHaveLength(1);
-    expect(positional[0]?.text).toBe("开始同步");
+    expect(positional[0]?.text).toBe("Start Sync");
 
-    const union = queryXPath(xml, '//node[@text="开始同步"] | //node[@text="已完成"]');
-    expect(union.map((m) => m.text)).toEqual(["开始同步", "已完成"]);
+    const union = queryXPath(xml, '//node[@text="Start Sync"] | //node[@text="Completed"]');
+    expect(union.map((m) => m.text)).toEqual(["Start Sync", "Completed"]);
 
     // 容忍截断/不完整 XML，不抛异常
     expect(() =>
@@ -167,10 +167,10 @@ describe("@pilot/u2-client", () => {
       pasted.push(text);
     });
 
-    await client.inputText("测试文本A");
-    await client.inputText("测试文本B");
+    await client.inputText("Sample Text A");
+    await client.inputText("Sample Text B");
 
-    expect(pasted).toEqual(["测试文本A", "测试文本B"]);
+    expect(pasted).toEqual(["Sample Text A", "Sample Text B"]);
   });
 
   it("fails clearly when no text input channel is injected", async () => {
@@ -183,7 +183,7 @@ describe("@pilot/u2-client", () => {
       endpointUrl,
     });
 
-    await expect(client.inputText("测试文本A")).rejects.toThrow(/no text input channel/);
+    await expect(client.inputText("Sample Text A")).rejects.toThrow(/no text input channel/);
   });
 
   it("sends Accept-Encoding='' and implements retries, swipe steps, screenshot, and xpath click", async () => {
@@ -224,7 +224,7 @@ describe("@pilot/u2-client", () => {
             jsonrpc: "2.0",
             id: req.id,
             result:
-              '<hierarchy rotation="0"><node text="确认提交" bounds="[100,200][300,300]" package="com.example.alpha" /></hierarchy>',
+              '<hierarchy rotation="0"><node text="Confirm Submit" bounds="[100,200][300,300]" package="com.example.alpha" /></hierarchy>',
           };
         case "click":
           return { jsonrpc: "2.0", id: req.id, result: true };
@@ -257,7 +257,7 @@ describe("@pilot/u2-client", () => {
       ],
       0.5,
     );
-    const clicked = await client.xpath('//node[@text="确认提交"]').click();
+    const clicked = await client.xpath('//node[@text="Confirm Submit"]').click();
     expect(clicked).toBe(true);
 
     // Check Accept-Encoding header
@@ -271,7 +271,7 @@ describe("@pilot/u2-client", () => {
     expect(clickCall?.params).toEqual([200, 250]);
   });
 
-  it("swipePoints 的 steps 按段分配，多段轨迹不会被放大总时长", async () => {
+  it("distributes swipePoints steps per segment without inflating total duration", async () => {
     let recorded: U2JsonRpcRequest | undefined;
     const endpointUrl = await startMockRpcServer((req) => {
       if (req.method === "swipePoints") recorded = req;

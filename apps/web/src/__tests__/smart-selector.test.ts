@@ -28,7 +28,7 @@ describe("smart-selector", () => {
     expect(isLikelyDynamicText("12:30")).toBe(true);
     expect(isLikelyDynamicText("3/10")).toBe(true);
     expect(isLikelyDynamicText("998")).toBe(true);
-    expect(isLikelyDynamicText("立即领取")).toBe(false);
+    expect(isLikelyDynamicText("Confirm")).toBe(false);
     expect(isLikelyDynamicText("Sign In")).toBe(false);
   });
 
@@ -62,12 +62,12 @@ describe("smart-selector", () => {
 
   it("automatically disambiguates repeated text buttons with normalized region", () => {
     const btn1 = makeNode({
-      text: "去完成",
+      text: "Start",
       bounds: [760, 500, 980, 580],
       center: { x: 870, y: 540 },
     });
     const btn2 = makeNode({
-      text: "去完成",
+      text: "Start",
       bounds: [760, 1200, 980, 1280],
       center: { x: 870, y: 1240 },
     });
@@ -98,7 +98,7 @@ describe("smart-selector", () => {
     });
     const ocrBtn = makeNode({
       source: "ocr",
-      text: "立即签到",
+      text: "Submit",
       score: 0.96,
       bounds: [340, 1400, 740, 1520],
       center: { x: 540, y: 1460 },
@@ -154,6 +154,6 @@ describe("smart-selector", () => {
     expect(code).toContain(
       'await ctx.screen.click({ resourceId: "com.example.shopapp:id/iv_close" })',
     );
-    expect(code).toContain('await ctx.screen.click({ text: "立即签到" }, { source: "full" })');
+    expect(code).toContain('await ctx.screen.click({ text: "Submit" }, { source: "full" })');
   });
 });
