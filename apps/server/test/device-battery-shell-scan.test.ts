@@ -306,7 +306,7 @@ describe("@pilot/server device scan dedup, battery cache, and ADB shell", () => 
     expect(runSpy).toHaveBeenCalledTimes(2);
 
     // 4. Audit log contains device.shell entries
-    const auditRes = await fetch(`${baseUrl}/api/audit-logs?action=device.shell`);
+    const auditRes = await fetch(`${baseUrl}/api/audit?action=device.shell`);
     expect(auditRes.status).toBe(200);
     const auditJson = (await auditRes.json()) as {
       items: Array<{ action: string; resourceId?: string; outcome: string }>;
