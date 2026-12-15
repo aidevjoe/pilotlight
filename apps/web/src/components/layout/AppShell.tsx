@@ -13,6 +13,7 @@ import {
   LayoutDashboard,
   LogOut,
   Moon,
+  MoreHorizontal,
   RefreshCw,
   ScanText,
   ScrollText,
@@ -23,6 +24,7 @@ import {
   Smartphone,
   Store,
   Sun,
+  X,
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "../../lib/auth-context.js";
@@ -36,6 +38,8 @@ import {
   type CommandPaletteItem,
   ConfirmDialog,
   ToastHost,
+  useDialogLayer,
+  useSheetSwipeDismiss,
 } from "../ui/index.js";
 
 interface NavItemDef {
@@ -43,7 +47,6 @@ interface NavItemDef {
   labelKey: StaticMessageKey;
   shortLabelKey: StaticMessageKey;
   icon: ReactNode;
-  mobilePrimary?: boolean;
   pinnedBottom?: boolean;
 }
 
@@ -53,28 +56,24 @@ const NAV_ITEMS: NavItemDef[] = [
     labelKey: "nav.dashboard",
     shortLabelKey: "nav.dashboardShort",
     icon: <LayoutDashboard size={18} />,
-    mobilePrimary: true,
   },
   {
     id: "devices",
     labelKey: "nav.devices",
     shortLabelKey: "nav.devicesShort",
     icon: <Smartphone size={18} />,
-    mobilePrimary: true,
   },
   {
     id: "automation",
     labelKey: "nav.automation",
     shortLabelKey: "nav.automationShort",
     icon: <Code2 size={18} />,
-    mobilePrimary: true,
   },
   {
     id: "schedules",
     labelKey: "nav.schedules",
     shortLabelKey: "nav.schedulesShort",
     icon: <CalendarClock size={18} />,
-    mobilePrimary: true,
   },
   {
     id: "env",
@@ -93,7 +92,6 @@ const NAV_ITEMS: NavItemDef[] = [
     labelKey: "nav.settings",
     shortLabelKey: "nav.settingsShort",
     icon: <Settings size={18} />,
-    mobilePrimary: true,
     pinnedBottom: true,
   },
 ];
@@ -273,6 +271,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   } = useAppStore();
   const [cmdOpen, setCmdOpen] = useState(false);
   const [isStandalone, setIsStandalone] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreSheetRef = useRef<HTMLElement | null>(null);
+  const closeMore = () => setMoreOpen(false);
+  useDialogLayer(moreOpen, moreSheetRef, closeMore);
+  useSheetSwipeDismiss(moreSheetRef, closeMore, moreOpen, 1023);
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
   const [sseBannerVisible, setSseBannerVisible] = useState(false);
   const sseEverConnectedRef = useRef(false);
@@ -298,6 +301,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        setMoreOpen(false);
         setCmdOpen((v) => !v);
       }
     };
@@ -312,9 +316,21 @@ export function AppShell({ children }: { children: ReactNode }) {
   const currentItem = visibleNavItems.find((i) => i.id === tab) ?? visibleNavItems[0];
   const primaryNav = visibleNavItems.filter((i) => !i.pinnedBottom);
   const pinnedNav = visibleNavItems.filter((i) => i.pinnedBottom);
-  const mobilePrimary = visibleNavItems.filter((i) => i.mobilePrimary);
+  const mobilePrimaryIds: NavTab[] = isHeadlessMode
+    ? ["dashboard", "env", "automation", "schedules"]
+    : ["dashboard", "devices", "automation", "schedules"];
+  const mobilePrimary = mobilePrimaryIds
+    .map((id) => visibleNavItems.find((i) => i.id === id))
+    .filter((i): i is NavItemDef => Boolean(i));
+  const mobilePrimarySet = new Set(mobilePrimary.map((i) => i.id));
+  const mobileOverflow = visibleNavItems.filter((i) => !mobilePrimarySet.has(i.id));
   const hasScriptUpdates = Object.keys(scriptUpdates).length > 0;
   const expiredEnvCount = status?.env?.expiredCount ?? 0;
+  const overflowHasActive = mobileOverflow.some((i) => i.id === tab);
+  const overflowExpiredEnvCount = mobileOverflow.some((i) => i.id === "env") ? expiredEnvCount : 0;
+  const overflowHasUpdate =
+    (mobileOverflow.some((i) => i.id === "settings") && hasVisibleUpdate) ||
+    (mobileOverflow.some((i) => i.id === "automation") && hasScriptUpdates);
   const activeRunCount = status?.activeRuns.length ?? 0;
   const queuedRunCount = queuedRuns.length;
   const runPillLabel =
@@ -518,6 +534,20 @@ export function AppShell({ children }: { children: ReactNode }) {
               <kbd className="pl-kbd">⌘K</kbd>
             </button>
 
+            <Button
+              size="sm"
+              variant="ghost"
+              className="pl-topbar-icon-btn pl-mobile-only"
+              aria-label={t("nav.quickSearch")}
+              title={t("nav.quickSearchTitle")}
+              onClick={() => {
+                setMoreOpen(false);
+                setCmdOpen(true);
+              }}
+            >
+              <Search size={15} />
+            </Button>
+
             {status && (
               <button
                 type="button"
@@ -576,17 +606,97 @@ export function AppShell({ children }: { children: ReactNode }) {
         <main className="pl-content">{children}</main>
       </div>
 
+      {moreOpen && mobileOverflow.length > 0 && (
+        <>
+          <button
+            type="button"
+            className="pl-bottom-more-backdrop"
+            aria-label={t("common.close")}
+            onClick={() => setMoreOpen(false)}
+          />
+          <section
+            ref={moreSheetRef}
+            id="pl-bottom-more-sheet"
+            tabIndex={-1}
+            className="pl-bottom-more-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("nav.moreAria")}
+            style={{ outline: "none" }}
+          >
+            <div className="pl-bottom-more-header">
+              <span className="pl-bottom-more-title">{t("nav.moreTitle")}</span>
+              <Button
+                size="sm"
+                variant="ghost"
+                iconOnly
+                aria-label={t("common.close")}
+                onClick={() => setMoreOpen(false)}
+              >
+                <X size={15} />
+              </Button>
+            </div>
+            <div className="pl-bottom-more-list">
+              {mobileOverflow.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="pl-bottom-more-item"
+                  data-active={tab === item.id}
+                  onClick={() => {
+                    setTab(item.id);
+                    setMoreOpen(false);
+                  }}
+                >
+                  <span className="pl-bottom-more-item-icon">{item.icon}</span>
+                  <span className="pl-bottom-more-item-label">{t(item.labelKey)}</span>
+                  {item.id === "env" && expiredEnvCount > 0 && (
+                    <span
+                      className="pl-badge"
+                      data-tone="danger"
+                      style={{ marginLeft: "auto", fontSize: 11, padding: "1px 7px" }}
+                      title={t("nav.envExpiredTitle", { count: expiredEnvCount })}
+                    >
+                      {expiredEnvCount > 99 ? "99+" : expiredEnvCount}
+                    </span>
+                  )}
+                  {((item.id === "settings" && hasVisibleUpdate) ||
+                    (item.id === "automation" && hasScriptUpdates)) && (
+                    <span
+                      className="pl-update-dot"
+                      style={{ marginLeft: "auto" }}
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+              ))}
+            </div>
+          </section>
+        </>
+      )}
+
       <nav className="pl-bottom-nav" aria-label={t("nav.bottomAria")}>
         {mobilePrimary.map((item) => (
           <button
             key={item.id}
             type="button"
             className="pl-bottom-item"
-            data-active={tab === item.id}
-            onClick={() => setTab(item.id)}
+            data-active={!moreOpen && tab === item.id}
+            onClick={() => {
+              setMoreOpen(false);
+              setTab(item.id);
+            }}
           >
             <span className="pl-bottom-icon-wrap">
               {item.icon}
+              {item.id === "env" && expiredEnvCount > 0 && (
+                <span
+                  className="pl-bottom-badge"
+                  title={t("nav.envExpiredTitle", { count: expiredEnvCount })}
+                >
+                  {expiredEnvCount > 99 ? "99+" : expiredEnvCount}
+                </span>
+              )}
               {((item.id === "settings" && hasVisibleUpdate) ||
                 (item.id === "automation" && hasScriptUpdates)) && (
                 <span className="pl-update-dot pl-bottom-update-dot" aria-hidden="true" />
@@ -595,6 +705,32 @@ export function AppShell({ children }: { children: ReactNode }) {
             <span>{t(item.shortLabelKey)}</span>
           </button>
         ))}
+        {mobileOverflow.length > 0 && (
+          <button
+            type="button"
+            className="pl-bottom-item"
+            data-active={moreOpen || overflowHasActive}
+            aria-expanded={moreOpen}
+            aria-controls="pl-bottom-more-sheet"
+            aria-label={t("nav.moreAria")}
+            onClick={() => setMoreOpen((v) => !v)}
+          >
+            <span className="pl-bottom-icon-wrap">
+              <MoreHorizontal size={18} />
+              {overflowExpiredEnvCount > 0 ? (
+                <span
+                  className="pl-bottom-badge"
+                  title={t("nav.envExpiredTitle", { count: overflowExpiredEnvCount })}
+                >
+                  {overflowExpiredEnvCount > 99 ? "99+" : overflowExpiredEnvCount}
+                </span>
+              ) : overflowHasUpdate ? (
+                <span className="pl-update-dot pl-bottom-update-dot" aria-hidden="true" />
+              ) : null}
+            </span>
+            <span>{t("nav.moreShort")}</span>
+          </button>
+        )}
       </nav>
 
       <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} items={quickJumpItems} />

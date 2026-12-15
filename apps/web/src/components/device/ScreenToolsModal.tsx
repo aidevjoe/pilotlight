@@ -31,7 +31,14 @@ import {
   type SelectorCandidate,
 } from "../../lib/smart-selector.js";
 import { AssetThumbPreview } from "../ui/AssetThumbPreview.js";
-import { Badge, Button, FilterChip, ToggleSwitch, useDialogLayer } from "../ui/index.js";
+import {
+  Badge,
+  Button,
+  FilterChip,
+  ToggleSwitch,
+  useDialogLayer,
+  useSheetSwipeDismiss,
+} from "../ui/index.js";
 
 export type ScreenToolsMode = "elements" | "coords" | "template";
 
@@ -240,7 +247,9 @@ export function ScreenToolsModal({
 }: ScreenToolsModalProps) {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
   useDialogLayer(open, dialogRef, onClose);
+  useSheetSwipeDismiss(cardRef, onClose, open);
 
   const [mode, setMode] = useState<ScreenToolsMode>(initialMode);
   const [source, setSource] = useState<"auto" | "full" | "ocr" | "tree">("full");
@@ -1055,7 +1064,7 @@ export function ScreenToolsModal({
         }
       }}
     >
-      <div className="pl-screen-tools-card">
+      <div ref={cardRef} className="pl-screen-tools-card">
         {/* 顶栏：三模式切换 + 按模式自适应信息徽章 + 前台包名胶囊 + 采集控制 */}
         <div className="pl-screen-tools-header">
           <div className="pl-screen-tools-meta">

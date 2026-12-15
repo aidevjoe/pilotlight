@@ -836,14 +836,9 @@ export function MarketPage() {
           if (!savingSource) setSrcModal(false);
         }}
         footer={
-          <>
-            <Button disabled={savingSource} onClick={() => setSrcModal(false)}>
-              {t("common.cancel")}
-            </Button>
-            <Button variant="primary" disabled={savingSource} onClick={() => void saveSource()}>
-              {savingSource ? t("common.saving") : t("common.save")}
-            </Button>
-          </>
+          <Button variant="primary" disabled={savingSource} onClick={() => void saveSource()}>
+            {savingSource ? t("common.saving") : t("common.save")}
+          </Button>
         }
       >
         <label className="pl-field">

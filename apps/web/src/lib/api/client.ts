@@ -34,6 +34,7 @@ import type {
   CookieSyncMode,
   CookieSyncRule,
   CookieSyncSourceItem,
+  DeviceBatteryPayload,
   DeviceEvalSnippetPayload,
   DeviceFileUploadPayload,
   DeviceForegroundPayload,
@@ -42,6 +43,7 @@ import type {
   DevicePairPayload,
   DeviceProbePayload,
   DeviceScreenStatePayload,
+  DeviceShellPayload,
   DeviceTemplateMatchPayload,
   EnsureOcrPayload,
   EnvVarItem,
@@ -527,6 +529,15 @@ export const api = {
     request<IosSwiptStatePayload>(
       `/api/devices/${encodeURIComponent(deviceId)}/swipt/state${force ? "?force=1" : ""}`,
     ),
+  getDeviceBattery: (deviceId: string, force = false) =>
+    request<DeviceBatteryPayload>(
+      `/api/devices/${encodeURIComponent(deviceId)}/battery${force ? "?force=1" : ""}`,
+    ),
+  runDeviceShell: (deviceId: string, command: string, timeoutMs?: number) =>
+    request<DeviceShellPayload>(`/api/devices/${encodeURIComponent(deviceId)}/shell`, {
+      method: "POST",
+      body: JSON.stringify({ command, ...(timeoutMs !== undefined ? { timeoutMs } : {}) }),
+    }),
   deviceInput: (deviceId: string, payload: Record<string, unknown>) =>
     request<{ ok: boolean }>(`/api/devices/${encodeURIComponent(deviceId)}/input`, {
       method: "POST",

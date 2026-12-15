@@ -15,6 +15,7 @@ import {
   extractAndroidSerialFromMdnsInstance,
   isPrivateLanIpv4,
   type ParsedDnsRecord,
+  parseBatteryState,
   parsePowerState,
 } from "../src/index.js";
 
@@ -592,6 +593,46 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
     expect(mdnsCalls).toBe(1);
   });
 
+  it("deduplicates IP:port and mDNS TLS channels belonging to the same Android device", async () => {
+    const adapter = new AndroidPlatformAdapter({
+      mdnsBrowser: async () => [
+        {
+          connectAddr: "192.168.1.100:41495",
+          transport: "tls",
+          host: "192.168.1.100",
+          hostname: "TestAndroid.local",
+          instanceName: "adb-TEST0001-abc123",
+          serial: "TEST0001",
+          displayName: "Test_Android",
+          txt: {},
+        },
+      ],
+      executor: createMockExecutor((args) => {
+        if (args[0] === "devices") {
+          return {
+            exitCode: 0,
+            stdout: [
+              "List of devices attached",
+              "adb-TEST0001-abc123._adb-tls-connect._tcp device product:testprod model:Test_Android transport_id:1",
+              "192.168.1.100:41495 device product:testprod model:Test_Android transport_id:2",
+            ].join("\n"),
+            stderr: "",
+            combined: "",
+          };
+        }
+        return { exitCode: 1, stdout: "", stderr: "", combined: "" };
+      }),
+    });
+
+    const scanned = await adapter.scanDevices();
+    expect(scanned).toHaveLength(1);
+    expect(scanned[0]).toMatchObject({
+      transportAddr: "192.168.1.100:41495",
+      state: "online",
+      hardwareSerial: "android:TEST0001",
+    });
+  });
+
   it("enumerates unicast mDNS peers only for non-virtual private /24 LAN interfaces", () => {
     expect(isPrivateLanIpv4("192.168.1.10")).toBe(true);
     expect(isPrivateLanIpv4("10.0.0.5")).toBe(true);
@@ -898,5 +939,48 @@ describe("@pilot/device-gateway AndroidPlatformAdapter", () => {
       "android:WRONG_SERIAL",
     );
     expect(verifyMismatch.ok).toBe(false);
+  });
+
+  it("parses dumpsys battery output for charging, discharging, custom scale, and errors", async () => {
+    expect(
+      parseBatteryState(
+        "Current Battery Service state:\n  AC powered: false\n  USB powered: true\n  status: 2\n  level: 86\n  scale: 100\n",
+      ),
+    ).toEqual({ level: 86, charging: true, rawOk: true });
+
+    expect(
+      parseBatteryState(
+        "Current Battery Service state:\n  AC powered: false\n  USB powered: false\n  status: 3\n  level: 18\n  scale: 100\n",
+      ),
+    ).toEqual({ level: 18, charging: false, rawOk: true });
+
+    expect(
+      parseBatteryState("  level: 100\n  scale: 200\n  status: 5\n  AC powered: true\n"),
+    ).toEqual({
+      level: 50,
+      charging: true,
+      rawOk: true,
+    });
+
+    expect(parseBatteryState("")).toEqual({ level: null, charging: false, rawOk: false });
+
+    const adapter = new AndroidPlatformAdapter({
+      executor: createMockExecutor((args) => {
+        if (args.join(" ").includes("dumpsys battery")) {
+          return {
+            exitCode: 0,
+            stdout: "  USB powered: true\n  status: 2\n  level: 74\n  scale: 100\n",
+            stderr: "",
+            combined: "",
+          };
+        }
+        return { exitCode: 1, stdout: "", stderr: "", combined: "" };
+      }),
+    });
+    expect(await adapter.readBatteryState("192.168.1.100:5555")).toEqual({
+      level: 74,
+      charging: true,
+      rawOk: true,
+    });
   });
 });

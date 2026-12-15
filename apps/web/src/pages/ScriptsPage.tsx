@@ -119,7 +119,6 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
 
   // 参数配置运行弹窗
   const [paramRunModal, setParamRunModal] = useState<ParamRunModalState | null>(null);
-  const [paramRunDeviceIds, setParamRunDeviceIds] = useState<string[]>([]);
   const [paramRunValues, setParamRunValues] = useState<Record<string, unknown>>({});
   const [paramRunning, setParamRunning] = useState(false);
 
@@ -627,18 +626,6 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
       (effectiveDevices.length === 0 && !canHeadless && hasParams);
 
     if (needsModal && schema) {
-      const initialIds = headlessOnly
-        ? [DEFAULT_HEADLESS_POOL_ID]
-        : compatibleDevices.length > 0
-          ? compatibleDevices.map((d) => d.deviceId)
-          : availableDevices.length > 0
-            ? availableDevices
-                .filter((d) => supportsDevicePlatform(targetPlats, d))
-                .map((d) => d.deviceId)
-            : canHeadless
-              ? [DEFAULT_HEADLESS_POOL_ID]
-              : [];
-      setParamRunDeviceIds(initialIds);
       setParamRunValues(savedParams ?? buildDefaultScriptParams(schema));
       setParamRunModal({
         scriptId: sc.scriptId,
@@ -688,16 +675,39 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
     );
   };
 
+  const paramRunTargets = useMemo(() => {
+    if (!paramRunModal) {
+      return {
+        runHeadless: false,
+        targetDevs: [] as FleetDeviceItem[],
+        targetIds: [] as string[],
+        targetLabels: [] as string[],
+      };
+    }
+    const headlessOnly = isHeadlessOnly(paramRunModal.platforms);
+    const canHeadless = supportsHeadless(paramRunModal.platforms);
+    const compatibleDevs = headlessOnly
+      ? []
+      : effectiveDevices.filter((d) => supportsDevicePlatform(paramRunModal.platforms, d));
+    if (headlessOnly || (compatibleDevs.length === 0 && canHeadless)) {
+      return {
+        runHeadless: true,
+        targetDevs: [] as FleetDeviceItem[],
+        targetIds: [DEFAULT_HEADLESS_POOL_ID],
+        targetLabels: [t("schedules.headlessBadge")],
+      };
+    }
+    return {
+      runHeadless: false,
+      targetDevs: compatibleDevs,
+      targetIds: compatibleDevs.map((d) => d.deviceId),
+      targetLabels: compatibleDevs.map((d) => d.name),
+    };
+  }, [paramRunModal, effectiveDevices, t]);
+
   const confirmParameterizedRun = async () => {
     if (!paramRunModal) return;
-    const runHeadless =
-      paramRunDeviceIds.includes(DEFAULT_HEADLESS_POOL_ID) &&
-      supportsHeadless(paramRunModal.platforms);
-    const targetDevs = availableDevices.filter(
-      (d) =>
-        paramRunDeviceIds.includes(d.deviceId) &&
-        supportsDevicePlatform(paramRunModal.platforms, d),
-    );
+    const { runHeadless, targetDevs } = paramRunTargets;
     if (!runHeadless && targetDevs.length === 0) return;
     setParamRunning(true);
     try {
@@ -1178,8 +1188,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
               <div className="pl-row" style={{ flexWrap: "wrap", flex: 1 }}>
                 <input
                   type="search"
-                  className="pl-input"
-                  style={{ maxWidth: 260, minWidth: 180 }}
+                  className="pl-input pl-toolbar-search"
                   placeholder={t("scripts.page.searchPlaceholder")}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
@@ -1197,15 +1206,15 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
               </div>
 
               {!isHeadlessMode && (
-                <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
-                  <span className="muted" style={{ fontSize: 12.5 }}>
+                <div className="pl-row pl-scripts-targets">
+                  <span className="muted pl-scripts-targets-label">
                     {t("scripts.page.targetDevicesLabel", {
                       selected: effectiveDevices.length,
                       total: devices.length,
                     })}
                   </span>
                   {devices.length === 0 ? (
-                    <span className="muted" style={{ fontSize: 12.5 }}>
+                    <span className="muted pl-scripts-targets-label">
                       {t("scripts.page.noRegisteredDevicesHeadless")}
                     </span>
                   ) : (
@@ -1214,9 +1223,10 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                         <FilterChip
                           key={d.deviceId}
                           active={effectiveDeviceIds.includes(d.deviceId)}
+                          title={`${d.name} · ${formatPlatform(d.platform)}`}
                           onClick={() => toggleTargetDevice(d.deviceId)}
                         >
-                          {d.name} · {formatPlatform(d.platform)}
+                          {d.name}
                         </FilterChip>
                       ))}
                       {devices.length > 1 && effectiveDeviceIds.length < devices.length && (
@@ -1543,19 +1553,13 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
 
       <ScriptParamRunModal
         modal={paramRunModal}
-        devices={availableDevices}
-        deviceIds={paramRunDeviceIds}
+        targetIds={paramRunTargets.targetIds}
+        targetLabels={paramRunTargets.targetLabels}
         values={paramRunValues}
         running={paramRunning}
         stoppingKey={stoppingKey}
         runState={runState}
         onClose={() => setParamRunModal(null)}
-        onToggleTargetId={(targetId) =>
-          setParamRunDeviceIds((prev) =>
-            prev.includes(targetId) ? prev.filter((id) => id !== targetId) : [...prev, targetId],
-          )
-        }
-        onSelectAllTargets={setParamRunDeviceIds}
         onValuesChange={setParamRunValues}
         onResetDefault={() => {
           if (paramRunModal) {

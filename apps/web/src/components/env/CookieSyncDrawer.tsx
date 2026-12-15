@@ -1425,14 +1425,9 @@ export function CookieSyncDrawer({
         }
         onClose={() => !saving && setModalOpen(false)}
         footer={
-          <>
-            <Button onClick={() => setModalOpen(false)} disabled={saving}>
-              {t("common.cancel")}
-            </Button>
-            <Button variant="primary" disabled={saving} onClick={() => void handleSave()}>
-              {saving ? t("common.saving") : t("common.save")}
-            </Button>
-          </>
+          <Button variant="primary" disabled={saving} onClick={() => void handleSave()}>
+            {saving ? t("common.saving") : t("common.save")}
+          </Button>
         }
       >
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>

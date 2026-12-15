@@ -782,6 +782,7 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.audit.act.device.open_app": "Controlled device app",
   "settings.audit.act.device.open_url": "Opened URL on device",
   "settings.audit.act.device.diagnose": "Diagnosed & recovered device",
+  "settings.audit.act.device.shell": "Ran ADB Shell command",
   "settings.audit.act.notification.channel_save": "Saved notification channel",
   "settings.audit.act.notification.channel_delete": "Deleted notification channel",
   "settings.audit.act.notification.rule_save": "Saved notification rule",

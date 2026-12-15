@@ -8,7 +8,7 @@ import type { ScriptPlatformItem, ScriptTaskKindItem } from "../../lib/api/clien
 import type { FleetDeviceItem } from "../../lib/api/types.js";
 import type { TranslateFn } from "../../lib/i18n/index.js";
 
-export const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+export const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
 export type TriggerMode = "off" | "offset" | "window";
 
@@ -41,7 +41,7 @@ export interface ScriptTargetOption {
 export function addMinutesHHMM(hhmm: string, deltaMinutes: number): string {
   const m = HHMM_RE.exec(hhmm.trim());
   if (!m) return "09:30";
-  const total = (Number(m[1]) * 60 + Number(m[2]) + deltaMinutes + 1440) % 1440;
+  const total = (((Number(m[1]) * 60 + Number(m[2]) + deltaMinutes) % 1440) + 1440) % 1440;
   const hh = String(Math.floor(total / 60)).padStart(2, "0");
   const mm = String(total % 60).padStart(2, "0");
   return `${hh}:${mm}`;
@@ -73,12 +73,45 @@ export function getEffectiveWindows(w: ScheduleDefinition): TimeWindowRange[] {
   return [{ start, end: addMinutesHHMM(start, 30) }];
 }
 
+function pickNextStartHHMM(existingStarts: string[]): string {
+  const normalized = existingStarts.map((s) => s.trim());
+  const existingSet = new Set(normalized);
+  if (normalized.length === 0) return "09:00";
+  const last = normalized[normalized.length - 1] || "09:00";
+  if (normalized.length === 1 && last === "09:00") return "21:00";
+
+  // 已有 2 个及以上时间点时，优先沿用相邻两个时间点的步长（例如 08:00、10:00 → 12:00）
+  const deltas: number[] = [];
+  if (normalized.length >= 2) {
+    const prevMin = parseMinutesHHMM(normalized[normalized.length - 2] ?? "");
+    const lastMin = parseMinutesHHMM(last);
+    if (prevMin !== null && lastMin !== null) {
+      const diff = (lastMin - prevMin + 1440) % 1440;
+      if (diff > 0 && diff < 1440) {
+        deltas.push(diff);
+      }
+    }
+  }
+  deltas.push(240, 60, 30);
+
+  for (const delta of deltas) {
+    const candidate = addMinutesHHMM(last, delta);
+    if (!existingSet.has(candidate)) {
+      return candidate;
+    }
+  }
+  // 候选步长均冲突时，以 30 分钟步进扫描全天寻找未占用时间点
+  for (let offset = 30; offset < 1440; offset += 30) {
+    const candidate = addMinutesHHMM(last, offset);
+    if (!existingSet.has(candidate)) {
+      return candidate;
+    }
+  }
+  return addMinutesHHMM(last, 60);
+}
+
 export function suggestNextTime(existing: string[]): string {
-  if (existing.length === 0) return "09:00";
-  if (existing.length === 1 && existing[0] === "09:00") return "21:00";
-  const last = existing[existing.length - 1] ?? "09:00";
-  const candidate = addMinutesHHMM(last, 240);
-  return existing.includes(candidate) ? addMinutesHHMM(last, 60) : candidate;
+  return pickNextStartHHMM(existing);
 }
 
 export function suggestNextWindow(existing: TimeWindowRange[]): TimeWindowRange {
@@ -91,12 +124,7 @@ export function suggestNextWindow(existing: TimeWindowRange[]): TimeWindowRange 
     const diff = endMin >= startMin ? endMin - startMin : 1440 - startMin + endMin;
     duration = diff > 0 ? diff : 30;
   }
-  if (existing.length === 1 && last.start === "09:00") {
-    return { start: "21:00", end: addMinutesHHMM("21:00", duration) };
-  }
-  const candidateStart = addMinutesHHMM(last.start, 240);
-  const exists = existing.some((item) => item.start === candidateStart);
-  const nextStart = exists ? addMinutesHHMM(last.start, 60) : candidateStart;
+  const nextStart = pickNextStartHHMM(existing.map((item) => item.start));
   return { start: nextStart, end: addMinutesHHMM(nextStart, duration) };
 }
 

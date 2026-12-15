@@ -47,6 +47,48 @@ function resolveSwiptTargetId(ctx: ControlPlaneContext, rawId: string): string {
   return firstIos.deviceId;
 }
 
+interface BatteryPayload {
+  supported: boolean;
+  deviceId: string;
+  level: number | null;
+  charging: boolean;
+  updatedAt: number;
+}
+
+interface CachedBatteryPayload {
+  fetchedAt: number;
+  ttlMs: number;
+  payload: BatteryPayload;
+}
+
+const BATTERY_CACHE_TTL_MS = 25_000;
+const BATTERY_ERROR_CACHE_TTL_MS = 10_000;
+const BATTERY_CACHE_MAX_ENTRIES = 128;
+const batteryCache = new Map<string, CachedBatteryPayload>();
+const batteryInFlight = new Map<string, Promise<BatteryPayload>>();
+
+export function clearBatteryCacheForTests(): void {
+  batteryCache.clear();
+  batteryInFlight.clear();
+}
+
+function setBatteryCache(cacheKey: string, payload: BatteryPayload, ttlMs: number): void {
+  batteryCache.delete(cacheKey);
+  if (batteryCache.size >= BATTERY_CACHE_MAX_ENTRIES) {
+    const now = Date.now();
+    for (const [key, entry] of batteryCache) {
+      if (now - entry.fetchedAt >= entry.ttlMs) {
+        batteryCache.delete(key);
+      }
+    }
+    if (batteryCache.size >= BATTERY_CACHE_MAX_ENTRIES) {
+      const oldestKey = batteryCache.keys().next().value;
+      if (oldestKey) batteryCache.delete(oldestKey);
+    }
+  }
+  batteryCache.set(cacheKey, { fetchedAt: payload.updatedAt, ttlMs, payload });
+}
+
 function parseClampedInt(raw: string | null, min: number, max: number): number | null {
   if (!raw) return null;
   const parsed = Number.parseInt(raw, 10);
@@ -182,6 +224,59 @@ export const devicesScreenRouter = new Router()
       return;
     }
     sendJson(res, 200, { supported: false, deviceId, ...guardSummary });
+  })
+  .get("/api/devices/:id/battery", async ({ res, ctx, url, params }) => {
+    const deviceId = params.id ?? "";
+    const rec = ctx.deviceRepo.getById(deviceId);
+    if (!rec) {
+      throw new ValidationError(`Unregistered device: ${deviceId}`);
+    }
+    const cacheKey = `${deviceId}\0${rec.transportAddr}`;
+    const force = url.searchParams.get("force") === "1";
+    const now = Date.now();
+    const cached = batteryCache.get(cacheKey);
+    if (!force && cached && now - cached.fetchedAt < cached.ttlMs) {
+      sendJson(res, 200, cached.payload);
+      return;
+    }
+    const androidAdapter = resolveAndroidAdapter(ctx);
+    if (rec.platform === "android" && androidAdapter) {
+      let pending = !force ? batteryInFlight.get(cacheKey) : undefined;
+      if (!pending) {
+        pending = androidAdapter
+          .readBatteryState(rec.transportAddr)
+          .then((state) => {
+            const payload: BatteryPayload = {
+              supported: true,
+              deviceId,
+              level: state.level,
+              charging: state.charging,
+              updatedAt: Date.now(),
+            };
+            setBatteryCache(
+              cacheKey,
+              payload,
+              state.rawOk ? BATTERY_CACHE_TTL_MS : BATTERY_ERROR_CACHE_TTL_MS,
+            );
+            return payload;
+          })
+          .finally(() => {
+            if (batteryInFlight.get(cacheKey) === pending) {
+              batteryInFlight.delete(cacheKey);
+            }
+          });
+        batteryInFlight.set(cacheKey, pending);
+      }
+      sendJson(res, 200, await pending);
+      return;
+    }
+    sendJson(res, 200, {
+      supported: false,
+      deviceId,
+      level: null,
+      charging: false,
+      updatedAt: now,
+    });
   })
   .get("/api/devices/:id/scrcpy/status", ({ res, ctx, params }) => {
     const dm = requireDeviceModule(ctx);

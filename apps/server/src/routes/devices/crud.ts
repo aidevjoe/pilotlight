@@ -133,24 +133,85 @@ export const devicesCrudRouter = new Router()
   .get("/api/devices/scan", async ({ res, ctx }) => {
     const dm = requireDeviceModule(ctx);
     const scanned = await dm.platformAdapter.scanDevices();
-    sendJson(res, 200, {
-      items: scanned.map((dev) => {
-        const modelMatch = /model:([^\s]+)/.exec(dev.info);
-        const iosNameMatch = /name:(.+?)(?:\s+https?:\/\/|\s*$)/.exec(dev.info);
-        const suggestedName = modelMatch?.[1]
-          ? modelMatch[1].replaceAll("_", " ")
-          : iosNameMatch?.[1]?.trim() || dev.transportAddr;
-        return {
-          ...dev,
-          suggestedName,
-          resolvedDeviceId:
-            ctx.deviceRepo.resolveDeviceId(dev.transportAddr, {
-              platform: dev.platform,
-              hardwareSerial: dev.hardwareSerial,
-            }) ?? null,
-        };
-      }),
+    const mapped = scanned.map((dev) => {
+      const modelMatch = /model:([^\s]+)/.exec(dev.info);
+      const iosNameMatch = /name:(.+?)(?:\s+https?:\/\/|\s*$)/.exec(dev.info);
+      const suggestedName = modelMatch?.[1]
+        ? modelMatch[1].replaceAll("_", " ")
+        : iosNameMatch?.[1]?.trim() || dev.transportAddr;
+      return {
+        ...dev,
+        suggestedName,
+        resolvedDeviceId:
+          ctx.deviceRepo.resolveDeviceId(dev.transportAddr, {
+            platform: dev.platform,
+            hardwareSerial: dev.hardwareSerial,
+          }) ?? null,
+      };
     });
+
+    // 若同一已注册设备同时存在多条通道（如 IP:Port 与 mDNS 服务名），仅保留优先级最高的一条
+    const stateRank = (state: string): number =>
+      state === "online"
+        ? 0
+        : state === "unauthorized"
+          ? 1
+          : state === "discovered"
+            ? 2
+            : state === "offline"
+              ? 3
+              : 4;
+    const deduped: typeof mapped = [];
+    const byResolvedId = new Map<string, number>();
+
+    for (const item of mapped) {
+      if (!item.resolvedDeviceId) {
+        deduped.push(item);
+        continue;
+      }
+      const existingIdx = byResolvedId.get(item.resolvedDeviceId);
+      if (existingIdx === undefined) {
+        byResolvedId.set(item.resolvedDeviceId, deduped.length);
+        deduped.push(item);
+        continue;
+      }
+      const existing = deduped[existingIdx];
+      if (!existing) {
+        continue;
+      }
+      const registeredAddr = ctx.deviceRepo.getById(item.resolvedDeviceId)?.transportAddr;
+      const score = (entry: (typeof mapped)[number]): [number, number, number] => [
+        stateRank(entry.state),
+        registeredAddr && entry.transportAddr === registeredAddr ? 0 : 1,
+        entry.transportAddr.toLowerCase().includes("._adb") ? 1 : 0,
+      ];
+      const [a0, a1, a2] = score(existing);
+      const [b0, b1, b2] = score(item);
+      const pickItem = b0 < a0 || (b0 === a0 && (b1 < a1 || (b1 === a1 && b2 < a2)));
+      const winner = pickItem ? { ...item } : { ...existing };
+      const loser = pickItem ? existing : item;
+      if (!winner.hardwareSerial && loser.hardwareSerial) {
+        winner.hardwareSerial = loser.hardwareSerial;
+      }
+      if (!winner.pairAddr && loser.pairAddr) {
+        winner.pairAddr = loser.pairAddr;
+      }
+      if (
+        winner.suggestedName === winner.transportAddr &&
+        loser.suggestedName !== loser.transportAddr
+      ) {
+        winner.suggestedName = loser.suggestedName;
+      }
+      if (!winner.info.includes("model:")) {
+        const modelMatch = /model:[^\s]+/.exec(loser.info);
+        if (modelMatch) {
+          winner.info = [winner.info, modelMatch[0]].filter(Boolean).join(" ");
+        }
+      }
+      deduped[existingIdx] = winner;
+    }
+
+    sendJson(res, 200, { items: deduped });
   })
   .post("/api/devices/probe", async ({ req, res, ctx }) => {
     const dm = requireDeviceModule(ctx);

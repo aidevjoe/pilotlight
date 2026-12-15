@@ -88,6 +88,59 @@ function kindBadgeMeta(
 
 export type LogLevelFilter = "standard" | "debug" | "actions" | "errors";
 
+const LOG_LEVEL_FILTER_STORAGE_KEY = "pl.logs.levelFilter";
+const VALID_LOG_LEVEL_FILTERS = new Set<LogLevelFilter>(["standard", "debug", "actions", "errors"]);
+const logLevelFilterListeners = new Set<(next: LogLevelFilter) => void>();
+
+export function readStoredLogLevelFilter(): LogLevelFilter {
+  try {
+    const raw = window.localStorage.getItem(LOG_LEVEL_FILTER_STORAGE_KEY);
+    if (raw && VALID_LOG_LEVEL_FILTERS.has(raw as LogLevelFilter)) {
+      return raw as LogLevelFilter;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return "standard";
+}
+
+export function writeStoredLogLevelFilter(filter: LogLevelFilter): void {
+  try {
+    window.localStorage.setItem(LOG_LEVEL_FILTER_STORAGE_KEY, filter);
+  } catch {
+    // ignore storage errors
+  }
+  for (const listener of logLevelFilterListeners) {
+    listener(filter);
+  }
+}
+
+export function useLogLevelFilter(): readonly [LogLevelFilter, (next: LogLevelFilter) => void] {
+  const [filter, setFilter] = useState<LogLevelFilter>(readStoredLogLevelFilter);
+
+  useEffect(() => {
+    const onLocalChange = (next: LogLevelFilter) => setFilter(next);
+    logLevelFilterListeners.add(onLocalChange);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === LOG_LEVEL_FILTER_STORAGE_KEY) {
+        setFilter(readStoredLogLevelFilter());
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      logLevelFilterListeners.delete(onLocalChange);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
+  const update = useCallback((next: LogLevelFilter) => {
+    setFilter(next);
+    writeStoredLogLevelFilter(next);
+  }, []);
+
+  return [filter, update] as const;
+}
+
 export const LOG_LEVEL_FILTER_OPTIONS: ReadonlyArray<{
   value: LogLevelFilter;
   labelKey: StaticMessageKey;
@@ -137,6 +190,29 @@ function eventKey(evt: LogEvent, index: number): string {
   return evt.seq !== undefined ? `seq:${evt.seq}` : `${index}:${evt.ts}:${evt.kind}:${evt.message}`;
 }
 
+function formatReadableDurationMs(ms: number): string {
+  if (ms < 1000) return `${ms}ms`;
+  if (ms < 59_950) {
+    const sec = Math.round(ms / 100) / 10;
+    return `${Number.isInteger(sec) ? sec.toFixed(0) : sec.toFixed(1)}s`;
+  }
+  const totalSec = Math.round(ms / 1000);
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  if (h > 0) return s > 0 ? `${h}h ${m}m ${s}s` : m > 0 ? `${h}h ${m}m` : `${h}h`;
+  return s > 0 ? `${m}m ${s}s` : `${m}m`;
+}
+
+function formatLogMessage(message: string): string {
+  return message.replace(/\((\d{4,})ms\)/g, (_m, digits: string) => {
+    const ms = Number(digits);
+    return Number.isFinite(ms) ? `(${formatReadableDurationMs(ms)})` : `(${digits}ms)`;
+  });
+}
+
+const LONG_REASON_THRESHOLD = 96;
+
 /**
  * 通用实时决策日志视图：
  * 1. 正交渲染 `level` (debug/info/warn/error) 与 `kind` (log/action/decision/lifecycle/console/step)；
@@ -182,6 +258,7 @@ export function LiveLogViewer({
   const [pinnedToBottom, setPinnedToBottom] = useState(true);
   const [unreadCount, setUnreadCount] = useState(0);
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
+  const [expandedReasonKeys, setExpandedReasonKeys] = useState<Record<string, boolean>>({});
   const [frameState, setFrameState] = useState<
     Record<string, { loading?: boolean; error?: boolean; data?: ScreenEvidenceSnapshot }>
   >({});
@@ -622,26 +699,30 @@ export function LiveLogViewer({
                                       : "inherit",
                             }}
                           >
-                            {evt.message}
+                            {formatLogMessage(evt.message)}
                           </span>
-                          {evt.reason && (
-                            <span className="text-muted" style={{ fontSize: 11.5 }}>
-                              — {evt.reason}
-                            </span>
-                          )}
                           {hasExpandable && !showDetails && (
                             <button
                               type="button"
                               className="pl-log-ctx-btn"
                               data-open={isExpanded || undefined}
                               aria-expanded={isExpanded}
+                              title={
+                                evt.frameSeq !== undefined && !hasExtraMeta
+                                  ? t("logs.viewSnapshot", { seq: evt.frameSeq })
+                                  : t("logs.decisionContext")
+                              }
+                              aria-label={
+                                evt.frameSeq !== undefined && !hasExtraMeta
+                                  ? t("logs.viewSnapshot", { seq: evt.frameSeq })
+                                  : t("logs.decisionContext")
+                              }
                               onClick={() => toggleExpand(key, evt)}
                             >
                               {isExpanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
                               {evt.frameSeq !== undefined && !hasExtraMeta ? (
                                 <>
-                                  <Camera size={10} />{" "}
-                                  {t("logs.viewSnapshot", { seq: evt.frameSeq })}
+                                  <Camera size={10} /> #{evt.frameSeq}
                                 </>
                               ) : (
                                 t("logs.decisionContext")
@@ -649,6 +730,34 @@ export function LiveLogViewer({
                             </button>
                           )}
                         </div>
+
+                        {evt.reason &&
+                          (() => {
+                            const isLongReason =
+                              !showDetails &&
+                              (evt.reason.length > LONG_REASON_THRESHOLD ||
+                                evt.reason.includes("\n"));
+                            if (!isLongReason) {
+                              return <div className="pl-log-reason">{evt.reason}</div>;
+                            }
+                            const reasonOpen = Boolean(expandedReasonKeys[key]);
+                            return (
+                              <button
+                                type="button"
+                                className="pl-log-reason pl-log-reason--collapsible"
+                                data-expanded={reasonOpen || undefined}
+                                aria-expanded={reasonOpen}
+                                onClick={() =>
+                                  setExpandedReasonKeys((prev) => ({
+                                    ...prev,
+                                    [key]: !prev[key],
+                                  }))
+                                }
+                              >
+                                {evt.reason}
+                              </button>
+                            );
+                          })()}
 
                         {isExpanded && hasExtraMeta && (
                           <div className="pl-log-json-wrap" style={{ marginTop: 4 }}>

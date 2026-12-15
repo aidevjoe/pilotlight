@@ -212,4 +212,46 @@ describe("LiveLogViewer", () => {
     expect(el.textContent).not.toContain("example.suite:checkin");
     expect(el.textContent).not.toContain("example.other");
   });
+
+  it("formats long millisecond durations, compacts snapshot buttons, and clamps long reasons until clicked", () => {
+    const longReason =
+      "全部OCR节点：09:30 示例页面@26 | 每日签到@162 | 领取奖励@160 | 任务大厅@160 | 立即前往@160";
+    const logs: LogEvent[] = [
+      makeLog({
+        seq: 1,
+        kind: "lifecycle",
+        message: "Script 示例应用 · 每日任务 completed (308806ms)",
+      }),
+      makeLog({
+        seq: 2,
+        kind: "decision",
+        message: "没有可做的任务了",
+        reason: longReason,
+        frameSeq: 174,
+      }),
+    ];
+
+    const el = mount(
+      <I18nProvider>
+        <LiveLogViewer logs={logs} emptyText="暂无日志" />
+      </I18nProvider>,
+    );
+
+    expect(el.textContent).toContain("(5m 9s)");
+    expect(el.textContent).not.toContain("(308806ms)");
+
+    const snapBtn = el.querySelector<HTMLButtonElement>(".pl-log-ctx-btn");
+    expect(snapBtn?.textContent?.trim()).toBe("#174");
+    expect(snapBtn?.getAttribute("title")).toContain("174");
+
+    const reasonBtn = el.querySelector<HTMLButtonElement>(".pl-log-reason--collapsible");
+    expect(reasonBtn).not.toBeNull();
+    expect(reasonBtn?.getAttribute("aria-expanded")).toBe("false");
+
+    act(() => {
+      reasonBtn?.click();
+    });
+    expect(reasonBtn?.getAttribute("aria-expanded")).toBe("true");
+    expect(reasonBtn?.dataset.expanded).toBe("true");
+  });
 });

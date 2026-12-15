@@ -492,8 +492,7 @@ export function SchedulesPage() {
                 <div className="pl-row" style={{ flexWrap: "wrap", gap: 8 }}>
                   <input
                     type="search"
-                    className="pl-input"
-                    style={{ width: 220 }}
+                    className="pl-input pl-toolbar-search"
                     placeholder={t("schedules.searchPlaceholder")}
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}

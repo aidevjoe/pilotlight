@@ -31,7 +31,14 @@ export function TaskHealthBoard({
   const [report, setReport] = useState<RunHealthReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [pinnedIdx, setPinnedIdx] = useState<number | null>(null);
   const [retryingBatchId, setRetryingBatchId] = useState<string | null>(null);
+
+  useEffect(() => {
+    void days;
+    setHoveredIdx(null);
+    setPinnedIdx(null);
+  }, [days]);
 
   const loadHealth = useCallback(async () => {
     try {
@@ -92,8 +99,8 @@ export function TaskHealthBoard({
     return Math.max(1, ...report.dailyTrend.map((d) => d.total));
   }, [report]);
 
-  const hoveredPoint =
-    hoveredIdx !== null && report ? (report.dailyTrend[hoveredIdx] ?? null) : null;
+  const activeIdx = pinnedIdx ?? hoveredIdx;
+  const hoveredPoint = activeIdx !== null && report ? (report.dailyTrend[activeIdx] ?? null) : null;
 
   const anomalyTotal =
     (report?.totals.abnormalEnvCount ?? 0) + (report?.totals.failedBatchCount ?? 0);
@@ -119,7 +126,7 @@ export function TaskHealthBoard({
         </span>
       }
       action={
-        <div className="pl-segmented pl-segmented--compact" role="tablist">
+        <div className="pl-segmented pl-segmented--compact pl-health-range-tabs" role="tablist">
           {DAY_OPTIONS.map((opt) => (
             <button
               key={opt}
@@ -163,7 +170,7 @@ export function TaskHealthBoard({
               >
                 {report.totals.totalRuns > 0 ? `${report.totals.successRate}%` : "—"}
               </div>
-              <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
+              <div className="muted pl-health-stat-sub">
                 {t(`dashboard.health.range${report.days}d`)}
               </div>
             </div>
@@ -184,7 +191,7 @@ export function TaskHealthBoard({
               >
                 {report.totals.totalRuns}
               </div>
-              <div className="muted tabular truncate" style={{ fontSize: 11, marginTop: 2 }}>
+              <div className="muted tabular pl-health-stat-sub">
                 {t("dashboard.health.metricRunsBreakdown", {
                   success: report.totals.successRuns,
                   failed: report.totals.failedRuns,
@@ -198,21 +205,23 @@ export function TaskHealthBoard({
                 {t("dashboard.health.metricDuration")}
               </div>
               <div
-                className="tabular truncate"
+                className="tabular"
                 style={{
-                  fontSize: 17,
+                  fontSize: 20,
                   fontWeight: 700,
                   letterSpacing: "-0.02em",
-                  marginTop: 5,
+                  marginTop: 3,
                   color: "var(--text-primary)",
                 }}
               >
                 {report.totals.avgDurationMs > 0
-                  ? `${formatDuration(report.totals.avgDurationMs)} / ${formatDuration(report.totals.p95DurationMs)}`
+                  ? formatDuration(report.totals.avgDurationMs)
                   : "—"}
               </div>
-              <div className="muted" style={{ fontSize: 11, marginTop: 3 }}>
-                Avg / P95
+              <div className="muted tabular pl-health-stat-sub">
+                {report.totals.p95DurationMs > 0
+                  ? `P95 ${formatDuration(report.totals.p95DurationMs)}`
+                  : "Avg / P95"}
               </div>
             </div>
 
@@ -238,7 +247,7 @@ export function TaskHealthBoard({
               >
                 {anomalyTotal}
               </div>
-              <div className="muted tabular truncate" style={{ fontSize: 11, marginTop: 2 }}>
+              <div className="muted tabular pl-health-stat-sub">
                 {t("dashboard.health.metricAnomaliesDetail", {
                   envs: report.totals.abnormalEnvCount,
                   batches: report.totals.failedBatchCount,
@@ -353,7 +362,7 @@ export function TaskHealthBoard({
                     }}
                   >
                     {report.dailyTrend.map((point, idx) => {
-                      const isHovered = hoveredIdx === idx;
+                      const isHovered = activeIdx === idx;
                       const barHeight = Math.max(
                         point.total > 0 ? 6 : 2,
                         Math.round((point.total / maxDailyTotal) * 58),
@@ -379,10 +388,22 @@ export function TaskHealthBoard({
                             failed: point.failed,
                             stopped: point.stopped,
                           })}
-                          onMouseEnter={() => setHoveredIdx(idx)}
-                          onMouseLeave={() => setHoveredIdx(null)}
-                          onFocus={() => setHoveredIdx(idx)}
-                          onBlur={() => setHoveredIdx(null)}
+                          aria-pressed={pinnedIdx === idx}
+                          onClick={() => setPinnedIdx((prev) => (prev === idx ? null : idx))}
+                          onPointerEnter={(e) => {
+                            if (e.pointerType === "mouse") setHoveredIdx(idx);
+                          }}
+                          onPointerLeave={(e) => {
+                            if (e.pointerType === "mouse") {
+                              setHoveredIdx((prev) => (prev === idx ? null : prev));
+                            }
+                          }}
+                          onFocus={(e) => {
+                            if (e.currentTarget.matches?.(":focus-visible")) {
+                              setHoveredIdx(idx);
+                            }
+                          }}
+                          onBlur={() => setHoveredIdx((prev) => (prev === idx ? null : prev))}
                           style={{
                             display: "flex",
                             flexDirection: "column",
@@ -494,14 +515,8 @@ export function TaskHealthBoard({
           {/* Progressive disclosure: 1-line calm bar when all healthy; only expand active anomaly sections */}
           {!hasAnyAnomalySection ? (
             <div className="pl-health-ok-bar">
-              <span className="pl-row" style={{ gap: 7 }}>
-                <CheckCircle2
-                  size={14}
-                  style={{
-                    color: "color-mix(in srgb, var(--status-success) 82%, var(--text-muted))",
-                    flexShrink: 0,
-                  }}
-                />
+              <span className="pl-health-ok-inline">
+                <CheckCircle2 size={14} className="pl-health-ok-icon" />
                 <span>{t("dashboard.health.allClearBar")}</span>
               </span>
             </div>

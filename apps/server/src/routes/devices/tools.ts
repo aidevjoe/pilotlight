@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { ValidationError } from "@pilot/contracts";
 import {
+  AdbCliRunner,
   type AdbLogcatLevel,
   adbClearLogcat,
   adbGetForegroundInfo,
@@ -14,6 +15,7 @@ import {
   spawnAdbLogcat,
 } from "@pilot/device-gateway";
 import type { ScriptPermission } from "@pilot/script-sdk";
+import { recordAudit } from "../../audit.js";
 import {
   applySecurityHeaders,
   assertOptionalBooleanField,
@@ -418,6 +420,67 @@ export const devicesToolsRouter = new Router()
     }
     await adbClearLogcat(rec.transportAddr);
     sendJson(res, 200, { ok: true, deviceId });
+  })
+  // ---------- Android ADB Shell 快速执行 ----------
+  .post("/api/devices/:id/shell", async ({ req, res, ctx, params }) => {
+    const deviceId = params.id ?? "";
+    const body = await readJsonBody<{ command?: unknown; timeoutMs?: unknown }>(req);
+    const command = assertStringField(body.command, "command", 4096).trim();
+    if (!command) {
+      throw new ValidationError("Shell command cannot be empty");
+    }
+    const rawTimeout = Number(body.timeoutMs ?? 15_000);
+    const timeoutMs = Number.isFinite(rawTimeout)
+      ? Math.min(30_000, Math.max(1_000, Math.round(rawTimeout)))
+      : 15_000;
+    const existing = ctx.deviceRepo.getById(deviceId);
+    if (!existing) {
+      throw new ValidationError(`Unregistered device: ${deviceId}`);
+    }
+    if (existing.platform !== "android") {
+      throw new ValidationError(
+        `Device ${deviceId} uses platform ${existing.platform}; ADB Shell is only supported on Android`,
+      );
+    }
+    const { rec } = await ensureConnectedSlot(ctx, deviceId);
+    const started = Date.now();
+    const shellArgs = command.startsWith("-")
+      ? ["-s", rec.transportAddr, "shell", "--", command]
+      : ["-s", rec.transportAddr, "shell", command];
+    const result = await new AdbCliRunner().run(shellArgs, timeoutMs);
+    const maxChars = 65_536;
+    const stdoutTruncated = result.stdout.length > maxChars;
+    const stderrTruncated = result.stderr.length > maxChars;
+    const stdout = stdoutTruncated ? result.stdout.slice(0, maxChars) : result.stdout;
+    const stderr = stderrTruncated ? result.stderr.slice(0, maxChars) : result.stderr;
+    const durationMs = Math.max(1, Date.now() - started);
+    const truncated = stdoutTruncated || stderrTruncated;
+    const summaryCmd = command.length > 120 ? `${command.slice(0, 120)}…` : command;
+    recordAudit(ctx, req, {
+      category: "device",
+      action: "device.shell",
+      outcome: result.exitCode === 0 ? "success" : "failure",
+      resourceType: "device",
+      resourceId: deviceId,
+      resourceName: rec.name,
+      summary: `ADB shell on ${rec.name}: ${summaryCmd} (exit ${result.exitCode})`,
+      detail: {
+        command: summaryCmd,
+        exitCode: result.exitCode,
+        durationMs,
+        truncated,
+      },
+    });
+    sendJson(res, 200, {
+      ok: result.exitCode === 0,
+      deviceId,
+      command,
+      exitCode: result.exitCode,
+      stdout,
+      stderr,
+      truncated,
+      durationMs,
+    });
   })
   // ---------- IDE 分屏代码片段联调 ----------
   .post("/api/devices/:id/eval-snippet", async ({ req, res, ctx, params }) => {

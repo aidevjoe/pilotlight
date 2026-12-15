@@ -4,7 +4,13 @@ import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useStat
 import { api, type ScriptPlatformItem, type ScriptTriggerModeItem } from "../../lib/api/client.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
-import { Button, Checkbox, ConfirmDialog, useDialogLayer } from "../ui/index.js";
+import {
+  Button,
+  Checkbox,
+  ConfirmDialog,
+  useDialogLayer,
+  useSheetSwipeDismiss,
+} from "../ui/index.js";
 import type {
   CodeEditorCursorInfo,
   CodeEditorDiagnosticSummary,
@@ -374,7 +380,9 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
   }, [isDirty, onClose, saving]);
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const preSplitFullscreenRef = useRef(false);
   useDialogLayer(open, dialogRef, requestClose);
+  useSheetSwipeDismiss(dialogRef, requestClose, open && !fullscreen && !saving);
 
   const activeFile = files.find((f) => f.path === activeFilePath) ?? files[0];
   const activeFileLang = activeFile ? inferCodeLanguage(activeFile.path, scriptLang) : scriptLang;
@@ -383,8 +391,15 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
     if (isHeadlessMode || isHeadlessOnly) return;
     setSplitDebug((prev) => {
       const next = !prev;
+      const isMobile =
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(max-width: 639px)").matches;
       if (next) {
-        setFullscreen(true);
+        preSplitFullscreenRef.current = fullscreen;
+        if (!isMobile) {
+          setFullscreen(true);
+        }
         setActiveTab("code");
         if (!debugDeviceId && devices.length > 0) {
           const fallback =
@@ -393,10 +408,12 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
             devices[0];
           if (fallback) setDebugDeviceId(fallback.deviceId);
         }
+      } else {
+        setFullscreen(preSplitFullscreenRef.current);
       }
       return next;
     });
-  }, [activeDeviceId, debugDeviceId, devices, isHeadlessMode, isHeadlessOnly]);
+  }, [activeDeviceId, debugDeviceId, devices, fullscreen, isHeadlessMode, isHeadlessOnly]);
 
   const handleInsertSnippet = useCallback(
     (snippet: string, label?: string) => {
@@ -958,9 +975,6 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
             {t("scripts.editor.footerPermissions", { count: permissions.length })}
           </span>
           <div className="pl-row" style={{ gap: 8 }}>
-            <Button disabled={saving} onClick={requestClose}>
-              {t("common.cancel")}
-            </Button>
             <Button
               disabled={saving || !canDryRun}
               title={

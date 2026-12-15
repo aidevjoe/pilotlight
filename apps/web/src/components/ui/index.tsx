@@ -378,6 +378,153 @@ export function useDialogLayer(
   }, [open, dialogRef]);
 }
 
+const SHEET_DISMISS_INTERACTIVE_SELECTOR =
+  'button, a, input, select, textarea, [role="button"], [role="switch"], [contenteditable="true"]';
+const SHEET_DISMISS_HEADER_SELECTOR =
+  ".pl-modal-header, .pl-drawer-header, .pl-screen-tools-header, .pl-monitor-header, .pl-editor-header, .pl-bottom-more-header";
+
+/**
+ * 移动端 Bottom Sheet 下拉关闭手势：
+ * 仅响应顶部抓手区与标题栏（忽略内部按钮/输入框），避免与正文滚动或画布拖拽冲突。
+ */
+export function useSheetSwipeDismiss(
+  sheetRef: React.RefObject<HTMLElement | null>,
+  onClose: () => void,
+  enabled: boolean,
+  maxWidth = 639,
+): void {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!enabled) return;
+    const el = sheetRef.current;
+    if (!el || typeof window === "undefined") return;
+
+    let tracking = false;
+    let dragging = false;
+    let startY = 0;
+    let startX = 0;
+    let startTime = 0;
+    let lastDy = 0;
+    let timerId: number | null = null;
+
+    const resetTimers = () => {
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
+    };
+
+    const clearInlineStyles = () => {
+      el.style.transform = "";
+      el.style.transition = "";
+      el.style.opacity = "";
+    };
+
+    const isMobileSheet = () =>
+      typeof window.matchMedia === "function" &&
+      window.matchMedia(`(max-width: ${maxWidth}px)`).matches;
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (!isMobileSheet() || e.touches.length !== 1) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest(SHEET_DISMISS_INTERACTIVE_SELECTOR)) return;
+
+      const touch = e.touches[0];
+      if (!touch) return;
+      const rect = el.getBoundingClientRect();
+      const inTopHandleZone = touch.clientY - rect.top <= 56;
+      const inHeader = Boolean(target?.closest(SHEET_DISMISS_HEADER_SELECTOR));
+      if (!inTopHandleZone && !inHeader) return;
+
+      resetTimers();
+      tracking = true;
+      dragging = false;
+      startY = touch.clientY;
+      startX = touch.clientX;
+      startTime = Date.now();
+      lastDy = 0;
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!tracking || e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      if (!touch) return;
+      const dy = touch.clientY - startY;
+      const dx = touch.clientX - startX;
+
+      if (!dragging) {
+        if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
+          tracking = false;
+          return;
+        }
+        if (dy < -10) {
+          tracking = false;
+          return;
+        }
+        if (dy >= 6 && dy > Math.abs(dx)) {
+          dragging = true;
+          el.style.transition = "none";
+        } else {
+          return;
+        }
+      }
+
+      e.preventDefault();
+      lastDy = Math.max(0, dy);
+      el.style.transform = `translateY(${lastDy}px)`;
+    };
+
+    const finishGesture = (cancelled: boolean) => {
+      if (!tracking) return;
+      const wasDragging = dragging;
+      tracking = false;
+      dragging = false;
+      if (!wasDragging) return;
+
+      const elapsed = Math.max(1, Date.now() - startTime);
+      const velocity = lastDy / elapsed;
+      const shouldClose = !cancelled && (lastDy >= 72 || (lastDy >= 36 && velocity >= 0.45));
+
+      if (shouldClose) {
+        el.style.transition = "transform 160ms cubic-bezier(0.32, 0.72, 0, 1), opacity 160ms ease";
+        el.style.transform = "translateY(100%)";
+        el.style.opacity = "0";
+        timerId = window.setTimeout(() => {
+          timerId = null;
+          clearInlineStyles();
+          onCloseRef.current();
+        }, 150);
+      } else {
+        el.style.transition = "transform 200ms cubic-bezier(0.22, 1, 0.36, 1)";
+        el.style.transform = "";
+        timerId = window.setTimeout(() => {
+          timerId = null;
+          el.style.transition = "";
+        }, 210);
+      }
+    };
+
+    const onTouchEnd = () => finishGesture(false);
+    const onTouchCancel = () => finishGesture(true);
+
+    el.addEventListener("touchstart", onTouchStart, { passive: true });
+    el.addEventListener("touchmove", onTouchMove, { passive: false });
+    el.addEventListener("touchend", onTouchEnd, { passive: true });
+    el.addEventListener("touchcancel", onTouchCancel, { passive: true });
+
+    return () => {
+      resetTimers();
+      clearInlineStyles();
+      el.removeEventListener("touchstart", onTouchStart);
+      el.removeEventListener("touchmove", onTouchMove);
+      el.removeEventListener("touchend", onTouchEnd);
+      el.removeEventListener("touchcancel", onTouchCancel);
+    };
+  }, [enabled, maxWidth, sheetRef]);
+}
+
 export function Modal({
   open,
   title,
@@ -398,6 +545,7 @@ export function Modal({
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   useDialogLayer(open, dialogRef, onClose);
+  useSheetSwipeDismiss(dialogRef, onClose, open);
 
   if (!open) return null;
   return (
@@ -465,6 +613,7 @@ export function Drawer({
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   useDialogLayer(open, dialogRef, onClose);
+  useSheetSwipeDismiss(dialogRef, onClose, open);
 
   if (!open) return null;
   return (
@@ -678,9 +827,9 @@ export function CollapsibleSection({
             flexShrink: 0,
           }}
         />
-        <span style={{ fontWeight: 600 }}>{title}</span>
+        <span className="pl-collapsible-title">{title}</span>
         {subtitle && (
-          <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>
+          <span className="pl-collapsible-sub" title={subtitle}>
             {subtitle}
           </span>
         )}

@@ -92,6 +92,7 @@ export function ScheduleWindowCard({
 
   return (
     <div
+      className="pl-schedule-card"
       style={{
         padding: 12,
         borderRadius: 10,
@@ -99,7 +100,7 @@ export function ScheduleWindowCard({
         border: selected ? "1px solid var(--accent-primary)" : "1px solid var(--border-subtle)",
       }}
     >
-      <div className="pl-between" style={{ flexWrap: "wrap", gap: 8 }}>
+      <div className="pl-between pl-schedule-card-top" style={{ flexWrap: "wrap", gap: 8 }}>
         <div className="pl-row" style={{ flexWrap: "wrap" }}>
           {onToggleSelect && (
             <input
@@ -166,7 +167,7 @@ export function ScheduleWindowCard({
           )}
           {!w.enabled && <Badge tone="warn">{t("schedules.disabledBadge")}</Badge>}
         </div>
-        <div className="pl-row" style={{ flexShrink: 0, flexWrap: "nowrap" }}>
+        <div className="pl-row pl-schedule-card-actions">
           <ToggleSwitch
             checked={w.enabled}
             ariaLabel={

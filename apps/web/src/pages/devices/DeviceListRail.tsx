@@ -1,5 +1,5 @@
 import type { HumanInterventionEvent } from "@pilot/contracts";
-import { Edit3, Pause, Play, Plus, Scan, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
+import { Edit3, Pause, Play, Plus, SlidersHorizontal, Square, Trash2, X } from "lucide-react";
 import { hasScriptParams } from "../../components/scripts/ScriptParamsForm.js";
 import { Badge, Button, Card, EmptyState } from "../../components/ui/index.js";
 import type { ActiveRunItem, FleetDeviceItem, QueuedRunItem } from "../../lib/api/types.js";
@@ -13,7 +13,6 @@ interface DeviceListRailProps {
   activeRuns: ActiveRunItem[];
   queuedRuns: QueuedRunItem[];
   activeInterventions: HumanInterventionEvent[];
-  scanning: boolean;
   streamPaused: boolean;
   quickRunGroups: QuickRunGroup[];
   stoppingKey: string | null;
@@ -21,8 +20,7 @@ interface DeviceListRailProps {
     item: Pick<QuickRunEntry, "scriptId" | "entryId">,
     baseLabel?: string,
   ) => QuickRunState;
-  onScan: () => void;
-  onOpenCreate: () => void;
+  onAddDevice: () => void;
   onSelectDevice: (dev: FleetDeviceItem) => void;
   onTogglePause: () => void;
   onEditDevice: (dev: FleetDeviceItem) => void;
@@ -38,13 +36,11 @@ export function DeviceListRail({
   activeRuns,
   queuedRuns,
   activeInterventions,
-  scanning,
   streamPaused,
   quickRunGroups,
   stoppingKey,
   getQuickRunState,
-  onScan,
-  onOpenCreate,
+  onAddDevice,
   onSelectDevice,
   onTogglePause,
   onEditDevice,
@@ -61,25 +57,14 @@ export function DeviceListRail({
         className="pl-device-list-card"
         title={t("devices.list.title", { count: devices.length })}
         action={
-          <div className="pl-row" style={{ gap: 4 }}>
-            <Button
-              size="sm"
-              title={t("devices.list.scanTitle")}
-              disabled={scanning}
-              onClick={onScan}
-            >
-              <Scan size={12} />{" "}
-              {scanning ? t("devices.list.scanningShort") : t("devices.list.scanShort")}
-            </Button>
-            <Button
-              size="sm"
-              variant="primary"
-              title={t("devices.list.addTitle")}
-              onClick={onOpenCreate}
-            >
-              <Plus size={12} /> {t("devices.list.addShort")}
-            </Button>
-          </div>
+          <Button
+            size="sm"
+            variant="primary"
+            title={t("devices.list.addTitle")}
+            onClick={onAddDevice}
+          >
+            <Plus size={12} /> {t("devices.list.addShort")}
+          </Button>
         }
       >
         <section className="pl-device-list-col" aria-label={t("devices.list.aria")}>
@@ -104,65 +89,74 @@ export function DeviceListRail({
                 data-active={isSelected}
                 data-error={hasConnError}
               >
-                <button
-                  type="button"
-                  onClick={() => onSelectDevice(dev)}
-                  style={{
-                    all: "unset",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 4,
-                    width: "100%",
-                    cursor: "pointer",
-                    boxSizing: "border-box",
-                  }}
-                >
-                  <div className="pl-between" style={{ gap: 6 }}>
+                <div className="pl-between" style={{ gap: 6, flexWrap: "nowrap" }}>
+                  <button
+                    type="button"
+                    onClick={() => onSelectDevice(dev)}
+                    style={{
+                      all: "unset",
+                      flex: 1,
+                      minWidth: 0,
+                      cursor: "pointer",
+                      display: "flex",
+                      alignItems: "center",
+                    }}
+                  >
                     <strong className="pl-device-name" title={dev.name}>
                       {dev.name}
                     </strong>
-                    <Badge tone={dev.platform === "ios" ? "info" : "amber"}>
-                      {formatPlatform(dev.platform)}
-                    </Badge>
-                  </div>
-                  <div
-                    className="muted mono"
-                    style={{
-                      fontSize: 11.5,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {dev.transportAddr}
-                  </div>
-                </button>
-                <div className="pl-between" style={{ gap: 6 }}>
-                  <div className="pl-row" style={{ gap: 4 }}>
+                  </button>
+                  <div className="pl-row" style={{ gap: 6, flexShrink: 0, flexWrap: "nowrap" }}>
                     {devIntervention ? (
                       <Badge tone="warn" dot pulse>
                         {t("devices.wall.pendingHuman")}
                       </Badge>
-                    ) : (
-                      <Badge
-                        tone={isRunning ? "amber" : hasConnError ? "danger" : "success"}
-                        dot
-                        pulse={isRunning}
+                    ) : !isRunning ? (
+                      <span
+                        className="pl-fleet-last-run-status"
+                        data-tone={hasConnError ? "danger" : "success"}
                       >
-                        {isRunning
-                          ? t("devices.runStatus.running")
-                          : hasConnError
-                            ? t("devices.wall.connError")
-                            : t("devices.wall.idle")}
-                      </Badge>
-                    )}
+                        <span className="pl-fleet-last-run-dot" aria-hidden="true" />
+                        <span>
+                          {hasConnError ? t("devices.wall.connError") : t("devices.wall.idle")}
+                        </span>
+                      </span>
+                    ) : null}
                     {devQueuedCount > 0 && (
                       <Badge tone="info" dot>
                         {t("devices.list.queuedBadge", { count: devQueuedCount })}
                       </Badge>
                     )}
                   </div>
-                  <div className="pl-row" style={{ gap: 2 }}>
+                </div>
+                <div className="pl-between" style={{ gap: 6, flexWrap: "nowrap" }}>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onClick={() => onSelectDevice(dev)}
+                    style={{
+                      all: "unset",
+                      flex: 1,
+                      minWidth: 0,
+                      fontSize: 11.5,
+                      color: "var(--text-muted)",
+                      fontFamily: "var(--font-mono)",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                      cursor: "pointer",
+                    }}
+                    title={
+                      dev.transportAddr
+                        ? `${formatPlatform(dev.platform)} · ${dev.transportAddr}`
+                        : formatPlatform(dev.platform)
+                    }
+                  >
+                    {dev.transportAddr && dev.transportAddr !== dev.name
+                      ? `${formatPlatform(dev.platform)} · ${dev.transportAddr}`
+                      : formatPlatform(dev.platform)}
+                  </button>
+                  <div className="pl-row" style={{ gap: 2, flexShrink: 0 }}>
                     {isSelected && (
                       <Button
                         size="sm"
@@ -214,8 +208,12 @@ export function DeviceListRail({
                   </div>
                 </div>
                 {runningLabel ? (
-                  <div className="pl-device-running-bar" title={runningLabel}>
-                    {runningLabel}
+                  <div
+                    className="pl-device-running-bar"
+                    title={`${t("devices.runStatus.running")} · ${runningLabel}`}
+                  >
+                    <span className="pl-device-running-dot" aria-hidden="true" />
+                    <span className="truncate">{runningLabel}</span>
                   </div>
                 ) : hasConnError && dev.lastError ? (
                   <div

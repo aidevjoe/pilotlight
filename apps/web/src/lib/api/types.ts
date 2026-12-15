@@ -165,6 +165,25 @@ export interface IosSwiptStatePayload {
   updatedAt: number;
 }
 
+export interface DeviceBatteryPayload {
+  supported: boolean;
+  deviceId: string;
+  level: number | null;
+  charging: boolean;
+  updatedAt: number;
+}
+
+export interface DeviceShellPayload {
+  ok: boolean;
+  deviceId: string;
+  command: string;
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  truncated: boolean;
+  durationMs: number;
+}
+
 export interface EnsureOcrPayload {
   ok: boolean;
   deviceId: string;

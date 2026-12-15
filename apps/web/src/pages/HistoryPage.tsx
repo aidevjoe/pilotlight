@@ -611,6 +611,110 @@ export function HistoryPage() {
     );
   };
 
+  const renderMobileRunCard = (r: RunSummaryItem, nested: boolean) => {
+    const st = formatRunStatus(r.status);
+    const outcome = r.account?.accountOutcome;
+    const dur = r.finishedAt ? r.finishedAt - r.startedAt : undefined;
+    const kvs = extractInlineOutputEntries(r.output, 3);
+    return (
+      <div
+        key={r.runId}
+        className={nested ? "pl-mobile-card pl-mobile-card--nested" : "pl-mobile-card"}
+      >
+        <div className="pl-mobile-card-head">
+          <button
+            type="button"
+            className="pl-mobile-card-title"
+            style={{
+              background: "transparent",
+              border: 0,
+              padding: 0,
+              textAlign: "left",
+              cursor: "pointer",
+              flex: 1,
+            }}
+            onClick={() => {
+              setActiveRun(r);
+              setDrawerTab("overview");
+            }}
+          >
+            {nested ? r.account?.remark || r.account?.envId?.slice(0, 8) || r.label : r.label}
+          </button>
+          <div className="pl-row" style={{ gap: 4, flexShrink: 0 }}>
+            {outcome === "expired" ? (
+              <Badge tone="warn">{t("history.outcomeBadgeExpired")}</Badge>
+            ) : outcome === "blocked" ? (
+              <Badge tone="amber">{t("history.outcomeBadgeBlocked")}</Badge>
+            ) : (
+              <Badge tone={st.tone}>{st.label}</Badge>
+            )}
+            {r.summary.hasFailureSnapshot && (
+              <button
+                type="button"
+                className="pl-console-mini-icon"
+                title={t("history.viewReplayTitle")}
+                aria-label={t("history.viewReplayAria")}
+                style={{ color: "var(--status-danger)" }}
+                onClick={() => {
+                  setActiveRun(r);
+                  setDrawerTab("replay");
+                }}
+              >
+                <Camera size={13} />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="pl-mobile-card-meta">
+          <span>{formatRunTarget(r)}</span>
+          <span>·</span>
+          <span>{formatRunKind(r.runKind)}</span>
+          {nested &&
+            r.account?.tags?.map((tag) => (
+              <Badge key={tag} tone="neutral">
+                #{tag}
+              </Badge>
+            ))}
+          {r.artifactCount ? (
+            <Badge tone="neutral">
+              <Paperclip size={10} /> {r.artifactCount}
+            </Badge>
+          ) : null}
+        </div>
+
+        {kvs.length > 0 && (
+          <div className="pl-output-inline-list">
+            {kvs.map(([k, v]) => (
+              <span key={k} className="pl-output-pill mono">
+                <span className="pl-output-pill-key">{k}</span>
+                <span className="pl-output-pill-val">{v}</span>
+              </span>
+            ))}
+          </div>
+        )}
+
+        <div className="pl-mobile-card-foot">
+          <span className="muted tabular" style={{ fontSize: 11.5 }}>
+            {formatDuration(dur)} · {formatDateTime(r.startedAt)}
+          </span>
+          <Button
+            size="sm"
+            onClick={() => {
+              setActiveRun(r);
+              setDrawerTab("overview");
+            }}
+          >
+            {t("history.viewDetails")}
+          </Button>
+        </div>
+      </div>
+    );
+  };
+
+  const showDrawerDeviceBtn = Boolean(activeRun && !isHeadlessMode && !isHeadlessRun(activeRun));
+  const hasDrawerFooter = Boolean(activeRun && (showDrawerDeviceBtn || canRerun));
+
   return (
     <>
       <PageHeader
@@ -630,7 +734,7 @@ export function HistoryPage() {
       />
 
       <Card>
-        <div className="pl-row" style={{ flexWrap: "wrap" }}>
+        <div className="pl-filter-bar">
           <input
             type="search"
             className="pl-input"
@@ -677,137 +781,238 @@ export function HistoryPage() {
         ) : filteredRuns.length === 0 ? (
           <EmptyState title={t("history.empty")} />
         ) : (
-          <div className="pl-table-wrap">
-            <table className="pl-table">
-              <thead>
-                <tr>
-                  <th>{t("history.colTask")}</th>
-                  <th>{t("history.colDevice")}</th>
-                  <th>{t("history.colKind")}</th>
-                  <th>{t("history.colStatus")}</th>
-                  <th>{t("history.colDuration")}</th>
-                  <th>{t("history.colStartedAt")}</th>
-                  <th>{t("history.colActions")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {groupedRows.map((entry) => {
-                  if (entry.kind === "single") {
-                    return renderRunRow(entry.run, false);
-                  }
-                  const expanded = Boolean(expandedBatches[entry.batchId]);
-                  return (
-                    <Fragment key={entry.batchId}>
-                      <tr
-                        tabIndex={0}
-                        style={{ cursor: "pointer", fontWeight: 500 }}
+          <>
+            <div className="pl-table-wrap pl-desktop-table">
+              <table className="pl-table">
+                <thead>
+                  <tr>
+                    <th>{t("history.colTask")}</th>
+                    <th>{t("history.colDevice")}</th>
+                    <th>{t("history.colKind")}</th>
+                    <th>{t("history.colStatus")}</th>
+                    <th>{t("history.colDuration")}</th>
+                    <th>{t("history.colStartedAt")}</th>
+                    <th>{t("history.colActions")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {groupedRows.map((entry) => {
+                    if (entry.kind === "single") {
+                      return renderRunRow(entry.run, false);
+                    }
+                    const expanded = Boolean(expandedBatches[entry.batchId]);
+                    return (
+                      <Fragment key={entry.batchId}>
+                        <tr
+                          tabIndex={0}
+                          style={{ cursor: "pointer", fontWeight: 500 }}
+                          onClick={() =>
+                            setExpandedBatches((prev) => ({
+                              ...prev,
+                              [entry.batchId]: !prev[entry.batchId],
+                            }))
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              setExpandedBatches((prev) => ({
+                                ...prev,
+                                [entry.batchId]: !prev[entry.batchId],
+                              }));
+                            }
+                          }}
+                        >
+                          <td>
+                            <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                              {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                              <strong>{entry.baseLabel}</strong>
+                              <Badge tone="info">
+                                {t("history.batchBadge", { count: entry.runs.length })}
+                              </Badge>
+                              {entry.envName && <Badge tone="neutral">{entry.envName}</Badge>}
+                            </div>
+                          </td>
+                          <td>{entry.runs[0] ? formatRunTarget(entry.runs[0]) : ""}</td>
+                          <td>{formatRunKind("queue")}</td>
+                          <td>
+                            <div className="pl-row" style={{ gap: 4, flexWrap: "wrap" }}>
+                              {entry.counts.success > 0 && (
+                                <Badge tone="success">
+                                  {t("history.accountOutcomeSuccess", {
+                                    count: entry.counts.success,
+                                  })}
+                                </Badge>
+                              )}
+                              {entry.counts.expired > 0 && (
+                                <Badge tone="warn">
+                                  {t("history.accountOutcomeExpired", {
+                                    count: entry.counts.expired,
+                                  })}
+                                </Badge>
+                              )}
+                              {entry.counts.blocked > 0 && (
+                                <Badge tone="amber">
+                                  {t("history.accountOutcomeBlocked", {
+                                    count: entry.counts.blocked,
+                                  })}
+                                </Badge>
+                              )}
+                              {entry.counts.failed > 0 && (
+                                <Badge tone="danger">
+                                  {t("history.accountOutcomeFailed", {
+                                    count: entry.counts.failed,
+                                  })}
+                                </Badge>
+                              )}
+                              {entry.counts.running > 0 && (
+                                <Badge tone="info">
+                                  {t("history.accountOutcomeRunning", {
+                                    count: entry.counts.running,
+                                  })}
+                                </Badge>
+                              )}
+                            </div>
+                          </td>
+                          <td className="tabular muted">{formatDuration(entry.totalDurationMs)}</td>
+                          <td className="tabular muted">{formatDateTime(entry.startedAt)}</td>
+                          <td>
+                            {entry.counts.failed + entry.counts.blocked > 0 && (
+                              <Button
+                                size="sm"
+                                disabled={retryingBatchId === entry.batchId}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleRetryBatchFailed(entry.batchId);
+                                }}
+                              >
+                                <RotateCcw size={12} />{" "}
+                                {t("history.batchRetryFailed", {
+                                  count: entry.counts.failed + entry.counts.blocked,
+                                })}
+                              </Button>
+                            )}
+                          </td>
+                        </tr>
+                        {expanded &&
+                          (entry.runs.some(
+                            (sub) => sub.output && Object.keys(sub.output).length > 0,
+                          ) ? (
+                            <BatchOutputTable
+                              runs={entry.runs}
+                              onSelectRun={(sub) => {
+                                setActiveRun(sub);
+                                setDrawerTab("overview");
+                              }}
+                            />
+                          ) : (
+                            entry.runs.map((sub) => renderRunRow(sub, true))
+                          ))}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="pl-mobile-cards">
+              {groupedRows.map((entry) => {
+                if (entry.kind === "single") {
+                  return renderMobileRunCard(entry.run, false);
+                }
+
+                const expanded = Boolean(expandedBatches[entry.batchId]);
+                return (
+                  <div key={entry.batchId} className="pl-mobile-card">
+                    <div className="pl-mobile-card-head">
+                      <button
+                        type="button"
+                        className="pl-row"
+                        aria-expanded={expanded}
+                        style={{
+                          gap: 6,
+                          background: "transparent",
+                          border: 0,
+                          padding: 0,
+                          textAlign: "left",
+                          cursor: "pointer",
+                          flex: 1,
+                          minWidth: 0,
+                          color: "inherit",
+                        }}
                         onClick={() =>
                           setExpandedBatches((prev) => ({
                             ...prev,
                             [entry.batchId]: !prev[entry.batchId],
                           }))
                         }
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            setExpandedBatches((prev) => ({
-                              ...prev,
-                              [entry.batchId]: !prev[entry.batchId],
-                            }));
-                          }
-                        }}
                       >
-                        <td>
-                          <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
-                            {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                            <strong>{entry.baseLabel}</strong>
-                            <Badge tone="info">
-                              {t("history.batchBadge", { count: entry.runs.length })}
-                            </Badge>
-                            {entry.envName && <Badge tone="neutral">{entry.envName}</Badge>}
-                          </div>
-                        </td>
-                        <td>{entry.runs[0] ? formatRunTarget(entry.runs[0]) : ""}</td>
-                        <td>{formatRunKind("queue")}</td>
-                        <td>
-                          <div className="pl-row" style={{ gap: 4, flexWrap: "wrap" }}>
-                            {entry.counts.success > 0 && (
-                              <Badge tone="success">
-                                {t("history.accountOutcomeSuccess", {
-                                  count: entry.counts.success,
-                                })}
-                              </Badge>
-                            )}
-                            {entry.counts.expired > 0 && (
-                              <Badge tone="warn">
-                                {t("history.accountOutcomeExpired", {
-                                  count: entry.counts.expired,
-                                })}
-                              </Badge>
-                            )}
-                            {entry.counts.blocked > 0 && (
-                              <Badge tone="amber">
-                                {t("history.accountOutcomeBlocked", {
-                                  count: entry.counts.blocked,
-                                })}
-                              </Badge>
-                            )}
-                            {entry.counts.failed > 0 && (
-                              <Badge tone="danger">
-                                {t("history.accountOutcomeFailed", {
-                                  count: entry.counts.failed,
-                                })}
-                              </Badge>
-                            )}
-                            {entry.counts.running > 0 && (
-                              <Badge tone="info">
-                                {t("history.accountOutcomeRunning", {
-                                  count: entry.counts.running,
-                                })}
-                              </Badge>
-                            )}
-                          </div>
-                        </td>
-                        <td className="tabular muted">{formatDuration(entry.totalDurationMs)}</td>
-                        <td className="tabular muted">{formatDateTime(entry.startedAt)}</td>
-                        <td>
-                          {entry.counts.failed + entry.counts.blocked > 0 && (
-                            <Button
-                              size="sm"
-                              disabled={retryingBatchId === entry.batchId}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void handleRetryBatchFailed(entry.batchId);
-                              }}
-                            >
-                              <RotateCcw size={12} />{" "}
-                              {t("history.batchRetryFailed", {
-                                count: entry.counts.failed + entry.counts.blocked,
-                              })}
-                            </Button>
-                          )}
-                        </td>
-                      </tr>
-                      {expanded &&
-                        (entry.runs.some(
-                          (sub) => sub.output && Object.keys(sub.output).length > 0,
-                        ) ? (
-                          <BatchOutputTable
-                            runs={entry.runs}
-                            onSelectRun={(sub) => {
-                              setActiveRun(sub);
-                              setDrawerTab("overview");
-                            }}
-                          />
-                        ) : (
-                          entry.runs.map((sub) => renderRunRow(sub, true))
-                        ))}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                        {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                        <span className="pl-mobile-card-title truncate">{entry.baseLabel}</span>
+                      </button>
+                      <Badge tone="info">
+                        {t("history.batchBadge", { count: entry.runs.length })}
+                      </Badge>
+                    </div>
+
+                    <div className="pl-mobile-card-meta">
+                      {entry.envName && <Badge tone="neutral">{entry.envName}</Badge>}
+                      {entry.counts.success > 0 && (
+                        <Badge tone="success">
+                          {t("history.accountOutcomeSuccess", { count: entry.counts.success })}
+                        </Badge>
+                      )}
+                      {entry.counts.expired > 0 && (
+                        <Badge tone="warn">
+                          {t("history.accountOutcomeExpired", { count: entry.counts.expired })}
+                        </Badge>
+                      )}
+                      {entry.counts.blocked > 0 && (
+                        <Badge tone="amber">
+                          {t("history.accountOutcomeBlocked", { count: entry.counts.blocked })}
+                        </Badge>
+                      )}
+                      {entry.counts.failed > 0 && (
+                        <Badge tone="danger">
+                          {t("history.accountOutcomeFailed", { count: entry.counts.failed })}
+                        </Badge>
+                      )}
+                      {entry.counts.running > 0 && (
+                        <Badge tone="info">
+                          {t("history.accountOutcomeRunning", { count: entry.counts.running })}
+                        </Badge>
+                      )}
+                    </div>
+
+                    <div className="pl-mobile-card-foot">
+                      <span className="muted tabular" style={{ fontSize: 11.5 }}>
+                        {formatDuration(entry.totalDurationMs)} · {formatDateTime(entry.startedAt)}
+                      </span>
+                      {entry.counts.failed + entry.counts.blocked > 0 && (
+                        <Button
+                          size="sm"
+                          disabled={retryingBatchId === entry.batchId}
+                          onClick={() => void handleRetryBatchFailed(entry.batchId)}
+                        >
+                          <RotateCcw size={12} />{" "}
+                          {t("history.batchRetryFailed", {
+                            count: entry.counts.failed + entry.counts.blocked,
+                          })}
+                        </Button>
+                      )}
+                    </div>
+
+                    {expanded && (
+                      <div
+                        style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4 }}
+                      >
+                        {entry.runs.map((sub) => renderMobileRunCard(sub, true))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </>
         )}
       </Card>
 
@@ -827,10 +1032,10 @@ export function HistoryPage() {
           ) : undefined
         }
         footer={
-          activeRun ? (
+          hasDrawerFooter && activeRun ? (
             <div className="pl-between" style={{ width: "100%", gap: 8, flexWrap: "wrap" }}>
               <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
-                {!isHeadlessMode && !isHeadlessRun(activeRun) && (
+                {showDrawerDeviceBtn && (
                   <Button
                     size="sm"
                     onClick={() => {
@@ -854,9 +1059,6 @@ export function HistoryPage() {
                     <Play size={12} /> {retrying ? t("history.submitting") : t("history.rerun")}
                   </Button>
                 )}
-                <Button size="sm" onClick={() => setActiveRun(null)}>
-                  {t("common.close")}
-                </Button>
               </div>
             </div>
           ) : undefined
@@ -1074,18 +1276,16 @@ export function HistoryPage() {
             {drawerTab === "logs" && (
               <div className="pl-drawer-stack">
                 <div className="pl-history-log-toolbar">
-                  <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                  <div className="pl-history-log-filters">
                     <input
                       type="search"
-                      className="pl-input"
-                      style={{ flex: 1, minWidth: 140, height: 32, fontSize: 12.5 }}
+                      className="pl-input pl-history-log-search"
                       placeholder={t("history.grepPlaceholder")}
                       value={grep}
                       onChange={(e) => setGrep(e.target.value)}
                     />
                     <select
-                      className="pl-select"
-                      style={{ width: 124, height: 32, fontSize: 12.5 }}
+                      className="pl-select pl-history-log-select"
                       value={levels}
                       onChange={(e) => setLevels(e.target.value)}
                     >
@@ -1095,8 +1295,7 @@ export function HistoryPage() {
                       <option value="debug">{t("history.levelDebug")}</option>
                     </select>
                     <select
-                      className="pl-select"
-                      style={{ width: 128, height: 32, fontSize: 12.5 }}
+                      className="pl-select pl-history-log-select"
                       value={kinds}
                       onChange={(e) => setKinds(e.target.value)}
                     >
@@ -1107,8 +1306,8 @@ export function HistoryPage() {
                       <option value="lifecycle">{t("history.kindLifecycle")}</option>
                     </select>
                   </div>
-                  <div className="pl-between" style={{ gap: 8, flexWrap: "wrap" }}>
-                    <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                  <div className="pl-history-log-actions">
+                    <div className="pl-history-log-chips">
                       <FilterChip
                         active={effectiveIncludeDebug}
                         onClick={() => setIncludeDebug((v) => !v)}
@@ -1121,7 +1320,7 @@ export function HistoryPage() {
                           : t("history.includeEvidence")}
                       </FilterChip>
                     </div>
-                    <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <div className="pl-history-log-btns">
                       <Button size="sm" disabled={logsLoading} onClick={() => void loadLogs()}>
                         <Search size={12} /> {t("history.filterBtn")}
                       </Button>

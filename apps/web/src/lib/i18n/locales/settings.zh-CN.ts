@@ -748,6 +748,7 @@ export const settingsZhCN = {
   "settings.audit.act.device.open_app": "控制设备应用启停",
   "settings.audit.act.device.open_url": "在设备上打开链接",
   "settings.audit.act.device.diagnose": "执行设备诊断与自愈",
+  "settings.audit.act.device.shell": "执行 ADB Shell 命令",
   "settings.audit.act.notification.channel_save": "保存通知渠道",
   "settings.audit.act.notification.channel_delete": "删除通知渠道",
   "settings.audit.act.notification.rule_save": "保存通知规则",

@@ -51,11 +51,14 @@ export function DeviceParamRunModal({
       footer={
         <>
           {target && (
-            <Button onClick={() => onChangeValues(buildDefaultScriptParams(target.schema))}>
+            <Button
+              variant="ghost"
+              style={{ marginRight: "auto" }}
+              onClick={() => onChangeValues(buildDefaultScriptParams(target.schema))}
+            >
               {t("devices.paramModal.resetDefault")}
             </Button>
           )}
-          <Button onClick={onClose}>{t("common.cancel")}</Button>
           {st && st.runningCount > 0 && target ? (
             <Button
               variant="danger"

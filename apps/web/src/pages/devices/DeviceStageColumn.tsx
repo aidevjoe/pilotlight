@@ -10,23 +10,22 @@ import {
   Maximize2,
   PanelTop,
   ScanSearch,
+  SquareTerminal,
   Terminal,
   Wrench,
 } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
+import { DeviceBatteryIcon, useDeviceBattery } from "../../components/device/DeviceBatteryIcon.js";
 import {
   type ConsoleToolboxState,
   DeviceScreenConsole,
   type DeviceScreenConsoleHandle,
 } from "../../components/device/DeviceScreenConsole.js";
 import { HAS_WEBCODECS } from "../../components/device/DeviceScreenPlayer.js";
+import { DeviceShellDrawer } from "../../components/device/DeviceShellDrawer.js";
 import { Badge, Card } from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
-import type {
-  FleetDeviceItem,
-  IosSwiptStatePayload,
-  ScrcpyScreenSummary,
-} from "../../lib/api/types.js";
+import type { FleetDeviceItem, IosSwiptStatePayload } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
 import { DeviceDiagnosticsDrawer } from "./DeviceDiagnosticsDrawer.js";
@@ -70,9 +69,9 @@ export function DeviceStageColumn({
   const { pushToast } = useAppStore();
 
   const [diagOpen, setDiagOpen] = useState(false);
+  const [shellOpen, setShellOpen] = useState(false);
   const [ocrTriggerSeq, setOcrTriggerSeq] = useState(0);
   const [streamStatus, setStreamStatus] = useState("");
-  const [screenSummary, setScreenSummary] = useState<ScrcpyScreenSummary | null>(null);
   const [iosPowerState, setIosPowerState] = useState<IosSwiptStatePayload | null>(null);
 
   const [toolboxOpen, setToolboxOpen] = useState(false);
@@ -95,6 +94,7 @@ export function DeviceStageColumn({
     toolboxState.probeOpen ||
     toolboxState.xrayActive ||
     effectiveLogcatOpen ||
+    shellOpen ||
     diagOpen;
 
   useEffect(() => {
@@ -117,13 +117,21 @@ export function DeviceStageColumn({
 
   useEffect(() => {
     if (!selectedDev.deviceId) return;
-    setScreenSummary(null);
+    setShellOpen(false);
     setIosPowerState(null);
     onPausedChange(false);
     if (iosCastDisabled) {
       setStreamStatus(t("devices.console.iosCastOff"));
     }
   }, [selectedDev.deviceId, iosCastDisabled, onPausedChange, t]);
+
+  const battery = useDeviceBattery(
+    selectedDev.deviceId || null,
+    selectedDev.platform === "android" &&
+      !monitorOpen &&
+      selectedDev.enabled &&
+      selectedDev.connectionStatus !== "error",
+  );
 
   const clipboardSyncEnabled = appConfig?.scrcpy?.clipboardSync !== false;
   const resolvedStreamStatus = streamStatus || t("devices.stream.notConnected");
@@ -147,17 +155,10 @@ export function DeviceStageColumn({
             <h2 className="pl-stage-title" title={selectedDev.name}>
               {selectedDev.name}
             </h2>
+            {battery?.level !== null && battery?.level !== undefined && (
+              <DeviceBatteryIcon level={battery.level} charging={battery.charging} />
+            )}
             {!isStreamConnected && <Badge tone="amber">{resolvedStreamStatus}</Badge>}
-            {selectedDev.platform === "android" &&
-              screenSummary &&
-              screenSummary.screenOn !== null && (
-                <Badge tone={screenSummary.screenOn === false ? "success" : "neutral"} dot>
-                  {screenSummary.screenOn === false
-                    ? t("devices.stage.screenOff")
-                    : t("devices.stage.screenOn")}
-                  {screenSummary.guardEnabled ? t("devices.stage.guarding") : ""}
-                </Badge>
-              )}
             {selectedDev.platform === "ios" && iosPowerState && (
               <Badge
                 tone={
@@ -330,28 +331,48 @@ export function DeviceStageColumn({
                       )}
                     </button>
                     {selectedDev.platform === "android" && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="pl-toolbox-item"
-                        data-active={effectiveLogcatOpen ? "true" : undefined}
-                        onClick={() => {
-                          setToolboxOpen(false);
-                          if (onToggleLogcat) {
-                            onToggleLogcat();
-                          } else {
-                            screenConsoleRef.current?.toggleLogcat();
-                          }
-                        }}
-                      >
-                        <Terminal size={14} />
-                        <span>{t("devices.toolbox.logcat")}</span>
-                        {effectiveLogcatOpen && (
-                          <span className="pl-toolbox-item-badge">
-                            {t("devices.toolbox.activeTag")}
-                          </span>
-                        )}
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="pl-toolbox-item"
+                          data-active={effectiveLogcatOpen ? "true" : undefined}
+                          onClick={() => {
+                            setToolboxOpen(false);
+                            if (onToggleLogcat) {
+                              onToggleLogcat();
+                            } else {
+                              screenConsoleRef.current?.toggleLogcat();
+                            }
+                          }}
+                        >
+                          <Terminal size={14} />
+                          <span>{t("devices.toolbox.logcat")}</span>
+                          {effectiveLogcatOpen && (
+                            <span className="pl-toolbox-item-badge">
+                              {t("devices.toolbox.activeTag")}
+                            </span>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="pl-toolbox-item"
+                          data-active={shellOpen ? "true" : undefined}
+                          onClick={() => {
+                            setToolboxOpen(false);
+                            setShellOpen((v) => !v);
+                          }}
+                        >
+                          <SquareTerminal size={14} />
+                          <span>{t("devices.toolbox.shell")}</span>
+                          {shellOpen && (
+                            <span className="pl-toolbox-item-badge">
+                              {t("devices.toolbox.activeTag")}
+                            </span>
+                          )}
+                        </button>
+                      </>
                     )}
                     <div className="pl-toolbox-divider" aria-hidden="true" />
                     <button
@@ -435,7 +456,6 @@ export function DeviceStageColumn({
           onPausedChange={onPausedChange}
           onSizeChange={onScreenSizeChange}
           onToolboxStateChange={setToolboxState}
-          onScreenSummaryChange={setScreenSummary}
           onIosPowerChange={setIosPowerState}
           onOcrTest={() => {
             setDiagOpen(true);
@@ -455,6 +475,15 @@ export function DeviceStageColumn({
         onClose={() => setDiagOpen(false)}
         onOpenInspector={() => screenConsoleRef.current?.openTools("elements")}
       />
+
+      {selectedDev.platform === "android" && (
+        <DeviceShellDrawer
+          open={shellOpen}
+          deviceId={selectedDev.deviceId}
+          deviceName={selectedDev.name}
+          onClose={() => setShellOpen(false)}
+        />
+      )}
     </div>
   );
 }

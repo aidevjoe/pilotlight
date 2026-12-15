@@ -1,5 +1,5 @@
 import { Activity, Layers, Play, Smartphone, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { api, type ScriptListItem } from "../../lib/api/client.js";
 import type {
   FleetDeviceItem,
@@ -79,6 +79,7 @@ export function FleetBatchPanel({
   onNotify,
 }: FleetBatchPanelProps) {
   const { t, formatTime } = useI18n();
+  const selectAllOnlineId = useId();
   const [scripts, setScripts] = useState<ScriptListItem[]>([]);
   const [scriptsLoading, setScriptsLoading] = useState(true);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -205,6 +206,39 @@ export function FleetBatchPanel({
     }
     return map;
   }, [recentRuns]);
+
+  const allOnlineSelected = useMemo(() => {
+    if (devices.length === 0 || selectedIds.length === 0) return false;
+    const online = devices.filter((d) => d.enabled && d.connectionStatus !== "error");
+    return online.length > 0 && online.every((d) => selectedIdSet.has(d.deviceId));
+  }, [devices, selectedIds.length, selectedIdSet]);
+
+  const deviceRows = useMemo(
+    () =>
+      devices.map((dev) => {
+        const active = activeRuns.find(
+          (r) => r.targetKind === "device" && r.targetId === dev.deviceId,
+        );
+        const qCount = queuedRuns.filter(
+          (r) => r.targetKind === "device" && r.targetId === dev.deviceId,
+        ).length;
+        const last = latestRunByDevice.get(dev.deviceId);
+        const lastSt = last ? formatRunStatus(last.status) : null;
+        const runningLabel = formatActiveRunLabel(active, dev.lease?.ownerLabel);
+        const hasErr = dev.connectionStatus === "error" && !runningLabel;
+        const errorTooltip =
+          hasErr && dev.lastError
+            ? dev.nextRetryAt
+              ? t("fleetBatch.retryTooltip", {
+                  error: dev.lastError,
+                  time: formatTime(dev.nextRetryAt),
+                })
+              : dev.lastError
+            : undefined;
+        return { dev, active, qCount, last, lastSt, runningLabel, hasErr, errorTooltip };
+      }),
+    [devices, activeRuns, queuedRuns, latestRunByDevice, t, formatTime],
+  );
 
   const toggleSelect = (deviceId: string) => {
     setSelectedIds((prev) =>
@@ -369,8 +403,7 @@ export function FleetBatchPanel({
             ) : (
               <>
                 <select
-                  className="pl-select"
-                  style={{ width: 220 }}
+                  className="pl-select pl-fleet-batch-select"
                   aria-label={t("fleetBatch.selectScriptAria")}
                   value={effectiveTargetKey}
                   onChange={(e) => setTargetKey(e.target.value)}
@@ -460,84 +493,211 @@ export function FleetBatchPanel({
           }
         />
       ) : (
-        <div className="pl-table-wrap">
-          <table className="pl-table">
-            <thead>
-              <tr>
-                <th style={{ width: 34 }}>
-                  <Checkbox
-                    aria-label={t("fleetBatch.selectAllOnline")}
-                    checked={
-                      devices.length > 0 &&
-                      devices
-                        .filter((d) => d.enabled && d.connectionStatus !== "error")
-                        .every((d) => selectedIds.includes(d.deviceId)) &&
-                      selectedIds.length > 0
-                    }
-                    onChange={toggleAllOnline}
-                  />
-                </th>
-                <th>{t("fleetBatch.colDevice")}</th>
-                <th>{t("fleetBatch.colPlatform")}</th>
-                <th>{t("fleetBatch.colStatus")}</th>
-                <th>{t("fleetBatch.colQueue")}</th>
-                <th>{t("fleetBatch.colLastRun")}</th>
-                <th style={{ textAlign: "right" }}>{t("fleetBatch.colActions")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {devices.map((dev) => {
-                const active = activeRuns.find(
-                  (r) => r.targetKind === "device" && r.targetId === dev.deviceId,
-                );
-                const qCount = queuedRuns.filter(
-                  (r) => r.targetKind === "device" && r.targetId === dev.deviceId,
-                ).length;
-                const last = latestRunByDevice.get(dev.deviceId);
-                const lastSt = last ? formatRunStatus(last.status) : null;
-                const runningLabel = formatActiveRunLabel(active, dev.lease?.ownerLabel);
-                const hasErr = dev.connectionStatus === "error" && !runningLabel;
-                return (
-                  <tr key={dev.deviceId}>
-                    <td>
-                      <Checkbox
-                        aria-label={t("fleetBatch.selectDeviceAria", { name: dev.name })}
-                        checked={selectedIds.includes(dev.deviceId)}
-                        onChange={() => toggleSelect(dev.deviceId)}
-                      />
-                    </td>
-                    <td>
-                      <div style={{ fontWeight: 600 }}>{dev.name}</div>
-                      {dev.transportAddr && dev.transportAddr !== dev.name && (
+        <>
+          <div className="pl-table-wrap pl-desktop-table">
+            <table className="pl-table">
+              <thead>
+                <tr>
+                  <th style={{ width: 34 }}>
+                    <Checkbox
+                      aria-label={t("fleetBatch.selectAllOnline")}
+                      checked={allOnlineSelected}
+                      onChange={toggleAllOnline}
+                    />
+                  </th>
+                  <th>{t("fleetBatch.colDevice")}</th>
+                  <th>{t("fleetBatch.colStatus")}</th>
+                  <th>{t("fleetBatch.colQueue")}</th>
+                  <th>{t("fleetBatch.colLastRun")}</th>
+                  <th style={{ textAlign: "right" }}>{t("fleetBatch.colActions")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {deviceRows.map(
+                  ({ dev, active, qCount, last, lastSt, runningLabel, hasErr, errorTooltip }) => (
+                    <tr key={dev.deviceId}>
+                      <td>
+                        <Checkbox
+                          aria-label={t("fleetBatch.selectDeviceAria", { name: dev.name })}
+                          checked={selectedIdSet.has(dev.deviceId)}
+                          onChange={() => toggleSelect(dev.deviceId)}
+                        />
+                      </td>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{dev.name}</div>
                         <div className="muted mono" style={{ fontSize: 11.5 }}>
-                          {dev.transportAddr}
+                          {dev.transportAddr && dev.transportAddr !== dev.name
+                            ? `${formatPlatform(dev.platform)} · ${dev.transportAddr}`
+                            : formatPlatform(dev.platform)}
                         </div>
-                      )}
-                      {hasErr && dev.lastError && (
-                        <div
-                          className="pl-device-error-bar"
-                          style={{ marginTop: 4, maxWidth: 260 }}
+                        {hasErr && dev.lastError && (
+                          <div
+                            className="pl-device-error-bar"
+                            style={{ marginTop: 4, maxWidth: 260 }}
+                            title={errorTooltip}
+                          >
+                            {dev.lastError}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <span
+                          style={{ display: "inline-flex", maxWidth: 260 }}
                           title={
-                            dev.nextRetryAt
-                              ? t("fleetBatch.retryTooltip", {
-                                  error: dev.lastError,
-                                  time: formatTime(dev.nextRetryAt),
-                                })
-                              : dev.lastError
+                            runningLabel
+                              ? t("fleetBatch.runningWithLabel", { label: runningLabel })
+                              : undefined
                           }
                         >
-                          {dev.lastError}
+                          <Badge
+                            tone={runningLabel ? "amber" : hasErr ? "danger" : "success"}
+                            dot
+                            pulse={Boolean(runningLabel)}
+                          >
+                            <span
+                              style={{
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                                whiteSpace: "nowrap",
+                                maxWidth: 220,
+                              }}
+                            >
+                              {runningLabel
+                                ? t("fleetBatch.runningWithLabel", { label: runningLabel })
+                                : hasErr
+                                  ? t("fleetBatch.connectionError")
+                                  : t("common.idle")}
+                            </span>
+                          </Badge>
+                        </span>
+                      </td>
+                      <td>
+                        {qCount > 0 ? (
+                          <Badge tone="info">
+                            {t("fleetBatch.queuedCount", { count: qCount })}
+                          </Badge>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
+                      </td>
+                      <td>
+                        {last && lastSt ? (
+                          <div
+                            className="pl-fleet-last-run-inline"
+                            title={`${lastSt.label} · ${last.label} · ${formatTimeShort(last.startedAt)}`}
+                          >
+                            <span
+                              className="pl-fleet-last-run-status"
+                              data-tone={lastSt.tone}
+                              style={{ flexShrink: 0 }}
+                            >
+                              <span className="pl-fleet-last-run-dot" aria-hidden="true" />
+                              <span>{lastSt.label}</span>
+                            </span>
+                            <span className="pl-fleet-last-run-inline-label truncate">
+                              {last.label}
+                            </span>
+                            <span
+                              className="muted mono tabular"
+                              style={{ fontSize: 11.5, flexShrink: 0 }}
+                            >
+                              {formatTimeShort(last.startedAt)}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="muted">{t("common.none")}</span>
+                        )}
+                      </td>
+                      <td style={{ whiteSpace: "nowrap" }}>
+                        <div
+                          className="pl-row"
+                          style={{ gap: 6, flexWrap: "nowrap", justifyContent: "flex-end" }}
+                        >
+                          {active && (
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              onClick={() => onOpenMonitor(active.runId)}
+                            >
+                              <Activity size={12} /> {t("fleetBatch.monitor")}
+                            </Button>
+                          )}
+                          <Button size="sm" onClick={() => onOpenDevice(dev.deviceId)}>
+                            <Smartphone size={12} /> {t("fleetBatch.cast")}
+                          </Button>
+                          {onOpenRunForDevice && (
+                            <Button
+                              size="sm"
+                              variant={active ? "default" : "primary"}
+                              onClick={() => onOpenRunForDevice(dev.deviceId)}
+                            >
+                              <Play size={12} /> {t("fleetBatch.goRun")}
+                            </Button>
+                          )}
                         </div>
-                      )}
-                    </td>
-                    <td>
-                      <Badge tone={dev.platform === "ios" ? "info" : "amber"}>
-                        {formatPlatform(dev.platform)}
-                      </Badge>
-                    </td>
-                    <td>
+                      </td>
+                    </tr>
+                  ),
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="pl-mobile-cards">
+            <div className="pl-between" style={{ padding: "2px 2px 6px" }}>
+              <label
+                htmlFor={selectAllOnlineId}
+                className="pl-row"
+                style={{
+                  gap: 8,
+                  fontSize: 12.5,
+                  color: "var(--text-secondary)",
+                  cursor: "pointer",
+                }}
+              >
+                <Checkbox
+                  id={selectAllOnlineId}
+                  aria-label={t("fleetBatch.selectAllOnline")}
+                  checked={allOnlineSelected}
+                  onChange={toggleAllOnline}
+                />
+                <span>{t("fleetBatch.selectAllOnline")}</span>
+              </label>
+              <span className="muted tabular" style={{ fontSize: 12 }}>
+                {devices.length}
+              </span>
+            </div>
+            {deviceRows.map(
+              ({ dev, active, qCount, last, lastSt, runningLabel, hasErr, errorTooltip }) => (
+                <div key={dev.deviceId} className="pl-mobile-card">
+                  <div className="pl-mobile-card-head">
+                    <div className="pl-row" style={{ gap: 8, minWidth: 0, flex: 1 }}>
+                      <Checkbox
+                        aria-label={t("fleetBatch.selectDeviceAria", { name: dev.name })}
+                        checked={selectedIdSet.has(dev.deviceId)}
+                        onChange={() => toggleSelect(dev.deviceId)}
+                      />
+                      <div style={{ minWidth: 0 }}>
+                        <div className="pl-mobile-card-title truncate">{dev.name}</div>
+                        <div className="muted mono truncate" style={{ fontSize: 11.5 }}>
+                          {dev.transportAddr && dev.transportAddr !== dev.name
+                            ? `${formatPlatform(dev.platform)} · ${dev.transportAddr}`
+                            : formatPlatform(dev.platform)}
+                        </div>
+                      </div>
+                    </div>
+                    <div
+                      className="pl-row"
+                      style={{
+                        gap: 6,
+                        flexShrink: 0,
+                        maxWidth: "52%",
+                        justifyContent: "flex-end",
+                        flexWrap: "wrap",
+                      }}
+                    >
                       <span
-                        style={{ display: "inline-flex", maxWidth: 260 }}
+                        style={{ display: "inline-flex", maxWidth: "100%" }}
                         title={
                           runningLabel
                             ? t("fleetBatch.runningWithLabel", { label: runningLabel })
@@ -554,7 +714,7 @@ export function FleetBatchPanel({
                               overflow: "hidden",
                               textOverflow: "ellipsis",
                               whiteSpace: "nowrap",
-                              maxWidth: 220,
+                              maxWidth: 140,
                             }}
                           >
                             {runningLabel
@@ -565,72 +725,68 @@ export function FleetBatchPanel({
                           </span>
                         </Badge>
                       </span>
-                    </td>
-                    <td>
-                      {qCount > 0 ? (
+                      {qCount > 0 && (
                         <Badge tone="info">{t("fleetBatch.queuedCount", { count: qCount })}</Badge>
-                      ) : (
-                        <span className="muted">—</span>
                       )}
-                    </td>
-                    <td>
-                      {last && lastSt ? (
-                        <div
-                          className="pl-row"
-                          style={{ gap: 6, flexWrap: "nowrap", maxWidth: 280 }}
-                          title={`${last.label} · ${formatTimeShort(last.startedAt)}`}
-                        >
-                          <Badge tone={lastSt.tone}>{lastSt.label}</Badge>
-                          <span
-                            className="muted"
-                            style={{
-                              fontSize: 12,
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              whiteSpace: "nowrap",
-                            }}
-                          >
-                            {last.label} · {formatTimeShort(last.startedAt)}
+                    </div>
+                  </div>
+
+                  {hasErr && dev.lastError && (
+                    <div className="pl-device-error-bar" title={errorTooltip}>
+                      {dev.lastError}
+                    </div>
+                  )}
+
+                  {last && lastSt && (
+                    <div
+                      className="pl-fleet-last-run"
+                      title={`${last.label} · ${formatTimeShort(last.startedAt)}`}
+                    >
+                      <div className="pl-fleet-last-run-top">
+                        <span className="pl-fleet-last-run-status" data-tone={lastSt.tone}>
+                          <span className="pl-fleet-last-run-dot" aria-hidden="true" />
+                          <span>
+                            {t("fleetBatch.colLastRun")} · {lastSt.label}
                           </span>
-                        </div>
-                      ) : (
-                        <span className="muted">{t("common.none")}</span>
-                      )}
-                    </td>
-                    <td style={{ whiteSpace: "nowrap" }}>
-                      <div
-                        className="pl-row"
-                        style={{ gap: 6, flexWrap: "nowrap", justifyContent: "flex-end" }}
-                      >
-                        {active && (
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            onClick={() => onOpenMonitor(active.runId)}
-                          >
-                            <Activity size={12} /> {t("fleetBatch.monitor")}
-                          </Button>
-                        )}
-                        <Button size="sm" onClick={() => onOpenDevice(dev.deviceId)}>
-                          <Smartphone size={12} /> {t("fleetBatch.cast")}
-                        </Button>
-                        {onOpenRunForDevice && (
-                          <Button
-                            size="sm"
-                            variant={active ? "default" : "primary"}
-                            onClick={() => onOpenRunForDevice(dev.deviceId)}
-                          >
-                            <Play size={12} /> {t("fleetBatch.goRun")}
-                          </Button>
-                        )}
+                        </span>
+                        <span className="muted mono tabular" style={{ fontSize: 11 }}>
+                          {formatTimeShort(last.startedAt)}
+                        </span>
                       </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                      <div className="pl-fleet-last-run-label truncate">{last.label}</div>
+                    </div>
+                  )}
+
+                  <div className="pl-mobile-card-foot">
+                    <div className="pl-mobile-card-actions pl-fleet-mobile-actions">
+                      {active && (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={() => onOpenMonitor(active.runId)}
+                        >
+                          <Activity size={12} /> {t("fleetBatch.monitor")}
+                        </Button>
+                      )}
+                      <Button size="sm" onClick={() => onOpenDevice(dev.deviceId)}>
+                        <Smartphone size={12} /> {t("fleetBatch.cast")}
+                      </Button>
+                      {onOpenRunForDevice && (
+                        <Button
+                          size="sm"
+                          variant={active ? "default" : "primary"}
+                          onClick={() => onOpenRunForDevice(dev.deviceId)}
+                        >
+                          <Play size={12} /> {t("fleetBatch.goRun")}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ),
+            )}
+          </div>
+        </>
       )}
 
       <ConfirmDialog

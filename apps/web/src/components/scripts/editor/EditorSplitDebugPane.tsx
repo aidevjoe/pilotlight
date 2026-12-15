@@ -107,7 +107,7 @@ export function EditorSplitDebugPane({
             ) : (
               devices.map((d) => (
                 <option key={d.deviceId} value={d.deviceId}>
-                  {d.name} ({d.platform} ·{" "}
+                  {d.name} (
                   {d.connectionStatus === "online"
                     ? t("scripts.editor.deviceOnline")
                     : t("scripts.editor.deviceOffline")}

@@ -368,7 +368,7 @@ export function SettingsPage({
               disabled={saving}
               onClick={() => void saveAllConfig()}
             >
-              <Save size={13} /> {saving ? t("common.saving") : t("common.saveChanges")}
+              <Save size={13} /> {saving ? t("common.saving") : t("common.save")}
             </Button>
           </div>
         </aside>

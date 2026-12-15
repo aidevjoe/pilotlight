@@ -137,6 +137,7 @@ export function EditorHeader({
         <Button
           size="sm"
           variant="ghost"
+          className="pl-editor-fullscreen-btn"
           title={
             fullscreen ? t("scripts.editor.restoreWindow") : t("scripts.editor.fullscreenEdit")
           }

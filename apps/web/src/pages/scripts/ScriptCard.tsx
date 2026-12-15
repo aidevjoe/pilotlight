@@ -120,8 +120,8 @@ export function ScriptCard({
       data-selected={selectedSet.has(targetId) || undefined}
       data-disabled={!sc.enabled || undefined}
     >
-      <div className="pl-between" style={{ flexWrap: "wrap", gap: 10 }}>
-        <div className="pl-row" style={{ flexWrap: "wrap", gap: 8 }}>
+      <div className="pl-between pl-script-card-head" style={{ flexWrap: "wrap", gap: 10 }}>
+        <div className="pl-row pl-script-card-info" style={{ flexWrap: "wrap", gap: 8 }}>
           {!isSuite && (
             <Checkbox
               aria-label={t("scripts.card.selectAria", { name: sc.name })}
@@ -177,10 +177,9 @@ export function ScriptCard({
                   })}
             </Badge>
           )}
-          {!sc.enabled && <Badge tone="warn">{t("scripts.card.disabled")}</Badge>}
         </div>
 
-        <div className="pl-row" style={{ flexWrap: "wrap" }}>
+        <div className="pl-row pl-script-card-actions" style={{ flexWrap: "wrap" }}>
           {pendingUpdate && (
             <Button
               size="sm"
@@ -267,30 +266,32 @@ export function ScriptCard({
           <Button size="sm" onClick={() => onOpenDetail(sc.scriptId)}>
             <Info size={12} /> {t("scripts.card.details")}
           </Button>
-          <ToggleSwitch
-            checked={sc.enabled}
-            ariaLabel={
-              sc.enabled
-                ? `${t("scripts.card.disable")} ${sc.name}`
-                : `${t("scripts.card.enable")} ${sc.name}`
-            }
-            onChange={(next) => onToggleScript(sc.scriptId, next)}
-          />
-          <Button
-            size="sm"
-            variant="danger"
-            iconOnly
-            title={t("scripts.card.uninstallTitle")}
-            aria-label={t("scripts.card.uninstallAria", { name: sc.name })}
-            onClick={() => onRequestDelete(sc)}
-          >
-            <Trash2 size={12} />
-          </Button>
+          <div className="pl-row pl-script-card-toggles">
+            <ToggleSwitch
+              checked={sc.enabled}
+              ariaLabel={
+                sc.enabled
+                  ? `${t("scripts.card.disable")} ${sc.name}`
+                  : `${t("scripts.card.enable")} ${sc.name}`
+              }
+              onChange={(next) => onToggleScript(sc.scriptId, next)}
+            />
+            <Button
+              size="sm"
+              variant="danger"
+              iconOnly
+              title={t("scripts.card.uninstallTitle")}
+              aria-label={t("scripts.card.uninstallAria", { name: sc.name })}
+              onClick={() => onRequestDelete(sc)}
+            >
+              <Trash2 size={12} />
+            </Button>
+          </div>
         </div>
       </div>
 
       {sc.description && (
-        <div className="secondary" style={{ fontSize: 12.5 }}>
+        <div className="secondary pl-script-card-desc" title={sc.description}>
           {sc.description}
         </div>
       )}

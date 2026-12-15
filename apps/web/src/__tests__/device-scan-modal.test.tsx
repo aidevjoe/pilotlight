@@ -114,7 +114,7 @@ describe("DeviceScanModal platform-aware status and title", () => {
 
   it("shows neutral title and platform-specific unauthorized hints in zh-CN", async () => {
     const text = await mount("zh-CN");
-    expect(text).toContain("设备扫描结果 (7)");
+    expect(text).toContain("添加设备 · 发现 7 台");
     expect(text).not.toContain("在线设备扫描结果");
     expect(text).toContain("需要 Token");
     expect(text).toContain("http://<token>@host:port");
@@ -135,7 +135,7 @@ describe("DeviceScanModal platform-aware status and title", () => {
 
   it("shows neutral title and platform-specific unauthorized hints in en-US", async () => {
     const text = await mount("en-US");
-    expect(text).toContain("Scanned Devices (7)");
+    expect(text).toContain("Add Device · 7 Found");
     expect(text).not.toContain("Scanned Online Devices");
     expect(text).toContain("Token Required");
     expect(text).toContain("http://<token>@host:port");

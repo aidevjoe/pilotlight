@@ -350,7 +350,7 @@ describe("WebhookSettingsCard refactored UX", () => {
 
     // Submit form
     const confirmBtn = Array.from(dialog?.querySelectorAll("button") ?? []).find((b) =>
-      b.textContent?.includes("确认创建"),
+      b.textContent?.includes("保存"),
     );
     expect(confirmBtn).toBeTruthy();
     await act(async () => {

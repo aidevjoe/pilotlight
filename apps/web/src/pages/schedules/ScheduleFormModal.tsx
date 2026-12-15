@@ -350,41 +350,23 @@ export function ScheduleFormModal({
         if (!savingWindow) onClose();
       }}
       footer={
-        <>
-          <Button disabled={savingWindow} onClick={onClose}>
-            {t("common.cancel")}
-          </Button>
-          <Button variant="primary" disabled={savingWindow} onClick={() => void saveWindow()}>
-            {savingWindow ? t("common.saving") : t("schedules.savePlanBtn")}
-          </Button>
-        </>
+        <Button variant="primary" disabled={savingWindow} onClick={() => void saveWindow()}>
+          {savingWindow ? t("common.saving") : t("common.save")}
+        </Button>
       }
     >
       {draft && (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          {/* 计划名称 + 启用开关 */}
-          <div className="pl-row" style={{ alignItems: "flex-end", gap: 12 }}>
-            <label className="pl-field" style={{ flex: 1 }}>
-              <span className="pl-label">{t("schedules.fieldName")}</span>
-              <input
-                className="pl-input"
-                value={draft.label}
-                onChange={(e) => setDraft({ ...draft, label: e.target.value })}
-                placeholder={t("schedules.fieldNamePlaceholder")}
-              />
-            </label>
-            <div
-              className="pl-row"
-              style={{ minHeight: 38, gap: 8, paddingBottom: 1, flexShrink: 0 }}
-            >
-              <span style={{ fontSize: 13, fontWeight: 500 }}>{t("schedules.fieldEnable")}</span>
-              <ToggleSwitch
-                checked={draft.enabled}
-                ariaLabel={t("schedules.fieldEnable")}
-                onChange={(next) => setDraft({ ...draft, enabled: next })}
-              />
-            </div>
-          </div>
+          {/* 计划名称 */}
+          <label className="pl-field">
+            <span className="pl-label">{t("schedules.fieldName")}</span>
+            <input
+              className="pl-input"
+              value={draft.label}
+              onChange={(e) => setDraft({ ...draft, label: e.target.value })}
+              placeholder={t("schedules.fieldNamePlaceholder")}
+            />
+          </label>
 
           {/* 分组标签（可选） */}
           <div className="pl-field">
@@ -488,9 +470,10 @@ export function ScheduleFormModal({
                   <FilterChip
                     key={dev.deviceId}
                     active={draft.targetIds.includes(dev.deviceId)}
+                    title={`${dev.name} · ${formatPlatform(dev.platform)}`}
                     onClick={() => toggleDraftDevice(dev.deviceId)}
                   >
-                    {dev.name} ({formatPlatform(dev.platform)})
+                    {dev.name}
                   </FilterChip>
                 ))}
               </div>
@@ -691,7 +674,7 @@ export function ScheduleFormModal({
                             <option value="">{t("schedules.recoveryAutoDevice")}</option>
                             {devices.map((dev) => (
                               <option key={dev.deviceId} value={dev.deviceId}>
-                                {dev.name} ({formatPlatform(dev.platform)})
+                                {dev.name}
                               </option>
                             ))}
                           </select>

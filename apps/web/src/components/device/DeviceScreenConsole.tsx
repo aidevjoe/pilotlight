@@ -115,7 +115,6 @@ export interface DeviceScreenConsoleProps {
   onPausedChange?: (paused: boolean) => void;
   onToolboxStateChange?: (state: ConsoleToolboxState) => void;
   onSizeChange?: (size: { width: number; height: number }) => void;
-  onScreenSummaryChange?: (summary: ScrcpyScreenSummary | null) => void;
   onIosPowerChange?: (state: IosSwiptStatePayload | null) => void;
   onOcrTest?: (deviceId: string) => void;
   onOpenSettings?: () => void;
@@ -235,7 +234,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
       onPausedChange,
       onToolboxStateChange,
       onSizeChange,
-      onScreenSummaryChange,
       onIosPowerChange,
       onOpenSettings,
       onUserGesture,
@@ -324,12 +322,10 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
     const onStatusChangeRef = useRef(onStatusChange);
     const onPausedChangeRef = useRef(onPausedChange);
     const onSizeChangeRef = useRef(onSizeChange);
-    const onScreenSummaryChangeRef = useRef(onScreenSummaryChange);
     const onIosPowerChangeRef = useRef(onIosPowerChange);
     onStatusChangeRef.current = onStatusChange;
     onPausedChangeRef.current = onPausedChange;
     onSizeChangeRef.current = onSizeChange;
-    onScreenSummaryChangeRef.current = onScreenSummaryChange;
     onIosPowerChangeRef.current = onIosPowerChange;
 
     const currentDevice = useMemo(
@@ -510,7 +506,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
         window.clearTimeout(recordInspectTimerRef.current);
         recordInspectTimerRef.current = null;
       }
-      onScreenSummaryChangeRef.current?.(null);
       onIosPowerChangeRef.current?.(null);
       if (iosCastDisabled) {
         onStatusChangeRef.current?.(t("devices.console.iosCastOff"));
@@ -910,7 +905,6 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
 
     const handleScreenSummary = useCallback((summary: ScrcpyScreenSummary | null) => {
       setScreenSummary(summary);
-      onScreenSummaryChangeRef.current?.(summary);
     }, []);
 
     // 定期拉取 iOS 真实锁屏/亮屏状态，供单一电源按钮实时切换展示
@@ -1762,7 +1756,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
               <>
                 <button
                   type="button"
-                  className="pl-console-seg-btn pl-console-seg-compact"
+                  className="pl-console-seg-btn"
                   title={t("devices.console.recentTitle")}
                   aria-label={t("devices.console.recentTitle")}
                   onClick={() => playerRef.current?.pressAppSwitch()}
@@ -1772,7 +1766,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                 </button>
                 <button
                   type="button"
-                  className="pl-console-seg-btn pl-console-seg-compact"
+                  className="pl-console-seg-btn"
                   title={t("devices.console.rotateTitle")}
                   aria-label={t("devices.console.rotateTitle")}
                   onClick={() => playerRef.current?.rotateDevice()}

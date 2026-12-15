@@ -284,7 +284,7 @@ describe("@pilot/web console app", () => {
       schedulesBtn?.click();
       await new Promise((r) => setTimeout(r, 30));
     });
-    expect(container.textContent).toContain("定时计划与冷却任务");
+    expect(container.textContent).toContain("定时计划");
 
     // Navigate to Automation workspace -> open Market & Dev sub-tabs
     const scriptsBtn = Array.from(
@@ -294,7 +294,7 @@ describe("@pilot/web console app", () => {
       scriptsBtn?.click();
       await new Promise((r) => setTimeout(r, 30));
     });
-    expect(container.textContent).toContain("自动化脚本库");
+    expect(container.textContent).toContain("脚本库");
 
     const marketTabBtn = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
       b.textContent?.includes("脚本市场"),
@@ -745,7 +745,7 @@ describe("@pilot/web console app", () => {
       await new Promise((r) => setTimeout(r, 30));
     });
 
-    expect(container.textContent).toContain("执行目标设备 (1/1)");
+    expect(container.textContent).toContain("执行目标 (1/1)");
     expect(container.querySelector('button[aria-label="卸载 参数示例脚本"]')).toBeTruthy();
 
     const directRunBtn = Array.from(container.querySelectorAll("button")).find((b) =>
@@ -767,20 +767,20 @@ describe("@pilot/web console app", () => {
       adjustParamsBtn?.click();
       await new Promise((r) => setTimeout(r, 20));
     });
-    expect(container.textContent).toContain("配置参数并运行");
+    expect(container.textContent).toContain("运行参数");
     expect(container.textContent).toContain("最大步数");
     expect(container.textContent).toContain("仅演练");
     expect(container.querySelector('input[type="number"]')?.getAttribute("placeholder")).toBe("5");
     expect(container.querySelector('input[placeholder="例如：签到"]')).toBeTruthy();
-    expect(container.textContent).toContain("执行目标设备（可多选");
-    expect(container.textContent).toContain("仅保存参数");
+    expect(container.textContent).toContain("执行目标:");
+    expect(container.textContent).toContain("保存");
 
     // 3. Close modal, select script for batch queue (without dryRun checkbox), and save directly as schedule draft
-    const cancelBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "取消",
+    const closeParamBtn = container.querySelector<HTMLButtonElement>(
+      'dialog button[aria-label="关闭"]',
     );
     await act(async () => {
-      cancelBtn?.click();
+      closeParamBtn?.click();
     });
 
     const checkbox = container.querySelector(
@@ -1140,7 +1140,6 @@ describe("@pilot/web console app", () => {
     expect(container.querySelector(".pl-device-stage-col")).toBeTruthy();
     expect(container.querySelector(".pl-device-logs-col")).toBeTruthy();
     expect(container.querySelector(".pl-device-list-card")?.textContent).toContain("设备 (2)");
-    expect(container.querySelector(".pl-device-list-card")?.textContent).toContain("扫描");
     expect(container.querySelector(".pl-device-list-card")?.textContent).toContain("添加");
     expect(container.querySelector(".pl-stage-header")).toBeTruthy();
     expect(container.querySelector(".pl-console-bar")).toBeTruthy();
@@ -1156,7 +1155,7 @@ describe("@pilot/web console app", () => {
     expect(container.textContent).not.toContain("发送文本到手机剪贴板");
     expect(container.textContent).not.toContain("发送并粘贴");
 
-    // 右栏单一脚本流默认隐藏每行重复的 scriptId 胶囊，切换日志级别为“调试（含快照）”后恢复
+    // 右栏单一脚本流默认隐藏每行重复的 scriptId 胶囊，切换日志级别为「全部」后保留紧凑视图并持久化筛选
     const logsCol = container.querySelector(".pl-device-logs-col");
     expect(logsCol?.textContent).toContain("点击 确认按钮");
     expect(logsCol?.textContent).not.toContain("demo.quick:demo-subtask");
@@ -1170,12 +1169,14 @@ describe("@pilot/web console app", () => {
     });
     const debugOption = Array.from(
       logsCol?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]') ?? [],
-    ).find((b) => b.textContent?.includes("调试"));
+    ).find((b) => b.textContent?.includes("全部"));
     expect(debugOption).toBeDefined();
     await act(async () => {
       debugOption?.click();
     });
-    expect(logsCol?.textContent).toContain("demo.quick:demo-subtask");
+    expect(levelTrigger?.textContent).toContain("全部");
+    expect(logsCol?.textContent).not.toContain("demo.quick:demo-subtask");
+    expect(window.localStorage.getItem("pl.logs.levelFilter")).toBe("debug");
 
     // 投屏顶栏不显示编辑和删除按钮，诊断收口在调试工具菜单内；编辑与删除入口收口在左侧设备列表卡片与编辑弹窗
     const stageActions = container.querySelector(".pl-stage-actions");
@@ -1220,7 +1221,7 @@ describe("@pilot/web console app", () => {
 
     // 切换到 iOS 设备，验证单一锁屏/解锁按钮根据状态切换 + 独立任务状态条
     const iosItem = Array.from(
-      container.querySelectorAll<HTMLButtonElement>(".pl-device-list-item > button"),
+      container.querySelectorAll<HTMLButtonElement>(".pl-device-list-item button"),
     ).find((b) => b.textContent?.includes("Test-iPhone"));
     expect(iosItem).toBeDefined();
     await act(async () => {
@@ -1573,9 +1574,9 @@ describe("@pilot/web console app", () => {
     // 0 设备时目标设备提示应明确说明 Headless 脚本可直接运行
     expect(container.textContent).toContain("暂无已登记设备（Headless 脚本可直接运行）");
 
-    // 打开「编写新脚本」弹窗
+    // 打开「新脚本」弹窗
     const newScriptBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("编写新脚本"),
+      b.textContent?.includes("新脚本"),
     );
     expect(newScriptBtn).toBeDefined();
     await act(async () => {

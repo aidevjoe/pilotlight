@@ -3,6 +3,7 @@ import {
   Activity,
   CalendarClock,
   Check,
+  ChevronRight,
   Code2,
   Play,
   RefreshCw,
@@ -253,29 +254,36 @@ export function DashboardPage() {
 
   return (
     <>
-      <PageHeader
-        title={t("dashboard.title")}
-        subtitle={isHeadlessMode ? t("dashboard.subtitleHeadless") : t("dashboard.subtitle")}
-        actions={
-          <>
-            <Button
-              disabled={refreshing}
-              onClick={() => {
-                setRefreshing(true);
-                setHealthRefreshKey((k) => k + 1);
-                void Promise.all([refreshStatus(), refreshDevices(), load()]).finally(() =>
-                  setRefreshing(false),
-                );
-              }}
-            >
-              <RefreshCw size={14} /> {refreshing ? t("common.refreshing") : t("common.refresh")}
-            </Button>
-            <Button variant="primary" onClick={() => navigate("automation", "installed")}>
-              <Play size={14} /> {t("dashboard.startTask")}
-            </Button>
-          </>
-        }
-      />
+      <div className="pl-dashboard-header">
+        <PageHeader
+          title={t("dashboard.title")}
+          subtitle={isHeadlessMode ? t("dashboard.subtitleHeadless") : t("dashboard.subtitle")}
+          actions={
+            <>
+              <Button
+                disabled={refreshing}
+                aria-label={refreshing ? t("common.refreshing") : t("common.refresh")}
+                title={refreshing ? t("common.refreshing") : t("common.refresh")}
+                onClick={() => {
+                  setRefreshing(true);
+                  setHealthRefreshKey((k) => k + 1);
+                  void Promise.all([refreshStatus(), refreshDevices(), load()]).finally(() =>
+                    setRefreshing(false),
+                  );
+                }}
+              >
+                <RefreshCw size={14} />
+                <span className="pl-dashboard-refresh-label">
+                  {refreshing ? t("common.refreshing") : t("common.refresh")}
+                </span>
+              </Button>
+              <Button variant="primary" onClick={() => navigate("automation", "installed")}>
+                <Play size={14} /> {t("dashboard.startTask")}
+              </Button>
+            </>
+          }
+        />
+      </div>
 
       {!loading &&
         !devicesLoading &&
@@ -431,80 +439,97 @@ export function DashboardPage() {
 
       <div className={isHeadlessMode ? "pl-grid pl-grid-3" : "pl-grid pl-grid-kpi"}>
         {!isHeadlessMode && (
-          <Card className="pl-kpi-card">
-            <div className="pl-kpi-head">
+          <button
+            type="button"
+            className="pl-card pl-kpi-card pl-kpi-card--interactive"
+            onClick={() => setTab("devices")}
+          >
+            <span className="pl-kpi-head">
               <span className="pl-kpi-label">{t("dashboard.kpiDevices")}</span>
               <span className="pl-kpi-icon" data-tone="success">
                 <Smartphone size={14} />
               </span>
-            </div>
-            <div className="pl-kpi-val">{status?.devices.persistedCount ?? devices.length}</div>
-            <div className="pl-kpi-foot">
-              <Badge tone={busyCount > 0 ? "amber" : "success"} dot pulse={busyCount > 0}>
-                {busyCount > 0
-                  ? t("dashboard.kpiDevicesBusy", { count: busyCount })
-                  : t("dashboard.kpiDevicesIdle")}
-              </Badge>
-              {errorCount > 0 && (
-                <Badge tone="danger" dot>
-                  {t("dashboard.kpiDevicesError", { count: errorCount })}
+            </span>
+            <span className="pl-kpi-val">{status?.devices.persistedCount ?? devices.length}</span>
+            <span className="pl-kpi-foot">
+              <span className="pl-kpi-foot-main">
+                <Badge tone={busyCount > 0 ? "amber" : "success"} dot pulse={busyCount > 0}>
+                  {busyCount > 0
+                    ? t("dashboard.kpiDevicesBusy", { count: busyCount })
+                    : t("dashboard.kpiDevicesIdle")}
                 </Badge>
-              )}
-            </div>
-          </Card>
+                {errorCount > 0 && (
+                  <Badge tone="danger" dot>
+                    {t("dashboard.kpiDevicesError", { count: errorCount })}
+                  </Badge>
+                )}
+              </span>
+              <ChevronRight size={14} className="pl-kpi-chevron" aria-hidden="true" />
+            </span>
+          </button>
         )}
 
-        <Card className="pl-kpi-card">
-          <div className="pl-kpi-head">
+        <button
+          type="button"
+          className="pl-card pl-kpi-card pl-kpi-card--interactive"
+          onClick={() => openMonitor()}
+        >
+          <span className="pl-kpi-head">
             <span className="pl-kpi-label">{t("dashboard.kpiRunning")}</span>
             <span className="pl-kpi-icon" data-tone="amber">
               <Activity size={14} />
             </span>
-          </div>
-          <div className="pl-kpi-val">{activeRunCount}</div>
-          <div className="pl-kpi-foot">
-            <Button size="sm" onClick={() => openMonitor()}>
-              <Activity size={12} /> {t("dashboard.kpiLiveMonitor")}
-            </Button>
-            {queuedRuns.length > 0 && (
-              <Badge tone="info" dot>
-                {t("dashboard.kpiQueued", { count: queuedRuns.length })}
-              </Badge>
-            )}
-          </div>
-        </Card>
+          </span>
+          <span className="pl-kpi-val">{activeRunCount}</span>
+          <span className="pl-kpi-foot">
+            <span className="pl-kpi-foot-main">
+              {queuedRuns.length > 0 ? (
+                <Badge tone="info" dot>
+                  {t("dashboard.kpiQueued", { count: queuedRuns.length })}
+                </Badge>
+              ) : (
+                <span className="pl-kpi-link">{t("dashboard.kpiLiveMonitor")}</span>
+              )}
+            </span>
+            <ChevronRight size={14} className="pl-kpi-chevron" aria-hidden="true" />
+          </span>
+        </button>
 
-        <Card className="pl-kpi-card">
-          <div className="pl-kpi-head">
+        <button
+          type="button"
+          className="pl-card pl-kpi-card pl-kpi-card--interactive"
+          onClick={() => navigate("automation", "installed")}
+        >
+          <span className="pl-kpi-head">
             <span className="pl-kpi-label">{t("dashboard.kpiScripts")}</span>
             <span className="pl-kpi-icon" data-tone="info">
               <Code2 size={14} />
             </span>
-          </div>
-          <div className="pl-kpi-val">{status?.scripts.count ?? 0}</div>
-          <div className="pl-kpi-foot">
-            <Button size="sm" onClick={() => navigate("automation", "installed")}>
-              <Code2 size={12} /> {t("dashboard.kpiManageScripts")}
-            </Button>
-          </div>
-        </Card>
+          </span>
+          <span className="pl-kpi-val">{status?.scripts.count ?? 0}</span>
+          <span className="pl-kpi-foot">
+            <span className="pl-kpi-link">{t("dashboard.kpiManageScripts")}</span>
+            <ChevronRight size={14} className="pl-kpi-chevron" aria-hidden="true" />
+          </span>
+        </button>
 
-        <Card className="pl-kpi-card">
-          <div className="pl-kpi-head">
+        <button
+          type="button"
+          className="pl-card pl-kpi-card pl-kpi-card--interactive"
+          onClick={() => setTab("schedules")}
+        >
+          <span className="pl-kpi-head">
             <span className="pl-kpi-label">{t("dashboard.kpiSchedules")}</span>
             <span className="pl-kpi-icon">
               <CalendarClock size={14} />
             </span>
-          </div>
-          <div className="pl-kpi-val">{scheduleCount}</div>
-          <div className="pl-kpi-foot" style={{ flexWrap: "wrap", gap: 6 }}>
-            <Button size="sm" onClick={() => setTab("schedules")}>
-              <CalendarClock size={12} /> {t("dashboard.kpiViewSchedules")}
-            </Button>
-            {nextSchedule && (
+          </span>
+          <span className="pl-kpi-val">{scheduleCount}</span>
+          <span className="pl-kpi-foot">
+            {nextSchedule ? (
               <span
-                className="muted truncate tabular"
-                style={{ fontSize: 11.5, maxWidth: "100%" }}
+                className="muted truncate tabular pl-kpi-foot-main"
+                style={{ fontSize: 11.5 }}
                 title={t("dashboard.kpiNextSchedule", {
                   time: formatTimeShort(nextSchedule.nextFireAt),
                   label: nextSchedule.label,
@@ -515,9 +540,12 @@ export function DashboardPage() {
                   label: nextSchedule.label,
                 })}
               </span>
+            ) : (
+              <span className="pl-kpi-link">{t("dashboard.kpiViewSchedules")}</span>
             )}
-          </div>
-        </Card>
+            <ChevronRight size={14} className="pl-kpi-chevron" aria-hidden="true" />
+          </span>
+        </button>
       </div>
 
       <TaskHealthBoard
@@ -635,7 +663,7 @@ export function DashboardPage() {
       <Card
         title={t("dashboard.recentRunsTitle")}
         action={
-          <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
+          <div className="pl-row" style={{ gap: 8, flexWrap: "nowrap" }}>
             <div className="pl-segmented pl-segmented--compact" role="tablist">
               <button
                 type="button"
@@ -658,7 +686,7 @@ export function DashboardPage() {
                 {t("dashboard.recentFilterFailed")}
               </button>
             </div>
-            <Button size="sm" onClick={() => setTab("history")}>
+            <Button size="sm" className="pl-hide-mobile" onClick={() => setTab("history")}>
               {t("dashboard.viewAllHistory")}
             </Button>
           </div>
@@ -778,9 +806,10 @@ export function DashboardPage() {
                         </td>
                         <td>{formatRunKind(r.runKind)}</td>
                         <td>
-                          <Badge tone={st.tone} dot pulse={r.status === "running"}>
-                            {st.label}
-                          </Badge>
+                          <span className="pl-fleet-last-run-status" data-tone={st.tone}>
+                            <span className="pl-fleet-last-run-dot" aria-hidden="true" />
+                            <span>{st.label}</span>
+                          </span>
                         </td>
                         <td className="tabular muted">{formatDuration(dur)}</td>
                         <td className="tabular muted">{formatTimeShort(r.startedAt)}</td>
@@ -855,18 +884,26 @@ export function DashboardPage() {
                     className="pl-recent-run-card"
                     onClick={() => navigate("history", r.runId)}
                   >
-                    <div className="pl-between" style={{ gap: 8 }}>
+                    <div className="pl-between" style={{ gap: 8, flexWrap: "nowrap" }}>
                       <span
                         className="truncate"
                         style={{ fontWeight: 600, fontSize: 13, minWidth: 0 }}
                       >
                         {r.label}
                       </span>
-                      <Badge tone={st.tone} dot pulse={r.status === "running"}>
-                        {st.label}
-                      </Badge>
+                      <span
+                        className="pl-fleet-last-run-status"
+                        data-tone={st.tone}
+                        style={{ flexShrink: 0 }}
+                      >
+                        <span className="pl-fleet-last-run-dot" aria-hidden="true" />
+                        <span>{st.label}</span>
+                      </span>
                     </div>
-                    <div className="pl-between muted tabular" style={{ fontSize: 11.5 }}>
+                    <div
+                      className="pl-between muted tabular"
+                      style={{ fontSize: 11.5, flexWrap: "nowrap" }}
+                    >
                       <span className="truncate">
                         {isHeadlessTarget(r)
                           ? t("schedules.headlessBadge")
@@ -883,6 +920,10 @@ export function DashboardPage() {
             </div>
           </>
         )}
+        <button type="button" className="pl-recent-run-more" onClick={() => setTab("history")}>
+          <span>{t("dashboard.viewAllHistory")}</span>
+          <ChevronRight size={14} aria-hidden="true" />
+        </button>
       </Card>
     </>
   );

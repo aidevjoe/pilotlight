@@ -213,15 +213,15 @@ export function WebhookSettingsCard() {
   const formatDeviceOptionLabel = useCallback(
     (d: FleetDeviceItem) => {
       if (!d.enabled) {
-        return `${d.name} (${d.platform} · ${t("settings.webhook.deviceStatusDisabled")})`;
+        return `${d.name} (${t("settings.webhook.deviceStatusDisabled")})`;
       }
       if (d.connectionStatus === "online") {
-        return `${d.name} (${d.platform} · ${t("settings.webhook.deviceStatusOnline")})`;
+        return `${d.name} (${t("settings.webhook.deviceStatusOnline")})`;
       }
       if (d.connectionStatus === "error") {
-        return `${d.name} (${d.platform} · ${t("settings.webhook.deviceStatusError")})`;
+        return `${d.name} (${t("settings.webhook.deviceStatusError")})`;
       }
-      return `${d.name} (${d.platform})`;
+      return d.name;
     },
     [t],
   );
@@ -842,34 +842,18 @@ export function WebhookSettingsCard() {
           setEditingWebhook(null);
         }}
         footer={
-          <>
-            <Button
-              onClick={() => {
-                setFormOpen(false);
-                setEditingWebhook(null);
-              }}
-            >
-              {t("common.cancel")}
-            </Button>
-            <Button
-              variant="primary"
-              disabled={
-                saving ||
-                !name.trim() ||
-                (!isEditing && !actionTargetId) ||
-                (targetKind === "device" && !deviceId)
-              }
-              onClick={() => void handleSubmit()}
-            >
-              {saving
-                ? isEditing
-                  ? t("common.saving")
-                  : t("common.creating")
-                : isEditing
-                  ? t("common.save")
-                  : t("common.confirmCreate")}
-            </Button>
-          </>
+          <Button
+            variant="primary"
+            disabled={
+              saving ||
+              !name.trim() ||
+              (!isEditing && !actionTargetId) ||
+              (targetKind === "device" && !deviceId)
+            }
+            onClick={() => void handleSubmit()}
+          >
+            {saving ? t("common.saving") : t("common.save")}
+          </Button>
         }
       >
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>

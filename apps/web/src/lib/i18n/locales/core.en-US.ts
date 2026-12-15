@@ -8,7 +8,6 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
   // Common actions & states
   "common.save": "Save",
   "common.saving": "Saving...",
-  "common.saveChanges": "Save changes",
   "common.discard": "Discard",
   "common.cancel": "Cancel",
   "common.stopFromConsole": "Stopped from console",
@@ -19,7 +18,6 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
   "common.edit": "Edit",
   "common.create": "New",
   "common.creating": "Creating…",
-  "common.confirmCreate": "Create",
   "common.refresh": "Refresh",
   "common.refreshing": "Refreshing...",
   "common.retry": "Retry",
@@ -68,6 +66,9 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
   "nav.historyShort": "History",
   "nav.settings": "Settings",
   "nav.settingsShort": "Settings",
+  "nav.moreShort": "More",
+  "nav.moreAria": "More navigation",
+  "nav.moreTitle": "More",
   "nav.sseReconnecting": "Reconnecting",
   "nav.sseReconnectingTitle": "Reconnecting to live event stream",
   "nav.quickSearch": "Quick search",
@@ -83,7 +84,7 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
   "nav.logoutConfirmMsg":
     "You will need to enter your administrator credentials again to access the console.",
   "nav.runPillRunningQueued": "Running {running} · Queued {queued}",
-  "nav.runPillRunning": "Running {running} · Live Monitor",
+  "nav.runPillRunning": "Running {running}",
   "nav.runPillQueued": "Queued {queued}",
   "nav.runPillIdle": "Idle",
   "nav.envExpiredTitle": "{count} credential(s) expired or invalid",
@@ -127,8 +128,7 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
   "ui.closeDrawer": "Close drawer",
   "ui.closeToast": "Dismiss notification",
   "ui.commandPaletteTitle": "Quick Jump",
-  "ui.commandPalettePlaceholder":
-    "Type a page name or keyword (↑↓ select, Enter jump, Esc close)...",
+  "ui.commandPalettePlaceholder": "Type a page name or keyword...",
   "ui.commandPaletteEmpty": "No matching pages",
   "ui.sortableHint": "Drag chips to reorder execution steps",
   "ui.sortableTitle": "Drag to reorder, or use Left/Right arrow keys",
@@ -219,7 +219,7 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
   "dashboard.envExpiredAlert":
     "{count} environment variable(s) or credential(s) are expired/invalid",
   "dashboard.envExpiredAction": "Review now",
-  "dashboard.health.title": "Task Health Trends & Anomaly Summary",
+  "dashboard.health.title": "Task Health Trends",
   "dashboard.health.range7d": "7d",
   "dashboard.health.range14d": "14d",
   "dashboard.health.range30d": "30d",
@@ -305,7 +305,7 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
   "dashboard.clickToInspectRun": "Click to inspect run replay",
 
   // FleetBatchPanel
-  "fleetBatch.title": "Devices & Batch Actions",
+  "fleetBatch.title": "Devices & Batch",
   "fleetBatch.viewAll": "View all ({count})",
   "fleetBatch.selectedCount": "{count} selected",
   "fleetBatch.selectScriptAria": "Select script for batch run",
@@ -327,7 +327,6 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
   "fleetBatch.selectAllOnline": "Select all available devices",
   "fleetBatch.selectDeviceAria": "Select device {name}",
   "fleetBatch.colDevice": "Device",
-  "fleetBatch.colPlatform": "Platform",
   "fleetBatch.colStatus": "Status",
   "fleetBatch.colQueue": "Queue",
   "fleetBatch.colLastRun": "Last Run",
@@ -355,10 +354,10 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
   "fleetBatch.confirmClearBtn": "Clear queues",
 
   // Env Vars & Credentials Center (EnvVarsPage)
-  "env.page.title": "Env Vars & Credentials",
+  "env.page.title": "Env Vars",
   "env.page.subtitle":
     "Manage cookies, tokens, and multi-account credentials grouped by name with automatic log redaction",
-  "env.page.newBtn": "New Variable",
+  "env.page.newBtn": "New",
   "env.page.searchPlaceholder": "Search name, remark, tag, or status message...",
   "env.page.statusFilterAria": "Filter by credential status",
   "env.page.filterAll": "All ({count})",
@@ -448,7 +447,7 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
     "This will permanently remove '{name}' ({remark}). Scripts will no longer read this credential.",
   "env.toast.loadFailed": "Failed to load environment variables",
   "env.toast.created": "Added variable '{name}'",
-  "env.bulk.btn": "Bulk Import",
+  "env.bulk.btn": "Import",
   "env.bulk.title": "Bulk Paste Import Variables",
   "env.bulk.desc":
     "Supports export KEY=VALUE or KEY=VALUE per line; # comment lines become the remark for the next variable. Set a default variable name to paste raw values line by line (e.g. multiple cookies).",
@@ -480,7 +479,7 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
   "env.toast.statusReset": "Reset credential status to active",
   "env.toast.statusResetFailed": "Failed to reset status",
   "env.toast.nameRequired": "Please enter a valid variable name (start with a letter or '_')",
-  "env.cookieSync.btn": "CookieCloud Sync",
+  "env.cookieSync.btn": "Sync",
   "env.cookieSync.title": "CookieCloud Sync Center",
   "env.cookieSync.subtitle":
     "Use Pilotlight as a built-in one-way receiver or subscribe to an existing CookieCloud server alongside other tools",

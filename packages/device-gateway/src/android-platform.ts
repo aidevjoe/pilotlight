@@ -143,6 +143,39 @@ export function parsePowerState(output: string): AndroidPowerState {
   };
 }
 
+export interface AndroidBatteryState {
+  level: number | null;
+  charging: boolean;
+  rawOk: boolean;
+}
+
+/** 解析 `dumpsys battery` 输出中的电量百分比与充电状态。 */
+export function parseBatteryState(output: string): AndroidBatteryState {
+  if (!output.trim()) {
+    return { level: null, charging: false, rawOk: false };
+  }
+  const levelMatch = /^\s*level\s*:\s*(\d+)/im.exec(output);
+  if (!levelMatch?.[1]) {
+    return { level: null, charging: false, rawOk: false };
+  }
+  const rawLevel = Number.parseInt(levelMatch[1], 10);
+  const scaleMatch = /^\s*scale\s*:\s*(\d+)/im.exec(output);
+  const rawScale = scaleMatch?.[1] ? Number.parseInt(scaleMatch[1], 10) : 100;
+  const scale = Number.isFinite(rawScale) && rawScale > 0 ? rawScale : 100;
+  const pct = Math.max(0, Math.min(100, Math.round((rawLevel / scale) * 100)));
+
+  const statusMatch = /^\s*status\s*:\s*(\d+)/im.exec(output);
+  const status = statusMatch?.[1] ? Number.parseInt(statusMatch[1], 10) : null;
+  const plugged =
+    /^\s*AC powered\s*:\s*true/im.test(output) ||
+    /^\s*USB powered\s*:\s*true/im.test(output) ||
+    /^\s*Wireless powered\s*:\s*true/im.test(output);
+  // Android BatteryManager: 2=CHARGING, 3=DISCHARGING, 4=NOT_CHARGING, 5=FULL
+  const charging = status === 2 || (status !== 3 && status !== 4 && plugged);
+
+  return { level: pct, charging, rawOk: true };
+}
+
 export interface AndroidRotateResult {
   ok: boolean;
   applied: boolean;
@@ -197,6 +230,91 @@ function parseRotationState(output: string): {
   return { currentRot, userMode, userRot };
 }
 
+function isMdnsServiceAddr(addr: string): boolean {
+  return addr.toLowerCase().includes("._adb");
+}
+
+function scanStatePriority(state: DeviceConnectionState): number {
+  switch (state) {
+    case "online":
+      return 0;
+    case "unauthorized":
+      return 1;
+    case "discovered":
+      return 2;
+    case "offline":
+      return 3;
+    default:
+      return 4;
+  }
+}
+
+function scanAddrPriority(dev: ScannedDevice): number {
+  if (NETWORK_ADDR_RE.test(dev.transportAddr)) return 0;
+  if (!isMdnsServiceAddr(dev.transportAddr)) return 1;
+  return 2;
+}
+
+function pickBetterScannedAndroid(
+  a: ScannedDevice,
+  b: ScannedDevice,
+): [ScannedDevice, ScannedDevice] {
+  const stateDiff = scanStatePriority(a.state) - scanStatePriority(b.state);
+  if (stateDiff !== 0) return stateDiff < 0 ? [a, b] : [b, a];
+
+  const addrDiff = scanAddrPriority(a) - scanAddrPriority(b);
+  if (addrDiff !== 0) return addrDiff < 0 ? [a, b] : [b, a];
+
+  const aTcp = a.info.includes("mdns:tcp") ? 0 : 1;
+  const bTcp = b.info.includes("mdns:tcp") ? 0 : 1;
+  if (aTcp !== bTcp) return aTcp < bTcp ? [a, b] : [b, a];
+
+  const aModel = a.info.includes("model:") ? 0 : 1;
+  const bModel = b.info.includes("model:") ? 0 : 1;
+  if (aModel !== bModel) return aModel < bModel ? [a, b] : [b, a];
+
+  return [a, b];
+}
+
+function deduplicateAndroidScanned(items: ScannedDevice[]): ScannedDevice[] {
+  const result: ScannedDevice[] = [];
+  const bySerial = new Map<string, number>();
+
+  for (const item of items) {
+    const serialKey = item.hardwareSerial?.trim().toLowerCase();
+    if (!serialKey) {
+      result.push(item);
+      continue;
+    }
+
+    const existingIdx = bySerial.get(serialKey);
+    if (existingIdx === undefined) {
+      bySerial.set(serialKey, result.length);
+      result.push(item);
+      continue;
+    }
+
+    const existing = result[existingIdx];
+    if (!existing) {
+      continue;
+    }
+    const [winner, loser] = pickBetterScannedAndroid(existing, item);
+    const mergedWinner: ScannedDevice = { ...winner };
+    if (!mergedWinner.pairAddr && loser.pairAddr) {
+      mergedWinner.pairAddr = loser.pairAddr;
+    }
+    if (!mergedWinner.info.includes("model:")) {
+      const modelMatch = /model:[^\s]+/.exec(loser.info);
+      if (modelMatch) {
+        mergedWinner.info = [mergedWinner.info, modelMatch[0]].filter(Boolean).join(" ");
+      }
+    }
+    result[existingIdx] = mergedWinner;
+  }
+
+  return result;
+}
+
 export class AndroidPlatformAdapter implements PlatformAdapter {
   readonly name = "android-adb-u2";
   readonly platform = "android" as const;
@@ -232,11 +350,21 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
       if (parts.length < 2 || !parts[0] || !parts[1]) {
         continue;
       }
+      const transportAddr = parts[0];
+      let hardwareSerial: string | undefined;
+      if (isMdnsServiceAddr(transportAddr)) {
+        const instance = transportAddr.split(".")[0] ?? "";
+        const extracted = extractAndroidSerialFromMdnsInstance(instance);
+        if (extracted) {
+          hardwareSerial = `android:${extracted}`;
+        }
+      }
       devices.push({
-        transportAddr: parts[0],
+        transportAddr,
         state: mapConnectionState(parts[1]),
         platform: "android",
         info: parts.slice(2).join(" "),
+        ...(hardwareSerial ? { hardwareSerial } : {}),
       });
     }
     return devices;
@@ -251,17 +379,17 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
     ]);
 
     if (mdnsDevices.length === 0) {
-      return adbDevices;
+      return deduplicateAndroidScanned(adbDevices);
     }
 
     const merged = adbDevices.map((item) => ({ ...item }));
-    const findMatchedAdb = (mdnsDev: AndroidMdnsDevice): ScannedDevice | undefined => {
+    const findMatchedAdbAll = (mdnsDev: AndroidMdnsDevice): ScannedDevice[] => {
       const connectKey = mdnsDev.connectAddr?.toLowerCase();
       const pairKey = mdnsDev.pairAddr?.toLowerCase();
       const instancePrefix = `${mdnsDev.instanceName.toLowerCase()}.`;
       const serialLower = mdnsDev.serial?.toLowerCase();
 
-      return merged.find((adbDev) => {
+      return merged.filter((adbDev) => {
         const adbAddrLower = adbDev.transportAddr.toLowerCase();
         if (connectKey && adbAddrLower === connectKey) {
           return true;
@@ -284,13 +412,15 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
     };
 
     for (const mdnsDev of mdnsDevices) {
-      const existing = findMatchedAdb(mdnsDev);
-      if (existing) {
-        if (!existing.hardwareSerial && mdnsDev.serial) {
-          existing.hardwareSerial = `android:${mdnsDev.serial}`;
-        }
-        if (!existing.pairAddr && mdnsDev.pairAddr) {
-          existing.pairAddr = mdnsDev.pairAddr;
+      const matched = findMatchedAdbAll(mdnsDev);
+      if (matched.length > 0) {
+        for (const existing of matched) {
+          if (!existing.hardwareSerial && mdnsDev.serial) {
+            existing.hardwareSerial = `android:${mdnsDev.serial}`;
+          }
+          if (!existing.pairAddr && mdnsDev.pairAddr) {
+            existing.pairAddr = mdnsDev.pairAddr;
+          }
         }
         continue;
       }
@@ -324,7 +454,7 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
       });
     }
 
-    return merged;
+    return deduplicateAndroidScanned(merged);
   }
 
   async listOnlineDevices(): Promise<ScannedDevice[]> {
@@ -741,6 +871,17 @@ export class AndroidPlatformAdapter implements PlatformAdapter {
       }
     }
     return parsed;
+  }
+
+  /** 通过 `dumpsys battery` 读取 Android 设备电量百分比与充电状态。 */
+  async readBatteryState(transportAddr: string): Promise<AndroidBatteryState> {
+    const res = await this.executor
+      .run(["-s", transportAddr, "shell", "dumpsys", "battery"], 5_000)
+      .catch(() => undefined);
+    if (res?.exitCode !== 0) {
+      return parseBatteryState("");
+    }
+    return parseBatteryState(res.stdout);
   }
 
   /** 通过 ADB 注入 KEYCODE_WAKEUP(224) 唤醒设备（仅唤醒，不切换开关态）。 */

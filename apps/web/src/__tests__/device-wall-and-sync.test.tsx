@@ -84,6 +84,13 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
     localStorage.setItem("pilotlight:locale", "zh-CN");
     vi.restoreAllMocks();
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("HTTP 500")));
+    vi.spyOn(api, "getDeviceBattery").mockResolvedValue({
+      supported: true,
+      deviceId: "dev-1",
+      level: 82,
+      charging: true,
+      updatedAt: Date.now(),
+    });
   });
 
   afterEach(async () => {
@@ -94,7 +101,7 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
     container?.remove();
   });
 
-  it("truncates long transportAddr with .pl-wall-addr + title, protects offline/busy devices, and shows single-device hint + Clear", async () => {
+  it("hides transportAddr and platform badges, protects offline/busy devices, and shows single-device hint + Clear", async () => {
     const longAddr = "swipt-long-transport-endpoint-001.local:45605";
     const devOnline = makeDevice({
       deviceId: "android:m20",
@@ -157,10 +164,10 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
     });
 
     expect(container.querySelectorAll(".pl-wall-tile-identity")).toHaveLength(4);
-    const addrEls = Array.from(container.querySelectorAll<HTMLSpanElement>(".pl-wall-addr"));
-    const iosAddr = addrEls.find((el) => el.textContent === longAddr);
-    expect(iosAddr).toBeDefined();
-    expect(iosAddr?.getAttribute("title")).toBe(longAddr);
+    expect(container.querySelectorAll(".pl-wall-addr")).toHaveLength(0);
+    expect(container.querySelectorAll(".pl-wall-tile-identity .pl-badge")).toHaveLength(0);
+    // Online devices (Android A, Busy Phone) show battery pill; offline & disabled devices skip battery fetch
+    expect(container.querySelectorAll(".pl-wall-tile-identity .pl-phone-battery")).toHaveLength(2);
 
     expect(container.textContent).toContain("已停用");
     expect(container.textContent).toContain("已选群控 1 台");

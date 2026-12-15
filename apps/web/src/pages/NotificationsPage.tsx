@@ -892,64 +892,111 @@ export function NotificationsPage() {
         ) : logs.length === 0 ? (
           <EmptyState title={t("notify.logsEmpty")} />
         ) : (
-          <div className="pl-table-wrap">
-            <table className="pl-table">
-              <thead>
-                <tr>
-                  <th>{t("notify.colTitle")}</th>
-                  <th>{t("notify.colChannel")}</th>
-                  <th>{t("notify.colSeverity")}</th>
-                  <th>{t("notify.colStatus")}</th>
-                  <th>{t("notify.colTime")}</th>
-                  <th style={{ textAlign: "right" }}>{t("notify.colActions")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {logs.map((l) => {
-                  const sevMeta = SEVERITY_META[l.severity];
-                  const sevLabel = sevMeta ? t(sevMeta.labelKey) : l.severity;
-                  const sevTone = sevMeta ? sevMeta.tone : ("neutral" as const);
-                  const st = formatDeliveryStatus(l.status, t);
-                  const ch = channelMap.get(l.channelId);
-                  const chTypeKey = ch ? CHANNEL_TYPE_LABEL_KEYS[ch.type] : undefined;
-                  return (
-                    <tr key={l.id}>
-                      <td>{l.title}</td>
-                      <td title={l.channelId}>
-                        {ch ? (
-                          <span className="pl-row" style={{ gap: 6, flexWrap: "nowrap" }}>
-                            <span>{ch.name}</span>
-                            <Badge tone="neutral">{chTypeKey ? t(chTypeKey) : ch.type}</Badge>
-                          </span>
-                        ) : (
-                          <span className="muted">{t("notify.deletedChannel")}</span>
-                        )}
-                      </td>
-                      <td>
-                        <Badge tone={sevTone}>{sevLabel}</Badge>
-                      </td>
-                      <td>
-                        <Badge tone={st.tone}>{st.label}</Badge>
-                      </td>
-                      <td className="tabular muted">{formatTime(l.createdAt)}</td>
-                      <td style={{ textAlign: "right" }}>
-                        <Button
-                          size="sm"
-                          variant="danger"
-                          iconOnly
-                          disabled={deletingLogId === l.id || clearingLogs}
-                          aria-label={t("notify.deleteLogAria")}
-                          onClick={() => void deleteLog(l.id)}
-                        >
-                          <Trash2 size={12} />
-                        </Button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <>
+            <div className="pl-table-wrap pl-desktop-table">
+              <table className="pl-table">
+                <thead>
+                  <tr>
+                    <th>{t("notify.colTitle")}</th>
+                    <th>{t("notify.colChannel")}</th>
+                    <th>{t("notify.colSeverity")}</th>
+                    <th>{t("notify.colStatus")}</th>
+                    <th>{t("notify.colTime")}</th>
+                    <th style={{ textAlign: "right" }}>{t("notify.colActions")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {logs.map((l) => {
+                    const sevMeta = SEVERITY_META[l.severity];
+                    const sevLabel = sevMeta ? t(sevMeta.labelKey) : l.severity;
+                    const sevTone = sevMeta ? sevMeta.tone : ("neutral" as const);
+                    const st = formatDeliveryStatus(l.status, t);
+                    const ch = channelMap.get(l.channelId);
+                    const chTypeKey = ch ? CHANNEL_TYPE_LABEL_KEYS[ch.type] : undefined;
+                    return (
+                      <tr key={l.id}>
+                        <td>{l.title}</td>
+                        <td title={l.channelId}>
+                          {ch ? (
+                            <span className="pl-row" style={{ gap: 6, flexWrap: "nowrap" }}>
+                              <span>{ch.name}</span>
+                              <Badge tone="neutral">{chTypeKey ? t(chTypeKey) : ch.type}</Badge>
+                            </span>
+                          ) : (
+                            <span className="muted">{t("notify.deletedChannel")}</span>
+                          )}
+                        </td>
+                        <td>
+                          <Badge tone={sevTone}>{sevLabel}</Badge>
+                        </td>
+                        <td>
+                          <Badge tone={st.tone}>{st.label}</Badge>
+                        </td>
+                        <td className="tabular muted">{formatTime(l.createdAt)}</td>
+                        <td style={{ textAlign: "right" }}>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            iconOnly
+                            disabled={deletingLogId === l.id || clearingLogs}
+                            aria-label={t("notify.deleteLogAria")}
+                            onClick={() => void deleteLog(l.id)}
+                          >
+                            <Trash2 size={12} />
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="pl-mobile-cards">
+              {logs.map((l) => {
+                const sevMeta = SEVERITY_META[l.severity];
+                const sevLabel = sevMeta ? t(sevMeta.labelKey) : l.severity;
+                const sevTone = sevMeta ? sevMeta.tone : ("neutral" as const);
+                const st = formatDeliveryStatus(l.status, t);
+                const ch = channelMap.get(l.channelId);
+                const chTypeKey = ch ? CHANNEL_TYPE_LABEL_KEYS[ch.type] : undefined;
+                return (
+                  <div key={l.id} className="pl-mobile-card">
+                    <div className="pl-mobile-card-head">
+                      <div className="pl-mobile-card-title">{l.title}</div>
+                      <Badge tone={st.tone}>{st.label}</Badge>
+                    </div>
+                    <div className="pl-mobile-card-meta">
+                      <Badge tone={sevTone}>{sevLabel}</Badge>
+                      {ch ? (
+                        <>
+                          <span>{ch.name}</span>
+                          <Badge tone="neutral">{chTypeKey ? t(chTypeKey) : ch.type}</Badge>
+                        </>
+                      ) : (
+                        <span>{t("notify.deletedChannel")}</span>
+                      )}
+                    </div>
+                    <div className="pl-mobile-card-foot">
+                      <span className="muted tabular" style={{ fontSize: 11.5 }}>
+                        {formatTime(l.createdAt)}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        iconOnly
+                        disabled={deletingLogId === l.id || clearingLogs}
+                        aria-label={t("notify.deleteLogAria")}
+                        onClick={() => void deleteLog(l.id)}
+                      >
+                        <Trash2 size={12} />
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </>
         )}
       </Card>
 
@@ -960,14 +1007,9 @@ export function NotificationsPage() {
           if (!savingChannel) setChModal(false);
         }}
         footer={
-          <>
-            <Button disabled={savingChannel} onClick={() => setChModal(false)}>
-              {t("common.cancel")}
-            </Button>
-            <Button variant="primary" disabled={savingChannel} onClick={() => void saveChannel()}>
-              {savingChannel ? t("common.saving") : t("common.save")}
-            </Button>
-          </>
+          <Button variant="primary" disabled={savingChannel} onClick={() => void saveChannel()}>
+            {savingChannel ? t("common.saving") : t("common.save")}
+          </Button>
         }
       >
         <div className="pl-grid pl-grid-2">
@@ -1199,14 +1241,9 @@ export function NotificationsPage() {
           if (!savingRule) setRuleModal(false);
         }}
         footer={
-          <>
-            <Button disabled={savingRule} onClick={() => setRuleModal(false)}>
-              {t("common.cancel")}
-            </Button>
-            <Button variant="primary" disabled={savingRule} onClick={() => void saveRule()}>
-              {savingRule ? t("common.saving") : t("common.save")}
-            </Button>
-          </>
+          <Button variant="primary" disabled={savingRule} onClick={() => void saveRule()}>
+            {savingRule ? t("common.saving") : t("common.save")}
+          </Button>
         }
       >
         <label className="pl-field">
@@ -1380,7 +1417,7 @@ export function NotificationsPage() {
                         )
                       }
                     >
-                      {dev.name} ({dev.platform})
+                      {dev.name}
                     </FilterChip>
                   ))
                 : ruleTargetIds

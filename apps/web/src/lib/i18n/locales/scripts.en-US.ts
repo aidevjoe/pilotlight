@@ -251,7 +251,7 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.page.filterAll": "All ({count})",
   "scripts.page.filterQueue": "Queue / Manual",
   "scripts.page.filterCooldown": "Cooldown Patrol",
-  "scripts.page.targetDevicesLabel": "Target devices ({selected}/{total}):",
+  "scripts.page.targetDevicesLabel": "Targets ({selected}/{total}):",
   "scripts.page.noRegisteredDevices": "No registered devices",
   "scripts.page.noRegisteredDevicesHeadless":
     "No registered devices (Headless scripts can run directly)",
@@ -277,7 +277,6 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.card.autoPatrolDisabled": "Auto Patrol Off",
   "scripts.card.queuedMulti": "Queued ({count})",
   "scripts.card.queuedPos": "Queue #{pos}",
-  "scripts.card.disabled": "Disabled",
   "scripts.card.fullModeOnlyBadge": "Full Mode Only",
   "scripts.card.fullModeOnlyTitle":
     "This script requires a physical device and cannot run in Headless mode",
@@ -374,15 +373,14 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.confirm.installTemplateOverwriteMessage":
     '"{existingName}" (v{existingVersion}) is already installed. Reinstalling "{name}" (v{version}) will replace the active version while keeping toggle states. Permissions: {perms}.',
   "scripts.confirm.installTemplateOverwriteConfirm": "Overwrite & Install",
-  "scripts.paramModal.title": "Configure & Run · {name}",
-  "scripts.paramModal.resetDefault": "Reset Defaults",
-  "scripts.paramModal.saveOnly": "Save Only",
+  "scripts.paramModal.title": "Run Parameters",
+  "scripts.paramModal.resetDefault": "Reset",
+  "scripts.paramModal.saveOnly": "Save",
   "scripts.paramModal.savedToast": "Run parameters saved",
   "scripts.paramModal.runMultiLabel": "Run Now ({count})",
-  "scripts.paramModal.runMultiTargetsLabel": "Run Now ({count} targets)",
-  "scripts.paramModal.cancelQueue": "Cancel Queue",
-  "scripts.paramModal.targetDevicesLabel": "Target devices (multi-select, applies to this run)",
-  "scripts.paramModal.noCompatibleDevices": "No compatible registered devices for this platform",
+  "scripts.paramModal.targetDevicesLabel": "Targets",
+  "scripts.paramModal.noCompatibleDevices":
+    "No compatible target selected above (you can still save parameters)",
 
   // ScriptsPage — Toasts & Validation
   "scripts.toast.loadFailed": "Failed to load scripts",

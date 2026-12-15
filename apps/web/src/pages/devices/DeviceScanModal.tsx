@@ -1,4 +1,4 @@
-import { AlertTriangle, Info, Plus, Radar, RefreshCw, Smartphone, Wifi } from "lucide-react";
+import { AlertTriangle, Info, Plus, Radar, RefreshCw, Wifi } from "lucide-react";
 import { Badge, Button, EmptyState, Modal, Skeleton } from "../../components/ui/index.js";
 import type { ScannedDeviceItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
@@ -96,14 +96,6 @@ export function DeviceScanModal({
         ? t("devices.scan.pairAndAdd")
         : t("devices.scan.addDevice");
 
-    const metaParts = [s.transportAddr];
-    if (displaySerial && displaySerial !== s.transportAddr) {
-      metaParts.push(`SN ${displaySerial}`);
-    }
-    if (s.pairAddr && s.pairAddr !== s.transportAddr) {
-      metaParts.push(t("devices.scan.pairPortLabel", { addr: s.pairAddr }));
-    }
-
     return (
       <div
         key={`${s.platform}-${s.transportAddr}`}
@@ -112,22 +104,26 @@ export function DeviceScanModal({
         data-offline={s.state === "offline" || s.state === "unknown" ? "true" : undefined}
       >
         <div className="pl-scan-item-main">
-          <div className="pl-scan-item-head">
-            <span className="pl-scan-item-icon" data-platform={s.platform} aria-hidden="true">
-              <Smartphone size={14} />
-            </span>
-            <div className="pl-scan-item-info">
-              <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
-                <strong style={{ fontSize: 13 }}>{s.suggestedName}</strong>
-                <Badge tone={s.platform === "ios" ? "info" : "amber"}>
-                  {formatPlatform(s.platform)}
-                </Badge>
-                <Badge tone={statusTone} dot>
-                  {statusLabel}
-                </Badge>
-                {isConfigured && <Badge tone="neutral">{t("devices.scan.configuredBadge")}</Badge>}
-              </div>
-              <div className="pl-scan-item-addr mono">{metaParts.join(" · ")}</div>
+          <div className="pl-scan-item-info">
+            <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+              <strong style={{ fontSize: 13.5 }}>{s.suggestedName}</strong>
+              <Badge tone={s.platform === "ios" ? "info" : "amber"}>
+                {formatPlatform(s.platform)}
+              </Badge>
+              <Badge tone={statusTone} dot>
+                {statusLabel}
+              </Badge>
+            </div>
+            <div className="pl-scan-item-meta mono">
+              <span className="pl-scan-item-addr">{s.transportAddr}</span>
+              {displaySerial && displaySerial !== s.transportAddr && (
+                <span className="pl-scan-item-sub">SN {displaySerial}</span>
+              )}
+              {s.pairAddr && s.pairAddr !== s.transportAddr && (
+                <span className="pl-scan-item-sub">
+                  {t("devices.scan.pairPortLabel", { addr: s.pairAddr })}
+                </span>
+              )}
             </div>
           </div>
           <Button
@@ -177,7 +173,11 @@ export function DeviceScanModal({
   return (
     <Modal
       open={open}
-      title={t("devices.scan.modalTitle", { count: scanned.length })}
+      title={
+        scanned.length > 0
+          ? t("devices.scan.modalTitle", { count: scanned.length })
+          : t("devices.scan.modalTitleAdd")
+      }
       onClose={onClose}
       footer={
         <>
@@ -195,7 +195,6 @@ export function DeviceScanModal({
             <RefreshCw size={13} className={scanning ? "pl-spin" : undefined} />
             {scanning ? t("devices.page.scanning") : t("devices.scan.rescan")}
           </Button>
-          <Button onClick={onClose}>{t("common.close")}</Button>
         </>
       }
     >

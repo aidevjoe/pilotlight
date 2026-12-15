@@ -17,19 +17,27 @@ import type {
   ActiveRunStepItem,
   IosSwiptStatePayload,
   RunSummaryItem,
-  ScrcpyScreenSummary,
 } from "../../lib/api/types.js";
 import { type TranslateFn, useI18n } from "../../lib/i18n/index.js";
 import { useLiveLogs } from "../../lib/logs-context.js";
 import { useAppStore } from "../../lib/store.js";
+import { DeviceBatteryIcon, useDeviceBattery } from "../device/DeviceBatteryIcon.js";
 import { DeviceScreenConsole } from "../device/DeviceScreenConsole.js";
 import {
   LiveLogViewer,
   LOG_LEVEL_FILTER_OPTIONS,
   type LogLevelFilter,
   matchesLogLevelFilter,
+  useLogLevelFilter,
 } from "../logs/LiveLogViewer.js";
-import { Badge, Button, EmptyState, FilterChip, useDialogLayer } from "../ui/index.js";
+import {
+  Badge,
+  Button,
+  EmptyState,
+  FilterChip,
+  useDialogLayer,
+  useSheetSwipeDismiss,
+} from "../ui/index.js";
 import { ExecutionQueuePanel } from "./ExecutionQueuePanel.js";
 
 function formatElapsed(startedAt: number, nowMs: number): string {
@@ -151,9 +159,8 @@ export function RunMonitorDock() {
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [onlyCurrentRunLogs, setOnlyCurrentRunLogs] = useState(true);
-  const [logLevelFilter, setLogLevelFilter] = useState<LogLevelFilter>("standard");
+  const [logLevelFilter, setLogLevelFilter] = useLogLevelFilter();
   const [streamStatus, setStreamStatus] = useState<string | null>(null);
-  const [screenSummary, setScreenSummary] = useState<ScrcpyScreenSummary | null>(null);
   const [iosPowerState, setIosPowerState] = useState<IosSwiptStatePayload | null>(null);
   const [stoppingRunId, setStoppingRunId] = useState<string | null>(null);
   const [interventionBusy, setInterventionBusy] = useState(false);
@@ -378,12 +385,22 @@ export function RunMonitorDock() {
   const activePlatform = selectedDevice?.platform ?? "android";
 
   useEffect(() => {
-    setScreenSummary(null);
     setIosPowerState(null);
     if (!activeDeviceId) {
       setStreamStatus(null);
     }
   }, [activeDeviceId]);
+
+  const battery = useDeviceBattery(
+    activeDeviceId ?? null,
+    Boolean(
+      monitorOpen &&
+        activeDeviceId &&
+        activePlatform === "android" &&
+        selectedDevice?.enabled !== false &&
+        selectedDevice?.connectionStatus !== "error",
+    ),
+  );
   const iosCastMode =
     appConfig?.iosCast?.mode === "off"
       ? "off"
@@ -401,6 +418,7 @@ export function RunMonitorDock() {
 
   // 接入全局弹窗层级栈，统一管理 body 滚动锁、栈顶 Esc 关闭与焦点循环
   useDialogLayer(monitorOpen, dockDialogRef, closeMonitor);
+  useSheetSwipeDismiss(dockDialogRef, closeMonitor, monitorOpen);
 
   // 打开监视舱时同步 iOS 投屏配置
   useEffect(() => {
@@ -612,6 +630,9 @@ export function RunMonitorDock() {
                     <header className="pl-stage-header">
                       <div className="pl-stage-identity">
                         <strong className="pl-stage-title">{idleSelectedDevice.name}</strong>
+                        {battery?.level !== null && battery?.level !== undefined && (
+                          <DeviceBatteryIcon level={battery.level} charging={battery.charging} />
+                        )}
                         <Badge tone={isStreamConnected ? "success" : "amber"}>
                           {activePlatform === "ios" && iosCastMode === "off"
                             ? t("monitor.iosCastOff")
@@ -629,7 +650,6 @@ export function RunMonitorDock() {
                       hasActiveRun={false}
                       stageClassName="pl-screen-stage pl-monitor-screen-stage"
                       onStatusChange={setStreamStatus}
-                      onScreenSummaryChange={setScreenSummary}
                       onIosPowerChange={setIosPowerState}
                       onOpenSettings={() => {
                         closeMonitor();
@@ -843,7 +863,9 @@ export function RunMonitorDock() {
                             className="pl-select"
                             aria-label={t("monitor.logFilterAria")}
                             value={logLevelFilter}
-                            onChange={(e) => setLogLevelFilter(e.target.value as LogLevelFilter)}
+                            onChange={(e) => {
+                              setLogLevelFilter(e.target.value as LogLevelFilter);
+                            }}
                             style={{
                               width: "auto",
                               minWidth: 112,
@@ -868,11 +890,10 @@ export function RunMonitorDock() {
                       </div>
                       <LiveLogViewer
                         logs={filteredLogs}
-                        showDetails={logLevelFilter === "debug"}
                         steps={displayRun?.steps}
                         fillHeight
                         minHeight={280}
-                        maxHeight="58dvh"
+                        maxHeight="none"
                         ariaLabel={t("monitor.dockLogsAria")}
                         emptyText={
                           displayRun.kind === "active"
@@ -891,23 +912,14 @@ export function RunMonitorDock() {
                           <strong className="pl-stage-title">
                             {selectedDevice?.name ?? activeDeviceId ?? t("monitor.stageAria")}
                           </strong>
+                          {battery?.level !== null && battery?.level !== undefined && (
+                            <DeviceBatteryIcon level={battery.level} charging={battery.charging} />
+                          )}
                           <Badge tone={isStreamConnected ? "success" : "amber"}>
                             {activePlatform === "ios" && iosCastMode === "off"
                               ? t("monitor.iosCastOff")
                               : resolvedStreamStatus}
                           </Badge>
-                          {activePlatform === "android" &&
-                            screenSummary &&
-                            screenSummary.screenOn !== null && (
-                              <Badge
-                                tone={screenSummary.screenOn === false ? "success" : "neutral"}
-                              >
-                                {screenSummary.screenOn === false
-                                  ? t("monitor.physicalScreenOff")
-                                  : t("monitor.physicalScreenOn")}
-                                {screenSummary.guardEnabled ? ` · ${t("monitor.guarding")}` : ""}
-                              </Badge>
-                            )}
                           {activePlatform === "ios" && iosPowerState && (
                             <Badge
                               tone={
@@ -939,7 +951,6 @@ export function RunMonitorDock() {
                         hasActiveRun={displayRun.kind === "active"}
                         stageClassName="pl-screen-stage pl-monitor-screen-stage"
                         onStatusChange={setStreamStatus}
-                        onScreenSummaryChange={setScreenSummary}
                         onIosPowerChange={setIosPowerState}
                         onOpenSettings={() => {
                           closeMonitor();

@@ -18,9 +18,10 @@ import { api } from "../../lib/api/client.js";
 import type { ActiveRunItem, FleetDeviceItem } from "../../lib/api/types.js";
 import { subscribeDeviceAction } from "../../lib/device-action-bus.js";
 import { useI18n } from "../../lib/i18n/index.js";
-import { formatActiveRunLabel, formatPlatform } from "../../lib/labels.js";
+import { formatActiveRunLabel } from "../../lib/labels.js";
 import { ScrcpyWebCodecsPlayer } from "../../lib/scrcpy-player.js";
 import { Badge, Button, Card, EmptyState, SegmentedControl } from "../ui/index.js";
+import { DeviceBatteryIcon, useDeviceBattery } from "./DeviceBatteryIcon.js";
 import { DeviceScreenConsole } from "./DeviceScreenConsole.js";
 
 export interface DeviceWallViewProps {
@@ -214,6 +215,10 @@ function DeviceWallTile({
   const isDisabled = !device.enabled;
   const isConnError = device.connectionStatus === "error";
   const isOffline = isConnError || isDisabled;
+  const battery = useDeviceBattery(
+    device.deviceId,
+    device.platform === "android" && inView && !isOffline && !paused,
+  );
   const isBusy = Boolean(runningLabel);
   const cannotAddSync = !synced && (isOffline || isBusy);
   const useLiveStream = liveEligible && inView && !paused && !isOffline && !liveFallback;
@@ -516,9 +521,9 @@ function DeviceWallTile({
           <strong className="pl-device-name" title={device.name} style={{ fontSize: 13 }}>
             {device.name}
           </strong>
-          <Badge tone={device.platform === "ios" ? "info" : "amber"}>
-            {formatPlatform(device.platform)}
-          </Badge>
+          {battery?.level !== null && battery?.level !== undefined && (
+            <DeviceBatteryIcon level={battery.level} charging={battery.charging} />
+          )}
         </div>
         <div className="pl-row" style={{ gap: 4, flexShrink: 0 }}>
           {onMakeMaster && (
@@ -779,9 +784,6 @@ function DeviceWallTile({
             {t("devices.wall.idle")}
           </Badge>
         )}
-        <span className="muted mono pl-wall-addr" title={device.transportAddr}>
-          {device.transportAddr}
-        </span>
       </div>
     </div>
   );
@@ -975,6 +977,16 @@ export function DeviceWallView({
       (r) => r.targetKind === "device" && r.targetId === masterDevice.deviceId,
     );
   }, [activeRuns, masterDevice]);
+
+  const masterBattery = useDeviceBattery(
+    isSplitSyncMode &&
+      masterDevice?.platform === "android" &&
+      masterDevice.enabled &&
+      masterDevice.connectionStatus !== "error"
+      ? masterDevice.deviceId
+      : null,
+    isSplitSyncMode,
+  );
 
   const clipboardSyncEnabled = Boolean(appConfig?.scrcpy?.clipboardSync);
 
@@ -1180,9 +1192,12 @@ export function DeviceWallView({
                 <strong className="pl-device-name" title={masterDevice.name}>
                   {masterDevice.name}
                 </strong>
-                <Badge tone={masterDevice.platform === "ios" ? "info" : "neutral"}>
-                  {formatPlatform(masterDevice.platform)}
-                </Badge>
+                {masterBattery?.level !== null && masterBattery?.level !== undefined && (
+                  <DeviceBatteryIcon
+                    level={masterBattery.level}
+                    charging={masterBattery.charging}
+                  />
+                )}
               </div>
               {syncPaused && <Badge tone="warn">{t("devices.wall.syncPausedBadge")}</Badge>}
             </div>

@@ -217,7 +217,7 @@ export const scriptsZhCN = {
   "scripts.perm.riskHigh": "敏感高风险",
 
   // ScriptsPage — Header, Filters & Empty
-  "scripts.page.titleInstalled": "自动化脚本库",
+  "scripts.page.titleInstalled": "脚本库",
   "scripts.page.subtitleInstalled": "按应用管理自动化任务，支持单步运行、批量编排与定时保存",
   "scripts.page.subtitleInstalledHeadless":
     "按分组管理自动化脚本，支持单次运行、批量编排与定时计划",
@@ -235,14 +235,14 @@ export const scriptsZhCN = {
   "scripts.toast.updateFailed": "更新脚本失败",
   "scripts.page.market": "脚本市场",
   "scripts.page.uploadZip": "上传 ZIP",
-  "scripts.page.newScript": "编写新脚本",
+  "scripts.page.newScript": "新脚本",
   "scripts.page.downloadDts": "下载 SDK 类型",
   "scripts.page.searchPlaceholder": "搜索脚本名称、应用或关键词...",
   "scripts.page.modeFilterAria": "脚本模式筛选",
   "scripts.page.filterAll": "全部 ({count})",
   "scripts.page.filterQueue": "队列/手动",
   "scripts.page.filterCooldown": "自动冷却",
-  "scripts.page.targetDevicesLabel": "执行目标设备 ({selected}/{total}):",
+  "scripts.page.targetDevicesLabel": "执行目标 ({selected}/{total}):",
   "scripts.page.noRegisteredDevices": "暂无已登记设备",
   "scripts.page.noRegisteredDevicesHeadless": "暂无已登记设备（Headless 脚本可直接运行）",
   "scripts.page.selectAll": "全选",
@@ -265,7 +265,6 @@ export const scriptsZhCN = {
   "scripts.card.autoPatrolDisabled": "未启用自动巡检",
   "scripts.card.queuedMulti": "排队 ({count})",
   "scripts.card.queuedPos": "队列 #{pos}",
-  "scripts.card.disabled": "已停用",
   "scripts.card.fullModeOnlyBadge": "仅完整模式",
   "scripts.card.fullModeOnlyTitle": "该脚本依赖物理设备，当前 Headless 模式下不可运行",
   "scripts.card.removeFromQueueTitle": "点击移出队列",
@@ -338,7 +337,7 @@ export const scriptsZhCN = {
   "scripts.detail.deleteVersionAria": "删除历史版本 v{version}",
   "scripts.detail.noVersionHistory": "暂无历史版本记录",
   "scripts.detail.editSource": "编辑源码",
-  "scripts.detail.exportZip": "导出 ZIP 工程",
+  "scripts.detail.exportZip": "导出 ZIP",
   "scripts.detail.uninstall": "卸载脚本",
 
   // ScriptsPage — Confirm Dialogs & Param Run Modal
@@ -360,15 +359,14 @@ export const scriptsZhCN = {
   "scripts.confirm.installTemplateOverwriteMessage":
     "脚本库中已安装「{existingName}」(v{existingVersion})。重新安装「{name}」(v{version}) 将覆盖当前激活版本并保留开关状态。所需权限：{perms}。",
   "scripts.confirm.installTemplateOverwriteConfirm": "确认覆盖安装",
-  "scripts.paramModal.title": "配置参数并运行 · {name}",
+  "scripts.paramModal.title": "运行参数",
   "scripts.paramModal.resetDefault": "恢复默认",
-  "scripts.paramModal.saveOnly": "仅保存参数",
+  "scripts.paramModal.saveOnly": "保存",
   "scripts.paramModal.savedToast": "运行参数已保存",
   "scripts.paramModal.runMultiLabel": "立即运行 ({count} 台)",
-  "scripts.paramModal.runMultiTargetsLabel": "立即运行 ({count} 个目标)",
-  "scripts.paramModal.cancelQueue": "取消排队",
-  "scripts.paramModal.targetDevicesLabel": "执行目标设备（可多选，仅本次手动运行生效）",
-  "scripts.paramModal.noCompatibleDevices": "暂无兼容该脚本平台的已登记设备",
+  "scripts.paramModal.targetDevicesLabel": "执行目标",
+  "scripts.paramModal.noCompatibleDevices":
+    "未选择兼容的执行目标，请先在页面上方选择（仍可仅保存参数）",
 
   // ScriptsPage — Toasts & Validation
   "scripts.toast.loadFailed": "加载脚本列表失败",

@@ -385,9 +385,6 @@ export function DeviceFormModal({
               <Trash2 size={13} /> {t("devices.form.deleteBtn")}
             </Button>
           )}
-          <Button disabled={savingDevice} onClick={onClose}>
-            {t("common.cancel")}
-          </Button>
           <Button variant="primary" disabled={savingDevice} onClick={() => void submitForm()}>
             {savingDevice ? t("common.saving") : t("common.save")}
           </Button>
@@ -544,73 +541,90 @@ export function DeviceFormModal({
         </div>
       )}
 
-      {!editing && (
-        <CollapsibleSection key={`adv:${modalSessionKey}`} title={t("devices.form.advancedExpand")}>
-          <label className="pl-field" style={{ marginBottom: 0 }}>
-            <span className="pl-label">{t("devices.form.deviceIdLabel")}</span>
-            <input
-              className="pl-input mono"
-              value={deviceId}
-              onChange={(e) => {
-                setDeviceId(e.target.value);
-                setDeviceIdTouched(true);
-              }}
-              placeholder={t("devices.form.deviceIdPlaceholder")}
-            />
-          </label>
-          <div className="muted" style={{ fontSize: 12 }}>
-            {t("devices.form.deviceIdCreateHint")}
-          </div>
-        </CollapsibleSection>
-      )}
-
-      {platform === "android" && (
+      {(!editing || platform === "android") && (
         <CollapsibleSection
-          key={`casting:${modalSessionKey}`}
-          title={t("devices.form.castingSection")}
-          defaultOpen={castingPreset !== "inherit" || castingCodec !== "inherit"}
+          key={`adv:${modalSessionKey}`}
+          title={t("devices.form.advancedExpand")}
+          defaultOpen={
+            platform === "android" && (castingPreset !== "inherit" || castingCodec !== "inherit")
+          }
         >
-          <div className="pl-grid pl-grid-2">
-            <label className="pl-field" style={{ marginBottom: 0 }}>
-              <span className="pl-label">{t("devices.form.castingPresetLabel")}</span>
-              <select
-                className="pl-select"
-                value={castingPreset}
-                onChange={(e) =>
-                  setCastingPreset(e.target.value as "inherit" | ScrcpyQualityPresetKey | "custom")
-                }
-              >
-                <option value="inherit">{t("devices.form.castingInherit")}</option>
-                <option value="smooth">{t("settings.casting.qualitySmooth")}</option>
-                <option value="balanced">{t("settings.casting.qualityBalanced")}</option>
-                <option value="sharp">{t("settings.casting.qualitySharp")}</option>
-                <option value="ultra">{t("settings.casting.qualityUltra")}</option>
-                <option value="tablet">{t("settings.casting.qualityTablet")}</option>
-                <option value="uhd">{t("settings.casting.qualityUhd")}</option>
-                {castingPreset === "custom" && (
-                  <option value="custom">{t("settings.casting.qualityCustom")}</option>
-                )}
-              </select>
-            </label>
-            <label className="pl-field" style={{ marginBottom: 0 }}>
-              <span className="pl-label">{t("devices.form.castingCodecLabel")}</span>
-              <select
-                className="pl-select"
-                value={castingCodec}
-                onChange={(e) =>
-                  setCastingCodec(e.target.value as "inherit" | ScrcpyVideoCodecPreference)
-                }
-              >
-                <option value="inherit">{t("devices.form.castingCodecInherit")}</option>
-                <option value="auto">{t("settings.casting.codecAuto")}</option>
-                <option value="h264">H.264</option>
-                <option value="h265">H.265</option>
-              </select>
-            </label>
-          </div>
-          <div className="muted" style={{ fontSize: 12 }}>
-            {t("devices.form.castingPresetHint")}
-          </div>
+          {!editing && (
+            <>
+              <label className="pl-field" style={{ marginBottom: 0 }}>
+                <span className="pl-label">{t("devices.form.deviceIdLabel")}</span>
+                <input
+                  className="pl-input mono"
+                  value={deviceId}
+                  onChange={(e) => {
+                    setDeviceId(e.target.value);
+                    setDeviceIdTouched(true);
+                  }}
+                  placeholder={t("devices.form.deviceIdPlaceholder")}
+                />
+              </label>
+              <div className="muted" style={{ fontSize: 12 }}>
+                {t("devices.form.deviceIdCreateHint")}
+              </div>
+            </>
+          )}
+
+          {platform === "android" && (
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+                ...(!editing
+                  ? { paddingTop: 10, borderTop: "1px solid var(--border-subtle)" }
+                  : {}),
+              }}
+            >
+              <div className="pl-grid pl-grid-2">
+                <label className="pl-field" style={{ marginBottom: 0 }}>
+                  <span className="pl-label">{t("devices.form.castingPresetLabel")}</span>
+                  <select
+                    className="pl-select"
+                    value={castingPreset}
+                    onChange={(e) =>
+                      setCastingPreset(
+                        e.target.value as "inherit" | ScrcpyQualityPresetKey | "custom",
+                      )
+                    }
+                  >
+                    <option value="inherit">{t("devices.form.castingInherit")}</option>
+                    <option value="smooth">{t("settings.casting.qualitySmooth")}</option>
+                    <option value="balanced">{t("settings.casting.qualityBalanced")}</option>
+                    <option value="sharp">{t("settings.casting.qualitySharp")}</option>
+                    <option value="ultra">{t("settings.casting.qualityUltra")}</option>
+                    <option value="tablet">{t("settings.casting.qualityTablet")}</option>
+                    <option value="uhd">{t("settings.casting.qualityUhd")}</option>
+                    {castingPreset === "custom" && (
+                      <option value="custom">{t("settings.casting.qualityCustom")}</option>
+                    )}
+                  </select>
+                </label>
+                <label className="pl-field" style={{ marginBottom: 0 }}>
+                  <span className="pl-label">{t("devices.form.castingCodecLabel")}</span>
+                  <select
+                    className="pl-select"
+                    value={castingCodec}
+                    onChange={(e) =>
+                      setCastingCodec(e.target.value as "inherit" | ScrcpyVideoCodecPreference)
+                    }
+                  >
+                    <option value="inherit">{t("devices.form.castingCodecInherit")}</option>
+                    <option value="auto">{t("settings.casting.codecAuto")}</option>
+                    <option value="h264">H.264</option>
+                    <option value="h265">H.265</option>
+                  </select>
+                </label>
+              </div>
+              <div className="muted" style={{ fontSize: 12 }}>
+                {t("devices.form.castingPresetHint")}
+              </div>
+            </div>
+          )}
         </CollapsibleSection>
       )}
 

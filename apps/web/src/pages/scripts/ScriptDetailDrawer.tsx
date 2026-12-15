@@ -68,6 +68,17 @@ export function ScriptDetailDrawer({
     ? (detailScript.permissions ?? detailScript.manifest.permissions)
     : [];
 
+  const showPatrolTargets = Boolean(
+    detailScript &&
+      ((detailScript.targetDevices?.length ?? 0) > 0 ||
+        detailScript.triggerMode === "cooldown" ||
+        detailScript.triggerMode === "hybrid" ||
+        (detailScript.entries ?? []).some((e) => {
+          const m = e.triggerMode ?? detailScript.triggerMode;
+          return m === "cooldown" || m === "hybrid";
+        })),
+  );
+
   return (
     <Drawer
       open={Boolean(detailScript)}
@@ -242,62 +253,65 @@ export function ScriptDetailDrawer({
             )}
           </section>
 
-          {/* 巡检目标绑定卡片 */}
-          <section className="pl-drawer-section">
-            <div className="pl-drawer-section-head">
-              <span className="pl-row" style={{ gap: 6 }}>
-                <Smartphone
-                  size={13}
-                  style={{ color: "var(--accent-primary)" }}
-                  aria-hidden="true"
-                />
-                <strong>{t("scripts.detail.patrolDevices")}</strong>
-              </span>
-            </div>
-            {(() => {
-              const canBindHeadless = supportsHeadless(detailScript.platforms);
-              const compatibleDetailDevices = devices.filter((d) =>
-                supportsDevicePlatform(detailScript.platforms, d),
-              );
-              const current = detailScript.targetDevices ?? [];
-              return (
-                <>
-                  <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
-                    {!canBindHeadless && compatibleDetailDevices.length === 0 ? (
-                      <span className="muted" style={{ fontSize: 12 }}>
-                        {t("scripts.detail.patrolNoCompatibleDevices")}
-                      </span>
-                    ) : (
-                      <>
-                        {canBindHeadless && (
-                          <FilterChip
-                            active={current.includes(DEFAULT_HEADLESS_POOL_ID)}
-                            onClick={() =>
-                              onTogglePatrolTarget(detailScript, DEFAULT_HEADLESS_POOL_ID)
-                            }
-                          >
-                            {t("schedules.headlessBadge")}
-                          </FilterChip>
-                        )}
-                        {compatibleDetailDevices.map((d) => (
-                          <FilterChip
-                            key={d.deviceId}
-                            active={current.includes(d.deviceId)}
-                            onClick={() => onTogglePatrolTarget(detailScript, d.deviceId)}
-                          >
-                            {d.name} · {formatPlatform(d.platform)}
-                          </FilterChip>
-                        ))}
-                      </>
-                    )}
-                  </div>
-                  <div className="muted" style={{ fontSize: 12 }}>
-                    {t("scripts.detail.patrolHint")}
-                  </div>
-                </>
-              );
-            })()}
-          </section>
+          {/* 巡检目标绑定卡片（仅对含自动冷却模式的脚本或已绑定设备时显示） */}
+          {showPatrolTargets && (
+            <section className="pl-drawer-section">
+              <div className="pl-drawer-section-head">
+                <span className="pl-row" style={{ gap: 6 }}>
+                  <Smartphone
+                    size={13}
+                    style={{ color: "var(--accent-primary)" }}
+                    aria-hidden="true"
+                  />
+                  <strong>{t("scripts.detail.patrolDevices")}</strong>
+                </span>
+              </div>
+              {(() => {
+                const canBindHeadless = supportsHeadless(detailScript.platforms);
+                const compatibleDetailDevices = devices.filter((d) =>
+                  supportsDevicePlatform(detailScript.platforms, d),
+                );
+                const current = detailScript.targetDevices ?? [];
+                return (
+                  <>
+                    <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
+                      {!canBindHeadless && compatibleDetailDevices.length === 0 ? (
+                        <span className="muted" style={{ fontSize: 12 }}>
+                          {t("scripts.detail.patrolNoCompatibleDevices")}
+                        </span>
+                      ) : (
+                        <>
+                          {canBindHeadless && (
+                            <FilterChip
+                              active={current.includes(DEFAULT_HEADLESS_POOL_ID)}
+                              onClick={() =>
+                                onTogglePatrolTarget(detailScript, DEFAULT_HEADLESS_POOL_ID)
+                              }
+                            >
+                              {t("schedules.headlessBadge")}
+                            </FilterChip>
+                          )}
+                          {compatibleDetailDevices.map((d) => (
+                            <FilterChip
+                              key={d.deviceId}
+                              active={current.includes(d.deviceId)}
+                              title={`${d.name} · ${formatPlatform(d.platform)}`}
+                              onClick={() => onTogglePatrolTarget(detailScript, d.deviceId)}
+                            >
+                              {d.name}
+                            </FilterChip>
+                          ))}
+                        </>
+                      )}
+                    </div>
+                    <div className="muted" style={{ fontSize: 12 }}>
+                      {t("scripts.detail.patrolHint")}
+                    </div>
+                  </>
+                );
+              })()}
+            </section>
+          )}
 
           {/* 版本历史卡片 */}
           <section className="pl-drawer-section">

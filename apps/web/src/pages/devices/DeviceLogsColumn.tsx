@@ -5,8 +5,8 @@ import { DeviceLogcatPanel } from "../../components/device/DeviceLogcatPanel.js"
 import {
   LiveLogViewer,
   LOG_LEVEL_FILTER_OPTIONS,
-  type LogLevelFilter,
   matchesLogLevelFilter,
+  useLogLevelFilter,
 } from "../../components/logs/LiveLogViewer.js";
 import { ExecutionQueuePanel } from "../../components/monitor/ExecutionQueuePanel.js";
 import { Card } from "../../components/ui/index.js";
@@ -40,7 +40,7 @@ export function DeviceLogsColumn({
   const [lastDeviceRun, setLastDeviceRun] = useState<RunSummaryItem | null>(null);
   const [persistedDeviceLogs, setPersistedDeviceLogs] = useState<LogEvent[]>([]);
   const [logClearedAt, setLogClearedAt] = useState(0);
-  const [logLevelFilter, setLogLevelFilter] = useState<LogLevelFilter>("standard");
+  const [logLevelFilter, setLogLevelFilter] = useLogLevelFilter();
   const [logLevelMenuOpen, setLogLevelMenuOpen] = useState(false);
   const logLevelMenuRef = useRef<HTMLDivElement | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -204,9 +204,7 @@ export function DeviceLogsColumn({
                 <button
                   type="button"
                   className="pl-stage-icon-btn pl-stage-pill-select-btn"
-                  data-active={
-                    logLevelMenuOpen || logLevelFilter !== "standard" ? "true" : undefined
-                  }
+                  data-active={logLevelMenuOpen ? "true" : undefined}
                   aria-haspopup="menu"
                   aria-expanded={logLevelMenuOpen}
                   aria-label={t("devices.logs.levelFilterAria")}
@@ -310,7 +308,6 @@ export function DeviceLogsColumn({
             />
             <LiveLogViewer
               logs={deviceLogRows}
-              showDetails={logLevelFilter === "debug"}
               steps={scopedSteps}
               fillHeight
               minHeight={360}

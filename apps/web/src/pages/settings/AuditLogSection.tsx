@@ -140,6 +140,7 @@ const ACTION_LABEL_KEY: Record<string, StaticMessageKey> = {
   "device.open_app": "settings.audit.act.device.open_app",
   "device.open_url": "settings.audit.act.device.open_url",
   "device.diagnose": "settings.audit.act.device.diagnose",
+  "device.shell": "settings.audit.act.device.shell",
   "notification.channel_save": "settings.audit.act.notification.channel_save",
   "notification.channel_delete": "settings.audit.act.notification.channel_delete",
   "notification.rule_save": "settings.audit.act.notification.rule_save",
@@ -627,7 +628,7 @@ export function AuditLogSection() {
           />
         ) : (
           <div className="pl-audit-shell">
-            <div className="pl-table-wrap">
+            <div className="pl-table-wrap pl-desktop-table">
               <table className="pl-table pl-audit-table">
                 <thead>
                   <tr>
@@ -881,6 +882,185 @@ export function AuditLogSection() {
                   })}
                 </tbody>
               </table>
+            </div>
+
+            <div className="pl-mobile-cards" style={{ padding: 10 }}>
+              {items.map((entry) => {
+                const expanded = expandedIds.has(entry.id);
+                const actionKey = ACTION_LABEL_KEY[entry.action];
+                const actionTitle = actionKey ? t(actionKey) : entry.summary;
+                const rawTarget = entry.resourceName || entry.resourceId || "";
+                const isRedundantSessionTarget =
+                  entry.resourceType === "session" && rawTarget === entry.actorLabel;
+                const showTargetChip = Boolean(rawTarget) && !isRedundantSessionTarget;
+                const isSensitiveRead = SENSITIVE_READ_ACTIONS.has(entry.action);
+                const detailHint = formatDetailHint(entry);
+                const hasDetailPayload = Boolean(
+                  entry.detail && Object.keys(entry.detail).length > 0,
+                );
+                return (
+                  <div key={entry.id} className="pl-mobile-card">
+                    <button
+                      type="button"
+                      className="pl-mobile-card-head"
+                      style={{
+                        background: "transparent",
+                        border: 0,
+                        padding: 0,
+                        width: "100%",
+                        textAlign: "left",
+                        cursor: "pointer",
+                        color: "inherit",
+                      }}
+                      aria-expanded={expanded}
+                      onClick={() => toggleExpand(entry.id)}
+                    >
+                      <span
+                        className="pl-audit-chevron"
+                        data-open={expanded || undefined}
+                        style={{ marginTop: 2, flexShrink: 0 }}
+                        aria-hidden="true"
+                      >
+                        <ChevronRight size={14} />
+                      </span>
+                      <span style={{ display: "block", minWidth: 0, flex: 1 }}>
+                        <span className="pl-mobile-card-title" style={{ display: "block" }}>
+                          {actionTitle}
+                        </span>
+                        <span className="pl-mobile-card-meta" style={{ marginTop: 4 }}>
+                          <span className="mono tabular">{formatDateTime(entry.ts)}</span>
+                          <span>·</span>
+                          <span>{entry.actorLabel}</span>
+                        </span>
+                      </span>
+                      <Badge
+                        tone={
+                          entry.outcome === "success"
+                            ? "success"
+                            : entry.outcome === "failure"
+                              ? "danger"
+                              : "warn"
+                        }
+                      >
+                        {t(OUTCOME_LABEL_KEY[entry.outcome])}
+                      </Badge>
+                    </button>
+
+                    {(showTargetChip || isSensitiveRead || detailHint) && (
+                      <div className="pl-mobile-card-meta">
+                        {showTargetChip && (
+                          <code className="pl-audit-target-chip mono" title={rawTarget}>
+                            {rawTarget}
+                          </code>
+                        )}
+                        {isSensitiveRead && (
+                          <span className="pl-audit-sensitive-tag">
+                            <Eye size={11} aria-hidden="true" />
+                            {t("settings.audit.sensitiveRead")}
+                          </span>
+                        )}
+                        {detailHint && (
+                          <span className="pl-audit-detail-hint" data-tone={detailHint.tone}>
+                            {detailHint.text}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {expanded && (
+                      <div
+                        className="pl-audit-detail-panel"
+                        style={{
+                          padding: "8px 0 0",
+                          borderTop: "1px solid var(--border-subtle)",
+                          background: "transparent",
+                        }}
+                      >
+                        <div className="pl-audit-detail-head">
+                          <span className="pl-audit-detail-summary">
+                            <span className="muted">{t("settings.audit.detailSummary")}: </span>
+                            {entry.summary}
+                          </span>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            style={{ height: 26, minHeight: 26, padding: "0 8px" }}
+                            onClick={() => handleCopyEntry(entry)}
+                          >
+                            <Copy size={11} /> {t("settings.audit.copyJson")}
+                          </Button>
+                        </div>
+
+                        <div className="pl-audit-kv-grid">
+                          <div className="pl-audit-kv-cell">
+                            <span className="pl-audit-kv-label">ID</span>
+                            <span className="pl-audit-kv-val mono tabular">#{entry.id}</span>
+                          </div>
+                          <div className="pl-audit-kv-cell">
+                            <span className="pl-audit-kv-label">
+                              {t("settings.audit.detailAction")}
+                            </span>
+                            <span className="pl-audit-kv-val mono">{entry.action}</span>
+                          </div>
+                          {entry.actorId && (
+                            <div className="pl-audit-kv-cell">
+                              <span className="pl-audit-kv-label">
+                                {t("settings.audit.detailActorId")}
+                              </span>
+                              <span className="pl-audit-kv-val mono">{entry.actorId}</span>
+                            </div>
+                          )}
+                          {entry.ip && (
+                            <div className="pl-audit-kv-cell">
+                              <span className="pl-audit-kv-label">IP</span>
+                              <span className="pl-audit-kv-val mono">{entry.ip}</span>
+                            </div>
+                          )}
+                          {(entry.resourceType || entry.resourceId) && (
+                            <div className="pl-audit-kv-cell">
+                              <span className="pl-audit-kv-label">
+                                {t("settings.audit.detailResource")}
+                              </span>
+                              <span className="pl-audit-kv-val mono">
+                                {[entry.resourceType, entry.resourceName || entry.resourceId]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </span>
+                            </div>
+                          )}
+                          {entry.resourceId && entry.resourceId !== entry.resourceName && (
+                            <div className="pl-audit-kv-cell">
+                              <span className="pl-audit-kv-label">
+                                {t("settings.audit.detailResourceId")}
+                              </span>
+                              <span className="pl-audit-kv-val mono">{entry.resourceId}</span>
+                            </div>
+                          )}
+                          {entry.userAgent && (
+                            <div className="pl-audit-kv-cell pl-audit-kv-cell--wide">
+                              <span className="pl-audit-kv-label">
+                                {t("settings.audit.detailUserAgent")}
+                              </span>
+                              <span className="pl-audit-kv-val mono">{entry.userAgent}</span>
+                            </div>
+                          )}
+                        </div>
+
+                        {hasDetailPayload && (
+                          <div className="pl-audit-json-wrap">
+                            <div className="pl-audit-json-head">
+                              <span>{t("settings.audit.detailPayload")}</span>
+                            </div>
+                            <pre className="pl-audit-json-pre mono">
+                              {JSON.stringify(entry.detail, null, 2)}
+                            </pre>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}

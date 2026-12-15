@@ -311,9 +311,6 @@ export function RunOutputPanel({ output, artifacts, loading, onCopied }: RunOutp
               >
                 <Download size={12} /> {t("history.artifactDownloadBtn")}
               </a>
-              <Button size="sm" onClick={() => setImagePreview(null)}>
-                {t("common.close")}
-              </Button>
             </div>
           ) : undefined
         }
@@ -349,9 +346,6 @@ export function RunOutputPanel({ output, artifacts, loading, onCopied }: RunOutp
               >
                 <Download size={12} /> {t("history.artifactDownloadBtn")}
               </a>
-              <Button size="sm" onClick={() => setTextPreview(null)}>
-                {t("common.close")}
-              </Button>
             </div>
           ) : undefined
         }

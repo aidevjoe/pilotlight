@@ -1253,16 +1253,20 @@ export function ScriptApiDocs({
       {filteredDocs.map((doc) => (
         <Card
           key={doc.id}
+          className="pl-api-doc-card"
           title={
-            <span className="pl-row" style={{ flexWrap: "wrap" }}>
-              <FileCode2 size={16} />
+            <span
+              className="pl-row"
+              style={{ flexWrap: "nowrap", alignItems: "flex-start", gap: 6 }}
+            >
+              <FileCode2 size={16} style={{ flexShrink: 0, marginTop: 2 }} />
               <span>{doc.title}</span>
             </span>
           }
           action={
             doc.permission ? (
               <Badge tone={doc.sensitive ? "danger" : "info"}>
-                {doc.sensitive && <ShieldAlert size={11} />}{" "}
+                {doc.sensitive && <ShieldAlert size={11} style={{ flexShrink: 0 }} />}{" "}
                 {t("scripts.docs.permissionBadge", { permission: doc.permission })}
               </Badge>
             ) : (
@@ -1293,7 +1297,7 @@ export function ScriptApiDocs({
                 <div style={{ fontWeight: 600, marginBottom: 6, fontSize: 13 }}>
                   {t("scripts.docs.paramsHeading")}
                 </div>
-                <div className="pl-table-wrap">
+                <div className="pl-table-wrap pl-desktop-table">
                   <table className="pl-table">
                     <thead>
                       <tr>
@@ -1333,6 +1337,35 @@ export function ScriptApiDocs({
                     </tbody>
                   </table>
                 </div>
+                <div className="pl-mobile-cards">
+                  {doc.params.map((p) => (
+                    <div key={p.name} className="pl-api-doc-field-card">
+                      <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                        <code className="mono" style={{ fontWeight: 600, fontSize: 12.5 }}>
+                          {p.name}
+                        </code>
+                        <Badge
+                          tone={
+                            p.requiredFlag ||
+                            p.required.startsWith("必填") ||
+                            p.required.startsWith("Required")
+                              ? "amber"
+                              : "neutral"
+                          }
+                        >
+                          {p.required}
+                        </Badge>
+                        {p.defaultVal && (
+                          <span className="mono muted" style={{ fontSize: 11.5 }}>
+                            {t("scripts.docs.colDefault")}: {p.defaultVal}
+                          </span>
+                        )}
+                      </div>
+                      <code className="pl-api-doc-type mono">{p.type}</code>
+                      <div className="pl-api-doc-desc">{p.desc}</div>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
 
@@ -1340,7 +1373,7 @@ export function ScriptApiDocs({
               <div style={{ fontWeight: 600, marginBottom: 6, fontSize: 13 }}>
                 {t("scripts.docs.returnsHeading")}
               </div>
-              <div className="pl-table-wrap">
+              <div className="pl-table-wrap pl-desktop-table">
                 <table className="pl-table">
                   <thead>
                     <tr>
@@ -1363,6 +1396,17 @@ export function ScriptApiDocs({
                     ))}
                   </tbody>
                 </table>
+              </div>
+              <div className="pl-mobile-cards">
+                {doc.returns.map((r) => (
+                  <div key={r.field} className="pl-api-doc-field-card">
+                    <code className="mono" style={{ fontWeight: 600, fontSize: 12.5 }}>
+                      {r.field}
+                    </code>
+                    <code className="pl-api-doc-type mono">{r.type}</code>
+                    <div className="pl-api-doc-desc">{r.desc}</div>
+                  </div>
+                ))}
               </div>
             </div>
 
@@ -1397,39 +1441,65 @@ export function ScriptApiDocs({
             {t("scripts.docs.cooldownIntro3")} <code className="mono">nextRunAt</code>{" "}
             {t("scripts.docs.cooldownIntro4")}
           </p>
-          <div className="pl-table-wrap">
-            <table className="pl-table">
-              <thead>
-                <tr>
-                  <th>{t("scripts.docs.colField")}</th>
-                  <th>{t("scripts.docs.colType")}</th>
-                  <th>{t("scripts.docs.colDesc")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td className="mono">status</td>
-                  <td className="mono">'done' | 'waiting' | 'claimed' | 'blocked' | 'skipped'</td>
-                  <td>{t("scripts.docs.cooldownStatusDesc")}</td>
-                </tr>
-                <tr>
-                  <td className="mono">nextRunAfterSec</td>
-                  <td className="mono">number</td>
-                  <td>{t("scripts.docs.cooldownAfterSecDesc")}</td>
-                </tr>
-                <tr>
-                  <td className="mono">nextRunAt</td>
-                  <td className="mono">number</td>
-                  <td>{t("scripts.docs.cooldownAtDesc")}</td>
-                </tr>
-                <tr>
-                  <td className="mono">reason / summary</td>
-                  <td className="mono">string</td>
-                  <td>{t("scripts.docs.cooldownReasonDesc")}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+          {(() => {
+            const cooldownFields = [
+              {
+                field: "status",
+                type: "'done' | 'waiting' | 'claimed' | 'blocked' | 'skipped'",
+                desc: t("scripts.docs.cooldownStatusDesc"),
+              },
+              {
+                field: "nextRunAfterSec",
+                type: "number",
+                desc: t("scripts.docs.cooldownAfterSecDesc"),
+              },
+              {
+                field: "nextRunAt",
+                type: "number",
+                desc: t("scripts.docs.cooldownAtDesc"),
+              },
+              {
+                field: "reason / summary",
+                type: "string",
+                desc: t("scripts.docs.cooldownReasonDesc"),
+              },
+            ];
+            return (
+              <>
+                <div className="pl-table-wrap pl-desktop-table">
+                  <table className="pl-table">
+                    <thead>
+                      <tr>
+                        <th>{t("scripts.docs.colField")}</th>
+                        <th>{t("scripts.docs.colType")}</th>
+                        <th>{t("scripts.docs.colDesc")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {cooldownFields.map((item) => (
+                        <tr key={item.field}>
+                          <td className="mono">{item.field}</td>
+                          <td className="mono">{item.type}</td>
+                          <td>{item.desc}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="pl-mobile-cards">
+                  {cooldownFields.map((item) => (
+                    <div key={item.field} className="pl-api-doc-field-card">
+                      <code className="mono" style={{ fontWeight: 600, fontSize: 12.5 }}>
+                        {item.field}
+                      </code>
+                      <code className="pl-api-doc-type mono">{item.type}</code>
+                      <div className="pl-api-doc-desc">{item.desc}</div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            );
+          })()}
           <pre
             className="pl-log-box mono"
             style={{ whiteSpace: "pre-wrap", maxHeight: "none", margin: 0 }}

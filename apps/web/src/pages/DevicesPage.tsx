@@ -87,6 +87,7 @@ export function DevicesPage() {
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
   const [scripts, setScripts] = useState<ScriptListItem[]>([]);
   const [scanning, setScanning] = useState(false);
+  const scanningRef = useRef(false);
 
   const [selectedId, setSelectedId] = useState<string>("");
   const [streamPaused, setStreamPaused] = useState(false);
@@ -201,18 +202,20 @@ export function DevicesPage() {
   );
 
   const handleScan = useCallback(async () => {
+    setScanModalOpen(true);
+    if (scanningRef.current) return;
+    scanningRef.current = true;
     setScanning(true);
     try {
       const res = await api.scanDevices();
       setScanned(res.items);
-      setScanModalOpen(true);
-      pushToast(t("devices.scan.foundToast", { count: res.items.length }), { tone: "info" });
     } catch (err) {
       pushToast(t("devices.scan.failedToast"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
     } finally {
+      scanningRef.current = false;
       setScanning(false);
     }
   }, [pushToast, t]);
@@ -485,9 +488,8 @@ export function DevicesPage() {
                 data-active={viewMode === "workbench" ? "true" : undefined}
                 onClick={() => setViewMode("workbench")}
               >
-                <span className="pl-row" style={{ gap: 5 }}>
-                  <Monitor size={13} /> {t("devices.page.viewWorkbench")}
-                </span>
+                <Monitor size={13} style={{ flexShrink: 0 }} />
+                <span>{t("devices.page.viewWorkbench")}</span>
               </button>
               <button
                 type="button"
@@ -497,9 +499,8 @@ export function DevicesPage() {
                 data-active={viewMode === "wall" ? "true" : undefined}
                 onClick={() => setViewMode("wall")}
               >
-                <span className="pl-row" style={{ gap: 5 }}>
-                  <LayoutGrid size={13} /> {t("devices.page.viewWall", { count: devices.length })}
-                </span>
+                <LayoutGrid size={13} style={{ flexShrink: 0 }} />
+                <span>{t("devices.page.viewWall", { count: devices.length })}</span>
               </button>
             </div>
           ) : undefined
@@ -512,10 +513,7 @@ export function DevicesPage() {
             <Card className="pl-device-list-card">
               <div className="pl-between">
                 <div className="pl-skeleton" style={{ width: 96, height: 16 }} />
-                <div className="pl-row" style={{ gap: 6 }}>
-                  <div className="pl-skeleton" style={{ width: 54, height: 28, borderRadius: 7 }} />
-                  <div className="pl-skeleton" style={{ width: 28, height: 28, borderRadius: 7 }} />
-                </div>
+                <div className="pl-skeleton" style={{ width: 60, height: 28, borderRadius: 7 }} />
               </div>
               <div className="pl-device-list-col">
                 {[0, 1].map((idx) => (
@@ -646,13 +644,11 @@ export function DevicesPage() {
             activeRuns={activeRuns}
             queuedRuns={queuedRuns}
             activeInterventions={activeInterventions}
-            scanning={scanning}
             streamPaused={streamPaused}
             quickRunGroups={quickRunGroups}
             stoppingKey={stoppingKey}
             getQuickRunState={quickRunState}
-            onScan={() => void handleScan()}
-            onOpenCreate={() => openCreate()}
+            onAddDevice={() => void handleScan()}
             onSelectDevice={selectDevice}
             onTogglePause={() => screenConsoleRef.current?.togglePause()}
             onEditDevice={openEdit}
