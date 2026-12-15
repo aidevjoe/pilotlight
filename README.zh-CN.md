@@ -49,6 +49,7 @@
 ### 在线脚本工作台与脚本市场
 - **多来源脚本市场**：支持订阅本地目录、远程 HTTPS `index.json` 与 GitHub Release 脚本源，一键安装与更新，也支持直接上传 ZIP 安装包。
 - **增强型浏览器代码编辑器**：支持多文件 TS/JS 编辑、`@pilot/script-sdk`（`ctx.*`）与 `manifest.json` JSON Schema 智能补全、实时语法/沙箱/缺失权限 Lint 与一键快速修复、代码折叠、多选光标、分栏实时片段调试（支持真机与无设备模式）、6 套官方起步模板以及 ZIP 工程导出。
+- **HAR / cURL 一键导入生成 Headless 脚本**：粘贴浏览器 DevTools 复制的 cURL（Bash / Windows cmd）或上传 `.har` 抓包（上限 10 MB），自动过滤噪音、将已识别请求头凭据剥离为 `ctx.env` 引用（支持通过服务端一次性会话直接写入环境变量）、按 `User-Agent` 推荐 `impersonate` 指纹并一键打开编辑器（同步开放只读 MCP 工具 `pilot_import_http_script`）。
 - **版本管理与回滚**：自动保留最近安装的历史版本与安装时间，支持一键回滚到任意旧版本或清理历史版本。
 
 ### 屏幕理解、HTTP/加密 SDK 与运行监控

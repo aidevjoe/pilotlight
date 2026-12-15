@@ -49,6 +49,7 @@ Whether you are automating daily multi-device workflows, running mobile UI regre
 ### Built-In Script Workbench & Marketplace
 - **Multi-Source Marketplace**: Subscribe to local folders, remote HTTPS `index.json` registries, or GitHub Releases for one-click install and upgrades, or upload ZIP packages directly.
 - **Upgraded In-Browser Code Editor**: Author multi-file TypeScript/JavaScript scripts with `@pilot/script-sdk` (`ctx.*`) & JSON Schema autocomplete, real-time syntax/sandbox/permission lint with one-click Quick Fix, code folding, multi-cursor editing, split-pane live snippet debugging (device or headless), 6 starter templates, and ZIP export.
+- **HAR / cURL to Headless Script Importer**: Paste browser DevTools cURL snippets (Bash or Windows cmd) or upload `.har` captures (up to 10 MB) to filter noise, extract recognized header credentials as `ctx.env` references (with optional one-time server-side save), infer TLS `impersonate` profiles, and open an editable `defineHeadlessScript` draft in one click (also exposed via the read-only MCP tool `pilot_import_http_script`).
 - **Version History & Rollback**: Automatically retains recent installed versions with timestamps and SHA-256 hashes for one-click rollback or cleanup.
 
 ### Screen Recognition, HTTP/Crypto SDK & Monitoring
