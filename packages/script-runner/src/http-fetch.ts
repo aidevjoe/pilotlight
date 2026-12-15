@@ -5,6 +5,11 @@ import type { Readable } from "node:stream";
 import zlib from "node:zlib";
 import type { HttpRequestOptions, HttpResponse } from "@pilot/script-sdk";
 import {
+  InvalidImpersonateProfileError,
+  impitTransport,
+  parseImpersonateProfile,
+} from "./http-impersonate.js";
+import {
   buildProxyAuthHeader,
   connectViaHttpProxyTunnel,
   connectViaSocks5,
@@ -439,15 +444,29 @@ function isRetryableStatus(status: number): boolean {
   return status === 429 || (status >= 500 && status <= 599);
 }
 
+const NON_RETRYABLE_ERROR_NAMES = new Set([
+  "AbortError",
+  "ProxyAuthRequired",
+  "InvalidURL",
+  "UnsupportedProtocol",
+]);
+
 function isRetryableError(err: unknown): boolean {
   if (
     err instanceof BlockedAddressError ||
     err instanceof ResponseTooLargeError ||
-    err instanceof ProxyConfigError
+    err instanceof ProxyConfigError ||
+    err instanceof InvalidImpersonateProfileError
   ) {
     return false;
   }
-  if (err && typeof err === "object" && "name" in err && err.name === "AbortError") {
+  if (
+    err &&
+    typeof err === "object" &&
+    "name" in err &&
+    typeof err.name === "string" &&
+    NON_RETRYABLE_ERROR_NAMES.has(err.name)
+  ) {
     return false;
   }
   return true;
@@ -483,6 +502,7 @@ async function performGuardedFetchOnce(
     throw new Error(`Invalid URL for ctx.http.fetch: ${rawUrl}`);
   }
 
+  const impersonate = parseImpersonateProfile(options.impersonate);
   const allowPrivateNetworks = policy.allowPrivateNetworks === true;
   const allowProxyFakeIp = policy.allowProxyFakeIp === true;
   const maxBytes = Math.max(1, Math.floor(policy.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES));
@@ -492,6 +512,7 @@ async function performGuardedFetchOnce(
     : 0;
 
   const { timeoutMs } = resolveHttpTimeoutMs(options.timeoutMs, policy);
+  const deadlineAt = Date.now() + timeoutMs;
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const signal = externalSignal ? AbortSignal.any([externalSignal, timeoutSignal]) : timeoutSignal;
 
@@ -517,16 +538,22 @@ async function performGuardedFetchOnce(
         allowProxyFakeIp,
       );
     }
-    const result = await requestOnce(
-      current,
-      method,
-      headers,
-      body,
-      signal,
-      resolved,
-      maxBytes,
-      proxyTarget,
-    );
+    // 开启 impersonate 时在此分流：每跳仍由前置 resolveAndAssertAllowedHost 拦截私网/回环并禁用自动重定向，
+    // 但 impit 走 Rust 内部解析器，不提供原生路径 createPinnedLookup 的严格 TCP 级 DNS Pinning。
+    const remainingTimeoutMs = Math.max(1, deadlineAt - Date.now());
+    const result = impersonate
+      ? await impitTransport.requestOnce({
+          url: current,
+          method,
+          headers,
+          body,
+          signal,
+          maxBytes,
+          browser: impersonate,
+          proxy: proxyTarget?.proxy,
+          timeoutMs: remainingTimeoutMs,
+        })
+      : await requestOnce(current, method, headers, body, signal, resolved, maxBytes, proxyTarget);
     if (result.setCookies.length > 0) {
       collectedCookies.push(...result.setCookies);
       setCookiesByHop.push({ url: current.href, cookies: result.setCookies });
@@ -744,4 +771,4 @@ export async function performGuardedBinaryFetch(
   throw new Error(`Too many redirects (${maxRedirects})`);
 }
 
-export { BlockedAddressError };
+export { BlockedAddressError, InvalidImpersonateProfileError };

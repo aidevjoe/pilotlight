@@ -423,6 +423,16 @@ export interface NotifyApi {
   send(message: string | NotifyMessage): Promise<void>;
 }
 
+/**
+ * 支持的浏览器 / 客户端 TLS 与 HTTP/2 指纹模拟配置。
+ *
+ * - `chrome`：桌面端 Chrome 指纹及配套浏览器默认头；
+ * - `firefox`：桌面端 Firefox 指纹及配套浏览器默认头；
+ * - `okhttp`：Android OkHttp 客户端指纹；
+ * - `ios18`：iOS 18 Safari 指纹。
+ */
+export type HttpImpersonateProfile = "chrome" | "firefox" | "okhttp" | "ios18";
+
 export interface HttpRequestOptions {
   method?: string;
   headers?: Record<string, string>;
@@ -438,6 +448,13 @@ export interface HttpRequestOptions {
   followRedirects?: boolean;
   /** 单次请求代理覆盖：传入 `http://`、`https://`、`socks5://`、`socks5h://` URL 使用指定代理；传 `false` 强制直连跳过全局代理；不传则继承会话或全局代理配置。 */
   proxy?: string | false;
+  /**
+   * 可选：启用浏览器 / 客户端 TLS 与 HTTP/2 指纹模拟（默认不开启，继续走 Node 原生网络栈）。
+   * - 传入 `"chrome"` / `"firefox"` / `"okhttp"` / `"ios18"` 开启对应指纹及配套默认头（开启后建议避免手写冲突的 `User-Agent` / `Sec-CH-UA`）；
+   * - 传入 `false` 可在单次请求中覆盖会话级 `impersonate` 并退回原生栈；
+   * - 安全说明：每跳重定向仍经宿主机前置 SSRF 校验，但底层由独立传输栈解析 DNS，不提供原生路径的严格 TCP 级 DNS Pinning。
+   */
+  impersonate?: HttpImpersonateProfile | false;
 }
 
 export interface HttpMultipartPart {
@@ -475,6 +492,8 @@ export interface HttpSessionOptions {
   retryDelayMs?: number;
   /** 会话级默认代理覆盖（`http://`、`https://`、`socks5://`、`socks5h://` 或 `false` 强制直连）。 */
   proxy?: string | false;
+  /** 会话级默认 TLS / HTTP2 指纹模拟配置（单次请求可传 `false` 退回原生栈或覆盖为其他 profile）。 */
+  impersonate?: HttpImpersonateProfile | false;
 }
 
 export interface HttpSessionApi {

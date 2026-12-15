@@ -320,6 +320,8 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
     send(message: string | NotifyMessage): Promise<void>;
   }
 
+  export type HttpImpersonateProfile = "chrome" | "firefox" | "okhttp" | "ios18";
+
   export interface HttpRequestOptions {
     method?: string;
     headers?: Record<string, string>;
@@ -330,6 +332,7 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
     retryDelayMs?: number;
     followRedirects?: boolean;
     proxy?: string | false;
+    impersonate?: HttpImpersonateProfile | false;
   }
 
   export interface HttpMultipartPart {
@@ -357,6 +360,7 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
     retries?: number;
     retryDelayMs?: number;
     proxy?: string | false;
+    impersonate?: HttpImpersonateProfile | false;
   }
 
   export interface HttpSessionApi {

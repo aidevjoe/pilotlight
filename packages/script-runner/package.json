@@ -14,7 +14,8 @@
   "dependencies": {
     "@pilot/contracts": "0.7.0",
     "@pilot/script-sdk": "0.7.0",
-    "esbuild": "^0.28.2"
+    "esbuild": "^0.28.2",
+    "impit": "^0.14.10"
   },
   "optionalDependencies": {
     "sharp": "^0.35.6"

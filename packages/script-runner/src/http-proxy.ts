@@ -27,8 +27,8 @@ export interface ParsedProxyUrl {
 
 const SUPPORTED_PROXY_PROTOCOLS = new Set<string>(["http:", "https:", "socks5:", "socks5h:"]);
 
-function redactProxyUrlForError(raw: string): string {
-  return raw.replace(/\/\/([^/@\s]+)@/, "//***@");
+export function redactProxyUrlForError(raw: string): string {
+  return raw.replace(/\/\/([^/@\s]+)@/g, "//***@");
 }
 
 export function parseProxyUrl(raw: string): ParsedProxyUrl {
