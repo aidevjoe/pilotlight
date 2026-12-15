@@ -708,7 +708,7 @@ describe("@pilot/core notification adapters image attachment delivery", () => {
     });
     expect(en.title).toBe("Pilotlight Daily Digest (2026-12-16)");
     expect(en.body).toContain("Tasks:");
-    expect(en.body).toContain("⏹️ Demo Suite · Monitor Task（stopped 1/1）");
+    expect(en.body).toContain("⏹️ Demo Suite · Monitor Task (stopped 1/1)");
     expect(en.body).toContain("   Summary: executed=10, failedCount=0");
     expect(en.body).toContain("Failures:");
   });

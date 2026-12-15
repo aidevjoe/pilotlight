@@ -8,6 +8,7 @@ export * from "./ai/prompts.js";
 export * from "./ai/service.js";
 export * from "./cron.js";
 export * from "./event-bus.js";
+export * from "./i18n.js";
 export * from "./notification/adapters.js";
 export * from "./notification/digest.js";
 export * from "./notification/service.js";

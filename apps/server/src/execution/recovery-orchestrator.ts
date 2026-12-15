@@ -1,4 +1,5 @@
 import type {
+  AppLocale,
   DeviceRecord,
   RunControl,
   ScheduleRecoveryConfig,
@@ -8,6 +9,7 @@ import type { TypedEventBus } from "@pilot/core";
 import type { ScriptPlatform, ScriptRunRecoveryHint } from "@pilot/script-sdk";
 import type { DeviceRepository, RunRepository } from "@pilot/storage";
 import { formatScriptTargetId, parseScriptTargetId } from "../scripts/script-entries.js";
+import { buildRecoverySkippedNotification } from "./run-notifications.js";
 import type {
   ActiveRunSummary,
   BusyPolicy,
@@ -27,6 +29,7 @@ export interface RecoveryOrchestratorDeps {
     scriptId: string,
     entryId?: string,
   ) => readonly ScriptPlatform[] | undefined;
+  getLocale?: () => AppLocale;
 }
 
 export interface RecoveryExecutionHooks {
@@ -215,20 +218,17 @@ export class RecoveryOrchestrator {
         input.trace.warn(
           `Headless script returned blocked (${blocked.message ?? "blocked"}), but no enabled physical device is available for recovery ${recoveryTarget}`,
         );
-        this.deps.eventBus.emit("notification:emit", {
-          title: `Recovery skipped: ${recoveryTarget}`,
-          body: `Headless script blocked (${blocked.message ?? "blocked"}), no enabled device available`,
-          severity: "warn",
-          targetKind: "headless",
-          targetId: input.targetId,
-          runId: input.runId,
-          ts: Date.now(),
-          metadata: {
-            eventType: "recovery.skipped",
+        this.deps.eventBus.emit(
+          "notification:emit",
+          buildRecoverySkippedNotification({
+            locale: this.deps.getLocale?.(),
+            targetId: input.targetId,
+            runId: input.runId,
             scriptId: input.scriptId,
             recoveryTarget,
-          },
-        });
+            reason: blocked.message,
+          }),
+        );
         break;
       }
 

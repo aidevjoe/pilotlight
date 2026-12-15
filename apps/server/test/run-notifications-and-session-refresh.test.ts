@@ -14,9 +14,15 @@ import { HumanInterventionManager } from "../src/execution/intervention-manager.
 import {
   buildQueueFinishedNotification,
   buildQueueStepFailedNotification,
+  buildRecoverySkippedNotification,
   buildScriptFailedNotification,
+  formatDefaultQueueLabel,
+  formatInterventionNotification,
   formatPatrolRunLabel,
+  formatRetryBatchLabel,
+  formatWatchdogAlertNotification,
   isConnectionErrorMessage,
+  stripRetryBatchSuffix,
 } from "../src/execution/run-notifications.js";
 import { DeviceTargetRuntime } from "../src/execution/runtime/device-runtime.js";
 
@@ -330,11 +336,93 @@ describe("Localized detailed run notifications", () => {
     expect(finished.body).toContain("Output: items: 100");
   });
 
-  it("formats patrol run labels from resolved script names according to console locale", () => {
+  it("formats patrol, queue, and retry batch labels according to console locale", () => {
     expect(formatPatrolRunLabel(["Task A"], "zh-CN")).toBe("Task A");
     expect(formatPatrolRunLabel(["Task A", "Task B"], "zh-CN")).toBe("Task A、Task B");
     expect(formatPatrolRunLabel(["Task A", "Task B", "Task C"], "zh-CN")).toBe("Task A 等 3 项");
     expect(formatPatrolRunLabel(["Task A", "Task B"], "en-US")).toBe("Task A, Task B");
     expect(formatPatrolRunLabel(["Task A", "Task B", "Task C"], "en-US")).toBe("Task A +2 more");
+
+    expect(formatDefaultQueueLabel("headless", 2, "zh-CN")).toBe("无设备队列（2 项）");
+    expect(formatDefaultQueueLabel("device", 3, "zh-CN")).toBe("任务队列（3 项）");
+    expect(formatDefaultQueueLabel("headless", 2, "en-US")).toBe("Headless queue (2 item(s))");
+    expect(formatDefaultQueueLabel("device", 3, "en-US")).toBe("Task queue (3 item(s))");
+
+    expect(formatRetryBatchLabel("Demo Job", "zh-CN")).toBe("Demo Job (重试)");
+    expect(formatRetryBatchLabel("Demo Job", "en-US")).toBe("Demo Job (Retry)");
+    expect(stripRetryBatchSuffix("Demo Job (重试)")).toBe("Demo Job");
+    expect(stripRetryBatchSuffix("Demo Job (Retry)")).toBe("Demo Job");
+  });
+
+  it("formats recovery-skipped, intervention, and watchdog notifications in zh-CN and en-US", () => {
+    const recZh = buildRecoverySkippedNotification({
+      locale: "zh-CN",
+      targetId: "headless:default",
+      runId: "run-r1",
+      scriptId: "demo.script",
+      recoveryTarget: "script:demo.recovery",
+      reason: "captcha",
+    });
+    expect(recZh.title).toBe("[无设备池] 恢复脚本已跳过：script:demo.recovery");
+    expect(recZh.body).toContain("captcha");
+    expect(recZh.metadata?.target).toEqual({
+      id: "headless:default",
+      kind: "headless",
+      name: "无设备池",
+    });
+
+    const recEn = buildRecoverySkippedNotification({
+      locale: "en-US",
+      targetId: "headless:default",
+      runId: "run-r2",
+      scriptId: "demo.script",
+      recoveryTarget: "script:demo.recovery",
+    });
+    expect(recEn.title).toBe("[Headless Pool] Recovery skipped: script:demo.recovery");
+    expect(recEn.body).toContain("blocked");
+    expect(recEn.metadata?.target).toEqual({
+      id: "headless:default",
+      kind: "headless",
+      name: "Headless Pool",
+    });
+
+    const intZh = formatInterventionNotification({
+      locale: "zh-CN",
+      deviceName: "Test-Tablet",
+      message: "Verify slider",
+      deepLink: "#/devices/dev-1",
+    });
+    expect(intZh.eventTitle).toBe("需要人工介入");
+    expect(intZh.title).toBe("[Test-Tablet] 需要人工介入");
+    expect(intZh.body).toBe("Verify slider\n打开实时投屏：#/devices/dev-1");
+
+    const intEn = formatInterventionNotification({
+      locale: "en-US",
+      customTitle: "2FA Code",
+      deviceName: "Test-Tablet",
+      message: "Enter code",
+      deepLink: "#/devices/dev-1",
+    });
+    expect(intEn.eventTitle).toBe("2FA Code");
+    expect(intEn.title).toBe("[Test-Tablet] 2FA Code");
+    expect(intEn.body).toBe("Enter code\nOpen live cast: #/devices/dev-1");
+
+    const wdZh = formatWatchdogAlertNotification({
+      locale: "zh-CN",
+      deviceName: "Test-Tablet",
+      elapsedSec: 90,
+      aborted: true,
+    });
+    expect(wdZh.title).toBe("[Test-Tablet] 画面停滞告警");
+    expect(wdZh.body).toBe("设备 Test-Tablet 画面已连续 90 秒无变化，已自动中止当前任务");
+
+    const wdEn = formatWatchdogAlertNotification({
+      locale: "en-US",
+      deviceName: "Test-Tablet",
+      elapsedSec: 45,
+      aborted: false,
+    });
+    expect(wdEn.title).toBe("[Test-Tablet] Stagnant Screen Watchdog Alert");
+    expect(wdEn.body).toBe("Device Test-Tablet screen unchanged for 45s");
   });
 });

@@ -8,6 +8,7 @@ import {
   type AppConfig,
   type DeviceRecord,
   extractDeviceScrcpyOverride,
+  normalizeAppLocale,
   type PlatformAdapter,
   resolveDeviceScrcpyParams,
 } from "@pilot/contracts";
@@ -303,7 +304,9 @@ export class DeviceModule {
         this.buildAgentReportConfig(deviceId, transportAddr),
     });
 
-    this.interventions = new HumanInterventionManager(opts.deviceRepo, opts.eventBus);
+    this.interventions = new HumanInterventionManager(opts.deviceRepo, opts.eventBus, () =>
+      normalizeAppLocale(opts.configRepo.getConfig().console?.locale),
+    );
 
     this.runtime = new DeviceTargetRuntime({
       deviceRepo: opts.deviceRepo,

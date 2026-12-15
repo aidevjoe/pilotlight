@@ -1,4 +1,5 @@
 import type {
+  AppLocale,
   DeviceActionEvent,
   DeviceAdapter,
   NotificationEvent,
@@ -39,6 +40,7 @@ import type {
   ShellResult,
 } from "@pilot/script-sdk";
 import type { EnvRepository, KvRepository } from "@pilot/storage";
+import { formatWatchdogAlertNotification } from "../execution/run-notifications.js";
 
 export function toScreenNode(node: TextNode): ScreenNode {
   const [left, top, right, bottom] = node.bounds;
@@ -111,6 +113,7 @@ export interface ScreenWatchdogOptions {
   enabled: boolean;
   maxStaleScreenSeconds: number;
   action: "warn" | "stop";
+  locale?: AppLocale;
   onStop?: (reason: string) => void;
 }
 
@@ -196,16 +199,23 @@ export class SessionDeviceHandle implements DeviceHandle {
     ) {
       this.watchdogTriggered = true;
       const elapsedSec = Math.round((now - this.staleSinceAt) / 1000);
-      const msg = `Stagnant screen watchdog: device ${this.deviceName ?? this.device.deviceId} screen unchanged for ${elapsedSec}s`;
+      const deviceDisplay = this.deviceName ?? this.device.deviceId;
+      const msg = `Stagnant screen watchdog: device ${deviceDisplay} screen unchanged for ${elapsedSec}s`;
       this.session.trace.warn(msg, {
         action: wd.action,
         elapsedSec,
         sample: fp.slice(0, 120),
       });
+      const alert = formatWatchdogAlertNotification({
+        locale: wd.locale,
+        deviceName: deviceDisplay,
+        elapsedSec,
+        aborted: wd.action === "stop",
+      });
       void this.session
         .notify({
-          title: "Stagnant Screen Watchdog Alert",
-          body: `${msg}${wd.action === "stop" ? "; current run aborted automatically" : ""}`,
+          title: alert.title,
+          body: alert.body,
           severity: "warn",
           dedupKey: `watchdog.stale:${this.session.runId}`,
           metadata: { eventType: "watchdog.stale", elapsedSec },

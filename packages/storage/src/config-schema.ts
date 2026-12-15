@@ -1,4 +1,4 @@
-import { type AppConfig, LOG_LEVELS, ValidationError } from "@pilot/contracts";
+import { type AppConfig, LOG_LEVELS, SUPPORTED_LOCALES, ValidationError } from "@pilot/contracts";
 import type { DeepPartialAppConfig } from "./repositories/config-repo.js";
 
 /**
@@ -194,7 +194,7 @@ const CONSOLE_RULES = {
   statusPushIntervalMs: (v: unknown, p: string) => assertInt(v, p, 50, 60_000),
   autoCheckUpdates: (v: unknown, p: string) => assertBoolean(v, p),
   ignoredUpdateVersion: (v: unknown, p: string) => assertString(v, p, 64),
-  locale: (v: unknown, p: string) => assertEnum(v, p, ["zh-CN", "en-US"]),
+  locale: (v: unknown, p: string) => assertEnum(v, p, SUPPORTED_LOCALES),
 } as const;
 
 function assertOptionalProxyUrl(value: unknown, path: string): void {

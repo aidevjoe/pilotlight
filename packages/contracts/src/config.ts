@@ -58,7 +58,25 @@ export interface PatrolConfig {
   enabled: boolean;
 }
 
-export type AppLocale = "zh-CN" | "en-US";
+export const SUPPORTED_LOCALES = ["zh-CN", "en-US"] as const;
+export type AppLocale = (typeof SUPPORTED_LOCALES)[number];
+export const DEFAULT_LOCALE: AppLocale = "zh-CN";
+
+/**
+ * 将外部或配置中的语言标识归一化为受支持的 AppLocale（唯一真源）。
+ * 支持精确匹配及语言前缀（如 "en" / "en-GB" -> "en-US"，"zh" / "zh-TW" -> "zh-CN"）。
+ */
+export function normalizeAppLocale(locale?: string | null): AppLocale {
+  if (!locale) return DEFAULT_LOCALE;
+  const trimmed = locale.trim();
+  if ((SUPPORTED_LOCALES as readonly string[]).includes(trimmed)) {
+    return trimmed as AppLocale;
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith("en")) return "en-US";
+  if (lower.startsWith("zh")) return "zh-CN";
+  return DEFAULT_LOCALE;
+}
 
 export interface ConsoleConfig {
   host: string;

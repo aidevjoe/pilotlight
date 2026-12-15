@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { HumanInterventionEvent, TraceLoggerContract } from "@pilot/contracts";
+import type { AppLocale, HumanInterventionEvent, TraceLoggerContract } from "@pilot/contracts";
 import type { TypedEventBus } from "@pilot/core";
 import type { HumanInterventionOptions, HumanInterventionResult } from "@pilot/script-sdk";
 import type { DeviceRepository } from "@pilot/storage";
+import { formatInterventionNotification } from "./run-notifications.js";
 
 interface PendingHumanIntervention {
   event: HumanInterventionEvent;
@@ -17,6 +18,7 @@ export class HumanInterventionManager {
   constructor(
     private readonly deviceRepo: DeviceRepository,
     private readonly eventBus: TypedEventBus,
+    private readonly getLocale?: () => AppLocale,
   ) {}
 
   listActive(): HumanInterventionEvent[] {
@@ -97,7 +99,18 @@ export class HumanInterventionManager {
       5_000,
       Math.min(60 * 60 * 1000, Number.isFinite(rawTimeout) ? Math.floor(rawTimeout) : 300_000),
     );
-    const title = input.options?.title?.trim() || "Manual intervention required";
+    const devName = this.deviceRepo.getById(input.deviceId)?.name ?? input.deviceId;
+    const publicBase = (process.env.PILOT_PUBLIC_URL?.trim() || "").replace(/\/+$/, "");
+    const hashPath = `#/devices/${encodeURIComponent(input.deviceId)}`;
+    const deepLink = publicBase ? `${publicBase}/${hashPath}` : hashPath;
+    const formatted = formatInterventionNotification({
+      locale: this.getLocale?.(),
+      customTitle: input.options?.title,
+      deviceName: devName,
+      message: input.message,
+      deepLink,
+    });
+    const title = formatted.eventTitle;
     const event: HumanInterventionEvent = {
       id: `human-${now}-${randomUUID().slice(0, 6)}`,
       runId: input.runId,
@@ -116,13 +129,9 @@ export class HumanInterventionManager {
     this.eventBus.emit("human:intervention", event);
 
     if (input.options?.notify !== false) {
-      const devName = this.deviceRepo.getById(input.deviceId)?.name ?? input.deviceId;
-      const publicBase = (process.env.PILOT_PUBLIC_URL?.trim() || "").replace(/\/+$/, "");
-      const hashPath = `#/devices/${encodeURIComponent(input.deviceId)}`;
-      const deepLink = publicBase ? `${publicBase}/${hashPath}` : hashPath;
       this.eventBus.emit("notification:emit", {
-        title: `${title} · ${devName}`,
-        body: `${input.message}\nOpen live cast: ${deepLink}`,
+        title: formatted.title,
+        body: formatted.body,
         severity: "warn",
         targetKind: "device",
         targetId: input.deviceId,

@@ -32,11 +32,14 @@ import {
   buildQueueStepFailedNotification,
   buildScriptFailedNotification,
   buildScriptFinishedNotification,
+  formatDefaultQueueLabel,
   formatOutputBrief,
   formatPatrolRunLabel,
+  formatRetryBatchLabel,
   isConnectionErrorMessage,
   type NotificationTargetInfo,
   normalizeAppLocale,
+  stripRetryBatchSuffix,
 } from "./run-notifications.js";
 import { DeviceTargetRuntime } from "./runtime/device-runtime.js";
 import { HeadlessTargetRuntime } from "./runtime/headless-runtime.js";
@@ -154,7 +157,10 @@ export class RunManager {
             leaseHeartbeatIntervalMs: opts.leaseHeartbeatIntervalMs,
           });
         this.interventions =
-          opts.interventions ?? new HumanInterventionManager(opts.deviceRepo, opts.eventBus);
+          opts.interventions ??
+          new HumanInterventionManager(opts.deviceRepo, opts.eventBus, () =>
+            this.getNotificationLocale(),
+          );
         registry.register(
           new DeviceTargetRuntime({
             deviceRepo: opts.deviceRepo,
@@ -209,6 +215,7 @@ export class RunManager {
           : undefined,
         resolveScriptPlatforms: (scriptId, entryId) =>
           this.scripts.resolveAndValidateScriptTarget(scriptId, entryId).manifest?.platforms,
+        getLocale: () => this.getNotificationLocale(),
       });
     }
   }
@@ -721,9 +728,7 @@ export class RunManager {
         ? (stepLabels.get(plannedSteps[0]?.activityId ?? "") ??
           plannedSteps[0]?.activityId ??
           "Single step")
-        : target.kind === "headless"
-          ? `Headless queue (${plannedSteps.length} item(s))`
-          : `Task queue (${plannedSteps.length} item(s))`);
+        : formatDefaultQueueLabel(target.kind, plannedSteps.length, this.getNotificationLocale()));
     const runId = `run-${Date.now()}-${randomUUID().slice(0, 6)}`;
     const initialLiveSteps: LiveStepProgress[] = plannedSteps.map((s, idx) => ({
       index: idx + 1,
@@ -1407,10 +1412,7 @@ export class RunManager {
       throw new ValidationError(`Cannot determine runnable steps for batch ${batchId}`);
     }
     const baseLabel =
-      sample.label
-        .replace(/\s*·\s*[^·]+$/, "")
-        .replace(/\s*\(重试\)$/, "")
-        .trim() || sample.label;
+      stripRetryBatchSuffix(sample.label.replace(/\s*·\s*[^·]+$/, "")) || sample.label;
     const envIds = Array.from(
       new Set(retryRuns.map((r) => r.account?.envId).filter((id): id is string => Boolean(id))),
     );
@@ -1418,7 +1420,7 @@ export class RunManager {
       targetKind: sample.targetKind,
       targetId: sample.targetId,
       steps,
-      label: `${baseLabel} (重试)`,
+      label: formatRetryBatchLabel(baseLabel, this.getNotificationLocale()),
       envName: sample.account.envName,
       accountRun: {
         skipAbnormal: false,

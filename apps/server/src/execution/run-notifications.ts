@@ -1,5 +1,133 @@
-import type { AppLocale, NotificationEvent, TargetKind } from "@pilot/contracts";
+import {
+  type AppLocale,
+  type NotificationEvent,
+  normalizeAppLocale,
+  type TargetKind,
+} from "@pilot/contracts";
+import { createMessageCatalog } from "@pilot/core";
 import type { RunAccountMeta } from "@pilot/storage";
+
+export { normalizeAppLocale };
+
+const t = createMessageCatalog({
+  "zh-CN": {
+    patrolFallback: "冷却巡检",
+    patrolTwoItems: "{first}、{second}",
+    patrolManyItems: "{first} 等 {count} 项",
+    headlessQueueLabel: "无设备队列（{count} 项）",
+    deviceQueueLabel: "任务队列（{count} 项）",
+    retryBatchLabel: "{label} (重试)",
+    durationHours: "{hours}小时{minutes}分{seconds}秒",
+    durationMinutesSeconds: "{minutes}分{seconds}秒",
+    durationMinutes: "{minutes}分",
+    headlessName: "无设备池",
+    targetHeadlessLine: "运行目标：{name}",
+    targetDeviceLine: "设备：{name}{addrSuffix}",
+    accountLine: "账号：{label}",
+    connHintWithAddr:
+      "提示：设备连接异常（当前登记地址 {addr}），可能因设备关机、断网或无线调试端口变更导致",
+    connHintNoAddr: "提示：设备连接异常，请检查设备电源、网络或无线调试连接状态",
+    snapshotCaptured: "现场快照：已自动保存",
+    runIdLine: "运行 ID：{runId}",
+    batchIdLine: "批次 ID：{batchId}",
+    durationLine: "耗时：{duration}{retryPart}",
+    outputLine: "输出：{output}",
+    resultLine: "结果：{result}",
+    summaryLine: "说明：{summary}",
+    errorLine: "错误：{error}",
+    retryPart: " · 重试：{used}/{max}",
+    queueStepFailedTitle: "[{target}] 步骤失败：{stepLabel}",
+    queueStepProgress: " · 步骤 {index}/{total}（成功 {ok} / 失败 {failed}）",
+    queueTaskLine: "任务：{label}{progressPart}",
+    queueFinishedTitle: "[{target}] 任务完成：{label}",
+    queueFinishedProgress: "进度：已完成 {ok}/{total} 步 · 耗时：{duration}",
+    batchFailedTitle: "[{target}] 多账号批次异常：{label}",
+    batchFailedSummary:
+      "汇总：共 {total} 个账号（成功 {ok}，过期 {expired}，受阻 {blocked}，失败 {failed}）",
+    batchExpiredLine: "已过期：{names}",
+    batchBlockedLine: "受阻：{names}",
+    batchFailedLine: "失败：{names}",
+    listJoiner: "、",
+    batchFinishedTitle: "[{target}] 多账号批次完成：{label}",
+    batchFinishedSummary: "汇总：共 {total} 个账号全部成功",
+    patrolStepFailedTitle: "[{target}] 巡检失败：{stepLabel}",
+    patrolStepLine: "巡检：{label} · 项 {index}/{total}",
+    patrolFinishedTitle: "[{target}] 巡检完成：{label}",
+    patrolFinishedResult: "结果：检查 {checked} 项，触发 {claimed} 项 · 耗时：{duration}",
+    scriptFailedTitle: "[{target}] 脚本失败：{displayName}",
+    scriptLine: "脚本：{displayName}",
+    scriptFinishedTitle: "[{target}] 脚本完成：{displayName}",
+    scriptFinishedLine: "脚本：{displayName} · 耗时：{duration}",
+    recoverySkippedTitle: "[无设备池] 恢复脚本已跳过：{recoveryTarget}",
+    recoverySkippedBody:
+      "无设备脚本触发受阻（{reason}），当前无可用的已启用物理设备执行恢复脚本 {recoveryTarget}",
+    interventionDefaultTitle: "需要人工介入",
+    interventionTitle: "[{target}] {title}",
+    interventionBody: "{message}\n打开实时投屏：{deepLink}",
+    watchdogTitle: "[{target}] 画面停滞告警",
+    watchdogBody: "设备 {target} 画面已连续 {elapsedSec} 秒无变化{abortedPart}",
+    watchdogAbortedPart: "，已自动中止当前任务",
+  },
+  "en-US": {
+    patrolFallback: "Patrol",
+    patrolTwoItems: "{first}, {second}",
+    patrolManyItems: "{first} +{rest} more",
+    headlessQueueLabel: "Headless queue ({count} item(s))",
+    deviceQueueLabel: "Task queue ({count} item(s))",
+    retryBatchLabel: "{label} (Retry)",
+    durationHours: "{hours}h {minutes}m {seconds}s",
+    durationMinutesSeconds: "{minutes}m {seconds}s",
+    durationMinutes: "{minutes}m",
+    headlessName: "Headless Pool",
+    targetHeadlessLine: "Target: {name}",
+    targetDeviceLine: "Device: {name}{addrSuffix}",
+    accountLine: "Account: {label}",
+    connHintWithAddr:
+      "Hint: Device connection error (current address {addr}); device may be powered off, offline, or wireless ADB port changed",
+    connHintNoAddr:
+      "Hint: Device connection error; check device power, network, or wireless ADB status",
+    snapshotCaptured: "Failure snapshot: captured",
+    runIdLine: "Run ID: {runId}",
+    batchIdLine: "Batch ID: {batchId}",
+    durationLine: "Duration: {duration}{retryPart}",
+    outputLine: "Output: {output}",
+    resultLine: "Result: {result}",
+    summaryLine: "Summary: {summary}",
+    errorLine: "Error: {error}",
+    retryPart: " · Retries: {used}/{max}",
+    queueStepFailedTitle: "[{target}] Step failed: {stepLabel}",
+    queueStepProgress: " · Step {index}/{total} (ok {ok} / failed {failed})",
+    queueTaskLine: "Task: {label}{progressPart}",
+    queueFinishedTitle: "[{target}] Run finished: {label}",
+    queueFinishedProgress: "Progress: {ok}/{total} steps completed · Duration: {duration}",
+    batchFailedTitle: "[{target}] Multi-account batch issues: {label}",
+    batchFailedSummary:
+      "Summary: {total} accounts (ok {ok}, expired {expired}, blocked {blocked}, failed {failed})",
+    batchExpiredLine: "Expired: {names}",
+    batchBlockedLine: "Blocked: {names}",
+    batchFailedLine: "Failed: {names}",
+    listJoiner: ", ",
+    batchFinishedTitle: "[{target}] Multi-account batch finished: {label}",
+    batchFinishedSummary: "Summary: all {total} accounts succeeded",
+    patrolStepFailedTitle: "[{target}] Patrol failed: {stepLabel}",
+    patrolStepLine: "Patrol: {label} · Item {index}/{total}",
+    patrolFinishedTitle: "[{target}] Patrol finished: {label}",
+    patrolFinishedResult: "Result: checked {checked}, claimed {claimed} · Duration: {duration}",
+    scriptFailedTitle: "[{target}] Script failed: {displayName}",
+    scriptLine: "Script: {displayName}",
+    scriptFinishedTitle: "[{target}] Script finished: {displayName}",
+    scriptFinishedLine: "Script: {displayName} · Duration: {duration}",
+    recoverySkippedTitle: "[Headless Pool] Recovery skipped: {recoveryTarget}",
+    recoverySkippedBody:
+      "Headless script blocked ({reason}); no enabled physical device available for recovery {recoveryTarget}",
+    interventionDefaultTitle: "Manual intervention required",
+    interventionTitle: "[{target}] {title}",
+    interventionBody: "{message}\nOpen live cast: {deepLink}",
+    watchdogTitle: "[{target}] Stagnant Screen Watchdog Alert",
+    watchdogBody: "Device {target} screen unchanged for {elapsedSec}s{abortedPart}",
+    watchdogAbortedPart: "; current run aborted automatically",
+  },
+});
 
 const MAX_ERROR_BODY_CHARS = 500;
 
@@ -13,8 +141,8 @@ function truncateErrorText(text: string): string {
 
 function formatScalarPreview(value: unknown): string | undefined {
   if (typeof value === "string") {
-    const t = value.trim();
-    return t.length > 48 ? `${t.slice(0, 48)}…` : t;
+    const trimmed = value.trim();
+    return trimmed.length > 48 ? `${trimmed.slice(0, 48)}…` : trimmed;
   }
   if (typeof value === "number" || typeof value === "boolean") {
     return String(value);
@@ -57,30 +185,49 @@ export function isConnectionErrorMessage(message?: string): boolean {
   return CONNECTION_ERROR_PATTERNS.some((re) => re.test(message));
 }
 
-export function normalizeAppLocale(locale?: string): AppLocale {
-  return locale === "en-US" ? "en-US" : "zh-CN";
-}
-
 /**
  * 生成巡检任务的展示名称：优先使用已解析的脚本/入口名，避免重复显示 "Headless patrol (N item(s))"。
  */
-export function formatPatrolRunLabel(names: readonly string[], locale: AppLocale): string {
+export function formatPatrolRunLabel(names: readonly string[], locale?: AppLocale): string {
+  const loc = normalizeAppLocale(locale);
   const cleaned = names.map((n) => n.trim()).filter(Boolean);
   if (cleaned.length === 0) {
-    return locale === "zh-CN" ? "冷却巡检" : "Patrol";
+    return t(loc, "patrolFallback");
   }
   if (cleaned.length === 1) {
     return cleaned[0] ?? "";
   }
   if (cleaned.length === 2) {
-    return locale === "zh-CN" ? `${cleaned[0]}、${cleaned[1]}` : `${cleaned[0]}, ${cleaned[1]}`;
+    return t(loc, "patrolTwoItems", { first: cleaned[0] ?? "", second: cleaned[1] ?? "" });
   }
-  return locale === "zh-CN"
-    ? `${cleaned[0]} 等 ${cleaned.length} 项`
-    : `${cleaned[0]} +${cleaned.length - 1} more`;
+  return t(loc, "patrolManyItems", {
+    first: cleaned[0] ?? "",
+    count: cleaned.length,
+    rest: cleaned.length - 1,
+  });
 }
 
-export function formatNotificationDuration(durationMs: number, locale: AppLocale): string {
+export function formatDefaultQueueLabel(
+  targetKind: TargetKind,
+  count: number,
+  locale?: AppLocale,
+): string {
+  const loc = normalizeAppLocale(locale);
+  return targetKind === "headless"
+    ? t(loc, "headlessQueueLabel", { count })
+    : t(loc, "deviceQueueLabel", { count });
+}
+
+export function stripRetryBatchSuffix(label: string): string {
+  return label.replace(/\s*\((?:重试|Retry)\)$/i, "").trim();
+}
+
+export function formatRetryBatchLabel(baseLabel: string, locale?: AppLocale): string {
+  return t(normalizeAppLocale(locale), "retryBatchLabel", { label: baseLabel });
+}
+
+export function formatNotificationDuration(durationMs: number, locale?: AppLocale): string {
+  const loc = normalizeAppLocale(locale);
   const safeMs = Math.max(0, Math.round(durationMs));
   if (safeMs < 1000) {
     return `${safeMs}ms`;
@@ -93,12 +240,12 @@ export function formatNotificationDuration(durationMs: number, locale: AppLocale
   const hours = Math.floor(totalSecInt / 3600);
   const minutes = Math.floor((totalSecInt % 3600) / 60);
   const seconds = totalSecInt % 60;
-  if (locale === "zh-CN") {
-    if (hours > 0) return `${hours}小时${minutes}分${seconds}秒`;
-    return seconds > 0 ? `${minutes}分${seconds}秒` : `${minutes}分`;
+  if (hours > 0) {
+    return t(loc, "durationHours", { hours, minutes, seconds });
   }
-  if (hours > 0) return `${hours}h ${minutes}m ${seconds}s`;
-  return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
+  return seconds > 0
+    ? t(loc, "durationMinutesSeconds", { minutes, seconds })
+    : t(loc, "durationMinutes", { minutes });
 }
 
 export interface NotificationTargetInfo {
@@ -110,7 +257,7 @@ export interface NotificationTargetInfo {
 
 function resolveTargetDisplayName(target: NotificationTargetInfo, locale: AppLocale): string {
   if (target.kind === "headless") {
-    return locale === "zh-CN" ? "无设备池" : "Headless Pool";
+    return t(locale, "headlessName");
   }
   return target.name || target.id;
 }
@@ -118,12 +265,10 @@ function resolveTargetDisplayName(target: NotificationTargetInfo, locale: AppLoc
 function formatTargetLine(target: NotificationTargetInfo, locale: AppLocale): string {
   const displayName = resolveTargetDisplayName(target, locale);
   if (target.kind === "headless") {
-    return locale === "zh-CN" ? `运行目标：${displayName}` : `Target: ${displayName}`;
+    return t(locale, "targetHeadlessLine", { name: displayName });
   }
   const addrSuffix = target.transportAddr ? ` (${target.transportAddr})` : "";
-  return locale === "zh-CN"
-    ? `设备：${displayName}${addrSuffix}`
-    : `Device: ${displayName}${addrSuffix}`;
+  return t(locale, "targetDeviceLine", { name: displayName, addrSuffix });
 }
 
 function formatAccountLine(
@@ -132,7 +277,7 @@ function formatAccountLine(
 ): string | undefined {
   if (!account) return undefined;
   const label = account.remark ? `${account.remark} (${account.envName})` : account.envName;
-  return locale === "zh-CN" ? `账号：${label}` : `Account: ${label}`;
+  return t(locale, "accountLine", { label });
 }
 
 function formatConnectionHint(
@@ -143,14 +288,9 @@ function formatConnectionHint(
   if (target.kind !== "device" || !isConnectionErrorMessage(errorText)) {
     return undefined;
   }
-  if (locale === "zh-CN") {
-    return target.transportAddr
-      ? `提示：设备连接异常（当前登记地址 ${target.transportAddr}），可能因设备关机、断网或无线调试端口变更导致`
-      : "提示：设备连接异常，请检查设备电源、网络或无线调试连接状态";
-  }
   return target.transportAddr
-    ? `Hint: Device connection error (current address ${target.transportAddr}); device may be powered off, offline, or wireless ADB port changed`
-    : "Hint: Device connection error; check device power, network, or wireless ADB status";
+    ? t(locale, "connHintWithAddr", { addr: target.transportAddr })
+    : t(locale, "connHintNoAddr");
 }
 
 function buildTargetMetadata(target: NotificationTargetInfo, locale: AppLocale) {
@@ -184,53 +324,45 @@ export function buildQueueStepFailedNotification(input: {
   account?: RunAccountMeta;
   ts?: number;
 }): NotificationEvent {
-  const { locale, target } = input;
-  const targetName = resolveTargetDisplayName(target, locale);
-  const title =
-    locale === "zh-CN"
-      ? `[${targetName}] 步骤失败：${input.stepLabel}`
-      : `[${targetName}] Step failed: ${input.stepLabel}`;
-
-  const duration = formatNotificationDuration(input.durationMs, locale);
+  const loc = normalizeAppLocale(input.locale);
+  const { target } = input;
+  const targetName = resolveTargetDisplayName(target, loc);
+  const duration = formatNotificationDuration(input.durationMs, loc);
   const retryPart =
     input.maxRetries > 0
-      ? locale === "zh-CN"
-        ? ` · 重试：${Math.max(0, input.attempts - 1)}/${input.maxRetries}`
-        : ` · Retries: ${Math.max(0, input.attempts - 1)}/${input.maxRetries}`
+      ? t(loc, "retryPart", { used: Math.max(0, input.attempts - 1), max: input.maxRetries })
       : "";
   const progressPart =
     input.totalSteps > 1
-      ? locale === "zh-CN"
-        ? ` · 步骤 ${input.stepIndex}/${input.totalSteps}（成功 ${input.completedCount} / 失败 ${input.failedCount}）`
-        : ` · Step ${input.stepIndex}/${input.totalSteps} (ok ${input.completedCount} / failed ${input.failedCount})`
+      ? t(loc, "queueStepProgress", {
+          index: input.stepIndex,
+          total: input.totalSteps,
+          ok: input.completedCount,
+          failed: input.failedCount,
+        })
       : "";
 
   const lines: string[] = [
-    formatTargetLine(target, locale),
-    locale === "zh-CN"
-      ? `任务：${input.runLabel}${progressPart}`
-      : `Task: ${input.runLabel}${progressPart}`,
+    formatTargetLine(target, loc),
+    t(loc, "queueTaskLine", { label: input.runLabel, progressPart }),
   ];
-  const accountLine = formatAccountLine(input.account, locale);
+  const accountLine = formatAccountLine(input.account, loc);
   if (accountLine) lines.push(accountLine);
-  lines.push(
-    locale === "zh-CN" ? `耗时：${duration}${retryPart}` : `Duration: ${duration}${retryPart}`,
-  );
+  lines.push(t(loc, "durationLine", { duration, retryPart }));
   const outputBrief = formatOutputBrief(input.output);
   if (outputBrief) {
-    lines.push(locale === "zh-CN" ? `输出：${outputBrief}` : `Output: ${outputBrief}`);
+    lines.push(t(loc, "outputLine", { output: outputBrief }));
   }
-  const errorPreview = truncateErrorText(input.errorText);
-  lines.push(locale === "zh-CN" ? `错误：${errorPreview}` : `Error: ${errorPreview}`);
-  const hint = formatConnectionHint(input.errorText, target, locale);
+  lines.push(t(loc, "errorLine", { error: truncateErrorText(input.errorText) }));
+  const hint = formatConnectionHint(input.errorText, target, loc);
   if (hint) lines.push(hint);
   if (input.hasFailureSnapshot) {
-    lines.push(locale === "zh-CN" ? "现场快照：已自动保存" : "Failure snapshot: captured");
+    lines.push(t(loc, "snapshotCaptured"));
   }
-  lines.push(locale === "zh-CN" ? `运行 ID：${input.runId}` : `Run ID: ${input.runId}`);
+  lines.push(t(loc, "runIdLine", { runId: input.runId }));
 
   return {
-    title,
+    title: t(loc, "queueStepFailedTitle", { target: targetName, stepLabel: input.stepLabel }),
     body: lines.join("\n"),
     severity: "error",
     targetKind: target.kind,
@@ -241,7 +373,7 @@ export function buildQueueStepFailedNotification(input: {
       eventType: "run.failed",
       scriptId: input.scriptId,
       entryId: input.entryId,
-      target: buildTargetMetadata(target, locale),
+      target: buildTargetMetadata(target, loc),
       step: {
         index: input.stepIndex,
         total: input.totalSteps,
@@ -289,32 +421,30 @@ export function buildQueueFinishedNotification(input: {
   account?: RunAccountMeta;
   ts?: number;
 }): NotificationEvent {
-  const { locale, target } = input;
-  const targetName = resolveTargetDisplayName(target, locale);
-  const title =
-    locale === "zh-CN"
-      ? `[${targetName}] 任务完成：${input.runLabel}`
-      : `[${targetName}] Run finished: ${input.runLabel}`;
-
-  const duration = formatNotificationDuration(input.durationMs, locale);
+  const loc = normalizeAppLocale(input.locale);
+  const { target } = input;
+  const targetName = resolveTargetDisplayName(target, loc);
+  const duration = formatNotificationDuration(input.durationMs, loc);
   const lines: string[] = [
-    formatTargetLine(target, locale),
-    locale === "zh-CN"
-      ? `进度：已完成 ${input.completedCount}/${input.totalSteps} 步 · 耗时：${duration}`
-      : `Progress: ${input.completedCount}/${input.totalSteps} steps completed · Duration: ${duration}`,
+    formatTargetLine(target, loc),
+    t(loc, "queueFinishedProgress", {
+      ok: input.completedCount,
+      total: input.totalSteps,
+      duration,
+    }),
   ];
-  const accountLine = formatAccountLine(input.account, locale);
+  const accountLine = formatAccountLine(input.account, loc);
   if (accountLine) lines.push(accountLine);
   const outputBrief = formatOutputBrief(input.output);
   if (outputBrief) {
-    lines.push(locale === "zh-CN" ? `结果：${outputBrief}` : `Output: ${outputBrief}`);
+    lines.push(t(loc, "outputLine", { output: outputBrief }));
   } else if (input.reason && input.reason !== "Queue completed") {
-    lines.push(locale === "zh-CN" ? `说明：${input.reason}` : `Summary: ${input.reason}`);
+    lines.push(t(loc, "summaryLine", { summary: input.reason }));
   }
-  lines.push(locale === "zh-CN" ? `运行 ID：${input.runId}` : `Run ID: ${input.runId}`);
+  lines.push(t(loc, "runIdLine", { runId: input.runId }));
 
   return {
-    title,
+    title: t(loc, "queueFinishedTitle", { target: targetName, label: input.runLabel }),
     body: lines.join("\n"),
     severity: "info",
     targetKind: target.kind,
@@ -323,7 +453,7 @@ export function buildQueueFinishedNotification(input: {
     dedupKey: `run.finished:${input.runId}`,
     metadata: {
       eventType: "run.finished",
-      target: buildTargetMetadata(target, locale),
+      target: buildTargetMetadata(target, loc),
       ...(input.scriptId ? { scriptId: input.scriptId } : {}),
       ...(input.entryId ? { entryId: input.entryId } : {}),
       ...(input.output ? { output: input.output } : {}),
@@ -365,43 +495,33 @@ export function buildBatchFailedNotification(input: {
   batchOutput: Record<string, unknown>;
   ts?: number;
 }): NotificationEvent {
-  const { locale, target } = input;
-  const targetName = resolveTargetDisplayName(target, locale);
-  const title =
-    locale === "zh-CN"
-      ? `[${targetName}] 多账号批次异常：${input.label}`
-      : `[${targetName}] Multi-account batch issues: ${input.label}`;
+  const loc = normalizeAppLocale(input.locale);
+  const { target } = input;
+  const targetName = resolveTargetDisplayName(target, loc);
+  const joiner = t(loc, "listJoiner");
   const lines: string[] = [
-    formatTargetLine(target, locale),
-    locale === "zh-CN"
-      ? `汇总：共 ${input.totalAccounts} 个账号（成功 ${input.successCount}，过期 ${input.expiredRemarks.length}，受阻 ${input.blockedRemarks.length}，失败 ${input.failedRemarks.length}）`
-      : `Summary: ${input.totalAccounts} accounts (ok ${input.successCount}, expired ${input.expiredRemarks.length}, blocked ${input.blockedRemarks.length}, failed ${input.failedRemarks.length})`,
+    formatTargetLine(target, loc),
+    t(loc, "batchFailedSummary", {
+      total: input.totalAccounts,
+      ok: input.successCount,
+      expired: input.expiredRemarks.length,
+      blocked: input.blockedRemarks.length,
+      failed: input.failedRemarks.length,
+    }),
   ];
   if (input.expiredRemarks.length > 0) {
-    lines.push(
-      locale === "zh-CN"
-        ? `已过期：${input.expiredRemarks.join("、")}`
-        : `Expired: ${input.expiredRemarks.join(", ")}`,
-    );
+    lines.push(t(loc, "batchExpiredLine", { names: input.expiredRemarks.join(joiner) }));
   }
   if (input.blockedRemarks.length > 0) {
-    lines.push(
-      locale === "zh-CN"
-        ? `受阻：${input.blockedRemarks.join("、")}`
-        : `Blocked: ${input.blockedRemarks.join(", ")}`,
-    );
+    lines.push(t(loc, "batchBlockedLine", { names: input.blockedRemarks.join(joiner) }));
   }
   if (input.failedRemarks.length > 0) {
-    lines.push(
-      locale === "zh-CN"
-        ? `失败：${input.failedRemarks.join("、")}`
-        : `Failed: ${input.failedRemarks.join(", ")}`,
-    );
+    lines.push(t(loc, "batchFailedLine", { names: input.failedRemarks.join(joiner) }));
   }
-  lines.push(locale === "zh-CN" ? `批次 ID：${input.batchId}` : `Batch ID: ${input.batchId}`);
+  lines.push(t(loc, "batchIdLine", { batchId: input.batchId }));
 
   return {
-    title,
+    title: t(loc, "batchFailedTitle", { target: targetName, label: input.label }),
     body: lines.join("\n"),
     severity: input.failedRemarks.length > 0 || input.expiredRemarks.length > 0 ? "error" : "warn",
     targetKind: target.kind,
@@ -412,7 +532,7 @@ export function buildBatchFailedNotification(input: {
       eventType: "run.failed",
       batchId: input.batchId,
       envName: input.envName,
-      target: buildTargetMetadata(target, locale),
+      target: buildTargetMetadata(target, loc),
       output: input.batchOutput,
       run: {
         id: input.runId ?? input.batchId,
@@ -436,22 +556,17 @@ export function buildBatchFinishedNotification(input: {
   batchOutput: Record<string, unknown>;
   ts?: number;
 }): NotificationEvent {
-  const { locale, target } = input;
-  const targetName = resolveTargetDisplayName(target, locale);
-  const title =
-    locale === "zh-CN"
-      ? `[${targetName}] 多账号批次完成：${input.label}`
-      : `[${targetName}] Multi-account batch finished: ${input.label}`;
+  const loc = normalizeAppLocale(input.locale);
+  const { target } = input;
+  const targetName = resolveTargetDisplayName(target, loc);
   const lines: string[] = [
-    formatTargetLine(target, locale),
-    locale === "zh-CN"
-      ? `汇总：共 ${input.totalAccounts} 个账号全部成功`
-      : `Summary: all ${input.totalAccounts} accounts succeeded`,
+    formatTargetLine(target, loc),
+    t(loc, "batchFinishedSummary", { total: input.totalAccounts }),
     ...input.accountDetails,
-    locale === "zh-CN" ? `批次 ID：${input.batchId}` : `Batch ID: ${input.batchId}`,
+    t(loc, "batchIdLine", { batchId: input.batchId }),
   ];
   return {
-    title,
+    title: t(loc, "batchFinishedTitle", { target: targetName, label: input.label }),
     body: lines.join("\n"),
     severity: "info",
     targetKind: target.kind,
@@ -462,7 +577,7 @@ export function buildBatchFinishedNotification(input: {
       eventType: "run.finished",
       batchId: input.batchId,
       envName: input.envName,
-      target: buildTargetMetadata(target, locale),
+      target: buildTargetMetadata(target, loc),
       output: input.batchOutput,
       run: {
         id: input.runId ?? input.batchId,
@@ -491,30 +606,29 @@ export function buildPatrolStepFailedNotification(input: {
   output?: Record<string, unknown>;
   ts?: number;
 }): NotificationEvent {
-  const { locale, target } = input;
-  const targetName = resolveTargetDisplayName(target, locale);
-  const title =
-    locale === "zh-CN"
-      ? `[${targetName}] 巡检失败：${input.stepLabel}`
-      : `[${targetName}] Patrol failed: ${input.stepLabel}`;
-  const duration = formatNotificationDuration(input.durationMs, locale);
+  const loc = normalizeAppLocale(input.locale);
+  const { target } = input;
+  const targetName = resolveTargetDisplayName(target, loc);
+  const duration = formatNotificationDuration(input.durationMs, loc);
   const lines: string[] = [
-    formatTargetLine(target, locale),
-    locale === "zh-CN"
-      ? `巡检：${input.runLabel} · 项 ${input.stepIndex}/${input.totalSteps}`
-      : `Patrol: ${input.runLabel} · Item ${input.stepIndex}/${input.totalSteps}`,
-    locale === "zh-CN" ? `耗时：${duration}` : `Duration: ${duration}`,
-    locale === "zh-CN" ? `错误：${input.errorText}` : `Error: ${input.errorText}`,
+    formatTargetLine(target, loc),
+    t(loc, "patrolStepLine", {
+      label: input.runLabel,
+      index: input.stepIndex,
+      total: input.totalSteps,
+    }),
+    t(loc, "durationLine", { duration, retryPart: "" }),
+    t(loc, "errorLine", { error: truncateErrorText(input.errorText) }),
   ];
-  const hint = formatConnectionHint(input.errorText, target, locale);
+  const hint = formatConnectionHint(input.errorText, target, loc);
   if (hint) lines.push(hint);
   if (input.hasFailureSnapshot) {
-    lines.push(locale === "zh-CN" ? "现场快照：已自动保存" : "Failure snapshot: captured");
+    lines.push(t(loc, "snapshotCaptured"));
   }
-  lines.push(locale === "zh-CN" ? `运行 ID：${input.runId}` : `Run ID: ${input.runId}`);
+  lines.push(t(loc, "runIdLine", { runId: input.runId }));
 
   return {
-    title,
+    title: t(loc, "patrolStepFailedTitle", { target: targetName, stepLabel: input.stepLabel }),
     body: lines.join("\n"),
     severity: "error",
     targetKind: target.kind,
@@ -523,7 +637,7 @@ export function buildPatrolStepFailedNotification(input: {
     dedupKey: `run.failed:${input.activityId}:${target.id}`,
     metadata: {
       eventType: "run.failed",
-      target: buildTargetMetadata(target, locale),
+      target: buildTargetMetadata(target, loc),
       ...(input.scriptId ? { scriptId: input.scriptId } : {}),
       ...(input.entryId ? { entryId: input.entryId } : {}),
       ...(input.output ? { output: input.output } : {}),
@@ -559,27 +673,26 @@ export function buildPatrolFinishedNotification(input: {
   output?: Record<string, unknown>;
   ts?: number;
 }): NotificationEvent {
-  const { locale, target } = input;
-  const targetName = resolveTargetDisplayName(target, locale);
-  const title =
-    locale === "zh-CN"
-      ? `[${targetName}] 巡检完成：${input.runLabel}`
-      : `[${targetName}] Patrol finished: ${input.runLabel}`;
-  const duration = formatNotificationDuration(input.durationMs, locale);
+  const loc = normalizeAppLocale(input.locale);
+  const { target } = input;
+  const targetName = resolveTargetDisplayName(target, loc);
+  const duration = formatNotificationDuration(input.durationMs, loc);
   const lines: string[] = [
-    formatTargetLine(target, locale),
-    locale === "zh-CN"
-      ? `结果：检查 ${input.checkedCount} 项，触发 ${input.claimedCount} 项 · 耗时：${duration}`
-      : `Result: checked ${input.checkedCount}, claimed ${input.claimedCount} · Duration: ${duration}`,
+    formatTargetLine(target, loc),
+    t(loc, "patrolFinishedResult", {
+      checked: input.checkedCount,
+      claimed: input.claimedCount,
+      duration,
+    }),
   ];
   const outputBrief = formatOutputBrief(input.output);
   if (outputBrief) {
-    lines.push(locale === "zh-CN" ? `输出：${outputBrief}` : `Output: ${outputBrief}`);
+    lines.push(t(loc, "outputLine", { output: outputBrief }));
   }
-  lines.push(locale === "zh-CN" ? `运行 ID：${input.runId}` : `Run ID: ${input.runId}`);
+  lines.push(t(loc, "runIdLine", { runId: input.runId }));
 
   return {
-    title,
+    title: t(loc, "patrolFinishedTitle", { target: targetName, label: input.runLabel }),
     body: lines.join("\n"),
     severity: "info",
     targetKind: target.kind,
@@ -588,7 +701,7 @@ export function buildPatrolFinishedNotification(input: {
     dedupKey: `run.finished:${input.runId}`,
     metadata: {
       eventType: "run.finished",
-      target: buildTargetMetadata(target, locale),
+      target: buildTargetMetadata(target, loc),
       ...(input.scriptId ? { scriptId: input.scriptId } : {}),
       ...(input.entryId ? { entryId: input.entryId } : {}),
       ...(input.output ? { output: input.output } : {}),
@@ -620,33 +733,29 @@ export function buildScriptFailedNotification(input: {
   output?: Record<string, unknown>;
   ts?: number;
 }): NotificationEvent {
-  const { locale, target } = input;
-  const targetName = resolveTargetDisplayName(target, locale);
-  const title =
-    locale === "zh-CN"
-      ? `[${targetName}] 脚本失败：${input.displayName}`
-      : `[${targetName}] Script failed: ${input.displayName}`;
-  const duration = formatNotificationDuration(input.durationMs, locale);
+  const loc = normalizeAppLocale(input.locale);
+  const { target } = input;
+  const targetName = resolveTargetDisplayName(target, loc);
+  const duration = formatNotificationDuration(input.durationMs, loc);
   const lines: string[] = [
-    formatTargetLine(target, locale),
-    locale === "zh-CN" ? `脚本：${input.displayName}` : `Script: ${input.displayName}`,
-    locale === "zh-CN" ? `耗时：${duration}` : `Duration: ${duration}`,
+    formatTargetLine(target, loc),
+    t(loc, "scriptLine", { displayName: input.displayName }),
+    t(loc, "durationLine", { duration, retryPart: "" }),
   ];
   const outputBrief = formatOutputBrief(input.output);
   if (outputBrief) {
-    lines.push(locale === "zh-CN" ? `输出：${outputBrief}` : `Output: ${outputBrief}`);
+    lines.push(t(loc, "outputLine", { output: outputBrief }));
   }
-  const errorPreview = truncateErrorText(input.errorText);
-  lines.push(locale === "zh-CN" ? `错误：${errorPreview}` : `Error: ${errorPreview}`);
-  const hint = formatConnectionHint(input.errorText, target, locale);
+  lines.push(t(loc, "errorLine", { error: truncateErrorText(input.errorText) }));
+  const hint = formatConnectionHint(input.errorText, target, loc);
   if (hint) lines.push(hint);
   if (input.hasFailureSnapshot) {
-    lines.push(locale === "zh-CN" ? "现场快照：已自动保存" : "Failure snapshot: captured");
+    lines.push(t(loc, "snapshotCaptured"));
   }
-  lines.push(locale === "zh-CN" ? `运行 ID：${input.runId}` : `Run ID: ${input.runId}`);
+  lines.push(t(loc, "runIdLine", { runId: input.runId }));
 
   return {
-    title,
+    title: t(loc, "scriptFailedTitle", { target: targetName, displayName: input.displayName }),
     body: lines.join("\n"),
     severity: "error",
     targetKind: target.kind,
@@ -655,7 +764,7 @@ export function buildScriptFailedNotification(input: {
     dedupKey: `run.failed:${input.activityId}:${target.id}`,
     metadata: {
       eventType: "run.failed",
-      target: buildTargetMetadata(target, locale),
+      target: buildTargetMetadata(target, loc),
       scriptId: input.scriptId,
       entryId: input.entryId,
       ...(input.output ? { output: input.output } : {}),
@@ -685,28 +794,23 @@ export function buildScriptFinishedNotification(input: {
   output?: Record<string, unknown>;
   ts?: number;
 }): NotificationEvent {
-  const { locale, target } = input;
-  const targetName = resolveTargetDisplayName(target, locale);
-  const title =
-    locale === "zh-CN"
-      ? `[${targetName}] 脚本完成：${input.displayName}`
-      : `[${targetName}] Script finished: ${input.displayName}`;
-  const duration = formatNotificationDuration(input.durationMs, locale);
+  const loc = normalizeAppLocale(input.locale);
+  const { target } = input;
+  const targetName = resolveTargetDisplayName(target, loc);
+  const duration = formatNotificationDuration(input.durationMs, loc);
   const lines: string[] = [
-    formatTargetLine(target, locale),
-    locale === "zh-CN"
-      ? `脚本：${input.displayName} · 耗时：${duration}`
-      : `Script: ${input.displayName} · Duration: ${duration}`,
+    formatTargetLine(target, loc),
+    t(loc, "scriptFinishedLine", { displayName: input.displayName, duration }),
   ];
   const outputBrief = formatOutputBrief(input.output);
   const detail = [input.summaryText, outputBrief].filter(Boolean).join(" · ");
   if (detail) {
-    lines.push(locale === "zh-CN" ? `结果：${detail}` : `Result: ${detail}`);
+    lines.push(t(loc, "resultLine", { result: detail }));
   }
-  lines.push(locale === "zh-CN" ? `运行 ID：${input.runId}` : `Run ID: ${input.runId}`);
+  lines.push(t(loc, "runIdLine", { runId: input.runId }));
 
   return {
-    title,
+    title: t(loc, "scriptFinishedTitle", { target: targetName, displayName: input.displayName }),
     body: lines.join("\n"),
     severity: "info",
     targetKind: target.kind,
@@ -715,7 +819,7 @@ export function buildScriptFinishedNotification(input: {
     dedupKey: `run.finished:${input.runId}`,
     metadata: {
       eventType: "run.finished",
-      target: buildTargetMetadata(target, locale),
+      target: buildTargetMetadata(target, loc),
       scriptId: input.scriptId,
       entryId: input.entryId,
       ...(input.output ? { output: input.output } : {}),
@@ -729,5 +833,68 @@ export function buildScriptFinishedNotification(input: {
       },
     },
     ts: input.ts ?? Date.now(),
+  };
+}
+
+export function buildRecoverySkippedNotification(input: {
+  locale?: AppLocale;
+  targetId: string;
+  runId: string;
+  scriptId: string;
+  recoveryTarget: string;
+  reason?: string;
+  ts?: number;
+}): NotificationEvent {
+  const loc = normalizeAppLocale(input.locale);
+  return {
+    title: t(loc, "recoverySkippedTitle", { recoveryTarget: input.recoveryTarget }),
+    body: t(loc, "recoverySkippedBody", {
+      reason: input.reason || "blocked",
+      recoveryTarget: input.recoveryTarget,
+    }),
+    severity: "warn",
+    targetKind: "headless",
+    targetId: input.targetId,
+    runId: input.runId,
+    ts: input.ts ?? Date.now(),
+    metadata: {
+      eventType: "recovery.skipped",
+      target: buildTargetMetadata({ kind: "headless", id: input.targetId, name: "" }, loc),
+      scriptId: input.scriptId,
+      recoveryTarget: input.recoveryTarget,
+    },
+  };
+}
+
+export function formatInterventionNotification(input: {
+  locale?: AppLocale;
+  customTitle?: string;
+  deviceName: string;
+  message: string;
+  deepLink: string;
+}): { title: string; body: string; eventTitle: string } {
+  const loc = normalizeAppLocale(input.locale);
+  const eventTitle = input.customTitle?.trim() || t(loc, "interventionDefaultTitle");
+  return {
+    eventTitle,
+    title: t(loc, "interventionTitle", { target: input.deviceName, title: eventTitle }),
+    body: t(loc, "interventionBody", { message: input.message, deepLink: input.deepLink }),
+  };
+}
+
+export function formatWatchdogAlertNotification(input: {
+  locale?: AppLocale;
+  deviceName: string;
+  elapsedSec: number;
+  aborted: boolean;
+}): { title: string; body: string } {
+  const loc = normalizeAppLocale(input.locale);
+  return {
+    title: t(loc, "watchdogTitle", { target: input.deviceName }),
+    body: t(loc, "watchdogBody", {
+      target: input.deviceName,
+      elapsedSec: input.elapsedSec,
+      abortedPart: input.aborted ? t(loc, "watchdogAbortedPart") : "",
+    }),
   };
 }

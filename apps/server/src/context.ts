@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
-import type { AppConfig, PlatformAdapter } from "@pilot/contracts";
+import { type AppConfig, normalizeAppLocale, type PlatformAdapter } from "@pilot/contracts";
 import { AiService, NotificationService, TypedEventBus } from "@pilot/core";
 import { MarketClient } from "@pilot/script-market";
 import { L2SubprocessDriver, ScriptInstaller } from "@pilot/script-runner";
@@ -214,7 +214,7 @@ export function createControlPlaneContext(options: {
       runRepo
         .listRuns({ sinceMs: windowStartMs, limit: 5000 })
         .filter((r) => r.startedAt <= windowEndMs),
-    getLocale: () => (configRepo.getConfig().console?.locale === "en-US" ? "en-US" : "zh-CN"),
+    getLocale: () => normalizeAppLocale(configRepo.getConfig().console?.locale),
     resolveTargetName: (targetKind, targetId) =>
       targetKind === "device" ? deviceRepo.getById(targetId)?.name : undefined,
   });

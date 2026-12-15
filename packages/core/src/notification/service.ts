@@ -23,6 +23,7 @@ import type {
   RunRecord,
 } from "@pilot/storage";
 import type { TypedEventBus } from "../event-bus.js";
+import { createMessageCatalog } from "../i18n.js";
 import { inQuietHours } from "../time-utils.js";
 import { createDefaultNotificationAdapters } from "./adapters.js";
 import {
@@ -32,6 +33,17 @@ import {
   resolveLocalDayWindow,
 } from "./digest.js";
 import { renderNotificationTemplate } from "./template.js";
+
+const tService = createMessageCatalog({
+  "zh-CN": {
+    testTitle: "测试通知",
+    testBody: "Pilotlight 测试通知",
+  },
+  "en-US": {
+    testTitle: "Test Notification",
+    testBody: "Pilotlight test notification",
+  },
+});
 
 const SEVERITY_RANK: Readonly<Record<NotificationSeverity, number>> = {
   info: 0,
@@ -763,10 +775,7 @@ export class NotificationService implements NotificationServiceContract {
     };
   }
 
-  async sendTest(
-    channelId: string,
-    message = "Pilotlight test notification",
-  ): Promise<NotificationDeliveryLog> {
+  async sendTest(channelId: string, message?: string): Promise<NotificationDeliveryLog> {
     const channel = this.repo.listChannels().find((item) => item.channelId === channelId);
     if (!channel) {
       throw new Error(`Notification channel not found: ${channelId}`);
@@ -775,9 +784,10 @@ export class NotificationService implements NotificationServiceContract {
     if (!adapter) {
       throw new Error(`Unsupported notification channel type: ${channel.type}`);
     }
+    const locale = this.getLocale?.();
     const event: NotificationEvent = {
-      title: "Test Notification",
-      body: message,
+      title: tService(locale, "testTitle"),
+      body: message?.trim() ? message : tService(locale, "testBody"),
       severity: "info",
       ts: this.nowFn(),
     };

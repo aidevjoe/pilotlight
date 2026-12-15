@@ -1,13 +1,64 @@
-import type {
-  AppLocale,
-  DailyDigestReport,
-  DailyDigestScriptSummary,
-  NotificationEvent,
-  NotificationSeverity,
-  QuietDigestBufferEntry,
-  TargetKind,
+import {
+  type AppLocale,
+  type DailyDigestReport,
+  type DailyDigestScriptSummary,
+  type NotificationEvent,
+  type NotificationSeverity,
+  normalizeAppLocale,
+  type QuietDigestBufferEntry,
+  type TargetKind,
 } from "@pilot/contracts";
 import type { RunRecord } from "@pilot/storage";
+import { createMessageCatalog } from "../i18n.js";
+
+const t = createMessageCatalog({
+  "zh-CN": {
+    defaultError: "执行失败",
+    headlessTarget: "无设备池",
+    statusStoppedOnly: "已停止 {count}/{total}",
+    statusRunningOnly: "进行中 {count}/{total}",
+    statusOk: "成功 {ok}/{total}",
+    statusFailedPart: "失败 {count}",
+    statusStoppedPart: "停止 {count}",
+    statusRunningPart: "进行中 {count}",
+    statusJoiner: "，",
+    overviewLine: "共执行 {total} 次：✅ 成功 {ok} · ❌ 失败 {failed}{stoppedPart}{runningPart}",
+    overviewStoppedPart: " · ⏹️ 停止 {count}",
+    overviewRunningPart: " · ⏳ 进行中 {count}",
+    tasksHeading: "任务明细：",
+    taskLine: "{icon} {label}（{status}）",
+    taskSummaryLine: "   汇总：{pairs}",
+    tasksOmitted: "…其余 {count} 项任务已省略",
+    failuresHeading: "失败摘要：",
+    dailyTitle: "Pilotlight 每日汇总 ({date})",
+    quietHeader: "免打扰期间共缓存 {total} 条通知（合并为 {unique} 项）：",
+    quietOmitted: "- …其余 {count} 项已省略",
+    quietTitle: "免打扰汇总：共 {total} 条未读通知",
+  },
+  "en-US": {
+    defaultError: "Execution failed",
+    headlessTarget: "Headless",
+    statusStoppedOnly: "stopped {count}/{total}",
+    statusRunningOnly: "running {count}/{total}",
+    statusOk: "ok {ok}/{total}",
+    statusFailedPart: "failed {count}",
+    statusStoppedPart: "stopped {count}",
+    statusRunningPart: "running {count}",
+    statusJoiner: ", ",
+    overviewLine: "Total {total} run(s): ✅ {ok} ok · ❌ {failed} failed{stoppedPart}{runningPart}",
+    overviewStoppedPart: " · ⏹️ {count} stopped",
+    overviewRunningPart: " · ⏳ {count} running",
+    tasksHeading: "Tasks:",
+    taskLine: "{icon} {label} ({status})",
+    taskSummaryLine: "   Summary: {pairs}",
+    tasksOmitted: "…and {count} more task(s)",
+    failuresHeading: "Failures:",
+    dailyTitle: "Pilotlight Daily Digest ({date})",
+    quietHeader: "Buffered {total} notification(s) during quiet hours ({unique} unique):",
+    quietOmitted: "- …and {count} more item(s)",
+    quietTitle: "Quiet-hours digest: {total} notification(s)",
+  },
+});
 
 const SEVERITY_ORDER: Readonly<Record<NotificationSeverity, number>> = {
   info: 0,
@@ -119,7 +170,7 @@ function extractFailureReason(run: RunRecord, locale: AppLocale): string {
       return cleanFailureReason(run, first);
     }
   }
-  return locale === "en-US" ? "Execution failed" : "执行失败";
+  return t(locale, "defaultError");
 }
 
 function stripFanoutAccountSuffix(rawLabel: string, run: RunRecord): string {
@@ -134,30 +185,17 @@ function stripFanoutAccountSuffix(rawLabel: string, run: RunRecord): string {
 
 function formatScriptStatusText(s: DailyDigestScriptSummary, locale: AppLocale): string {
   const running = Math.max(0, s.total - s.success - s.failed - s.stopped);
-  if (locale === "en-US") {
-    if (s.success === 0 && s.failed === 0 && s.stopped === s.total) {
-      return `stopped ${s.stopped}/${s.total}`;
-    }
-    if (s.success === 0 && s.failed === 0 && running === s.total) {
-      return `running ${running}/${s.total}`;
-    }
-    const parts = [`ok ${s.success}/${s.total}`];
-    if (s.failed > 0) parts.push(`failed ${s.failed}`);
-    if (s.stopped > 0) parts.push(`stopped ${s.stopped}`);
-    if (running > 0) parts.push(`running ${running}`);
-    return parts.join(", ");
-  }
   if (s.success === 0 && s.failed === 0 && s.stopped === s.total) {
-    return `已停止 ${s.stopped}/${s.total}`;
+    return t(locale, "statusStoppedOnly", { count: s.stopped, total: s.total });
   }
   if (s.success === 0 && s.failed === 0 && running === s.total) {
-    return `进行中 ${running}/${s.total}`;
+    return t(locale, "statusRunningOnly", { count: running, total: s.total });
   }
-  const parts = [`成功 ${s.success}/${s.total}`];
-  if (s.failed > 0) parts.push(`失败 ${s.failed}`);
-  if (s.stopped > 0) parts.push(`停止 ${s.stopped}`);
-  if (running > 0) parts.push(`进行中 ${running}`);
-  return parts.join("，");
+  const parts = [t(locale, "statusOk", { ok: s.success, total: s.total })];
+  if (s.failed > 0) parts.push(t(locale, "statusFailedPart", { count: s.failed }));
+  if (s.stopped > 0) parts.push(t(locale, "statusStoppedPart", { count: s.stopped }));
+  if (running > 0) parts.push(t(locale, "statusRunningPart", { count: running }));
+  return parts.join(t(locale, "statusJoiner"));
 }
 
 function resolveScriptStatusIcon(s: DailyDigestScriptSummary): string {
@@ -190,7 +228,7 @@ export function buildDailyDigestReport(
   const windowEndMs = options.windowEndMs ?? defaultWindow.windowEndMs;
   const date = formatLocalDateKey(windowEndMs);
   const includeRunOutputs = options.includeRunOutputs !== false;
-  const locale: AppLocale = options.locale === "en-US" ? "en-US" : "zh-CN";
+  const locale = normalizeAppLocale(options.locale);
 
   let successCount = 0;
   let failedCount = 0;
@@ -250,9 +288,7 @@ export function buildDailyDigestReport(
     if (run.status === "failed" && failedHighlights.length < 10) {
       const targetName =
         run.targetKind === "headless"
-          ? locale === "en-US"
-            ? "Headless"
-            : "无设备池"
+          ? t(locale, "headlessTarget")
           : options.resolveTargetName?.(run.targetKind, run.targetId) || run.targetId;
       const highlightLabel = targetName ? `[${targetName}] ${run.label}` : run.label;
       failedHighlights.push({
@@ -270,55 +306,52 @@ export function buildDailyDigestReport(
 
   const lines: string[] = [];
   const totalRuns = runs.length;
-  if (locale === "en-US") {
-    lines.push(
-      `Total ${totalRuns} run(s): ✅ ${successCount} ok · ❌ ${failedCount} failed${stoppedCount > 0 ? ` · ⏹️ ${stoppedCount} stopped` : ""}${runningCount > 0 ? ` · ⏳ ${runningCount} running` : ""}`,
-    );
-  } else {
-    lines.push(
-      `共执行 ${totalRuns} 次：✅ 成功 ${successCount} · ❌ 失败 ${failedCount}${stoppedCount > 0 ? ` · ⏹️ 停止 ${stoppedCount}` : ""}${runningCount > 0 ? ` · ⏳ 进行中 ${runningCount}` : ""}`,
-    );
-  }
+  lines.push(
+    t(locale, "overviewLine", {
+      total: totalRuns,
+      ok: successCount,
+      failed: failedCount,
+      stoppedPart:
+        stoppedCount > 0 ? t(locale, "overviewStoppedPart", { count: stoppedCount }) : "",
+      runningPart:
+        runningCount > 0 ? t(locale, "overviewRunningPart", { count: runningCount }) : "",
+    }),
+  );
 
   if (scripts.length > 0) {
     lines.push("");
-    lines.push(locale === "en-US" ? "Tasks:" : "任务明细：");
+    lines.push(t(locale, "tasksHeading"));
     for (const s of scripts.slice(0, 15)) {
-      const icon = resolveScriptStatusIcon(s);
-      const statusText = formatScriptStatusText(s, locale);
-      lines.push(`${icon} ${s.label}（${statusText}）`);
+      lines.push(
+        t(locale, "taskLine", {
+          icon: resolveScriptStatusIcon(s),
+          label: s.label,
+          status: formatScriptStatusText(s, locale),
+        }),
+      );
       const totalPairs = Object.entries(s.numericTotals)
         .slice(0, 4)
         .map(([k, v]) => `${k}=${v}`);
       if (includeRunOutputs && totalPairs.length > 0) {
-        lines.push(
-          locale === "en-US"
-            ? `   Summary: ${totalPairs.join(", ")}`
-            : `   汇总：${totalPairs.join(", ")}`,
-        );
+        lines.push(t(locale, "taskSummaryLine", { pairs: totalPairs.join(", ") }));
       } else if (includeRunOutputs && s.sampleOutputs.length > 0) {
         lines.push(`   ${s.sampleOutputs[0]}`);
       }
     }
     if (scripts.length > 15) {
-      lines.push(
-        locale === "en-US"
-          ? `…and ${scripts.length - 15} more task(s)`
-          : `…其余 ${scripts.length - 15} 项任务已省略`,
-      );
+      lines.push(t(locale, "tasksOmitted", { count: scripts.length - 15 }));
     }
   }
 
   if (failedHighlights.length > 0) {
     lines.push("");
-    lines.push(locale === "en-US" ? "Failures:" : "失败摘要：");
+    lines.push(t(locale, "failuresHeading"));
     for (const item of failedHighlights.slice(0, 5)) {
       lines.push(`- [${formatLocalHm(item.finishedAt)}] ${item.label}: ${item.reason}`);
     }
   }
 
-  const title =
-    locale === "en-US" ? `Pilotlight Daily Digest (${date})` : `Pilotlight 每日汇总 (${date})`;
+  const title = t(locale, "dailyTitle", { date });
   const body = lines.join("\n");
 
   return {
@@ -343,8 +376,9 @@ export function buildDailyDigestReport(
 export function buildQuietDigestEvent(
   entries: readonly QuietDigestBufferEntry[],
   nowMs = Date.now(),
-  locale: AppLocale = "zh-CN",
+  locale?: AppLocale,
 ): NotificationEvent {
+  const resolvedLocale = normalizeAppLocale(locale);
   let maxSeverity: NotificationSeverity = "info";
   const grouped = new Map<
     string,
@@ -382,9 +416,7 @@ export function buildQuietDigestEvent(
 
   const items = Array.from(grouped.values()).sort((a, b) => a.firstTs - b.firstTs);
   const lines: string[] = [
-    locale === "en-US"
-      ? `Buffered ${entries.length} notification(s) during quiet hours (${items.length} unique):`
-      : `免打扰期间共缓存 ${entries.length} 条通知（合并为 ${items.length} 项）：`,
+    t(resolvedLocale, "quietHeader", { total: entries.length, unique: items.length }),
   ];
   for (const item of items.slice(0, 15)) {
     const countSuffix = item.count > 1 ? ` (×${item.count})` : "";
@@ -394,24 +426,18 @@ export function buildQuietDigestEvent(
     );
   }
   if (items.length > 15) {
-    lines.push(
-      locale === "en-US"
-        ? `- …and ${items.length - 15} more item(s)`
-        : `- …其余 ${items.length - 15} 项已省略`,
-    );
+    lines.push(t(resolvedLocale, "quietOmitted", { count: items.length - 15 }));
   }
 
   return {
-    title:
-      locale === "en-US"
-        ? `Quiet-hours digest: ${entries.length} notification(s)`
-        : `免打扰汇总：共 ${entries.length} 条未读通知`,
+    title: t(resolvedLocale, "quietTitle", { total: entries.length }),
     body: lines.join("\n"),
     severity: maxSeverity === "critical" ? "error" : maxSeverity,
+    dedupKey: `digest.quiet:${Math.floor(nowMs / 60_000)}`,
     metadata: {
       eventType: "digest.quiet",
-      bufferedCount: entries.length,
-      groupedCount: items.length,
+      totalEntries: entries.length,
+      groupedItems: items.length,
     },
     ts: nowMs,
   };

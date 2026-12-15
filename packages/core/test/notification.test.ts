@@ -249,4 +249,53 @@ describe("@pilot/core NotificationService & adapters", () => {
 
     db.close();
   });
+
+  it("localizes sendTest default title/body by locale and honors custom message overrides", async () => {
+    const payloads: Array<{ title?: string; body?: string }> = [];
+    const srv = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        payloads.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+        res.statusCode = 200;
+        res.end("ok");
+      });
+    });
+    servers.push(srv);
+    await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", resolve));
+    const port = (srv.address() as AddressInfo).port;
+
+    const db = new SqliteDatabase(":memory:");
+    const repo = new NotificationRepository(db);
+    repo.upsertChannel({
+      channelId: "ch-hook",
+      type: "webhook",
+      name: "Hook",
+      enabled: true,
+      config: { url: `http://127.0.0.1:${port}/hook` },
+    });
+
+    let activeLocale: "zh-CN" | "en-US" = "zh-CN";
+    const service = new NotificationService({
+      notificationRepo: repo,
+      getLocale: () => activeLocale,
+    });
+
+    await service.sendTest("ch-hook");
+    activeLocale = "en-US";
+    await service.sendTest("ch-hook");
+    await service.sendTest("ch-hook", "Custom probe body");
+
+    expect(payloads[0]).toMatchObject({ title: "测试通知", body: "Pilotlight 测试通知" });
+    expect(payloads[1]).toMatchObject({
+      title: "Test Notification",
+      body: "Pilotlight test notification",
+    });
+    expect(payloads[2]).toMatchObject({
+      title: "Test Notification",
+      body: "Custom probe body",
+    });
+
+    db.close();
+  });
 });

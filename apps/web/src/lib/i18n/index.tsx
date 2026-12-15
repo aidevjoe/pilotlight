@@ -1,4 +1,10 @@
 import {
+  type AppLocale,
+  DEFAULT_LOCALE,
+  normalizeAppLocale,
+  SUPPORTED_LOCALES,
+} from "@pilot/contracts";
+import {
   createContext,
   type ReactNode,
   useCallback,
@@ -9,7 +15,7 @@ import {
 } from "react";
 import { type MessageKey, type Messages, zhCN } from "./locales/zh-CN.js";
 
-export type Locale = "zh-CN" | "en-US";
+export type Locale = AppLocale;
 export type LocalePreference = "auto" | Locale;
 export type MessageParams = Record<string, string | number>;
 export type { MessageKey, Messages };
@@ -59,7 +65,7 @@ function loadEnUS(): Promise<Messages> {
 }
 
 export function detectBrowserLocale(): Locale {
-  if (typeof navigator === "undefined") return "zh-CN";
+  if (typeof navigator === "undefined") return DEFAULT_LOCALE;
   const candidates =
     Array.isArray(navigator.languages) && navigator.languages.length > 0
       ? navigator.languages
@@ -67,18 +73,19 @@ export function detectBrowserLocale(): Locale {
   for (const raw of candidates) {
     if (!raw) continue;
     const lower = raw.toLowerCase();
-    if (lower.startsWith("zh")) return "zh-CN";
-    if (lower.startsWith("en")) return "en-US";
+    if (lower.startsWith("zh") || lower.startsWith("en")) {
+      return normalizeAppLocale(raw);
+    }
   }
-  return "zh-CN";
+  return DEFAULT_LOCALE;
 }
 
 export function readStoredLocalePreference(): LocalePreference {
   if (typeof window === "undefined") return "auto";
   try {
     const raw = window.localStorage.getItem(LOCALE_STORAGE_KEY);
-    if (raw === "auto" || raw === "zh-CN" || raw === "en-US") {
-      return raw;
+    if (raw === "auto" || (SUPPORTED_LOCALES as readonly string[]).includes(raw ?? "")) {
+      return raw as LocalePreference;
     }
   } catch {
     // ignore storage errors
