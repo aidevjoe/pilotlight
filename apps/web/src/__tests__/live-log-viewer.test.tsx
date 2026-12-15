@@ -215,7 +215,7 @@ describe("LiveLogViewer", () => {
 
   it("formats long millisecond durations, compacts snapshot buttons, and clamps long reasons until clicked", () => {
     const longReason =
-      "全部OCR节点：09:30 示例页面@26 | 每日签到@162 | 领取奖励@160 | 任务大厅@160 | 立即前往@160";
+      "全部OCR节点：09:30 示例页面@26 | 每日签到@162 | 领取奖励@160 | 任务大厅@160 | 立即前往@160 | 浏览商品得金币@210 | 限时福利中心@260 | 连续签到领好礼@310";
     const logs: LogEvent[] = [
       makeLog({
         seq: 1,

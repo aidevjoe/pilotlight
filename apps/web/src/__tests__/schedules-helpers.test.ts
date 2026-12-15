@@ -30,7 +30,7 @@ describe("schedules/helpers time arithmetic and suggestion", () => {
     expect(suggestNextTime(["08:00", "10:00"])).toBe("12:00");
 
     // Collides on diff (60m -> 10:00), 240m (13:00), 60m (10:00), 30m (09:30) -> scans forward to 10:30
-    expect(suggestNextTime(["08:00", "09:30", "10:00", "13:00", "09:00"])).toBe("10:30");
+    expect(suggestNextTime(["09:30", "10:00", "13:00", "08:00", "09:00"])).toBe("10:30");
   });
 
   it("suggests next time window preserving previous window duration", () => {
