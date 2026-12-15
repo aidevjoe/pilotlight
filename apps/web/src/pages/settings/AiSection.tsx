@@ -1069,7 +1069,16 @@ export function AiSection() {
                         background: "var(--bg-elevated)",
                       }}
                     >
-                      <code className="mono">{row.scriptId}</code>
+                      <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
+                        {row.scriptName && row.scriptName !== row.scriptId ? (
+                          <>
+                            <span style={{ fontWeight: 500 }}>{row.scriptName}</span>
+                            <code className="mono muted">{row.scriptId}</code>
+                          </>
+                        ) : (
+                          <code className="mono">{row.scriptId}</code>
+                        )}
+                      </div>
                       <span className="mono tabular muted">
                         {formatTokenCount(row.totalTokens)} tok · {row.calls} calls
                       </span>

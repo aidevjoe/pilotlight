@@ -137,6 +137,7 @@ export interface AiUsageProviderBreakdown extends AiUsageWindowStats {
 
 export interface AiUsageScriptBreakdown extends AiUsageWindowStats {
   scriptId: string;
+  scriptName?: string;
 }
 
 export interface AiUsageSummary {

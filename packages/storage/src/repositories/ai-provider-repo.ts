@@ -549,16 +549,20 @@ export class AiProviderRepository {
       last7dCutoff,
     );
 
-    const scriptRows = this.db.queryAll<UsageAggRow & { script_id: string }>(
-      `SELECT script_id,
+    const scriptRows = this.db.queryAll<
+      UsageAggRow & { script_id: string; script_name: string | null }
+    >(
+      `SELECT u.script_id,
+         MAX(s.name) AS script_name,
          COUNT(*) AS calls,
-         SUM(CASE WHEN ok = 1 THEN 1 ELSE 0 END) AS ok_calls,
-         COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
-         COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
-         COALESCE(SUM(total_tokens), 0) AS total_tokens
-       FROM ai_usage_logs
-       WHERE created_at >= ? AND script_id IS NOT NULL AND script_id != ''
-       GROUP BY script_id
+         SUM(CASE WHEN u.ok = 1 THEN 1 ELSE 0 END) AS ok_calls,
+         COALESCE(SUM(u.prompt_tokens), 0) AS prompt_tokens,
+         COALESCE(SUM(u.completion_tokens), 0) AS completion_tokens,
+         COALESCE(SUM(u.total_tokens), 0) AS total_tokens
+       FROM ai_usage_logs u
+       LEFT JOIN scripts s ON s.script_id = u.script_id
+       WHERE u.created_at >= ? AND u.script_id IS NOT NULL AND u.script_id != ''
+       GROUP BY u.script_id
        ORDER BY total_tokens DESC, calls DESC
        LIMIT 10`,
       last7dCutoff,
@@ -571,10 +575,17 @@ export class AiProviderRepository {
       ...toWindowStats(r),
     }));
 
-    const byScript: AiUsageScriptBreakdown[] = scriptRows.map((r) => ({
-      scriptId: String(r.script_id),
-      ...toWindowStats(r),
-    }));
+    const byScript: AiUsageScriptBreakdown[] = scriptRows.map((r) => {
+      const scriptName =
+        typeof r.script_name === "string" && r.script_name.trim()
+          ? r.script_name.trim()
+          : undefined;
+      return {
+        scriptId: String(r.script_id),
+        ...(scriptName ? { scriptName } : {}),
+        ...toWindowStats(r),
+      };
+    });
 
     return {
       today: queryWindow(todayCutoff),

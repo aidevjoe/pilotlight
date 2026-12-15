@@ -487,6 +487,17 @@ describe("@pilot/core AiService & OpenAI-compatible client", () => {
     expect(usage.allTime.calls).toBe(1);
     expect(usage.allTime.totalTokens).toBe(57);
     expect(usage.byScript[0]?.scriptId).toBe("acme.demo");
+    expect(usage.byScript[0]?.scriptName).toBeUndefined();
+
+    // When script metadata exists in scripts table, byScript resolves human-readable scriptName
+    db.raw
+      .prepare(
+        `INSERT INTO scripts (script_id, name, version, runtime, source_code, manifest_json, enabled, created_at, updated_at)
+         VALUES (?, ?, '1.0.0', 'l2-subprocess', '', '{}', 1, 0, 0)`,
+      )
+      .run("acme.demo", "Acme Demo Script");
+    const usageWithName = repo.getUsageSummary();
+    expect(usageWithName.byScript[0]?.scriptName).toBe("Acme Demo Script");
   });
 
   it("fails over when primary returns malformed JSON in json/locate mode", async () => {
