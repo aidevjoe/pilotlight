@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
+  maskAiApiKey,
   NOTIFICATION_EVENT_TYPES,
   NOTIFICATION_SEVERITIES,
   type NotificationChannelConfig,
@@ -21,29 +22,28 @@ import {
 } from "../http-utils.js";
 import { Router } from "../router.js";
 
-const SECRET_CONFIG_KEYS: ReadonlyArray<{ key: string; flag: string }> = [
-  { key: "secret", flag: "hasSecret" },
-  { key: "botToken", flag: "hasBotToken" },
-  { key: "deviceKey", flag: "hasDeviceKey" },
-  { key: "appSecret", flag: "hasAppSecret" },
+const SECRET_CONFIG_KEYS: ReadonlyArray<{ key: string; maskedKey: string }> = [
+  { key: "secret", maskedKey: "secretMasked" },
+  { key: "botToken", maskedKey: "botTokenMasked" },
+  { key: "deviceKey", maskedKey: "deviceKeyMasked" },
+  { key: "appSecret", maskedKey: "appSecretMasked" },
 ];
 
 const VALID_NOTIFY_EVENTS = new Set<NotifyRuleEventType>(NOTIFICATION_EVENT_TYPES);
 const VALID_SEVERITIES = new Set<NotificationSeverity>(NOTIFICATION_SEVERITIES);
 const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-/** 脱敏渠道配置中的敏感凭据，只返回 hasSecret/hasBotToken/hasDeviceKey 标记。 */
+/** 脱敏渠道配置中的敏感凭据，仅返回中间打码预览（未配置时不返回）。 */
 function toChannelPublicView(ch: NotificationChannelConfig): NotificationChannelConfig {
   const raw = ch.config ?? {};
   const next: Record<string, unknown> = { ...raw };
-  for (const { key, flag } of SECRET_CONFIG_KEYS) {
+  for (const { key, maskedKey } of SECRET_CONFIG_KEYS) {
     const val = raw[key];
+    Reflect.deleteProperty(next, key);
     if (typeof val === "string" && val.trim().length > 0) {
-      Reflect.deleteProperty(next, key);
-      next[flag] = true;
+      next[maskedKey] = maskAiApiKey(val.trim());
     } else {
-      Reflect.deleteProperty(next, key);
-      next[flag] = false;
+      Reflect.deleteProperty(next, maskedKey);
     }
   }
   return { ...ch, config: next };
@@ -55,8 +55,8 @@ function mergePreservedSecrets(
   existing?: Record<string, unknown>,
 ): Record<string, unknown> {
   const merged: Record<string, unknown> = { ...incoming };
-  for (const { key, flag } of SECRET_CONFIG_KEYS) {
-    Reflect.deleteProperty(merged, flag);
+  for (const { key, maskedKey } of SECRET_CONFIG_KEYS) {
+    Reflect.deleteProperty(merged, maskedKey);
     const val = merged[key];
     const hasIncoming = typeof val === "string" && val.trim().length > 0;
     if (!hasIncoming && existing && typeof existing[key] === "string" && existing[key].trim()) {
@@ -71,6 +71,37 @@ const notificationRouter = new Router()
     sendJson(res, 200, {
       items: ctx.notificationRepo.listChannels().map(toChannelPublicView),
     });
+  })
+  .get("/api/notifications/channels/:id/reveal", ({ req, res, ctx, params }) => {
+    const channelId = (params.id ?? "").trim();
+    if (!channelId) {
+      throw new ValidationError("Notification channel ID cannot be empty");
+    }
+    const existing = ctx.notificationRepo.listChannels().find((c) => c.channelId === channelId);
+    if (!existing) {
+      sendJson(res, 404, {
+        error: "NOT_FOUND",
+        message: `Notification channel '${channelId}' not found`,
+      });
+      return;
+    }
+    const raw = existing.config ?? {};
+    const secrets: Record<string, string> = {};
+    for (const { key } of SECRET_CONFIG_KEYS) {
+      const val = raw[key];
+      if (typeof val === "string" && val.trim().length > 0) {
+        secrets[key] = val;
+      }
+    }
+    recordAudit(ctx, req, {
+      category: "notification",
+      action: "notification.channel_reveal",
+      resourceType: "notification_channel",
+      resourceId: existing.channelId,
+      resourceName: existing.name,
+      summary: `Revealed credentials of notification channel "${existing.name}"`,
+    });
+    sendJson(res, 200, { channelId: existing.channelId, secrets });
   })
   .post("/api/notifications/channels", async ({ req, res, ctx }) => {
     const body = await readJsonBody<Record<string, unknown>>(req);

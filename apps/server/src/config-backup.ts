@@ -3,11 +3,18 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  AI_REASONING_MODES,
+  AI_TIERS,
+  type AiProviderModel,
+  type AiReasoningMode,
+  type AiRoutingConfig,
+  type AiTier,
   type AppConfig,
   type CookieSyncMode,
   type CookieSyncRule,
   DEFAULT_HEADLESS_POOL_ID,
   type DevicePlatform,
+  makeAiModelEntryId,
   type NotificationChannelConfig,
   normalizeCookieSyncPollInterval,
   normalizeCookieSyncRules,
@@ -35,6 +42,7 @@ import type {
 } from "@pilot/storage";
 import type { ControlPlaneContext, PilotRuntimeMode } from "./context.js";
 import { normalizeRemoteCookieCloudUrl } from "./cookie-sync/pull-sync.js";
+import { assertAiBaseUrl } from "./routes/ai.js";
 import { normalizeAndValidateSchedule, shouldResetNextFire } from "./schedules/schedule-service.js";
 import {
   collectExportFiles,
@@ -110,6 +118,28 @@ export interface BackupCookieSyncSourceItem {
   rules: CookieSyncRule[];
 }
 
+export interface BackupAiProviderModelItem {
+  id: string;
+  model: string;
+  label?: string;
+  supportsVision: boolean;
+  tier: AiTier;
+  reasoningMode?: AiReasoningMode;
+  priority: number;
+  maxTokens?: number;
+  enabled: boolean;
+}
+
+export interface BackupAiProviderItem {
+  providerId: string;
+  name: string;
+  baseUrl: string;
+  apiKey: string;
+  timeoutMs: number;
+  enabled: boolean;
+  models: BackupAiProviderModelItem[];
+}
+
 export interface ConfigBackupBundle {
   format: typeof CONFIG_BACKUP_FORMAT;
   schemaVersion: typeof CONFIG_BACKUP_SCHEMA_VERSION;
@@ -127,6 +157,8 @@ export interface ConfigBackupBundle {
     envVars: BackupEnvVarItem[];
     webhooks?: BackupWebhookItem[];
     cookieSyncSources?: BackupCookieSyncSourceItem[];
+    aiProviders?: BackupAiProviderItem[];
+    aiRouting?: AiRoutingConfig;
     scripts?: BackupScriptItem[];
   };
 }
@@ -152,6 +184,7 @@ export interface ConfigBackupImportReport {
     envVars: SectionImportCounts;
     webhooks: SectionImportCounts;
     cookieSyncSources: SectionImportCounts;
+    aiProviders: SectionImportCounts;
     scripts: SectionImportCounts;
   };
   warnings: string[];
@@ -216,6 +249,26 @@ export async function exportConfigBackup(ctx: ControlPlaneContext): Promise<Conf
     enabled: s.enabled,
     rules: s.rules,
   }));
+  const aiProviders: BackupAiProviderItem[] = ctx.aiProviderRepo.list().map((p) => ({
+    providerId: p.providerId,
+    name: p.name,
+    baseUrl: p.baseUrl,
+    apiKey: p.apiKey,
+    timeoutMs: p.timeoutMs,
+    enabled: p.enabled,
+    models: p.models.map((m) => ({
+      id: m.id,
+      model: m.model,
+      ...(m.label ? { label: m.label } : {}),
+      supportsVision: m.supportsVision,
+      tier: m.tier,
+      ...(m.reasoningMode ? { reasoningMode: m.reasoningMode } : {}),
+      priority: m.priority,
+      ...(m.maxTokens !== undefined ? { maxTokens: m.maxTokens } : {}),
+      enabled: m.enabled,
+    })),
+  }));
+  const aiRouting = ctx.aiProviderRepo.getRoutingConfig();
 
   return {
     format: CONFIG_BACKUP_FORMAT,
@@ -234,6 +287,8 @@ export async function exportConfigBackup(ctx: ControlPlaneContext): Promise<Conf
       envVars,
       webhooks,
       cookieSyncSources,
+      aiProviders,
+      aiRouting,
     },
   };
 }
@@ -477,6 +532,7 @@ export async function importConfigBackup(
     envVars: { created: 0, updated: 0, skipped: 0 },
     webhooks: { created: 0, updated: 0, skipped: 0 },
     cookieSyncSources: { created: 0, updated: 0, skipped: 0 },
+    aiProviders: { created: 0, updated: 0, skipped: 0 },
     scripts: { created: 0, updated: 0, skipped: 0 },
   };
 
@@ -870,6 +926,135 @@ export async function importConfigBackup(
     });
   }
 
+  // 8c. aiProviders & aiRouting
+  const plannedAiProviders: BackupAiProviderItem[] = [];
+  const rawAiProviders = Array.isArray(data.aiProviders) ? data.aiProviders : [];
+  for (const item of rawAiProviders) {
+    if (
+      !isPlainRecord(item) ||
+      typeof item.providerId !== "string" ||
+      !item.providerId.trim() ||
+      typeof item.baseUrl !== "string" ||
+      !item.baseUrl.trim() ||
+      !Array.isArray(item.models)
+    ) {
+      warnings.push("Skipped invalid AI provider entry");
+      counts.aiProviders.skipped += 1;
+      continue;
+    }
+    const providerId = item.providerId.trim();
+    let normalizedBaseUrl: string;
+    try {
+      normalizedBaseUrl = assertAiBaseUrl(item.baseUrl);
+    } catch (err) {
+      warnings.push(
+        `Skipped AI provider '${providerId}': ${err instanceof Error ? err.message : "invalid baseUrl"}`,
+      );
+      counts.aiProviders.skipped += 1;
+      continue;
+    }
+    const normalizedModels: AiProviderModel[] = [];
+    const seenModelIds = new Set<string>();
+    for (const rawModel of item.models) {
+      if (
+        !isPlainRecord(rawModel) ||
+        typeof rawModel.model !== "string" ||
+        !rawModel.model.trim()
+      ) {
+        continue;
+      }
+      const modelName = rawModel.model.trim();
+      const id =
+        typeof rawModel.id === "string" && rawModel.id.trim()
+          ? rawModel.id.trim()
+          : makeAiModelEntryId(providerId, modelName);
+      if (seenModelIds.has(id)) continue;
+      seenModelIds.add(id);
+      const tier: AiTier =
+        typeof rawModel.tier === "string" && (AI_TIERS as readonly string[]).includes(rawModel.tier)
+          ? (rawModel.tier as AiTier)
+          : "balanced";
+      const reasoningMode: AiReasoningMode =
+        typeof rawModel.reasoningMode === "string" &&
+        (AI_REASONING_MODES as readonly string[]).includes(rawModel.reasoningMode)
+          ? (rawModel.reasoningMode as AiReasoningMode)
+          : "auto";
+      normalizedModels.push({
+        id,
+        model: modelName,
+        ...(typeof rawModel.label === "string" && rawModel.label.trim()
+          ? { label: rawModel.label.trim() }
+          : {}),
+        supportsVision: Boolean(rawModel.supportsVision),
+        tier,
+        reasoningMode,
+        priority:
+          typeof rawModel.priority === "number" && Number.isFinite(rawModel.priority)
+            ? rawModel.priority
+            : 100,
+        ...(typeof rawModel.maxTokens === "number" && Number.isFinite(rawModel.maxTokens)
+          ? { maxTokens: rawModel.maxTokens }
+          : {}),
+        enabled: typeof rawModel.enabled === "boolean" ? rawModel.enabled : true,
+      });
+    }
+    if (normalizedModels.length === 0) {
+      warnings.push(`Skipped AI provider '${providerId}': no valid models`);
+      counts.aiProviders.skipped += 1;
+      continue;
+    }
+    const existing = ctx.aiProviderRepo.getById(providerId);
+    if (existing && strategy === "skip-existing") {
+      counts.aiProviders.skipped += 1;
+      continue;
+    }
+    if (existing) {
+      counts.aiProviders.updated += 1;
+    } else {
+      counts.aiProviders.created += 1;
+    }
+    plannedAiProviders.push({
+      providerId,
+      name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : providerId,
+      baseUrl: normalizedBaseUrl,
+      apiKey: typeof item.apiKey === "string" ? item.apiKey : "",
+      timeoutMs:
+        typeof item.timeoutMs === "number" && Number.isFinite(item.timeoutMs)
+          ? item.timeoutMs
+          : 30_000,
+      enabled: typeof item.enabled === "boolean" ? item.enabled : true,
+      models: normalizedModels,
+    });
+  }
+  const plannedAiRouting: Partial<AiRoutingConfig> | null =
+    isPlainRecord(data.aiRouting) && strategy === "merge"
+      ? {
+          ...(Array.isArray(data.aiRouting.defaultTextModelIds)
+            ? {
+                defaultTextModelIds: data.aiRouting.defaultTextModelIds.filter(
+                  (id): id is string => typeof id === "string" && id.trim().length > 0,
+                ),
+              }
+            : {}),
+          ...(Array.isArray(data.aiRouting.defaultVisionModelIds)
+            ? {
+                defaultVisionModelIds: data.aiRouting.defaultVisionModelIds.filter(
+                  (id): id is string => typeof id === "string" && id.trim().length > 0,
+                ),
+              }
+            : {}),
+          ...(typeof data.aiRouting.enableFallback === "boolean"
+            ? { enableFallback: data.aiRouting.enableFallback }
+            : {}),
+          ...(typeof data.aiRouting.maxCallsPerRun === "number"
+            ? { maxCallsPerRun: data.aiRouting.maxCallsPerRun }
+            : {}),
+          ...(typeof data.aiRouting.defaultTimeoutMs === "number"
+            ? { defaultTimeoutMs: data.aiRouting.defaultTimeoutMs }
+            : {}),
+        }
+      : null;
+
   // 9. scripts（前置校验脚本 ZIP 内 manifest.id 与 backup scriptId 一致）
   interface PlannedScript {
     scriptId: string;
@@ -1073,6 +1258,13 @@ export async function importConfigBackup(
       for (const cc of plannedCookieSyncSources) {
         ctx.cookieSyncRepo.upsert(cc);
         ctx.cookieSyncPullScheduler.clearSourceState(cc.sourceId);
+      }
+
+      for (const ai of plannedAiProviders) {
+        ctx.aiProviderRepo.upsert(ai);
+      }
+      if (plannedAiRouting) {
+        ctx.aiProviderRepo.saveRoutingConfig(plannedAiRouting);
       }
 
       for (const staged of stagedScripts) {

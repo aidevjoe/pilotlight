@@ -145,6 +145,25 @@ export async function routeSystemRequests(
     return true;
   }
 
+  if (method === "GET" && pathname === "/api/config/secrets/reveal") {
+    const cfg = ctx.configRepo.getConfig();
+    recordAudit(ctx, req, {
+      category: "system",
+      action: "config.secrets_reveal",
+      resourceType: "config",
+      resourceId: "app_config",
+      summary: "Revealed saved OCR credentials in system settings",
+    });
+    sendJson(res, 200, {
+      ocr: {
+        apiKey: cfg.ocr.api.apiKey ?? "",
+        appCode: cfg.ocr.api.appCode ?? "",
+        secretKey: cfg.ocr.api.secretKey ?? "",
+      },
+    });
+    return true;
+  }
+
   if (method === "PUT" && pathname === "/api/config") {
     const patch = await readJsonBody<DeepPartialAppConfig>(req);
     const prev = ctx.configRepo.getConfig();

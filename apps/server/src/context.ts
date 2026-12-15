@@ -2,11 +2,12 @@ import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import type { AppConfig, PlatformAdapter } from "@pilot/contracts";
-import { NotificationService, TypedEventBus } from "@pilot/core";
+import { AiService, NotificationService, TypedEventBus } from "@pilot/core";
 import { MarketClient } from "@pilot/script-market";
 import { L2SubprocessDriver, ScriptInstaller } from "@pilot/script-runner";
 import {
   AdminAuthRepository,
+  AiProviderRepository,
   AuditRepository,
   AuthTokenRepository,
   ConfigRepository,
@@ -74,9 +75,11 @@ export interface ControlPlaneContext {
   notificationRuleRepo: NotificationRuleRepository;
   authTokenRepo: AuthTokenRepository;
   adminAuthRepo: AdminAuthRepository;
+  aiProviderRepo: AiProviderRepository;
   auditRepo: AuditRepository;
   webhookRepo: WebhookRepository;
   authPolicy: { required: boolean; disabled: boolean };
+  aiService: AiService;
   notificationService: NotificationService;
   scriptInstaller: ScriptInstaller;
   scriptDriver: L2SubprocessDriver;
@@ -131,7 +134,39 @@ export function createControlPlaneContext(options: {
   const notificationRuleRepo = new NotificationRuleRepository(db);
   const authTokenRepo = new AuthTokenRepository(db);
   const adminAuthRepo = new AdminAuthRepository(db);
+  const aiProviderRepo = new AiProviderRepository(db);
   const auditRepo = new AuditRepository(db);
+  const aiService = new AiService({
+    repo: aiProviderRepo,
+    onInvoke: (ev) => {
+      auditRepo.append({
+        actorType: "system",
+        actorLabel: ev.scriptId ? `Script · ${ev.scriptId}` : "AI Service",
+        category: "ai",
+        action: `ai.${ev.method}`,
+        resourceType: "ai_provider",
+        resourceId: ev.providerId,
+        resourceName: ev.providerName,
+        outcome: ev.ok ? "success" : "failure",
+        summary: ev.ok
+          ? `AI ${ev.method} via ${ev.providerName ?? "unknown"} (${ev.model ?? "unknown"})${ev.hasImage ? " [image]" : ""}`
+          : `AI ${ev.method} failed (${ev.errorCode ?? "AI_PROVIDER_ERROR"})${ev.hasImage ? " [image]" : ""}`,
+        detail: {
+          method: ev.method,
+          ...(ev.model ? { model: ev.model } : {}),
+          ...(ev.runId ? { runId: ev.runId } : {}),
+          ...(ev.scriptId ? { scriptId: ev.scriptId } : {}),
+          hasImage: ev.hasImage,
+          ...(ev.imageBytes !== undefined ? { imageBytes: ev.imageBytes } : {}),
+          ...(ev.promptPreview ? { promptPreview: ev.promptPreview } : {}),
+          durationMs: ev.durationMs,
+          ...(ev.usage ? { usage: ev.usage } : {}),
+          ...(ev.failoverFrom?.length ? { failoverFrom: ev.failoverFrom } : {}),
+          ...(ev.errorCode ? { errorCode: ev.errorCode } : {}),
+        },
+      });
+    },
+  });
   const webhookRepo = new WebhookRepository(db);
   const authPolicy = {
     required: Boolean(options.authPolicy?.required),
@@ -265,6 +300,7 @@ export function createControlPlaneContext(options: {
     envRepo,
     scriptInstaller,
     scriptDriver,
+    aiService,
     notificationRepo,
     eventBus,
     runtimeRegistry,
@@ -309,9 +345,11 @@ export function createControlPlaneContext(options: {
     notificationRuleRepo,
     authTokenRepo,
     adminAuthRepo,
+    aiProviderRepo,
     auditRepo,
     webhookRepo,
     authPolicy,
+    aiService,
     notificationService,
     scriptInstaller,
     scriptDriver,

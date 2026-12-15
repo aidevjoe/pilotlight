@@ -103,7 +103,7 @@ describe("@pilot/server notification digest routes & failure screenshot wiring",
     );
     const savedItem = saveCh.getResult().json.item as { config: Record<string, unknown> };
     expect(savedItem.config.appSecret).toBeUndefined();
-    expect(savedItem.config.hasAppSecret).toBe(true);
+    expect(savedItem.config.appSecretMasked).toContain("***");
     expect(savedItem.config.appId).toBe("cli_demo");
 
     // GET /api/notifications/digest

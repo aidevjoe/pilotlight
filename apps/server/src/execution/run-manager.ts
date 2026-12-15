@@ -200,6 +200,7 @@ export class RunManager {
       envRepo: opts.envRepo,
       scriptInstaller: opts.scriptInstaller,
       scriptDriver: opts.scriptDriver,
+      aiService: opts.aiService,
       artifactStore: opts.artifactStore,
       runtimeRegistry: this.runtimeRegistry,
       onEnvUnhealthy: opts.onEnvUnhealthy,

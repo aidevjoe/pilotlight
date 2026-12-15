@@ -13,6 +13,7 @@ import {
   ValidationError,
 } from "@pilot/contracts";
 import {
+  type AiHandle,
   CapabilityGateway,
   compileSnippetBundle,
   extractStructuredRunOutput,
@@ -251,6 +252,30 @@ export async function executeSnippetEval(
     });
 
     const memArtifacts = new InMemoryArtifactHandle();
+    const aiService = opts.aiService;
+    const aiHandle: AiHandle | undefined = aiService
+      ? {
+          capabilities: () => aiService.getCapabilities(),
+          ask: (req) =>
+            aiService.ask({
+              ...req,
+              runId: evalRunId,
+              scriptId: input.scriptId ?? "__eval_snippet",
+            }),
+          vision: (req) =>
+            aiService.vision({
+              ...req,
+              runId: evalRunId,
+              scriptId: input.scriptId ?? "__eval_snippet",
+            }),
+          locate: (req) =>
+            aiService.locate({
+              ...req,
+              runId: evalRunId,
+              scriptId: input.scriptId ?? "__eval_snippet",
+            }),
+        }
+      : undefined;
     const gateway = new CapabilityGateway({
       manifest,
       ...(resolvedAllowedEnv.length > 0 ? { allowedEnv: resolvedAllowedEnv } : {}),
@@ -262,6 +287,12 @@ export async function executeSnippetEval(
       env: opts.envRepo ? new EnvVarHandle(opts.envRepo, runMode, memTrace) : undefined,
       notify: capabilities.notify,
       artifacts: memArtifacts,
+      ...(aiHandle
+        ? {
+            ai: aiHandle,
+            maxAiCallsPerRun: aiService?.getRoutingConfig().maxCallsPerRun,
+          }
+        : {}),
       logger: {
         log: (entry) => pushLog(entry),
       },

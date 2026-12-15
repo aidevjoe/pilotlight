@@ -6,8 +6,9 @@ import {
   type TraceLoggerContract,
   ValidationError,
 } from "@pilot/contracts";
+import type { AiService } from "@pilot/core";
 import type { AutomationSession } from "@pilot/device-gateway";
-import type { L2SubprocessDriver, ScriptInstaller } from "@pilot/script-runner";
+import type { AiHandle, L2SubprocessDriver, ScriptInstaller } from "@pilot/script-runner";
 import {
   CapabilityGateway,
   checkMinPilotVersion,
@@ -69,6 +70,7 @@ export interface ScriptExecutorDeps {
   envRepo?: EnvRepository;
   scriptInstaller?: ScriptInstaller;
   scriptDriver?: L2SubprocessDriver;
+  aiService?: AiService;
   artifactStore?: RunArtifactStore;
   runtimeRegistry: TargetRuntimeRegistry;
   onEnvUnhealthy?: (envId: string, status: "expired" | "invalid") => void;
@@ -447,6 +449,30 @@ export class ScriptExecutor {
             this.deps.onEnvUnhealthy,
           )
         : undefined;
+      const aiService = this.deps.aiService;
+      const aiHandle: AiHandle | undefined = aiService
+        ? {
+            capabilities: () => aiService.getCapabilities(),
+            ask: (req) =>
+              aiService.ask({
+                ...req,
+                runId: input.runId,
+                scriptId: script.scriptId,
+              }),
+            vision: (req) =>
+              aiService.vision({
+                ...req,
+                runId: input.runId,
+                scriptId: script.scriptId,
+              }),
+            locate: (req) =>
+              aiService.locate({
+                ...req,
+                runId: input.runId,
+                scriptId: script.scriptId,
+              }),
+          }
+        : undefined;
       const gateway = new CapabilityGateway({
         manifest,
         ...(capabilities.device ? { device: capabilities.device } : {}),
@@ -463,6 +489,12 @@ export class ScriptExecutor {
         notify: capabilities.notify,
         ...(this.deps.artifactStore
           ? { artifacts: this.deps.artifactStore.createHandle(input.runId, runMode) }
+          : {}),
+        ...(aiHandle
+          ? {
+              ai: aiHandle,
+              maxAiCallsPerRun: aiService?.getRoutingConfig().maxCallsPerRun,
+            }
           : {}),
         logger: capabilities.logger,
         signal: input.control.signal,

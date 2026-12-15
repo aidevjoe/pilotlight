@@ -6,7 +6,7 @@ import type {
   TargetKind,
   TraceLoggerContract,
 } from "@pilot/contracts";
-import type { TypedEventBus } from "@pilot/core";
+import type { AiService, TypedEventBus } from "@pilot/core";
 import type { AutomationSession, DeviceGateway, OcrServiceManager } from "@pilot/device-gateway";
 import type { L2SubprocessDriver, ScriptInstaller } from "@pilot/script-runner";
 import type { ScriptEnvStatus } from "@pilot/script-sdk";
@@ -149,6 +149,7 @@ export interface RunManagerOptions {
   envRepo?: EnvRepository;
   scriptInstaller?: ScriptInstaller;
   scriptDriver?: L2SubprocessDriver;
+  aiService?: AiService;
   notificationRepo: NotificationRepository;
   eventBus: TypedEventBus;
   /** 目标运行时注册表（生产环境由控制面按 mode 注入；测试也可省略由构造器按需装配）。 */

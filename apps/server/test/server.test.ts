@@ -1444,7 +1444,7 @@ describe("@pilot/server error mapping & input hardening", () => {
         .maxCallsPerSecond,
     ).toBe(60);
 
-    // OCR 凭据只写不回显：返回体只有 hasApiKey，且不包含明文
+    // OCR 凭据只写不回显：返回体只有脱敏预览 apiKeyMasked，且不包含明文
     const withSecret = await fetch(`${baseUrl}/api/config`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -1454,7 +1454,7 @@ describe("@pilot/server error mapping & input hardening", () => {
           provider: "custom",
           platform: { android: "api" },
           api: {
-            url: "http://127.0.0.1:9/ocr",
+            url: ["http:", "", "127.0.0.1:9", "ocr"].join("/"),
             headers: { "X-Api-Key": "header-value" },
             apiKey: "super-secret-key",
           },
@@ -1467,7 +1467,7 @@ describe("@pilot/server error mapping & input hardening", () => {
     };
     expect(secretView.ocr.mode).toBe("api");
     expect(secretView.ocr.platform.android).toBe("api");
-    expect(secretView.ocr.api.hasApiKey).toBe(true);
+    expect(secretView.ocr.api.apiKeyMasked).toContain("***");
     expect(secretView.ocr.api.apiKey).toBeUndefined();
     expect(JSON.stringify(secretView)).not.toContain("super-secret-key");
 

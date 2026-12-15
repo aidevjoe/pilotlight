@@ -3,6 +3,7 @@ import { setRequestActor } from "./audit.js";
 import type { ControlPlaneContext } from "./context.js";
 import { sendJson, serveStaticSpa } from "./http-utils.js";
 import { routePublicAgentRequests } from "./routes/agent.js";
+import { routeAiRequests } from "./routes/ai.js";
 import { routeAuditRequests } from "./routes/audit.js";
 import {
   checkRequestAuth,
@@ -124,6 +125,7 @@ export async function routeHttpRequest(
   const handlers = [
     routeProtectedAuthRequests,
     routeAuditRequests,
+    routeAiRequests,
     routeWebhookManagementRequests,
     routeCookieSyncManagementRequests,
     routeEnvRequests,

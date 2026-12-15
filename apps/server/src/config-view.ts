@@ -1,4 +1,4 @@
-import type { AppConfig, AppConfigView } from "@pilot/contracts";
+import { type AppConfig, type AppConfigView, maskAiApiKey } from "@pilot/contracts";
 
 export const PROXY_CREDENTIAL_MASK = "***";
 
@@ -65,9 +65,9 @@ export function toConfigView(config: AppConfig): AppConfigView {
       ...config.ocr,
       api: {
         ...rest,
-        hasApiKey: Boolean(apiKey),
-        hasAppCode: Boolean(appCode),
-        hasSecretKey: Boolean(secretKey),
+        ...(apiKey ? { apiKeyMasked: maskAiApiKey(apiKey) } : {}),
+        ...(appCode ? { appCodeMasked: maskAiApiKey(appCode) } : {}),
+        ...(secretKey ? { secretKeyMasked: maskAiApiKey(secretKey) } : {}),
       },
     },
   };
