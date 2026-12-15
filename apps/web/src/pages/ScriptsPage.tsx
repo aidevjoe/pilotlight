@@ -1,6 +1,7 @@
 import { DEFAULT_HEADLESS_POOL_ID } from "@pilot/contracts";
-import { Compass, FileCode2, Plus, RefreshCw, Upload } from "lucide-react";
+import { Compass, FileCode2, Plus, RefreshCw, Terminal, Upload } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { HttpImportModal } from "../components/scripts/HttpImportModal.js";
 import { ScriptEditorModal } from "../components/scripts/ScriptEditorModal.js";
 import {
   buildDefaultScriptParams,
@@ -116,6 +117,9 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
     name: string;
     existing?: ScriptListItem;
   } | null>(null);
+
+  // HAR / cURL 导入弹窗
+  const [httpImportOpen, setHttpImportOpen] = useState(false);
 
   // 参数配置运行弹窗
   const [paramRunModal, setParamRunModal] = useState<ParamRunModalState | null>(null);
@@ -248,7 +252,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
     [effectiveDeviceIds, availableDevices],
   );
 
-  const { openEditor, editorModalProps } = useScriptEditorState({
+  const { openEditor, openEditorFromImport, editorModalProps } = useScriptEditorState({
     effectiveDevices,
     onReload: load,
   });
@@ -1169,6 +1173,9 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                   }}
                 />
               </label>
+              <Button onClick={() => setHttpImportOpen(true)}>
+                <Terminal size={14} /> {t("scripts.page.importHttp")}
+              </Button>
               <Button variant="primary" onClick={() => openEditor()}>
                 <Plus size={14} /> {t("scripts.page.newScript")}
               </Button>
@@ -1547,6 +1554,34 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
           void performScriptUpgrade(target, true);
         }}
         onClose={() => setConfirmUpgrade(null)}
+      />
+
+      <HttpImportModal
+        open={httpImportOpen}
+        onClose={() => setHttpImportOpen(false)}
+        onGenerated={(draft) => {
+          setHttpImportOpen(false);
+          openEditorFromImport(draft);
+          pushToast(
+            draft.createdEnvVar
+              ? t("scripts.httpImport.toastGeneratedWithEnv", {
+                  envName: draft.createdEnvVar.name,
+                })
+              : t("scripts.httpImport.toastGenerated"),
+            { tone: "success" },
+          );
+          if (draft.warnings.length > 0) {
+            const preview = draft.warnings.slice(0, 3).join(" · ");
+            const suffix = draft.warnings.length > 3 ? ` (+${draft.warnings.length - 3})` : "";
+            pushToast(
+              t("scripts.httpImport.toastWarningsTitle", { count: draft.warnings.length }),
+              {
+                tone: "warn",
+                detail: `${preview}${suffix}`,
+              },
+            );
+          }
+        }}
       />
 
       <ScriptEditorModal {...editorModalProps} />

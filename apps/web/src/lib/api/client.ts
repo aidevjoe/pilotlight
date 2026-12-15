@@ -192,6 +192,71 @@ export interface ScriptListItem extends ScriptRecord {
   }>;
 }
 
+export type HttpImportFormatItem = "curl" | "har";
+export type HttpImportImpersonateProfile = "chrome" | "firefox" | "okhttp" | "ios18";
+
+export interface HttpImportCredentialPreview {
+  kind: "cookie" | "authorization" | "header";
+  headerName: string;
+  origin: string;
+  maskedValue: string;
+  suggestedEnvName: string;
+}
+
+export interface HttpImportRequestPreview {
+  index: number;
+  method: string;
+  url: string;
+  origin: string;
+  hostname: string;
+  pathname: string;
+  contentType?: string;
+  hasBody: boolean;
+  headerCount: number;
+  hasCredential: boolean;
+  responseStatus?: number;
+  responseMimeType?: string;
+  isNoise: boolean;
+  noiseReason?: string;
+  warnings: string[];
+}
+
+export interface HttpImportParseResult {
+  importId: string;
+  format: HttpImportFormatItem;
+  totalCount: number;
+  noiseCount: number;
+  requests: HttpImportRequestPreview[];
+  primaryCredential?: HttpImportCredentialPreview;
+  credentials: HttpImportCredentialPreview[];
+  suggestedScriptId: string;
+  suggestedName: string;
+  suggestedEnvName?: string;
+  suggestedImpersonate?: HttpImportImpersonateProfile;
+  suggestedBaseUrl?: string;
+  warnings: string[];
+}
+
+export interface HttpImportGeneratedDraft {
+  manifest: {
+    id: string;
+    name: string;
+    version: string;
+    entry: string;
+    platforms?: ScriptPlatformItem[];
+    permissions: string[];
+    accountEnv?: string;
+    allowedEnv?: string[];
+    triggerMode?: ScriptTriggerModeItem;
+    description?: string;
+    timeoutMs?: number;
+  };
+  sourceCode: string;
+  warnings: string[];
+  selectedCount: number;
+  createdEnvVar?: EnvVarItem;
+}
+
 export interface MarketSourceItem {
   id: string;
   name: string;
@@ -955,6 +1020,27 @@ export const api = {
         body: JSON.stringify({ zipBase64 }),
       },
     ),
+  parseHttpImport: (input: { raw: string; format?: "auto" | HttpImportFormatItem }) =>
+    request<HttpImportParseResult>("/api/scripts/import-http/parse", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  generateHttpImport: (input: {
+    importId: string;
+    selectedIndices?: number[];
+    scriptId?: string;
+    name?: string;
+    description?: string;
+    envName?: string;
+    useAccountEnv?: boolean;
+    impersonate?: HttpImportImpersonateProfile | false;
+    saveExtractedEnv?: boolean;
+    envRemark?: string;
+  }) =>
+    request<HttpImportGeneratedDraft>("/api/scripts/import-http/generate", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
   toggleScript: (scriptId: string, enabled?: boolean) =>
     request<{ item: ScriptListItem }>(`/api/scripts/${encodeURIComponent(scriptId)}/toggle`, {
       method: "POST",

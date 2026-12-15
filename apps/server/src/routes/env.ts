@@ -22,7 +22,7 @@ const VALID_STATUSES = new Set<EnvVarStatus>(["active", "expired", "invalid"]);
 const VALID_NAME_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/;
 const MAX_ENV_VALUE_LENGTH = 64 * 1024;
 
-function assertValidEnvName(raw: unknown): string {
+export function assertValidEnvName(raw: unknown): string {
   const name = typeof raw === "string" ? raw.trim() : "";
   if (!name || !VALID_NAME_RE.test(name)) {
     throw new ValidationError(
@@ -32,7 +32,7 @@ function assertValidEnvName(raw: unknown): string {
   return name;
 }
 
-function assertValidEnvValue(raw: unknown): string {
+export function assertValidEnvValue(raw: unknown): string {
   if (typeof raw !== "string") {
     throw new ValidationError("value must be a string");
   }
@@ -50,7 +50,7 @@ export function maskEnvValue(value: string): string {
   return `${value.slice(0, 3)}${"•".repeat(6)}${value.slice(-3)}`;
 }
 
-function toMaskedEnvItem(item: EnvVarRecord): EnvVarRecord & { masked: true } {
+export function toMaskedEnvItem(item: EnvVarRecord): EnvVarRecord & { masked: true } {
   return {
     ...item,
     value: maskEnvValue(item.value),

@@ -10,6 +10,7 @@ import {
 } from "../../components/scripts/ScriptParamsForm.js";
 import {
   api,
+  type HttpImportGeneratedDraft,
   type ScriptListItem,
   type ScriptPlatformItem,
   type ScriptTriggerModeItem,
@@ -174,8 +175,48 @@ export function useScriptEditorState({
     }
   };
 
+  const openEditorFromImport = (draft: HttpImportGeneratedDraft) => {
+    setEditorError(null);
+    setSavingEditor(false);
+    setEditingExisting(false);
+    setLoadingEditorFiles(false);
+    const resolvedEntry = draft.manifest.entry || "index.ts";
+    setScriptId(draft.manifest.id);
+    setScriptName(draft.manifest.name);
+    setVersion(draft.manifest.version || "1.0.0");
+    setMinPilotVersion("");
+    setScriptLang(/\.(?:js|mjs)$/i.test(resolvedEntry) ? "js" : "ts");
+    setEntryPath(resolvedEntry);
+    setEditorFiles([{ path: resolvedEntry, content: draft.sourceCode }]);
+    setActiveFilePath(resolvedEntry);
+    setEditorAssets([]);
+    setDescription(draft.manifest.description ?? "");
+    setTimeoutMs(String(draft.manifest.timeoutMs ?? 30_000));
+    setAuthor("me");
+    setAuthorUrl("");
+    setRepository("");
+    setTargetAppName("");
+    setTargetAppPkg("");
+    setTargetAppIosBundleId("");
+    setTags([]);
+    setParamsJson("");
+    setTriggerMode(draft.manifest.triggerMode ?? "manual");
+    setPlatforms(draft.manifest.platforms ?? ["headless"]);
+    setPermissions([...draft.manifest.permissions]);
+    const importedAccountEnv = draft.manifest.accountEnv ?? "";
+    setAccountEnv(importedAccountEnv);
+    setAllowedEnvText(
+      (draft.manifest.allowedEnv ?? []).filter((n) => n !== importedAccountEnv).join(", "),
+    );
+    setEditorOpen(true);
+  };
+
   const handleApplyScriptMode = (mode: "device" | "headless") => {
     const effectiveMode = isHeadlessMode ? "headless" : mode;
+    const currentlyHeadless = isHeadlessOnly(platforms);
+    if ((effectiveMode === "headless") === currentlyHeadless) {
+      return;
+    }
     const nextPlatforms: ScriptPlatformItem[] =
       effectiveMode === "headless" ? ["headless"] : ["android"];
     const nextPerms =
@@ -429,6 +470,7 @@ export function useScriptEditorState({
 
   return {
     openEditor,
+    openEditorFromImport,
     editorModalProps: {
       open: editorOpen,
       onClose: () => setEditorOpen(false),

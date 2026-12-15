@@ -121,7 +121,7 @@ describe("server Streamable HTTP MCP", () => {
     }
   });
 
-  it("handles initialize, ping, notifications, and lists all 38 MCP tools", async () => {
+  it("handles initialize, ping, notifications, and lists all 39 MCP tools", async () => {
     const ctx = makeCtx();
     const init = await handleMcpJsonRpc(ctx, { jsonrpc: "2.0", id: 1, method: "initialize" });
     expect(init?.result).toMatchObject({
@@ -168,7 +168,8 @@ describe("server Streamable HTTP MCP", () => {
     expect(names).toContain("pilot_script_store");
     expect(names).toContain("pilot_device_diagnose");
     expect(names).toContain("pilot_install_zip");
-    expect(SERVER_MCP_TOOLS).toHaveLength(38);
+    expect(names).toContain("pilot_import_http_script");
+    expect(SERVER_MCP_TOOLS).toHaveLength(39);
 
     const resources = await handleMcpJsonRpc(ctx, {
       jsonrpc: "2.0",
@@ -198,7 +199,7 @@ describe("server Streamable HTTP MCP", () => {
     });
     const headlessTools =
       (headlessList?.result as { tools: Array<{ name: string }> } | undefined)?.tools ?? [];
-    expect(headlessTools).toHaveLength(28);
+    expect(headlessTools).toHaveLength(29);
     expect(headlessTools.some((t) => t.name === "pilot_screenshot_device")).toBe(false);
     expect(headlessTools.some((t) => t.name === "pilot_match_template")).toBe(false);
     expect(headlessTools.some((t) => t.name === "pilot_device_diagnose")).toBe(false);
@@ -209,6 +210,7 @@ describe("server Streamable HTTP MCP", () => {
     expect(headlessTools.some((t) => t.name === "pilot_get_run_frame")).toBe(true);
     expect(headlessTools.some((t) => t.name === "pilot_script_store")).toBe(true);
     expect(headlessTools.some((t) => t.name === "pilot_install_zip")).toBe(true);
+    expect(headlessTools.some((t) => t.name === "pilot_import_http_script")).toBe(true);
 
     const blockedCall = await handleMcpJsonRpc(headlessCtx, {
       jsonrpc: "2.0",
@@ -989,10 +991,10 @@ export default defineHeadlessScript({
       screenSize: "1080x2400",
       nodeCount: 2,
       nodes: [
-        { text: "领取奖励", bounds: [100, 200, 400, 280], clickable: true },
-        { text: "关闭", bounds: [900, 120, 980, 200], clickable: true },
+        { text: "Primary Action", bounds: [100, 200, 400, 280], clickable: true },
+        { text: "Close", bounds: [900, 120, 980, 200], clickable: true },
       ],
-      unpositionedText: ["今日可领"],
+      unpositionedText: ["Status Banner"],
     });
 
     const e1 = ctx.runRepo.appendEvent({
@@ -1105,7 +1107,7 @@ export default defineHeadlessScript({
     expect(framePayload.runId).toBe("run-diag-1");
     expect(framePayload.frame.frameSeq).toBe(12);
     expect(framePayload.frame.packageName).toBe("com.demo.shop");
-    expect(framePayload.frame.nodes.map((n) => n.text)).toEqual(["领取奖励", "关闭"]);
+    expect(framePayload.frame.nodes.map((n) => n.text)).toEqual(["Primary Action", "Close"]);
 
     const missingFrameRes = await handleMcpJsonRpc(ctx, {
       jsonrpc: "2.0",
@@ -1493,8 +1495,8 @@ return "done";`,
     const { screenPng } = makeSyntheticPatternImages();
     const calls: string[] = [];
     const fakeXml = `<hierarchy rotation="0">
-      <node package="com.demo.app" text="顶部按钮" bounds="[100,100][300,200]" clickable="true" />
-      <node package="com.demo.app" text="底部按钮" bounds="[100,1800][300,1900]" clickable="true" />
+      <node package="com.demo.app" text="Top Button" bounds="[100,100][300,200]" clickable="true" />
+      <node package="com.demo.app" text="Bottom Button" bounds="[100,1800][300,1900]" clickable="true" />
     </hierarchy>`;
 
     const createFakeAdapter = (deviceId: string): DeviceAdapter => ({
@@ -1596,8 +1598,8 @@ return "done";`,
     };
     expect(inspectJson.nodeCount).toBe(1);
     expect(inspectJson.totalNodeCount).toBe(2);
-    expect(inspectJson.nodes[0]?.text).toBe("顶部按钮");
-    expect(inspectJson.hierarchyXml).toContain("顶部按钮");
+    expect(inspectJson.nodes[0]?.text).toBe("Top Button");
+    expect(inspectJson.hierarchyXml).toContain("Top Button");
 
     // 2. pilot_device_gesture: long_click, double_click, press_key (and invalid key rejection)
     await handleMcpJsonRpc(ctx, {
@@ -2076,5 +2078,45 @@ export default defineHeadlessScript({
     expect(reinstallActive.activated).toBe(true);
     expect(ctx.scriptVersionRepo.getActive("custom.zip_pkg")?.version).toBe("1.1.0");
     expect(ctx.auditRepo.query({ action: "script.install_zip" }).items).toHaveLength(4);
+  });
+
+  it("generates a read-only headless script draft via pilot_import_http_script without saving or leaking secrets", async () => {
+    const ctx = makeCtx("headless");
+    const res = await handleMcpJsonRpc(ctx, {
+      jsonrpc: "2.0",
+      id: 140,
+      method: "tools/call",
+      params: {
+        name: "pilot_import_http_script",
+        arguments: {
+          raw: "curl 'api.example.com/v1/sign' -H 'Cookie: sid=PLACEHOLDER_MCP_SECRET_42' -H 'User-Agent: Mozilla/5.0 Chrome/131.0.0.0 Safari/537.36'",
+          useAccountEnv: true,
+        },
+      },
+    });
+    expect((res?.result as { isError?: boolean } | undefined)?.isError).toBeUndefined();
+    const text =
+      (res?.result as { content?: Array<{ text: string }> } | undefined)?.content?.[0]?.text ??
+      "{}";
+    expect(text).not.toContain("PLACEHOLDER_MCP_SECRET_42");
+    const payload = JSON.parse(text) as {
+      ok: boolean;
+      format: string;
+      suggestedEnvName?: string;
+      suggestedImpersonate?: string;
+      manifest: { id: string; accountEnv?: string; permissions: string[] };
+      sourceCode: string;
+    };
+    expect(payload.ok).toBe(true);
+    expect(payload.format).toBe("curl");
+    expect(payload.suggestedEnvName).toBe("EXAMPLE_COOKIE");
+    expect(payload.suggestedImpersonate).toBe("chrome");
+    expect(payload.manifest.accountEnv).toBe("EXAMPLE_COOKIE");
+    expect(payload.manifest.permissions).toEqual(["http.outbound", "env.read", "env.status"]);
+    expect(payload.sourceCode).toContain("defineHeadlessScript");
+    expect(payload.sourceCode).toContain("cookies: credential,");
+    // Strictly read-only: neither script nor env var is persisted
+    expect(ctx.scriptRepo.list()).toHaveLength(0);
+    expect(ctx.envRepo.list()).toHaveLength(0);
   });
 });

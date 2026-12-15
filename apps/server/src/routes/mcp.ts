@@ -12,6 +12,7 @@ import {
   type TextNode,
 } from "@pilot/contracts";
 import { parseUiHierarchy, ScreenReader } from "@pilot/device-gateway";
+import { generateHeadlessScript, parseHttpImport } from "@pilot/script-runner";
 import { getSdkDts, type ScriptPlatform } from "@pilot/script-sdk";
 import { recordMcpAudit } from "../audit.js";
 import { cleanupScheduleReferences, cleanupScriptReferences } from "../cleanup-references.js";
@@ -19,6 +20,12 @@ import type { ControlPlaneContext } from "../context.js";
 import { computeRunHealthReport } from "../execution/run-health.js";
 import { readJsonBody, sendJson } from "../http-utils.js";
 import { saveSchedule } from "../schedules/schedule-service.js";
+import {
+  deduplicateScriptId,
+  parseFormatInput,
+  parseImpersonateOption,
+  validateImportedScriptId,
+} from "../scripts/http-import-service.js";
 import {
   buildScriptResponseItem,
   collectExportFiles,
@@ -43,6 +50,7 @@ import {
   stopDeviceApp,
   wakeDeviceScreen,
 } from "./devices/helpers.js";
+import { assertValidEnvName } from "./env.js";
 
 export const MCP_PROTOCOL_VERSION = "2024-11-05";
 
@@ -1068,6 +1076,50 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
         },
       },
       required: ["zipBase64"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pilot_import_http_script",
+    description:
+      "Parse a cURL command (or multi-cURL / HAR 1.2 JSON) and generate a draft defineHeadlessScript (manifest + TypeScript sourceCode) without saving to disk or returning plaintext values for recognized credential headers (review warnings for any secrets in query parameters or request bodies). Use pilot_save_script to install the generated draft after review.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        raw: {
+          type: "string",
+          description: "Raw cURL command(s) or HAR 1.2 JSON string",
+        },
+        format: {
+          type: "string",
+          enum: ["auto", "curl", "har"],
+          description: "Input format (default: auto)",
+        },
+        selectedIndices: {
+          type: "array",
+          items: { type: "number" },
+          description: "Optional request indices to include (defaults to all non-noise requests)",
+        },
+        scriptId: { type: "string", description: "Optional target script ID override" },
+        name: { type: "string", description: "Optional script display name override" },
+        description: { type: "string", description: "Optional script description override" },
+        envName: {
+          type: "string",
+          description: "Optional env var name for extracted credentials",
+        },
+        useAccountEnv: {
+          type: "boolean",
+          description:
+            "Bind credential via manifest.accountEnv with ctx.env.markCurrent (default: true; set false to use allowedEnv without markCurrent)",
+        },
+        impersonate: {
+          type: "string",
+          enum: ["chrome", "firefox", "okhttp", "ios18", "off"],
+          description:
+            "TLS/HTTP2 fingerprint profile override (omit to auto-detect from User-Agent, or 'off' to disable)",
+        },
+      },
+      required: ["raw"],
       additionalProperties: false,
     },
   },
@@ -2777,6 +2829,55 @@ export async function executeMcpTool(
           activated: result.activated,
           packageSha256: result.installed.packageSha256,
           item: result.item,
+        });
+      }
+
+      case "pilot_import_http_script": {
+        const raw = requireString(args, "raw");
+        const format = parseFormatInput(args.format);
+        const parsed = parseHttpImport(raw, { format });
+        const selectedIndices = Array.isArray(args.selectedIndices)
+          ? args.selectedIndices.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n >= 0)
+          : undefined;
+        const explicitScriptId =
+          typeof args.scriptId === "string" && args.scriptId.trim()
+            ? validateImportedScriptId(args.scriptId)
+            : undefined;
+        const scriptId = explicitScriptId ?? deduplicateScriptId(ctx, parsed.suggestedScriptId);
+        const existingConflict = Boolean(explicitScriptId && ctx.scriptRepo.getById(scriptId));
+        const impersonate = parseImpersonateOption(args.impersonate);
+        const envName =
+          typeof args.envName === "string" && args.envName.trim()
+            ? assertValidEnvName(args.envName)
+            : undefined;
+        const generated = generateHeadlessScript(parsed, {
+          ...(selectedIndices && selectedIndices.length > 0 ? { selectedIndices } : {}),
+          scriptId,
+          ...(typeof args.name === "string" && args.name.trim() ? { name: args.name.trim() } : {}),
+          ...(typeof args.description === "string" && args.description.trim()
+            ? { description: args.description.trim() }
+            : {}),
+          ...(envName ? { envName } : {}),
+          ...(typeof args.useAccountEnv === "boolean" ? { useAccountEnv: args.useAccountEnv } : {}),
+          ...(impersonate !== undefined ? { impersonate } : {}),
+        });
+        const warnings = existingConflict
+          ? [
+              ...generated.warnings,
+              `Script ID "${scriptId}" already exists; saving this draft via pilot_save_script will overwrite it.`,
+            ]
+          : generated.warnings;
+        return okText({
+          ok: true,
+          format: parsed.format,
+          totalRequests: parsed.totalCount,
+          noiseFiltered: parsed.noiseCount,
+          selectedCount: generated.selectedCount,
+          suggestedEnvName: parsed.suggestedEnvName ?? null,
+          suggestedImpersonate: parsed.suggestedImpersonate ?? null,
+          manifest: generated.manifest,
+          sourceCode: generated.sourceCode,
+          warnings,
         });
       }
 

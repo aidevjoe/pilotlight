@@ -214,6 +214,9 @@ export function createControlPlaneContext(options: {
       runRepo
         .listRuns({ sinceMs: windowStartMs, limit: 5000 })
         .filter((r) => r.startedAt <= windowEndMs),
+    getLocale: () => (configRepo.getConfig().console?.locale === "en-US" ? "en-US" : "zh-CN"),
+    resolveTargetName: (targetKind, targetId) =>
+      targetKind === "device" ? deviceRepo.getById(targetId)?.name : undefined,
   });
   notificationService.attachToEventBus(eventBus);
 

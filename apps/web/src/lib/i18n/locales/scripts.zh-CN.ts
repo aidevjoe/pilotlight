@@ -529,4 +529,50 @@ export const scriptsZhCN = {
   "scripts.detail.customPermission": "自定义权限",
   "scripts.detail.platformsLabel": "适用平台",
   "scripts.detail.allPlatforms": "全平台",
+
+  // HttpImportModal (HAR / cURL 导入)
+  "scripts.page.importHttp": "从 HAR / cURL 导入",
+  "scripts.httpImport.title": "从 HAR / cURL 导入生成 Headless 脚本",
+  "scripts.httpImport.subtitle":
+    "粘贴 cURL 命令或上传浏览器导出的 .har 抓包文件，自动提取凭据并生成可编辑脚本",
+  "scripts.httpImport.step1Hint":
+    "支持 Chrome / Firefox DevTools 复制的 cURL（Bash / cmd，可一次粘贴多条）或导出的 HAR 1.2 文件（最大 10 MB）。",
+  "scripts.httpImport.uploadHarBtn": "选择 .har 文件",
+  "scripts.httpImport.textareaPlaceholder":
+    "粘贴 curl 'https://api.example.com/...' -H '...' 或拖入 .har 文件",
+  "scripts.httpImport.parseBtn": "解析请求",
+  "scripts.httpImport.parsing": "解析中...",
+  "scripts.httpImport.backBtn": "上一步",
+  "scripts.httpImport.generateBtn": "生成并打开编辑器",
+  "scripts.httpImport.generating": "生成中...",
+  "scripts.httpImport.parsedSummary":
+    "已识别 {format} · 共 {total} 条请求（已过滤 {noise} 条噪音）",
+  "scripts.httpImport.showNoise": "显示静态资源/埋点噪音 ({count})",
+  "scripts.httpImport.selectAllNonNoise": "全选有效请求",
+  "scripts.httpImport.clearSelection": "清空",
+  "scripts.httpImport.filterPlaceholder": "按 URL / 方法筛选请求...",
+  "scripts.httpImport.selectedCount": "已选 {count} 条（最多 30 条）",
+  "scripts.httpImport.noiseBadge": "噪音",
+  "scripts.httpImport.credBadge": "含凭据",
+  "scripts.httpImport.moveUp": "上移",
+  "scripts.httpImport.moveDown": "下移",
+  "scripts.httpImport.fieldScriptId": "脚本 ID",
+  "scripts.httpImport.fieldName": "脚本名称",
+  "scripts.httpImport.fieldImpersonate": "TLS/HTTP2 指纹模拟",
+  "scripts.httpImport.impersonateOff": "关闭（原生 Node）",
+  "scripts.httpImport.fieldEnvName": "凭据环境变量名",
+  "scripts.httpImport.useAccountEnv": "使用多账号模式（accountEnv + 401/403 自动标记过期）",
+  "scripts.httpImport.saveExtractedEnv": "同时将提取的凭据保存为环境变量（脱敏预览：{masked}）",
+  "scripts.httpImport.saveExtractedEnvGeneric": "同时将当前所选请求提取的凭据保存为环境变量",
+  "scripts.httpImport.saveExtractedEnvHint":
+    "注意：同名环境变量将追加为一条新凭据条目（多账号语义），不会覆盖已有条目。",
+  "scripts.httpImport.unsavedEnvReminder":
+    "未勾选保存时，请在运行脚本前到「环境变量」页手动创建「{envName}」。",
+  "scripts.httpImport.warningsTitle": "导入提示与注意事项",
+  "scripts.httpImport.toastGenerated": "已生成 Headless 脚本草稿，请在编辑器中检查并保存",
+  "scripts.httpImport.toastGeneratedWithEnv": "已生成脚本草稿，并新增环境变量「{envName}」",
+  "scripts.httpImport.toastWarningsTitle": "导入脚本有 {count} 条安全或配置提醒，请保存前核对",
+  "scripts.httpImport.errEmptyInput": "请先粘贴 cURL 命令或选择 .har 文件",
+  "scripts.httpImport.errFileTooLarge": "文件大小超过 10 MB 上限，请先精简抓包记录后再导入",
+  "scripts.httpImport.errNoSelection": "请至少勾选 1 条 HTTP 请求",
 } as const;

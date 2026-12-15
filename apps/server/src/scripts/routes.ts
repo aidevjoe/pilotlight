@@ -36,6 +36,7 @@ import {
 } from "../http-utils.js";
 import { Router } from "../router.js";
 import { parseOptionalRecovery } from "../validation/recovery.js";
+import { generateHttpImportSession, parseHttpImportSession } from "./http-import-service.js";
 import { mergeScriptEntriesState } from "./script-entries.js";
 import {
   buildScriptResponseItem,
@@ -108,6 +109,19 @@ const scriptRouter = new Router()
       detail: { templateId: tpl.id, version: record.version },
     });
     sendJson(res, 200, { item: buildScriptResponseItem(ctx, record), version: installed });
+  })
+  // ---------- HAR / cURL 导入生成 Headless 脚本 ----------
+  .post("/api/scripts/import-http/parse", async ({ req, res, ctx }) => {
+    const body = await readJsonBody<{ raw?: unknown; format?: unknown }>(req, 12 * 1024 * 1024);
+    const result = parseHttpImportSession(ctx, req, body);
+    res.setHeader("Cache-Control", "no-store");
+    sendJson(res, 200, result);
+  })
+  .post("/api/scripts/import-http/generate", async ({ req, res, ctx }) => {
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    const result = generateHttpImportSession(ctx, req, body);
+    res.setHeader("Cache-Control", "no-store");
+    sendJson(res, 200, result);
   })
   // ---------- 脚本安装（ZIP 上传）/ 列表 / 创建与更新 ----------
   .post("/api/scripts/install-zip", async ({ req, res, ctx, url }) => {

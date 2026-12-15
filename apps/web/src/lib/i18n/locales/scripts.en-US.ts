@@ -546,4 +546,57 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.detail.customPermission": "Custom permission",
   "scripts.detail.platformsLabel": "Target Platforms",
   "scripts.detail.allPlatforms": "All Platforms",
+
+  // HttpImportModal (HAR / cURL import)
+  "scripts.page.importHttp": "Import HAR / cURL",
+  "scripts.httpImport.title": "Import Headless Script from HAR / cURL",
+  "scripts.httpImport.subtitle":
+    "Paste cURL commands or upload a browser .har capture to extract credentials and generate an editable script",
+  "scripts.httpImport.step1Hint":
+    "Supports cURL copied from Chrome / Firefox DevTools (Bash or cmd, single or multiple) or HAR 1.2 files (up to 10 MB).",
+  "scripts.httpImport.uploadHarBtn": "Choose .har File",
+  "scripts.httpImport.textareaPlaceholder":
+    "Paste curl 'https://api.example.com/...' -H '...' or drop a .har file",
+  "scripts.httpImport.parseBtn": "Parse Requests",
+  "scripts.httpImport.parsing": "Parsing...",
+  "scripts.httpImport.backBtn": "Back",
+  "scripts.httpImport.generateBtn": "Generate & Open Editor",
+  "scripts.httpImport.generating": "Generating...",
+  "scripts.httpImport.parsedSummary":
+    "Detected {format} · {total} request(s) ({noise} noise filtered)",
+  "scripts.httpImport.showNoise": "Show static/analytics noise ({count})",
+  "scripts.httpImport.selectAllNonNoise": "Select non-noise",
+  "scripts.httpImport.clearSelection": "Clear",
+  "scripts.httpImport.filterPlaceholder": "Filter requests by URL or method...",
+  "scripts.httpImport.selectedCount": "{count} selected (max 30)",
+  "scripts.httpImport.noiseBadge": "Noise",
+  "scripts.httpImport.credBadge": "Auth",
+  "scripts.httpImport.moveUp": "Move up",
+  "scripts.httpImport.moveDown": "Move down",
+  "scripts.httpImport.fieldScriptId": "Script ID",
+  "scripts.httpImport.fieldName": "Script Name",
+  "scripts.httpImport.fieldImpersonate": "TLS/HTTP2 Impersonation",
+  "scripts.httpImport.impersonateOff": "Off (native Node)",
+  "scripts.httpImport.fieldEnvName": "Credential Env Var Name",
+  "scripts.httpImport.useAccountEnv":
+    "Use multi-account mode (accountEnv + auto markCurrent on 401/403)",
+  "scripts.httpImport.saveExtractedEnv":
+    "Also save extracted credential as an env var (preview: {masked})",
+  "scripts.httpImport.saveExtractedEnvGeneric":
+    "Also save the credential extracted from selected requests as an env var",
+  "scripts.httpImport.saveExtractedEnvHint":
+    "Note: appends a new entry under this env var name (multi-account semantics) rather than overwriting existing entries.",
+  "scripts.httpImport.unsavedEnvReminder":
+    'When unchecked, create "{envName}" in Environment Variables before running the script.',
+  "scripts.httpImport.warningsTitle": "Import Warnings & Notes",
+  "scripts.httpImport.toastGenerated":
+    "Generated headless script draft; review and save in the editor",
+  "scripts.httpImport.toastGeneratedWithEnv":
+    'Generated script draft and saved env var "{envName}"',
+  "scripts.httpImport.toastWarningsTitle":
+    "{count} import warning(s) to review before saving the script",
+  "scripts.httpImport.errEmptyInput": "Please paste a cURL command or choose a .har file first",
+  "scripts.httpImport.errFileTooLarge":
+    "File exceeds the 10 MB limit; trim the capture before importing",
+  "scripts.httpImport.errNoSelection": "Select at least 1 HTTP request",
 };
