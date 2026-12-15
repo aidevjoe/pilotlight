@@ -15,6 +15,7 @@ import {
   buildQueueFinishedNotification,
   buildQueueStepFailedNotification,
   buildScriptFailedNotification,
+  formatPatrolRunLabel,
   isConnectionErrorMessage,
 } from "../src/execution/run-notifications.js";
 import { DeviceTargetRuntime } from "../src/execution/runtime/device-runtime.js";
@@ -255,13 +256,13 @@ describe("Localized detailed run notifications", () => {
         transportAddr: "192.168.1.100:38491",
       },
       runId: "run-123",
-      runLabel: "每日任务队列",
+      runLabel: "Daily Queue",
       stepIndex: 4,
       totalSteps: 7,
-      stepLabel: "看视频任务",
-      activityId: "script:demo:video",
+      stepLabel: "Sync Step",
+      activityId: "script:demo:sync",
       scriptId: "demo",
-      entryId: "video",
+      entryId: "sync",
       durationMs: 39_800,
       attempts: 2,
       maxRetries: 1,
@@ -271,9 +272,9 @@ describe("Localized detailed run notifications", () => {
       hasFailureSnapshot: true,
     });
 
-    expect(evt.title).toBe("[Test-Tablet] 步骤失败：看视频任务");
+    expect(evt.title).toBe("[Test-Tablet] 步骤失败：Sync Step");
     expect(evt.body).toContain("设备：Test-Tablet (192.168.1.100:38491)");
-    expect(evt.body).toContain("任务：每日任务队列 · 步骤 4/7（成功 1 / 失败 3）");
+    expect(evt.body).toContain("任务：Daily Queue · 步骤 4/7（成功 1 / 失败 3）");
     expect(evt.body).toContain("耗时：39.8s · 重试：1/1");
     expect(evt.body).toContain("提示：设备连接异常（当前登记地址 192.168.1.100:38491）");
     expect(evt.body).toContain("现场快照：已自动保存");
@@ -296,15 +297,15 @@ describe("Localized detailed run notifications", () => {
         transportAddr: "192.168.1.100:38491",
       },
       runId: "run-456",
-      runLabel: "Check-in",
-      displayName: "Daily Check-in",
-      activityId: "script:demo:checkin",
+      runLabel: "Sync",
+      displayName: "Daily Sync",
+      activityId: "script:demo:sync",
       scriptId: "demo",
       durationMs: 125_000,
       errorText: "adb push failed: device offline",
     });
 
-    expect(failed.title).toBe("[Test-Tablet] Script failed: Daily Check-in");
+    expect(failed.title).toBe("[Test-Tablet] Script failed: Daily Sync");
     expect(failed.body).toContain("Device: Test-Tablet (192.168.1.100:38491)");
     expect(failed.body).toContain("Duration: 2m 5s");
     expect(failed.body).toContain(
@@ -320,12 +321,20 @@ describe("Localized detailed run notifications", () => {
       completedCount: 3,
       totalSteps: 3,
       durationMs: 4_500,
-      output: { points: 100 },
+      output: { items: 100 },
     });
 
     expect(finished.title).toBe("[Headless Pool] Run finished: API Batch");
     expect(finished.body).toContain("Target: Headless Pool");
     expect(finished.body).toContain("Progress: 3/3 steps completed · Duration: 4.5s");
-    expect(finished.body).toContain("Output: points: 100");
+    expect(finished.body).toContain("Output: items: 100");
+  });
+
+  it("formats patrol run labels from resolved script names according to console locale", () => {
+    expect(formatPatrolRunLabel(["Task A"], "zh-CN")).toBe("Task A");
+    expect(formatPatrolRunLabel(["Task A", "Task B"], "zh-CN")).toBe("Task A、Task B");
+    expect(formatPatrolRunLabel(["Task A", "Task B", "Task C"], "zh-CN")).toBe("Task A 等 3 项");
+    expect(formatPatrolRunLabel(["Task A", "Task B"], "en-US")).toBe("Task A, Task B");
+    expect(formatPatrolRunLabel(["Task A", "Task B", "Task C"], "en-US")).toBe("Task A +2 more");
   });
 });

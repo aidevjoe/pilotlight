@@ -61,6 +61,25 @@ export function normalizeAppLocale(locale?: string): AppLocale {
   return locale === "en-US" ? "en-US" : "zh-CN";
 }
 
+/**
+ * 生成巡检任务的展示名称：优先使用已解析的脚本/入口名，避免重复显示 "Headless patrol (N item(s))"。
+ */
+export function formatPatrolRunLabel(names: readonly string[], locale: AppLocale): string {
+  const cleaned = names.map((n) => n.trim()).filter(Boolean);
+  if (cleaned.length === 0) {
+    return locale === "zh-CN" ? "冷却巡检" : "Patrol";
+  }
+  if (cleaned.length === 1) {
+    return cleaned[0] ?? "";
+  }
+  if (cleaned.length === 2) {
+    return locale === "zh-CN" ? `${cleaned[0]}、${cleaned[1]}` : `${cleaned[0]}, ${cleaned[1]}`;
+  }
+  return locale === "zh-CN"
+    ? `${cleaned[0]} 等 ${cleaned.length} 项`
+    : `${cleaned[0]} +${cleaned.length - 1} more`;
+}
+
 export function formatNotificationDuration(durationMs: number, locale: AppLocale): string {
   const safeMs = Math.max(0, Math.round(durationMs));
   if (safeMs < 1000) {

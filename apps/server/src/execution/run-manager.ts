@@ -33,6 +33,7 @@ import {
   buildScriptFailedNotification,
   buildScriptFinishedNotification,
   formatOutputBrief,
+  formatPatrolRunLabel,
   isConnectionErrorMessage,
   type NotificationTargetInfo,
   normalizeAppLocale,
@@ -1475,10 +1476,8 @@ export class RunManager {
     }
 
     const dryRun = input.dryRun ?? false;
-    const label =
-      target.kind === "headless"
-        ? `Headless patrol (${targetIds.length} item(s))`
-        : `Patrol (${targetIds.length} item(s))`;
+    const resolvedNames = targetIds.map((id) => targetLabels.get(id) ?? id);
+    const label = formatPatrolRunLabel(resolvedNames, this.getNotificationLocale());
     const runId = `patrol-${Date.now()}-${randomUUID().slice(0, 6)}`;
     const patrolLiveSteps: LiveStepProgress[] = targetIds.map((id, idx) => ({
       index: idx + 1,

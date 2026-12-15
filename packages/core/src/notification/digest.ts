@@ -1,9 +1,11 @@
 import type {
+  AppLocale,
   DailyDigestReport,
   DailyDigestScriptSummary,
   NotificationEvent,
   NotificationSeverity,
   QuietDigestBufferEntry,
+  TargetKind,
 } from "@pilot/contracts";
 import type { RunRecord } from "@pilot/storage";
 
@@ -60,11 +62,21 @@ function formatScalarPreview(value: unknown): string | undefined {
 
 function formatRunOutputSnippet(run: RunRecord, maxPairs = 4): string | undefined {
   if (!run.output) return undefined;
+  const entries = Object.entries(run.output);
+  if (entries.length === 0) return undefined;
+
+  // 优先展示 summary / message 等人类可读结论，其余脚本返回字段保持原始 key=value
+  const priorityKeys = new Set(["summary", "message"]);
+  const ordered = [
+    ...entries.filter(([k]) => priorityKeys.has(k)),
+    ...entries.filter(([k]) => !priorityKeys.has(k)),
+  ];
+
   const parts: string[] = [];
-  for (const [k, v] of Object.entries(run.output)) {
+  for (const [k, v] of ordered) {
     const text = formatScalarPreview(v);
     if (text !== undefined) {
-      parts.push(`${k}=${text}`);
+      parts.push(priorityKeys.has(k) ? text : `${k}=${text}`);
       if (parts.length >= maxPairs) break;
     }
   }
@@ -73,21 +85,87 @@ function formatRunOutputSnippet(run: RunRecord, maxPairs = 4): string | undefine
   return accountTag ? `[${accountTag}] ${parts.join(", ")}` : parts.join(", ");
 }
 
-function extractFailureReason(run: RunRecord): string {
+function cleanFailureReason(run: RunRecord, rawReason: string): string {
+  const trimmed = rawReason.trim();
+  const prefixMatch = /^(script:[^:\s]+(?::[^:\s]+)?):\s*(.+)$/.exec(trimmed);
+  if (!prefixMatch) {
+    return trimmed.slice(0, 160);
+  }
+  const activityId = prefixMatch[1];
+  const rest = prefixMatch[2] ?? "";
+  const steps = Array.isArray(run.summary?.steps)
+    ? (run.summary.steps as Array<{ activityId?: unknown; label?: unknown }>)
+    : [];
+  const matchedStep = steps.find(
+    (s) => s && s.activityId === activityId && typeof s.label === "string" && s.label.trim(),
+  );
+  if (matchedStep && typeof matchedStep.label === "string") {
+    return `${matchedStep.label.trim()} — ${rest}`.slice(0, 160);
+  }
+  return rest.slice(0, 160);
+}
+
+function extractFailureReason(run: RunRecord, locale: AppLocale): string {
   const summary = run.summary ?? {};
   if (typeof summary.reason === "string" && summary.reason.trim()) {
-    return summary.reason.trim().slice(0, 140);
+    return cleanFailureReason(run, summary.reason);
   }
   if (typeof summary.error === "string" && summary.error.trim()) {
-    return summary.error.trim().slice(0, 140);
+    return cleanFailureReason(run, summary.error);
   }
   if (Array.isArray(summary.errors) && summary.errors.length > 0) {
     const first = summary.errors[0];
     if (typeof first === "string" && first.trim()) {
-      return first.trim().slice(0, 140);
+      return cleanFailureReason(run, first);
     }
   }
-  return "Execution failed";
+  return locale === "en-US" ? "Execution failed" : "执行失败";
+}
+
+function stripFanoutAccountSuffix(rawLabel: string, run: RunRecord): string {
+  const remark = run.account?.remark?.trim();
+  if (!remark) {
+    return rawLabel;
+  }
+  const escaped = remark.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const stripped = rawLabel.replace(new RegExp(`\\s*·\\s*${escaped}$`), "").trim();
+  return stripped || rawLabel;
+}
+
+function formatScriptStatusText(s: DailyDigestScriptSummary, locale: AppLocale): string {
+  const running = Math.max(0, s.total - s.success - s.failed - s.stopped);
+  if (locale === "en-US") {
+    if (s.success === 0 && s.failed === 0 && s.stopped === s.total) {
+      return `stopped ${s.stopped}/${s.total}`;
+    }
+    if (s.success === 0 && s.failed === 0 && running === s.total) {
+      return `running ${running}/${s.total}`;
+    }
+    const parts = [`ok ${s.success}/${s.total}`];
+    if (s.failed > 0) parts.push(`failed ${s.failed}`);
+    if (s.stopped > 0) parts.push(`stopped ${s.stopped}`);
+    if (running > 0) parts.push(`running ${running}`);
+    return parts.join(", ");
+  }
+  if (s.success === 0 && s.failed === 0 && s.stopped === s.total) {
+    return `已停止 ${s.stopped}/${s.total}`;
+  }
+  if (s.success === 0 && s.failed === 0 && running === s.total) {
+    return `进行中 ${running}/${s.total}`;
+  }
+  const parts = [`成功 ${s.success}/${s.total}`];
+  if (s.failed > 0) parts.push(`失败 ${s.failed}`);
+  if (s.stopped > 0) parts.push(`停止 ${s.stopped}`);
+  if (running > 0) parts.push(`进行中 ${running}`);
+  return parts.join("，");
+}
+
+function resolveScriptStatusIcon(s: DailyDigestScriptSummary): string {
+  const running = Math.max(0, s.total - s.success - s.failed - s.stopped);
+  if (s.failed > 0) return "❌";
+  if (running > 0) return "⏳";
+  if (s.stopped > 0 && s.success === 0) return "⏹️";
+  return "✅";
 }
 
 export interface BuildDailyDigestOptions {
@@ -95,6 +173,8 @@ export interface BuildDailyDigestOptions {
   windowStartMs?: number;
   windowEndMs?: number;
   includeRunOutputs?: boolean;
+  locale?: AppLocale;
+  resolveTargetName?: (targetKind: TargetKind, targetId: string) => string | undefined;
 }
 
 /**
@@ -110,6 +190,7 @@ export function buildDailyDigestReport(
   const windowEndMs = options.windowEndMs ?? defaultWindow.windowEndMs;
   const date = formatLocalDateKey(windowEndMs);
   const includeRunOutputs = options.includeRunOutputs !== false;
+  const locale: AppLocale = options.locale === "en-US" ? "en-US" : "zh-CN";
 
   let successCount = 0;
   let failedCount = 0;
@@ -125,9 +206,9 @@ export function buildDailyDigestReport(
     else if (run.status === "stopped") stoppedCount += 1;
     else runningCount += 1;
 
-    // 去掉多账号扇出附加的 " · 账号备注" 后缀以便同脚本归组
+    // 仅在多账号扇出记录上剥离对应的 " · 账号备注" 后缀，避免误删多入口脚本的 " · 入口名"
     const rawLabel = run.label || run.scriptId || run.runId;
-    const cleanLabel = rawLabel.replace(/\s*·\s*[^·]+$/, "").trim() || rawLabel;
+    const cleanLabel = stripFanoutAccountSuffix(rawLabel, run);
     const key = run.scriptId
       ? run.entryId
         ? `${run.scriptId}:${run.entryId}`
@@ -167,10 +248,17 @@ export function buildDailyDigestReport(
     }
 
     if (run.status === "failed" && failedHighlights.length < 10) {
+      const targetName =
+        run.targetKind === "headless"
+          ? locale === "en-US"
+            ? "Headless"
+            : "无设备池"
+          : options.resolveTargetName?.(run.targetKind, run.targetId) || run.targetId;
+      const highlightLabel = targetName ? `[${targetName}] ${run.label}` : run.label;
       failedHighlights.push({
         runId: run.runId,
-        label: run.label,
-        reason: extractFailureReason(run),
+        label: highlightLabel,
+        reason: extractFailureReason(run, locale),
         finishedAt: run.finishedAt ?? run.startedAt,
       });
     }
@@ -182,43 +270,55 @@ export function buildDailyDigestReport(
 
   const lines: string[] = [];
   const totalRuns = runs.length;
-  lines.push(
-    `共执行 ${totalRuns} 次：成功 ${successCount} · 失败 ${failedCount}${stoppedCount > 0 ? ` · 停止 ${stoppedCount}` : ""}${runningCount > 0 ? ` · 进行中 ${runningCount}` : ""}`,
-  );
+  if (locale === "en-US") {
+    lines.push(
+      `Total ${totalRuns} run(s): ✅ ${successCount} ok · ❌ ${failedCount} failed${stoppedCount > 0 ? ` · ⏹️ ${stoppedCount} stopped` : ""}${runningCount > 0 ? ` · ⏳ ${runningCount} running` : ""}`,
+    );
+  } else {
+    lines.push(
+      `共执行 ${totalRuns} 次：✅ 成功 ${successCount} · ❌ 失败 ${failedCount}${stoppedCount > 0 ? ` · ⏹️ 停止 ${stoppedCount}` : ""}${runningCount > 0 ? ` · ⏳ 进行中 ${runningCount}` : ""}`,
+    );
+  }
 
   if (scripts.length > 0) {
     lines.push("");
-    lines.push("任务明细：");
+    lines.push(locale === "en-US" ? "Tasks:" : "任务明细：");
     for (const s of scripts.slice(0, 15)) {
-      const statusText =
-        s.failed > 0
-          ? `成功 ${s.success}/${s.total}，失败 ${s.failed}`
-          : `成功 ${s.success}/${s.total}`;
+      const icon = resolveScriptStatusIcon(s);
+      const statusText = formatScriptStatusText(s, locale);
+      lines.push(`${icon} ${s.label}（${statusText}）`);
       const totalPairs = Object.entries(s.numericTotals)
         .slice(0, 4)
         .map(([k, v]) => `${k}=${v}`);
-      const outputSuffix =
-        includeRunOutputs && totalPairs.length > 0
-          ? ` | 汇总: ${totalPairs.join(", ")}`
-          : includeRunOutputs && s.sampleOutputs.length > 0
-            ? ` | ${s.sampleOutputs[0]}`
-            : "";
-      lines.push(`- ${s.label}（${statusText}）${outputSuffix}`);
+      if (includeRunOutputs && totalPairs.length > 0) {
+        lines.push(
+          locale === "en-US"
+            ? `   Summary: ${totalPairs.join(", ")}`
+            : `   汇总：${totalPairs.join(", ")}`,
+        );
+      } else if (includeRunOutputs && s.sampleOutputs.length > 0) {
+        lines.push(`   ${s.sampleOutputs[0]}`);
+      }
     }
     if (scripts.length > 15) {
-      lines.push(`- …其余 ${scripts.length - 15} 项任务已省略`);
+      lines.push(
+        locale === "en-US"
+          ? `…and ${scripts.length - 15} more task(s)`
+          : `…其余 ${scripts.length - 15} 项任务已省略`,
+      );
     }
   }
 
   if (failedHighlights.length > 0) {
     lines.push("");
-    lines.push("失败摘要：");
+    lines.push(locale === "en-US" ? "Failures:" : "失败摘要：");
     for (const item of failedHighlights.slice(0, 5)) {
       lines.push(`- [${formatLocalHm(item.finishedAt)}] ${item.label}: ${item.reason}`);
     }
   }
 
-  const title = `Pilotlight 每日汇总 (${date})`;
+  const title =
+    locale === "en-US" ? `Pilotlight Daily Digest (${date})` : `Pilotlight 每日汇总 (${date})`;
   const body = lines.join("\n");
 
   return {
@@ -243,6 +343,7 @@ export function buildDailyDigestReport(
 export function buildQuietDigestEvent(
   entries: readonly QuietDigestBufferEntry[],
   nowMs = Date.now(),
+  locale: AppLocale = "zh-CN",
 ): NotificationEvent {
   let maxSeverity: NotificationSeverity = "info";
   const grouped = new Map<
@@ -281,7 +382,9 @@ export function buildQuietDigestEvent(
 
   const items = Array.from(grouped.values()).sort((a, b) => a.firstTs - b.firstTs);
   const lines: string[] = [
-    `免打扰期间共缓存 ${entries.length} 条通知（合并为 ${items.length} 项）：`,
+    locale === "en-US"
+      ? `Buffered ${entries.length} notification(s) during quiet hours (${items.length} unique):`
+      : `免打扰期间共缓存 ${entries.length} 条通知（合并为 ${items.length} 项）：`,
   ];
   for (const item of items.slice(0, 15)) {
     const countSuffix = item.count > 1 ? ` (×${item.count})` : "";
@@ -291,11 +394,18 @@ export function buildQuietDigestEvent(
     );
   }
   if (items.length > 15) {
-    lines.push(`- …其余 ${items.length - 15} 项已省略`);
+    lines.push(
+      locale === "en-US"
+        ? `- …and ${items.length - 15} more item(s)`
+        : `- …其余 ${items.length - 15} 项已省略`,
+    );
   }
 
   return {
-    title: `免打扰汇总：共 ${entries.length} 条未读通知`,
+    title:
+      locale === "en-US"
+        ? `Quiet-hours digest: ${entries.length} notification(s)`
+        : `免打扰汇总：共 ${entries.length} 条未读通知`,
     body: lines.join("\n"),
     severity: maxSeverity === "critical" ? "error" : maxSeverity,
     metadata: {

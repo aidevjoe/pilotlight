@@ -1,4 +1,5 @@
 import {
+  type AppLocale,
   type DailyDigestReport,
   DEFAULT_HEADLESS_POOL_ID,
   type NotificationAttachment,
@@ -12,6 +13,7 @@ import {
   type NotificationServiceContract,
   type NotificationSeverity,
   type QuietDigestBufferEntry,
+  type TargetKind,
 } from "@pilot/contracts";
 import type {
   NotificationRepository,
@@ -84,6 +86,10 @@ export interface NotificationServiceOptions {
   ) => Promise<NotificationAttachment[] | undefined> | NotificationAttachment[] | undefined;
   /** 可选：为每日汇总（日报）查询指定时间窗口内的运行记录 */
   listRunsForDigest?: (windowStartMs: number, windowEndMs: number) => RunRecord[];
+  /** 可选：读取后台语言配置（用于日报与免打扰汇总文案国际化） */
+  getLocale?: () => AppLocale;
+  /** 可选：解析设备/目标的可读显示名称（用于日报失败摘要） */
+  resolveTargetName?: (targetKind: TargetKind, targetId: string) => string | undefined;
 }
 
 export interface SendDailyDigestResult {
@@ -109,6 +115,8 @@ export class NotificationService implements NotificationServiceContract {
   private readonly nowFn: () => number;
   private readonly resolveRunAttachments?: NotificationServiceOptions["resolveRunAttachments"];
   private readonly listRunsForDigest?: NotificationServiceOptions["listRunsForDigest"];
+  private readonly getLocale?: NotificationServiceOptions["getLocale"];
+  private readonly resolveTargetName?: NotificationServiceOptions["resolveTargetName"];
   private readonly ruleCooldowns = new Map<string, number>();
   private readonly quietFlushRetryAfterMs = new Map<string, number>();
   private dailyDigestRetryAfterMs = 0;
@@ -122,6 +130,8 @@ export class NotificationService implements NotificationServiceContract {
     this.nowFn = options.nowFn ?? Date.now;
     this.resolveRunAttachments = options.resolveRunAttachments;
     this.listRunsForDigest = options.listRunsForDigest;
+    this.getLocale = options.getLocale;
+    this.resolveTargetName = options.resolveTargetName;
   }
 
   attachToEventBus(eventBus: TypedEventBus): () => void {
@@ -536,6 +546,8 @@ export class NotificationService implements NotificationServiceContract {
       windowStartMs,
       windowEndMs,
       includeRunOutputs: cfg.includeRunOutputs,
+      locale: this.getLocale?.(),
+      resolveTargetName: this.resolveTargetName,
     });
   }
 
@@ -687,7 +699,7 @@ export class NotificationService implements NotificationServiceContract {
           continue;
         }
       }
-      const digestEvent = buildQuietDigestEvent(chEntries, nowMs);
+      const digestEvent = buildQuietDigestEvent(chEntries, nowMs, this.getLocale?.());
       const ok = await this.deliverToChannel(channel, digestEvent, nowMs);
       if (ok) {
         this.repo.deleteQuietDigestByIds(ids);

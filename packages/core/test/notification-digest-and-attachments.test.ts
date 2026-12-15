@@ -14,6 +14,7 @@ import {
 import { describe, expect, it } from "vitest";
 import {
   BarkNotificationAdapter,
+  buildDailyDigestReport,
   DingTalkNotificationAdapter,
   FeishuNotificationAdapter,
   NotificationService,
@@ -207,29 +208,29 @@ describe("@pilot/core NotificationService quiet-hours digest, daily digest & scr
     const runs: RunRecord[] = [
       {
         runId: "r-1",
-        scriptId: "daily-checkin",
+        scriptId: "daily-sync",
         runKind: "script",
-        label: "daily-checkin",
+        label: "daily-sync",
         targetKind: "headless",
         targetId: "headless-pool",
         status: "success",
         startedAt: dayStart,
         finishedAt: dayStart + 1200,
         summary: {},
-        output: { points: 10, coins: 5 },
+        output: { items: 10, updated: 5 },
       },
       {
         runId: "r-2",
-        scriptId: "daily-checkin",
+        scriptId: "daily-sync",
         runKind: "script",
-        label: "daily-checkin",
+        label: "daily-sync",
         targetKind: "headless",
         targetId: "headless-pool",
         status: "success",
         startedAt: dayStart + 3600_000,
         finishedAt: dayStart + 3602_000,
         summary: {},
-        output: { points: 25, status: "ok" },
+        output: { items: 25, status: "ok" },
       },
       {
         runId: "r-3",
@@ -274,8 +275,8 @@ describe("@pilot/core NotificationService quiet-hours digest, daily digest & scr
     expect(atTime.dailySent).toBe(true);
     expect(sent).toHaveLength(1);
     expect(sent[0]?.event.metadata?.eventType).toBe("digest.daily");
-    expect(sent[0]?.event.body).toContain("daily-checkin");
-    expect(sent[0]?.event.body).toContain("points=35");
+    expect(sent[0]?.event.body).toContain("daily-sync");
+    expect(sent[0]?.event.body).toContain("items=35");
     expect(sent[0]?.event.body).toContain("HTTP 503 upstream");
 
     // Later same day (21:30) -> at-most-once
@@ -326,9 +327,9 @@ describe("@pilot/core NotificationService quiet-hours digest, daily digest & scr
       listRunsForDigest: () => [
         {
           runId: "r-1",
-          scriptId: "daily-checkin",
+          scriptId: "daily-sync",
           runKind: "script",
-          label: "daily-checkin",
+          label: "daily-sync",
           targetKind: "headless",
           targetId: "headless-pool",
           status: "success",
@@ -619,5 +620,96 @@ describe("@pilot/core notification adapters image attachment delivery", () => {
     expect(whAttachments).toHaveLength(1);
     expect(whAttachments[0]?.base64).toBe(Buffer.from(SAMPLE_PNG).toString("base64"));
     expect(whAttachments[0]?.sizeBytes).toBe(SAMPLE_PNG.byteLength);
+  });
+
+  it("preserves multi-entry script names, shows stopped/running counts, prioritizes message output, and resolves device names in digest", () => {
+    const now = new Date(2026, 11, 16, 21, 0, 0).getTime();
+    const runs: RunRecord[] = [
+      {
+        runId: "r-1",
+        targetKind: "device",
+        targetId: "android:tablet-1",
+        runKind: "script",
+        label: "Demo Suite · Sync Task",
+        status: "success",
+        startedAt: now - 60_000,
+        finishedAt: now - 50_000,
+        scriptId: "demo.suite",
+        entryId: "sync",
+        output: { executed: 10, failedCount: 0 },
+        summary: {},
+      },
+      {
+        runId: "r-2",
+        targetKind: "device",
+        targetId: "android:tablet-1",
+        runKind: "script",
+        label: "Demo Suite · Monitor Task",
+        status: "stopped",
+        startedAt: now - 40_000,
+        finishedAt: now - 30_000,
+        scriptId: "demo.suite",
+        entryId: "monitor",
+        summary: {},
+      },
+      {
+        runId: "r-3",
+        targetKind: "headless",
+        targetId: "headless:default",
+        runKind: "script",
+        label: "Daily Sync · Primary",
+        status: "success",
+        startedAt: now - 25_000,
+        finishedAt: now - 20_000,
+        scriptId: "demo.sync",
+        account: { envId: "e1", envName: "COOKIE", remark: "Primary" },
+        output: { account: "Primary", synced: true, message: "Synced 10 items" },
+        summary: {},
+      },
+      {
+        runId: "r-4",
+        targetKind: "device",
+        targetId: "android:tablet-1",
+        runKind: "queue",
+        label: "Daily Queue",
+        status: "failed",
+        startedAt: now - 15_000,
+        finishedAt: now - 10_000,
+        summary: {
+          reason: "script:demo.suite:sync: takeScreenshot timed out",
+          steps: [{ activityId: "script:demo.suite:sync", label: "Demo Suite · Sync Task" }],
+        },
+      },
+    ];
+
+    const zh = buildDailyDigestReport(runs, {
+      nowMs: now,
+      locale: "zh-CN",
+      resolveTargetName: (_kind, id) => (id === "android:tablet-1" ? "Test-Tablet" : undefined),
+    });
+
+    // Multi-entry names must NOT be truncated
+    expect(zh.body).toContain("✅ Demo Suite · Sync Task（成功 1/1）");
+    expect(zh.body).toContain("⏹️ Demo Suite · Monitor Task（已停止 1/1）");
+    // Multi-account fan-out suffix SHOULD be stripped
+    expect(zh.body).toContain("✅ Daily Sync（成功 1/1）");
+    // Script output keys remain faithful (no magic renaming/dropping), message comes first
+    expect(zh.body).toContain("   汇总：executed=10, failedCount=0");
+    expect(zh.body).toContain("   [Primary] Synced 10 items, account=Primary, synced=true");
+    // Failure highlight includes device name and readable step name instead of raw script:id:entry prefix
+    expect(zh.body).toContain(
+      "[Test-Tablet] Daily Queue: Demo Suite · Sync Task — takeScreenshot timed out",
+    );
+
+    const en = buildDailyDigestReport(runs, {
+      nowMs: now,
+      locale: "en-US",
+      resolveTargetName: (_kind, id) => (id === "android:tablet-1" ? "Test-Tablet" : undefined),
+    });
+    expect(en.title).toBe("Pilotlight Daily Digest (2026-12-16)");
+    expect(en.body).toContain("Tasks:");
+    expect(en.body).toContain("⏹️ Demo Suite · Monitor Task（stopped 1/1）");
+    expect(en.body).toContain("   Summary: executed=10, failedCount=0");
+    expect(en.body).toContain("Failures:");
   });
 });
