@@ -25,6 +25,7 @@ const SECRET_CONFIG_KEYS: ReadonlyArray<{ key: string; flag: string }> = [
   { key: "secret", flag: "hasSecret" },
   { key: "botToken", flag: "hasBotToken" },
   { key: "deviceKey", flag: "hasDeviceKey" },
+  { key: "appSecret", flag: "hasAppSecret" },
 ];
 
 const VALID_NOTIFY_EVENTS = new Set<NotifyRuleEventType>(NOTIFICATION_EVENT_TYPES);
@@ -81,7 +82,16 @@ const notificationRouter = new Router()
     const prev = ctx.notificationRepo.listChannels().find((c) => c.channelId === channelId);
     const incomingConfig = assertOptionalPlainObject(body.config, "config") ?? {};
     const mergedConfig = mergePreservedSecrets(incomingConfig, prev?.config);
-    for (const urlField of ["webhookUrl", "url", "serverUrl", "apiBaseUrl", "endpoint", "icon"]) {
+    for (const urlField of [
+      "webhookUrl",
+      "url",
+      "serverUrl",
+      "apiBaseUrl",
+      "apiBase",
+      "openApiBase",
+      "endpoint",
+      "icon",
+    ]) {
       const raw = mergedConfig[urlField];
       if (typeof raw === "string" && raw.trim()) {
         mergedConfig[urlField] = assertSafeOutboundHttpUrl(raw, `config.${urlField}`);
@@ -283,6 +293,102 @@ const notificationRouter = new Router()
     }
     const deleted = ctx.notificationRepo.deleteLog(id);
     sendJson(res, 200, { deleted, id });
+  })
+  .get("/api/notifications/digest", ({ res, ctx }) => {
+    sendJson(res, 200, ctx.notificationService.getDigestStatus());
+  })
+  .put("/api/notifications/digest", async ({ req, res, ctx }) => {
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    const enabled = assertOptionalBooleanField(body.enabled, "enabled");
+    const dailyTime = assertOptionalStringField(body.dailyTime, "dailyTime", 16);
+    if (dailyTime !== undefined && !HHMM_RE.test(dailyTime)) {
+      throw new ValidationError("Field dailyTime must be in HH:MM format (00:00 - 23:59)");
+    }
+    const channelIds = assertOptionalStringArray(body.channelIds, "channelIds", 200);
+    const bufferQuietHours = assertOptionalBooleanField(body.bufferQuietHours, "bufferQuietHours");
+    const attachFailureScreenshots = assertOptionalBooleanField(
+      body.attachFailureScreenshots,
+      "attachFailureScreenshots",
+    );
+    const includeRunOutputs = assertOptionalBooleanField(
+      body.includeRunOutputs,
+      "includeRunOutputs",
+    );
+    const skipIfEmpty = assertOptionalBooleanField(body.skipIfEmpty, "skipIfEmpty");
+    let maxQuietItems: number | undefined;
+    if (body.maxQuietItems !== undefined && body.maxQuietItems !== null) {
+      if (
+        typeof body.maxQuietItems !== "number" ||
+        !Number.isInteger(body.maxQuietItems) ||
+        body.maxQuietItems < 10 ||
+        body.maxQuietItems > 1000
+      ) {
+        throw new ValidationError("Field maxQuietItems must be an integer between 10 and 1000");
+      }
+      maxQuietItems = body.maxQuietItems;
+    }
+    ctx.notificationService.updateDigestConfig({
+      ...(enabled !== undefined ? { enabled } : {}),
+      ...(dailyTime !== undefined ? { dailyTime } : {}),
+      ...(channelIds !== undefined ? { channelIds } : {}),
+      ...(bufferQuietHours !== undefined ? { bufferQuietHours } : {}),
+      ...(attachFailureScreenshots !== undefined ? { attachFailureScreenshots } : {}),
+      ...(includeRunOutputs !== undefined ? { includeRunOutputs } : {}),
+      ...(skipIfEmpty !== undefined ? { skipIfEmpty } : {}),
+      ...(maxQuietItems !== undefined ? { maxQuietItems } : {}),
+    });
+    const status = ctx.notificationService.getDigestStatus();
+    recordAudit(ctx, req, {
+      category: "notification",
+      action: "notification.digest_save",
+      resourceType: "notification_digest",
+      resourceId: "default",
+      resourceName: "Notification Digest",
+      summary: `Updated notification digest config (enabled=${status.config.enabled}, time=${status.config.dailyTime})`,
+      detail: { ...status.config },
+    });
+    sendJson(res, 200, status);
+  })
+  .post("/api/notifications/digest/preview", ({ res, ctx }) => {
+    const report = ctx.notificationService.previewDailyDigest();
+    sendJson(res, 200, { report });
+  })
+  .post("/api/notifications/digest/send", async ({ req, res, ctx }) => {
+    const body = await readJsonBody<{ channelIds?: string[] }>(req).catch(
+      (): { channelIds?: string[] } => ({}),
+    );
+    const channelIds = assertOptionalStringArray(body.channelIds, "channelIds", 200);
+    const result = await ctx.notificationService.sendDailyDigest({
+      force: true,
+      ...(channelIds ? { channelIds } : {}),
+    });
+    recordAudit(ctx, req, {
+      category: "notification",
+      action: "notification.digest_send",
+      resourceType: "notification_digest",
+      resourceId: "daily",
+      resourceName: "Daily Digest",
+      summary: `Manually sent daily digest (sent=${result.sent}, delivered=${result.deliveredChannels}, failed=${result.failedChannels})`,
+      detail: {
+        date: result.report.date,
+        deliveredChannels: result.deliveredChannels,
+        failedChannels: result.failedChannels,
+      },
+    });
+    sendJson(res, 200, result);
+  })
+  .post("/api/notifications/digest/flush-quiet", async ({ req, res, ctx }) => {
+    const result = await ctx.notificationService.flushQuietDigest({ force: true });
+    recordAudit(ctx, req, {
+      category: "notification",
+      action: "notification.digest_flush_quiet",
+      resourceType: "notification_digest",
+      resourceId: "quiet",
+      resourceName: "Quiet-Hours Digest",
+      summary: `Manually flushed quiet-hours digest (entries=${result.flushedEntries}, delivered=${result.deliveredChannels})`,
+      detail: { ...result },
+    });
+    sendJson(res, 200, result);
   });
 
 export function routeNotificationRequests(

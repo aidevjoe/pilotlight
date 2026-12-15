@@ -1,9 +1,12 @@
 import {
+  type DailyDigestReport,
   DEFAULT_HEADLESS_POOL_ID,
+  DEFAULT_NOTIFICATION_DIGEST_CONFIG,
   type NotificationChannelConfig,
   type NotificationDeliveryLog,
+  type NotificationDigestConfig,
 } from "@pilot/contracts";
-import { Edit3, Plus, Send, Trash2 } from "lucide-react";
+import { Edit3, Eye, Plus, Send, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Badge,
@@ -56,12 +59,13 @@ function formatDeliveryStatus(
   t: TranslateFn,
 ): {
   label: string;
-  tone: "success" | "danger" | "neutral";
+  tone: "success" | "danger" | "neutral" | "info";
 } {
   if (status === "sent") return { label: t("notify.delivery.sent"), tone: "success" };
   if (status === "failed") return { label: t("notify.delivery.failed"), tone: "danger" };
   if (status === "deduped") return { label: t("notify.delivery.deduped"), tone: "neutral" };
   if (status === "suppressed") return { label: t("notify.delivery.suppressed"), tone: "neutral" };
+  if (status === "queued") return { label: t("notify.delivery.queued"), tone: "info" };
   if (status === "skipped") return { label: t("notify.delivery.skipped"), tone: "neutral" };
   return { label: status, tone: "neutral" };
 }
@@ -115,6 +119,18 @@ export function NotificationsPage() {
   const [clearingLogs, setClearingLogs] = useState(false);
   const [confirmClearLogs, setConfirmClearLogs] = useState(false);
 
+  // 定时汇总与失败截图配置状态
+  const [digestConfig, setDigestConfig] = useState<NotificationDigestConfig>({
+    ...DEFAULT_NOTIFICATION_DIGEST_CONFIG,
+  });
+  const [digestQueuedCount, setDigestQueuedCount] = useState(0);
+  const [lastDailyDigestDate, setLastDailyDigestDate] = useState<string | undefined>(undefined);
+  const [savingDigest, setSavingDigest] = useState(false);
+  const [previewingDigest, setPreviewingDigest] = useState(false);
+  const [sendingDigest, setSendingDigest] = useState(false);
+  const [flushingQuiet, setFlushingQuiet] = useState(false);
+  const [digestPreview, setDigestPreview] = useState<DailyDigestReport | null>(null);
+
   // 推送渠道弹窗状态
   const [chModal, setChModal] = useState(false);
   const [editingChannel, setEditingChannel] = useState(false);
@@ -122,6 +138,7 @@ export function NotificationsPage() {
     hasSecret: false,
     hasBotToken: false,
     hasDeviceKey: false,
+    hasAppSecret: false,
   });
   const [confirmDeleteChannel, setConfirmDeleteChannel] =
     useState<NotificationChannelConfig | null>(null);
@@ -141,6 +158,8 @@ export function NotificationsPage() {
   // 飞书 / 钉钉 / 企微 参数
   const [botWebhookUrl, setBotWebhookUrl] = useState("");
   const [botSecret, setBotSecret] = useState("");
+  const [feishuAppId, setFeishuAppId] = useState("");
+  const [feishuAppSecret, setFeishuAppSecret] = useState("");
 
   // Telegram 参数
   const [tgBotToken, setTgBotToken] = useState("");
@@ -169,14 +188,20 @@ export function NotificationsPage() {
 
   const load = useCallback(async () => {
     try {
-      const [cRes, rRes, lRes] = await Promise.all([
+      const [cRes, rRes, lRes, dRes] = await Promise.all([
         api.listChannels(),
         api.listNotifyRules(),
         api.listNotifyLogs(50),
+        api.getNotifyDigest().catch(() => null),
       ]);
       setChannels(cRes.items);
       setRules(rRes.items);
       setLogs(lRes.items);
+      if (dRes?.config) {
+        setDigestConfig({ ...DEFAULT_NOTIFICATION_DIGEST_CONFIG, ...dRes.config });
+        setDigestQueuedCount(typeof dRes.queuedQuietCount === "number" ? dRes.queuedQuietCount : 0);
+        setLastDailyDigestDate(dRes.lastDailyDigestDate);
+      }
     } catch (err) {
       pushToast(t("notify.loadFailed"), { tone: "danger", detail: String(err) });
     } finally {
@@ -209,6 +234,8 @@ export function NotificationsPage() {
     setBarkIcon("");
     setBotWebhookUrl("");
     setBotSecret("");
+    setFeishuAppId("");
+    setFeishuAppSecret("");
     setTgBotToken("");
     setTgChatId("");
     setTgApiBase("");
@@ -218,7 +245,12 @@ export function NotificationsPage() {
 
   const openCreateChannel = () => {
     setEditingChannel(false);
-    setEditingSecretFlags({ hasSecret: false, hasBotToken: false, hasDeviceKey: false });
+    setEditingSecretFlags({
+      hasSecret: false,
+      hasBotToken: false,
+      hasDeviceKey: false,
+      hasAppSecret: false,
+    });
     setChId(`ch-${Date.now().toString(36)}`);
     setChType("bark");
     setChName(t("notify.defaultBarkName"));
@@ -234,6 +266,7 @@ export function NotificationsPage() {
       hasSecret: Boolean(cfg.hasSecret),
       hasBotToken: Boolean(cfg.hasBotToken),
       hasDeviceKey: Boolean(cfg.hasDeviceKey),
+      hasAppSecret: Boolean(cfg.hasAppSecret),
     });
     setChId(ch.channelId);
     setChType(ch.type);
@@ -250,6 +283,10 @@ export function NotificationsPage() {
     } else if (ch.type === "feishu" || ch.type === "dingtalk" || ch.type === "wecom") {
       setBotWebhookUrl(strVal(cfg, "webhookUrl"));
       setBotSecret(strVal(cfg, "secret"));
+      if (ch.type === "feishu") {
+        setFeishuAppId(strVal(cfg, "appId"));
+        setFeishuAppSecret(strVal(cfg, "appSecret"));
+      }
     } else if (ch.type === "telegram") {
       setTgBotToken(strVal(cfg, "botToken"));
       setTgChatId(strVal(cfg, "chatId"));
@@ -316,6 +353,10 @@ export function NotificationsPage() {
       if (!webhookUrl) throw new Error(t("notify.errBotWebhook"));
       const out: Record<string, unknown> = { webhookUrl };
       if (botSecret.trim()) out.secret = botSecret.trim();
+      if (chType === "feishu") {
+        if (feishuAppId.trim()) out.appId = feishuAppId.trim();
+        if (feishuAppSecret.trim()) out.appSecret = feishuAppSecret.trim();
+      }
       return out;
     }
 
@@ -532,6 +573,95 @@ export function NotificationsPage() {
       });
     } finally {
       setClearingLogs(false);
+    }
+  };
+
+  const saveDigest = async () => {
+    if (savingDigest) return;
+    setSavingDigest(true);
+    try {
+      const res = await api.saveNotifyDigest(digestConfig);
+      setDigestConfig(res.config);
+      setDigestQueuedCount(res.queuedQuietCount);
+      setLastDailyDigestDate(res.lastDailyDigestDate);
+      pushToast(t("notify.digestSaved"), { tone: "success" });
+    } catch (err) {
+      pushToast(t("notify.digestSaveFailed"), {
+        tone: "danger",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setSavingDigest(false);
+    }
+  };
+
+  const handlePreviewDigest = async () => {
+    if (previewingDigest) return;
+    setPreviewingDigest(true);
+    try {
+      const res = await api.previewNotifyDigest();
+      setDigestPreview(res.report);
+    } catch (err) {
+      pushToast(t("notify.digestPreviewFailed"), {
+        tone: "danger",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setPreviewingDigest(false);
+    }
+  };
+
+  const handleSendDigestNow = async () => {
+    if (sendingDigest) return;
+    setSendingDigest(true);
+    try {
+      const res = await api.sendNotifyDigest(
+        digestConfig.channelIds.length > 0 ? digestConfig.channelIds : undefined,
+      );
+      if (res.sent) {
+        pushToast(t("notify.digestSentToast", { count: res.deliveredChannels }), {
+          tone: "success",
+        });
+      } else {
+        pushToast(t("notify.digestSendSkipped", { reason: res.skippedReason ?? "No channels" }), {
+          tone: "info",
+        });
+      }
+      await load();
+    } catch (err) {
+      pushToast(t("notify.digestSendFailed"), {
+        tone: "danger",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setSendingDigest(false);
+    }
+  };
+
+  const handleFlushQuiet = async () => {
+    if (flushingQuiet) return;
+    setFlushingQuiet(true);
+    try {
+      const res = await api.flushQuietDigest();
+      if (res.flushedEntries > 0) {
+        pushToast(
+          t("notify.digestFlushedToast", {
+            entries: res.flushedEntries,
+            channels: res.deliveredChannels,
+          }),
+          { tone: "success" },
+        );
+      } else {
+        pushToast(t("notify.digestFlushEmpty"), { tone: "info" });
+      }
+      await load();
+    } catch (err) {
+      pushToast(t("notify.digestFlushFailed"), {
+        tone: "danger",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setFlushingQuiet(false);
     }
   };
 
@@ -762,6 +892,272 @@ export function NotificationsPage() {
                 })}
               </div>
             )}
+          </Card>
+
+          <Card
+            title={t("notify.digestCardTitle")}
+            action={
+              digestQueuedCount > 0 || lastDailyDigestDate ? (
+                <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                  {digestQueuedCount > 0 && (
+                    <Badge tone="info">
+                      {t("notify.digestQueuedBadge", { count: digestQueuedCount })}
+                    </Badge>
+                  )}
+                  {lastDailyDigestDate && (
+                    <Badge tone="neutral">
+                      {t("notify.digestLastSent", { date: lastDailyDigestDate })}
+                    </Badge>
+                  )}
+                </div>
+              ) : undefined
+            }
+          >
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              {/* 每日运行汇总面板 */}
+              <div
+                style={{
+                  borderRadius: 10,
+                  background: "var(--bg-elevated)",
+                  border: "1px solid var(--border-subtle)",
+                  overflow: "hidden",
+                }}
+              >
+                <div
+                  className="pl-between"
+                  style={{ padding: "12px 14px", gap: 12, alignItems: "center" }}
+                >
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontSize: 13.5, fontWeight: 600 }}>
+                      {t("notify.digestEnableLabel")}
+                    </div>
+                    <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                      {t("notify.digestEnableDesc")}
+                    </div>
+                  </div>
+                  <div
+                    className="pl-row"
+                    style={{ gap: 10, flexShrink: 0, flexWrap: "nowrap", alignItems: "center" }}
+                  >
+                    <div
+                      className="pl-schedule-time-pill"
+                      style={{ opacity: digestConfig.enabled ? 1 : 0.55 }}
+                    >
+                      <TimeInput
+                        variant="inline"
+                        disabled={!digestConfig.enabled}
+                        ariaLabel={t("notify.digestDailyTime")}
+                        value={digestConfig.dailyTime}
+                        onChange={(dailyTime) =>
+                          setDigestConfig((prev) => ({ ...prev, dailyTime: dailyTime || "21:00" }))
+                        }
+                      />
+                    </div>
+                    <ToggleSwitch
+                      checked={digestConfig.enabled}
+                      ariaLabel={t("notify.digestEnableLabel")}
+                      onChange={(enabled) => setDigestConfig((prev) => ({ ...prev, enabled }))}
+                    />
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    borderTop: "1px solid var(--border-subtle)",
+                    opacity: digestConfig.enabled ? 1 : 0.55,
+                    transition: "opacity 150ms ease",
+                  }}
+                >
+                  <div
+                    className="pl-between"
+                    style={{ padding: "10px 14px", gap: 12, alignItems: "center" }}
+                  >
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontSize: 13, fontWeight: 500 }}>
+                        {t("notify.digestIncludeOutputsLabel")}
+                      </div>
+                      <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                        {t("notify.digestIncludeOutputsDesc")}
+                      </div>
+                    </div>
+                    <ToggleSwitch
+                      checked={digestConfig.includeRunOutputs}
+                      disabled={!digestConfig.enabled}
+                      ariaLabel={t("notify.digestIncludeOutputsLabel")}
+                      onChange={(includeRunOutputs) =>
+                        setDigestConfig((prev) => ({ ...prev, includeRunOutputs }))
+                      }
+                    />
+                  </div>
+
+                  <div
+                    className="pl-between"
+                    style={{
+                      padding: "10px 14px",
+                      gap: 12,
+                      alignItems: "center",
+                      borderTop: "1px solid var(--border-subtle)",
+                    }}
+                  >
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontSize: 13, fontWeight: 500 }}>
+                        {t("notify.digestSkipEmptyLabel")}
+                      </div>
+                      <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                        {t("notify.digestSkipEmptyDesc")}
+                      </div>
+                    </div>
+                    <ToggleSwitch
+                      checked={digestConfig.skipIfEmpty}
+                      disabled={!digestConfig.enabled}
+                      ariaLabel={t("notify.digestSkipEmptyLabel")}
+                      onChange={(skipIfEmpty) =>
+                        setDigestConfig((prev) => ({ ...prev, skipIfEmpty }))
+                      }
+                    />
+                  </div>
+
+                  {channels.length > 0 && (
+                    <div
+                      style={{
+                        padding: "10px 14px 12px",
+                        borderTop: "1px solid var(--border-subtle)",
+                      }}
+                    >
+                      <div className="pl-between" style={{ marginBottom: 8, gap: 8 }}>
+                        <span style={{ fontSize: 13, fontWeight: 500 }}>
+                          {t("notify.digestTargetChannels")}
+                        </span>
+                        <span className="muted" style={{ fontSize: 11.5 }}>
+                          {t("notify.digestTargetChannelsHint")}
+                        </span>
+                      </div>
+                      <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
+                        {channels.map((ch) => {
+                          const typeKey = CHANNEL_TYPE_LABEL_KEYS[ch.type];
+                          return (
+                            <FilterChip
+                              key={ch.channelId}
+                              active={digestConfig.channelIds.includes(ch.channelId)}
+                              disabled={!digestConfig.enabled}
+                              onClick={() =>
+                                setDigestConfig((prev) => ({
+                                  ...prev,
+                                  channelIds: prev.channelIds.includes(ch.channelId)
+                                    ? prev.channelIds.filter((id) => id !== ch.channelId)
+                                    : [...prev.channelIds, ch.channelId],
+                                }))
+                              }
+                            >
+                              {ch.name} ({typeKey ? t(typeKey) : ch.type})
+                            </FilterChip>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* 实时告警增强面板 */}
+              <div
+                style={{
+                  borderRadius: 10,
+                  background: "var(--bg-elevated)",
+                  border: "1px solid var(--border-subtle)",
+                  overflow: "hidden",
+                }}
+              >
+                <div
+                  className="pl-between"
+                  style={{ padding: "11px 14px", gap: 12, alignItems: "center" }}
+                >
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
+                      <span style={{ fontSize: 13.5, fontWeight: 500 }}>
+                        {t("notify.digestBufferQuietLabel")}
+                      </span>
+                      {digestQueuedCount > 0 && (
+                        <Button
+                          size="sm"
+                          disabled={flushingQuiet}
+                          onClick={() => void handleFlushQuiet()}
+                        >
+                          <Send size={11} /> {t("notify.digestFlushQuietBtn")} ({digestQueuedCount})
+                        </Button>
+                      )}
+                    </div>
+                    <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                      {t("notify.digestBufferQuietDesc")}
+                    </div>
+                  </div>
+                  <ToggleSwitch
+                    checked={digestConfig.bufferQuietHours}
+                    ariaLabel={t("notify.digestBufferQuietLabel")}
+                    onChange={(bufferQuietHours) =>
+                      setDigestConfig((prev) => ({ ...prev, bufferQuietHours }))
+                    }
+                  />
+                </div>
+
+                <div
+                  className="pl-between"
+                  style={{
+                    padding: "11px 14px",
+                    gap: 12,
+                    alignItems: "center",
+                    borderTop: "1px solid var(--border-subtle)",
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontSize: 13.5, fontWeight: 500 }}>
+                      {t("notify.digestAttachScreenshotLabel")}
+                    </div>
+                    <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                      {t("notify.digestAttachScreenshotDesc")}
+                    </div>
+                  </div>
+                  <ToggleSwitch
+                    checked={digestConfig.attachFailureScreenshots}
+                    ariaLabel={t("notify.digestAttachScreenshotLabel")}
+                    onChange={(attachFailureScreenshots) =>
+                      setDigestConfig((prev) => ({ ...prev, attachFailureScreenshots }))
+                    }
+                  />
+                </div>
+              </div>
+
+              {/* 底部操作栏 */}
+              <div
+                className="pl-between"
+                style={{ flexWrap: "wrap", gap: 8, paddingTop: 2, alignItems: "center" }}
+              >
+                <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
+                  <Button
+                    size="sm"
+                    disabled={previewingDigest}
+                    onClick={() => void handlePreviewDigest()}
+                  >
+                    <Eye size={13} /> {t("notify.digestPreviewBtn")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={sendingDigest || !channels.some((c) => c.enabled)}
+                    onClick={() => void handleSendDigestNow()}
+                  >
+                    <Send size={13} /> {t("notify.digestSendNowBtn")}
+                  </Button>
+                </div>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={savingDigest}
+                  onClick={() => void saveDigest()}
+                >
+                  {savingDigest ? t("common.saving") : t("notify.digestSaveBtn")}
+                </Button>
+              </div>
+            </div>
           </Card>
 
           <Card title={t("notify.rulesCardTitle", { count: rules.length })}>
@@ -1162,6 +1558,43 @@ export function NotificationsPage() {
                 />
               </label>
             )}
+            {chType === "feishu" && (
+              <>
+                <div className="pl-grid pl-grid-2">
+                  <label className="pl-field">
+                    <span className="pl-label">{t("notify.fieldFeishuAppId")}</span>
+                    <input
+                      className="pl-input mono"
+                      placeholder="cli_xxxxxxxxxxxx"
+                      value={feishuAppId}
+                      onChange={(e) => setFeishuAppId(e.target.value)}
+                    />
+                  </label>
+                  <label className="pl-field">
+                    <span className="pl-label">
+                      {t("notify.fieldFeishuAppSecret")}{" "}
+                      {editingSecretFlags.hasAppSecret && (
+                        <Badge tone="success">{t("settings.ocr.configured")}</Badge>
+                      )}
+                    </span>
+                    <input
+                      type="password"
+                      className="pl-input mono"
+                      placeholder={
+                        editingSecretFlags.hasAppSecret
+                          ? t("notify.secretReplacePlaceholder")
+                          : "app_secret"
+                      }
+                      value={feishuAppSecret}
+                      onChange={(e) => setFeishuAppSecret(e.target.value)}
+                    />
+                  </label>
+                </div>
+                <p className="pl-help-text" style={{ marginTop: -4 }}>
+                  {t("notify.feishuImageHint")}
+                </p>
+              </>
+            )}
           </>
         )}
 
@@ -1489,6 +1922,45 @@ export function NotificationsPage() {
         }}
         onClose={() => setConfirmDeleteRule(null)}
       />
+
+      <Modal
+        open={Boolean(digestPreview)}
+        title={t("notify.digestPreviewModalTitle", { date: digestPreview?.date ?? "" })}
+        onClose={() => setDigestPreview(null)}
+        footer={
+          <Button
+            variant="primary"
+            disabled={sendingDigest || !channels.some((c) => c.enabled)}
+            onClick={() => {
+              setDigestPreview(null);
+              void handleSendDigestNow();
+            }}
+          >
+            <Send size={12} /> {t("notify.digestSendNowBtn")}
+          </Button>
+        }
+      >
+        {digestPreview && (
+          <pre
+            className="mono"
+            style={{
+              whiteSpace: "pre-wrap",
+              wordBreak: "break-word",
+              fontSize: 12.5,
+              lineHeight: 1.6,
+              margin: 0,
+              padding: 12,
+              borderRadius: 8,
+              background: "var(--bg-elevated)",
+              border: "1px solid var(--border-subtle)",
+              maxHeight: 420,
+              overflowY: "auto",
+            }}
+          >
+            {`${digestPreview.title}\n\n${digestPreview.body}`}
+          </pre>
+        )}
+      </Modal>
 
       <ConfirmDialog
         open={confirmClearLogs}

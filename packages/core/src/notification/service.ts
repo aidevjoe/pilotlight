@@ -1,22 +1,34 @@
 import {
+  type DailyDigestReport,
   DEFAULT_HEADLESS_POOL_ID,
+  type NotificationAttachment,
   type NotificationChannelAdapter,
   type NotificationChannelConfig,
   type NotificationChannelType,
   type NotificationDeliveryLog,
+  type NotificationDigestConfig,
+  type NotificationDigestStatus,
   type NotificationEvent,
   type NotificationServiceContract,
   type NotificationSeverity,
+  type QuietDigestBufferEntry,
 } from "@pilot/contracts";
 import type {
   NotificationRepository,
   NotificationRuleRecord,
   NotificationRuleRepository,
   NotifyRuleEventType,
+  RunRecord,
 } from "@pilot/storage";
 import type { TypedEventBus } from "../event-bus.js";
 import { inQuietHours } from "../time-utils.js";
 import { createDefaultNotificationAdapters } from "./adapters.js";
+import {
+  buildDailyDigestReport,
+  buildQuietDigestEvent,
+  formatLocalDateKey,
+  resolveLocalDayWindow,
+} from "./digest.js";
 import { renderNotificationTemplate } from "./template.js";
 
 const SEVERITY_RANK: Readonly<Record<NotificationSeverity, number>> = {
@@ -25,6 +37,8 @@ const SEVERITY_RANK: Readonly<Record<NotificationSeverity, number>> = {
   error: 2,
   critical: 3,
 };
+
+const SCREENSHOT_ELIGIBLE_EVENTS = new Set(["run.failed", "patrol.blocked"]);
 
 function parseHmMinutes(hm: string): number | undefined {
   const m = /^(\d{1,2}):(\d{1,2})$/.exec(hm.trim());
@@ -63,6 +77,27 @@ export interface NotificationServiceOptions {
   dedupWindowMs?: number;
   quietHours?: readonly [number, number];
   nowFn?: () => number;
+  /** 可选：为带 runId 的失败/受阻告警自动加载最新截图 Artifact 或失败快照 */
+  resolveRunAttachments?: (
+    runId: string,
+    event: NotificationEvent,
+  ) => Promise<NotificationAttachment[] | undefined> | NotificationAttachment[] | undefined;
+  /** 可选：为每日汇总（日报）查询指定时间窗口内的运行记录 */
+  listRunsForDigest?: (windowStartMs: number, windowEndMs: number) => RunRecord[];
+}
+
+export interface SendDailyDigestResult {
+  sent: boolean;
+  skippedReason?: string;
+  report: DailyDigestReport;
+  deliveredChannels: number;
+  failedChannels: number;
+}
+
+export interface FlushQuietDigestResult {
+  flushedEntries: number;
+  deliveredChannels: number;
+  failedChannels: number;
 }
 
 export class NotificationService implements NotificationServiceContract {
@@ -72,7 +107,11 @@ export class NotificationService implements NotificationServiceContract {
   private readonly dedupWindowMs: number;
   private readonly quietHours?: readonly [number, number];
   private readonly nowFn: () => number;
+  private readonly resolveRunAttachments?: NotificationServiceOptions["resolveRunAttachments"];
+  private readonly listRunsForDigest?: NotificationServiceOptions["listRunsForDigest"];
   private readonly ruleCooldowns = new Map<string, number>();
+  private readonly quietFlushRetryAfterMs = new Map<string, number>();
+  private dailyDigestRetryAfterMs = 0;
 
   constructor(options: NotificationServiceOptions) {
     this.repo = options.notificationRepo;
@@ -81,6 +120,8 @@ export class NotificationService implements NotificationServiceContract {
     this.dedupWindowMs = Math.max(0, options.dedupWindowMs ?? 600_000);
     this.quietHours = options.quietHours;
     this.nowFn = options.nowFn ?? Date.now;
+    this.resolveRunAttachments = options.resolveRunAttachments;
+    this.listRunsForDigest = options.listRunsForDigest;
   }
 
   attachToEventBus(eventBus: TypedEventBus): () => void {
@@ -89,12 +130,31 @@ export class NotificationService implements NotificationServiceContract {
     });
   }
 
+  private renderForRule(
+    event: NotificationEvent,
+    rule?: NotificationRuleRecord,
+  ): NotificationEvent {
+    if (!rule || (!rule.titleTemplate && !rule.bodyTemplate)) {
+      return event;
+    }
+    return {
+      ...event,
+      title: rule.titleTemplate
+        ? renderNotificationTemplate(rule.titleTemplate, event, 300) || event.title
+        : event.title,
+      body: rule.bodyTemplate
+        ? renderNotificationTemplate(rule.bodyTemplate, event, 4000) || event.body
+        : event.body,
+    };
+  }
+
   private resolveTargetChannels(
     event: NotificationEvent,
     allChannels: NotificationChannelConfig[],
     nowMs: number,
   ): {
     targets: Array<{ channel: NotificationChannelConfig; rule?: NotificationRuleRecord }>;
+    quietDeferred: Array<{ channel: NotificationChannelConfig; rule: NotificationRuleRecord }>;
     suppressedReason?: string;
   } {
     const eventKind =
@@ -106,37 +166,50 @@ export class NotificationService implements NotificationServiceContract {
       if (eventKind === "run.finished") {
         return {
           targets: [],
+          quietDeferred: [],
           suppressedReason: "run.finished requires an explicit notification rule",
         };
       }
-      return { targets: allChannels.map((channel) => ({ channel })) };
+      return {
+        targets: allChannels.map((channel) => ({ channel })),
+        quietDeferred: [],
+      };
     }
     const rules = this.ruleRepo.list({ enabledOnly: true });
     if (rules.length === 0) {
       if (eventKind === "run.finished") {
         return {
           targets: [],
+          quietDeferred: [],
           suppressedReason: "run.finished requires an explicit notification rule",
         };
       }
-      return { targets: allChannels.map((channel) => ({ channel })) };
+      return {
+        targets: allChannels.map((channel) => ({ channel })),
+        quietDeferred: [],
+      };
     }
 
     const matchedChannelRules = new Map<string, NotificationRuleRecord>();
+    const quietChannelRules = new Map<string, NotificationRuleRecord>();
     let matchedAnyRule = false;
     let suppressedByQuiet = false;
     let suppressedByCooldown = false;
 
-    const assignChannelRule = (channelId: string, rule: NotificationRuleRecord) => {
-      const prev = matchedChannelRules.get(channelId);
+    const assignChannelRule = (
+      targetMap: Map<string, NotificationRuleRecord>,
+      channelId: string,
+      rule: NotificationRuleRecord,
+    ) => {
+      const prev = targetMap.get(channelId);
       if (!prev) {
-        matchedChannelRules.set(channelId, rule);
+        targetMap.set(channelId, rule);
         return;
       }
       const prevHasTpl = Boolean(prev.titleTemplate || prev.bodyTemplate);
       const nextHasTpl = Boolean(rule.titleTemplate || rule.bodyTemplate);
       if (!prevHasTpl && nextHasTpl) {
-        matchedChannelRules.set(channelId, rule);
+        targetMap.set(channelId, rule);
       }
     };
 
@@ -155,6 +228,15 @@ export class NotificationService implements NotificationServiceContract {
       matchedAnyRule = true;
       if (event.severity !== "critical" && isWithinRuleQuiet(nowMs, rule)) {
         suppressedByQuiet = true;
+        if (rule.channelIds.length === 0) {
+          for (const ch of allChannels) {
+            assignChannelRule(quietChannelRules, ch.channelId, rule);
+          }
+        } else {
+          for (const cid of rule.channelIds) {
+            assignChannelRule(quietChannelRules, cid, rule);
+          }
+        }
         continue;
       }
       if (rule.cooldownSeconds > 0) {
@@ -175,21 +257,45 @@ export class NotificationService implements NotificationServiceContract {
       }
       if (rule.channelIds.length === 0) {
         for (const ch of allChannels) {
-          assignChannelRule(ch.channelId, rule);
+          assignChannelRule(matchedChannelRules, ch.channelId, rule);
         }
       } else {
         for (const cid of rule.channelIds) {
-          assignChannelRule(cid, rule);
+          assignChannelRule(matchedChannelRules, cid, rule);
         }
       }
     }
 
-    if (!matchedAnyRule) {
-      return { targets: [], suppressedReason: "No enabled notification rule matched" };
+    const targets: Array<{ channel: NotificationChannelConfig; rule?: NotificationRuleRecord }> =
+      [];
+    const quietDeferred: Array<{
+      channel: NotificationChannelConfig;
+      rule: NotificationRuleRecord;
+    }> = [];
+
+    for (const ch of allChannels) {
+      const activeRule = matchedChannelRules.get(ch.channelId);
+      if (activeRule) {
+        targets.push({ channel: ch, rule: activeRule });
+        continue;
+      }
+      const quietRule = quietChannelRules.get(ch.channelId);
+      if (quietRule) {
+        quietDeferred.push({ channel: ch, rule: quietRule });
+      }
     }
-    if (matchedChannelRules.size === 0) {
+
+    if (!matchedAnyRule) {
       return {
         targets: [],
+        quietDeferred: [],
+        suppressedReason: "No enabled notification rule matched",
+      };
+    }
+    if (targets.length === 0) {
+      return {
+        targets: [],
+        quietDeferred,
         suppressedReason: suppressedByQuiet
           ? "Suppressed by rule quiet hours"
           : suppressedByCooldown
@@ -197,16 +303,121 @@ export class NotificationService implements NotificationServiceContract {
             : "Rule matched no enabled channels",
       };
     }
+    return { targets, quietDeferred };
+  }
 
-    const targets: Array<{ channel: NotificationChannelConfig; rule?: NotificationRuleRecord }> =
-      [];
-    for (const ch of allChannels) {
-      const rule = matchedChannelRules.get(ch.channelId);
-      if (rule) {
-        targets.push({ channel: ch, rule });
-      }
+  private enqueueQuietForChannel(
+    channel: NotificationChannelConfig,
+    event: NotificationEvent,
+    nowMs: number,
+    maxItems: number,
+    rule?: NotificationRuleRecord,
+  ): void {
+    const rendered = this.renderForRule(event, rule);
+    const eventType =
+      typeof event.metadata?.eventType === "string" ? event.metadata.eventType : undefined;
+    this.repo.enqueueQuietDigest(
+      {
+        channelId: channel.channelId,
+        ...(rule ? { ruleId: rule.ruleId, quietEnd: rule.quietEnd } : {}),
+        severity: rendered.severity,
+        title: rendered.title,
+        body: rendered.body,
+        ...(eventType ? { eventType } : {}),
+        ...(rendered.targetKind ? { targetKind: rendered.targetKind } : {}),
+        ...(rendered.targetId ? { targetId: rendered.targetId } : {}),
+        ...(rendered.runId ? { runId: rendered.runId } : {}),
+        ...(rendered.dedupKey ? { dedupKey: rendered.dedupKey } : {}),
+        createdAt: nowMs,
+      },
+      maxItems,
+    );
+    this.repo.appendLog({
+      channelId: channel.channelId,
+      dedupKey: rendered.dedupKey,
+      severity: rendered.severity,
+      title: rendered.title,
+      status: "queued",
+      errorMessage: rule
+        ? `Buffered during rule quiet hours (until ${rule.quietEnd ?? "end"})`
+        : "Buffered during quiet hours",
+      createdAt: nowMs,
+    });
+  }
+
+  private async deliverToChannel(
+    channel: NotificationChannelConfig,
+    event: NotificationEvent,
+    nowMs: number,
+  ): Promise<boolean> {
+    const adapter = this.adapters.get(channel.type);
+    if (!adapter) {
+      this.repo.appendLog({
+        channelId: channel.channelId,
+        dedupKey: event.dedupKey,
+        severity: event.severity,
+        title: event.title,
+        status: "failed",
+        errorMessage: `Unknown notification channel type: ${channel.type}`,
+        createdAt: nowMs,
+      });
+      return false;
     }
-    return { targets };
+    try {
+      await adapter.send(channel, event);
+      this.repo.appendLog({
+        channelId: channel.channelId,
+        dedupKey: event.dedupKey,
+        severity: event.severity,
+        title: event.title,
+        status: "sent",
+        createdAt: nowMs,
+      });
+      return true;
+    } catch (error) {
+      this.repo.appendLog({
+        channelId: channel.channelId,
+        dedupKey: event.dedupKey,
+        severity: event.severity,
+        title: event.title,
+        status: "failed",
+        errorMessage: error instanceof Error ? error.message : String(error),
+        createdAt: nowMs,
+      });
+      return false;
+    }
+  }
+
+  private async maybeAttachFailureScreenshots(
+    event: NotificationEvent,
+    digestCfg: NotificationDigestConfig,
+  ): Promise<NotificationEvent> {
+    if (
+      !this.resolveRunAttachments ||
+      !event.runId ||
+      !digestCfg.attachFailureScreenshots ||
+      (event.attachments && event.attachments.length > 0)
+    ) {
+      return event;
+    }
+    const eventKind =
+      typeof event.metadata?.eventType === "string" ? event.metadata.eventType : undefined;
+    const eligible =
+      (eventKind !== undefined && SCREENSHOT_ELIGIBLE_EVENTS.has(eventKind)) ||
+      event.severity === "error" ||
+      event.severity === "critical";
+    if (!eligible) {
+      return event;
+    }
+    try {
+      const attachments = await this.resolveRunAttachments(event.runId, event);
+      if (attachments && attachments.length > 0) {
+        return { ...event, attachments };
+      }
+    } catch {
+      // 读取截图失败不应阻塞告警发送
+    }
+    return event;
   }
 
   async emit(event: NotificationEvent): Promise<void> {
@@ -216,25 +427,43 @@ export class NotificationService implements NotificationServiceContract {
     }
 
     const nowMs = this.nowFn();
+    const digestCfg = this.repo.getDigestConfig();
 
     if (this.quietHours && event.severity !== "critical" && inQuietHours(nowMs, this.quietHours)) {
-      for (const ch of channels) {
-        this.repo.appendLog({
-          channelId: ch.channelId,
-          dedupKey: event.dedupKey,
-          severity: event.severity,
-          title: event.title,
-          status: "suppressed",
-          errorMessage: "Suppressed by quiet hours",
-          createdAt: nowMs,
-        });
+      if (digestCfg.bufferQuietHours) {
+        for (const ch of channels) {
+          this.enqueueQuietForChannel(ch, event, nowMs, digestCfg.maxQuietItems);
+        }
+      } else {
+        for (const ch of channels) {
+          this.repo.appendLog({
+            channelId: ch.channelId,
+            dedupKey: event.dedupKey,
+            severity: event.severity,
+            title: event.title,
+            status: "suppressed",
+            errorMessage: "Suppressed by quiet hours",
+            createdAt: nowMs,
+          });
+        }
       }
       return;
     }
 
     const resolved = this.resolveTargetChannels(event, channels, nowMs);
+
+    if (resolved.quietDeferred.length > 0 && digestCfg.bufferQuietHours) {
+      for (const { channel, rule } of resolved.quietDeferred) {
+        this.enqueueQuietForChannel(channel, event, nowMs, digestCfg.maxQuietItems, rule);
+      }
+    }
+
     if (resolved.targets.length === 0) {
-      if (resolved.suppressedReason && channels[0]) {
+      if (
+        resolved.suppressedReason &&
+        channels[0] &&
+        !(resolved.quietDeferred.length > 0 && digestCfg.bufferQuietHours)
+      ) {
         this.repo.appendLog({
           channelId: channels[0].channelId,
           dedupKey: event.dedupKey,
@@ -264,55 +493,262 @@ export class NotificationService implements NotificationServiceContract {
       }
     }
 
+    const enrichedEvent = await this.maybeAttachFailureScreenshots(event, digestCfg);
+
     await Promise.allSettled(
       resolved.targets.map(async ({ channel, rule }) => {
-        const adapter = this.adapters.get(channel.type);
-        const renderedEvent: NotificationEvent =
-          rule && (rule.titleTemplate || rule.bodyTemplate)
-            ? {
-                ...event,
-                title: rule.titleTemplate
-                  ? renderNotificationTemplate(rule.titleTemplate, event, 300) || event.title
-                  : event.title,
-                body: rule.bodyTemplate
-                  ? renderNotificationTemplate(rule.bodyTemplate, event, 4000) || event.body
-                  : event.body,
-              }
-            : event;
-        if (!adapter) {
-          this.repo.appendLog({
-            channelId: channel.channelId,
-            dedupKey: event.dedupKey,
-            severity: event.severity,
-            title: renderedEvent.title,
-            status: "failed",
-            errorMessage: `Unknown notification channel type: ${channel.type}`,
-          });
-          return;
-        }
-        try {
-          await adapter.send(channel, renderedEvent);
-          this.repo.appendLog({
-            channelId: channel.channelId,
-            dedupKey: event.dedupKey,
-            severity: event.severity,
-            title: renderedEvent.title,
-            status: "sent",
-            createdAt: nowMs,
-          });
-        } catch (error) {
-          this.repo.appendLog({
-            channelId: channel.channelId,
-            dedupKey: event.dedupKey,
-            severity: event.severity,
-            title: renderedEvent.title,
-            status: "failed",
-            errorMessage: error instanceof Error ? error.message : String(error),
-            createdAt: nowMs,
-          });
-        }
+        const renderedEvent = this.renderForRule(enrichedEvent, rule);
+        await this.deliverToChannel(channel, renderedEvent, nowMs);
       }),
     );
+  }
+
+  // ── Digest Configuration & Execution ───────────────────────────────────────
+
+  getDigestConfig(): NotificationDigestConfig {
+    return this.repo.getDigestConfig();
+  }
+
+  updateDigestConfig(patch: Partial<NotificationDigestConfig>): NotificationDigestConfig {
+    return this.repo.saveDigestConfig(patch);
+  }
+
+  getDigestStatus(): NotificationDigestStatus {
+    const config = this.repo.getDigestConfig();
+    const state = this.repo.getDigestState();
+    return {
+      config,
+      queuedQuietCount: this.repo.countQuietDigest(),
+      ...(state.lastDailyDigestDate ? { lastDailyDigestDate: state.lastDailyDigestDate } : {}),
+      ...(state.lastDailyDigestSentAt !== undefined
+        ? { lastDailyDigestSentAt: state.lastDailyDigestSentAt }
+        : {}),
+      ...(state.lastQuietFlushAt !== undefined ? { lastQuietFlushAt: state.lastQuietFlushAt } : {}),
+    };
+  }
+
+  previewDailyDigest(nowMs = this.nowFn()): DailyDigestReport {
+    const cfg = this.repo.getDigestConfig();
+    const { windowStartMs, windowEndMs } = resolveLocalDayWindow(nowMs);
+    const runs = this.listRunsForDigest ? this.listRunsForDigest(windowStartMs, windowEndMs) : [];
+    return buildDailyDigestReport(runs, {
+      nowMs,
+      windowStartMs,
+      windowEndMs,
+      includeRunOutputs: cfg.includeRunOutputs,
+    });
+  }
+
+  async sendDailyDigest(options?: {
+    nowMs?: number;
+    force?: boolean;
+    channelIds?: string[];
+  }): Promise<SendDailyDigestResult> {
+    const nowMs = options?.nowMs ?? this.nowFn();
+    const force = options?.force === true;
+    const cfg = this.repo.getDigestConfig();
+    const report = this.previewDailyDigest(nowMs);
+
+    if (!force && cfg.skipIfEmpty && report.totalRuns === 0) {
+      this.repo.saveDigestState({ lastDailyDigestDate: report.date });
+      return {
+        sent: false,
+        skippedReason: "No runs recorded in today's window",
+        report,
+        deliveredChannels: 0,
+        failedChannels: 0,
+      };
+    }
+
+    const enabledChannels = this.repo.listChannels({ enabledOnly: true });
+    const selectedIds = options?.channelIds ?? cfg.channelIds;
+    const targets =
+      selectedIds.length > 0
+        ? enabledChannels.filter((ch) => selectedIds.includes(ch.channelId))
+        : enabledChannels;
+
+    if (targets.length === 0) {
+      return {
+        sent: false,
+        skippedReason: "No enabled target notification channels configured",
+        report,
+        deliveredChannels: 0,
+        failedChannels: 0,
+      };
+    }
+
+    const event: NotificationEvent = {
+      title: report.title,
+      body: report.body,
+      severity: report.failedCount > 0 ? "warn" : "info",
+      dedupKey: `digest.daily:${report.date}`,
+      metadata: {
+        eventType: "digest.daily",
+        date: report.date,
+        totalRuns: report.totalRuns,
+        successCount: report.successCount,
+        failedCount: report.failedCount,
+      },
+      ts: nowMs,
+    };
+
+    let deliveredChannels = 0;
+    let failedChannels = 0;
+    await Promise.allSettled(
+      targets.map(async (ch) => {
+        const ok = await this.deliverToChannel(ch, event, nowMs);
+        if (ok) deliveredChannels += 1;
+        else failedChannels += 1;
+      }),
+    );
+
+    if (deliveredChannels > 0) {
+      this.dailyDigestRetryAfterMs = 0;
+      this.repo.saveDigestState({
+        lastDailyDigestDate: report.date,
+        lastDailyDigestSentAt: nowMs,
+      });
+    } else if (!force && failedChannels > 0) {
+      // 所有渠道均投递失败时退避 15 分钟再重试，避免单次瞬断导致当日日报永久丢失
+      this.dailyDigestRetryAfterMs = nowMs + 15 * 60_000;
+    }
+
+    return {
+      sent: deliveredChannels > 0,
+      report,
+      deliveredChannels,
+      failedChannels,
+    };
+  }
+
+  async flushQuietDigest(options?: {
+    nowMs?: number;
+    force?: boolean;
+  }): Promise<FlushQuietDigestResult> {
+    const nowMs = options?.nowMs ?? this.nowFn();
+    const force = options?.force === true;
+    const entries = this.repo.listQuietDigest({ limit: 1000 });
+    if (entries.length === 0) {
+      return { flushedEntries: 0, deliveredChannels: 0, failedChannels: 0 };
+    }
+
+    if (!force && this.quietHours && inQuietHours(nowMs, this.quietHours)) {
+      return { flushedEntries: 0, deliveredChannels: 0, failedChannels: 0 };
+    }
+
+    const ruleMap = new Map<string, NotificationRuleRecord>();
+    if (this.ruleRepo) {
+      for (const r of this.ruleRepo.list()) {
+        ruleMap.set(r.ruleId, r);
+      }
+    }
+
+    const readyByChannel = new Map<string, QuietDigestBufferEntry[]>();
+    for (const entry of entries) {
+      if (!force && entry.ruleId) {
+        const rule = ruleMap.get(entry.ruleId);
+        if (rule?.enabled && isWithinRuleQuiet(nowMs, rule)) {
+          continue;
+        }
+      }
+      let list = readyByChannel.get(entry.channelId);
+      if (!list) {
+        list = [];
+        readyByChannel.set(entry.channelId, list);
+      }
+      list.push(entry);
+    }
+
+    if (readyByChannel.size === 0) {
+      return { flushedEntries: 0, deliveredChannels: 0, failedChannels: 0 };
+    }
+
+    const enabledChannelMap = new Map(
+      this.repo.listChannels({ enabledOnly: true }).map((ch) => [ch.channelId, ch]),
+    );
+
+    let flushedEntries = 0;
+    let deliveredChannels = 0;
+    let failedChannels = 0;
+
+    for (const [channelId, chEntries] of readyByChannel.entries()) {
+      const ids = chEntries.map((e) => e.id);
+      const channel = enabledChannelMap.get(channelId);
+      if (!channel) {
+        // 渠道已删除或停用，直接清理无效缓冲
+        this.repo.deleteQuietDigestByIds(ids);
+        this.quietFlushRetryAfterMs.delete(channelId);
+        flushedEntries += ids.length;
+        continue;
+      }
+      if (!force) {
+        const retryAfter = this.quietFlushRetryAfterMs.get(channelId) ?? 0;
+        if (nowMs < retryAfter) {
+          continue;
+        }
+      }
+      const digestEvent = buildQuietDigestEvent(chEntries, nowMs);
+      const ok = await this.deliverToChannel(channel, digestEvent, nowMs);
+      if (ok) {
+        this.repo.deleteQuietDigestByIds(ids);
+        this.quietFlushRetryAfterMs.delete(channelId);
+        flushedEntries += ids.length;
+        deliveredChannels += 1;
+      } else {
+        failedChannels += 1;
+        if (!force) {
+          // 投递失败时按渠道退避 5 分钟，避免每 30 秒重试刷爆投递日志
+          this.quietFlushRetryAfterMs.set(channelId, nowMs + 5 * 60_000);
+        }
+      }
+    }
+
+    if (deliveredChannels > 0) {
+      this.repo.saveDigestState({ lastQuietFlushAt: nowMs });
+    }
+
+    return { flushedEntries, deliveredChannels, failedChannels };
+  }
+
+  /**
+   * 周期性调度检查：
+   * 1) 若免打扰窗口已结束，自动汇总补发静默期缓存通知；
+   * 2) 若每日汇总已启用、到达或超过设定时间且当天尚未发送，自动推送当日汇总日报。
+   */
+  async tickDigest(nowMs = this.nowFn()): Promise<{ quietFlushed: number; dailySent: boolean }> {
+    const quietRes = await this.flushQuietDigest({ nowMs, force: false });
+
+    let dailySent = false;
+    const cfg = this.repo.getDigestConfig();
+    if (cfg.enabled) {
+      const targetMinutes = parseHmMinutes(cfg.dailyTime);
+      if (targetMinutes !== undefined) {
+        const d = new Date(nowMs);
+        const curMinutes = d.getHours() * 60 + d.getMinutes();
+        const today = formatLocalDateKey(nowMs);
+        const state = this.repo.getDigestState();
+        if (
+          curMinutes >= targetMinutes &&
+          state.lastDailyDigestDate !== today &&
+          nowMs >= this.dailyDigestRetryAfterMs
+        ) {
+          const enabledChannels = this.repo.listChannels({ enabledOnly: true });
+          const hasTargetChannel =
+            cfg.channelIds.length > 0
+              ? enabledChannels.some((ch) => cfg.channelIds.includes(ch.channelId))
+              : enabledChannels.length > 0;
+          if (hasTargetChannel) {
+            const res = await this.sendDailyDigest({ nowMs, force: false });
+            dailySent = res.sent;
+          }
+        }
+      }
+    }
+
+    return {
+      quietFlushed: quietRes.flushedEntries,
+      dailySent,
+    };
   }
 
   async sendTest(

@@ -1,5 +1,5 @@
 import type { ExecutionTargetRef, TargetKind } from "@pilot/contracts";
-import { QueueScheduler } from "@pilot/core";
+import { type NotificationService, QueueScheduler } from "@pilot/core";
 import type {
   AdminAuthRepository,
   AuditRepository,
@@ -13,6 +13,7 @@ import type { TargetRuntimeRegistry } from "./runtime/registry.js";
 
 const SCHEDULE_TICK_MS = 15_000;
 const PATROL_TICK_MS = 20_000;
+const DIGEST_TICK_MS = 30_000;
 /** 运行历史清理节奏：每小时一次，避免长跑部署把 run_events 撑爆磁盘。 */
 const HISTORY_PRUNE_TICK_MS = 60 * 60 * 1000;
 const DEFAULT_MAX_RUNS_KEPT = 300;
@@ -26,12 +27,15 @@ export interface SchedulerDaemonOptions {
   configRepo: ConfigRepository;
   adminAuthRepo?: AdminAuthRepository;
   auditRepo?: AuditRepository;
+  notificationService?: NotificationService;
   runManager: RunManager;
   runtimeRegistry?: TargetRuntimeRegistry;
   /** 保留的 run 条数上限（含 run_events 级联删除），默认 300。 */
   maxRunsKept?: number;
   /** 历史清理间隔（毫秒），测试可调小。 */
   historyPruneIntervalMs?: number;
+  /** 通知汇总轮询间隔（毫秒），默认 30s。 */
+  digestIntervalMs?: number;
 }
 
 function plannerKey(target: ExecutionTargetRef): string {
@@ -49,9 +53,11 @@ export class SchedulerDaemon {
   private readonly planners = new Map<string, QueueScheduler>();
   private scheduleTimer?: NodeJS.Timeout;
   private patrolTimer?: NodeJS.Timeout;
+  private digestTimer?: NodeJS.Timeout;
   private pruneTimer?: NodeJS.Timeout;
   private tickingSchedule = false;
   private tickingPatrol = false;
+  private tickingDigest = false;
 
   constructor(opts: SchedulerDaemonOptions) {
     this.opts = opts;
@@ -80,6 +86,21 @@ export class SchedulerDaemon {
     }, PATROL_TICK_MS);
     this.patrolTimer.unref();
 
+    if (this.opts.notificationService) {
+      const digestIntervalMs = Math.max(
+        1_000,
+        Math.floor(this.opts.digestIntervalMs ?? DIGEST_TICK_MS),
+      );
+      this.digestTimer = setInterval(() => {
+        void this.tickDigest().catch((error) => {
+          console.error(
+            `[notify-digest] Tick failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        });
+      }, digestIntervalMs);
+      this.digestTimer.unref();
+    }
+
     const pruneIntervalMs = Math.max(
       1_000,
       Math.floor(this.opts.historyPruneIntervalMs ?? HISTORY_PRUNE_TICK_MS),
@@ -100,6 +121,18 @@ export class SchedulerDaemon {
     this.pruneTimer.unref();
   }
 
+  async tickDigest(nowMs = Date.now()): Promise<{ quietFlushed: number; dailySent: boolean }> {
+    if (!this.opts.notificationService || this.tickingDigest) {
+      return { quietFlushed: 0, dailySent: false };
+    }
+    this.tickingDigest = true;
+    try {
+      return await this.opts.notificationService.tickDigest(nowMs);
+    } finally {
+      this.tickingDigest = false;
+    }
+  }
+
   stop(): void {
     if (this.scheduleTimer) {
       clearInterval(this.scheduleTimer);
@@ -108,6 +141,10 @@ export class SchedulerDaemon {
     if (this.patrolTimer) {
       clearInterval(this.patrolTimer);
       this.patrolTimer = undefined;
+    }
+    if (this.digestTimer) {
+      clearInterval(this.digestTimer);
+      this.digestTimer = undefined;
     }
     if (this.pruneTimer) {
       clearInterval(this.pruneTimer);

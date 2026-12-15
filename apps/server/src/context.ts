@@ -142,6 +142,43 @@ export function createControlPlaneContext(options: {
   const notificationService = new NotificationService({
     notificationRepo,
     ruleRepo: notificationRuleRepo,
+    resolveRunAttachments: (runId) => {
+      // 优先取脚本通过 ctx.run.addArtifact 写入的最新图片产物
+      const artifacts = runRepo.listArtifacts(runId);
+      const imageArtifacts = artifacts.filter((a) => a.mimeType.toLowerCase().startsWith("image/"));
+      const latestImage = imageArtifacts[imageArtifacts.length - 1];
+      if (latestImage) {
+        const buf = artifactStore.readContent(latestImage);
+        if (buf && buf.byteLength > 0) {
+          return [
+            {
+              name: latestImage.name,
+              mimeType: latestImage.mimeType,
+              bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
+              sizeBytes: buf.byteLength,
+            },
+          ];
+        }
+      }
+      // 其次兜底取设备执行失败自动采集的故障现场快照
+      const snap = runRepo.getFailureSnapshot(runId);
+      if (snap && snap.image.byteLength > 0) {
+        const ext = snap.mime.includes("png") ? "png" : snap.mime.includes("webp") ? "webp" : "jpg";
+        return [
+          {
+            name: `failure-${runId}.${ext}`,
+            mimeType: snap.mime || "image/jpeg",
+            bytes: snap.image,
+            sizeBytes: snap.image.byteLength,
+          },
+        ];
+      }
+      return undefined;
+    },
+    listRunsForDigest: (windowStartMs, windowEndMs) =>
+      runRepo
+        .listRuns({ sinceMs: windowStartMs, limit: 5000 })
+        .filter((r) => r.startedAt <= windowEndMs),
   });
   notificationService.attachToEventBus(eventBus);
 
@@ -245,6 +282,7 @@ export function createControlPlaneContext(options: {
     configRepo,
     adminAuthRepo,
     auditRepo,
+    notificationService,
     runManager,
     runtimeRegistry,
   });

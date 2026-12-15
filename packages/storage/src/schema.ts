@@ -221,6 +221,24 @@ const V1_SCHEMA_SQL = `
   CREATE INDEX IF NOT EXISTS idx_notification_logs_dedup
     ON notification_logs (dedup_key, created_at DESC);
 
+  CREATE TABLE IF NOT EXISTS notification_digest_queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    channel_id TEXT NOT NULL,
+    rule_id TEXT,
+    quiet_end TEXT,
+    severity TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    event_type TEXT,
+    target_kind TEXT,
+    target_id TEXT,
+    run_id TEXT,
+    dedup_key TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_notification_digest_queue_channel
+    ON notification_digest_queue (channel_id, created_at ASC);
+
   CREATE TABLE IF NOT EXISTS kv_store (
     namespace TEXT NOT NULL,
     key TEXT NOT NULL,

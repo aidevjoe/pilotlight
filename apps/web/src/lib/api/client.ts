@@ -5,6 +5,7 @@ import type {
   AuditLogEntry,
   AuditLogStats,
   AuditOutcome,
+  DailyDigestReport,
   DeviceLeaseRecord,
   DevicePlatform,
   DeviceScrcpyOverride,
@@ -12,6 +13,8 @@ import type {
   LogQueryResult,
   NotificationChannelConfig,
   NotificationDeliveryLog,
+  NotificationDigestConfig,
+  NotificationDigestStatus,
   OcrEngineInfo,
   OcrWarning,
   PatrolEntryState,
@@ -1105,6 +1108,35 @@ export const api = {
   clearNotifyLogs: () =>
     request<{ ok: boolean; deleted: number }>("/api/notifications/logs", {
       method: "DELETE",
+    }),
+  getNotifyDigest: () => request<NotificationDigestStatus>("/api/notifications/digest"),
+  saveNotifyDigest: (patch: Partial<NotificationDigestConfig>) =>
+    request<NotificationDigestStatus>("/api/notifications/digest", {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    }),
+  previewNotifyDigest: () =>
+    request<{ report: DailyDigestReport }>("/api/notifications/digest/preview", {
+      method: "POST",
+    }),
+  sendNotifyDigest: (channelIds?: string[]) =>
+    request<{
+      sent: boolean;
+      skippedReason?: string;
+      report: DailyDigestReport;
+      deliveredChannels: number;
+      failedChannels: number;
+    }>("/api/notifications/digest/send", {
+      method: "POST",
+      body: JSON.stringify(channelIds ? { channelIds } : {}),
+    }),
+  flushQuietDigest: () =>
+    request<{
+      flushedEntries: number;
+      deliveredChannels: number;
+      failedChannels: number;
+    }>("/api/notifications/digest/flush-quiet", {
+      method: "POST",
     }),
 
   // Settings & Auth
