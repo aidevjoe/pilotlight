@@ -48,6 +48,7 @@ export default defineScript({
 - `env.status`：通过 `ctx.env.markCurrent` / `ctx.env.markStatus` 向环境变量中心回写凭据状态（`active` / `expired` / `invalid`，同样受 `accountEnv` / `allowedEnv` 白名单限制）
 - `env.write`：通过 `ctx.env.set` / `ctx.env.setCurrent` 受控写回刷新后的凭据值（高风险；同样受 `accountEnv` / `allowedEnv` 白名单限制，自动重置状态为 `active`，写入值立即加入脱敏表，dry-run 模式下仅作用于内存不落盘）
 - `notify.send`：通过已配置的通知渠道与免打扰规则发送告警/摘要
+- `ai.invoke`：通过 `ctx.ai.ask` / `ctx.ai.vision` / `ctx.ai.locate` 调用平台托管的 BYOK OpenAI 兼容模型池（`ctx.ai.capabilities()` 免权限；受单次运行调用配额保护并自动对 `ctx.env` 凭据脱敏）
 - `http.outbound`：发起受控的出站 HTTP 请求，内置 DNS 固定与 SSRF 拦截，默认同时拦截 `198.18.0.0/15` 代理 Fake-IP 网段（高风险；仅在受信任的本地代理 TUN 环境下可在 **设置 → 运行与数据 → 脚本网关** 开启 **允许代理 Fake-IP (198.18.0.0/15)**）
 
 ## 无设备（Headless）模式

@@ -187,7 +187,7 @@ try {
           }));
           build.onLoad({ filter: /.*/, namespace: "pilot-sdk-shim" }, () => ({
             contents:
-              "export const ALL_SCRIPT_PERMISSIONS = ['device.read','device.input','device.shell','ocr.read','kv.rw','env.read','env.status','env.write','notify.send','http.outbound'];\n" +
+              "export const ALL_SCRIPT_PERMISSIONS = ['device.read','device.input','device.shell','ocr.read','kv.rw','env.read','env.status','env.write','notify.send','http.outbound','ai.invoke'];\n" +
               "export function defineScript(def) { return def; }\n" +
               "export function defineHeadlessScript(def) { return def; }\n" +
               "export function defineDeviceScript(def) { return def; }\n" +
@@ -778,6 +778,54 @@ try {
       async send(msg) {
         const payload = typeof msg === "string" ? { body: msg } : msg;
         console.log("[MOCK notify.send]", payload);
+      },
+    },
+    ai: {
+      async capabilities() {
+        return {
+          text: false,
+          vision: false,
+          remainingCalls: 0,
+          maxCallsPerRun: 0,
+          tiers: [],
+        };
+      },
+      async ask(prompt, opts = {}) {
+        console.log("[MOCK ai.ask]", prompt, opts);
+        const wantsJson = Boolean(opts.json || opts.jsonSchema);
+        return {
+          text: wantsJson ? "{}" : "[mock-ai-response]",
+          ...(wantsJson ? { json: {} } : {}),
+          model: "mock-text",
+          providerName: "Mock AI",
+          durationMs: 1,
+        };
+      },
+      async vision(prompt, opts = {}) {
+        console.log("[MOCK ai.vision]", prompt, opts);
+        const wantsJson = Boolean(opts.json || opts.jsonSchema);
+        return {
+          text: wantsJson ? "{}" : "[mock-vision-response]",
+          ...(wantsJson ? { json: {} } : {}),
+          model: "mock-vision",
+          providerName: "Mock AI",
+          durationMs: 1,
+        };
+      },
+      async locate(target, opts = {}) {
+        console.log("[MOCK ai.locate]", target, opts);
+        return {
+          found: true,
+          x: 540,
+          y: 1200,
+          normalizedX: 500,
+          normalizedY: 500,
+          confidence: 0.9,
+          reason: "mock locate",
+          model: "mock-vision",
+          providerName: "Mock AI",
+          durationMs: 1,
+        };
       },
     },
     http: {

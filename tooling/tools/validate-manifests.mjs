@@ -16,6 +16,7 @@ const VALID_PERMISSIONS = new Set([
   "env.write",
   "notify.send",
   "http.outbound",
+  "ai.invoke",
 ]);
 const VALID_PLATFORMS = new Set(["android", "ios", "headless"]);
 const VALID_MODES = new Set(["manual", "queue", "cooldown", "hybrid"]);

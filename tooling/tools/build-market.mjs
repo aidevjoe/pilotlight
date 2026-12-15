@@ -35,6 +35,7 @@ const VALID_PERMISSIONS = new Set([
   "env.write",
   "notify.send",
   "http.outbound",
+  "ai.invoke",
 ]);
 const STRICT_SEMVER_RE =
   /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;

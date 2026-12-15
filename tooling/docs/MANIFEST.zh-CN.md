@@ -46,6 +46,7 @@
 | `env.read` | 中 | 读取白名单内的凭据与环境变量（`ctx.env.get` / `ctx.env.list`，需声明 `accountEnv` 或 `allowedEnv`，日志自动脱敏） |
 | `env.status` | 中 | 向环境变量中心回写白名单内的凭据状态（`ctx.env.markCurrent` / `ctx.env.markStatus`） |
 | `notify.send` | 中 | 通过已配置的通知渠道发送告警（`ctx.notify.send`） |
+| `ai.invoke` | 中 | 调用平台托管的 BYOK OpenAI 兼容模型（`ctx.ai.ask` / `ctx.ai.vision` / `ctx.ai.locate`；`ctx.ai.capabilities` 免权限） |
 | `device.input` | 中 | 点击、滑动、返回、回到桌面、文本输入与启停应用 |
 | `env.write` | 高 | 受控写回白名单内环境变量的新凭据值并重置为 `active`（`ctx.env.set` / `ctx.env.setCurrent`；立即脱敏、dry-run 仅写内存） |
 | `http.outbound` | 高 | 发起受控的出站 HTTP 请求（`ctx.http.fetch`） |

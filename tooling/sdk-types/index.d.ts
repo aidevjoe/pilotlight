@@ -8,7 +8,8 @@ export type ScriptPermission =
   | "http.outbound"
   | "env.read"
   | "env.status"
-  | "env.write";
+  | "env.write"
+  | "ai.invoke";
 
 export interface ScriptParamPropertySchema {
   type: "string" | "number" | "integer" | "boolean" | "array" | "object";
@@ -539,6 +540,87 @@ export interface ScriptEnvApi {
   setCurrent(value: string): Promise<ScriptEnvEntry>;
 }
 
+export type ScriptAiTier = "fast" | "balanced" | "strong";
+
+export type ScriptAiReasoningEffort = "off" | "low" | "medium" | "high";
+
+export interface ScriptAiCapabilities {
+  readonly text: boolean;
+  readonly vision: boolean;
+  readonly remainingCalls: number;
+  readonly maxCallsPerRun: number;
+  readonly tiers: readonly ScriptAiTier[];
+}
+
+export interface ScriptAiUsage {
+  readonly promptTokens?: number;
+  readonly completionTokens?: number;
+  readonly totalTokens?: number;
+}
+
+export interface ScriptAiAskOptions {
+  system?: string;
+  json?: boolean;
+  jsonSchema?: Record<string, unknown>;
+  tier?: ScriptAiTier;
+  reasoning?: ScriptAiReasoningEffort;
+  temperature?: number;
+  maxTokens?: number;
+  timeoutMs?: number;
+}
+
+export interface ScriptAiVisionOptions extends ScriptAiAskOptions {
+  image?: Uint8Array;
+  mimeType?: string;
+}
+
+export interface ScriptAiLocateOptions {
+  hint?: string;
+  minConfidence?: number;
+  tier?: ScriptAiTier;
+  reasoning?: ScriptAiReasoningEffort;
+  timeoutMs?: number;
+  image?: Uint8Array;
+  mimeType?: string;
+}
+
+export interface ScriptAiResult<T = unknown> {
+  readonly text: string;
+  readonly json?: T;
+  readonly reasoning?: string;
+  readonly model: string;
+  readonly providerName: string;
+  readonly durationMs: number;
+  readonly usage?: ScriptAiUsage;
+  readonly failoverFrom?: readonly string[];
+}
+
+export interface ScriptAiLocateResult {
+  readonly found: boolean;
+  readonly x?: number;
+  readonly y?: number;
+  readonly normalizedX?: number;
+  readonly normalizedY?: number;
+  readonly confidence: number;
+  readonly reason?: string;
+  readonly reasoning?: string;
+  readonly model: string;
+  readonly providerName: string;
+  readonly durationMs: number;
+  readonly usage?: ScriptAiUsage;
+  readonly failoverFrom?: readonly string[];
+}
+
+export interface ScriptAiApi {
+  capabilities(): Promise<ScriptAiCapabilities>;
+  ask<T = unknown>(prompt: string, options?: ScriptAiAskOptions): Promise<ScriptAiResult<T>>;
+  vision<T = unknown>(
+    prompt: string,
+    options?: ScriptAiVisionOptions,
+  ): Promise<ScriptAiResult<T>>;
+  locate(target: string, options?: ScriptAiLocateOptions): Promise<ScriptAiLocateResult>;
+}
+
 export interface BaseScriptContext<
   TParams extends Record<string, unknown> = Record<string, unknown>,
 > {
@@ -552,6 +634,7 @@ export interface BaseScriptContext<
   readonly notify: NotifyApi;
   readonly http: HttpApi;
   readonly crypto: ScriptCryptoApi;
+  readonly ai: ScriptAiApi;
   readonly params: Readonly<TParams>;
 }
 
@@ -587,6 +670,7 @@ export interface ScriptContext<TParams extends Record<string, unknown> = Record<
   readonly notify: NotifyApi;
   readonly http: HttpApi;
   readonly crypto: ScriptCryptoApi;
+  readonly ai: ScriptAiApi;
   readonly params: Readonly<TParams>;
 }
 

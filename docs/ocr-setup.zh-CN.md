@@ -99,4 +99,4 @@ Pilotlight 适配器会自动兼容以下常见响应格式，无需改动服务
 - **自动归一化**：自动转换 `[l, t, r, b]`、`[x, y, w, h]`、四点多边形及 `{ left, top, width, height }`；将 `0–1` 归一化坐标换算为像素坐标，并将 `0–100` 置信度统一换算为 `0–1`。
 - **无坐标降级（`NO_COORDINATES`）**：若接口仅返回纯文本而无坐标框，识别结果会进入 `unpositionedText`，`nodes` 为空并附带 `NO_COORDINATES` 警告。脚本仍可断言文字存在，但无法按 OCR 坐标点击。
 - **免真机测试**：点击 **测试连接** 会直接发送内置样例图（`apps/web/public/ocr-sample.png`）到目标接口，立即反馈识别文字与坐标完整度。
-- **凭证安全**：`API Key`、`AppCode` 与 `Secret Key` 均为只写存储（`GET /api/config` 仅返回 `hasApiKey` 等布尔标记）；自定义请求头支持以 JSON 编辑。
+- **凭证安全**：`API Key`、`AppCode` 与 `Secret Key` 默认以脱敏预览（如 `apiKeyMasked`）返回，支持在控制台中按需点击小眼睛调用 `GET /api/config/secrets/reveal`（记入安全审计日志）查看明文；自定义请求头支持以 JSON 编辑。

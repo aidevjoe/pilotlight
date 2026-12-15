@@ -143,3 +143,32 @@ When a script relies only on HTTP protocols, environment credentials, crypto, KV
 
 - **Compile-time & runtime device guards**: `defineHeadlessScript` removes `ctx.device`, `ctx.screen`, and `ctx.waitForHuman` from the TypeScript context type, and calling `ctx.device.*` or `ctx.screen.*` during a headless run throws `UNSUPPORTED_IN_HEADLESS`. Running `npm run dev:run -- scripts/<dir> --headless` enforces the same guard locally so accidental device calls are caught early.
 - **Cross-modal device recovery**: When a headless script returns `status: "blocked"` due to expired credentials, attach `recovery: { scriptId, entryId?, deviceId?, retryAfterRecovery: true }` so Pilotlight launches the physical-device login refresh script with the active `account` context; the recovery script writes back the refreshed credential via `await ctx.env.setCurrent(freshValue)` (with `"env.write"` permission), resets status to `"active"`, and the headless task retries automatically.
+
+## 9. Managed AI Capabilities (`ctx.ai`)
+
+Declare `"ai.invoke"` in `manifest.json` `permissions` to invoke OpenAI-compatible text and vision models configured by the user under **Settings → AI Models** (BYOK — API keys stay on the host and never enter the script sandbox; managed `ctx.env` secrets are automatically redacted from outbound prompts):
+
+```ts
+const caps = await ctx.ai.capabilities(); // No permission required
+if (caps.text) {
+  const res = await ctx.ai.ask<{ action: string }>(
+    "Classify this status message and return JSON",
+    { json: true, tier: "fast", reasoning: "off" },
+  );
+  ctx.log.info("AI decision", { model: res.model, json: res.json });
+}
+
+if (caps.vision) {
+  // Automatically captures a device screenshot when image is omitted
+  const loc = await ctx.ai.locate("Close button in top-right corner", { minConfidence: 0.7 });
+  if (loc.found && loc.x !== undefined && loc.y !== undefined) {
+    await ctx.device.click(loc.x, loc.y);
+  }
+}
+```
+
+- `ctx.ai.capabilities()`: Permission-free check returning `{ text, vision, remainingCalls, maxCallsPerRun, tiers }` so scripts can degrade gracefully when no provider or vision model is configured.
+- `ctx.ai.ask(prompt, opts?)`: Text generation with optional `system`, `json`, `jsonSchema`, `tier` (`"fast" | "balanced" | "strong"`), `reasoning` (`"off" | "low" | "medium" | "high"`), `temperature`, `maxTokens`, and `timeoutMs`.
+- `ctx.ai.vision(prompt, opts?)`: Multimodal image analysis; accepts `image` (`Uint8Array`) or auto-captures a screenshot (requires `device.read`).
+- `ctx.ai.locate(target, opts?)`: Visual UI coordinate localization returning pixel coordinates `(x, y)`, `0..1000` normalized coordinates `(normalizedX, normalizedY)`, and `confidence`.
+- Guardrails: Bounded by per-run call quota (default 15, configurable 1–200 in **Settings → AI Models**), 32 KB prompt limit, 5 MB image limit, and automatic failover across configured models.

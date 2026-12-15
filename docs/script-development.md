@@ -48,6 +48,7 @@ Every script must declare required capabilities in `manifest.json`. Undeclared c
 - `env.status`: Report credential validity status (`active` / `expired` / `invalid`) back to the Env Center via `ctx.env.markCurrent` / `ctx.env.markStatus` (restricted to the same `accountEnv` / `allowedEnv` allowlist)
 - `env.write`: Controlled write-back of refreshed credentials via `ctx.env.set` / `ctx.env.setCurrent` (high risk; restricted to the same `accountEnv` / `allowedEnv` allowlist, automatically resets status to `active`, immediately redacts written values from logs, and stays in memory during dry-run)
 - `notify.send`: Send alerts/summaries through configured notification channels and quiet-hour rules
+- `ai.invoke`: Invoke host-configured BYOK OpenAI-compatible AI providers via `ctx.ai.ask`, `ctx.ai.vision`, and `ctx.ai.locate` (`ctx.ai.capabilities()` requires no permission; bounded by per-run call quota and automatic `ctx.env` secret redaction)
 - `http.outbound`: Make controlled outbound HTTP requests with DNS pinning and SSRF blocking, including `198.18.0.0/15` proxy Fake-IP ranges by default (high risk; in trusted local proxy TUN environments, enable **Allow Proxy Fake-IP (198.18.0.0/15)** under **Settings → Runtime & Data → Script Gateway**)
 
 ## Headless (No-Device) Mode

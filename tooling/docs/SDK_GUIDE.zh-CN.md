@@ -143,3 +143,32 @@ const res = await ctx.http.fetch("https://api.example.com/raw", {
 
 - **编译期与运行期双层防护**：`defineHeadlessScript` 在 TypeScript 类型层即移除 `ctx.device`、`ctx.screen` 与 `ctx.waitForHuman`；在 Headless 运行中调用设备/屏幕 API 也会立即抛出 `UNSUPPORTED_IN_HEADLESS` 错误；本地运行 `npm run dev:run -- scripts/<dir> --headless` 同样会复现该拦截以便提前排查。
 - **跨模态实体设备恢复**：当无设备脚本因凭据失效返回 `status: "blocked"` 时，可在返回值中附加 `recovery: { scriptId, entryId?, deviceId?, retryAfterRecovery: true }`，平台会携带当前账号上下文自动调用真机登录刷新脚本；恢复脚本通过 `await ctx.env.setCurrent(freshValue)`（需 `"env.write"` 权限）受控写回新凭据并重置为 `"active"`，随后无设备任务自动重试。
+
+## 9. 托管 AI 能力（`ctx.ai`）
+
+在 `manifest.json` 的 `permissions` 中声明 `"ai.invoke"` 即可调用用户在 **设置 → AI 模型** 中配置的 BYOK OpenAI 兼容文本与视觉模型池（API Key 仅保留在宿主机侧，脚本无法读取；出站 Prompt 自动对 `ctx.env` 凭据脱敏）：
+
+```ts
+const caps = await ctx.ai.capabilities(); // 免权限探测
+if (caps.text) {
+  const res = await ctx.ai.ask<{ action: string }>(
+    "判断当前状态并返回 JSON",
+    { json: true, tier: "fast", reasoning: "off" },
+  );
+  ctx.log.info("AI decision", { model: res.model, json: res.json });
+}
+
+if (caps.vision) {
+  // 省略 image 时自动截取当前设备画面（需 device.read）
+  const loc = await ctx.ai.locate("右上角关闭按钮", { minConfidence: 0.7 });
+  if (loc.found && loc.x !== undefined && loc.y !== undefined) {
+    await ctx.device.click(loc.x, loc.y);
+  }
+}
+```
+
+- `ctx.ai.capabilities()`：免权限返回 `{ text, vision, remainingCalls, maxCallsPerRun, tiers }`，便于在未配置模型或无视觉能力时优雅降级。
+- `ctx.ai.ask(prompt, opts?)`：文本生成与结构化提取，支持 `system`、`json`、`jsonSchema`、`tier`（`"fast" | "balanced" | "strong"`）、`reasoning`（`"off" | "low" | "medium" | "high"`）、`temperature`、`maxTokens` 与 `timeoutMs`。
+- `ctx.ai.vision(prompt, opts?)`：多模态识图分析；支持传入 `image`（`Uint8Array`）或省略自动截屏（需 `device.read`）。
+- `ctx.ai.locate(target, opts?)`：视觉控件定位，返回逻辑像素坐标 `(x, y)`、`0..1000` 归一化坐标 `(normalizedX, normalizedY)` 与置信度 `confidence`。
+- 安全护栏：受单次运行调用配额保护（默认 15 次，可在 **设置 → AI 模型** 调整 1–200）、单次 Prompt 上限 32 KB、单图上限 5 MB，并支持模型池自动故障切换。

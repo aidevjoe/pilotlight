@@ -178,6 +178,7 @@ const TRACKED_SDK_SUB_INTERFACES = [
   { iface: "ScriptStoreApi", label: "ctx.store" },
   { iface: "HttpApi", label: "ctx.http" },
   { iface: "NotifyApi", label: "ctx.notify" },
+  { iface: "ScriptAiApi", label: "ctx.ai" },
   { iface: "ScriptCryptoApi", label: "ctx.crypto" },
 ];
 
