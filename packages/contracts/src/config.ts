@@ -28,11 +28,11 @@ export interface OcrConfig {
   api: OcrApiConfig;
 }
 
-/** 对外返回的配置视图：凭据替换为是否已配置的布尔标记。 */
+/** 对外返回的配置视图：凭据仅返回中间脱敏预览（未配置时省略），不返回明文。 */
 export interface OcrApiConfigView extends Omit<OcrApiConfig, "apiKey" | "appCode" | "secretKey"> {
-  hasApiKey: boolean;
-  hasAppCode: boolean;
-  hasSecretKey: boolean;
+  apiKeyMasked?: string;
+  appCodeMasked?: string;
+  secretKeyMasked?: string;
 }
 
 export type OcrConfigView = Omit<OcrConfig, "api"> & { api: OcrApiConfigView };

@@ -18,6 +18,7 @@ export const AUDIT_CATEGORIES = [
   "webhook",
   "device",
   "notification",
+  "ai",
   "system",
 ] as const;
 

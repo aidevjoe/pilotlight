@@ -8,7 +8,8 @@ export type ScriptPermission =
   | "http.outbound"
   | "env.read"
   | "env.status"
-  | "env.write";
+  | "env.write"
+  | "ai.invoke";
 
 export interface StoredScriptManifest {
   scriptId: string;

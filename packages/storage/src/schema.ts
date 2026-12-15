@@ -386,6 +386,41 @@ const V1_SCHEMA_SQL = `
   CREATE INDEX IF NOT EXISTS idx_audit_logs_category_ts ON audit_logs (category, ts DESC, id DESC);
   CREATE INDEX IF NOT EXISTS idx_audit_logs_actor_ts ON audit_logs (actor_type, ts DESC, id DESC);
   CREATE INDEX IF NOT EXISTS idx_audit_logs_outcome_ts ON audit_logs (outcome, ts DESC, id DESC);
+
+  CREATE TABLE IF NOT EXISTS ai_providers (
+    provider_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    base_url TEXT NOT NULL,
+    api_key TEXT NOT NULL DEFAULT '',
+    timeout_ms INTEGER NOT NULL DEFAULT 30000,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    models_json TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_ai_providers_enabled
+    ON ai_providers (enabled, created_at ASC);
+
+  CREATE TABLE IF NOT EXISTS ai_usage_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    provider_id TEXT NOT NULL,
+    provider_name TEXT NOT NULL,
+    model TEXT NOT NULL,
+    method TEXT NOT NULL,
+    run_id TEXT,
+    script_id TEXT,
+    prompt_tokens INTEGER NOT NULL DEFAULT 0,
+    completion_tokens INTEGER NOT NULL DEFAULT 0,
+    total_tokens INTEGER NOT NULL DEFAULT 0,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    ok INTEGER NOT NULL DEFAULT 1,
+    error_code TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_created_at
+    ON ai_usage_logs (created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_run_id
+    ON ai_usage_logs (run_id, created_at DESC);
 `;
 
 export const CURRENT_SCHEMA_VERSION = 1;

@@ -3,6 +3,9 @@ export {
   RunControl,
   type SleepFn,
 } from "@pilot/contracts";
+export * from "./ai/openai-client.js";
+export * from "./ai/prompts.js";
+export * from "./ai/service.js";
 export * from "./cron.js";
 export * from "./event-bus.js";
 export * from "./notification/adapters.js";

@@ -16,6 +16,13 @@ import type {
   ScreenReadOptions,
   ScreenSnapshot,
   ScreenWaitOptions,
+  ScriptAiApi,
+  ScriptAiAskOptions,
+  ScriptAiCapabilities,
+  ScriptAiLocateOptions,
+  ScriptAiLocateResult,
+  ScriptAiResult,
+  ScriptAiVisionOptions,
   ScriptArtifactInfo,
   ScriptContext,
   ScriptEnvEntry,
@@ -405,6 +412,54 @@ function createScreenApi(rpc: WorkerRpcClient, device: DeviceApi): ScreenApi {
   return screen;
 }
 
+const MAX_WORKER_AI_IMAGE_BYTES = 5 * 1024 * 1024;
+
+function createAiApi(rpc: WorkerRpcClient): ScriptAiApi {
+  const encodeImageOption = (
+    image: Uint8Array | undefined,
+    methodName: string,
+  ): { __bytesBase64: string } | undefined => {
+    if (image === undefined) return undefined;
+    if (!(image instanceof Uint8Array)) {
+      throw new TypeError(`${methodName} expects options.image to be a Uint8Array`);
+    }
+    if (image.byteLength > MAX_WORKER_AI_IMAGE_BYTES) {
+      throw new Error(
+        `${methodName} image (${image.byteLength} bytes) exceeds maximum size (${MAX_WORKER_AI_IMAGE_BYTES} bytes)`,
+      );
+    }
+    return { __bytesBase64: Buffer.from(image).toString("base64") };
+  };
+
+  return {
+    capabilities: () => rpc.call<ScriptAiCapabilities>("ai.capabilities"),
+    ask: <T = unknown>(prompt: string, options?: ScriptAiAskOptions) =>
+      rpc.call<ScriptAiResult<T>>("ai.ask", { prompt, options }),
+    vision: <T = unknown>(prompt: string, options?: ScriptAiVisionOptions) => {
+      const { image, ...rest } = options ?? {};
+      const encodedImage = encodeImageOption(image, "ctx.ai.vision");
+      return rpc.call<ScriptAiResult<T>>("ai.vision", {
+        prompt,
+        options: {
+          ...rest,
+          ...(encodedImage ? { image: encodedImage } : {}),
+        },
+      });
+    },
+    locate: (target: string, options?: ScriptAiLocateOptions) => {
+      const { image, ...rest } = options ?? {};
+      const encodedImage = encodeImageOption(image, "ctx.ai.locate");
+      return rpc.call<ScriptAiLocateResult>("ai.locate", {
+        target,
+        options: {
+          ...rest,
+          ...(encodedImage ? { image: encodedImage } : {}),
+        },
+      });
+    },
+  };
+}
+
 export function createScriptContext(
   rpc: WorkerRpcClient,
   params: Record<string, unknown>,
@@ -517,6 +572,7 @@ export function createScriptContext(
     },
     http: createHttpApi(rpc),
     crypto: createCryptoApi(),
+    ai: createAiApi(rpc),
     params: Object.freeze({ ...params }),
   };
 }

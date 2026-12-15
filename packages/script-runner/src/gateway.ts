@@ -21,6 +21,11 @@ import type {
   ScreenReadOptions,
   ScreenSnapshot,
   ScreenSource,
+  ScriptAiCapabilities,
+  ScriptAiLocateResult,
+  ScriptAiReasoningEffort,
+  ScriptAiResult,
+  ScriptAiTier,
   ScriptArtifactInfo,
   ScriptEnvEntry,
   ScriptEnvStatus,
@@ -43,6 +48,11 @@ const DEFAULT_MAX_CALLS_PER_SECOND = 120;
 const DEFAULT_MAX_CALLS_TOTAL = 5000;
 const DEFAULT_MAX_LOG_ENTRIES = 5000;
 const DEFAULT_MAX_LOGS_PER_SECOND = 200;
+const DEFAULT_MAX_AI_CALLS_PER_RUN = 15;
+/** 单次 AI 调用 prompt / system 最大字符数（32K 字符）。 */
+export const MAX_AI_PROMPT_CHARS = 32 * 1024;
+/** 单次 AI 视觉调用图片最大字节数（5 MB）。 */
+export const MAX_AI_IMAGE_BYTES = 5 * 1024 * 1024;
 
 /** 单条日志字段长度/字节保护上限，防止单条大 JSON 撑爆 DB 与 SSE。 */
 export const MAX_LOG_MESSAGE_CHARS = 8 * 1024;
@@ -861,6 +871,50 @@ export interface HumanInterventionHandle {
   ): Promise<HumanInterventionResult>;
 }
 
+export interface AiHandle {
+  capabilities():
+    | Promise<{ text: boolean; vision: boolean; tiers?: readonly ScriptAiTier[] }>
+    | { text: boolean; vision: boolean; tiers?: readonly ScriptAiTier[] };
+  ask(input: {
+    prompt: string;
+    system?: string;
+    json?: boolean;
+    jsonSchema?: Record<string, unknown>;
+    tier?: ScriptAiTier;
+    reasoning?: ScriptAiReasoningEffort;
+    temperature?: number;
+    maxTokens?: number;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+  }): Promise<ScriptAiResult>;
+  vision(input: {
+    prompt: string;
+    image: Uint8Array;
+    mimeType?: string;
+    system?: string;
+    json?: boolean;
+    jsonSchema?: Record<string, unknown>;
+    tier?: ScriptAiTier;
+    reasoning?: ScriptAiReasoningEffort;
+    temperature?: number;
+    maxTokens?: number;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+  }): Promise<ScriptAiResult>;
+  locate(input: {
+    target: string;
+    hint?: string;
+    image: Uint8Array;
+    mimeType?: string;
+    screenSize?: { width: number; height: number };
+    minConfidence?: number;
+    tier?: ScriptAiTier;
+    reasoning?: ScriptAiReasoningEffort;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+  }): Promise<ScriptAiLocateResult>;
+}
+
 export interface CapabilityGatewayOptions {
   manifest: Pick<ScriptManifest, "id" | "permissions" | "accountEnv" | "allowedEnv" | "entries">;
   /** 物理设备句柄；headless 无设备模式下不传入，调用 device/screen RPC 时将拒绝。 */
@@ -870,6 +924,9 @@ export interface CapabilityGatewayOptions {
   notify?: NotifyHandle;
   human?: HumanInterventionHandle;
   artifacts?: ArtifactHandle;
+  ai?: AiHandle;
+  /** 单次运行允许调用 ctx.ai.ask / vision / locate 的最大总次数（默认 15）。 */
+  maxAiCallsPerRun?: number;
   logger?: LogHandle;
   signal?: AbortSignal;
   rateLimit?: {
@@ -899,6 +956,8 @@ export class CapabilityGateway {
   private readonly notify: NotifyHandle;
   private readonly human?: HumanInterventionHandle;
   private readonly artifacts: ArtifactHandle;
+  private readonly ai?: AiHandle;
+  private readonly maxAiCallsPerRun: number;
   private readonly logger?: LogHandle;
   private readonly signal?: AbortSignal;
   private readonly maxCallsPerSecond: number;
@@ -916,6 +975,7 @@ export class CapabilityGateway {
   private runOutputTruncatedWarned = false;
   private artifactCount = 0;
   private artifactTotalBytes = 0;
+  private aiCallsUsed = 0;
   private totalCalls = 0;
   private emittedLogCount = 0;
   private emergencyErrorLogCount = 0;
@@ -1143,6 +1203,8 @@ export class CapabilityGateway {
     this.notify = options.notify ?? new InMemoryNotifyHandle();
     this.human = options.human;
     this.artifacts = options.artifacts ?? new InMemoryArtifactHandle();
+    this.ai = options.ai;
+    this.maxAiCallsPerRun = toPositiveInt(options.maxAiCallsPerRun, DEFAULT_MAX_AI_CALLS_PER_RUN);
     this.logger = options.logger;
     this.signal = options.signal;
     this.maxCallsPerSecond = toPositiveInt(
@@ -1702,9 +1764,291 @@ export class CapabilityGateway {
           throw err;
         }
       }
+      case "ai.capabilities": {
+        if (!this.permissions.has("ai.invoke") || !this.ai) {
+          return {
+            text: false,
+            vision: false,
+            remainingCalls: 0,
+            maxCallsPerRun: 0,
+            tiers: [],
+          } satisfies ScriptAiCapabilities;
+        }
+        const caps = await this.ai.capabilities();
+        return {
+          text: Boolean(caps.text),
+          vision: Boolean(caps.vision),
+          remainingCalls: Math.max(0, this.maxAiCallsPerRun - this.aiCallsUsed),
+          maxCallsPerRun: this.maxAiCallsPerRun,
+          tiers: Array.isArray(caps.tiers) ? [...caps.tiers] : [],
+        } satisfies ScriptAiCapabilities;
+      }
+      case "ai.ask": {
+        this.requirePermission("ai.invoke", method);
+        if (!this.ai) {
+          const err = new Error(
+            "No AI provider is configured. Add an OpenAI-compatible provider in Settings → AI.",
+          ) as Error & { code?: string };
+          err.code = "AI_NOT_CONFIGURED";
+          throw err;
+        }
+        const rawPrompt = String(params.prompt ?? "").trim();
+        if (!rawPrompt) {
+          throw new Error("ctx.ai.ask() requires a non-empty prompt string");
+        }
+        if (rawPrompt.length > MAX_AI_PROMPT_CHARS) {
+          throw new Error(`ctx.ai.ask() prompt exceeds ${MAX_AI_PROMPT_CHARS} characters`);
+        }
+        const opts = isPlainRecord(params.options) ? params.options : {};
+        const rawSystem = typeof opts.system === "string" ? opts.system : undefined;
+        if (rawSystem && rawSystem.length > MAX_AI_PROMPT_CHARS) {
+          throw new Error(`ctx.ai.ask() system prompt exceeds ${MAX_AI_PROMPT_CHARS} characters`);
+        }
+        this.consumeAiQuota(method);
+        const reasoning = this.parseAiReasoning(opts.reasoning);
+        const result = await this.ai.ask({
+          prompt: this.redactText(rawPrompt),
+          ...(rawSystem ? { system: this.redactText(rawSystem) } : {}),
+          ...(opts.json === true ? { json: true } : {}),
+          ...(isPlainRecord(opts.jsonSchema) ? { jsonSchema: opts.jsonSchema } : {}),
+          ...(this.parseAiTier(opts.tier) ? { tier: this.parseAiTier(opts.tier) } : {}),
+          ...(reasoning ? { reasoning } : {}),
+          ...(typeof opts.temperature === "number" ? { temperature: opts.temperature } : {}),
+          ...(typeof opts.maxTokens === "number" ? { maxTokens: opts.maxTokens } : {}),
+          ...(typeof opts.timeoutMs === "number" ? { timeoutMs: opts.timeoutMs } : {}),
+          signal: this.signal,
+        });
+        if (result.failoverFrom?.length) {
+          this.emitLog({
+            level: "warn",
+            message: `AI ask failed over from [${result.failoverFrom.join(", ")}] to ${result.providerName} (${result.model})`,
+            meta: {
+              failoverFrom: result.failoverFrom,
+              providerName: result.providerName,
+              model: result.model,
+            },
+          });
+        }
+        this.emitLog({
+          level: "debug",
+          message: `AI ask completed via ${result.providerName} (${result.model}) in ${result.durationMs}ms`,
+          meta: {
+            providerName: result.providerName,
+            model: result.model,
+            durationMs: result.durationMs,
+            ...(result.usage ? { usage: result.usage } : {}),
+            aiCallsUsed: this.aiCallsUsed,
+          },
+        });
+        return result;
+      }
+      case "ai.vision": {
+        this.requirePermission("ai.invoke", method);
+        if (!this.ai) {
+          const err = new Error(
+            "No vision-capable AI provider is configured. Add one in Settings → AI.",
+          ) as Error & { code?: string };
+          err.code = "AI_VISION_NOT_CONFIGURED";
+          throw err;
+        }
+        const rawPrompt = String(params.prompt ?? "").trim();
+        if (!rawPrompt) {
+          throw new Error("ctx.ai.vision() requires a non-empty prompt string");
+        }
+        if (rawPrompt.length > MAX_AI_PROMPT_CHARS) {
+          throw new Error(`ctx.ai.vision() prompt exceeds ${MAX_AI_PROMPT_CHARS} characters`);
+        }
+        const opts = isPlainRecord(params.options) ? params.options : {};
+        const rawSystem = typeof opts.system === "string" ? opts.system : undefined;
+        if (rawSystem && rawSystem.length > MAX_AI_PROMPT_CHARS) {
+          throw new Error(
+            `ctx.ai.vision() system prompt exceeds ${MAX_AI_PROMPT_CHARS} characters`,
+          );
+        }
+        let imageBytes = this.decodeAiImageParam(opts.image, method);
+        if (!imageBytes) {
+          this.requirePermission("device.read", method);
+          imageBytes = await this.requireDevice(method).screenshot();
+          if (imageBytes.byteLength > MAX_AI_IMAGE_BYTES) {
+            throw new Error(
+              `Device screenshot (${imageBytes.byteLength} bytes) exceeds AI image limit (${MAX_AI_IMAGE_BYTES} bytes)`,
+            );
+          }
+        }
+        this.consumeAiQuota(method);
+        const reasoning = this.parseAiReasoning(opts.reasoning);
+        const result = await this.ai.vision({
+          prompt: this.redactText(rawPrompt),
+          image: imageBytes,
+          ...(typeof opts.mimeType === "string" ? { mimeType: opts.mimeType } : {}),
+          ...(rawSystem ? { system: this.redactText(rawSystem) } : {}),
+          ...(opts.json === true ? { json: true } : {}),
+          ...(isPlainRecord(opts.jsonSchema) ? { jsonSchema: opts.jsonSchema } : {}),
+          ...(this.parseAiTier(opts.tier) ? { tier: this.parseAiTier(opts.tier) } : {}),
+          ...(reasoning ? { reasoning } : {}),
+          ...(typeof opts.temperature === "number" ? { temperature: opts.temperature } : {}),
+          ...(typeof opts.maxTokens === "number" ? { maxTokens: opts.maxTokens } : {}),
+          ...(typeof opts.timeoutMs === "number" ? { timeoutMs: opts.timeoutMs } : {}),
+          signal: this.signal,
+        });
+        if (result.failoverFrom?.length) {
+          this.emitLog({
+            level: "warn",
+            message: `AI vision failed over from [${result.failoverFrom.join(", ")}] to ${result.providerName} (${result.model})`,
+            meta: {
+              failoverFrom: result.failoverFrom,
+              providerName: result.providerName,
+              model: result.model,
+            },
+          });
+        }
+        this.emitLog({
+          level: "debug",
+          message: `AI vision completed via ${result.providerName} (${result.model}) in ${result.durationMs}ms`,
+          meta: {
+            providerName: result.providerName,
+            model: result.model,
+            durationMs: result.durationMs,
+            imageBytes: imageBytes.byteLength,
+            ...(result.usage ? { usage: result.usage } : {}),
+            aiCallsUsed: this.aiCallsUsed,
+          },
+        });
+        return result;
+      }
+      case "ai.locate": {
+        this.requirePermission("ai.invoke", method);
+        if (!this.ai) {
+          const err = new Error(
+            "No vision-capable AI provider is configured. Add one in Settings → AI.",
+          ) as Error & { code?: string };
+          err.code = "AI_VISION_NOT_CONFIGURED";
+          throw err;
+        }
+        const rawTarget = String(params.target ?? "").trim();
+        if (!rawTarget) {
+          throw new Error("ctx.ai.locate() requires a non-empty target description");
+        }
+        if (rawTarget.length > 2048) {
+          throw new Error("ctx.ai.locate() target description exceeds 2048 characters");
+        }
+        const opts = isPlainRecord(params.options) ? params.options : {};
+        const rawHint = typeof opts.hint === "string" ? opts.hint.trim() : undefined;
+        if (rawHint && rawHint.length > 4096) {
+          throw new Error("ctx.ai.locate() hint exceeds 4096 characters");
+        }
+        let imageBytes = this.decodeAiImageParam(opts.image, method);
+        let screenSize: { width: number; height: number } | undefined;
+        if (!imageBytes) {
+          this.requirePermission("device.read", method);
+          const device = this.requireDevice(method);
+          const [shot, size] = await Promise.all([device.screenshot(), device.size()]);
+          imageBytes = shot;
+          screenSize = size;
+          if (imageBytes.byteLength > MAX_AI_IMAGE_BYTES) {
+            throw new Error(
+              `Device screenshot (${imageBytes.byteLength} bytes) exceeds AI image limit (${MAX_AI_IMAGE_BYTES} bytes)`,
+            );
+          }
+        } else if (this.device && this.permissions.has("device.read")) {
+          try {
+            screenSize = await this.device.size();
+          } catch {
+            // 自定义图片定位时若设备尺寸不可用，仍返回归一化坐标
+          }
+        }
+        this.consumeAiQuota(method);
+        const reasoning = this.parseAiReasoning(opts.reasoning);
+        const result = await this.ai.locate({
+          target: this.redactText(rawTarget),
+          ...(rawHint ? { hint: this.redactText(rawHint) } : {}),
+          image: imageBytes,
+          ...(typeof opts.mimeType === "string" ? { mimeType: opts.mimeType } : {}),
+          ...(screenSize ? { screenSize } : {}),
+          ...(typeof opts.minConfidence === "number" ? { minConfidence: opts.minConfidence } : {}),
+          ...(this.parseAiTier(opts.tier) ? { tier: this.parseAiTier(opts.tier) } : {}),
+          ...(reasoning ? { reasoning } : {}),
+          ...(typeof opts.timeoutMs === "number" ? { timeoutMs: opts.timeoutMs } : {}),
+          signal: this.signal,
+        });
+        if (result.failoverFrom?.length) {
+          this.emitLog({
+            level: "warn",
+            message: `AI locate failed over from [${result.failoverFrom.join(", ")}] to ${result.providerName} (${result.model})`,
+            meta: {
+              failoverFrom: result.failoverFrom,
+              providerName: result.providerName,
+              model: result.model,
+            },
+          });
+        }
+        this.emitLog({
+          level: "debug",
+          message: result.found
+            ? `AI locate hit (${result.x ?? result.normalizedX}, ${result.y ?? result.normalizedY}) conf=${result.confidence.toFixed(2)} via ${result.providerName} (${result.durationMs}ms)`
+            : `AI locate missed conf=${result.confidence.toFixed(2)} via ${result.providerName} (${result.durationMs}ms)`,
+          meta: {
+            target: this.redactText(rawTarget),
+            found: result.found,
+            confidence: result.confidence,
+            providerName: result.providerName,
+            model: result.model,
+            durationMs: result.durationMs,
+            ...(result.usage ? { usage: result.usage } : {}),
+            aiCallsUsed: this.aiCallsUsed,
+          },
+        });
+        return result;
+      }
       default:
         throw new Error(`Unknown gateway method: ${method}`);
     }
+  }
+
+  private consumeAiQuota(method: string): void {
+    if (this.aiCallsUsed >= this.maxAiCallsPerRun) {
+      throw new RateLimitError(
+        `Exceeded max AI calls per run (${this.maxAiCallsPerRun}) when calling '${method}'`,
+      );
+    }
+    this.aiCallsUsed += 1;
+  }
+
+  private parseAiTier(raw: unknown): ScriptAiTier | undefined {
+    if (raw === "fast" || raw === "balanced" || raw === "strong") {
+      return raw;
+    }
+    return undefined;
+  }
+
+  private parseAiReasoning(raw: unknown): ScriptAiReasoningEffort | undefined {
+    if (raw === "off" || raw === "low" || raw === "medium" || raw === "high") {
+      return raw;
+    }
+    return undefined;
+  }
+
+  private decodeAiImageParam(raw: unknown, method: string): Uint8Array | undefined {
+    if (raw === undefined || raw === null) return undefined;
+    if (raw instanceof Uint8Array) {
+      if (raw.byteLength > MAX_AI_IMAGE_BYTES) {
+        throw new Error(
+          `${method} image (${raw.byteLength} bytes) exceeds maximum size (${MAX_AI_IMAGE_BYTES} bytes)`,
+        );
+      }
+      return raw;
+    }
+    if (typeof raw === "object" && "__bytesBase64" in raw) {
+      const b64 = String((raw as { __bytesBase64: unknown }).__bytesBase64 ?? "");
+      const bytes = new Uint8Array(Buffer.from(b64, "base64"));
+      if (bytes.byteLength > MAX_AI_IMAGE_BYTES) {
+        throw new Error(
+          `${method} image (${bytes.byteLength} bytes) exceeds maximum size (${MAX_AI_IMAGE_BYTES} bytes)`,
+        );
+      }
+      return bytes;
+    }
+    throw new Error(`${method} image must be a Uint8Array`);
   }
 
   private async executeHttpFetch(

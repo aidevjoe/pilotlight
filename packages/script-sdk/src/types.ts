@@ -8,7 +8,8 @@ export type ScriptPermission =
   | "http.outbound"
   | "env.read"
   | "env.status"
-  | "env.write";
+  | "env.write"
+  | "ai.invoke";
 
 export const ALL_SCRIPT_PERMISSIONS: readonly ScriptPermission[] = [
   "device.read",
@@ -21,6 +22,7 @@ export const ALL_SCRIPT_PERMISSIONS: readonly ScriptPermission[] = [
   "env.read",
   "env.status",
   "env.write",
+  "ai.invoke",
 ] as const;
 
 export interface ScriptParamPropertySchema {
@@ -711,6 +713,119 @@ export interface ScriptEnvApi {
   setCurrent(value: string): Promise<ScriptEnvEntry>;
 }
 
+export type ScriptAiTier = "fast" | "balanced" | "strong";
+
+export type ScriptAiReasoningEffort = "off" | "low" | "medium" | "high";
+
+export interface ScriptAiCapabilities {
+  /** 当前平台是否已配置至少一个可用的文本 AI Provider 且脚本已获得 `ai.invoke` 权限。 */
+  readonly text: boolean;
+  /** 当前平台是否已配置至少一个支持视觉（看图）的 AI Provider 且脚本已获得 `ai.invoke` 权限。 */
+  readonly vision: boolean;
+  /** 本次运行剩余可用的 AI 调用次数（未配置或无权限时为 `0`）。 */
+  readonly remainingCalls: number;
+  /** 当前平台配置的每次运行最大 AI 调用次数上限（未配置或无权限时为 `0`）。 */
+  readonly maxCallsPerRun: number;
+  /** 当前已配置且启用的 Provider 档位列表。 */
+  readonly tiers: readonly ScriptAiTier[];
+}
+
+export interface ScriptAiUsage {
+  readonly promptTokens?: number;
+  readonly completionTokens?: number;
+  readonly totalTokens?: number;
+}
+
+export interface ScriptAiAskOptions {
+  /** 可选：补充领域背景的系统提示词（平台会自动拼接输出协议与防闲聊约束）。 */
+  system?: string;
+  /** 设为 true 时要求模型返回纯 JSON，并由平台自动解析到 `result.json`。 */
+  json?: boolean;
+  /** 可选：期望的 JSON Schema 对象；传入时自动开启 JSON 模式并注入结构约束。 */
+  jsonSchema?: Record<string, unknown>;
+  /** 可选：语义档位偏好（`fast` / `balanced` / `strong`），由平台按已配置 Provider 路由。 */
+  tier?: ScriptAiTier;
+  /** 可选：推理/思考强度偏好（`off` / `low` / `medium` / `high`），用于兼容思考模型。 */
+  reasoning?: ScriptAiReasoningEffort;
+  /** 采样温度（0..2，默认 0.2）。 */
+  temperature?: number;
+  /** 单次输出最大 Token 数。 */
+  maxTokens?: number;
+  /** 单次请求超时毫秒数（3000..120000）。 */
+  timeoutMs?: number;
+}
+
+export interface ScriptAiVisionOptions extends ScriptAiAskOptions {
+  /** 可选：待识别的图片字节；真机模式下不传则自动截取当前屏幕（需同时具备 `device.read` 权限）。 */
+  image?: Uint8Array;
+  /** 可选：图片 MIME 类型（如 `image/png`、`image/jpeg`）；不传时自动按魔数识别。 */
+  mimeType?: string;
+}
+
+export interface ScriptAiLocateOptions {
+  /** 可选：补充视觉位置线索（如“通常在右上角半透明圆圈内”）。 */
+  hint?: string;
+  /** 最低置信度阈值（0..1，默认 0.5）；低于该值时返回 `found: false`。 */
+  minConfidence?: number;
+  /** 可选：语义档位偏好（`fast` / `balanced` / `strong`）。 */
+  tier?: ScriptAiTier;
+  /** 可选：推理/思考强度偏好（`off` / `low` / `medium` / `high`）。 */
+  reasoning?: ScriptAiReasoningEffort;
+  /** 单次请求超时毫秒数（3000..120000）。 */
+  timeoutMs?: number;
+  /** 可选：自定义截图字节；不传时自动截取当前设备屏幕。 */
+  image?: Uint8Array;
+  /** 可选：图片 MIME 类型。 */
+  mimeType?: string;
+}
+
+export interface ScriptAiResult<T = unknown> {
+  readonly text: string;
+  readonly json?: T;
+  readonly reasoning?: string;
+  readonly model: string;
+  readonly providerName: string;
+  readonly durationMs: number;
+  readonly usage?: ScriptAiUsage;
+  readonly failoverFrom?: readonly string[];
+}
+
+export interface ScriptAiLocateResult {
+  readonly found: boolean;
+  /** 换算后的设备物理像素 X 坐标（仅当 `found === true` 且有屏幕尺寸时存在）。 */
+  readonly x?: number;
+  /** 换算后的设备物理像素 Y 坐标（仅当 `found === true` 且有屏幕尺寸时存在）。 */
+  readonly y?: number;
+  /** 归一化 X 坐标（0..1000）。 */
+  readonly normalizedX?: number;
+  /** 归一化 Y 坐标（0..1000）。 */
+  readonly normalizedY?: number;
+  /** 模型返回的定位置信度（0..1）。 */
+  readonly confidence: number;
+  readonly reason?: string;
+  readonly reasoning?: string;
+  readonly model: string;
+  readonly providerName: string;
+  readonly durationMs: number;
+  readonly usage?: ScriptAiUsage;
+  readonly failoverFrom?: readonly string[];
+}
+
+/**
+ * 受控 BYOK AI 推理与视觉兜底能力（需在 `manifest.json` 中申请 `ai.invoke` 权限）。
+ * API Key 始终托管在宿主机服务端，沙箱内文本输入会自动经过 `ctx.env` 脱敏管道，并受单次运行调用次数上限保护。
+ */
+export interface ScriptAiApi {
+  /** 零网络开销探测当前运行是否具备文本/视觉 AI 能力（可用于优雅降级）。 */
+  capabilities(): Promise<ScriptAiCapabilities>;
+  /** 发起纯文本 AI 推理或结构化 JSON 抽取（需 `ai.invoke` 权限）。 */
+  ask<T = unknown>(prompt: string, options?: ScriptAiAskOptions): Promise<ScriptAiResult<T>>;
+  /** 发起多模态视觉理解；真机模式下省略 `options.image` 会自动截屏（需 `ai.invoke`，自动截屏需 `device.read`）。 */
+  vision<T = unknown>(prompt: string, options?: ScriptAiVisionOptions): Promise<ScriptAiResult<T>>;
+  /** 通过视觉模型定位当前屏幕中的目标元素并返回换算好的物理像素坐标（需 `ai.invoke` + `device.read`）。 */
+  locate(target: string, options?: ScriptAiLocateOptions): Promise<ScriptAiLocateResult>;
+}
+
 /**
  * 所有执行目标（无设备 headless 与真机 device）共享的基础脚本上下文。
  */
@@ -728,6 +843,7 @@ export interface BaseScriptContext<
   readonly notify: NotifyApi;
   readonly http: HttpApi;
   readonly crypto: ScriptCryptoApi;
+  readonly ai: ScriptAiApi;
   readonly params: Readonly<TParams>;
 }
 
@@ -780,6 +896,7 @@ export interface ScriptContext<TParams extends Record<string, unknown> = Record<
   readonly notify: NotifyApi;
   readonly http: HttpApi;
   readonly crypto: ScriptCryptoApi;
+  readonly ai: ScriptAiApi;
   readonly params: Readonly<TParams>;
 }
 
