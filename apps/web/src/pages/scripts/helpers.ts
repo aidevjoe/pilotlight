@@ -101,6 +101,13 @@ export function buildPermissionOptions(t: TranslateFn): readonly ScriptPermissio
       riskLabel: t("scripts.perm.riskAction"),
       riskTone: "info",
     },
+    {
+      id: "env.write",
+      label: t("scripts.perm.envWrite.label"),
+      desc: t("scripts.perm.envWrite.desc"),
+      riskLabel: t("scripts.perm.riskHigh"),
+      riskTone: "warn",
+    },
   ] as const;
 }
 

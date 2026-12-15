@@ -103,6 +103,7 @@ Status semantics:
 | Physical actions on `ctx.device.*` / `ctx.screen.*` | Skipped without touching the device |
 | `ctx.screen.read` / `find` / `waitFor`, `ctx.store.get` / `list` | Executes normally against live state |
 | `ctx.store.set` / `delete` | Writes to an in-memory overlay discarded after the run (**not persisted**); subsequent reads in the same run see written values (including TTL) |
+| `ctx.env.set` / `setCurrent` | Writes to an in-memory overlay discarded after the run (**not persisted**); subsequent `ctx.env.get` / `list` in the same run see the overlaid value |
 | `ctx.notify.send` | Suppressed and logged as a dry-run notice |
 | `ctx.http.fetch` / `getJson` / `postJson` | Executed live; keep dry-run requests read-only |
 
@@ -133,7 +134,7 @@ Guardrails:
 - Only `http` and `https` are allowed; loopback, private, link-local, and cloud metadata addresses are blocked (and re-verified on every redirect hop).
 - Default timeout is 30s; the per-request ceiling defaults to 60s and can be adjusted up to 300s under **Settings → Runtime & Data → Script Gateway Quotas** (out-of-range values are clamped with a `warn` log). Responses exceeding 2 MiB throw `RESPONSE_TOO_LARGE`.
 
-- **Environment variables, least-privilege allowlist & automatic multi-account (`ctx.env`)**: Scripts declaring `"env.read"` or `"env.status"` must declare `"accountEnv"` or `"allowedEnv"` in `manifest.json`; undeclared env names are blocked by `CapabilityGateway` (read values are automatically redacted in logs). When `"accountEnv": "MY_COOKIE"` is declared, scripts write single-account code using `await ctx.env.get("MY_COOKIE")`, `await ctx.env.markCurrent("expired", "...")`, and `ctx.run.account`—Pilotlight automatically runs each enabled account in isolated `ctx.store` namespaces across manual runs, schedules, webhooks, and MCP.
+- **Environment variables, least-privilege allowlist, controlled write-back & automatic multi-account (`ctx.env`)**: Scripts declaring `"env.read"`, `"env.status"`, or `"env.write"` must declare `"accountEnv"` or `"allowedEnv"` in `manifest.json`; undeclared env names are blocked by `CapabilityGateway` (both read and written values are automatically redacted in logs). When `"accountEnv": "MY_COOKIE"` is declared, scripts write single-account code using `await ctx.env.get("MY_COOKIE")`, `await ctx.env.markCurrent("expired", "...")`, and `ctx.run.account`—Pilotlight automatically runs each enabled account in isolated `ctx.store` namespaces across manual runs, schedules, webhooks, and MCP. Scripts with `"env.write"` can call `await ctx.env.set(name, freshValue, options?)` or `await ctx.env.setCurrent(freshValue)` to persist refreshed credentials and reset status to `"active"`.
 - **Zero-permission local crypto (`ctx.crypto`)**: Built-in `md5`, `sha1`, `sha256`, `sha512`, `hmac`, `aesEncrypt`, `aesDecrypt`, `rsaEncrypt`, `randomUUID`, and `randomBytes` run locally in the sandbox without extra permissions.
 
 ## 8. Headless (No-Device) Mode
@@ -141,4 +142,4 @@ Guardrails:
 When a script relies only on HTTP protocols, environment credentials, crypto, KV storage, or notifications, declare `"platforms": ["headless"]` in `manifest.json` and define the entry with `defineHeadlessScript` to run, schedule, or patrol independently without binding any physical Android/iOS device:
 
 - **Compile-time & runtime device guards**: `defineHeadlessScript` removes `ctx.device`, `ctx.screen`, and `ctx.waitForHuman` from the TypeScript context type, and calling `ctx.device.*` or `ctx.screen.*` during a headless run throws `UNSUPPORTED_IN_HEADLESS`. Running `npm run dev:run -- scripts/<dir> --headless` enforces the same guard locally so accidental device calls are caught early.
-- **Cross-modal device recovery**: When a headless script returns `status: "blocked"` due to expired credentials, attach `recovery: { scriptId, entryId?, deviceId?, retryAfterRecovery: true }` so Pilotlight can trigger a physical-device login refresh script and retry automatically.
+- **Cross-modal device recovery**: When a headless script returns `status: "blocked"` due to expired credentials, attach `recovery: { scriptId, entryId?, deviceId?, retryAfterRecovery: true }` so Pilotlight launches the physical-device login refresh script with the active `account` context; the recovery script writes back the refreshed credential via `await ctx.env.setCurrent(freshValue)` (with `"env.write"` permission), resets status to `"active"`, and the headless task retries automatically.

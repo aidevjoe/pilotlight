@@ -34,6 +34,7 @@ import type {
   ScreenSnapshot,
   ScriptEnvEntry,
   ScriptEnvStatus,
+  ScriptEnvWriteOptions,
   ScriptStoreSetOptions,
   ShellResult,
 } from "@pilot/script-sdk";
@@ -795,10 +796,22 @@ export class SessionLogHandle extends TraceLogHandle {
 }
 
 /**
- * 环境变量与凭据中心句柄（支持 dry-run 拦截状态回写）。
+ * 环境变量与凭据中心句柄（支持 dry-run 拦截状态回写与受控写回内存层隔离）。
  */
 export class EnvVarHandle implements EnvHandle {
   private readonly markedStatuses = new Map<string, ScriptEnvStatus>();
+  private readonly dryRunOverlay = new Map<
+    string,
+    {
+      id: string;
+      name: string;
+      value: string;
+      remark: string;
+      enabled: boolean;
+      status: ScriptEnvStatus;
+    }
+  >();
+  private dryRunSeq = 0;
 
   constructor(
     private readonly envRepo: EnvRepository,
@@ -812,41 +825,76 @@ export class EnvVarHandle implements EnvHandle {
     return this.markedStatuses.get(envId);
   }
 
-  async get(name: string): Promise<string | undefined> {
-    if (this.scopedAccount && name === this.scopedAccount.envName) {
-      const rec = this.envRepo.getById(this.scopedAccount.envId);
-      return rec?.value;
-    }
-    const items = this.envRepo.listByName(name, { enabledOnly: true });
-    return items[0]?.value;
+  getCurrentEnvName(): string | undefined {
+    return this.scopedAccount?.envName;
   }
 
-  async list(name: string): Promise<ScriptEnvEntry[]> {
-    if (this.scopedAccount && name === this.scopedAccount.envName) {
-      const rec = this.envRepo.getById(this.scopedAccount.envId);
-      if (!rec) return [];
-      return [
-        {
-          id: rec.id,
-          name: rec.name,
-          value: rec.value,
-          ...(rec.remark ? { remark: rec.remark } : {}),
-          status: rec.status,
-        },
-      ];
-    }
-    return this.envRepo.listByName(name, { enabledOnly: true }).map((item) => ({
+  private toScriptEntry(item: {
+    id: string;
+    name: string;
+    value: string;
+    remark?: string;
+    status: ScriptEnvStatus;
+  }): ScriptEnvEntry {
+    return {
       id: item.id,
       name: item.name,
       value: item.value,
       ...(item.remark ? { remark: item.remark } : {}),
       status: item.status,
-    }));
+    };
+  }
+
+  async get(name: string): Promise<string | undefined> {
+    if (this.scopedAccount && name === this.scopedAccount.envName) {
+      const overlaid = this.dryRunOverlay.get(this.scopedAccount.envId);
+      if (overlaid) return overlaid.value;
+      const rec = this.envRepo.getById(this.scopedAccount.envId);
+      return rec?.value;
+    }
+    const entries = await this.list(name);
+    return entries[0]?.value;
+  }
+
+  async list(name: string): Promise<ScriptEnvEntry[]> {
+    if (this.scopedAccount && name === this.scopedAccount.envName) {
+      const overlaid = this.dryRunOverlay.get(this.scopedAccount.envId);
+      if (overlaid) return [this.toScriptEntry(overlaid)];
+      const rec = this.envRepo.getById(this.scopedAccount.envId);
+      if (!rec) return [];
+      return [this.toScriptEntry(rec)];
+    }
+    if (this.runMode === "dryRun" && this.dryRunOverlay.size > 0) {
+      const persisted = this.envRepo.listByName(name);
+      const seen = new Set<string>();
+      const merged: ScriptEnvEntry[] = [];
+      for (const item of persisted) {
+        seen.add(item.id);
+        const overlaid = this.dryRunOverlay.get(item.id);
+        const effective = overlaid ?? item;
+        if (effective.enabled) {
+          merged.push(this.toScriptEntry(effective));
+        }
+      }
+      for (const item of this.dryRunOverlay.values()) {
+        if (item.name === name && !seen.has(item.id) && item.enabled) {
+          merged.push(this.toScriptEntry(item));
+        }
+      }
+      return merged;
+    }
+    return this.envRepo
+      .listByName(name, { enabledOnly: true })
+      .map((item) => this.toScriptEntry(item));
   }
 
   async markStatus(id: string, status: ScriptEnvStatus, message?: string): Promise<void> {
     this.markedStatuses.set(id, status);
     if (this.runMode === "dryRun") {
+      const overlaid = this.dryRunOverlay.get(id);
+      if (overlaid) {
+        overlaid.status = status;
+      }
       this.trace?.info(
         `[dry-run] Skipped env.markStatus(${id}, ${status})${message ? `: ${message}` : ""}`,
         { dryRun: true, envId: id, status },
@@ -868,7 +916,203 @@ export class EnvVarHandle implements EnvHandle {
     await this.markStatus(this.scopedAccount.envId, status, message);
   }
 
+  async set(name: string, value: string, options?: ScriptEnvWriteOptions): Promise<ScriptEnvEntry> {
+    const trimmedName = name.trim();
+    if (this.runMode === "dryRun") {
+      const entry = this.applyDryRunSet(trimmedName, value, options);
+      this.trace?.info(`[dry-run] Skipped env.set(${trimmedName}, id=${entry.id})`, {
+        dryRun: true,
+        envName: trimmedName,
+        envId: entry.id,
+      });
+      return entry;
+    }
+
+    let record:
+      | { id: string; name: string; value: string; remark: string; status: ScriptEnvStatus }
+      | undefined;
+    let created = false;
+
+    if (options?.id) {
+      const existing = this.envRepo.getById(options.id);
+      if (!existing) {
+        throw new Error(`Env variable '${options.id}' not found`);
+      }
+      if (existing.name !== trimmedName) {
+        throw new Error(
+          `Env variable '${options.id}' belongs to '${existing.name}', not '${trimmedName}'`,
+        );
+      }
+      record = this.envRepo.update(existing.id, {
+        value,
+        status: "active",
+        statusMessage: "",
+        ...(options.remark !== undefined ? { remark: options.remark } : {}),
+        ...(options.tags !== undefined ? { tags: options.tags } : {}),
+        ...(options.enabled !== undefined ? { enabled: options.enabled } : {}),
+      });
+    } else if (
+      this.scopedAccount &&
+      trimmedName === this.scopedAccount.envName &&
+      options?.remark === undefined
+    ) {
+      const existing = this.envRepo.getById(this.scopedAccount.envId);
+      if (!existing) {
+        throw new Error(`Scoped account env '${this.scopedAccount.envId}' not found`);
+      }
+      record = this.envRepo.update(existing.id, {
+        value,
+        status: "active",
+        statusMessage: "",
+        ...(options?.tags !== undefined ? { tags: options.tags } : {}),
+        ...(options?.enabled !== undefined ? { enabled: options.enabled } : {}),
+      });
+    } else if (options?.remark !== undefined) {
+      const res = this.envRepo.upsertByNameAndRemark({
+        name: trimmedName,
+        value,
+        remark: options.remark,
+        tags: options.tags,
+        enabled: options.enabled,
+      });
+      record = res.record;
+      created = res.created;
+    } else {
+      const sameName = this.envRepo.listByName(trimmedName);
+      if (sameName.length === 1 && sameName[0]) {
+        record = this.envRepo.update(sameName[0].id, {
+          value,
+          status: "active",
+          statusMessage: "",
+          ...(options?.tags !== undefined ? { tags: options.tags } : {}),
+          ...(options?.enabled !== undefined ? { enabled: options.enabled } : {}),
+        });
+      } else {
+        const res = this.envRepo.upsertByNameAndRemark({
+          name: trimmedName,
+          value,
+          remark: "",
+          tags: options?.tags,
+          enabled: options?.enabled,
+        });
+        record = res.record;
+        created = res.created;
+      }
+    }
+
+    if (!record) {
+      throw new Error(`Failed to persist env variable '${trimmedName}'`);
+    }
+    this.markedStatuses.set(record.id, "active");
+    this.trace?.info(
+      `${created ? "Created" : "Updated"} env variable '${record.name}' (${record.id})`,
+      { envName: record.name, envId: record.id, created },
+    );
+    return this.toScriptEntry(record);
+  }
+
+  private applyDryRunSet(
+    name: string,
+    value: string,
+    options?: ScriptEnvWriteOptions,
+  ): ScriptEnvEntry {
+    const lookupById = (id: string) => this.dryRunOverlay.get(id) ?? this.envRepo.getById(id);
+
+    let targetId: string | undefined;
+    let baseRemark = "";
+    let baseEnabled = true;
+
+    if (options?.id) {
+      const existing = lookupById(options.id);
+      if (!existing) {
+        throw new Error(`Env variable '${options.id}' not found`);
+      }
+      if (existing.name !== name) {
+        throw new Error(
+          `Env variable '${options.id}' belongs to '${existing.name}', not '${name}'`,
+        );
+      }
+      targetId = existing.id;
+      baseRemark = existing.remark;
+      baseEnabled = existing.enabled;
+    } else if (
+      this.scopedAccount &&
+      name === this.scopedAccount.envName &&
+      options?.remark === undefined
+    ) {
+      const existing = lookupById(this.scopedAccount.envId);
+      if (!existing) {
+        throw new Error(`Scoped account env '${this.scopedAccount.envId}' not found`);
+      }
+      targetId = existing.id;
+      baseRemark = existing.remark;
+      baseEnabled = existing.enabled;
+    } else if (options?.remark !== undefined) {
+      const wantRemark = options.remark.trim();
+      const existing =
+        [...this.dryRunOverlay.values()].find((i) => i.name === name && i.remark === wantRemark) ??
+        this.envRepo.listByName(name).find((i) => i.remark === wantRemark);
+      if (existing) {
+        targetId = existing.id;
+        baseRemark = existing.remark;
+        baseEnabled = existing.enabled;
+      } else {
+        this.dryRunSeq += 1;
+        targetId = `dryrun_env_${this.dryRunSeq}`;
+        baseRemark = wantRemark;
+      }
+    } else {
+      const persisted = this.envRepo.listByName(name);
+      const overlayOnly = [...this.dryRunOverlay.values()].filter(
+        (i) => i.name === name && !persisted.some((p) => p.id === i.id),
+      );
+      const totalCount = persisted.length + overlayOnly.length;
+      if (totalCount === 1) {
+        const only = persisted[0] ?? overlayOnly[0];
+        if (only) {
+          targetId = only.id;
+          baseRemark = only.remark;
+          baseEnabled = only.enabled;
+        }
+      } else {
+        const existingBlank =
+          [...this.dryRunOverlay.values()].find((i) => i.name === name && i.remark === "") ??
+          persisted.find((i) => i.remark === "");
+        if (existingBlank) {
+          targetId = existingBlank.id;
+          baseRemark = existingBlank.remark;
+          baseEnabled = existingBlank.enabled;
+        } else {
+          this.dryRunSeq += 1;
+          targetId = `dryrun_env_${this.dryRunSeq}`;
+        }
+      }
+    }
+
+    const id = targetId ?? `dryrun_env_${++this.dryRunSeq}`;
+    const updated = {
+      id,
+      name,
+      value,
+      remark: options?.remark !== undefined ? options.remark.trim() : baseRemark,
+      enabled: options?.enabled !== undefined ? options.enabled : baseEnabled,
+      status: "active" as ScriptEnvStatus,
+    };
+    this.dryRunOverlay.set(id, updated);
+    this.markedStatuses.set(id, "active");
+    return this.toScriptEntry(updated);
+  }
+
+  async setCurrent(value: string): Promise<ScriptEnvEntry> {
+    if (!this.scopedAccount) {
+      throw new Error(
+        "ctx.env.setCurrent() is only available inside an accountEnv or cross-modal recovery script run",
+      );
+    }
+    return await this.set(this.scopedAccount.envName, value, { id: this.scopedAccount.envId });
+  }
+
   async getNameById(id: string): Promise<string | undefined> {
-    return this.envRepo.getById(id)?.name;
+    return this.dryRunOverlay.get(id)?.name ?? this.envRepo.getById(id)?.name;
   }
 }

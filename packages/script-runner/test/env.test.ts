@@ -206,4 +206,187 @@ describe("@pilot/script-runner ctx.env & secret redaction", () => {
     expect(r2.ok).toBe(false);
     expect(r2.error?.code).toBe("PERMISSION_DENIED");
   });
+
+  it("supports ctx.env.set and ctx.env.setCurrent with env.write, resets status, and redacts written secrets", async () => {
+    const manifest: ScriptManifest = {
+      id: "acme.env-writeback",
+      name: "Env Writeback",
+      version: "1.0.0",
+      entry: "index.ts",
+      platforms: ["headless"],
+      permissions: ["env.read", "env.write"],
+      accountEnv: "APP_COOKIE",
+      allowedEnv: ["EXTRA_TOKEN"],
+    };
+    const installer = new ScriptInstaller({ runtimeDir: tempDir });
+    const installed = await installer.installZip(
+      createZipBuffer([
+        { name: "manifest.json", content: JSON.stringify(manifest) },
+        {
+          name: "index.ts",
+          content: `import { defineScript } from "@pilot/script-sdk";
+          export default defineScript({
+            async run(ctx) {
+              const newCookie = "fresh_cookie_secret_987654";
+              const newToken = "fresh_extra_token_112233";
+              const updated = await ctx.env.setCurrent(newCookie);
+              const extra = await ctx.env.set("EXTRA_TOKEN", newToken, { remark: "Auto" });
+              ctx.log.info("Wrote secrets: " + newCookie + " and " + newToken, {
+                cookie: newCookie,
+                token: newToken,
+              });
+              const readBack = await ctx.env.get("APP_COOKIE");
+              return { updatedId: updated.id, extraId: extra.id, matched: readBack === newCookie };
+            },
+          });`,
+        },
+      ]),
+    );
+
+    const envHandle = new InMemoryEnvHandle(
+      [
+        {
+          id: "acc-1",
+          name: "APP_COOKIE",
+          value: "stale_cookie_000",
+          remark: "Main",
+          status: "expired",
+          statusMessage: "401 expired",
+        },
+      ],
+      { scopedEnvId: "acc-1" },
+    );
+
+    const gateway = new CapabilityGateway({
+      manifest: installed.manifest,
+      env: envHandle,
+    });
+    const driver = new L2SubprocessDriver();
+    const res = await driver.run({
+      manifest: installed.manifest,
+      scriptDir: installed.installDir,
+      bundlePath: installed.bundlePath,
+      runInfo: {
+        runId: "run-env-write-1",
+        startedAt: Date.now(),
+        dryRun: false,
+        targetKind: "headless",
+        targetId: "headless:default",
+      },
+      gateway,
+    });
+
+    expect(res.ok).toBe(true);
+    expect(res.output).toMatchObject({ updatedId: "acc-1", matched: true });
+    expect(envHandle.getRaw("acc-1")?.value).toBe("fresh_cookie_secret_987654");
+    expect(envHandle.getRaw("acc-1")?.status).toBe("active");
+    expect(envHandle.getRaw("acc-1")?.statusMessage).toBe("");
+
+    const extraList = await envHandle.list("EXTRA_TOKEN");
+    expect(extraList).toHaveLength(1);
+    expect(extraList[0]?.value).toBe("fresh_extra_token_112233");
+    expect(extraList[0]?.remark).toBe("Auto");
+
+    const serializedLogs = JSON.stringify(gateway.logs);
+    expect(serializedLogs).not.toContain("fresh_cookie_secret_987654");
+    expect(serializedLogs).not.toContain("fresh_extra_token_112233");
+    expect(serializedLogs).toContain("***");
+  });
+
+  it("enforces env.write permission, manifest allowlist, cross-name id guard, and value bounds", async () => {
+    const { parseManifest } = await import("../src/manifest.js");
+    expect(() =>
+      parseManifest({
+        id: "acme.write-no-allowlist",
+        name: "Write No Allowlist",
+        version: "1.0.0",
+        entry: "index.ts",
+        permissions: ["env.write"],
+      }),
+    ).toThrow(/accountEnv.*allowedEnv|allowedEnv/i);
+
+    const readOnlyGateway = new CapabilityGateway({
+      manifest: {
+        id: "acme.ro-env",
+        permissions: ["env.read", "env.status"],
+        allowedEnv: ["MY_COOKIE"],
+      },
+      env: new InMemoryEnvHandle([{ id: "e1", name: "MY_COOKIE", value: "old_val" }], {
+        scopedEnvId: "e1",
+      }),
+    });
+    const noPermSet = await readOnlyGateway.handleRequest({
+      id: "1",
+      method: "env.set",
+      params: { name: "MY_COOKIE", value: "new_val" },
+    });
+    expect(noPermSet.ok).toBe(false);
+    expect(noPermSet.error?.code).toBe("PERMISSION_DENIED");
+
+    const noPermSetCurrent = await readOnlyGateway.handleRequest({
+      id: "2",
+      method: "env.setCurrent",
+      params: { value: "new_val" },
+    });
+    expect(noPermSetCurrent.ok).toBe(false);
+    expect(noPermSetCurrent.error?.code).toBe("PERMISSION_DENIED");
+
+    const envHandle = new InMemoryEnvHandle(
+      [
+        { id: "e1", name: "MY_COOKIE", value: "old_val" },
+        { id: "e2", name: "OTHER_SECRET", value: "other_val" },
+      ],
+      { scopedEnvId: "e2" },
+    );
+    const writeGateway = new CapabilityGateway({
+      manifest: {
+        id: "acme.rw-env",
+        permissions: ["env.read", "env.write"],
+        allowedEnv: ["MY_COOKIE"],
+      },
+      env: envHandle,
+    });
+
+    const undeclaredSet = await writeGateway.handleRequest({
+      id: "3",
+      method: "env.set",
+      params: { name: "OTHER_SECRET", value: "hacked" },
+    });
+    expect(undeclaredSet.ok).toBe(false);
+    expect(undeclaredSet.error?.code).toBe("PERMISSION_DENIED");
+
+    const crossNameId = await writeGateway.handleRequest({
+      id: "4",
+      method: "env.set",
+      params: { name: "MY_COOKIE", value: "hacked", options: { id: "e2" } },
+    });
+    expect(crossNameId.ok).toBe(false);
+    expect(crossNameId.error?.code).toBe("PERMISSION_DENIED");
+
+    const undeclaredCurrent = await writeGateway.handleRequest({
+      id: "5",
+      method: "env.setCurrent",
+      params: { value: "hacked" },
+    });
+    expect(undeclaredCurrent.ok).toBe(false);
+    expect(undeclaredCurrent.error?.code).toBe("PERMISSION_DENIED");
+
+    const emptyVal = await writeGateway.handleRequest({
+      id: "6",
+      method: "env.set",
+      params: { name: "MY_COOKIE", value: "   " },
+    });
+    expect(emptyVal.ok).toBe(false);
+    expect(emptyVal.error?.message).toMatch(/non-empty/i);
+
+    const oversizedVal = await writeGateway.handleRequest({
+      id: "7",
+      method: "env.set",
+      params: { name: "MY_COOKIE", value: "x".repeat(64 * 1024 + 1) },
+    });
+    expect(oversizedVal.ok).toBe(false);
+    expect(oversizedVal.error?.message).toMatch(/exceeds maximum|64/i);
+
+    expect(envHandle.getRaw("e2")?.value).toBe("other_val");
+  });
 });

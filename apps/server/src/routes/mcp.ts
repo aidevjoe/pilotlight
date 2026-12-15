@@ -285,7 +285,7 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
           type: "array",
           items: { type: "string" },
           description:
-            "Env var allowlist required when requesting env.read or env.status (least-privilege)",
+            "Env var allowlist required when requesting env.read, env.status, or env.write (least-privilege)",
         },
         timeoutMs: { type: "number", description: "Execution timeout in ms (default: 30000)" },
         files: {

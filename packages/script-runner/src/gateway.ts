@@ -24,6 +24,7 @@ import type {
   ScriptArtifactInfo,
   ScriptEnvEntry,
   ScriptEnvStatus,
+  ScriptEnvWriteOptions,
   ScriptManifest,
   ScriptPermission,
   ScriptStoreSetOptions,
@@ -55,6 +56,8 @@ const VALID_LOG_KIND_SET = new Set<string>(LOG_KINDS);
 
 /** 单次运行结构化产出 JSON 最大字节数（64 KB）。 */
 export const MAX_RUN_OUTPUT_BYTES = 64 * 1024;
+/** 单条环境变量写回值最大字节数（64 KB）。 */
+export const MAX_ENV_VALUE_BYTES = 64 * 1024;
 /** 单个运行附件最大字节数（5 MB）。 */
 export const MAX_ARTIFACT_FILE_BYTES = 5 * 1024 * 1024;
 /** 单次运行最多保存的附件数量。 */
@@ -388,6 +391,9 @@ export interface EnvHandle {
   list(name: string): Promise<ScriptEnvEntry[]>;
   markStatus(id: string, status: ScriptEnvStatus, message?: string): Promise<void>;
   markCurrent?(status: ScriptEnvStatus, message?: string): Promise<void>;
+  set?(name: string, value: string, options?: ScriptEnvWriteOptions): Promise<ScriptEnvEntry>;
+  setCurrent?(value: string): Promise<ScriptEnvEntry>;
+  getCurrentEnvName?(): string | undefined;
   getNameById?(id: string): Promise<string | undefined>;
 }
 
@@ -397,10 +403,12 @@ export class InMemoryEnvHandle implements EnvHandle {
     name: string;
     value: string;
     remark?: string;
+    tags?: string[];
     enabled: boolean;
     status: ScriptEnvStatus;
     statusMessage?: string;
   }>;
+  private scopedEnvId?: string;
 
   constructor(
     initial: Array<{
@@ -408,15 +416,34 @@ export class InMemoryEnvHandle implements EnvHandle {
       name: string;
       value: string;
       remark?: string;
+      tags?: string[];
       enabled?: boolean;
       status?: ScriptEnvStatus;
     }> = [],
+    options?: { scopedEnvId?: string },
   ) {
     this.items = initial.map((item) => ({
       ...item,
       enabled: item.enabled !== false,
       status: item.status ?? "active",
     }));
+    this.scopedEnvId = options?.scopedEnvId;
+  }
+
+  private toEntry(item: {
+    id: string;
+    name: string;
+    value: string;
+    remark?: string;
+    status: ScriptEnvStatus;
+  }): ScriptEnvEntry {
+    return {
+      id: item.id,
+      name: item.name,
+      value: item.value,
+      ...(item.remark ? { remark: item.remark } : {}),
+      status: item.status,
+    };
   }
 
   async get(name: string): Promise<string | undefined> {
@@ -424,15 +451,7 @@ export class InMemoryEnvHandle implements EnvHandle {
   }
 
   async list(name: string): Promise<ScriptEnvEntry[]> {
-    return this.items
-      .filter((i) => i.name === name && i.enabled)
-      .map((i) => ({
-        id: i.id,
-        name: i.name,
-        value: i.value,
-        ...(i.remark ? { remark: i.remark } : {}),
-        status: i.status,
-      }));
+    return this.items.filter((i) => i.name === name && i.enabled).map((i) => this.toEntry(i));
   }
 
   async markStatus(id: string, status: ScriptEnvStatus, message?: string): Promise<void> {
@@ -441,6 +460,124 @@ export class InMemoryEnvHandle implements EnvHandle {
       found.status = status;
       found.statusMessage = message;
     }
+  }
+
+  async markCurrent(status: ScriptEnvStatus, message?: string): Promise<void> {
+    if (!this.scopedEnvId) {
+      throw new Error("ctx.env.markCurrent() is only available inside an accountEnv script run");
+    }
+    await this.markStatus(this.scopedEnvId, status, message);
+  }
+
+  getCurrentEnvName(): string | undefined {
+    if (!this.scopedEnvId) return undefined;
+    return this.items.find((i) => i.id === this.scopedEnvId)?.name;
+  }
+
+  async set(name: string, value: string, options?: ScriptEnvWriteOptions): Promise<ScriptEnvEntry> {
+    if (options?.id) {
+      const found = this.items.find((i) => i.id === options.id);
+      if (!found) {
+        throw new Error(`Env variable '${options.id}' not found`);
+      }
+      if (found.name !== name) {
+        throw new Error(`Env variable '${options.id}' belongs to '${found.name}', not '${name}'`);
+      }
+      found.value = value;
+      found.status = "active";
+      found.statusMessage = "";
+      if (options.remark !== undefined) found.remark = options.remark;
+      if (options.tags !== undefined) found.tags = [...options.tags];
+      if (options.enabled !== undefined) found.enabled = options.enabled;
+      return this.toEntry(found);
+    }
+
+    if (this.scopedEnvId && options?.remark === undefined) {
+      const scoped = this.items.find((i) => i.id === this.scopedEnvId && i.name === name);
+      if (scoped) {
+        scoped.value = value;
+        scoped.status = "active";
+        scoped.statusMessage = "";
+        if (options?.tags !== undefined) scoped.tags = [...options.tags];
+        if (options?.enabled !== undefined) scoped.enabled = options.enabled;
+        return this.toEntry(scoped);
+      }
+    }
+
+    if (options?.remark !== undefined) {
+      const existing = this.items.find(
+        (i) => i.name === name && (i.remark ?? "") === options.remark,
+      );
+      if (existing) {
+        existing.value = value;
+        existing.status = "active";
+        existing.statusMessage = "";
+        if (options.tags !== undefined) existing.tags = [...options.tags];
+        if (options.enabled !== undefined) existing.enabled = options.enabled;
+        return this.toEntry(existing);
+      }
+      const created = {
+        id: randomUUID(),
+        name,
+        value,
+        remark: options.remark,
+        tags: options.tags ? [...options.tags] : undefined,
+        enabled: options.enabled ?? true,
+        status: "active" as ScriptEnvStatus,
+        statusMessage: "",
+      };
+      this.items.push(created);
+      return this.toEntry(created);
+    }
+
+    const sameName = this.items.filter((i) => i.name === name);
+    if (sameName.length === 1 && sameName[0]) {
+      sameName[0].value = value;
+      sameName[0].status = "active";
+      sameName[0].statusMessage = "";
+      if (options?.tags !== undefined) sameName[0].tags = [...options.tags];
+      if (options?.enabled !== undefined) sameName[0].enabled = options.enabled;
+      return this.toEntry(sameName[0]);
+    }
+
+    const blankRemark = sameName.find((i) => (i.remark ?? "") === "");
+    if (blankRemark) {
+      blankRemark.value = value;
+      blankRemark.status = "active";
+      blankRemark.statusMessage = "";
+      if (options?.tags !== undefined) blankRemark.tags = [...options.tags];
+      if (options?.enabled !== undefined) blankRemark.enabled = options.enabled;
+      return this.toEntry(blankRemark);
+    }
+
+    const created = {
+      id: randomUUID(),
+      name,
+      value,
+      remark: "",
+      tags: options?.tags ? [...options.tags] : undefined,
+      enabled: options?.enabled ?? true,
+      status: "active" as ScriptEnvStatus,
+      statusMessage: "",
+    };
+    this.items.push(created);
+    return this.toEntry(created);
+  }
+
+  async setCurrent(value: string): Promise<ScriptEnvEntry> {
+    if (!this.scopedEnvId) {
+      throw new Error(
+        "ctx.env.setCurrent() is only available inside an accountEnv or cross-modal recovery script run",
+      );
+    }
+    const found = this.items.find((i) => i.id === this.scopedEnvId);
+    if (!found) {
+      throw new Error(`Current account env '${this.scopedEnvId}' not found`);
+    }
+    found.value = value;
+    found.status = "active";
+    found.statusMessage = "";
+    return this.toEntry(found);
   }
 
   async getNameById(id: string): Promise<string | undefined> {
@@ -1383,6 +1520,10 @@ export class CapabilityGateway {
             "ctx.env.markCurrent() is only available inside an accountEnv script run",
           );
         }
+        const currentEnvName = this.env.getCurrentEnvName?.();
+        if (currentEnvName) {
+          this.requireAllowedEnv(currentEnvName, "env.status", method);
+        }
         const status = String(params.status ?? "active");
         if (status !== "active" && status !== "expired" && status !== "invalid") {
           throw new Error(`Invalid env status: ${status}`);
@@ -1392,6 +1533,72 @@ export class CapabilityGateway {
           typeof params.message === "string" ? this.redactText(params.message) : undefined,
         );
         return null;
+      }
+      case "env.set": {
+        this.requirePermission("env.write", method);
+        const name = String(params.name ?? "").trim();
+        this.requireAllowedEnv(name, "env.write", method);
+        if (typeof params.value !== "string" || params.value.trim().length === 0) {
+          throw new Error("ctx.env.set() requires a non-empty string value");
+        }
+        if (Buffer.byteLength(params.value, "utf8") > MAX_ENV_VALUE_BYTES) {
+          throw new Error(
+            `ctx.env.set() value exceeds maximum size (${MAX_ENV_VALUE_BYTES} bytes)`,
+          );
+        }
+        if (!this.env.set) {
+          throw new Error("Current runtime does not support ctx.env.set()");
+        }
+        const rawOpts = isPlainRecord(params.options) ? params.options : undefined;
+        const writeOpts: ScriptEnvWriteOptions | undefined = rawOpts
+          ? {
+              ...(typeof rawOpts.id === "string" && rawOpts.id.trim()
+                ? { id: rawOpts.id.trim() }
+                : {}),
+              ...(typeof rawOpts.remark === "string" ? { remark: rawOpts.remark } : {}),
+              ...(Array.isArray(rawOpts.tags)
+                ? { tags: rawOpts.tags.map((t) => String(t).trim()).filter(Boolean) }
+                : {}),
+              ...(typeof rawOpts.enabled === "boolean" ? { enabled: rawOpts.enabled } : {}),
+            }
+          : undefined;
+        if (writeOpts?.id && this.env.getNameById) {
+          const existingName = await this.env.getNameById(writeOpts.id);
+          if (existingName && existingName !== name) {
+            throw new PermissionDeniedError(
+              "env.write",
+              `${method} (env id '${writeOpts.id}' belongs to '${existingName}', not '${name}')`,
+            );
+          }
+        }
+        this.registerSecret(params.value);
+        const updated = await this.env.set(name, params.value, writeOpts);
+        this.registerSecret(updated.value);
+        return updated;
+      }
+      case "env.setCurrent": {
+        this.requirePermission("env.write", method);
+        if (typeof params.value !== "string" || params.value.trim().length === 0) {
+          throw new Error("ctx.env.setCurrent() requires a non-empty string value");
+        }
+        if (Buffer.byteLength(params.value, "utf8") > MAX_ENV_VALUE_BYTES) {
+          throw new Error(
+            `ctx.env.setCurrent() value exceeds maximum size (${MAX_ENV_VALUE_BYTES} bytes)`,
+          );
+        }
+        if (!this.env.setCurrent) {
+          throw new Error(
+            "ctx.env.setCurrent() is only available inside an accountEnv or cross-modal recovery script run",
+          );
+        }
+        const currentEnvName = this.env.getCurrentEnvName?.();
+        if (currentEnvName) {
+          this.requireAllowedEnv(currentEnvName, "env.write", method);
+        }
+        this.registerSecret(params.value);
+        const updated = await this.env.setCurrent(params.value);
+        this.registerSecret(updated.value);
+        return updated;
       }
       case "notify.send": {
         this.requirePermission("notify.send", method);

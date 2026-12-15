@@ -5,6 +5,7 @@ const SENSITIVE_MARKET_PERMISSIONS = new Set([
   "http.outbound",
   "env.read",
   "env.status",
+  "env.write",
 ]);
 
 export interface EffectiveMarketHit {

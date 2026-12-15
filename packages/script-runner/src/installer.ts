@@ -67,6 +67,7 @@ export const ALL_SCRIPT_PERMISSIONS = [
   "kv.rw",
   "env.read",
   "env.status",
+  "env.write",
   "notify.send",
   "http.outbound",
 ];

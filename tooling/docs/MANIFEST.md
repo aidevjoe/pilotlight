@@ -22,7 +22,7 @@ Every script directory must contain a `manifest.json` describing the script's id
 | `tags` | No | `string[]` | Searchable tags in the marketplace |
 | `timeoutMs` | No | `number` | Per-run hard timeout in milliseconds (triggers `SIGKILL` protection) |
 | `accountEnv` | No | `string` | Managed env var name for automatic multi-account execution (auto-included in `allowedEnv`; scripts write single-account code using `ctx.env.get` / `ctx.env.markCurrent`) |
-| `allowedEnv` | No | `string[]` | Least-privilege env var allowlist; required (either `accountEnv` or `allowedEnv`) whenever `permissions` includes `env.read` or `env.status` |
+| `allowedEnv` | No | `string[]` | Least-privilege env var allowlist; required (either `accountEnv` or `allowedEnv`) whenever `permissions` includes `env.read`, `env.status`, or `env.write` |
 | `params` | No | `ScriptParamsSchema` | JSON Schema subset rendered as a parameter form and injected into `ctx.params` |
 | `taskKinds` | No | `{ id: string; label: string }[]` | Fine-grained task categories selectable in schedules and queues |
 | `entries` | No | `ScriptEntryDescriptor[]` | Multi-entry suite declarations exposing multiple sub-tasks from a single ZIP package |
@@ -47,6 +47,7 @@ Every script directory must contain a `manifest.json` describing the script's id
 | `env.status` | Medium | Report declared credential status back to the Env Center (`ctx.env.markCurrent` / `ctx.env.markStatus`) |
 | `notify.send` | Medium | Send alerts through configured notification channels (`ctx.notify.send`) |
 | `device.input` | Medium | Tap, swipe, back, home, input text, and start/stop apps |
+| `env.write` | High | Controlled write-back of refreshed values for declared env vars (`ctx.env.set` / `ctx.env.setCurrent`; auto-redacted; in-memory only during dry-run) |
 | `http.outbound` | High | Make controlled outbound HTTP requests (`ctx.http.fetch`) |
 | `device.shell` | High | Execute controlled device shell commands (`ctx.device.shell`) |
 

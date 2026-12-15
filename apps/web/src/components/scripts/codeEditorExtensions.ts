@@ -715,6 +715,30 @@ const CTX_ENV_MEMBERS: readonly SdkMemberSpec[] = [
       "Update the current account's credential status in manifest.accountEnv scripts without passing envId.",
     permission: "env.status",
   },
+  {
+    label: "set",
+    type: "method",
+    snippet: 'set("${1:ENV_NAME}", ${2:freshValue})',
+    detailZh: "env.write · 受控写回凭据值",
+    detailEn: "env.write · write back credential value",
+    infoZh:
+      "受控写回白名单（accountEnv/allowedEnv）内环境变量的新值并自动重置为 active；写入值立即加入脱敏表，dry-run 仅作用于内存不落盘。",
+    infoEn:
+      "Write a refreshed value for an allowlisted env var and reset status to active; immediately redacted in logs and kept in memory during dry-run.",
+    permission: "env.write",
+  },
+  {
+    label: "setCurrent",
+    type: "method",
+    snippet: "setCurrent(${1:freshValue})",
+    detailZh: "env.write · 写回当前账号新凭据",
+    detailEn: "env.write · write back current account credential",
+    infoZh:
+      "在 accountEnv / 跨模态恢复场景下直接写回当前账号的新凭据值并重置状态为 active，无需手动传 envId。",
+    infoEn:
+      "Overwrite the active account's credential value and reset status to active (ideal for cross-modal recovery scripts).",
+    permission: "env.write",
+  },
 ];
 
 const CTX_LOG_MEMBERS: readonly SdkMemberSpec[] = [
@@ -1440,8 +1464,12 @@ const PERMISSION_RULES: readonly PermissionRule[] = [
     permission: "env.read",
   },
   {
-    pattern: /\bctx\.env\.markStatus\s*\(/g,
+    pattern: /\bctx\.env\.(?:markStatus|markCurrent)\s*\(/g,
     permission: "env.status",
+  },
+  {
+    pattern: /\bctx\.env\.(?:set|setCurrent)\s*\(/g,
+    permission: "env.write",
   },
   {
     pattern: /\bsource\s*:\s*["'](?:ocr|full)["']/g,

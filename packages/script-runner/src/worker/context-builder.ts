@@ -20,6 +20,7 @@ import type {
   ScriptContext,
   ScriptEnvEntry,
   ScriptEnvStatus,
+  ScriptEnvWriteOptions,
   ScriptLogApi,
   ScriptRunInfo,
   ScrollDirection,
@@ -504,6 +505,9 @@ export function createScriptContext(
         rpc.call<void>("env.markStatus", { id, status, message }),
       markCurrent: (status: ScriptEnvStatus, message?: string) =>
         rpc.call<void>("env.markCurrent", { status, message }),
+      set: (name: string, value: string, options?: ScriptEnvWriteOptions) =>
+        rpc.call<ScriptEnvEntry>("env.set", { name, value, options }),
+      setCurrent: (value: string) => rpc.call<ScriptEnvEntry>("env.setCurrent", { value }),
     },
     notify: {
       send: (message: string | NotifyMessage) =>

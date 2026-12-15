@@ -153,7 +153,7 @@ export const scriptsZhCN = {
     "当前脚本仅面向 Headless 运行，无需勾选设备专属权限",
   "scripts.editor.envAllowlistTitle": "环境变量最小权限白名单",
   "scripts.editor.envAllowlistHint":
-    "勾选 env.read / env.status 后必须至少声明一个允许读取的变量名，防止脚本越权读取其他凭据。",
+    "勾选 env.read / env.status / env.write 后必须至少声明一个允许访问的变量名，防止脚本越权读写其他凭据。",
   "scripts.editor.fieldAccountEnv": "自动多账号变量名（accountEnv，可选）",
   "scripts.editor.fieldAccountEnvPlaceholder":
     "例如 MY_APP_COOKIE（填写后自动按多账号并发隔离执行）",
@@ -212,6 +212,9 @@ export const scriptsZhCN = {
   "scripts.perm.envRead.desc": "通过 ctx.env.get / list 读取托管的 Cookie、Token 等敏感凭据",
   "scripts.perm.envStatus.label": "回写凭据健康状态",
   "scripts.perm.envStatus.desc": "通过 ctx.env.markStatus 标记账号 Cookie 过期或失效",
+  "scripts.perm.envWrite.label": "受控写回环境变量与凭据",
+  "scripts.perm.envWrite.desc":
+    "通过 ctx.env.set / setCurrent 向白名单内的环境变量回写刷新后的 Cookie 或 Token",
   "scripts.perm.riskNormal": "常规",
   "scripts.perm.riskAction": "操作",
   "scripts.perm.riskHigh": "敏感高风险",

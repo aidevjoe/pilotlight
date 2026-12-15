@@ -794,18 +794,19 @@ const allDone = await ctx.store.list("done:");`,
   {
     id: "runtime.env",
     category: "runtime",
-    title: "ctx.env.{get, list, markCurrent, markStatus} — 环境变量与自动多账号凭据中心",
+    title:
+      "ctx.env.{get, list, markCurrent, markStatus, set, setCurrent} — 环境变量与自动多账号凭据中心",
     signature:
-      "ctx.env.get(name: string) => Promise<string | undefined>\nctx.env.list(name: string) => Promise<ScriptEnvEntry[]>\nctx.env.markCurrent(status: 'active' | 'expired' | 'invalid', message?: string) => Promise<void>\nctx.env.markStatus(id: string, status: 'active' | 'expired' | 'invalid', message?: string) => Promise<void>",
+      "ctx.env.get(name: string) => Promise<string | undefined>\nctx.env.list(name: string) => Promise<ScriptEnvEntry[]>\nctx.env.markCurrent(status: 'active' | 'expired' | 'invalid', message?: string) => Promise<void>\nctx.env.markStatus(id: string, status: 'active' | 'expired' | 'invalid', message?: string) => Promise<void>\nctx.env.set(name: string, value: string, options?: ScriptEnvWriteOptions) => Promise<ScriptEnvEntry>\nctx.env.setCurrent(value: string) => Promise<ScriptEnvEntry>",
     permission:
-      "env.read（需在 manifest 声明 accountEnv 或 allowedEnv 白名单；状态回写需 env.status）",
+      "env.read（需在 manifest 声明 accountEnv 或 allowedEnv 白名单；状态回写需 env.status；凭据写回需 env.write）",
     summary:
-      "遵循最小权限原则：脚本只能读取 manifest.json 中通过 accountEnv 或 allowedEnv 显式声明的变量名，越权访问其他环境变量会被网关直接拒绝。若声明了 manifest.accountEnv，平台会在手动运行、定时调度、Webhook、MCP 等所有入口自动按多账号并发隔离执行（每账号独立 ctx.store 与日志），脚本按单账号写法调用 ctx.env.get() 与 ctx.env.markCurrent() 即可，无需手写 for 循环；读出值（长度 ≥ 4）均会自动脱敏为 ***。",
+      "遵循最小权限原则：脚本只能读写 manifest.json 中通过 accountEnv 或 allowedEnv 显式声明的变量名，越权访问其他环境变量会被网关直接拒绝。若声明了 manifest.accountEnv，平台会在手动运行、定时调度、Webhook、MCP 等所有入口自动按多账号并发隔离执行（每账号独立 ctx.store 与日志），脚本按单账号写法调用 ctx.env.get() 与 ctx.env.markCurrent() 即可；具备 env.write 权限的真机恢复脚本或令牌刷新脚本还可通过 ctx.env.set() / ctx.env.setCurrent() 将新凭据受控写回并自动重置为 active（立即加入脱敏表，dry-run 仅作用于内存不落盘）。所有读出与写入的值（长度 ≥ 4）均会自动脱敏为 ***。",
     params: [
       {
         name: "name",
         type: "string",
-        required: "必填 (get/list)",
+        required: "必填 (get/list/set)",
         desc: "环境变量名，必须在 manifest.accountEnv 或 manifest.allowedEnv 白名单中声明。",
       },
       {
@@ -820,6 +821,12 @@ const allDone = await ctx.store.list("done:");`,
         required: "必填 (markStatus)",
         desc: "非 accountEnv 场景下按凭据条目 id 回写状态。",
       },
+      {
+        name: "value / options",
+        type: "string / { id?: string; remark?: string; tags?: string[]; enabled?: boolean }",
+        required: "必填 (set/setCurrent)",
+        desc: "要写回的新凭据值（非空且 ≤ 64 KiB）。set 默认更新当前账号或按 (name, remark) 匹配/新建；setCurrent 直接更新当前绑定账号并重置状态为 active。",
+      },
     ],
     returns: [
       {
@@ -832,9 +839,14 @@ const allDone = await ctx.store.list("done:");`,
         type: "ScriptEnvEntry[]",
         desc: "返回同名全部已启用条目数组（多账号模式下仅含当前账号），每项含 id、name、value、remark?、status。",
       },
+      {
+        field: "set() / setCurrent()",
+        type: "Promise<ScriptEnvEntry>",
+        desc: "返回被更新或新建的凭据条目对象（含 id、name、value、remark?、status）。",
+      },
     ],
     example: `// manifest.json 声明 "accountEnv": "MY_APP_COOKIE"（自动计入 allowedEnv）
-// 脚本只需按单账号编写，多账号并发、隔离与重试由平台自动接管
+// 1. Headless 脚本读取并标记过期
 const cookie = await ctx.env.get("MY_APP_COOKIE");
 if (!cookie) return { status: "blocked", summary: "未配置 MY_APP_COOKIE" };
 
@@ -846,6 +858,9 @@ if (res.status === 401) {
   return { status: "blocked", summary: "Cookie 已过期" };
 }
 await ctx.env.markCurrent("active");
+
+// 2. 具备 env.write 权限的真机恢复脚本写回刷新后的凭据
+// await ctx.env.setCurrent(freshCookie);
 return { status: "done", summary: \`账号 \${ctx.run.account?.remark ?? "默认"} 签到成功\` };`,
   },
   {

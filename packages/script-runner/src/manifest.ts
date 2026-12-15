@@ -619,11 +619,13 @@ export function parseManifest(raw: unknown): ScriptManifest {
     allowedEnv,
   };
   if (
-    (permissions.includes("env.read") || permissions.includes("env.status")) &&
+    (permissions.includes("env.read") ||
+      permissions.includes("env.status") ||
+      permissions.includes("env.write")) &&
     resolveEffectiveAllowedEnv(manifestObj).length === 0
   ) {
     throw new ManifestValidationError(
-      "Scripts requesting 'env.read' or 'env.status' must declare 'accountEnv' or 'allowedEnv' (least-privilege env allowlist)",
+      "Scripts requesting 'env.read', 'env.status', or 'env.write' must declare 'accountEnv' or 'allowedEnv' (least-privilege env allowlist)",
       "allowedEnv",
     );
   }

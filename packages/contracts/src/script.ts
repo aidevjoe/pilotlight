@@ -7,7 +7,8 @@ export type ScriptPermission =
   | "notify.send"
   | "http.outbound"
   | "env.read"
-  | "env.status";
+  | "env.status"
+  | "env.write";
 
 export interface StoredScriptManifest {
   scriptId: string;

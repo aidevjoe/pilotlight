@@ -12,7 +12,8 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
     | "notify.send"
     | "http.outbound"
     | "env.read"
-    | "env.status";
+    | "env.status"
+    | "env.write";
 
   export interface ScriptParamPropertySchema {
     type: "string" | "number" | "integer" | "boolean" | "array" | "object";
@@ -527,11 +528,20 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
     readonly status: ScriptEnvStatus;
   }
 
+  export interface ScriptEnvWriteOptions {
+    id?: string;
+    remark?: string;
+    tags?: string[];
+    enabled?: boolean;
+  }
+
   export interface ScriptEnvApi {
     get(name: string): Promise<string | undefined>;
     list(name: string): Promise<ScriptEnvEntry[]>;
     markStatus(id: string, status: ScriptEnvStatus, message?: string): Promise<void>;
     markCurrent(status: ScriptEnvStatus, message?: string): Promise<void>;
+    set(name: string, value: string, options?: ScriptEnvWriteOptions): Promise<ScriptEnvEntry>;
+    setCurrent(value: string): Promise<ScriptEnvEntry>;
   }
 
   export interface BaseScriptContext<

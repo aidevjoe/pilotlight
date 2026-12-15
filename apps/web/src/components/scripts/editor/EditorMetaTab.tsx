@@ -422,7 +422,9 @@ export function EditorMetaTab({
         <div className="pl-grid pl-grid-2" style={{ gap: 8 }}>
           {primaryPermissions.map((perm) => renderPermissionCard(perm))}
         </div>
-        {(permissions.includes("env.read") || permissions.includes("env.status")) && (
+        {(permissions.includes("env.read") ||
+          permissions.includes("env.status") ||
+          permissions.includes("env.write")) && (
           <div
             className="pl-card pl-stack"
             style={{ marginTop: 10, padding: "12px 14px", gap: 10, background: "var(--bg-subtle)" }}

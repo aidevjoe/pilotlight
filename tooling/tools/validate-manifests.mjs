@@ -13,6 +13,7 @@ const VALID_PERMISSIONS = new Set([
   "kv.rw",
   "env.read",
   "env.status",
+  "env.write",
   "notify.send",
   "http.outbound",
 ]);
@@ -147,7 +148,9 @@ for (const dir of dirs) {
   }
   const needsEnvAllowlist =
     Array.isArray(m.permissions) &&
-    (m.permissions.includes("env.read") || m.permissions.includes("env.status"));
+    (m.permissions.includes("env.read") ||
+      m.permissions.includes("env.status") ||
+      m.permissions.includes("env.write"));
   const hasAnyAllowedEnv =
     (typeof m.accountEnv === "string" && m.accountEnv.trim().length > 0) ||
     (Array.isArray(m.allowedEnv) && m.allowedEnv.length > 0) ||
@@ -160,7 +163,7 @@ for (const dir of dirs) {
   if (needsEnvAllowlist && !hasAnyAllowedEnv) {
     fail(
       manifestPath,
-      "Declaring env.read or env.status permission requires an accountEnv or allowedEnv allowlist",
+      "Declaring env.read, env.status, or env.write permission requires an accountEnv or allowedEnv allowlist",
     );
   }
 

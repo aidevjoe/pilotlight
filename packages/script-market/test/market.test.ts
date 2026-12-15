@@ -72,6 +72,11 @@ describe("@pilot/script-market", () => {
     expect(envStatusAudit.sensitivePermissions).toEqual(["env.status"]);
     expect(envStatusAudit.requiresConfirmation).toBe(true);
 
+    const envWriteAudit = auditPermissions(["env.write"]);
+    expect(envWriteAudit.riskLevel).toBe("high");
+    expect(envWriteAudit.sensitivePermissions).toEqual(["env.write"]);
+    expect(envWriteAudit.requiresConfirmation).toBe(true);
+
     const zipBytes = packageTemplate("hello-device");
     const sha256 = computeSha256(zipBytes);
 

@@ -407,6 +407,14 @@ export class RunManager {
                     ...(input.account.remark ? { accountRemark: input.account.remark } : {}),
                   }
                 : recInput.params,
+              account: input.account
+                ? {
+                    envId: input.account.envId,
+                    envName: input.account.envName,
+                    ...(input.account.remark ? { remark: input.account.remark } : {}),
+                    ...(input.account.tags ? { tags: [...input.account.tags] } : {}),
+                  }
+                : undefined,
               busyPolicy: recInput.busyPolicy,
             }),
           waitForRun: (runId) => this.waitForRun(runId),
@@ -740,6 +748,7 @@ export class RunManager {
             let failedCount = 0;
             let lastMarkedAccountStatus: ScriptEnvStatus | undefined;
             let sawBlockedOutcome = false;
+            let capturedFailureSnapshot = false;
             const errors: string[] = [];
             const allRecoveryRuns: RecoveryRunRecord[] = [];
             const collectedOutput: Record<string, unknown> = {};
@@ -882,6 +891,13 @@ export class RunManager {
                 failedCount += 1;
                 const errText = lastError ?? "Script execution failed";
                 errors.push(`${step.activityId}: ${errText}`);
+                if (!capturedFailureSnapshot && !dryRun) {
+                  capturedFailureSnapshot = await lease.captureFailureSnapshot({
+                    runId,
+                    session: stepSession,
+                    errorMessage: errText,
+                  });
+                }
                 if (!input.suppressIndividualNotification) {
                   this.opts.eventBus.emit("notification:emit", {
                     title: `Step failed: ${stepLabels.get(step.activityId) ?? step.activityId}`,
@@ -937,13 +953,14 @@ export class RunManager {
                   ? (errors[0] ?? "Some steps failed")
                   : "Queue completed";
             const hasFailureSnapshot =
-              status === "failed" && !dryRun && !control.stoppedByUser
+              capturedFailureSnapshot ||
+              (status === "failed" && !dryRun && !control.stoppedByUser
                 ? await lease.captureFailureSnapshot({
                     runId,
                     session,
                     errorMessage: reason,
                   })
-                : false;
+                : false);
 
             let finalAccountMeta: RunAccountMeta | undefined;
             if (input.account) {
@@ -1497,6 +1514,7 @@ export class RunManager {
           firstActivityId: targetIds[0] ?? "",
           execute: async ({ handle, lease, control, trace, session }) => {
             let claimedCount = 0;
+            let capturedFailureSnapshot = false;
             const errors: string[] = [];
             const allRecoveryRuns: RecoveryRunRecord[] = [];
             const collectedOutput: Record<string, unknown> = {};
@@ -1549,6 +1567,13 @@ export class RunManager {
                   if (!res.ok && !stoppedByUser) {
                     const errText = res.error ?? "Execution failed";
                     errors.push(`${id}: ${errText}`);
+                    if (!capturedFailureSnapshot && !dryRun) {
+                      capturedFailureSnapshot = await lease.captureFailureSnapshot({
+                        runId,
+                        session,
+                        errorMessage: errText,
+                      });
+                    }
                     this.opts.eventBus.emit("notification:emit", {
                       title: `Patrol failed: ${targetLabels.get(id) ?? id}`,
                       body: errText,
@@ -1585,6 +1610,13 @@ export class RunManager {
                 }
                 if (!stoppedByUser) {
                   errors.push(`${id}: ${msg}`);
+                  if (!capturedFailureSnapshot && !dryRun) {
+                    capturedFailureSnapshot = await lease.captureFailureSnapshot({
+                      runId,
+                      session,
+                      errorMessage: msg,
+                    });
+                  }
                   this.opts.eventBus.emit("notification:emit", {
                     title: `Patrol failed: ${targetLabels.get(id) ?? id}`,
                     body: msg,
@@ -1614,14 +1646,15 @@ export class RunManager {
                   ? "failed"
                   : "success";
             const hasFailureSnapshot =
-              status === "failed" && !dryRun && !control.stoppedByUser
+              capturedFailureSnapshot ||
+              (status === "failed" && !dryRun && !control.stoppedByUser
                 ? await lease.captureFailureSnapshot({
                     runId,
                     session,
                     errorMessage:
                       errors[0] ?? (leaseLost ? "Device lease lost; run aborted" : undefined),
                   })
-                : false;
+                : false);
 
             const finalOutput = finalizeRunOutput(collectedOutput);
             const finishedAt = Date.now();
@@ -1688,6 +1721,7 @@ export class RunManager {
     params?: Record<string, unknown>;
     busyPolicy?: BusyPolicy;
     recovery?: ScheduleRecoveryConfig;
+    account?: RunAccountMeta;
   }): Promise<ActiveRunSummary> {
     const resolved = this.scripts.resolveAndValidateScriptTarget(input.scriptId, input.entryId);
     const { script, activeVersion } = resolved;
@@ -1695,7 +1729,7 @@ export class RunManager {
     this.scripts.assertPlatformSupported(target.platform, resolved);
 
     // 声明了 manifest.accountEnv 的脚本在所有单脚本入口（手动运行/Webhook/MCP/OpenAPI）自动按账号隔离执行
-    if (target.kind === "headless" && resolved.accountEnv && this.opts.envRepo) {
+    if (target.kind === "headless" && resolved.accountEnv && this.opts.envRepo && !input.account) {
       const activityId = formatScriptTargetId(script.scriptId, input.entryId);
       const batch = await this.startFanOutQueueRun({
         targetKind: target.kind,
@@ -1739,6 +1773,7 @@ export class RunManager {
       steps: [scriptStep],
       scriptId: script.scriptId,
       entryId: input.entryId,
+      account: input.account,
       busyPolicy: input.busyPolicy ?? "queue",
       launch: (startedAt) => {
         scriptStep.status = "running";
@@ -1752,6 +1787,7 @@ export class RunManager {
           steps: [scriptStep],
           scriptId: script.scriptId,
           entryId: input.entryId,
+          account: input.account,
           firstActivityId: activityId,
           skipOcrEnsure: !needsOcr,
           execute: async ({ lease, control, trace, session }) => {
@@ -1767,6 +1803,14 @@ export class RunManager {
               trace,
               params: input.params,
               recovery: input.recovery,
+              account: input.account
+                ? {
+                    envId: input.account.envId,
+                    envName: input.account.envName,
+                    ...(input.account.remark ? { remark: input.account.remark } : {}),
+                    ...(input.account.tags ? { tags: input.account.tags } : {}),
+                  }
+                : undefined,
             });
 
             const leaseLost = lease.isLeaseLost();
@@ -1782,6 +1826,16 @@ export class RunManager {
             scriptStep.completedCount = res.ok ? 1 : 0;
             scriptStep.durationMs = res.durationMs;
             scriptStep.error = stoppedByUser ? undefined : res.error;
+
+            const hasFailureSnapshot =
+              status === "failed" && !dryRun && !stoppedByUser
+                ? await lease.captureFailureSnapshot({
+                    runId,
+                    session,
+                    errorMessage:
+                      res.error ?? (leaseLost ? "Device lease lost; run aborted" : undefined),
+                  })
+                : false;
 
             if (!res.ok && !stoppedByUser) {
               this.opts.eventBus.emit("notification:emit", {
@@ -1809,16 +1863,6 @@ export class RunManager {
                 ts: Date.now(),
               });
             }
-
-            const hasFailureSnapshot =
-              status === "failed" && !dryRun && !stoppedByUser
-                ? await lease.captureFailureSnapshot({
-                    runId,
-                    session,
-                    errorMessage:
-                      res.error ?? (leaseLost ? "Device lease lost; run aborted" : undefined),
-                  })
-                : false;
 
             const finalOutput = res.structuredOutput
               ? finalizeRunOutput(res.structuredOutput)

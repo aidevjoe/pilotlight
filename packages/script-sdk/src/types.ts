@@ -7,7 +7,8 @@ export type ScriptPermission =
   | "notify.send"
   | "http.outbound"
   | "env.read"
-  | "env.status";
+  | "env.status"
+  | "env.write";
 
 export const ALL_SCRIPT_PERMISSIONS: readonly ScriptPermission[] = [
   "device.read",
@@ -19,6 +20,7 @@ export const ALL_SCRIPT_PERMISSIONS: readonly ScriptPermission[] = [
   "http.outbound",
   "env.read",
   "env.status",
+  "env.write",
 ] as const;
 
 export interface ScriptParamPropertySchema {
@@ -126,7 +128,7 @@ export interface ScriptManifest {
   entries?: ScriptEntryDescriptor[];
   /** 可选：声明该脚本按指定环境变量名自动多账号执行（如 `"MY_COOKIE"`）。声明后所有运行入口均自动按账号隔离执行，无需手写循环。 */
   accountEnv?: string;
-  /** 可选：声明该脚本允许读取或修改状态的环境变量名白名单（`accountEnv` 自动包含在内）。申请 `env.read` / `env.status` 权限时必须至少声明 `accountEnv` 或 `allowedEnv` 之一。 */
+  /** 可选：声明该脚本允许读取、修改状态或回写凭据值的环境变量名白名单（`accountEnv` 自动包含在内）。申请 `env.read` / `env.status` / `env.write` 权限时必须至少声明 `accountEnv` 或 `allowedEnv` 之一。 */
   allowedEnv?: string[];
 }
 
@@ -674,9 +676,20 @@ export interface ScriptEnvEntry {
   readonly status: ScriptEnvStatus;
 }
 
+export interface ScriptEnvWriteOptions {
+  /** 可选：指定要精确更新的环境变量条目 ID（须属于同一变量名 `name`）。 */
+  id?: string;
+  /** 可选：按 `(name, remark)` 匹配更新或创建新条目。 */
+  remark?: string;
+  /** 可选：覆盖该条目的分组标签。 */
+  tags?: string[];
+  /** 可选：设置启用/禁用状态（默认保持不变或新建时为 true）。 */
+  enabled?: boolean;
+}
+
 /**
- * 全局结构化凭据与环境变量读取/状态回写接口。
- * 沙箱在读取凭据后会自动对日志与元数据中的凭据值做脱敏替换（`***`）。
+ * 全局结构化凭据与环境变量读取/状态回写/受控写回接口。
+ * 沙箱在读取或写回凭据后会自动对日志、产出与文本附件中的凭据值做脱敏替换（`***`）。
  */
 export interface ScriptEnvApi {
   /** 读取指定变量名下第一条已启用凭据的值（需要 `env.read` 权限）。 */
@@ -687,6 +700,15 @@ export interface ScriptEnvApi {
   markStatus(id: string, status: ScriptEnvStatus, message?: string): Promise<void>;
   /** 快捷标记当前多账号执行上下文中的账号状态（无需手动传入 `envId`，需要 `env.status` 权限）。 */
   markCurrent(status: ScriptEnvStatus, message?: string): Promise<void>;
+  /**
+   * 受控写回指定变量名下的凭据值（需要 `env.write` 权限，且 `name` 必须在 `accountEnv`/`allowedEnv` 白名单内）。
+   * 写入成功后自动将条目状态重置为 `active`，并立即将新凭据注册到沙箱脱敏器；试运行模式下仅写入本次运行内存层，不落盘。
+   */
+  set(name: string, value: string, options?: ScriptEnvWriteOptions): Promise<ScriptEnvEntry>;
+  /**
+   * 快捷写回当前账号上下文（多账号扇出或跨模态恢复）的凭据值并重置状态为 `active`（需要 `env.write` 权限且对应变量名在白名单内）。
+   */
+  setCurrent(value: string): Promise<ScriptEnvEntry>;
 }
 
 /**

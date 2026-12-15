@@ -18,7 +18,7 @@
 | `tags` | 否 | `string[]` | 市场搜索标签 |
 | `timeoutMs` | 否 | `number` | 单次运行超时（毫秒） |
 | `accountEnv` | 否 | `string` | 声明式自动多账号变量名（自动计入 `allowedEnv`，平台自动隔离并发与批次重试） |
-| `allowedEnv` | 否 | `string[]` | 环境变量最小权限白名单（申请 `env.read` / `env.status` 时必填 `accountEnv` 或 `allowedEnv` 至少其一） |
+| `allowedEnv` | 否 | `string[]` | 环境变量最小权限白名单（申请 `env.read` / `env.status` / `env.write` 时必填 `accountEnv` 或 `allowedEnv` 至少其一） |
 | `params` | 否 | `ScriptParamsSchema` | 动态参数 JSON Schema（支持入口级覆盖；属性支持 `title`/`description`/`placeholder`/`default`/`enum`/`minimum`/`maximum`/`minLength`/`maxLength`） |
 | `taskKinds` | 否 | `{ id: string; label: string }[]` | 细粒度子分类过滤选项 |
 | `entries` | 否 | `ScriptEntryDescriptor[]` | 多入口套件子任务声明 |
@@ -36,6 +36,7 @@
 | `env.status` | 中 | 回写白名单内凭据的有效/失效状态 (`ctx.env.markCurrent` / `ctx.env.markStatus`) |
 | `notify.send` | 中 | 调用通知中心发送告警推送 (`ctx.notify.send`) |
 | `device.input` | 中 | 点击、滑动、返回、桌面、文本输入、App 启停 |
+| `env.write` | 高 | 受控写回白名单内环境变量的新凭据值并重置为 `active` (`ctx.env.set` / `ctx.env.setCurrent`) |
 | `http.outbound` | 高 | 通过 `ctx.http.fetch` 发起 http/https 外网请求 |
 | `device.shell` | 高 | 执行 Android ADB Shell 命令 (`ctx.device.shell`) |
 

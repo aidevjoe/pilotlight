@@ -444,4 +444,238 @@ describe("@pilot/server cross-modal recovery (headless -> physical device -> hea
       queuedRunIds: [],
     });
   });
+
+  it("propagates account context to physical-device recovery so ctx.env.setCurrent writes back refreshed credentials end-to-end", async () => {
+    const accMain = envRepo.create({
+      name: "MULTI_COOKIE",
+      value: "expired-main-000",
+      remark: "Main",
+    });
+    const accAlt = envRepo.create({
+      name: "MULTI_COOKIE",
+      value: "valid-alt-111",
+      remark: "Alt",
+    });
+
+    const hlManifest = {
+      id: "acme.hl-multi-checkin",
+      name: "Multi Account Checkin",
+      version: "1.0.0",
+      entry: "index.ts",
+      platforms: ["headless" as const],
+      permissions: ["env.read" as const, "env.status" as const],
+      accountEnv: "MULTI_COOKIE",
+    };
+    const hlInstalled = await scriptInstaller.installZip(
+      createZipBuffer([
+        { name: "manifest.json", content: JSON.stringify(hlManifest) },
+        {
+          name: "index.ts",
+          content: `import { defineScript } from "@pilot/script-sdk";
+          export default defineScript({
+            async run(ctx) {
+              const cookie = await ctx.env.get("MULTI_COOKIE");
+              if (cookie === "expired-main-000") {
+                await ctx.env.markCurrent("expired", "401 expired");
+                return {
+                  status: "blocked",
+                  reason: "main cookie expired",
+                  recovery: {
+                    scriptId: "acme.device-writeback",
+                    deviceId: "dev-recovery-1",
+                    retryAfterRecovery: true,
+                  },
+                };
+              }
+              await ctx.env.markCurrent("active");
+              return { status: "done", summary: "ok:" + (ctx.run.account?.remark ?? "none") };
+            },
+          });`,
+        },
+      ]),
+    );
+    scriptRepo.upsert({
+      scriptId: hlManifest.id,
+      name: hlManifest.name,
+      version: hlManifest.version,
+      runtime: "L2-subprocess",
+      sourceCode: "// hl-multi",
+      manifest: hlInstalled.manifest,
+      enabled: true,
+    });
+    scriptVersionRepo.upsertVersion({
+      scriptId: hlManifest.id,
+      version: hlManifest.version,
+      manifest: hlInstalled.manifest,
+      installDir: hlInstalled.installDir,
+      bundlePath: hlInstalled.bundlePath,
+      packageSha256: hlInstalled.packageSha256,
+      bundleSha256: hlInstalled.bundleSha256,
+      isActive: true,
+      installedAt: new Date().toISOString(),
+    });
+
+    const devWritebackManifest = {
+      id: "acme.device-writeback",
+      name: "Device Writeback Recovery",
+      version: "1.0.0",
+      entry: "index.ts",
+      platforms: ["android" as const],
+      permissions: ["device.read" as const, "env.write" as const],
+      allowedEnv: ["MULTI_COOKIE"],
+    };
+    const devInstalled = await scriptInstaller.installZip(
+      createZipBuffer([
+        { name: "manifest.json", content: JSON.stringify(devWritebackManifest) },
+        {
+          name: "index.ts",
+          content: `import { defineScript } from "@pilot/script-sdk";
+          export default defineScript({
+            async run(ctx) {
+              await ctx.device.size();
+              const freshSecret = "refreshed-main-secret-888";
+              const updated = await ctx.env.setCurrent(freshSecret);
+              ctx.log.info("Refreshed secret: " + freshSecret);
+              return {
+                status: "done",
+                updatedId: updated.id,
+                accountRemark: ctx.run.account?.remark,
+              };
+            },
+          });`,
+        },
+      ]),
+    );
+    scriptRepo.upsert({
+      scriptId: devWritebackManifest.id,
+      name: devWritebackManifest.name,
+      version: devWritebackManifest.version,
+      runtime: "L2-subprocess",
+      sourceCode: "// dev-writeback",
+      manifest: devInstalled.manifest,
+      enabled: true,
+    });
+    scriptVersionRepo.upsertVersion({
+      scriptId: devWritebackManifest.id,
+      version: devWritebackManifest.version,
+      manifest: devInstalled.manifest,
+      installDir: devInstalled.installDir,
+      bundlePath: devInstalled.bundlePath,
+      packageSha256: devInstalled.packageSha256,
+      bundleSha256: devInstalled.bundleSha256,
+      isActive: true,
+      installedAt: new Date().toISOString(),
+    });
+
+    const run = await runManager.startScriptRun({
+      targetKind: "headless",
+      scriptId: "acme.hl-multi-checkin",
+      account: {
+        envId: accMain.id,
+        envName: "MULTI_COOKIE",
+        remark: accMain.remark,
+      },
+    });
+    await runManager.waitForRun(run.runId);
+
+    const record = runRepo.getRun(run.runId);
+    expect(record?.status).toBe("success");
+    const result = record?.summary as {
+      output?: { status?: string; summary?: string };
+      recoveryRuns?: Array<{ runId: string; status: string }>;
+    };
+    expect(result.output).toEqual({ status: "done", summary: "ok:Main" });
+    expect(result.recoveryRuns).toHaveLength(1);
+    expect(result.recoveryRuns?.[0]?.status).toBe("success");
+
+    const refreshedMain = envRepo.getById(accMain.id);
+    expect(refreshedMain?.value).toBe("refreshed-main-secret-888");
+    expect(refreshedMain?.status).toBe("active");
+
+    const untouchedAlt = envRepo.getById(accAlt.id);
+    expect(untouchedAlt?.value).toBe("valid-alt-111");
+
+    const recoveryRunId = result.recoveryRuns?.[0]?.runId;
+    expect(recoveryRunId).toBeTruthy();
+    if (recoveryRunId) {
+      const events = runRepo.queryEvents({ runId: recoveryRunId });
+      expect(JSON.stringify(events)).not.toContain("refreshed-main-secret-888");
+    }
+  });
+
+  it("isolates ctx.env.set writes in memory during dryRun without mutating SQLite", async () => {
+    const entry = envRepo.create({
+      name: "DRY_COOKIE",
+      value: "original-secret-000",
+      remark: "Dry",
+    });
+
+    const dryManifest = {
+      id: "acme.hl-dry-write",
+      name: "Dry Run Env Write",
+      version: "1.0.0",
+      entry: "index.ts",
+      platforms: ["headless" as const],
+      permissions: ["env.read" as const, "env.write" as const],
+      allowedEnv: ["DRY_COOKIE"],
+    };
+    const installed = await scriptInstaller.installZip(
+      createZipBuffer([
+        { name: "manifest.json", content: JSON.stringify(dryManifest) },
+        {
+          name: "index.ts",
+          content: `import { defineScript } from "@pilot/script-sdk";
+          export default defineScript({
+            async run(ctx) {
+              const written = await ctx.env.set("DRY_COOKIE", "dry-overlay-secret-999");
+              const readBack = await ctx.env.get("DRY_COOKIE");
+              const list = await ctx.env.list("DRY_COOKIE");
+              return { id: written.id, readBackMatch: readBack === "dry-overlay-secret-999", listLen: list.length };
+            },
+          });`,
+        },
+      ]),
+    );
+    scriptRepo.upsert({
+      scriptId: dryManifest.id,
+      name: dryManifest.name,
+      version: dryManifest.version,
+      runtime: "L2-subprocess",
+      sourceCode: "// dry-write",
+      manifest: installed.manifest,
+      enabled: true,
+    });
+    scriptVersionRepo.upsertVersion({
+      scriptId: dryManifest.id,
+      version: dryManifest.version,
+      manifest: installed.manifest,
+      installDir: installed.installDir,
+      bundlePath: installed.bundlePath,
+      packageSha256: installed.packageSha256,
+      bundleSha256: installed.bundleSha256,
+      isActive: true,
+      installedAt: new Date().toISOString(),
+    });
+
+    const run = await runManager.startScriptRun({
+      targetKind: "headless",
+      scriptId: "acme.hl-dry-write",
+      dryRun: true,
+    });
+    await runManager.waitForRun(run.runId);
+
+    const record = runRepo.getRun(run.runId);
+    expect(record?.status).toBe("success");
+    const result = record?.summary as {
+      output?: { id?: string; readBackMatch?: boolean; listLen?: number };
+    };
+    expect(result.output).toEqual({
+      id: entry.id,
+      readBackMatch: true,
+      listLen: 1,
+    });
+
+    const persisted = envRepo.getById(entry.id);
+    expect(persisted?.value).toBe("original-secret-000");
+  });
 });

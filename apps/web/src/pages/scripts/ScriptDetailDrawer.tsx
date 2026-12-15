@@ -227,7 +227,7 @@ export function ScriptDetailDrawer({
                           {meta.desc}
                         </div>
                       )}
-                      {(p === "env.read" || p === "env.status") &&
+                      {(p === "env.read" || p === "env.status" || p === "env.write") &&
                         detailScript.allowedEnv &&
                         detailScript.allowedEnv.length > 0 && (
                           <div

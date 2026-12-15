@@ -27,7 +27,7 @@ export default defineScript<{ dryRun?: boolean }>({
 | `ctx.run` | 运行元信息与产出上报：`{ runId, entryId?, dryRun, targetKind, targetId, startedAt, pilotVersion, account?, setOutput, saveArtifact }` | 无 |
 | `ctx.log` | `debug` / `info` / `warn` / `error` / `act` / `decide` / `step` / `child` / `redact` 结构化日志 | 无 |
 | `ctx.store` | 脚本隔离持久化 KV（`get` / `set(k, v, { ttlSec? })` / `delete` / `list(prefix?)`） | `kv.rw` |
-| `ctx.env` | 最小权限环境变量与自动多账号凭据（`get` / `list` / `markCurrent` / `markStatus`，需 `accountEnv` 或 `allowedEnv` 白名单，日志自动脱敏） | `env.read` / `env.status` |
+| `ctx.env` | 最小权限环境变量与自动多账号凭据（`get` / `list` / `markCurrent` / `markStatus` / `set` / `setCurrent`，需 `accountEnv` 或 `allowedEnv` 白名单，日志自动脱敏） | `env.read` / `env.status` / `env.write` |
 | `ctx.notify` | 通过控制面渠道与规则发送告警通知（`send`） | `notify.send` |
 | `ctx.http` | 受控外网代理 `fetch` / `getJson` / `postJson` / `postForm` / `postMultipart` / `createSession`（CookieJar + 重试 + 二进制） | `http.outbound` |
 | `ctx.crypto` | 零权限本地加解密：`md5` / `sha1` / `sha256` / `sha512` / `hmac` / `aesEncrypt` / `aesDecrypt` / `rsaEncrypt` / `randomUUID` / `randomBytes` | 无 |
@@ -69,6 +69,7 @@ export default defineScript<{ dryRun?: boolean }>({
 - `await ctx.env.get("API_KEY")` / `await ctx.env.list("MY_COOKIE")` — 读取 `manifest.accountEnv` / `manifest.allowedEnv` 白名单内的已启用凭据（自动对后续日志脱敏）
 - `await ctx.env.markCurrent("expired", "401 Unauthorized")` — 在 `accountEnv` 多账号脚本中直接回写当前账号状态（无需手动传 `envId`）
 - `await ctx.env.markStatus(entry.id, "expired", "401 Unauthorized")` — 非 `accountEnv` 场景按 `entry.id` 回写凭据失效状态并在控制台标红
+- `await ctx.env.set("MY_COOKIE", freshValue, { id?, remark?, tags?, enabled? })` / `await ctx.env.setCurrent(freshValue)` — 需高危权限 `env.write`，受控写回白名单内凭据的新值并自动重置为 `active`（返回 `ScriptEnvEntry`，立即脱敏，dry-run 仅写内存）
 - `ctx.run` → `{ runId, entryId?, dryRun, targetKind, targetId, startedAt, pilotVersion, account?: { envId, envName, remark?, tags? } }`（可用 `pilotVersion` 或能力探测实现旧宿主渐进兼容）
 - `ctx.run.setOutput({ signedIn: true, pointsDelta: 50, balance: 1280 })` — 增量写入结构化产出（上限 64 KB，自动脱敏），用于历史卡片、多账号批次对比表与通知模板 `{{output.balance}}`
 - `await ctx.run.saveArtifact("done.png", await ctx.device.screenshot(), "image/png")` — 保存截图或 JSON/CSV 附件（单文件 ≤ 5 MB，单次最多 10 个），随历史过期自动清理

@@ -158,7 +158,7 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
     "This script targets Headless execution and does not need device permissions",
   "scripts.editor.envAllowlistTitle": "Env Var Least-Privilege Allowlist",
   "scripts.editor.envAllowlistHint":
-    "Scripts requesting env.read or env.status must declare at least one allowed env var name to prevent unauthorized secret access.",
+    "Scripts requesting env.read, env.status, or env.write must declare at least one allowed env var name to prevent unauthorized secret access.",
   "scripts.editor.fieldAccountEnv": "Multi-Account Env Var (accountEnv, optional)",
   "scripts.editor.fieldAccountEnvPlaceholder": "e.g. MY_APP_COOKIE (auto-isolated per account)",
   "scripts.editor.fieldAllowedEnv": "Additional Allowed Env Vars (allowedEnv, comma-separated)",
@@ -218,6 +218,9 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.perm.envRead.desc": "Read managed cookies, tokens, and secrets via ctx.env.get / list",
   "scripts.perm.envStatus.label": "Update Credential Status",
   "scripts.perm.envStatus.desc": "Mark credentials as expired or invalid via ctx.env.markStatus",
+  "scripts.perm.envWrite.label": "Write Env Vars & Credentials",
+  "scripts.perm.envWrite.desc":
+    "Write refreshed cookies or tokens back to allowlisted env vars via ctx.env.set / setCurrent",
   "scripts.perm.riskNormal": "Normal",
   "scripts.perm.riskAction": "Action",
   "scripts.perm.riskHigh": "High Risk",

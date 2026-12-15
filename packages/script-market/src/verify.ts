@@ -15,6 +15,7 @@ export const SENSITIVE_PERMISSIONS: ReadonlySet<ScriptPermission> = new Set([
   "http.outbound",
   "env.read",
   "env.status",
+  "env.write",
 ]);
 
 export type MarketVerificationErrorCode =

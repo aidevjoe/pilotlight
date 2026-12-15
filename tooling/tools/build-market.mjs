@@ -32,6 +32,7 @@ const VALID_PERMISSIONS = new Set([
   "kv.rw",
   "env.read",
   "env.status",
+  "env.write",
   "notify.send",
   "http.outbound",
 ]);

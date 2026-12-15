@@ -823,18 +823,19 @@ const allDone = await ctx.store.list("done:");`,
   {
     id: "runtime.env",
     category: "runtime",
-    title: "ctx.env.{get, list, markCurrent, markStatus} — Env Vars & Automatic Multi-Account",
+    title:
+      "ctx.env.{get, list, markCurrent, markStatus, set, setCurrent} — Env Vars & Automatic Multi-Account",
     signature:
-      "ctx.env.get(name: string) => Promise<string | undefined>\nctx.env.list(name: string) => Promise<ScriptEnvEntry[]>\nctx.env.markCurrent(status: 'active' | 'expired' | 'invalid', message?: string) => Promise<void>\nctx.env.markStatus(id: string, status: 'active' | 'expired' | 'invalid', message?: string) => Promise<void>",
+      "ctx.env.get(name: string) => Promise<string | undefined>\nctx.env.list(name: string) => Promise<ScriptEnvEntry[]>\nctx.env.markCurrent(status: 'active' | 'expired' | 'invalid', message?: string) => Promise<void>\nctx.env.markStatus(id: string, status: 'active' | 'expired' | 'invalid', message?: string) => Promise<void>\nctx.env.set(name: string, value: string, options?: ScriptEnvWriteOptions) => Promise<ScriptEnvEntry>\nctx.env.setCurrent(value: string) => Promise<ScriptEnvEntry>",
     permission:
-      "env.read (requires manifest accountEnv or allowedEnv allowlist; status updates require env.status)",
+      "env.read (requires manifest accountEnv or allowedEnv allowlist; status updates require env.status; write-back requires env.write)",
     summary:
-      "Enforces least-privilege env access: scripts can only read variable names explicitly declared in manifest.accountEnv or manifest.allowedEnv. When manifest.accountEnv is declared, Pilotlight automatically isolates and runs each enabled account across manual runs, schedules, webhooks, and MCP (with per-account ctx.store and logs), so scripts write simple single-account logic using ctx.env.get() and ctx.env.markCurrent(). All read secrets (length ≥ 4) are auto-redacted as *** in logs.",
+      "Enforces least-privilege env access: scripts can only read or write variable names explicitly declared in manifest.accountEnv or manifest.allowedEnv. When manifest.accountEnv is declared, Pilotlight automatically isolates and runs each enabled account across manual runs, schedules, webhooks, and MCP (with per-account ctx.store and logs), so scripts write simple single-account logic using ctx.env.get() and ctx.env.markCurrent(). Recovery or token-refresh scripts with env.write can call ctx.env.set() / ctx.env.setCurrent() to persist refreshed credentials and reset status to active (immediately redacted in logs; kept in memory during dry runs). All read and written secrets (length ≥ 4) are auto-redacted as ***.",
     params: [
       {
         name: "name",
         type: "string",
-        required: "Required (get/list)",
+        required: "Required (get/list/set)",
         requiredFlag: true,
         desc: "Environment variable name; must be declared in manifest.accountEnv or manifest.allowedEnv.",
       },
@@ -852,6 +853,13 @@ const allDone = await ctx.store.list("done:");`,
         requiredFlag: true,
         desc: "Entry ID, target status, and optional reason when updating a specific entry manually.",
       },
+      {
+        name: "value / options",
+        type: "string / { id?: string; remark?: string; tags?: string[]; enabled?: boolean }",
+        required: "Required (set/setCurrent)",
+        requiredFlag: true,
+        desc: "Refreshed secret value (non-empty, ≤ 64 KiB). set updates the active account or upserts by (name, remark); setCurrent overwrites the active account directly and resets status to active.",
+      },
     ],
     returns: [
       {
@@ -864,9 +872,14 @@ const allDone = await ctx.store.list("done:");`,
         type: "ScriptEnvEntry[]",
         desc: "All enabled entries matching name (scoped to the active account in accountEnv mode).",
       },
+      {
+        field: "set() / setCurrent()",
+        type: "Promise<ScriptEnvEntry>",
+        desc: "Returns the updated or created credential entry ({ id, name, value, remark?, status }).",
+      },
     ],
     example: `// Declare "accountEnv": "MY_APP_COOKIE" in manifest.json (auto-included in allowedEnv)
-// Write single-account logic; Pilotlight handles multi-account isolation & batch retries automatically
+// 1. Headless script reads credential and marks it expired on 401
 const cookie = await ctx.env.get("MY_APP_COOKIE");
 if (!cookie) return { status: "blocked", summary: "MY_APP_COOKIE not configured" };
 
@@ -878,6 +891,9 @@ if (res.status === 401) {
   return { status: "blocked", summary: "Cookie expired" };
 }
 await ctx.env.markCurrent("active");
+
+// 2. Device recovery script with env.write persists the refreshed credential
+// await ctx.env.setCurrent(freshCookie);
 return { status: "done", summary: \`Checked in for \${ctx.run.account?.remark ?? "default"}\` };`,
   },
   {
