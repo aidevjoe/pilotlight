@@ -976,7 +976,7 @@ await ctx.notify.send({
     permission: "http.outbound",
     sensitive: true,
     summary:
-      "Global fetch is disabled inside the L2 sandbox; outbound API calls must go through ctx.http via the host audit proxy (http/https only, default 30s timeout, default 60s timeout ceiling configurable up to 300s under Settings → Runtime & Data → Script Gateway Quotas, max 2 MiB response). Supports form/multipart uploads, binary responses (responseType: 'bytes'), manual redirects (followRedirects: false), exponential backoff retries (0–5), and stateful CookieJar sessions (createSession).",
+      "Global fetch is disabled inside the L2 sandbox; outbound API calls must go through ctx.http via the host audit proxy (http/https only, default 30s timeout, default 60s timeout ceiling configurable up to 300s under Settings → Runtime & Data → Script Gateway Quotas, max 2 MiB response). Supports form/multipart uploads, binary responses (responseType: 'bytes'), manual redirects (followRedirects: false), exponential backoff retries (0–5), browser/client TLS & HTTP/2 fingerprint impersonation (impersonate), and stateful CookieJar sessions (createSession).",
     params: [
       {
         name: "url",
@@ -994,9 +994,9 @@ await ctx.notify.send({
       },
       {
         name: "options",
-        type: "{ method?, headers?, body?, timeoutMs?, responseType?, retries?, retryDelayMs?, followRedirects?, proxy? }",
+        type: "{ method?, headers?, body?, timeoutMs?, responseType?, retries?, retryDelayMs?, followRedirects?, proxy?, impersonate? }",
         required: "Optional",
-        desc: "Request options including binary body/response, automatic retries, redirect control, and per-request proxy override (http://, https://, socks5://, socks5h://, or false to bypass the global proxy). timeoutMs is the per-request timeout (default 30000ms), accepted range 100ms–httpMaxTimeoutMs (default ceiling 60000ms, configurable up to 300000ms); values outside the range are clamped with a warn log.",
+        desc: "Request options including binary body/response, automatic retries, redirect control, per-request proxy override (http://, https://, socks5://, socks5h://, or false to bypass the global proxy), and TLS/HTTP2 fingerprint impersonation (impersonate: 'chrome' | 'firefox' | 'okhttp' | 'ios18' | false; disabled by default, pass false on a request to fall back to the native Node stack inside an impersonating session; avoid manually setting conflicting User-Agent / Sec-CH-UA headers). timeoutMs is the per-request timeout (default 30000ms), accepted range 100ms–httpMaxTimeoutMs (default ceiling 60000ms, configurable up to 300000ms); values outside the range are clamped with a warn log.",
       },
     ],
     returns: [
@@ -1018,11 +1018,13 @@ await ctx.notify.send({
     ],
     example: `const session = ctx.http.createSession({
   baseUrl: "https://api.example.com",
-  headers: { "User-Agent": "Pilotlight/1.0" },
+  impersonate: "chrome", // Optional: simulate Chrome TLS/HTTP2 fingerprint
 });
 await session.postForm("/login", { user: "alice", token: "abc" }, { retries: 2 });
 const profile = await session.getJson<{ points: number }>("/me");
-ctx.log.info("Current points", profile);`,
+// Override per request with impersonate: false to fall back to the native Node stack
+const health = await session.fetch("/health", { impersonate: false });
+ctx.log.info("Current points", { ...profile, healthOk: health.ok });`,
   },
   {
     id: "runtime.crypto",

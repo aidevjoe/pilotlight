@@ -584,8 +584,10 @@ const CTX_HTTP_MEMBERS: readonly SdkMemberSpec[] = [
     snippet: 'fetch("${1:https://api.example.com}", { method: "${2:GET}" })',
     detailZh: "http.outbound · 发起 HTTP 请求",
     detailEn: "http.outbound · perform HTTP request",
-    infoZh: "经宿主审计代理发起请求，返回 { status, ok, headers, text, bytes?, setCookies? }。",
-    infoEn: "Send an audited HTTP request returning { status, ok, headers, text, bytes? }.",
+    infoZh:
+      "经宿主审计代理发起请求，支持 impersonate（chrome/firefox/okhttp/ios18）模拟浏览器 TLS/HTTP2 指纹，返回 { status, ok, headers, text, bytes?, setCookies? }。",
+    infoEn:
+      "Send an audited HTTP request with optional TLS/HTTP2 impersonation (chrome/firefox/okhttp/ios18), returning { status, ok, headers, text, bytes? }.",
     permission: "http.outbound",
   },
   {
@@ -635,8 +637,10 @@ const CTX_HTTP_MEMBERS: readonly SdkMemberSpec[] = [
     snippet: 'createSession({ baseUrl: "${1:https://api.example.com}" })',
     detailZh: "http.outbound · 创建带 CookieJar 会话",
     detailEn: "http.outbound · create CookieJar session",
-    infoZh: "创建自动管理 Cookie 与默认请求头的 HTTP 会话实例。",
-    infoEn: "Create an HTTP session with built-in CookieJar & default headers.",
+    infoZh:
+      "创建自动管理 Cookie、默认请求头与会话级 TLS/HTTP2 指纹模拟（impersonate）的 HTTP 会话实例。",
+    infoEn:
+      "Create an HTTP session with built-in CookieJar, default headers & optional session-level TLS/HTTP2 impersonation.",
     permission: "http.outbound",
   },
 ];

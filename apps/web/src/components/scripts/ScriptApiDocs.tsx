@@ -944,7 +944,7 @@ await ctx.notify.send({
     permission: "http.outbound",
     sensitive: true,
     summary:
-      "在 L2 沙箱内全局 fetch 已被禁用，外网调用 API 必须通过 ctx.http 经宿主审计代理发起（仅支持 http/https，默认超时 30 秒，单次超时上限默认 60 秒，可在「设置 → 运行数据 → 脚本能力网关限制」调整至最高 300 秒，响应体上限 2 MiB）。支持 Form 表单、Multipart 文件上传、二进制响应（responseType: 'bytes'）、手动重定向（followRedirects: false）、指数退避重试（retries: 0~5）以及带自动 CookieJar 管理的会话实例（createSession）。",
+      "在 L2 沙箱内全局 fetch 已被禁用，外网调用 API 必须通过 ctx.http 经宿主审计代理发起（仅支持 http/https，默认超时 30 秒，单次超时上限默认 60 秒，可在「设置 → 运行数据 → 脚本能力网关限制」调整至最高 300 秒，响应体上限 2 MiB）。支持 Form 表单、Multipart 文件上传、二进制响应（responseType: 'bytes'）、手动重定向（followRedirects: false）、指数退避重试（retries: 0~5）、浏览器/客户端 TLS 与 HTTP/2 指纹模拟（impersonate）以及带自动 CookieJar 管理的会话实例（createSession）。",
     params: [
       {
         name: "url",
@@ -960,9 +960,9 @@ await ctx.notify.send({
       },
       {
         name: "options",
-        type: "{ method?, headers?, body?, timeoutMs?, responseType?, retries?, retryDelayMs?, followRedirects?, proxy? }",
+        type: "{ method?, headers?, body?, timeoutMs?, responseType?, retries?, retryDelayMs?, followRedirects?, proxy?, impersonate? }",
         required: "可选",
-        desc: "支持二进制请求/响应（Uint8Array / responseType: 'bytes'）、自动重试、重定向控制与代理覆盖（proxy 支持 http://、https://、socks5://、socks5h:// 或 false 跳过全局代理）。timeoutMs 为单次请求超时（默认 30000ms），有效区间 100~httpMaxTimeoutMs（平台默认上限 60000ms，最高可配至 300000ms）；超出区间会被自动钳制并输出 warn 日志。",
+        desc: "支持二进制请求/响应（Uint8Array / responseType: 'bytes'）、自动重试、重定向控制、代理覆盖（proxy 支持 http://、https://、socks5://、socks5h:// 或 false 跳过全局代理）与 TLS/HTTP2 指纹模拟（impersonate 支持 'chrome' | 'firefox' | 'okhttp' | 'ios18' | false；默认关闭，传 false 可在会话内单次退回原生 Node 栈；启用时建议勿手动覆写冲突的 User-Agent / Sec-CH-UA 头）。timeoutMs 为单次请求超时（默认 30000ms），有效区间 100~httpMaxTimeoutMs（平台默认上限 60000ms，最高可配至 300000ms）；超出区间会被自动钳制并输出 warn 日志。",
       },
     ],
     returns: [
@@ -984,11 +984,13 @@ await ctx.notify.send({
     ],
     example: `const session = ctx.http.createSession({
   baseUrl: "https://api.example.com",
-  headers: { "User-Agent": "Pilotlight/1.0" },
+  impersonate: "chrome", // 可选：模拟 Chrome TLS/HTTP2 指纹
 });
 await session.postForm("/login", { user: "alice", token: "abc" }, { retries: 2 });
 const profile = await session.getJson<{ points: number }>("/me");
-ctx.log.info("当前积分", profile);`,
+// 会话内单次请求可传 impersonate: false 退回原生 Node 栈
+const health = await session.fetch("/health", { impersonate: false });
+ctx.log.info("当前积分", { ...profile, healthOk: health.ok });`,
   },
   {
     id: "runtime.crypto",
