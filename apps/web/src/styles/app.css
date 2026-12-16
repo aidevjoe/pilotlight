@@ -3932,6 +3932,48 @@ button {
   border-bottom-color: var(--accent-primary);
 }
 
+.pl-http-import-row {
+  position: relative;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast),
+    opacity var(--transition-fast);
+}
+
+.pl-http-import-row[data-selected="true"] {
+  background: var(--surface-2, rgba(99, 102, 241, 0.08));
+}
+
+.pl-http-import-row[data-reorderable="true"] .pl-http-import-row-head {
+  cursor: grab;
+  user-select: none;
+}
+
+.pl-http-import-row[data-reorderable="true"] .pl-http-import-row-head:active {
+  cursor: grabbing;
+}
+
+.pl-http-import-row:hover .pl-drag-handle {
+  opacity: 1;
+  color: var(--text-secondary);
+}
+
+.pl-http-import-row[data-dragging="true"] {
+  opacity: 0.45;
+}
+
+.pl-http-import-row[data-drop="before"] {
+  box-shadow: 0 -2px 0 0 var(--accent-primary);
+  border-top-color: var(--accent-primary);
+}
+
+.pl-http-import-row[data-drop="after"] {
+  box-shadow: 0 2px 0 0 var(--accent-primary);
+  border-bottom-color: var(--accent-primary);
+}
+
 @keyframes pl-spin {
   to {
     transform: rotate(360deg);

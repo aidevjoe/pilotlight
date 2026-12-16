@@ -36,7 +36,11 @@ import {
 } from "../http-utils.js";
 import { Router } from "../router.js";
 import { parseOptionalRecovery } from "../validation/recovery.js";
-import { generateHttpImportSession, parseHttpImportSession } from "./http-import-service.js";
+import {
+  generateHttpImportSession,
+  parseHttpImportSession,
+  testHttpImportRequest,
+} from "./http-import-service.js";
 import { mergeScriptEntriesState } from "./script-entries.js";
 import {
   buildScriptResponseItem,
@@ -120,6 +124,12 @@ const scriptRouter = new Router()
   .post("/api/scripts/import-http/generate", async ({ req, res, ctx }) => {
     const body = await readJsonBody<Record<string, unknown>>(req);
     const result = generateHttpImportSession(ctx, req, body);
+    res.setHeader("Cache-Control", "no-store");
+    sendJson(res, 200, result);
+  })
+  .post("/api/scripts/import-http/test", async ({ req, res, ctx }) => {
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    const result = await testHttpImportRequest(ctx, req, body);
     res.setHeader("Cache-Control", "no-store");
     sendJson(res, 200, result);
   })

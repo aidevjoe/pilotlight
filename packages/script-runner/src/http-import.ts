@@ -2,6 +2,7 @@ import type { HttpImpersonateProfile, ScriptManifest, ScriptPermission } from "@
 
 export type HttpImportFormat = "curl" | "har";
 export type HttpImportFormatInput = "auto" | HttpImportFormat;
+export type HttpImportScriptLanguage = "ts" | "js";
 
 export type HttpImportCredentialKind = "cookie" | "authorization" | "header";
 
@@ -81,6 +82,12 @@ export interface GenerateHeadlessScriptOptions {
   useAccountEnv?: boolean;
   /** TLS/HTTP2 指纹配置；传 `false` 或省略时走原生 Node 栈。 */
   impersonate?: HttpImpersonateProfile | false;
+  /** 可选：响应体命中任一关键字即判定凭据失效（支持多关键字，命中后标记过期并返回 blocked）。 */
+  authExpiredKeywords?: readonly string[];
+  /** 可选：最终步骤响应体需命中至少一个关键字才判定业务成功（未命中按步骤失败处理）。 */
+  successKeywords?: readonly string[];
+  /** 生成脚本语言（默认 "ts"，输出 index.ts；"js" 输出纯 ESM JavaScript index.js）。 */
+  language?: HttpImportScriptLanguage;
 }
 
 export interface GeneratedHeadlessScript {
@@ -166,6 +173,104 @@ const CURL_IGNORED_VALUE_OPTIONS = new Set([
 
 export function isSensitiveHttpHeader(headerName: string): boolean {
   return SENSITIVE_HEADER_NAMES.has(headerName.trim().toLowerCase());
+}
+
+export function isSensitiveHttpParamKey(paramKey: string): boolean {
+  return SENSITIVE_QUERY_OR_BODY_KEY_RE.test(paramKey.trim());
+}
+
+export type HttpImportDynamicParamKind = "timestamp" | "signature" | "nonce";
+
+export interface HttpImportDynamicParamHint {
+  location: "query" | "body" | "header";
+  name: string;
+  kind: HttpImportDynamicParamKind;
+}
+
+const DYNAMIC_TIMESTAMP_KEY_RE =
+  /^(?:t|ts|time|timestamp|_t|_|_ts|req_?time|request_?time|client_?time|x-timestamp|x-time)$/i;
+const DYNAMIC_SIGNATURE_KEY_RE =
+  /^(?:sign|sig|signature|analysis|hmac|digest|checksum|mac|x-sign|x-signature|x-gorgon|x-khronos|x-bogus|a_bogus|mstoken|_signature)$/i;
+const DYNAMIC_NONCE_KEY_RE =
+  /^(?:(?:x[-_])?(?:req(?:uest)?[-_])?nonce|req_?id|request_?id|trace_?id|uuid|x-request-id)$/i;
+const UNIX_TIMESTAMP_VALUE_RE = /^(?:1[5-9]\d{8}|2[0-1]\d{8}|1[5-9]\d{11}|2[0-1]\d{11})$/;
+
+function classifyDynamicParam(key: string, value: string): HttpImportDynamicParamKind | undefined {
+  const k = key.trim();
+  const v = value.trim();
+  if (!k || !v) return undefined;
+  if (DYNAMIC_SIGNATURE_KEY_RE.test(k)) return "signature";
+  if (DYNAMIC_NONCE_KEY_RE.test(k)) return "nonce";
+  if (UNIX_TIMESTAMP_VALUE_RE.test(v)) return "timestamp";
+  if (DYNAMIC_TIMESTAMP_KEY_RE.test(k) && /^\d{9,14}$/.test(v)) return "timestamp";
+  return undefined;
+}
+
+export function detectDynamicHttpParams(req: ParsedHttpRequest): HttpImportDynamicParamHint[] {
+  const out: HttpImportDynamicParamHint[] = [];
+  const seen = new Set<string>();
+  const push = (location: HttpImportDynamicParamHint["location"], name: string, value: string) => {
+    if (out.length >= 10) return;
+    const kind = classifyDynamicParam(name, value);
+    if (!kind) return;
+    const dedupe = `${location}:${name.toLowerCase()}`;
+    if (seen.has(dedupe)) return;
+    seen.add(dedupe);
+    out.push({ location, name, kind });
+  };
+
+  try {
+    const parsedUrl = new URL(req.url);
+    for (const [k, v] of parsedUrl.searchParams.entries()) {
+      push("query", k, v);
+    }
+  } catch {
+    // ignore malformed URL
+  }
+
+  for (const [k, v] of Object.entries(req.headers)) {
+    if (isSensitiveHttpHeader(k)) continue;
+    push("header", k, v);
+  }
+
+  if (req.formFields) {
+    for (const [k, v] of Object.entries(req.formFields)) {
+      push("body", k, v);
+    }
+  }
+  if (req.body && !req.body.startsWith("__TODO_FILE__:")) {
+    const trimmed = req.body.trim();
+    if (trimmed.startsWith("{")) {
+      try {
+        const obj = JSON.parse(trimmed);
+        if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+          for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+            if (typeof v === "string" || typeof v === "number") {
+              push("body", k, String(v));
+            }
+          }
+        }
+      } catch {
+        // ignore non-JSON body
+      }
+    }
+  }
+  return out;
+}
+
+function normalizeAssertionKeywords(keywords?: readonly string[]): string[] {
+  if (!keywords || keywords.length === 0) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of keywords) {
+    if (typeof raw !== "string") continue;
+    const trimmed = raw.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed.slice(0, 120));
+    if (out.length >= 10) break;
+  }
+  return out;
 }
 
 export function formatHttpImportLabel(format: HttpImportFormat): string {
@@ -1223,6 +1328,9 @@ export function generateHeadlessScript(
   const hasCredentialEnv = Boolean(primaryCredential && envName);
   const useAccountEnv = hasCredentialEnv && options.useAccountEnv !== false;
 
+  const language: HttpImportScriptLanguage = options.language === "js" ? "js" : "ts";
+  const isJs = language === "js";
+
   const permissions: ScriptPermission[] = ["http.outbound"];
   if (hasCredentialEnv) {
     permissions.push("env.read");
@@ -1235,7 +1343,7 @@ export function generateHeadlessScript(
     id: scriptId,
     name,
     version: "1.0.0",
-    entry: "index.ts",
+    entry: isJs ? "index.js" : "index.ts",
     platforms: ["headless"],
     permissions,
     ...(hasCredentialEnv && envName
@@ -1254,6 +1362,13 @@ export function generateHeadlessScript(
   const secondarySensitiveHeaders = new Set<string>();
   const secondaryCookieOrigins = new Set<string>();
   const sensitiveQueryOrBodyKeys = new Set<string>();
+  const dynamicPerRequest = selected.map((req) => detectDynamicHttpParams(req));
+  const dynamicLabels = new Set<string>();
+  for (const hints of dynamicPerRequest) {
+    for (const hint of hints) {
+      dynamicLabels.add(`${hint.location}:${hint.name}`);
+    }
+  }
   const cleanedPerRequest = selected.map((req) => {
     collectSensitiveQueryAndBodyKeys(req, sensitiveQueryOrBodyKeys);
     return cleanRequestHeaders(
@@ -1279,6 +1394,13 @@ export function generateHeadlessScript(
       `Detected potentially sensitive query/body field(s) (${[...sensitiveQueryOrBodyKeys].join(", ")}) kept in generated source; replace hardcoded secrets with ctx.env.get(...) before saving.`,
     );
   }
+  if (dynamicLabels.size > 0) {
+    const preview = [...dynamicLabels].slice(0, 6).join(", ");
+    const suffix = dynamicLabels.size > 6 ? ` (+${dynamicLabels.size - 6})` : "";
+    warnings.push(
+      `Detected dynamic-looking parameter(s) (${preview}${suffix}) such as timestamps/signatures; captured values may expire and need dynamic generation.`,
+    );
+  }
 
   // 提取公共请求头（仅当所有选中请求拥有完全相同的 header 键值时上提至 session.headers）
   const commonHeaders: Record<string, string> = {};
@@ -1292,15 +1414,100 @@ export function generateHeadlessScript(
     }
   }
 
+  const authExpiredKeywords = normalizeAssertionKeywords(options.authExpiredKeywords);
+  const successKeywords = normalizeAssertionKeywords(options.successKeywords);
+
   const lines: string[] = [];
-  lines.push('import { defineHeadlessScript } from "@pilot/script-sdk";');
+  lines.push(
+    isJs
+      ? 'import { defineHeadlessScript } from "@pilot/script-sdk";'
+      : 'import { defineHeadlessScript, type HttpResponse } from "@pilot/script-sdk";',
+  );
   lines.push("");
 
   if (hasCredentialEnv && envName) {
     lines.push(`const CREDENTIAL_ENV = ${JSON.stringify(envName)};`);
     lines.push("");
   }
+  if (authExpiredKeywords.length > 0) {
+    lines.push(
+      isJs
+        ? `const AUTH_EXPIRED_KEYWORDS = ${JSON.stringify(authExpiredKeywords)};`
+        : `const AUTH_EXPIRED_KEYWORDS: readonly string[] = ${JSON.stringify(authExpiredKeywords)};`,
+    );
+  }
+  if (successKeywords.length > 0) {
+    lines.push(
+      isJs
+        ? `const SUCCESS_KEYWORDS = ${JSON.stringify(successKeywords)};`
+        : `const SUCCESS_KEYWORDS: readonly string[] = ${JSON.stringify(successKeywords)};`,
+    );
+  }
+  if (authExpiredKeywords.length > 0 || successKeywords.length > 0) {
+    lines.push("");
+  }
 
+  lines.push("const MAX_LOG_BODY_CHARS = 500;");
+  lines.push("");
+  lines.push(
+    isJs
+      ? "function formatResponsePreview(res) {"
+      : "function formatResponsePreview(res: HttpResponse): unknown {",
+  );
+  lines.push(
+    '  const ct = (res.headers["content-type"] ?? res.headers["Content-Type"] ?? "").toLowerCase();',
+  );
+  lines.push('  const raw = res.text ?? "";');
+  lines.push("  if (!raw) return undefined;");
+  lines.push(
+    "  if (/^(?:image|audio|video|font)\\/|application\\/(?:octet-stream|pdf|zip|gzip)/.test(ct)) {",
+  );
+  lines.push(
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: emitting template literal into generated script source
+    '    return `[${ct.split(";", 1)[0] || "binary"}, ${raw.length} chars]`;',
+  );
+  lines.push("  }");
+  lines.push("  const trimmed = raw.trim();");
+  lines.push("  if (!trimmed) return undefined;");
+  lines.push('  if (ct.includes("json") || trimmed.startsWith("{") || trimmed.startsWith("[")) {');
+  lines.push("    try {");
+  lines.push(
+    isJs
+      ? "      const parsed = JSON.parse(trimmed);"
+      : "      const parsed: unknown = JSON.parse(trimmed);",
+  );
+  lines.push("      const compact = JSON.stringify(parsed);");
+  lines.push("      return compact.length <= MAX_LOG_BODY_CHARS");
+  lines.push("        ? parsed");
+  lines.push(
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: emitting template literal into generated script source
+    "        : `${compact.slice(0, MAX_LOG_BODY_CHARS)}... (${compact.length} chars)`;",
+  );
+  lines.push("    } catch {");
+  lines.push("      // fall through to plain text preview");
+  lines.push("    }");
+  lines.push("  }");
+  lines.push(
+    '  if (ct.includes("text/html") || /^<(?:!doctype\\s+html|html)\\b/i.test(trimmed)) {',
+  );
+  lines.push("    const title = trimmed");
+  lines.push("      .match(/<title[^>]*>([\\s\\S]*?)<\\/title>/i)?.[1]");
+  lines.push('      ?.replace(/\\s+/g, " ")');
+  lines.push("      .trim();");
+  lines.push(
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: emitting template literal into generated script source
+    "    return title ? `[HTML] ${title}` : `[HTML, ${trimmed.length} chars]`;",
+  );
+  lines.push("  }");
+  lines.push('  const compact = trimmed.replace(/\\s+/g, " ");');
+  lines.push("  return compact.length <= MAX_LOG_BODY_CHARS");
+  lines.push("    ? compact");
+  lines.push(
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: emitting template literal into generated script source
+    "    : `${compact.slice(0, MAX_LOG_BODY_CHARS)}... (${compact.length} chars)`;",
+  );
+  lines.push("}");
+  lines.push("");
   lines.push("export default defineHeadlessScript({");
   lines.push("  async run(ctx) {");
 
@@ -1376,7 +1583,11 @@ export function generateHeadlessScript(
     );
   }
   lines.push("");
-  lines.push("    const results: Array<{ step: string; status: number; ok: boolean }> = [];");
+  lines.push(
+    isJs
+      ? "    const results = [];"
+      : "    const results: Array<{ step: string; status: number; ok: boolean }> = [];",
+  );
   lines.push("");
 
   for (let i = 0; i < selected.length; i++) {
@@ -1404,6 +1615,13 @@ export function generateHeadlessScript(
 
     for (const warn of req.warnings) {
       lines.push(`      // TODO: ${warn.replace(/\r?\n/g, " ")}`);
+    }
+    const stepDynamicHints = dynamicPerRequest[i] ?? [];
+    if (stepDynamicHints.length > 0) {
+      const summary = stepDynamicHints.map((h) => `${h.location}:${h.name} (${h.kind})`).join(", ");
+      lines.push(
+        `      // TODO: dynamic parameter(s) detected: ${summary} — captured values may expire on future runs.`,
+      );
     }
 
     const hasFilePlaceholder = Boolean(req.body?.startsWith("__TODO_FILE__:"));
@@ -1497,23 +1715,90 @@ export function generateHeadlessScript(
       }
     }
 
-    lines.push("      if (res.status === 401 || res.status === 403) {");
-    if (hasCredentialEnv && useAccountEnv) {
+    const isLastStep = i === selected.length - 1;
+    const checkExpiredKeywords = authExpiredKeywords.length > 0;
+    const checkSuccessKeywords = isLastStep && successKeywords.length > 0;
+
+    lines.push("      const body = formatResponsePreview(res);");
+    lines.push(
+      "      const logMeta = { status: res.status, ok: res.ok, ...(body !== undefined ? { body } : {}) };",
+    );
+    if (checkExpiredKeywords || checkSuccessKeywords) {
+      lines.push('      const rawText = res.text ?? "";');
+    }
+    if (checkExpiredKeywords) {
       lines.push(
-        `        await ctx.env.markCurrent("expired", ${JSON.stringify(`HTTP 401/403 on ${stepTitle}`)});`,
+        "      const matchedExpired = AUTH_EXPIRED_KEYWORDS.find((kw) => rawText.includes(kw));",
+      );
+      lines.push("      if (res.status === 401 || res.status === 403 || matchedExpired) {");
+      lines.push(
+        `        ctx.log.warn(${JSON.stringify(`${stepTitle} -> HTTP`)}, { ...logMeta, ...(matchedExpired ? { matchedExpiredKeyword: matchedExpired } : {}) });`,
+      );
+      lines.push(
+        `        const expiredReason = matchedExpired ? "Credential expired (matched " + JSON.stringify(matchedExpired) + ") at " + ${JSON.stringify(stepTitle)} : ${JSON.stringify(`Credential expired (HTTP 401/403) at ${stepTitle}`)};`,
+      );
+      if (hasCredentialEnv && useAccountEnv) {
+        lines.push('        await ctx.env.markCurrent("expired", expiredReason);');
+      }
+      lines.push(
+        isJs
+          ? "        return { authExpired: true, status: res.status, ok: false, expiredReason };"
+          : "        return { authExpired: true as const, status: res.status, ok: false, expiredReason };",
+      );
+      lines.push("      }");
+    } else {
+      lines.push("      if (res.status === 401 || res.status === 403) {");
+      lines.push(`        ctx.log.warn(${JSON.stringify(`${stepTitle} -> HTTP`)}, logMeta);`);
+      if (hasCredentialEnv && useAccountEnv) {
+        lines.push(
+          `        await ctx.env.markCurrent("expired", ${JSON.stringify(`HTTP 401/403 on ${stepTitle}`)});`,
+        );
+      }
+      lines.push(
+        isJs
+          ? "        return { authExpired: true, status: res.status, ok: false };"
+          : "        return { authExpired: true as const, status: res.status, ok: false };",
+      );
+      lines.push("      }");
+    }
+    if (checkSuccessKeywords) {
+      lines.push(
+        "      const matchedSuccess = SUCCESS_KEYWORDS.some((kw) => rawText.includes(kw));",
+      );
+      lines.push("      const stepOk = res.ok && matchedSuccess;");
+      lines.push("      if (stepOk) {");
+      lines.push(`        ctx.log.info(${JSON.stringify(`${stepTitle} -> HTTP`)}, logMeta);`);
+      lines.push("      } else {");
+      lines.push(
+        `        ctx.log.warn(${JSON.stringify(`${stepTitle} -> HTTP`)}, { ...logMeta, ...(res.ok && !matchedSuccess ? { assertionFailed: "missing_success_keyword" } : {}) });`,
+      );
+      lines.push("      }");
+      lines.push(
+        isJs
+          ? "      return { authExpired: false, status: res.status, ok: stepOk };"
+          : "      return { authExpired: false as const, status: res.status, ok: stepOk };",
+      );
+    } else {
+      lines.push("      if (res.ok) {");
+      lines.push(`        ctx.log.info(${JSON.stringify(`${stepTitle} -> HTTP`)}, logMeta);`);
+      lines.push("      } else {");
+      lines.push(`        ctx.log.warn(${JSON.stringify(`${stepTitle} -> HTTP`)}, logMeta);`);
+      lines.push("      }");
+      lines.push(
+        isJs
+          ? "      return { authExpired: false, status: res.status, ok: res.ok };"
+          : "      return { authExpired: false as const, status: res.status, ok: res.ok };",
       );
     }
-    lines.push("        return { authExpired: true as const, status: res.status, ok: false };");
-    lines.push("      }");
-    lines.push(
-      `      ctx.log.info(${JSON.stringify(`${stepTitle} -> HTTP`)}, { status: res.status, ok: res.ok });`,
-    );
-    lines.push("      return { authExpired: false as const, status: res.status, ok: res.ok };");
     lines.push("    });");
     lines.push(`    if (${stepVar}.authExpired) {`);
-    lines.push(
-      `      return { status: "blocked", summary: ${JSON.stringify(`Credential expired (HTTP 401/403) at ${stepTitle}`)} };`,
-    );
+    if (checkExpiredKeywords) {
+      lines.push(`      return { status: "blocked", summary: ${stepVar}.expiredReason };`);
+    } else {
+      lines.push(
+        `      return { status: "blocked", summary: ${JSON.stringify(`Credential expired (HTTP 401/403) at ${stepTitle}`)} };`,
+      );
+    }
     lines.push("    }");
     lines.push(
       `    results.push({ step: ${JSON.stringify(stepTitle)}, status: ${stepVar}.status, ok: ${stepVar}.ok });`,

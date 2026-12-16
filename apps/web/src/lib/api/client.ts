@@ -193,6 +193,7 @@ export interface ScriptListItem extends ScriptRecord {
 }
 
 export type HttpImportFormatItem = "curl" | "har";
+export type HttpImportScriptLanguage = "ts" | "js";
 export type HttpImportImpersonateProfile = "chrome" | "firefox" | "okhttp" | "ios18";
 
 export interface HttpImportCredentialPreview {
@@ -201,6 +202,29 @@ export interface HttpImportCredentialPreview {
   origin: string;
   maskedValue: string;
   suggestedEnvName: string;
+}
+
+export interface HttpImportKeyValuePreview {
+  name: string;
+  value: string;
+  sensitive?: boolean;
+}
+
+export interface HttpImportDynamicParamHint {
+  location: "query" | "body" | "header";
+  name: string;
+  kind: "timestamp" | "signature" | "nonce";
+}
+
+export interface HttpImportTestResult {
+  status: number;
+  ok: boolean;
+  durationMs: number;
+  contentType?: string;
+  bodyPreview?: string;
+  bodyTruncated?: boolean;
+  suggestedKeywords: string[];
+  error?: string;
 }
 
 export interface HttpImportRequestPreview {
@@ -214,6 +238,10 @@ export interface HttpImportRequestPreview {
   hasBody: boolean;
   headerCount: number;
   hasCredential: boolean;
+  queryParams?: HttpImportKeyValuePreview[];
+  headers?: HttpImportKeyValuePreview[];
+  bodyPreview?: string;
+  dynamicParams?: HttpImportDynamicParamHint[];
   responseStatus?: number;
   responseMimeType?: string;
   isNoise: boolean;
@@ -1036,8 +1064,20 @@ export const api = {
     impersonate?: HttpImportImpersonateProfile | false;
     saveExtractedEnv?: boolean;
     envRemark?: string;
+    authExpiredKeywords?: string[];
+    successKeywords?: string[];
+    language?: HttpImportScriptLanguage;
   }) =>
     request<HttpImportGeneratedDraft>("/api/scripts/import-http/generate", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  testHttpImport: (input: {
+    importId: string;
+    requestIndex: number;
+    impersonate?: HttpImportImpersonateProfile | false;
+  }) =>
+    request<HttpImportTestResult>("/api/scripts/import-http/test", {
       method: "POST",
       body: JSON.stringify(input),
     }),

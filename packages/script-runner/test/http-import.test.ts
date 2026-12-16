@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  detectDynamicHttpParams,
   generateHeadlessScript,
   MAX_HTTP_IMPORT_RAW_BYTES,
   maskHttpImportSecret,
@@ -320,5 +321,404 @@ curl '${fixtureUrl("api.other.test", "/v1/public")}' \\
     // Warnings themselves must never echo secret values
     expect(generated.warnings.join("\n")).not.toContain("PLACEHOLDER_QS_SECRET");
     expect(generated.warnings.join("\n")).not.toContain("PLACEHOLDER_BODY_SECRET");
+  });
+
+  it("emits formatResponsePreview and logs parsed JSON, HTML title, binary summary, plain text, and warns on non-2xx", async () => {
+    const raw = `curl -X POST '${fixtureUrl("api.example.com", "/v1/checkin")}' -H 'Accept: application/json'`;
+    const generated = generateHeadlessScript(parseHttpImport(raw));
+
+    expect(generated.sourceCode).toContain("function formatResponsePreview(res: HttpResponse)");
+    expect(generated.sourceCode).toContain("ctx.log.warn(");
+    expect(generated.sourceCode).toContain("ctx.log.info(");
+
+    // Transpile generated TS via esbuild and execute with mock ctx to verify runtime logging behavior
+    const esbuild = await import("esbuild");
+    const transformed = await esbuild.transform(generated.sourceCode, {
+      loader: "ts",
+      format: "cjs",
+    });
+
+    const loadScript = () => {
+      const mod: { exports: { default?: { run: (ctx: unknown) => Promise<unknown> } } } = {
+        exports: {},
+      };
+      const fakeRequire = (id: string) => {
+        if (id === "@pilot/script-sdk") {
+          return { defineHeadlessScript: (def: unknown) => def };
+        }
+        throw new Error(`Unexpected require: ${id}`);
+      };
+      const fn = new Function("require", "module", "exports", transformed.code);
+      fn(fakeRequire, mod, mod.exports);
+      if (!mod.exports.default) throw new Error("Missing default export");
+      return mod.exports.default;
+    };
+
+    const runWithMockResponse = async (res: {
+      status: number;
+      ok: boolean;
+      headers: Record<string, string>;
+      text: string;
+    }) => {
+      const infoLogs: Array<{ msg: string; meta?: Record<string, unknown> }> = [];
+      const warnLogs: Array<{ msg: string; meta?: Record<string, unknown> }> = [];
+      const ctx = {
+        http: {
+          createSession: () => ({
+            fetch: async () => res,
+          }),
+        },
+        log: {
+          step: async (_title: string, fn: () => Promise<unknown>) => fn(),
+          info: (msg: string, meta?: Record<string, unknown>) => infoLogs.push({ msg, meta }),
+          warn: (msg: string, meta?: Record<string, unknown>) => warnLogs.push({ msg, meta }),
+        },
+        run: {
+          setOutput: () => {},
+        },
+      };
+      const script = loadScript();
+      let error: unknown;
+      let outcome: unknown;
+      try {
+        outcome = await script.run(ctx);
+      } catch (err) {
+        error = err;
+      }
+      return { infoLogs, warnLogs, outcome, error };
+    };
+
+    // 1. Small JSON response -> logged as parsed object (no double escaping)
+    const jsonRes = await runWithMockResponse({
+      status: 200,
+      ok: true,
+      headers: { "content-type": "application/json; charset=utf-8" },
+      text: '{"code":0,"msg":"checked in"}',
+    });
+    expect(jsonRes.error).toBeUndefined();
+    expect(jsonRes.infoLogs[0]?.meta).toEqual({
+      status: 200,
+      ok: true,
+      body: { code: 0, msg: "checked in" },
+    });
+
+    // 2. Large JSON response (> 500 chars) -> truncated compact string
+    const longJson = JSON.stringify({ data: "x".repeat(600) });
+    const longJsonRes = await runWithMockResponse({
+      status: 200,
+      ok: true,
+      headers: { "content-type": "application/json" },
+      text: longJson,
+    });
+    expect(typeof longJsonRes.infoLogs[0]?.meta?.body).toBe("string");
+    expect(String(longJsonRes.infoLogs[0]?.meta?.body)).toContain(`... (${longJson.length} chars)`);
+
+    // 3. HTML response -> extracts <title>
+    const htmlRes = await runWithMockResponse({
+      status: 200,
+      ok: true,
+      headers: { "content-type": "text/html; charset=utf-8" },
+      text: "<!DOCTYPE html><html><head><title>  Sign\n  In  </title></head><body>...</body></html>",
+    });
+    expect(htmlRes.infoLogs[0]?.meta?.body).toBe("[HTML] Sign In");
+
+    // 4. Binary response -> summary only
+    const binRes = await runWithMockResponse({
+      status: 200,
+      ok: true,
+      headers: { "content-type": "image/png" },
+      text: "PNG_BYTES_12345",
+    });
+    expect(binRes.infoLogs[0]?.meta?.body).toBe("[image/png, 15 chars]");
+
+    // 5. Empty response -> omits body field
+    const emptyRes = await runWithMockResponse({
+      status: 204,
+      ok: true,
+      headers: {},
+      text: "   ",
+    });
+    expect(emptyRes.infoLogs[0]?.meta).toEqual({ status: 204, ok: true });
+    expect("body" in (emptyRes.infoLogs[0]?.meta ?? {})).toBe(false);
+
+    // 6. 401 response -> logs via warn with parsed JSON body and returns blocked
+    const authRes = await runWithMockResponse({
+      status: 401,
+      ok: false,
+      headers: { "content-type": "application/json" },
+      text: '{"error":"token_expired"}',
+    });
+    expect(authRes.warnLogs[0]?.meta).toEqual({
+      status: 401,
+      ok: false,
+      body: { error: "token_expired" },
+    });
+    expect(authRes.infoLogs).toHaveLength(0);
+    expect((authRes.outcome as { status?: string })?.status).toBe("blocked");
+
+    // 7. 500 plain text response -> logs via warn with collapsed text
+    const errRes = await runWithMockResponse({
+      status: 500,
+      ok: false,
+      headers: { "content-type": "text/plain" },
+      text: "Internal\n  Server   Error",
+    });
+    expect(errRes.warnLogs[0]?.meta).toEqual({
+      status: 500,
+      ok: false,
+      body: "Internal Server Error",
+    });
+    expect(errRes.error).toBeInstanceOf(Error);
+  });
+
+  it("enforces authExpiredKeywords on every step and successKeywords on the final step", async () => {
+    const raw = `
+curl '${fixtureUrl("api.example.com", "/v1/csrf")}' \\
+  -H 'Cookie: sid=PLACEHOLDER_ASSERT_COOKIE'
+
+curl -X POST '${fixtureUrl("api.example.com", "/v1/checkin")}' \\
+  -H 'Cookie: sid=PLACEHOLDER_ASSERT_COOKIE' \\
+  -H 'Accept: application/json'
+`;
+    const generated = generateHeadlessScript(parseHttpImport(raw), {
+      authExpiredKeywords: ["未登录", "session_expired"],
+      successKeywords: ["已签到", '"code":0'],
+    });
+
+    expect(generated.sourceCode).toContain("AUTH_EXPIRED_KEYWORDS");
+    expect(generated.sourceCode).toContain("SUCCESS_KEYWORDS");
+
+    const esbuild = await import("esbuild");
+    const transformed = await esbuild.transform(generated.sourceCode, {
+      loader: "ts",
+      format: "cjs",
+    });
+
+    const runScenario = async (
+      responses: Array<{
+        status: number;
+        ok: boolean;
+        headers: Record<string, string>;
+        text: string;
+      }>,
+    ) => {
+      const mod: { exports: { default?: { run: (ctx: unknown) => Promise<unknown> } } } = {
+        exports: {},
+      };
+      const fakeRequire = (id: string) => {
+        if (id === "@pilot/script-sdk") {
+          return { defineHeadlessScript: (def: unknown) => def };
+        }
+        throw new Error(`Unexpected require: ${id}`);
+      };
+      new Function("require", "module", "exports", transformed.code)(fakeRequire, mod, mod.exports);
+      if (!mod.exports.default) throw new Error("Missing default export");
+
+      let callIndex = 0;
+      const infoLogs: Array<{ msg: string; meta?: Record<string, unknown> }> = [];
+      const warnLogs: Array<{ msg: string; meta?: Record<string, unknown> }> = [];
+      const marks: Array<{ status: string; reason?: string }> = [];
+      const ctx = {
+        env: {
+          get: () => "sid=PLACEHOLDER_ASSERT_COOKIE",
+          markCurrent: async (status: string, reason?: string) => {
+            marks.push({ status, reason });
+          },
+        },
+        http: {
+          createSession: () => ({
+            fetch: async () => {
+              const res = responses[callIndex++];
+              if (!res) throw new Error("Unexpected extra fetch call");
+              return res;
+            },
+          }),
+        },
+        log: {
+          step: async (_title: string, fn: () => Promise<unknown>) => fn(),
+          info: (msg: string, meta?: Record<string, unknown>) => infoLogs.push({ msg, meta }),
+          warn: (msg: string, meta?: Record<string, unknown>) => warnLogs.push({ msg, meta }),
+        },
+        run: {
+          setOutput: () => {},
+        },
+      };
+
+      let outcome: unknown;
+      let error: unknown;
+      try {
+        outcome = await mod.exports.default.run(ctx);
+      } catch (err) {
+        error = err;
+      }
+      return { callIndex, infoLogs, warnLogs, marks, outcome, error };
+    };
+
+    // 1. Step 1 HTTP 200 containing auth-expired keyword -> short-circuits, marks expired, returns blocked
+    const expiredRun = await runScenario([
+      {
+        status: 200,
+        ok: true,
+        headers: { "content-type": "application/json" },
+        text: '{"code":401,"msg":"当前未登录"}',
+      },
+      {
+        status: 200,
+        ok: true,
+        headers: { "content-type": "application/json" },
+        text: '{"code":0,"msg":"已签到"}',
+      },
+    ]);
+    expect(expiredRun.callIndex).toBe(1);
+    expect((expiredRun.outcome as { status?: string })?.status).toBe("blocked");
+    expect(expiredRun.marks).toHaveLength(1);
+    expect(expiredRun.marks[0]?.status).toBe("expired");
+    expect(expiredRun.warnLogs[0]?.meta?.matchedExpiredKeyword).toBe("未登录");
+
+    // 2. Step 1 without success keyword + Step 2 with success keyword -> done + marks active
+    const okRun = await runScenario([
+      {
+        status: 200,
+        ok: true,
+        headers: { "content-type": "application/json" },
+        text: '{"csrf":"abc123"}',
+      },
+      {
+        status: 200,
+        ok: true,
+        headers: { "content-type": "application/json" },
+        text: '{"status":"ok","msg":"今日已签到"}',
+      },
+    ]);
+    expect(okRun.error).toBeUndefined();
+    expect(okRun.callIndex).toBe(2);
+    expect((okRun.outcome as { status?: string })?.status).toBe("done");
+    expect(okRun.marks).toEqual([{ status: "active", reason: undefined }]);
+
+    // 3. Step 2 HTTP 200 but missing success keyword -> warns, throws, does not mark active
+    const failRun = await runScenario([
+      {
+        status: 200,
+        ok: true,
+        headers: { "content-type": "application/json" },
+        text: '{"csrf":"abc123"}',
+      },
+      {
+        status: 200,
+        ok: true,
+        headers: { "content-type": "application/json" },
+        text: '{"code":500,"msg":"系统繁忙"}',
+      },
+    ]);
+    expect(failRun.callIndex).toBe(2);
+    expect(failRun.error).toBeInstanceOf(Error);
+    expect(failRun.marks).toHaveLength(0);
+    expect(failRun.warnLogs[0]?.meta?.assertionFailed).toBe("missing_success_keyword");
+  });
+
+  it("generates pure ESM JavaScript (index.js) with zero TypeScript syntax when language is 'js'", async () => {
+    const raw = `
+curl -X POST '${fixtureUrl("api.example.com", "/v1/checkin")}' \\
+  -H 'Cookie: sid=PLACEHOLDER_JS_COOKIE' \\
+  -H 'Accept: application/json'
+`;
+    const generated = generateHeadlessScript(parseHttpImport(raw), {
+      language: "js",
+      authExpiredKeywords: ["未登录"],
+      successKeywords: ["已签到"],
+    });
+
+    expect(generated.manifest.entry).toBe("index.js");
+    expect(generated.sourceCode).toContain(
+      'import { defineHeadlessScript } from "@pilot/script-sdk";',
+    );
+    expect(generated.sourceCode).not.toContain("type HttpResponse");
+    expect(generated.sourceCode).not.toContain(": readonly string[]");
+    expect(generated.sourceCode).not.toContain("as const");
+
+    // Must parse & transform strictly as plain JavaScript (loader: "js")
+    const esbuild = await import("esbuild");
+    const transformed = await esbuild.transform(generated.sourceCode, {
+      loader: "js",
+      format: "cjs",
+    });
+
+    const mod: { exports: { default?: { run: (ctx: unknown) => Promise<unknown> } } } = {
+      exports: {},
+    };
+    const fakeRequire = (id: string) => {
+      if (id === "@pilot/script-sdk") {
+        return { defineHeadlessScript: (def: unknown) => def };
+      }
+      throw new Error(`Unexpected require: ${id}`);
+    };
+    new Function("require", "module", "exports", transformed.code)(fakeRequire, mod, mod.exports);
+    if (!mod.exports.default) throw new Error("Missing default export");
+
+    const infoLogs: Array<{ msg: string; meta?: Record<string, unknown> }> = [];
+    const marks: Array<{ status: string; reason?: string }> = [];
+    const outcome = await mod.exports.default.run({
+      env: {
+        get: () => "sid=PLACEHOLDER_JS_COOKIE",
+        markCurrent: async (status: string, reason?: string) => {
+          marks.push({ status, reason });
+        },
+      },
+      http: {
+        createSession: () => ({
+          fetch: async () => ({
+            status: 200,
+            ok: true,
+            headers: { "content-type": "application/json" },
+            text: '{"code":0,"msg":"已签到"}',
+          }),
+        }),
+      },
+      log: {
+        step: async (_title: string, fn: () => Promise<unknown>) => fn(),
+        info: (msg: string, meta?: Record<string, unknown>) => infoLogs.push({ msg, meta }),
+        warn: () => {},
+      },
+      run: {
+        setOutput: () => {},
+      },
+    });
+
+    expect((outcome as { status?: string })?.status).toBe("done");
+    expect(infoLogs[0]?.meta?.body).toEqual({ code: 0, msg: "已签到" });
+    expect(marks).toEqual([{ status: "active", reason: undefined }]);
+  });
+
+  it("detects dynamic timestamp, signature, and nonce parameters and emits TODO + warning without leaking values", () => {
+    const raw = `curl -X POST '${fixtureUrl("api.example.com", "/v1/userinfo?analysis=PLACEHOLDER_SIGN_VAL&ts=1734567890123")}' \\
+  -H 'Content-Type: application/json' \\
+  -H 'X-Request-Nonce: PLACEHOLDER_NONCE_VAL' \\
+  -d '{"sign":"PLACEHOLDER_BODY_SIGN","plain":"ok"}'`;
+
+    const parsed = parseHttpImport(raw);
+    const req = parsed.requests[0];
+    expect(req).toBeDefined();
+    if (!req) return;
+    const dynamic = detectDynamicHttpParams(req);
+    expect(dynamic).toEqual(
+      expect.arrayContaining([
+        { location: "query", name: "analysis", kind: "signature" },
+        { location: "query", name: "ts", kind: "timestamp" },
+        { location: "header", name: "X-Request-Nonce", kind: "nonce" },
+        { location: "body", name: "sign", kind: "signature" },
+      ]),
+    );
+
+    const generated = generateHeadlessScript(parsed);
+    expect(generated.sourceCode).toContain("// TODO: dynamic parameter(s) detected:");
+    expect(generated.warnings.some((w) => w.includes("query:analysis"))).toBe(true);
+    expect(generated.warnings.some((w) => w.includes("query:ts"))).toBe(true);
+    expect(generated.warnings.some((w) => w.includes("header:X-Request-Nonce"))).toBe(true);
+    expect(generated.warnings.some((w) => w.includes("body:sign"))).toBe(true);
+    // Warnings must never echo parameter values
+    const joinedWarnings = generated.warnings.join("\n");
+    expect(joinedWarnings).not.toContain("PLACEHOLDER_SIGN_VAL");
+    expect(joinedWarnings).not.toContain("PLACEHOLDER_NONCE_VAL");
+    expect(joinedWarnings).not.toContain("PLACEHOLDER_BODY_SIGN");
   });
 });

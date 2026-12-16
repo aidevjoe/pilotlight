@@ -283,4 +283,100 @@ describe("HTTP import routes (/api/scripts/import-http/*)", () => {
       : undefined;
     expect(saved?.value).toBe("noise_cookie=PLACEHOLDER_NOISE_COOKIE");
   });
+
+  it("supports JavaScript output (language: 'js') and business assertion keywords on generate", async () => {
+    const { baseUrl } = await startTestServer();
+    const curlRaw = `curl '${fixtureUrl("api.example.com", "/v1/checkin")}' -X POST -H 'Authorization: Bearer PLACEHOLDER_JS_TOKEN_123'`;
+
+    const parseRes = await fetch(`${baseUrl}/api/scripts/import-http/parse`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ raw: curlRaw }),
+    });
+    expect(parseRes.status).toBe(200);
+    const parsed = (await parseRes.json()) as { importId: string };
+
+    // Rejects invalid language without consuming session
+    const badLangRes = await fetch(`${baseUrl}/api/scripts/import-http/generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ importId: parsed.importId, language: "py" }),
+    });
+    expect(badLangRes.status).toBe(400);
+
+    const genRes = await fetch(`${baseUrl}/api/scripts/import-http/generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        importId: parsed.importId,
+        language: "js",
+        authExpiredKeywords: ["未登录", "token expired"],
+        successKeywords: '"code":0, 签到成功',
+      }),
+    });
+    expect(genRes.status).toBe(200);
+    const gen = (await genRes.json()) as {
+      manifest: { entry: string };
+      sourceCode: string;
+    };
+    expect(gen.manifest.entry).toBe("index.js");
+    expect(gen.sourceCode).not.toContain("type HttpResponse");
+    expect(gen.sourceCode).not.toContain("as const");
+    expect(gen.sourceCode).toContain('const AUTH_EXPIRED_KEYWORDS = ["未登录","token expired"];');
+    expect(gen.sourceCode).toContain('const SUCCESS_KEYWORDS = ["\\"code\\":0","签到成功"];');
+  });
+
+  it("validates /api/scripts/import-http/test, blocks private targets, redacts secrets, and writes audit logs", async () => {
+    const { inst, baseUrl } = await startTestServer();
+    const secretToken = "SUPER_SECRET_TEST_TOKEN_XYZ987";
+    const privateTarget = ["http", "://", "127.0.0.1:9", `/private?token=${secretToken}`].join("");
+    const curlRaw = `curl '${privateTarget}' -H 'Authorization: Bearer ${secretToken}'`;
+
+    const parseRes = await fetch(`${baseUrl}/api/scripts/import-http/parse`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ raw: curlRaw }),
+    });
+    expect(parseRes.status).toBe(200);
+    const parsed = (await parseRes.json()) as { importId: string };
+
+    // Auth-scope isolation
+    const wrongScopeRes = await fetch(`${baseUrl}/api/scripts/import-http/test`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer another-caller",
+      },
+      body: JSON.stringify({ importId: parsed.importId, requestIndex: 0 }),
+    });
+    expect(wrongScopeRes.status).toBe(400);
+
+    // Out-of-range requestIndex rejected
+    const badIdxRes = await fetch(`${baseUrl}/api/scripts/import-http/test`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ importId: parsed.importId, requestIndex: 99 }),
+    });
+    expect(badIdxRes.status).toBe(400);
+
+    // SSRF-blocked target returns ok: false, never leaks raw secret, and writes audit log
+    const testRes = await fetch(`${baseUrl}/api/scripts/import-http/test`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ importId: parsed.importId, requestIndex: 0 }),
+    });
+    expect(testRes.status).toBe(200);
+    expect(testRes.headers.get("cache-control")).toBe("no-store");
+    const testText = await testRes.text();
+    expect(testText).not.toContain(secretToken);
+    const testJson = JSON.parse(testText) as { ok: boolean; status: number; error?: string };
+    expect(testJson.ok).toBe(false);
+    expect(testJson.status).toBe(0);
+    expect(testJson.error).toBeTruthy();
+
+    const auditItems = inst.context.auditRepo.query({ action: "script.http_import_test" }).items;
+    expect(auditItems.length).toBe(1);
+    expect(auditItems[0]?.resourceId).toBe(parsed.importId);
+    expect(JSON.stringify(auditItems[0])).not.toContain(secretToken);
+  });
 });
