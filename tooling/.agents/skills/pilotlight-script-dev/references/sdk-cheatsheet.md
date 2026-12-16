@@ -40,7 +40,7 @@ export default defineScript<{ dryRun?: boolean }>({
 ## 2. 核心高频 API 用法
 
 ### 设备控制 `ctx.device`
-- `const info = await ctx.device.info()` → `{ deviceId, platform: "android" | "ios", name, width, height }`
+- `const info = await ctx.device.info()` / `size()` → `{ deviceId, platform: "android" | "ios", name, width, height }` / `{ width, height }`
 - `const app = await ctx.device.currentApp()` → 当前前台包名 / Bundle ID
 - `await ctx.device.app.start(pkg, url?)` / `stop(pkg)` / `openUrl(url, pkg?)` / `waitFor(pkgOrRegex, timeoutMs?)`
 - `await ctx.device.click(x, y)` / `longClick(x, y, durationMs?)` / `doubleClick(x, y, intervalMs?)`

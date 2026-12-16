@@ -75,20 +75,34 @@ async function verifyAsset(asset, filePath) {
   return { ok: true };
 }
 
-async function downloadFile(url, destPath) {
-  const res = await fetch(url, { redirect: "follow" });
-  if (!res.ok || !res.body) {
-    throw new Error(`HTTP ${res.status} ${res.statusText} (${url})`);
-  }
+const DOWNLOAD_TIMEOUT_MS = 120_000;
+
+async function downloadAndVerifyFile(url, asset, destPath) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort(new Error(`download timed out after ${DOWNLOAD_TIMEOUT_MS}ms`));
+  }, DOWNLOAD_TIMEOUT_MS);
   const tmpPath = `${destPath}.tmp`;
   try {
-    await pipeline(Readable.fromWeb(res.body), createWriteStream(tmpPath));
+    const res = await fetch(url, { redirect: "follow", signal: controller.signal });
+    if (!res.ok || !res.body) {
+      throw new Error(`HTTP ${res.status} ${res.statusText} (${url})`);
+    }
+    await pipeline(Readable.fromWeb(res.body), createWriteStream(tmpPath), {
+      signal: controller.signal,
+    });
+    const check = await verifyAsset(asset, tmpPath);
+    if (!check.ok) {
+      throw new Error(`verification failed after download: ${check.reason}`);
+    }
     await rename(tmpPath, destPath);
   } catch (err) {
     if (existsSync(tmpPath)) {
       await unlink(tmpPath).catch(() => {});
     }
     throw err;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -125,12 +139,7 @@ async function main() {
     const url = resolveAssetUrl(asset);
     console.log(`[download] ${asset.filename} <- ${url}`);
     try {
-      await downloadFile(url, filePath);
-      const after = await verifyAsset(asset, filePath);
-      if (!after.ok) {
-        await unlink(filePath).catch(() => {});
-        throw new Error(`verification failed after download: ${after.reason}`);
-      }
+      await downloadAndVerifyFile(url, asset, filePath);
       console.log(`[verified] ${asset.filename} (sha256 ok)`);
     } catch (err) {
       console.error(

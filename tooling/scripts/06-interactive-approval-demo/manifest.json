@@ -1,0 +1,55 @@
+{
+  "id": "example.interactive-approval-demo",
+  "name": "06 · Headless: Interactive Approvals & Web Push",
+  "version": "1.0.0",
+  "entry": "index.ts",
+  "author": "pilotlight",
+  "description": "End-to-end interactive approval example demonstrating both Mode A (blocking ctx.notify.waitForApproval) and Mode B (non-blocking ctx.notify.requestApproval with optional follow-up script trigger) over Web Push and the Approvals Console.",
+  "tags": ["headless", "notifications", "approvals", "web-push", "example"],
+  "triggerMode": "manual",
+  "platforms": ["headless"],
+  "permissions": ["notify.send"],
+  "timeoutMs": 300000,
+  "params": {
+    "type": "object",
+    "properties": {
+      "mode": {
+        "type": "string",
+        "title": "Approval Mode",
+        "description": "Choose which approval workflow to exercise during this run",
+        "enum": ["both", "wait", "async"],
+        "default": "both"
+      },
+      "releaseVersion": {
+        "type": "string",
+        "title": "Sample Release Version",
+        "description": "Generic version label displayed in the approval notification card",
+        "placeholder": "e.g. v2.1.0",
+        "default": "v2.1.0"
+      },
+      "waitTimeoutSec": {
+        "type": "integer",
+        "title": "Mode A Wait Timeout (sec)",
+        "description": "How long ctx.notify.waitForApproval blocks before timing out",
+        "default": 120,
+        "minimum": 10,
+        "maximum": 300
+      },
+      "asyncTtlMin": {
+        "type": "integer",
+        "title": "Mode B Expiration (min)",
+        "description": "How long the asynchronous approval card stays actionable",
+        "default": 60,
+        "minimum": 5,
+        "maximum": 10080
+      },
+      "followUpScriptId": {
+        "type": "string",
+        "title": "Mode B Follow-up Script ID (optional)",
+        "description": "Optional enabled script ID to trigger automatically when clicking Approve in Mode B",
+        "placeholder": "e.g. example.headless-http-monitor",
+        "default": ""
+      }
+    }
+  }
+}

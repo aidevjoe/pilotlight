@@ -1,30 +1,18 @@
 import fs from "node:fs";
 import path from "node:path";
 import * as esbuild from "esbuild";
+import {
+  SHA256_RE,
+  STRICT_SEMVER_RE as SEMVER_RE,
+  VALID_MODES,
+  VALID_PERMISSIONS,
+  VALID_PLATFORMS,
+} from "./constants.mjs";
 
 const repoRoot = path.resolve(process.env.PILOTLIGHT_SCRIPTS_ROOT?.trim() || process.cwd());
 const scriptsRoot = path.join(repoRoot, "scripts");
 
-const VALID_PERMISSIONS = new Set([
-  "device.read",
-  "device.input",
-  "device.shell",
-  "ocr.read",
-  "kv.rw",
-  "env.read",
-  "env.status",
-  "env.write",
-  "notify.send",
-  "http.outbound",
-  "ai.invoke",
-  "ssh.exec",
-]);
-const VALID_PLATFORMS = new Set(["android", "ios", "headless"]);
-const VALID_MODES = new Set(["manual", "queue", "cooldown", "hybrid"]);
 const ID_RE = /^[a-z0-9][a-z0-9._-]*$/;
-const SEMVER_RE =
-  /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-const SHA256_RE = /^[a-f0-9]{64}$/i;
 
 const errors = [];
 const seenIds = new Map();

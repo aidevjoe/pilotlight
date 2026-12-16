@@ -12,6 +12,8 @@ export type ScriptPermission =
   | "ai.invoke"
   | "ssh.exec";
 
+export const ALL_SCRIPT_PERMISSIONS: readonly ScriptPermission[];
+
 export interface ScriptParamPropertySchema {
   type: "string" | "number" | "integer" | "boolean" | "array" | "object";
   title?: string;
@@ -310,6 +312,7 @@ export interface NotifyMessage {
   title?: string;
   body: string;
   level?: "info" | "warn" | "error";
+  actionUrl?: string;
 }
 
 export type ApprovalActionStyle = "primary" | "danger" | "default";

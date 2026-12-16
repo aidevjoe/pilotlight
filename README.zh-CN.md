@@ -34,12 +34,19 @@
 - **Android + iOS 统一接入**：支持 USB 与局域网无线连接，自动扫描发现（ADB + iOS Swipt mDNS）并检测健康状态。
 - **浏览器直接控机**：内置低延迟实时投屏，可在桌面或手机浏览器（PWA）中直接点击、滑动、输入文字、按返回/主页键。
 - **实时画面检查**：随时抓屏查看当前前台应用、控件树与 OCR 识别出的文字节点坐标，方便编写和排查脚本。
+- **无人值守真机防护**：内置画面卡死监测（`watchdog` 告警/自动中止）、Android Scrcpy 息屏控机 / 自动解锁 / 断连锁屏（`screenGuard`、`autoUnlock`、`turnScreenOffOnConnect`、`powerOffOnClose`）、iOS 自动解锁与跑完锁屏，以及拟人化随机手势与等待（`HumanLike`、`ctx.sleepRandom`）。
 
 ### 脚本编排、无设备模式与多目标并发
 - **真机 + 无设备（Headless）双模运行**：既可驱动物理 Android/iOS 真机，也可声明 `"platforms": ["headless"]` 在 L2 沙箱中免手机独立运行 HTTP 协议、Webhook 与巡检脚本。
 - **单步运行、批量队列与并发排队**：支持单步执行或拖拽编排有序/随机批量队列，跨多目标并发下发、忙碌自动排队、一键中止以及基于 JSON Schema 的可视化参数表单。
-- **环境变量与多账号凭据中心**：集中托管多账号 Cookie、Token 与密钥，支持启停、拖拽排序、健康状态追踪（`active` / `expired` / `invalid`），并通过 `ctx.env` 在日志中自动脱敏。
+- **零样板多账号自动扇出（`accountEnv`）**：集中托管多账号 Cookie、Token 与密钥，支持启停、拖拽排序、健康状态追踪（`active` / `expired` / `invalid`）与日志自动脱敏。脚本只需在 `manifest.json` 声明 `accountEnv`，平台即自动按全部启用凭据扇出执行，自带错峰并发、单账号上下文隔离（`ctx.run.account`、`ctx.env.markCurrent`、`ctx.env.setCurrent`）、多账号对比汇总表及失败账号一键批量重试。
+- **平台级 Dry-Run 试运行沙箱（`ctx.run.dryRun`）**：试运行时对 `ctx.store` 和 `ctx.env.set` 启用内存态覆写层（同一次运行内读写一致，但绝不落盘污染生产数据），并跳过 SSH 等外部副作用，安全验证脚本分支逻辑。
 - **内置 CookieCloud 凭据自动同步（推送 + 订阅双模式）**：既可让 Pilotlight 直接兼任单向 [CookieCloud](https://github.com/easychen/CookieCloud) 接收端（免自建中转站、支持局域网与 HTTPS、禁用 `/get` 拉取），也可直接订阅已有 CookieCloud 服务器（定时拉取 + 失效按需秒拉）；两种模式均只在内存解密且原始包绝不落盘，支持多域名规则、无明文键名捕获、失效变量自动恢复与可选联动复跑。
+
+### AI 原生开发与人机协同
+- **内置 39 工具 MCP Server 与官方 Agent Skill**：暴露 39 个 `pilot_*` MCP 工具（支持 HTTP 端点与 `apps/cli` stdio 桥接），配合内置 `pilotlight-script-dev` Agent Skill，让 Claude Code、Cursor 或 Codex 直接看真机屏幕、编写/片段调试/保存/回滚脚本、管理定时任务与环境变量，并拉取失败快照自动排障。
+- **真机人工接管（`ctx.waitForHuman`）**：脚本遇到验证码、滑块、登录或风控弹窗时自动暂停，在实时投屏页弹出接管横幅、解锁触控并推送提醒，人工处理后点击继续即可原地续跑（同样支持通过 MCP 远程放行）。
+- **交互式审批与原生 PWA Web Push**：支持同步挂起审批（`ctx.notify.waitForApproval`，发送最多 5 个操作按钮且挂起期间不消耗脚本超时）与异步长效审批（`ctx.notify.requestApproval`，最长 7 天 TTL、不占 Worker 槽位，点击按钮后触发后续脚本），配备独立 **审批页** 与原生浏览器/PWA Web Push（VAPID）推送。
 
 ### 多模式定时计划、冷却巡检与跨模态恢复
 - **时间窗口、固定间隔与 Cron 调度**：支持真机与无设备任务的每日/按周/按月随机抖动窗口、固定间隔（`1..10080` 分钟，可选生效时段）以及 5/6 位 Cron 表达式（支持 `@hourly`/`@daily`/`@weekly`/`@monthly` 宏）。
@@ -50,6 +57,7 @@
 - **多来源脚本市场**：支持订阅本地目录、远程 HTTPS `index.json` 与 GitHub Release 脚本源，一键安装与更新，也支持直接上传 ZIP 安装包。
 - **增强型浏览器代码编辑器**：支持多文件 TS/JS 编辑、`@pilot/script-sdk`（`ctx.*`）与 `manifest.json` JSON Schema 智能补全、实时语法/沙箱/缺失权限 Lint 与一键快速修复、代码折叠、多选光标、分栏实时片段调试（支持真机与无设备模式）、6 套官方起步模板以及 ZIP 工程导出。
 - **HAR / cURL 一键导入生成 Headless 脚本**：粘贴浏览器 DevTools 复制的 cURL（Bash / Windows cmd）或上传 `.har` 抓包（上限 10 MB），自动过滤噪音、将已识别请求头凭据剥离为 `ctx.env` 引用（支持通过服务端一次性会话直接写入环境变量）、按 `User-Agent` 推荐 `impersonate` 指纹并一键打开编辑器（同步开放只读 MCP 工具 `pilot_import_http_script`）。
+- **单包多入口（`entries[]`）与版本兼容守卫**：单个脚本包可暴露多个可独立启停、独立定时、独立参数与凭据白名单的子任务入口，配合 `minPilotVersion` 拦截不兼容的宿主版本。
 - **版本管理与回滚**：自动保留最近安装的历史版本与安装时间，支持一键回滚到任意旧版本或清理历史版本。
 
 ### 屏幕理解、HTTP/加密 SDK 与运行监控
@@ -59,6 +67,7 @@
 - **受控远程命令执行（`ctx.ssh`）**：通过高危权限 `ssh.exec`，用 `ctx.ssh.exec(target, command, options)` 在服务器或 NAS 主机上执行非交互式单条命令。主机在 **设置 → SSH 主机** 中预置，支持逐主机脚本白名单与可选 SHA-256 主机密钥指纹锁定；脚本只按名称引用主机配置（不在脚本内写主机地址或密钥），每条命令、目标、退出码与耗时均写入审计日志。命令在宿主侧执行（不进入 L2 沙箱），拦截链路本地/云元数据地址，并支持 dry-run。
 - **全链路运行记录、结构化产出、定时汇总与失败截图直达**：实时查看执行日志、决策依据与画面证据，支持通过 `ctx.run.setOutput` / `ctx.run.saveArtifact` 沉淀结构化产出与截图/文件附件（含多账号对比汇总表），并支持 `{{output.xxx}}` 自定义通知模板、免打扰缓冲汇总、每日定时产出日报，以及失败现场截图直达（Telegram / 企微 / 飞书 / 钉钉 / Bark / Webhook）。
 - **双向 Webhook 触发、入参映射与同步回传**：提供高熵密钥外部 Webhook 端点，支持将 JSON/表单/Query/Header 字段按 `explicit` / `passthrough` / `rules` 模式映射为脚本参数，并可选同步等待脚本或多账号批次完成后以标准信封、纯产出 JSON 或自定义模板格式直接返回结果（详见 [部署与安全运维指南](docs/deployment.zh-CN.md#7-webhook-外部触发参数映射与同步回传)）。
+- **全工作区一键 ZIP 备份与迁移**：一键打包导出全部配置、设备、定时任务、市场源、通知渠道/规则、环境变量、Webhook、CookieCloud、AI 路由、SSH 主机配置及全部已安装脚本包；导入时支持 `dryRun` 差异预览、`merge` / `skip-existing` 策略与单 SQLite 事务原子恢复。
 
 ## 快速开始
 
@@ -129,7 +138,7 @@ export default defineScript({
 ## 技术亮点与架构
 
 - **统一设备驱动与无设备运行时**：Android 基于自研 `u2.jar` JSON-RPC 2.0 与 Scrcpy 5.0；iOS 基于 [Swipt](https://github.com/swipt-automation/swipt) gRPC-Web 与原生 Vision OCR；无设备（Headless）脚本可免手机直接在 L2 沙箱中执行。
-- **L2 隔离沙箱与能力门禁**：脚本通过 `esbuild` 打包并在 Node.js `--permission` 独立子进程中受限运行，内置权限白名单（`device.*`、`ocr.read`、`kv.rw`、`env.read`、`env.status`、`env.write`、`http.outbound`、`notify.send`、`ai.invoke`）、凭据自动脱敏、调用限流、SSRF 出站管控与 `SIGKILL` 强制中止。
+- **L2 隔离沙箱与能力门禁**：脚本通过 `esbuild` 打包并在 Node.js `--permission` 独立子进程中受限运行，内置权限白名单（`device.*`、`ocr.read`、`kv.rw`、`env.read`、`env.status`、`env.write`、`http.outbound`、`notify.send`、`ai.invoke`、`ssh.exec`）、凭据自动脱敏、调用限流、SSRF 出站管控与 `SIGKILL` 强制中止。
 - **可插拔 OCR 后端**：Android 内置纯离线 **ONNX Runtime + PP-OCRv6 tiny** 端侧助手（零 GMS / ML Kit 依赖），同时支持 macOS Apple Vision OCR 及 PaddleOCR / RapidOCR / Umi-OCR 等 HTTP OCR 服务。
 - **零外部数据库依赖**：基于 Node 24 内置 `node:sqlite`（WAL 模式）持久化，开箱支持单管理员 `HttpOnly` Session Cookie + API Bearer Token 双轨鉴权、CSRF / 防爆破保护以及支持 JSON / CSV 导出的只追加安全审计日志。
 

@@ -172,6 +172,8 @@ function checkManifestFieldSync(typesSrc, dtsSrc, issues) {
 }
 
 const TRACKED_SDK_SUB_INTERFACES = [
+  { iface: "DeviceApi", label: "ctx.device" },
+  { iface: "ScreenApi", label: "ctx.screen" },
   { iface: "ScriptEnvApi", label: "ctx.env" },
   { iface: "ScriptRunInfo", label: "ctx.run" },
   { iface: "ScriptLogApi", label: "ctx.log" },
@@ -183,14 +185,23 @@ const TRACKED_SDK_SUB_INTERFACES = [
   { iface: "ScriptCryptoApi", label: "ctx.crypto" },
 ];
 
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function hasSdkMemberReference(content, member) {
+  const escaped = escapeRegExp(member);
+  return new RegExp(`(?<![A-Za-z0-9_$])${escaped}(?![A-Za-z0-9_$])`).test(content);
+}
+
 function checkSdkSubApiSync(typesSrc, dtsSrc, webDocsSrc, issues) {
   const webDocsEnPath = path.join(
     pilotRoot,
     "apps/web/src/components/scripts/scriptApiDocs.en-US.ts",
   );
-  const editorExtPath = path.join(
+  const editorCatalogPath = path.join(
     pilotRoot,
-    "apps/web/src/components/scripts/codeEditorExtensions.ts",
+    "apps/web/src/components/scripts/codeEditorCatalog.ts",
   );
   const skillSdkPath = path.join(
     scriptsRepoRoot,
@@ -199,11 +210,11 @@ function checkSdkSubApiSync(typesSrc, dtsSrc, webDocsSrc, issues) {
 
   const targets = [
     { rel: "packages/script-sdk/src/dts.ts", content: dtsSrc },
-    ...(fs.existsSync(editorExtPath)
+    ...(fs.existsSync(editorCatalogPath)
       ? [
           {
-            rel: "apps/web/src/components/scripts/codeEditorExtensions.ts",
-            content: readText(editorExtPath),
+            rel: "apps/web/src/components/scripts/codeEditorCatalog.ts",
+            content: readText(editorCatalogPath),
           },
         ]
       : []),
@@ -236,7 +247,7 @@ function checkSdkSubApiSync(typesSrc, dtsSrc, webDocsSrc, issues) {
     totalMembers += members.length;
     for (const member of members) {
       for (const target of targets) {
-        if (!target.content.includes(member)) {
+        if (!hasSdkMemberReference(target.content, member)) {
           issues.push(`${target.rel} is missing ${label}.${member} (from ${iface})`);
         }
       }
@@ -637,7 +648,7 @@ async function runSyncChecks() {
   }
 
   if (fs.existsSync(scriptsRepoRoot)) {
-    const validatePath = path.join(scriptsRepoRoot, "tools/validate-manifests.mjs");
+    const constantsPath = path.join(scriptsRepoRoot, "tools/constants.mjs");
     const manifestDocPath = path.join(scriptsRepoRoot, "docs/MANIFEST.md");
     const manifestDocZhPath = path.join(scriptsRepoRoot, "docs/MANIFEST.zh-CN.md");
     const skillManifestPath = path.join(
@@ -669,8 +680,7 @@ async function runSyncChecks() {
 
     const newScriptPath = path.join(scriptsRepoRoot, "tools/new-script.mjs");
     const runLocalPath = path.join(scriptsRepoRoot, "tools/run-local.mjs");
-    const buildMarketPath = path.join(scriptsRepoRoot, "tools/build-market.mjs");
-    for (const file of [validatePath, manifestDocPath, manifestDocZhPath, skillManifestPath]) {
+    for (const file of [constantsPath, manifestDocPath, manifestDocZhPath, skillManifestPath]) {
       if (!fs.existsSync(file)) continue;
       const content = readText(file);
       for (const perm of permissions) {
@@ -684,16 +694,6 @@ async function runSyncChecks() {
         if (!content.includes(platform)) {
           issues.push(
             `${path.relative(path.dirname(pilotRoot), file)} is missing platform "${platform}"`,
-          );
-        }
-      }
-    }
-    if (fs.existsSync(buildMarketPath)) {
-      const content = readText(buildMarketPath);
-      for (const perm of permissions) {
-        if (!content.includes(perm)) {
-          issues.push(
-            `${path.relative(path.dirname(pilotRoot), buildMarketPath)} is missing permission "${perm}"`,
           );
         }
       }

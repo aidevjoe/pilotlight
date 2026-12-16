@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import * as esbuild from "esbuild";
+import { SHA256_RE, STRICT_SEMVER_RE, VALID_PERMISSIONS } from "./constants.mjs";
 
 const cliArgs = process.argv.slice(2);
 let flatOutput = process.env.PILOTLIGHT_MARKET_FLAT === "1";
@@ -24,23 +25,6 @@ const scriptsRoot = path.join(repoRoot, "scripts");
 const outDir = path.resolve(process.env.PILOTLIGHT_MARKET_OUT?.trim() || path.join(repoRoot, "dist"));
 const packagesOutDir = flatOutput ? outDir : path.join(outDir, "packages");
 
-const VALID_PERMISSIONS = new Set([
-  "device.read",
-  "device.input",
-  "device.shell",
-  "ocr.read",
-  "kv.rw",
-  "env.read",
-  "env.status",
-  "env.write",
-  "notify.send",
-  "http.outbound",
-  "ai.invoke",
-  "ssh.exec",
-]);
-const STRICT_SEMVER_RE =
-  /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-const SHA256_RE = /^[a-f0-9]{64}$/i;
 
 const LFH_SIGNATURE = 0x04034b50;
 const CD_SIGNATURE = 0x02014b50;
