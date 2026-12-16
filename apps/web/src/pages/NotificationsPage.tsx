@@ -8,6 +8,7 @@ import {
 } from "@pilot/contracts";
 import { Edit3, Eye, Plus, Send, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { WebPushCard } from "../components/notifications/WebPushCard.js";
 import {
   Badge,
   Button,
@@ -43,6 +44,7 @@ const CHANNEL_TYPE_LABEL_KEYS: Record<NotificationChannelConfig["type"], StaticM
   wecom: "notify.channelType.wecom",
   telegram: "notify.channelType.telegram",
   webhook: "notify.channelType.webhook",
+  web_push: "notify.channelType.webPush",
 };
 
 const SEVERITY_META: Record<
@@ -103,6 +105,8 @@ function summarizeChannelTarget(ch: NotificationChannelConfig, t: TranslateFn): 
     }
     case "webhook":
       return strVal(cfg, "url") || t("notify.target.unconfiguredUrl");
+    case "web_push":
+      return t("notify.target.webPushChannel");
   }
 }
 
@@ -371,6 +375,10 @@ export function NotificationsPage() {
       const out: Record<string, unknown> = { chatId, ...(botToken ? { botToken } : {}) };
       if (tgApiBase.trim()) out.apiBase = tgApiBase.trim();
       return out;
+    }
+
+    if (chType === "web_push") {
+      return {};
     }
 
     const url = genericUrl.trim();
@@ -890,6 +898,11 @@ export function NotificationsPage() {
               </div>
             )}
           </Card>
+
+          <WebPushCard
+            hasWebPushChannel={channels.some((c) => c.type === "web_push")}
+            onChannelsChanged={load}
+          />
 
           <Card
             title={t("notify.digestCardTitle")}
@@ -1426,6 +1439,7 @@ export function NotificationsPage() {
               <option value="dingtalk">{t("notify.channelOption.dingtalk")}</option>
               <option value="wecom">{t("notify.channelOption.wecom")}</option>
               <option value="telegram">{t("notify.channelOption.telegram")}</option>
+              <option value="web_push">{t("notify.channelOption.webPush")}</option>
               <option value="webhook">{t("notify.channelType.webhook")}</option>
             </select>
           </label>
@@ -1655,6 +1669,12 @@ export function NotificationsPage() {
               />
             </label>
           </>
+        )}
+
+        {chType === "web_push" && (
+          <p className="pl-help-text" style={{ marginTop: 0 }}>
+            {t("notify.webPushChannelModalHint")}
+          </p>
         )}
       </Modal>
 

@@ -6,7 +6,10 @@ import type {
   NotificationChannelType,
   NotificationEvent,
 } from "@pilot/contracts";
+import type { WebPushRepository } from "@pilot/storage";
+import { resolveNotificationActionUrl, resolveVapidSubject } from "./deep-link.js";
 import { DEFAULT_NOTIFICATION_ICON_URL } from "./defaults.js";
+import { generateVapidKeyPair, sendWebPushNotification } from "./web-push.js";
 
 export { DEFAULT_NOTIFICATION_ICON_URL } from "./defaults.js";
 
@@ -14,9 +17,13 @@ export { DEFAULT_NOTIFICATION_ICON_URL } from "./defaults.js";
 const MAX_INLINE_IMAGE_BYTES = 2 * 1024 * 1024;
 /** Telegram sendPhoto caption 最大字符长度 */
 const TELEGRAM_MAX_CAPTION_LEN = 1024;
+/** Web Push 载荷正文最大字符数（保证整体远低于 4KB 协议上限） */
+const WEB_PUSH_MAX_BODY_CHARS = 300;
 
 export interface NotificationAdapterOptions {
   fetchImpl?: typeof fetch;
+  webPushRepo?: WebPushRepository;
+  getPublicBaseUrl?: () => string | undefined;
 }
 
 interface ResolvedImageAttachment {
@@ -32,6 +39,12 @@ function asString(value: unknown, fieldName: string): string {
     throw new Error(`Notification channel is missing required string field: ${fieldName}`);
   }
   return value.trim();
+}
+
+function appendActionLinkIfMissing(body: string, fullUrl?: string): string {
+  if (!fullUrl) return body;
+  if (body.includes(fullUrl)) return body;
+  return `${body}\n${fullUrl}`;
 }
 
 function resolveFirstImageAttachment(
@@ -119,9 +132,11 @@ async function postJson(
 export class BarkNotificationAdapter implements NotificationChannelAdapter {
   readonly type = "bark" as const;
   private readonly fetchImpl: typeof fetch;
+  private readonly getPublicBaseUrl?: () => string | undefined;
 
   constructor(options: NotificationAdapterOptions = {}) {
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    this.getPublicBaseUrl = options.getPublicBaseUrl;
   }
 
   async send(channel: NotificationChannelConfig, event: NotificationEvent): Promise<void> {
@@ -175,6 +190,10 @@ export class BarkNotificationAdapter implements NotificationChannelAdapter {
     if (icon) {
       body.icon = icon;
     }
+    const { fullUrl } = resolveNotificationActionUrl(event, this.getPublicBaseUrl?.());
+    if (fullUrl) {
+      body.url = fullUrl;
+    }
     const image = resolveFirstImageAttachment(event.attachments);
     if (image?.url) {
       body.image = image.url;
@@ -187,10 +206,12 @@ export class BarkNotificationAdapter implements NotificationChannelAdapter {
 export class FeishuNotificationAdapter implements NotificationChannelAdapter {
   readonly type = "feishu" as const;
   private readonly fetchImpl: typeof fetch;
+  private readonly getPublicBaseUrl?: () => string | undefined;
   private readonly tokenCache = new Map<string, { token: string; expiresAt: number }>();
 
   constructor(options: NotificationAdapterOptions = {}) {
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    this.getPublicBaseUrl = options.getPublicBaseUrl;
   }
 
   private async getTenantAccessToken(
@@ -290,6 +311,8 @@ export class FeishuNotificationAdapter implements NotificationChannelAdapter {
         ? channel.config.openApiBase.trim().replace(/\/+$/, "")
         : "https://open.feishu.cn";
 
+    const { fullUrl } = resolveNotificationActionUrl(event, this.getPublicBaseUrl?.());
+    const bodyText = appendActionLinkIfMissing(event.body, fullUrl);
     const image = resolveFirstImageAttachment(event.attachments);
     if (image?.bytes && appId && appSecret) {
       try {
@@ -301,10 +324,7 @@ export class FeishuNotificationAdapter implements NotificationChannelAdapter {
             post: {
               zh_cn: {
                 title: `[${event.severity.toUpperCase()}] ${event.title}`,
-                content: [
-                  [{ tag: "text", text: event.body }],
-                  [{ tag: "img", image_key: imageKey }],
-                ],
+                content: [[{ tag: "text", text: bodyText }], [{ tag: "img", image_key: imageKey }]],
               },
             },
           },
@@ -317,7 +337,7 @@ export class FeishuNotificationAdapter implements NotificationChannelAdapter {
       }
     }
 
-    const textLines = [`[${event.severity.toUpperCase()}] ${event.title}`, event.body];
+    const textLines = [`[${event.severity.toUpperCase()}] ${event.title}`, bodyText];
     if (image?.url) {
       textLines.push(`截图: ${image.url}`);
     }
@@ -336,9 +356,11 @@ export class FeishuNotificationAdapter implements NotificationChannelAdapter {
 export class DingTalkNotificationAdapter implements NotificationChannelAdapter {
   readonly type = "dingtalk" as const;
   private readonly fetchImpl: typeof fetch;
+  private readonly getPublicBaseUrl?: () => string | undefined;
 
   constructor(options: NotificationAdapterOptions = {}) {
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    this.getPublicBaseUrl = options.getPublicBaseUrl;
   }
 
   async send(channel: NotificationChannelConfig, event: NotificationEvent): Promise<void> {
@@ -356,10 +378,12 @@ export class DingTalkNotificationAdapter implements NotificationChannelAdapter {
       webhookUrl = `${webhookUrl}${sep}timestamp=${timestamp}&sign=${sign}`;
     }
 
+    const { fullUrl } = resolveNotificationActionUrl(event, this.getPublicBaseUrl?.());
+    const bodyText = appendActionLinkIfMissing(event.body, fullUrl);
     const image = resolveFirstImageAttachment(event.attachments);
     const mdText = image?.url
-      ? `### [${event.severity.toUpperCase()}] ${event.title}\n\n${event.body}\n\n![${image.name}](${image.url})`
-      : `### [${event.severity.toUpperCase()}] ${event.title}\n\n${event.body}`;
+      ? `### [${event.severity.toUpperCase()}] ${event.title}\n\n${bodyText}\n\n![${image.name}](${image.url})`
+      : `### [${event.severity.toUpperCase()}] ${event.title}\n\n${bodyText}`;
 
     await postJson(this.fetchImpl, webhookUrl, {
       msgtype: "markdown",
@@ -374,17 +398,21 @@ export class DingTalkNotificationAdapter implements NotificationChannelAdapter {
 export class WeComNotificationAdapter implements NotificationChannelAdapter {
   readonly type = "wecom" as const;
   private readonly fetchImpl: typeof fetch;
+  private readonly getPublicBaseUrl?: () => string | undefined;
 
   constructor(options: NotificationAdapterOptions = {}) {
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    this.getPublicBaseUrl = options.getPublicBaseUrl;
   }
 
   async send(channel: NotificationChannelConfig, event: NotificationEvent): Promise<void> {
     const webhookUrl = asString(channel.config.webhookUrl, "webhookUrl");
+    const { fullUrl } = resolveNotificationActionUrl(event, this.getPublicBaseUrl?.());
+    const bodyText = appendActionLinkIfMissing(event.body, fullUrl);
     await postJson(this.fetchImpl, webhookUrl, {
       msgtype: "markdown",
       markdown: {
-        content: `**${event.title}** (${event.severity})\n> ${event.body}`,
+        content: `**${event.title}** (${event.severity})\n> ${bodyText}`,
       },
     });
 
@@ -407,9 +435,11 @@ export class WeComNotificationAdapter implements NotificationChannelAdapter {
 export class TelegramNotificationAdapter implements NotificationChannelAdapter {
   readonly type = "telegram" as const;
   private readonly fetchImpl: typeof fetch;
+  private readonly getPublicBaseUrl?: () => string | undefined;
 
   constructor(options: NotificationAdapterOptions = {}) {
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    this.getPublicBaseUrl = options.getPublicBaseUrl;
   }
 
   async send(channel: NotificationChannelConfig, event: NotificationEvent): Promise<void> {
@@ -420,7 +450,9 @@ export class TelegramNotificationAdapter implements NotificationChannelAdapter {
         ? channel.config.apiBase.trim().replace(/\/+$/, "")
         : "https://api.telegram.org";
 
-    const fullText = `[${event.severity.toUpperCase()}] ${event.title}\n\n${event.body}`;
+    const { fullUrl } = resolveNotificationActionUrl(event, this.getPublicBaseUrl?.());
+    const bodyText = appendActionLinkIfMissing(event.body, fullUrl);
+    const fullText = `[${event.severity.toUpperCase()}] ${event.title}\n\n${bodyText}`;
     const image = resolveFirstImageAttachment(event.attachments);
 
     if (image?.bytes) {
@@ -492,9 +524,11 @@ export class TelegramNotificationAdapter implements NotificationChannelAdapter {
 export class WebhookNotificationAdapter implements NotificationChannelAdapter {
   readonly type = "webhook" as const;
   private readonly fetchImpl: typeof fetch;
+  private readonly getPublicBaseUrl?: () => string | undefined;
 
   constructor(options: NotificationAdapterOptions = {}) {
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    this.getPublicBaseUrl = options.getPublicBaseUrl;
   }
 
   async send(channel: NotificationChannelConfig, event: NotificationEvent): Promise<void> {
@@ -503,9 +537,17 @@ export class WebhookNotificationAdapter implements NotificationChannelAdapter {
       channel.config.headers && typeof channel.config.headers === "object"
         ? (channel.config.headers as Record<string, string>)
         : {};
+    const { hashPath, fullUrl } = resolveNotificationActionUrl(event, this.getPublicBaseUrl?.());
+    // Strip Web Push private payload (e.g. one-time approval tokens) and internal routing flags
+    // so secrets are never leaked to external Webhook endpoints.
+    const { pushData: _pushData, bypassRules: _bypassRules, ...publicEvent } = event;
+    const enrichedEvent = {
+      ...publicEvent,
+      ...(fullUrl ? { actionUrl: fullUrl } : hashPath ? { actionUrl: hashPath } : {}),
+    };
     const serializedEvent = event.attachments?.length
       ? {
-          ...event,
+          ...enrichedEvent,
           attachments: event.attachments.map((att) => {
             const sizeBytes = att.sizeBytes ?? att.bytes?.byteLength;
             const base64 =
@@ -522,8 +564,108 @@ export class WebhookNotificationAdapter implements NotificationChannelAdapter {
             };
           }),
         }
-      : event;
+      : enrichedEvent;
     await postJson(this.fetchImpl, url, serializedEvent, customHeaders);
+  }
+}
+
+function truncateWebPushText(text: string, maxChars: number): string {
+  const clean = text.trim();
+  if (clean.length <= maxChars) return clean;
+  return `${clean.slice(0, maxChars)}…`;
+}
+
+export class WebPushNotificationAdapter implements NotificationChannelAdapter {
+  readonly type = "web_push" as const;
+  private readonly fetchImpl: typeof fetch;
+  private readonly webPushRepo?: WebPushRepository;
+  private readonly getPublicBaseUrl?: () => string | undefined;
+
+  constructor(options: NotificationAdapterOptions = {}) {
+    this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    this.webPushRepo = options.webPushRepo;
+    this.getPublicBaseUrl = options.getPublicBaseUrl;
+  }
+
+  async send(channel: NotificationChannelConfig, event: NotificationEvent): Promise<void> {
+    if (!this.webPushRepo) {
+      throw new Error("Web Push repository is not configured");
+    }
+    const allSubs = this.webPushRepo.listSubscriptions();
+    const filterIds = Array.isArray(channel.config.subscriptionIds)
+      ? new Set(
+          channel.config.subscriptionIds.filter((x): x is string => typeof x === "string" && !!x),
+        )
+      : undefined;
+    const targets =
+      filterIds && filterIds.size > 0
+        ? allSubs.filter((s) => filterIds.has(s.subscriptionId))
+        : allSubs;
+    if (targets.length === 0) {
+      throw new Error("No subscribed browser/PWA devices for Web Push");
+    }
+
+    const subject = resolveVapidSubject(this.getPublicBaseUrl?.());
+    const vapid = this.webPushRepo.getOrCreateVapidKeys(generateVapidKeyPair, subject);
+    const { hashPath } = resolveNotificationActionUrl(event, this.getPublicBaseUrl?.());
+
+    const payload = JSON.stringify({
+      title: truncateWebPushText(event.title, 120),
+      body: truncateWebPushText(event.body, WEB_PUSH_MAX_BODY_CHARS),
+      severity: event.severity,
+      url: hashPath ?? "/#/dashboard",
+      tag: event.dedupKey || event.runId || `pilot-${event.ts}`,
+      ...(event.runId ? { runId: event.runId } : {}),
+      ...(event.actions && event.actions.length > 0
+        ? {
+            actions: event.actions.slice(0, 3).map((a) => ({
+              action: a.action,
+              title: truncateWebPushText(a.title, 32),
+            })),
+            requireInteraction: true,
+          }
+        : {}),
+      ...(event.pushData ? { data: event.pushData } : {}),
+      ts: event.ts,
+    });
+
+    const urgency =
+      event.severity === "critical" || event.severity === "error"
+        ? "high"
+        : event.severity === "warn"
+          ? "normal"
+          : "low";
+
+    let delivered = 0;
+    const errors: string[] = [];
+    await Promise.all(
+      targets.map(async (sub) => {
+        const res = await sendWebPushNotification({
+          endpoint: sub.endpoint,
+          p256dh: sub.p256dh,
+          auth: sub.auth,
+          payload,
+          vapidPublicKey: vapid.publicKey,
+          vapidPrivateKey: vapid.privateKey,
+          vapidSubject: subject,
+          urgency,
+          fetchImpl: this.fetchImpl,
+        });
+        if (res.ok) {
+          delivered += 1;
+          this.webPushRepo?.touchLastUsed(sub.subscriptionId);
+        } else {
+          if (res.gone) {
+            this.webPushRepo?.deleteSubscription(sub.subscriptionId);
+          }
+          errors.push(`${sub.label || sub.subscriptionId}: ${res.error ?? "failed"}`);
+        }
+      }),
+    );
+
+    if (delivered === 0) {
+      throw new Error(`Web Push delivery failed: ${errors.join("; ").slice(0, 300)}`);
+    }
   }
 }
 
@@ -537,6 +679,7 @@ export function createDefaultNotificationAdapters(
     new WeComNotificationAdapter(options),
     new TelegramNotificationAdapter(options),
     new WebhookNotificationAdapter(options),
+    new WebPushNotificationAdapter(options),
   ];
   return new Map(list.map((adapter) => [adapter.type, adapter]));
 }

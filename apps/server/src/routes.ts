@@ -4,6 +4,7 @@ import type { ControlPlaneContext } from "./context.js";
 import { sendJson, serveStaticSpa } from "./http-utils.js";
 import { routePublicAgentRequests } from "./routes/agent.js";
 import { routeAiRequests } from "./routes/ai.js";
+import { routeApprovalRequests, routePublicApprovalResolve } from "./routes/approvals.js";
 import { routeAuditRequests } from "./routes/audit.js";
 import {
   checkRequestAuth,
@@ -75,6 +76,11 @@ export async function routeHttpRequest(
     return;
   }
 
+  // 公开免会话审批回调入口（仅当携带 X-Approval-Token 头时拦截，供 SW 通知栏按钮使用）
+  if (await routePublicApprovalResolve(req, res, ctx, method, url)) {
+    return;
+  }
+
   // 统一鉴权拦截（支持 HttpOnly Session Cookie 与 API Bearer Token 双轨）
   if (pathname.startsWith("/api/")) {
     const auth = checkRequestAuth(req, url, ctx);
@@ -139,6 +145,7 @@ export async function routeHttpRequest(
     routeScheduleRequests,
     routeRunRequests,
     routeNotificationRequests,
+    routeApprovalRequests,
   ];
   for (const handle of handlers) {
     if (await handle(req, res, ctx, method, url)) {

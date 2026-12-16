@@ -94,7 +94,7 @@ Status semantics:
 - **Cancellable sleep & abort signal**: Use `await ctx.sleep(ms)` or `await ctx.sleepRandom(minMs, maxMs)`, and check `if (ctx.signal.aborted) return { status: "skipped", reason: "Cancelled" };` in long loops.
 - **Run metadata, structured output & artifacts**: `ctx.run` exposes `{ runId, entryId?, dryRun, targetKind, targetId, startedAt, pilotVersion, account? }`, plus `ctx.run.setOutput(data)` (64 KB max, auto-redacted; displayed in History cards, multi-account batch tables, and `{{output.xxx}}` notification templates) and `await ctx.run.saveArtifact(name, bytesOrText, mimeType?)` (5 MB/file, 10 files/run, auto-pruned with history retention). Check `ctx.run.targetKind === "headless"` to distinguish no-device runs from device runs, and inspect `ctx.run.pilotVersion` (or feature-detect optional methods) when supporting multiple host versions alongside `manifest.minPilotVersion`.
 - **Isolated KV store (with TTL & prefix listing)**: `await ctx.store.get(k)` / `set(k, v, { ttlSec? })` / `delete(k)` / `list(prefix?)`, scoped per `scriptId`.
-- **Notifications**: `await ctx.notify.send({ title, body, level: "warn" })`, routed through configured channels and quiet-hour rules.
+- **Notifications & interactive approvals**: `await ctx.notify.send({ title, body, level: "warn" })` routes through configured channels and quiet-hour rules. For human-in-the-loop decisions (available in both device and headless runs, requires `"notify.send"`), use `await ctx.notify.waitForApproval({ title, body, actions, timeoutMs? })` (blocking wait) or `await ctx.notify.requestApproval({ title, body, actions, ttlMs? })` (fire-and-forget; actions may attach `runScript` to trigger another enabled script when chosen). Approval notifications bypass quiet hours and rule filters.
 
 ### Dry-Run Side-Effect Contract
 
@@ -105,6 +105,7 @@ Status semantics:
 | `ctx.store.set` / `delete` | Writes to an in-memory overlay discarded after the run (**not persisted**); subsequent reads in the same run see written values (including TTL) |
 | `ctx.env.set` / `setCurrent` | Writes to an in-memory overlay discarded after the run (**not persisted**); subsequent `ctx.env.get` / `list` in the same run see the overlaid value |
 | `ctx.notify.send` | Suppressed and logged as a dry-run notice |
+| `ctx.notify.waitForApproval` / `requestApproval` | Suppressed and logged; `waitForApproval` resolves immediately with the first action (`resolvedBy: "dry-run"`), `requestApproval` returns a mock receipt without persisting |
 | `ctx.http.fetch` / `getJson` / `postJson` | Executed live; keep dry-run requests read-only |
 
 If `manifest.json` defines a boolean `params.dryRun` field and the caller did not pass an explicit value, platform dry-runs automatically default it to `true`.

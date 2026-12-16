@@ -1302,8 +1302,10 @@ button {
 
 /* ---------- Tabs & Segmented Controls ---------- */
 .pl-tabs {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
+  width: fit-content;
+  max-width: 100%;
   gap: 4px;
   padding: 4px;
   border-radius: var(--radius-sm);
@@ -5714,6 +5716,7 @@ button {
   gap: 2px;
   padding: 3px;
   flex-shrink: 0;
+  width: fit-content;
   max-width: 100%;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
@@ -12629,6 +12632,8 @@ button {
   }
 
   .pl-tabs {
+    display: flex;
+    width: 100%;
     flex-wrap: nowrap;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;

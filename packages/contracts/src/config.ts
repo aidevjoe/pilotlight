@@ -88,6 +88,8 @@ export interface ConsoleConfig {
   ignoredUpdateVersion: string;
   /** 管理后台与系统通知语言（由后台设置同步，默认 zh-CN）。 */
   locale: AppLocale;
+  /** 对外访问根地址（如 https://pilot.example.com），用于通知外链跳转；留空时仅 PWA 使用相对路径。 */
+  publicBaseUrl: string;
 }
 
 /** 脚本能力网关的调用限流、请求超时与日志保护参数。 */
@@ -207,6 +209,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     autoCheckUpdates: true,
     ignoredUpdateVersion: "",
     locale: "zh-CN",
+    publicBaseUrl: "",
   },
   scriptGateway: {
     maxCallsPerSecond: 120,

@@ -82,6 +82,11 @@ export const settingsZhCN = {
   "settings.general.scriptOverlayTitle": "脚本手势轨迹",
   "settings.general.scriptOverlayDesc":
     "脚本运行期间在投屏画面上实时叠加点击波纹、滑动轨迹与按键提示，与人工操作视觉区分",
+  "settings.general.accessCardTitle": "外部访问与通知链接",
+  "settings.general.publicBaseUrlTitle": "外部访问地址 (Public URL)",
+  "settings.general.publicBaseUrlDesc":
+    "可选，如 https://pilot.example.com。用于 Bark、飞书、Telegram 等外部通知及人工介入链接的深链跳转（PWA 推送会自动使用当前源，无需依赖此项）",
+  "settings.general.publicBaseUrlPlaceholder": "https://pilot.example.com",
   "settings.general.patrolCardTitle": "后台调度",
   "settings.general.patrolTitle": "冷却自动巡检",
   "settings.general.patrolDesc":
@@ -766,6 +771,10 @@ export const settingsZhCN = {
   "settings.audit.act.notification.channel_delete": "删除通知渠道",
   "settings.audit.act.notification.rule_save": "保存通知规则",
   "settings.audit.act.notification.rule_delete": "删除通知规则",
+  "settings.audit.act.notification.web_push_subscribe": "订阅 PWA 浏览器推送",
+  "settings.audit.act.notification.web_push_rename": "重命名 PWA 推送设备",
+  "settings.audit.act.notification.web_push_delete": "移除 PWA 推送订阅",
+  "settings.audit.act.notification.web_push_unsubscribe": "取消本机 PWA 推送订阅",
   "settings.audit.act.ai.provider_save": "保存 AI Provider 配置",
   "settings.audit.act.ai.provider_reveal": "查看 AI Provider API Key 明文",
   "settings.audit.act.ai.provider_delete": "删除 AI Provider",

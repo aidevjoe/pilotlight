@@ -55,6 +55,9 @@ export class SseEventHub {
       eventBus.on("human:intervention", (payload) => {
         this.broadcast("human:intervention", payload, "device", payload.deviceId, payload.runId);
       }),
+      eventBus.on("approval:updated", (payload) => {
+        this.broadcast("approval:updated", payload);
+      }),
     );
 
     this.heartbeatTimer = setInterval(() => {

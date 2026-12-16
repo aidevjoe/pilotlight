@@ -9,6 +9,10 @@ import {
   meetsLogLevel,
 } from "@pilot/contracts";
 import type {
+  ApprovalAsyncReceipt,
+  ApprovalAsyncRequest,
+  ApprovalWaitRequest,
+  ApprovalWaitResult,
   DeviceInfo,
   DeviceKey,
   HttpRequestOptions,
@@ -603,6 +607,8 @@ export class InMemoryEnvHandle implements EnvHandle {
 
 export interface NotifyHandle {
   send(message: NotifyMessage): Promise<void>;
+  waitForApproval?(request: ApprovalWaitRequest): Promise<ApprovalWaitResult>;
+  requestApproval?(request: ApprovalAsyncRequest): Promise<ApprovalAsyncReceipt>;
 }
 
 export interface ScriptLogEntry {
@@ -819,9 +825,30 @@ export class InMemoryStoreHandle implements StoreHandle {
 
 export class InMemoryNotifyHandle implements NotifyHandle {
   readonly messages: NotifyMessage[] = [];
+  readonly approvalWaits: ApprovalWaitRequest[] = [];
+  readonly approvalAsyncs: ApprovalAsyncRequest[] = [];
 
   async send(message: NotifyMessage): Promise<void> {
     this.messages.push(message);
+  }
+
+  async waitForApproval(request: ApprovalWaitRequest): Promise<ApprovalWaitResult> {
+    this.approvalWaits.push(request);
+    return {
+      approvalId: randomUUID(),
+      status: "resolved",
+      action: request.actions[0]?.id,
+      resolvedBy: "in-memory",
+      waitedMs: 0,
+    };
+  }
+
+  async requestApproval(request: ApprovalAsyncRequest): Promise<ApprovalAsyncReceipt> {
+    this.approvalAsyncs.push(request);
+    return {
+      approvalId: randomUUID(),
+      expiresAt: Date.now() + (request.ttlMs ?? 86_400_000),
+    };
   }
 }
 
@@ -1724,6 +1751,53 @@ export class CapabilityGateway {
         };
         await this.notify.send(safeMsg);
         return null;
+      }
+      case "notify.waitForApproval": {
+        this.requirePermission("notify.send", method);
+        if (!this.notify.waitForApproval) {
+          throw new Error("Current runtime does not support ctx.notify.waitForApproval()");
+        }
+        const rawReq = params.request as ApprovalWaitRequest | undefined;
+        if (!rawReq || typeof rawReq !== "object") {
+          throw new Error("ctx.notify.waitForApproval() requires a request object");
+        }
+        const safeReq: ApprovalWaitRequest = {
+          ...rawReq,
+          title: this.redactText(String(rawReq.title ?? "")),
+          body: this.redactText(String(rawReq.body ?? "")),
+          actions: Array.isArray(rawReq.actions)
+            ? rawReq.actions.map((a) => ({
+                id: String(a.id ?? "").trim(),
+                label: this.redactText(String(a.label ?? "").trim()),
+                ...(a.style ? { style: a.style } : {}),
+              }))
+            : [],
+        };
+        return await this.notify.waitForApproval(safeReq);
+      }
+      case "notify.requestApproval": {
+        this.requirePermission("notify.send", method);
+        if (!this.notify.requestApproval) {
+          throw new Error("Current runtime does not support ctx.notify.requestApproval()");
+        }
+        const rawReq = params.request as ApprovalAsyncRequest | undefined;
+        if (!rawReq || typeof rawReq !== "object") {
+          throw new Error("ctx.notify.requestApproval() requires a request object");
+        }
+        const safeReq: ApprovalAsyncRequest = {
+          ...rawReq,
+          title: this.redactText(String(rawReq.title ?? "")),
+          body: this.redactText(String(rawReq.body ?? "")),
+          actions: Array.isArray(rawReq.actions)
+            ? rawReq.actions.map((a) => ({
+                id: String(a.id ?? "").trim(),
+                label: this.redactText(String(a.label ?? "").trim()),
+                ...(a.style ? { style: a.style } : {}),
+                ...(a.runScript ? { runScript: a.runScript } : {}),
+              }))
+            : [],
+        };
+        return await this.notify.requestApproval(safeReq);
       }
       case "http.fetch": {
         this.requirePermission("http.outbound", method);

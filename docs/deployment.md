@@ -57,7 +57,6 @@ All runtime settings can be injected via environment variables (see `docker-comp
 | `PILOT_ADMIN_PASSWORD` | Empty | Password for non-interactive first-boot admin initialization (at least 8 characters); ignored if an admin already exists |
 | `PILOT_AUTH_DISABLED` | `false` | Set to `true` to completely disable authentication (**never enable on public or untrusted networks**) |
 | `PILOT_TRUST_PROXY` | `false` | Set to `true` only when running behind a reverse proxy so login rate limiting reads forwarded client IPs |
-| `PILOT_PUBLIC_URL` | Empty | External base URL (e.g., `https://pilot.example.com`) used when building notification or webhook links |
 | `PILOT_ASSETS_DIR` | `./assets` | Directory containing runtime binary assets |
 | `PILOT_ASSETS_BASE_URL` | GitHub Release default | Custom mirror prefix for `npm run assets:fetch` |
 | `PILOT_ASSETS_REPO` | `aidevjoe/pilotlight` | GitHub `owner/repo` used by `npm run assets:fetch` when `PILOT_ASSETS_BASE_URL` is unset |
@@ -86,6 +85,17 @@ When terminating HTTPS with Nginx or Caddy, make sure to:
 1. **Enable WebSocket upgrades**: `/ws/` carries live screen and control streams; forward `Upgrade`/`Connection` headers and raise read timeouts (e.g., `3600s`).
 2. **Disable SSE buffering**: `/api/` streams live logs and decision events; disable response buffering in Nginx or enable flush streaming in Caddy.
 3. **Trust proxy headers**: Set `PILOT_TRUST_PROXY=true`.
+
+### PWA Web Push & Deep Links
+
+Pilotlight supports zero-dependency **Web Push (VAPID + `aes128gcm`)** under **Settings → Notifications → PWA Browser Push Devices**, and attaches clickable hash deep links (e.g. `/#/history/<runId>`, `/#/devices/<deviceId>`) to notifications.
+
+- **LAN-only HTTPS works**: Web Push is delivered outbound from the Pilotlight server to the browser vendor's push gateway (Apple/Google/Mozilla), so your Pilotlight domain does **not** need to be exposed to the public internet—only the browser needs a trusted HTTPS certificate (e.g., DNS-01 Let's Encrypt or Tailscale Serve) and the server needs outbound HTTPS access.
+- **External base URL (`publicBaseUrl`)**: Configure **Settings → Preferences → Public Base URL** (e.g. `https://pilot.example.com`) so external channels (Bark, Feishu, DingTalk, WeCom, Telegram, Webhook) and human-intervention alerts generate clickable links. PWA Web Push resolves deep links relative to its own origin automatically.
+- **Platform matrix**:
+  - **Desktop Chrome / Edge / Firefox / Safari**: Works directly in a normal browser tab or installed desktop PWA.
+  - **Android Chrome / Edge**: Works in browser or installed PWA.
+  - **iOS / iPadOS (16.4+)**: Must tap **Share → Add to Home Screen** in Safari first and enable push from the Home Screen PWA.
 
 ## 4. Authentication & Security Model
 

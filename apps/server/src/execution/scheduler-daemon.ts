@@ -7,6 +7,7 @@ import type {
   RunRepository,
   ScheduleRepository,
 } from "@pilot/storage";
+import type { ApprovalManager } from "./approval-manager.js";
 import type { RunArtifactStore } from "./artifact-store.js";
 import type { RunManager } from "./run-manager.js";
 import type { TargetRuntimeRegistry } from "./runtime/registry.js";
@@ -28,6 +29,7 @@ export interface SchedulerDaemonOptions {
   adminAuthRepo?: AdminAuthRepository;
   auditRepo?: AuditRepository;
   notificationService?: NotificationService;
+  approvalManager?: ApprovalManager;
   runManager: RunManager;
   runtimeRegistry?: TargetRuntimeRegistry;
   /** 保留的 run 条数上限（含 run_events 级联删除），默认 300。 */
@@ -127,6 +129,7 @@ export class SchedulerDaemon {
     }
     this.tickingDigest = true;
     try {
+      this.opts.approvalManager?.tick(nowMs);
       return await this.opts.notificationService.tickDigest(nowMs);
     } finally {
       this.tickingDigest = false;

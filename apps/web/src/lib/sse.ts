@@ -1,4 +1,5 @@
 import type {
+  ApprovalPublicView,
   DeviceActionEvent,
   HumanInterventionEvent,
   LogEvent,
@@ -17,6 +18,7 @@ export function useSseLogStream(options: {
   onRunUpdated?: () => void;
   onDeviceAction?: (evt: DeviceActionEvent) => void;
   onHumanIntervention?: (evt: HumanInterventionEvent) => void;
+  onApprovalUpdated?: (evt: ApprovalPublicView) => void;
 }): boolean {
   const [connected, setConnected] = useState(false);
   const getLastSeqRef = useRef(options.getLastSeq);
@@ -65,6 +67,15 @@ export function useSseLogStream(options: {
         // Ignore parse error
       }
     });
+    source.addEventListener("approval:updated", (ev) => {
+      if (!options.onApprovalUpdated) return;
+      try {
+        const parsed = JSON.parse((ev as MessageEvent).data) as ApprovalPublicView;
+        options.onApprovalUpdated(parsed);
+      } catch {
+        // Ignore parse error
+      }
+    });
     const handleStateEvent = () => {
       options.onRunUpdated?.();
     };
@@ -85,6 +96,7 @@ export function useSseLogStream(options: {
     options.onRunUpdated,
     options.onDeviceAction,
     options.onHumanIntervention,
+    options.onApprovalUpdated,
   ]);
 
   return connected;

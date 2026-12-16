@@ -866,12 +866,13 @@ return { status: "done", summary: \`账号 \${ctx.run.account?.remark ?? "默认
   {
     id: "runtime.logNotify",
     category: "runtime",
-    title: "ctx.log.* 与 ctx.notify.send — 结构化决策日志、步骤追踪、脱敏与多渠道推送",
+    title:
+      "ctx.log.* 与 ctx.notify.{send, waitForApproval, requestApproval} — 结构化日志、多渠道推送与可交互审批",
     signature:
-      "ctx.log.{debug,info,warn,error}(message, meta?)\nctx.log.act(action, reason?, meta?)\nctx.log.decide(decision, reason?, meta?)\nctx.log.step<T>(title, fn, meta?) => Promise<T>\nctx.log.child(bindings) => ScriptLogApi\nctx.log.redact(secret: string) => void\nctx.notify.send(message: string | NotifyMessage) => Promise<void>",
-    permission: "notify.send（仅 notify.send 需要；ctx.log 免权限且不占 RPC 限流配额）",
+      "ctx.log.{debug,info,warn,error}(message, meta?)\nctx.log.act(action, reason?, meta?)\nctx.log.decide(decision, reason?, meta?)\nctx.log.step<T>(title, fn, meta?) => Promise<T>\nctx.log.child(bindings) => ScriptLogApi\nctx.log.redact(secret: string) => void\nctx.notify.send(message: string | NotifyMessage) => Promise<void>\nctx.notify.waitForApproval(req: WaitForApprovalRequest) => Promise<ApprovalWaitResult>\nctx.notify.requestApproval(req: RequestApprovalRequest) => Promise<ApprovalRequestHandle>",
+    permission: "notify.send（仅 notify.* 需要；ctx.log 免权限且不占 RPC 限流配额）",
     summary:
-      "ctx.log 采用正交的 level（debug/info/warn/error）与 kind（log/action/decision/step/console/lifecycle）模型，并自动桥接 console.{debug,log,info,warn,error}。使用 ctx.log.step() 可嵌套包裹业务阶段并自动记录耗时与错误；ctx.log.child() 可创建携带公共上下文的子日志器；ctx.log.redact() 可在运行期动态注册敏感凭据（如登录换取的 token）防止泄露。ctx.notify.send 用于多渠道告警推送（试运行期间仅记录日志不真实下发）。",
+      "ctx.log 采用正交的 level（debug/info/warn/error）与 kind（log/action/decision/step/console/lifecycle）模型，并自动桥接 console.{debug,log,info,warn,error}。使用 ctx.log.step() 可嵌套包裹业务阶段并自动记录耗时与错误；ctx.log.child() 可创建携带公共上下文的子日志器；ctx.log.redact() 可在运行期动态注册敏感凭据（如登录换取的 token）防止泄露。ctx.notify.send 用于多渠道告警推送；ctx.notify.waitForApproval()（模式 A）发送必达审批通知并阻塞等待用户点击通知按钮或审批中心决策；ctx.notify.requestApproval()（模式 B）发送审批后立即返回 approvalId，用户批准后可自动触发关联脚本（dry-run 期间均不真实推送/触发）。",
     params: [
       {
         name: "message / action / decision",
@@ -903,6 +904,12 @@ return { status: "done", summary: \`账号 \${ctx.run.account?.remark ?? "默认
         required: "必填 (redact)",
         desc: "需要动态脱敏的敏感字符串（长度 ≥ 4），后续日志及元信息均自动替换为 ***。",
       },
+      {
+        name: "req (waitForApproval / requestApproval)",
+        type: "{ title, body?, actions, timeoutMs? / ttlMs?, level? }",
+        required: "必填 (审批)",
+        desc: "审批标题、完整正文、1~5 个按钮（{ id, label, style?, runScript? }）及超时/有效期；自动绕过规则与静默期必达。",
+      },
     ],
     returns: [
       {
@@ -920,6 +927,16 @@ return { status: "done", summary: \`账号 \${ctx.run.account?.remark ?? "默认
         type: "Promise<void>",
         desc: "通知投递请求进入消息队列后 resolve。",
       },
+      {
+        field: "notify.waitForApproval()",
+        type: "Promise<ApprovalWaitResult>",
+        desc: "返回 { approvalId, status, action?, note?, resolvedBy?, waitedMs }。",
+      },
+      {
+        field: "notify.requestApproval()",
+        type: "Promise<ApprovalRequestHandle>",
+        desc: "立即返回 { approvalId, expiresAt }，无需阻塞当前脚本。",
+      },
     ],
     example: `const log = ctx.log.child({ module: "checkin" });
 await log.step("每日签到", async () => {
@@ -932,7 +949,21 @@ await ctx.notify.send({
   title: "示例应用出现滑块验证",
   body: "请尽快打开投屏手动滑过",
   level: "warn",
-});`,
+});
+
+// 模式 A：推送带按钮的审批通知并等待反馈
+const decision = await ctx.notify.waitForApproval({
+  title: "确认执行敏感操作",
+  body: "检测到待处理的批量任务，是否继续执行？",
+  actions: [
+    { id: "approve", label: "确认执行", style: "primary" },
+    { id: "cancel", label: "取消" },
+  ],
+  timeoutMs: 10 * 60 * 1000,
+});
+if (decision.action === "approve") {
+  ctx.log.info("用户已确认继续执行");
+}`,
   },
   {
     id: "http.fetch",

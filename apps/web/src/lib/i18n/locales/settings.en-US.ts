@@ -92,6 +92,11 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.general.scriptOverlayTitle": "Script Gesture Overlay",
   "settings.general.scriptOverlayDesc":
     "Overlay tap ripples, swipe trails, and key hints on the cast screen during script runs to distinguish from manual input",
+  "settings.general.accessCardTitle": "External Access & Notification Links",
+  "settings.general.publicBaseUrlTitle": "Public Base URL",
+  "settings.general.publicBaseUrlDesc":
+    "Optional, e.g. https://pilot.example.com. Used to build clickable deep links in Bark, Feishu, Telegram, and human-intervention alerts (PWA push automatically uses its own origin)",
+  "settings.general.publicBaseUrlPlaceholder": "https://pilot.example.com",
   "settings.general.patrolCardTitle": "Background Scheduling",
   "settings.general.patrolTitle": "Cooldown Auto-Patrol",
   "settings.general.patrolDesc":
@@ -800,6 +805,10 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.audit.act.notification.channel_delete": "Deleted notification channel",
   "settings.audit.act.notification.rule_save": "Saved notification rule",
   "settings.audit.act.notification.rule_delete": "Deleted notification rule",
+  "settings.audit.act.notification.web_push_subscribe": "Subscribed PWA push device",
+  "settings.audit.act.notification.web_push_rename": "Renamed PWA push device",
+  "settings.audit.act.notification.web_push_delete": "Removed PWA push subscription",
+  "settings.audit.act.notification.web_push_unsubscribe": "Unsubscribed current PWA push device",
   "settings.audit.act.ai.provider_save": "Saved AI provider",
   "settings.audit.act.ai.provider_reveal": "Revealed AI provider API key",
   "settings.audit.act.ai.provider_delete": "Deleted AI provider",

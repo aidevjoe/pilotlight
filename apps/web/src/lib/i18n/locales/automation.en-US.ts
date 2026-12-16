@@ -358,10 +358,12 @@ export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
   "notify.channelType.wecom": "WeCom",
   "notify.channelType.telegram": "Telegram",
   "notify.channelType.webhook": "Generic Webhook",
+  "notify.channelType.webPush": "PWA Push",
   "notify.channelOption.feishu": "Feishu Bot",
   "notify.channelOption.dingtalk": "DingTalk Bot",
   "notify.channelOption.wecom": "WeCom",
   "notify.channelOption.telegram": "Telegram Bot",
+  "notify.channelOption.webPush": "PWA Browser Push (Web Push)",
   "notify.severity.info": "Info",
   "notify.severity.warn": "Warn",
   "notify.severity.error": "Error",
@@ -379,6 +381,7 @@ export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
   "notify.target.unconfiguredWebhook": "Webhook URL not configured",
   "notify.target.unconfiguredChatId": "Chat ID not configured",
   "notify.target.unconfiguredUrl": "URL not configured",
+  "notify.target.webPushChannel": "Delivers to all subscribed browsers / PWA devices",
   "notify.loadFailed": "Failed to load notification settings",
   "notify.defaultBarkName": "Bark Primary",
   "notify.errBarkUrlOrKey":
@@ -547,4 +550,38 @@ export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
   "notify.digestFlushedToast": "Flushed {entries} buffered alert(s) to {channels} channel(s)",
   "notify.digestFlushEmpty": "No buffered quiet-hours alerts to flush",
   "notify.digestFlushFailed": "Failed to flush buffered alerts",
+  "notify.defaultWebPushName": "PWA Browser Push",
+  "notify.webPushChannelModalHint":
+    "PWA Browser Push needs no API key or callback URL. Once enabled, it delivers encrypted Web Push alerts to all subscribed browsers and mobile PWAs listed below, with deep links back to the console.",
+  "notify.webPushCardTitle": "PWA Browser Push Devices ({count})",
+  "notify.webPushDesc":
+    "Deliver system notifications directly to subscribed desktop browsers and mobile PWAs via standard Web Push (VAPID + aes128gcm). Enabling on this device automatically creates a PWA Push channel if none exists.",
+  "notify.webPushEnableBtn": "Enable on This Device",
+  "notify.webPushEnablingBtn": "Enabling…",
+  "notify.webPushDisableBtn": "Disable on This Device",
+  "notify.webPushIosHint":
+    "On iOS Safari, tap Share → Add to Home Screen first, then open Pilotlight from the Home Screen icon to enable push notifications (requires iOS 16.4+).",
+  "notify.webPushHttpsRequired":
+    "Web Push requires a trusted HTTPS origin or localhost secure context.",
+  "notify.webPushUnsupported": "This browser does not support Web Push notifications.",
+  "notify.webPushPermissionDenied":
+    "Notification permission was not granted. Allow notifications in browser site settings.",
+  "notify.webPushPermissionDeniedHint":
+    "Notifications are blocked for this site. Change Notification permission to Allow in your browser site settings and reload.",
+  "notify.webPushInvalidSub": "Browser push subscription is missing encryption keys. Please retry.",
+  "notify.webPushSubscribedToast": "PWA Push enabled on this device",
+  "notify.webPushSubscribeFailed": "Failed to enable PWA Push",
+  "notify.webPushUnsubscribedToast": "PWA Push disabled on this device",
+  "notify.webPushUnsubscribeFailed": "Failed to disable PWA Push",
+  "notify.webPushRenamedToast": "Device name updated",
+  "notify.webPushRenameFailed": "Failed to rename device",
+  "notify.webPushDeletedToast": "Removed subscribed device “{name}”",
+  "notify.webPushDeleteFailed": "Failed to remove subscribed device",
+  "notify.webPushEmptyTitle": "No subscribed push devices yet",
+  "notify.webPushEmptyDetail":
+    "Click “Enable on This Device” above to start receiving system notifications. You can subscribe multiple browsers and phones.",
+  "notify.webPushLastUsed": "Last delivered {time}",
+  "notify.webPushSubscribedAt": "Subscribed {time}",
+  "notify.webPushRenameAria": "Rename device {name}",
+  "notify.webPushDeleteAria": "Remove subscribed device {name}",
 };

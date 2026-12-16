@@ -866,6 +866,32 @@ const CTX_NOTIFY_MEMBERS: readonly SdkMemberSpec[] = [
     infoEn: "Send a text or structured notification (logged only in dry-run).",
     permission: "notify.send",
   },
+  {
+    label: "waitForApproval",
+    type: "method",
+    snippet:
+      'waitForApproval({ title: "${1:确认执行操作}", body: "${2:是否继续执行当前任务？}", actions: [{ id: "approve", label: "${3:确认执行}", style: "primary" }, { id: "cancel", label: "${4:取消}" }], timeoutMs: ${5:300000} })',
+    detailZh: "notify.send · 推送可交互审批并阻塞等待决策",
+    detailEn: "notify.send · send interactive approval & wait",
+    infoZh:
+      "发送必达审批通知（绕过静默期与规则过滤），阻塞等待用户在通知栏按钮或审批中心做出选择（支持超时期限与运行中止联动）。",
+    infoEn:
+      "Send a guaranteed-delivery approval request (bypasses quiet hours & rules) and block until the user chooses an action or timeout expires.",
+    permission: "notify.send",
+  },
+  {
+    label: "requestApproval",
+    type: "method",
+    snippet:
+      'requestApproval({ title: "${1:确认执行操作}", body: "${2:是否继续执行后续脚本？}", actions: [{ id: "approve", label: "${3:确认执行}", style: "primary", runScript: { scriptId: "${4:target-script}" } }, { id: "cancel", label: "${5:取消}" }], ttlMs: ${6:86400000} })',
+    detailZh: "notify.send · 发送异步审批并在批准后触发目标脚本",
+    detailEn: "notify.send · fire-and-forget approval with script trigger",
+    infoZh:
+      "发送必达审批通知后立即返回 approvalId，脚本无需常驻等待；用户在 TTL 内点击配置了 runScript 的按钮时自动触发目标脚本。",
+    infoEn:
+      "Send a guaranteed-delivery approval request and return approvalId immediately; clicking an action with runScript triggers that script asynchronously.",
+    permission: "notify.send",
+  },
 ];
 
 const CTX_CRYPTO_MEMBERS: readonly SdkMemberSpec[] = [
@@ -1551,7 +1577,7 @@ const PERMISSION_RULES: readonly PermissionRule[] = [
     permission: "kv.rw",
   },
   {
-    pattern: /\bctx\.notify\.send\s*\(/g,
+    pattern: /\bctx\.notify\.(?:send|waitForApproval|requestApproval)\s*\(/g,
     permission: "notify.send",
   },
   {

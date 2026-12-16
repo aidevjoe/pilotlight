@@ -1,13 +1,15 @@
-// 极简 Service Worker：仅为 PWA 可安装；静态壳缓存，/api 与 /ws 永远走网络。
-const CACHE = "pilotlight-shell-v2";
+// Service Worker：PWA 可安装壳缓存 + Web Push 推送展示、通知栏快捷审批与深度链接跳转；/api 与 /ws 永远走网络。
+const CACHE = "pilotlight-shell-v4";
+
 self.addEventListener("install", (e) => {
   e.waitUntil(
     caches
       .open(CACHE)
-      .then((c) => c.addAll(["/", "/logo.svg"]))
+      .then((c) => c.addAll(["/", "/logo.svg", "/icon-192.png"]))
       .then(() => self.skipWaiting()),
   );
 });
+
 self.addEventListener("activate", (e) => {
   e.waitUntil(
     caches
@@ -16,6 +18,7 @@ self.addEventListener("activate", (e) => {
       .then(() => self.clients.claim()),
   );
 });
+
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (
@@ -34,4 +37,110 @@ self.addEventListener("fetch", (e) => {
       }),
     ),
   );
+});
+
+self.addEventListener("push", (e) => {
+  let data = {};
+  try {
+    data = e.data ? e.data.json() : {};
+  } catch {
+    data = { title: "Pilotlight", body: e.data ? e.data.text() : "" };
+  }
+  const title = typeof data.title === "string" && data.title ? data.title : "Pilotlight";
+  const body = typeof data.body === "string" ? data.body : "";
+  const url = typeof data.url === "string" && data.url ? data.url : "/#/dashboard";
+  const tag = typeof data.tag === "string" && data.tag ? data.tag : "pilotlight-notification";
+  const maxActions =
+    typeof self.Notification?.maxActions === "number" && self.Notification.maxActions > 0
+      ? Math.min(self.Notification.maxActions, 3)
+      : 2;
+  const actions = Array.isArray(data.actions)
+    ? data.actions
+        .filter((a) => a && typeof a.action === "string" && typeof a.title === "string")
+        .slice(0, maxActions)
+        .map((a) => ({ action: a.action, title: a.title }))
+    : [];
+  const extraData = data.data && typeof data.data === "object" ? data.data : {};
+
+  e.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: "/icon-192.png",
+      badge: "/icon-192.png",
+      tag,
+      renotify: true,
+      requireInteraction: Boolean(data.requireInteraction || actions.length > 0),
+      actions,
+      data: {
+        ...extraData,
+        url,
+        runId: typeof data.runId === "string" ? data.runId : undefined,
+      },
+    }),
+  );
+});
+
+async function focusOrOpenUrl(rawUrl) {
+  const targetUrl = new URL(rawUrl, self.location.origin).href;
+  const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  for (const client of clients) {
+    let sameOrigin = false;
+    try {
+      sameOrigin = new URL(client.url).origin === self.location.origin;
+    } catch {
+      sameOrigin = false;
+    }
+    if (sameOrigin) {
+      try {
+        client.postMessage({ type: "pilotlight:navigate", url: rawUrl });
+      } catch {
+        // ignore postMessage errors
+      }
+      if ("focus" in client) {
+        await client.focus();
+        return;
+      }
+    }
+  }
+  if (self.clients.openWindow) {
+    await self.clients.openWindow(targetUrl);
+  }
+}
+
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const notifData =
+    e.notification.data && typeof e.notification.data === "object" ? e.notification.data : {};
+  const rawUrl =
+    typeof notifData.url === "string" && notifData.url ? notifData.url : "/#/dashboard";
+
+  // 通知栏快捷动作按钮：带一次性 X-Approval-Token 静默回调后端，失败或无 token 时降级打开审批页
+  if (e.action && typeof notifData.approvalId === "string" && typeof notifData.token === "string") {
+    const approvalId = notifData.approvalId;
+    const token = notifData.token;
+    const action = e.action;
+    e.waitUntil(
+      (async () => {
+        try {
+          const res = await fetch(`/api/approvals/${encodeURIComponent(approvalId)}/resolve`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Approval-Token": token,
+            },
+            body: JSON.stringify({ action }),
+          });
+          if (res.ok) {
+            return;
+          }
+        } catch {
+          // 网络异常时降级打开审批页
+        }
+        await focusOrOpenUrl(rawUrl);
+      })(),
+    );
+    return;
+  }
+
+  e.waitUntil(focusOrOpenUrl(rawUrl));
 });

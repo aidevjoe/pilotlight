@@ -317,8 +317,60 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
     level?: "info" | "warn" | "error";
   }
 
+  export type ApprovalActionStyle = "primary" | "danger" | "default";
+
+  export interface ApprovalActionOption {
+    id: string;
+    label: string;
+    style?: ApprovalActionStyle;
+  }
+
+  export interface ApprovalWaitRequest {
+    title: string;
+    body: string;
+    level?: "info" | "warn" | "error";
+    actions: readonly ApprovalActionOption[];
+    timeoutMs?: number;
+  }
+
+  export interface ApprovalWaitResult {
+    approvalId: string;
+    status: "resolved" | "timeout" | "cancelled";
+    action?: string;
+    note?: string;
+    resolvedBy?: string;
+    waitedMs: number;
+  }
+
+  export interface ApprovalRunScriptSpec {
+    scriptId: string;
+    entryId?: string;
+    targetKind?: ScriptTargetKind;
+    targetId?: string;
+    params?: Record<string, unknown>;
+  }
+
+  export interface ApprovalAsyncActionOption extends ApprovalActionOption {
+    runScript?: ApprovalRunScriptSpec;
+  }
+
+  export interface ApprovalAsyncRequest {
+    title: string;
+    body: string;
+    level?: "info" | "warn" | "error";
+    actions: readonly ApprovalAsyncActionOption[];
+    ttlMs?: number;
+  }
+
+  export interface ApprovalAsyncReceipt {
+    approvalId: string;
+    expiresAt: number;
+  }
+
   export interface NotifyApi {
     send(message: string | NotifyMessage): Promise<void>;
+    waitForApproval(request: ApprovalWaitRequest): Promise<ApprovalWaitResult>;
+    requestApproval(request: ApprovalAsyncRequest): Promise<ApprovalAsyncReceipt>;
   }
 
   export type HttpImpersonateProfile = "chrome" | "firefox" | "okhttp" | "ios18";

@@ -21,6 +21,7 @@ import type {
   NotificationRuleRepository,
   NotifyRuleEventType,
   RunRecord,
+  WebPushRepository,
 } from "@pilot/storage";
 import type { TypedEventBus } from "../event-bus.js";
 import { createMessageCatalog } from "../i18n.js";
@@ -87,6 +88,7 @@ function isWithinRuleQuiet(nowMs: number, rule: NotificationRuleRecord): boolean
 export interface NotificationServiceOptions {
   notificationRepo: NotificationRepository;
   ruleRepo?: NotificationRuleRepository;
+  webPushRepo?: WebPushRepository;
   adapters?: Map<NotificationChannelType, NotificationChannelAdapter>;
   dedupWindowMs?: number;
   quietHours?: readonly [number, number];
@@ -100,6 +102,8 @@ export interface NotificationServiceOptions {
   listRunsForDigest?: (windowStartMs: number, windowEndMs: number) => RunRecord[];
   /** 可选：读取后台语言配置（用于日报与免打扰汇总文案国际化） */
   getLocale?: () => AppLocale;
+  /** 可选：解析系统配置的外部访问根地址（用于通知外链与 VAPID subject） */
+  getPublicBaseUrl?: () => string | undefined;
   /** 可选：解析设备/目标的可读显示名称（用于日报失败摘要） */
   resolveTargetName?: (targetKind: TargetKind, targetId: string) => string | undefined;
 }
@@ -136,7 +140,12 @@ export class NotificationService implements NotificationServiceContract {
   constructor(options: NotificationServiceOptions) {
     this.repo = options.notificationRepo;
     this.ruleRepo = options.ruleRepo;
-    this.adapters = options.adapters ?? createDefaultNotificationAdapters();
+    this.adapters =
+      options.adapters ??
+      createDefaultNotificationAdapters({
+        webPushRepo: options.webPushRepo,
+        getPublicBaseUrl: options.getPublicBaseUrl,
+      });
     this.dedupWindowMs = Math.max(0, options.dedupWindowMs ?? 600_000);
     this.quietHours = options.quietHours;
     this.nowFn = options.nowFn ?? Date.now;
@@ -449,6 +458,17 @@ export class NotificationService implements NotificationServiceContract {
     }
 
     const nowMs = this.nowFn();
+
+    // 审批等强交互请求走必达直通：绕过规则匹配、免打扰、冷却与去重窗口，直投全部已启用渠道
+    if (event.bypassRules) {
+      await Promise.allSettled(
+        channels.map(async (channel) => {
+          await this.deliverToChannel(channel, event, nowMs);
+        }),
+      );
+      return;
+    }
+
     const digestCfg = this.repo.getDigestConfig();
 
     if (this.quietHours && event.severity !== "critical" && inQuietHours(nowMs, this.quietHours)) {

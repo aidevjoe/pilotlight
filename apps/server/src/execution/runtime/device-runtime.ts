@@ -17,6 +17,7 @@ import {
   SessionLogHandle,
   SessionNotifyHandle,
 } from "../../scripts/session-device-handle.js";
+import type { ApprovalManager } from "../approval-manager.js";
 import type { DeviceSessionManager } from "../device-session.js";
 import type { HumanInterventionManager } from "../intervention-manager.js";
 import { LEASE_TTL_MS } from "../types.js";
@@ -42,6 +43,7 @@ export interface DeviceTargetRuntimeOptions {
   eventBus: TypedEventBus;
   deviceSessions: DeviceSessionManager;
   interventions: HumanInterventionManager;
+  approvalManager?: ApprovalManager;
   textInput?: (deviceId: string, text: string) => Promise<void>;
   onDeviceStateChange?: (deviceId: string) => void;
   onDeviceConnectionError?: (deviceId: string, error: string) => void;
@@ -343,7 +345,13 @@ export class DeviceTargetRuntime implements TargetRuntime {
                 trace,
               }),
           },
-          notify: new SessionNotifyHandle(session, runMode),
+          notify: new SessionNotifyHandle(
+            session,
+            runMode,
+            this.opts.approvalManager
+              ? { manager: this.opts.approvalManager, scriptId, signal: control.signal }
+              : undefined,
+          ),
           logger: new SessionLogHandle(session, { scriptId, entryId }),
         };
       },
@@ -434,7 +442,13 @@ export class DeviceTargetRuntime implements TargetRuntime {
         );
         return {
           device: deviceHandle,
-          notify: new SessionNotifyHandle(session, runMode),
+          notify: new SessionNotifyHandle(
+            session,
+            runMode,
+            this.opts.approvalManager
+              ? { manager: this.opts.approvalManager, signal: control.signal }
+              : undefined,
+          ),
         };
       },
       release: () => {

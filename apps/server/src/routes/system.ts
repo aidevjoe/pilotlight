@@ -97,6 +97,7 @@ export async function routeSystemRequests(
       activeRuns,
       queuedRuns,
       activeInterventions,
+      pendingApprovalsCount: ctx.approvalManager.countPending(),
       devices: {
         enabled: Boolean(ctx.deviceModule),
         persistedCount: ctx.deviceRepo.list().length,

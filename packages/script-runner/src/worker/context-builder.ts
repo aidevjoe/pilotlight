@@ -1,5 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type {
+  ApprovalAsyncReceipt,
+  ApprovalAsyncRequest,
+  ApprovalWaitRequest,
+  ApprovalWaitResult,
   DeviceApi,
   DeviceInfo,
   DeviceKey,
@@ -572,6 +576,10 @@ export function createScriptContext(
         rpc.call<void>("notify.send", {
           message: typeof message === "string" ? { body: message } : message,
         }),
+      waitForApproval: (request: ApprovalWaitRequest) =>
+        rpc.call<ApprovalWaitResult>("notify.waitForApproval", { request }),
+      requestApproval: (request: ApprovalAsyncRequest) =>
+        rpc.call<ApprovalAsyncReceipt>("notify.requestApproval", { request }),
     },
     http: createHttpApi(rpc),
     crypto: createCryptoApi(),

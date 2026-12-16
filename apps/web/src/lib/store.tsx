@@ -1,4 +1,5 @@
 import {
+  type ApprovalPublicView,
   DEFAULT_HEADLESS_POOL_ID,
   type DeviceActionEvent,
   type HumanInterventionEvent,
@@ -141,7 +142,14 @@ export function cancelQueueButtonLabel(opts: {
 }
 
 export type NavTab =
-  "dashboard" | "devices" | "automation" | "schedules" | "env" | "history" | "settings";
+  | "dashboard"
+  | "devices"
+  | "automation"
+  | "schedules"
+  | "approvals"
+  | "env"
+  | "history"
+  | "settings";
 
 export type ThemePreference = "dark" | "light" | "system";
 
@@ -195,6 +203,8 @@ interface AppStoreValue {
   activeRuns: ActiveRunItem[];
   queuedRuns: QueuedRunItem[];
   activeInterventions: HumanInterventionEvent[];
+  pendingApprovalsCount: number;
+  approvalVersion: number;
   isRunPending: (scope: RunScope) => boolean;
   markRunsPending: (scope: RunScope) => void;
   clearRunsPending: (scope: RunScope) => void;
@@ -335,6 +345,7 @@ function normalizeTab(raw: string | undefined): NavTab {
     case "devices":
     case "automation":
     case "schedules":
+    case "approvals":
     case "env":
     case "history":
     case "settings":
@@ -344,15 +355,18 @@ function normalizeTab(raw: string | undefined): NavTab {
   }
 }
 
-function parseLocationHash(): { tab: NavTab; subTab: string | null } {
-  if (typeof window === "undefined") {
-    return { tab: "dashboard", subTab: null };
+function parseHashString(hashOrUrl: string): { tab: NavTab; subTab: string | null } {
+  let raw = hashOrUrl.trim();
+  const hashIdx = raw.indexOf("#");
+  if (hashIdx >= 0) {
+    raw = raw.slice(hashIdx + 1);
   }
-  const raw = window.location.hash.replace(/^#\/?/, "").trim();
+  raw = raw.replace(/^\/+/, "").trim();
   if (!raw) {
     return { tab: "dashboard", subTab: null };
   }
-  const parts = raw.split("/").filter(Boolean);
+  const [pathPart = "", queryPart = ""] = raw.split("?", 2);
+  const parts = pathPart.split("/").filter(Boolean);
   const tab = normalizeTab(parts[0]);
   let sub: string | null = null;
   if (parts[1]) {
@@ -361,8 +375,26 @@ function parseLocationHash(): { tab: NavTab; subTab: string | null } {
     } catch {
       sub = parts[1];
     }
+  } else if (queryPart) {
+    const params = new URLSearchParams(queryPart);
+    const fromQuery =
+      (tab === "history" ? params.get("runId") : null) ??
+      (tab === "devices" ? params.get("deviceId") : null) ??
+      (tab === "approvals" ? params.get("approvalId") : null) ??
+      params.get("id");
+    const trimmed = fromQuery?.trim();
+    if (trimmed) {
+      sub = trimmed;
+    }
   }
   return { tab, subTab: sub };
+}
+
+function parseLocationHash(): { tab: NavTab; subTab: string | null } {
+  if (typeof window === "undefined") {
+    return { tab: "dashboard", subTab: null };
+  }
+  return parseHashString(window.location.hash);
 }
 
 function buildLocationHash(tab: NavTab, subTab: string | null): string {
@@ -418,6 +450,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [syncTargetIds, setSyncTargetIdsState] = useState<string[]>([]);
   const [scheduleDraftSteps, setScheduleDraftSteps] = useState<ScheduleDraftHandoff | null>(null);
   const [activeInterventions, setActiveInterventions] = useState<HumanInterventionEvent[]>([]);
+  const [approvalVersion, setApprovalVersion] = useState(0);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [monitorOpen, setMonitorOpen] = useState(false);
   const [monitorRunId, setMonitorRunId] = useState<string | null>(null);
@@ -494,6 +527,21 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
+
+  // 接收 Service Worker 通知点击发来的深链跳转指令
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+    const onSwMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; url?: string } | null;
+      if (data?.type !== "pilotlight:navigate" || typeof data.url !== "string") {
+        return;
+      }
+      const parsed = parseHashString(data.url);
+      navigate(parsed.tab, parsed.subTab);
+    };
+    navigator.serviceWorker.addEventListener("message", onSwMessage);
+    return () => navigator.serviceWorker.removeEventListener("message", onSwMessage);
+  }, [navigate]);
 
   const setActiveDeviceId = useCallback((id: string) => {
     setActiveDeviceIdState(id);
@@ -874,6 +922,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const lastRunSignatureRef = useRef<string>("");
   const sseRefreshTimerRef = useRef<number | null>(null);
+  const sseApprovalRefreshTimerRef = useRef<number | null>(null);
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -1024,8 +1073,34 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       if (sseRefreshTimerRef.current !== null) {
         window.clearTimeout(sseRefreshTimerRef.current);
       }
+      if (sseApprovalRefreshTimerRef.current !== null) {
+        window.clearTimeout(sseApprovalRefreshTimerRef.current);
+      }
     };
   }, []);
+
+  const onSseApprovalUpdated = useCallback(
+    (evt: ApprovalPublicView) => {
+      setApprovalVersion((v) => v + 1);
+      if (sseApprovalRefreshTimerRef.current === null) {
+        sseApprovalRefreshTimerRef.current = window.setTimeout(() => {
+          sseApprovalRefreshTimerRef.current = null;
+          void refreshStatus();
+        }, 80);
+      }
+      if (evt.status === "pending") {
+        pushToast(evt.title || translate("store.newApproval"), {
+          tone: "warn",
+          detail: evt.body ? evt.body.slice(0, 120) : undefined,
+          action: {
+            label: translate("store.goHandle"),
+            onClick: () => navigate("approvals", evt.approvalId),
+          },
+        });
+      }
+    },
+    [navigate, pushToast, refreshStatus],
+  );
 
   const sseConnected = useSseLogStream({
     enabled: typeof EventSource !== "undefined" && canFetchProtected,
@@ -1034,6 +1109,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     onRunUpdated: onSseRunUpdated,
     onDeviceAction: onSseDeviceAction,
     onHumanIntervention: onSseHumanIntervention,
+    onApprovalUpdated: onSseApprovalUpdated,
   });
 
   const hasActiveRuns =
@@ -1077,6 +1153,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const activeRuns = status?.activeRuns ?? EMPTY_ACTIVE_RUNS;
   const queuedRuns = status?.queuedRuns ?? EMPTY_QUEUED_RUNS;
+  const pendingApprovalsCount = status?.pendingApprovalsCount ?? 0;
   const hasVisibleUpdate = Boolean(
     updateInfo?.hasUpdate &&
       updateInfo.latestVersion &&
@@ -1100,6 +1177,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       activeRuns,
       queuedRuns,
       activeInterventions,
+      pendingApprovalsCount,
+      approvalVersion,
       isRunPending,
       markRunsPending,
       clearRunsPending,
@@ -1160,6 +1239,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       activeRuns,
       queuedRuns,
       activeInterventions,
+      pendingApprovalsCount,
+      approvalVersion,
       isRunPending,
       markRunsPending,
       clearRunsPending,

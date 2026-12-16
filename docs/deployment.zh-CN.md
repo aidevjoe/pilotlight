@@ -57,7 +57,6 @@ docker compose up -d
 | `PILOT_ADMIN_PASSWORD` | 空 | 首次启动非交互式初始化的管理员密码（至少 8 位）；若管理员已存在则忽略 |
 | `PILOT_AUTH_DISABLED` | `false` | 设为 `true` 完全关闭鉴权（**严禁在公网或不可信网络启用**） |
 | `PILOT_TRUST_PROXY` | `false` | 仅在运行于可信反向代理之后时设为 `true`，使登录限流读取转发的客户端真实 IP |
-| `PILOT_PUBLIC_URL` | 空 | 对外访问根地址（如 `https://pilot.example.com`），用于生成通知与 Webhook 链接 |
 | `PILOT_ASSETS_DIR` | `./assets` | 运行时二进制资产所在目录 |
 | `PILOT_ASSETS_BASE_URL` | GitHub Release 默认源 | `npm run assets:fetch` 使用的自定义镜像前缀 |
 | `PILOT_ASSETS_REPO` | `aidevjoe/pilotlight` | 未设置 `PILOT_ASSETS_BASE_URL` 时，`npm run assets:fetch` 使用的 GitHub `owner/repo` |
@@ -86,6 +85,17 @@ Android Scrcpy 实时投屏依赖浏览器 **WebCodecs（`VideoDecoder`）** 做
 1. **开启 WebSocket 协议升级**：`/ws/` 承载实时画面与控机流，需转发 `Upgrade` / `Connection` 请求头并调高读超时（如 `3600s`）。
 2. **关闭 SSE 响应缓冲**：`/api/` 推送实时日志与决策事件，在 Nginx 中需关闭代理缓冲，或在 Caddy 中开启流式刷新。
 3. **信任代理转发头**：设置 `PILOT_TRUST_PROXY=true`。
+
+### PWA 浏览器推送（Web Push）与通知深链
+
+Pilotlight 内置零外部依赖的 **Web Push（VAPID + `aes128gcm`）** 推送渠道，可在 **设置 → 消息通知 → PWA 浏览器推送设备** 中一键开启，并为通知自动附带可直达页面的 Hash 深链（如 `/#/history/<runId>`、`/#/devices/<deviceId>`）。
+
+- **局域网私有 HTTPS 域名即可用**：Web Push 由 Pilotlight 服务端主动出站推送到浏览器厂商网关（Apple / Google / Mozilla），**无需将 Pilotlight 暴露到公网**——只要浏览器访问受信任的 HTTPS 域名（如 DNS-01 泛域名证书或 Tailscale Serve）且服务端具备外网出站能力即可。
+- **外部访问地址（`publicBaseUrl`）**：在 **设置 → 界面偏好 → 外部访问地址** 中填写（如 `https://pilot.example.com`）后，Bark、飞书、钉钉、企微、Telegram、Webhook 以及人工介入告警均会携带可点击跳转的完整链接；PWA 推送本身会自动基于当前站点源跳转，不强依赖此项。
+- **平台支持矩阵**：
+  - **桌面端 Chrome / Edge / Firefox / Safari**：普通网页标签页或安装后的桌面 PWA 均可直接接收系统推送。
+  - **Android Chrome / Edge**：浏览器与已安装 PWA 均支持。
+  - **iOS / iPadOS（16.4+）**：需先在 Safari 点击 **分享 → 添加到主屏幕**，再从主屏幕图标打开 PWA 开启推送。
 
 ## 4. 鉴权与安全模型
 

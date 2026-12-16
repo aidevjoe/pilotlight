@@ -7,7 +7,8 @@ import {
   type NotificationSeverity,
   ValidationError,
 } from "@pilot/contracts";
-import type { NotifyRuleEventType } from "@pilot/storage";
+import { fromBase64Url, generateVapidKeyPair, resolveVapidSubject } from "@pilot/core";
+import { type NotifyRuleEventType, toWebPushPublicView } from "@pilot/storage";
 import { recordAudit } from "../audit.js";
 import type { ControlPlaneContext } from "../context.js";
 import {
@@ -420,6 +421,124 @@ const notificationRouter = new Router()
       detail: { ...result },
     });
     sendJson(res, 200, result);
+  })
+  .get("/api/notifications/web-push/vapid-key", ({ res, ctx }) => {
+    const subject = resolveVapidSubject(ctx.configRepo.getConfig().console?.publicBaseUrl);
+    const pair = ctx.webPushRepo.getOrCreateVapidKeys(generateVapidKeyPair, subject);
+    sendJson(res, 200, { publicKey: pair.publicKey });
+  })
+  .get("/api/notifications/web-push/subscriptions", ({ res, ctx }) => {
+    sendJson(res, 200, {
+      items: ctx.webPushRepo.listSubscriptions().map(toWebPushPublicView),
+    });
+  })
+  .post("/api/notifications/web-push/subscriptions", async ({ req, res, ctx }) => {
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    const endpoint = assertSafeOutboundHttpUrl(
+      assertStringField(body.endpoint, "endpoint", 2048),
+      "endpoint",
+    );
+    if (!endpoint.startsWith("https://")) {
+      throw new ValidationError("Web Push endpoint must use https://");
+    }
+    const keys = assertOptionalPlainObject(body.keys, "keys");
+    const p256dh = assertStringField(keys?.p256dh ?? body.p256dh, "keys.p256dh", 256);
+    const auth = assertStringField(keys?.auth ?? body.auth, "keys.auth", 128);
+    const rawP256dh = fromBase64Url(p256dh);
+    if (rawP256dh.length !== 65 || rawP256dh[0] !== 0x04) {
+      throw new ValidationError(
+        "Invalid keys.p256dh (expected 65-byte uncompressed P-256 public key)",
+      );
+    }
+    const rawAuth = fromBase64Url(auth);
+    if (rawAuth.length !== 16) {
+      throw new ValidationError("Invalid keys.auth (expected 16-byte authentication secret)");
+    }
+    const label = assertOptionalStringField(body.label, "label", 80)?.trim() ?? "";
+    const uaHeader = req.headers["user-agent"];
+    const userAgent =
+      assertOptionalStringField(body.userAgent, "userAgent", 300) ??
+      (typeof uaHeader === "string" ? uaHeader.slice(0, 300) : "");
+
+    const existing = ctx.webPushRepo.getByEndpoint(endpoint);
+    const saved = ctx.webPushRepo.upsertSubscription({
+      endpoint,
+      p256dh,
+      auth,
+      label,
+      userAgent,
+    });
+    recordAudit(ctx, req, {
+      category: "notification",
+      action: "notification.web_push_subscribe",
+      resourceType: "web_push_subscription",
+      resourceId: saved.subscriptionId,
+      resourceName: saved.label || saved.subscriptionId,
+      summary: `${existing ? "Updated" : "Added"} Web Push subscription "${saved.label || saved.subscriptionId}"`,
+      detail: { isNew: !existing },
+    });
+    sendJson(res, 200, { item: toWebPushPublicView(saved) });
+  })
+  .patch("/api/notifications/web-push/subscriptions/:id", async ({ req, res, ctx, params }) => {
+    const subscriptionId = (params.id ?? "").trim();
+    if (!subscriptionId) {
+      throw new ValidationError("Subscription ID cannot be empty");
+    }
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    const label = assertStringField(body.label, "label", 80);
+    const updated = ctx.webPushRepo.renameSubscription(subscriptionId, label);
+    if (!updated) {
+      sendJson(res, 404, {
+        error: "NOT_FOUND",
+        message: `Web Push subscription '${subscriptionId}' not found`,
+      });
+      return;
+    }
+    recordAudit(ctx, req, {
+      category: "notification",
+      action: "notification.web_push_rename",
+      resourceType: "web_push_subscription",
+      resourceId: updated.subscriptionId,
+      resourceName: updated.label,
+      summary: `Renamed Web Push subscription to "${updated.label}"`,
+    });
+    sendJson(res, 200, { item: toWebPushPublicView(updated) });
+  })
+  .delete("/api/notifications/web-push/subscriptions/:id", ({ req, res, ctx, params }) => {
+    const subscriptionId = (params.id ?? "").trim();
+    if (!subscriptionId) {
+      throw new ValidationError("Subscription ID cannot be empty");
+    }
+    const existing = ctx.webPushRepo.getById(subscriptionId);
+    const deleted = ctx.webPushRepo.deleteSubscription(subscriptionId);
+    if (deleted) {
+      recordAudit(ctx, req, {
+        category: "notification",
+        action: "notification.web_push_unsubscribe",
+        resourceType: "web_push_subscription",
+        resourceId: subscriptionId,
+        resourceName: existing?.label || subscriptionId,
+        summary: `Deleted Web Push subscription "${existing?.label || subscriptionId}"`,
+      });
+    }
+    sendJson(res, 200, { deleted, subscriptionId });
+  })
+  .post("/api/notifications/web-push/unsubscribe", async ({ req, res, ctx }) => {
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    const endpoint = assertStringField(body.endpoint, "endpoint", 2048);
+    const existing = ctx.webPushRepo.getByEndpoint(endpoint);
+    const deleted = ctx.webPushRepo.deleteByEndpoint(endpoint);
+    if (deleted) {
+      recordAudit(ctx, req, {
+        category: "notification",
+        action: "notification.web_push_unsubscribe",
+        resourceType: "web_push_subscription",
+        resourceId: existing?.subscriptionId ?? endpoint,
+        resourceName: existing?.label || existing?.subscriptionId || "Web Push",
+        summary: `Unsubscribed Web Push endpoint "${existing?.label || existing?.subscriptionId || "unknown"}"`,
+      });
+    }
+    sendJson(res, 200, { deleted });
   });
 
 export function routeNotificationRequests(

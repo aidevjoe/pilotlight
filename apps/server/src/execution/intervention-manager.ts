@@ -19,6 +19,7 @@ export class HumanInterventionManager {
     private readonly deviceRepo: DeviceRepository,
     private readonly eventBus: TypedEventBus,
     private readonly getLocale?: () => AppLocale,
+    private readonly getPublicBaseUrl?: () => string | undefined,
   ) {}
 
   listActive(): HumanInterventionEvent[] {
@@ -100,9 +101,9 @@ export class HumanInterventionManager {
       Math.min(60 * 60 * 1000, Number.isFinite(rawTimeout) ? Math.floor(rawTimeout) : 300_000),
     );
     const devName = this.deviceRepo.getById(input.deviceId)?.name ?? input.deviceId;
-    const publicBase = (process.env.PILOT_PUBLIC_URL?.trim() || "").replace(/\/+$/, "");
-    const hashPath = `#/devices/${encodeURIComponent(input.deviceId)}`;
-    const deepLink = publicBase ? `${publicBase}/${hashPath}` : hashPath;
+    const publicBase = (this.getPublicBaseUrl?.()?.trim() || "").replace(/\/+$/, "");
+    const hashPath = `/#/devices/${encodeURIComponent(input.deviceId)}`;
+    const deepLink = publicBase ? `${publicBase}${hashPath}` : hashPath;
     const formatted = formatInterventionNotification({
       locale: this.getLocale?.(),
       customTitle: input.options?.title,
@@ -136,6 +137,7 @@ export class HumanInterventionManager {
         targetKind: "device",
         targetId: input.deviceId,
         runId: input.runId,
+        actionUrl: hashPath,
         ts: now,
         metadata: {
           eventType: "human.intervention",

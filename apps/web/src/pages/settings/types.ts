@@ -75,6 +75,7 @@ export function serializeServerConfig(
 ): string {
   if (!cfg) return "";
   return JSON.stringify({
+    console: { publicBaseUrl: cfg.console.publicBaseUrl },
     ocr: cfg.ocr,
     patrol: cfg.patrol,
     scrcpy: cfg.scrcpy,

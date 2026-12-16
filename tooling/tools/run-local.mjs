@@ -795,6 +795,31 @@ try {
         const payload = typeof msg === "string" ? { body: msg } : msg;
         console.log("[MOCK notify.send]", payload);
       },
+      async waitForApproval(request) {
+        console.log("[MOCK notify.waitForApproval]", {
+          title: request?.title,
+          actions: request?.actions?.map((a) => a.id),
+          timeoutMs: request?.timeoutMs,
+        });
+        return {
+          approvalId: `mock-approval-${Date.now()}`,
+          status: "resolved",
+          action: request?.actions?.[0]?.id,
+          resolvedBy: "mock",
+          waitedMs: 0,
+        };
+      },
+      async requestApproval(request) {
+        console.log("[MOCK notify.requestApproval]", {
+          title: request?.title,
+          actions: request?.actions?.map((a) => a.id),
+          ttlMs: request?.ttlMs,
+        });
+        return {
+          approvalId: `mock-approval-${Date.now()}`,
+          expiresAt: Date.now() + (request?.ttlMs ?? 86_400_000),
+        };
+      },
     },
     ai: {
       async capabilities() {

@@ -31,6 +31,7 @@ import type {
   RunRepository,
   ScheduleRepository,
 } from "@pilot/storage";
+import type { ApprovalManager } from "../execution/approval-manager.js";
 import { DeviceSessionManager } from "../execution/device-session.js";
 import { HumanInterventionManager } from "../execution/intervention-manager.js";
 import { DeviceTargetRuntime } from "../execution/runtime/device-runtime.js";
@@ -131,6 +132,7 @@ export interface DeviceModuleOptions {
   patrolRepo: PatrolRepository;
   runRepo: RunRepository;
   eventBus: TypedEventBus;
+  approvalManager?: ApprovalManager;
 }
 
 /**
@@ -304,8 +306,11 @@ export class DeviceModule {
         this.buildAgentReportConfig(deviceId, transportAddr),
     });
 
-    this.interventions = new HumanInterventionManager(opts.deviceRepo, opts.eventBus, () =>
-      normalizeAppLocale(opts.configRepo.getConfig().console?.locale),
+    this.interventions = new HumanInterventionManager(
+      opts.deviceRepo,
+      opts.eventBus,
+      () => normalizeAppLocale(opts.configRepo.getConfig().console?.locale),
+      () => opts.configRepo.getConfig().console?.publicBaseUrl?.trim() || undefined,
     );
 
     this.runtime = new DeviceTargetRuntime({
@@ -315,6 +320,7 @@ export class DeviceModule {
       eventBus: opts.eventBus,
       deviceSessions: this.deviceSessions,
       interventions: this.interventions,
+      approvalManager: opts.approvalManager,
       textInput: (deviceId, text) => this.textInput(deviceId, text),
       onDeviceStateChange: (deviceId) => {
         const rec = opts.deviceRepo.getById(deviceId);

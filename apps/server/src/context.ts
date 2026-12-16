@@ -8,6 +8,7 @@ import { L2SubprocessDriver, ScriptInstaller } from "@pilot/script-runner";
 import {
   AdminAuthRepository,
   AiProviderRepository,
+  ApprovalRepository,
   AuditRepository,
   AuthTokenRepository,
   ConfigRepository,
@@ -28,6 +29,7 @@ import {
   type SqliteDatabase,
   SshProfileRepository,
   WebhookRepository,
+  WebPushRepository,
 } from "@pilot/storage";
 import { CookieSyncPullScheduler } from "./cookie-sync/pull-sync.js";
 import {
@@ -35,6 +37,7 @@ import {
   type DeviceConnectionStatus,
   DeviceModule,
 } from "./device/device-module.js";
+import { ApprovalManager } from "./execution/approval-manager.js";
 import { RunArtifactStore } from "./execution/artifact-store.js";
 import { RunManager, type SessionFactory } from "./execution/run-manager.js";
 import { HeadlessTargetRuntime } from "./execution/runtime/headless-runtime.js";
@@ -74,6 +77,8 @@ export interface ControlPlaneContext {
   cookieSyncRepo: CookieSyncRepository;
   notificationRepo: NotificationRepository;
   notificationRuleRepo: NotificationRuleRepository;
+  webPushRepo: WebPushRepository;
+  approvalRepo: ApprovalRepository;
   authTokenRepo: AuthTokenRepository;
   adminAuthRepo: AdminAuthRepository;
   aiProviderRepo: AiProviderRepository;
@@ -83,6 +88,7 @@ export interface ControlPlaneContext {
   authPolicy: { required: boolean; disabled: boolean };
   aiService: AiService;
   notificationService: NotificationService;
+  approvalManager: ApprovalManager;
   scriptInstaller: ScriptInstaller;
   scriptDriver: L2SubprocessDriver;
   marketClient: MarketClient;
@@ -134,6 +140,8 @@ export function createControlPlaneContext(options: {
   const cookieSyncRepo = new CookieSyncRepository(db);
   const notificationRepo = new NotificationRepository(db);
   const notificationRuleRepo = new NotificationRuleRepository(db);
+  const webPushRepo = new WebPushRepository(db);
+  const approvalRepo = new ApprovalRepository(db);
   const authTokenRepo = new AuthTokenRepository(db);
   const adminAuthRepo = new AdminAuthRepository(db);
   const aiProviderRepo = new AiProviderRepository(db);
@@ -180,6 +188,8 @@ export function createControlPlaneContext(options: {
   const notificationService = new NotificationService({
     notificationRepo,
     ruleRepo: notificationRuleRepo,
+    webPushRepo,
+    getPublicBaseUrl: () => configRepo.getConfig().console?.publicBaseUrl?.trim() || undefined,
     resolveRunAttachments: (runId) => {
       // 优先取脚本通过 ctx.run.addArtifact 写入的最新图片产物
       const artifacts = runRepo.listArtifacts(runId);
@@ -260,12 +270,20 @@ export function createControlPlaneContext(options: {
   }
 
   const sseHub = new SseEventHub(eventBus, runRepo);
+  const approvalManager = new ApprovalManager({
+    approvalRepo,
+    eventBus,
+    auditRepo,
+  });
+  // 清理上次进程异常退出/重启遗留的阻塞式（mode='wait'）审批，保留异步审批
+  approvalManager.cancelOrphanedWaitApprovals();
 
   const runtimeRegistry = new TargetRuntimeRegistry();
   runtimeRegistry.register(
     new HeadlessTargetRuntime({
       configRepo,
       eventBus,
+      approvalManager,
     }),
   );
 
@@ -285,6 +303,7 @@ export function createControlPlaneContext(options: {
           patrolRepo,
           runRepo,
           eventBus,
+          approvalManager,
         })
       : undefined;
 
@@ -310,6 +329,7 @@ export function createControlPlaneContext(options: {
     sshProfileRepo,
     auditRepo,
     notificationRepo,
+    approvalManager,
     eventBus,
     runtimeRegistry,
     deviceRepo,
@@ -317,6 +337,17 @@ export function createControlPlaneContext(options: {
     deviceSessions: deviceModule?.deviceSessions,
     interventions: deviceModule?.interventions,
     onEnvUnhealthy: (envId) => cookieSyncPullScheduler.triggerForExpiredEnv(envId),
+  });
+
+  approvalManager.setTriggerScriptHandler(async (spec) => {
+    const summary = await runManager.startScriptRun({
+      targetKind: spec.targetKind,
+      targetId: spec.targetId,
+      scriptId: spec.scriptId,
+      entryId: spec.entryId,
+      params: spec.params,
+    });
+    return { runId: summary.runId };
   });
 
   const schedulerDaemon = new SchedulerDaemon({
@@ -327,6 +358,7 @@ export function createControlPlaneContext(options: {
     adminAuthRepo,
     auditRepo,
     notificationService,
+    approvalManager,
     runManager,
     runtimeRegistry,
   });
@@ -351,6 +383,8 @@ export function createControlPlaneContext(options: {
     cookieSyncRepo,
     notificationRepo,
     notificationRuleRepo,
+    webPushRepo,
+    approvalRepo,
     authTokenRepo,
     adminAuthRepo,
     aiProviderRepo,
@@ -360,6 +394,7 @@ export function createControlPlaneContext(options: {
     authPolicy,
     aiService,
     notificationService,
+    approvalManager,
     scriptInstaller,
     scriptDriver,
     marketClient,

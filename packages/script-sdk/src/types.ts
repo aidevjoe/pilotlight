@@ -421,8 +421,76 @@ export interface NotifyMessage {
   level?: "info" | "warn" | "error";
 }
 
+export type ApprovalActionStyle = "primary" | "danger" | "default";
+
+export interface ApprovalActionOption {
+  /** 动作唯一标识（如 `"approve"` / `"cancel"`） */
+  id: string;
+  /** 按钮显示文案（如 `"确认执行"` / `"取消"`） */
+  label: string;
+  /** 按钮样式倾向 */
+  style?: ApprovalActionStyle;
+}
+
+export interface ApprovalWaitRequest {
+  title: string;
+  body: string;
+  level?: "info" | "warn" | "error";
+  /** 交互选项列表（至少 1 个，最多 5 个；系统通知栏优先展示前 2~3 个按钮，审批页展示全部） */
+  actions: readonly ApprovalActionOption[];
+  /** 等待超时毫秒数（默认 300000 即 5 分钟，最大 3600000 即 1 小时） */
+  timeoutMs?: number;
+}
+
+export interface ApprovalWaitResult {
+  approvalId: string;
+  status: "resolved" | "timeout" | "cancelled";
+  /** 用户点击的动作 ID（仅 `status === "resolved"` 时有值） */
+  action?: string;
+  note?: string;
+  resolvedBy?: string;
+  waitedMs: number;
+}
+
+export interface ApprovalRunScriptSpec {
+  scriptId: string;
+  entryId?: string;
+  targetKind?: ScriptTargetKind;
+  targetId?: string;
+  params?: Record<string, unknown>;
+}
+
+export interface ApprovalAsyncActionOption extends ApprovalActionOption {
+  /** 可选：选中该动作时由平台自动触发的目标脚本；不传则仅记录决策并关闭审批 */
+  runScript?: ApprovalRunScriptSpec;
+}
+
+export interface ApprovalAsyncRequest {
+  title: string;
+  body: string;
+  level?: "info" | "warn" | "error";
+  /** 交互选项列表（至少 1 个，最多 5 个） */
+  actions: readonly ApprovalAsyncActionOption[];
+  /** 审批有效时长毫秒数（默认 86400000 即 24 小时，最大 7 天） */
+  ttlMs?: number;
+}
+
+export interface ApprovalAsyncReceipt {
+  approvalId: string;
+  expiresAt: number;
+}
+
 export interface NotifyApi {
   send(message: string | NotifyMessage): Promise<void>;
+  /**
+   * 发送带交互按钮的审批推送并挂起当前脚本等待用户点击反馈（模式 A，适合短等待场景）。
+   * 审批通知直通已启用的通知渠道，不受静默时段或通知规则拦截。
+   */
+  waitForApproval(request: ApprovalWaitRequest): Promise<ApprovalWaitResult>;
+  /**
+   * 发送带交互按钮的异步审批推送并立即返回，不占用脚本运行槽位（模式 B，适合长等待场景，如等待数小时确认是否执行更新脚本）。
+   */
+  requestApproval(request: ApprovalAsyncRequest): Promise<ApprovalAsyncReceipt>;
 }
 
 /**

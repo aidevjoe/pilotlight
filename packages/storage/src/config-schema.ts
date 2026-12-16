@@ -186,6 +186,24 @@ const PATROL_RULES = {
   enabled: (v: unknown, p: string) => assertBoolean(v, p),
 } as const;
 
+function assertOptionalHttpBaseUrl(value: unknown, path: string): void {
+  assertString(value, path, 512);
+  const trimmed = (value as string).trim();
+  if (!trimmed) return;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    fail(path, "must be a valid http:// or https:// URL (e.g. https://pilot.example.com)");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    fail(path, "protocol must be http: or https:");
+  }
+  if (!parsed.hostname) {
+    fail(path, "must include a hostname");
+  }
+}
+
 const CONSOLE_RULES = {
   host: (v: unknown, p: string) => assertString(v, p, 255),
   port: (v: unknown, p: string) => assertInt(v, p, 1, 65_535),
@@ -195,6 +213,7 @@ const CONSOLE_RULES = {
   autoCheckUpdates: (v: unknown, p: string) => assertBoolean(v, p),
   ignoredUpdateVersion: (v: unknown, p: string) => assertString(v, p, 64),
   locale: (v: unknown, p: string) => assertEnum(v, p, SUPPORTED_LOCALES),
+  publicBaseUrl: (v: unknown, p: string) => assertOptionalHttpBaseUrl(v, p),
 } as const;
 
 function assertOptionalProxyUrl(value: unknown, path: string): void {

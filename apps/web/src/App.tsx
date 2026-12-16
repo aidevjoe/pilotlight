@@ -10,6 +10,9 @@ import { LogsProvider } from "./lib/logs-context.js";
 import { AppStoreProvider, useAppStore } from "./lib/store.js";
 import { DashboardPage } from "./pages/DashboardPage.js";
 
+const ApprovalsPage = lazy(() =>
+  import("./pages/ApprovalsPage.js").then((m) => ({ default: m.ApprovalsPage })),
+);
 const DevicesPage = lazy(() =>
   import("./pages/DevicesPage.js").then((m) => ({ default: m.DevicesPage })),
 );
@@ -177,6 +180,13 @@ function ActivePage() {
       page = (
         <Suspense fallback={<PageFallback />}>
           <EnvVarsPage />
+        </Suspense>
+      );
+      break;
+    case "approvals":
+      page = (
+        <Suspense fallback={<PageFallback />}>
+          <ApprovalsPage />
         </Suspense>
       );
       break;

@@ -445,6 +445,45 @@ const V1_SCHEMA_SQL = `
   );
   CREATE INDEX IF NOT EXISTS idx_ssh_profiles_name
     ON ssh_profiles (name);
+
+  CREATE TABLE IF NOT EXISTS web_push_subscriptions (
+    subscription_id TEXT PRIMARY KEY,
+    endpoint TEXT NOT NULL UNIQUE,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    user_agent TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_web_push_subscriptions_endpoint
+    ON web_push_subscriptions (endpoint);
+
+  CREATE TABLE IF NOT EXISTS approvals (
+    approval_id TEXT PRIMARY KEY,
+    mode TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    severity TEXT NOT NULL DEFAULT 'info',
+    actions_json TEXT NOT NULL,
+    script_id TEXT,
+    run_id TEXT,
+    target_kind TEXT,
+    target_id TEXT,
+    token_hash TEXT,
+    chosen_action TEXT,
+    resolved_by TEXT,
+    note TEXT,
+    triggered_run_id TEXT,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    resolved_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_approvals_status_expires
+    ON approvals (status, expires_at);
+  CREATE INDEX IF NOT EXISTS idx_approvals_run_id
+    ON approvals (run_id);
 `;
 
 export const CURRENT_SCHEMA_VERSION = 1;

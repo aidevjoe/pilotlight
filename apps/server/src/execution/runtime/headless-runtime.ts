@@ -10,6 +10,7 @@ import type { TypedEventBus } from "@pilot/core";
 import type { ScriptPermission, ScriptPlatform } from "@pilot/script-sdk";
 import type { ConfigRepository } from "@pilot/storage";
 import { TraceLogHandle, TraceNotifyHandle } from "../../scripts/session-device-handle.js";
+import type { ApprovalManager } from "../approval-manager.js";
 import type {
   ResolvedExecutionTarget,
   RunExecutionLease,
@@ -20,6 +21,7 @@ import type {
 export interface HeadlessTargetRuntimeOptions {
   configRepo: ConfigRepository;
   eventBus: TypedEventBus;
+  approvalManager?: ApprovalManager;
 }
 
 /**
@@ -121,12 +123,13 @@ export class HeadlessTargetRuntime implements TargetRuntime {
       isLeaseLost: () => false,
       prepareSession: async () => undefined,
       createStepSession: async () => undefined,
-      createCapabilities: async ({ runId, scriptId, entryId, runMode, trace }) => ({
+      createCapabilities: async ({ runId, scriptId, entryId, runMode, control, trace }) => ({
         notify: new TraceNotifyHandle(
           trace,
           (evt) => this.opts.eventBus.emit("notification:emit", evt),
-          { runId, targetKind: "headless", targetId },
+          { runId, scriptId, targetKind: "headless", targetId, signal: control.signal },
           runMode,
+          this.opts.approvalManager,
         ),
         logger: new TraceLogHandle(trace, { scriptId, entryId }),
       }),
@@ -139,12 +142,13 @@ export class HeadlessTargetRuntime implements TargetRuntime {
   acquireSnippetLease(input: { target: ResolvedExecutionTarget }): SnippetExecutionLease {
     const targetId = input.target.id;
     return {
-      createCapabilities: async ({ evalRunId, runMode, trace }) => ({
+      createCapabilities: async ({ evalRunId, runMode, control, trace }) => ({
         notify: new TraceNotifyHandle(
           trace,
           (evt) => this.opts.eventBus.emit("notification:emit", evt),
-          { runId: evalRunId, targetKind: "headless", targetId },
+          { runId: evalRunId, targetKind: "headless", targetId, signal: control.signal },
           runMode,
+          this.opts.approvalManager,
         ),
       }),
       release: () => undefined,

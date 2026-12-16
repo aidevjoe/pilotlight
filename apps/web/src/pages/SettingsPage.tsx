@@ -193,6 +193,7 @@ export function SettingsPage({
     setSaving(true);
     try {
       const saved = await api.saveConfig({
+        console: { publicBaseUrl: config.console.publicBaseUrl.trim() },
         ocr: { ...config.ocr, api: { ...apiRest, headers, ...secrets } },
         patrol: config.patrol,
         scrcpy: config.scrcpy,

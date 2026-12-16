@@ -312,6 +312,7 @@ export class RunManager {
     runId: string,
     reason = "Stop requested from console",
   ): { stopped: boolean; runId: string; reason: string } {
+    this.opts.approvalManager?.cancelByRunId(runId, reason);
     return this.queues.stopRun(runId, reason);
   }
 

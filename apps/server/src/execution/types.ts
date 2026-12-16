@@ -25,6 +25,7 @@ import type {
   ScriptVersionRepository,
   SshProfileRepository,
 } from "@pilot/storage";
+import type { ApprovalManager } from "./approval-manager.js";
 import type { RunArtifactStore } from "./artifact-store.js";
 import type { DeviceSessionManager } from "./device-session.js";
 import type { HumanInterventionManager } from "./intervention-manager.js";
@@ -167,6 +168,7 @@ export interface RunManagerOptions {
   ocrManager?: OcrServiceManager;
   deviceSessions?: DeviceSessionManager;
   interventions?: HumanInterventionManager;
+  approvalManager?: ApprovalManager;
   mode?: "full" | "headless";
   sessionFactory?: SessionFactory;
   isDeviceCasting?: (deviceId: string) => boolean;

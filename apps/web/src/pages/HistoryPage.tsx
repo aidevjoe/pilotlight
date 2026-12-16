@@ -184,15 +184,32 @@ export function HistoryPage() {
     void loadRuns();
   }, [loadRuns]);
 
-  // 从概览页点击行带入 #/history/<runId> 时，自动打开该次运行复盘抽屉
+  // 从概览页或通知深链带入 #/history/<runId> 时，自动打开该次运行复盘抽屉；
+  // 若目标运行不在当前已加载的 80 条记录内，按 runId 回退拉取详情。
   useEffect(() => {
-    if (!subTab || runs.length === 0) return;
+    if (!subTab) return;
     const matched = runs.find((r) => r.runId === subTab);
     if (matched) {
       setActiveRun(matched);
       setDrawerTab("overview");
+      return;
     }
-  }, [subTab, runs]);
+    if (loading) return;
+    let cancelled = false;
+    void api
+      .getRun(subTab)
+      .then((res) => {
+        if (cancelled || !res.item) return;
+        setActiveRun(res.item);
+        setDrawerTab("overview");
+      })
+      .catch(() => {
+        // 运行可能已清理，忽略静默失败
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [subTab, runs, loading]);
 
   // 打开详情抽屉时加载完整 output 与运行附件
   useEffect(() => {

@@ -4,6 +4,7 @@ import {
   BookOpen,
   CalendarClock,
   Cast,
+  CheckSquare,
   Code2,
   Cpu,
   ExternalLink,
@@ -78,6 +79,12 @@ const NAV_ITEMS: NavItemDef[] = [
     icon: <CalendarClock size={18} />,
   },
   {
+    id: "approvals",
+    labelKey: "nav.approvals",
+    shortLabelKey: "nav.approvalsShort",
+    icon: <CheckSquare size={18} />,
+  },
+  {
     id: "env",
     labelKey: "nav.env",
     shortLabelKey: "nav.envShort",
@@ -132,6 +139,14 @@ const QUICK_JUMP_ITEMS: QuickJumpItem[] = [
     icon: <CalendarClock size={15} />,
     hint: "schedules / cooldown",
     tab: "schedules",
+  },
+  {
+    id: "approvals",
+    labelKey: "quickJump.approvals",
+    groupKey: "quickJump.groupNav",
+    icon: <CheckSquare size={15} />,
+    hint: "approvals / push / action",
+    tab: "approvals",
   },
   {
     id: "env",
@@ -271,6 +286,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     status,
     isHeadlessMode,
     queuedRuns,
+    pendingApprovalsCount,
     sseConnected,
     toasts,
     pushToast,
@@ -346,6 +362,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const expiredEnvCount = status?.env?.expiredCount ?? 0;
   const overflowHasActive = mobileOverflow.some((i) => i.id === tab);
   const overflowExpiredEnvCount = mobileOverflow.some((i) => i.id === "env") ? expiredEnvCount : 0;
+  const overflowPendingApprovalsCount = mobileOverflow.some((i) => i.id === "approvals")
+    ? pendingApprovalsCount
+    : 0;
   const overflowHasUpdate =
     (mobileOverflow.some((i) => i.id === "settings") && hasVisibleUpdate) ||
     (mobileOverflow.some((i) => i.id === "automation") && hasScriptUpdates);
@@ -443,6 +462,21 @@ export function AppShell({ children }: { children: ReactNode }) {
               <span>{t(item.labelKey)}</span>
               {item.id === "automation" && hasScriptUpdates && (
                 <span className="pl-update-dot" style={{ marginLeft: "auto" }} aria-hidden="true" />
+              )}
+              {item.id === "approvals" && pendingApprovalsCount > 0 && (
+                <span
+                  className="pl-badge"
+                  data-tone="warn"
+                  style={{
+                    marginLeft: "auto",
+                    fontSize: 10.5,
+                    padding: "1px 6px",
+                    lineHeight: 1.4,
+                  }}
+                  title={t("nav.approvalsPendingTitle", { count: pendingApprovalsCount })}
+                >
+                  {pendingApprovalsCount}
+                </span>
               )}
               {item.id === "env" && expiredEnvCount > 0 && (
                 <span
@@ -665,6 +699,16 @@ export function AppShell({ children }: { children: ReactNode }) {
                 >
                   <span className="pl-bottom-more-item-icon">{item.icon}</span>
                   <span className="pl-bottom-more-item-label">{t(item.labelKey)}</span>
+                  {item.id === "approvals" && pendingApprovalsCount > 0 && (
+                    <span
+                      className="pl-badge"
+                      data-tone="warn"
+                      style={{ marginLeft: "auto", fontSize: 11, padding: "1px 7px" }}
+                      title={t("nav.approvalsPendingTitle", { count: pendingApprovalsCount })}
+                    >
+                      {pendingApprovalsCount > 99 ? "99+" : pendingApprovalsCount}
+                    </span>
+                  )}
                   {item.id === "env" && expiredEnvCount > 0 && (
                     <span
                       className="pl-badge"
@@ -732,12 +776,18 @@ export function AppShell({ children }: { children: ReactNode }) {
           >
             <span className="pl-bottom-icon-wrap">
               <MoreHorizontal size={18} />
-              {overflowExpiredEnvCount > 0 ? (
+              {overflowPendingApprovalsCount + overflowExpiredEnvCount > 0 ? (
                 <span
                   className="pl-bottom-badge"
-                  title={t("nav.envExpiredTitle", { count: overflowExpiredEnvCount })}
+                  title={
+                    overflowPendingApprovalsCount > 0
+                      ? t("nav.approvalsPendingTitle", { count: overflowPendingApprovalsCount })
+                      : t("nav.envExpiredTitle", { count: overflowExpiredEnvCount })
+                  }
                 >
-                  {overflowExpiredEnvCount > 99 ? "99+" : overflowExpiredEnvCount}
+                  {overflowPendingApprovalsCount + overflowExpiredEnvCount > 99
+                    ? "99+"
+                    : overflowPendingApprovalsCount + overflowExpiredEnvCount}
                 </span>
               ) : overflowHasUpdate ? (
                 <span className="pl-update-dot pl-bottom-update-dot" aria-hidden="true" />

@@ -1,7 +1,7 @@
 import type { TargetKind } from "./target.js";
 
 export type NotificationChannelType =
-  "bark" | "feishu" | "dingtalk" | "wecom" | "telegram" | "webhook";
+  "bark" | "feishu" | "dingtalk" | "wecom" | "telegram" | "webhook" | "web_push";
 
 export const NOTIFICATION_SEVERITIES = ["info", "warn", "error", "critical"] as const;
 export type NotificationSeverity = (typeof NOTIFICATION_SEVERITIES)[number];
@@ -17,6 +17,7 @@ export const NOTIFICATION_EVENT_TYPES = [
   "watchdog.stale",
   "digest.daily",
   "digest.quiet",
+  "approval.requested",
 ] as const;
 
 export type NotificationEventType = (typeof NOTIFICATION_EVENT_TYPES)[number];
@@ -53,11 +54,46 @@ export interface NotificationEvent {
   targetId?: string;
   runId?: string;
   dedupKey?: string;
+  /** 可选跳转路径（如 /#/history/<runId>、/#/devices/<deviceId>、/#/approvals/<approvalId>） */
+  actionUrl?: string;
+  /** 必达直通标记：绕过规则匹配、免打扰、冷却与去重窗口（用于审批等强交互请求） */
+  bypassRules?: boolean;
+  /** 可选通知栏快捷操作按钮（Web Push SW 展示，平台通常最多显示 2~3 个） */
+  actions?: Array<{ action: string; title: string }>;
+  /** 附带给 Web Push Service Worker 的结构化上下文（如 approvalId / approvalToken） */
+  pushData?: Record<string, unknown>;
   tags?: string[];
   metadata?: Record<string, unknown>;
   /** 随告警直达的附件列表（如失败现场截图 Artifact / 失败快照） */
   attachments?: NotificationAttachment[];
   ts: number;
+}
+
+export interface WebPushVapidKeyPair {
+  publicKey: string;
+  privateKey: string;
+  subject: string;
+  createdAt: number;
+}
+
+export interface WebPushSubscriptionRecord {
+  subscriptionId: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  label: string;
+  userAgent: string;
+  createdAt: number;
+  lastUsedAt?: number;
+}
+
+export interface WebPushSubscriptionPublicView {
+  subscriptionId: string;
+  endpointPreview: string;
+  label: string;
+  userAgent: string;
+  createdAt: number;
+  lastUsedAt?: number;
 }
 
 export interface NotificationDeliveryLog {

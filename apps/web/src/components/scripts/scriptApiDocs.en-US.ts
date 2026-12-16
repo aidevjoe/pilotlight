@@ -899,12 +899,13 @@ return { status: "done", summary: \`Checked in for \${ctx.run.account?.remark ??
   {
     id: "runtime.logNotify",
     category: "runtime",
-    title: "ctx.log.* & ctx.notify.send — Structured Logs, Steps, Redaction & Alerts",
+    title:
+      "ctx.log.* & ctx.notify.{send, waitForApproval, requestApproval} — Structured Logs, Alerts & Interactive Approvals",
     signature:
-      "ctx.log.{debug,info,warn,error}(message, meta?)\nctx.log.act(action, reason?, meta?)\nctx.log.decide(decision, reason?, meta?)\nctx.log.step<T>(title, fn, meta?) => Promise<T>\nctx.log.child(bindings) => ScriptLogApi\nctx.log.redact(secret: string) => void\nctx.notify.send(message: string | NotifyMessage) => Promise<void>",
-    permission: "notify.send (only for notify.send; ctx.log needs no permission or RPC quota)",
+      "ctx.log.{debug,info,warn,error}(message, meta?)\nctx.log.act(action, reason?, meta?)\nctx.log.decide(decision, reason?, meta?)\nctx.log.step<T>(title, fn, meta?) => Promise<T>\nctx.log.child(bindings) => ScriptLogApi\nctx.log.redact(secret: string) => void\nctx.notify.send(message: string | NotifyMessage) => Promise<void>\nctx.notify.waitForApproval(req: WaitForApprovalRequest) => Promise<ApprovalWaitResult>\nctx.notify.requestApproval(req: RequestApprovalRequest) => Promise<ApprovalRequestHandle>",
+    permission: "notify.send (only for notify.*; ctx.log needs no permission or RPC quota)",
     summary:
-      "ctx.log uses orthogonal level (debug/info/warn/error) and kind (log/action/decision/step/console/lifecycle) fields and bridges console.{debug,log,info,warn,error} automatically. Wrap phases with ctx.log.step() for nested step paths and automatic timing, attach default metadata via ctx.log.child(), and mask runtime secrets with ctx.log.redact(). ctx.notify.send dispatches multi-channel alerts (suppressed during dry runs).",
+      "ctx.log uses orthogonal level (debug/info/warn/error) and kind (log/action/decision/step/console/lifecycle) fields and bridges console.{debug,log,info,warn,error} automatically. Wrap phases with ctx.log.step() for nested step paths and automatic timing, attach default metadata via ctx.log.child(), and mask runtime secrets with ctx.log.redact(). ctx.notify.send dispatches multi-channel alerts; ctx.notify.waitForApproval() (Mode A) pushes a guaranteed-delivery approval notification and waits for the user's decision; ctx.notify.requestApproval() (Mode B) returns approvalId immediately and can trigger a target script when approved (all suppressed in dry runs).",
     params: [
       {
         name: "message / action / decision",
@@ -939,6 +940,13 @@ return { status: "done", summary: \`Checked in for \${ctx.run.account?.remark ??
         requiredFlag: true,
         desc: "Runtime secret (length ≥ 4) to mask as *** in all subsequent logs and metadata.",
       },
+      {
+        name: "req (waitForApproval / requestApproval)",
+        type: "{ title, body?, actions, timeoutMs? / ttlMs?, level? }",
+        required: "Required (approval)",
+        requiredFlag: true,
+        desc: "Approval title, full body, 1–5 action buttons ({ id, label, style?, runScript? }), and timeout/TTL; bypasses quiet hours and rules for guaranteed delivery.",
+      },
     ],
     returns: [
       {
@@ -952,6 +960,16 @@ return { status: "done", summary: \`Checked in for \${ctx.run.account?.remark ??
         desc: "Child logger with merged default metadata bindings.",
       },
       { field: "notify.send()", type: "Promise<void>", desc: "Resolves once queued for delivery." },
+      {
+        field: "notify.waitForApproval()",
+        type: "Promise<ApprovalWaitResult>",
+        desc: "Returns { approvalId, status, action?, note?, resolvedBy?, waitedMs }.",
+      },
+      {
+        field: "notify.requestApproval()",
+        type: "Promise<ApprovalRequestHandle>",
+        desc: "Immediately returns { approvalId, expiresAt } without blocking the script.",
+      },
     ],
     example: `const log = ctx.log.child({ module: "checkin" });
 await log.step("Daily check-in", async () => {
@@ -964,7 +982,21 @@ await ctx.notify.send({
   title: "CAPTCHA detected in Demo App",
   body: "Open live screen casting to complete verification",
   level: "warn",
-});`,
+});
+
+// Mode A: send interactive approval push and wait for user decision
+const decision = await ctx.notify.waitForApproval({
+  title: "Confirm task execution",
+  body: "Pending batch operation is ready. Proceed now?",
+  actions: [
+    { id: "approve", label: "Confirm", style: "primary" },
+    { id: "cancel", label: "Cancel" },
+  ],
+  timeoutMs: 10 * 60 * 1000,
+});
+if (decision.action === "approve") {
+  ctx.log.info("Execution approved by user");
+}`,
   },
   {
     id: "http.fetch",

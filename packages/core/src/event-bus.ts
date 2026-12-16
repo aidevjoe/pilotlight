@@ -1,4 +1,5 @@
 import type {
+  ApprovalPublicView,
   DeviceActionEvent,
   DeviceSlotStatus,
   HumanInterventionEvent,
@@ -22,6 +23,7 @@ export interface PilotEventMap {
   };
   "device:action": DeviceActionEvent;
   "human:intervention": HumanInterventionEvent;
+  "approval:updated": ApprovalPublicView;
   "notification:emit": NotificationEvent;
 }
 

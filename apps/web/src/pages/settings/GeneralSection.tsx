@@ -124,29 +124,56 @@ export function GeneralSection({ config, loading, onChangeConfig }: GeneralSecti
       </Card>
 
       {config ? (
-        <Card title={t("settings.general.patrolCardTitle")}>
-          <div className="pl-setting-list">
-            <SettingRow
-              title={t("settings.general.patrolTitle")}
-              description={t("settings.general.patrolDesc")}
-              control={
-                <ToggleSwitch
-                  ariaLabel={t("settings.general.patrolTitle")}
-                  checked={config.patrol.enabled}
-                  onChange={(checked) =>
-                    onChangeConfig({
-                      ...config,
-                      patrol: { ...config.patrol, enabled: checked },
-                    })
-                  }
-                />
-              }
-            />
-          </div>
-        </Card>
+        <>
+          <Card title={t("settings.general.accessCardTitle")}>
+            <div className="pl-setting-list">
+              <SettingRow
+                title={t("settings.general.publicBaseUrlTitle")}
+                description={t("settings.general.publicBaseUrlDesc")}
+                stackOnMobile
+                control={
+                  <input
+                    type="url"
+                    className="pl-input mono"
+                    style={{ width: 280, maxWidth: "100%" }}
+                    placeholder={t("settings.general.publicBaseUrlPlaceholder")}
+                    value={config.console.publicBaseUrl ?? ""}
+                    onChange={(e) =>
+                      onChangeConfig({
+                        ...config,
+                        console: { ...config.console, publicBaseUrl: e.target.value },
+                      })
+                    }
+                  />
+                }
+              />
+            </div>
+          </Card>
+
+          <Card title={t("settings.general.patrolCardTitle")}>
+            <div className="pl-setting-list">
+              <SettingRow
+                title={t("settings.general.patrolTitle")}
+                description={t("settings.general.patrolDesc")}
+                control={
+                  <ToggleSwitch
+                    ariaLabel={t("settings.general.patrolTitle")}
+                    checked={config.patrol.enabled}
+                    onChange={(checked) =>
+                      onChangeConfig({
+                        ...config,
+                        patrol: { ...config.patrol, enabled: checked },
+                      })
+                    }
+                  />
+                }
+              />
+            </div>
+          </Card>
+        </>
       ) : loading ? (
         <Card title={t("settings.general.patrolCardTitle")}>
-          <Skeleton rows={1} />
+          <Skeleton rows={2} />
         </Card>
       ) : null}
     </>

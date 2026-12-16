@@ -8,6 +8,9 @@ import type {
   AiTier,
   AiUsageSummary,
   AppConfigView,
+  ApprovalPublicView,
+  ApprovalResolveResult,
+  ApprovalStatus,
   AuditActorType,
   AuditCategory,
   AuditLogEntry,
@@ -38,6 +41,7 @@ import type {
   WebhookCaptureState,
   WebhookParamMapping,
   WebhookResponseMode,
+  WebPushSubscriptionPublicView,
 } from "@pilot/contracts";
 import type { ScriptParamsSchema } from "../../components/scripts/ScriptParamsForm.js";
 import { translate } from "../i18n/index.js";
@@ -1282,6 +1286,67 @@ export const api = {
     }>("/api/notifications/digest/flush-quiet", {
       method: "POST",
     }),
+  getWebPushVapidKey: () => request<{ publicKey: string }>("/api/notifications/web-push/vapid-key"),
+  listWebPushSubscriptions: () =>
+    request<{ items: WebPushSubscriptionPublicView[] }>(
+      "/api/notifications/web-push/subscriptions",
+    ),
+  subscribeWebPush: (input: {
+    endpoint: string;
+    keys: { p256dh: string; auth: string };
+    label?: string;
+    userAgent?: string;
+  }) =>
+    request<{ item: WebPushSubscriptionPublicView }>("/api/notifications/web-push/subscriptions", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  renameWebPushSubscription: (id: string, label: string) =>
+    request<{ item: WebPushSubscriptionPublicView }>(
+      `/api/notifications/web-push/subscriptions/${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ label }),
+      },
+    ),
+  deleteWebPushSubscription: (id: string) =>
+    request<{ deleted: boolean; subscriptionId: string }>(
+      `/api/notifications/web-push/subscriptions/${encodeURIComponent(id)}`,
+      {
+        method: "DELETE",
+      },
+    ),
+  unsubscribeWebPush: (endpoint: string) =>
+    request<{ deleted: boolean }>("/api/notifications/web-push/unsubscribe", {
+      method: "POST",
+      body: JSON.stringify({ endpoint }),
+    }),
+
+  // Approvals
+  listApprovals: (opts?: { status?: ApprovalStatus; limit?: number }) => {
+    const q = new URLSearchParams();
+    if (opts?.status) q.set("status", opts.status);
+    if (opts?.limit !== undefined) q.set("limit", String(opts.limit));
+    const qs = q.toString();
+    return request<{ items: ApprovalPublicView[]; pendingCount: number }>(
+      `/api/approvals${qs ? `?${qs}` : ""}`,
+    );
+  },
+  getApproval: (approvalId: string) =>
+    request<{ approval: ApprovalPublicView }>(`/api/approvals/${encodeURIComponent(approvalId)}`),
+  resolveApproval: (approvalId: string, action: string, note?: string) =>
+    request<ApprovalResolveResult>(`/api/approvals/${encodeURIComponent(approvalId)}/resolve`, {
+      method: "POST",
+      body: JSON.stringify({ action, ...(note ? { note } : {}) }),
+    }),
+  cancelApproval: (approvalId: string, note?: string) =>
+    request<{ ok: boolean; approval: ApprovalPublicView }>(
+      `/api/approvals/${encodeURIComponent(approvalId)}/cancel`,
+      {
+        method: "POST",
+        body: JSON.stringify(note ? { note } : {}),
+      },
+    ),
 
   // Settings & Auth
   getConfig: () => request<AppConfigView>("/api/config"),

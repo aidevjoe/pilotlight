@@ -1,4 +1,7 @@
 import type {
+  ApprovalPublicView,
+  ApprovalResolveResult,
+  ApprovalStatus,
   DeviceActionEvent,
   DeviceLeaseRecord,
   DevicePlatform,
@@ -15,7 +18,14 @@ import type {
   WebhookResponseMode,
 } from "@pilot/contracts";
 
-export type { HumanInterventionEvent, WebhookCapturedRequest, WebhookCaptureState };
+export type {
+  ApprovalPublicView,
+  ApprovalResolveResult,
+  ApprovalStatus,
+  HumanInterventionEvent,
+  WebhookCapturedRequest,
+  WebhookCaptureState,
+};
 
 export interface RecordedUserGesture {
   kind: "tap" | "swipe" | "back" | "home" | "input_text";
@@ -443,6 +453,7 @@ export interface StatusPayload {
   activeRuns: ActiveRunItem[];
   queuedRuns?: QueuedRunItem[];
   activeInterventions?: HumanInterventionEvent[];
+  pendingApprovalsCount?: number;
   devices: {
     enabled?: boolean;
     persistedCount: number;

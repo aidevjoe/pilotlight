@@ -27,6 +27,10 @@ import type {
   StoreHandle,
 } from "@pilot/script-runner";
 import type {
+  ApprovalAsyncReceipt,
+  ApprovalAsyncRequest,
+  ApprovalWaitRequest,
+  ApprovalWaitResult,
   DeviceInfo,
   DeviceKey,
   NotifyMessage,
@@ -40,6 +44,7 @@ import type {
   ShellResult,
 } from "@pilot/script-sdk";
 import type { EnvRepository, KvRepository } from "@pilot/storage";
+import type { ApprovalManager } from "../execution/approval-manager.js";
 import { formatWatchdogAlertNotification } from "../execution/run-notifications.js";
 
 export function toScreenNode(node: TextNode): ScreenNode {
@@ -667,6 +672,77 @@ export class KvStoreHandle implements StoreHandle {
   }
 }
 
+async function executeWaitForApproval(
+  request: ApprovalWaitRequest,
+  opts: {
+    runMode: RunMode;
+    trace: TraceLoggerContract;
+    manager?: ApprovalManager;
+    scriptId?: string;
+    runId: string;
+    targetKind?: TargetKind;
+    targetId?: string;
+    signal?: AbortSignal;
+  },
+): Promise<ApprovalWaitResult> {
+  if (opts.runMode === "dryRun") {
+    opts.trace.info(`[dry-run] Skipped waitForApproval: ${request.title}`, {
+      dryRun: true,
+      actions: request.actions.map((a) => a.id),
+    });
+    return {
+      approvalId: "dry-run",
+      status: "resolved",
+      action: request.actions[0]?.id,
+      resolvedBy: "dry-run",
+      waitedMs: 0,
+    };
+  }
+  if (!opts.manager) {
+    throw new Error("ApprovalManager is not available in this runtime");
+  }
+  return await opts.manager.waitForApproval(request, {
+    scriptId: opts.scriptId,
+    runId: opts.runId,
+    targetKind: opts.targetKind,
+    targetId: opts.targetId,
+    signal: opts.signal,
+  });
+}
+
+async function executeRequestApproval(
+  request: ApprovalAsyncRequest,
+  opts: {
+    runMode: RunMode;
+    trace: TraceLoggerContract;
+    manager?: ApprovalManager;
+    scriptId?: string;
+    runId: string;
+    targetKind?: TargetKind;
+    targetId?: string;
+  },
+): Promise<ApprovalAsyncReceipt> {
+  if (opts.runMode === "dryRun") {
+    opts.trace.info(`[dry-run] Skipped requestApproval: ${request.title}`, {
+      dryRun: true,
+      actions: request.actions.map((a) => a.id),
+    });
+    return {
+      approvalId: "dry-run",
+      expiresAt: Date.now() + (request.ttlMs ?? 86_400_000),
+    };
+  }
+  if (!opts.manager) {
+    throw new Error("ApprovalManager is not available in this runtime");
+  }
+  return await opts.manager.requestApproval(request, {
+    scriptId: opts.scriptId,
+    runId: opts.runId,
+    targetKind: opts.targetKind,
+    targetId: opts.targetId,
+  });
+}
+
 export class SessionNotifyHandle implements NotifyHandle {
   /** dry-run 期间被拦下的通知，便于测试与运行报告核对。 */
   readonly intercepted: NotifyMessage[] = [];
@@ -674,6 +750,11 @@ export class SessionNotifyHandle implements NotifyHandle {
   constructor(
     private readonly session: AutomationSession,
     private readonly runMode: RunMode = "live",
+    private readonly approval?: {
+      manager: ApprovalManager;
+      scriptId?: string;
+      signal?: AbortSignal;
+    },
   ) {}
 
   async send(message: NotifyMessage): Promise<void> {
@@ -694,6 +775,31 @@ export class SessionNotifyHandle implements NotifyHandle {
       metadata: { eventType: "script.notify" },
     });
   }
+
+  async waitForApproval(request: ApprovalWaitRequest): Promise<ApprovalWaitResult> {
+    return await executeWaitForApproval(request, {
+      runMode: this.runMode,
+      trace: this.session.trace,
+      manager: this.approval?.manager,
+      scriptId: this.approval?.scriptId,
+      runId: this.session.runId,
+      targetKind: "device",
+      targetId: this.session.device.deviceId,
+      signal: this.approval?.signal ?? this.session.signal,
+    });
+  }
+
+  async requestApproval(request: ApprovalAsyncRequest): Promise<ApprovalAsyncReceipt> {
+    return await executeRequestApproval(request, {
+      runMode: this.runMode,
+      trace: this.session.trace,
+      manager: this.approval?.manager,
+      scriptId: this.approval?.scriptId,
+      runId: this.session.runId,
+      targetKind: "device",
+      targetId: this.session.device.deviceId,
+    });
+  }
 }
 
 /**
@@ -705,8 +811,15 @@ export class TraceNotifyHandle implements NotifyHandle {
   constructor(
     private readonly trace: TraceLoggerContract,
     private readonly emitNotification: (event: NotificationEvent) => void,
-    private readonly context: { runId: string; targetKind?: TargetKind; targetId?: string },
+    private readonly context: {
+      runId: string;
+      scriptId?: string;
+      targetKind?: TargetKind;
+      targetId?: string;
+      signal?: AbortSignal;
+    },
     private readonly runMode: RunMode = "live",
+    private readonly approvalManager?: ApprovalManager,
   ) {}
 
   async send(message: NotifyMessage): Promise<void> {
@@ -729,6 +842,31 @@ export class TraceNotifyHandle implements NotifyHandle {
       ...(this.context.targetId ? { targetId: this.context.targetId } : {}),
       ts: Date.now(),
       metadata: { eventType: "script.notify" },
+    });
+  }
+
+  async waitForApproval(request: ApprovalWaitRequest): Promise<ApprovalWaitResult> {
+    return await executeWaitForApproval(request, {
+      runMode: this.runMode,
+      trace: this.trace,
+      manager: this.approvalManager,
+      scriptId: this.context.scriptId,
+      runId: this.context.runId,
+      targetKind: this.context.targetKind,
+      targetId: this.context.targetId,
+      signal: this.context.signal,
+    });
+  }
+
+  async requestApproval(request: ApprovalAsyncRequest): Promise<ApprovalAsyncReceipt> {
+    return await executeRequestApproval(request, {
+      runMode: this.runMode,
+      trace: this.trace,
+      manager: this.approvalManager,
+      scriptId: this.context.scriptId,
+      runId: this.context.runId,
+      targetKind: this.context.targetKind,
+      targetId: this.context.targetId,
     });
   }
 }
