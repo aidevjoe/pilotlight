@@ -100,13 +100,11 @@ export function ScriptParamRunModal({
       }
     >
       {paramRunModal && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <div className="pl-row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-            <span className="muted" style={{ fontSize: 12.5 }}>
-              {t("scripts.paramModal.targetDevicesLabel")}:
-            </span>
+        <div className="pl-flex-col pl-gap-3-5">
+          <div className="pl-row pl-gap-1-5 pl-flex-wrap pl-items-center">
+            <span className="muted pl-text-sm">{t("scripts.paramModal.targetDevicesLabel")}:</span>
             {targetLabels.length === 0 ? (
-              <span className="muted" style={{ fontSize: 12.5 }}>
+              <span className="muted pl-text-sm">
                 {t("scripts.paramModal.noCompatibleDevices")}
               </span>
             ) : (

@@ -85,7 +85,7 @@ export function ScriptDetailDrawer({
       title={t("scripts.detail.title", { name: detailScript?.name ?? "" })}
       subtitle={
         detailScript ? (
-          <span className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+          <span className="pl-row pl-gap-1-5 pl-flex-wrap">
             <span className="mono">v{detailScript.version}</span>
             {detailScript.author && (
               <>
@@ -124,8 +124,8 @@ export function ScriptDetailDrawer({
       }
       footer={
         detailScript ? (
-          <div className="pl-between" style={{ width: "100%", gap: 8, flexWrap: "wrap" }}>
-            <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
+          <div className="pl-between pl-w-full pl-gap-2 pl-flex-wrap">
+            <div className="pl-row pl-gap-2 pl-flex-wrap">
               <Button size="sm" variant="primary" onClick={() => onEditSource(detailScript)}>
                 <FileCode2 size={12} /> {t("scripts.detail.editSource")}
               </Button>
@@ -188,7 +188,7 @@ export function ScriptDetailDrawer({
               <div className="pl-drawer-section-head">
                 <strong>{t("scripts.detail.descriptionLabel")}</strong>
               </div>
-              <div className="secondary" style={{ fontSize: 12.5, lineHeight: 1.55 }}>
+              <div className="secondary" style={{ fontSize: "var(--text-sm)", lineHeight: 1.55 }}>
                 {detailScript.description}
               </div>
             </section>
@@ -197,43 +197,41 @@ export function ScriptDetailDrawer({
           {/* 权限声明卡片 */}
           <section className="pl-drawer-section">
             <div className="pl-drawer-section-head">
-              <span className="pl-row" style={{ gap: 6 }}>
+              <span className="pl-row pl-gap-1-5">
                 <Shield size={13} style={{ color: "var(--accent-primary)" }} aria-hidden="true" />
                 <strong>{t("scripts.detail.permissions")}</strong>
               </span>
               <Badge tone="neutral">{permissions.length}</Badge>
             </div>
             {permissions.length === 0 ? (
-              <div className="muted" style={{ fontSize: 12 }}>
-                {t("scripts.detail.noPermissions")}
-              </div>
+              <div className="muted pl-text-xs">{t("scripts.detail.noPermissions")}</div>
             ) : (
               <div className="pl-script-perm-list">
                 {permissions.map((p) => {
                   const meta = permLookup.get(p);
                   return (
                     <div key={p} className="pl-script-perm-row">
-                      <div className="pl-between" style={{ gap: 6 }}>
-                        <div className="pl-row" style={{ gap: 6, minWidth: 0, flexWrap: "wrap" }}>
+                      <div className="pl-between pl-gap-1-5">
+                        <div className="pl-row pl-gap-1-5 pl-min-w-0 pl-flex-wrap">
                           <code className="mono pl-script-perm-id">{p}</code>
-                          <span style={{ fontSize: 12, fontWeight: 600 }}>
+                          <span className="pl-text-xs pl-font-semibold">
                             {meta ? meta.label : t("scripts.detail.customPermission")}
                           </span>
                         </div>
                         {meta && <Badge tone={meta.riskTone}>{meta.riskLabel}</Badge>}
                       </div>
                       {meta && (
-                        <div className="muted" style={{ fontSize: 11.5, lineHeight: 1.45 }}>
+                        <div
+                          className="muted"
+                          style={{ fontSize: "var(--text-xs)", lineHeight: 1.45 }}
+                        >
                           {meta.desc}
                         </div>
                       )}
                       {(p === "env.read" || p === "env.status" || p === "env.write") &&
                         detailScript.allowedEnv &&
                         detailScript.allowedEnv.length > 0 && (
-                          <div
-                            className="pl-row"
-                            style={{ gap: 4, flexWrap: "wrap", marginTop: 4 }}
-                          >
+                          <div className="pl-row pl-gap-1 pl-flex-wrap pl-mt-1">
                             {detailScript.allowedEnv.map((envName) => {
                               const isAccountEnv = detailScript.accountEnv === envName;
                               return (
@@ -257,7 +255,7 @@ export function ScriptDetailDrawer({
           {showPatrolTargets && (
             <section className="pl-drawer-section">
               <div className="pl-drawer-section-head">
-                <span className="pl-row" style={{ gap: 6 }}>
+                <span className="pl-row pl-gap-1-5">
                   <Smartphone
                     size={13}
                     style={{ color: "var(--accent-primary)" }}
@@ -274,9 +272,9 @@ export function ScriptDetailDrawer({
                 const current = detailScript.targetDevices ?? [];
                 return (
                   <>
-                    <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
+                    <div className="pl-row pl-flex-wrap pl-gap-1-5">
                       {!canBindHeadless && compatibleDetailDevices.length === 0 ? (
-                        <span className="muted" style={{ fontSize: 12 }}>
+                        <span className="muted pl-text-xs">
                           {t("scripts.detail.patrolNoCompatibleDevices")}
                         </span>
                       ) : (
@@ -304,9 +302,7 @@ export function ScriptDetailDrawer({
                         </>
                       )}
                     </div>
-                    <div className="muted" style={{ fontSize: 12 }}>
-                      {t("scripts.detail.patrolHint")}
-                    </div>
+                    <div className="muted pl-text-xs">{t("scripts.detail.patrolHint")}</div>
                   </>
                 );
               })()}
@@ -316,7 +312,7 @@ export function ScriptDetailDrawer({
           {/* 版本历史卡片 */}
           <section className="pl-drawer-section">
             <div className="pl-drawer-section-head">
-              <span className="pl-row" style={{ gap: 6 }}>
+              <span className="pl-row pl-gap-1-5">
                 <History size={13} style={{ color: "var(--accent-primary)" }} aria-hidden="true" />
                 <strong>
                   {t("scripts.detail.versionsHeader", {
@@ -344,23 +340,21 @@ export function ScriptDetailDrawer({
                       className="pl-version-row"
                       data-active={v.isActive ? "true" : undefined}
                     >
-                      <div style={{ minWidth: 0 }}>
-                        <div className="pl-row" style={{ gap: 6 }}>
-                          <strong className="mono" style={{ fontSize: 12.5 }}>
-                            v{v.version}
-                          </strong>
+                      <div className="pl-min-w-0">
+                        <div className="pl-row pl-gap-1-5">
+                          <strong className="mono pl-text-sm">v{v.version}</strong>
                           {v.isActive && (
                             <Badge tone="success">{t("scripts.detail.activeVersion")}</Badge>
                           )}
                         </div>
-                        <div className="muted mono" style={{ fontSize: 11, marginTop: 2 }}>
+                        <div className="muted mono pl-text-2xs pl-mt-0-5">
                           {installedText
                             ? `${installedText} · ${v.packageSha256.slice(0, 16)}…`
                             : `${v.packageSha256.slice(0, 16)}…`}
                         </div>
                       </div>
                       {!v.isActive && (
-                        <div className="pl-row" style={{ gap: 6, flexShrink: 0 }}>
+                        <div className="pl-row pl-gap-1-5 pl-shrink-0">
                           <Button
                             size="sm"
                             disabled={rollingBackKey !== null}
@@ -395,9 +389,7 @@ export function ScriptDetailDrawer({
                 })}
               </div>
             ) : (
-              <div className="muted" style={{ fontSize: 12.5 }}>
-                {t("scripts.detail.noVersionHistory")}
-              </div>
+              <div className="muted pl-text-sm">{t("scripts.detail.noVersionHistory")}</div>
             )}
           </section>
         </div>

@@ -85,7 +85,7 @@ export function ScriptParamsForm({
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+    <div className="pl-stack">
       {entries.map(([key, prop]) => {
         const label = prop.title ?? key;
         const isRequired = requiredSet.has(key);
@@ -104,7 +104,7 @@ export function ScriptParamsForm({
               }}
             >
               <div className="pl-between">
-                <span style={{ fontWeight: 600, fontSize: 13 }}>
+                <span className="pl-font-semibold pl-text-sm">
                   {label}
                   {isRequired && (
                     <span className="text-danger" style={{ marginLeft: 4 }}>
@@ -118,11 +118,7 @@ export function ScriptParamsForm({
                   onChange={(next) => updateField(key, next)}
                 />
               </div>
-              {prop.description && (
-                <span className="muted" style={{ fontSize: 12 }}>
-                  {prop.description}
-                </span>
-              )}
+              {prop.description && <span className="muted pl-text-xs">{prop.description}</span>}
             </div>
           );
         }
@@ -153,11 +149,7 @@ export function ScriptParamsForm({
                   </option>
                 ))}
               </select>
-              {prop.description && (
-                <span className="muted" style={{ fontSize: 12 }}>
-                  {prop.description}
-                </span>
-              )}
+              {prop.description && <span className="muted pl-text-xs">{prop.description}</span>}
             </label>
           );
         }
@@ -195,11 +187,7 @@ export function ScriptParamsForm({
                   }
                 }}
               />
-              {prop.description && (
-                <span className="muted" style={{ fontSize: 12 }}>
-                  {prop.description}
-                </span>
-              )}
+              {prop.description && <span className="muted pl-text-xs">{prop.description}</span>}
             </label>
           );
         }
@@ -221,11 +209,7 @@ export function ScriptParamsForm({
               placeholder={prop.placeholder}
               onChange={(e) => updateField(key, e.target.value)}
             />
-            {prop.description && (
-              <span className="muted" style={{ fontSize: 12 }}>
-                {prop.description}
-              </span>
-            )}
+            {prop.description && <span className="muted pl-text-xs">{prop.description}</span>}
           </label>
         );
       })}

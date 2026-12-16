@@ -35,12 +35,13 @@ export function ScriptBatchBar({
 
   return (
     <aside className="pl-batch-bar" aria-label={t("scripts.batch.aria")}>
-      <div className="pl-between" style={{ flexWrap: "wrap", gap: 8 }}>
-        <div className="pl-row" style={{ flexWrap: "wrap" }}>
+      <div className="pl-between pl-flex-wrap pl-gap-2">
+        <div className="pl-row pl-flex-wrap">
           <strong>{t("scripts.batch.selectedCount", { count: selectedOrder.length })}</strong>
           <select
             className="pl-select"
-            style={{ width: "auto", minHeight: 34, padding: "4px 8px", fontSize: 12.5 }}
+            aria-label={t("scripts.batch.orderAria")}
+            style={{ width: "auto", minHeight: 34, padding: "4px 8px", fontSize: "var(--text-sm)" }}
             value={batchOrderMode}
             onChange={(e) => onOrderModeChange(e.target.value as "fixed" | "random")}
           >
@@ -49,7 +50,7 @@ export function ScriptBatchBar({
           </select>
         </div>
 
-        <div className="pl-row" style={{ flexWrap: "wrap" }}>
+        <div className="pl-row pl-flex-wrap">
           <Button size="sm" onClick={onClear}>
             {t("scripts.batch.clearSelection")}
           </Button>

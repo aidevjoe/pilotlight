@@ -73,11 +73,9 @@ export function EditorSnippetConsole({
         }}
       />
       <div className="pl-editor-console-head">
-        <div className="pl-row" style={{ gap: 6, minWidth: 0, flex: 1 }}>
+        <div className="pl-row pl-gap-1-5 pl-min-w-0 pl-flex-1">
           <Terminal size={13} style={{ flexShrink: 0 }} />
-          <strong style={{ fontSize: 12, flexShrink: 0 }}>
-            {t("scripts.editor.consoleTitle")}
-          </strong>
+          <strong className="pl-text-xs pl-shrink-0">{t("scripts.editor.consoleTitle")}</strong>
           {evalRunning ? (
             <Badge tone="info">{t("scripts.editor.runningScript")}</Badge>
           ) : evalResult ? (
@@ -86,14 +84,10 @@ export function EditorSnippetConsole({
             </Badge>
           ) : null}
           {!evalRunning && evalResult && (
-            <span className="muted mono" style={{ fontSize: 11.5, flexShrink: 0 }}>
-              {evalResult.durationMs}ms
-            </span>
+            <span className="muted mono pl-text-xs pl-shrink-0">{evalResult.durationMs}ms</span>
           )}
           {evalResult?.snippetPreview && (
-            <code className="muted mono truncate" style={{ fontSize: 11 }}>
-              {evalResult.snippetPreview}
-            </code>
+            <code className="muted mono truncate pl-text-2xs">{evalResult.snippetPreview}</code>
           )}
         </div>
         <div className="pl-row" style={{ gap: 2, flexShrink: 0 }}>

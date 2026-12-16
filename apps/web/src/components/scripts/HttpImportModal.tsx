@@ -467,7 +467,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
         )
       }
     >
-      <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      <div className="pl-flex-col pl-gap-3-5">
         {error && (
           <div
             role="alert"
@@ -476,7 +476,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
               borderRadius: 8,
               background: "var(--danger-soft, rgba(239, 68, 68, 0.12))",
               color: "var(--danger, #ef4444)",
-              fontSize: 13,
+              fontSize: "var(--text-sm)",
             }}
           >
             {error}
@@ -485,11 +485,9 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
 
         {!parsed ? (
           <>
-            <div className="pl-between" style={{ gap: 10, flexWrap: "wrap" }}>
-              <span className="muted" style={{ fontSize: 12.5 }}>
-                {t("scripts.httpImport.step1Hint")}
-              </span>
-              <label className="pl-btn" style={{ cursor: "pointer" }}>
+            <div className="pl-between pl-gap-2-5 pl-flex-wrap">
+              <span className="muted pl-text-sm">{t("scripts.httpImport.step1Hint")}</span>
+              <label className="pl-btn pl-pointer">
                 <FileUp size={14} /> {t("scripts.httpImport.uploadHarBtn")}
                 <input
                   type="file"
@@ -504,11 +502,9 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
             </div>
 
             {fileName && (
-              <div className="pl-row" style={{ gap: 8 }}>
+              <div className="pl-row pl-gap-2">
                 <Badge tone="info">{fileName}</Badge>
-                <span className="muted" style={{ fontSize: 12 }}>
-                  {(rawText.length / 1024).toFixed(1)} KB
-                </span>
+                <span className="muted pl-text-xs">{(rawText.length / 1024).toFixed(1)} KB</span>
               </div>
             )}
 
@@ -517,7 +513,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
               rows={12}
               style={{
                 fontFamily: "var(--font-mono, monospace)",
-                fontSize: 12.5,
+                fontSize: "var(--text-sm)",
                 resize: "vertical",
               }}
               placeholder={t("scripts.httpImport.textareaPlaceholder")}
@@ -536,10 +532,10 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
           </>
         ) : (
           <>
-            <div className="pl-between" style={{ gap: 10, flexWrap: "wrap" }}>
-              <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
+            <div className="pl-between pl-gap-2-5 pl-flex-wrap">
+              <div className="pl-row pl-gap-2 pl-flex-wrap">
                 <Badge tone="info">{formatImportFormatLabel(parsed.format)}</Badge>
-                <span style={{ fontSize: 13 }}>
+                <span className="pl-text-sm">
                   {t("scripts.httpImport.parsedSummary", {
                     format: formatImportFormatLabel(parsed.format),
                     total: parsed.totalCount,
@@ -547,19 +543,17 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                   })}
                 </span>
               </div>
-              <div className="pl-row" style={{ gap: 8 }}>
+              <div className="pl-row pl-gap-2">
                 {visibleRequests.length > 1 && (
-                  <span className="muted" style={{ fontSize: 11.5 }}>
-                    {t("scripts.httpImport.dragHint")}
-                  </span>
+                  <span className="muted pl-text-xs">{t("scripts.httpImport.dragHint")}</span>
                 )}
-                <span className="muted" style={{ fontSize: 12.5 }}>
+                <span className="muted pl-text-sm">
                   {t("scripts.httpImport.selectedCount", { count: selectedOrder.length })}
                 </span>
               </div>
             </div>
 
-            <div className="pl-between" style={{ gap: 8, flexWrap: "wrap" }}>
+            <div className="pl-between pl-gap-2 pl-flex-wrap">
               <input
                 type="search"
                 className="pl-input"
@@ -568,9 +562,9 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                 value={filterText}
                 onChange={(e) => setFilterText(e.target.value)}
               />
-              <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
+              <div className="pl-row pl-gap-2 pl-flex-wrap">
                 {parsed.noiseCount > 0 && (
-                  <label className="pl-row" style={{ gap: 6, fontSize: 12.5, cursor: "pointer" }}>
+                  <label className="pl-row pl-gap-1-5 pl-text-sm pl-pointer">
                     <input
                       type="checkbox"
                       checked={showNoise}
@@ -610,7 +604,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
             </div>
 
             {hostSummary.length > 1 && (
-              <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+              <div className="pl-row pl-gap-1-5 pl-flex-wrap">
                 <FilterChip active={hostFilter === null} onClick={() => setHostFilter(null)}>
                   {t("scripts.httpImport.allHosts")} ({hostSummary.reduce((s, h) => s + h.count, 0)}
                   )
@@ -709,7 +703,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                         setDropTarget(null);
                       }}
                     >
-                      <div className="pl-row" style={{ gap: 6, flex: 1, minWidth: 0 }}>
+                      <div className="pl-row pl-gap-1-5 pl-flex-1 pl-min-w-0">
                         {canReorder && <GripVertical size={13} className="muted pl-drag-handle" />}
                         <Button
                           size="sm"
@@ -730,10 +724,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                         >
                           {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                         </Button>
-                        <label
-                          className="pl-row"
-                          style={{ gap: 8, flex: 1, minWidth: 0, cursor: "pointer" }}
-                        >
+                        <label className="pl-row pl-gap-2 pl-flex-1 pl-min-w-0 pl-pointer">
                           <input
                             type="checkbox"
                             checked={checked}
@@ -745,7 +736,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                             title={r.url}
                             style={{
                               fontFamily: "var(--font-mono, monospace)",
-                              fontSize: 12,
+                              fontSize: "var(--text-xs)",
                               overflow: "hidden",
                               textOverflow: "ellipsis",
                               whiteSpace: "nowrap",
@@ -756,13 +747,18 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                           </span>
                         </label>
                       </div>
-                      <div className="pl-row" style={{ gap: 6, flexShrink: 0 }}>
+                      <div className="pl-row pl-gap-1-5 pl-shrink-0">
                         <Button
                           size="sm"
                           variant="ghost"
                           disabled={testingIndex !== null}
                           title={t("scripts.httpImport.testTitle")}
-                          style={{ padding: "2px 6px", fontSize: 11.5, height: 22, minHeight: 22 }}
+                          style={{
+                            padding: "2px 6px",
+                            fontSize: "var(--text-xs)",
+                            height: 22,
+                            minHeight: 22,
+                          }}
                           onClick={(e) => {
                             e.stopPropagation();
                             void handleTestRequest(r.index);
@@ -808,7 +804,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                           borderRadius: 6,
                           border: "1px solid var(--border)",
                           background: "var(--surface-1, rgba(0, 0, 0, 0.03))",
-                          fontSize: 12,
+                          fontSize: "var(--text-xs)",
                           display: "flex",
                           flexDirection: "column",
                           gap: 8,
@@ -818,14 +814,14 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                           style={{
                             fontFamily: "var(--font-mono, monospace)",
                             wordBreak: "break-all",
-                            fontSize: 11.5,
+                            fontSize: "var(--text-xs)",
                           }}
                         >
                           {r.method} {r.url}
                         </div>
 
                         {(r.contentType || r.responseMimeType) && (
-                          <div className="pl-row muted" style={{ gap: 10, fontSize: 11.5 }}>
+                          <div className="pl-row muted pl-gap-2-5 pl-text-xs">
                             {r.contentType && <span>Content-Type: {r.contentType}</span>}
                             {r.responseMimeType && <span>Response: {r.responseMimeType}</span>}
                           </div>
@@ -840,7 +836,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                               padding: "6px 8px",
                               borderRadius: 6,
                               background: "var(--warn-soft, rgba(245, 158, 11, 0.12))",
-                              fontSize: 11.5,
+                              fontSize: "var(--text-xs)",
                             }}
                           >
                             <AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 1 }} />
@@ -866,28 +862,22 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                               background: "var(--surface-2, rgba(128, 128, 128, 0.06))",
                             }}
                           >
-                            <div className="pl-between" style={{ gap: 8, flexWrap: "wrap" }}>
-                              <div className="pl-row" style={{ gap: 6 }}>
-                                <span style={{ fontWeight: 600, fontSize: 11.5 }}>
+                            <div className="pl-between pl-gap-2 pl-flex-wrap">
+                              <div className="pl-row pl-gap-1-5">
+                                <span className="pl-font-semibold pl-text-xs">
                                   {t("scripts.httpImport.testResponseTitle")}
                                 </span>
                                 <Badge tone={testResult.ok ? "success" : "danger"}>
                                   {testResult.status > 0 ? testResult.status : "ERR"}
                                 </Badge>
-                                <span className="muted" style={{ fontSize: 11.5 }}>
-                                  {testResult.durationMs}ms
-                                </span>
+                                <span className="muted pl-text-xs">{testResult.durationMs}ms</span>
                                 {testResult.contentType && (
-                                  <span className="muted" style={{ fontSize: 11.5 }}>
-                                    {testResult.contentType}
-                                  </span>
+                                  <span className="muted pl-text-xs">{testResult.contentType}</span>
                                 )}
                               </div>
                             </div>
                             {testResult.error ? (
-                              <div style={{ color: "var(--danger, #ef4444)", fontSize: 11.5 }}>
-                                {testResult.error}
-                              </div>
+                              <div className="pl-text-danger pl-text-xs">{testResult.error}</div>
                             ) : (
                               <pre
                                 style={{
@@ -896,7 +886,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                                   borderRadius: 4,
                                   background: "var(--surface-1, rgba(0, 0, 0, 0.04))",
                                   fontFamily: "var(--font-mono, monospace)",
-                                  fontSize: 11.5,
+                                  fontSize: "var(--text-xs)",
                                   maxHeight: 160,
                                   overflow: "auto",
                                   whiteSpace: "pre-wrap",
@@ -907,11 +897,11 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                               </pre>
                             )}
                             {testResult.suggestedKeywords.length > 0 && (
-                              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                                <span className="muted" style={{ fontSize: 11.5 }}>
+                              <div className="pl-flex-col pl-gap-1">
+                                <span className="muted pl-text-xs">
                                   {t("scripts.httpImport.testKeywordsHint")}
                                 </span>
-                                <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                                <div className="pl-row pl-gap-1-5 pl-flex-wrap">
                                   {testResult.suggestedKeywords.map((kw) => (
                                     <span
                                       key={kw}
@@ -922,13 +912,13 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                                         borderRadius: 6,
                                         border: "1px solid var(--border)",
                                         background: "var(--surface-1, rgba(0, 0, 0, 0.03))",
-                                        fontSize: 11.5,
+                                        fontSize: "var(--text-xs)",
                                       }}
                                     >
                                       <code
                                         style={{
                                           fontFamily: "var(--font-mono, monospace)",
-                                          fontSize: 11,
+                                          fontSize: "var(--text-2xs)",
                                         }}
                                       >
                                         {kw}
@@ -940,7 +930,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                                           padding: "0 4px",
                                           height: 18,
                                           minHeight: 18,
-                                          fontSize: 11,
+                                          fontSize: "var(--text-2xs)",
                                         }}
                                         onClick={() => appendKeyword("success", kw)}
                                       >
@@ -953,7 +943,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                                           padding: "0 4px",
                                           height: 18,
                                           minHeight: 18,
-                                          fontSize: 11,
+                                          fontSize: "var(--text-2xs)",
                                         }}
                                         onClick={() => appendKeyword("expired", kw)}
                                       >
@@ -973,7 +963,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
 
                         {queryParams.length > 0 && (
                           <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-                            <span className="muted" style={{ fontWeight: 600, fontSize: 11.5 }}>
+                            <span className="muted pl-font-semibold pl-text-xs">
                               {t("scripts.httpImport.detailQuery", { count: queryParams.length })}
                             </span>
                             <div
@@ -982,7 +972,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                                 gridTemplateColumns: "minmax(90px, auto) 1fr",
                                 gap: "2px 10px",
                                 fontFamily: "var(--font-mono, monospace)",
-                                fontSize: 11.5,
+                                fontSize: "var(--text-xs)",
                               }}
                             >
                               {(() => {
@@ -993,7 +983,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                                   return (
                                     <div key={`${p.name}#${count}`} style={{ display: "contents" }}>
                                       <span className="muted">{p.name}</span>
-                                      <span style={{ wordBreak: "break-all" }}>
+                                      <span className="pl-break-all">
                                         {p.value}
                                         {p.sensitive && (
                                           <span style={{ marginLeft: 6 }}>
@@ -1013,7 +1003,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
 
                         {headers.length > 0 && (
                           <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-                            <span className="muted" style={{ fontWeight: 600, fontSize: 11.5 }}>
+                            <span className="muted pl-font-semibold pl-text-xs">
                               {t("scripts.httpImport.detailHeaders", { count: headers.length })}
                             </span>
                             <div
@@ -1024,13 +1014,13 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                                 gridTemplateColumns: "minmax(110px, auto) 1fr",
                                 gap: "2px 10px",
                                 fontFamily: "var(--font-mono, monospace)",
-                                fontSize: 11.5,
+                                fontSize: "var(--text-xs)",
                               }}
                             >
                               {headers.map((h) => (
                                 <div key={h.name} style={{ display: "contents" }}>
                                   <span className="muted">{h.name}</span>
-                                  <span style={{ wordBreak: "break-all" }}>
+                                  <span className="pl-break-all">
                                     {h.value}
                                     {h.sensitive && (
                                       <span style={{ marginLeft: 6 }}>
@@ -1048,7 +1038,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
 
                         {r.bodyPreview && (
                           <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-                            <span className="muted" style={{ fontWeight: 600, fontSize: 11.5 }}>
+                            <span className="muted pl-font-semibold pl-text-xs">
                               {t("scripts.httpImport.detailBody")}
                             </span>
                             <pre
@@ -1058,7 +1048,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                                 borderRadius: 4,
                                 background: "var(--surface-2, rgba(128, 128, 128, 0.08))",
                                 fontFamily: "var(--font-mono, monospace)",
-                                fontSize: 11.5,
+                                fontSize: "var(--text-xs)",
                                 maxHeight: 140,
                                 overflow: "auto",
                                 whiteSpace: "pre-wrap",
@@ -1083,7 +1073,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                 gap: 10,
               }}
             >
-              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
+              <label className="pl-flex-col pl-gap-1 pl-text-sm">
                 <span className="muted">{t("scripts.httpImport.fieldScriptId")}</span>
                 <input
                   className="pl-input"
@@ -1092,7 +1082,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                   onChange={(e) => setScriptId(e.target.value)}
                 />
               </label>
-              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
+              <label className="pl-flex-col pl-gap-1 pl-text-sm">
                 <span className="muted">{t("scripts.httpImport.fieldName")}</span>
                 <input
                   className="pl-input"
@@ -1100,7 +1090,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                   onChange={(e) => setScriptName(e.target.value)}
                 />
               </label>
-              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
+              <label className="pl-flex-col pl-gap-1 pl-text-sm">
                 <span className="muted">{t("scripts.httpImport.fieldLanguage")}</span>
                 <select
                   className="pl-input"
@@ -1111,7 +1101,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                   <option value="js">JavaScript (index.js)</option>
                 </select>
               </label>
-              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
+              <label className="pl-flex-col pl-gap-1 pl-text-sm">
                 <span className="muted">{t("scripts.httpImport.fieldImpersonate")}</span>
                 <select
                   className="pl-input"
@@ -1119,10 +1109,10 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                   onChange={(e) => setImpersonate(e.target.value as ImpersonateSelectValue)}
                 >
                   <option value="off">{t("scripts.httpImport.impersonateOff")}</option>
-                  <option value="chrome">chrome</option>
-                  <option value="firefox">firefox</option>
-                  <option value="okhttp">okhttp</option>
-                  <option value="ios18">ios18</option>
+                  <option value="chrome">Chrome</option>
+                  <option value="firefox">Firefox</option>
+                  <option value="okhttp">OkHttp</option>
+                  <option value="ios18">iOS 18</option>
                 </select>
               </label>
               {hasSelectedCredential &&
@@ -1130,9 +1120,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                   const trimmedEnv = envName.trim();
                   const existingCount = trimmedEnv ? (existingEnvCounts.get(trimmedEnv) ?? 0) : 0;
                   return (
-                    <label
-                      style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}
-                    >
+                    <label className="pl-flex-col pl-gap-1 pl-text-sm">
                       <span className="muted">{t("scripts.httpImport.fieldEnvName")}</span>
                       <input
                         className="pl-input"
@@ -1151,7 +1139,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                         <span
                           className="muted"
                           style={{
-                            fontSize: 11.5,
+                            fontSize: "var(--text-xs)",
                             color: existingCount > 0 ? "var(--success, #10b981)" : undefined,
                           }}
                         >
@@ -1172,7 +1160,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                 gap: 10,
               }}
             >
-              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
+              <label className="pl-flex-col pl-gap-1 pl-text-sm">
                 <span className="muted">{t("scripts.httpImport.fieldAuthExpiredKeywords")}</span>
                 <input
                   className="pl-input"
@@ -1180,11 +1168,11 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                   value={authExpiredKeywordsInput}
                   onChange={(e) => setAuthExpiredKeywordsInput(e.target.value)}
                 />
-                <span className="muted" style={{ fontSize: 11.5 }}>
+                <span className="muted pl-text-xs">
                   {t("scripts.httpImport.hintAuthExpiredKeywords")}
                 </span>
               </label>
-              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
+              <label className="pl-flex-col pl-gap-1 pl-text-sm">
                 <span className="muted">{t("scripts.httpImport.fieldSuccessKeywords")}</span>
                 <input
                   className="pl-input"
@@ -1192,7 +1180,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                   value={successKeywordsInput}
                   onChange={(e) => setSuccessKeywordsInput(e.target.value)}
                 />
-                <span className="muted" style={{ fontSize: 11.5 }}>
+                <span className="muted pl-text-xs">
                   {t("scripts.httpImport.hintSuccessKeywords")}
                 </span>
               </label>
@@ -1210,7 +1198,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                   background: "var(--surface-2, rgba(128,128,128,0.06))",
                 }}
               >
-                <label className="pl-row" style={{ gap: 8, fontSize: 13, cursor: "pointer" }}>
+                <label className="pl-row pl-gap-2 pl-text-sm pl-pointer">
                   <input
                     type="checkbox"
                     checked={useAccountEnv}
@@ -1218,7 +1206,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                   />
                   <span>{t("scripts.httpImport.useAccountEnv")}</span>
                 </label>
-                <label className="pl-row" style={{ gap: 8, fontSize: 13, cursor: "pointer" }}>
+                <label className="pl-row pl-gap-2 pl-text-sm pl-pointer">
                   <input
                     type="checkbox"
                     checked={saveExtractedEnv}
@@ -1233,11 +1221,11 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                   </span>
                 </label>
                 {saveExtractedEnv ? (
-                  <span className="muted" style={{ fontSize: 12, paddingLeft: 22 }}>
+                  <span className="muted" style={{ fontSize: "var(--text-xs)", paddingLeft: 22 }}>
                     {t("scripts.httpImport.saveExtractedEnvHint")}
                   </span>
                 ) : (
-                  <span className="muted" style={{ fontSize: 12, paddingLeft: 22 }}>
+                  <span className="muted" style={{ fontSize: "var(--text-xs)", paddingLeft: 22 }}>
                     {t("scripts.httpImport.unsavedEnvReminder", {
                       envName:
                         envName.trim() ||
@@ -1256,13 +1244,13 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                   padding: "10px 12px",
                   borderRadius: 8,
                   background: "var(--warn-soft, rgba(245, 158, 11, 0.12))",
-                  fontSize: 12.5,
+                  fontSize: "var(--text-sm)",
                   display: "flex",
                   flexDirection: "column",
                   gap: 4,
                 }}
               >
-                <div className="pl-row" style={{ gap: 6, fontWeight: 600 }}>
+                <div className="pl-row pl-gap-1-5 pl-font-semibold">
                   <AlertTriangle size={14} />
                   <span>{t("scripts.httpImport.warningsTitle")}</span>
                 </div>

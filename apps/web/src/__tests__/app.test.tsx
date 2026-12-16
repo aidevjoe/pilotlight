@@ -56,13 +56,17 @@ describe("@pilot/web console app", () => {
       import("../pages/SchedulesPage.js"),
       import("../pages/HistoryPage.js"),
       import("../pages/SettingsPage.js"),
+      import("../pages/settings/CastingSection.js"),
+      import("../pages/settings/RecognitionSection.js"),
+      import("../pages/settings/SecuritySection.js"),
+      import("../pages/settings/AboutSection.js"),
       import("../pages/NotificationsPage.js"),
     ]);
   });
 
   beforeEach(() => {
     localStorage.clear();
-    localStorage.setItem("pilotlight:locale", "zh-CN");
+    localStorage.setItem("pilotlight:locale", "en-US");
     window.location.hash = "";
     MockEventSource.instances = [];
     container = document.createElement("div");
@@ -233,145 +237,147 @@ describe("@pilot/web console app", () => {
     });
 
     expect(container.textContent).toContain("Pilotlight");
-    expect(container.textContent).toContain("已安装脚本");
+    expect(container.textContent).toContain("Installed Scripts");
     expect(container.textContent).toContain("Meizu 20");
     // Dashboard device cards provide 投屏 + 去运行 shortcuts instead of 巡检 button
     expect(
-      Array.from(container.querySelectorAll("button")).some((b) => b.textContent?.includes("投屏")),
+      Array.from(container.querySelectorAll("button")).some((b) => b.textContent?.includes("Cast")),
     ).toBe(true);
     expect(
-      Array.from(container.querySelectorAll("button")).some((b) =>
-        b.textContent?.includes("去运行"),
-      ),
+      Array.from(container.querySelectorAll("button")).some((b) => b.textContent?.includes("Run")),
     ).toBe(true);
     expect(
       Array.from(container.querySelectorAll("button")).some(
-        (b) => b.textContent?.trim() === "巡检",
+        (b) => b.textContent?.trim() === "Patrol",
       ),
     ).toBe(false);
     // Topbar no longer shows redundant global device switcher
-    expect(container.querySelector('select[aria-label="当前焦点设备"]')).toBeNull();
+    expect(container.querySelector('select[aria-label="Active device"]')).toBeNull();
     // Sidebar shows 5+1 streamlined workspaces
-    expect(container.textContent).toContain("概览");
-    expect(container.textContent).toContain("设备控台");
-    expect(container.textContent).toContain("脚本中心");
-    expect(container.textContent).toContain("定时计划");
-    expect(container.textContent).toContain("运行记录");
-    expect(container.textContent).toContain("设置");
+    expect(container.textContent).toContain("Overview");
+    expect(container.textContent).toContain("Devices");
+    expect(container.textContent).toContain("Scripts");
+    expect(container.textContent).toContain("Schedules");
+    expect(container.textContent).toContain("History");
+    expect(container.textContent).toContain("Settings");
 
     // Navigate to Devices split-screen workbench
     const devicesBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
-    ).find((b) => b.textContent?.includes("设备控台"));
+    ).find((b) => b.textContent?.includes("Devices"));
     expect(devicesBtn).toBeDefined();
     await act(async () => {
       devicesBtn?.click();
       await new Promise((r) => setTimeout(r, 30));
     });
-    expect(container.textContent).toContain("192.168.1.100:5555");
-    expect(container.textContent).toContain("快捷运行 (Meizu 20)");
-    expect(container.textContent).toContain("运行日志");
+    const deviceSelectBtn = container.querySelector<HTMLButtonElement>(".pl-device-list-select");
+    expect(deviceSelectBtn?.textContent).toContain("Meizu 20");
+    expect(deviceSelectBtn?.textContent).toContain("Android");
+    expect(deviceSelectBtn?.textContent).not.toContain("192.168.1.100:5555");
+    expect(deviceSelectBtn?.title).toContain("192.168.1.100:5555");
+    expect(container.textContent).toContain("Quick Run (Meizu 20)");
+    expect(container.textContent).toContain("Run Logs");
     expect(container.textContent).toContain("Logcat");
 
     // Navigate to Schedules workspace
     const schedulesBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
-    ).find((b) => b.textContent?.includes("定时计划"));
+    ).find((b) => b.textContent?.includes("Schedules"));
     await act(async () => {
       schedulesBtn?.click();
       await new Promise((r) => setTimeout(r, 30));
     });
-    expect(container.textContent).toContain("定时计划");
+    expect(container.textContent).toContain("Schedules");
 
     // Navigate to Automation workspace -> open Market & Dev sub-tabs
     const scriptsBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
-    ).find((b) => b.textContent?.includes("脚本中心"));
+    ).find((b) => b.textContent?.includes("Scripts"));
     await act(async () => {
       scriptsBtn?.click();
       await new Promise((r) => setTimeout(r, 30));
     });
-    expect(container.textContent).toContain("脚本库");
+    expect(container.textContent).toContain("Script Library");
 
     const marketTabBtn = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
-      b.textContent?.includes("脚本市场"),
+      b.textContent?.includes("Script Market"),
     ) as HTMLButtonElement | undefined;
     await act(async () => {
       marketTabBtn?.click();
       await new Promise((r) => setTimeout(r, 30));
     });
-    expect(container.textContent).toContain("已订阅市场源");
+    expect(container.textContent).toContain("Subscribed Sources");
 
     const devTabBtn = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
-      b.textContent?.includes("开发工具"),
+      b.textContent?.includes("Dev Tools"),
     ) as HTMLButtonElement | undefined;
     await act(async () => {
       devTabBtn?.click();
       await new Promise((r) => setTimeout(r, 20));
     });
-    expect(container.textContent).toContain("设备与屏幕体检示例");
+    expect(container.textContent).toContain("Device & Screen Health Check");
 
     // Navigate to Settings workspace -> verify left-nav sections (general, casting, recognition, security, notifications)
     const settingsBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
-    ).find((b) => b.textContent?.includes("设置"));
+    ).find((b) => b.textContent?.includes("Settings"));
     await act(async () => {
       settingsBtn?.click();
       await new Promise((r) => setTimeout(r, 30));
     });
-    expect(container.textContent).toContain("界面偏好");
-    expect(container.textContent).toContain("后台调度");
+    expect(container.textContent).toContain("Preferences");
+    expect(container.textContent).toContain("Background Scheduling");
 
     const castingSubTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
-      b.textContent?.includes("设备投屏"),
+      b.textContent?.includes("Screen Casting"),
     ) as HTMLButtonElement | undefined;
     expect(castingSubTab).toBeDefined();
     await act(async () => {
       castingSubTab?.click();
-      await new Promise((r) => setTimeout(r, 20));
+      await new Promise((r) => setTimeout(r, 40));
     });
-    expect(container.textContent).toContain("自动解锁");
-    expect(container.textContent).toContain("结束后自动锁屏");
+    expect(container.textContent).toContain("Auto-unlock");
+    expect(container.textContent).toContain("Auto-lock After Run");
     expect(container.textContent).toContain("Swipt App");
 
     const recognitionSubTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
-      b.textContent?.includes("视觉识别"),
+      b.textContent?.includes("Vision & OCR"),
     ) as HTMLButtonElement | undefined;
     expect(recognitionSubTab).toBeDefined();
     await act(async () => {
       recognitionSubTab?.click();
-      await new Promise((r) => setTimeout(r, 20));
+      await new Promise((r) => setTimeout(r, 40));
     });
     // OCR 后端切换：端口等由项目内部固定，不暴露给用户
-    expect(container.textContent).toContain("文字识别 (OCR)");
-    expect(container.textContent).toContain("默认后端");
-    expect(container.textContent).not.toContain("端侧 OCR Service 参数");
+    expect(container.textContent).toContain("Optical Character Recognition (OCR)");
+    expect(container.textContent).toContain("Default Backend");
+    expect(container.textContent).not.toContain("On-device OCR Service Params");
     // 端侧模式下不展示 OCR API 接入区
-    expect(container.textContent).not.toContain("OCR API 接入");
+    expect(container.textContent).not.toContain("OCR API Integration");
 
     const securitySubTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
-      b.textContent?.includes("安全组件"),
+      b.textContent?.includes("Security"),
     ) as HTMLButtonElement | undefined;
     expect(securitySubTab).toBeDefined();
     await act(async () => {
       securitySubTab?.click();
-      await new Promise((r) => setTimeout(r, 20));
+      await new Promise((r) => setTimeout(r, 40));
     });
-    expect(container.textContent).toContain("端侧核心组件校验");
+    expect(container.textContent).toContain("Core Asset Integrity (SHA-256)");
 
     const notifySubTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
-      b.textContent?.includes("消息通知"),
+      b.textContent?.includes("Notifications"),
     ) as HTMLButtonElement | undefined;
     expect(notifySubTab).toBeDefined();
     await act(async () => {
       notifySubTab?.click();
-      await new Promise((r) => setTimeout(r, 20));
+      await new Promise((r) => setTimeout(r, 40));
     });
-    expect(container.textContent).toContain("消息推送");
+    expect(container.textContent).toContain("Notifications");
 
     // Toggle theme dark <-> light
     const themeBtn = container.querySelector(
-      'button[aria-label="切换明暗主题"]',
+      'button[aria-label="Toggle color theme"]',
     ) as HTMLButtonElement | null;
     expect(themeBtn).toBeTruthy();
     const prevTheme = document.documentElement.dataset.theme;
@@ -384,7 +390,7 @@ describe("@pilot/web console app", () => {
     await act(async () => {
       window.dispatchEvent(new CustomEvent("pilot:unauthorized"));
     });
-    expect(container.textContent).toContain("登录 Pilotlight 控制台");
+    expect(container.textContent).toContain("Sign in to Pilotlight Console");
   });
 
   it("toggles visible theme on the very first click when theme preference is system and OS prefers dark", async () => {
@@ -412,10 +418,10 @@ describe("@pilot/web console app", () => {
       expect(document.documentElement.dataset.theme).toBe("dark");
 
       const themeBtn = container.querySelector(
-        'button[aria-label="切换明暗主题"]',
+        'button[aria-label="Toggle color theme"]',
       ) as HTMLButtonElement | null;
       expect(themeBtn).toBeTruthy();
-      expect(themeBtn?.title).toBe("切换到日间主题");
+      expect(themeBtn?.title).toBe("Switch to light theme");
 
       // First click immediately switches dark -> light
       await act(async () => {
@@ -423,7 +429,7 @@ describe("@pilot/web console app", () => {
       });
       expect(document.documentElement.dataset.theme).toBe("light");
       expect(localStorage.getItem("pilot.theme")).toBe("light");
-      expect(themeBtn?.title).toBe("切换到暗黑主题");
+      expect(themeBtn?.title).toBe("Switch to dark theme");
 
       // Second click switches light -> dark
       await act(async () => {
@@ -436,7 +442,7 @@ describe("@pilot/web console app", () => {
     }
   });
 
-  it("runs parameterized scripts directly with defaults, opens ScriptParamsForm on 参数 button, and retains Monitor Dock logs after finish", async () => {
+  it("runs parameterized scripts directly with defaults, opens ScriptParamsForm on Params button, and retains Monitor Dock logs after finish", async () => {
     let runPostCalls = 0;
     let activeNow = true;
     const customFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -458,7 +464,7 @@ describe("@pilot/web console app", () => {
                     targetKind: "device",
                     targetId: "android:m20",
                     runKind: "script",
-                    label: "脚本：参数示例脚本",
+                    label: "Script: Parameterized Demo",
                     dryRun: false,
                     startedAt: 1000,
                     currentStepIndex: 0,
@@ -502,13 +508,13 @@ describe("@pilot/web console app", () => {
             items: [
               {
                 scriptId: "demo.param",
-                name: "参数示例脚本",
+                name: "Parameterized Demo",
                 version: "1.0.0",
                 runtime: "L2-subprocess",
                 sourceCode: "",
                 manifest: {
                   scriptId: "demo.param",
-                  name: "参数示例脚本",
+                  name: "Parameterized Demo",
                   version: "1.0.0",
                   entry: "index.ts",
                   permissions: ["device.read"],
@@ -518,18 +524,18 @@ describe("@pilot/web console app", () => {
                   properties: {
                     maxSteps: {
                       type: "integer",
-                      title: "最大步数",
+                      title: "Max Steps",
                       placeholder: "5",
                       default: 5,
                     },
                     keyword: {
                       type: "string",
-                      title: "关键词",
+                      title: "Keyword",
                       placeholder: "e.g. demo-job",
                     },
                     dryRun: {
                       type: "boolean",
-                      title: "仅演练",
+                      title: "Dry Run Only",
                       default: true,
                     },
                   },
@@ -551,7 +557,7 @@ describe("@pilot/web console app", () => {
               runId: "run-keep-1",
               deviceId: "android:m20",
               runKind: "script",
-              label: "脚本：参数示例脚本",
+              label: "Script: Parameterized Demo",
               dryRun: false,
               startedAt: 1000,
               steps: [],
@@ -568,7 +574,7 @@ describe("@pilot/web console app", () => {
                 runId: "run-keep-1",
                 deviceId: "android:m20",
                 runKind: "script",
-                label: "脚本：参数示例脚本",
+                label: "Script: Parameterized Demo",
                 status: "success",
                 startedAt: 1000,
                 finishedAt: 4000,
@@ -591,7 +597,7 @@ describe("@pilot/web console app", () => {
               nodeCount: 1,
               nodes: [
                 {
-                  text: "示例目标节点",
+                  text: "Sample Target Node",
                   source: "ocr",
                   bounds: [100, 200, 300, 260],
                   score: 0.99,
@@ -611,8 +617,8 @@ describe("@pilot/web console app", () => {
                 ts: 1733241000000,
                 level: "info",
                 kind: "decision",
-                message: "日志已保留",
-                reason: "已完成检查",
+                message: "Logs retained",
+                reason: "Check completed",
                 meta: { matchRule: "check-ok" },
                 frameSeq: 3,
                 targetKind: "device",
@@ -630,7 +636,7 @@ describe("@pilot/web console app", () => {
             items: [
               {
                 id: "local-src",
-                name: "本地脚本源",
+                name: "Local Script Source",
                 kind: "local",
                 location: "/tmp/my-scripts",
                 enabled: true,
@@ -647,13 +653,13 @@ describe("@pilot/web console app", () => {
             items: [
               {
                 sourceId: "local-src",
-                sourceName: "本地脚本源",
+                sourceName: "Local Script Source",
                 sourceKind: "local",
                 entry: {
                   id: "demo.param",
-                  name: "参数示例脚本",
+                  name: "Parameterized Demo",
                   version: "1.1.0",
-                  description: "覆盖安装提示测试",
+                  description: "Overwrite prompt test",
                   author: "me",
                   sha256: "abc",
                   permissions: ["device.read"],
@@ -683,51 +689,51 @@ describe("@pilot/web console app", () => {
       await new Promise((r) => setTimeout(r, 30));
     });
 
-    expect(container.textContent).toContain("快速开始");
-    expect(container.textContent).toContain("进度 2/3");
+    expect(container.textContent).toContain("Quick Start");
+    expect(container.textContent).toContain("2/3 done");
     const fullSteps = Array.from(container.querySelectorAll<HTMLElement>(".pl-onboard-step"));
     expect(fullSteps).toHaveLength(3);
     expect(fullSteps[0]?.dataset.state).toBe("done");
-    expect(fullSteps[0]?.textContent).toContain("连接首台设备");
+    expect(fullSteps[0]?.textContent).toContain("Connect your first device");
     expect(fullSteps[1]?.dataset.state).toBe("active");
     expect(fullSteps[1]?.querySelector(".pl-onboard-step-num")?.textContent).toBe("2");
-    expect(fullSteps[1]?.textContent).toContain("安装或导入脚本");
+    expect(fullSteps[1]?.textContent).toContain("Install or import scripts");
 
     // 1. Open 实时监视 while run is active -> transition run to finished -> Monitor Dock keeps finished run & logs
     const monitorBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("实时监视"),
+      b.textContent?.includes("Live Monitor"),
     );
     expect(monitorBtn).toBeDefined();
     await act(async () => {
       monitorBtn?.click();
       await new Promise((r) => setTimeout(r, 20));
     });
-    expect(container.textContent).toContain("实时监视");
+    expect(container.textContent).toContain("Live Monitor");
 
     activeNow = false;
     await act(async () => {
       await new Promise((r) => setTimeout(r, 2100));
     });
-    expect(container.textContent).toContain("本次任务日志");
-    expect(container.textContent).toContain("决策");
-    expect(container.textContent).toContain("详情");
-    expect(container.textContent).toContain("日志已保留");
-    expect(container.textContent).not.toContain("当前没有正在运行的任务");
+    expect(container.textContent).toContain("Run Logs");
+    expect(container.textContent).toContain("Decide");
+    expect(container.textContent).toContain("Details");
+    expect(container.textContent).toContain("Logs retained");
+    expect(container.textContent).not.toContain("No active runs");
 
     // Expand 详情 and assert structured OCR/UI snapshot lazy-loads & renders
     const evidenceToggle = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("详情"),
+      b.textContent?.includes("Details"),
     );
     expect(evidenceToggle).toBeDefined();
     await act(async () => {
       evidenceToggle?.click();
       await new Promise((r) => setTimeout(r, 40));
     });
-    expect(container.textContent).toContain("OCR + 控件树");
-    expect(container.textContent).toContain("示例目标节点");
+    expect(container.textContent).toContain("OCR + UI Tree");
+    expect(container.textContent).toContain("Sample Target Node");
 
     const closeMonitorBtn = container.querySelector(
-      'button[aria-label="关闭实时监视"]',
+      'button[aria-label="Close live monitor"]',
     ) as HTMLButtonElement | null;
     await act(async () => {
       closeMonitorBtn?.click();
@@ -736,17 +742,17 @@ describe("@pilot/web console app", () => {
     // 2. Open 脚本中心: clicking 立即运行 starts directly without popup; clicking 参数 opens modal
     const scriptsBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
-    ).find((b) => b.textContent?.includes("脚本中心"));
+    ).find((b) => b.textContent?.includes("Scripts"));
     await act(async () => {
       scriptsBtn?.click();
       await new Promise((r) => setTimeout(r, 30));
     });
 
-    expect(container.textContent).toContain("执行目标 (1/1)");
-    expect(container.querySelector('button[aria-label="卸载 参数示例脚本"]')).toBeTruthy();
+    expect(container.textContent).toContain("Targets (1/1)");
+    expect(container.querySelector('button[aria-label="Uninstall Parameterized Demo"]')).toBeNull();
 
     const directRunBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("立即运行"),
+      b.textContent?.includes("Run now"),
     );
     expect(directRunBtn).toBeDefined();
     await act(async () => {
@@ -754,56 +760,56 @@ describe("@pilot/web console app", () => {
       await new Promise((r) => setTimeout(r, 20));
     });
     expect(runPostCalls).toBe(1);
-    expect(container.textContent).not.toContain("配置参数并运行");
+    expect(container.textContent).not.toContain("Configure & Run");
 
     const adjustParamsBtn = container.querySelector(
-      'button[aria-label="调整 参数示例脚本 参数"]',
+      'button[aria-label="Configure parameters for Parameterized Demo"]',
     ) as HTMLButtonElement | null;
     expect(adjustParamsBtn).toBeTruthy();
     await act(async () => {
       adjustParamsBtn?.click();
       await new Promise((r) => setTimeout(r, 20));
     });
-    expect(container.textContent).toContain("运行参数");
-    expect(container.textContent).toContain("最大步数");
-    expect(container.textContent).toContain("仅演练");
+    expect(container.textContent).toContain("Run Parameters");
+    expect(container.textContent).toContain("Max Steps");
+    expect(container.textContent).toContain("Dry Run Only");
     expect(container.querySelector('input[type="number"]')?.getAttribute("placeholder")).toBe("5");
     expect(container.querySelector('input[placeholder="e.g. demo-job"]')).toBeTruthy();
-    expect(container.textContent).toContain("执行目标:");
-    expect(container.textContent).toContain("保存");
+    expect(container.textContent).toContain("Targets:");
+    expect(container.textContent).toContain("Save");
 
     // 3. Close modal, select script for batch queue (without dryRun checkbox), and save directly as schedule draft
     const closeParamBtn = container.querySelector<HTMLButtonElement>(
-      'dialog button[aria-label="关闭"]',
+      'dialog button[aria-label="Close"]',
     );
     await act(async () => {
       closeParamBtn?.click();
     });
 
     const checkbox = container.querySelector(
-      'input[aria-label="选择 参数示例脚本"]',
+      'input[aria-label="Select Parameterized Demo"]',
     ) as HTMLInputElement | null;
     expect(checkbox).toBeTruthy();
     await act(async () => {
       checkbox?.click();
     });
-    expect(container.textContent).toContain("已选 1 项任务");
-    expect(container.textContent).not.toContain("仅演练不点击");
+    expect(container.textContent).toContain("1 selected");
+    expect(container.textContent).not.toContain("Dry run only");
 
     const saveSchedBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("存为定时计划"),
+      b.textContent?.includes("Save as Schedule"),
     );
     expect(saveSchedBtn).toBeDefined();
     await act(async () => {
       saveSchedBtn?.click();
       await new Promise((r) => setTimeout(r, 40));
     });
-    expect(container.textContent).toContain("新建定时计划");
-    expect(container.textContent).toContain("选择执行的脚本任务 (1)");
+    expect(container.textContent).toContain("New Schedule");
+    expect(container.textContent).toContain("Script Tasks (1)");
 
     // 4. Market overwrite confirmation dialog when installing same script ID from local source
     const schedCancelBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "取消",
+      (b) => b.textContent?.trim() === "Cancel",
     );
     await act(async () => {
       schedCancelBtn?.click();
@@ -813,20 +819,20 @@ describe("@pilot/web console app", () => {
       await new Promise((r) => setTimeout(r, 30));
     });
     const marketTabBtn = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
-      b.textContent?.includes("脚本市场"),
+      b.textContent?.includes("Script Market"),
     ) as HTMLButtonElement | undefined;
     await act(async () => {
       marketTabBtn?.click();
       await new Promise((r) => setTimeout(r, 40));
     });
     const upgradeBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("一键升级"),
+      b.textContent?.includes("Upgrade"),
     );
     expect(upgradeBtn).toBeDefined();
     await act(async () => {
       upgradeBtn?.click();
     });
-    expect(container.textContent).toContain("确认覆盖已安装脚本？");
+    expect(container.textContent).toContain("Overwrite installed script?");
   });
 
   it("renders 3-column device workbench, truncates running bar, and shares interactive DeviceScreenConsole with single lock/power toggle", async () => {
@@ -915,7 +921,7 @@ describe("@pilot/web console app", () => {
                 targetKind: "device",
                 targetId: "ios:joes",
                 runKind: "script",
-                label: "脚本：iOS 示例脚本",
+                label: "Script: iOS Demo Script",
                 dryRun: false,
                 startedAt: 1000,
                 currentStepIndex: 0,
@@ -945,7 +951,7 @@ describe("@pilot/web console app", () => {
                 updatedAt: 1,
                 lease: {
                   deviceId: "android:m20",
-                  ownerLabel: "运行中 · 脚本：示例·自动化套件·示例子任务A",
+                  ownerLabel: "Running · Script: Demo · Automation Suite · Subtask A",
                   token: "t1",
                   acquiredAt: 1,
                   expiresAt: 999999999,
@@ -978,13 +984,13 @@ describe("@pilot/web console app", () => {
             items: [
               {
                 scriptId: "demo.quick",
-                name: "示例 · 自动化套件",
+                name: "Demo · Automation Suite",
                 version: "1.0.0",
                 runtime: "L2-subprocess",
                 sourceCode: "",
                 manifest: {
                   scriptId: "demo.quick",
-                  name: "示例 · 自动化套件",
+                  name: "Demo · Automation Suite",
                   version: "1.0.0",
                   entry: "index.ts",
                   permissions: ["device.read"],
@@ -993,11 +999,11 @@ describe("@pilot/web console app", () => {
                 installedAt: 1,
                 updatedAt: 1,
                 platforms: ["android", "ios"],
-                targetApp: { packageName: "com.example.shopapp", name: "示例应用" },
+                targetApp: { packageName: "com.example.shopapp", name: "Demo App" },
                 entries: [
                   {
                     id: "demo-subtask",
-                    name: "示例子任务B",
+                    name: "Subtask B",
                     enabled: true,
                   },
                 ],
@@ -1069,7 +1075,7 @@ describe("@pilot/web console app", () => {
                 runId: "run-android-last",
                 deviceId: "android:m20",
                 runKind: "script",
-                label: "脚本：示例 · 自动化套件 · 示例子任务B",
+                label: "Script: Demo · Automation Suite · Subtask B",
                 status: "success",
                 startedAt: 1000,
                 finishedAt: 5000,
@@ -1089,8 +1095,8 @@ describe("@pilot/web console app", () => {
                 ts: 1733241000000,
                 level: "info",
                 kind: "action",
-                message: "点击 确认按钮",
-                reason: "匹配到目标控件",
+                message: "Tap Confirm button",
+                reason: "Matched target element",
                 meta: { scriptId: "demo.quick", entryId: "demo-subtask" },
                 targetKind: "device",
                 targetId: "android:m20",
@@ -1123,7 +1129,7 @@ describe("@pilot/web console app", () => {
     // 进入设备控台，验证三栏结构与防溢出条
     const devicesNav = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
-    ).find((b) => b.textContent?.includes("设备控台"));
+    ).find((b) => b.textContent?.includes("Devices"));
     await act(async () => {
       devicesNav?.click();
       await new Promise((r) => setTimeout(r, 40));
@@ -1133,27 +1139,27 @@ describe("@pilot/web console app", () => {
     expect(container.querySelector(".pl-workbench-rail")).toBeTruthy();
     expect(container.querySelector(".pl-device-stage-col")).toBeTruthy();
     expect(container.querySelector(".pl-device-logs-col")).toBeTruthy();
-    expect(container.querySelector(".pl-device-list-card")?.textContent).toContain("设备 (2)");
-    expect(container.querySelector(".pl-device-list-card")?.textContent).toContain("添加");
+    expect(container.querySelector(".pl-device-list-card")?.textContent).toContain("Devices (2)");
+    expect(container.querySelector(".pl-device-list-card")?.textContent).toContain("Add");
     expect(container.querySelector(".pl-stage-header")).toBeTruthy();
     expect(container.querySelector(".pl-console-bar")).toBeTruthy();
     expect(container.querySelector(".pl-device-running-bar")?.textContent).toContain(
-      "示例·自动化套件·示例子任务A",
+      "Demo · Automation Suite · Subtask A",
     );
-    expect(container.textContent).toContain("快捷运行 (Meizu 20)");
+    expect(container.textContent).toContain("Quick Run (Meizu 20)");
     expect(container.querySelector(".pl-quickrun-group-title")?.textContent).toBe(
-      "示例 · 自动化套件",
+      "Demo · Automation Suite",
     );
-    expect(container.querySelector(".pl-quickrun-group-head")?.textContent).toContain("示例应用");
-    expect(container.querySelector(".pl-quickrun-row-name")?.textContent).toBe("示例子任务B");
-    expect(container.textContent).not.toContain("发送文本到手机剪贴板");
-    expect(container.textContent).not.toContain("发送并粘贴");
+    expect(container.querySelector(".pl-quickrun-group-head")?.textContent).toContain("Demo App");
+    expect(container.querySelector(".pl-quickrun-row-name")?.textContent).toBe("Subtask B");
+    expect(container.textContent).not.toContain("Send text to phone clipboard");
+    expect(container.textContent).not.toContain("Send & Paste");
 
     // 右栏单一脚本流默认隐藏每行重复的 scriptId 胶囊，切换日志级别为「全部」后保留紧凑视图并持久化筛选
     const logsCol = container.querySelector(".pl-device-logs-col");
-    expect(logsCol?.textContent).toContain("点击 确认按钮");
+    expect(logsCol?.textContent).toContain("Tap Confirm button");
     expect(logsCol?.textContent).not.toContain("demo.quick:demo-subtask");
-    const levelTrigger = logsCol?.querySelector('button[aria-label="日志级别筛选"]') as
+    const levelTrigger = logsCol?.querySelector('button[aria-label="Filter log level"]') as
       | HTMLButtonElement
       | null
       | undefined;
@@ -1163,27 +1169,27 @@ describe("@pilot/web console app", () => {
     });
     const debugOption = Array.from(
       logsCol?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]') ?? [],
-    ).find((b) => b.textContent?.includes("全部"));
+    ).find((b) => b.textContent?.includes("All"));
     expect(debugOption).toBeDefined();
     await act(async () => {
       debugOption?.click();
     });
-    expect(levelTrigger?.textContent).toContain("全部");
+    expect(levelTrigger?.textContent).toContain("All");
     expect(logsCol?.textContent).not.toContain("demo.quick:demo-subtask");
     expect(window.localStorage.getItem("pl.logs.levelFilter")).toBe("debug");
 
     // 投屏顶栏不显示编辑和删除按钮，诊断收口在调试工具菜单内；编辑与删除入口收口在左侧设备列表卡片与编辑弹窗
     const stageActions = container.querySelector(".pl-stage-actions");
     const toolboxBtn = stageActions?.querySelector<HTMLButtonElement>(
-      'button[aria-label="调试工具"]',
+      'button[aria-label="Debug tools"]',
     );
     expect(toolboxBtn).toBeTruthy();
-    expect(stageActions?.textContent).not.toContain("编辑");
-    expect(stageActions?.textContent).not.toContain("删除");
+    expect(stageActions?.textContent).not.toContain("Edit");
+    expect(stageActions?.textContent).not.toContain("Delete");
     await act(async () => {
       toolboxBtn?.click();
     });
-    expect(stageActions?.querySelector(".pl-toolbox-menu")?.textContent).toContain("诊断");
+    expect(stageActions?.querySelector(".pl-toolbox-menu")?.textContent).toContain("Diagnostics");
     await act(async () => {
       toolboxBtn?.click();
     });
@@ -1192,22 +1198,22 @@ describe("@pilot/web console app", () => {
     const androidConsoleBtns = Array.from(
       container.querySelectorAll(".pl-screen-console button"),
     ).map((b) => b.textContent?.trim() ?? "");
-    expect(androidConsoleBtns).toContain("熄屏");
-    expect(androidConsoleBtns).not.toContain("亮屏");
+    expect(androidConsoleBtns).toContain("Off");
+    expect(androidConsoleBtns).not.toContain("On");
 
-    // 验证左侧设备列表卡片直接提供编辑与删除按钮，点击编辑可见测试连接与删除设备
+    // 验证左侧设备列表卡片提供编辑入口（不直接放行内删除按钮），点击编辑可见测试连接与删除设备
     const editBtn = container.querySelector(
-      'button[aria-label="编辑 Meizu 20"]',
+      'button[aria-label="Edit Meizu 20"]',
     ) as HTMLButtonElement | null;
     expect(editBtn).toBeTruthy();
-    expect(container.querySelector('button[aria-label="删除 Meizu 20"]')).toBeTruthy();
+    expect(container.querySelector('button[aria-label="Delete Meizu 20"]')).toBeNull();
     await act(async () => {
       editBtn?.click();
     });
-    expect(container.textContent).toContain("测试连接");
-    expect(container.textContent).toContain("删除设备");
+    expect(container.textContent).toContain("Test");
+    expect(container.textContent).toContain("Delete Device");
     const cancelEditBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
-      (b) => b.textContent?.trim() === "取消",
+      (b) => b.textContent?.trim() === "Cancel",
     );
     await act(async () => {
       cancelEditBtn?.click();
@@ -1223,61 +1229,61 @@ describe("@pilot/web console app", () => {
       await new Promise((r) => setTimeout(r, 40));
     });
     expect(container.querySelector(".pl-log-run-banner")?.textContent).toContain(
-      "脚本：iOS 示例脚本",
+      "Script: iOS Demo Script",
     );
 
     const getIosConsoleButtons = () =>
       Array.from(container.querySelectorAll(".pl-screen-console button")).map(
         (b) => b.textContent?.trim() ?? "",
       );
-    expect(getIosConsoleButtons()).toContain("锁屏");
-    expect(getIosConsoleButtons()).not.toContain("解锁");
+    expect(getIosConsoleButtons()).toContain("Lock");
+    expect(getIosConsoleButtons()).not.toContain("Unlock");
 
     const lockBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>(".pl-screen-console button"),
-    ).find((b) => b.textContent?.includes("锁屏"));
+    ).find((b) => b.textContent?.includes("Lock"));
     await act(async () => {
       lockBtn?.click();
       await new Promise((r) => setTimeout(r, 40));
     });
     expect(swiptLockCalls).toBe(1);
-    expect(getIosConsoleButtons()).toContain("解锁");
-    expect(getIosConsoleButtons()).not.toContain("锁屏");
-    expect(container.textContent).toContain("已手动锁屏");
+    expect(getIosConsoleButtons()).toContain("Unlock");
+    expect(getIosConsoleButtons()).not.toContain("Lock");
+    expect(container.textContent).toContain("Manually Locked");
 
     const unlockBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>(".pl-screen-console button"),
-    ).find((b) => b.textContent?.includes("解锁"));
+    ).find((b) => b.textContent?.includes("Unlock"));
     await act(async () => {
       unlockBtn?.click();
       await new Promise((r) => setTimeout(r, 40));
     });
     expect(swiptUnlockCalls).toBe(1);
-    expect(getIosConsoleButtons()).toContain("锁屏");
+    expect(getIosConsoleButtons()).toContain("Lock");
 
     // 验证监视舱共用共享交互式控件与“操控中 / 防误触”切换
     const openMonitorBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
-      (b) => b.textContent?.includes("运行中"),
+      (b) => b.textContent?.includes("Running"),
     );
     await act(async () => {
       openMonitorBtn?.click();
       await new Promise((r) => setTimeout(r, 40));
     });
-    expect(container.textContent).toContain("实时监视");
+    expect(container.textContent).toContain("Live Monitor");
     const dockDialog = container.querySelector("dialog.pl-monitor-modal");
     expect(dockDialog?.querySelector(".pl-monitor-runbar")).toBeTruthy();
     expect(dockDialog?.querySelector(".pl-monitor-stage-card")).toBeTruthy();
-    expect(dockDialog?.textContent).toContain("脚本");
-    expect(dockDialog?.textContent).toContain("打开设备控台");
+    expect(dockDialog?.textContent).toContain("Script");
+    expect(dockDialog?.textContent).toContain("Device Console");
     expect(dockDialog?.querySelector(".pl-screen-console")).toBeTruthy();
     const touchToggle = Array.from(
       dockDialog?.querySelectorAll<HTMLButtonElement>("button") ?? [],
-    ).find((b) => b.textContent?.includes("操控中"));
+    ).find((b) => b.textContent?.includes("Control"));
     expect(touchToggle).toBeDefined();
     await act(async () => {
       touchToggle?.click();
     });
-    expect(dockDialog?.textContent).toContain("防误触");
+    expect(dockDialog?.textContent).toContain("Locked");
   });
 
   it("shows confirmation dialog before installing or reinstalling a dev template", async () => {
@@ -1451,13 +1457,13 @@ describe("@pilot/web console app", () => {
     // 进入脚本中心 -> 开发工具
     const scriptsBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
-    ).find((b) => b.textContent?.includes("脚本中心"));
+    ).find((b) => b.textContent?.includes("Scripts"));
     await act(async () => {
       scriptsBtn?.click();
       await new Promise((r) => setTimeout(r, 30));
     });
     const devTabBtn = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
-      b.textContent?.includes("开发工具"),
+      b.textContent?.includes("Dev Tools"),
     ) as HTMLButtonElement | undefined;
     await act(async () => {
       devTabBtn?.click();
@@ -1466,19 +1472,19 @@ describe("@pilot/web console app", () => {
 
     // 首次点击「安装模板」应弹出二次确认弹窗，未确认前不发起安装请求
     const installBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("安装模板"),
+      b.textContent?.includes("Install Template"),
     );
     expect(installBtn).toBeDefined();
     await act(async () => {
       installBtn?.click();
     });
     expect(installCalls).toHaveLength(0);
-    expect(container.textContent).toContain("确认安装示例模板？");
+    expect(container.textContent).toContain("Install starter template?");
     expect(container.textContent).toContain("device.read");
 
     // 点击「确认安装」后才真正调用接口
     const confirmBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "确认安装",
+      (b) => b.textContent?.trim() === "Install",
     );
     expect(confirmBtn).toBeDefined();
     await act(async () => {
@@ -1489,25 +1495,25 @@ describe("@pilot/web console app", () => {
 
     // 切回开发工具后，已安装的模板显示「已安装」与「重新安装」，点击弹出覆盖确认弹窗
     const devTabBtn2 = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
-      b.textContent?.includes("开发工具"),
+      b.textContent?.includes("Dev Tools"),
     ) as HTMLButtonElement | undefined;
     await act(async () => {
       devTabBtn2?.click();
       await new Promise((r) => setTimeout(r, 30));
     });
-    expect(container.textContent).toContain("已安装");
+    expect(container.textContent).toContain("Installed");
     const reinstallBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("重新安装"),
+      b.textContent?.includes("Reinstall"),
     );
     expect(reinstallBtn).toBeDefined();
     await act(async () => {
       reinstallBtn?.click();
     });
     expect(installCalls).toHaveLength(1);
-    expect(container.textContent).toContain("确认覆盖安装示例模板？");
+    expect(container.textContent).toContain("Overwrite installed template?");
   });
 
-  it("0 设备环境下编写新脚本默认启用 Headless 模式并支持切换设备/无设备模板", async () => {
+  it("defaults new script to Headless mode when 0 devices exist and supports switching between Device and Headless templates", async () => {
     const customFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url.startsWith("/api/auth/state")) {
@@ -1556,18 +1562,20 @@ describe("@pilot/web console app", () => {
     // 进入脚本中心
     const scriptsBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
-    ).find((b) => b.textContent?.includes("脚本中心"));
+    ).find((b) => b.textContent?.includes("Scripts"));
     await act(async () => {
       scriptsBtn?.click();
       await new Promise((r) => setTimeout(r, 30));
     });
 
     // 0 设备时目标设备提示应明确说明 Headless 脚本可直接运行
-    expect(container.textContent).toContain("暂无已登记设备（Headless 脚本可直接运行）");
+    expect(container.textContent).toContain(
+      "No registered devices (Headless scripts can run directly)",
+    );
 
     // 打开「新脚本」弹窗
     const newScriptBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("新脚本"),
+      b.textContent?.includes("New Script"),
     );
     expect(newScriptBtn).toBeDefined();
     await act(async () => {
@@ -1579,49 +1587,61 @@ describe("@pilot/web console app", () => {
     expect(container.textContent).toContain("Headless");
     expect(
       Array.from(container.querySelectorAll("button")).find((b) =>
-        b.textContent?.includes("分屏联调"),
+        b.textContent?.includes("Split Debug"),
       ),
     ).toBeUndefined();
     const dryRunBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("保存并演练"),
+      b.textContent?.includes("Save & Dry Run"),
     ) as HTMLButtonElement | undefined;
     expect(dryRunBtn).toBeDefined();
     expect(dryRunBtn?.disabled).toBe(false);
 
-    // 切换到「基础信息与权限」标签页：隐藏 Android 包名 / iOS Bundle ID，显示无设备推荐权限与仅设备标记
+    // 切换到「基础信息」标签页：隐藏 Android 包名 / iOS Bundle ID，显示所属服务 / 分组
     const metaTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
-      b.textContent?.includes("基础信息与权限"),
+      b.textContent?.includes("Basic Info"),
     ) as HTMLButtonElement | undefined;
     await act(async () => {
       metaTab?.click();
     });
-    expect(container.textContent).not.toContain("Android 包名");
+    expect(container.textContent).not.toContain("Android Package");
     expect(container.textContent).not.toContain("iOS Bundle ID");
-    expect(container.textContent).toContain("所属服务 / 分组（可选）");
-    expect(container.textContent).toContain("套用推荐权限");
-    expect(container.textContent).toContain("仅设备可用权限 (4)");
+    expect(container.textContent).toContain("Service / Group (optional)");
 
-    // 切换为「设备脚本」模式：恢复「分屏联调」按钮与 Android 包名字段，0 设备下「保存并试运行」变为禁用
+    // 切换到「权限」标签页：显示无设备推荐权限与仅设备标记
+    const permissionsTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
+      b.textContent?.includes("Permissions"),
+    ) as HTMLButtonElement | undefined;
+    expect(permissionsTab).toBeDefined();
+    await act(async () => {
+      permissionsTab?.click();
+    });
+    expect(container.textContent).toContain("Apply Recommended");
+    expect(container.textContent).toContain("Device-only permissions (4)");
+
+    // 切回「基础信息」并切换为「设备脚本」模式：恢复「分屏联调」按钮与 Android 包名字段，0 设备下「保存并试运行」变为禁用
+    await act(async () => {
+      metaTab?.click();
+    });
     const deviceModeBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "设备",
+      (b) => b.textContent?.trim() === "Device",
     );
     expect(deviceModeBtn).toBeDefined();
     await act(async () => {
       deviceModeBtn?.click();
     });
-    expect(container.textContent).toContain("Android 包名");
+    expect(container.textContent).toContain("Android Package");
     expect(
       Array.from(container.querySelectorAll("button")).find((b) =>
-        b.textContent?.includes("分屏联调"),
+        b.textContent?.includes("Split Debug"),
       ),
     ).toBeDefined();
     const dryRunBtnAfter = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("保存并演练"),
+      b.textContent?.includes("Save & Dry Run"),
     ) as HTMLButtonElement | undefined;
     expect(dryRunBtnAfter?.disabled).toBe(true);
   });
 
-  it("0 设备环境下 Headless 脚本默认不自动巡检，支持显式勾选开启、立即巡检、批量执行与查看日志提示", async () => {
+  it("keeps Headless script auto-patrol off by default when 0 devices exist and supports opt-in, patrol now, batch run, and view logs toast", async () => {
     const patrolBodies: unknown[] = [];
     const runBodies: unknown[] = [];
     let boundTargets: string[] = [];
@@ -1657,12 +1677,12 @@ describe("@pilot/web console app", () => {
             items: [
               {
                 scriptId: "headless.monitor",
-                name: "接口监控告警",
+                name: "API Monitor Alert",
                 version: "1.0.0",
                 sourceCode: "",
                 manifest: {
                   id: "headless.monitor",
-                  name: "接口监控告警",
+                  name: "API Monitor Alert",
                   version: "1.0.0",
                   entry: "index.ts",
                   permissions: ["http.outbound", "kv.rw"],
@@ -1735,19 +1755,19 @@ describe("@pilot/web console app", () => {
     // 进入脚本中心
     const scriptsBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
-    ).find((b) => b.textContent?.includes("脚本中心"));
+    ).find((b) => b.textContent?.includes("Scripts"));
     await act(async () => {
       scriptsBtn?.click();
       await new Promise((r) => setTimeout(r, 30));
     });
 
     // 新装未绑定的纯 Headless 冷却脚本默认展示「未启用自动巡检」，点击详情抽屉勾选 Headless 后才变为「自动巡检：Headless」
-    expect(container.textContent).toContain("未启用自动巡检");
-    expect(container.textContent).not.toContain("自动巡检：Headless");
+    expect(container.textContent).toContain("Auto Patrol Off");
+    expect(container.textContent).not.toContain("Auto Patrol: Headless");
 
     const openDetailBadge = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button.pl-badge-btn"),
-    ).find((b) => b.textContent?.includes("未启用自动巡检"));
+    ).find((b) => b.textContent?.includes("Auto Patrol Off"));
     expect(openDetailBadge).toBeDefined();
     await act(async () => {
       openDetailBadge?.click();
@@ -1762,11 +1782,11 @@ describe("@pilot/web console app", () => {
       await new Promise((r) => setTimeout(r, 30));
     });
     expect(boundTargets).toEqual(["headless:default"]);
-    expect(container.textContent).toContain("自动巡检：Headless");
+    expect(container.textContent).toContain("Auto Patrol: Headless");
 
     // 点击顶部「立即巡检」应发起 targetKind: "headless" 请求，且 Toast 按钮为「查看日志」而非「查看画面」
     const patrolBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("立即巡检"),
+      b.textContent?.includes("Patrol Now"),
     );
     expect(patrolBtn).toBeDefined();
     await act(async () => {
@@ -1774,19 +1794,19 @@ describe("@pilot/web console app", () => {
       await new Promise((r) => setTimeout(r, 30));
     });
     expect(patrolBodies).toEqual([{ targetKind: "headless", targetId: "headless:default" }]);
-    expect(container.textContent).toContain("查看日志");
-    expect(container.textContent).not.toContain("查看画面");
+    expect(container.textContent).toContain("View logs");
+    expect(container.textContent).not.toContain("View screen");
 
     // 勾选脚本并通过批量栏「立即执行」应发起 targetKind: "headless" 批量队列
     const selectCheckbox = container.querySelector<HTMLInputElement>(
-      'input[type="checkbox"][aria-label*="接口监控告警"]',
+      'input[type="checkbox"][aria-label*="API Monitor Alert"]',
     );
     expect(selectCheckbox).not.toBeNull();
     await act(async () => {
       selectCheckbox?.click();
     });
     const batchRunBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("立即批量执行"),
+      b.textContent?.includes("Run Batch"),
     ) as HTMLButtonElement | undefined;
     expect(batchRunBtn).toBeDefined();
     expect(batchRunBtn?.disabled).toBe(false);
@@ -1840,13 +1860,13 @@ describe("@pilot/web console app", () => {
       await new Promise((r) => setTimeout(r, 30));
     });
 
-    expect(container.textContent).toContain("无法验证控制台鉴权状态");
-    expect(container.textContent).not.toContain("已安装脚本");
+    expect(container.textContent).toContain("Unable to verify console authentication");
+    expect(container.textContent).not.toContain("Installed Scripts");
     expect(protectedCalls).toBe(0);
 
     authAvailable = true;
     const retryBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("重新检查"),
+      b.textContent?.includes("Retry"),
     );
     expect(retryBtn).toBeDefined();
     await act(async () => {
@@ -1854,7 +1874,7 @@ describe("@pilot/web console app", () => {
       await new Promise((r) => setTimeout(r, 30));
     });
 
-    expect(container.textContent).toContain("已安装脚本");
+    expect(container.textContent).toContain("Installed Scripts");
     expect(protectedCalls).toBeGreaterThan(0);
   });
 
@@ -1977,67 +1997,69 @@ describe("@pilot/web console app", () => {
       await new Promise((r) => setTimeout(r, 30));
     });
 
-    // Sidebar hides 设备控台, shows 自动化控制台 + Headless badge, and never renders permanent 已连接
+    // Sidebar hides 设备控台, shows 自动化控制台 + Headless badge in footer, and never renders permanent 已连接
     const sidebarText = container.querySelector(".pl-sidebar")?.textContent ?? "";
-    expect(sidebarText).not.toContain("设备控台");
-    expect(sidebarText).not.toContain("已连接");
-    expect(sidebarText).toContain("自动化控制台");
+    expect(sidebarText).not.toContain("Devices");
+    expect(sidebarText).not.toContain("Connected");
+    expect(sidebarText).toContain("Automation Console");
     expect(sidebarText).toContain("Headless");
     // Dashboard omits device onboarding step and renumbers steps from 1
-    expect(container.textContent).not.toContain("连接首台设备");
-    expect(container.textContent).toContain("进度 0/2");
+    expect(container.textContent).not.toContain("Connect your first device");
+    expect(container.textContent).toContain("0/2 done");
     const headlessSteps = Array.from(container.querySelectorAll<HTMLElement>(".pl-onboard-step"));
     expect(headlessSteps).toHaveLength(2);
     expect(headlessSteps[0]?.dataset.state).toBe("active");
     expect(headlessSteps[0]?.querySelector(".pl-onboard-step-num")?.textContent).toBe("1");
-    expect(headlessSteps[0]?.textContent).toContain("安装或导入脚本");
+    expect(headlessSteps[0]?.textContent).toContain("Install or import scripts");
     expect(headlessSteps[1]?.dataset.state).toBe("pending");
     expect(headlessSteps[1]?.querySelector(".pl-onboard-step-num")?.textContent).toBe("2");
-    expect(headlessSteps[1]?.textContent).toContain("立即执行或设定时");
+    expect(headlessSteps[1]?.textContent).toContain("Run now or schedule");
 
     // Settings hides 设备投屏 & 视觉识别
     const settingsBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
-    ).find((b) => b.textContent?.includes("设置"));
+    ).find((b) => b.textContent?.includes("Settings"));
     await act(async () => {
       settingsBtn?.click();
       await new Promise((r) => setTimeout(r, 30));
     });
-    expect(container.querySelector(".pl-settings-nav")?.textContent).not.toContain("设备投屏");
-    expect(container.querySelector(".pl-settings-nav")?.textContent).not.toContain("视觉识别");
-    expect(container.textContent).not.toContain("脚本手势轨迹");
+    expect(container.querySelector(".pl-settings-nav")?.textContent).not.toContain(
+      "Screen Casting",
+    );
+    expect(container.querySelector(".pl-settings-nav")?.textContent).not.toContain("Vision & OCR");
+    expect(container.textContent).not.toContain("Script Gesture Overlay");
 
     // Security section hides device asset integrity card and skips /api/assets in headless mode
     const securitySubTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
-      b.textContent?.includes("安全组件"),
+      b.textContent?.includes("Security"),
     ) as HTMLButtonElement | undefined;
     await act(async () => {
       securitySubTab?.click();
-      await new Promise((r) => setTimeout(r, 30));
+      await new Promise((r) => setTimeout(r, 40));
     });
-    expect(container.textContent).not.toContain("端侧核心组件校验");
+    expect(container.textContent).not.toContain("Core Asset Integrity (SHA-256)");
     expect(container.textContent).not.toContain("u2.jar");
     expect(assetsRequests).toBe(0);
 
     // Notifications section (uses store devices) also makes zero /api/devices requests
     const notifySubTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
-      b.textContent?.includes("消息通知"),
+      b.textContent?.includes("Notifications"),
     ) as HTMLButtonElement | undefined;
     await act(async () => {
       notifySubTab?.click();
-      await new Promise((r) => setTimeout(r, 20));
+      await new Promise((r) => setTimeout(r, 40));
     });
-    expect(container.textContent).toContain("消息推送");
+    expect(container.textContent).toContain("Notifications");
 
     // About card displays Headless mode badge
     const aboutSubTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
-      b.textContent?.includes("关于"),
+      b.textContent?.includes("About"),
     ) as HTMLButtonElement | undefined;
     await act(async () => {
       aboutSubTab?.click();
-      await new Promise((r) => setTimeout(r, 20));
+      await new Promise((r) => setTimeout(r, 40));
     });
-    expect(container.textContent).toContain("Headless 模式");
+    expect(container.textContent).toContain("Headless");
     expect(devicesRequests).toBe(0);
     expect(assetsRequests).toBe(0);
   });
@@ -2152,7 +2174,7 @@ describe("@pilot/web console app", () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 40));
     });
-    expect(container.textContent).toContain("已安装脚本");
+    expect(container.textContent).toContain("Installed Scripts");
     expect(devicesRequests).toBe(0);
 
     // Direct deep link to #/settings/security skips /api/devices and /api/assets
@@ -2167,7 +2189,7 @@ describe("@pilot/web console app", () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 40));
     });
-    expect(container.textContent).not.toContain("端侧核心组件校验");
+    expect(container.textContent).not.toContain("Core Asset Integrity (SHA-256)");
     expect(devicesRequests).toBe(0);
     expect(assetsRequests).toBe(0);
   });
@@ -2182,9 +2204,9 @@ describe("@pilot/web console app", () => {
 
     const sidebar = container.querySelector(".pl-sidebar");
     const topbarActions = container.querySelector(".pl-topbar-actions");
-    expect(sidebar?.textContent).toContain("自动化控制台");
-    expect(sidebar?.textContent).not.toContain("已连接");
-    expect(topbarActions?.textContent).not.toContain("重连中");
+    expect(sidebar?.textContent).toContain("Automation Console");
+    expect(sidebar?.textContent).not.toContain("Connected");
+    expect(topbarActions?.textContent).not.toContain("Reconnecting");
 
     const es = MockEventSource.instances[MockEventSource.instances.length - 1];
     expect(es).toBeDefined();
@@ -2193,25 +2215,25 @@ describe("@pilot/web console app", () => {
     await act(async () => {
       es?.emit("connected");
     });
-    expect(sidebar?.textContent).not.toContain("已连接");
-    expect(topbarActions?.textContent).not.toContain("重连中");
+    expect(sidebar?.textContent).not.toContain("Connected");
+    expect(topbarActions?.textContent).not.toContain("Reconnecting");
 
     // Disconnect -> still hidden immediately (debounce), then appears in topbar after 600ms
     await act(async () => {
       es?.triggerError();
     });
-    expect(topbarActions?.textContent).not.toContain("重连中");
+    expect(topbarActions?.textContent).not.toContain("Reconnecting");
 
     await act(async () => {
       await new Promise((r) => setTimeout(r, 700));
     });
-    expect(topbarActions?.textContent).toContain("重连中");
-    expect(sidebar?.textContent).not.toContain("重连中");
+    expect(topbarActions?.textContent).toContain("Reconnecting");
+    expect(sidebar?.textContent).not.toContain("Reconnecting");
 
     // Reconnect -> disappears immediately
     await act(async () => {
       es?.emit("connected");
     });
-    expect(topbarActions?.textContent).not.toContain("重连中");
+    expect(topbarActions?.textContent).not.toContain("Reconnecting");
   });
 });

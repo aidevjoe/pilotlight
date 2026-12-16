@@ -78,10 +78,10 @@ export function EditorFileSidebar({
       </div>
 
       {addingFile && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        <div className="pl-flex-col pl-gap-1-5">
           <input
             className="pl-input mono"
-            style={{ minHeight: 30, padding: "4px 8px", fontSize: 12 }}
+            style={{ minHeight: 30, padding: "4px 8px", fontSize: "var(--text-xs)" }}
             placeholder={t("scripts.editor.newFilePlaceholder", {
               lang: scriptLang,
             })}
@@ -94,10 +94,8 @@ export function EditorFileSidebar({
               }
             }}
           />
-          {fileError && (
-            <div style={{ fontSize: 11.5, color: "var(--status-danger)" }}>{fileError}</div>
-          )}
-          <div className="pl-row" style={{ gap: 6 }}>
+          {fileError && <div className="pl-text-xs pl-text-danger">{fileError}</div>}
+          <div className="pl-row pl-gap-1-5">
             <Button size="sm" variant="primary" onClick={submitNewFile}>
               <Plus size={12} /> {t("scripts.editor.addFile")}
             </Button>
@@ -115,9 +113,9 @@ export function EditorFileSidebar({
         </div>
       )}
 
-      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <div className="pl-flex-col pl-gap-1">
         {loadingFiles ? (
-          <div className="muted" style={{ fontSize: 12, padding: 6 }}>
+          <div className="muted" style={{ fontSize: "var(--text-xs)", padding: 6 }}>
             {t("scripts.editor.loadingFiles")}
           </div>
         ) : (
@@ -219,11 +217,11 @@ export function EditorFileSidebar({
                 ) : (
                   <ImageIcon size={13} style={{ flexShrink: 0 }} />
                 )}
-                <div style={{ minWidth: 0, flex: 1 }}>
+                <div className="pl-min-w-0 pl-flex-1">
                   <div
                     className="mono"
                     style={{
-                      fontSize: 11.5,
+                      fontSize: "var(--text-xs)",
                       overflow: "hidden",
                       textOverflow: "ellipsis",
                       whiteSpace: "nowrap",
@@ -231,9 +229,7 @@ export function EditorFileSidebar({
                   >
                     {asset.path}
                   </div>
-                  <div className="muted" style={{ fontSize: 10.5 }}>
-                    {formatFileSize(asset.sizeBytes)}
-                  </div>
+                  <div className="muted pl-text-2xs">{formatFileSize(asset.sizeBytes)}</div>
                 </div>
                 {isImage && !isHeadless && (
                   <button

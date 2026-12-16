@@ -81,7 +81,7 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
   let root: Root;
 
   beforeEach(() => {
-    localStorage.setItem("pilotlight:locale", "zh-CN");
+    localStorage.setItem("pilotlight:locale", "en-US");
     vi.restoreAllMocks();
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("HTTP 500")));
     vi.spyOn(api, "getDeviceBattery").mockResolvedValue({
@@ -169,12 +169,12 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
     // Online devices (Android A, Busy Phone) show battery pill; offline & disabled devices skip battery fetch
     expect(container.querySelectorAll(".pl-wall-tile-identity .pl-phone-battery")).toHaveLength(2);
 
-    expect(container.textContent).toContain("已停用");
-    expect(container.textContent).toContain("已选群控 1 台");
-    expect(container.textContent).toContain("再勾选 1 台即可开启分屏群控");
+    expect(container.textContent).toContain("Disabled");
+    expect(container.textContent).toContain("1 synced");
+    expect(container.textContent).toContain("Select 1 more device to start split sync");
 
     const clearBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
-      (b) => b.textContent?.trim() === "清空",
+      (b) => b.textContent?.trim() === "Clear",
     );
     expect(clearBtn).toBeDefined();
     await act(async () => {
@@ -199,9 +199,9 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
 
     expect(findSyncBtnFor("Android A")?.disabled).toBe(false);
     expect(findSyncBtnFor("iPhone Demo")?.disabled).toBe(true);
-    expect(findSyncBtnFor("iPhone Demo")?.title).toContain("连接异常");
+    expect(findSyncBtnFor("iPhone Demo")?.title).toContain("offline");
     expect(findSyncBtnFor("Busy Phone")?.disabled).toBe(true);
-    expect(findSyncBtnFor("Busy Phone")?.title).toContain("正在执行脚本");
+    expect(findSyncBtnFor("Busy Phone")?.title).toContain("running a script");
     expect(findSyncBtnFor("Disabled Phone")?.disabled).toBe(true);
 
     // Disabled device must not poll screenshot endpoint
@@ -243,7 +243,7 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
 
   it("supports manual size override, pause toggle, and select-all-idle sync + open sync console", async () => {
     localStorage.clear();
-    localStorage.setItem("pilotlight:locale", "zh-CN");
+    localStorage.setItem("pilotlight:locale", "en-US");
     const devA = makeDevice({ deviceId: "dev-a", name: "Phone A" });
     const devB = makeDevice({ deviceId: "dev-b", name: "Phone B" });
     const onToggleSyncTarget = vi.fn();
@@ -271,7 +271,7 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
 
     // Switch size manually to "sm" via compact select
     const sizeSelect = container.querySelector<HTMLSelectElement>(
-      'select[aria-label="监控墙卡片尺寸"]',
+      'select[aria-label="Monitor wall tile size"]',
     );
     expect(sizeSelect).not.toBeNull();
     await act(async () => {
@@ -286,7 +286,7 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
     // Select all idle devices for sync
     const selectAllIdleBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button"),
-    ).find((b) => b.textContent?.includes("全选空闲群控"));
+    ).find((b) => b.textContent?.includes("Sync all idle"));
     expect(selectAllIdleBtn).toBeDefined();
     await act(async () => {
       selectAllIdleBtn?.click();
@@ -296,20 +296,20 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
 
     // Pause button toggles state
     const pauseBtn = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="暂停画面刷新"]',
+      'button[aria-label="Pause preview refresh"]',
     );
     expect(pauseBtn).not.toBeNull();
     await act(async () => {
       pauseBtn?.click();
     });
     expect(
-      container.querySelector<HTMLButtonElement>('button[aria-label="恢复画面刷新"]'),
+      container.querySelector<HTMLButtonElement>('button[aria-label="Resume preview refresh"]'),
     ).not.toBeNull();
   });
 
   it("requests downscaled thumbnails and reuses cached frame on HTTP 304 Not Modified", async () => {
     localStorage.clear();
-    localStorage.setItem("pilotlight:locale", "zh-CN");
+    localStorage.setItem("pilotlight:locale", "en-US");
     const createObjectURL = vi.fn(() => "blob:mock-frame-1");
     const revokeObjectURL = vi.fn();
     vi.stubGlobal("URL", { ...URL, createObjectURL, revokeObjectURL });
@@ -368,7 +368,7 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
 
   it("caps live Android scrcpy streams at 6 slots, falls back for iOS/overflow, and stops on pause", async () => {
     localStorage.clear();
-    localStorage.setItem("pilotlight:locale", "zh-CN");
+    localStorage.setItem("pilotlight:locale", "en-US");
     vi.stubGlobal("VideoDecoder", class MockVideoDecoder {});
     const startSpy = vi
       .spyOn(ScrcpyWebCodecsPlayer.prototype, "start")
@@ -402,7 +402,7 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
       await Promise.resolve();
     });
 
-    const rateSelect = container.querySelector<HTMLSelectElement>('select[aria-label="刷新频率"]');
+    const rateSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Refresh"]');
     expect(rateSelect).not.toBeNull();
     await act(async () => {
       if (rateSelect) {
@@ -418,7 +418,7 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
 
     // Pausing immediately stops all live players and unmounts canvases
     const pauseBtn = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="暂停画面刷新"]',
+      'button[aria-label="Pause preview refresh"]',
     );
     await act(async () => {
       pauseBtn?.click();
@@ -430,7 +430,7 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
 
   it("opens Master-Slave split sync view inside DeviceWallView, switches master, and toggles sync pause", async () => {
     localStorage.clear();
-    localStorage.setItem("pilotlight:locale", "zh-CN");
+    localStorage.setItem("pilotlight:locale", "en-US");
     const devA = makeDevice({ deviceId: "android:a", name: "Master A" });
     const devB = makeDevice({ deviceId: "android:b", name: "Follower B" });
 
@@ -455,7 +455,7 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
     });
 
     const startSyncBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
-      (b) => b.textContent?.includes("开始群控"),
+      (b) => b.textContent?.includes("Start Sync"),
     );
     expect(startSyncBtn).toBeDefined();
 
@@ -471,16 +471,16 @@ describe("DeviceWallView overflow protection and sync target guards", () => {
 
     // Pause sync toggles master-only badge
     const pauseSyncBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
-      (b) => b.textContent?.includes("暂停同步"),
+      (b) => b.textContent?.includes("Pause Sync"),
     );
     await act(async () => {
       pauseSyncBtn?.click();
     });
-    expect(container.querySelector(".pl-wall-master-pane")?.textContent).toContain("仅操作主控");
+    expect(container.querySelector(".pl-wall-master-pane")?.textContent).toContain("Master Only");
 
-    // Clicking "设为主控" swaps Follower B into left master pane
+    // Clicking "Make Master" swaps Follower B into left master pane
     const makeMasterBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
-      (b) => b.textContent?.includes("设为主控"),
+      (b) => b.textContent?.includes("Make Master"),
     );
     await act(async () => {
       makeMasterBtn?.click();
@@ -495,7 +495,7 @@ describe("DeviceScreenConsole sync filtering, serialized queue, warnings, and Ho
   let root: Root;
 
   beforeEach(() => {
-    localStorage.setItem("pilotlight:locale", "zh-CN");
+    localStorage.setItem("pilotlight:locale", "en-US");
     vi.restoreAllMocks();
     capturedPlayerProps.onUserGesture = undefined;
     mockStoreState.activeInterventions = [];
@@ -511,7 +511,7 @@ describe("DeviceScreenConsole sync filtering, serialized queue, warnings, and Ho
         targetKind: "device",
         targetId: "dev-busy",
         runKind: "script",
-        label: "巡检中",
+        label: "Health Check",
         startedAt: Date.now(),
         dryRun: false,
       },
@@ -571,8 +571,8 @@ describe("DeviceScreenConsole sync filtering, serialized queue, warnings, and Ho
     const banner = container.querySelector<HTMLDivElement>(".pl-sync-active-pill");
     expect(banner).not.toBeNull();
     expect(banner?.getAttribute("data-warn")).toBeNull();
-    expect(banner?.textContent).toContain("1 台设备");
-    expect(banner?.textContent).toContain("已跳过 2 台离线/忙碌设备");
+    expect(banner?.textContent).toContain("1 device(s)");
+    expect(banner?.textContent).toContain("2 offline/busy skipped");
 
     const homeBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>(".pl-console-seg-btn"),
@@ -609,10 +609,10 @@ describe("DeviceScreenConsole sync filtering, serialized queue, warnings, and Ho
 
     expect(onNotify).toHaveBeenCalledTimes(1);
     expect(onNotify).toHaveBeenCalledWith(
-      "部分群控设备同步未生效",
+      "Some sync targets skipped or failed",
       expect.objectContaining({
         tone: "warn",
-        detail: "Target OK: 脚本运行中",
+        detail: "Target OK: busy",
       }),
     );
 
@@ -636,6 +636,8 @@ describe("DeviceScreenConsole sync filtering, serialized queue, warnings, and Ho
 
     const warnBanner = container.querySelector<HTMLDivElement>(".pl-sync-active-pill");
     expect(warnBanner?.getAttribute("data-warn")).toBe("true");
-    expect(warnBanner?.textContent).toContain("群控目标当前均离线或忙碌，暂不同步手势");
+    expect(warnBanner?.textContent).toContain(
+      "All sync targets are currently offline or busy — gestures paused",
+    );
   });
 });

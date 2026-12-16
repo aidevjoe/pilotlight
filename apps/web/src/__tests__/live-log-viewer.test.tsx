@@ -254,4 +254,36 @@ describe("LiveLogViewer", () => {
     expect(reasonBtn?.getAttribute("aria-expanded")).toBe("true");
     expect(reasonBtn?.dataset.expanded).toBe("true");
   });
+
+  it("windows long log streams above 200 rows when viewport height is available", () => {
+    const logs: LogEvent[] = Array.from({ length: 450 }, (_, idx) =>
+      makeLog({
+        seq: idx + 1,
+        message: `Log line #${idx + 1}`,
+      }),
+    );
+
+    const el = mount(
+      <I18nProvider>
+        <LiveLogViewer logs={logs} emptyText="No logs" />
+      </I18nProvider>,
+    );
+
+    const logBox = el.querySelector<HTMLDivElement>('[role="log"]');
+    expect(logBox).not.toBeNull();
+    if (logBox) {
+      Object.defineProperty(logBox, "clientHeight", { configurable: true, value: 360 });
+      Object.defineProperty(logBox, "scrollHeight", { configurable: true, value: 450 * 36 });
+      logBox.scrollTop = 450 * 36 - 360;
+      act(() => {
+        logBox.dispatchEvent(new Event("scroll"));
+      });
+    }
+
+    const renderedLines = el.querySelectorAll(".pl-log-line");
+    expect(renderedLines.length).toBeGreaterThan(20);
+    expect(renderedLines.length).toBeLessThan(120);
+    expect(el.textContent).toContain("Log line #450");
+    expect(el.querySelector('[data-log-spacer="top"]')).not.toBeNull();
+  });
 });

@@ -7,7 +7,6 @@ import {
   Play,
   SlidersHorizontal,
   Square,
-  Trash2,
   X,
 } from "lucide-react";
 import { useId } from "react";
@@ -54,7 +53,6 @@ export interface ScriptCardProps {
   onToggleScript: (scriptId: string, enabled: boolean) => void;
   onToggleEntry: (scriptId: string, entryId: string, enabled: boolean) => void;
   onRequestUpgrade: (update: ScriptUpdateItem) => void;
-  onRequestDelete: (script: ScriptListItem) => void;
 }
 
 export function ScriptCard({
@@ -76,7 +74,6 @@ export function ScriptCard({
   onToggleScript,
   onToggleEntry,
   onRequestUpgrade,
-  onRequestDelete,
 }: ScriptCardProps) {
   const { t } = useI18n();
   const entryCheckboxPrefix = useId();
@@ -120,8 +117,8 @@ export function ScriptCard({
       data-selected={selectedSet.has(targetId) || undefined}
       data-disabled={!sc.enabled || undefined}
     >
-      <div className="pl-between pl-script-card-head" style={{ flexWrap: "wrap", gap: 10 }}>
-        <div className="pl-row pl-script-card-info" style={{ flexWrap: "wrap", gap: 8 }}>
+      <div className="pl-between pl-script-card-head pl-flex-wrap pl-gap-2-5">
+        <div className="pl-row pl-script-card-info pl-flex-wrap pl-gap-2">
           {!isSuite && (
             <Checkbox
               aria-label={t("scripts.card.selectAria", { name: sc.name })}
@@ -130,7 +127,7 @@ export function ScriptCard({
               onChange={() => onToggleSelectTarget(targetId, sc.name, sc.platforms)}
             />
           )}
-          <strong style={{ fontSize: 15 }}>{sc.name}</strong>
+          <strong className="pl-text-md">{sc.name}</strong>
           <Badge tone="amber">v{sc.version}</Badge>
           <Badge tone="neutral">
             {summarizePlatforms(sc.platforms, t("scripts.page.allPlatforms"))}
@@ -179,11 +176,12 @@ export function ScriptCard({
           )}
         </div>
 
-        <div className="pl-row pl-script-card-actions" style={{ flexWrap: "wrap" }}>
+        <div className="pl-row pl-script-card-actions pl-flex-wrap">
           {pendingUpdate && (
             <Button
               size="sm"
               variant="primary"
+              loading={upgradingScriptId === sc.scriptId}
               disabled={upgradingScriptId !== null}
               title={t("scripts.card.updateAvailableTitle", {
                 version: pendingUpdate.latestVersion,
@@ -219,7 +217,7 @@ export function ScriptCard({
                 <Button
                   size="sm"
                   variant="danger"
-                  disabled={stoppingKey === rootKey}
+                  loading={stoppingKey === rootKey}
                   onClick={() => void onStopRuns(rootKey, rootRunState.runIds, sc.name)}
                 >
                   <Square size={12} /> {rootRunState.stopLabel}
@@ -228,7 +226,7 @@ export function ScriptCard({
                 <Button
                   size="sm"
                   title={t("scripts.card.removeFromQueueTitle")}
-                  disabled={stoppingKey === rootKey}
+                  loading={stoppingKey === rootKey}
                   onClick={() => void onStopRuns(rootKey, rootRunState.queuedRunIds, sc.name, true)}
                 >
                   <X size={12} /> {rootRunState.cancelQueueLabel}
@@ -236,7 +234,7 @@ export function ScriptCard({
               ) : (
                 <Button
                   size="sm"
-                  variant="primary"
+                  variant="default"
                   title={
                     isHeadlessMode && !compatible ? t("scripts.card.fullModeOnlyTitle") : undefined
                   }
@@ -276,16 +274,6 @@ export function ScriptCard({
               }
               onChange={(next) => onToggleScript(sc.scriptId, next)}
             />
-            <Button
-              size="sm"
-              variant="danger"
-              iconOnly
-              title={t("scripts.card.uninstallTitle")}
-              aria-label={t("scripts.card.uninstallAria", { name: sc.name })}
-              onClick={() => onRequestDelete(sc)}
-            >
-              <Trash2 size={12} />
-            </Button>
           </div>
         </div>
       </div>
@@ -389,7 +377,7 @@ export function ScriptCard({
                     }
                     onChange={(next) => onToggleEntry(sc.scriptId, entry.id, next)}
                   />
-                  <div className="pl-row" style={{ gap: 6, flexShrink: 0, flexWrap: "nowrap" }}>
+                  <div className="pl-row pl-gap-1-5 pl-shrink-0 pl-flex-nowrap">
                     {hasScriptParams(entry.params ?? sc.params) && (
                       <Button
                         size="sm"
@@ -408,7 +396,7 @@ export function ScriptCard({
                       <Button
                         size="sm"
                         variant="danger"
-                        disabled={stoppingKey === key}
+                        loading={stoppingKey === key}
                         onClick={() => void onStopRuns(key, st.runIds, displayName)}
                       >
                         <Square size={11} /> {st.stopLabel}
@@ -417,7 +405,7 @@ export function ScriptCard({
                       <Button
                         size="sm"
                         title={t("scripts.card.removeFromQueueTitle")}
-                        disabled={stoppingKey === key}
+                        loading={stoppingKey === key}
                         onClick={() => void onStopRuns(key, st.queuedRunIds, displayName, true)}
                       >
                         <X size={11} /> {st.cancelQueueLabel}
@@ -425,7 +413,7 @@ export function ScriptCard({
                     ) : (
                       <Button
                         size="sm"
-                        variant="primary"
+                        variant="default"
                         title={
                           isHeadlessMode && !entryCompatible
                             ? t("scripts.card.fullModeOnlyTitle")

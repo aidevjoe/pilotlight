@@ -1,6 +1,6 @@
 import { DEFAULT_HEADLESS_POOL_ID } from "@pilot/contracts";
-import { Compass, FileCode2, Plus, RefreshCw, Terminal, Upload } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { ChevronDown, Compass, FileCode2, Plus, RefreshCw, Terminal, Upload } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { HttpImportModal } from "../components/scripts/HttpImportModal.js";
 import { ScriptEditorModal } from "../components/scripts/ScriptEditorModal.js";
 import {
@@ -15,6 +15,7 @@ import {
   Card,
   ConfirmDialog,
   EmptyState,
+  ErrorState,
   FilterChip,
   PageHeader,
   SegmentedControl,
@@ -28,8 +29,12 @@ import {
   type ScriptTriggerModeItem,
 } from "../lib/api/client.js";
 import type { FleetDeviceItem } from "../lib/api/types.js";
+import { readHashQuery, writeHashQuery } from "../lib/hash-query.js";
 import { useI18n } from "../lib/i18n/index.js";
 import { formatPlatform } from "../lib/labels.js";
+
+const VALID_SCRIPT_MODES = new Set<ModeFilter>(["all", "queue", "cooldown"]);
+
 import {
   cancelQueueButtonLabel,
   findAllScriptQueuedRuns,
@@ -83,13 +88,23 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
   const [scripts, setScripts] = useState<ScriptListItem[]>([]);
   const [templates, setTemplates] = useState<ScriptTemplateItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [importMenuOpen, setImportMenuOpen] = useState(false);
+  const importMenuRef = useRef<HTMLDivElement | null>(null);
+  const zipInputRef = useRef<HTMLInputElement | null>(null);
   const [expandedBundles, setExpandedBundles] = useState<Record<string, boolean>>({});
   const [upgradingScriptId, setUpgradingScriptId] = useState<string | null>(null);
   const [confirmUpgrade, setConfirmUpgrade] = useState<ScriptUpdateItem | null>(null);
 
   // 过滤与目标设备（支持多选并发执行）
-  const [searchQuery, setSearchQuery] = useState("");
-  const [modeFilter, setModeFilter] = useState<ModeFilter>("all");
+  const [searchQuery, setSearchQuery] = useState(() =>
+    section === "installed" ? (readHashQuery().get("q") ?? "") : "",
+  );
+  const [modeFilter, setModeFilter] = useState<ModeFilter>(() => {
+    if (section !== "installed") return "all";
+    const raw = readHashQuery().get("mode") ?? "all";
+    return VALID_SCRIPT_MODES.has(raw as ModeFilter) ? (raw as ModeFilter) : "all";
+  });
   const [selectedDeviceIds, setSelectedDeviceIds] = useState<string[]>([]);
   const [deviceSelectionTouched, setDeviceSelectionTouched] = useState(false);
 
@@ -192,6 +207,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
   );
 
   const load = useCallback(async () => {
+    setLoadError(null);
     try {
       const [sRes, tRes] = await Promise.all([api.listScripts(), api.listTemplates()]);
       setScripts(sRes.items);
@@ -206,7 +222,9 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
         return next;
       });
     } catch (err) {
-      pushToast(t("scripts.toast.loadFailed"), { tone: "danger", detail: String(err) });
+      const detail = err instanceof Error ? err.message : String(err);
+      setLoadError(detail);
+      pushToast(t("scripts.toast.loadFailed"), { tone: "danger", detail });
     } finally {
       setLoading(false);
     }
@@ -215,6 +233,29 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (section !== "installed") return;
+    writeHashQuery({ q: searchQuery, mode: modeFilter }, { mode: "all" });
+  }, [section, searchQuery, modeFilter]);
+
+  useEffect(() => {
+    if (!importMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (importMenuRef.current && !importMenuRef.current.contains(e.target as Node)) {
+        setImportMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setImportMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [importMenuOpen]);
 
   useEffect(() => {
     if (activeDeviceId && devices.some((d) => d.deviceId === activeDeviceId)) {
@@ -1153,29 +1194,55 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                   ? t("scripts.page.checkingUpdates")
                   : t("scripts.page.checkUpdates")}
               </Button>
-              <label
-                className="pl-btn"
-                style={{
-                  cursor: uploadingZip ? "not-allowed" : "pointer",
-                  opacity: uploadingZip ? 0.6 : 1,
+              <input
+                ref={zipInputRef}
+                type="file"
+                accept=".zip"
+                disabled={uploadingZip}
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  void handleZipUpload(e.target.files?.[0]);
+                  e.currentTarget.value = "";
                 }}
-              >
-                <Upload size={14} />{" "}
-                {uploadingZip ? t("market.btnInstalling") : t("scripts.page.uploadZip")}
-                <input
-                  type="file"
-                  accept=".zip"
+              />
+              <div className="pl-more-wrap" ref={importMenuRef}>
+                <Button
                   disabled={uploadingZip}
-                  style={{ display: "none" }}
-                  onChange={(e) => {
-                    void handleZipUpload(e.target.files?.[0]);
-                    e.currentTarget.value = "";
-                  }}
-                />
-              </label>
-              <Button onClick={() => setHttpImportOpen(true)}>
-                <Terminal size={14} /> {t("scripts.page.importHttp")}
-              </Button>
+                  aria-haspopup="menu"
+                  aria-expanded={importMenuOpen}
+                  onClick={() => setImportMenuOpen((v) => !v)}
+                >
+                  <Upload size={14} />{" "}
+                  {uploadingZip ? t("market.btnInstalling") : t("scripts.page.importBtn")}{" "}
+                  <ChevronDown size={13} />
+                </Button>
+                {importMenuOpen && (
+                  <div className="pl-popover-menu" role="menu">
+                    <button
+                      type="button"
+                      className="pl-popover-item"
+                      role="menuitem"
+                      onClick={() => {
+                        setImportMenuOpen(false);
+                        zipInputRef.current?.click();
+                      }}
+                    >
+                      <Upload size={14} /> {t("scripts.page.uploadZip")}
+                    </button>
+                    <button
+                      type="button"
+                      className="pl-popover-item"
+                      role="menuitem"
+                      onClick={() => {
+                        setImportMenuOpen(false);
+                        setHttpImportOpen(true);
+                      }}
+                    >
+                      <Terminal size={14} /> {t("scripts.page.importHttp")}
+                    </button>
+                  </div>
+                )}
+              </div>
               <Button variant="primary" onClick={() => openEditor()}>
                 <Plus size={14} /> {t("scripts.page.newScript")}
               </Button>
@@ -1191,8 +1258,8 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
       {section === "installed" && (
         <>
           <Card>
-            <div className="pl-between" style={{ flexWrap: "wrap", gap: 10 }}>
-              <div className="pl-row" style={{ flexWrap: "wrap", flex: 1 }}>
+            <div className="pl-between pl-flex-wrap pl-gap-2-5">
+              <div className="pl-row pl-flex-wrap pl-flex-1">
                 <input
                   type="search"
                   className="pl-input pl-toolbar-search"
@@ -1252,6 +1319,14 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
             <Card>
               <Skeleton rows={4} />
             </Card>
+          ) : loadError && scripts.length === 0 ? (
+            <Card>
+              <ErrorState
+                title={t("scripts.page.loadFailedTitle")}
+                detail={loadError}
+                onRetry={() => void load()}
+              />
+            </Card>
           ) : groupedScripts.length === 0 ? (
             <Card>
               <EmptyState
@@ -1275,12 +1350,21 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                         {t("scripts.page.goToMarket")}
                       </Button>
                     </div>
-                  ) : undefined
+                  ) : (
+                    <Button
+                      onClick={() => {
+                        setSearchQuery("");
+                        setModeFilter("all");
+                      }}
+                    >
+                      {t("scripts.page.resetFilters")}
+                    </Button>
+                  )
                 }
               />
             </Card>
           ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+            <div className="pl-stack pl-stack-lg">
               {groupedScripts.map(([groupKey, group]) => (
                 <Card
                   key={groupKey}
@@ -1291,7 +1375,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                     </span>
                   }
                 >
-                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  <div className="pl-stack pl-stack-md">
                     {group.items.map((sc) => (
                       <ScriptCard
                         key={sc.scriptId}
@@ -1341,7 +1425,6 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
                             void performScriptUpgrade(update, false);
                           }
                         }}
-                        onRequestDelete={setConfirmDelete}
                       />
                     ))}
                   </div>

@@ -10,6 +10,7 @@ import {
   setSearchQuery,
 } from "@codemirror/search";
 import type { EditorView, Panel, ViewUpdate } from "@codemirror/view";
+import { getActiveLocale, translate } from "../../lib/i18n/index.js";
 
 const MAX_COUNT_SCAN = 1000;
 
@@ -30,40 +31,22 @@ interface SearchLabels {
   invalidRegex: string;
 }
 
-function getLabels(locale: string): SearchLabels {
-  if (locale === "zh-CN") {
-    return {
-      findPlaceholder: "查找…",
-      replacePlaceholder: "替换为…",
-      toggleReplace: "展开 / 收起替换",
-      caseSensitive: "区分大小写",
-      wholeWord: "全词匹配",
-      regexp: "使用正则表达式",
-      prevMatch: "上一个匹配 (Shift+Enter)",
-      nextMatch: "下一个匹配 (Enter)",
-      selectAll: "全选",
-      replace: "替换",
-      replaceAll: "全部替换",
-      close: "关闭 (Esc)",
-      noResults: "无结果",
-      invalidRegex: "正则无效",
-    };
-  }
+function getLabels(): SearchLabels {
   return {
-    findPlaceholder: "Find…",
-    replacePlaceholder: "Replace…",
-    toggleReplace: "Toggle Replace",
-    caseSensitive: "Match Case",
-    wholeWord: "Match Whole Word",
-    regexp: "Use Regular Expression",
-    prevMatch: "Previous Match (Shift+Enter)",
-    nextMatch: "Next Match (Enter)",
-    selectAll: "All",
-    replace: "Replace",
-    replaceAll: "Replace All",
-    close: "Close (Esc)",
-    noResults: "No results",
-    invalidRegex: "Invalid regex",
+    findPlaceholder: translate("scripts.codeEditor.find"),
+    replacePlaceholder: translate("scripts.codeEditor.replacePlaceholder"),
+    toggleReplace: translate("scripts.codeEditor.toggleReplace"),
+    caseSensitive: translate("scripts.codeEditor.caseSensitive"),
+    wholeWord: translate("scripts.codeEditor.wholeWord"),
+    regexp: translate("scripts.codeEditor.regexp"),
+    prevMatch: translate("scripts.codeEditor.prevMatch"),
+    nextMatch: translate("scripts.codeEditor.nextMatch"),
+    selectAll: translate("scripts.codeEditor.selectAll"),
+    replace: translate("scripts.codeEditor.replace"),
+    replaceAll: translate("scripts.codeEditor.replaceAll"),
+    close: translate("scripts.codeEditor.close"),
+    noResults: translate("scripts.codeEditor.noResults"),
+    invalidRegex: translate("scripts.codeEditor.invalidRegex"),
   };
 }
 
@@ -113,8 +96,9 @@ function computeMatchStats(
   return { total, current, capped };
 }
 
-export function createCodeSearchPanel(view: EditorView, getLocale: () => string): Panel {
-  let labels = getLabels(getLocale());
+export function createCodeSearchPanel(view: EditorView): Panel {
+  let appliedLocale = getActiveLocale();
+  let labels = getLabels();
   let query = getSearchQuery(view.state);
   let replaceOpen = Boolean(query.replace);
 
@@ -218,7 +202,7 @@ export function createCodeSearchPanel(view: EditorView, getLocale: () => string)
   dom.append(findRow, replaceRow);
 
   const applyLabels = () => {
-    labels = getLabels(getLocale());
+    labels = getLabels();
     searchInput.placeholder = labels.findPlaceholder;
     searchInput.setAttribute("aria-label", labels.findPlaceholder);
     replaceInput.placeholder = labels.replacePlaceholder;
@@ -381,9 +365,15 @@ export function createCodeSearchPanel(view: EditorView, getLocale: () => string)
       searchInput.select();
     },
     update(update: ViewUpdate) {
-      applyLabels();
+      const currentLocale = getActiveLocale();
+      const localeChanged = currentLocale !== appliedLocale;
+      if (localeChanged) {
+        appliedLocale = currentLocale;
+        applyLabels();
+      }
       const nextQuery = getSearchQuery(update.state);
       if (
+        localeChanged ||
         !nextQuery.eq(query) ||
         update.docChanged ||
         update.selectionSet ||

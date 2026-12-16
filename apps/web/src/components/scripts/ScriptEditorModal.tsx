@@ -3,14 +3,9 @@ import { PanelLeftClose, PanelLeftOpen, Play, Search, Terminal, WrapText, Zap } 
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { api, type ScriptPlatformItem, type ScriptTriggerModeItem } from "../../lib/api/client.js";
 import { useI18n } from "../../lib/i18n/index.js";
+import { formatShortcut } from "../../lib/platform.js";
 import { useAppStore } from "../../lib/store.js";
-import {
-  Button,
-  Checkbox,
-  ConfirmDialog,
-  useDialogLayer,
-  useSheetSwipeDismiss,
-} from "../ui/index.js";
+import { Button, Checkbox, ConfirmDialog, useDialogLayer } from "../ui/index.js";
 import type {
   CodeEditorCursorInfo,
   CodeEditorDiagnosticSummary,
@@ -20,6 +15,7 @@ import { EditorFileSidebar } from "./editor/EditorFileSidebar.js";
 import { EditorHeader } from "./editor/EditorHeader.js";
 import { EditorMetaTab } from "./editor/EditorMetaTab.js";
 import { EditorParamsTab } from "./editor/EditorParamsTab.js";
+import { EditorPermissionsTab } from "./editor/EditorPermissionsTab.js";
 import { EditorSnippetConsole } from "./editor/EditorSnippetConsole.js";
 import { EditorSplitDebugPane } from "./editor/EditorSplitDebugPane.js";
 import { EditorStatusBar } from "./editor/EditorStatusBar.js";
@@ -168,7 +164,6 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
   const dryRunCheckboxId = useId();
   const { isHeadlessMode, devices, activeDeviceId, pushToast } = useAppStore();
   const [activeTab, setActiveTab] = useState<EditorTab>("code");
-  const [fullscreen, setFullscreen] = useState(false);
   const [splitDebug, setSplitDebug] = useState(false);
   const [debugPreviewPref, setDebugPreviewPref] = useState<"auto" | "wide" | "compact">("auto");
   const [debugDeviceLandscape, setDebugDeviceLandscape] = useState(false);
@@ -374,6 +369,16 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
     open && !loadingFiles && initialSigRef.current !== null && currentSig !== initialSigRef.current,
   );
 
+  useEffect(() => {
+    if (!isDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [isDirty]);
+
   const requestClose = useCallback(() => {
     if (saving) return;
     if (isDirty) {
@@ -384,9 +389,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
   }, [isDirty, onClose, saving]);
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const preSplitFullscreenRef = useRef(false);
   useDialogLayer(open, dialogRef, requestClose);
-  useSheetSwipeDismiss(dialogRef, requestClose, open && !fullscreen && !saving);
 
   const activeFile = files.find((f) => f.path === activeFilePath) ?? files[0];
   const activeFileLang = activeFile ? inferCodeLanguage(activeFile.path, scriptLang) : scriptLang;
@@ -395,15 +398,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
     if (isHeadlessMode || isHeadlessOnly) return;
     setSplitDebug((prev) => {
       const next = !prev;
-      const isMobile =
-        typeof window !== "undefined" &&
-        typeof window.matchMedia === "function" &&
-        window.matchMedia("(max-width: 639px)").matches;
       if (next) {
-        preSplitFullscreenRef.current = fullscreen;
-        if (!isMobile) {
-          setFullscreen(true);
-        }
         setActiveTab("code");
         if (!debugDeviceId && devices.length > 0) {
           const fallback =
@@ -412,12 +407,10 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
             devices[0];
           if (fallback) setDebugDeviceId(fallback.deviceId);
         }
-      } else {
-        setFullscreen(preSplitFullscreenRef.current);
       }
       return next;
     });
-  }, [activeDeviceId, debugDeviceId, devices, fullscreen, isHeadlessMode, isHeadlessOnly]);
+  }, [activeDeviceId, debugDeviceId, devices, isHeadlessMode, isHeadlessOnly]);
 
   const handleInsertSnippet = useCallback(
     (snippet: string, label?: string) => {
@@ -712,22 +705,14 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
   if (!open) return null;
 
   return (
-    <div className="pl-backdrop">
-      <button
-        type="button"
-        aria-label={t("scripts.editor.backdropAria")}
-        onClick={requestClose}
-        style={{ position: "absolute", inset: 0, background: "transparent", border: 0 }}
-      />
+    <>
       <dialog
         ref={dialogRef}
         open
         tabIndex={-1}
         aria-modal="true"
-        className="pl-modal pl-editor-modal"
-        data-fullscreen={fullscreen || undefined}
+        className="pl-editor-workspace"
         aria-label={t("scripts.editor.dialogAria")}
-        style={{ position: "relative", margin: 0, color: "inherit", outline: "none" }}
       >
         <EditorHeader
           editingExisting={editingExisting}
@@ -740,34 +725,20 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
           isDirty={isDirty}
           activeTab={activeTab}
           fileCount={files.length}
+          permissionCount={permissions.length}
           hasParams={Boolean(paramsJson.trim())}
           splitDebug={splitDebug}
-          fullscreen={fullscreen}
           onBumpVersion={onBumpVersion}
           onApplyScriptMode={onApplyScriptMode}
           onSelectTab={setActiveTab}
           onToggleSplitDebug={handleToggleSplitDebug}
-          onToggleFullscreen={() => setFullscreen((f) => !f)}
           onRequestClose={requestClose}
         />
 
         {/* 中央工作区 */}
         <div className="pl-editor-body">
           {editorError && (
-            <div
-              role="alert"
-              style={{
-                padding: "9px 12px",
-                borderRadius: 8,
-                border: "1px solid var(--status-danger)",
-                background: "color-mix(in srgb, var(--status-danger) 10%, transparent)",
-                color: "var(--status-danger)",
-                fontSize: 12.5,
-                whiteSpace: "pre-wrap",
-                wordBreak: "break-word",
-                flexShrink: 0,
-              }}
-            >
+            <div role="alert" className="pl-editor-error-banner">
               <strong>{t("scripts.editor.compileErrorPrefix")}</strong>
               <span className="mono">{editorError}</span>
             </div>
@@ -775,6 +746,9 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
 
           {activeTab === "code" && (
             <div
+              role="tabpanel"
+              id="editor-panel-code"
+              aria-labelledby="editor-tab-code"
               className={splitDebug ? "pl-editor-split-layout" : "pl-editor-left-col"}
               data-wide-preview={splitDebug && debugPreviewWide ? "true" : undefined}
             >
@@ -812,7 +786,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                     aria-label={t("scripts.editor.codePaneAria")}
                   >
                     <div className="pl-editor-toolbar">
-                      <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
+                      <div className="pl-row pl-gap-1-5 pl-min-w-0">
                         <Button
                           size="sm"
                           variant="ghost"
@@ -831,14 +805,15 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                         >
                           {sidebarOpen ? <PanelLeftClose size={14} /> : <PanelLeftOpen size={14} />}
                         </Button>
-                        <strong className="mono truncate" style={{ fontSize: 13 }}>
+                        <strong className="mono truncate pl-text-sm">
                           {activeFile?.path ?? entryPath}
                         </strong>
                       </div>
-                      <div className="pl-row" style={{ gap: 6 }}>
+                      <div className="pl-row pl-gap-1-5">
                         {!splitDebug &&
                           !isHeadlessMode &&
-                          (compatibleDebugDevices.length > 0 || canHeadlessEval) && (
+                          !isHeadlessOnly &&
+                          compatibleDebugDevices.length > 0 && (
                             <select
                               className="pl-select pl-editor-device-select"
                               value={
@@ -858,7 +833,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                               {compatibleDebugDevices.map((d) => (
                                 <option key={d.deviceId} value={d.deviceId}>
                                   {d.name}
-                                  {d.connectionStatus !== "online"
+                                  {d.connectionStatus === "error"
                                     ? ` (${t("scripts.editor.deviceOffline")})`
                                     : ""}
                                 </option>
@@ -867,8 +842,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                           )}
                         <label
                           htmlFor={dryRunCheckboxId}
-                          className="pl-row"
-                          style={{ gap: 6, fontSize: 12, cursor: "pointer", padding: "0 2px" }}
+                          className="pl-row pl-editor-dryrun-label"
                           title={
                             useHeadlessEval
                               ? t("scripts.editor.dryRunHeadlessTitle")
@@ -911,7 +885,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                             onClick={() => void handleRunSnippet()}
                           >
                             <Zap size={12} />
-                            {t("scripts.editor.evalSelection")}
+                            {t("scripts.editor.evalSelection", { shortcut: formatShortcut("↵") })}
                           </Button>
                         )}
                         {(evalResult || evalRunning) && (
@@ -931,8 +905,10 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                           size="sm"
                           variant="ghost"
                           iconOnly
-                          title={t("scripts.editor.findReplace")}
-                          aria-label={t("scripts.editor.findReplace")}
+                          title={t("scripts.editor.findReplace", { shortcut: formatShortcut("F") })}
+                          aria-label={t("scripts.editor.findReplace", {
+                            shortcut: formatShortcut("F"),
+                          })}
                           onClick={() => codeEditorRef.current?.openSearch()}
                         >
                           <Search size={13} />
@@ -1046,71 +1022,99 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
           )}
 
           {activeTab === "meta" && (
-            <EditorMetaTab
-              editingExisting={editingExisting}
-              isHeadlessOnly={isHeadlessOnly}
-              isHeadlessMode={isHeadlessMode}
-              scriptId={scriptId}
-              onScriptIdChange={onScriptIdChange}
-              scriptName={scriptName}
-              onScriptNameChange={onScriptNameChange}
-              scriptLang={scriptLang}
-              onScriptLangChange={onScriptLangChange}
-              version={version}
-              onVersionChange={onVersionChange}
-              onBumpVersion={onBumpVersion}
-              minPilotVersion={minPilotVersion}
-              onMinPilotVersionChange={onMinPilotVersionChange}
-              timeoutMs={timeoutMs}
-              onTimeoutMsChange={onTimeoutMsChange}
-              triggerMode={triggerMode}
-              onTriggerModeChange={onTriggerModeChange}
-              author={author}
-              onAuthorChange={onAuthorChange}
-              authorUrl={authorUrl}
-              onAuthorUrlChange={onAuthorUrlChange}
-              repository={repository}
-              onRepositoryChange={onRepositoryChange}
-              targetAppName={targetAppName}
-              onTargetAppNameChange={onTargetAppNameChange}
-              targetAppPkg={targetAppPkg}
-              onTargetAppPkgChange={onTargetAppPkgChange}
-              targetAppIosBundleId={targetAppIosBundleId}
-              onTargetAppIosBundleIdChange={onTargetAppIosBundleIdChange}
-              description={description}
-              onDescriptionChange={onDescriptionChange}
-              platforms={platforms}
-              onPlatformsChange={onPlatformsChange}
-              permissions={permissions}
-              onPermissionsChange={onPermissionsChange}
-              accountEnv={accountEnv}
-              onAccountEnvChange={onAccountEnvChange}
-              allowedEnvText={allowedEnvText}
-              onAllowedEnvTextChange={onAllowedEnvTextChange}
-              permissionOptions={permissionOptions}
-            />
+            <div
+              role="tabpanel"
+              id="editor-panel-meta"
+              aria-labelledby="editor-tab-meta"
+              style={{ display: "contents" }}
+            >
+              <EditorMetaTab
+                editingExisting={editingExisting}
+                isHeadlessOnly={isHeadlessOnly}
+                isHeadlessMode={isHeadlessMode}
+                scriptId={scriptId}
+                onScriptIdChange={onScriptIdChange}
+                scriptName={scriptName}
+                onScriptNameChange={onScriptNameChange}
+                scriptLang={scriptLang}
+                onScriptLangChange={onScriptLangChange}
+                version={version}
+                onVersionChange={onVersionChange}
+                onBumpVersion={onBumpVersion}
+                minPilotVersion={minPilotVersion}
+                onMinPilotVersionChange={onMinPilotVersionChange}
+                timeoutMs={timeoutMs}
+                onTimeoutMsChange={onTimeoutMsChange}
+                triggerMode={triggerMode}
+                onTriggerModeChange={onTriggerModeChange}
+                author={author}
+                onAuthorChange={onAuthorChange}
+                authorUrl={authorUrl}
+                onAuthorUrlChange={onAuthorUrlChange}
+                repository={repository}
+                onRepositoryChange={onRepositoryChange}
+                targetAppName={targetAppName}
+                onTargetAppNameChange={onTargetAppNameChange}
+                targetAppPkg={targetAppPkg}
+                onTargetAppPkgChange={onTargetAppPkgChange}
+                targetAppIosBundleId={targetAppIosBundleId}
+                onTargetAppIosBundleIdChange={onTargetAppIosBundleIdChange}
+                description={description}
+                onDescriptionChange={onDescriptionChange}
+                platforms={platforms}
+                onPlatformsChange={onPlatformsChange}
+              />
+            </div>
+          )}
+
+          {activeTab === "permissions" && (
+            <div
+              role="tabpanel"
+              id="editor-panel-permissions"
+              aria-labelledby="editor-tab-permissions"
+              style={{ display: "contents" }}
+            >
+              <EditorPermissionsTab
+                isHeadlessOnly={isHeadlessOnly}
+                isHeadlessMode={isHeadlessMode}
+                permissions={permissions}
+                onPermissionsChange={onPermissionsChange}
+                accountEnv={accountEnv}
+                onAccountEnvChange={onAccountEnvChange}
+                allowedEnvText={allowedEnvText}
+                onAllowedEnvTextChange={onAllowedEnvTextChange}
+                permissionOptions={permissionOptions}
+              />
+            </div>
           )}
 
           {activeTab === "params" && (
-            <EditorParamsTab
-              paramsJson={paramsJson}
-              onParamsJsonChange={onParamsJsonChange}
-              onFormatParamsJson={onFormatParamsJson}
-              exampleParamsSchema={exampleParamsSchema}
-            />
+            <div
+              role="tabpanel"
+              id="editor-panel-params"
+              aria-labelledby="editor-tab-params"
+              style={{ display: "contents" }}
+            >
+              <EditorParamsTab
+                paramsJson={paramsJson}
+                onParamsJsonChange={onParamsJsonChange}
+                onFormatParamsJson={onFormatParamsJson}
+                exampleParamsSchema={exampleParamsSchema}
+              />
+            </div>
           )}
         </div>
 
         {/* 底部固定操作栏 */}
         <footer className="pl-editor-footer">
-          <span className="muted" style={{ fontSize: 12 }}>
+          <span className="muted pl-text-xs">
             {t("scripts.editor.footerFiles", { count: files.length })}
             {visibleAssets.length > 0
               ? t("scripts.editor.footerAssets", { count: visibleAssets.length })
               : ""}
             {t("scripts.editor.footerPermissions", { count: permissions.length })}
           </span>
-          <div className="pl-row" style={{ gap: 8 }}>
+          <div className="pl-row pl-gap-2">
             <Button
               disabled={saving || !canDryRun}
               title={
@@ -1125,7 +1129,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
               <Play size={13} />{" "}
               {saving ? t("scripts.editor.processing") : t("scripts.editor.saveAndDryRun")}
             </Button>
-            <Button variant="primary" disabled={saving} onClick={() => onSave()}>
+            <Button variant="primary" loading={saving} onClick={() => onSave()}>
               {saving ? t("scripts.editor.compiling") : t("scripts.editor.compileAndSave")}
             </Button>
           </div>
@@ -1144,6 +1148,6 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
         }}
         onClose={() => setConfirmDiscardOpen(false)}
       />
-    </div>
+    </>
   );
 }

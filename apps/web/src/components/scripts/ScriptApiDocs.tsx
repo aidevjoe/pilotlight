@@ -876,9 +876,9 @@ return { status: "done", summary: \`账号 \${ctx.run.account?.remark ?? "默认
     params: [
       {
         name: "message / action / decision",
-        type: "string | { title?, body, level? }",
+        type: "string | { title?, body, level?, actionUrl? }",
         required: "必填",
-        desc: "日志正文、动作描述、决策结论，或结构化通知对象。",
+        desc: "日志正文、动作描述、决策结论，或结构化通知对象（NotifyMessage 支持可选 actionUrl 指定点击通知跳转的站内 `/#/...` / `#/...` 路径或外部 `https://...` URL，不传时默认跳转至本次运行详情页）。",
       },
       {
         name: "reason",
@@ -949,6 +949,7 @@ await ctx.notify.send({
   title: "示例应用出现滑块验证",
   body: "请尽快打开投屏手动滑过",
   level: "warn",
+  actionUrl: "/#/devices/android-1",
 });
 
 // 模式 A：推送带按钮的审批通知并等待反馈
@@ -1396,13 +1397,13 @@ export function ScriptApiDocs({
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+    <div className="pl-stack pl-stack-lg">
       <Card title={t("scripts.docs.searchCardTitle")}>
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div className="pl-stack">
           <div className="pl-grid pl-grid-2" style={{ alignItems: "start" }}>
             <label className="pl-field">
               <span className="pl-label">{t("scripts.docs.searchLabel")}</span>
-              <div style={{ position: "relative" }}>
+              <div className="pl-relative">
                 <Search
                   size={15}
                   className="muted"
@@ -1448,7 +1449,7 @@ export function ScriptApiDocs({
               borderRadius: 10,
               background: "var(--bg-elevated)",
               border: "1px solid var(--border-subtle)",
-              fontSize: 13,
+              fontSize: "var(--text-sm)",
             }}
           >
             <strong>{t("scripts.docs.sandboxTitle")}</strong> {t("scripts.docs.sandboxBody1")}{" "}
@@ -1466,10 +1467,7 @@ export function ScriptApiDocs({
           key={doc.id}
           className="pl-api-doc-card"
           title={
-            <span
-              className="pl-row"
-              style={{ flexWrap: "nowrap", alignItems: "flex-start", gap: 6 }}
-            >
+            <span className="pl-row pl-flex-nowrap pl-items-start pl-gap-1-5">
               <FileCode2 size={16} style={{ flexShrink: 0, marginTop: 2 }} />
               <span>{doc.title}</span>
             </span>
@@ -1485,7 +1483,7 @@ export function ScriptApiDocs({
             )
           }
         >
-          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <div className="pl-stack">
             <pre
               className="pl-log-box mono"
               style={{
@@ -1499,13 +1497,11 @@ export function ScriptApiDocs({
               {doc.signature}
             </pre>
 
-            <div className="secondary" style={{ fontSize: 13.5 }}>
-              {doc.summary}
-            </div>
+            <div className="secondary pl-text-base">{doc.summary}</div>
 
             {doc.params.length > 0 && (
               <div>
-                <div style={{ fontWeight: 600, marginBottom: 6, fontSize: 13 }}>
+                <div className="pl-font-semibold pl-mb-1-5 pl-text-sm">
                   {t("scripts.docs.paramsHeading")}
                 </div>
                 <div className="pl-table-wrap pl-desktop-table">
@@ -1522,12 +1518,8 @@ export function ScriptApiDocs({
                     <tbody>
                       {doc.params.map((p) => (
                         <tr key={p.name}>
-                          <td className="mono" style={{ fontWeight: 600 }}>
-                            {p.name}
-                          </td>
-                          <td className="mono" style={{ fontSize: 12 }}>
-                            {p.type}
-                          </td>
+                          <td className="mono pl-font-semibold">{p.name}</td>
+                          <td className="mono pl-text-xs">{p.type}</td>
                           <td>
                             <Badge
                               tone={
@@ -1551,10 +1543,8 @@ export function ScriptApiDocs({
                 <div className="pl-mobile-cards">
                   {doc.params.map((p) => (
                     <div key={p.name} className="pl-api-doc-field-card">
-                      <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
-                        <code className="mono" style={{ fontWeight: 600, fontSize: 12.5 }}>
-                          {p.name}
-                        </code>
+                      <div className="pl-row pl-gap-1-5 pl-flex-wrap">
+                        <code className="mono pl-font-semibold pl-text-sm">{p.name}</code>
                         <Badge
                           tone={
                             p.requiredFlag ||
@@ -1567,7 +1557,7 @@ export function ScriptApiDocs({
                           {p.required}
                         </Badge>
                         {p.defaultVal && (
-                          <span className="mono muted" style={{ fontSize: 11.5 }}>
+                          <span className="mono muted pl-text-xs">
                             {t("scripts.docs.colDefault")}: {p.defaultVal}
                           </span>
                         )}
@@ -1581,7 +1571,7 @@ export function ScriptApiDocs({
             )}
 
             <div>
-              <div style={{ fontWeight: 600, marginBottom: 6, fontSize: 13 }}>
+              <div className="pl-font-semibold pl-mb-1-5 pl-text-sm">
                 {t("scripts.docs.returnsHeading")}
               </div>
               <div className="pl-table-wrap pl-desktop-table">
@@ -1596,12 +1586,8 @@ export function ScriptApiDocs({
                   <tbody>
                     {doc.returns.map((r) => (
                       <tr key={r.field}>
-                        <td className="mono" style={{ fontWeight: 600 }}>
-                          {r.field}
-                        </td>
-                        <td className="mono" style={{ fontSize: 12 }}>
-                          {r.type}
-                        </td>
+                        <td className="mono pl-font-semibold">{r.field}</td>
+                        <td className="mono pl-text-xs">{r.type}</td>
                         <td>{r.desc}</td>
                       </tr>
                     ))}
@@ -1611,9 +1597,7 @@ export function ScriptApiDocs({
               <div className="pl-mobile-cards">
                 {doc.returns.map((r) => (
                   <div key={r.field} className="pl-api-doc-field-card">
-                    <code className="mono" style={{ fontWeight: 600, fontSize: 12.5 }}>
-                      {r.field}
-                    </code>
+                    <code className="mono pl-font-semibold pl-text-sm">{r.field}</code>
                     <code className="pl-api-doc-type mono">{r.type}</code>
                     <div className="pl-api-doc-desc">{r.desc}</div>
                   </div>
@@ -1622,8 +1606,8 @@ export function ScriptApiDocs({
             </div>
 
             <div>
-              <div className="pl-between" style={{ marginBottom: 6 }}>
-                <span style={{ fontWeight: 600, fontSize: 13 }}>
+              <div className="pl-between pl-mb-1-5">
+                <span className="pl-font-semibold pl-text-sm">
                   {t("scripts.docs.exampleHeading")}
                 </span>
                 <Button size="sm" onClick={() => copyText(doc.id, doc.example)}>
@@ -1645,8 +1629,8 @@ export function ScriptApiDocs({
       ))}
 
       <Card title={t("scripts.docs.cooldownCardTitle")}>
-        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <p className="secondary" style={{ margin: 0, fontSize: 13.5 }}>
+        <div className="pl-stack pl-stack-md">
+          <p className="secondary pl-m-0 pl-text-base">
             {t("scripts.docs.cooldownIntro1")} <code className="mono">run(ctx)</code>{" "}
             {t("scripts.docs.cooldownIntro2")} <code className="mono">nextRunAfterSec</code>{" "}
             {t("scripts.docs.cooldownIntro3")} <code className="mono">nextRunAt</code>{" "}
@@ -1700,9 +1684,7 @@ export function ScriptApiDocs({
                 <div className="pl-mobile-cards">
                   {cooldownFields.map((item) => (
                     <div key={item.field} className="pl-api-doc-field-card">
-                      <code className="mono" style={{ fontWeight: 600, fontSize: 12.5 }}>
-                        {item.field}
-                      </code>
+                      <code className="mono pl-font-semibold pl-text-sm">{item.field}</code>
                       <code className="pl-api-doc-type mono">{item.type}</code>
                       <div className="pl-api-doc-desc">{item.desc}</div>
                     </div>
@@ -1721,8 +1703,8 @@ export function ScriptApiDocs({
       </Card>
 
       <Card title={t("scripts.docs.multiEntryCardTitle")}>
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <p className="secondary" style={{ margin: 0, fontSize: 13.5 }}>
+        <div className="pl-stack">
+          <p className="secondary pl-m-0 pl-text-base">
             {t("scripts.docs.multiEntryIntro1")}
             <strong>{t("scripts.docs.multiEntryIntroStrong")}</strong>
             {t("scripts.docs.multiEntryIntro2")} <code className="mono">manifest.json</code>{" "}
@@ -1732,7 +1714,7 @@ export function ScriptApiDocs({
           </p>
           <div className="pl-grid pl-grid-2">
             <div>
-              <div className="pl-between" style={{ marginBottom: 6 }}>
+              <div className="pl-between pl-mb-1-5">
                 <strong>manifest.json</strong>
                 <Button size="sm" onClick={() => copyText("manifest", activeMultiManifest)}>
                   {copiedId === "manifest" ? <Check size={12} /> : <Copy size={12} />}{" "}
@@ -1747,7 +1729,7 @@ export function ScriptApiDocs({
               </pre>
             </div>
             <div>
-              <div className="pl-between" style={{ marginBottom: 6 }}>
+              <div className="pl-between pl-mb-1-5">
                 <strong>index.ts</strong>
                 <Button size="sm" onClick={() => copyText("multicode", activeMultiCode)}>
                   {copiedId === "multicode" ? <Check size={12} /> : <Copy size={12} />}{" "}
@@ -1768,7 +1750,7 @@ export function ScriptApiDocs({
               borderRadius: 10,
               background: "var(--bg-elevated)",
               border: "1px solid var(--border-subtle)",
-              fontSize: 13,
+              fontSize: "var(--text-sm)",
             }}
           >
             <strong>{t("scripts.docs.manifestNotesTitle")}</strong>
@@ -1798,7 +1780,7 @@ export function ScriptApiDocs({
               borderRadius: 10,
               background: "var(--bg-elevated)",
               border: "1px solid var(--border-subtle)",
-              fontSize: 13,
+              fontSize: "var(--text-sm)",
             }}
           >
             <strong>{t("scripts.docs.importGuideTitle")}</strong>

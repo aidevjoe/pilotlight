@@ -13,6 +13,7 @@ import {
   type PilotEditorContext,
   parseBuildErrorDiagnostics,
 } from "../components/scripts/codeEditorExtensions.js";
+import { createTranslator } from "../lib/i18n/index.js";
 
 function createTsState(doc: string): EditorState {
   const state = EditorState.create({
@@ -37,7 +38,7 @@ describe("codeEditorExtensions", () => {
     it("completes ctx root members and marks missing permissions", () => {
       const state = createTsState("ctx.");
       const ctxData: PilotEditorContext = {
-        locale: "zh-CN",
+        t: createTranslator("zh-CN"),
         permissions: ["device.read"],
       };
       const source = createPilotCompletionSource(() => ctxData);
@@ -57,7 +58,10 @@ describe("codeEditorExtensions", () => {
     });
 
     it("completes nested ctx.screen and ctx.device.app members", () => {
-      const ctxData: PilotEditorContext = { locale: "en-US", permissions: ["device.input"] };
+      const ctxData: PilotEditorContext = {
+        t: createTranslator("en-US"),
+        permissions: ["device.input"],
+      };
       const source = createPilotCompletionSource(() => ctxData);
 
       const screenState = createTsState("await ctx.screen.w");
@@ -72,7 +76,7 @@ describe("codeEditorExtensions", () => {
 
     it("completes image asset paths inside findImage", () => {
       const ctxData: PilotEditorContext = {
-        locale: "zh-CN",
+        t: createTranslator("zh-CN"),
         assets: ["assets/button.png", "assets/popup.webp", "notes/readme.txt"],
       };
       const source = createPilotCompletionSource(() => ctxData);
@@ -89,14 +93,14 @@ describe("codeEditorExtensions", () => {
     it("suppresses SDK member completion inside comments", () => {
       const doc = "// ctx.";
       const state = createTsState(doc);
-      const source = createPilotCompletionSource(() => ({ locale: "zh-CN" }));
+      const source = createPilotCompletionSource(() => ({ t: createTranslator("zh-CN") }));
       const result = source(new CompletionContext(state, doc.length, false));
       expect(result).toBeNull();
     });
 
     it("filters device/screen completions when isHeadless is true", () => {
       const ctxData: PilotEditorContext = {
-        locale: "zh-CN",
+        t: createTranslator("zh-CN"),
         permissions: ["http.outbound"],
         assets: ["assets/button.png"],
         isHeadless: true,
@@ -146,7 +150,7 @@ describe("codeEditorExtensions", () => {
 
   describe("createJsonCompletionSource", () => {
     it("completes JSON Schema keys and type values", () => {
-      const source = createJsonCompletionSource(() => ({ locale: "en-US" }));
+      const source = createJsonCompletionSource(() => ({ t: createTranslator("en-US") }));
 
       const keyDoc = '{ "p';
       const keyState = createJsonState(keyDoc);
@@ -179,7 +183,7 @@ describe("codeEditorExtensions", () => {
       ].join("\n");
       const state = createTsState(doc);
       const diags = collectPilotScriptDiagnostics(state, {
-        locale: "zh-CN",
+        t: createTranslator("zh-CN"),
         permissions: ["http.outbound"],
       });
 
@@ -200,7 +204,7 @@ describe("codeEditorExtensions", () => {
       ].join("\n");
       const state = createTsState(doc);
       const diags = collectPilotScriptDiagnostics(state, {
-        locale: "zh-CN",
+        t: createTranslator("zh-CN"),
         permissions: ["device.read"],
         onQuickAddPermission,
       });
@@ -227,7 +231,7 @@ describe("codeEditorExtensions", () => {
       ].join("\n");
       const state = createTsState(doc);
       const diags = collectPilotScriptDiagnostics(state, {
-        locale: "zh-CN",
+        t: createTranslator("zh-CN"),
         permissions: [],
         isHeadless: true,
       });
@@ -267,7 +271,7 @@ describe("codeEditorExtensions", () => {
       expect(doc.length).toBeGreaterThan(3100);
       const state = createTsState(doc);
       const diags = collectPilotScriptDiagnostics(state, {
-        locale: "zh-CN",
+        t: createTranslator("zh-CN"),
         permissions: [],
       });
       expect(diags.filter((d) => d.source === "syntax")).toHaveLength(0);

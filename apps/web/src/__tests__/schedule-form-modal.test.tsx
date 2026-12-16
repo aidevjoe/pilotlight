@@ -21,6 +21,8 @@ describe("ScheduleFormModal headless mode rendering", () => {
   let root: Root;
 
   beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem("pilotlight:locale", "en-US");
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -48,7 +50,7 @@ describe("ScheduleFormModal headless mode rendering", () => {
         platforms: ["headless"],
       },
     ];
-    const initialDraft = makeDefaultDraft([], options, "每日自动任务", {
+    const initialDraft = makeDefaultDraft([], options, "Daily Auto Task", {
       targetKind: "headless",
     });
 
@@ -83,16 +85,16 @@ describe("ScheduleFormModal headless mode rendering", () => {
       });
     };
 
-    await clickButtonByText("固定间隔");
+    await clickButtonByText("Interval");
     expect(document.querySelectorAll(".pl-schedule-trigger-box")).toHaveLength(1);
 
-    await clickButtonByText("每 15 分钟");
+    await clickButtonByText("Every 15m");
     expect(document.querySelectorAll(".pl-schedule-trigger-box")).toHaveLength(1);
 
-    await clickButtonByText("Cron 表达式");
+    await clickButtonByText("Cron");
     expect(document.querySelectorAll(".pl-schedule-trigger-box")).toHaveLength(1);
 
-    await clickButtonByText("时间点 / 窗口");
+    await clickButtonByText("Time / Window");
     expect(document.querySelectorAll(".pl-schedule-trigger-box")).toHaveLength(1);
 
     const duplicateKeyErrors = errorSpy.mock.calls.filter((args) =>
@@ -103,16 +105,16 @@ describe("ScheduleFormModal headless mode rendering", () => {
     // 验证 Headless 模式默认超时为 300 秒，且高级调度策略采用 3 列布局与专属并发文案
     expect(initialDraft.taskTimeoutSeconds).toBe(300);
     const advBtn = Array.from(document.querySelectorAll("button")).find((el) =>
-      el.textContent?.includes("高级调度策略"),
+      el.textContent?.includes("Advanced Scheduling"),
     );
     expect(advBtn).toBeTruthy();
     await act(async () => {
       advBtn?.click();
     });
     expect(document.querySelector(".pl-grid.pl-grid-3")).toBeTruthy();
-    expect(document.body.textContent).toContain("并发已满时处理");
-    expect(document.body.textContent).toContain("进入队列等待空位");
-    expect(document.body.textContent).toContain("允许错点补跑");
+    expect(document.body.textContent).toContain("When Concurrency Is Full");
+    expect(document.body.textContent).toContain("Queue for next slot");
+    expect(document.body.textContent).toContain("Allow missed-run catch-up");
     const timeoutInput = Array.from(document.querySelectorAll('input[type="number"]')).find(
       (el) => (el as HTMLInputElement).value === "300",
     );

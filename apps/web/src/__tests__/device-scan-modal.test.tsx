@@ -177,4 +177,47 @@ describe("DeviceScanModal platform-aware status and title", () => {
     expect(text).toContain("正在扫描局域网与 USB 设备");
     expect(text).not.toContain("未发现可用设备");
   });
+
+  it("shows Docker bridge hint in empty state only when deployed in Docker", async () => {
+    localStorage.setItem("pilotlight:locale", "zh-CN");
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <DeviceScanModal
+            open
+            scanned={[]}
+            scanning={false}
+            isDockerDeploy={false}
+            onRescan={vi.fn()}
+            onSelectScanned={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(document.body.textContent ?? "").not.toContain("Docker 桥接网络");
+
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <DeviceScanModal
+            open
+            scanned={[]}
+            scanning={false}
+            isDockerDeploy
+            onRescan={vi.fn()}
+            onSelectScanned={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(document.body.textContent ?? "").toContain("Docker 桥接网络");
+  });
 });

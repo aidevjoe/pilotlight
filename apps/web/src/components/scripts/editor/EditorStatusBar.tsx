@@ -1,5 +1,7 @@
 import { AlertCircle, AlertTriangle, Info } from "lucide-react";
+import { useMemo } from "react";
 import { useI18n } from "../../../lib/i18n/index.js";
+import { formatShortcut } from "../../../lib/platform.js";
 import type { CodeEditorCursorInfo, CodeEditorDiagnosticSummary } from "../CodeEditor.js";
 
 export interface EditorStatusBarProps {
@@ -26,10 +28,19 @@ export function EditorStatusBar({
   onSave,
 }: EditorStatusBarProps) {
   const { t } = useI18n();
+  const shortcuts = useMemo(
+    () => ({
+      find: formatShortcut("F"),
+      run: formatShortcut("↵"),
+      save: formatShortcut("S"),
+      diagnostics: formatShortcut("M", { shift: true }),
+    }),
+    [],
+  );
 
   return (
     <div className="pl-editor-statusbar">
-      <div className="pl-row" style={{ gap: 10 }}>
+      <div className="pl-row pl-gap-2-5">
         <span className="mono tabular">
           {t("scripts.editor.statusCursor", {
             line: cursorInfo.line,
@@ -53,7 +64,7 @@ export function EditorStatusBar({
           <button
             type="button"
             className="pl-editor-status-diag"
-            title={t("scripts.editor.statusDiagnosticsTitle")}
+            title={t("scripts.editor.statusDiagnosticsTitle", { shortcut: shortcuts.diagnostics })}
             onClick={onOpenLintPanel}
           >
             {diagSummary.errors > 0 && (
@@ -85,9 +96,9 @@ export function EditorStatusBar({
           </button>
         )}
       </div>
-      <div className="pl-row" style={{ gap: 8 }}>
+      <div className="pl-row pl-gap-2">
         <button type="button" className="pl-editor-status-action" onClick={onOpenSearch}>
-          <kbd>⌘F</kbd> {t("scripts.editor.shortcutFind")}
+          <kbd>{shortcuts.find}</kbd> {t("scripts.editor.shortcutFind")}
         </button>
         <button
           type="button"
@@ -95,7 +106,7 @@ export function EditorStatusBar({
           disabled={evalRunning || !canRunSnippet}
           onClick={onRunSnippet}
         >
-          <kbd>⌘↵</kbd> {t("scripts.editor.shortcutRun")}
+          <kbd>{shortcuts.run}</kbd> {t("scripts.editor.shortcutRun")}
         </button>
         <button
           type="button"
@@ -103,7 +114,7 @@ export function EditorStatusBar({
           disabled={saving}
           onClick={onSave}
         >
-          <kbd>⌘S</kbd> {t("scripts.editor.shortcutSave")}
+          <kbd>{shortcuts.save}</kbd> {t("scripts.editor.shortcutSave")}
         </button>
       </div>
     </div>

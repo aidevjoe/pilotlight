@@ -57,14 +57,12 @@ export function EditorParamsTab({
 
   return (
     <section className="pl-editor-code-pane" aria-label={t("scripts.editor.paramsAria")}>
-      <div className="pl-between" style={{ flexWrap: "wrap", gap: 8 }}>
+      <div className="pl-between pl-flex-wrap pl-gap-2">
         <div>
-          <strong style={{ fontSize: 13 }}>{t("scripts.editor.paramsTitle")}</strong>
-          <div className="muted" style={{ fontSize: 12 }}>
-            {t("scripts.editor.paramsHint")}
-          </div>
+          <strong className="pl-text-sm">{t("scripts.editor.paramsTitle")}</strong>
+          <div className="muted pl-text-xs">{t("scripts.editor.paramsHint")}</div>
         </div>
-        <div className="pl-row" style={{ gap: 6 }}>
+        <div className="pl-row pl-gap-1-5">
           {!paramsJson.trim() && (
             <Button
               size="sm"
@@ -141,10 +139,11 @@ export function EditorParamsTab({
                 padding: "8px 4px",
               }}
             >
-              <strong style={{ fontSize: 13 }}>
-                {t("scripts.editor.paramsPreviewEmptyTitle")}
-              </strong>
-              <p className="muted" style={{ margin: 0, fontSize: 12, lineHeight: 1.55 }}>
+              <strong className="pl-text-sm">{t("scripts.editor.paramsPreviewEmptyTitle")}</strong>
+              <p
+                className="muted"
+                style={{ margin: 0, fontSize: "var(--text-xs)", lineHeight: 1.55 }}
+              >
                 {t("scripts.editor.paramsPreviewEmptyHint")}
               </p>
               <Button size="sm" onClick={() => onParamsJsonChange(exampleParamsSchema)}>
@@ -160,14 +159,12 @@ export function EditorParamsTab({
                 border: "1px solid var(--status-danger)",
                 background: "color-mix(in srgb, var(--status-danger) 10%, transparent)",
                 color: "var(--status-danger)",
-                fontSize: 12,
+                fontSize: "var(--text-xs)",
                 wordBreak: "break-word",
               }}
             >
               <strong>{t("scripts.editor.paramsPreviewInvalid")}</strong>
-              <div className="mono" style={{ marginTop: 4 }}>
-                {parsedParamsPreview.error}
-              </div>
+              <div className="mono pl-mt-1">{parsedParamsPreview.error}</div>
             </div>
           ) : parsedParamsPreview.schema && hasScriptParams(parsedParamsPreview.schema) ? (
             <ScriptParamsForm
@@ -176,7 +173,7 @@ export function EditorParamsTab({
               onChange={setPreviewValues}
             />
           ) : (
-            <div className="muted" style={{ fontSize: 12, lineHeight: 1.5 }}>
+            <div className="muted" style={{ fontSize: "var(--text-xs)", lineHeight: 1.5 }}>
               {t("scripts.editor.paramsPreviewNoFields")}
             </div>
           )}

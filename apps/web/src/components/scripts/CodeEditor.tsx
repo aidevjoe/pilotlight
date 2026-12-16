@@ -51,7 +51,7 @@ import {
   tooltips,
 } from "@codemirror/view";
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
-import { useI18n } from "../../lib/i18n/index.js";
+import { type TranslateFn, useI18n } from "../../lib/i18n/index.js";
 import {
   createJsonCompletionSource,
   createPilotCompletionSource,
@@ -87,30 +87,32 @@ export interface CodeEditorHandle {
   focus: () => void;
 }
 
-const ZH_PHRASES: Record<string, string> = {
-  // Search
-  Find: "查找…",
-  Replace: "替换为…",
-  next: "下一个",
-  previous: "上一个",
-  all: "全部",
-  "match case": "区分大小写",
-  regexp: "正则",
-  "by word": "全词",
-  replace: "替换",
-  "replace all": "全部替换",
-  close: "关闭",
-  // Fold
-  "Folded lines": "已折叠代码",
-  "Unfolded lines": "展开代码",
-  "Fold line": "折叠代码块",
-  "Unfold line": "展开代码块",
-  // Lint & Diagnostics
-  Diagnostics: "代码诊断",
-  "No diagnostics": "无诊断问题",
-  // Autocomplete
-  Completions: "代码补全",
-};
+function buildEditorPhrases(t: TranslateFn): Record<string, string> {
+  return {
+    // Search
+    Find: t("scripts.codeEditor.find"),
+    Replace: t("scripts.codeEditor.replacePlaceholder"),
+    next: t("scripts.codeEditor.cmNext"),
+    previous: t("scripts.codeEditor.cmPrev"),
+    all: t("scripts.codeEditor.cmAll"),
+    "match case": t("scripts.codeEditor.caseSensitive"),
+    regexp: t("scripts.codeEditor.cmRegexp"),
+    "by word": t("scripts.codeEditor.cmByWord"),
+    replace: t("scripts.codeEditor.replace"),
+    "replace all": t("scripts.codeEditor.replaceAll"),
+    close: t("scripts.codeEditor.cmClose"),
+    // Fold
+    "Folded lines": t("scripts.codeEditor.cmFoldedLines"),
+    "Unfolded lines": t("scripts.codeEditor.cmUnfoldedLines"),
+    "Fold line": t("scripts.codeEditor.cmFoldLine"),
+    "Unfold line": t("scripts.codeEditor.cmUnfoldLine"),
+    // Lint & Diagnostics
+    Diagnostics: t("scripts.codeEditor.cmDiagnostics"),
+    "No diagnostics": t("scripts.codeEditor.cmNoDiagnostics"),
+    // Autocomplete
+    Completions: t("scripts.codeEditor.cmCompletions"),
+  };
+}
 
 function detectDarkTheme(): boolean {
   if (typeof document === "undefined") return false;
@@ -167,40 +169,54 @@ function computeDiagnosticSummary(state: EditorState): CodeEditorDiagnosticSumma
 }
 
 function buildBaseTheme(minHeight: number, fillHeight: boolean) {
-  return EditorView.theme({
-    "&": {
-      fontSize: "13px",
-      borderRadius: "8px",
-      border: "1px solid var(--border-subtle)",
-      overflow: "hidden",
-      backgroundColor: "var(--bg-surface)",
-      ...(fillHeight ? { height: "100%", display: "flex", flexDirection: "column" } : {}),
-    },
-    "&.cm-focused": {
-      outline: "none",
-      borderColor: "var(--border-focus)",
-      boxShadow: "0 0 0 2px color-mix(in srgb, var(--accent-primary) 14%, transparent)",
-    },
-    ".cm-scroller": {
-      minHeight: fillHeight ? "0" : `${minHeight}px`,
-      maxHeight: fillHeight ? "none" : "460px",
-      ...(fillHeight ? { flex: "1 1 auto", overflow: "auto" } : {}),
-      fontFamily: "var(--font-mono)",
-      lineHeight: "1.6",
-    },
-    ".cm-content": {
-      padding: "8px 0",
-    },
-    ".cm-gutters": {
-      backgroundColor: "var(--bg-sunken)",
-      borderRight: "1px solid var(--border-subtle)",
-      color: "var(--text-muted)",
-    },
-    ".cm-activeLineGutter": {
-      backgroundColor: "color-mix(in srgb, var(--accent-primary) 8%, var(--bg-sunken))",
-      color: "var(--text-primary)",
-    },
-  });
+  return Prec.high(
+    EditorView.theme({
+      "&": {
+        fontSize: "var(--text-sm)",
+        borderRadius: "var(--radius-sm)",
+        border: "1px solid var(--border-subtle)",
+        overflow: "hidden",
+        backgroundColor: "var(--bg-surface)",
+        color: "var(--text-primary)",
+        ...(fillHeight ? { height: "100%", display: "flex", flexDirection: "column" } : {}),
+      },
+      "&.cm-focused": {
+        outline: "none",
+        borderColor: "var(--border-focus)",
+        boxShadow: "var(--focus-ring)",
+      },
+      ".cm-scroller": {
+        minHeight: fillHeight ? "0" : `${minHeight}px`,
+        maxHeight: fillHeight ? "none" : "460px",
+        ...(fillHeight ? { flex: "1 1 auto", overflow: "auto" } : {}),
+        fontFamily: "var(--font-mono)",
+        lineHeight: "1.6",
+      },
+      ".cm-content": {
+        padding: "8px 0",
+        caretColor: "var(--accent-primary)",
+      },
+      ".cm-cursor, .cm-dropCursor": {
+        borderLeftColor: "var(--accent-primary)",
+      },
+      "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground":
+        {
+          backgroundColor: "color-mix(in srgb, var(--accent-primary) 22%, transparent)",
+        },
+      ".cm-activeLine": {
+        backgroundColor: "color-mix(in srgb, var(--accent-primary) 6%, transparent)",
+      },
+      ".cm-gutters": {
+        backgroundColor: "var(--bg-sunken)",
+        borderRight: "1px solid var(--border-subtle)",
+        color: "var(--text-muted)",
+      },
+      ".cm-activeLineGutter": {
+        backgroundColor: "color-mix(in srgb, var(--accent-primary) 10%, var(--bg-sunken))",
+        color: "var(--text-primary)",
+      },
+    }),
+  );
 }
 
 export interface CodeEditorProps {
@@ -268,7 +284,6 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
   const onQuickAddPermRef = useRef(onQuickAddPermission);
   const lastValueRef = useRef(value);
   const lastDiagSigRef = useRef("0:0:0");
-  const localeRef = useRef(locale);
   const filePathRef = useRef(filePath);
   const permissionsRef = useRef(permissions);
   const assetsRef = useRef(assets);
@@ -277,9 +292,8 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
   const initialLanguageRef = useRef(language);
   const initialWordWrapRef = useRef(wordWrap);
   const initialPlaceholderRef = useRef(placeholder);
-  const initialLocaleRef = useRef(locale);
-
-  localeRef.current = locale;
+  const tRef = useRef(t);
+  tRef.current = t;
   filePathRef.current = filePath;
   permissionsRef.current = permissions;
   assetsRef.current = assets;
@@ -367,7 +381,7 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
       permissions: permissionsRef.current,
       assets: assetsRef.current,
       filePath: filePathRef.current,
-      locale: localeRef.current,
+      t: tRef.current,
       isHeadless: isHeadlessRef.current,
       externalError: externalErrorRef.current,
       onQuickAddPermission: onQuickAddPermRef.current
@@ -408,7 +422,7 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
         ),
         search({
           top: true,
-          createPanel: (view) => createCodeSearchPanel(view, () => localeRef.current),
+          createPanel: (view) => createCodeSearchPanel(view),
         }),
         lineNumbers(),
         highlightActiveLineGutter(),
@@ -457,9 +471,7 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
         placeholderCompartmentRef.current.of(
           initialPlaceholderRef.current ? cmPlaceholder(initialPlaceholderRef.current) : [],
         ),
-        phrasesCompartmentRef.current.of(
-          initialLocaleRef.current === "zh-CN" ? EditorState.phrases.of(ZH_PHRASES) : [],
-        ),
+        phrasesCompartmentRef.current.of(EditorState.phrases.of(buildEditorPhrases(tRef.current))),
         buildBaseTheme(minHeight, fillHeight),
         EditorView.contentAttributes.of({ "aria-label": resolvedAriaLabel }),
         EditorView.updateListener.of((update) => {
@@ -521,7 +533,7 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
       permissions: permissionsRef.current,
       assets: assetsRef.current,
       filePath: filePathRef.current,
-      locale: localeRef.current,
+      t: tRef.current,
       isHeadless: isHeadlessRef.current,
       externalError: externalErrorRef.current,
       onQuickAddPermission: onQuickAddPermRef.current
@@ -574,10 +586,10 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
     if (!view) return;
     view.dispatch({
       effects: phrasesCompartmentRef.current.reconfigure(
-        locale === "zh-CN" ? EditorState.phrases.of(ZH_PHRASES) : [],
+        EditorState.phrases.of(buildEditorPhrases(t)),
       ),
     });
-  }, [locale]);
+  }, [t]);
 
   // 外部重置源码（例如切换文件或切换语言默认模板）时同步文档内容
   useEffect(() => {
@@ -594,6 +606,37 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
       changes: { from: 0, to: currentDoc.length, insert: value },
     });
   }, [value]);
+
+  // 移动端窄屏软键盘弹起时，通过 visualViewport 动态收缩编辑器最大高度，避免遮挡当前编辑行
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.visualViewport) return;
+    const vv = window.visualViewport;
+    const applyViewportHeight = () => {
+      const host = hostRef.current;
+      if (!host) return;
+      const isNarrow = window.innerWidth <= 1023;
+      const keyboardHeight = window.innerHeight - vv.height;
+      if (isNarrow && keyboardHeight > 100) {
+        const available = Math.max(180, Math.floor(vv.height - 210));
+        host.style.maxHeight = `${available}px`;
+        const view = viewRef.current;
+        if (view?.hasFocus) {
+          view.dispatch({
+            effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: "nearest" }),
+          });
+        }
+      } else if (host.style.maxHeight) {
+        host.style.maxHeight = "";
+      }
+    };
+    vv.addEventListener("resize", applyViewportHeight);
+    return () => {
+      vv.removeEventListener("resize", applyViewportHeight);
+      if (hostRef.current) {
+        hostRef.current.style.maxHeight = "";
+      }
+    };
+  }, []);
 
   return (
     <div

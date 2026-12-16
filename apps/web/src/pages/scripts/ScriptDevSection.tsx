@@ -1,9 +1,11 @@
 import { Download } from "lucide-react";
+import { useMemo } from "react";
 import { ScriptApiDocs } from "../../components/scripts/ScriptApiDocs.js";
 import { Badge, Button, Card } from "../../components/ui/index.js";
 import type { ScriptListItem, ScriptTemplateItem } from "../../lib/api/client.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
+import { buildPermissionOptions } from "./helpers.js";
 
 export interface ScriptDevSectionProps {
   templates: ScriptTemplateItem[];
@@ -28,6 +30,10 @@ export function ScriptDevSection({
 }: ScriptDevSectionProps) {
   const { t } = useI18n();
   const { isHeadlessMode } = useAppStore();
+  const permissionLabelMap = useMemo(
+    () => new Map(buildPermissionOptions(t).map((opt) => [opt.id, opt.label])),
+    [t],
+  );
   const visibleTemplates = isHeadlessMode
     ? templates.filter(
         (tpl) =>
@@ -88,27 +94,25 @@ export function ScriptDevSection({
                   height: "100%",
                 }}
               >
-                <div className="pl-between" style={{ gap: 6 }}>
+                <div className="pl-between pl-gap-1-5">
                   <strong>{tplName}</strong>
-                  <div className="pl-row" style={{ gap: 6 }}>
+                  <div className="pl-row pl-gap-1-5">
                     {existingScript && (
                       <Badge tone="success">{t("scripts.dev.installedBadge")}</Badge>
                     )}
                     <Badge tone="amber">v{tpl.manifest.version}</Badge>
                   </div>
                 </div>
-                <div className="secondary" style={{ fontSize: 12.5, flex: 1 }}>
-                  {tplDesc}
-                </div>
+                <div className="secondary pl-text-sm pl-flex-1">{tplDesc}</div>
                 <div
                   className="pl-between"
                   style={{ marginTop: "auto", gap: 8, flexWrap: "wrap", alignItems: "center" }}
                 >
-                  <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
+                  <div className="pl-row pl-flex-wrap pl-gap-1-5">
                     {tpl.manifest.permissions.map((p) => (
-                      <Badge key={p} tone="neutral">
-                        {p}
-                      </Badge>
+                      <span key={p} title={p}>
+                        <Badge tone="neutral">{permissionLabelMap.get(p) ?? p}</Badge>
+                      </span>
                     ))}
                   </div>
                   <Button

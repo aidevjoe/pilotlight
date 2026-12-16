@@ -1,4 +1,4 @@
-import { Columns2, FileCode2, Maximize2, Minimize2, X } from "lucide-react";
+import { ArrowLeft, Columns2, FileCode2 } from "lucide-react";
 import { useI18n } from "../../../lib/i18n/index.js";
 import { Badge, Button, SegmentedControl } from "../../ui/index.js";
 import type { EditorTab } from "./helpers.js";
@@ -14,14 +14,13 @@ export interface EditorHeaderProps {
   isDirty: boolean;
   activeTab: EditorTab;
   fileCount: number;
+  permissionCount: number;
   hasParams: boolean;
   splitDebug: boolean;
-  fullscreen: boolean;
   onBumpVersion: () => void;
   onApplyScriptMode?: (mode: "device" | "headless") => void;
   onSelectTab: (tab: EditorTab) => void;
   onToggleSplitDebug: () => void;
-  onToggleFullscreen: () => void;
   onRequestClose: () => void;
 }
 
@@ -36,23 +35,33 @@ export function EditorHeader({
   isDirty,
   activeTab,
   fileCount,
+  permissionCount,
   hasParams,
   splitDebug,
-  fullscreen,
   onBumpVersion,
   onApplyScriptMode,
   onSelectTab,
   onToggleSplitDebug,
-  onToggleFullscreen,
   onRequestClose,
 }: EditorHeaderProps) {
   const { t } = useI18n();
 
   return (
     <header className="pl-editor-header">
-      <div className="pl-row" style={{ gap: 8, minWidth: 0 }}>
+      <div className="pl-row pl-gap-2 pl-min-w-0">
+        <Button
+          size="sm"
+          variant="ghost"
+          className="pl-editor-back-btn"
+          onClick={onRequestClose}
+          aria-label={t("scripts.editor.closeAria")}
+        >
+          <ArrowLeft size={15} />
+          <span>{t("scripts.editor.backToList")}</span>
+        </Button>
+        <span className="pl-editor-toolbar-sep" aria-hidden="true" />
         <FileCode2 size={17} />
-        <h3 className="pl-card-title" style={{ margin: 0 }}>
+        <h3 className="pl-card-title pl-m-0">
           {editingExisting
             ? t("scripts.editor.titleEdit", { name: scriptName || scriptId })
             : t("scripts.editor.titleNew")}
@@ -83,11 +92,13 @@ export function EditorHeader({
         {isDirty && <Badge tone="warn">{t("scripts.editor.unsaved")}</Badge>}
       </div>
 
-      <div className="pl-row" style={{ gap: 8 }}>
+      <div className="pl-row pl-gap-2">
         <div className="pl-tabs" role="tablist" aria-label={t("scripts.editor.tabsAria")}>
           <button
             type="button"
             role="tab"
+            id="editor-tab-code"
+            aria-controls="editor-panel-code"
             className="pl-tab"
             data-active={activeTab === "code" || undefined}
             aria-selected={activeTab === "code"}
@@ -98,6 +109,8 @@ export function EditorHeader({
           <button
             type="button"
             role="tab"
+            id="editor-tab-meta"
+            aria-controls="editor-panel-meta"
             className="pl-tab"
             data-active={activeTab === "meta" || undefined}
             aria-selected={activeTab === "meta"}
@@ -108,6 +121,20 @@ export function EditorHeader({
           <button
             type="button"
             role="tab"
+            id="editor-tab-permissions"
+            aria-controls="editor-panel-permissions"
+            className="pl-tab"
+            data-active={activeTab === "permissions" || undefined}
+            aria-selected={activeTab === "permissions"}
+            onClick={() => onSelectTab("permissions")}
+          >
+            {t("scripts.editor.tabPermissions", { count: permissionCount })}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="editor-tab-params"
+            aria-controls="editor-panel-params"
             className="pl-tab"
             data-active={activeTab === "params" || undefined}
             aria-selected={activeTab === "params"}
@@ -134,28 +161,6 @@ export function EditorHeader({
             {splitDebug ? t("scripts.editor.exitSplitDebug") : t("scripts.editor.enterSplitDebug")}
           </Button>
         )}
-        <Button
-          size="sm"
-          variant="ghost"
-          className="pl-editor-fullscreen-btn"
-          title={
-            fullscreen ? t("scripts.editor.restoreWindow") : t("scripts.editor.fullscreenEdit")
-          }
-          aria-label={
-            fullscreen ? t("scripts.editor.restoreWindow") : t("scripts.editor.fullscreenEdit")
-          }
-          onClick={onToggleFullscreen}
-        >
-          {fullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={onRequestClose}
-          aria-label={t("scripts.editor.closeAria")}
-        >
-          <X size={16} />
-        </Button>
       </div>
     </header>
   );

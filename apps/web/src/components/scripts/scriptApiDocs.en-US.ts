@@ -909,10 +909,10 @@ return { status: "done", summary: \`Checked in for \${ctx.run.account?.remark ??
     params: [
       {
         name: "message / action / decision",
-        type: "string | { title?, body, level? }",
+        type: "string | { title?, body, level?, actionUrl? }",
         required: "Required",
         requiredFlag: true,
-        desc: "Log text, action description, decision summary, or structured notification payload.",
+        desc: "Log text, action description, decision summary, or structured notification payload (NotifyMessage supports optional actionUrl using /#/... , #/... , or https?://... up to 2048 chars; defaults to the current run detail page when omitted).",
       },
       {
         name: "reason",
@@ -982,6 +982,7 @@ await ctx.notify.send({
   title: "CAPTCHA detected in Demo App",
   body: "Open live screen casting to complete verification",
   level: "warn",
+  actionUrl: "/#/devices/android-1",
 });
 
 // Mode A: send interactive approval push and wait for user decision

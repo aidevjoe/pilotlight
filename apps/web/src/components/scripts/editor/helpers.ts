@@ -29,7 +29,7 @@ export interface EvalResultState {
   snippetPreview: string;
 }
 
-export type EditorTab = "code" | "meta" | "params";
+export type EditorTab = "code" | "meta" | "permissions" | "params";
 
 export const DEVICE_ONLY_PERMISSIONS = new Set([
   "device.read",
