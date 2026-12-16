@@ -47,6 +47,7 @@ Every script directory must contain a `manifest.json` describing the script's id
 | `env.status` | Medium | Report declared credential status back to the Env Center (`ctx.env.markCurrent` / `ctx.env.markStatus`) |
 | `notify.send` | Medium | Send alerts through configured notification channels (`ctx.notify.send`) |
 | `ai.invoke` | Medium | Invoke host-configured BYOK OpenAI-compatible AI models (`ctx.ai.ask` / `ctx.ai.vision` / `ctx.ai.locate`; `ctx.ai.capabilities` needs no permission) |
+| `ssh.exec` | High | Execute non-interactive commands on named SSH hosts managed in Settings → SSH Hosts (`ctx.ssh.exec`) |
 | `device.input` | Medium | Tap, swipe, back, home, input text, and start/stop apps |
 | `env.write` | High | Controlled write-back of refreshed values for declared env vars (`ctx.env.set` / `ctx.env.setCurrent`; auto-redacted; in-memory only during dry-run) |
 | `http.outbound` | High | Make controlled outbound HTTP requests (`ctx.http.fetch`) |

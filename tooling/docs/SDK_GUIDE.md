@@ -173,3 +173,22 @@ if (caps.vision) {
 - `ctx.ai.vision(prompt, opts?)`: Multimodal image analysis; accepts `image` (`Uint8Array`) or auto-captures a screenshot (requires `device.read`).
 - `ctx.ai.locate(target, opts?)`: Visual UI coordinate localization returning pixel coordinates `(x, y)`, `0..1000` normalized coordinates `(normalizedX, normalizedY)`, and `confidence`.
 - Guardrails: Bounded by per-run call quota (default 15, configurable 1–200 in **Settings → AI Models**), 32 KB prompt limit, 5 MB image limit, and automatic failover across configured models.
+
+## 10. Controlled Remote SSH Exec (`ctx.ssh`)
+
+Declare `"ssh.exec"` in `manifest.json` `permissions` to execute single non-interactive commands on named servers configured under **Settings → SSH Hosts** (pass the profile name via `ctx.params` to keep scripts reusable):
+
+```ts
+const res = await ctx.ssh.exec(
+  ctx.params.sshTarget ?? "prod-server",
+  "uname -a && df -h /",
+  { cwd: "/srv/demo-app", timeoutMs: 30_000 },
+);
+if (res.exitCode !== 0) {
+  throw new Error(`Command failed (exit ${res.exitCode}): ${res.stderr}`);
+}
+```
+
+- `target` must strictly match a managed profile `name` (never a raw IP, hostname, or profile ID); private keys and passwords remain on the host and are automatically redacted from logs and audit records. When `hostKeyFingerprint` is left blank, the first successful connection automatically pins it (TOFU) and records an audit entry.
+- Supports optional `cwd` (POSIX single-quote escaped), `env`, `timeoutMs` (clamped to profile and script timeouts), and `maxOutputBytes` (default 64 KiB, max 512 KiB).
+- In dry-run mode, no SSH connection is opened and a simulated `SshExecResult` (`dryRun: true`) is returned.

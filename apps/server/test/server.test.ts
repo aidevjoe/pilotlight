@@ -1474,7 +1474,7 @@ describe("@pilot/server error mapping & input hardening", () => {
     };
     expect(secretView.ocr.mode).toBe("api");
     expect(secretView.ocr.platform.android).toBe("api");
-    expect(secretView.ocr.api.apiKeyMasked).toContain("***");
+    expect(secretView.ocr.api.apiKeyMasked).toContain("••••••");
     expect(secretView.ocr.api.apiKey).toBeUndefined();
     expect(JSON.stringify(secretView)).not.toContain("super-secret-key");
 

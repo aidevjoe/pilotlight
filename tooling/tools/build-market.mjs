@@ -36,6 +36,7 @@ const VALID_PERMISSIONS = new Set([
   "notify.send",
   "http.outbound",
   "ai.invoke",
+  "ssh.exec",
 ]);
 const STRICT_SEMVER_RE =
   /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;

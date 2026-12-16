@@ -132,6 +132,7 @@ If a task still fails, inspect `adb logcat -s OcrInstrumentation OcrTcpServer Oc
 2. Click **New Script** (choose **Device** or **Headless** mode), or switch to **Developer Tools** to install one of the 6 built-in starter templates (e.g., `hello-device` for phones, or `headless-protocol-starter` / `headless-health-monitor` without any device).
 3. If your script reads credentials or tokens, add them under **Env Vars** so they are injected via `ctx.env` with automatic log redaction.
 4. Select target devices (or run directly in Headless mode) and click **Run** to watch real-time execution logs, or schedule it under **Schedules** (Window, Interval, or Cron).
+5. To automate a server or NAS host, add it under **Settings → SSH Hosts** (address, port, username, and a private key or password), click **Test** to verify connectivity, and lock the server's SHA-256 host-key fingerprint when prompted. In the script, declare the high-risk `ssh.exec` permission and call `await ctx.ssh.exec("<profile-name>", "docker ps")`. The target is the profile name—never an inline host or key—and every command is audited.
 
 > **Using a local proxy in TUN Fake-IP mode?** Outbound `ctx.http` requests and remote Script Marketplace fetches block `198.18.0.0/15` Fake-IPs by default for SSRF protection. If you run Pilotlight behind a trusted local proxy TUN, enable **Allow Proxy Fake-IP (198.18.0.0/15)** under **Settings → Runtime & Data → Script Gateway** (takes effect immediately without restart).
 

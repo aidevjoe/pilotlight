@@ -63,6 +63,7 @@ description: >-
 - **有依据的动作必须留痕**：关键判定用 `ctx.log.decide(结论, 原因?, 元数据?)`，关键动作/请求用 `ctx.log.act(动作, 原因?, 元数据?)`；多阶段流程可用 `ctx.log.step(标题, fn)` 自动记录步骤路径与耗时，`ctx.log.child(bindings)` 附加公共元数据，运行期获取的临时敏感值调用 `ctx.log.redact(secret)` 动态脱敏（`console.*` 也会自动桥接）。
 - **冷却任务规范返回 `ScriptRunOutcome`**：返回 `nextRunAfterSec` 或 `nextRunAt` + `status` (`"waiting" | "claimed" | "blocked"`)。
 - **严格遵守 L2 沙箱边界**：不要引入第三方 npm 运行时依赖或访问宿主本地文件；外网请求必须声明 `"http.outbound"` 并调用 `ctx.http.*`（沙箱内全局 `fetch` 已禁用）。
+- **远程命令用 `ctx.ssh.exec` 且只按主机配置名引用**：需在宿主 **设置 → SSH 主机** 预置主机并声明高风险权限 `"ssh.exec"`；`target` 传主机配置名称，绝不在源码里写主机地址、用户名或密钥。命令为宿主侧非交互式单条执行、全程审计，链路本地/云元数据地址会被拦截，试运行时跳过真实连接。详见 [`references/patterns-and-pitfalls.md`](./references/patterns-and-pitfalls.md)。
 
 ### 第 5 步：零真机 Mock 与静态门禁
 1. 本地模拟遍历核心分支（如需测试基于 `ctx.run.pilotVersion` 的版本分支，可设置 `PILOT_VERSION=<x.y.z>`）：

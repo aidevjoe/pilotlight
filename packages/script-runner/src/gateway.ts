@@ -34,6 +34,8 @@ import type {
   ScriptPermission,
   ScriptStoreSetOptions,
   ShellResult,
+  SshExecOptions,
+  SshExecResult,
 } from "@pilot/script-sdk";
 import {
   BlockedAddressError,
@@ -915,8 +917,53 @@ export interface AiHandle {
   }): Promise<ScriptAiLocateResult>;
 }
 
+export interface SshExecGatewayInput {
+  target: string;
+  command: string;
+  options?: SshExecOptions;
+  scriptId?: string;
+  signal?: AbortSignal;
+  registerSecret: (secret: string | undefined) => void;
+  redactText: (text: string) => string;
+}
+
+export interface SshHandle {
+  exec(input: SshExecGatewayInput): Promise<SshExecResult>;
+}
+
+export class InMemorySshHandle implements SshHandle {
+  readonly calls: Array<{
+    target: string;
+    command: string;
+    options?: SshExecOptions;
+    scriptId?: string;
+  }> = [];
+  handler?: (input: SshExecGatewayInput) => Promise<SshExecResult> | SshExecResult;
+
+  async exec(input: SshExecGatewayInput): Promise<SshExecResult> {
+    this.calls.push({
+      target: input.target,
+      command: input.command,
+      ...(input.options ? { options: input.options } : {}),
+      ...(input.scriptId !== undefined ? { scriptId: input.scriptId } : {}),
+    });
+    if (this.handler) {
+      return await this.handler(input);
+    }
+    return {
+      exitCode: 0,
+      stdout: "",
+      stderr: "",
+      durationMs: 0,
+      truncated: false,
+    };
+  }
+}
+
 export interface CapabilityGatewayOptions {
   manifest: Pick<ScriptManifest, "id" | "permissions" | "accountEnv" | "allowedEnv" | "entries">;
+  /** 当前真实运行脚本 ID（用于 SSH 主机白名单校验；匿名代码片段评估显式传 undefined）。 */
+  scriptId?: string;
   /** 物理设备句柄；headless 无设备模式下不传入，调用 device/screen RPC 时将拒绝。 */
   device?: DeviceHandle;
   store?: StoreHandle;
@@ -925,6 +972,7 @@ export interface CapabilityGatewayOptions {
   human?: HumanInterventionHandle;
   artifacts?: ArtifactHandle;
   ai?: AiHandle;
+  ssh?: SshHandle;
   /** 单次运行允许调用 ctx.ai.ask / vision / locate 的最大总次数（默认 15）。 */
   maxAiCallsPerRun?: number;
   logger?: LogHandle;
@@ -955,8 +1003,10 @@ export class CapabilityGateway {
   private readonly env: EnvHandle;
   private readonly notify: NotifyHandle;
   private readonly human?: HumanInterventionHandle;
+  private readonly scriptId?: string;
   private readonly artifacts: ArtifactHandle;
   private readonly ai?: AiHandle;
+  private readonly ssh?: SshHandle;
   private readonly maxAiCallsPerRun: number;
   private readonly logger?: LogHandle;
   private readonly signal?: AbortSignal;
@@ -1202,8 +1252,10 @@ export class CapabilityGateway {
     this.env = options.env ?? new InMemoryEnvHandle();
     this.notify = options.notify ?? new InMemoryNotifyHandle();
     this.human = options.human;
+    this.scriptId = "scriptId" in options ? options.scriptId : options.manifest.id;
     this.artifacts = options.artifacts ?? new InMemoryArtifactHandle();
     this.ai = options.ai;
+    this.ssh = options.ssh;
     this.maxAiCallsPerRun = toPositiveInt(options.maxAiCallsPerRun, DEFAULT_MAX_AI_CALLS_PER_RUN);
     this.logger = options.logger;
     this.signal = options.signal;
@@ -1996,6 +2048,82 @@ export class CapabilityGateway {
             durationMs: result.durationMs,
             ...(result.usage ? { usage: result.usage } : {}),
             aiCallsUsed: this.aiCallsUsed,
+          },
+        });
+        return result;
+      }
+      case "ssh.exec": {
+        this.requirePermission("ssh.exec", method);
+        if (!this.ssh) {
+          const err = new Error(
+            "SSH execution is not configured in this runtime. Add an SSH host profile in Settings → SSH Hosts.",
+          ) as Error & { code?: string };
+          err.code = "SSH_NOT_CONFIGURED";
+          throw err;
+        }
+        const target = String(params.target ?? "").trim();
+        if (!target) {
+          throw new Error("ctx.ssh.exec() requires a non-empty target profile name");
+        }
+        const command = String(params.command ?? "");
+        if (!command.trim()) {
+          throw new Error("ctx.ssh.exec() requires a non-empty command string");
+        }
+        if (Buffer.byteLength(command, "utf8") > 64 * 1024) {
+          throw new Error("ctx.ssh.exec() command exceeds maximum size (64 KiB)");
+        }
+        const rawOpts = isPlainRecord(params.options) ? params.options : undefined;
+        let envMap: Record<string, string> | undefined;
+        if (rawOpts?.env !== undefined) {
+          if (!isPlainRecord(rawOpts.env)) {
+            throw new Error("ctx.ssh.exec() options.env must be a plain key-value object");
+          }
+          envMap = {};
+          for (const [k, v] of Object.entries(rawOpts.env)) {
+            envMap[k] = String(v ?? "");
+          }
+        }
+        const sshOptions: SshExecOptions | undefined = rawOpts
+          ? {
+              ...(typeof rawOpts.cwd === "string" ? { cwd: rawOpts.cwd } : {}),
+              ...(typeof rawOpts.timeoutMs === "number" ? { timeoutMs: rawOpts.timeoutMs } : {}),
+              ...(envMap ? { env: envMap } : {}),
+              ...(typeof rawOpts.maxOutputBytes === "number"
+                ? { maxOutputBytes: rawOpts.maxOutputBytes }
+                : {}),
+            }
+          : undefined;
+        const rawResult = await this.ssh.exec({
+          target,
+          command,
+          ...(sshOptions ? { options: sshOptions } : {}),
+          scriptId: this.scriptId,
+          signal: this.signal,
+          registerSecret: (secret) => this.registerSecret(secret),
+          redactText: (text) => this.redactText(text),
+        });
+        const result: SshExecResult = {
+          exitCode: rawResult.exitCode,
+          ...(rawResult.signal ? { signal: rawResult.signal } : {}),
+          stdout: this.redactText(rawResult.stdout),
+          stderr: this.redactText(rawResult.stderr),
+          durationMs: rawResult.durationMs,
+          truncated: rawResult.truncated,
+          ...(rawResult.dryRun ? { dryRun: true } : {}),
+        };
+        this.emitLog({
+          level: "debug",
+          kind: "action",
+          message: result.dryRun
+            ? `SSH dry-run on '${target}' (skipped remote execution)`
+            : `SSH exec on '${target}' exited with ${result.exitCode}${result.signal ? ` (${result.signal})` : ""} (${result.durationMs}ms)`,
+          meta: {
+            target,
+            exitCode: result.exitCode,
+            ...(result.signal ? { signal: result.signal } : {}),
+            durationMs: result.durationMs,
+            truncated: result.truncated,
+            ...(result.dryRun ? { dryRun: true } : {}),
           },
         });
         return result;

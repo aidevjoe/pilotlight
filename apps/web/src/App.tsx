@@ -112,6 +112,7 @@ function SettingsWorkspace() {
     "casting",
     "recognition",
     "ai",
+    "ssh",
     "notifications",
     "runtime",
     "security",

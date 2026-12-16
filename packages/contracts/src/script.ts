@@ -9,7 +9,8 @@ export type ScriptPermission =
   | "env.read"
   | "env.status"
   | "env.write"
-  | "ai.invoke";
+  | "ai.invoke"
+  | "ssh.exec";
 
 export interface StoredScriptManifest {
   scriptId: string;

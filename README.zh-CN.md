@@ -56,6 +56,7 @@
 - **控件树 + 离线 OCR + 模板找图**：脚本可直接按文本、控件属性或模板图定位元素，无需写死分辨率坐标，换机型也能稳定运行。
 - **托管 AI 模型池（BYOK）与 `ctx.ai`**：统一接入任意 OpenAI 兼容接口（OpenAI、DeepSeek、通义千问、OpenRouter、本地 Ollama 等），支持单提供商多模型管理、文本/视觉路由拖拽排序、自动故障切换、Token 用量统计与单次运行调用配额；脚本通过 `ctx.ai.ask`、`ctx.ai.vision`、`ctx.ai.locate` 安全调用，密钥零暴露且出站自动脱敏。
 - **内置 HTTP 会话、TLS 指纹模拟与本地密码学工具**：沙箱原生提供 `ctx.http`（`getJson`、`postJson`、`postForm`、`postMultipart`、带内存 `CookieJar` 与重试的 `createSession`，以及按需启用的浏览器/客户端 TLS 与 HTTP/2 指纹模拟 `impersonate`）及免权限 `ctx.crypto`（MD5/SHA/HMAC/AES/RSA/UUID）。
+- **受控远程命令执行（`ctx.ssh`）**：通过高危权限 `ssh.exec`，用 `ctx.ssh.exec(target, command, options)` 在服务器或 NAS 主机上执行非交互式单条命令。主机在 **设置 → SSH 主机** 中预置，支持逐主机脚本白名单与可选 SHA-256 主机密钥指纹锁定；脚本只按名称引用主机配置（不在脚本内写主机地址或密钥），每条命令、目标、退出码与耗时均写入审计日志。命令在宿主侧执行（不进入 L2 沙箱），拦截链路本地/云元数据地址，并支持 dry-run。
 - **全链路运行记录、结构化产出、定时汇总与失败截图直达**：实时查看执行日志、决策依据与画面证据，支持通过 `ctx.run.setOutput` / `ctx.run.saveArtifact` 沉淀结构化产出与截图/文件附件（含多账号对比汇总表），并支持 `{{output.xxx}}` 自定义通知模板、免打扰缓冲汇总、每日定时产出日报，以及失败现场截图直达（Telegram / 企微 / 飞书 / 钉钉 / Bark / Webhook）。
 - **双向 Webhook 触发、入参映射与同步回传**：提供高熵密钥外部 Webhook 端点，支持将 JSON/表单/Query/Header 字段按 `explicit` / `passthrough` / `rules` 模式映射为脚本参数，并可选同步等待脚本或多账号批次完成后以标准信封、纯产出 JSON 或自定义模板格式直接返回结果（详见 [部署与安全运维指南](docs/deployment.zh-CN.md#7-webhook-外部触发参数映射与同步回传)）。
 

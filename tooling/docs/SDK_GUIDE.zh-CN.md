@@ -173,3 +173,22 @@ if (caps.vision) {
 - `ctx.ai.vision(prompt, opts?)`：多模态识图分析；支持传入 `image`（`Uint8Array`）或省略自动截屏（需 `device.read`）。
 - `ctx.ai.locate(target, opts?)`：视觉控件定位，返回逻辑像素坐标 `(x, y)`、`0..1000` 归一化坐标 `(normalizedX, normalizedY)` 与置信度 `confidence`。
 - 安全护栏：受单次运行调用配额保护（默认 15 次，可在 **设置 → AI 模型** 调整 1–200）、单次 Prompt 上限 32 KB、单图上限 5 MB，并支持模型池自动故障切换。
+
+## 10. 受控远程 SSH 命令执行（`ctx.ssh`）
+
+在 `manifest.json` 的 `permissions` 中声明 `"ssh.exec"`，即可在 **设置 → SSH 主机** 托管的命名服务器上执行单次非交互式命令（推荐通过 `ctx.params` 传入主机名称，保持脚本可复用）：
+
+```ts
+const res = await ctx.ssh.exec(
+  ctx.params.sshTarget ?? "prod-server",
+  "uname -a && df -h /",
+  { cwd: "/srv/demo-app", timeoutMs: 30_000 },
+);
+if (res.exitCode !== 0) {
+  throw new Error(`命令执行失败 (exit ${res.exitCode}): ${res.stderr}`);
+}
+```
+
+- `target` 必须严格匹配已托管的 SSH 主机 `name`（禁止传裸 IP、主机名或 Profile ID）；私钥与密码仅保留在宿主机侧，并在运行日志与审计日志中自动脱敏。未手动填写主机指纹时，首次成功连接会自动固定（TOFU）并写入审计日志。
+- 支持可选 `cwd`（POSIX 单引号安全转义）、`env`、`timeoutMs`（受主机配置与脚本总超时约束）与 `maxOutputBytes`（默认 64 KiB，上限 512 KiB）。
+- 演练模式（`dryRun`）下不会建立网络连接，直接返回带 `dryRun: true` 的模拟 `SshExecResult`。

@@ -163,11 +163,13 @@ export function makeAiModelEntryId(providerId: string, model: string): string {
   return `${providerId.trim()}::${model.trim()}`;
 }
 
+export const SECRET_MASK_DOTS = "••••••";
+
 export function maskAiApiKey(apiKey: string): string | undefined {
   const trimmed = apiKey.trim();
   if (!trimmed) return undefined;
-  if (trimmed.length <= 8) return "***";
-  return `${trimmed.slice(0, 4)}***${trimmed.slice(-4)}`;
+  if (trimmed.length <= 8) return SECRET_MASK_DOTS;
+  return `${trimmed.slice(0, 4)}${SECRET_MASK_DOTS}${trimmed.slice(-4)}`;
 }
 
 export function toAiProviderModelPublicView(model: AiProviderModel): AiProviderModelPublicView {

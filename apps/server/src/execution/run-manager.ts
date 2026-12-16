@@ -199,6 +199,8 @@ export class RunManager {
       scriptInstaller: opts.scriptInstaller,
       scriptDriver: opts.scriptDriver,
       aiService: opts.aiService,
+      sshProfileRepo: opts.sshProfileRepo,
+      auditRepo: opts.auditRepo,
       artifactStore: opts.artifactStore,
       runtimeRegistry: this.runtimeRegistry,
       onEnvUnhealthy: opts.onEnvUnhealthy,

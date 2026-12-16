@@ -5722,6 +5722,10 @@ button {
   border: 1px solid var(--border-subtle);
 }
 
+.pl-field > .pl-segmented {
+  align-self: flex-start;
+}
+
 .pl-segmented-btn {
   display: inline-flex;
   align-items: center;
@@ -12640,6 +12644,10 @@ button {
   .pl-segmented:not(.pl-segmented--compact) {
     display: flex;
     width: 100%;
+  }
+
+  .pl-field > .pl-segmented:not(.pl-segmented--compact) {
+    align-self: stretch;
   }
 
   .pl-segmented:not(.pl-segmented--compact) .pl-segmented-btn {

@@ -1155,6 +1155,96 @@ if (caps.vision) {
   await ctx.device.back();
 }`,
   },
+  {
+    id: "runtime.ssh",
+    category: "runtime",
+    title: "ctx.ssh.exec(target, command, options?) — Controlled Remote SSH Exec",
+    signature:
+      "ctx.ssh.exec(target: string, command: string, options?: SshExecOptions) => Promise<SshExecResult>",
+    permission: "ssh.exec",
+    sensitive: true,
+    summary:
+      "Runs a single non-interactive command on a remote server pre-configured under Settings → SSH Hosts (no PTY, SFTP, or port forwarding). target must strictly match a configured profile name (never a raw IP, hostname, or profile ID). The host manages private keys/passwords, automatic secret redaction, SHA-256 host key fingerprint pinning (auto-pinned on first successful connection via TOFU when left blank), script allowlist checks, and full command audit logging. In dry-run mode, no network connection is opened and a simulated SshExecResult with dryRun: true is returned.",
+    params: [
+      {
+        name: "target",
+        type: "string",
+        required: "Required",
+        requiredFlag: true,
+        desc: "Named SSH profile configured in Settings → SSH Hosts (e.g. 'prod-server'); pass via ctx.params to keep scripts reusable.",
+      },
+      {
+        name: "command",
+        type: "string",
+        required: "Required",
+        requiredFlag: true,
+        desc: "Non-interactive remote command string (non-empty, max 64 KiB).",
+      },
+      {
+        name: "options.cwd",
+        type: "string",
+        required: "Optional",
+        desc: "Remote working directory; safely POSIX single-quote escaped and prepended as cd -- '...' &&.",
+      },
+      {
+        name: "options.env",
+        type: "Record<string, string>",
+        required: "Optional",
+        desc: "Environment variable key-value pairs (keys must match ^[A-Za-z_][A-Za-z0-9_]*$; values cannot contain newlines or NUL bytes).",
+      },
+      {
+        name: "options.timeoutMs",
+        type: "number",
+        required: "Optional",
+        defaultVal: "Profile default (60000ms)",
+        desc: "Per-command timeout in ms, clamped to the profile and script timeout limits; rejects on timeout.",
+      },
+      {
+        name: "options.maxOutputBytes",
+        type: "number",
+        required: "Optional",
+        defaultVal: "65536 (64 KiB)",
+        desc: "Maximum bytes retained for stdout and stderr each (ceiling 512 KiB); sets truncated to true if exceeded.",
+      },
+    ],
+    returns: [
+      {
+        field: "exitCode",
+        type: "number | null",
+        desc: "Remote process exit code (0 indicates success; may be null if terminated by a signal).",
+      },
+      {
+        field: "signal",
+        type: "string | undefined",
+        desc: "Signal name (e.g. SIGKILL / SIGTERM) if the remote process was terminated by a signal.",
+      },
+      {
+        field: "stdout / stderr",
+        type: "string",
+        desc: "Secret-redacted and byte-truncated standard output and standard error.",
+      },
+      {
+        field: "durationMs",
+        type: "number",
+        desc: "Elapsed execution duration in milliseconds.",
+      },
+      {
+        field: "truncated / dryRun",
+        type: "boolean",
+        desc: "truncated indicates stdout/stderr exceeded maxOutputBytes; dryRun is true in dry-run mode.",
+      },
+    ],
+    example: `const target = ctx.params.sshTarget ?? "prod-server";
+const res = await ctx.ssh.exec(
+  target,
+  "uname -a && df -h /",
+  { cwd: "/srv/demo-app", timeoutMs: 30_000 },
+);
+if (res.exitCode !== 0) {
+  throw new Error(\`Command failed (exit \${res.exitCode}): \${res.stderr}\`);
+}
+ctx.log.info("Remote check finished", { out: res.stdout, durationMs: res.durationMs });`,
+  },
 ];
 
 export const MULTI_ENTRY_MANIFEST_EN = `{

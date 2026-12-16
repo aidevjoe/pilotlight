@@ -19,6 +19,7 @@ export const AUDIT_CATEGORIES = [
   "device",
   "notification",
   "ai",
+  "ssh",
   "system",
 ] as const;
 

@@ -14,6 +14,7 @@ import { GeneralSection } from "./settings/GeneralSection.js";
 import { RecognitionSection } from "./settings/RecognitionSection.js";
 import { RuntimeSection } from "./settings/RuntimeSection.js";
 import { SecuritySection } from "./settings/SecuritySection.js";
+import { SshSection } from "./settings/SshSection.js";
 import {
   type OcrSecretsDraft,
   SECTION_META,
@@ -290,6 +291,7 @@ export function SettingsPage({
             section !== "about" &&
             section !== "general" &&
             section !== "ai" &&
+            section !== "ssh" &&
             section !== "security" &&
             section !== "audit" ? (
               [0, 1].map((cardIdx) => (
@@ -338,6 +340,8 @@ export function SettingsPage({
               />
             ) : section === "ai" ? (
               <AiSection />
+            ) : section === "ssh" ? (
+              <SshSection />
             ) : section === "runtime" && config ? (
               <RuntimeSection config={config} onChangeConfig={setConfig} />
             ) : section === "security" ? (

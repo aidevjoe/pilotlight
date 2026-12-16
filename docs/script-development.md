@@ -49,6 +49,7 @@ Every script must declare required capabilities in `manifest.json`. Undeclared c
 - `env.write`: Controlled write-back of refreshed credentials via `ctx.env.set` / `ctx.env.setCurrent` (high risk; restricted to the same `accountEnv` / `allowedEnv` allowlist, automatically resets status to `active`, immediately redacts written values from logs, and stays in memory during dry-run)
 - `notify.send`: Send alerts/summaries through configured notification channels and quiet-hour rules
 - `ai.invoke`: Invoke host-configured BYOK OpenAI-compatible AI providers via `ctx.ai.ask`, `ctx.ai.vision`, and `ctx.ai.locate` (`ctx.ai.capabilities()` requires no permission; bounded by per-run call quota and automatic `ctx.env` secret redaction)
+- `ssh.exec`: Execute controlled non-interactive remote commands via `ctx.ssh.exec(target, command, options?)` against named SSH host profiles configured in **Settings → SSH Hosts** (high risk; enforces script allowlist, SHA-256 host key fingerprint pinning with TOFU auto-pin on first connection, automatic credential redaction, and full command audit logging)
 - `http.outbound`: Make controlled outbound HTTP requests with DNS pinning and SSRF blocking, including `198.18.0.0/15` proxy Fake-IP ranges by default (high risk; in trusted local proxy TUN environments, enable **Allow Proxy Fake-IP (198.18.0.0/15)** under **Settings → Runtime & Data → Script Gateway**)
 
 ## Headless (No-Device) Mode

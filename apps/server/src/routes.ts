@@ -23,6 +23,7 @@ import { routeNotificationRequests } from "./routes/notifications.js";
 import { routeOcrRequests } from "./routes/ocr.js";
 import { routeRunRequests } from "./routes/runs.js";
 import { routeScheduleRequests } from "./routes/schedules.js";
+import { routeSshRequests } from "./routes/ssh.js";
 import { routeSystemRequests } from "./routes/system.js";
 import { routePublicWebhookTrigger, routeWebhookManagementRequests } from "./routes/webhooks.js";
 import { routeScriptPlatformRequests } from "./scripts/routes.js";
@@ -126,6 +127,7 @@ export async function routeHttpRequest(
     routeProtectedAuthRequests,
     routeAuditRequests,
     routeAiRequests,
+    routeSshRequests,
     routeWebhookManagementRequests,
     routeCookieSyncManagementRequests,
     routeEnvRequests,

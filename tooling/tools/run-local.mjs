@@ -187,7 +187,7 @@ try {
           }));
           build.onLoad({ filter: /.*/, namespace: "pilot-sdk-shim" }, () => ({
             contents:
-              "export const ALL_SCRIPT_PERMISSIONS = ['device.read','device.input','device.shell','ocr.read','kv.rw','env.read','env.status','env.write','notify.send','http.outbound','ai.invoke'];\n" +
+              "export const ALL_SCRIPT_PERMISSIONS = ['device.read','device.input','device.shell','ocr.read','kv.rw','env.read','env.status','env.write','notify.send','http.outbound','ai.invoke','ssh.exec'];\n" +
               "export function defineScript(def) { return def; }\n" +
               "export function defineHeadlessScript(def) { return def; }\n" +
               "export function defineDeviceScript(def) { return def; }\n" +
@@ -841,6 +841,19 @@ try {
           model: "mock-vision",
           providerName: "Mock AI",
           durationMs: 1,
+        };
+      },
+    },
+    ssh: {
+      async exec(target, command, opts = {}) {
+        console.log("[MOCK ssh.exec]", { target, command, ...opts });
+        return {
+          exitCode: 0,
+          stdout: "",
+          stderr: "",
+          durationMs: 1,
+          truncated: false,
+          ...(dryRun ? { dryRun: true } : {}),
         };
       },
     },

@@ -125,7 +125,7 @@ describe("@pilot/server /api/ai routes", () => {
     const p1Id = created.item.providerId;
     const chatModelId = makeAiModelEntryId(p1Id, "deepseek-chat");
     const vlModelId = makeAiModelEntryId(p1Id, "deepseek-vl");
-    expect(created.item.apiKeyMasked).toContain("***");
+    expect(created.item.apiKeyMasked).toContain("••••••");
     expect(created.item.apiKeyMasked).not.toContain("secret-1234");
     expect(created.item.apiKey).toBeUndefined();
     expect(created.item.models.map((m) => m.id)).toEqual([chatModelId, vlModelId]);
@@ -148,7 +148,7 @@ describe("@pilot/server /api/ai routes", () => {
       item: { name: string; apiKeyMasked?: string; models: Array<{ id: string }> };
     };
     expect(kept.item.name).toBe("DeepSeek Renamed");
-    expect(kept.item.apiKeyMasked).toContain("***");
+    expect(kept.item.apiKeyMasked).toContain("••••••");
     expect(kept.item.models).toHaveLength(2);
     expect(srv.context.aiProviderRepo.getById(p1Id)?.apiKey).toBe("sk-deepseek-secret-12345678");
 

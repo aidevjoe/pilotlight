@@ -233,6 +233,9 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.perm.aiInvoke.label": "Invoke Platform AI",
   "scripts.perm.aiInvoke.desc":
     "Call configured OpenAI-compatible models via ctx.ai.ask / vision / locate (per-run quota enforced, env secrets auto-redacted)",
+  "scripts.perm.sshExec.label": "Remote SSH Command Exec",
+  "scripts.perm.sshExec.desc":
+    "Run non-interactive commands on managed hosts in Settings → SSH Hosts via ctx.ssh.exec (governed by script allowlists & audit logs)",
   "scripts.perm.riskNormal": "Normal",
   "scripts.perm.riskAction": "Action",
   "scripts.perm.riskHigh": "High Risk",

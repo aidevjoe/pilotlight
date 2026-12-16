@@ -59,3 +59,8 @@ Vendor battery managers freeze or kill background apps. Set the agent to **Unres
 
 ## 12. Does on-device OCR support languages other than Chinese and English?
 The built-in PP-OCRv6 tiny model covers Chinese, English, digits and Latin accented letters. Japanese, Korean and Cyrillic are not supported on-device — use an HTTP OCR API (PaddleOCR, RapidOCR, Umi-OCR…). See [OCR Setup](ocr-setup.md#supported-languages).
+
+## 13. Can `ctx.ssh` connect to my NAS or a machine on my LAN? Where are the credentials stored?
+Yes. SSH profiles are configured under **Settings → SSH Hosts** and support public VPS as well as LAN/NAS hosts (e.g. `192.168.1.100`). The address, port, username, private key/password, and optional passphrase are stored in the local `ssh_profiles` SQLite table (never in script source): scripts reference a profile only by its name, and the console shows masked values with an audited reveal action. Link-local and cloud-metadata addresses (e.g. `169.254.0.0/16`, AWS `fd00:ec2::254`) are always blocked, while private/LAN addresses are allowed for self-hosted use. Each profile can be restricted to selected script IDs, and you can lock its SHA-256 host-key fingerprint via **Test** to detect MITM. All commands are executed on the server side (outside the L2 sandbox), fully audited, and never run in `dryRun`.
+
+> Note: workspace config backups export SSH keys and passphrases in plaintext—restrict backup-file permissions accordingly (see [Deployment & Security](deployment.md#5-backup--upgrades)).

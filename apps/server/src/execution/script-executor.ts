@@ -25,6 +25,7 @@ import type {
   ScriptRunAccountInfo,
 } from "@pilot/script-sdk";
 import type {
+  AuditRepository,
   ConfigRepository,
   EnvRepository,
   KvRepository,
@@ -32,6 +33,7 @@ import type {
   ScriptMetaRepository,
   ScriptRepository,
   ScriptVersionRepository,
+  SshProfileRepository,
 } from "@pilot/storage";
 import {
   buildScriptPatrolEntry,
@@ -41,6 +43,7 @@ import {
   parseScriptTargetId,
 } from "../scripts/script-entries.js";
 import { EnvVarHandle, KvStoreHandle } from "../scripts/session-device-handle.js";
+import { ServerSshHandle } from "../scripts/ssh-handle.js";
 import { readCurrentAppVersion } from "../update-checker.js";
 import type { RunArtifactStore } from "./artifact-store.js";
 import type { TargetRuntimeRegistry } from "./runtime/registry.js";
@@ -71,6 +74,8 @@ export interface ScriptExecutorDeps {
   scriptInstaller?: ScriptInstaller;
   scriptDriver?: L2SubprocessDriver;
   aiService?: AiService;
+  sshProfileRepo?: SshProfileRepository;
+  auditRepo?: AuditRepository;
   artifactStore?: RunArtifactStore;
   runtimeRegistry: TargetRuntimeRegistry;
   onEnvUnhealthy?: (envId: string, status: "expired" | "invalid") => void;
@@ -473,8 +478,22 @@ export class ScriptExecutor {
               }),
           }
         : undefined;
+      const effectiveTimeoutMs =
+        input.timeoutMsOverride && input.timeoutMsOverride > 0
+          ? input.timeoutMsOverride
+          : manifest.timeoutMs;
+      const sshHandle = this.deps.sshProfileRepo
+        ? new ServerSshHandle({
+            sshProfileRepo: this.deps.sshProfileRepo,
+            auditRepo: this.deps.auditRepo,
+            runMode,
+            runId: input.runId,
+            maxTimeoutMs: effectiveTimeoutMs,
+          })
+        : undefined;
       const gateway = new CapabilityGateway({
         manifest,
+        scriptId: script.scriptId,
         ...(capabilities.device ? { device: capabilities.device } : {}),
         ...(capabilities.human ? { human: capabilities.human } : {}),
         store: this.deps.kvRepo
@@ -496,6 +515,7 @@ export class ScriptExecutor {
               maxAiCallsPerRun: aiService?.getRoutingConfig().maxCallsPerRun,
             }
           : {}),
+        ...(sshHandle ? { ssh: sshHandle } : {}),
         logger: capabilities.logger,
         signal: input.control.signal,
         rateLimit: {
@@ -531,10 +551,6 @@ export class ScriptExecutor {
         mergedParams,
         effectiveDryRun,
       );
-      const effectiveTimeoutMs =
-        input.timeoutMsOverride && input.timeoutMsOverride > 0
-          ? input.timeoutMsOverride
-          : manifest.timeoutMs;
 
       const res = await this.deps.scriptDriver.run({
         manifest,

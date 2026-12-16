@@ -30,9 +30,12 @@ import type {
   ScriptEnvWriteOptions,
   ScriptLogApi,
   ScriptRunInfo,
+  ScriptSshApi,
   ScrollDirection,
   ScrollUntilOptions,
   ShellResult,
+  SshExecOptions,
+  SshExecResult,
 } from "@pilot/script-sdk";
 import { createCryptoApi } from "./crypto-api.js";
 import { createHttpApi } from "./http-client.js";
@@ -573,6 +576,14 @@ export function createScriptContext(
     http: createHttpApi(rpc),
     crypto: createCryptoApi(),
     ai: createAiApi(rpc),
+    ssh: {
+      exec: (target: string, command: string, options?: SshExecOptions) =>
+        rpc.call<SshExecResult>("ssh.exec", {
+          target,
+          command,
+          ...(options ? { options } : {}),
+        }),
+    } satisfies ScriptSshApi,
     params: Object.freeze({ ...params }),
   };
 }

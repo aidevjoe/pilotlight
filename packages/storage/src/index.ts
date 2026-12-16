@@ -19,5 +19,6 @@ export * from "./repositories/schedule-repo.js";
 export * from "./repositories/script-meta-repo.js";
 export * from "./repositories/script-repo.js";
 export * from "./repositories/script-version-repo.js";
+export * from "./repositories/ssh-profile-repo.js";
 export * from "./repositories/webhook-repo.js";
 export * from "./schema.js";

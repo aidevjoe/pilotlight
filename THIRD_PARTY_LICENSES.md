@@ -16,6 +16,7 @@ Pilotlight is licensed under the **Apache License 2.0**. The project integrates 
 
 - **esbuild** — MIT License
 - **impit** (TLS / HTTP2 browser fingerprint impersonation) — Apache-2.0 License (`https://github.com/apify/impit`)
+- **ssh2** (pure-JS SSH2 client for controlled remote command execution) — MIT License (`https://github.com/mscdex/ssh2`)
 - **React / React DOM** — MIT License
 - **CodeMirror 6** — MIT License
 - **Lucide Icons** — ISC License

@@ -36,6 +36,7 @@
 | `env.status` | 中 | 回写白名单内凭据的有效/失效状态 (`ctx.env.markCurrent` / `ctx.env.markStatus`) |
 | `notify.send` | 中 | 调用通知中心发送告警推送 (`ctx.notify.send`) |
 | `ai.invoke` | 中 | 调用平台托管的 BYOK AI 模型 (`ctx.ai.ask` / `ctx.ai.vision` / `ctx.ai.locate`；`capabilities` 免权限) |
+| `ssh.exec` | 高 | 在「设置 → SSH 主机」托管的命名服务器上执行非交互式命令 (`ctx.ssh.exec`) |
 | `device.input` | 中 | 点击、滑动、返回、桌面、文本输入、App 启停 |
 | `env.write` | 高 | 受控写回白名单内环境变量的新凭据值并重置为 `active` (`ctx.env.set` / `ctx.env.setCurrent`) |
 | `http.outbound` | 高 | 通过 `ctx.http.fetch` 发起 http/https 外网请求 |

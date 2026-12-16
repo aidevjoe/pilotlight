@@ -1119,6 +1119,94 @@ if (caps.vision) {
   await ctx.device.back();
 }`,
   },
+  {
+    id: "runtime.ssh",
+    category: "runtime",
+    title: "ctx.ssh.exec(target, command, options?) — 受控远程 SSH 命令执行",
+    signature:
+      "ctx.ssh.exec(target: string, command: string, options?: SshExecOptions) => Promise<SshExecResult>",
+    permission: "ssh.exec",
+    sensitive: true,
+    summary:
+      "在「设置 → SSH 主机」预先托管的远程服务器上执行单次非交互式命令（不开放 PTY、SFTP 或端口转发）。target 必须严格匹配已配置的主机名称（禁止传裸 IP、主机名或 Profile ID），平台在宿主侧统一完成私钥/密码凭据管理、自动脱敏、主机公钥指纹固定（留空时首次成功连接自动固定 TOFU 并记入审计日志）、脚本白名单校验以及完整命令审计日志；dry-run 模式下不会建立网络连接，直接返回带 dryRun: true 的模拟 SshExecResult。",
+    params: [
+      {
+        name: "target",
+        type: "string",
+        required: "必填",
+        desc: "在「设置 → SSH 主机」中配置的主机名称（如 'prod-server'）；推荐通过运行参数 ctx.params 传入以保持脚本通用性。",
+      },
+      {
+        name: "command",
+        type: "string",
+        required: "必填",
+        desc: "要在远端执行的非交互式命令字符串（非空且不超过 64 KiB）。",
+      },
+      {
+        name: "options.cwd",
+        type: "string",
+        required: "可选",
+        desc: "远端工作目录；网关会自动做 POSIX 单引号安全转义并在命令前拼接 cd -- '...' &&。",
+      },
+      {
+        name: "options.env",
+        type: "Record<string, string>",
+        required: "可选",
+        desc: "注入的环境变量键值对（键名需满足 ^[A-Za-z_][A-Za-z0-9_]*$，值禁止含换行或空字节）。",
+      },
+      {
+        name: "options.timeoutMs",
+        type: "number",
+        required: "可选",
+        defaultVal: "主机配置默认超时（默认 60000ms）",
+        desc: "单次命令执行超时（毫秒），受主机配置与脚本总超时约束；超时时抛出异常。",
+      },
+      {
+        name: "options.maxOutputBytes",
+        type: "number",
+        required: "可选",
+        defaultVal: "65536 (64 KiB)",
+        desc: "stdout 与 stderr 各自保留的最大字节数（上限 512 KiB），超出时截断并将 truncated 置为 true。",
+      },
+    ],
+    returns: [
+      {
+        field: "exitCode",
+        type: "number | null",
+        desc: "远端进程退出码（0 表示成功；被信号终止时可能为 null）。",
+      },
+      {
+        field: "signal",
+        type: "string | undefined",
+        desc: "若远端进程因信号中止，返回对应信号名（如 SIGKILL / SIGTERM）。",
+      },
+      {
+        field: "stdout / stderr",
+        type: "string",
+        desc: "已做敏感词脱敏与长度截断的标准输出与标准错误文本。",
+      },
+      {
+        field: "durationMs",
+        type: "number",
+        desc: "本次 SSH 执行耗时（毫秒）。",
+      },
+      {
+        field: "truncated / dryRun",
+        type: "boolean",
+        desc: "truncated 表示输出是否因超过 maxOutputBytes 被截断；dryRun 在演练模式下为 true。",
+      },
+    ],
+    example: `const target = ctx.params.sshTarget ?? "prod-server";
+const res = await ctx.ssh.exec(
+  target,
+  "uname -a && df -h /",
+  { cwd: "/srv/demo-app", timeoutMs: 30_000 },
+);
+if (res.exitCode !== 0) {
+  throw new Error(\`命令执行失败 (exit \${res.exitCode}): \${res.stderr}\`);
+}
+ctx.log.info("远程检查完成", { out: res.stdout, durationMs: res.durationMs });`,
+  },
 ];
 
 const MULTI_ENTRY_MANIFEST = `{

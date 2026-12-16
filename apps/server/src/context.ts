@@ -26,6 +26,7 @@ import {
   ScriptRepository,
   ScriptVersionRepository,
   type SqliteDatabase,
+  SshProfileRepository,
   WebhookRepository,
 } from "@pilot/storage";
 import { CookieSyncPullScheduler } from "./cookie-sync/pull-sync.js";
@@ -76,6 +77,7 @@ export interface ControlPlaneContext {
   authTokenRepo: AuthTokenRepository;
   adminAuthRepo: AdminAuthRepository;
   aiProviderRepo: AiProviderRepository;
+  sshProfileRepo: SshProfileRepository;
   auditRepo: AuditRepository;
   webhookRepo: WebhookRepository;
   authPolicy: { required: boolean; disabled: boolean };
@@ -135,6 +137,7 @@ export function createControlPlaneContext(options: {
   const authTokenRepo = new AuthTokenRepository(db);
   const adminAuthRepo = new AdminAuthRepository(db);
   const aiProviderRepo = new AiProviderRepository(db);
+  const sshProfileRepo = new SshProfileRepository(db);
   const auditRepo = new AuditRepository(db);
   const aiService = new AiService({
     repo: aiProviderRepo,
@@ -304,6 +307,8 @@ export function createControlPlaneContext(options: {
     scriptInstaller,
     scriptDriver,
     aiService,
+    sshProfileRepo,
+    auditRepo,
     notificationRepo,
     eventBus,
     runtimeRegistry,
@@ -349,6 +354,7 @@ export function createControlPlaneContext(options: {
     authTokenRepo,
     adminAuthRepo,
     aiProviderRepo,
+    sshProfileRepo,
     auditRepo,
     webhookRepo,
     authPolicy,

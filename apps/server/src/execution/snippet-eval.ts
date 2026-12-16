@@ -31,6 +31,7 @@ import {
   type ScriptStoreSetOptions,
 } from "@pilot/script-sdk";
 import { EnvVarHandle, KvStoreHandle } from "../scripts/session-device-handle.js";
+import { ServerSshHandle } from "../scripts/ssh-handle.js";
 
 const DRAFT_SOURCE_EXT_RE = /\.(?:ts|mts|cts|js|mjs|cjs)$/i;
 
@@ -369,8 +370,18 @@ export async function executeSnippetEval(
             }),
         }
       : undefined;
+    const sshHandle = opts.sshProfileRepo
+      ? new ServerSshHandle({
+          sshProfileRepo: opts.sshProfileRepo,
+          auditRepo: opts.auditRepo,
+          runMode,
+          runId: evalRunId,
+          maxTimeoutMs: timeoutMs,
+        })
+      : undefined;
     const gateway = new CapabilityGateway({
       manifest,
+      scriptId: input.scriptId,
       ...(resolvedAllowedEnv.length > 0 ? { allowedEnv: resolvedAllowedEnv } : {}),
       ...(capabilities.device ? { device: capabilities.device } : {}),
       store:
@@ -400,6 +411,7 @@ export async function executeSnippetEval(
             maxAiCallsPerRun: aiService?.getRoutingConfig().maxCallsPerRun,
           }
         : {}),
+      ...(sshHandle ? { ssh: sshHandle } : {}),
       logger: {
         log: (entry) => pushLog(entry),
       },

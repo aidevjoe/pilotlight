@@ -7,6 +7,7 @@ export * from "./installer.js";
 export * from "./isolation.js";
 export * from "./manifest.js";
 export * from "./net-guard.js";
+export * from "./ssh-exec.js";
 export * from "./templates.js";
 export * from "./vision/index.js";
 export * from "./zip.js";

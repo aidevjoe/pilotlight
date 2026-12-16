@@ -227,6 +227,9 @@ export const scriptsZhCN = {
   "scripts.perm.aiInvoke.label": "调用平台托管 AI",
   "scripts.perm.aiInvoke.desc":
     "通过 ctx.ai.ask / vision / locate 调用已配置的 OpenAI 兼容模型（受单次调用配额限制，敏感环境变量自动脱敏）",
+  "scripts.perm.sshExec.label": "远程 SSH 命令执行",
+  "scripts.perm.sshExec.desc":
+    "通过 ctx.ssh.exec 在「设置 → SSH 主机」托管的服务器上执行非交互式命令（受脚本白名单与完整命令审计约束）",
   "scripts.perm.riskNormal": "常规",
   "scripts.perm.riskAction": "操作",
   "scripts.perm.riskHigh": "敏感高风险",

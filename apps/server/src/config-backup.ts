@@ -13,7 +13,11 @@ import {
   type CookieSyncMode,
   type CookieSyncRule,
   DEFAULT_HEADLESS_POOL_ID,
+  DEFAULT_SSH_PORT,
+  DEFAULT_SSH_TIMEOUT_MS,
   type DevicePlatform,
+  MAX_SSH_TIMEOUT_MS,
+  MIN_SSH_TIMEOUT_MS,
   makeAiModelEntryId,
   type NotificationChannelConfig,
   normalizeCookieSyncPollInterval,
@@ -22,6 +26,10 @@ import {
   normalizeWebhookResponseMode,
   normalizeWebhookWaitSec,
   type ScheduleDefinition,
+  SSH_ACCESS_MODES,
+  SSH_AUTH_TYPES,
+  type SshAccessMode,
+  type SshAuthType,
   ValidationError,
   type WebhookParamMapping,
   type WebhookResponseMode,
@@ -140,6 +148,23 @@ export interface BackupAiProviderItem {
   models: BackupAiProviderModelItem[];
 }
 
+export interface BackupSshProfileItem {
+  profileId: string;
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  authType: SshAuthType;
+  secret: string;
+  passphrase?: string;
+  hostKeyFingerprint?: string;
+  defaultTimeoutMs: number;
+  accessMode: SshAccessMode;
+  allowedScripts: string[];
+  remark?: string;
+  enabled: boolean;
+}
+
 export interface ConfigBackupBundle {
   format: typeof CONFIG_BACKUP_FORMAT;
   schemaVersion: typeof CONFIG_BACKUP_SCHEMA_VERSION;
@@ -159,6 +184,7 @@ export interface ConfigBackupBundle {
     cookieSyncSources?: BackupCookieSyncSourceItem[];
     aiProviders?: BackupAiProviderItem[];
     aiRouting?: AiRoutingConfig;
+    sshProfiles?: BackupSshProfileItem[];
     scripts?: BackupScriptItem[];
   };
 }
@@ -185,6 +211,7 @@ export interface ConfigBackupImportReport {
     webhooks: SectionImportCounts;
     cookieSyncSources: SectionImportCounts;
     aiProviders: SectionImportCounts;
+    sshProfiles: SectionImportCounts;
     scripts: SectionImportCounts;
   };
   warnings: string[];
@@ -269,6 +296,22 @@ export async function exportConfigBackup(ctx: ControlPlaneContext): Promise<Conf
     })),
   }));
   const aiRouting = ctx.aiProviderRepo.getRoutingConfig();
+  const sshProfiles: BackupSshProfileItem[] = ctx.sshProfileRepo.list().map((p) => ({
+    profileId: p.profileId,
+    name: p.name,
+    host: p.host,
+    port: p.port,
+    username: p.username,
+    authType: p.authType,
+    secret: p.secret,
+    ...(p.passphrase ? { passphrase: p.passphrase } : {}),
+    ...(p.hostKeyFingerprint ? { hostKeyFingerprint: p.hostKeyFingerprint } : {}),
+    defaultTimeoutMs: p.defaultTimeoutMs,
+    accessMode: p.accessMode,
+    allowedScripts: [...p.allowedScripts],
+    ...(p.remark ? { remark: p.remark } : {}),
+    enabled: p.enabled,
+  }));
 
   return {
     format: CONFIG_BACKUP_FORMAT,
@@ -289,6 +332,7 @@ export async function exportConfigBackup(ctx: ControlPlaneContext): Promise<Conf
       cookieSyncSources,
       aiProviders,
       aiRouting,
+      sshProfiles,
     },
   };
 }
@@ -533,6 +577,7 @@ export async function importConfigBackup(
     webhooks: { created: 0, updated: 0, skipped: 0 },
     cookieSyncSources: { created: 0, updated: 0, skipped: 0 },
     aiProviders: { created: 0, updated: 0, skipped: 0 },
+    sshProfiles: { created: 0, updated: 0, skipped: 0 },
     scripts: { created: 0, updated: 0, skipped: 0 },
   };
 
@@ -1055,6 +1100,99 @@ export async function importConfigBackup(
         }
       : null;
 
+  // 8d. sshProfiles
+  const plannedSshProfiles: BackupSshProfileItem[] = [];
+  const plannedSshNames = new Set<string>();
+  const rawSshProfiles = Array.isArray(data.sshProfiles) ? data.sshProfiles : [];
+  for (const item of rawSshProfiles) {
+    if (
+      !isPlainRecord(item) ||
+      typeof item.profileId !== "string" ||
+      !item.profileId.trim() ||
+      typeof item.name !== "string" ||
+      !item.name.trim() ||
+      typeof item.host !== "string" ||
+      !item.host.trim() ||
+      typeof item.username !== "string" ||
+      !item.username.trim() ||
+      typeof item.secret !== "string" ||
+      !item.secret
+    ) {
+      warnings.push("Skipped invalid SSH profile entry");
+      counts.sshProfiles.skipped += 1;
+      continue;
+    }
+    const profileId = item.profileId.trim();
+    const name = item.name.trim();
+    const existing = ctx.sshProfileRepo.getById(profileId);
+    if (existing && strategy === "skip-existing") {
+      counts.sshProfiles.skipped += 1;
+      continue;
+    }
+    const nameOwner = ctx.sshProfileRepo.getByName(name);
+    if ((nameOwner && nameOwner.profileId !== profileId) || plannedSshNames.has(name)) {
+      warnings.push(`Skipped SSH profile '${profileId}': duplicate name '${name}'`);
+      counts.sshProfiles.skipped += 1;
+      continue;
+    }
+    plannedSshNames.add(name);
+    const authType: SshAuthType =
+      typeof item.authType === "string" &&
+      (SSH_AUTH_TYPES as readonly string[]).includes(item.authType)
+        ? (item.authType as SshAuthType)
+        : "privateKey";
+    const accessMode: SshAccessMode =
+      typeof item.accessMode === "string" &&
+      (SSH_ACCESS_MODES as readonly string[]).includes(item.accessMode)
+        ? (item.accessMode as SshAccessMode)
+        : "all";
+    const port =
+      typeof item.port === "number" &&
+      Number.isInteger(item.port) &&
+      item.port >= 1 &&
+      item.port <= 65535
+        ? item.port
+        : DEFAULT_SSH_PORT;
+    const defaultTimeoutMs =
+      typeof item.defaultTimeoutMs === "number" && Number.isFinite(item.defaultTimeoutMs)
+        ? Math.max(
+            MIN_SSH_TIMEOUT_MS,
+            Math.min(MAX_SSH_TIMEOUT_MS, Math.floor(item.defaultTimeoutMs)),
+          )
+        : DEFAULT_SSH_TIMEOUT_MS;
+    if (existing) {
+      counts.sshProfiles.updated += 1;
+    } else {
+      counts.sshProfiles.created += 1;
+    }
+    plannedSshProfiles.push({
+      profileId,
+      name,
+      host: item.host.trim(),
+      port,
+      username: item.username.trim(),
+      authType,
+      secret: item.secret,
+      ...(typeof item.passphrase === "string" && item.passphrase
+        ? { passphrase: item.passphrase }
+        : {}),
+      ...(typeof item.hostKeyFingerprint === "string" && item.hostKeyFingerprint.trim()
+        ? { hostKeyFingerprint: item.hostKeyFingerprint.trim() }
+        : {}),
+      defaultTimeoutMs,
+      accessMode,
+      allowedScripts: Array.isArray(item.allowedScripts)
+        ? item.allowedScripts.filter(
+            (s): s is string => typeof s === "string" && s.trim().length > 0,
+          )
+        : [],
+      ...(typeof item.remark === "string" && item.remark.trim()
+        ? { remark: item.remark.trim() }
+        : {}),
+      enabled: typeof item.enabled === "boolean" ? item.enabled : true,
+    });
+  }
+
   // 9. scripts（前置校验脚本 ZIP 内 manifest.id 与 backup scriptId 一致）
   interface PlannedScript {
     scriptId: string;
@@ -1265,6 +1403,10 @@ export async function importConfigBackup(
       }
       if (plannedAiRouting) {
         ctx.aiProviderRepo.saveRoutingConfig(plannedAiRouting);
+      }
+
+      for (const ssh of plannedSshProfiles) {
+        ctx.sshProfileRepo.upsert(ssh);
       }
 
       for (const staged of stagedScripts) {

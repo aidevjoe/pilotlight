@@ -126,6 +126,18 @@ const CTX_ROOT_MEMBERS: readonly SdkMemberSpec[] = [
     boost: 62,
   },
   {
+    label: "ssh",
+    type: "property",
+    detailZh: "ScriptSshApi · 受控远程 SSH 命令执行",
+    detailEn: "ScriptSshApi · controlled remote SSH exec",
+    infoZh:
+      "通过平台托管的命名 SSH 主机配置执行非交互式远程命令（自动凭据脱敏、全量审计与脚本白名单校验），需 ssh.exec 权限。",
+    infoEn:
+      "Run non-interactive commands on managed named SSH host profiles (auto secret redaction, audit logging & script allowlist), requires ssh.exec.",
+    permission: "ssh.exec",
+    boost: 61,
+  },
+  {
     label: "crypto",
     type: "property",
     detailZh: "ScriptCryptoApi · 零权限加解密",
@@ -1109,6 +1121,21 @@ const CTX_AI_MEMBERS: readonly SdkMemberSpec[] = [
   },
 ];
 
+const CTX_SSH_MEMBERS: readonly SdkMemberSpec[] = [
+  {
+    label: "exec",
+    type: "method",
+    snippet: 'exec("${1:prod-server}", "${2:uptime}")',
+    detailZh: "ssh.exec · 在托管 SSH 主机执行命令",
+    detailEn: "ssh.exec · run command on managed SSH host",
+    infoZh:
+      "按主机配置名称（严禁传裸 IP 或 ID）执行单次非交互式远程命令，返回 { exitCode, signal?, stdout, stderr, durationMs, truncated, dryRun? }；支持 cwd、env、timeoutMs、maxOutputBytes。",
+    infoEn:
+      "Execute a non-interactive command on a named SSH profile (never raw host/IP or ID), returning { exitCode, signal?, stdout, stderr, durationMs, truncated, dryRun? }; supports cwd, env, timeoutMs, maxOutputBytes.",
+    permission: "ssh.exec",
+  },
+];
+
 const MEMBER_MAP: Record<string, readonly SdkMemberSpec[]> = {
   ctx: CTX_ROOT_MEMBERS,
   "ctx.screen": CTX_SCREEN_MEMBERS,
@@ -1121,6 +1148,7 @@ const MEMBER_MAP: Record<string, readonly SdkMemberSpec[]> = {
   "ctx.log": CTX_LOG_MEMBERS,
   "ctx.notify": CTX_NOTIFY_MEMBERS,
   "ctx.ai": CTX_AI_MEMBERS,
+  "ctx.ssh": CTX_SSH_MEMBERS,
   "ctx.crypto": CTX_CRYPTO_MEMBERS,
   "ctx.run": CTX_RUN_MEMBERS,
   "ctx.signal": CTX_SIGNAL_MEMBERS,
@@ -1352,7 +1380,7 @@ export function createPilotCompletionSource(getContext: () => PilotEditorContext
 
     // 3. ctx. / ctx.screen. / ctx.device.app. 等链式成员补全
     const memberMatch = context.matchBefore(
-      /\bctx(?:\.(?:screen|device(?:\.(?:app|clipboard))?|http|store|env|log|notify|ai|crypto|run|signal))?\.[A-Za-z_$]*$/,
+      /\bctx(?:\.(?:screen|device(?:\.(?:app|clipboard))?|http|store|env|log|notify|ai|ssh|crypto|run|signal))?\.[A-Za-z_$]*$/,
     );
     if (memberMatch) {
       const lastDot = memberMatch.text.lastIndexOf(".");
@@ -1529,6 +1557,10 @@ const PERMISSION_RULES: readonly PermissionRule[] = [
   {
     pattern: /\bctx\.ai\.(?:ask|vision|locate)\s*\(/g,
     permission: "ai.invoke",
+  },
+  {
+    pattern: /\bctx\.ssh\.exec\s*\(/g,
+    permission: "ssh.exec",
   },
   {
     pattern: /\bctx\.env\.(?:get|list)\s*\(/g,

@@ -17,6 +17,7 @@ const VALID_PERMISSIONS = new Set([
   "notify.send",
   "http.outbound",
   "ai.invoke",
+  "ssh.exec",
 ]);
 const VALID_PLATFORMS = new Set(["android", "ios", "headless"]);
 const VALID_MODES = new Set(["manual", "queue", "cooldown", "hybrid"]);

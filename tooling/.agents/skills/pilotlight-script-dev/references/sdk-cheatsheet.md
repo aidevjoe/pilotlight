@@ -30,6 +30,7 @@ export default defineScript<{ dryRun?: boolean }>({
 | `ctx.env` | 最小权限环境变量与自动多账号凭据（`get` / `list` / `markCurrent` / `markStatus` / `set` / `setCurrent`，需 `accountEnv` 或 `allowedEnv` 白名单，日志自动脱敏） | `env.read` / `env.status` / `env.write` |
 | `ctx.notify` | 通过控制面渠道与规则发送告警通知（`send`） | `notify.send` |
 | `ctx.ai` | BYOK 多模型 AI 推理与视觉兜底（`capabilities` / `ask` / `vision` / `locate`） | `ai.invoke`（`capabilities` 免权限） |
+| `ctx.ssh` | 受控远程 SSH 非交互式命令执行（`exec`，仅限「设置 → SSH 主机」托管的命名配置） | `ssh.exec` |
 | `ctx.http` | 受控外网代理 `fetch` / `getJson` / `postJson` / `postForm` / `postMultipart` / `createSession`（CookieJar + 重试 + 二进制 + 可选 `impersonate` TLS/HTTP2 指纹模拟） | `http.outbound` |
 | `ctx.crypto` | 零权限本地加解密：`md5` / `sha1` / `sha256` / `sha512` / `hmac` / `aesEncrypt` / `aesDecrypt` / `rsaEncrypt` / `randomUUID` / `randomBytes` | 无 |
 | `ctx.params` | 运行时传入的参数对象（由 `manifest.json` 的 `params` 渲染表单或命令行指定） | 无 |
@@ -107,6 +108,9 @@ const enc = ctx.crypto.aesEncrypt("hi", ctx.crypto.sha256("k").slice(0, 32), {
 - `await ctx.ai.ask(prompt, { json?: boolean, jsonSchema?, tier?: "fast" | "balanced" | "strong", reasoning?: "off" | "low" | "medium" | "high", system?, temperature?, maxTokens?, timeoutMs? })` → 文本问答/结构化提取（入参自动脱敏 `ctx.env` 凭据，思考过程提取至 `result.reasoning`）
 - `await ctx.ai.vision(prompt, { image?: Uint8Array, mimeType?, json?, jsonSchema?, tier?, reasoning?, system? })` → 识图判断（设备模式下省略 `image` 自动截屏，需 `device.read`）
 - `await ctx.ai.locate(target, { hint?, image?, mimeType?, minConfidence?: 0.5, tier?, reasoning? })` → 视觉定位元素并返回 `{ found, x?, y?, normalizedX?, normalizedY?, confidence, reason?, reasoning? }`；无视觉模型时抛 `AI_VISION_NOT_CONFIGURED` / `AI_VISION_UNSUPPORTED`
+
+### 受控远程 SSH 执行 `ctx.ssh`
+- `await ctx.ssh.exec(target, command, { cwd?, env?, timeoutMs?, maxOutputBytes? })` → `{ exitCode, signal?, stdout, stderr, durationMs, truncated, dryRun? }`（需高危权限 `ssh.exec`；`target` 必须严格匹配「设置 → SSH 主机」中的配置名称，禁止传裸 IP/ID；自动凭据脱敏、TOFU 首次连接自动固定指纹、全量审计与 dry-run 模拟）
 
 ---
 

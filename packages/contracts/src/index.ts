@@ -14,6 +14,7 @@ export * from "./scrcpy.js";
 export * from "./screen.js";
 export * from "./script.js";
 export * from "./semver.js";
+export * from "./ssh.js";
 export * from "./target.js";
 export * from "./task.js";
 export * from "./webhook.js";

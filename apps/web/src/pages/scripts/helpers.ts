@@ -115,6 +115,13 @@ export function buildPermissionOptions(t: TranslateFn): readonly ScriptPermissio
       riskLabel: t("scripts.perm.riskAction"),
       riskTone: "info",
     },
+    {
+      id: "ssh.exec",
+      label: t("scripts.perm.sshExec.label"),
+      desc: t("scripts.perm.sshExec.desc"),
+      riskLabel: t("scripts.perm.riskHigh"),
+      riskTone: "warn",
+    },
   ] as const;
 }
 

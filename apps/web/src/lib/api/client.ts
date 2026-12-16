@@ -30,6 +30,10 @@ import type {
   ScheduleDefinition,
   ScreenEvidenceSnapshot,
   ScriptRecord,
+  SshAccessMode,
+  SshAuthType,
+  SshProfilePublicView,
+  SshProfileTestResult,
   TargetKind,
   WebhookCaptureState,
   WebhookParamMapping,
@@ -455,6 +459,7 @@ export interface ConfigBackupImportResponse {
       webhooks: { created: number; updated: number; skipped: number };
       cookieSyncSources?: { created: number; updated: number; skipped: number };
       aiProviders?: { created: number; updated: number; skipped: number };
+      sshProfiles?: { created: number; updated: number; skipped: number };
       scripts: { created: number; updated: number; skipped: number };
     };
     warnings: string[];
@@ -1874,5 +1879,76 @@ export const api = {
     }>("/api/ai/routing", {
       method: "PUT",
       body: JSON.stringify(patch),
+    }),
+
+  // SSH Hosts (Profiles)
+  listSshProfiles: () => request<{ items: SshProfilePublicView[] }>("/api/ssh/profiles"),
+  createSshProfile: (input: {
+    profileId?: string;
+    name: string;
+    host: string;
+    port?: number;
+    username: string;
+    authType: SshAuthType;
+    secret: string;
+    passphrase?: string;
+    hostKeyFingerprint?: string;
+    defaultTimeoutMs?: number;
+    accessMode?: SshAccessMode;
+    allowedScripts?: string[];
+    enabled?: boolean;
+    remark?: string;
+  }) =>
+    request<{ item: SshProfilePublicView }>("/api/ssh/profiles", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  updateSshProfile: (
+    profileId: string,
+    patch: Partial<{
+      name: string;
+      host: string;
+      port: number;
+      username: string;
+      authType: SshAuthType;
+      secret: string;
+      passphrase: string;
+      clearPassphrase: boolean;
+      hostKeyFingerprint: string;
+      defaultTimeoutMs: number;
+      accessMode: SshAccessMode;
+      allowedScripts: string[];
+      enabled: boolean;
+      remark: string;
+    }>,
+  ) =>
+    request<{ item: SshProfilePublicView }>(`/api/ssh/profiles/${encodeURIComponent(profileId)}`, {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    }),
+  deleteSshProfile: (profileId: string) =>
+    request<{ deleted: boolean; profileId: string }>(
+      `/api/ssh/profiles/${encodeURIComponent(profileId)}`,
+      { method: "DELETE" },
+    ),
+  revealSshProfileSecret: (profileId: string) =>
+    request<{ profileId: string; secret: string; passphrase: string }>(
+      `/api/ssh/profiles/${encodeURIComponent(profileId)}/reveal`,
+    ),
+  testSshProfileDraft: (input: {
+    profileId?: string;
+    host: string;
+    port?: number;
+    username: string;
+    authType: SshAuthType;
+    secret?: string;
+    passphrase?: string;
+    clearPassphrase?: boolean;
+    hostKeyFingerprint?: string;
+    defaultTimeoutMs?: number;
+  }) =>
+    request<{ result: SshProfileTestResult }>("/api/ssh/profiles/test", {
+      method: "POST",
+      body: JSON.stringify(input),
     }),
 };

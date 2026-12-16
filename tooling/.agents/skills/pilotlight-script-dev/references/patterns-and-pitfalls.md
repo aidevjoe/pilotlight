@@ -51,6 +51,24 @@ await ctx.device.click(btn.center.x, btn.center.y);
 2. **禁止第三方 npm 运行时依赖**：包体内的相对路径 `.ts` 模块会由 `esbuild` 内联，外部 npm 包不会打入，且无法读取宿主文件系统。
 3. **淡入弹窗稳定性**：弹层常出现标题早于按钮几百毫秒，若刚检测到弹窗标题未找到按钮，先 `await ctx.sleep(400)` 重读一帧再点。
 
+## 6a. 远程命令（`ctx.ssh.exec`）注意事项
+- **只按主机配置名引用，不内联主机或密钥**：先在宿主控制台 **设置 → SSH 主机** 预置主机（地址/端口/用户名/私钥或口令），再声明高风险权限 `"ssh.exec"`：
+  ```ts
+  const res = await ctx.ssh.exec("prod-nas", "docker ps --format '{{.Names}}'", {
+    cwd: "/srv/app",
+    timeoutMs: 30_000,
+  });
+  if (res.exitCode !== 0) {
+    ctx.log.error("远程命令失败", { stderr: res.stderr.slice(0, 500) });
+    return { status: "skipped", reason: "remote command failed" };
+  }
+  ctx.run.setOutput({ containers: res.stdout.trim() });
+  ```
+- **不要写死目标**：`target` 必须是配置名（如 `"prod-nas"`），主机地址与凭据由宿主侧保管，脚本源码里不出现 IP、域名或私钥。
+- **审计与非交互**：命令在宿主侧执行（不进入 L2 沙箱），完整命令/目标/退出码/耗时写入审计日志；只适合非交互单条命令，不要依赖 PTY 或交互式提示。
+- **试运行**：`dryRun` 下不真实连接（返回 `dryRun: true` 与空产出），编写脚本时须能容忍该结果。
+- **输出有上限**：`stdout` / `stderr` 各自默认最多保留 64 KiB、上限 512 KiB，超出时 `truncated: true`；大输出请在远端先过滤（如 `--format` / `grep`）再回传。
+
 ## 7. 无设备（Headless）协议脚本注意事项
 1. **优先使用 `defineHeadlessScript` 且不要触碰设备 API**：`platforms: ["headless"]` 脚本推荐通过 `defineHeadlessScript` 定义（编译期即剔除 `ctx.device`、`ctx.screen`、`ctx.waitForHuman`）；在无设备模式下运行若调用设备/读屏 API 会直接抛出 `UNSUPPORTED_IN_HEADLESS`。若同一脚本同时兼容真机与无设备，可使用 `defineScript` 并通过 `ctx.run.targetKind === "headless"` 分支处理。
 2. **凭据白名单、自动多账号与受控写回**：凡申请 `env.read` / `env.status` / `env.write` 的脚本，**必须**在 `manifest.json` 中声明 `accountEnv` 或 `allowedEnv` 白名单（否则安装校验直接失败，运行期访问白名单外变量会被拒绝）。多账号任务直接声明 `"accountEnv": "MY_TOKEN"`，脚本内按单账号调用 `ctx.env.get("MY_TOKEN")` 与 `ctx.env.markCurrent("expired", reason)` 即可，无需手写 `for` 循环，平台会自动隔离 `ctx.store` 并发执行并支持失败账号一键重跑；需要刷新凭据时可在 `status: "blocked"` 中返回 `recovery` 触发实体设备登录刷新脚本，并在恢复脚本中声明 `env.write` 通过 `await ctx.env.setCurrent(freshValue)` 将新凭据受控写回并重置为 `active`。

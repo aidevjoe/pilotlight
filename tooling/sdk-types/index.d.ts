@@ -9,7 +9,8 @@ export type ScriptPermission =
   | "env.read"
   | "env.status"
   | "env.write"
-  | "ai.invoke";
+  | "ai.invoke"
+  | "ssh.exec";
 
 export interface ScriptParamPropertySchema {
   type: "string" | "number" | "integer" | "boolean" | "array" | "object";
@@ -625,6 +626,27 @@ export interface ScriptAiApi {
   locate(target: string, options?: ScriptAiLocateOptions): Promise<ScriptAiLocateResult>;
 }
 
+export interface SshExecOptions {
+  timeoutMs?: number;
+  cwd?: string;
+  env?: Record<string, string>;
+  maxOutputBytes?: number;
+}
+
+export interface SshExecResult {
+  readonly exitCode: number | null;
+  readonly signal?: string;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly truncated: boolean;
+  readonly durationMs: number;
+  readonly dryRun?: boolean;
+}
+
+export interface ScriptSshApi {
+  exec(target: string, command: string, options?: SshExecOptions): Promise<SshExecResult>;
+}
+
 export interface BaseScriptContext<
   TParams extends Record<string, unknown> = Record<string, unknown>,
 > {
@@ -639,6 +661,7 @@ export interface BaseScriptContext<
   readonly http: HttpApi;
   readonly crypto: ScriptCryptoApi;
   readonly ai: ScriptAiApi;
+  readonly ssh: ScriptSshApi;
   readonly params: Readonly<TParams>;
 }
 
@@ -675,6 +698,7 @@ export interface ScriptContext<TParams extends Record<string, unknown> = Record<
   readonly http: HttpApi;
   readonly crypto: ScriptCryptoApi;
   readonly ai: ScriptAiApi;
+  readonly ssh: ScriptSshApi;
   readonly params: Readonly<TParams>;
 }
 

@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Terminal,
 } from "lucide-react";
 import { type StaticMessageKey, translate } from "../../lib/i18n/index.js";
 
@@ -22,6 +23,7 @@ export type SettingsSection =
   | "casting"
   | "recognition"
   | "ai"
+  | "ssh"
   | "notifications"
   | "runtime"
   | "security"
@@ -104,6 +106,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
       { id: "casting", labelKey: "settings.section.casting.label", icon: Monitor },
       { id: "recognition", labelKey: "settings.section.recognition.label", icon: ScanText },
       { id: "ai", labelKey: "settings.section.ai.label", icon: Sparkles },
+      { id: "ssh", labelKey: "settings.section.ssh.label", icon: Terminal },
       { id: "notifications", labelKey: "settings.section.notifications.label", icon: Bell },
     ],
   },
@@ -137,6 +140,10 @@ export const SECTION_META: Record<
   ai: {
     titleKey: "settings.section.ai.title",
     subtitleKey: "settings.section.ai.subtitle",
+  },
+  ssh: {
+    titleKey: "settings.section.ssh.title",
+    subtitleKey: "settings.section.ssh.subtitle",
   },
   notifications: {
     titleKey: "settings.section.notifications.title",

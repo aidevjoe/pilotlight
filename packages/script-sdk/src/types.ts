@@ -9,7 +9,8 @@ export type ScriptPermission =
   | "env.read"
   | "env.status"
   | "env.write"
-  | "ai.invoke";
+  | "ai.invoke"
+  | "ssh.exec";
 
 export const ALL_SCRIPT_PERMISSIONS: readonly ScriptPermission[] = [
   "device.read",
@@ -23,6 +24,7 @@ export const ALL_SCRIPT_PERMISSIONS: readonly ScriptPermission[] = [
   "env.status",
   "env.write",
   "ai.invoke",
+  "ssh.exec",
 ] as const;
 
 export interface ScriptParamPropertySchema {
@@ -845,6 +847,36 @@ export interface ScriptAiApi {
   locate(target: string, options?: ScriptAiLocateOptions): Promise<ScriptAiLocateResult>;
 }
 
+export interface SshExecOptions {
+  /** 单次远程命令超时毫秒数（默认取目标 SSH 主机配置，上限受脚本 timeoutMs 约束）。 */
+  timeoutMs?: number;
+  /** 可选远端工作目录（宿主侧按 POSIX 单引号安全转义，拒绝换行或空字节）。 */
+  cwd?: string;
+  /** 可选远端环境变量覆盖（仅允许合法标识符键名）。 */
+  env?: Record<string, string>;
+  /** stdout 与 stderr 各自最大保留字节数（默认 65536，上限 524288）。 */
+  maxOutputBytes?: number;
+}
+
+export interface SshExecResult {
+  readonly exitCode: number | null;
+  readonly signal?: string;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly truncated: boolean;
+  readonly durationMs: number;
+  readonly dryRun?: boolean;
+}
+
+/**
+ * 受控非交互式远程 SSH 命令执行能力（需在 `manifest.json` 中申请 `ssh.exec` 权限）。
+ * 主机地址与私钥/密码始终由平台托管，脚本仅按逻辑主机名调用；执行命令与输出会自动经过脱敏与审计管道。
+ */
+export interface ScriptSshApi {
+  /** 在指定名称的托管 SSH 主机上执行单条非交互式命令（需 `ssh.exec` 权限）。 */
+  exec(target: string, command: string, options?: SshExecOptions): Promise<SshExecResult>;
+}
+
 /**
  * 所有执行目标（无设备 headless 与真机 device）共享的基础脚本上下文。
  */
@@ -863,6 +895,7 @@ export interface BaseScriptContext<
   readonly http: HttpApi;
   readonly crypto: ScriptCryptoApi;
   readonly ai: ScriptAiApi;
+  readonly ssh: ScriptSshApi;
   readonly params: Readonly<TParams>;
 }
 
@@ -916,6 +949,7 @@ export interface ScriptContext<TParams extends Record<string, unknown> = Record<
   readonly http: HttpApi;
   readonly crypto: ScriptCryptoApi;
   readonly ai: ScriptAiApi;
+  readonly ssh: ScriptSshApi;
   readonly params: Readonly<TParams>;
 }
 

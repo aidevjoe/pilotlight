@@ -51,6 +51,7 @@ const TIME_RANGE_MS: Record<Exclude<TimeRangeKey, "all">, number> = {
 const SENSITIVE_READ_ACTIONS = new Set([
   "env.reveal",
   "ai.provider_reveal",
+  "ssh.profile_reveal",
   "notification.channel_reveal",
   "config.secrets_reveal",
   "backup.export",
@@ -66,6 +67,7 @@ const CATEGORY_LABEL_KEY: Record<AuditCategory, StaticMessageKey> = {
   device: "settings.audit.cat.device",
   notification: "settings.audit.cat.notification",
   ai: "settings.audit.cat.ai",
+  ssh: "settings.audit.cat.ssh",
   system: "settings.audit.cat.system",
 };
 
@@ -159,6 +161,12 @@ const ACTION_LABEL_KEY: Record<string, StaticMessageKey> = {
   "ai.provider_delete": "settings.audit.act.ai.provider_delete",
   "ai.provider_test": "settings.audit.act.ai.provider_test",
   "ai.routing_save": "settings.audit.act.ai.routing_save",
+  "ssh.exec": "settings.audit.act.ssh.exec",
+  "ssh.profile_save": "settings.audit.act.ssh.profile_save",
+  "ssh.profile_reveal": "settings.audit.act.ssh.profile_reveal",
+  "ssh.profile_tofu_pin": "settings.audit.act.ssh.profile_tofu_pin",
+  "ssh.profile_delete": "settings.audit.act.ssh.profile_delete",
+  "ssh.profile_test": "settings.audit.act.ssh.profile_test",
   "config.update": "settings.audit.act.config.update",
   "config.secrets_reveal": "settings.audit.act.config.secrets_reveal",
   "history.prune": "settings.audit.act.history.prune",

@@ -421,6 +421,30 @@ const V1_SCHEMA_SQL = `
     ON ai_usage_logs (created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_run_id
     ON ai_usage_logs (run_id, created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS ssh_profiles (
+    profile_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    host TEXT NOT NULL,
+    port INTEGER NOT NULL DEFAULT 22,
+    username TEXT NOT NULL,
+    auth_type TEXT NOT NULL DEFAULT 'privateKey',
+    secret TEXT NOT NULL DEFAULT '',
+    passphrase TEXT NOT NULL DEFAULT '',
+    host_key_fingerprint TEXT NOT NULL DEFAULT '',
+    default_timeout_ms INTEGER NOT NULL DEFAULT 60000,
+    access_mode TEXT NOT NULL DEFAULT 'all',
+    allowed_scripts_json TEXT NOT NULL DEFAULT '[]',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    remark TEXT NOT NULL DEFAULT '',
+    last_test_at INTEGER,
+    last_test_ok INTEGER,
+    last_test_error TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_ssh_profiles_name
+    ON ssh_profiles (name);
 `;
 
 export const CURRENT_SCHEMA_VERSION = 1;

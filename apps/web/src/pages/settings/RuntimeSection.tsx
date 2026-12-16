@@ -128,6 +128,10 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
         c.envVars.updated +
         c.webhooks.created +
         c.webhooks.updated +
+        (c.aiProviders?.created ?? 0) +
+        (c.aiProviders?.updated ?? 0) +
+        (c.sshProfiles?.created ?? 0) +
+        (c.sshProfiles?.updated ?? 0) +
         c.scripts.created +
         c.scripts.updated +
         (res.report.appliedAppConfig ? 1 : 0);
@@ -749,6 +753,7 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
                       ["webhooks", t("settings.runtime.backupSectionWebhooks")],
                       ["cookieSyncSources", t("settings.runtime.backupSectionCookieSync")],
                       ["aiProviders", t("settings.runtime.backupSectionAiProviders")],
+                      ["sshProfiles", t("settings.runtime.backupSectionSshProfiles")],
                       ["scripts", t("settings.runtime.backupSectionScripts")],
                     ] as const
                   ).map(([key, label]) => {

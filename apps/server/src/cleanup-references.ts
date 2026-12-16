@@ -4,6 +4,7 @@ import { parseScriptTargetId } from "./scripts/script-entries.js";
 export interface ScriptCleanupSummary {
   updatedSchedules: number;
   disabledWebhooks: number;
+  updatedSshProfiles: number;
 }
 
 export interface DeviceCleanupSummary {
@@ -69,7 +70,9 @@ export function cleanupScriptReferences(
     }
   }
 
-  return { updatedSchedules, disabledWebhooks };
+  const updatedSshProfiles = ctx.sshProfileRepo.removeScriptFromAllowlists(scriptId);
+
+  return { updatedSchedules, disabledWebhooks, updatedSshProfiles };
 }
 
 /**

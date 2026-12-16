@@ -92,8 +92,8 @@ Android Scrcpy 实时投屏依赖浏览器 **WebCodecs（`VideoDecoder`）** 做
 - **双轨鉴权**：浏览器控制台使用管理员账号密码 + `HttpOnly; SameSite=Lax` Session Cookie（HTTPS 下附加 `Secure`，14 天滑动过期）；外部自动化、脚本与 CLI 可在 **设置 → 安全组件 → API 访问令牌** 中签发 `Bearer` Token，并通过 `Authorization: Bearer <token>` 请求头调用 API。
 - **CSRF 防护**：基于 Cookie 的状态变更请求会校验同源请求头。
 - **防爆破限流**：同一 IP 在 5 分钟内连续 5 次登录失败会触发 `HTTP 429` 冷却。
-- **出站与脚本市场安全**：内置 SSRF 防护默认严格拦截私网、回环、链路本地及 `198.18.0.0/15` 代理 TUN Fake-IP 网段。在受信任的本地代理 TUN 环境下，如需放行解析到 Fake-IP 的公网域名，可在控制台 **设置 → 运行与数据 → 脚本网关** 开启 **允许代理 Fake-IP (198.18.0.0/15)**（默认关闭，保存后即时生效，无需重启；公网、多租户或运行第三方不可信脚本的环境中切勿开启；字面量 `198.18.x.x` 及私网/回环/云元数据地址仍始终拦截）。安装脚本前会自动展示高风险权限（含 `http.outbound`、`env.read` 等）审计提示。
-- **只追加审计日志（Append-Only Audit Log）**：鉴权登录、API 令牌、环境变量（含明文查看）、脚本、定时计划、Webhook、设备、通知与系统配置/备份等高敏变更均写入仅追加的 `audit_logs` 表，写入前自动脱敏所有凭据且不提供删除/篡改接口。可在 **设置 → 审计日志** 查询并导出 JSON / CSV（`GET /api/audit`、`GET /api/audit/export`），并在 **设置 → 运行数据** 调整保留策略。
+- **出站与脚本市场安全**：内置 SSRF 防护默认严格拦截私网、回环、链路本地及 `198.18.0.0/15` 代理 TUN Fake-IP 网段。在受信任的本地代理 TUN 环境下，如需放行解析到 Fake-IP 的公网域名，可在控制台 **设置 → 运行与数据 → 脚本网关** 开启 **允许代理 Fake-IP (198.18.0.0/15)**（默认关闭，保存后即时生效，无需重启；公网、多租户或运行第三方不可信脚本的环境中切勿开启；字面量 `198.18.x.x` 及私网/回环/云元数据地址仍始终拦截）。安装脚本前会自动展示高风险权限（含 `http.outbound`、`env.read`、`ssh.exec` 等）审计提示。`ctx.ssh.exec` 的目标必须是 **设置 → SSH 主机** 中预置的主机（不在脚本内写地址或密钥），命令在 L2 沙箱之外的宿主侧执行，拦截链路本地与云元数据地址，并支持逐主机脚本白名单与可选 SHA-256 主机密钥指纹锁定。
+- **只追加审计日志（Append-Only Audit Log）**：鉴权登录、API 令牌、环境变量（含明文查看）、脚本、定时计划、Webhook、设备、通知、SSH 主机管理、SSH 命令执行（目标主机、完整命令、退出码、耗时）与系统配置/备份等高敏变更均写入仅追加的 `audit_logs` 表，写入前自动脱敏所有凭据且不提供删除/篡改接口。可在 **设置 → 审计日志** 查询并导出 JSON / CSV（`GET /api/audit`、`GET /api/audit/export`），并在 **设置 → 运行数据** 调整保留策略。
 - **端侧助手的暴露面**：手机上的助手会在局域网监听 `18080`（HTTP）、`18081`（OCR 裸 TCP）和 `18082`（无线调试端口上报），且不做鉴权，依赖你的网络边界。请将手机放在受信任的局域网 / VLAN 中，切勿将这些端口映射到公网。
 
 ### 忘记管理员密码如何重置
@@ -112,7 +112,7 @@ node apps/cli/dist/index.js auth:reset-password --password NewPassword123
 
 全部持久化数据（SQLite 数据库、已安装脚本版本、配置与运行历史）均位于 `PILOT_RUNTIME_DIR`。
 
-- **备份**：归档 `PILOT_RUNTIME_DIR` 前建议短暂停服（或使用 `sqlite3 .backup` 在线热备），避免 WAL 快照不一致。也可直接在控制台 **设置 → 运行时 → 工作区配置备份与导入** 一键导出或恢复完整工作区备份（`GET /api/system/config-backup` 导出纯配置 `.json`，附带 `?includeScripts=1` 导出含 `backup.json` 与 `scripts/*.zip` 原包的 `.zip` 归档；`POST /api/system/config-backup/import` 同时支持 `.zip` 与 `.json` 导入）。
+- **备份**：归档 `PILOT_RUNTIME_DIR` 前建议短暂停服（或使用 `sqlite3 .backup` 在线热备），避免 WAL 快照不一致。也可直接在控制台 **设置 → 运行时 → 工作区配置备份与导入** 一键导出或恢复完整工作区备份（`GET /api/system/config-backup` 导出纯配置 `.json`，附带 `?includeScripts=1` 导出含 `backup.json` 与 `scripts/*.zip` 原包的 `.zip` 归档；`POST /api/system/config-backup/import` 同时支持 `.zip` 与 `.json` 导入）。**导出的备份文件包含明文 SSH 私钥与口令**（以及 API 密钥和 Webhook 密钥）——请使用严格权限保存（如 `chmod 600`），切勿提交到版本控制系统，并将其视为机密文件。
 - **升级**：拉取最新代码或 Docker 镜像后重启服务即可，内置 SQLite 迁移会自动执行。端侧助手会在每台手机下次连接时自动更新（与 `assets/android-agent.apk` 比对 SHA-256），手机上无需任何手动操作。
 - **ADB 密钥**：只要保留 `/data/runtime`，升级后手机仍保持授权（密钥位于 `/data/runtime/home/.android`），请一并纳入备份。从该目录结构之前的旧镜像升级时会生成一次新密钥，每台手机需重新授权 / 配对一次。
 

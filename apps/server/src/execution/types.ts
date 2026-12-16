@@ -11,6 +11,7 @@ import type { AutomationSession, DeviceGateway, OcrServiceManager } from "@pilot
 import type { L2SubprocessDriver, ScriptInstaller } from "@pilot/script-runner";
 import type { ScriptEnvStatus } from "@pilot/script-sdk";
 import type {
+  AuditRepository,
   ConfigRepository,
   DeviceRepository,
   EnvRepository,
@@ -22,6 +23,7 @@ import type {
   ScriptMetaRepository,
   ScriptRepository,
   ScriptVersionRepository,
+  SshProfileRepository,
 } from "@pilot/storage";
 import type { RunArtifactStore } from "./artifact-store.js";
 import type { DeviceSessionManager } from "./device-session.js";
@@ -151,6 +153,8 @@ export interface RunManagerOptions {
   scriptInstaller?: ScriptInstaller;
   scriptDriver?: L2SubprocessDriver;
   aiService?: AiService;
+  sshProfileRepo?: SshProfileRepository;
+  auditRepo?: AuditRepository;
   notificationRepo: NotificationRepository;
   eventBus: TypedEventBus;
   /** 目标运行时注册表（生产环境由控制面按 mode 注入；测试也可省略由构造器按需装配）。 */
