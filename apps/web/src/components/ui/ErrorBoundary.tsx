@@ -60,11 +60,11 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             }}
           >
             <AlertTriangle size={28} style={{ color: "var(--status-danger)" }} aria-hidden="true" />
-            <div style={{ fontWeight: 600, fontSize: 15 }}>{translate("errorBoundary.title")}</div>
-            <div className="muted mono" style={{ fontSize: 12, maxWidth: 520 }}>
+            <div className="pl-font-semibold pl-text-md">{translate("errorBoundary.title")}</div>
+            <div className="muted mono" style={{ fontSize: "var(--text-xs)", maxWidth: 520 }}>
               {this.state.error.message || translate("errorBoundary.unknown")}
             </div>
-            <div className="pl-row" style={{ marginTop: 4 }}>
+            <div className="pl-row pl-mt-1">
               <Button variant="primary" size="sm" onClick={this.handleRetry}>
                 <RefreshCw size={13} /> {translate("errorBoundary.retry")}
               </Button>

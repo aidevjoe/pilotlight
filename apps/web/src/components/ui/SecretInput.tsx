@@ -124,16 +124,10 @@ export function SecretInput({
     const maskedDraft = isCollapsedDraft ? (formatMasked ?? defaultMaskMultiline)(value) : "";
 
     return (
-      <div style={{ display: "flex", flexDirection: "column", gap: 6, width: "100%" }}>
+      <div className="pl-stack pl-stack-sm pl-w-full">
         {(label || canToggle) && (
-          <div className="pl-between" style={{ gap: 8 }}>
-            {label ? (
-              <span className="pl-label" style={{ marginBottom: 0 }}>
-                {label}
-              </span>
-            ) : (
-              <span />
-            )}
+          <div className="pl-between pl-gap-2">
+            {label ? <span className="pl-label pl-mb-0">{label}</span> : <span />}
             {canToggle && (
               <button
                 type="button"
@@ -151,7 +145,7 @@ export function SecretInput({
                   color: "var(--text-muted)",
                   cursor: revealing ? "wait" : "pointer",
                   padding: "2px 4px",
-                  fontSize: 12,
+                  fontSize: "var(--text-xs)",
                   lineHeight: 1.2,
                 }}
               >
@@ -167,7 +161,7 @@ export function SecretInput({
           style={{
             width: "100%",
             fontFamily: "var(--font-mono)",
-            fontSize: 12,
+            fontSize: "var(--text-xs)",
             ...(isCollapsedDraft ? { color: "var(--text-secondary)" } : {}),
           }}
           disabled={disabled}
@@ -204,7 +198,7 @@ export function SecretInput({
   }
 
   return (
-    <div style={{ position: "relative", display: "flex", alignItems: "center", width: "100%" }}>
+    <div className="pl-relative pl-flex pl-items-center pl-w-full">
       <input
         type={inputType}
         className={className}

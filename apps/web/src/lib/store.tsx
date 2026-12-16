@@ -231,7 +231,6 @@ interface AppStoreValue {
     opts?: { targetKind?: TargetKind },
   ) => void;
   clearScheduleDraftSteps: () => void;
-  toasts: ToastItem[];
   pushToast: (
     title: string,
     opts?: { tone?: ToastItem["tone"]; detail?: string; action?: ToastItem["action"] },
@@ -270,6 +269,7 @@ interface AppStoreValue {
 }
 
 const AppStoreContext = createContext<AppStoreValue | null>(null);
+const ToastContext = createContext<ToastItem[]>([]);
 
 const AUTO_OPEN_MONITOR_KEY = "pilot.autoOpenMonitor";
 const SHOW_SCRIPT_OVERLAY_KEY = "pilot.showScriptOverlay";
@@ -420,7 +420,7 @@ function applyThemeToDom(pref: ThemePreference): "dark" | "light" {
   if (typeof document !== "undefined") {
     document.documentElement.dataset.theme = effective;
     const themeMeta = document.querySelector('meta[name="theme-color"]');
-    themeMeta?.setAttribute("content", effective === "dark" ? "#0f0d14" : "#f6f2ea");
+    themeMeta?.setAttribute("content", effective === "dark" ? "#09080e" : "#f6f5f2");
   }
   try {
     localStorage.setItem("pilot.theme", pref);
@@ -583,6 +583,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     setSyncTargetIdsState([]);
   }, []);
 
+  const devicesReqIdRef = useRef(0);
+  const statusReqIdRef = useRef(0);
+  const toastTimersRef = useRef<Map<string, number>>(new Map());
+
   const refreshDevices = useCallback(async () => {
     if (isHeadlessModeRef.current) {
       setDevices([]);
@@ -593,8 +597,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     if (!initialDevicesSyncedRef.current) {
       return;
     }
+    const reqId = ++devicesReqIdRef.current;
     try {
       const res = await api.listDevices();
+      if (reqId !== devicesReqIdRef.current) return;
       setDevices(res.items);
       setActiveDeviceIdState((prev) => {
         if (prev && !res.items.some((d) => d.deviceId === prev)) {
@@ -615,7 +621,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     } catch {
       // keep existing device cache
     } finally {
-      setDevicesLoading(false);
+      if (reqId === devicesReqIdRef.current) {
+        setDevicesLoading(false);
+      }
     }
   }, []);
 
@@ -648,6 +656,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const dismissToast = useCallback((id: string) => {
+    const timer = toastTimersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      toastTimersRef.current.delete(id);
+    }
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
@@ -661,9 +674,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         ...prev.slice(-3),
         { id, tone: opts?.tone ?? "info", title, detail: opts?.detail, action: opts?.action },
       ]);
-      window.setTimeout(() => {
+      const timer = window.setTimeout(() => {
+        toastTimersRef.current.delete(id);
         setToasts((prev) => prev.filter((t) => t.id !== id));
       }, 4800);
+      toastTimersRef.current.set(id, timer);
     },
     [],
   );
@@ -925,8 +940,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const sseApprovalRefreshTimerRef = useRef<number | null>(null);
 
   const refreshStatus = useCallback(async () => {
+    const reqId = ++statusReqIdRef.current;
     try {
       const next = await api.getStatus();
+      if (reqId !== statusReqIdRef.current) return;
       const headless = next.mode === "headless" || next.devices?.enabled === false;
       isHeadlessModeRef.current = headless;
       setStatus(next);
@@ -982,6 +999,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         return keys.size === prev.size ? prev : keys;
       });
     } catch (err) {
+      if (reqId !== statusReqIdRef.current) return;
       setStatusError(err instanceof Error ? err.message : String(err));
       if (!initialDevicesSyncedRef.current) {
         setDevicesLoading(false);
@@ -1069,6 +1087,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   }, [refreshDevices, refreshStatus]);
 
   useEffect(() => {
+    const timers = toastTimersRef.current;
     return () => {
       if (sseRefreshTimerRef.current !== null) {
         window.clearTimeout(sseRefreshTimerRef.current);
@@ -1076,6 +1095,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       if (sseApprovalRefreshTimerRef.current !== null) {
         window.clearTimeout(sseApprovalRefreshTimerRef.current);
       }
+      for (const timer of timers.values()) {
+        window.clearTimeout(timer);
+      }
+      timers.clear();
     };
   }, []);
 
@@ -1138,6 +1161,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     const onVisibilityChange = () => {
       if (!isPageHidden()) {
         void refreshStatus();
+        if (!isHeadlessModeRef.current && initialDevicesSyncedRef.current) {
+          void refreshDevices();
+        }
       }
     };
     if (typeof document !== "undefined") {
@@ -1149,7 +1175,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         document.removeEventListener("visibilitychange", onVisibilityChange);
       }
     };
-  }, [refreshStatus, pollIntervalMs, canFetchProtected]);
+  }, [refreshStatus, refreshDevices, pollIntervalMs, canFetchProtected]);
 
   const activeRuns = status?.activeRuns ?? EMPTY_ACTIVE_RUNS;
   const queuedRuns = status?.queuedRuns ?? EMPTY_QUEUED_RUNS;
@@ -1198,7 +1224,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       scheduleDraftSteps,
       openScheduleWithSteps,
       clearScheduleDraftSteps,
-      toasts,
       pushToast,
       dismissToast,
       notifyRunStarted,
@@ -1260,7 +1285,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       scheduleDraftSteps,
       openScheduleWithSteps,
       clearScheduleDraftSteps,
-      toasts,
       pushToast,
       dismissToast,
       notifyRunStarted,
@@ -1287,13 +1311,21 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  return <AppStoreContext.Provider value={contextValue}>{children}</AppStoreContext.Provider>;
+  return (
+    <AppStoreContext.Provider value={contextValue}>
+      <ToastContext.Provider value={toasts}>{children}</ToastContext.Provider>
+    </AppStoreContext.Provider>
+  );
 }
 
 export function useAppStore(): AppStoreValue {
   const ctx = useContext(AppStoreContext);
   if (!ctx) throw new Error("useAppStore must be used inside AppStoreProvider");
   return ctx;
+}
+
+export function useToasts(): ToastItem[] {
+  return useContext(ToastContext);
 }
 
 export function useShowScriptOverlay(): boolean {

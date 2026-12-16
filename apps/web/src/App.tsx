@@ -1,9 +1,10 @@
 import { RefreshCw, ShieldAlert } from "lucide-react";
-import { lazy, type ReactNode, Suspense } from "react";
+import { lazy, type ReactNode, Suspense, useEffect } from "react";
 import { AuthScreen } from "./components/auth/AuthScreen.js";
 import { AppShell } from "./components/layout/AppShell.js";
 import { ErrorBoundary } from "./components/ui/ErrorBoundary.js";
 import { Button, Card, Skeleton, Tabs } from "./components/ui/index.js";
+import { api } from "./lib/api/client.js";
 import { AuthProvider, useAuth } from "./lib/auth-context.js";
 import { I18nProvider, useI18n } from "./lib/i18n/index.js";
 import { LogsProvider } from "./lib/logs-context.js";
@@ -55,21 +56,21 @@ function PageFallback() {
         <div className="pl-skeleton" style={{ width: 180, height: 18 }} />
         <div className="pl-skeleton-list">
           <div className="pl-skeleton-item">
-            <div style={{ display: "flex", flexDirection: "column", gap: 8, flex: 1 }}>
+            <div className="pl-flex-col pl-gap-2 pl-flex-1">
               <div className="pl-skeleton" style={{ width: "38%", height: 16 }} />
               <div className="pl-skeleton" style={{ width: "62%", height: 13 }} />
             </div>
-            <div className="pl-row" style={{ flexShrink: 0 }}>
+            <div className="pl-row pl-shrink-0">
               <div className="pl-skeleton" style={{ width: 40, height: 22, borderRadius: 999 }} />
               <div className="pl-skeleton" style={{ width: 64, height: 30, borderRadius: 8 }} />
             </div>
           </div>
           <div className="pl-skeleton-item">
-            <div style={{ display: "flex", flexDirection: "column", gap: 8, flex: 1 }}>
+            <div className="pl-flex-col pl-gap-2 pl-flex-1">
               <div className="pl-skeleton" style={{ width: "32%", height: 16 }} />
               <div className="pl-skeleton" style={{ width: "54%", height: 13 }} />
             </div>
-            <div className="pl-row" style={{ flexShrink: 0 }}>
+            <div className="pl-row pl-shrink-0">
               <div className="pl-skeleton" style={{ width: 40, height: 22, borderRadius: 999 }} />
               <div className="pl-skeleton" style={{ width: 64, height: 30, borderRadius: 8 }} />
             </div>
@@ -122,8 +123,9 @@ function SettingsWorkspace() {
     "audit",
     "about",
   ] as const;
-  const rawActive = validSections.includes(subTab as (typeof validSections)[number])
-    ? (subTab as (typeof validSections)[number])
+  const normalizedSubTab = subTab === "notifications-digest" ? "notifications" : subTab;
+  const rawActive = validSections.includes(normalizedSubTab as (typeof validSections)[number])
+    ? (normalizedSubTab as (typeof validSections)[number])
     : "general";
   if (!statusLoaded && (rawActive === "casting" || rawActive === "recognition")) {
     return <PageFallback />;
@@ -212,7 +214,7 @@ function ShellBootFallback() {
           <div className="pl-skeleton" style={{ width: 28, height: 28, borderRadius: 7 }} />
           <div className="pl-skeleton" style={{ width: 92, height: 18 }} />
         </div>
-        <div className="pl-nav-list" style={{ gap: 6 }}>
+        <div className="pl-nav-list pl-gap-1-5">
           {[0, 1, 2, 3, 4, 5].map((idx) => (
             <div
               key={`sk-nav-${idx}`}
@@ -228,7 +230,7 @@ function ShellBootFallback() {
       </aside>
       <div className="pl-main-wrap">
         <header className="pl-topbar">
-          <div className="pl-row" style={{ gap: 8 }}>
+          <div className="pl-row pl-gap-2">
             <div className="pl-skeleton" style={{ width: 28, height: 28, borderRadius: 7 }} />
             <div className="pl-skeleton" style={{ width: 88, height: 16 }} />
           </div>
@@ -247,8 +249,16 @@ function ShellBootFallback() {
 }
 
 function AuthGate() {
-  const { authState, refreshAuthState } = useAuth();
-  const { t } = useI18n();
+  const { authState, canFetchProtected, refreshAuthState } = useAuth();
+  const { t, pendingSyncLocale, markLocaleSynced } = useI18n();
+
+  // 统一在鉴权就绪后将用户主动切换过的语言偏好同步至服务端配置
+  useEffect(() => {
+    if (!canFetchProtected || !pendingSyncLocale) return;
+    const target = pendingSyncLocale;
+    markLocaleSynced(target);
+    void api.saveConfig({ console: { locale: target } }).catch(() => undefined);
+  }, [canFetchProtected, pendingSyncLocale, markLocaleSynced]);
 
   if (!authState.loaded) {
     return <ShellBootFallback />;
@@ -276,13 +286,11 @@ function AuthGate() {
             boxShadow: "var(--shadow-lg)",
           }}
         >
-          <div className="pl-row" style={{ gap: 10 }}>
+          <div className="pl-row pl-gap-2-5">
             <ShieldAlert size={20} style={{ color: "var(--status-danger)", flexShrink: 0 }} />
-            <h1 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
-              {t("auth.stateErrorTitle")}
-            </h1>
+            <h1 className="pl-m-0 pl-text-md pl-font-bold">{t("auth.stateErrorTitle")}</h1>
           </div>
-          <p className="muted" style={{ margin: 0, fontSize: 13, lineHeight: 1.5 }}>
+          <p className="muted" style={{ margin: 0, fontSize: "var(--text-sm)", lineHeight: 1.5 }}>
             {t("auth.stateErrorDesc")}
           </p>
           <div
@@ -290,7 +298,7 @@ function AuthGate() {
             style={{
               padding: "8px 10px",
               borderRadius: 8,
-              fontSize: 12,
+              fontSize: "var(--text-xs)",
               background: "var(--status-danger-soft)",
               color: "var(--status-danger)",
               wordBreak: "break-word",

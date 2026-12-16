@@ -1,0 +1,231 @@
+/* Pilotlight Web Console — Token-Backed Utility Classes
+ * Loaded after page stylesheets so single-class utilities override base layout
+ * defaults (e.g. .pl-row / .pl-stack gap) without !important.
+ */
+
+/* Typography */
+.pl-text-2xs {
+  font-size: var(--text-2xs);
+}
+
+.pl-text-xs {
+  font-size: var(--text-xs);
+}
+
+.pl-text-sm {
+  font-size: var(--text-sm);
+}
+
+.pl-text-base {
+  font-size: var(--text-base);
+}
+
+.pl-text-md {
+  font-size: var(--text-md);
+}
+
+.pl-font-medium {
+  font-weight: 500;
+}
+
+.pl-font-semibold {
+  font-weight: 600;
+}
+
+.pl-font-bold {
+  font-weight: 700;
+}
+
+.pl-nowrap {
+  white-space: nowrap;
+}
+
+/* Semantic Text Colors */
+.pl-text-primary {
+  color: var(--text-primary);
+}
+
+.pl-text-secondary {
+  color: var(--text-secondary);
+}
+
+.pl-text-muted {
+  color: var(--text-muted);
+}
+
+.pl-text-accent {
+  color: var(--accent-primary);
+}
+
+.pl-text-danger {
+  color: var(--status-danger);
+}
+
+.pl-text-success {
+  color: var(--status-success);
+}
+
+.pl-text-warn {
+  color: var(--status-warn);
+}
+
+/* Flex & Box Layout */
+.pl-flex {
+  display: flex;
+}
+
+.pl-inline-flex {
+  display: inline-flex;
+}
+
+.pl-flex-col {
+  display: flex;
+  flex-direction: column;
+}
+
+.pl-flex-wrap {
+  flex-wrap: wrap;
+}
+
+.pl-flex-nowrap {
+  flex-wrap: nowrap;
+}
+
+.pl-items-center {
+  align-items: center;
+}
+
+.pl-items-start {
+  align-items: flex-start;
+}
+
+.pl-justify-between {
+  justify-content: space-between;
+}
+
+.pl-justify-end {
+  justify-content: flex-end;
+}
+
+.pl-flex-1 {
+  flex: 1;
+}
+
+.pl-min-w-0 {
+  min-width: 0;
+}
+
+.pl-shrink-0 {
+  flex-shrink: 0;
+}
+
+.pl-w-full {
+  width: 100%;
+}
+
+/* Spacing (Gap & Margin) */
+.pl-gap-1 {
+  gap: var(--space-1);
+}
+
+.pl-gap-1-5 {
+  gap: var(--space-1-5);
+}
+
+.pl-gap-2 {
+  gap: var(--space-2);
+}
+
+.pl-gap-2-5 {
+  gap: var(--space-2-5);
+}
+
+.pl-gap-3 {
+  gap: var(--space-3);
+}
+
+.pl-gap-3-5 {
+  gap: 14px;
+}
+
+.pl-gap-4 {
+  gap: var(--space-4);
+}
+
+.pl-m-0 {
+  margin: 0;
+}
+
+.pl-mt-0-5 {
+  margin-top: var(--space-0-5);
+}
+
+.pl-mt-1 {
+  margin-top: var(--space-1);
+}
+
+.pl-mt-1-5 {
+  margin-top: var(--space-1-5);
+}
+
+.pl-mt-2 {
+  margin-top: var(--space-2);
+}
+
+.pl-mt-3 {
+  margin-top: var(--space-3);
+}
+
+.pl-mb-0 {
+  margin-bottom: 0;
+}
+
+.pl-mb-1 {
+  margin-bottom: var(--space-1);
+}
+
+.pl-mb-1-5 {
+  margin-bottom: var(--space-1-5);
+}
+
+.pl-mb-2 {
+  margin-bottom: var(--space-2);
+}
+
+.pl-ml-auto {
+  margin-left: auto;
+}
+
+.pl-mr-auto {
+  margin-right: auto;
+}
+
+/* Text Alignment & Wrapping */
+.pl-text-center {
+  text-align: center;
+}
+
+.pl-text-right {
+  text-align: right;
+}
+
+.pl-break-all {
+  word-break: break-all;
+}
+
+.pl-break-words {
+  word-break: break-word;
+}
+
+/* Interaction & Overflow */
+.pl-pointer {
+  cursor: pointer;
+}
+
+.pl-overflow-hidden {
+  overflow: hidden;
+}
+
+.pl-relative {
+  position: relative;
+}

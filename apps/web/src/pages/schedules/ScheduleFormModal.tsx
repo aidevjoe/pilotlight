@@ -5,7 +5,7 @@ import type {
   TargetKind,
   TimeWindowRange,
 } from "@pilot/contracts";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Button,
   CollapsibleSection,
@@ -18,7 +18,7 @@ import {
 import { api, type ScriptTaskKindItem } from "../../lib/api/client.js";
 import type { FleetDeviceItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
-import { formatPlatform } from "../../lib/labels.js";
+import { formatDuration, formatPlatform } from "../../lib/labels.js";
 import { useAppStore } from "../../lib/store.js";
 import {
   getEffectiveTimes,
@@ -30,6 +30,8 @@ import {
 } from "./helpers.js";
 import { ScheduleScriptPicker } from "./ScheduleScriptPicker.js";
 import { ScheduleTriggerSection } from "./ScheduleTriggerSection.js";
+
+type FormErrorField = "devices" | "steps" | "trigger" | "recovery";
 
 export interface ScheduleFormModalProps {
   open: boolean;
@@ -65,12 +67,38 @@ export function ScheduleFormModal({
   const [tagsInput, setTagsInput] = useState("");
   const [accountTagsInput, setAccountTagsInput] = useState("");
   const [savingWindow, setSavingWindow] = useState(false);
+  const [cronError, setCronError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<{ field: FormErrorField; message: string } | null>(
+    null,
+  );
+
+  const triggerRef = useRef<HTMLDivElement | null>(null);
+  const devicesRef = useRef<HTMLDivElement | null>(null);
+  const stepsRef = useRef<HTMLDivElement | null>(null);
+  const recoveryRef = useRef<HTMLDivElement | null>(null);
+
+  const reportFieldError = useCallback(
+    (field: FormErrorField, message: string) => {
+      setFormError({ field, message });
+      pushToast(message, { tone: "danger" });
+      const refMap: Record<FormErrorField, React.RefObject<HTMLDivElement | null>> = {
+        trigger: triggerRef,
+        devices: devicesRef,
+        steps: stepsRef,
+        recovery: recoveryRef,
+      };
+      refMap[field].current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    },
+    [pushToast],
+  );
 
   useEffect(() => {
     if (!open || !initialDraft) return;
     setDraft(initialDraft);
     setTagsInput((initialDraft.tags ?? []).join(", "));
     setAccountTagsInput((initialDraft.accountRun?.accountTags ?? []).join(", "));
+    setCronError(null);
+    setFormError(null);
   }, [open, initialDraft]);
 
   const detectedAccountEnv = useMemo(() => {
@@ -166,14 +194,15 @@ export function ScheduleFormModal({
 
   const saveWindow = async () => {
     if (!draft || savingWindow) return;
+    setFormError(null);
     const targetKind: TargetKind = draft.targetKind ?? "device";
     const scheduleType: ScheduleType = draft.scheduleType ?? "window";
     if (targetKind === "device" && devices.length > 0 && draft.targetIds.length === 0) {
-      pushToast(t("schedules.errNoDevice"), { tone: "danger" });
+      reportFieldError("devices", t("schedules.errNoDevice"));
       return;
     }
     if (draft.steps.length === 0) {
-      pushToast(t("schedules.errNoSteps"), { tone: "danger" });
+      reportFieldError("steps", t("schedules.errNoSteps"));
       return;
     }
     const hasIncompatibleStep = draft.steps.some(
@@ -181,7 +210,7 @@ export function ScheduleFormModal({
         !isTargetOptionCompatible(targetOptionMap.get(stepId), targetKind, selectedDevicePlatforms),
     );
     if (hasIncompatibleStep) {
-      pushToast(t("schedules.errIncompatibleSteps"), { tone: "danger" });
+      reportFieldError("steps", t("schedules.errIncompatibleSteps"));
       return;
     }
     const mode = getTriggerMode(draft);
@@ -194,7 +223,7 @@ export function ScheduleFormModal({
     if (scheduleType === "interval") {
       const mins = Math.floor(Number(draft.intervalMinutes ?? 0));
       if (!Number.isFinite(mins) || mins < 1 || mins > 10_080) {
-        pushToast(t("schedules.errIntervalMinutes"), { tone: "danger" });
+        reportFieldError("trigger", t("schedules.errIntervalMinutes"));
         return;
       }
       cleanIntervalMinutes = mins;
@@ -202,7 +231,7 @@ export function ScheduleFormModal({
       const we = draft.intervalWindow?.end?.trim() ?? "";
       if (ws || we) {
         if (!HHMM_RE.test(ws) || !HHMM_RE.test(we)) {
-          pushToast(t("schedules.errWindowFormat"), { tone: "danger" });
+          reportFieldError("trigger", t("schedules.errWindowFormat"));
           return;
         }
         cleanIntervalWindow = { start: ws, end: we };
@@ -211,7 +240,11 @@ export function ScheduleFormModal({
     } else if (scheduleType === "cron") {
       cleanCronExpr = (draft.cronExpr ?? "").trim();
       if (!cleanCronExpr) {
-        pushToast(t("schedules.errCronRequired"), { tone: "danger" });
+        reportFieldError("trigger", t("schedules.errCronRequired"));
+        return;
+      }
+      if (cronError) {
+        reportFieldError("trigger", t("schedules.errCronInvalid"));
         return;
       }
       cleanTimes = undefined;
@@ -222,7 +255,7 @@ export function ScheduleFormModal({
       }));
       for (const item of rawWindows) {
         if (!HHMM_RE.test(item.start) || !HHMM_RE.test(item.end)) {
-          pushToast(t("schedules.errWindowFormat"), { tone: "danger" });
+          reportFieldError("trigger", t("schedules.errWindowFormat"));
           return;
         }
       }
@@ -242,7 +275,7 @@ export function ScheduleFormModal({
       const rawTimes = getEffectiveTimes(draft).map((item) => item.trim());
       for (const item of rawTimes) {
         if (!HHMM_RE.test(item)) {
-          pushToast(t("schedules.errTimeFormat"), { tone: "danger" });
+          reportFieldError("trigger", t("schedules.errTimeFormat"));
           return;
         }
       }
@@ -254,7 +287,7 @@ export function ScheduleFormModal({
     if (targetKind === "headless" && draft.recovery?.enabled) {
       const recoveryStep = draft.recovery.recoveryStep.trim();
       if (!recoveryStep) {
-        pushToast(t("schedules.errRecoveryStep"), { tone: "danger" });
+        reportFieldError("recovery", t("schedules.errRecoveryStep"));
         return;
       }
       cleanRecovery = {
@@ -356,7 +389,7 @@ export function ScheduleFormModal({
       }
     >
       {draft && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <div className="pl-flex-col pl-gap-3-5">
           {/* 计划名称 */}
           <label className="pl-field">
             <span className="pl-label">{t("schedules.fieldName")}</span>
@@ -368,46 +401,10 @@ export function ScheduleFormModal({
             />
           </label>
 
-          {/* 分组标签（可选） */}
-          <div className="pl-field">
-            <span className="pl-label">{t("schedules.fieldTags")}</span>
-            <input
-              className="pl-input"
-              value={tagsInput}
-              onChange={(e) => setTagsInput(e.target.value)}
-              placeholder={t("schedules.fieldTagsPlaceholder")}
-            />
-            {existingTags.length > 0 && (
-              <div className="pl-row" style={{ flexWrap: "wrap", gap: 6, marginTop: 4 }}>
-                {existingTags.map((tag) => {
-                  const currentList = tagsInput
-                    .split(/[,，]/)
-                    .map((s) => s.trim())
-                    .filter(Boolean);
-                  const active = currentList.includes(tag);
-                  return (
-                    <FilterChip
-                      key={tag}
-                      active={active}
-                      onClick={() => {
-                        const next = active
-                          ? currentList.filter((item) => item !== tag)
-                          : [...currentList, tag];
-                        setTagsInput(next.join(", "));
-                      }}
-                    >
-                      #{tag}
-                    </FilterChip>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
           {/* 运行目标：实体设备 / 无设备 (Headless)；纯无头模式下仅在编辑遗留设备计划时展示切换 */}
           {(!isHeadlessMode || (editing && (draft.targetKind ?? "device") === "device")) && (
-            <div className="pl-between" style={{ gap: 8 }}>
-              <span className="pl-label" style={{ color: "var(--text-primary)", fontWeight: 600 }}>
+            <div className="pl-between pl-gap-2">
+              <span className="pl-label pl-text-primary pl-font-semibold">
                 {t("schedules.targetTypeLabel")}
               </span>
               <SegmentedControl<TargetKind>
@@ -454,42 +451,107 @@ export function ScheduleFormModal({
           )}
 
           {/* 统一触发调度区（时间点/窗口 | 固定间隔 | Cron 表达式） */}
-          <ScheduleTriggerSection
-            key={`trigger-${sessionKey}`}
-            open={open}
-            draft={draft}
-            onChangeDraft={setDraft}
-          />
+          <div ref={triggerRef}>
+            <ScheduleTriggerSection
+              key={`trigger-${sessionKey}`}
+              open={open}
+              draft={draft}
+              onChangeDraft={(next) => {
+                if (formError?.field === "trigger") setFormError(null);
+                setDraft(next);
+              }}
+              onCronErrorChange={setCronError}
+            />
+            {formError?.field === "trigger" && (
+              <div role="alert" className="pl-text-xs pl-text-danger pl-mt-1">
+                {formError.message}
+              </div>
+            )}
+          </div>
 
           {/* 执行设备（仅实体设备模式展示） */}
           {!isHeadlessMode && (draft.targetKind ?? "device") === "device" && devices.length > 0 && (
-            <div className="pl-field">
+            <div ref={devicesRef} className="pl-field">
               <span className="pl-label">{t("schedules.fieldDevices")}</span>
-              <div className="pl-row" style={{ flexWrap: "wrap" }}>
+              <div className="pl-row pl-flex-wrap">
                 {devices.map((dev) => (
                   <FilterChip
                     key={dev.deviceId}
                     active={draft.targetIds.includes(dev.deviceId)}
                     title={`${dev.name} · ${formatPlatform(dev.platform)}`}
-                    onClick={() => toggleDraftDevice(dev.deviceId)}
+                    onClick={() => {
+                      if (formError?.field === "devices") setFormError(null);
+                      toggleDraftDevice(dev.deviceId);
+                    }}
                   >
                     {dev.name}
                   </FilterChip>
                 ))}
               </div>
+              {formError?.field === "devices" && (
+                <div role="alert" className="pl-text-xs pl-text-danger pl-mt-1">
+                  {formError.message}
+                </div>
+              )}
             </div>
           )}
 
           {/* 双栏脚本任务选择器：左栏分组勾选 + 右栏拖拽队列 */}
-          <ScheduleScriptPicker
-            key={`picker-${sessionKey}`}
-            steps={draft.steps}
-            targetKind={draft.targetKind ?? "device"}
-            availableTargetOptions={availableTargetOptions}
-            targetOptionMap={targetOptionMap}
-            selectedDevicePlatforms={selectedDevicePlatforms}
-            onChangeSteps={(nextSteps) => setDraft({ ...draft, steps: nextSteps })}
-          />
+          <div ref={stepsRef}>
+            <ScheduleScriptPicker
+              key={`picker-${sessionKey}`}
+              steps={draft.steps}
+              targetKind={draft.targetKind ?? "device"}
+              availableTargetOptions={availableTargetOptions}
+              targetOptionMap={targetOptionMap}
+              selectedDevicePlatforms={selectedDevicePlatforms}
+              onChangeSteps={(nextSteps) => {
+                if (formError?.field === "steps") setFormError(null);
+                setDraft({ ...draft, steps: nextSteps });
+              }}
+            />
+            {formError?.field === "steps" && (
+              <div role="alert" className="pl-text-xs pl-text-danger pl-mt-1">
+                {formError.message}
+              </div>
+            )}
+          </div>
+
+          {/* 分组标签（可选） */}
+          <div className="pl-field">
+            <span className="pl-label">{t("schedules.fieldTags")}</span>
+            <input
+              className="pl-input"
+              value={tagsInput}
+              onChange={(e) => setTagsInput(e.target.value)}
+              placeholder={t("schedules.fieldTagsPlaceholder")}
+            />
+            {existingTags.length > 0 && (
+              <div className="pl-row pl-flex-wrap pl-gap-1-5 pl-mt-1">
+                {existingTags.map((tag) => {
+                  const currentList = tagsInput
+                    .split(/[,，]/)
+                    .map((s) => s.trim())
+                    .filter(Boolean);
+                  const active = currentList.includes(tag);
+                  return (
+                    <FilterChip
+                      key={tag}
+                      active={active}
+                      onClick={() => {
+                        const next = active
+                          ? currentList.filter((item) => item !== tag)
+                          : [...currentList, tag];
+                        setTagsInput(next.join(", "));
+                      }}
+                    >
+                      #{tag}
+                    </FilterChip>
+                  );
+                })}
+              </div>
+            )}
+          </div>
 
           {/* 多账号脚本自动识别提示（仅当所选脚本声明了 manifest.accountEnv 时展示，普通脚本零噪音） */}
           {detectedAccountEnv && (
@@ -505,10 +567,10 @@ export function ScheduleFormModal({
               }}
             >
               <div>
-                <div style={{ fontSize: 13.5, fontWeight: 600 }}>
+                <div className="pl-text-base pl-font-semibold">
                   {t("schedules.accountRunTitle", { envName: detectedAccountEnv })}
                 </div>
-                <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                <div className="muted pl-text-xs pl-mt-0-5">
                   {t("schedules.accountRunSubtitle")}
                 </div>
               </div>
@@ -559,7 +621,7 @@ export function ScheduleFormModal({
                 </label>
               </div>
               <div className="pl-between">
-                <span style={{ fontSize: 13 }}>{t("schedules.accountRunSkipAbnormal")}</span>
+                <span className="pl-text-sm">{t("schedules.accountRunSkipAbnormal")}</span>
                 <ToggleSwitch
                   checked={draft.accountRun?.skipAbnormal !== false}
                   ariaLabel={t("schedules.accountRunSkipAbnormal")}
@@ -574,7 +636,7 @@ export function ScheduleFormModal({
                   }
                 />
               </div>
-              <label className="pl-field" style={{ marginTop: 4 }}>
+              <label className="pl-field pl-mt-1">
                 <span className="pl-label">{t("schedules.accountRunTags")}</span>
                 <input
                   className="pl-input"
@@ -588,13 +650,13 @@ export function ScheduleFormModal({
 
           {/* 异常时真机接管恢复（仅完整模式展示） */}
           {!isHeadlessMode && (draft.targetKind ?? "device") === "headless" && (
-            <div className="pl-schedule-trigger-box">
-              <div className="pl-between" style={{ gap: 12, alignItems: "center" }}>
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ fontSize: 13.5, fontWeight: 600 }}>
+            <div ref={recoveryRef} className="pl-schedule-trigger-box">
+              <div className="pl-between pl-gap-3 pl-items-center">
+                <div className="pl-min-w-0 pl-flex-1">
+                  <div className="pl-text-base pl-font-semibold">
                     {t("schedules.recoveryTitle")}
                   </div>
-                  <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                  <div className="muted pl-text-xs pl-mt-0-5">
                     {t("schedules.recoverySubtitle")}
                   </div>
                 </div>
@@ -681,7 +743,7 @@ export function ScheduleFormModal({
                         </label>
                       </div>
                       <div className="pl-between">
-                        <span style={{ fontSize: 13 }}>{t("schedules.recoveryRetry")}</span>
+                        <span className="pl-text-sm">{t("schedules.recoveryRetry")}</span>
                         <ToggleSwitch
                           checked={rec.retryAfterRecovery !== false}
                           ariaLabel={t("schedules.recoveryRetry")}
@@ -699,6 +761,11 @@ export function ScheduleFormModal({
                     </div>
                   );
                 })()}
+              {formError?.field === "recovery" && (
+                <div role="alert" className="pl-text-xs pl-text-danger pl-mt-1-5">
+                  {formError.message}
+                </div>
+              )}
             </div>
           )}
 
@@ -795,8 +862,10 @@ export function ScheduleFormModal({
                 </div>
 
                 <div className="pl-between">
-                  <span style={{ fontSize: 13 }}>
-                    {t("schedules.fieldCatchup", { seconds: draft.catchupWindowSeconds })}
+                  <span className="pl-text-sm">
+                    {t("schedules.fieldCatchup", {
+                      window: formatDuration(draft.catchupWindowSeconds * 1000),
+                    })}
                   </span>
                   <ToggleSwitch
                     checked={draft.catchup}
@@ -806,16 +875,19 @@ export function ScheduleFormModal({
                 </div>
 
                 {availableTaskKinds.length > 0 && (
-                  <CollapsibleSection
-                    title={t("schedules.taskKindsTitle")}
-                    subtitle={
-                      draft.taskKinds.length === 0
-                        ? t("schedules.taskKindsAll")
-                        : t("schedules.taskKindsSelected", { count: draft.taskKinds.length })
-                    }
-                    defaultOpen={draft.taskKinds.length > 0}
+                  <div
+                    className="pl-field"
+                    style={{ paddingTop: 8, borderTop: "1px solid var(--border-subtle)" }}
                   >
-                    <div className="pl-row" style={{ flexWrap: "wrap" }}>
+                    <div className="pl-between">
+                      <span className="pl-label">{t("schedules.taskKindsTitle")}</span>
+                      <span className="muted pl-text-xs">
+                        {draft.taskKinds.length === 0
+                          ? t("schedules.taskKindsAll")
+                          : t("schedules.taskKindsSelected", { count: draft.taskKinds.length })}
+                      </span>
+                    </div>
+                    <div className="pl-row pl-flex-wrap">
                       {availableTaskKinds.map((tk) => (
                         <FilterChip
                           key={tk.id}
@@ -826,7 +898,7 @@ export function ScheduleFormModal({
                         </FilterChip>
                       ))}
                     </div>
-                  </CollapsibleSection>
+                  </div>
                 )}
               </CollapsibleSection>
             );

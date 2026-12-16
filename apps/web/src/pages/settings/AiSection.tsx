@@ -36,6 +36,7 @@ import {
   Card,
   ConfirmDialog,
   EmptyState,
+  ErrorState,
   FilterChip,
   Modal,
   SecretInput,
@@ -264,11 +265,7 @@ function ModelOrderPicker({
   onChange: (nextIds: string[]) => void;
 }) {
   if (models.length === 0) {
-    return (
-      <span className="muted" style={{ fontSize: 12 }}>
-        {emptyMessage}
-      </span>
-    );
+    return <span className="muted pl-text-xs">{emptyMessage}</span>;
   }
 
   const modelMap = new Map(models.map((m) => [m.id, m]));
@@ -284,14 +281,14 @@ function ModelOrderPicker({
   const availableModels = models.filter((m) => !activeIdSet.has(m.id));
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+    <div className="pl-flex-col pl-gap-2">
       <SortableChips
         items={selectedItems}
         onReorder={(from, to) => onChange(reorderOrderedIds(activeIds, from, to))}
         onRemove={(id) => onChange(activeIds.filter((x) => x !== id))}
       />
       {availableModels.length > 0 && (
-        <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+        <div className="pl-row pl-gap-1-5 pl-flex-wrap">
           {availableModels.map((m) => (
             <FilterChip key={m.id} active={false} onClick={() => onChange([...activeIds, m.id])}>
               + {m.providerName} / {m.label ?? m.model}
@@ -324,6 +321,7 @@ export function AiSection() {
   const [usage, setUsage] = useState<AiUsageSummary | null>(null);
 
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [savingRouting, setSavingRouting] = useState(false);
   const [togglingKey, setTogglingKey] = useState<string | null>(null);
@@ -343,6 +341,7 @@ export function AiSection() {
 
   const loadAll = useCallback(
     async (opts?: { silent?: boolean }) => {
+      setLoadError(null);
       if (opts?.silent) {
         setRefreshing(true);
       } else {
@@ -358,9 +357,11 @@ export function AiSection() {
           setUsage(res.usage);
         }
       } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setLoadError(msg);
         pushToast(t("settings.ai.loadFailed"), {
           tone: "danger",
-          detail: err instanceof Error ? err.message : String(err),
+          detail: msg,
         });
       } finally {
         setLoading(false);
@@ -755,60 +756,59 @@ export function AiSection() {
   return (
     <>
       {/* 顶部能力概览 KPI */}
-      <div className="pl-grid pl-grid-3" style={{ gap: 12 }}>
+      <div className="pl-grid pl-grid-3 pl-gap-3">
         <Card className="pl-kpi-card">
-          <div className="pl-between" style={{ gap: 8 }}>
-            <span className="muted" style={{ fontSize: 12 }}>
-              {t("settings.ai.kpiTextTitle")}
-            </span>
+          <div className="pl-between pl-gap-2">
+            <span className="muted pl-text-xs">{t("settings.ai.kpiTextTitle")}</span>
             <Badge tone={capabilities.text ? "success" : "neutral"} dot>
               {capabilities.text
                 ? t("settings.ai.statusReady")
                 : t("settings.ai.statusUnconfigured")}
             </Badge>
           </div>
-          <div className="mono tabular" style={{ fontSize: 20, fontWeight: 700, marginTop: 6 }}>
+          <div
+            className="mono tabular"
+            style={{ fontSize: "var(--text-lg)", fontWeight: 700, marginTop: 6 }}
+          >
             {capabilities.enabledModels} / {capabilities.configuredModels}
           </div>
-          <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+          <div className="muted pl-text-xs pl-mt-0-5">
             {t("settings.ai.kpiTextSub", { providers: capabilities.configuredProviders })}
           </div>
         </Card>
 
         <Card className="pl-kpi-card">
-          <div className="pl-between" style={{ gap: 8 }}>
-            <span className="muted" style={{ fontSize: 12 }}>
-              {t("settings.ai.kpiVisionTitle")}
-            </span>
+          <div className="pl-between pl-gap-2">
+            <span className="muted pl-text-xs">{t("settings.ai.kpiVisionTitle")}</span>
             <Badge tone={capabilities.vision ? "success" : "warn"} dot>
               {capabilities.vision
                 ? t("settings.ai.statusReady")
                 : t("settings.ai.statusVisionOff")}
             </Badge>
           </div>
-          <div className="mono tabular" style={{ fontSize: 20, fontWeight: 700, marginTop: 6 }}>
+          <div
+            className="mono tabular"
+            style={{ fontSize: "var(--text-lg)", fontWeight: 700, marginTop: 6 }}
+          >
             {capabilities.visionModels}
           </div>
-          <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-            {t("settings.ai.kpiVisionSub")}
-          </div>
+          <div className="muted pl-text-xs pl-mt-0-5">{t("settings.ai.kpiVisionSub")}</div>
         </Card>
 
         <Card className="pl-kpi-card">
-          <div className="pl-between" style={{ gap: 8 }}>
-            <span className="muted" style={{ fontSize: 12 }}>
-              {t("settings.ai.kpiGuardrailTitle")}
-            </span>
+          <div className="pl-between pl-gap-2">
+            <span className="muted pl-text-xs">{t("settings.ai.kpiGuardrailTitle")}</span>
             <Badge tone={routing.enableFallback ? "info" : "neutral"}>
               {routing.enableFallback ? t("settings.ai.fallbackOn") : t("settings.ai.fallbackOff")}
             </Badge>
           </div>
-          <div className="mono tabular" style={{ fontSize: 20, fontWeight: 700, marginTop: 6 }}>
+          <div
+            className="mono tabular"
+            style={{ fontSize: "var(--text-lg)", fontWeight: 700, marginTop: 6 }}
+          >
             {routing.maxCallsPerRun}
           </div>
-          <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-            {t("settings.ai.kpiGuardrailSub")}
-          </div>
+          <div className="muted pl-text-xs pl-mt-0-5">{t("settings.ai.kpiGuardrailSub")}</div>
         </Card>
       </div>
 
@@ -824,7 +824,7 @@ export function AiSection() {
       <Card
         title={t("settings.ai.providersCardTitle")}
         action={
-          <div className="pl-row" style={{ gap: 6 }}>
+          <div className="pl-row pl-gap-1-5">
             <Button
               size="sm"
               disabled={refreshing || loading}
@@ -841,6 +841,12 @@ export function AiSection() {
       >
         {loading ? (
           <Skeleton rows={4} />
+        ) : loadError && providers.length === 0 ? (
+          <ErrorState
+            title={t("settings.ai.loadFailed")}
+            detail={loadError}
+            onRetry={() => void loadAll()}
+          />
         ) : providers.length === 0 ? (
           <EmptyState
             title={t("settings.ai.emptyTitle")}
@@ -852,7 +858,7 @@ export function AiSection() {
             }
           />
         ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <div className="pl-flex-col pl-gap-3">
             {providers.map((item) => {
               const isTogglingProvider = togglingKey === `provider:${item.providerId}`;
               return (
@@ -864,7 +870,7 @@ export function AiSection() {
                   {/* Provider 头部：名称、域名与操作 */}
                   <div className="pl-ai-provider-head">
                     <div className="pl-ai-provider-title-row">
-                      <span style={{ fontWeight: 600, fontSize: 14.5 }}>{item.name}</span>
+                      <span className="pl-font-semibold pl-text-base">{item.name}</span>
                       <span className="mono pl-ai-endpoint" title={item.baseUrl}>
                         {formatProviderHost(item.baseUrl)}
                       </span>
@@ -873,7 +879,7 @@ export function AiSection() {
                       )}
                     </div>
 
-                    <div className="pl-row" style={{ gap: 6, flexShrink: 0 }}>
+                    <div className="pl-row pl-gap-1-5 pl-shrink-0">
                       <Button size="sm" onClick={() => openEditModal(item)}>
                         <Pencil size={12} /> {t("common.edit")}
                       </Button>
@@ -906,14 +912,8 @@ export function AiSection() {
                           data-disabled={!(item.enabled && m.enabled)}
                         >
                           <div className="pl-ai-model-main">
-                            <code className="mono" style={{ fontSize: 13, fontWeight: 600 }}>
-                              {m.model}
-                            </code>
-                            {m.label && (
-                              <span className="muted" style={{ fontSize: 12 }}>
-                                ({m.label})
-                              </span>
-                            )}
+                            <code className="mono pl-text-sm pl-font-semibold">{m.model}</code>
+                            {m.label && <span className="muted pl-text-xs">({m.label})</span>}
                             {m.lastTestOk === false && (
                               <span
                                 className="pl-ai-model-test-status"
@@ -948,9 +948,7 @@ export function AiSection() {
                               </Badge>
                             )}
                             {m.priority !== 100 && (
-                              <span className="muted mono tabular" style={{ fontSize: 11.5 }}>
-                                #{m.priority}
-                              </span>
+                              <span className="muted mono tabular pl-text-xs">#{m.priority}</span>
                             )}
                           </div>
 
@@ -981,12 +979,12 @@ export function AiSection() {
         action={<Activity size={15} style={{ color: "var(--text-muted)" }} />}
       >
         {!usage || usage.allTime.calls === 0 ? (
-          <div className="muted" style={{ fontSize: 13, padding: "6px 0" }}>
+          <div className="muted" style={{ fontSize: "var(--text-sm)", padding: "6px 0" }}>
             {t("settings.ai.usageEmpty")}
           </div>
         ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-            <div className="pl-grid pl-grid-3" style={{ gap: 10 }}>
+          <div className="pl-flex-col pl-gap-3-5">
+            <div className="pl-grid pl-grid-3 pl-gap-2-5">
               {(
                 [
                   [t("settings.ai.usageToday"), usage.today],
@@ -1003,16 +1001,14 @@ export function AiSection() {
                     background: "var(--bg-elevated)",
                   }}
                 >
-                  <div className="muted" style={{ fontSize: 12 }}>
-                    {label}
-                  </div>
+                  <div className="muted pl-text-xs">{label}</div>
                   <div
                     className="mono tabular"
-                    style={{ fontSize: 18, fontWeight: 700, marginTop: 4 }}
+                    style={{ fontSize: "var(--text-lg)", fontWeight: 700, marginTop: 4 }}
                   >
                     {formatTokenCount(win.totalTokens)} tok
                   </div>
-                  <div className="muted mono tabular" style={{ fontSize: 11.5, marginTop: 2 }}>
+                  <div className="muted mono tabular pl-text-xs pl-mt-0-5">
                     {t("settings.ai.usageCalls", {
                       calls: win.calls,
                       failed: Math.max(0, win.calls - win.okCalls),
@@ -1024,23 +1020,21 @@ export function AiSection() {
 
             {usage.byProvider.length > 0 && (
               <div>
-                <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
-                  {t("settings.ai.usageByProvider")}
-                </div>
-                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                <div className="muted pl-text-xs pl-mb-1-5">{t("settings.ai.usageByProvider")}</div>
+                <div className="pl-flex-col pl-gap-1">
                   {usage.byProvider.slice(0, 5).map((row) => (
                     <div
                       key={`${row.providerId}:${row.model}`}
                       className="pl-between"
                       style={{
-                        fontSize: 12,
+                        fontSize: "var(--text-xs)",
                         padding: "4px 8px",
                         borderRadius: "var(--radius-sm)",
                         background: "var(--bg-elevated)",
                       }}
                     >
-                      <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
-                        <span style={{ fontWeight: 500 }}>{row.providerName}</span>
+                      <div className="pl-row pl-gap-1-5 pl-min-w-0">
+                        <span className="pl-font-medium">{row.providerName}</span>
                         <code className="mono muted">{row.model}</code>
                       </div>
                       <span className="mono tabular muted">
@@ -1054,25 +1048,23 @@ export function AiSection() {
 
             {usage.byScript.length > 0 && (
               <div>
-                <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
-                  {t("settings.ai.usageByScript")}
-                </div>
-                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                <div className="muted pl-text-xs pl-mb-1-5">{t("settings.ai.usageByScript")}</div>
+                <div className="pl-flex-col pl-gap-1">
                   {usage.byScript.slice(0, 5).map((row) => (
                     <div
                       key={row.scriptId}
                       className="pl-between"
                       style={{
-                        fontSize: 12,
+                        fontSize: "var(--text-xs)",
                         padding: "4px 8px",
                         borderRadius: "var(--radius-sm)",
                         background: "var(--bg-elevated)",
                       }}
                     >
-                      <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
+                      <div className="pl-row pl-gap-1-5 pl-min-w-0">
                         {row.scriptName && row.scriptName !== row.scriptId ? (
                           <>
-                            <span style={{ fontWeight: 500 }}>{row.scriptName}</span>
+                            <span className="pl-font-medium">{row.scriptName}</span>
                             <code className="mono muted">{row.scriptId}</code>
                           </>
                         ) : (
@@ -1105,7 +1097,7 @@ export function AiSection() {
           </Button>
         }
       >
-        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+        <div className="pl-flex-col pl-gap-1">
           <div
             style={{
               padding: "10px 0",
@@ -1241,13 +1233,11 @@ export function AiSection() {
           </>
         }
       >
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div className="pl-flex-col pl-gap-3">
           {!form.providerId && (
             <div>
-              <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
-                {t("settings.ai.presetsLabel")}
-              </div>
-              <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+              <div className="muted pl-text-xs pl-mb-1-5">{t("settings.ai.presetsLabel")}</div>
+              <div className="pl-row pl-gap-1-5 pl-flex-wrap">
                 {PROVIDER_PRESETS.map((preset) => (
                   <Button key={preset.id} size="sm" onClick={() => applyPreset(preset)}>
                     {preset.label}
@@ -1257,7 +1247,7 @@ export function AiSection() {
             </div>
           )}
 
-          <div className="pl-grid pl-grid-2" style={{ gap: 10 }}>
+          <div className="pl-grid pl-grid-2 pl-gap-2-5">
             <label className="pl-field">
               <span className="pl-field-label">{t("settings.ai.fieldName")}</span>
               <input
@@ -1309,10 +1299,7 @@ export function AiSection() {
               onChange={(next) => setForm((prev) => ({ ...prev, apiKey: next }))}
             />
             {form.providerId && form.existingKeyMasked && (
-              <label
-                className="pl-row"
-                style={{ gap: 6, marginTop: 4, fontSize: 12, color: "var(--text-muted)" }}
-              >
+              <label className="pl-row pl-gap-1-5 pl-mt-1 pl-text-xs pl-text-muted">
                 <input
                   type="checkbox"
                   checked={form.clearApiKey}
@@ -1350,8 +1337,8 @@ export function AiSection() {
               gap: 10,
             }}
           >
-            <div className="pl-between" style={{ gap: 8, flexWrap: "wrap" }}>
-              <span className="pl-field-label" style={{ margin: 0 }}>
+            <div className="pl-between pl-gap-2 pl-flex-wrap">
+              <span className="pl-field-label pl-m-0">
                 {t("settings.ai.modelsSectionTitle", { count: form.models.length })}
               </span>
               <Button
@@ -1365,11 +1352,10 @@ export function AiSection() {
             </div>
 
             {/* 手动输入添加 Model ID */}
-            <div className="pl-row" style={{ gap: 6 }}>
+            <div className="pl-row pl-gap-1-5">
               <input
                 type="text"
-                className="pl-input mono"
-                style={{ flex: 1, minWidth: 0 }}
+                className="pl-input mono pl-flex-1 pl-min-w-0"
                 placeholder={t("settings.ai.addModelPlaceholder")}
                 value={manualModelInput}
                 onChange={(e) => setManualModelInput(e.target.value)}
@@ -1398,12 +1384,12 @@ export function AiSection() {
                   gap: 6,
                 }}
               >
-                <div className="pl-row" style={{ gap: 6 }}>
+                <div className="pl-row pl-gap-1-5">
                   <Search size={13} style={{ color: "var(--text-muted)", flexShrink: 0 }} />
                   <input
                     type="text"
                     className="pl-input"
-                    style={{ flex: 1, minWidth: 0, height: 28, fontSize: 12 }}
+                    style={{ flex: 1, minWidth: 0, height: 28, fontSize: "var(--text-xs)" }}
                     placeholder={t("settings.ai.searchModelsPlaceholder", {
                       count: fetchedModels.length,
                     })}
@@ -1439,7 +1425,7 @@ export function AiSection() {
                           padding: "4px 6px",
                           borderRadius: "var(--radius-sm)",
                           cursor: "pointer",
-                          fontSize: 12,
+                          fontSize: "var(--text-xs)",
                           background: checked ? "var(--bg-surface)" : "transparent",
                         }}
                       >
@@ -1448,9 +1434,7 @@ export function AiSection() {
                           checked={checked}
                           onChange={() => toggleFetchedModel(m.id)}
                         />
-                        <span className="mono" style={{ flex: 1, minWidth: 0 }}>
-                          {m.id}
-                        </span>
+                        <span className="mono pl-flex-1 pl-min-w-0">{m.id}</span>
                       </label>
                     );
                   })}
@@ -1463,7 +1447,7 @@ export function AiSection() {
               <div
                 className="muted"
                 style={{
-                  fontSize: 12,
+                  fontSize: "var(--text-xs)",
                   padding: "10px 12px",
                   borderRadius: "var(--radius-sm)",
                   border: "1px dashed var(--border-subtle)",
@@ -1472,7 +1456,7 @@ export function AiSection() {
                 {t("settings.ai.selectedModelsEmpty")}
               </div>
             ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <div className="pl-flex-col pl-gap-2">
                 {form.models.map((m) => {
                   const isTestingThis = testingDraftModel === m.model;
                   const testRes = draftTestResults[m.model];
@@ -1489,11 +1473,9 @@ export function AiSection() {
                         gap: 8,
                       }}
                     >
-                      <div className="pl-between" style={{ gap: 8, flexWrap: "wrap" }}>
-                        <code className="mono" style={{ fontSize: 12.5, fontWeight: 600 }}>
-                          {m.model}
-                        </code>
-                        <div className="pl-row" style={{ gap: 6 }}>
+                      <div className="pl-between pl-gap-2 pl-flex-wrap">
+                        <code className="mono pl-text-sm pl-font-semibold">{m.model}</code>
+                        <div className="pl-row pl-gap-1-5">
                           <Button
                             size="sm"
                             disabled={isTestingThis || !form.baseUrl.trim()}
@@ -1518,9 +1500,9 @@ export function AiSection() {
                         </div>
                       </div>
 
-                      <div className="pl-grid pl-grid-2" style={{ gap: 8 }}>
+                      <div className="pl-grid pl-grid-2 pl-gap-2">
                         <label className="pl-field">
-                          <span className="pl-field-label" style={{ fontSize: 11.5 }}>
+                          <span className="pl-field-label pl-text-xs">
                             {t("settings.ai.fieldTier")}
                           </span>
                           <select
@@ -1539,7 +1521,7 @@ export function AiSection() {
                         </label>
 
                         <label className="pl-field">
-                          <span className="pl-field-label" style={{ fontSize: 11.5 }}>
+                          <span className="pl-field-label pl-text-xs">
                             {t("settings.ai.fieldReasoningMode")}
                           </span>
                           <select
@@ -1562,7 +1544,7 @@ export function AiSection() {
 
                       <div className="pl-grid pl-grid-3" style={{ gap: 8, alignItems: "end" }}>
                         <label className="pl-field">
-                          <span className="pl-field-label" style={{ fontSize: 11.5 }}>
+                          <span className="pl-field-label pl-text-xs">
                             {t("settings.ai.fieldMaxTokens")}
                           </span>
                           <input
@@ -1579,7 +1561,7 @@ export function AiSection() {
                         </label>
 
                         <label className="pl-field">
-                          <span className="pl-field-label" style={{ fontSize: 11.5 }}>
+                          <span className="pl-field-label pl-text-xs">
                             {t("settings.ai.fieldPriority")}
                           </span>
                           <input
@@ -1598,7 +1580,7 @@ export function AiSection() {
                           className="pl-row"
                           style={{
                             gap: 6,
-                            fontSize: 12,
+                            fontSize: "var(--text-xs)",
                             height: 34,
                             cursor: "pointer",
                           }}
@@ -1623,14 +1605,14 @@ export function AiSection() {
                             borderRadius: "var(--radius-sm)",
                             padding: "6px 8px",
                             background: "var(--bg-sunken)",
-                            fontSize: 11.5,
+                            fontSize: "var(--text-xs)",
                             display: "flex",
                             flexDirection: "column",
                             gap: 3,
                           }}
                         >
-                          <div className="pl-between" style={{ gap: 6, flexWrap: "wrap" }}>
-                            <div className="pl-row" style={{ gap: 6 }}>
+                          <div className="pl-between pl-gap-1-5 pl-flex-wrap">
+                            <div className="pl-row pl-gap-1-5">
                               {testRes.ok ? (
                                 <Badge tone="success">
                                   <CheckCircle2 size={10} style={{ marginRight: 3 }} />
@@ -1655,9 +1637,7 @@ export function AiSection() {
                             )}
                           </div>
                           {testRes.error && (
-                            <div style={{ color: "var(--status-danger)", wordBreak: "break-word" }}>
-                              {testRes.error}
-                            </div>
+                            <div className="pl-text-danger pl-break-words">{testRes.error}</div>
                           )}
                         </div>
                       )}

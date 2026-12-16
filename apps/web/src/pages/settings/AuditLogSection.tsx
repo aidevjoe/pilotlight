@@ -29,12 +29,16 @@ import {
   Button,
   Card,
   EmptyState,
+  ErrorState,
   SegmentedControl,
   Skeleton,
 } from "../../components/ui/index.js";
 import { type AuditLogQueryParams, api } from "../../lib/api/client.js";
+import { readHashQuery, writeHashQuery } from "../../lib/hash-query.js";
 import { type Locale, type StaticMessageKey, useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
+
+const VALID_AUDIT_RANGES = new Set<TimeRangeKey>(["24h", "7d", "30d", "all"]);
 
 type TimeRangeKey = "24h" | "7d" | "30d" | "all";
 type OutcomeFilter = AuditOutcome | "anomaly" | "";
@@ -87,112 +91,6 @@ const OUTCOME_LABEL_KEY: Record<AuditOutcome, StaticMessageKey> = {
   denied: "settings.audit.outcome.denied",
 };
 
-const ACTION_LABEL_KEY: Record<string, StaticMessageKey> = {
-  "auth.setup": "settings.audit.act.auth.setup",
-  "auth.login": "settings.audit.act.auth.login",
-  "auth.logout": "settings.audit.act.auth.logout",
-  "auth.password.change": "settings.audit.act.auth.password.change",
-  "auth.token.create": "settings.audit.act.auth.token.create",
-  "auth.token.delete": "settings.audit.act.auth.token.delete",
-  "env.create": "settings.audit.act.env.create",
-  "env.batch_create": "settings.audit.act.env.batch_create",
-  "env.batch_toggle": "settings.audit.act.env.batch_toggle",
-  "env.reset_status": "settings.audit.act.env.reset_status",
-  "env.reveal": "settings.audit.act.env.reveal",
-  "env.update": "settings.audit.act.env.update",
-  "env.delete": "settings.audit.act.env.delete",
-  "env.open_upsert": "settings.audit.act.env.open_upsert",
-  "env.cookie_sync": "settings.audit.act.env.cookie_sync",
-  "cookie_sync.create": "settings.audit.act.cookie_sync.create",
-  "cookie_sync.update": "settings.audit.act.cookie_sync.update",
-  "cookie_sync.rotate": "settings.audit.act.cookie_sync.rotate",
-  "cookie_sync.pull": "settings.audit.act.cookie_sync.pull",
-  "cookie_sync.delete": "settings.audit.act.cookie_sync.delete",
-  "script.install_template": "settings.audit.act.script.install_template",
-  "script.install_zip": "settings.audit.act.script.install_zip",
-  "script.save": "settings.audit.act.script.save",
-  "script.run": "settings.audit.act.script.run",
-  "script.eval_snippet": "settings.audit.act.script.eval_snippet",
-  "script.asset_put": "settings.audit.act.script.asset_put",
-  "script.asset_delete": "settings.audit.act.script.asset_delete",
-  "script.store_delete": "settings.audit.act.script.store_delete",
-  "script.store_clear": "settings.audit.act.script.store_clear",
-  "script.entry_toggle": "settings.audit.act.script.entry_toggle",
-  "script.target_devices": "settings.audit.act.script.target_devices",
-  "script.toggle": "settings.audit.act.script.toggle",
-  "script.rollback": "settings.audit.act.script.rollback",
-  "script.versions_prune": "settings.audit.act.script.versions_prune",
-  "script.version_delete": "settings.audit.act.script.version_delete",
-  "script.delete": "settings.audit.act.script.delete",
-  "market.source_save": "settings.audit.act.market.source_save",
-  "market.source_delete": "settings.audit.act.market.source_delete",
-  "market.install": "settings.audit.act.market.install",
-  "intervention.resolve": "settings.audit.act.intervention.resolve",
-  "run.cancel": "settings.audit.act.run.cancel",
-  "batch.retry_failed": "settings.audit.act.batch.retry_failed",
-  "runs.clear": "settings.audit.act.runs.clear",
-  "logs.clear": "settings.audit.act.logs.clear",
-  "schedule.save": "settings.audit.act.schedule.save",
-  "schedule.batch": "settings.audit.act.schedule.batch",
-  "schedule.delete": "settings.audit.act.schedule.delete",
-  "schedule.trigger": "settings.audit.act.schedule.trigger",
-  "patrol.reset": "settings.audit.act.patrol.reset",
-  "webhook.create": "settings.audit.act.webhook.create",
-  "webhook.update": "settings.audit.act.webhook.update",
-  "webhook.rotate_secret": "settings.audit.act.webhook.rotate_secret",
-  "webhook.delete": "settings.audit.act.webhook.delete",
-  "webhook.trigger": "settings.audit.act.webhook.trigger",
-  "device.pair": "settings.audit.act.device.pair",
-  "device.register": "settings.audit.act.device.register",
-  "device.update": "settings.audit.act.device.update",
-  "device.delete": "settings.audit.act.device.delete",
-  "device.gesture": "settings.audit.act.device.gesture",
-  "device.open_app": "settings.audit.act.device.open_app",
-  "device.open_url": "settings.audit.act.device.open_url",
-  "device.diagnose": "settings.audit.act.device.diagnose",
-  "device.shell": "settings.audit.act.device.shell",
-  "notification.channel_save": "settings.audit.act.notification.channel_save",
-  "notification.channel_reveal": "settings.audit.act.notification.channel_reveal",
-  "notification.channel_delete": "settings.audit.act.notification.channel_delete",
-  "notification.rule_save": "settings.audit.act.notification.rule_save",
-  "notification.rule_delete": "settings.audit.act.notification.rule_delete",
-  "ai.provider_save": "settings.audit.act.ai.provider_save",
-  "ai.provider_reveal": "settings.audit.act.ai.provider_reveal",
-  "ai.provider_delete": "settings.audit.act.ai.provider_delete",
-  "ai.provider_test": "settings.audit.act.ai.provider_test",
-  "ai.routing_save": "settings.audit.act.ai.routing_save",
-  "ssh.exec": "settings.audit.act.ssh.exec",
-  "ssh.profile_save": "settings.audit.act.ssh.profile_save",
-  "ssh.profile_reveal": "settings.audit.act.ssh.profile_reveal",
-  "ssh.profile_tofu_pin": "settings.audit.act.ssh.profile_tofu_pin",
-  "ssh.profile_delete": "settings.audit.act.ssh.profile_delete",
-  "ssh.profile_test": "settings.audit.act.ssh.profile_test",
-  "config.update": "settings.audit.act.config.update",
-  "config.secrets_reveal": "settings.audit.act.config.secrets_reveal",
-  "history.prune": "settings.audit.act.history.prune",
-  "backup.export": "settings.audit.act.backup.export",
-  "backup.import": "settings.audit.act.backup.import",
-  "audit.export": "settings.audit.act.audit.export",
-};
-
-const FIELD_LABEL_KEY: Record<string, StaticMessageKey> = {
-  name: "settings.audit.field.name",
-  value: "settings.audit.field.value",
-  remark: "settings.audit.field.remark",
-  tags: "settings.audit.field.tags",
-  enabled: "settings.audit.field.enabled",
-  group: "settings.audit.field.group",
-  status: "settings.audit.field.status",
-  targetKind: "settings.audit.field.targetKind",
-  targetId: "settings.audit.field.targetId",
-  entryId: "settings.audit.field.entryId",
-  defaultParams: "settings.audit.field.defaultParams",
-  paramMapping: "settings.audit.field.paramMapping",
-  defaultWaitSec: "settings.audit.field.defaultWaitSec",
-  responseMode: "settings.audit.field.responseMode",
-  responseTemplate: "settings.audit.field.responseTemplate",
-};
-
 function formatDateOnly(ts: number, locale: Locale): string {
   const date = new Date(ts);
   if (Number.isNaN(date.getTime())) return "—";
@@ -205,24 +103,42 @@ function formatDateOnly(ts: number, locale: Locale): string {
 
 export function AuditLogSection() {
   const { pushToast, navigate } = useAppStore();
-  const { locale, t, formatDateTime, formatTime } = useI18n();
+  const { locale, t, tryTranslate, formatDateTime, formatTime } = useI18n();
 
   const [items, setItems] = useState<AuditLogEntry[]>([]);
   const [total, setTotal] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [stats, setStats] = useState<AuditLogStats>({ total: 0, last24h: 0, failures24h: 0 });
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [exporting, setExporting] = useState<"json" | "csv" | null>(null);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
 
-  const [searchInput, setSearchInput] = useState("");
-  const [debouncedQuery, setDebouncedQuery] = useState("");
-  const [category, setCategory] = useState<AuditCategory | "">("");
-  const [actorType, setActorType] = useState<AuditActorType | "">("");
-  const [outcome, setOutcome] = useState<OutcomeFilter>("");
-  const [timeRange, setTimeRange] = useState<TimeRangeKey>("7d");
+  const [searchInput, setSearchInput] = useState(() => readHashQuery().get("q") ?? "");
+  const [debouncedQuery, setDebouncedQuery] = useState(() =>
+    (readHashQuery().get("q") ?? "").trim(),
+  );
+  const [category, setCategory] = useState<AuditCategory | "">(() => {
+    const raw = readHashQuery().get("cat") ?? "";
+    return (AUDIT_CATEGORIES as readonly string[]).includes(raw) ? (raw as AuditCategory) : "";
+  });
+  const [actorType, setActorType] = useState<AuditActorType | "">(() => {
+    const raw = readHashQuery().get("actor") ?? "";
+    return (AUDIT_ACTOR_TYPES as readonly string[]).includes(raw) ? (raw as AuditActorType) : "";
+  });
+  const [outcome, setOutcome] = useState<OutcomeFilter>(() => {
+    const raw = readHashQuery().get("outcome") ?? "";
+    if (raw === "anomaly" || (AUDIT_OUTCOMES as readonly string[]).includes(raw)) {
+      return raw as OutcomeFilter;
+    }
+    return "";
+  });
+  const [timeRange, setTimeRange] = useState<TimeRangeKey>(() => {
+    const raw = readHashQuery().get("range") ?? "7d";
+    return VALID_AUDIT_RANGES.has(raw as TimeRangeKey) ? (raw as TimeRangeKey) : "7d";
+  });
   const [offset, setOffset] = useState(0);
   const [expandedIds, setExpandedIds] = useState<Set<number>>(() => new Set());
 
@@ -233,6 +149,19 @@ export function AuditLogSection() {
     }, 250);
     return () => window.clearTimeout(timer);
   }, [searchInput]);
+
+  useEffect(() => {
+    writeHashQuery(
+      {
+        q: debouncedQuery,
+        cat: category,
+        actor: actorType,
+        outcome,
+        range: timeRange,
+      },
+      { range: "7d" },
+    );
+  }, [debouncedQuery, category, actorType, outcome, timeRange]);
 
   useEffect(() => {
     if (!exportMenuOpen) return;
@@ -273,6 +202,7 @@ export function AuditLogSection() {
 
   const loadLogs = useCallback(
     async (opts?: { silent?: boolean }) => {
+      setLoadError(null);
       if (opts?.silent) {
         setRefreshing(true);
       } else {
@@ -285,9 +215,11 @@ export function AuditLogSection() {
         setHasMore(res.hasMore);
         setStats(res.stats);
       } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setLoadError(msg);
         pushToast(t("settings.audit.loadFailed"), {
           tone: "danger",
-          detail: err instanceof Error ? err.message : String(err),
+          detail: msg,
         });
       } finally {
         setLoading(false);
@@ -378,15 +310,15 @@ export function AuditLogSection() {
       }
 
       if (Array.isArray(detail.changedFields) && detail.changedFields.length > 0) {
-        const sep = locale === "zh-CN" ? "、" : ", ";
         const labels = detail.changedFields
           .filter((f): f is string => typeof f === "string")
-          .map((f) => {
-            const key = FIELD_LABEL_KEY[f];
-            return key ? t(key) : f;
-          });
+          .map((f) => tryTranslate(`settings.audit.field.${f}`) ?? f);
         if (labels.length > 0) {
-          return { text: t("settings.audit.changedFields", { fields: labels.join(sep) }) };
+          const formatted = new Intl.ListFormat(locale, {
+            style: "narrow",
+            type: "conjunction",
+          }).format(labels);
+          return { text: t("settings.audit.changedFields", { fields: formatted }) };
         }
       }
 
@@ -401,7 +333,7 @@ export function AuditLogSection() {
 
       return null;
     },
-    [locale, t],
+    [locale, t, tryTranslate],
   );
 
   const pageFrom = total === 0 ? 0 : offset + 1;
@@ -410,33 +342,33 @@ export function AuditLogSection() {
   return (
     <>
       {/* 顶部统计 KPI 条 */}
-      <div className="pl-grid pl-grid-3" style={{ gap: 12 }}>
+      <div className="pl-grid pl-grid-3 pl-gap-3">
         <Card className="pl-kpi-card">
-          <div className="muted" style={{ fontSize: 12 }}>
-            {t("settings.audit.statTotal")}
-          </div>
-          <div className="mono tabular" style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>
-            {stats.total.toLocaleString()}
+          <div className="muted pl-text-xs">{t("settings.audit.statTotal")}</div>
+          <div
+            className="mono tabular"
+            style={{ fontSize: "var(--text-lg)", fontWeight: 700, marginTop: 4 }}
+          >
+            {stats.total.toLocaleString(locale)}
           </div>
         </Card>
         <Card className="pl-kpi-card">
-          <div className="muted" style={{ fontSize: 12 }}>
-            {t("settings.audit.statLast24h")}
-          </div>
-          <div className="mono tabular" style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>
-            {stats.last24h.toLocaleString()}
+          <div className="muted pl-text-xs">{t("settings.audit.statLast24h")}</div>
+          <div
+            className="mono tabular"
+            style={{ fontSize: "var(--text-lg)", fontWeight: 700, marginTop: 4 }}
+          >
+            {stats.last24h.toLocaleString(locale)}
           </div>
         </Card>
         <Card className="pl-kpi-card">
-          <div className="pl-between" style={{ gap: 6 }}>
-            <span className="muted" style={{ fontSize: 12 }}>
-              {t("settings.audit.statFailures24h")}
-            </span>
+          <div className="pl-between pl-gap-1-5">
+            <span className="muted pl-text-xs">{t("settings.audit.statFailures24h")}</span>
             {stats.failures24h > 0 && (
               <Button
                 size="sm"
                 variant="ghost"
-                style={{ height: 22, minHeight: 22, padding: "0 6px", fontSize: 11 }}
+                style={{ height: 22, minHeight: 22, padding: "0 6px", fontSize: "var(--text-2xs)" }}
                 onClick={() => {
                   if (outcome === "anomaly" && timeRange === "24h") {
                     setOutcome("");
@@ -456,13 +388,13 @@ export function AuditLogSection() {
           <div
             className="mono tabular"
             style={{
-              fontSize: 22,
+              fontSize: "var(--text-lg)",
               fontWeight: 700,
               marginTop: 4,
               color: stats.failures24h > 0 ? "var(--status-danger)" : undefined,
             }}
           >
-            {stats.failures24h.toLocaleString()}
+            {stats.failures24h.toLocaleString(locale)}
           </div>
         </Card>
       </div>
@@ -482,7 +414,7 @@ export function AuditLogSection() {
       <Card
         title={t("settings.audit.recordsCardTitle")}
         action={
-          <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+          <div className="pl-row pl-gap-1-5 pl-flex-wrap">
             {hasActiveFilters && (
               <Button size="sm" variant="ghost" onClick={resetFilters}>
                 <RotateCcw size={12} /> {t("settings.audit.resetFilters")}
@@ -629,6 +561,12 @@ export function AuditLogSection() {
         {/* 表格区域 */}
         {loading ? (
           <Skeleton rows={6} />
+        ) : loadError && items.length === 0 ? (
+          <ErrorState
+            title={t("settings.audit.loadFailed")}
+            detail={loadError}
+            onRetry={() => void loadLogs()}
+          />
         ) : items.length === 0 ? (
           <EmptyState
             title={
@@ -665,8 +603,8 @@ export function AuditLogSection() {
                 <tbody>
                   {items.map((entry) => {
                     const expanded = expandedIds.has(entry.id);
-                    const actionKey = ACTION_LABEL_KEY[entry.action];
-                    const actionTitle = actionKey ? t(actionKey) : entry.summary;
+                    const actionTitle =
+                      tryTranslate(`settings.audit.act.${entry.action}`) ?? entry.summary;
                     const rawTarget = entry.resourceName || entry.resourceId || "";
                     const isRedundantSessionTarget =
                       entry.resourceType === "session" && rawTarget === entry.actorLabel;
@@ -910,8 +848,8 @@ export function AuditLogSection() {
             <div className="pl-mobile-cards" style={{ padding: 10 }}>
               {items.map((entry) => {
                 const expanded = expandedIds.has(entry.id);
-                const actionKey = ACTION_LABEL_KEY[entry.action];
-                const actionTitle = actionKey ? t(actionKey) : entry.summary;
+                const actionTitle =
+                  tryTranslate(`settings.audit.act.${entry.action}`) ?? entry.summary;
                 const rawTarget = entry.resourceName || entry.resourceId || "";
                 const isRedundantSessionTarget =
                   entry.resourceType === "session" && rawTarget === entry.actorLabel;
@@ -939,9 +877,8 @@ export function AuditLogSection() {
                       onClick={() => toggleExpand(entry.id)}
                     >
                       <span
-                        className="pl-audit-chevron"
+                        className="pl-audit-chevron pl-mt-0-5 pl-shrink-0"
                         data-open={expanded || undefined}
-                        style={{ marginTop: 2, flexShrink: 0 }}
                         aria-hidden="true"
                       >
                         <ChevronRight size={14} />
@@ -950,7 +887,7 @@ export function AuditLogSection() {
                         <span className="pl-mobile-card-title" style={{ display: "block" }}>
                           {actionTitle}
                         </span>
-                        <span className="pl-mobile-card-meta" style={{ marginTop: 4 }}>
+                        <span className="pl-mobile-card-meta pl-mt-1">
                           <span className="mono tabular">{formatDateTime(entry.ts)}</span>
                           <span>·</span>
                           <span>{entry.actorLabel}</span>
@@ -1091,14 +1028,14 @@ export function AuditLogSection() {
         {/* 分页脚 */}
         {!loading && total > 0 && (
           <div className="pl-between" style={{ gap: 8, flexWrap: "wrap", paddingTop: 4 }}>
-            <span className="muted tabular" style={{ fontSize: 12 }}>
+            <span className="muted tabular pl-text-xs">
               {t("settings.audit.paginationSummary", {
                 from: pageFrom,
                 to: pageTo,
                 total,
               })}
             </span>
-            <div className="pl-row" style={{ gap: 6 }}>
+            <div className="pl-row pl-gap-1-5">
               <Button
                 size="sm"
                 disabled={offset <= 0 || refreshing}

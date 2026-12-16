@@ -7,14 +7,16 @@ import {
   type NotificationDigestConfig,
 } from "@pilot/contracts";
 import { Edit3, Eye, Plus, Send, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { WebPushCard } from "../components/notifications/WebPushCard.js";
 import {
   Badge,
   Button,
   Card,
+  CollapsibleSection,
   ConfirmDialog,
   EmptyState,
+  ErrorState,
   FilterChip,
   Modal,
   PageHeader,
@@ -78,7 +80,11 @@ function strVal(cfg: Record<string, unknown>, key: string): string {
   return typeof v === "string" ? v : "";
 }
 
-function summarizeChannelTarget(ch: NotificationChannelConfig, t: TranslateFn): string {
+function summarizeChannelTarget(
+  ch: NotificationChannelConfig,
+  t: TranslateFn,
+  webPushSubCount: number | null,
+): string {
   const cfg = ch.config ?? {};
   switch (ch.type) {
     case "bark": {
@@ -106,31 +112,39 @@ function summarizeChannelTarget(ch: NotificationChannelConfig, t: TranslateFn): 
     case "webhook":
       return strVal(cfg, "url") || t("notify.target.unconfiguredUrl");
     case "web_push":
-      return t("notify.target.webPushChannel");
+      if (webPushSubCount === null) return t("notify.target.webPushChannel");
+      return webPushSubCount > 0
+        ? t("notify.target.webPushDeviceCount", { count: webPushSubCount })
+        : t("notify.target.webPushNoDevices");
   }
 }
 
 export function NotificationsPage() {
-  const { t, formatTime } = useI18n();
-  const { devices, isHeadlessMode, pushToast } = useAppStore();
+  const { t, formatDateTime } = useI18n();
+  const { devices, isHeadlessMode, pushToast, subTab, navigate } = useAppStore();
   const [channels, setChannels] = useState<NotificationChannelConfig[]>([]);
   const [rules, setRules] = useState<NotificationRuleItem[]>([]);
   const [logs, setLogs] = useState<NotificationDeliveryLog[]>([]);
+  const [webPushSubCount, setWebPushSubCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [savingChannel, setSavingChannel] = useState(false);
   const [savingRule, setSavingRule] = useState(false);
   const [testingChannelId, setTestingChannelId] = useState<string | null>(null);
   const [deletingLogId, setDeletingLogId] = useState<number | null>(null);
+  const [expandedLogId, setExpandedLogId] = useState<number | null>(null);
   const [clearingLogs, setClearingLogs] = useState(false);
   const [confirmClearLogs, setConfirmClearLogs] = useState(false);
 
-  // 定时汇总与失败截图配置状态
+  // 每日运行汇总与免打扰补发配置状态
   const [digestConfig, setDigestConfig] = useState<NotificationDigestConfig>({
     ...DEFAULT_NOTIFICATION_DIGEST_CONFIG,
   });
+  const savedDigestConfigRef = useRef<NotificationDigestConfig>({
+    ...DEFAULT_NOTIFICATION_DIGEST_CONFIG,
+  });
+  const dailyTimeTimerRef = useRef<number | null>(null);
   const [digestQueuedCount, setDigestQueuedCount] = useState(0);
-  const [lastDailyDigestDate, setLastDailyDigestDate] = useState<string | undefined>(undefined);
-  const [savingDigest, setSavingDigest] = useState(false);
   const [previewingDigest, setPreviewingDigest] = useState(false);
   const [sendingDigest, setSendingDigest] = useState(false);
   const [flushingQuiet, setFlushingQuiet] = useState(false);
@@ -149,9 +163,10 @@ export function NotificationsPage() {
     useState<NotificationChannelConfig | null>(null);
   const [confirmDeleteRule, setConfirmDeleteRule] = useState<NotificationRuleItem | null>(null);
   const [chId, setChId] = useState("");
-  const [chType, setChType] = useState<NotificationChannelConfig["type"]>("bark");
+  const [chType, setChType] = useState<NotificationChannelConfig["type"]>("web_push");
   const [chName, setChName] = useState("");
   const [chEnabled, setChEnabled] = useState(true);
+  const [chFormError, setChFormError] = useState<string | null>(null);
 
   // Bark 参数
   const [barkUrlInput, setBarkUrlInput] = useState("");
@@ -192,27 +207,41 @@ export function NotificationsPage() {
   const [ruleTargetIds, setRuleTargetIds] = useState<string[]>([]);
 
   const load = useCallback(async () => {
+    setLoadError(null);
     try {
-      const [cRes, rRes, lRes, dRes] = await Promise.all([
+      const [cRes, rRes, lRes, dRes, wpRes] = await Promise.all([
         api.listChannels(),
         api.listNotifyRules(),
         api.listNotifyLogs(50),
         api.getNotifyDigest().catch(() => null),
+        api.listWebPushSubscriptions().catch(() => null),
       ]);
       setChannels(cRes.items);
       setRules(rRes.items);
       setLogs(lRes.items);
+      if (wpRes) setWebPushSubCount(wpRes.items.length);
       if (dRes?.config) {
-        setDigestConfig({ ...DEFAULT_NOTIFICATION_DIGEST_CONFIG, ...dRes.config });
+        const nextConfig = { ...DEFAULT_NOTIFICATION_DIGEST_CONFIG, ...dRes.config };
+        setDigestConfig(nextConfig);
+        savedDigestConfigRef.current = nextConfig;
         setDigestQueuedCount(typeof dRes.queuedQuietCount === "number" ? dRes.queuedQuietCount : 0);
-        setLastDailyDigestDate(dRes.lastDailyDigestDate);
       }
     } catch (err) {
-      pushToast(t("notify.loadFailed"), { tone: "danger", detail: String(err) });
+      const msg = err instanceof Error ? err.message : String(err);
+      setLoadError(msg);
+      pushToast(t("notify.loadFailed"), { tone: "danger", detail: msg });
     } finally {
       setLoading(false);
     }
   }, [pushToast, t]);
+
+  useEffect(() => {
+    return () => {
+      if (dailyTimeTimerRef.current !== null) {
+        window.clearTimeout(dailyTimeTimerRef.current);
+      }
+    };
+  }, []);
 
   const visibleRuleEvents = useMemo(
     () =>
@@ -231,6 +260,20 @@ export function NotificationsPage() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (subTab !== "notifications-digest") return;
+    navigate("settings", "notifications");
+    void api
+      .previewNotifyDigest()
+      .then((res) => setDigestPreview(res.report))
+      .catch((err) => {
+        pushToast(t("notify.digestPreviewFailed"), {
+          tone: "danger",
+          detail: err instanceof Error ? err.message : String(err),
+        });
+      });
+  }, [navigate, pushToast, subTab, t]);
+
   const resetChannelFields = () => {
     setBarkUrlInput("https://api.day.app/");
     setBarkDeviceKey("");
@@ -248,12 +291,19 @@ export function NotificationsPage() {
     setGenericHeadersJson("");
   };
 
+  const defaultChannelNameForType = (type: NotificationChannelConfig["type"]): string => {
+    if (type === "web_push") return t("notify.defaultWebPushName");
+    if (type === "bark") return t("notify.defaultBarkName");
+    return t(CHANNEL_TYPE_LABEL_KEYS[type]);
+  };
+
   const openCreateChannel = () => {
     setEditingChannel(false);
     setEditingSecretMasks({});
+    setChFormError(null);
     setChId(`ch-${Date.now().toString(36)}`);
-    setChType("bark");
-    setChName(t("notify.defaultBarkName"));
+    setChType("web_push");
+    setChName(t("notify.defaultWebPushName"));
     setChEnabled(true);
     resetChannelFields();
     setChModal(true);
@@ -262,6 +312,7 @@ export function NotificationsPage() {
   const openEditChannel = (ch: NotificationChannelConfig) => {
     const cfg = ch.config ?? {};
     setEditingChannel(true);
+    setChFormError(null);
     setEditingSecretMasks({
       secretMasked: strVal(cfg, "secretMasked") || undefined,
       botTokenMasked: strVal(cfg, "botTokenMasked") || undefined,
@@ -401,14 +452,15 @@ export function NotificationsPage() {
 
   const saveChannel = async () => {
     if (savingChannel) return;
+    setChFormError(null);
     setSavingChannel(true);
     try {
-      if (!chId.trim()) throw new Error(t("notify.errChannelIdEmpty"));
+      const effectiveId = chId.trim() || `ch-${Date.now().toString(36)}`;
       const config = buildChannelConfig();
       await api.saveChannel({
-        channelId: chId.trim(),
+        channelId: effectiveId,
         type: chType,
-        name: chName.trim() || chId.trim(),
+        name: chName.trim() || effectiveId,
         enabled: chEnabled,
         config,
       });
@@ -418,9 +470,11 @@ export function NotificationsPage() {
       setChModal(false);
       await load();
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setChFormError(msg);
       pushToast(t("notify.channelSaveFailed"), {
         tone: "danger",
-        detail: err instanceof Error ? err.message : String(err),
+        detail: msg,
       });
     } finally {
       setSavingChannel(false);
@@ -474,10 +528,10 @@ export function NotificationsPage() {
     if (savingRule) return;
     setSavingRule(true);
     try {
-      if (!ruleId.trim()) throw new Error(t("notify.errRuleIdEmpty"));
+      const effectiveRuleId = ruleId.trim() || `rule-${Date.now().toString(36)}`;
       await api.saveNotifyRule({
-        ruleId: ruleId.trim(),
-        name: ruleName.trim() || ruleId.trim(),
+        ruleId: effectiveRuleId,
+        name: ruleName.trim() || effectiveRuleId,
         enabled: ruleEnabled,
         events: ruleEvents
           .split(",")
@@ -581,23 +635,41 @@ export function NotificationsPage() {
     }
   };
 
-  const saveDigest = async () => {
-    if (savingDigest) return;
-    setSavingDigest(true);
+  const updateDigestConfig = async (
+    patch: Partial<NotificationDigestConfig>,
+    options?: { clearLegacyChannels?: boolean },
+  ) => {
+    const prevSaved = savedDigestConfigRef.current;
+    const effectivePatch: Partial<NotificationDigestConfig> =
+      options?.clearLegacyChannels && prevSaved.channelIds.length > 0
+        ? { ...patch, channelIds: [] }
+        : patch;
+    setDigestConfig((prev) => ({ ...prev, ...effectivePatch }));
     try {
-      const res = await api.saveNotifyDigest(digestConfig);
+      const res = await api.saveNotifyDigest(effectivePatch);
       setDigestConfig(res.config);
+      savedDigestConfigRef.current = res.config;
       setDigestQueuedCount(res.queuedQuietCount);
-      setLastDailyDigestDate(res.lastDailyDigestDate);
       pushToast(t("notify.digestSaved"), { tone: "success" });
     } catch (err) {
+      setDigestConfig(prevSaved);
       pushToast(t("notify.digestSaveFailed"), {
         tone: "danger",
         detail: err instanceof Error ? err.message : String(err),
       });
-    } finally {
-      setSavingDigest(false);
     }
+  };
+
+  const handleDailyTimeChange = (dailyTime: string) => {
+    const nextTime = dailyTime || "21:00";
+    setDigestConfig((prev) => ({ ...prev, dailyTime: nextTime }));
+    if (dailyTimeTimerRef.current !== null) {
+      window.clearTimeout(dailyTimeTimerRef.current);
+    }
+    dailyTimeTimerRef.current = window.setTimeout(() => {
+      dailyTimeTimerRef.current = null;
+      void updateDigestConfig({ dailyTime: nextTime }, { clearLegacyChannels: true });
+    }, 400);
   };
 
   const handlePreviewDigest = async () => {
@@ -620,9 +692,7 @@ export function NotificationsPage() {
     if (sendingDigest) return;
     setSendingDigest(true);
     try {
-      const res = await api.sendNotifyDigest(
-        digestConfig.channelIds.length > 0 ? digestConfig.channelIds : undefined,
-      );
+      const res = await api.sendNotifyDigest([]);
       if (res.sent) {
         pushToast(t("notify.digestSentToast", { count: res.deliveredChannels }), {
           tone: "success",
@@ -671,6 +741,10 @@ export function NotificationsPage() {
   };
 
   const channelMap = useMemo(() => new Map(channels.map((ch) => [ch.channelId, ch])), [channels]);
+  const hasQuietRule = useMemo(
+    () => rules.some((r) => Boolean(r.quietStart && r.quietEnd)),
+    [rules],
+  );
 
   const selectedEventSet = new Set(
     ruleEvents
@@ -696,7 +770,15 @@ export function NotificationsPage() {
         }
       />
 
-      {loading ? (
+      {loadError && channels.length === 0 && rules.length === 0 ? (
+        <Card>
+          <ErrorState
+            title={t("notify.loadFailed")}
+            detail={loadError}
+            onRetry={() => void load()}
+          />
+        </Card>
+      ) : loading ? (
         <>
           <Card title={t("notify.channelsCardTitle", { count: 0 })}>
             <div className="pl-skeleton-list" aria-busy="true">
@@ -711,7 +793,7 @@ export function NotificationsPage() {
                       minWidth: 180,
                     }}
                   >
-                    <div className="pl-row" style={{ gap: 8 }}>
+                    <div className="pl-row pl-gap-2">
                       <div
                         className="pl-skeleton"
                         style={{ width: idx === 0 ? 128 : 104, height: 16 }}
@@ -726,7 +808,7 @@ export function NotificationsPage() {
                       style={{ width: idx === 0 ? "58%" : "46%", height: 13 }}
                     />
                   </div>
-                  <div className="pl-row" style={{ flexShrink: 0 }}>
+                  <div className="pl-row pl-shrink-0">
                     <div
                       className="pl-skeleton"
                       style={{ width: 40, height: 22, borderRadius: 999 }}
@@ -762,7 +844,7 @@ export function NotificationsPage() {
                       minWidth: 180,
                     }}
                   >
-                    <div className="pl-row" style={{ gap: 8 }}>
+                    <div className="pl-row pl-gap-2">
                       <div
                         className="pl-skeleton"
                         style={{ width: idx === 0 ? 140 : 116, height: 16 }}
@@ -781,7 +863,7 @@ export function NotificationsPage() {
                       style={{ width: idx === 0 ? "68%" : "52%", height: 13 }}
                     />
                   </div>
-                  <div className="pl-row" style={{ flexShrink: 0 }}>
+                  <div className="pl-row pl-shrink-0">
                     <div
                       className="pl-skeleton"
                       style={{ width: 40, height: 22, borderRadius: 999 }}
@@ -804,9 +886,16 @@ export function NotificationsPage() {
         <>
           <Card title={t("notify.channelsCardTitle", { count: channels.length })}>
             {channels.length === 0 ? (
-              <EmptyState title={t("notify.channelsEmpty")} />
+              <EmptyState
+                title={t("notify.channelsEmpty")}
+                action={
+                  <Button size="sm" variant="primary" onClick={openCreateChannel}>
+                    <Plus size={14} /> {t("notify.addChannelBtn")}
+                  </Button>
+                }
+              />
             ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <div className="pl-flex-col pl-gap-2-5">
                 {channels.map((c) => {
                   const typeKey = CHANNEL_TYPE_LABEL_KEYS[c.type];
                   return (
@@ -821,16 +910,21 @@ export function NotificationsPage() {
                         gap: 10,
                       }}
                     >
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div className="pl-row" style={{ flexWrap: "wrap" }}>
+                      <div className="pl-min-w-0 pl-flex-1">
+                        <div className="pl-row pl-flex-wrap">
                           <strong>{c.name}</strong>
                           <Badge tone="amber">{typeKey ? t(typeKey) : c.type}</Badge>
                         </div>
-                        <div className="muted mono truncate" style={{ fontSize: 12, marginTop: 2 }}>
-                          {summarizeChannelTarget(c, t)}
+                        <div
+                          className={
+                            c.type === "web_push" ? "muted truncate" : "muted mono truncate"
+                          }
+                          style={{ fontSize: "var(--text-xs)", marginTop: 2 }}
+                        >
+                          {summarizeChannelTarget(c, t, webPushSubCount)}
                         </div>
                       </div>
-                      <div className="pl-row" style={{ flexShrink: 0, flexWrap: "nowrap" }}>
+                      <div className="pl-row pl-shrink-0 pl-flex-nowrap">
                         <ToggleSwitch
                           checked={c.enabled}
                           ariaLabel={
@@ -902,100 +996,93 @@ export function NotificationsPage() {
           <WebPushCard
             hasWebPushChannel={channels.some((c) => c.type === "web_push")}
             onChannelsChanged={load}
+            onSubscriptionsChanged={setWebPushSubCount}
           />
 
           <Card
             title={t("notify.digestCardTitle")}
             action={
-              digestQueuedCount > 0 || lastDailyDigestDate ? (
-                <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
-                  {digestQueuedCount > 0 && (
-                    <Badge tone="info">
-                      {t("notify.digestQueuedBadge", { count: digestQueuedCount })}
-                    </Badge>
-                  )}
-                  {lastDailyDigestDate && (
-                    <Badge tone="neutral">
-                      {t("notify.digestLastSent", { date: lastDailyDigestDate })}
-                    </Badge>
-                  )}
-                </div>
-              ) : undefined
+              <div className="pl-row pl-gap-1-5 pl-flex-wrap pl-items-center">
+                <Button
+                  size="sm"
+                  disabled={previewingDigest}
+                  onClick={() => void handlePreviewDigest()}
+                >
+                  <Eye size={13} /> {t("notify.digestPreviewBtn")}
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={sendingDigest || !channels.some((c) => c.enabled)}
+                  onClick={() => void handleSendDigestNow()}
+                >
+                  <Send size={13} /> {t("notify.digestSendNowBtn")}
+                </Button>
+              </div>
             }
           >
-            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-              {/* 每日运行汇总面板 */}
+            <div className="pl-flex-col">
               <div
+                className="pl-between"
                 style={{
-                  borderRadius: 10,
-                  background: "var(--bg-elevated)",
-                  border: "1px solid var(--border-subtle)",
-                  overflow: "hidden",
+                  padding: digestConfig.enabled ? "2px 0 12px" : "2px 0",
+                  gap: 12,
+                  alignItems: "center",
                 }}
               >
-                <div
-                  className="pl-between"
-                  style={{ padding: "12px 14px", gap: 12, alignItems: "center" }}
-                >
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ fontSize: 13.5, fontWeight: 600 }}>
-                      {t("notify.digestEnableLabel")}
-                    </div>
-                    <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-                      {t("notify.digestEnableDesc")}
-                    </div>
+                <div className="pl-min-w-0 pl-flex-1">
+                  <div className="pl-text-base pl-font-semibold">
+                    {t("notify.digestEnableLabel")}
                   </div>
-                  <div
-                    className="pl-row"
-                    style={{ gap: 10, flexShrink: 0, flexWrap: "nowrap", alignItems: "center" }}
-                  >
-                    <div
-                      className="pl-schedule-time-pill"
-                      style={{ opacity: digestConfig.enabled ? 1 : 0.55 }}
-                    >
+                  <div className="muted pl-text-xs pl-mt-0-5">{t("notify.digestEnableDesc")}</div>
+                </div>
+                <div className="pl-row pl-gap-2-5 pl-shrink-0 pl-flex-nowrap pl-items-center">
+                  {digestConfig.enabled && (
+                    <div className="pl-schedule-time-pill">
                       <TimeInput
                         variant="inline"
-                        disabled={!digestConfig.enabled}
                         ariaLabel={t("notify.digestDailyTime")}
                         value={digestConfig.dailyTime}
-                        onChange={(dailyTime) =>
-                          setDigestConfig((prev) => ({ ...prev, dailyTime: dailyTime || "21:00" }))
-                        }
+                        onChange={handleDailyTimeChange}
                       />
                     </div>
-                    <ToggleSwitch
-                      checked={digestConfig.enabled}
-                      ariaLabel={t("notify.digestEnableLabel")}
-                      onChange={(enabled) => setDigestConfig((prev) => ({ ...prev, enabled }))}
-                    />
-                  </div>
+                  )}
+                  <ToggleSwitch
+                    checked={digestConfig.enabled}
+                    ariaLabel={t("notify.digestEnableLabel")}
+                    onChange={(enabled) =>
+                      void updateDigestConfig({ enabled }, { clearLegacyChannels: true })
+                    }
+                  />
                 </div>
+              </div>
 
-                <div
-                  style={{
-                    borderTop: "1px solid var(--border-subtle)",
-                    opacity: digestConfig.enabled ? 1 : 0.55,
-                    transition: "opacity 150ms ease",
-                  }}
-                >
+              {digestConfig.enabled && (
+                <>
                   <div
                     className="pl-between"
-                    style={{ padding: "10px 14px", gap: 12, alignItems: "center" }}
+                    style={{
+                      padding: "11px 0",
+                      gap: 12,
+                      alignItems: "center",
+                      borderTop: "1px solid var(--border-subtle)",
+                    }}
                   >
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ fontSize: 13, fontWeight: 500 }}>
+                    <div className="pl-min-w-0 pl-flex-1">
+                      <div className="pl-text-sm pl-font-medium">
                         {t("notify.digestIncludeOutputsLabel")}
                       </div>
-                      <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                      <div className="muted pl-text-xs pl-mt-0-5">
                         {t("notify.digestIncludeOutputsDesc")}
                       </div>
                     </div>
                     <ToggleSwitch
                       checked={digestConfig.includeRunOutputs}
-                      disabled={!digestConfig.enabled}
                       ariaLabel={t("notify.digestIncludeOutputsLabel")}
                       onChange={(includeRunOutputs) =>
-                        setDigestConfig((prev) => ({ ...prev, includeRunOutputs }))
+                        void updateDigestConfig(
+                          { includeRunOutputs },
+                          { clearLegacyChannels: true },
+                        )
                       }
                     />
                   </div>
@@ -1003,181 +1090,55 @@ export function NotificationsPage() {
                   <div
                     className="pl-between"
                     style={{
-                      padding: "10px 14px",
+                      padding: "11px 0 2px",
                       gap: 12,
                       alignItems: "center",
                       borderTop: "1px solid var(--border-subtle)",
                     }}
                   >
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ fontSize: 13, fontWeight: 500 }}>
+                    <div className="pl-min-w-0 pl-flex-1">
+                      <div className="pl-text-sm pl-font-medium">
                         {t("notify.digestSkipEmptyLabel")}
                       </div>
-                      <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                      <div className="muted pl-text-xs pl-mt-0-5">
                         {t("notify.digestSkipEmptyDesc")}
                       </div>
                     </div>
                     <ToggleSwitch
                       checked={digestConfig.skipIfEmpty}
-                      disabled={!digestConfig.enabled}
                       ariaLabel={t("notify.digestSkipEmptyLabel")}
                       onChange={(skipIfEmpty) =>
-                        setDigestConfig((prev) => ({ ...prev, skipIfEmpty }))
+                        void updateDigestConfig({ skipIfEmpty }, { clearLegacyChannels: true })
                       }
                     />
                   </div>
-
-                  {channels.length > 0 && (
-                    <div
-                      style={{
-                        padding: "10px 14px 12px",
-                        borderTop: "1px solid var(--border-subtle)",
-                      }}
-                    >
-                      <div className="pl-between" style={{ marginBottom: 8, gap: 8 }}>
-                        <span style={{ fontSize: 13, fontWeight: 500 }}>
-                          {t("notify.digestTargetChannels")}
-                        </span>
-                        <span className="muted" style={{ fontSize: 11.5 }}>
-                          {t("notify.digestTargetChannelsHint")}
-                        </span>
-                      </div>
-                      <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
-                        {channels.map((ch) => {
-                          const typeKey = CHANNEL_TYPE_LABEL_KEYS[ch.type];
-                          return (
-                            <FilterChip
-                              key={ch.channelId}
-                              active={digestConfig.channelIds.includes(ch.channelId)}
-                              disabled={!digestConfig.enabled}
-                              onClick={() =>
-                                setDigestConfig((prev) => ({
-                                  ...prev,
-                                  channelIds: prev.channelIds.includes(ch.channelId)
-                                    ? prev.channelIds.filter((id) => id !== ch.channelId)
-                                    : [...prev.channelIds, ch.channelId],
-                                }))
-                              }
-                            >
-                              {ch.name} ({typeKey ? t(typeKey) : ch.type})
-                            </FilterChip>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* 实时告警增强面板 */}
-              <div
-                style={{
-                  borderRadius: 10,
-                  background: "var(--bg-elevated)",
-                  border: "1px solid var(--border-subtle)",
-                  overflow: "hidden",
-                }}
-              >
-                <div
-                  className="pl-between"
-                  style={{ padding: "11px 14px", gap: 12, alignItems: "center" }}
-                >
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
-                      <span style={{ fontSize: 13.5, fontWeight: 500 }}>
-                        {t("notify.digestBufferQuietLabel")}
-                      </span>
-                      {digestQueuedCount > 0 && (
-                        <Button
-                          size="sm"
-                          disabled={flushingQuiet}
-                          onClick={() => void handleFlushQuiet()}
-                        >
-                          <Send size={11} /> {t("notify.digestFlushQuietBtn")} ({digestQueuedCount})
-                        </Button>
-                      )}
-                    </div>
-                    <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-                      {t("notify.digestBufferQuietDesc")}
-                    </div>
-                  </div>
-                  <ToggleSwitch
-                    checked={digestConfig.bufferQuietHours}
-                    ariaLabel={t("notify.digestBufferQuietLabel")}
-                    onChange={(bufferQuietHours) =>
-                      setDigestConfig((prev) => ({ ...prev, bufferQuietHours }))
-                    }
-                  />
-                </div>
-
-                <div
-                  className="pl-between"
-                  style={{
-                    padding: "11px 14px",
-                    gap: 12,
-                    alignItems: "center",
-                    borderTop: "1px solid var(--border-subtle)",
-                  }}
-                >
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ fontSize: 13.5, fontWeight: 500 }}>
-                      {t("notify.digestAttachScreenshotLabel")}
-                    </div>
-                    <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-                      {t("notify.digestAttachScreenshotDesc")}
-                    </div>
-                  </div>
-                  <ToggleSwitch
-                    checked={digestConfig.attachFailureScreenshots}
-                    ariaLabel={t("notify.digestAttachScreenshotLabel")}
-                    onChange={(attachFailureScreenshots) =>
-                      setDigestConfig((prev) => ({ ...prev, attachFailureScreenshots }))
-                    }
-                  />
-                </div>
-              </div>
-
-              {/* 底部操作栏 */}
-              <div
-                className="pl-between"
-                style={{ flexWrap: "wrap", gap: 8, paddingTop: 2, alignItems: "center" }}
-              >
-                <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
-                  <Button
-                    size="sm"
-                    disabled={previewingDigest}
-                    onClick={() => void handlePreviewDigest()}
-                  >
-                    <Eye size={13} /> {t("notify.digestPreviewBtn")}
-                  </Button>
-                  <Button
-                    size="sm"
-                    disabled={sendingDigest || !channels.some((c) => c.enabled)}
-                    onClick={() => void handleSendDigestNow()}
-                  >
-                    <Send size={13} /> {t("notify.digestSendNowBtn")}
-                  </Button>
-                </div>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={savingDigest}
-                  onClick={() => void saveDigest()}
-                >
-                  {savingDigest ? t("common.saving") : t("notify.digestSaveBtn")}
-                </Button>
-              </div>
+                </>
+              )}
             </div>
           </Card>
 
-          <Card title={t("notify.rulesCardTitle", { count: rules.length })}>
+          <Card
+            title={t("notify.rulesCardTitle", { count: rules.length })}
+            action={
+              digestQueuedCount > 0 ? (
+                <Badge tone="info">
+                  {t("notify.digestQueuedBadge", { count: digestQueuedCount })}
+                </Badge>
+              ) : undefined
+            }
+          >
             {rules.length === 0 ? (
               <EmptyState
                 title={t("notify.rulesEmptyTitle")}
                 detail={t("notify.rulesEmptyDetail")}
+                action={
+                  <Button size="sm" onClick={openCreateRule}>
+                    <Plus size={14} /> {t("notify.newRuleBtn")}
+                  </Button>
+                }
               />
             ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <div className="pl-flex-col pl-gap-2-5">
                 {rules.map((r) => {
                   const sevMeta = SEVERITY_META[r.minSeverity];
                   const sevLabel = sevMeta ? t(sevMeta.labelKey) : r.minSeverity;
@@ -1194,8 +1155,8 @@ export function NotificationsPage() {
                         gap: 10,
                       }}
                     >
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div className="pl-row" style={{ flexWrap: "wrap" }}>
+                      <div className="pl-min-w-0 pl-flex-1">
+                        <div className="pl-row pl-flex-wrap">
                           <strong>{r.name}</strong>
                           <Badge tone={sevTone}>
                             {t("notify.minSeverityBadge", { level: sevLabel })}
@@ -1212,7 +1173,7 @@ export function NotificationsPage() {
                             <Badge tone="info">{t("notify.customTemplateBadge")}</Badge>
                           )}
                         </div>
-                        <div className="muted mono" style={{ fontSize: 12, marginTop: 2 }}>
+                        <div className="muted mono pl-text-xs pl-mt-0-5">
                           {t("notify.ruleSummaryEvents", {
                             events: r.events.join(", ") || t("notify.allEvents"),
                           })}
@@ -1226,7 +1187,7 @@ export function NotificationsPage() {
                             : ""}
                         </div>
                       </div>
-                      <div className="pl-row" style={{ flexShrink: 0, flexWrap: "nowrap" }}>
+                      <div className="pl-row pl-shrink-0 pl-flex-nowrap">
                         <ToggleSwitch
                           checked={r.enabled}
                           ariaLabel={
@@ -1252,6 +1213,44 @@ export function NotificationsPage() {
                     </div>
                   );
                 })}
+              </div>
+            )}
+
+            {(hasQuietRule || digestQueuedCount > 0) && (
+              <div
+                className="pl-between"
+                style={{
+                  marginTop: 12,
+                  paddingTop: 12,
+                  borderTop: "1px solid var(--border-subtle)",
+                  gap: 12,
+                  alignItems: "center",
+                }}
+              >
+                <div className="pl-min-w-0 pl-flex-1">
+                  <div className="pl-row pl-gap-2 pl-flex-wrap pl-items-center">
+                    <span className="pl-text-base pl-font-medium">
+                      {t("notify.digestBufferQuietLabel")}
+                    </span>
+                    {digestQueuedCount > 0 && (
+                      <Button
+                        size="sm"
+                        disabled={flushingQuiet}
+                        onClick={() => void handleFlushQuiet()}
+                      >
+                        <Send size={11} /> {t("notify.digestFlushQuietBtn")} ({digestQueuedCount})
+                      </Button>
+                    )}
+                  </div>
+                  <div className="muted pl-text-xs pl-mt-0-5">
+                    {t("notify.digestBufferQuietDesc")}
+                  </div>
+                </div>
+                <ToggleSwitch
+                  checked={digestConfig.bufferQuietHours}
+                  ariaLabel={t("notify.digestBufferQuietLabel")}
+                  onChange={(bufferQuietHours) => void updateDigestConfig({ bufferQuietHours })}
+                />
               </div>
             )}
           </Card>
@@ -1303,12 +1302,12 @@ export function NotificationsPage() {
               <table className="pl-table">
                 <thead>
                   <tr>
-                    <th>{t("notify.colTitle")}</th>
-                    <th>{t("notify.colChannel")}</th>
-                    <th>{t("notify.colSeverity")}</th>
-                    <th>{t("notify.colStatus")}</th>
-                    <th>{t("notify.colTime")}</th>
-                    <th style={{ textAlign: "right" }}>{t("notify.colActions")}</th>
+                    <th className="pl-w-full">{t("notify.colTitle")}</th>
+                    <th className="pl-nowrap">{t("notify.colChannel")}</th>
+                    <th className="pl-nowrap">{t("notify.colSeverity")}</th>
+                    <th className="pl-nowrap">{t("notify.colStatus")}</th>
+                    <th className="pl-nowrap">{t("notify.colTime")}</th>
+                    <th className="pl-text-right pl-nowrap">{t("notify.colActions")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1319,36 +1318,75 @@ export function NotificationsPage() {
                     const st = formatDeliveryStatus(l.status, t);
                     const ch = channelMap.get(l.channelId);
                     const chTypeKey = ch ? CHANNEL_TYPE_LABEL_KEYS[ch.type] : undefined;
+                    const errorDetail = l.status === "failed" ? l.errorMessage?.trim() : undefined;
+                    const isExpanded = expandedLogId === l.id;
                     return (
                       <tr key={l.id}>
-                        <td>{l.title}</td>
-                        <td title={l.channelId}>
+                        <td style={{ width: "100%", maxWidth: 0 }}>
+                          <div className="truncate" title={l.title}>
+                            {l.title}
+                          </div>
+                          {errorDetail && (
+                            <button
+                              type="button"
+                              title={errorDetail}
+                              onClick={() => setExpandedLogId(isExpanded ? null : l.id)}
+                              className="mono"
+                              style={{
+                                display: "block",
+                                width: "100%",
+                                textAlign: "left",
+                                background: "none",
+                                border: "none",
+                                padding: 0,
+                                marginTop: 2,
+                                fontSize: "var(--text-xs)",
+                                lineHeight: 1.45,
+                                cursor: "pointer",
+                                color:
+                                  "color-mix(in srgb, var(--status-danger) 85%, var(--text-muted))",
+                                ...(isExpanded
+                                  ? { whiteSpace: "pre-wrap", wordBreak: "break-word" }
+                                  : {
+                                      overflow: "hidden",
+                                      textOverflow: "ellipsis",
+                                      whiteSpace: "nowrap",
+                                    }),
+                              }}
+                            >
+                              {errorDetail}
+                            </button>
+                          )}
+                        </td>
+                        <td
+                          title={
+                            ch ? `${ch.name} (${chTypeKey ? t(chTypeKey) : ch.type})` : l.channelId
+                          }
+                          className="pl-nowrap"
+                        >
                           {ch ? (
-                            <span className="pl-row" style={{ gap: 6, flexWrap: "nowrap" }}>
-                              <span>{ch.name}</span>
-                              <Badge tone="neutral">{chTypeKey ? t(chTypeKey) : ch.type}</Badge>
-                            </span>
+                            ch.name
                           ) : (
                             <span className="muted">{t("notify.deletedChannel")}</span>
                           )}
                         </td>
-                        <td>
+                        <td className="pl-nowrap">
                           <Badge tone={sevTone}>{sevLabel}</Badge>
                         </td>
-                        <td>
+                        <td className="pl-nowrap">
                           <Badge tone={st.tone}>{st.label}</Badge>
                         </td>
-                        <td className="tabular muted">{formatTime(l.createdAt)}</td>
-                        <td style={{ textAlign: "right" }}>
+                        <td className="tabular muted pl-nowrap">{formatDateTime(l.createdAt)}</td>
+                        <td className="pl-text-right pl-nowrap">
                           <Button
                             size="sm"
-                            variant="danger"
+                            variant="ghost"
                             iconOnly
                             disabled={deletingLogId === l.id || clearingLogs}
                             aria-label={t("notify.deleteLogAria")}
                             onClick={() => void deleteLog(l.id)}
                           >
-                            <Trash2 size={12} />
+                            <Trash2 size={13} />
                           </Button>
                         </td>
                       </tr>
@@ -1365,37 +1403,61 @@ export function NotificationsPage() {
                 const sevTone = sevMeta ? sevMeta.tone : ("neutral" as const);
                 const st = formatDeliveryStatus(l.status, t);
                 const ch = channelMap.get(l.channelId);
-                const chTypeKey = ch ? CHANNEL_TYPE_LABEL_KEYS[ch.type] : undefined;
+                const errorDetail = l.status === "failed" ? l.errorMessage?.trim() : undefined;
+                const isExpanded = expandedLogId === l.id;
                 return (
                   <div key={l.id} className="pl-mobile-card">
                     <div className="pl-mobile-card-head">
                       <div className="pl-mobile-card-title">{l.title}</div>
                       <Badge tone={st.tone}>{st.label}</Badge>
                     </div>
+                    {errorDetail && (
+                      <button
+                        type="button"
+                        title={errorDetail}
+                        onClick={() => setExpandedLogId(isExpanded ? null : l.id)}
+                        className="mono"
+                        style={{
+                          display: "block",
+                          width: "100%",
+                          textAlign: "left",
+                          background: "none",
+                          border: "none",
+                          padding: 0,
+                          marginTop: 4,
+                          fontSize: "var(--text-xs)",
+                          lineHeight: 1.45,
+                          cursor: "pointer",
+                          color: "color-mix(in srgb, var(--status-danger) 85%, var(--text-muted))",
+                          ...(isExpanded
+                            ? { whiteSpace: "pre-wrap", wordBreak: "break-word" }
+                            : {
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                                whiteSpace: "nowrap",
+                              }),
+                        }}
+                      >
+                        {errorDetail}
+                      </button>
+                    )}
                     <div className="pl-mobile-card-meta">
                       <Badge tone={sevTone}>{sevLabel}</Badge>
-                      {ch ? (
-                        <>
-                          <span>{ch.name}</span>
-                          <Badge tone="neutral">{chTypeKey ? t(chTypeKey) : ch.type}</Badge>
-                        </>
-                      ) : (
-                        <span>{t("notify.deletedChannel")}</span>
-                      )}
+                      <span>{ch ? ch.name : t("notify.deletedChannel")}</span>
                     </div>
                     <div className="pl-mobile-card-foot">
-                      <span className="muted tabular" style={{ fontSize: 11.5 }}>
-                        {formatTime(l.createdAt)}
+                      <span className="muted tabular pl-text-xs">
+                        {formatDateTime(l.createdAt)}
                       </span>
                       <Button
                         size="sm"
-                        variant="danger"
+                        variant="ghost"
                         iconOnly
                         disabled={deletingLogId === l.id || clearingLogs}
                         aria-label={t("notify.deleteLogAria")}
                         onClick={() => void deleteLog(l.id)}
                       >
-                        <Trash2 size={12} />
+                        <Trash2 size={13} />
                       </Button>
                     </div>
                   </div>
@@ -1432,20 +1494,32 @@ export function NotificationsPage() {
             <select
               className="pl-select"
               value={chType}
-              onChange={(e) => setChType(e.target.value as NotificationChannelConfig["type"])}
+              onChange={(e) => {
+                const nextType = e.target.value as NotificationChannelConfig["type"];
+                setChFormError(null);
+                if (!editingChannel && chName.trim() === defaultChannelNameForType(chType)) {
+                  setChName(defaultChannelNameForType(nextType));
+                }
+                setChType(nextType);
+              }}
             >
+              <option value="web_push">{t("notify.channelOption.webPush")}</option>
               <option value="bark">Bark</option>
               <option value="feishu">{t("notify.channelOption.feishu")}</option>
               <option value="dingtalk">{t("notify.channelOption.dingtalk")}</option>
               <option value="wecom">{t("notify.channelOption.wecom")}</option>
               <option value="telegram">{t("notify.channelOption.telegram")}</option>
-              <option value="web_push">{t("notify.channelOption.webPush")}</option>
               <option value="webhook">{t("notify.channelType.webhook")}</option>
             </select>
           </label>
         </div>
+        {chFormError && (
+          <div role="alert" className="pl-text-sm pl-text-danger">
+            {chFormError}
+          </div>
+        )}
         <div className="pl-between">
-          <span style={{ fontSize: 13.5, fontWeight: 500 }}>{t("notify.fieldEnableChannel")}</span>
+          <span className="pl-text-base pl-font-medium">{t("notify.fieldEnableChannel")}</span>
           <ToggleSwitch
             checked={chEnabled}
             ariaLabel={t("notify.fieldEnableChannel")}
@@ -1508,7 +1582,12 @@ export function NotificationsPage() {
                   <Button
                     size="sm"
                     variant="ghost"
-                    style={{ height: 22, minHeight: 22, padding: "0 6px", fontSize: 11.5 }}
+                    style={{
+                      height: 22,
+                      minHeight: 22,
+                      padding: "0 6px",
+                      fontSize: "var(--text-xs)",
+                    }}
                     onClick={() => setBarkIcon("")}
                   >
                     {t("notify.barkIconResetBtn")}
@@ -1524,7 +1603,7 @@ export function NotificationsPage() {
               {!barkIcon.trim() && (
                 <div className="pl-notify-icon-preview">
                   <img src="/icon-192.png" alt="Pilotlight" />
-                  <div style={{ minWidth: 0, flex: 1 }}>
+                  <div className="pl-min-w-0 pl-flex-1">
                     <Badge tone="amber">{t("notify.barkIconDefaultBadge")}</Badge>
                     <p className="pl-help-text" style={{ marginTop: 3 }}>
                       {t("notify.fieldBarkIconHint")}
@@ -1699,7 +1778,7 @@ export function NotificationsPage() {
           />
         </label>
         <div className="pl-between">
-          <span style={{ fontSize: 13.5, fontWeight: 500 }}>{t("notify.fieldEnableRule")}</span>
+          <span className="pl-text-base pl-font-medium">{t("notify.fieldEnableRule")}</span>
           <ToggleSwitch
             checked={ruleEnabled}
             ariaLabel={t("notify.fieldEnableRule")}
@@ -1708,7 +1787,7 @@ export function NotificationsPage() {
         </div>
         <div className="pl-field">
           <span className="pl-label">{t("notify.fieldCommonEvents")}</span>
-          <div className="pl-row" style={{ flexWrap: "wrap" }}>
+          <div className="pl-row pl-flex-wrap">
             {visibleRuleEvents.map((ev) => (
               <FilterChip
                 key={ev.id}
@@ -1720,14 +1799,20 @@ export function NotificationsPage() {
             ))}
           </div>
         </div>
-        <label className="pl-field">
-          <span className="pl-label">{t("notify.fieldMatchEvents")}</span>
-          <input
-            className="pl-input mono"
-            value={ruleEvents}
-            onChange={(e) => setRuleEvents(e.target.value)}
-          />
-        </label>
+        <CollapsibleSection
+          title={t("notify.ruleAdvancedEventsTitle")}
+          subtitle={t("notify.ruleAdvancedEventsSubtitle")}
+          defaultOpen={false}
+        >
+          <label className="pl-field">
+            <span className="pl-label">{t("notify.fieldMatchEvents")}</span>
+            <input
+              className="pl-input mono"
+              value={ruleEvents}
+              onChange={(e) => setRuleEvents(e.target.value)}
+            />
+          </label>
+        </CollapsibleSection>
         <div className="pl-grid pl-grid-2">
           <label className="pl-field">
             <span className="pl-label">{t("notify.fieldMinSeverity")}</span>
@@ -1748,9 +1833,10 @@ export function NotificationsPage() {
             <span className="pl-label">{t("notify.fieldCooldown")}</span>
             <input
               type="number"
+              min={0}
               className="pl-input"
               value={cooldownSeconds}
-              onChange={(e) => setCooldownSeconds(Number(e.target.value) || 0)}
+              onChange={(e) => setCooldownSeconds(Math.max(0, Number(e.target.value) || 0))}
             />
           </label>
         </div>
@@ -1801,7 +1887,7 @@ export function NotificationsPage() {
             value={bodyTemplate}
             onChange={(e) => setBodyTemplate(e.target.value)}
           />
-          <span className="muted" style={{ fontSize: 11.5 }}>
+          <span className="muted pl-text-xs">
             {t("notify.templateHint", {
               vars: "{{output.key}}, {{run.label}}, {{run.status}}, {{account.remark}}, {{title}}, {{body}}",
             })}
@@ -1810,7 +1896,7 @@ export function NotificationsPage() {
         {channels.length > 0 && (
           <div className="pl-field">
             <span className="pl-label">{t("notify.fieldLimitChannels")}</span>
-            <div className="pl-row" style={{ flexWrap: "wrap" }}>
+            <div className="pl-row pl-flex-wrap">
               {channels.map((ch) => {
                 const typeKey = CHANNEL_TYPE_LABEL_KEYS[ch.type];
                 return (
@@ -1835,7 +1921,7 @@ export function NotificationsPage() {
         {(!isHeadlessMode || ruleTargetIds.length > 0) && (
           <div className="pl-field">
             <span className="pl-label">{t("notify.fieldLimitDevices")}</span>
-            <div className="pl-row" style={{ flexWrap: "wrap" }}>
+            <div className="pl-row pl-flex-wrap">
               <FilterChip
                 active={ruleTargetIds.includes(DEFAULT_HEADLESS_POOL_ID)}
                 onClick={() =>
@@ -1938,18 +2024,6 @@ export function NotificationsPage() {
         open={Boolean(digestPreview)}
         title={t("notify.digestPreviewModalTitle", { date: digestPreview?.date ?? "" })}
         onClose={() => setDigestPreview(null)}
-        footer={
-          <Button
-            variant="primary"
-            disabled={sendingDigest || !channels.some((c) => c.enabled)}
-            onClick={() => {
-              setDigestPreview(null);
-              void handleSendDigestNow();
-            }}
-          >
-            <Send size={12} /> {t("notify.digestSendNowBtn")}
-          </Button>
-        }
       >
         {digestPreview && (
           <pre
@@ -1957,7 +2031,7 @@ export function NotificationsPage() {
             style={{
               whiteSpace: "pre-wrap",
               wordBreak: "break-word",
-              fontSize: 12.5,
+              fontSize: "var(--text-sm)",
               lineHeight: 1.6,
               margin: 0,
               padding: 12,

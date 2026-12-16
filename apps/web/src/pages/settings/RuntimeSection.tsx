@@ -6,7 +6,13 @@ import {
   SettingRow,
   ToggleSwitch,
 } from "../../components/settings/SettingsControls.js";
-import { Badge, Button, Card } from "../../components/ui/index.js";
+import {
+  Badge,
+  Button,
+  Card,
+  CollapsibleSection,
+  ConfirmDialog,
+} from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
@@ -20,8 +26,10 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
   const { pushToast, isHeadlessMode, refreshDevices, refreshStatus } = useAppStore();
   const { t } = useI18n();
   const [pruningHistory, setPruningHistory] = useState(false);
+  const [confirmPruneOpen, setConfirmPruneOpen] = useState(false);
   const [testingProxy, setTestingProxy] = useState(false);
   const [exportingBackup, setExportingBackup] = useState(false);
+  const [confirmExportOpen, setConfirmExportOpen] = useState(false);
   const [includeScriptsInBackup, setIncludeScriptsInBackup] = useState(true);
   const [importingBackup, setImportingBackup] = useState(false);
   const [importStrategy, setImportStrategy] = useState<"merge" | "skip-existing">("merge");
@@ -156,35 +164,7 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
       <Card
         title={t("settings.runtime.retentionCard")}
         action={
-          <Button
-            size="sm"
-            disabled={pruningHistory}
-            onClick={() => {
-              if (pruningHistory) return;
-              setPruningHistory(true);
-              void api
-                .pruneHistory({
-                  keepDays: config.retention?.keepDays ?? 14,
-                  maxRuns: config.retention?.maxRuns ?? 300,
-                })
-                .then((res) =>
-                  pushToast(
-                    t("settings.runtime.pruneDone", {
-                      runs: res.deletedRuns,
-                      events: res.deletedEvents,
-                    }),
-                    { tone: "success" },
-                  ),
-                )
-                .catch((err) =>
-                  pushToast(t("settings.runtime.pruneFailed"), {
-                    tone: "danger",
-                    detail: err instanceof Error ? err.message : String(err),
-                  }),
-                )
-                .finally(() => setPruningHistory(false));
-            }}
-          >
+          <Button size="sm" disabled={pruningHistory} onClick={() => setConfirmPruneOpen(true)}>
             <Trash2 size={12} />{" "}
             {pruningHistory ? t("common.processing") : t("settings.runtime.pruneNow")}
           </Button>
@@ -381,115 +361,13 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
       <Card title={t("settings.runtime.gatewayCard")}>
         <p className="pl-help-text">{t("settings.runtime.gatewayDesc")}</p>
         <div className="pl-grid pl-grid-2">
-          <label className="pl-field">
-            <span className="pl-label">{t("settings.runtime.maxCallsPerSec")}</span>
-            <input
-              type="number"
-              min={1}
-              max={10000}
-              className="pl-input mono"
-              value={config.scriptGateway.maxCallsPerSecond}
-              onChange={(e) =>
-                onChangeConfig({
-                  ...config,
-                  scriptGateway: {
-                    ...config.scriptGateway,
-                    maxCallsPerSecond: Math.max(1, Number(e.target.value) || 120),
-                  },
-                })
-              }
-            />
-          </label>
-          <label className="pl-field">
-            <span className="pl-label">{t("settings.runtime.maxCallsTotal")}</span>
-            <input
-              type="number"
-              min={1}
-              max={1000000}
-              className="pl-input mono"
-              value={config.scriptGateway.maxCallsTotal}
-              onChange={(e) =>
-                onChangeConfig({
-                  ...config,
-                  scriptGateway: {
-                    ...config.scriptGateway,
-                    maxCallsTotal: Math.max(1, Number(e.target.value) || 5000),
-                  },
-                })
-              }
-            />
-          </label>
-          <label className="pl-field">
-            <span className="pl-label">{t("settings.runtime.maxLogEntries")}</span>
-            <input
-              type="number"
-              min={1}
-              max={100000}
-              className="pl-input mono"
-              value={config.scriptGateway.maxLogEntries}
-              onChange={(e) =>
-                onChangeConfig({
-                  ...config,
-                  scriptGateway: {
-                    ...config.scriptGateway,
-                    maxLogEntries: Math.max(1, Number(e.target.value) || 5000),
-                  },
-                })
-              }
-            />
-          </label>
-          <label className="pl-field">
-            <span className="pl-label">{t("settings.runtime.logLevel")}</span>
-            <select
-              className="pl-select"
-              value={config.scriptGateway.logLevel ?? "debug"}
-              onChange={(e) =>
-                onChangeConfig({
-                  ...config,
-                  scriptGateway: {
-                    ...config.scriptGateway,
-                    logLevel: e.target.value as "debug" | "info" | "warn" | "error",
-                  },
-                })
-              }
-            >
-              <option value="debug">debug</option>
-              <option value="info">info</option>
-              <option value="warn">warn</option>
-              <option value="error">error</option>
-            </select>
-            <span className="pl-help-text">{t("settings.runtime.logLevelDesc")}</span>
-          </label>
-          <label className="pl-field">
-            <span className="pl-label">{t("settings.runtime.httpMaxTimeoutMs")}</span>
-            <input
-              type="number"
-              min={1000}
-              max={300000}
-              step={1000}
-              className="pl-input mono"
-              value={config.scriptGateway.httpMaxTimeoutMs ?? 60_000}
-              onChange={(e) =>
-                onChangeConfig({
-                  ...config,
-                  scriptGateway: {
-                    ...config.scriptGateway,
-                    httpMaxTimeoutMs: Math.min(
-                      300_000,
-                      Math.max(1000, Math.floor(Number(e.target.value) || 60_000)),
-                    ),
-                  },
-                })
-              }
-            />
-          </label>
           <div className="pl-field">
             <span className="pl-label">{t("settings.runtime.httpProxy")}</span>
-            <div className="pl-row" style={{ gap: 8 }}>
+            <div className="pl-row pl-gap-2">
               <input
                 type="text"
-                className="pl-input mono"
-                style={{ flex: 1 }}
+                aria-label={t("settings.runtime.httpProxy")}
+                className="pl-input mono pl-flex-1"
                 placeholder={t("settings.runtime.httpProxyPlaceholder")}
                 value={config.scriptGateway.httpProxy ?? ""}
                 onChange={(e) =>
@@ -504,6 +382,7 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
               />
               <Button
                 size="sm"
+                loading={testingProxy}
                 disabled={testingProxy || !(config.scriptGateway.httpProxy ?? "").trim()}
                 onClick={async () => {
                   const raw = (config.scriptGateway.httpProxy ?? "").trim();
@@ -558,7 +437,7 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
             <span className="pl-help-text">{t("settings.runtime.httpNoProxyHint")}</span>
           </label>
         </div>
-        <div className="pl-setting-list" style={{ marginTop: 12 }}>
+        <div className="pl-setting-list pl-mt-3">
           <SettingRow
             title={t("settings.runtime.allowProxyFakeIp")}
             description={
@@ -586,6 +465,116 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
             }
           />
         </div>
+        <CollapsibleSection
+          title={t("settings.runtime.gatewayAdvancedTitle")}
+          subtitle={`${config.scriptGateway.maxCallsPerSecond}/s · ${config.scriptGateway.maxCallsTotal} · ${config.scriptGateway.logLevel ?? "debug"} · ${Math.round((config.scriptGateway.httpMaxTimeoutMs ?? 60_000) / 1000)}s`}
+          defaultOpen={false}
+        >
+          <div className="pl-grid pl-grid-2">
+            <label className="pl-field">
+              <span className="pl-label">{t("settings.runtime.maxCallsPerSec")}</span>
+              <input
+                type="number"
+                min={1}
+                max={10000}
+                className="pl-input mono"
+                value={config.scriptGateway.maxCallsPerSecond}
+                onChange={(e) =>
+                  onChangeConfig({
+                    ...config,
+                    scriptGateway: {
+                      ...config.scriptGateway,
+                      maxCallsPerSecond: Math.max(1, Number(e.target.value) || 120),
+                    },
+                  })
+                }
+              />
+            </label>
+            <label className="pl-field">
+              <span className="pl-label">{t("settings.runtime.maxCallsTotal")}</span>
+              <input
+                type="number"
+                min={1}
+                max={1000000}
+                className="pl-input mono"
+                value={config.scriptGateway.maxCallsTotal}
+                onChange={(e) =>
+                  onChangeConfig({
+                    ...config,
+                    scriptGateway: {
+                      ...config.scriptGateway,
+                      maxCallsTotal: Math.max(1, Number(e.target.value) || 5000),
+                    },
+                  })
+                }
+              />
+            </label>
+            <label className="pl-field">
+              <span className="pl-label">{t("settings.runtime.maxLogEntries")}</span>
+              <input
+                type="number"
+                min={1}
+                max={100000}
+                className="pl-input mono"
+                value={config.scriptGateway.maxLogEntries}
+                onChange={(e) =>
+                  onChangeConfig({
+                    ...config,
+                    scriptGateway: {
+                      ...config.scriptGateway,
+                      maxLogEntries: Math.max(1, Number(e.target.value) || 5000),
+                    },
+                  })
+                }
+              />
+            </label>
+            <label className="pl-field">
+              <span className="pl-label">{t("settings.runtime.logLevel")}</span>
+              <select
+                className="pl-select"
+                value={config.scriptGateway.logLevel ?? "debug"}
+                onChange={(e) =>
+                  onChangeConfig({
+                    ...config,
+                    scriptGateway: {
+                      ...config.scriptGateway,
+                      logLevel: e.target.value as "debug" | "info" | "warn" | "error",
+                    },
+                  })
+                }
+              >
+                <option value="debug">debug</option>
+                <option value="info">info</option>
+                <option value="warn">warn</option>
+                <option value="error">error</option>
+              </select>
+              <span className="pl-help-text">{t("settings.runtime.logLevelDesc")}</span>
+            </label>
+            <label className="pl-field">
+              <span className="pl-label">{t("settings.runtime.httpMaxTimeoutMs")}</span>
+              <input
+                type="number"
+                min={1000}
+                max={300000}
+                step={1000}
+                className="pl-input mono"
+                value={config.scriptGateway.httpMaxTimeoutMs ?? 60_000}
+                onChange={(e) =>
+                  onChangeConfig({
+                    ...config,
+                    scriptGateway: {
+                      ...config.scriptGateway,
+                      httpMaxTimeoutMs: Math.min(
+                        300_000,
+                        Math.max(1000, Math.floor(Number(e.target.value) || 60_000)),
+                      ),
+                    },
+                  })
+                }
+              />
+            </label>
+          </div>
+        </CollapsibleSection>
       </Card>
 
       <Card title={t("settings.runtime.headlessCard")}>
@@ -615,8 +604,8 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
       <Card
         title={t("settings.runtime.backupCard")}
         action={
-          <div className="pl-row" style={{ gap: 6 }}>
-            <Button size="sm" disabled={exportingBackup} onClick={() => void handleExportBackup()}>
+          <div className="pl-row pl-gap-1-5">
+            <Button size="sm" disabled={exportingBackup} onClick={() => setConfirmExportOpen(true)}>
               <Download size={12} />{" "}
               {exportingBackup ? t("common.processing") : t("settings.runtime.backupExportBtn")}
             </Button>
@@ -669,7 +658,7 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
         }
       >
         <p className="pl-help-text">{t("settings.runtime.backupDesc")}</p>
-        <div className="pl-setting-list" style={{ marginTop: 8 }}>
+        <div className="pl-setting-list pl-mt-2">
           <SettingRow
             title={t("settings.runtime.backupIncludeScriptsTitle")}
             description={t("settings.runtime.backupIncludeScriptsDesc")}
@@ -693,11 +682,11 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
               display: "flex",
               flexDirection: "column",
               gap: 10,
-              fontSize: 12.5,
+              fontSize: "var(--text-sm)",
             }}
           >
-            <div className="pl-between" style={{ gap: 8, flexWrap: "wrap" }}>
-              <div className="pl-row" style={{ gap: 6 }}>
+            <div className="pl-between pl-gap-2 pl-flex-wrap">
+              <div className="pl-row pl-gap-1-5">
                 <strong>{t("settings.runtime.backupPreviewTitle")}</strong>
                 <Badge tone="info">{pendingFileName}</Badge>
               </div>
@@ -789,11 +778,9 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
               </table>
             </div>
             {previewReport.warnings.length > 0 && (
-              <div style={{ fontSize: 11.5, color: "var(--status-warn)" }}>
-                {previewReport.warnings.join(" · ")}
-              </div>
+              <div className="pl-text-xs pl-text-warn">{previewReport.warnings.join(" · ")}</div>
             )}
-            <div className="pl-row" style={{ justifyContent: "flex-end", gap: 6 }}>
+            <div className="pl-row pl-justify-end pl-gap-1-5">
               <Button
                 size="sm"
                 disabled={importingBackup}
@@ -819,6 +806,53 @@ export function RuntimeSection({ config, onChangeConfig }: RuntimeSectionProps) 
           </div>
         )}
       </Card>
+
+      <ConfirmDialog
+        open={confirmPruneOpen}
+        title={t("settings.runtime.pruneConfirmTitle")}
+        message={t("settings.runtime.pruneConfirmMsg")}
+        danger
+        confirmLabel={t("settings.runtime.pruneNow")}
+        onConfirm={() => {
+          setConfirmPruneOpen(false);
+          if (pruningHistory) return;
+          setPruningHistory(true);
+          void api
+            .pruneHistory({
+              keepDays: config.retention?.keepDays ?? 14,
+              maxRuns: config.retention?.maxRuns ?? 300,
+            })
+            .then((res) =>
+              pushToast(
+                t("settings.runtime.pruneDone", {
+                  runs: res.deletedRuns,
+                  events: res.deletedEvents,
+                }),
+                { tone: "success" },
+              ),
+            )
+            .catch((err) =>
+              pushToast(t("settings.runtime.pruneFailed"), {
+                tone: "danger",
+                detail: err instanceof Error ? err.message : String(err),
+              }),
+            )
+            .finally(() => setPruningHistory(false));
+        }}
+        onClose={() => setConfirmPruneOpen(false)}
+      />
+
+      <ConfirmDialog
+        open={confirmExportOpen}
+        title={t("settings.runtime.backupExportConfirmTitle")}
+        message={t("settings.runtime.backupExportConfirmMsg")}
+        confirmLabel={t("settings.runtime.backupExportConfirmBtn")}
+        onConfirm={() => {
+          setConfirmExportOpen(false);
+          void handleExportBackup();
+        }}
+        onClose={() => setConfirmExportOpen(false)}
+      />
     </>
   );
 }

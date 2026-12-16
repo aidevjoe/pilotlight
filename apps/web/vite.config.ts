@@ -41,6 +41,9 @@ export default defineConfig({
           if (id.includes("node_modules/lucide-react/")) {
             return "icons-vendor";
           }
+          if (id.includes("node_modules/@codemirror/") || id.includes("node_modules/@lezer/")) {
+            return "codemirror-vendor";
+          }
           return undefined;
         },
       },

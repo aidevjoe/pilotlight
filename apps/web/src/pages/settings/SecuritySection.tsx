@@ -1,3 +1,4 @@
+import { DEFAULT_SERVER_URL } from "@pilot/contracts";
 import {
   Copy,
   KeyRound,
@@ -12,6 +13,7 @@ import {
 import { useState } from "react";
 import { Badge, Button, Card, ConfirmDialog, SecretInput } from "../../components/ui/index.js";
 import { type AuthTokenItem, api } from "../../lib/api/client.js";
+import { formatApiError } from "../../lib/api/errors.js";
 import type { AssetCheckReport } from "../../lib/api/types.js";
 import { useAuth } from "../../lib/auth-context.js";
 import { useI18n } from "../../lib/i18n/index.js";
@@ -27,7 +29,7 @@ export interface SecuritySectionProps {
 
 export function SecuritySection({ assets, tokens, authRequired, onReload }: SecuritySectionProps) {
   const { authState, refreshAuthState, logout } = useAuth();
-  const { pushToast, isHeadlessMode: storeHeadlessMode } = useAppStore();
+  const { pushToast, isHeadlessMode: storeHeadlessMode, updateInfo } = useAppStore();
   const { t, formatDateTime } = useI18n();
   const isHeadlessMode = storeHeadlessMode || assets?.mode === "headless";
   const assetsRequired = assets?.required ?? !isHeadlessMode;
@@ -39,10 +41,12 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
   const [setupUsername, setSetupUsername] = useState("admin");
   const [setupPassword, setSetupPassword] = useState("");
   const [setupConfirm, setSetupConfirm] = useState("");
+  const [setupError, setSetupError] = useState<string | null>(null);
   const [setupBusy, setSetupBusy] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
   const [testingMcp, setTestingMcp] = useState(false);
@@ -66,17 +70,18 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
   };
 
   const handleSetupAdmin = async () => {
+    setSetupError(null);
     const cleanUser = setupUsername.trim();
     if (cleanUser.length < 2) {
-      pushToast(t("auth.errUsernameMin"), { tone: "warn" });
+      setSetupError(t("auth.errUsernameMin"));
       return;
     }
     if (setupPassword.length < 8) {
-      pushToast(t("auth.errPasswordMin"), { tone: "warn" });
+      setSetupError(t("auth.errPasswordMin"));
       return;
     }
     if (setupPassword !== setupConfirm) {
-      pushToast(t("auth.errPasswordMismatch"), { tone: "warn" });
+      setSetupError(t("auth.errPasswordMismatch"));
       return;
     }
     setSetupBusy(true);
@@ -87,9 +92,11 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
       await Promise.all([refreshAuthState(), onReload()]);
       pushToast(t("settings.security.adminEnabledToast"), { tone: "success" });
     } catch (err) {
+      const msg = formatApiError(err, t, { context: "setup" });
+      setSetupError(msg);
       pushToast(t("settings.security.enableAdminFailed"), {
         tone: "danger",
-        detail: err instanceof Error ? err.message : String(err),
+        detail: msg,
       });
     } finally {
       setSetupBusy(false);
@@ -97,12 +104,13 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
   };
 
   const handleChangePassword = async () => {
+    setPasswordError(null);
     if (!currentPassword || newPassword.length < 8) {
-      pushToast(t("settings.security.passwordRequiredWarn"), { tone: "warn" });
+      setPasswordError(t("settings.security.passwordRequiredWarn"));
       return;
     }
     if (newPassword !== confirmNewPassword) {
-      pushToast(t("settings.security.newPasswordMismatch"), { tone: "warn" });
+      setPasswordError(t("settings.security.newPasswordMismatch"));
       return;
     }
     setPasswordBusy(true);
@@ -114,9 +122,11 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
       await refreshAuthState();
       pushToast(t("settings.security.passwordUpdated"), { tone: "success" });
     } catch (err) {
+      const msg = formatApiError(err, t, { context: "password" });
+      setPasswordError(msg);
       pushToast(t("settings.security.passwordFailed"), {
         tone: "danger",
-        detail: err instanceof Error ? err.message : String(err),
+        detail: msg,
       });
     } finally {
       setPasswordBusy(false);
@@ -156,7 +166,7 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
               e.preventDefault();
               void handleSetupAdmin();
             }}
-            style={{ display: "flex", flexDirection: "column", gap: 12 }}
+            className="pl-flex-col pl-gap-3"
           >
             <p className="pl-help-text">{t("settings.security.setupDesc")}</p>
             <div className="pl-grid pl-grid-3">
@@ -191,6 +201,11 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
                 />
               </div>
             </div>
+            {setupError && (
+              <div role="alert" className="pl-text-sm pl-text-danger">
+                {setupError}
+              </div>
+            )}
             <div>
               <Button type="submit" size="sm" variant="primary" disabled={setupBusy}>
                 <ShieldCheck size={14} />{" "}
@@ -204,7 +219,7 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
               e.preventDefault();
               void handleChangePassword();
             }}
-            style={{ display: "flex", flexDirection: "column", gap: 12 }}
+            className="pl-flex-col pl-gap-3"
           >
             <div className="pl-grid pl-grid-3">
               <div className="pl-field">
@@ -238,7 +253,12 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
                 />
               </div>
             </div>
-            <div className="pl-between" style={{ flexWrap: "wrap" }}>
+            {passwordError && (
+              <div role="alert" className="pl-text-sm pl-text-danger">
+                {passwordError}
+              </div>
+            )}
+            <div className="pl-between pl-flex-wrap">
               <Button type="submit" size="sm" variant="primary" disabled={passwordBusy}>
                 <Save size={13} />{" "}
                 {passwordBusy
@@ -248,7 +268,9 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
               <span className="pl-help-text" style={{ overflowWrap: "anywhere" }}>
                 {t("auth.forgotHintPrefix")}{" "}
                 <code className="mono">
-                  node apps/cli/dist/index.js auth:reset-password --password &lt;new&gt;
+                  {updateInfo?.deployMode === "docker"
+                    ? "docker exec -it pilotlight node apps/cli/dist/index.js auth:reset-password --password <new>"
+                    : "node apps/cli/dist/index.js auth:reset-password --password <new>"}
                 </code>
               </span>
             </div>
@@ -258,26 +280,26 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
 
       <Card
         title={
-          <span className="pl-row">
-            <KeyRound size={16} />{" "}
-            {t("settings.security.tokenCard", {
-              status: authRequired
-                ? t("settings.security.authEnabled")
-                : t("settings.security.authDisabled"),
-            })}
+          <span className="pl-row pl-flex-nowrap pl-items-start">
+            <KeyRound size={16} style={{ flexShrink: 0, marginTop: 2 }} />{" "}
+            <span>
+              {t("settings.security.tokenCard", {
+                status: authRequired
+                  ? t("settings.security.authEnabled")
+                  : t("settings.security.authDisabled"),
+              })}
+            </span>
           </span>
         }
       >
         <p className="pl-help-text">{t("settings.security.tokenUsageDesc")}</p>
         {tokenCreationBlocked && (
-          <p className="pl-help-text" style={{ color: "var(--status-warn)" }}>
-            {t("settings.security.tokenRequiresAdmin")}
-          </p>
+          <p className="pl-help-text pl-text-warn">{t("settings.security.tokenRequiresAdmin")}</p>
         )}
         <div className="pl-row">
           <input
-            className="pl-input"
-            style={{ flex: 1 }}
+            aria-label={t("settings.security.tokenNameAria")}
+            className="pl-input pl-flex-1"
             placeholder={t("settings.security.tokenNamePlaceholder")}
             value={newTokenName}
             disabled={tokenCreationBlocked}
@@ -306,31 +328,34 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
             }}
           >
             <div className="pl-between">
-              <div style={{ fontSize: 12, fontWeight: 600 }}>
+              <div className="pl-text-xs pl-font-semibold">
                 {t("settings.security.plainTokenLabel")}
               </div>
-              <Button
-                size="sm"
-                onClick={() =>
-                  void navigator.clipboard
-                    ?.writeText(createdRawToken)
-                    .then(() => pushToast(t("settings.security.tokenCopied"), { tone: "success" }))
-                    .catch(() => pushToast(t("common.copyFailed"), { tone: "warn" }))
-                }
-              >
-                <Copy size={12} /> {t("settings.security.copyToken")}
-              </Button>
+              <div className="pl-row pl-gap-1-5">
+                <Button
+                  size="sm"
+                  onClick={() =>
+                    void navigator.clipboard
+                      ?.writeText(createdRawToken)
+                      .then(() =>
+                        pushToast(t("settings.security.tokenCopied"), { tone: "success" }),
+                      )
+                      .catch(() => pushToast(t("common.copyFailed"), { tone: "warn" }))
+                  }
+                >
+                  <Copy size={12} /> {t("settings.security.copyToken")}
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setCreatedRawToken("")}>
+                  {t("settings.security.hideToken")}
+                </Button>
+              </div>
             </div>
-            <div className="mono" style={{ fontSize: 12, wordBreak: "break-all" }}>
-              {createdRawToken}
-            </div>
+            <div className="mono pl-text-xs pl-break-all">{createdRawToken}</div>
           </div>
         )}
-        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        <div className="pl-flex-col pl-gap-1-5">
           {tokens.length === 0 ? (
-            <div className="muted" style={{ fontSize: 12.5 }}>
-              {t("settings.security.noTokens")}
-            </div>
+            <div className="muted pl-text-sm">{t("settings.security.noTokens")}</div>
           ) : (
             tokens.map((tok) => (
               <div
@@ -344,10 +369,10 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
                 }}
               >
                 <div>
-                  <div className="pl-row" style={{ gap: 6 }}>
+                  <div className="pl-row pl-gap-1-5">
                     <strong>{tok.name}</strong>
                   </div>
-                  <div className="muted tabular" style={{ fontSize: 11.5, marginTop: 2 }}>
+                  <div className="muted tabular pl-text-xs pl-mt-0-5">
                     {t("settings.security.createdAt", {
                       time: formatDateTime(tok.createdAt),
                     })}
@@ -379,16 +404,15 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
       {!isHeadlessMode && (
         <Card
           title={
-            <span className="pl-row">
-              <ShieldCheck size={16} /> {t("settings.security.assetsCard")}
+            <span className="pl-row pl-flex-nowrap">
+              <ShieldCheck size={16} style={{ flexShrink: 0 }} />{" "}
+              {t("settings.security.assetsCard")}
             </span>
           }
         >
           {assets ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <div className="muted mono" style={{ fontSize: 12 }}>
-                {assets.assetsDir}
-              </div>
+            <div className="pl-flex-col pl-gap-2">
+              <div className="muted mono pl-text-xs">{assets.assetsDir}</div>
               {assets.items.map((a) => (
                 <div
                   key={a.id}
@@ -397,9 +421,7 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
                 >
                   <div>
                     <strong>{a.filename}</strong>{" "}
-                    <span className="muted mono" style={{ fontSize: 12 }}>
-                      v{a.version}
-                    </span>
+                    <span className="muted mono pl-text-xs">v{a.version}</span>
                   </div>
                   <Badge tone={a.ok ? "success" : assetsRequired ? "danger" : "neutral"}>
                     {a.ok
@@ -411,9 +433,7 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
                 </div>
               ))}
               {!assetsRequired && assets.items.some((a) => !a.ok) && (
-                <p className="pl-help-text" style={{ margin: 0 }}>
-                  {t("settings.security.assetsOptionalHint")}
-                </p>
+                <p className="pl-help-text pl-m-0">{t("settings.security.assetsOptionalHint")}</p>
               )}
             </div>
           ) : (
@@ -425,7 +445,7 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
       <Card
         title={t("settings.security.mcpCardTitle")}
         action={
-          <div className="pl-row" style={{ gap: 6 }}>
+          <div className="pl-row pl-gap-1-5">
             <Badge tone="info">MCP HTTP</Badge>
             <Button
               size="sm"
@@ -440,6 +460,9 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
                   body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
                 })
                   .then(async (res) => {
+                    if (res.status === 401) {
+                      window.dispatchEvent(new CustomEvent("pilot:unauthorized"));
+                    }
                     if (!res.ok) throw new Error(`HTTP ${res.status}`);
                     const json = (await res.json()) as {
                       result?: { tools?: unknown[] };
@@ -469,7 +492,7 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
           const origin =
             typeof window !== "undefined" && window.location?.origin
               ? window.location.origin
-              : "http://127.0.0.1:7788";
+              : DEFAULT_SERVER_URL;
           const mcpUrl = `${origin}/api/mcp`;
           const tokenPlaceholder = createdRawToken || "<YOUR_API_TOKEN>";
           const serverEntry = authState.authDisabled
@@ -490,15 +513,13 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
             2,
           );
           return (
-            <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 8 }}>
-              <div className="pl-between" style={{ gap: 8, flexWrap: "wrap" }}>
-                <div className="pl-row" style={{ gap: 8, minWidth: 0 }}>
-                  <span className="muted" style={{ fontSize: 12 }}>
+            <div className="pl-flex-col pl-gap-2-5 pl-mt-2">
+              <div className="pl-between pl-gap-2 pl-flex-wrap">
+                <div className="pl-row pl-gap-2 pl-min-w-0">
+                  <span className="muted pl-text-xs">
                     {t("settings.security.mcpEndpointLabel")}
                   </span>
-                  <code className="mono" style={{ fontSize: 12 }}>
-                    POST {mcpUrl}
-                  </code>
+                  <code className="mono pl-text-xs">POST {mcpUrl}</code>
                 </div>
                 <Button
                   size="sm"
@@ -511,11 +532,9 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
                   <Copy size={12} /> {t("settings.security.mcpCopyEndpoint")}
                 </Button>
               </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                <div className="pl-between" style={{ gap: 8 }}>
-                  <span className="muted" style={{ fontSize: 12 }}>
-                    {t("settings.security.mcpConfigLabel")}
-                  </span>
+              <div className="pl-flex-col pl-gap-1-5">
+                <div className="pl-between pl-gap-2">
+                  <span className="muted pl-text-xs">{t("settings.security.mcpConfigLabel")}</span>
                   <Button
                     size="sm"
                     variant="primary"
@@ -536,14 +555,14 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
                     borderRadius: 8,
                     background: "var(--bg-sunken)",
                     border: "1px solid var(--border-subtle)",
-                    fontSize: 11.5,
+                    fontSize: "var(--text-xs)",
                     overflowX: "auto",
                   }}
                 >
                   {mcpJson}
                 </pre>
               </div>
-              <div className="muted" style={{ fontSize: 11.5 }}>
+              <div className="muted pl-text-xs">
                 {t("settings.security.mcpStdioHint", { url: origin })}
               </div>
             </div>

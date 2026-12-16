@@ -212,6 +212,9 @@ function formatLogMessage(message: string): string {
 }
 
 const LONG_REASON_THRESHOLD = 96;
+const VIRTUALIZE_THRESHOLD = 200;
+const ESTIMATED_ROW_HEIGHT = 36;
+const OVERSCAN_ROWS = 24;
 
 /**
  * 通用实时决策日志视图：
@@ -263,6 +266,19 @@ export function LiveLogViewer({
     Record<string, { loading?: boolean; error?: boolean; data?: ScreenEvidenceSnapshot }>
   >({});
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [viewportMetrics, setViewportMetrics] = useState({ scrollTop: 0, height: 0 });
+
+  const syncViewportMetrics = useCallback(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const nextScrollTop = el.scrollTop;
+    const nextHeight = el.clientHeight;
+    setViewportMetrics((prev) =>
+      Math.abs(prev.scrollTop - nextScrollTop) < 12 && prev.height === nextHeight
+        ? prev
+        : { scrollTop: nextScrollTop, height: nextHeight },
+    );
+  }, []);
 
   const copyPayload = useCallback((key: string, text: string) => {
     void navigator.clipboard
@@ -315,42 +331,48 @@ export function LiveLogViewer({
     }, 350);
   }, []);
 
-  const scrollToBottom = useCallback((resetUnread = true) => {
-    const el = boxRef.current;
-    pinnedRef.current = true;
-    setPinnedToBottom(true);
-    if (resetUnread) {
-      setUnreadCount(0);
-    }
-    if (!el) return;
+  const scrollToBottom = useCallback(
+    (resetUnread = true) => {
+      const el = boxRef.current;
+      pinnedRef.current = true;
+      setPinnedToBottom(true);
+      if (resetUnread) {
+        setUnreadCount(0);
+      }
+      if (!el) return;
 
-    autoScrollingRef.current = true;
-    el.scrollTop = el.scrollHeight;
-    lastScrollTopRef.current = el.scrollTop;
+      autoScrollingRef.current = true;
+      el.scrollTop = el.scrollHeight;
+      lastScrollTopRef.current = el.scrollTop;
+      syncViewportMetrics();
 
-    if (autoScrollFrameRef.current !== null && typeof cancelAnimationFrame === "function") {
-      cancelAnimationFrame(autoScrollFrameRef.current);
-    }
-    if (typeof requestAnimationFrame === "function") {
-      autoScrollFrameRef.current = requestAnimationFrame(() => {
-        autoScrollFrameRef.current = null;
-        const current = boxRef.current;
-        if (current && pinnedRef.current) {
-          current.scrollTop = current.scrollHeight;
-          lastScrollTopRef.current = current.scrollTop;
-        }
-        requestAnimationFrame(() => {
-          autoScrollingRef.current = false;
+      if (autoScrollFrameRef.current !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(autoScrollFrameRef.current);
+      }
+      if (typeof requestAnimationFrame === "function") {
+        autoScrollFrameRef.current = requestAnimationFrame(() => {
+          autoScrollFrameRef.current = null;
+          const current = boxRef.current;
+          if (current && pinnedRef.current) {
+            current.scrollTop = current.scrollHeight;
+            lastScrollTopRef.current = current.scrollTop;
+            syncViewportMetrics();
+          }
+          requestAnimationFrame(() => {
+            autoScrollingRef.current = false;
+          });
         });
-      });
-    } else {
-      autoScrollingRef.current = false;
-    }
-  }, []);
+      } else {
+        autoScrollingRef.current = false;
+      }
+    },
+    [syncViewportMetrics],
+  );
 
   const handleScroll = useCallback(() => {
     const el = boxRef.current;
     if (!el) return;
+    syncViewportMetrics();
     const prevTop = lastScrollTopRef.current;
     const currentTop = el.scrollTop;
     lastScrollTopRef.current = currentTop;
@@ -389,7 +411,7 @@ export function LiveLogViewer({
         autoScrollingRef.current = false;
       }
     }
-  }, []);
+  }, [syncViewportMetrics]);
 
   useEffect(() => {
     return () => {
@@ -408,6 +430,9 @@ export function LiveLogViewer({
       prevLastKeyRef.current = null;
       lastScrollTopRef.current = 0;
       setUnreadCount(0);
+      setExpandedKeys({});
+      setExpandedReasonKeys({});
+      setFrameState({});
       pinnedRef.current = true;
       setPinnedToBottom(true);
       return;
@@ -432,11 +457,13 @@ export function LiveLogViewer({
   }, [logs, scrollToBottom]);
 
   useEffect(() => {
+    syncViewportMetrics();
     if (typeof ResizeObserver !== "function") return;
     const box = boxRef.current;
     const content = contentRef.current;
     if (!box && !content) return;
     const observer = new ResizeObserver(() => {
+      syncViewportMetrics();
       if (pinnedRef.current) {
         scrollToBottom(false);
       }
@@ -444,7 +471,7 @@ export function LiveLogViewer({
     if (box) observer.observe(box);
     if (content) observer.observe(content);
     return () => observer.disconnect();
-  }, [scrollToBottom]);
+  }, [scrollToBottom, syncViewportMetrics]);
 
   // 全局展开详情时，对带 frameSeq 但尚未内联 screen 的可见帧做去重预拉（上限 10 帧防风暴）
   useEffect(() => {
@@ -534,6 +561,81 @@ export function LiveLogViewer({
     };
   }, [logs, steps]);
 
+  const rowMetrics = useMemo(() => {
+    if (logs.length <= VIRTUALIZE_THRESHOLD) {
+      return null;
+    }
+    const offsets = new Float64Array(logs.length + 1);
+    let acc = 0;
+    for (let i = 0; i < logs.length; i += 1) {
+      offsets[i] = acc;
+      const evt = logs[i];
+      if (!evt) {
+        acc += ESTIMATED_ROW_HEIGHT;
+        continue;
+      }
+      const key = eventKey(evt, i);
+      let h = ESTIMATED_ROW_HEIGHT;
+      if (evt.message && evt.message.length > 90) {
+        h += Math.min(80, Math.floor(evt.message.length / 90) * 20);
+      }
+      if (evt.reason) {
+        const reasonOpen = showDetails || Boolean(expandedReasonKeys[key]);
+        h += reasonOpen ? 44 : 22;
+      }
+      const isExpanded = showDetails || Boolean(expandedKeys[key]);
+      if (isExpanded) {
+        const hasExtra =
+          evt.meta && Object.keys(evt.meta).some((k) => k !== "scriptId" && k !== "entryId");
+        if (hasExtra) h += 120;
+        if (evt.screen || evt.frameSeq !== undefined) h += 160;
+      }
+      acc += h;
+    }
+    offsets[logs.length] = acc;
+    return offsets;
+  }, [logs, showDetails, expandedKeys, expandedReasonKeys]);
+
+  const windowRange = useMemo(() => {
+    if (!rowMetrics || viewportMetrics.height <= 0) {
+      return { start: 0, end: logs.length, topSpacer: 0, bottomSpacer: 0 };
+    }
+    const totalHeight = rowMetrics[logs.length] ?? 0;
+    const targetTop = Math.max(0, viewportMetrics.scrollTop);
+    const targetBottom = targetTop + viewportMetrics.height;
+
+    let lo = 0;
+    let hi = logs.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if ((rowMetrics[mid + 1] ?? totalHeight) < targetTop) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    const startIdx = Math.max(0, lo - OVERSCAN_ROWS);
+
+    let endLo = lo;
+    let endHi = logs.length;
+    while (endLo < endHi) {
+      const mid = (endLo + endHi) >>> 1;
+      if ((rowMetrics[mid] ?? totalHeight) < targetBottom) {
+        endLo = mid + 1;
+      } else {
+        endHi = mid;
+      }
+    }
+    const endIdx = Math.min(logs.length, endLo + OVERSCAN_ROWS);
+
+    return {
+      start: startIdx,
+      end: endIdx,
+      topSpacer: rowMetrics[startIdx] ?? 0,
+      bottomSpacer: Math.max(0, totalHeight - (rowMetrics[endIdx] ?? totalHeight)),
+    };
+  }, [logs.length, rowMetrics, viewportMetrics.height, viewportMetrics.scrollTop]);
+
   return (
     <div
       style={{
@@ -569,7 +671,7 @@ export function LiveLogViewer({
                   paddingBottom: 6,
                   marginBottom: 6,
                   borderBottom: "1px dashed var(--border-subtle)",
-                  fontSize: 11.5,
+                  fontSize: "var(--text-xs)",
                 }}
               >
                 <span className="text-muted">{t("logs.scriptSource")}</span>
@@ -584,326 +686,369 @@ export function LiveLogViewer({
           ) : (
             (() => {
               let lastRenderedSourceTag: string | null = null;
-              return logs.map((evt, idx) => {
-                const key = eventKey(evt, idx);
-                const kindBadge = kindBadgeMeta(evt.kind, t);
-                const lvlBadge = levelBadgeMeta(evt.level, t);
-                const showSeparateLevel =
-                  !kindBadge ||
-                  evt.level === "error" ||
-                  evt.level === "warn" ||
-                  evt.level === "debug";
-
-                const meta = evt.meta;
-                const scriptSource = extractScriptSource(evt);
-                const showDivider =
-                  hideRedundantScriptTag &&
-                  sourceAnalysis.hasMultipleSources &&
-                  scriptSource !== null &&
-                  scriptSource.fullTag !== lastRenderedSourceTag;
-                if (scriptSource !== null) {
-                  lastRenderedSourceTag = scriptSource.fullTag;
+              for (let i = windowRange.start - 1; i >= 0; i -= 1) {
+                const prevEvt = logs[i];
+                const prevSrc = prevEvt ? extractScriptSource(prevEvt) : null;
+                if (prevSrc) {
+                  lastRenderedSourceTag = prevSrc.fullTag;
+                  break;
                 }
-                const dividerLabel = scriptSource
-                  ? (sourceAnalysis.displayLabels.get(scriptSource.fullTag) ?? scriptSource.fullTag)
-                  : null;
-
-                const extraMeta = meta
-                  ? Object.fromEntries(
-                      Object.entries(meta).filter(([k]) => k !== "scriptId" && k !== "entryId"),
-                    )
-                  : {};
-                const hasExtraMeta = Object.keys(extraMeta).length > 0;
-
-                const frameCacheKey =
-                  evt.frameSeq !== undefined && evt.runId ? `${evt.runId}:${evt.frameSeq}` : null;
-                const cachedOrStateFrame = frameCacheKey
-                  ? (frameState[frameCacheKey]?.data ?? getCachedFrame(frameCacheKey))
-                  : undefined;
-                const screenEvidence: ScreenEvidenceSnapshot | undefined =
-                  evt.screen ?? cachedOrStateFrame;
-                const hasFrameRef = Boolean(screenEvidence || frameCacheKey);
-                const frameLoading = Boolean(
-                  frameCacheKey && !screenEvidence && frameState[frameCacheKey]?.loading,
-                );
-                const frameError = Boolean(
-                  frameCacheKey && !screenEvidence && frameState[frameCacheKey]?.error,
-                );
-
-                const hasExpandable = hasExtraMeta || hasFrameRef;
-                const isExpanded = showDetails || Boolean(expandedKeys[key]);
-
-                return (
-                  <Fragment key={key}>
-                    {showDivider && scriptSource && dividerLabel && (
-                      <div className="pl-log-group-divider" title={scriptSource.fullTag}>
-                        <span className="pl-log-group-divider-label">{dividerLabel}</span>
-                        {showDetails && dividerLabel !== scriptSource.fullTag && (
-                          <span className="pl-log-group-divider-raw mono">
-                            {scriptSource.fullTag}
-                          </span>
-                        )}
-                      </div>
-                    )}
+              }
+              const visibleLogs = logs.slice(windowRange.start, windowRange.end);
+              return (
+                <>
+                  {windowRange.topSpacer > 0 && (
                     <div
-                      className="pl-log-line"
-                      style={
-                        evt.kind === "step"
-                          ? {
-                              paddingTop: 4,
-                              paddingBottom: 4,
-                              borderLeft: "2px solid var(--accent-info, #3b82f6)",
-                              paddingLeft: 8,
-                            }
-                          : undefined
-                      }
-                    >
-                      <span
-                        className="text-muted mono tabular"
-                        style={{ flexShrink: 0, fontSize: 11.5 }}
-                      >
-                        {formatTimeShort(evt.ts)}
-                      </span>
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
-                          {kindBadge && <Badge tone={kindBadge.tone}>{kindBadge.label}</Badge>}
-                          {showSeparateLevel && (
-                            <Badge tone={lvlBadge.tone}>{lvlBadge.label}</Badge>
-                          )}
-                          {evt.step && evt.kind !== "step" && (
-                            <span
-                              className="text-muted mono"
-                              style={{
-                                fontSize: 11,
-                                padding: "0 5px",
-                                borderRadius: 4,
-                                background: "var(--bg-subtle)",
-                              }}
-                            >
-                              {evt.step}
-                            </span>
-                          )}
-                          {scriptSource && !hideRedundantScriptTag && (
-                            <Badge tone="info">{scriptSource.fullTag}</Badge>
-                          )}
-                          <span
-                            style={{
-                              fontWeight: evt.kind === "step" ? 600 : undefined,
-                              color:
-                                evt.level === "error"
-                                  ? "var(--status-danger)"
-                                  : evt.level === "warn"
-                                    ? "var(--status-amber, #f59e0b)"
-                                    : evt.level === "debug"
-                                      ? "var(--text-muted)"
-                                      : "inherit",
-                            }}
-                          >
-                            {formatLogMessage(evt.message)}
-                          </span>
-                          {hasExpandable && !showDetails && (
-                            <button
-                              type="button"
-                              className="pl-log-ctx-btn"
-                              data-open={isExpanded || undefined}
-                              aria-expanded={isExpanded}
-                              title={
-                                evt.frameSeq !== undefined && !hasExtraMeta
-                                  ? t("logs.viewSnapshot", { seq: evt.frameSeq })
-                                  : t("logs.decisionContext")
-                              }
-                              aria-label={
-                                evt.frameSeq !== undefined && !hasExtraMeta
-                                  ? t("logs.viewSnapshot", { seq: evt.frameSeq })
-                                  : t("logs.decisionContext")
-                              }
-                              onClick={() => toggleExpand(key, evt)}
-                            >
-                              {isExpanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-                              {evt.frameSeq !== undefined && !hasExtraMeta ? (
-                                <>
-                                  <Camera size={10} /> #{evt.frameSeq}
-                                </>
-                              ) : (
-                                t("logs.decisionContext")
-                              )}
-                            </button>
-                          )}
-                        </div>
+                      data-log-spacer="top"
+                      aria-hidden="true"
+                      style={{ height: windowRange.topSpacer }}
+                    />
+                  )}
+                  {visibleLogs.map((evt, offset) => {
+                    const idx = windowRange.start + offset;
+                    const key = eventKey(evt, idx);
+                    const kindBadge = kindBadgeMeta(evt.kind, t);
+                    const lvlBadge = levelBadgeMeta(evt.level, t);
+                    const showSeparateLevel =
+                      !kindBadge ||
+                      evt.level === "error" ||
+                      evt.level === "warn" ||
+                      evt.level === "debug";
 
-                        {evt.reason &&
-                          (() => {
-                            const isLongReason =
-                              !showDetails &&
-                              (evt.reason.length > LONG_REASON_THRESHOLD ||
-                                evt.reason.includes("\n"));
-                            if (!isLongReason) {
-                              return <div className="pl-log-reason">{evt.reason}</div>;
-                            }
-                            const reasonOpen = Boolean(expandedReasonKeys[key]);
-                            return (
-                              <button
-                                type="button"
-                                className="pl-log-reason pl-log-reason--collapsible"
-                                data-expanded={reasonOpen || undefined}
-                                aria-expanded={reasonOpen}
-                                onClick={() =>
-                                  setExpandedReasonKeys((prev) => ({
-                                    ...prev,
-                                    [key]: !prev[key],
-                                  }))
-                                }
-                              >
-                                {evt.reason}
-                              </button>
-                            );
-                          })()}
+                    const meta = evt.meta;
+                    const scriptSource = extractScriptSource(evt);
+                    const showDivider =
+                      hideRedundantScriptTag &&
+                      sourceAnalysis.hasMultipleSources &&
+                      scriptSource !== null &&
+                      scriptSource.fullTag !== lastRenderedSourceTag;
+                    if (scriptSource !== null) {
+                      lastRenderedSourceTag = scriptSource.fullTag;
+                    }
+                    const dividerLabel = scriptSource
+                      ? (sourceAnalysis.displayLabels.get(scriptSource.fullTag) ??
+                        scriptSource.fullTag)
+                      : null;
 
-                        {isExpanded && hasExtraMeta && (
-                          <div className="pl-log-json-wrap" style={{ marginTop: 4 }}>
-                            <div className="pl-log-json-head">
-                              <span>{t("logs.detailPrefix")}</span>
-                              <button
-                                type="button"
-                                className="pl-diag-copy-btn"
-                                title={t("common.copy")}
-                                aria-label={t("common.copy")}
-                                onClick={() =>
-                                  copyPayload(`${key}:meta`, JSON.stringify(extraMeta, null, 2))
-                                }
-                              >
-                                {copiedKey === `${key}:meta` ? (
-                                  <Check size={12} />
-                                ) : (
-                                  <Copy size={12} />
-                                )}
-                              </button>
-                            </div>
-                            <pre className="pl-log-json-pre mono">
-                              {JSON.stringify(extraMeta, null, 2)}
-                            </pre>
-                          </div>
-                        )}
+                    const extraMeta = meta
+                      ? Object.fromEntries(
+                          Object.entries(meta).filter(([k]) => k !== "scriptId" && k !== "entryId"),
+                        )
+                      : {};
+                    const hasExtraMeta = Object.keys(extraMeta).length > 0;
 
-                        {isExpanded && frameLoading && (
-                          <div className="text-muted" style={{ fontSize: 11, marginTop: 4 }}>
-                            {t("logs.frameLoading")}
-                          </div>
-                        )}
+                    const frameCacheKey =
+                      evt.frameSeq !== undefined && evt.runId
+                        ? `${evt.runId}:${evt.frameSeq}`
+                        : null;
+                    const cachedOrStateFrame = frameCacheKey
+                      ? (frameState[frameCacheKey]?.data ?? getCachedFrame(frameCacheKey))
+                      : undefined;
+                    const screenEvidence: ScreenEvidenceSnapshot | undefined =
+                      evt.screen ?? cachedOrStateFrame;
+                    const hasFrameRef = Boolean(screenEvidence || frameCacheKey);
+                    const frameLoading = Boolean(
+                      frameCacheKey && !screenEvidence && frameState[frameCacheKey]?.loading,
+                    );
+                    const frameError = Boolean(
+                      frameCacheKey && !screenEvidence && frameState[frameCacheKey]?.error,
+                    );
 
-                        {isExpanded && frameError && (
-                          <div className="text-muted" style={{ fontSize: 11, marginTop: 4 }}>
-                            {t("logs.frameLoadFailed")}
-                          </div>
-                        )}
+                    const hasExpandable = hasExtraMeta || hasFrameRef;
+                    const isExpanded = showDetails || Boolean(expandedKeys[key]);
 
-                        {isExpanded && screenEvidence && (
-                          <div className="pl-log-evidence-card">
-                            <div className="pl-between" style={{ gap: 8, flexWrap: "wrap" }}>
-                              <span className="mono" style={{ fontSize: 11.5, fontWeight: 600 }}>
-                                {t("logs.snapshotTitle", {
-                                  pkg: screenEvidence.packageName || t("logs.unknownApp"),
-                                })}
+                    return (
+                      <Fragment key={key}>
+                        {showDivider && scriptSource && dividerLabel && (
+                          <div className="pl-log-group-divider" title={scriptSource.fullTag}>
+                            <span className="pl-log-group-divider-label">{dividerLabel}</span>
+                            {showDetails && dividerLabel !== scriptSource.fullTag && (
+                              <span className="pl-log-group-divider-raw mono">
+                                {scriptSource.fullTag}
                               </span>
-                              <div className="pl-row" style={{ gap: 6 }}>
-                                <span className="text-muted mono" style={{ fontSize: 11 }}>
-                                  {formatScreenSource(screenEvidence.source, t)} ·{" "}
-                                  {screenEvidence.screenSize} ·{" "}
-                                  {t("logs.nodeCount", { count: screenEvidence.nodeCount })}
-                                  {screenEvidence.frameSeq > 0
-                                    ? ` · ${t("logs.frameSeq", { seq: screenEvidence.frameSeq })}`
-                                    : ""}
-                                </span>
-                                <button
-                                  type="button"
-                                  className="pl-diag-copy-btn"
-                                  title={t("common.copy")}
-                                  aria-label={t("common.copy")}
-                                  onClick={() =>
-                                    copyPayload(
-                                      `${key}:screen`,
-                                      JSON.stringify(screenEvidence, null, 2),
-                                    )
-                                  }
-                                >
-                                  {copiedKey === `${key}:screen` ? (
-                                    <Check size={12} />
-                                  ) : (
-                                    <Copy size={12} />
-                                  )}
-                                </button>
-                              </div>
-                            </div>
-                            {screenEvidence.nodes.length === 0 &&
-                            !screenEvidence.unpositionedText?.length ? (
-                              <div className="text-muted" style={{ fontSize: 11 }}>
-                                {t("logs.noTextNodes")}
-                              </div>
-                            ) : (
-                              <div className="pl-log-evidence-nodes">
-                                {(() => {
-                                  const nodeKeyCounts = new Map<string, number>();
-                                  return screenEvidence.nodes.map((node) => {
-                                    const cx = Math.round((node.bounds[0] + node.bounds[2]) / 2);
-                                    const cy = Math.round((node.bounds[1] + node.bounds[3]) / 2);
-                                    const baseKey = `${node.source}:${node.text}:${cx}:${cy}:${node.resourceId ?? ""}`;
-                                    const occ = (nodeKeyCounts.get(baseKey) ?? 0) + 1;
-                                    nodeKeyCounts.set(baseKey, occ);
-                                    return (
-                                      <div
-                                        key={`${baseKey}#${occ}`}
-                                        className="pl-row"
-                                        style={{ gap: 6, fontSize: 11, alignItems: "baseline" }}
-                                      >
-                                        <Badge tone={node.source === "ocr" ? "amber" : "info"}>
-                                          {node.source === "ocr" ? "OCR" : "UI"}
-                                        </Badge>
-                                        <span style={{ fontWeight: 500 }}>{node.text}</span>
-                                        <span className="text-muted mono">
-                                          ({cx}, {cy})
-                                        </span>
-                                        {node.resourceId && (
-                                          <span className="text-muted mono">{node.resourceId}</span>
-                                        )}
-                                      </div>
-                                    );
-                                  });
-                                })()}
-                                {screenEvidence.unpositionedText &&
-                                  screenEvidence.unpositionedText.length > 0 && (
-                                    <div
-                                      className="text-muted"
-                                      style={{ fontSize: 11, marginTop: 4 }}
-                                    >
-                                      {t("logs.unpositionedOnly")}
-                                    </div>
-                                  )}
-                                {(() => {
-                                  const textKeyCounts = new Map<string, number>();
-                                  return screenEvidence.unpositionedText?.map((text) => {
-                                    const occ = (textKeyCounts.get(text) ?? 0) + 1;
-                                    textKeyCounts.set(text, occ);
-                                    return (
-                                      <div
-                                        key={`u:${text}#${occ}`}
-                                        className="pl-row"
-                                        style={{ gap: 6, fontSize: 11, alignItems: "baseline" }}
-                                      >
-                                        <Badge tone="amber">{t("logs.plainTextBadge")}</Badge>
-                                        <span style={{ fontWeight: 500 }}>{text}</span>
-                                      </div>
-                                    );
-                                  });
-                                })()}
-                              </div>
                             )}
                           </div>
                         )}
-                      </div>
-                    </div>
-                  </Fragment>
-                );
-              });
+                        <div
+                          className="pl-log-line"
+                          style={
+                            evt.kind === "step"
+                              ? {
+                                  paddingTop: 4,
+                                  paddingBottom: 4,
+                                  borderLeft: "2px solid var(--status-info)",
+                                  paddingLeft: 8,
+                                }
+                              : undefined
+                          }
+                        >
+                          <span className="text-muted mono tabular pl-shrink-0 pl-text-xs">
+                            {formatTimeShort(evt.ts)}
+                          </span>
+                          <div className="pl-min-w-0 pl-flex-1">
+                            <div className="pl-row pl-gap-1-5 pl-flex-wrap">
+                              {kindBadge && <Badge tone={kindBadge.tone}>{kindBadge.label}</Badge>}
+                              {showSeparateLevel && (
+                                <Badge tone={lvlBadge.tone}>{lvlBadge.label}</Badge>
+                              )}
+                              {evt.step && evt.kind !== "step" && (
+                                <span
+                                  className="text-muted mono"
+                                  style={{
+                                    fontSize: "var(--text-2xs)",
+                                    padding: "0 5px",
+                                    borderRadius: 4,
+                                    background: "var(--bg-subtle)",
+                                  }}
+                                >
+                                  {evt.step}
+                                </span>
+                              )}
+                              {scriptSource && !hideRedundantScriptTag && (
+                                <Badge tone="info">{scriptSource.fullTag}</Badge>
+                              )}
+                              <span
+                                style={{
+                                  fontWeight: evt.kind === "step" ? 600 : undefined,
+                                  color:
+                                    evt.level === "error"
+                                      ? "var(--status-danger)"
+                                      : evt.level === "warn"
+                                        ? "var(--status-warn)"
+                                        : evt.level === "debug"
+                                          ? "var(--text-muted)"
+                                          : "inherit",
+                                }}
+                              >
+                                {formatLogMessage(evt.message)}
+                              </span>
+                              {hasExpandable && !showDetails && (
+                                <button
+                                  type="button"
+                                  className="pl-log-ctx-btn"
+                                  data-open={isExpanded || undefined}
+                                  aria-expanded={isExpanded}
+                                  title={
+                                    evt.frameSeq !== undefined && !hasExtraMeta
+                                      ? t("logs.viewSnapshot", { seq: evt.frameSeq })
+                                      : t("logs.decisionContext")
+                                  }
+                                  aria-label={
+                                    evt.frameSeq !== undefined && !hasExtraMeta
+                                      ? t("logs.viewSnapshot", { seq: evt.frameSeq })
+                                      : t("logs.decisionContext")
+                                  }
+                                  onClick={() => toggleExpand(key, evt)}
+                                >
+                                  {isExpanded ? (
+                                    <ChevronDown size={11} />
+                                  ) : (
+                                    <ChevronRight size={11} />
+                                  )}
+                                  {evt.frameSeq !== undefined && !hasExtraMeta ? (
+                                    <>
+                                      <Camera size={10} /> #{evt.frameSeq}
+                                    </>
+                                  ) : (
+                                    t("logs.decisionContext")
+                                  )}
+                                </button>
+                              )}
+                            </div>
+
+                            {evt.reason &&
+                              (() => {
+                                const isLongReason =
+                                  !showDetails &&
+                                  (evt.reason.length > LONG_REASON_THRESHOLD ||
+                                    evt.reason.includes("\n"));
+                                if (!isLongReason) {
+                                  return <div className="pl-log-reason">{evt.reason}</div>;
+                                }
+                                const reasonOpen = Boolean(expandedReasonKeys[key]);
+                                return (
+                                  <button
+                                    type="button"
+                                    className="pl-log-reason pl-log-reason--collapsible"
+                                    data-expanded={reasonOpen || undefined}
+                                    aria-expanded={reasonOpen}
+                                    onClick={() =>
+                                      setExpandedReasonKeys((prev) => ({
+                                        ...prev,
+                                        [key]: !prev[key],
+                                      }))
+                                    }
+                                  >
+                                    {evt.reason}
+                                  </button>
+                                );
+                              })()}
+
+                            {isExpanded && hasExtraMeta && (
+                              <div className="pl-log-json-wrap pl-mt-1">
+                                <div className="pl-log-json-head">
+                                  <span>{t("logs.detailPrefix")}</span>
+                                  <button
+                                    type="button"
+                                    className="pl-diag-copy-btn"
+                                    title={t("common.copy")}
+                                    aria-label={t("common.copy")}
+                                    onClick={() =>
+                                      copyPayload(`${key}:meta`, JSON.stringify(extraMeta, null, 2))
+                                    }
+                                  >
+                                    {copiedKey === `${key}:meta` ? (
+                                      <Check size={12} />
+                                    ) : (
+                                      <Copy size={12} />
+                                    )}
+                                  </button>
+                                </div>
+                                <pre className="pl-log-json-pre mono">
+                                  {JSON.stringify(extraMeta, null, 2)}
+                                </pre>
+                              </div>
+                            )}
+
+                            {isExpanded && frameLoading && (
+                              <div className="text-muted pl-text-2xs pl-mt-1">
+                                {t("logs.frameLoading")}
+                              </div>
+                            )}
+
+                            {isExpanded && frameError && (
+                              <div className="text-muted pl-text-2xs pl-mt-1">
+                                {t("logs.frameLoadFailed")}
+                              </div>
+                            )}
+
+                            {isExpanded && screenEvidence && (
+                              <div className="pl-log-evidence-card">
+                                <div className="pl-between pl-gap-2 pl-flex-wrap">
+                                  <span className="mono pl-text-xs pl-font-semibold">
+                                    {t("logs.snapshotTitle", {
+                                      pkg: screenEvidence.packageName || t("logs.unknownApp"),
+                                    })}
+                                  </span>
+                                  <div className="pl-row pl-gap-1-5">
+                                    <span className="text-muted mono pl-text-2xs">
+                                      {formatScreenSource(screenEvidence.source, t)} ·{" "}
+                                      {screenEvidence.screenSize} ·{" "}
+                                      {t("logs.nodeCount", { count: screenEvidence.nodeCount })}
+                                      {screenEvidence.frameSeq > 0
+                                        ? ` · ${t("logs.frameSeq", { seq: screenEvidence.frameSeq })}`
+                                        : ""}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      className="pl-diag-copy-btn"
+                                      title={t("common.copy")}
+                                      aria-label={t("common.copy")}
+                                      onClick={() =>
+                                        copyPayload(
+                                          `${key}:screen`,
+                                          JSON.stringify(screenEvidence, null, 2),
+                                        )
+                                      }
+                                    >
+                                      {copiedKey === `${key}:screen` ? (
+                                        <Check size={12} />
+                                      ) : (
+                                        <Copy size={12} />
+                                      )}
+                                    </button>
+                                  </div>
+                                </div>
+                                {screenEvidence.nodes.length === 0 &&
+                                !screenEvidence.unpositionedText?.length ? (
+                                  <div className="text-muted pl-text-2xs">
+                                    {t("logs.noTextNodes")}
+                                  </div>
+                                ) : (
+                                  <div className="pl-log-evidence-nodes">
+                                    {(() => {
+                                      const nodeKeyCounts = new Map<string, number>();
+                                      return screenEvidence.nodes.map((node) => {
+                                        const cx = Math.round(
+                                          (node.bounds[0] + node.bounds[2]) / 2,
+                                        );
+                                        const cy = Math.round(
+                                          (node.bounds[1] + node.bounds[3]) / 2,
+                                        );
+                                        const baseKey = `${node.source}:${node.text}:${cx}:${cy}:${node.resourceId ?? ""}`;
+                                        const occ = (nodeKeyCounts.get(baseKey) ?? 0) + 1;
+                                        nodeKeyCounts.set(baseKey, occ);
+                                        return (
+                                          <div
+                                            key={`${baseKey}#${occ}`}
+                                            className="pl-row"
+                                            style={{
+                                              gap: 6,
+                                              fontSize: "var(--text-2xs)",
+                                              alignItems: "baseline",
+                                            }}
+                                          >
+                                            <Badge tone={node.source === "ocr" ? "amber" : "info"}>
+                                              {node.source === "ocr" ? "OCR" : "UI"}
+                                            </Badge>
+                                            <span className="pl-font-medium">{node.text}</span>
+                                            <span className="text-muted mono">
+                                              ({cx}, {cy})
+                                            </span>
+                                            {node.resourceId && (
+                                              <span className="text-muted mono">
+                                                {node.resourceId}
+                                              </span>
+                                            )}
+                                          </div>
+                                        );
+                                      });
+                                    })()}
+                                    {screenEvidence.unpositionedText &&
+                                      screenEvidence.unpositionedText.length > 0 && (
+                                        <div className="text-muted pl-text-2xs pl-mt-1">
+                                          {t("logs.unpositionedOnly")}
+                                        </div>
+                                      )}
+                                    {(() => {
+                                      const textKeyCounts = new Map<string, number>();
+                                      return screenEvidence.unpositionedText?.map((text) => {
+                                        const occ = (textKeyCounts.get(text) ?? 0) + 1;
+                                        textKeyCounts.set(text, occ);
+                                        return (
+                                          <div
+                                            key={`u:${text}#${occ}`}
+                                            className="pl-row"
+                                            style={{
+                                              gap: 6,
+                                              fontSize: "var(--text-2xs)",
+                                              alignItems: "baseline",
+                                            }}
+                                          >
+                                            <Badge tone="amber">{t("logs.plainTextBadge")}</Badge>
+                                            <span className="pl-font-medium">{text}</span>
+                                          </div>
+                                        );
+                                      });
+                                    })()}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </Fragment>
+                    );
+                  })}
+                  {windowRange.bottomSpacer > 0 && (
+                    <div
+                      data-log-spacer="bottom"
+                      aria-hidden="true"
+                      style={{ height: windowRange.bottomSpacer }}
+                    />
+                  )}
+                </>
+              );
             })()
           )}
         </div>

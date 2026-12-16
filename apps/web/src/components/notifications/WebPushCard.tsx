@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../../lib/api/client.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
-import { Badge, Button, Card, EmptyState } from "../ui/index.js";
+import { Badge, Button, Card, ConfirmDialog, EmptyState } from "../ui/index.js";
 
 function base64UrlToUint8Array(base64Url: string): Uint8Array<ArrayBuffer> {
   const padding = "=".repeat((4 - (base64Url.length % 4)) % 4);
@@ -96,9 +96,14 @@ function detectWebPushEnv(): {
 export interface WebPushCardProps {
   hasWebPushChannel: boolean;
   onChannelsChanged: () => Promise<void> | void;
+  onSubscriptionsChanged?: (count: number) => void;
 }
 
-export function WebPushCard({ hasWebPushChannel, onChannelsChanged }: WebPushCardProps) {
+export function WebPushCard({
+  hasWebPushChannel,
+  onChannelsChanged,
+  onSubscriptionsChanged,
+}: WebPushCardProps) {
   const { t, formatDateTime } = useI18n();
   const { pushToast } = useAppStore();
 
@@ -111,17 +116,21 @@ export function WebPushCard({ hasWebPushChannel, onChannelsChanged }: WebPushCar
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
   const [savingRename, setSavingRename] = useState(false);
+  const [confirmDeleteSub, setConfirmDeleteSub] = useState<WebPushSubscriptionPublicView | null>(
+    null,
+  );
 
   const loadSubs = useCallback(async () => {
     try {
       const res = await api.listWebPushSubscriptions();
       setSubs(res.items);
+      onSubscriptionsChanged?.(res.items.length);
     } catch {
       // ignore initial error when offline
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [onSubscriptionsChanged]);
 
   const syncLocalSubscription = useCallback(async () => {
     const nextEnv = detectWebPushEnv();
@@ -318,29 +327,29 @@ export function WebPushCard({ hasWebPushChannel, onChannelsChanged }: WebPushCar
         )
       }
     >
-      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-        <div className="muted" style={{ fontSize: 12.5, lineHeight: 1.5 }}>
+      <div className="pl-flex-col pl-gap-2-5">
+        <div className="muted" style={{ fontSize: "var(--text-sm)", lineHeight: 1.5 }}>
           {t("notify.webPushDesc")}
         </div>
 
         {env.iosNeedsHomeScreen && (
           <div className="pl-diag-alert" data-tone="warn">
             <Smartphone size={14} style={{ flexShrink: 0, marginTop: 1 }} />
-            <div style={{ fontSize: 12 }}>{t("notify.webPushIosHint")}</div>
+            <div className="pl-text-xs">{t("notify.webPushIosHint")}</div>
           </div>
         )}
 
         {!env.iosNeedsHomeScreen && !env.secure && (
           <div className="pl-diag-alert" data-tone="warn">
             <BellOff size={14} style={{ flexShrink: 0, marginTop: 1 }} />
-            <div style={{ fontSize: 12 }}>{t("notify.webPushHttpsRequired")}</div>
+            <div className="pl-text-xs">{t("notify.webPushHttpsRequired")}</div>
           </div>
         )}
 
         {env.supported && env.permission === "denied" && (
           <div className="pl-diag-alert" data-tone="danger">
             <BellOff size={14} style={{ flexShrink: 0, marginTop: 1 }} />
-            <div style={{ fontSize: 12 }}>{t("notify.webPushPermissionDeniedHint")}</div>
+            <div className="pl-text-xs">{t("notify.webPushPermissionDeniedHint")}</div>
           </div>
         )}
 
@@ -350,9 +359,12 @@ export function WebPushCard({ hasWebPushChannel, onChannelsChanged }: WebPushCar
             detail={t("notify.webPushEmptyDetail")}
           />
         ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <div className="pl-flex-col pl-gap-2">
             {subs.map((sub) => {
               const isEditing = editingId === sub.subscriptionId;
+              const isCurrentDevice = Boolean(
+                currentEndpoint && maskPushEndpointLocal(currentEndpoint) === sub.endpointPreview,
+              );
               return (
                 <div
                   key={sub.subscriptionId}
@@ -365,12 +377,13 @@ export function WebPushCard({ hasWebPushChannel, onChannelsChanged }: WebPushCar
                     gap: 10,
                   }}
                 >
-                  <div style={{ minWidth: 0, flex: 1 }}>
+                  <div className="pl-min-w-0 pl-flex-1">
                     {isEditing ? (
-                      <div className="pl-row" style={{ gap: 6, flexWrap: "nowrap" }}>
+                      <div className="pl-row pl-gap-1-5 pl-flex-nowrap">
                         <input
                           className="pl-input"
-                          style={{ height: 28, fontSize: 12.5, maxWidth: 220 }}
+                          aria-label={t("notify.webPushRenameInputAria")}
+                          style={{ height: 28, fontSize: "var(--text-sm)", maxWidth: 220 }}
                           value={editingName}
                           maxLength={64}
                           onChange={(e) => setEditingName(e.target.value)}
@@ -400,18 +413,20 @@ export function WebPushCard({ hasWebPushChannel, onChannelsChanged }: WebPushCar
                         </Button>
                       </div>
                     ) : (
-                      <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
-                        <strong style={{ fontSize: 13 }}>{sub.label}</strong>
-                        <Badge tone="neutral">{sub.endpointPreview}</Badge>
+                      <div className="pl-row pl-gap-1-5 pl-flex-wrap" title={sub.endpointPreview}>
+                        <strong className="pl-text-sm">{sub.label}</strong>
+                        {isCurrentDevice && (
+                          <Badge tone="success">{t("notify.webPushCurrentDevice")}</Badge>
+                        )}
                       </div>
                     )}
-                    <div className="muted tabular" style={{ fontSize: 11.5, marginTop: 2 }}>
+                    <div className="muted tabular pl-text-xs pl-mt-0-5">
                       {sub.lastUsedAt
                         ? t("notify.webPushLastUsed", { time: formatDateTime(sub.lastUsedAt) })
                         : t("notify.webPushSubscribedAt", { time: formatDateTime(sub.createdAt) })}
                     </div>
                   </div>
-                  <div className="pl-row" style={{ gap: 6, flexShrink: 0, flexWrap: "nowrap" }}>
+                  <div className="pl-row pl-gap-1-5 pl-shrink-0 pl-flex-nowrap">
                     {!isEditing && (
                       <Button
                         size="sm"
@@ -430,7 +445,7 @@ export function WebPushCard({ hasWebPushChannel, onChannelsChanged }: WebPushCar
                       variant="danger"
                       iconOnly
                       aria-label={t("notify.webPushDeleteAria", { name: sub.label })}
-                      onClick={() => void handleDeleteSub(sub)}
+                      onClick={() => setConfirmDeleteSub(sub)}
                     >
                       <Trash2 size={12} />
                     </Button>
@@ -441,6 +456,19 @@ export function WebPushCard({ hasWebPushChannel, onChannelsChanged }: WebPushCar
           </div>
         )}
       </div>
+      <ConfirmDialog
+        open={Boolean(confirmDeleteSub)}
+        danger
+        title={t("notify.webPushConfirmDeleteTitle", { name: confirmDeleteSub?.label ?? "" })}
+        message={t("notify.webPushConfirmDeleteMsg")}
+        confirmLabel={t("common.confirmDelete")}
+        onClose={() => setConfirmDeleteSub(null)}
+        onConfirm={() => {
+          const target = confirmDeleteSub;
+          setConfirmDeleteSub(null);
+          if (target) void handleDeleteSub(target);
+        }}
+      />
     </Card>
   );
 }

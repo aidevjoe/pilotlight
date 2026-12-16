@@ -7,12 +7,15 @@ import {
   Copy,
   CornerDownLeft,
   Info,
+  Loader2,
+  RefreshCw,
   Search,
   X,
 } from "lucide-react";
 import {
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   useEffect,
   useLayoutEffect,
@@ -31,14 +34,18 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: "default" | "primary" | "danger" | "ghost";
   size?: "md" | "sm";
   iconOnly?: boolean;
+  loading?: boolean;
 }
 
 export function Button({
   variant = "default",
   size = "md",
   iconOnly = false,
+  loading = false,
+  disabled,
   className = "",
   type = "button",
+  children,
   ...props
 }: ButtonProps) {
   const cls = [
@@ -56,23 +63,58 @@ export function Button({
   ]
     .filter(Boolean)
     .join(" ");
-  return <button type={type} className={cls} {...props} />;
+  return (
+    <button
+      type={type}
+      className={cls}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
+      {...props}
+    >
+      {loading && <Loader2 size={14} className="pl-spin" aria-hidden="true" />}
+      {children}
+    </button>
+  );
 }
 
 export function Badge({
   tone = "neutral",
   dot = false,
   pulse = false,
+  icon = false,
+  className = "",
+  title,
   children,
 }: {
   tone?: "neutral" | "success" | "warn" | "danger" | "info" | "amber";
   dot?: boolean;
   pulse?: boolean;
+  icon?: boolean;
+  className?: string;
+  title?: string;
   children: ReactNode;
 }) {
+  const renderToneIcon = () => {
+    if (!icon) return null;
+    switch (tone) {
+      case "success":
+        return <CheckCircle2 size={12} aria-hidden="true" />;
+      case "warn":
+        return <AlertTriangle size={12} aria-hidden="true" />;
+      case "danger":
+        return <AlertCircle size={12} aria-hidden="true" />;
+      case "info":
+        return <Info size={12} aria-hidden="true" />;
+      default:
+        return null;
+    }
+  };
   return (
-    <span className="pl-badge" data-tone={tone}>
-      {dot && <span className="pl-badge-dot" data-pulse={pulse || undefined} aria-hidden="true" />}
+    <span className={`pl-badge ${className}`.trim()} data-tone={tone} title={title}>
+      {dot && !icon && (
+        <span className="pl-badge-dot" data-pulse={pulse || undefined} aria-hidden="true" />
+      )}
+      {renderToneIcon()}
       {children}
     </span>
   );
@@ -122,7 +164,7 @@ export function SegmentedControl<T extends string>({
   ariaLabel?: string;
 }) {
   return (
-    <fieldset className="pl-segmented" aria-label={ariaLabel} style={{ margin: 0 }}>
+    <fieldset className="pl-segmented pl-m-0" aria-label={ariaLabel}>
       {options.map((opt) => {
         const active = opt.value === value;
         return (
@@ -189,7 +231,7 @@ export function SettingRow({
   return (
     <div className="pl-setting-row" data-stack={stackOnMobile || undefined}>
       <div className="pl-setting-row-info">
-        <div className="pl-row" style={{ gap: 6 }}>
+        <div className="pl-row pl-gap-1-5">
           <span className="pl-setting-row-title">{title}</span>
           {badge}
         </div>
@@ -253,21 +295,46 @@ export function Tabs<T extends string>({
   onChange: (next: T) => void;
   items: ReadonlyArray<{ id: T; label: string }>;
 }) {
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const handleKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>, idx: number) => {
+    if (items.length <= 1) return;
+    let nextIdx = -1;
+    if (e.key === "ArrowRight") nextIdx = (idx + 1) % items.length;
+    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + items.length) % items.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = items.length - 1;
+    if (nextIdx >= 0) {
+      e.preventDefault();
+      const target = items[nextIdx];
+      if (target) {
+        onChange(target.id);
+        tabRefs.current[nextIdx]?.focus();
+      }
+    }
+  };
   return (
     <div className="pl-tabs" role="tablist">
-      {items.map((item) => (
-        <button
-          key={item.id}
-          type="button"
-          role="tab"
-          aria-selected={value === item.id}
-          data-active={value === item.id}
-          className="pl-tab"
-          onClick={() => onChange(item.id)}
-        >
-          {item.label}
-        </button>
-      ))}
+      {items.map((item, idx) => {
+        const active = value === item.id;
+        return (
+          <button
+            key={item.id}
+            ref={(el) => {
+              tabRefs.current[idx] = el;
+            }}
+            type="button"
+            role="tab"
+            tabIndex={active ? 0 : -1}
+            aria-selected={active}
+            data-active={active}
+            className="pl-tab"
+            onClick={() => onChange(item.id)}
+            onKeyDown={(e) => handleKeyDown(e, idx)}
+          >
+            {item.label}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -281,7 +348,12 @@ const FOCUSABLE_SELECTOR = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(",");
 
-const dialogLayerStack: symbol[] = [];
+interface DialogLayerEntry {
+  token: symbol;
+  ref: { current: HTMLElement | null };
+}
+
+const dialogLayerStack: DialogLayerEntry[] = [];
 let bodyLockCount = 0;
 
 /**
@@ -289,7 +361,7 @@ let bodyLockCount = 0;
  * - 通过根元素 class 引用计数锁定背景滚动（避免 iOS PWA 下 body overflow:hidden 裁切底部安全区）
  * - 仅栈顶弹层响应 Escape，避免嵌套 ConfirmDialog 一次把外层一起关掉
  * - Tab / Shift+Tab 焦点循环限制在当前 dialog 内
- * - 关闭后恢复打开前的触发焦点
+ * - 关闭后恢复打开前的触发焦点；若触发元素已卸载且仍有上层弹窗，则回退聚焦上层弹窗
  */
 export function useDialogLayer(
   open: boolean,
@@ -302,7 +374,7 @@ export function useDialogLayer(
   useEffect(() => {
     if (!open) return;
     const token = Symbol("dialog-layer");
-    dialogLayerStack.push(token);
+    dialogLayerStack.push({ token, ref: dialogRef });
 
     if (bodyLockCount === 0) {
       document.documentElement.classList.add("pl-dialog-open");
@@ -322,7 +394,7 @@ export function useDialogLayer(
     }, 0);
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (dialogLayerStack[dialogLayerStack.length - 1] !== token) {
+      if (dialogLayerStack[dialogLayerStack.length - 1]?.token !== token) {
         return;
       }
       if (e.key === "Escape") {
@@ -363,7 +435,7 @@ export function useDialogLayer(
     return () => {
       window.clearTimeout(focusTimer);
       window.removeEventListener("keydown", onKeyDown);
-      const idx = dialogLayerStack.lastIndexOf(token);
+      const idx = dialogLayerStack.findIndex((entry) => entry.token === token);
       if (idx >= 0) {
         dialogLayerStack.splice(idx, 1);
       }
@@ -373,6 +445,11 @@ export function useDialogLayer(
       }
       if (previousFocus?.isConnected) {
         previousFocus.focus({ preventScroll: true });
+      } else {
+        const parentTop = dialogLayerStack[dialogLayerStack.length - 1]?.ref.current;
+        if (parentTop?.isConnected) {
+          parentTop.focus({ preventScroll: true });
+        }
       }
     };
   }, [open, dialogRef]);
@@ -391,7 +468,7 @@ export function useSheetSwipeDismiss(
   sheetRef: React.RefObject<HTMLElement | null>,
   onClose: () => void,
   enabled: boolean,
-  maxWidth = 639,
+  maxWidth = 767,
 ): void {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -700,27 +777,59 @@ export function ConfirmDialog({
         </>
       }
     >
-      <p className="secondary" style={{ margin: 0 }}>
-        {message}
-      </p>
+      <p className="secondary pl-m-0">{message}</p>
     </Modal>
   );
 }
 
 export function EmptyState({
+  icon,
   title,
   detail,
   action,
 }: {
+  icon?: ReactNode;
   title: string;
   detail?: string;
   action?: ReactNode;
 }) {
   return (
     <div className="pl-empty">
-      <div style={{ fontWeight: 600, color: "var(--text-primary)", marginBottom: 4 }}>{title}</div>
-      {detail && <div style={{ fontSize: 13, marginBottom: action ? 12 : 0 }}>{detail}</div>}
-      {action}
+      {icon && (
+        <div className="pl-empty-icon" aria-hidden="true">
+          {icon}
+        </div>
+      )}
+      <div className="pl-empty-title">{title}</div>
+      {detail && <div className="pl-empty-detail">{detail}</div>}
+      {action && <div className="pl-empty-action">{action}</div>}
+    </div>
+  );
+}
+
+export function ErrorState({
+  title,
+  detail,
+  onRetry,
+  retryLabel,
+}: {
+  title: string;
+  detail?: string;
+  onRetry?: () => void;
+  retryLabel?: string;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="pl-error-state" role="alert">
+      <AlertCircle size={22} className="pl-error-state-icon" aria-hidden="true" />
+      <div className="pl-error-state-title">{title}</div>
+      {detail && <div className="pl-error-state-detail">{detail}</div>}
+      {onRetry && (
+        <Button size="sm" onClick={onRetry}>
+          <RefreshCw size={13} aria-hidden="true" />
+          {retryLabel ?? t("common.retry")}
+        </Button>
+      )}
     </div>
   );
 }
@@ -728,7 +837,7 @@ export function EmptyState({
 export function Skeleton({ rows = 3 }: { rows?: number }) {
   const keys = Array.from({ length: rows }, (_, idx) => `sk-${rows}-${idx}`);
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 10, width: "100%" }}>
+    <div className="pl-stack pl-stack-md pl-w-full">
       {keys.map((k, idx) => (
         <div key={k} className="pl-skeleton" style={{ width: idx === rows - 1 ? "65%" : "100%" }} />
       ))}
@@ -1033,7 +1142,7 @@ export function CommandPalette({
               <kbd className="pl-kbd">ESC</kbd> {t("ui.commandPaletteHintClose")}
             </span>
           </div>
-          <span className="muted tabular" style={{ fontSize: 11.5 }}>
+          <span className="muted tabular pl-text-xs">
             {t("ui.commandPaletteCount", { count: filtered.length })}
           </span>
         </footer>
@@ -1075,7 +1184,7 @@ export function InternalIdMeta({
       className="pl-id-meta"
       style={hint ? { flexDirection: "column", alignItems: "stretch", gap: 4 } : undefined}
     >
-      <div className="pl-between" style={{ gap: 8 }}>
+      <div className="pl-between pl-gap-2">
         <span className="pl-id-meta-val mono">
           <span>{label ?? t("schedules.internalIdLabel")}:</span>
           <span>{id}</span>
@@ -1083,7 +1192,13 @@ export function InternalIdMeta({
         <Button
           size="sm"
           variant="ghost"
-          style={{ height: 24, minHeight: 24, padding: "0 8px", fontSize: 11.5, flexShrink: 0 }}
+          style={{
+            height: 24,
+            minHeight: 24,
+            padding: "0 8px",
+            fontSize: "var(--text-xs)",
+            flexShrink: 0,
+          }}
           onClick={handleCopy}
         >
           {copied ? <Check size={11} /> : <Copy size={11} />}
@@ -1092,7 +1207,7 @@ export function InternalIdMeta({
             : (copyLabel ?? t("schedules.copyIdBtn"))}
         </Button>
       </div>
-      {hint && <div style={{ fontSize: 11.5 }}>{hint}</div>}
+      {hint && <div className="pl-text-xs">{hint}</div>}
     </div>
   );
 }

@@ -26,8 +26,8 @@ export function SortableChips({ items, onReorder, onRemove, hint }: SortableChip
   if (items.length === 0) return null;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-      <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
+    <div className="pl-stack pl-stack-sm">
+      <div className="pl-row pl-flex-wrap pl-gap-1-5">
         {items.map((item, idx) => {
           const isDragging = draggingIdx === idx;
           const isDropBefore = overIdx === idx && draggingIdx !== null && draggingIdx > idx;
@@ -102,11 +102,7 @@ export function SortableChips({ items, onReorder, onRemove, hint }: SortableChip
           );
         })}
       </div>
-      {items.length > 1 && resolvedHint && (
-        <span className="muted" style={{ fontSize: 11.5 }}>
-          {resolvedHint}
-        </span>
-      )}
+      {items.length > 1 && resolvedHint && <span className="muted pl-text-xs">{resolvedHint}</span>}
     </div>
   );
 }

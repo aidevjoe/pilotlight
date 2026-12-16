@@ -1,0 +1,143 @@
+:root {
+  --pl-safe-top: 0px;
+  --pl-safe-bottom: 0px;
+}
+
+@media (display-mode: standalone) {
+  :root {
+    --pl-safe-top: env(safe-area-inset-top, 0px);
+    --pl-safe-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  margin: 0;
+  padding: 0;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+}
+
+html.pl-dialog-open {
+  overscroll-behavior: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  html.pl-dialog-open,
+  html.pl-dialog-open body {
+    overflow: hidden;
+  }
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+.secondary {
+  color: var(--text-secondary);
+}
+
+.truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pl-source-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.pl-source-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.pl-source-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--border-subtle) 75%, transparent);
+}
+
+.pl-source-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* ---------- Accessibility: Keyboard Focus & Reduced Motion ---------- */
+.pl-btn:focus-visible,
+.pl-nav-item:focus-visible,
+.pl-bottom-item:focus-visible,
+.pl-bottom-more-item:focus-visible,
+.pl-tab:focus-visible,
+.pl-switch:focus-visible,
+.pl-segmented-btn:focus-visible,
+.pl-filter-chip:focus-visible,
+.pl-topbar-search:focus-visible,
+.pl-sidebar-footer-btn:focus-visible,
+.pl-sidebar-footer-link:focus-visible,
+.pl-device-list-item:focus-visible,
+.pl-popover-item:focus-visible,
+.pl-collapsible-trigger:focus-visible,
+.pl-run-pill:focus-visible,
+.pl-table tbody tr[tabindex]:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

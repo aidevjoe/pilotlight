@@ -34,7 +34,7 @@ export function ExecutionQueuePanel({
   collapsible = false,
 }: ExecutionQueuePanelProps) {
   const { queuedRuns, pushToast, refreshStatus } = useAppStore();
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const [expanded, setExpanded] = useState(!collapsible);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
@@ -54,12 +54,6 @@ export function ExecutionQueuePanel({
   if (items.length === 0) {
     return null;
   }
-
-  const targetQualifier = targetName
-    ? locale === "en-US"
-      ? ` for "${targetName}"`
-      : `「${targetName}」`
-    : "";
 
   // 无障碍标签需区分设备队列与服务端(headless)队列，避免读屏用户听到错误的"设备"限定。
   const sectionAriaLabel = t(isHeadless ? "queue.sectionAriaHeadless" : "queue.sectionAria");
@@ -105,9 +99,14 @@ export function ExecutionQueuePanel({
           ? { targetKind: "headless", targetId: normalizedTargetId }
           : { targetKind: "device", targetId: normalizedTargetId },
       );
-      pushToast(t("queue.clearedToast", { device: targetQualifier, count: res.cleared }), {
-        tone: "info",
-      });
+      pushToast(
+        targetName
+          ? t("queue.clearedToastNamed", { target: targetName, count: res.cleared })
+          : t("queue.clearedToast", { count: res.cleared }),
+        {
+          tone: "info",
+        },
+      );
       await refreshStatus();
     } catch (err) {
       pushToast(t("queue.clearFailed"), {
@@ -134,24 +133,15 @@ export function ExecutionQueuePanel({
           minHeight: 32,
         }}
       >
-        <div
-          className="pl-row"
-          style={{ gap: 6, minWidth: 0, flex: 1, flexWrap: "nowrap", overflow: "hidden" }}
-        >
+        <div className="pl-row pl-gap-1-5 pl-min-w-0 pl-flex-1 pl-flex-nowrap pl-overflow-hidden">
           <ListOrdered size={13} className="text-amber" style={{ flexShrink: 0 }} />
-          <strong style={{ fontSize: 12, flexShrink: 0 }}>
+          <strong className="pl-text-xs pl-shrink-0">
             {t("queue.title", { count: items.length })}
           </strong>
           {nextItem && (
             <>
-              <span className="muted" style={{ fontSize: 12, flexShrink: 0 }}>
-                ·
-              </span>
-              <span
-                className="secondary truncate"
-                style={{ fontSize: 12, minWidth: 0 }}
-                title={nextItem.label}
-              >
+              <span className="muted pl-text-xs pl-shrink-0">·</span>
+              <span className="secondary truncate pl-text-xs pl-min-w-0" title={nextItem.label}>
                 {t("queue.nextItem", { label: nextItem.label })}
               </span>
             </>
@@ -162,7 +152,7 @@ export function ExecutionQueuePanel({
           variant="ghost"
           onClick={() => setExpanded(true)}
           aria-label={t("queue.expandAria")}
-          style={{ minHeight: 24, padding: "2px 8px", fontSize: 12, flexShrink: 0 }}
+          style={{ minHeight: 24, padding: "2px 8px", fontSize: "var(--text-xs)", flexShrink: 0 }}
         >
           {t("queue.expandBtn")} <ChevronDown size={12} />
         </Button>
@@ -183,17 +173,13 @@ export function ExecutionQueuePanel({
         gap: 6,
       }}
     >
-      <div className="pl-between" style={{ gap: 8 }}>
-        <div className="pl-row" style={{ gap: 6 }}>
+      <div className="pl-between pl-gap-2">
+        <div className="pl-row pl-gap-1-5">
           <ListOrdered size={14} className="text-amber" />
-          <strong style={{ fontSize: 12.5 }}>{t("queue.title", { count: items.length })}</strong>
-          {items.length > 1 && (
-            <span className="muted" style={{ fontSize: 11 }}>
-              {t("queue.dragHint")}
-            </span>
-          )}
+          <strong className="pl-text-sm">{t("queue.title", { count: items.length })}</strong>
+          {items.length > 1 && <span className="muted pl-text-2xs">{t("queue.dragHint")}</span>}
         </div>
-        <div className="pl-row" style={{ gap: 4 }}>
+        <div className="pl-row pl-gap-1">
           <Button
             size="sm"
             variant="ghost"
@@ -216,7 +202,7 @@ export function ExecutionQueuePanel({
         </div>
       </div>
 
-      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <div className="pl-flex-col pl-gap-1">
         {items.map((item, idx) => {
           const isBusy = busyId === item.runId || clearing;
           const isDragging = draggingId === item.runId;
@@ -264,14 +250,12 @@ export function ExecutionQueuePanel({
                 setDragOverId(null);
               }}
             >
-              <div className="pl-row" style={{ gap: 6, minWidth: 0, flex: 1, flexWrap: "nowrap" }}>
+              <div className="pl-row pl-gap-1-5 pl-min-w-0 pl-flex-1 pl-flex-nowrap">
                 {items.length > 1 && <GripVertical size={12} className="muted pl-drag-handle" />}
-                <span className="muted mono tabular" style={{ fontSize: 11, flexShrink: 0 }}>
-                  #{idx + 1}
-                </span>
+                <span className="muted mono tabular pl-text-2xs pl-shrink-0">#{idx + 1}</span>
                 <span
                   style={{
-                    fontSize: 12.5,
+                    fontSize: "var(--text-sm)",
                     fontWeight: 500,
                     overflow: "hidden",
                     textOverflow: "ellipsis",
@@ -316,7 +300,11 @@ export function ExecutionQueuePanel({
 
       <ConfirmDialog
         open={confirmClearOpen}
-        title={t("queue.confirmClearTitle", { device: targetQualifier })}
+        title={
+          targetName
+            ? t("queue.confirmClearTitleNamed", { target: targetName })
+            : t("queue.confirmClearTitle")
+        }
         message={t("queue.confirmClearMsg", { count: items.length })}
         danger
         confirmLabel={t("queue.confirmClearBtn")}

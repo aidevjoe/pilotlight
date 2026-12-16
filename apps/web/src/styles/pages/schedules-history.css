@@ -1,0 +1,271 @@
+/* ---------- Schedule Trigger Box & Two-Column Script Picker ---------- */
+.pl-schedule-trigger-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-sunken);
+  border: 1px solid var(--border-subtle);
+}
+
+.pl-schedule-time-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pl-schedule-time-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px 2px 8px;
+  min-height: 34px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-control);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-control);
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+
+.pl-schedule-time-pill:focus-within {
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-primary) 14%, transparent);
+}
+
+/* ---------- Failure Snapshot Replay Card ---------- */
+.pl-failure-replay {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pl-failure-error-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(244, 63, 94, 0.1);
+  border: 1px solid rgba(244, 63, 94, 0.3);
+  color: var(--status-danger);
+  font-size: var(--text-sm);
+}
+
+.pl-failure-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+}
+
+.pl-failure-media-wrap {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  line-height: 0;
+}
+
+.pl-failure-img {
+  display: block;
+  max-width: 100%;
+  max-height: 54dvh;
+  width: auto;
+  height: auto;
+  border-radius: var(--radius-lg);
+  border: 2px solid var(--border-strong);
+  box-shadow: var(--shadow-md);
+  user-select: none;
+}
+
+.pl-failure-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-lg);
+  overflow: visible;
+}
+
+.pl-failure-timeline {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.pl-failure-action-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pl-failure-action-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  text-align: left;
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast);
+}
+
+.pl-failure-action-item:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+
+.pl-failure-action-item[data-selected="true"] {
+  border-color: var(--accent-primary);
+  background: color-mix(in srgb, var(--accent-soft) 72%, var(--bg-surface));
+}
+
+.pl-failure-action-item[data-latest="true"]:not([data-selected="true"]) {
+  border-color: rgba(244, 63, 94, 0.35);
+}
+
+.pl-failure-step-num {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-full);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--text-2xs);
+  font-weight: 700;
+  background: var(--status-info-soft);
+  color: var(--status-info);
+  flex-shrink: 0;
+}
+
+.pl-failure-step-num[data-latest="true"] {
+  background: var(--status-danger-soft);
+  color: var(--status-danger);
+}
+
+.pl-failure-action-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pl-failure-action-detail {
+  font-size: var(--text-2xs);
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- Human Intervention Collaboration Banner (Feature 3) ---------- */
+.pl-human-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--status-warn) 14%, var(--bg-elevated));
+  border: 1px solid color-mix(in srgb, var(--status-warn) 48%, var(--border-subtle));
+  border-left: 3px solid var(--status-warn);
+}
+
+.pl-human-banner-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: var(--text-sm);
+}
+
+.pl-human-banner-msg {
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+/* ---------- History & Script Detail Drawers ---------- */
+.pl-history-error-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: var(--text-xs);
+  line-height: 1.55;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  word-break: break-word;
+}
+
+.pl-history-recovery-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.pl-history-log-toolbar {
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pl-history-log-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.pl-history-log-search {
+  flex: 1;
+  min-width: 140px;
+  height: 32px;
+  font-size: var(--text-sm);
+}
+
+.pl-history-log-select {
+  width: 126px;
+  height: 32px;
+  font-size: var(--text-sm);
+}
+
+.pl-history-log-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pl-history-log-chips,
+.pl-history-log-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}

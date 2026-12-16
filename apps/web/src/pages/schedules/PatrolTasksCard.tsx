@@ -159,7 +159,7 @@ export function PatrolTasksCard({
                         {isHeadlessPatrol ? (
                           <Badge tone="info">{t("schedules.headlessBadge")}</Badge>
                         ) : (
-                          <span className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                          <span className="pl-row pl-gap-1-5 pl-flex-wrap">
                             <span>{deviceNameMap.get(p.targetId) ?? p.targetId}</span>
                             {deviceOnlyBlocked && (
                               <span title={t("schedules.fullModeOnlyRunTitle")}>
@@ -170,12 +170,8 @@ export function PatrolTasksCard({
                         )}
                       </td>
                       <td>
-                        <div style={{ fontWeight: 600 }}>{displayName ?? p.activityId}</div>
-                        {displayName && (
-                          <div className="mono muted" style={{ fontSize: 11.5 }}>
-                            {p.activityId}
-                          </div>
-                        )}
+                        <div className="pl-font-semibold">{displayName ?? p.activityId}</div>
+                        {displayName && <div className="mono muted pl-text-xs">{p.activityId}</div>}
                       </td>
                       <td>
                         <Badge tone={st.tone}>{st.label}</Badge>
@@ -188,7 +184,6 @@ export function PatrolTasksCard({
                         <div className="pl-row">
                           <Button
                             size="sm"
-                            variant="primary"
                             disabled={busyActionKey === runKey || deviceOnlyBlocked}
                             title={
                               deviceOnlyBlocked ? t("schedules.fullModeOnlyRunTitle") : undefined
@@ -232,12 +227,10 @@ export function PatrolTasksCard({
               return (
                 <div key={`${p.targetId}-${p.activityId}`} className="pl-mobile-card">
                   <div className="pl-mobile-card-head">
-                    <div style={{ minWidth: 0, flex: 1 }}>
+                    <div className="pl-min-w-0 pl-flex-1">
                       <div className="pl-mobile-card-title">{displayName ?? p.activityId}</div>
                       {displayName && (
-                        <div className="mono muted truncate" style={{ fontSize: 11.5 }}>
-                          {p.activityId}
-                        </div>
+                        <div className="mono muted truncate pl-text-xs">{p.activityId}</div>
                       )}
                     </div>
                     <Badge tone={st.tone}>{st.label}</Badge>
@@ -262,17 +255,12 @@ export function PatrolTasksCard({
                     </span>
                   </div>
 
-                  {p.reason && (
-                    <div className="muted" style={{ fontSize: 12 }}>
-                      {p.reason}
-                    </div>
-                  )}
+                  {p.reason && <div className="muted pl-text-xs">{p.reason}</div>}
 
                   <div className="pl-mobile-card-foot">
                     <div className="pl-mobile-card-actions">
                       <Button
                         size="sm"
-                        variant="primary"
                         disabled={busyActionKey === runKey || deviceOnlyBlocked}
                         title={deviceOnlyBlocked ? t("schedules.fullModeOnlyRunTitle") : undefined}
                         onClick={() => handleRunPatrol(p, isHeadlessPatrol, displayName, runKey)}

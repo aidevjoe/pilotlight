@@ -86,13 +86,26 @@ import type {
 } from "./types.js";
 
 export class ApiError extends Error {
+  public readonly code?: string;
+
   constructor(
     public readonly status: number,
     message: string,
     public readonly payload?: unknown,
+    code?: string,
   ) {
     super(message);
     this.name = "ApiError";
+    if (code) {
+      this.code = code;
+    } else if (
+      payload &&
+      typeof payload === "object" &&
+      "error" in payload &&
+      typeof (payload as { error?: unknown }).error === "string"
+    ) {
+      this.code = (payload as { error: string }).error;
+    }
   }
 }
 
@@ -116,13 +129,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (!res.ok) {
+    const errCode =
+      parsed &&
+      typeof parsed === "object" &&
+      "error" in parsed &&
+      typeof (parsed as { error?: unknown }).error === "string"
+        ? (parsed as { error: string }).error
+        : undefined;
     const errMsg =
       parsed && typeof parsed === "object" && "message" in parsed
         ? String((parsed as { message: unknown }).message)
-        : parsed && typeof parsed === "object" && "error" in parsed
-          ? String((parsed as { error: unknown }).error)
-          : `HTTP ${res.status}`;
-    throw new ApiError(res.status, errMsg, parsed);
+        : (errCode ?? `HTTP ${res.status}`);
+    throw new ApiError(res.status, errMsg, parsed, errCode);
   }
   return parsed as T;
 }

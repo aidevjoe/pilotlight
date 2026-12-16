@@ -167,6 +167,8 @@ export function CookieSyncDrawer({
   const [formEnabled, setFormEnabled] = useState(true);
   const [formRules, setFormRules] = useState<EditableRule[]>([]);
   const [saving, setSaving] = useState(false);
+  const [initialFormSnap, setInitialFormSnap] = useState("");
+  const [confirmDiscardModal, setConfirmDiscardModal] = useState(false);
 
   // Confirmations
   const [confirmDelete, setConfirmDelete] = useState<CookieSyncSourceItem | null>(null);
@@ -291,6 +293,17 @@ export function CookieSyncDrawer({
     }
   };
 
+  const serializeForm = (
+    name: string,
+    mode: CookieSyncMode,
+    remoteUrl: string,
+    pollIntervalMin: number,
+    uuid: string,
+    password: string,
+    enabled: boolean,
+    rules: EditableRule[],
+  ) => JSON.stringify({ name, mode, remoteUrl, pollIntervalMin, uuid, password, enabled, rules });
+
   const openCreateModal = () => {
     setEditingSource(null);
     setFormName("");
@@ -302,6 +315,8 @@ export function CookieSyncDrawer({
     setShowAdvancedCreds(false);
     setFormEnabled(true);
     setFormRules([]);
+    setInitialFormSnap(serializeForm("", "push", "", 30, "", "", true, []));
+    setConfirmDiscardModal(false);
     setModalOpen(true);
   };
 
@@ -319,11 +334,47 @@ export function CookieSyncDrawer({
     setShowAdvancedCreds(false);
     setFormEnabled(source.enabled);
     const baseRules = source.rules.map(toEditableRule);
+    const initRules = [...baseRules];
     if (appendRulePrefill) {
       baseRules.push(createBlankRule(baseRules.length + 1, appendRulePrefill));
     }
     setFormRules(baseRules);
+    setInitialFormSnap(
+      serializeForm(
+        source.name,
+        source.mode,
+        source.remoteUrl ?? "",
+        source.pollIntervalMin ?? 30,
+        source.uuid,
+        source.password,
+        source.enabled,
+        initRules,
+      ),
+    );
+    setConfirmDiscardModal(false);
     setModalOpen(true);
+  };
+
+  const isModalDirty =
+    modalOpen &&
+    serializeForm(
+      formName,
+      formMode,
+      formRemoteUrl,
+      formPollIntervalMin,
+      formUuid,
+      formPassword,
+      formEnabled,
+      formRules,
+    ) !== initialFormSnap;
+
+  const requestCloseModal = () => {
+    if (saving) return;
+    if (isModalDirty) {
+      setConfirmDiscardModal(true);
+      return;
+    }
+    setModalOpen(false);
   };
 
   const updateRule = (index: number, patch: Partial<EditableRule>) => {
@@ -574,7 +625,7 @@ export function CookieSyncDrawer({
 
   const formatSyncTime = (ts?: number): string => {
     if (!ts) return t("env.cookieSync.neverSynced");
-    return new Date(ts).toLocaleString(locale === "zh-CN" ? "zh-CN" : "en-US", {
+    return new Date(ts).toLocaleString(locale, {
       month: "2-digit",
       day: "2-digit",
       hour: "2-digit",
@@ -626,7 +677,7 @@ export function CookieSyncDrawer({
           </Button>
         }
       >
-        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <div className="pl-flex-col pl-gap-3-5">
           <div
             className="pl-card"
             style={{
@@ -646,8 +697,14 @@ export function CookieSyncDrawer({
                 size={16}
                 style={{ flexShrink: 0, marginTop: 2, color: "var(--status-success)" }}
               />
-              <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
-                <span style={{ fontSize: 12.5, lineHeight: 1.5, color: "var(--text-secondary)" }}>
+              <div className="pl-flex-col pl-gap-1-5 pl-min-w-0">
+                <span
+                  style={{
+                    fontSize: "var(--text-sm)",
+                    lineHeight: 1.5,
+                    color: "var(--text-secondary)",
+                  }}
+                >
                   {t("env.cookieSync.securityNote")}
                 </span>
                 <div>
@@ -660,7 +717,7 @@ export function CookieSyncDrawer({
                       display: "inline-flex",
                       alignItems: "center",
                       gap: 4,
-                      fontSize: 12,
+                      fontSize: "var(--text-xs)",
                       fontWeight: 500,
                       color: "var(--accent)",
                       textDecoration: "none",
@@ -709,18 +766,11 @@ export function CookieSyncDrawer({
               return (
                 <div
                   key={src.sourceId}
-                  className="pl-card"
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 12,
-                    minWidth: 0,
-                    overflow: "hidden",
-                  }}
+                  className="pl-card pl-flex-col pl-gap-3 pl-min-w-0 pl-overflow-hidden"
                 >
-                  <div className="pl-between" style={{ gap: 8, flexWrap: "wrap" }}>
-                    <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
-                      <strong style={{ fontSize: 14 }}>{src.name}</strong>
+                  <div className="pl-between pl-gap-2 pl-flex-wrap">
+                    <div className="pl-row pl-gap-2 pl-flex-wrap">
+                      <strong className="pl-text-base">{src.name}</strong>
                       <Badge tone={src.mode === "pull" ? "info" : "neutral"}>
                         {src.mode === "pull"
                           ? `${t("env.cookieSync.badgePull")} · ${formatPollInterval(src.pollIntervalMin)}`
@@ -739,7 +789,7 @@ export function CookieSyncDrawer({
                         <Badge tone="danger">{t("env.cookieSync.statusError")}</Badge>
                       )}
                     </div>
-                    <div className="pl-row" style={{ gap: 6 }}>
+                    <div className="pl-row pl-gap-1-5">
                       <ToggleSwitch
                         checked={src.enabled}
                         ariaLabel={src.name}
@@ -793,17 +843,9 @@ export function CookieSyncDrawer({
                       overflow: "hidden",
                     }}
                   >
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: 10,
-                        minWidth: 0,
-                      }}
-                    >
-                      <div style={{ minWidth: 0, flex: 1, overflow: "hidden" }}>
-                        <div className="muted" style={{ fontSize: 11 }}>
+                    <div className="pl-flex pl-items-center pl-justify-between pl-gap-2-5 pl-min-w-0">
+                      <div className="pl-min-w-0 pl-flex-1 pl-overflow-hidden">
+                        <div className="muted pl-text-2xs">
                           {src.mode === "pull"
                             ? t("env.cookieSync.remoteUrlLabel")
                             : t("env.cookieSync.serverUrl")}
@@ -811,7 +853,7 @@ export function CookieSyncDrawer({
                         <div
                           className="mono"
                           style={{
-                            fontSize: 12,
+                            fontSize: "var(--text-xs)",
                             overflow: "hidden",
                             textOverflow: "ellipsis",
                             whiteSpace: "nowrap",
@@ -821,7 +863,7 @@ export function CookieSyncDrawer({
                           {src.mode === "pull" ? (src.remoteUrl ?? "—") : serverUrl}
                         </div>
                       </div>
-                      <div style={{ flexShrink: 0 }}>
+                      <div className="pl-shrink-0">
                         <Button
                           size="sm"
                           iconOnly
@@ -857,15 +899,11 @@ export function CookieSyncDrawer({
                         borderTop: "1px solid var(--border-subtle)",
                       }}
                     >
-                      <div style={{ minWidth: 0, flex: 1, overflow: "hidden" }}>
-                        <div className="muted" style={{ fontSize: 11 }}>
-                          {t("env.cookieSync.uuid")}
-                        </div>
-                        <div className="mono" style={{ fontSize: 12, wordBreak: "break-all" }}>
-                          {src.uuid}
-                        </div>
+                      <div className="pl-min-w-0 pl-flex-1 pl-overflow-hidden">
+                        <div className="muted pl-text-2xs">{t("env.cookieSync.uuid")}</div>
+                        <div className="mono pl-text-xs pl-break-all">{src.uuid}</div>
                       </div>
-                      <div style={{ flexShrink: 0 }}>
+                      <div className="pl-shrink-0">
                         <Button
                           size="sm"
                           iconOnly
@@ -899,15 +937,13 @@ export function CookieSyncDrawer({
                         borderTop: "1px solid var(--border-subtle)",
                       }}
                     >
-                      <div style={{ minWidth: 0, flex: 1, overflow: "hidden" }}>
-                        <div className="muted" style={{ fontSize: 11 }}>
-                          {t("env.cookieSync.password")}
-                        </div>
-                        <div className="mono" style={{ fontSize: 12, wordBreak: "break-all" }}>
+                      <div className="pl-min-w-0 pl-flex-1 pl-overflow-hidden">
+                        <div className="muted pl-text-2xs">{t("env.cookieSync.password")}</div>
+                        <div className="mono pl-text-xs pl-break-all">
                           {passwordShown ? src.password : maskPassword(src.password)}
                         </div>
                       </div>
-                      <div className="pl-row" style={{ gap: 4, flexShrink: 0 }}>
+                      <div className="pl-row pl-gap-1 pl-shrink-0">
                         <Button
                           size="sm"
                           iconOnly
@@ -958,14 +994,14 @@ export function CookieSyncDrawer({
                           borderTop: "1px solid var(--border-subtle)",
                         }}
                       >
-                        <div style={{ minWidth: 0, flex: 1, overflow: "hidden" }}>
-                          <div className="muted" style={{ fontSize: 11 }}>
+                        <div className="pl-min-w-0 pl-flex-1 pl-overflow-hidden">
+                          <div className="muted pl-text-2xs">
                             {t("env.cookieSync.whitelistLabel")}
                           </div>
                           <div
                             className="mono"
                             style={{
-                              fontSize: 12,
+                              fontSize: "var(--text-xs)",
                               overflow: "hidden",
                               textOverflow: "ellipsis",
                               whiteSpace: "nowrap",
@@ -975,7 +1011,7 @@ export function CookieSyncDrawer({
                             {whitelistDomains.join(", ")}
                           </div>
                         </div>
-                        <div style={{ flexShrink: 0 }}>
+                        <div className="pl-shrink-0">
                           <Button
                             size="sm"
                             onClick={() =>
@@ -999,7 +1035,7 @@ export function CookieSyncDrawer({
                   </div>
 
                   {/* Action bar: pull now (pull mode) + quick add rule + live key capture */}
-                  <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
+                  <div className="pl-row pl-gap-2 pl-flex-wrap">
                     {src.mode === "pull" && (
                       <Button
                         size="sm"
@@ -1054,7 +1090,7 @@ export function CookieSyncDrawer({
                         borderRadius: 8,
                         border: "1px dashed var(--accent)",
                         background: "var(--bg-canvas)",
-                        fontSize: 12,
+                        fontSize: "var(--text-xs)",
                         color: "var(--text-secondary)",
                       }}
                     >
@@ -1075,16 +1111,14 @@ export function CookieSyncDrawer({
                       }}
                     >
                       <div className="pl-between">
-                        <strong style={{ fontSize: 12.5 }}>
+                        <strong className="pl-text-sm">
                           {t("env.cookieSync.captureResultTitle", {
                             count: capture.totalDomainCount ?? capture.domains?.length ?? 0,
                           })}
                         </strong>
                       </div>
                       {!capture.domains || capture.domains.length === 0 ? (
-                        <div className="muted" style={{ fontSize: 12 }}>
-                          {t("env.cookieSync.captureEmpty")}
-                        </div>
+                        <div className="muted pl-text-xs">{t("env.cookieSync.captureEmpty")}</div>
                       ) : (
                         capture.domains.map((dom) => {
                           const sel = selectedCaptureKeys[`${src.sourceId}:${dom.domain}`];
@@ -1102,11 +1136,11 @@ export function CookieSyncDrawer({
                                 gap: 6,
                               }}
                             >
-                              <div className="pl-between" style={{ gap: 6 }}>
-                                <span className="mono" style={{ fontSize: 12, fontWeight: 600 }}>
+                              <div className="pl-between pl-gap-1-5">
+                                <span className="mono pl-text-xs pl-font-semibold">
                                   {dom.domain}
                                 </span>
-                                <div className="pl-row" style={{ gap: 6 }}>
+                                <div className="pl-row pl-gap-1-5">
                                   {dom.cookieKeys.length > 0 && (
                                     <Button
                                       size="sm"
@@ -1146,10 +1180,14 @@ export function CookieSyncDrawer({
                               </div>
 
                               {dom.cookieKeys.length > 0 && (
-                                <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                                <div className="pl-flex pl-flex-wrap pl-gap-1">
                                   <span
                                     className="muted"
-                                    style={{ fontSize: 11, marginRight: 4, alignSelf: "center" }}
+                                    style={{
+                                      fontSize: "var(--text-2xs)",
+                                      marginRight: 4,
+                                      alignSelf: "center",
+                                    }}
                                   >
                                     {t("env.cookieSync.captureCookieKeys")}:
                                   </span>
@@ -1172,10 +1210,14 @@ export function CookieSyncDrawer({
                               )}
 
                               {dom.localStorageKeys.length > 0 && (
-                                <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                                <div className="pl-flex pl-flex-wrap pl-gap-1">
                                   <span
                                     className="muted"
-                                    style={{ fontSize: 11, marginRight: 4, alignSelf: "center" }}
+                                    style={{
+                                      fontSize: "var(--text-2xs)",
+                                      marginRight: 4,
+                                      alignSelf: "center",
+                                    }}
                                   >
                                     {t("env.cookieSync.captureLsKeys")}:
                                   </span>
@@ -1379,32 +1421,17 @@ export function CookieSyncDrawer({
                     })()}
 
                   {/* Last sync footer + diagnostic hint */}
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <div
-                      className="muted"
-                      style={{
-                        fontSize: 11.5,
-                        display: "flex",
-                        justifyContent: "space-between",
-                        gap: 8,
-                        flexWrap: "wrap",
-                      }}
-                    >
+                  <div className="pl-flex-col pl-gap-1">
+                    <div className="muted pl-text-xs pl-flex pl-justify-between pl-gap-2 pl-flex-wrap">
                       <span>{formatSyncTime(src.lastSyncAt)}</span>
                       {summaryText && <span>{summaryText}</span>}
                     </div>
                     {showAllSkippedHint && (
-                      <div
-                        className="pl-row"
-                        style={{
-                          fontSize: 11.5,
-                          color: "var(--status-warn)",
-                          gap: 6,
-                          alignItems: "flex-start",
-                        }}
-                      >
+                      <div className="pl-row pl-text-xs pl-text-warn pl-gap-1-5 pl-items-start pl-flex-nowrap">
                         <AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 2 }} />
-                        <span>{t("env.cookieSync.statsAllSkippedHint")}</span>
+                        <span className="pl-min-w-0 pl-flex-1">
+                          {t("env.cookieSync.statsAllSkippedHint")}
+                        </span>
                       </div>
                     )}
                   </div>
@@ -1423,14 +1450,14 @@ export function CookieSyncDrawer({
             ? t("env.cookieSync.modalEdit", { name: editingSource.name })
             : t("env.cookieSync.modalCreate")
         }
-        onClose={() => !saving && setModalOpen(false)}
+        onClose={requestCloseModal}
         footer={
           <Button variant="primary" disabled={saving} onClick={() => void handleSave()}>
             {saving ? t("common.saving") : t("common.save")}
           </Button>
         }
       >
-        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <div className="pl-flex-col pl-gap-3-5">
           <div className="pl-field">
             <span className="pl-label">{t("env.cookieSync.modeLabel")}</span>
             <SegmentedControl<CookieSyncMode>
@@ -1442,7 +1469,7 @@ export function CookieSyncDrawer({
                 { value: "pull", label: t("env.cookieSync.modePull") },
               ]}
             />
-            <span className="muted" style={{ fontSize: 12 }}>
+            <span className="muted pl-text-xs">
               {formMode === "pull"
                 ? t("env.cookieSync.modePullDesc")
                 : t("env.cookieSync.modePushDesc")}
@@ -1522,17 +1549,13 @@ export function CookieSyncDrawer({
                     </option>
                   )}
                 </select>
-                <span className="muted" style={{ fontSize: 11.5 }}>
-                  {t("env.cookieSync.pollHint")}
-                </span>
+                <span className="muted pl-text-xs">{t("env.cookieSync.pollHint")}</span>
               </label>
             </>
           ) : (
             <>
               {!editingSource && !showAdvancedCreds && (
-                <div className="muted" style={{ fontSize: 12 }}>
-                  {t("env.cookieSync.autoGenHint")}
-                </div>
+                <div className="muted pl-text-xs">{t("env.cookieSync.autoGenHint")}</div>
               )}
 
               <div>
@@ -1543,7 +1566,7 @@ export function CookieSyncDrawer({
                     background: "transparent",
                     border: 0,
                     padding: 0,
-                    fontSize: 12,
+                    fontSize: "var(--text-xs)",
                     gap: 4,
                   }}
                   onClick={() => setShowAdvancedCreds((v) => !v)}
@@ -1593,9 +1616,9 @@ export function CookieSyncDrawer({
             />
           </div>
 
-          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <div className="pl-flex-col pl-gap-2-5">
             <div className="pl-between">
-              <strong style={{ fontSize: 13 }}>{t("env.cookieSync.rulesTitle")}</strong>
+              <strong className="pl-text-sm">{t("env.cookieSync.rulesTitle")}</strong>
               <Button
                 size="sm"
                 onClick={() => setFormRules((prev) => [...prev, createBlankRule(prev.length + 1)])}
@@ -1605,9 +1628,7 @@ export function CookieSyncDrawer({
             </div>
 
             {formRules.length === 0 ? (
-              <div className="muted" style={{ fontSize: 12 }}>
-                {t("env.cookieSync.noRulesHint")}
-              </div>
+              <div className="muted pl-text-xs">{t("env.cookieSync.noRulesHint")}</div>
             ) : (
               formRules.map((rule, index) => {
                 const remarkOptions = remarksByEnvName.get(rule.envName.trim()) ?? [];
@@ -1626,10 +1647,8 @@ export function CookieSyncDrawer({
                     }}
                   >
                     <div className="pl-between">
-                      <span className="muted" style={{ fontSize: 11.5, fontWeight: 600 }}>
-                        #{index + 1}
-                      </span>
-                      <div className="pl-row" style={{ gap: 6 }}>
+                      <span className="muted pl-text-xs pl-font-semibold">#{index + 1}</span>
+                      <div className="pl-row pl-gap-1-5">
                         <ToggleSwitch
                           checked={rule.enabled}
                           ariaLabel={`rule-${index + 1}`}
@@ -1712,7 +1731,7 @@ export function CookieSyncDrawer({
 
                     {hasKeys && (
                       <div className="pl-between">
-                        <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                        <span className="pl-text-xs pl-text-secondary">
                           {t("env.cookieSync.ruleRequireAllKeys")}
                         </span>
                         <ToggleSwitch
@@ -1804,18 +1823,9 @@ export function CookieSyncDrawer({
                       )}
                     </div>
                     {rule.triggerMode === "on_change" && (
-                      <div
-                        className="pl-row"
-                        style={{
-                          fontSize: 11.5,
-                          color: "var(--status-warn)",
-                          gap: 6,
-                          alignItems: "flex-start",
-                          flexWrap: "nowrap",
-                        }}
-                      >
+                      <div className="pl-row pl-text-xs pl-text-warn pl-gap-1-5 pl-items-start pl-flex-nowrap">
                         <AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 2 }} />
-                        <span style={{ minWidth: 0, flex: 1 }}>
+                        <span className="pl-min-w-0 pl-flex-1">
                           {t("env.cookieSync.ruleTriggerChangeWarn")}
                         </span>
                       </div>
@@ -1852,6 +1862,19 @@ export function CookieSyncDrawer({
         danger
         onClose={() => setConfirmDelete(null)}
         onConfirm={() => void handleDelete()}
+      />
+
+      <ConfirmDialog
+        open={confirmDiscardModal}
+        title={t("env.cookieSync.unsavedTitle")}
+        message={t("env.cookieSync.unsavedMsg")}
+        confirmLabel={t("env.cookieSync.unsavedConfirm")}
+        danger
+        onClose={() => setConfirmDiscardModal(false)}
+        onConfirm={() => {
+          setConfirmDiscardModal(false);
+          setModalOpen(false);
+        }}
       />
     </>
   );

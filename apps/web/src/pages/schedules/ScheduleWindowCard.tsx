@@ -100,8 +100,8 @@ export function ScheduleWindowCard({
         border: selected ? "1px solid var(--accent-primary)" : "1px solid var(--border-subtle)",
       }}
     >
-      <div className="pl-between pl-schedule-card-top" style={{ flexWrap: "wrap", gap: 8 }}>
-        <div className="pl-row" style={{ flexWrap: "wrap" }}>
+      <div className="pl-between pl-schedule-card-top pl-flex-wrap pl-gap-2">
+        <div className="pl-row pl-flex-wrap">
           {onToggleSelect && (
             <input
               type="checkbox"
@@ -195,18 +195,18 @@ export function ScheduleWindowCard({
             size="sm"
             variant="danger"
             iconOnly
-            aria-label={t("schedules.deleteAria")}
+            aria-label={t("schedules.deleteAria", { label: w.label })}
             onClick={() => onDelete(w)}
           >
             <Trash2 size={12} />
           </Button>
         </div>
       </div>
-      <div className="muted" style={{ fontSize: 12.5, marginTop: 6 }}>
+      <div className="muted pl-text-sm pl-mt-1-5">
         {t("schedules.tasksPrefix")}
         {w.steps.map((s) => targetLabelMap.get(s) ?? s).join(" → ") || t("common.none")}
       </div>
-      <div className="pl-between muted" style={{ fontSize: 11.5, marginTop: 4, gap: 8 }}>
+      <div className="pl-between muted pl-text-xs pl-mt-1 pl-gap-2">
         <span>
           {isHeadless ? (
             t("schedules.headlessTargetText")

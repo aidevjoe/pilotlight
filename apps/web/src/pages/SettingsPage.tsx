@@ -1,20 +1,38 @@
 import type { AppConfigView } from "@pilot/contracts";
 import { RotateCcw, Save } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
-import { Button, Card, ConfirmDialog } from "../components/ui/index.js";
+import { lazy, type ReactNode, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Button, Card, ConfirmDialog, ErrorState, Skeleton } from "../components/ui/index.js";
 import { type AuthTokenItem, api } from "../lib/api/client.js";
 import type { AssetCheckReport } from "../lib/api/types.js";
 import { useI18n } from "../lib/i18n/index.js";
 import { type NavTab, useAppStore } from "../lib/store.js";
-import { AboutSection } from "./settings/AboutSection.js";
-import { AiSection } from "./settings/AiSection.js";
-import { AuditLogSection } from "./settings/AuditLogSection.js";
-import { CastingSection } from "./settings/CastingSection.js";
 import { GeneralSection } from "./settings/GeneralSection.js";
-import { RecognitionSection } from "./settings/RecognitionSection.js";
-import { RuntimeSection } from "./settings/RuntimeSection.js";
-import { SecuritySection } from "./settings/SecuritySection.js";
-import { SshSection } from "./settings/SshSection.js";
+
+const AboutSection = lazy(() =>
+  import("./settings/AboutSection.js").then((m) => ({ default: m.AboutSection })),
+);
+const AiSection = lazy(() =>
+  import("./settings/AiSection.js").then((m) => ({ default: m.AiSection })),
+);
+const AuditLogSection = lazy(() =>
+  import("./settings/AuditLogSection.js").then((m) => ({ default: m.AuditLogSection })),
+);
+const CastingSection = lazy(() =>
+  import("./settings/CastingSection.js").then((m) => ({ default: m.CastingSection })),
+);
+const RecognitionSection = lazy(() =>
+  import("./settings/RecognitionSection.js").then((m) => ({ default: m.RecognitionSection })),
+);
+const RuntimeSection = lazy(() =>
+  import("./settings/RuntimeSection.js").then((m) => ({ default: m.RuntimeSection })),
+);
+const SecuritySection = lazy(() =>
+  import("./settings/SecuritySection.js").then((m) => ({ default: m.SecuritySection })),
+);
+const SshSection = lazy(() =>
+  import("./settings/SshSection.js").then((m) => ({ default: m.SshSection })),
+);
+
 import {
   type OcrSecretsDraft,
   SECTION_META,
@@ -30,6 +48,13 @@ const EMPTY_OCR_SECRETS: OcrSecretsDraft = {
   appCode: "",
   secretKey: "",
 };
+
+const CONFIG_BACKED_SECTIONS = new Set<SettingsSection>([
+  "general",
+  "casting",
+  "recognition",
+  "runtime",
+]);
 
 export function SettingsPage({
   section = "general",
@@ -56,6 +81,7 @@ export function SettingsPage({
   const [authRequired, setAuthRequired] = useState(false);
 
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [customQualitySelected, setCustomQualitySelected] = useState(false);
   const [pendingNav, setPendingNav] = useState<{ tab: NavTab; subTab: string | null } | null>(null);
@@ -76,6 +102,7 @@ export function SettingsPage({
   }, [isHeadlessMode, statusLoaded]);
 
   const load = useCallback(async () => {
+    setLoadError(null);
     try {
       const [cfg, tok] = await Promise.all([api.getConfig(), api.listTokens()]);
       const headersStr = JSON.stringify(cfg.ocr.api.headers, null, 2);
@@ -86,7 +113,9 @@ export function SettingsPage({
       setTokens(tok.items);
       setAuthRequired(tok.authRequired);
     } catch (err) {
-      pushToast(t("settings.loadFailed"), { tone: "danger", detail: String(err) });
+      const msg = err instanceof Error ? err.message : String(err);
+      setLoadError(msg);
+      pushToast(t("settings.loadFailed"), { tone: "danger", detail: msg });
     } finally {
       setLoading(false);
     }
@@ -122,7 +151,13 @@ export function SettingsPage({
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     registerBeforeNavigate((nextTab, nextSubTab) => {
-      if (nextTab === "settings") return true;
+      if (
+        nextTab === "settings" &&
+        nextSubTab &&
+        CONFIG_BACKED_SECTIONS.has(nextSubTab as SettingsSection)
+      ) {
+        return true;
+      }
       setPendingNav({ tab: nextTab, subTab: nextSubTab });
       return false;
     });
@@ -166,6 +201,11 @@ export function SettingsPage({
 
   const saveAllConfig = async () => {
     if (!config) return;
+    const publicUrl = config.console.publicBaseUrl.trim();
+    if (publicUrl && !/^https?:\/\//i.test(publicUrl)) {
+      pushToast(t("settings.general.publicBaseUrlInvalid"), { tone: "warn" });
+      return;
+    }
     const headers = parseOcrHeaders();
     if (!headers) return;
     const usesApi =
@@ -253,11 +293,7 @@ export function SettingsPage({
                   <Icon size={15} />
                   <span>{t(item.labelKey)}</span>
                   {item.id === "about" && hasVisibleUpdate && (
-                    <span
-                      className="pl-update-dot"
-                      style={{ marginLeft: "auto" }}
-                      aria-hidden="true"
-                    />
+                    <span className="pl-update-dot pl-ml-auto" aria-hidden="true" />
                   )}
                 </button>
               );
@@ -268,6 +304,7 @@ export function SettingsPage({
 
       {/* 右侧单列居中内容区 */}
       <div
+        role="tabpanel"
         className="pl-settings-content"
         data-wide={section === "notifications" || section === "audit" || undefined}
       >
@@ -320,64 +357,82 @@ export function SettingsPage({
                   </div>
                 </Card>
               ))
+            ) : loadError &&
+              !config &&
+              (section === "casting" || section === "recognition" || section === "runtime") ? (
+              <Card>
+                <ErrorState
+                  title={t("settings.loadFailed")}
+                  detail={loadError}
+                  onRetry={() => void load()}
+                />
+              </Card>
             ) : section === "general" ? (
               <GeneralSection config={config} loading={loading} onChangeConfig={setConfig} />
-            ) : section === "casting" && config ? (
-              <CastingSection
-                config={config}
-                customQualitySelected={customQualitySelected}
-                onChangeCustomQualitySelected={setCustomQualitySelected}
-                onChangeConfig={setConfig}
-              />
-            ) : section === "recognition" && config ? (
-              <RecognitionSection
-                config={config}
-                ocrHeadersText={ocrHeadersText}
-                ocrSecrets={ocrSecrets}
-                onChangeConfig={setConfig}
-                onChangeOcrHeadersText={setOcrHeadersText}
-                onChangeOcrSecrets={setOcrSecrets}
-                parseOcrHeaders={parseOcrHeaders}
-              />
-            ) : section === "ai" ? (
-              <AiSection />
-            ) : section === "ssh" ? (
-              <SshSection />
-            ) : section === "runtime" && config ? (
-              <RuntimeSection config={config} onChangeConfig={setConfig} />
-            ) : section === "security" ? (
-              <SecuritySection
-                assets={assets}
-                tokens={tokens}
-                authRequired={authRequired}
-                onReload={reloadAll}
-              />
-            ) : section === "audit" ? (
-              <AuditLogSection />
-            ) : section === "about" ? (
-              <AboutSection />
-            ) : null}
+            ) : (
+              <Suspense
+                fallback={
+                  <Card>
+                    <Skeleton rows={4} />
+                  </Card>
+                }
+              >
+                {section === "casting" && config ? (
+                  <CastingSection
+                    config={config}
+                    customQualitySelected={customQualitySelected}
+                    onChangeCustomQualitySelected={setCustomQualitySelected}
+                    onChangeConfig={setConfig}
+                  />
+                ) : section === "recognition" && config ? (
+                  <RecognitionSection
+                    config={config}
+                    ocrHeadersText={ocrHeadersText}
+                    ocrSecrets={ocrSecrets}
+                    onChangeConfig={setConfig}
+                    onChangeOcrHeadersText={setOcrHeadersText}
+                    onChangeOcrSecrets={setOcrSecrets}
+                    parseOcrHeaders={parseOcrHeaders}
+                  />
+                ) : section === "ai" ? (
+                  <AiSection />
+                ) : section === "ssh" ? (
+                  <SshSection />
+                ) : section === "runtime" && config ? (
+                  <RuntimeSection config={config} onChangeConfig={setConfig} />
+                ) : section === "security" ? (
+                  <SecuritySection
+                    assets={assets}
+                    tokens={tokens}
+                    authRequired={authRequired}
+                    onReload={reloadAll}
+                  />
+                ) : section === "audit" ? (
+                  <AuditLogSection />
+                ) : section === "about" ? (
+                  <AboutSection />
+                ) : null}
+              </Suspense>
+            )}
           </>
         )}
       </div>
 
-      {/* 仅在服务端配置存在未保存改动时浮现的底部居中操作条 */}
-      {isDirty && (
+      {/* 仅在服务端配置分区存在未保存改动时浮现的底部居中操作条 */}
+      {isDirty && CONFIG_BACKED_SECTIONS.has(section) && (
         <aside className="pl-dirty-bar" aria-label={t("settings.dirtyBarAria")} aria-live="polite">
-          <span style={{ fontSize: 13, fontWeight: 500, whiteSpace: "nowrap" }}>
-            {t("common.unsavedChanges")}
-          </span>
-          <div className="pl-row" style={{ gap: 6, flexWrap: "nowrap" }}>
+          <span className="pl-text-sm pl-font-medium pl-nowrap">{t("common.unsavedChanges")}</span>
+          <div className="pl-row pl-gap-1-5 pl-flex-nowrap">
             <Button size="sm" variant="ghost" disabled={saving} onClick={discardChanges}>
               <RotateCcw size={13} /> {t("common.discard")}
             </Button>
             <Button
               size="sm"
               variant="primary"
-              disabled={saving}
+              loading={saving}
               onClick={() => void saveAllConfig()}
             >
-              <Save size={13} /> {saving ? t("common.saving") : t("common.save")}
+              {!saving && <Save size={13} />} {saving ? t("common.saving") : t("common.save")}
             </Button>
           </div>
         </aside>

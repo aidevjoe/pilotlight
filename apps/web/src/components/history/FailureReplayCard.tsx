@@ -185,28 +185,28 @@ export function FailureReplayCard({ runId, onNotify }: FailureReplayCardProps) {
       {snapshot.errorMessage && (
         <div className="pl-failure-error-banner">
           <AlertCircle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
-          <div style={{ minWidth: 0, wordBreak: "break-word" }}>
+          <div className="pl-min-w-0 pl-break-words">
             <div style={{ fontWeight: 600, marginBottom: 2 }}>{t("replay.failureReason")}</div>
-            <div className="mono" style={{ fontSize: 12, opacity: 0.92 }}>
+            <div className="mono" style={{ fontSize: "var(--text-xs)", opacity: 0.92 }}>
               {snapshot.errorMessage}
             </div>
           </div>
         </div>
       )}
 
-      <div className="pl-between" style={{ flexWrap: "wrap", gap: 8 }}>
-        <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+      <div className="pl-between pl-flex-wrap pl-gap-2">
+        <div className="pl-row pl-gap-1-5 pl-flex-wrap">
           <Badge tone="info">
             <Camera size={11} /> {snapshot.width}×{snapshot.height}
           </Badge>
           <Badge tone={actions.length > 0 ? "amber" : "neutral"}>
             <Layers size={11} /> {t("replay.stepsBeforeFailure", { count: actions.length })}
           </Badge>
-          <span className="muted tabular" style={{ fontSize: 12 }}>
+          <span className="muted tabular pl-text-xs">
             {t("replay.capturedAt", { time: formatTime(snapshot.capturedAt) })}
           </span>
         </div>
-        <div className="pl-row" style={{ gap: 6 }}>
+        <div className="pl-row pl-gap-1-5">
           {actions.length > 0 && (
             <Button size="sm" onClick={() => setShowOverlay((v) => !v)}>
               {showOverlay ? <EyeOff size={12} /> : <Eye size={12} />}
@@ -455,7 +455,7 @@ export function FailureReplayCard({ runId, onNotify }: FailureReplayCardProps) {
             )}
           </div>
         ) : (
-          <div className="muted" style={{ padding: "48px 0", fontSize: 13 }}>
+          <div className="muted" style={{ padding: "48px 0", fontSize: "var(--text-sm)" }}>
             {t("replay.imgFailedFallback")}
           </div>
         )}
@@ -464,8 +464,8 @@ export function FailureReplayCard({ runId, onNotify }: FailureReplayCardProps) {
       {/* 时间线步进选择列表 */}
       {actions.length > 0 && (
         <div className="pl-failure-timeline">
-          <div className="pl-between" style={{ marginBottom: 6 }}>
-            <strong style={{ fontSize: 12.5 }}>{t("replay.timelineTitle")}</strong>
+          <div className="pl-between pl-mb-1-5">
+            <strong className="pl-text-sm">{t("replay.timelineTitle")}</strong>
             {selectedStep !== null && (
               <Button size="sm" variant="ghost" onClick={() => setSelectedStep(null)}>
                 {t("replay.showAll")}
@@ -490,21 +490,17 @@ export function FailureReplayCard({ runId, onNotify }: FailureReplayCardProps) {
                   <span className="pl-failure-step-num" data-latest={isLatest ? "true" : undefined}>
                     {idx + 1}
                   </span>
-                  <div style={{ minWidth: 0, flex: 1 }}>
+                  <div className="pl-min-w-0 pl-flex-1">
                     <div className="pl-failure-action-title">{info.title}</div>
                     <div className="pl-failure-action-detail mono">{info.detail}</div>
                   </div>
-                  <span className="muted tabular" style={{ fontSize: 11, flexShrink: 0 }}>
-                    -{deltaSec}s
-                  </span>
+                  <span className="muted tabular pl-text-2xs pl-shrink-0">-{deltaSec}s</span>
                 </button>
               );
             })}
           </div>
           {selectedAction && (
-            <div className="muted" style={{ fontSize: 11.5, marginTop: 6 }}>
-              {t("replay.selectedHint")}
-            </div>
+            <div className="muted pl-text-xs pl-mt-1-5">{t("replay.selectedHint")}</div>
           )}
         </div>
       )}

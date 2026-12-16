@@ -4,7 +4,7 @@ import { api } from "../../lib/api/client.js";
 import type { RunHealthReport } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { formatDuration, formatTimeShort } from "../../lib/labels.js";
-import { Badge, Button, Card, Skeleton } from "../ui/index.js";
+import { Badge, Button, Card, EmptyState, Skeleton } from "../ui/index.js";
 
 interface TaskHealthBoardProps {
   refreshKey: number;
@@ -30,6 +30,7 @@ export function TaskHealthBoard({
   const [days, setDays] = useState<7 | 14 | 30>(7);
   const [report, setReport] = useState<RunHealthReport | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [pinnedIdx, setPinnedIdx] = useState<number | null>(null);
   const [retryingBatchId, setRetryingBatchId] = useState<string | null>(null);
@@ -45,9 +46,10 @@ export function TaskHealthBoard({
       const data = await api.getRunHealth(days);
       if (data?.totals && Array.isArray(data.dailyTrend)) {
         setReport(data);
+        setLoadError(null);
       }
-    } catch {
-      // keep previous state on transient failure
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
@@ -115,7 +117,7 @@ export function TaskHealthBoard({
   return (
     <Card
       title={
-        <span className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
+        <span className="pl-row pl-gap-2 pl-flex-wrap">
           <TrendingUp size={15} style={{ color: "var(--accent-primary)" }} aria-hidden="true" />
           <span>{t("dashboard.health.title")}</span>
           {!loading && (
@@ -126,13 +128,15 @@ export function TaskHealthBoard({
         </span>
       }
       action={
-        <div className="pl-segmented pl-segmented--compact pl-health-range-tabs" role="tablist">
+        <fieldset
+          className="pl-segmented pl-segmented--compact pl-health-range-tabs pl-m-0"
+          aria-label={t("dashboard.health.title")}
+        >
           {DAY_OPTIONS.map((opt) => (
             <button
               key={opt}
               type="button"
-              role="tab"
-              aria-selected={days === opt}
+              aria-pressed={days === opt}
               className="pl-segmented-btn"
               data-active={days === opt ? "true" : undefined}
               onClick={() => setDays(opt)}
@@ -140,23 +144,40 @@ export function TaskHealthBoard({
               {t(`dashboard.health.range${opt}d`)}
             </button>
           ))}
-        </div>
+        </fieldset>
       }
     >
       {loading && !report ? (
         <Skeleton rows={3} />
-      ) : !report ? null : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      ) : !report ? (
+        <EmptyState
+          title={t("dashboard.health.loadFailed")}
+          detail={loadError ?? undefined}
+          action={
+            <Button
+              size="sm"
+              onClick={() => {
+                setLoading(true);
+                setLoadError(null);
+                void loadHealth();
+              }}
+            >
+              <RotateCcw size={12} /> {t("common.retry")}
+            </Button>
+          }
+        />
+      ) : (
+        <div className="pl-stack">
           {/* Compact inline 4-column stat strip (2x2 on mobile) */}
           <div className="pl-health-stat-strip">
             <div className="pl-health-stat-cell">
-              <div className="muted" style={{ fontSize: 11.5, fontWeight: 500 }}>
+              <div className="muted pl-text-xs pl-font-medium">
                 {t("dashboard.health.metricSuccessRate")}
               </div>
               <div
                 className="tabular"
                 style={{
-                  fontSize: 20,
+                  fontSize: "var(--text-lg)",
                   fontWeight: 700,
                   letterSpacing: "-0.02em",
                   marginTop: 3,
@@ -176,13 +197,13 @@ export function TaskHealthBoard({
             </div>
 
             <div className="pl-health-stat-cell">
-              <div className="muted" style={{ fontSize: 11.5, fontWeight: 500 }}>
+              <div className="muted pl-text-xs pl-font-medium">
                 {t("dashboard.health.metricTotalRuns")}
               </div>
               <div
                 className="tabular"
                 style={{
-                  fontSize: 20,
+                  fontSize: "var(--text-lg)",
                   fontWeight: 700,
                   letterSpacing: "-0.02em",
                   marginTop: 3,
@@ -201,13 +222,13 @@ export function TaskHealthBoard({
             </div>
 
             <div className="pl-health-stat-cell">
-              <div className="muted" style={{ fontSize: 11.5, fontWeight: 500 }}>
+              <div className="muted pl-text-xs pl-font-medium">
                 {t("dashboard.health.metricDuration")}
               </div>
               <div
                 className="tabular"
                 style={{
-                  fontSize: 20,
+                  fontSize: "var(--text-lg)",
                   fontWeight: 700,
                   letterSpacing: "-0.02em",
                   marginTop: 3,
@@ -221,7 +242,7 @@ export function TaskHealthBoard({
               <div className="muted tabular pl-health-stat-sub">
                 {report.totals.p95DurationMs > 0
                   ? `P95 ${formatDuration(report.totals.p95DurationMs)}`
-                  : "Avg / P95"}
+                  : t("dashboard.health.metricDurationShort")}
               </div>
             </div>
 
@@ -232,13 +253,13 @@ export function TaskHealthBoard({
                   : "pl-health-stat-cell"
               }
             >
-              <div className="muted" style={{ fontSize: 11.5, fontWeight: 500 }}>
+              <div className="muted pl-text-xs pl-font-medium">
                 {t("dashboard.health.metricAnomalies")}
               </div>
               <div
                 className="tabular"
                 style={{
-                  fontSize: 20,
+                  fontSize: "var(--text-lg)",
                   fontWeight: 700,
                   letterSpacing: "-0.02em",
                   marginTop: 3,
@@ -258,13 +279,13 @@ export function TaskHealthBoard({
 
           {/* Daily stacked bar chart (horizontally scrollable on narrow mobile screens for 30d) */}
           <div className="pl-health-trend-box">
-            <div className="pl-between" style={{ marginBottom: 8, flexWrap: "wrap", gap: 8 }}>
-              <div className="pl-row" style={{ gap: 10, minWidth: 0, flexWrap: "wrap" }}>
-                <span style={{ fontSize: 12.5, fontWeight: 600 }}>
+            <div className="pl-between pl-mb-2 pl-flex-wrap pl-gap-2">
+              <div className="pl-row pl-gap-2-5 pl-min-w-0 pl-flex-wrap">
+                <span className="pl-text-sm pl-font-semibold">
                   {t("dashboard.health.trendTitle")}
                 </span>
                 {hoveredPoint && (
-                  <span className="muted tabular" style={{ fontSize: 11.5 }}>
+                  <span className="muted tabular pl-text-xs">
                     {t("dashboard.health.tooltipSummary", {
                       date: hoveredPoint.date,
                       total: hoveredPoint.total,
@@ -275,7 +296,7 @@ export function TaskHealthBoard({
                   </span>
                 )}
               </div>
-              <div className="pl-row" style={{ gap: 12, fontSize: 11.5 }}>
+              <div className="pl-row pl-gap-3 pl-text-xs">
                 <span className="pl-row" style={{ gap: 5 }}>
                   <span
                     style={{
@@ -319,7 +340,7 @@ export function TaskHealthBoard({
             {report.totals.totalRuns === 0 ? (
               <div
                 className="muted"
-                style={{ fontSize: 12.5, textAlign: "center", padding: "18px 0" }}
+                style={{ fontSize: "var(--text-sm)", textAlign: "center", padding: "18px 0" }}
               >
                 {t("dashboard.health.noTrendData")}
               </div>
@@ -419,7 +440,7 @@ export function TaskHealthBoard({
                           <span
                             className="muted tabular"
                             style={{
-                              fontSize: 10,
+                              fontSize: "var(--text-2xs)",
                               height: 12,
                               lineHeight: "12px",
                               opacity:
@@ -496,7 +517,7 @@ export function TaskHealthBoard({
                           <span
                             className="muted tabular"
                             style={{
-                              fontSize: 10.5,
+                              fontSize: "var(--text-2xs)",
                               visibility: showLabel ? "visible" : "hidden",
                               color: isHovered ? "var(--text-primary)" : undefined,
                             }}
@@ -525,12 +546,12 @@ export function TaskHealthBoard({
               {report.failingScripts.length > 0 && (
                 <div className="pl-health-anomaly-card">
                   <div className="pl-between">
-                    <strong style={{ fontSize: 12.5 }}>
+                    <strong className="pl-text-sm">
                       {t("dashboard.health.failingScriptsTitle")}
                     </strong>
                     <Badge tone="danger">{report.failingScripts.length}</Badge>
                   </div>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <div className="pl-stack pl-stack-sm">
                     {report.failingScripts.map((item) => (
                       <button
                         key={item.key}
@@ -538,11 +559,8 @@ export function TaskHealthBoard({
                         className="pl-health-anomaly-item"
                         onClick={() => onInspectRun(item.lastRunId)}
                       >
-                        <div className="pl-between" style={{ gap: 6 }}>
-                          <span
-                            className="truncate"
-                            style={{ fontSize: 12.5, fontWeight: 600, minWidth: 0 }}
-                          >
+                        <div className="pl-between pl-gap-1-5">
+                          <span className="truncate pl-text-sm pl-font-semibold pl-min-w-0">
                             {item.label}
                           </span>
                           <Badge tone="danger">
@@ -555,7 +573,7 @@ export function TaskHealthBoard({
                         {item.lastError && (
                           <div
                             className="muted truncate"
-                            style={{ fontSize: 11, marginTop: 3 }}
+                            style={{ fontSize: "var(--text-2xs)", marginTop: 3 }}
                             title={item.lastError}
                           >
                             {item.lastError}
@@ -570,12 +588,12 @@ export function TaskHealthBoard({
               {report.failedBatches.length > 0 && (
                 <div className="pl-health-anomaly-card">
                   <div className="pl-between">
-                    <strong style={{ fontSize: 12.5 }}>
+                    <strong className="pl-text-sm">
                       {t("dashboard.health.failedBatchesTitle")}
                     </strong>
                     <Badge tone="warn">{report.failedBatches.length}</Badge>
                   </div>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <div className="pl-stack pl-stack-sm">
                     {report.failedBatches.map((batch) => (
                       <div
                         key={batch.batchId}
@@ -589,19 +607,16 @@ export function TaskHealthBoard({
                           gap: 5,
                         }}
                       >
-                        <div className="pl-between" style={{ gap: 6 }}>
-                          <span
-                            className="truncate"
-                            style={{ fontSize: 12.5, fontWeight: 600, minWidth: 0 }}
-                          >
+                        <div className="pl-between pl-gap-1-5">
+                          <span className="truncate pl-text-sm pl-font-semibold pl-min-w-0">
                             {batch.label}
                           </span>
-                          <span className="muted tabular" style={{ fontSize: 11, flexShrink: 0 }}>
+                          <span className="muted tabular pl-text-2xs pl-shrink-0">
                             {formatTimeShort(batch.startedAt)}
                           </span>
                         </div>
-                        <div className="pl-between" style={{ gap: 6, flexWrap: "wrap" }}>
-                          <div className="pl-row" style={{ gap: 4, flexWrap: "wrap" }}>
+                        <div className="pl-between pl-gap-1-5 pl-flex-wrap">
+                          <div className="pl-row pl-gap-1 pl-flex-wrap">
                             {batch.expiredCount > 0 && (
                               <Badge tone="danger">
                                 {t("history.accountOutcomeExpired", { count: batch.expiredCount })}
@@ -638,17 +653,17 @@ export function TaskHealthBoard({
               {report.abnormalEnvs.length > 0 && (
                 <div className="pl-health-anomaly-card">
                   <div className="pl-between">
-                    <strong style={{ fontSize: 12.5 }}>
+                    <strong className="pl-text-sm">
                       {t("dashboard.health.abnormalEnvsTitle")}
                     </strong>
-                    <div className="pl-row" style={{ gap: 6 }}>
+                    <div className="pl-row pl-gap-1-5">
                       <Badge tone="danger">{report.abnormalEnvs.length}</Badge>
                       <Button size="sm" variant="ghost" onClick={onOpenEnvPage}>
                         <KeyRound size={11} /> {t("dashboard.health.abnormalEnvsManage")}
                       </Button>
                     </div>
                   </div>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <div className="pl-stack pl-stack-sm">
                     {report.abnormalEnvs.map((env) => (
                       <button
                         key={env.id}
@@ -656,10 +671,15 @@ export function TaskHealthBoard({
                         className="pl-health-anomaly-item"
                         onClick={onOpenEnvPage}
                       >
-                        <div className="pl-between" style={{ gap: 6 }}>
+                        <div className="pl-between pl-gap-1-5">
                           <span
                             className="pl-row truncate"
-                            style={{ gap: 5, fontSize: 12, fontWeight: 600, minWidth: 0 }}
+                            style={{
+                              gap: 5,
+                              fontSize: "var(--text-xs)",
+                              fontWeight: 600,
+                              minWidth: 0,
+                            }}
                           >
                             <AlertTriangle
                               size={12}
@@ -677,7 +697,7 @@ export function TaskHealthBoard({
                         {env.statusMessage && (
                           <div
                             className="muted truncate"
-                            style={{ fontSize: 11, marginTop: 3 }}
+                            style={{ fontSize: "var(--text-2xs)", marginTop: 3 }}
                             title={env.statusMessage}
                           >
                             {env.statusMessage}

@@ -38,8 +38,7 @@ export function TimeInput({
   ariaLabel,
   disabled = false,
 }: TimeInputProps) {
-  const { locale } = useI18n();
-  const isZh = locale.startsWith("zh");
+  const { t } = useI18n();
 
   const parsed = parseTime(value);
   const [hourText, setHourText] = useState(parsed?.hh ?? (allowEmpty ? "" : "09"));
@@ -315,7 +314,7 @@ export function TimeInput({
           maxLength={2}
           disabled={disabled}
           className="pl-time-seg"
-          aria-label={ariaLabel ? `${ariaLabel} (${isZh ? "时" : "Hour"})` : isZh ? "时" : "Hour"}
+          aria-label={ariaLabel ? `${ariaLabel} (${t("common.timeHour")})` : t("common.timeHour")}
           placeholder="--"
           value={hourText}
           onFocus={(e) => {
@@ -337,7 +336,7 @@ export function TimeInput({
           disabled={disabled}
           className="pl-time-seg"
           aria-label={
-            ariaLabel ? `${ariaLabel} (${isZh ? "分" : "Minute"})` : isZh ? "分" : "Minute"
+            ariaLabel ? `${ariaLabel} (${t("common.timeMinute")})` : t("common.timeMinute")
           }
           placeholder="--"
           value={minuteText}
@@ -355,7 +354,7 @@ export function TimeInput({
         type="button"
         className="pl-time-clock-btn"
         disabled={disabled}
-        aria-label={ariaLabel ?? (isZh ? "选择时间" : "Pick time")}
+        aria-label={ariaLabel ?? t("common.timePick")}
         aria-expanded={open}
         aria-haspopup="dialog"
         onClick={() => setOpen((v) => !v)}
@@ -372,8 +371,8 @@ export function TimeInput({
             style={{ top: pos.top, left: pos.left }}
           >
             <div className="pl-time-popover-heads">
-              <span>{isZh ? "时" : "Hr"}</span>
-              <span>{isZh ? "分" : "Min"}</span>
+              <span>{t("common.timeHourShort")}</span>
+              <span>{t("common.timeMinuteShort")}</span>
             </div>
             <div className="pl-time-popover-cols">
               <div ref={hourColRef} className="pl-time-popover-col">

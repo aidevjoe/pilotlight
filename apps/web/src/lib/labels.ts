@@ -73,11 +73,18 @@ export function formatDuration(ms?: number): string {
   if (ms < 1000) return `${ms}ms`;
   const sec = Math.round(ms / 1000);
   if (sec < 60) return translate("labels.duration.sec", { sec });
-  const min = Math.floor(sec / 60);
+  const totalMin = Math.floor(sec / 60);
+  if (totalMin >= 60) {
+    const hour = Math.floor(totalMin / 60);
+    const remMin = totalMin % 60;
+    return remMin > 0
+      ? translate("labels.duration.hourMin", { hour, min: remMin })
+      : translate("labels.duration.hour", { hour });
+  }
   const rem = sec % 60;
   return rem > 0
-    ? translate("labels.duration.minSec", { min, sec: rem })
-    : translate("labels.duration.min", { min });
+    ? translate("labels.duration.minSec", { min: totalMin, sec: rem })
+    : translate("labels.duration.min", { min: totalMin });
 }
 
 export function formatTimeShort(ts?: number): string {

@@ -1,50 +1,77 @@
 import type { ApprovalPublicView, ApprovalStatus } from "@pilot/contracts";
-import { Clock, ExternalLink, RefreshCw, XCircle } from "lucide-react";
+import { Clock, ExternalLink, FileCode2, RefreshCw, XCircle } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Button, Card, EmptyState, PageHeader, Skeleton, Tabs } from "../components/ui/index.js";
+import {
+  formatRelativeCreated,
+  formatRemainingExpires,
+} from "../components/approvals/approvalTime.js";
+import {
+  Badge,
+  Button,
+  Card,
+  ConfirmDialog,
+  EmptyState,
+  ErrorState,
+  PageHeader,
+  Skeleton,
+  Tabs,
+} from "../components/ui/index.js";
 import { api } from "../lib/api/client.js";
 import { useI18n } from "../lib/i18n/index.js";
+import type { BadgeTone } from "../lib/labels.js";
 import { useAppStore } from "../lib/store.js";
 
 type FilterTab = "pending" | "all" | "resolved" | "expired" | "cancelled";
 
-function formatDateTime(ts: number): string {
-  try {
-    return new Date(ts).toLocaleString();
-  } catch {
-    return String(ts);
-  }
-}
-
-function statusTone(status: ApprovalStatus): "warn" | "ok" | "danger" | "muted" {
+function statusTone(status: ApprovalStatus): BadgeTone {
   switch (status) {
     case "pending":
       return "warn";
     case "resolved":
-      return "ok";
+      return "success";
     case "cancelled":
       return "danger";
     default:
-      return "muted";
+      return "neutral";
   }
 }
 
 export function ApprovalsPage() {
-  const { t } = useI18n();
-  const { subTab, navigate, pushToast, refreshStatus, approvalVersion } = useAppStore();
+  const { t, formatDateTime } = useI18n();
+  const { subTab, navigate, pushToast, refreshStatus, approvalVersion, pendingApprovalsCount } =
+    useAppStore();
   const [filter, setFilter] = useState<FilterTab>("pending");
   const [items, setItems] = useState<ApprovalPublicView[]>([]);
+  const [scriptLabels, setScriptLabels] = useState<Record<string, string>>({});
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [focusedItem, setFocusedItem] = useState<ApprovalPublicView | null>(null);
   const [loading, setLoading] = useState(true);
-  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirmCancel, setConfirmCancel] = useState<ApprovalPublicView | null>(null);
+  const [confirmDangerAction, setConfirmDangerAction] = useState<{
+    item: ApprovalPublicView;
+    actionId: string;
+    actionLabel: string;
+  } | null>(null);
 
   const loadApprovals = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const statusParam: ApprovalStatus | undefined = filter === "all" ? undefined : filter;
-      const res = await api.listApprovals({ status: statusParam, limit: 100 });
+      const [res, scriptsRes] = await Promise.all([
+        api.listApprovals({ status: statusParam, limit: 100 }),
+        api.listScripts().catch(() => ({ items: [] })),
+      ]);
+      const labels: Record<string, string> = {};
+      for (const sc of scriptsRes.items) {
+        const label = sc.targetApp?.name || sc.name;
+        if (label) labels[sc.scriptId] = label;
+      }
+      setScriptLabels(labels);
       setItems(res.items);
+      setNowMs(Date.now());
       if (subTab) {
         const found = res.items.find((it) => it.approvalId === subTab);
         if (found) {
@@ -61,9 +88,11 @@ export function ApprovalsPage() {
         setFocusedItem(null);
       }
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setLoadError(msg);
       pushToast(t("approvals.toastLoadFailed"), {
         tone: "danger",
-        detail: err instanceof Error ? err.message : String(err),
+        detail: msg,
       });
     } finally {
       setLoading(false);
@@ -75,6 +104,12 @@ export function ApprovalsPage() {
     void loadApprovals();
   }, [loadApprovals, approvalVersion]);
 
+  useEffect(() => {
+    if (!items.some((it) => it.status === "pending")) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [items]);
+
   const displayedItems = useMemo(() => {
     if (!focusedItem) return items;
     const rest = items.filter((it) => it.approvalId !== focusedItem.approvalId);
@@ -84,8 +119,7 @@ export function ApprovalsPage() {
   const handleResolve = async (item: ApprovalPublicView, actionId: string) => {
     setBusyId(item.approvalId);
     try {
-      const note = notes[item.approvalId]?.trim() || undefined;
-      const res = await api.resolveApproval(item.approvalId, actionId, note);
+      const res = await api.resolveApproval(item.approvalId, actionId);
       if (res.alreadyResolved) {
         pushToast(t("approvals.toastAlreadyHandled"), { tone: "info" });
       } else if (res.ok) {
@@ -113,8 +147,7 @@ export function ApprovalsPage() {
   const handleCancel = async (item: ApprovalPublicView) => {
     setBusyId(item.approvalId);
     try {
-      const note = notes[item.approvalId]?.trim() || undefined;
-      await api.cancelApproval(item.approvalId, note);
+      await api.cancelApproval(item.approvalId);
       pushToast(t("approvals.toastCancelled"), { tone: "info" });
       await Promise.all([loadApprovals(), refreshStatus()]);
     } catch (err) {
@@ -147,38 +180,75 @@ export function ApprovalsPage() {
         }
       >
         <Card>
-          <div
-            className="pl-row"
-            style={{ justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}
-          >
-            <div style={{ minWidth: 0, flex: 1 }}>
-              <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
-                <span style={{ fontWeight: 600, fontSize: 15 }}>{item.title}</span>
-                <span className="pl-badge" data-tone={statusTone(item.status)}>
-                  {t(`approvals.status.${item.status}`)}
-                </span>
-                <span className="pl-badge" data-tone="info">
-                  {t(`approvals.mode.${item.mode}`)}
+          <div className="pl-row pl-justify-between pl-items-start pl-gap-2-5">
+            <div className="pl-min-w-0 pl-flex-1">
+              <div className="pl-row pl-gap-2 pl-flex-wrap">
+                <span className="pl-font-semibold pl-text-md">{item.title}</span>
+                <Badge tone={statusTone(item.status)}>{t(`approvals.status.${item.status}`)}</Badge>
+                <Badge tone="info">{t(`approvals.mode.${item.mode}`)}</Badge>
+              </div>
+              <div className="pl-row muted pl-gap-3 pl-text-xs pl-mt-1 pl-flex-wrap">
+                <span className="pl-row pl-gap-1-5">
+                  {item.status === "pending" ? (
+                    <>
+                      <span
+                        title={t("approvals.createdAt", { time: formatDateTime(item.createdAt) })}
+                      >
+                        <Clock size={12} style={{ verticalAlign: "-1px", marginRight: 4 }} />
+                        {formatRelativeCreated(item.createdAt, nowMs, t)}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      {(() => {
+                        const expiresRemaining = formatRemainingExpires(item.expiresAt, nowMs, t);
+                        return (
+                          <span
+                            title={t("approvals.expiresAt", {
+                              time: formatDateTime(item.expiresAt),
+                            })}
+                            style={
+                              expiresRemaining.urgent
+                                ? {
+                                    color: expiresRemaining.expired
+                                      ? "var(--status-danger)"
+                                      : "var(--status-warn)",
+                                    fontWeight: 500,
+                                  }
+                                : undefined
+                            }
+                          >
+                            {expiresRemaining.text}
+                          </span>
+                        );
+                      })()}
+                    </>
+                  ) : (
+                    <>
+                      <span>
+                        <Clock size={12} style={{ verticalAlign: "-1px", marginRight: 4 }} />
+                        {t("approvals.createdAt", { time: formatDateTime(item.createdAt) })}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {t("approvals.expiresAt", { time: formatDateTime(item.expiresAt) })}
+                      </span>
+                    </>
+                  )}
                 </span>
                 {item.scriptId && (
-                  <span className="mono muted" style={{ fontSize: 11.5 }}>
-                    {item.scriptId}
+                  <span
+                    className={`pl-row pl-gap-1 pl-flex-nowrap pl-items-start pl-min-w-0 ${scriptLabels[item.scriptId] ? "" : "mono"}`}
+                    title={item.scriptId}
+                  >
+                    <FileCode2 size={12} style={{ flexShrink: 0, marginTop: 3 }} />
+                    <span className="pl-min-w-0">
+                      {scriptLabels[item.scriptId] ?? item.scriptId}
+                    </span>
                   </span>
                 )}
               </div>
-              <div
-                className="pl-row muted"
-                style={{ gap: 12, fontSize: 12, marginTop: 4, flexWrap: "wrap" }}
-              >
-                <span>
-                  <Clock size={12} style={{ verticalAlign: "-1px", marginRight: 4 }} />
-                  {t("approvals.createdAt", { time: formatDateTime(item.createdAt) })}
-                </span>
-                <span>{t("approvals.expiresAt", { time: formatDateTime(item.expiresAt) })}</span>
-              </div>
             </div>
 
-            <div className="pl-row" style={{ gap: 6, flexShrink: 0 }}>
+            <div className="pl-row pl-gap-1-5 pl-shrink-0">
               {item.runId && (
                 <Button
                   size="sm"
@@ -207,12 +277,11 @@ export function ApprovalsPage() {
           {item.body && (
             <div
               style={{
-                marginTop: 10,
-                padding: "10px 12px",
+                padding: "8px 12px",
                 borderRadius: 8,
                 background: "var(--bg-subtle)",
-                fontSize: 13,
-                lineHeight: 1.6,
+                fontSize: "var(--text-sm)",
+                lineHeight: 1.55,
                 whiteSpace: "pre-wrap",
                 wordBreak: "break-word",
               }}
@@ -222,28 +291,8 @@ export function ApprovalsPage() {
           )}
 
           {item.status === "pending" ? (
-            <div
-              style={{
-                marginTop: 12,
-                display: "flex",
-                flexDirection: "column",
-                gap: 10,
-              }}
-            >
-              <input
-                type="text"
-                className="pl-input"
-                placeholder={t("approvals.notePlaceholder")}
-                value={notes[item.approvalId] ?? ""}
-                onChange={(e) =>
-                  setNotes((prev) => ({
-                    ...prev,
-                    [item.approvalId]: e.target.value,
-                  }))
-                }
-                disabled={isBusy}
-              />
-              <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
+            <div>
+              <div className="pl-row pl-gap-2 pl-flex-wrap">
                 {item.actions.map((action) => (
                   <Button
                     key={action.id}
@@ -256,7 +305,17 @@ export function ApprovalsPage() {
                           : "default"
                     }
                     disabled={isBusy}
-                    onClick={() => void handleResolve(item, action.id)}
+                    onClick={() => {
+                      if (action.style === "danger") {
+                        setConfirmDangerAction({
+                          item,
+                          actionId: action.id,
+                          actionLabel: action.label,
+                        });
+                      } else {
+                        void handleResolve(item, action.id);
+                      }
+                    }}
                   >
                     {action.label}
                   </Button>
@@ -265,7 +324,7 @@ export function ApprovalsPage() {
                   size="sm"
                   variant="ghost"
                   disabled={isBusy}
-                  onClick={() => void handleCancel(item)}
+                  onClick={() => setConfirmCancel(item)}
                   style={{ marginLeft: "auto" }}
                 >
                   <XCircle size={13} />
@@ -274,17 +333,16 @@ export function ApprovalsPage() {
               </div>
             </div>
           ) : (
-            <div className="muted" style={{ marginTop: 10, fontSize: 12.5 }}>
+            <div className="muted" style={{ fontSize: "var(--text-sm)" }}>
               {item.chosenAction && item.resolvedAt ? (
                 <span>
                   {t("approvals.resolvedSummary", {
                     action: chosenSpec?.label ?? item.chosenAction,
-                    by: item.resolvedBy ?? "system",
                     time: formatDateTime(item.resolvedAt),
                   })}
                 </span>
               ) : null}
-              {item.note ? <div style={{ marginTop: 4 }}>{item.note}</div> : null}
+              {item.note ? <div className="pl-mt-1">{item.note}</div> : null}
             </div>
           )}
         </Card>
@@ -310,29 +368,17 @@ export function ApprovalsPage() {
         }
       />
 
-      {subTab && (
-        <div
-          className="pl-row"
-          style={{
-            justifyContent: "space-between",
-            padding: "8px 12px",
-            borderRadius: 8,
-            background: "var(--bg-subtle)",
-            fontSize: 12.5,
-          }}
-        >
-          <span>{t("approvals.focusedBanner")}</span>
-          <Button size="sm" variant="ghost" onClick={() => navigate("approvals", null)}>
-            {t("approvals.showAllBtn")}
-          </Button>
-        </div>
-      )}
-
       <Tabs
         value={filter}
         onChange={(next) => setFilter(next as FilterTab)}
         items={[
-          { id: "pending", label: t("approvals.tabPending") },
+          {
+            id: "pending",
+            label:
+              pendingApprovalsCount > 0
+                ? `${t("approvals.tabPending")} (${pendingApprovalsCount})`
+                : t("approvals.tabPending"),
+          },
           { id: "all", label: t("approvals.tabAll") },
           { id: "resolved", label: t("approvals.tabResolved") },
           { id: "expired", label: t("approvals.tabExpired") },
@@ -340,26 +386,69 @@ export function ApprovalsPage() {
         ]}
       />
 
-      {loading && displayedItems.length === 0 ? (
-        <Card>
-          <Skeleton rows={4} />
-        </Card>
-      ) : displayedItems.length === 0 ? (
-        <Card>
-          <EmptyState
-            title={
-              filter === "pending" ? t("approvals.emptyPendingTitle") : t("approvals.emptyTitle")
-            }
-            detail={
-              filter === "pending" ? t("approvals.emptyPendingDetail") : t("approvals.emptyDetail")
-            }
-          />
-        </Card>
-      ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          {displayedItems.map(renderCard)}
-        </div>
-      )}
+      <div role="tabpanel">
+        {loadError && displayedItems.length === 0 ? (
+          <Card>
+            <ErrorState
+              title={t("approvals.toastLoadFailed")}
+              detail={loadError}
+              onRetry={() => void loadApprovals()}
+            />
+          </Card>
+        ) : loading && displayedItems.length === 0 ? (
+          <Card>
+            <Skeleton rows={4} />
+          </Card>
+        ) : displayedItems.length === 0 ? (
+          <Card>
+            <EmptyState
+              title={
+                filter === "pending" ? t("approvals.emptyPendingTitle") : t("approvals.emptyTitle")
+              }
+              detail={
+                filter === "pending"
+                  ? t("approvals.emptyPendingDetail")
+                  : t("approvals.emptyDetail")
+              }
+            />
+          </Card>
+        ) : (
+          <div className="pl-flex-col pl-gap-3">{displayedItems.map(renderCard)}</div>
+        )}
+      </div>
+
+      <ConfirmDialog
+        open={Boolean(confirmCancel)}
+        danger
+        title={t("approvals.confirmCancelTitle", { title: confirmCancel?.title ?? "" })}
+        message={t("approvals.confirmCancelMsg")}
+        confirmLabel={t("approvals.cancelBtn")}
+        onClose={() => setConfirmCancel(null)}
+        onConfirm={() => {
+          const target = confirmCancel;
+          setConfirmCancel(null);
+          if (target) void handleCancel(target);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(confirmDangerAction)}
+        danger
+        title={t("approvals.confirmActionTitle", {
+          action: confirmDangerAction?.actionLabel ?? "",
+        })}
+        message={t("approvals.confirmActionMsg", {
+          title: confirmDangerAction?.item.title ?? "",
+          action: confirmDangerAction?.actionLabel ?? "",
+        })}
+        confirmLabel={confirmDangerAction?.actionLabel ?? t("common.confirmAction")}
+        onClose={() => setConfirmDangerAction(null)}
+        onConfirm={() => {
+          const target = confirmDangerAction;
+          setConfirmDangerAction(null);
+          if (target) void handleResolve(target.item, target.actionId);
+        }}
+      />
     </>
   );
 }

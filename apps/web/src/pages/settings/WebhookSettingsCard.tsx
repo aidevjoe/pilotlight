@@ -18,6 +18,7 @@ import {
   Card,
   ConfirmDialog,
   EmptyState,
+  ErrorState,
   Modal,
   Skeleton,
 } from "../../components/ui/index.js";
@@ -61,6 +62,7 @@ export function WebhookSettingsCard() {
   const [scripts, setScripts] = useState<ScriptListItem[]>([]);
   const [schedules, setSchedules] = useState<ScheduleDefinition[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [rotatingWebhookId, setRotatingWebhookId] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<WebhookItem | null>(null);
@@ -101,6 +103,7 @@ export function WebhookSettingsCard() {
   );
 
   const loadAll = useCallback(async () => {
+    setLoadError(null);
     try {
       const [whRes, scRes, schRes] = await Promise.all([
         api.listWebhooks(),
@@ -111,9 +114,11 @@ export function WebhookSettingsCard() {
       setScripts(scRes.items);
       setSchedules(schRes.items);
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setLoadError(msg);
       pushToast(t("settings.webhook.loadFailed"), {
         tone: "danger",
-        detail: err instanceof Error ? err.message : String(err),
+        detail: msg,
       });
     } finally {
       setLoading(false);
@@ -570,6 +575,12 @@ export function WebhookSettingsCard() {
 
       {loading ? (
         <Skeleton rows={2} />
+      ) : loadError && items.length === 0 ? (
+        <ErrorState
+          title={t("settings.webhook.loadFailed")}
+          detail={loadError}
+          onRetry={() => void loadAll()}
+        />
       ) : items.length === 0 ? (
         <EmptyState
           title={t("settings.webhook.empty")}
@@ -580,7 +591,7 @@ export function WebhookSettingsCard() {
           }
         />
       ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        <div className="pl-flex-col pl-gap-2">
           {items.map((wh) => {
             const url = buildTriggerUrl(wh.secret);
             const boundSchedule =
@@ -643,8 +654,8 @@ export function WebhookSettingsCard() {
             const whMapping = wh.paramMapping ?? { mode: "passthrough", rules: [] };
             return (
               <div key={wh.webhookId} className="pl-webhook-row">
-                <div className="pl-between" style={{ gap: 8 }}>
-                  <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
+                <div className="pl-between pl-gap-2">
+                  <div className="pl-row pl-gap-1-5 pl-min-w-0">
                     <strong>{wh.name}</strong>
                     <Badge tone={wh.enabled ? "success" : "neutral"}>
                       {wh.enabled ? t("common.enable") : t("common.disabled")}
@@ -680,7 +691,7 @@ export function WebhookSettingsCard() {
                       </span>
                     )}
                   </div>
-                  <div className="pl-row" style={{ gap: 6, flexShrink: 0, flexWrap: "nowrap" }}>
+                  <div className="pl-row pl-gap-1-5 pl-shrink-0 pl-flex-nowrap">
                     <ToggleSwitch
                       ariaLabel={t("settings.webhook.toggleAria", { name: wh.name })}
                       checked={wh.enabled}
@@ -789,7 +800,7 @@ export function WebhookSettingsCard() {
                   </Button>
                 </div>
 
-                <div className="muted tabular" style={{ fontSize: 11.5 }}>
+                <div className="muted tabular pl-text-xs">
                   {t("settings.webhook.triggerCount", { count: wh.triggerCount })}
                   {" · "}
                   {wh.lastTriggeredAt
@@ -856,7 +867,7 @@ export function WebhookSettingsCard() {
           </Button>
         }
       >
-        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <div className="pl-flex-col pl-gap-3-5">
           {/* Section 1: Trigger Target */}
           <div className="pl-webhook-form-section">
             <div className="pl-webhook-form-section-title">

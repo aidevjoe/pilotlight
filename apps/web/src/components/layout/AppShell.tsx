@@ -12,7 +12,6 @@ import {
   Info,
   KeyRound,
   LayoutDashboard,
-  LogOut,
   Moon,
   MoreHorizontal,
   RefreshCw,
@@ -26,32 +25,49 @@ import {
   Sparkles,
   Store,
   Sun,
+  Terminal,
+  WifiOff,
   X,
 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type TouchEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { flushSync } from "react-dom";
-import { useAuth } from "../../lib/auth-context.js";
 import { type StaticMessageKey, useI18n } from "../../lib/i18n/index.js";
-import { type NavTab, useAppStore } from "../../lib/store.js";
+import { isApplePlatform } from "../../lib/platform.js";
+import { type NavTab, useAppStore, useToasts } from "../../lib/store.js";
 import { APP_VERSION } from "../../lib/version.js";
 import { RunMonitorDock } from "../monitor/RunMonitorDock.js";
 import {
   Button,
   CommandPalette,
   type CommandPaletteItem,
-  ConfirmDialog,
   ToastHost,
   useDialogLayer,
   useSheetSwipeDismiss,
 } from "../ui/index.js";
+
+type NavGroupId = "workspace" | "operations" | "system";
 
 interface NavItemDef {
   id: NavTab;
   labelKey: StaticMessageKey;
   shortLabelKey: StaticMessageKey;
   icon: ReactNode;
-  pinnedBottom?: boolean;
+  group: NavGroupId;
 }
+
+const NAV_GROUPS: ReadonlyArray<{ id: NavGroupId; labelKey: StaticMessageKey }> = [
+  { id: "workspace", labelKey: "nav.groupWorkspace" },
+  { id: "operations", labelKey: "nav.groupOperations" },
+  { id: "system", labelKey: "nav.groupSystem" },
+];
 
 const NAV_ITEMS: NavItemDef[] = [
   {
@@ -59,49 +75,56 @@ const NAV_ITEMS: NavItemDef[] = [
     labelKey: "nav.dashboard",
     shortLabelKey: "nav.dashboardShort",
     icon: <LayoutDashboard size={18} />,
+    group: "workspace",
   },
   {
     id: "devices",
     labelKey: "nav.devices",
     shortLabelKey: "nav.devicesShort",
     icon: <Smartphone size={18} />,
+    group: "workspace",
   },
   {
     id: "automation",
     labelKey: "nav.automation",
     shortLabelKey: "nav.automationShort",
     icon: <Code2 size={18} />,
+    group: "workspace",
   },
   {
     id: "schedules",
     labelKey: "nav.schedules",
     shortLabelKey: "nav.schedulesShort",
     icon: <CalendarClock size={18} />,
+    group: "operations",
   },
   {
     id: "approvals",
     labelKey: "nav.approvals",
     shortLabelKey: "nav.approvalsShort",
     icon: <CheckSquare size={18} />,
-  },
-  {
-    id: "env",
-    labelKey: "nav.env",
-    shortLabelKey: "nav.envShort",
-    icon: <KeyRound size={18} />,
+    group: "operations",
   },
   {
     id: "history",
     labelKey: "nav.history",
     shortLabelKey: "nav.historyShort",
     icon: <History size={18} />,
+    group: "operations",
+  },
+  {
+    id: "env",
+    labelKey: "nav.env",
+    shortLabelKey: "nav.envShort",
+    icon: <KeyRound size={18} />,
+    group: "system",
   },
   {
     id: "settings",
     labelKey: "nav.settings",
     shortLabelKey: "nav.settingsShort",
     icon: <Settings size={18} />,
-    pinnedBottom: true,
+    group: "system",
   },
 ];
 
@@ -228,6 +251,15 @@ const QUICK_JUMP_ITEMS: QuickJumpItem[] = [
     subTab: "ai",
   },
   {
+    id: "settings.ssh",
+    labelKey: "quickJump.settingsSsh",
+    groupKey: "quickJump.groupSettings",
+    icon: <Terminal size={15} />,
+    hint: "ssh / host / server / remote / exec",
+    tab: "settings",
+    subTab: "ssh",
+  },
+  {
     id: "settings.notifications",
     labelKey: "quickJump.settingsNotifications",
     groupKey: "quickJump.groupSettings",
@@ -274,11 +306,34 @@ const QUICK_JUMP_ITEMS: QuickJumpItem[] = [
   },
 ];
 
+function AppToastHost() {
+  const toasts = useToasts();
+  const { dismissToast } = useAppStore();
+  return <ToastHost toasts={toasts} onDismiss={dismissToast} />;
+}
+
+const PTR_THRESHOLD = 64;
+const PTR_MAX = 88;
+const PTR_EXCLUDED_SELECTOR =
+  '[role="dialog"], dialog, .pl-screen-stage, .pl-screen-canvas, .pl-log-box, .pl-wall-screen-btn';
+
+function canStartPullRefresh(target: EventTarget | null): boolean {
+  if (typeof window === "undefined" || window.scrollY > 0) return false;
+  if (!(target instanceof Element)) return false;
+  if (target.closest(PTR_EXCLUDED_SELECTOR)) return false;
+  let el: Element | null = target;
+  while (el && el !== document.body && el !== document.documentElement) {
+    if (el.scrollTop > 0) return false;
+    el = el.parentElement;
+  }
+  return true;
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const { t } = useI18n();
-  const { authState, logout } = useAuth();
   const {
     tab,
+    subTab,
     setTab,
     navigate,
     resolvedTheme,
@@ -288,16 +343,19 @@ export function AppShell({ children }: { children: ReactNode }) {
     queuedRuns,
     pendingApprovalsCount,
     sseConnected,
-    toasts,
-    pushToast,
-    dismissToast,
+    refreshStatus,
+    refreshDevices,
     openMonitor,
     updateInfo,
     hasVisibleUpdate,
     scriptUpdates,
   } = useAppStore();
   const [cmdOpen, setCmdOpen] = useState(false);
-  const [isStandalone, setIsStandalone] = useState(false);
+  const searchShortcut = useMemo(() => (isApplePlatform() ? "⌘K" : "Ctrl K"), []);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator === "undefined" ? true : navigator.onLine !== false,
+  );
+  const [swUpdateAvailable, setSwUpdateAvailable] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const moreSheetRef = useRef<HTMLElement | null>(null);
   const closeMore = () => setMoreOpen(false);
@@ -310,9 +368,97 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, []);
   useDialogLayer(moreOpen, moreSheetRef, closeMore);
   useSheetSwipeDismiss(moreSheetRef, closeMore, moreOpen, 1023);
-  const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
   const [sseBannerVisible, setSseBannerVisible] = useState(false);
   const sseEverConnectedRef = useRef(false);
+  const [ptrDistance, setPtrDistance] = useState(0);
+  const [ptrRefreshing, setPtrRefreshing] = useState(false);
+  const ptrStartYRef = useRef<number | null>(null);
+  const ptrActiveRef = useRef(false);
+  const ptrDistanceRef = useRef(0);
+
+  const handleTouchStart = useCallback(
+    (e: TouchEvent<HTMLDivElement>) => {
+      if (ptrRefreshing || e.touches.length !== 1) return;
+      if (!canStartPullRefresh(e.target)) return;
+      ptrStartYRef.current = e.touches[0]?.clientY ?? null;
+      ptrActiveRef.current = ptrStartYRef.current !== null;
+    },
+    [ptrRefreshing],
+  );
+
+  const handleTouchMove = useCallback(
+    (e: TouchEvent<HTMLDivElement>) => {
+      if (!ptrActiveRef.current || ptrStartYRef.current === null || ptrRefreshing) return;
+      const currentY = e.touches[0]?.clientY;
+      if (currentY === undefined) return;
+      const dy = currentY - ptrStartYRef.current;
+      if (dy <= 0) {
+        if (ptrDistanceRef.current !== 0) {
+          ptrDistanceRef.current = 0;
+          setPtrDistance(0);
+        }
+        return;
+      }
+      if (window.scrollY > 0) {
+        ptrActiveRef.current = false;
+        ptrStartYRef.current = null;
+        ptrDistanceRef.current = 0;
+        setPtrDistance(0);
+        return;
+      }
+      const damped = Math.min(PTR_MAX, Math.round(dy * 0.45));
+      ptrDistanceRef.current = damped;
+      setPtrDistance(damped);
+    },
+    [ptrRefreshing],
+  );
+
+  const handleTouchEnd = useCallback(() => {
+    if (!ptrActiveRef.current) return;
+    ptrActiveRef.current = false;
+    ptrStartYRef.current = null;
+    const dist = ptrDistanceRef.current;
+    if (dist >= PTR_THRESHOLD && !ptrRefreshing) {
+      setPtrRefreshing(true);
+      ptrDistanceRef.current = 44;
+      setPtrDistance(44);
+      window.dispatchEvent(new CustomEvent("pilot:pull-refresh"));
+      const swUpdate =
+        typeof navigator !== "undefined" && navigator.serviceWorker
+          ? navigator.serviceWorker
+              .getRegistration()
+              .then((reg) => reg?.update())
+              .catch(() => undefined)
+          : Promise.resolve();
+      void Promise.all([refreshStatus(), refreshDevices(), swUpdate]).finally(() => {
+        window.setTimeout(() => {
+          setPtrRefreshing(false);
+          ptrDistanceRef.current = 0;
+          setPtrDistance(0);
+        }, 220);
+      });
+    } else {
+      ptrDistanceRef.current = 0;
+      setPtrDistance(0);
+    }
+  }, [ptrRefreshing, refreshDevices, refreshStatus]);
+
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOnline(true);
+      void refreshStatus();
+    };
+    const onOffline = () => setIsOnline(false);
+    const onSwUpdate = () => setSwUpdateAvailable(true);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("pilot:sw-update", onSwUpdate);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("pilot:sw-update", onSwUpdate);
+    };
+  }, [refreshStatus]);
 
   useEffect(() => {
     if (sseConnected) {
@@ -324,12 +470,6 @@ export function AppShell({ children }: { children: ReactNode }) {
     const timer = window.setTimeout(() => setSseBannerVisible(true), delayMs);
     return () => window.clearTimeout(timer);
   }, [sseConnected]);
-
-  useEffect(() => {
-    const standaloneNav = (window.navigator as Navigator & { standalone?: boolean }).standalone;
-    const displayStandalone = window.matchMedia?.("(display-mode: standalone)").matches === true;
-    setIsStandalone(standaloneNav === true || displayStandalone);
-  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -344,20 +484,40 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, []);
 
   const visibleNavItems = useMemo(
-    () => (isHeadlessMode ? NAV_ITEMS.filter((i) => i.id !== "devices") : NAV_ITEMS),
+    () =>
+      NAV_ITEMS.filter((i) => {
+        if (i.id === "approvals") return false;
+        if (isHeadlessMode && i.id === "devices") return false;
+        return true;
+      }),
     [isHeadlessMode],
   );
-  const currentItem = visibleNavItems.find((i) => i.id === tab) ?? visibleNavItems[0];
-  const primaryNav = visibleNavItems.filter((i) => !i.pinnedBottom);
-  const pinnedNav = visibleNavItems.filter((i) => i.pinnedBottom);
+  const currentItem =
+    visibleNavItems.find((i) => i.id === tab) ??
+    NAV_ITEMS.find((i) => i.id === tab) ??
+    visibleNavItems[0];
+  const groupedNav = useMemo(
+    () =>
+      NAV_GROUPS.map((g) => ({
+        ...g,
+        items: visibleNavItems.filter((i) => i.group === g.id),
+      })).filter((g) => g.items.length > 0),
+    [visibleNavItems],
+  );
   const mobilePrimaryIds: NavTab[] = isHeadlessMode
-    ? ["dashboard", "env", "automation", "schedules"]
-    : ["dashboard", "devices", "automation", "schedules"];
+    ? ["dashboard", "automation", "schedules", "env"]
+    : ["dashboard", "devices", "automation", "schedules", "env"];
   const mobilePrimary = mobilePrimaryIds
     .map((id) => visibleNavItems.find((i) => i.id === id))
     .filter((i): i is NavItemDef => Boolean(i));
   const mobilePrimarySet = new Set(mobilePrimary.map((i) => i.id));
-  const mobileOverflow = visibleNavItems.filter((i) => !mobilePrimarySet.has(i.id));
+  const mobileOverflow = visibleNavItems.filter(
+    (i) =>
+      !mobilePrimarySet.has(i.id) &&
+      i.id !== "settings" &&
+      i.id !== "approvals" &&
+      i.id !== "history",
+  );
   const hasScriptUpdates = Object.keys(scriptUpdates).length > 0;
   const expiredEnvCount = status?.env?.expiredCount ?? 0;
   const overflowHasActive = mobileOverflow.some((i) => i.id === tab);
@@ -365,9 +525,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const overflowPendingApprovalsCount = mobileOverflow.some((i) => i.id === "approvals")
     ? pendingApprovalsCount
     : 0;
-  const overflowHasUpdate =
-    (mobileOverflow.some((i) => i.id === "settings") && hasVisibleUpdate) ||
-    (mobileOverflow.some((i) => i.id === "automation") && hasScriptUpdates);
+  const overflowHasUpdate = mobileOverflow.some((i) => i.id === "automation") && hasScriptUpdates;
   const activeRunCount = status?.activeRuns.length ?? 0;
   const queuedRunCount = queuedRuns.length;
   const runPillLabel =
@@ -430,19 +588,10 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="pl-brand-inline">
             <img src="/logo.svg" alt="Pilotlight Logo" />
             <div>
-              <div className="pl-row" style={{ gap: 6 }}>
-                <span style={{ fontSize: 15 }}>Pilotlight</span>
-                {isHeadlessMode && (
-                  <span
-                    className="pl-badge"
-                    data-tone="info"
-                    style={{ fontSize: 10, padding: "1px 6px", lineHeight: 1.4 }}
-                  >
-                    {t("schedules.headlessBadge")}
-                  </span>
-                )}
+              <div className="pl-row pl-gap-1-5">
+                <span className="pl-text-md">Pilotlight</span>
               </div>
-              <div className="muted" style={{ fontSize: 11, fontWeight: 400 }}>
+              <div className="muted" style={{ fontSize: "var(--text-2xs)", fontWeight: 400 }}>
                 {t("app.subtitle")}
               </div>
             </div>
@@ -450,66 +599,74 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
 
         <nav className="pl-nav-list">
-          {primaryNav.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className="pl-nav-item"
-              data-active={tab === item.id}
-              onClick={() => setTab(item.id)}
-            >
-              {item.icon}
-              <span>{t(item.labelKey)}</span>
-              {item.id === "automation" && hasScriptUpdates && (
-                <span className="pl-update-dot" style={{ marginLeft: "auto" }} aria-hidden="true" />
-              )}
-              {item.id === "approvals" && pendingApprovalsCount > 0 && (
-                <span
-                  className="pl-badge"
-                  data-tone="warn"
-                  style={{
-                    marginLeft: "auto",
-                    fontSize: 10.5,
-                    padding: "1px 6px",
-                    lineHeight: 1.4,
-                  }}
-                  title={t("nav.approvalsPendingTitle", { count: pendingApprovalsCount })}
+          {groupedNav.map((group) => (
+            <div key={group.id} className="pl-nav-group">
+              <div className="pl-nav-group-label">{t(group.labelKey)}</div>
+              {group.items.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="pl-nav-item"
+                  data-active={tab === item.id}
+                  aria-current={tab === item.id ? "page" : undefined}
+                  onClick={() => setTab(item.id)}
                 >
-                  {pendingApprovalsCount}
-                </span>
-              )}
-              {item.id === "env" && expiredEnvCount > 0 && (
-                <span
-                  className="pl-badge"
-                  data-tone="danger"
-                  style={{
-                    marginLeft: "auto",
-                    fontSize: 10.5,
-                    padding: "1px 6px",
-                    lineHeight: 1.4,
-                  }}
-                  title={t("nav.envExpiredTitle", { count: expiredEnvCount })}
-                >
-                  {expiredEnvCount}
-                </span>
-              )}
-            </button>
-          ))}
-          <div className="pl-nav-divider" />
-          {pinnedNav.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className="pl-nav-item"
-              data-active={tab === item.id}
-              onClick={() => setTab(item.id)}
-            >
-              {item.icon}
-              <span>{t(item.labelKey)}</span>
-              {item.id === "settings" && hasVisibleUpdate && (
-                <span className="pl-update-dot" style={{ marginLeft: "auto" }} aria-hidden="true" />
-              )}
-            </button>
+                  {item.icon}
+                  <span>{t(item.labelKey)}</span>
+                  {item.id === "dashboard" && pendingApprovalsCount > 0 && (
+                    <span
+                      className="pl-badge"
+                      data-tone="warn"
+                      style={{
+                        marginLeft: "auto",
+                        fontSize: "var(--text-2xs)",
+                        padding: "1px 6px",
+                        lineHeight: 1.4,
+                      }}
+                      title={t("nav.approvalsPendingTitle", { count: pendingApprovalsCount })}
+                    >
+                      {pendingApprovalsCount > 99 ? "99+" : pendingApprovalsCount}
+                    </span>
+                  )}
+                  {item.id === "automation" && hasScriptUpdates && (
+                    <span className="pl-update-dot pl-ml-auto" aria-hidden="true" />
+                  )}
+                  {item.id === "settings" && hasVisibleUpdate && (
+                    <span className="pl-update-dot pl-ml-auto" aria-hidden="true" />
+                  )}
+                  {item.id === "approvals" && pendingApprovalsCount > 0 && (
+                    <span
+                      className="pl-badge"
+                      data-tone="warn"
+                      style={{
+                        marginLeft: "auto",
+                        fontSize: "var(--text-2xs)",
+                        padding: "1px 6px",
+                        lineHeight: 1.4,
+                      }}
+                      title={t("nav.approvalsPendingTitle", { count: pendingApprovalsCount })}
+                    >
+                      {pendingApprovalsCount}
+                    </span>
+                  )}
+                  {item.id === "env" && expiredEnvCount > 0 && (
+                    <span
+                      className="pl-badge"
+                      data-tone="danger"
+                      style={{
+                        marginLeft: "auto",
+                        fontSize: "var(--text-2xs)",
+                        padding: "1px 6px",
+                        lineHeight: 1.4,
+                      }}
+                      title={t("nav.envExpiredTitle", { count: expiredEnvCount })}
+                    >
+                      {expiredEnvCount}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
           ))}
         </nav>
 
@@ -524,7 +681,10 @@ export function AppShell({ children }: { children: ReactNode }) {
                 : t("nav.sidebarVersionTitle")
             }
           >
-            <span>v{status?.version ?? updateInfo?.currentVersion ?? APP_VERSION}</span>
+            <span>
+              {isHeadlessMode ? `${t("schedules.headlessBadge")} ` : ""}v
+              {status?.version ?? updateInfo?.currentVersion ?? APP_VERSION}
+            </span>
             {hasVisibleUpdate && <span className="pl-update-dot" aria-hidden="true" />}
           </button>
           <a
@@ -540,50 +700,70 @@ export function AppShell({ children }: { children: ReactNode }) {
         </footer>
       </aside>
 
-      <div className="pl-main-wrap">
+      <div
+        className="pl-main-wrap"
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
+      >
         <header className="pl-topbar">
-          <div className="pl-row" style={{ minWidth: 0 }}>
+          <div className="pl-row pl-min-w-0">
             <div className="pl-brand-inline pl-mobile-only">
               <img src="/logo.svg" alt="Pilotlight Logo" />
               <span>Pilotlight</span>
-              {isHeadlessMode && (
-                <span
-                  className="pl-badge"
-                  data-tone="info"
-                  style={{ fontSize: 10, padding: "1px 6px", lineHeight: 1.4 }}
-                >
-                  {t("schedules.headlessBadge")}
-                </span>
-              )}
             </div>
-            <span className="secondary pl-desktop-only" style={{ fontWeight: 600 }}>
+            <span className="secondary pl-desktop-only pl-font-semibold">
               {currentItem ? t(currentItem.labelKey) : ""}
             </span>
           </div>
 
           <div className="pl-topbar-actions">
-            {sseBannerVisible && (
+            {!isOnline ? (
               <output
                 className="pl-badge"
-                data-tone="warn"
+                data-tone="danger"
                 aria-live="polite"
-                title={t("nav.sseReconnectingTitle")}
-                style={{ fontSize: 11.5 }}
+                style={{ fontSize: "var(--text-xs)" }}
               >
-                <span className="pl-badge-dot" data-pulse="true" />
-                <span>{t("nav.sseReconnecting")}</span>
+                <WifiOff size={12} />
+                <span>{t("nav.offlineBanner")}</span>
               </output>
+            ) : (
+              sseBannerVisible && (
+                <output
+                  className="pl-badge"
+                  data-tone="warn"
+                  aria-live="polite"
+                  title={t("nav.sseReconnectingTitle")}
+                  style={{ fontSize: "var(--text-xs)" }}
+                >
+                  <span className="pl-badge-dot" data-pulse="true" />
+                  <span>{t("nav.sseReconnecting")}</span>
+                </output>
+              )
+            )}
+
+            {swUpdateAvailable && (
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => window.location.reload()}
+                title={t("nav.swUpdateBanner")}
+              >
+                <RefreshCw size={12} /> {t("nav.swUpdateReload")}
+              </Button>
             )}
 
             <button
               type="button"
               className="pl-topbar-search pl-desktop-only"
               onClick={openCommandPalette}
-              title={t("nav.quickSearchTitle")}
+              title={t("nav.quickSearchTitle", { shortcut: searchShortcut })}
             >
               <Search size={13} />
               <span>{t("nav.quickSearch")}</span>
-              <kbd className="pl-kbd">⌘K</kbd>
+              <kbd className="pl-kbd">{searchShortcut}</kbd>
             </button>
 
             <Button
@@ -591,7 +771,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               variant="ghost"
               className="pl-topbar-icon-btn pl-mobile-only"
               aria-label={t("nav.quickSearch")}
-              title={t("nav.quickSearchTitle")}
+              title={t("nav.quickSearchTitle", { shortcut: searchShortcut })}
               onClick={openCommandPalette}
             >
               <Search size={15} />
@@ -613,18 +793,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </button>
             )}
 
-            {isStandalone && (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="pl-topbar-icon-btn"
-                title={t("nav.refreshPage")}
-                aria-label={t("nav.refreshPage")}
-                onClick={() => window.location.reload()}
-              >
-                <RefreshCw size={15} />
-              </Button>
-            )}
+            <span className="pl-topbar-sep" aria-hidden="true" />
 
             <Button
               size="sm"
@@ -637,22 +806,51 @@ export function AppShell({ children }: { children: ReactNode }) {
               {resolvedTheme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
             </Button>
 
-            {authState.hasAdmin && authState.authenticated && (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="pl-topbar-icon-btn"
-                aria-label={t("nav.logout")}
-                title={t("nav.logoutWithUser", { username: authState.username ?? "admin" })}
-                onClick={() => setConfirmLogoutOpen(true)}
-              >
-                <LogOut size={15} />
-              </Button>
-            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              className="pl-topbar-icon-btn pl-mobile-only"
+              data-active={tab === "settings" || undefined}
+              aria-label={t("nav.settings")}
+              title={t("nav.settings")}
+              onClick={() => {
+                setMoreOpen(false);
+                setTab("settings");
+              }}
+            >
+              <Settings size={15} />
+              {hasVisibleUpdate && (
+                <span className="pl-update-dot pl-topbar-update-dot" aria-hidden="true" />
+              )}
+            </Button>
           </div>
         </header>
 
-        <main className="pl-content">{children}</main>
+        {(ptrDistance > 0 || ptrRefreshing) && (
+          <div
+            className="pl-ptr-indicator"
+            data-ready={ptrDistance >= PTR_THRESHOLD || undefined}
+            data-refreshing={ptrRefreshing || undefined}
+            style={{ height: `${ptrDistance}px` }}
+            aria-live="polite"
+          >
+            <RefreshCw size={14} className={ptrRefreshing ? "pl-spin" : undefined} />
+            <span>
+              {ptrRefreshing
+                ? t("nav.refreshing")
+                : ptrDistance >= PTR_THRESHOLD
+                  ? t("nav.releaseToRefresh")
+                  : t("nav.pullToRefresh")}
+            </span>
+          </div>
+        )}
+
+        <main
+          className="pl-content"
+          data-layout={tab === "devices" && subTab === "wall" ? "fluid" : undefined}
+        >
+          {children}
+        </main>
       </div>
 
       {moreOpen && mobileOverflow.length > 0 && (
@@ -692,6 +890,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   type="button"
                   className="pl-bottom-more-item"
                   data-active={tab === item.id}
+                  aria-current={tab === item.id ? "page" : undefined}
                   onClick={() => {
                     setTab(item.id);
                     setMoreOpen(false);
@@ -703,7 +902,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                     <span
                       className="pl-badge"
                       data-tone="warn"
-                      style={{ marginLeft: "auto", fontSize: 11, padding: "1px 7px" }}
+                      style={{
+                        marginLeft: "auto",
+                        fontSize: "var(--text-2xs)",
+                        padding: "1px 7px",
+                      }}
                       title={t("nav.approvalsPendingTitle", { count: pendingApprovalsCount })}
                     >
                       {pendingApprovalsCount > 99 ? "99+" : pendingApprovalsCount}
@@ -713,7 +916,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                     <span
                       className="pl-badge"
                       data-tone="danger"
-                      style={{ marginLeft: "auto", fontSize: 11, padding: "1px 7px" }}
+                      style={{
+                        marginLeft: "auto",
+                        fontSize: "var(--text-2xs)",
+                        padding: "1px 7px",
+                      }}
                       title={t("nav.envExpiredTitle", { count: expiredEnvCount })}
                     >
                       {expiredEnvCount > 99 ? "99+" : expiredEnvCount}
@@ -721,11 +928,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   )}
                   {((item.id === "settings" && hasVisibleUpdate) ||
                     (item.id === "automation" && hasScriptUpdates)) && (
-                    <span
-                      className="pl-update-dot"
-                      style={{ marginLeft: "auto" }}
-                      aria-hidden="true"
-                    />
+                    <span className="pl-update-dot pl-ml-auto" aria-hidden="true" />
                   )}
                 </button>
               ))}
@@ -741,6 +944,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             type="button"
             className="pl-bottom-item"
             data-active={!moreOpen && tab === item.id}
+            aria-current={!moreOpen && tab === item.id ? "page" : undefined}
             onClick={() => {
               setMoreOpen(false);
               setTab(item.id);
@@ -748,6 +952,15 @@ export function AppShell({ children }: { children: ReactNode }) {
           >
             <span className="pl-bottom-icon-wrap">
               {item.icon}
+              {item.id === "dashboard" && pendingApprovalsCount > 0 && (
+                <span
+                  className="pl-bottom-badge"
+                  data-tone="warn"
+                  title={t("nav.approvalsPendingTitle", { count: pendingApprovalsCount })}
+                >
+                  {pendingApprovalsCount > 99 ? "99+" : pendingApprovalsCount}
+                </span>
+              )}
               {item.id === "env" && expiredEnvCount > 0 && (
                 <span
                   className="pl-bottom-badge"
@@ -779,10 +992,13 @@ export function AppShell({ children }: { children: ReactNode }) {
               {overflowPendingApprovalsCount + overflowExpiredEnvCount > 0 ? (
                 <span
                   className="pl-bottom-badge"
+                  data-tone={overflowExpiredEnvCount > 0 ? "danger" : "warn"}
                   title={
-                    overflowPendingApprovalsCount > 0
-                      ? t("nav.approvalsPendingTitle", { count: overflowPendingApprovalsCount })
-                      : t("nav.envExpiredTitle", { count: overflowExpiredEnvCount })
+                    overflowExpiredEnvCount > 0 && overflowPendingApprovalsCount > 0
+                      ? `${t("nav.envExpiredTitle", { count: overflowExpiredEnvCount })} · ${t("nav.approvalsPendingTitle", { count: overflowPendingApprovalsCount })}`
+                      : overflowExpiredEnvCount > 0
+                        ? t("nav.envExpiredTitle", { count: overflowExpiredEnvCount })
+                        : t("nav.approvalsPendingTitle", { count: overflowPendingApprovalsCount })
                   }
                 >
                   {overflowPendingApprovalsCount + overflowExpiredEnvCount > 99
@@ -800,21 +1016,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} items={quickJumpItems} />
 
-      <ConfirmDialog
-        open={confirmLogoutOpen}
-        title={t("nav.logoutConfirmTitle")}
-        message={t("nav.logoutConfirmMsg")}
-        danger
-        confirmLabel={t("nav.logout")}
-        onConfirm={() => {
-          setConfirmLogoutOpen(false);
-          void logout().then(() => pushToast(t("store.loggedOut"), { tone: "info" }));
-        }}
-        onClose={() => setConfirmLogoutOpen(false)}
-      />
-
       <RunMonitorDock />
-      <ToastHost toasts={toasts} onDismiss={dismissToast} />
+      <AppToastHost />
     </div>
   );
 }

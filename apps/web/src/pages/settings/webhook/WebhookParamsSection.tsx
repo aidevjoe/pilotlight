@@ -221,7 +221,7 @@ export function WebhookParamsSection({
     <div className="pl-webhook-rules-wrap">
       <div className="pl-between">
         <span className="pl-label">{t("settings.webhook.rulesTitle")}</span>
-        <div className="pl-row" style={{ gap: 6 }}>
+        <div className="pl-row pl-gap-1-5">
           {mappingMode === "rules" && hasSchema && unmappedSchemaEntries.length > 0 && (
             <Button size="sm" variant="ghost" onClick={fillRulesFromSchema}>
               <Sparkles size={12} /> {t("settings.webhook.autoFillFromScriptBtn")}
@@ -245,9 +245,7 @@ export function WebhookParamsSection({
 
       {mappingMode === "rules" && unmappedSchemaEntries.length > 0 && rules.length > 0 && (
         <div className="pl-webhook-chip-list">
-          <span className="muted" style={{ fontSize: 11.5 }}>
-            {t("settings.webhook.quickAddScriptParam")}
-          </span>
+          <span className="muted pl-text-xs">{t("settings.webhook.quickAddScriptParam")}</span>
           {unmappedSchemaEntries.map((entry) => (
             <button
               key={entry.key}
@@ -285,7 +283,7 @@ export function WebhookParamsSection({
             <span>{t("settings.webhook.ruleColTarget")}</span>
             <span>{t("settings.webhook.ruleColType")}</span>
             <span>{t("settings.webhook.ruleColDefault")}</span>
-            <span style={{ textAlign: "center" }}>{t("settings.webhook.ruleColRequired")}</span>
+            <span className="pl-text-center">{t("settings.webhook.ruleColRequired")}</span>
             <span />
           </div>
           {rules.map((rule) => {
@@ -409,14 +407,14 @@ export function WebhookParamsSection({
       defaultOpen={hasNonEmptyDefaults}
     >
       {hasSchema && schema ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <div className="pl-flex-col pl-gap-2-5">
           <ScriptParamsForm
             schema={schema}
             value={defaultParams}
             onChange={onDefaultParamsChange}
           />
           {hasNonEmptyDefaults && (
-            <div className="pl-row" style={{ justifyContent: "flex-end" }}>
+            <div className="pl-row pl-justify-end">
               <Button size="sm" variant="ghost" onClick={() => onDefaultParamsChange({})}>
                 {t("settings.webhook.clearDefaultsBtn")}
               </Button>
@@ -424,7 +422,7 @@ export function WebhookParamsSection({
           )}
         </div>
       ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        <div className="pl-flex-col pl-gap-2">
           {kvRows.length === 0 ? (
             <span className="pl-help-text">{t("settings.webhook.defaultKvEmpty")}</span>
           ) : (
@@ -520,7 +518,7 @@ export function WebhookParamsSection({
                 ? t("settings.webhook.scheduleParamsTitle")
                 : t("settings.webhook.scriptParamsTitle")}
             </span>
-            <span className="muted" style={{ fontSize: 11.5 }}>
+            <span className="muted pl-text-xs">
               {t("settings.webhook.scriptParamsCount", { count: schemaEntries.length })}
             </span>
           </div>

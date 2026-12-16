@@ -112,10 +112,8 @@ function ArtifactImageThumb({
         <span className="pl-artifact-name" title={artifact.name}>
           {artifact.name}
         </span>
-        <div className="pl-row" style={{ gap: 4 }}>
-          <span className="muted tabular" style={{ fontSize: 11 }}>
-            {formatBytes(artifact.sizeBytes)}
-          </span>
+        <div className="pl-row pl-gap-1">
+          <span className="muted tabular pl-text-2xs">{formatBytes(artifact.sizeBytes)}</span>
           <a
             href={`${artifact.url}?download=1`}
             download={artifact.name}
@@ -241,7 +239,7 @@ export function RunOutputPanel({ output, artifacts, loading, onCopied }: RunOutp
       {hasArtifacts && (
         <section className="pl-drawer-section">
           <div className="pl-drawer-section-head">
-            <span className="pl-row" style={{ gap: 6 }}>
+            <span className="pl-row pl-gap-1-5">
               <Paperclip size={13} />
               <strong>{t("history.artifactsTitle", { count: artifacts.length })}</strong>
             </span>
@@ -261,17 +259,17 @@ export function RunOutputPanel({ output, artifacts, loading, onCopied }: RunOutp
             <div className="pl-artifact-file-list">
               {fileArtifacts.map((artifact) => (
                 <div key={artifact.artifactId} className="pl-artifact-file-row">
-                  <div className="pl-row" style={{ gap: 8, minWidth: 0 }}>
+                  <div className="pl-row pl-gap-2 pl-min-w-0">
                     <FileText size={14} className="muted" style={{ flexShrink: 0 }} />
                     <span className="pl-artifact-name mono" title={artifact.name}>
                       {artifact.name}
                     </span>
                     <Badge tone="neutral">{artifact.mimeType.split(";", 1)[0]}</Badge>
-                    <span className="muted tabular" style={{ fontSize: 11.5 }}>
+                    <span className="muted tabular pl-text-xs">
                       {formatBytes(artifact.sizeBytes)}
                     </span>
                   </div>
-                  <div className="pl-row" style={{ gap: 6, flexShrink: 0 }}>
+                  <div className="pl-row pl-gap-1-5 pl-shrink-0">
                     {isPreviewableTextMime(artifact.mimeType) && (
                       <Button
                         size="sm"
@@ -303,7 +301,7 @@ export function RunOutputPanel({ output, artifacts, loading, onCopied }: RunOutp
         onClose={() => setImagePreview(null)}
         footer={
           imagePreview ? (
-            <div className="pl-row" style={{ gap: 8 }}>
+            <div className="pl-row pl-gap-2">
               <a
                 href={`${imagePreview.artifact.url}?download=1`}
                 download={imagePreview.artifact.name}
@@ -316,7 +314,7 @@ export function RunOutputPanel({ output, artifacts, loading, onCopied }: RunOutp
         }
       >
         {imagePreview && (
-          <div style={{ textAlign: "center" }}>
+          <div className="pl-text-center">
             <img
               src={imagePreview.url}
               alt={imagePreview.artifact.name}
@@ -338,7 +336,7 @@ export function RunOutputPanel({ output, artifacts, loading, onCopied }: RunOutp
         onClose={() => setTextPreview(null)}
         footer={
           textPreview ? (
-            <div className="pl-row" style={{ gap: 8 }}>
+            <div className="pl-row pl-gap-2">
               <a
                 href={`${textPreview.artifact.url}?download=1`}
                 download={textPreview.artifact.name}
@@ -418,7 +416,7 @@ export function BatchOutputTable({ runs, onSelectRun }: BatchOutputTableProps) {
                 <th>{t("history.batchColAccount")}</th>
                 <th>{t("history.colStatus")}</th>
                 {columns.map((col) => (
-                  <th key={col} className="mono" style={{ fontSize: 11.5 }}>
+                  <th key={col} className="mono pl-text-xs">
                     {col}
                   </th>
                 ))}
@@ -435,7 +433,7 @@ export function BatchOutputTable({ runs, onSelectRun }: BatchOutputTableProps) {
                   <tr
                     key={r.runId}
                     tabIndex={0}
-                    style={{ cursor: "pointer" }}
+                    className="pl-pointer"
                     onClick={() => onSelectRun(r)}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
@@ -445,7 +443,7 @@ export function BatchOutputTable({ runs, onSelectRun }: BatchOutputTableProps) {
                     }}
                   >
                     <td>
-                      <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                      <div className="pl-row pl-gap-1-5 pl-flex-wrap">
                         <span>{r.account?.remark || r.account?.envId?.slice(0, 8) || r.label}</span>
                         {r.account?.tags?.map((tag) => (
                           <Badge key={tag} tone="neutral">
@@ -471,7 +469,7 @@ export function BatchOutputTable({ runs, onSelectRun }: BatchOutputTableProps) {
                     {columns.map((col) => {
                       const val = r.output?.[col];
                       return (
-                        <td key={col} className="tabular" style={{ fontSize: 12 }}>
+                        <td key={col} className="tabular pl-text-xs">
                           {typeof val === "boolean" ? (
                             <Badge tone={val ? "success" : "neutral"}>
                               {val ? "true" : "false"}
@@ -499,11 +497,11 @@ export function BatchOutputTable({ runs, onSelectRun }: BatchOutputTableProps) {
               })}
               {numericTotals.size > 0 && (
                 <tr className="pl-batch-output-total-row">
-                  <td colSpan={2} style={{ fontWeight: 600, fontSize: 12 }}>
+                  <td colSpan={2} className="pl-font-semibold pl-text-xs">
                     {t("history.batchOutputTotal")}
                   </td>
                   {columns.map((col) => (
-                    <td key={col} className="tabular" style={{ fontWeight: 600, fontSize: 12 }}>
+                    <td key={col} className="tabular pl-font-semibold pl-text-xs">
                       {numericTotals.has(col) ? numericTotals.get(col) : "—"}
                     </td>
                   ))}

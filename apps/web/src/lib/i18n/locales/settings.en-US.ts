@@ -32,9 +32,9 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.section.runtime.label": "Runtime & Data",
   "settings.section.runtime.title": "Runtime & Data",
   "settings.section.runtime.subtitle":
-    "Configure history retention, stale-screen watchdog, and script gateway quotas",
+    "Configure history retention, stale-screen watchdog, and script execution quotas",
   "settings.section.runtime.subtitleHeadless":
-    "Configure history retention, headless concurrency, and script gateway quotas",
+    "Configure history retention, headless concurrency, and script execution quotas",
   "settings.section.security.label": "Security",
   "settings.section.security.title": "Security",
   "settings.section.security.subtitle":
@@ -97,10 +97,12 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.general.publicBaseUrlDesc":
     "Optional, e.g. https://pilot.example.com. Used to build clickable deep links in Bark, Feishu, Telegram, and human-intervention alerts (PWA push automatically uses its own origin)",
   "settings.general.publicBaseUrlPlaceholder": "https://pilot.example.com",
+  "settings.general.publicBaseUrlInvalid": "Public Base URL must start with http:// or https://",
   "settings.general.patrolCardTitle": "Background Scheduling",
   "settings.general.patrolTitle": "Cooldown Auto-Patrol",
   "settings.general.patrolDesc":
     "Automatically re-run cooldown scripts at their next scheduled time without manual intervention",
+  "settings.general.patrolGoSchedules": "Manage Schedules",
 
   // Casting
   "settings.casting.androidCard": "Android Casting & Screen Control (Scrcpy)",
@@ -154,7 +156,7 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.casting.idleRelease": "Idle Release Delay (sec)",
   "settings.casting.guardHold": "Manual Wake Hold (sec)",
   "settings.casting.guardInterval": "Guard Check Interval (sec)",
-  "settings.casting.iosCard": "iOS Casting & Unlock (Swipt)",
+  "settings.casting.iosCard": "iOS Casting & Unlock (Swipt App)",
   "settings.casting.iosMode": "Casting Mode",
   "settings.casting.iosModeDesc":
     "Screenshot polling uses minimal resources; Real-time MJPEG is best for live interaction",
@@ -186,9 +188,7 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.ocr.apiUrl": "Service URL (POST image, returns JSON)",
   "settings.ocr.provider": "Provider Format",
   "settings.ocr.providerCustom": "Custom / Open-source (Auto-detect)",
-  "settings.ocr.providerNative": "nodes protocol (Apple Vision, etc.)",
-  "settings.ocr.providerBaidu": "Baidu OCR (Not yet available)",
-  "settings.ocr.providerAliyun": "Aliyun OCR (Not yet available)",
+  "settings.ocr.providerNative": "Apple Vision / Standard Coords",
   "settings.ocr.urlEmptyWarn":
     "Service URL cannot be empty when saving: enter a URL and test the connection first.",
   "settings.ocr.timeout": "Timeout (ms)",
@@ -197,6 +197,7 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.ocr.coordPixel": "Screenshot pixels",
   "settings.ocr.coordNormalized": "Normalized (0–1)",
   "settings.ocr.customHeaders": "Custom Headers (JSON, optional)",
+  "settings.ocr.advancedTitle": "Advanced Options (Timeout, Coords, Headers)",
   "settings.ocr.configured": "Configured",
   "settings.ocr.replaceSecretPlaceholder": "Enter new value to replace",
   "settings.ocr.secretHint":
@@ -215,12 +216,19 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   // Runtime & Data
   "settings.runtime.retentionCard": "History Retention",
   "settings.runtime.pruneNow": "Prune expired now",
+  "settings.runtime.pruneConfirmTitle": "Prune expired history now?",
+  "settings.runtime.pruneConfirmMsg":
+    "Permanently deletes run history and logs beyond the current retention limits. This cannot be undone.",
   "settings.runtime.pruneDone": "Pruned {runs} run(s) and {events} log event(s)",
   "settings.runtime.pruneFailed": "Prune failed",
   "settings.runtime.backupCard": "Workspace Config Backup & Import",
   "settings.runtime.backupDesc":
     "Export or migrate devices, schedules, market sources, notification channels/rules, environment variables, and runtime settings. The exported JSON contains full keys and tokens for lossless restore — store it safely.",
   "settings.runtime.backupExportBtn": "Export Full Config",
+  "settings.runtime.backupExportConfirmTitle": "Export full config backup?",
+  "settings.runtime.backupExportConfirmMsg":
+    "The exported file contains plaintext secrets (env vars, API tokens, SSH/AI credentials). Store it securely and never share it publicly.",
+  "settings.runtime.backupExportConfirmBtn": "Export",
   "settings.runtime.backupImportBtn": "Import Config",
   "settings.runtime.backupExportedToast": "Full config backup downloaded",
   "settings.runtime.backupExportFailed": "Failed to export config backup",
@@ -270,15 +278,16 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.runtime.headlessDesc":
     "Limit concurrent Headless protocol/HTTP script executions; excess runs queue automatically.",
   "settings.runtime.headlessMaxConcurrency": "Max Concurrency (1-64)",
-  "settings.runtime.gatewayCard": "Script Gateway Quotas",
+  "settings.runtime.gatewayCard": "Script Execution Quotas",
   "settings.runtime.gatewayDesc":
     "Limits capability call rate, per-request HTTP timeout ceiling, minimum log level, and hard log cap per run. Once the cap is reached, normal logs are dropped after a truncation warning while a small emergency budget preserves error and lifecycle events.",
+  "settings.runtime.gatewayAdvancedTitle": "Advanced Rate & Log Quotas",
   "settings.runtime.maxCallsPerSec": "Max Calls / Second",
   "settings.runtime.maxCallsTotal": "Max Total Calls / Run",
   "settings.runtime.maxLogEntries": "Max Logs / Run (Hard Cap)",
   "settings.runtime.logLevel": "Minimum Script Log Level",
   "settings.runtime.logLevelDesc":
-    "Events below this level are dropped at the gateway and trace logger before storage or streaming.",
+    "Events below this level are dropped before storage or live streaming.",
   "settings.runtime.httpMaxTimeoutMs": "Max HTTP Request Timeout (ms)",
   "settings.runtime.httpProxy": "Global Outbound Proxy (ctx.http)",
   "settings.runtime.httpProxyPlaceholder": "http://127.0.0.1:7890 or socks5://127.0.0.1:7891",
@@ -329,11 +338,13 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.security.authEnabled": "Auth enabled",
   "settings.security.authDisabled": "Auth disabled",
   "settings.security.tokenNamePlaceholder": "Token label (e.g., macbook-cli)",
+  "settings.security.tokenNameAria": "New API access token label",
   "settings.security.generate": "Generate",
   "settings.security.tokenCreatedToast": "API access token generated — copy and save it now",
   "settings.security.tokenCreateFailed": "Failed to generate token",
   "settings.security.plainTokenLabel": "Plaintext token (shown only once):",
   "settings.security.copyToken": "Copy token",
+  "settings.security.hideToken": "Done, hide",
   "settings.security.tokenCopied": "Access token copied",
   "settings.security.noTokens": "No external access tokens created yet",
   "settings.security.createdAt": "Created {time}",
@@ -599,6 +610,7 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.about.updateCard": "Software Updates",
   "settings.about.currentVersion": "Current Version",
   "settings.about.checkNow": "Check now",
+  "settings.about.reloadApp": "Reload App",
   "settings.about.checking": "Checking…",
   "settings.about.lastChecked": "Last checked: {time}",
   "settings.about.neverChecked": "Not checked yet",
@@ -617,6 +629,8 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.about.deployDockerCli": "Docker CLI",
   "settings.about.deployModeAria": "Switch Docker upgrade method",
   "settings.about.deploySource": "Source",
+  "settings.about.dockerCliCaveat":
+    "Adjust ports, volume mounts, or custom environment variables above if your container uses non-default flags.",
   "settings.about.copyCommand": "Copy command",
   "settings.about.commandCopied": "Upgrade command copied",
   "settings.about.ignoreVersion": "Ignore this version",
@@ -772,11 +786,14 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.audit.act.script.rollback": "Rolled back script version",
   "settings.audit.act.script.versions_prune": "Pruned script versions",
   "settings.audit.act.script.version_delete": "Deleted script version",
+  "settings.audit.act.script.http_import_test": "Tested HTTP import request",
   "settings.audit.act.script.delete": "Deleted script",
   "settings.audit.act.market.source_save": "Saved market source",
   "settings.audit.act.market.source_delete": "Deleted market source",
   "settings.audit.act.market.install": "Installed script from market",
   "settings.audit.act.intervention.resolve": "Resolved human intervention",
+  "settings.audit.act.approval.resolve": "Resolved approval",
+  "settings.audit.act.approval.cancel": "Cancelled approval",
   "settings.audit.act.run.cancel": "Cancelled run",
   "settings.audit.act.batch.retry_failed": "Retried failed batch runs",
   "settings.audit.act.runs.clear": "Cleared run history",
@@ -809,6 +826,9 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.audit.act.notification.web_push_rename": "Renamed PWA push device",
   "settings.audit.act.notification.web_push_delete": "Removed PWA push subscription",
   "settings.audit.act.notification.web_push_unsubscribe": "Unsubscribed current PWA push device",
+  "settings.audit.act.notification.digest_save": "Saved notification digest settings",
+  "settings.audit.act.notification.digest_send": "Sent notification digest",
+  "settings.audit.act.notification.digest_flush_quiet": "Flushed quiet-hours digest",
   "settings.audit.act.ai.provider_save": "Saved AI provider",
   "settings.audit.act.ai.provider_reveal": "Revealed AI provider API key",
   "settings.audit.act.ai.provider_delete": "Deleted AI provider",
@@ -848,7 +868,7 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.ai.fallbackOn": "Auto failover",
   "settings.ai.fallbackOff": "Failover off",
   "settings.ai.byokNotice":
-    "BYOK (Bring Your Own Key): API keys are stored locally in SQLite and never exposed to scripts. Outbound prompts automatically redact managed env secrets.",
+    "BYOK (Bring Your Own Key): API keys are stored locally in the database and never exposed to scripts. Outbound prompts automatically redact managed env secrets.",
   "settings.ai.providersCardTitle": "Provider Pool (OpenAI-Compatible)",
   "settings.ai.addProvider": "Add Provider",
   "settings.ai.emptyTitle": "No AI providers configured",

@@ -33,6 +33,7 @@ import {
 import {
   Badge,
   Button,
+  ConfirmDialog,
   EmptyState,
   FilterChip,
   useDialogLayer,
@@ -163,6 +164,9 @@ export function RunMonitorDock() {
   const [streamStatus, setStreamStatus] = useState<string | null>(null);
   const [iosPowerState, setIosPowerState] = useState<IosSwiptStatePayload | null>(null);
   const [stoppingRunId, setStoppingRunId] = useState<string | null>(null);
+  const [confirmStopRun, setConfirmStopRun] = useState<{ runId: string; label: string } | null>(
+    null,
+  );
   const [interventionBusy, setInterventionBusy] = useState(false);
   const [wasMonitorOpen, setWasMonitorOpen] = useState(false);
 
@@ -537,7 +541,7 @@ export function RunMonitorDock() {
             style={{ position: "relative", margin: 0, color: "inherit", outline: "none" }}
           >
             <header className="pl-monitor-header">
-              <div className="pl-row" style={{ gap: 8 }}>
+              <div className="pl-row pl-gap-2">
                 <Activity size={17} className={activeRuns.length > 0 ? "text-amber" : undefined} />
                 <h3 className="pl-card-title">{t("monitor.liveMonitor")}</h3>
                 <Badge
@@ -555,14 +559,16 @@ export function RunMonitorDock() {
                   </Badge>
                 )}
               </div>
-              <div className="pl-row" style={{ gap: 6 }}>
+              <div className="pl-row pl-gap-1-5">
                 {displayRun &&
                   (displayRun.kind === "active" ? (
                     <Button
                       size="sm"
                       variant="danger"
                       disabled={stoppingRunId === displayRun.runId}
-                      onClick={() => void handleStopRun(displayRun.runId)}
+                      onClick={() =>
+                        setConfirmStopRun({ runId: displayRun.runId, label: displayRun.label })
+                      }
                     >
                       <Square size={12} /> {t("monitor.stopRunBtn")}
                     </Button>
@@ -670,7 +676,7 @@ export function RunMonitorDock() {
             ) : (
               <>
                 {activeRuns.length > 1 && (
-                  <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
+                  <div className="pl-row pl-flex-wrap pl-gap-1-5">
                     {activeRuns.map((run) => (
                       <Button
                         key={run.runId}
@@ -730,8 +736,8 @@ export function RunMonitorDock() {
                   <section className="pl-monitor-left" aria-label={t("monitor.leftPaneAria")}>
                     {displayIntervention && hideDeviceStage && (
                       <div className="pl-human-banner" role="alert">
-                        <div className="pl-between" style={{ gap: 8, flexWrap: "wrap" }}>
-                          <div className="pl-row" style={{ gap: 6 }}>
+                        <div className="pl-between pl-gap-2 pl-flex-wrap">
+                          <div className="pl-row pl-gap-1-5">
                             <Hand size={14} />
                             <strong>
                               {displayIntervention.title || t("devices.console.humanTitleFallback")}
@@ -744,7 +750,7 @@ export function RunMonitorDock() {
                           </div>
                         </div>
                         <div className="pl-human-banner-msg">{displayIntervention.message}</div>
-                        <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                        <div className="pl-row pl-gap-1-5 pl-flex-wrap">
                           <Button
                             size="sm"
                             variant="primary"
@@ -766,13 +772,13 @@ export function RunMonitorDock() {
                     )}
                     {displayRun.steps && displayRun.steps.length > 1 ? (
                       <div>
-                        <div className="pl-between" style={{ marginBottom: 6 }}>
-                          <strong style={{ fontSize: 13 }}>
+                        <div className="pl-between pl-mb-1-5">
+                          <strong className="pl-text-sm">
                             {displayRun.kind === "active"
                               ? t("monitor.liveStepsTitle")
                               : t("monitor.finishedStepsTitle")}
                           </strong>
-                          <span className="text-muted" style={{ fontSize: 12 }}>
+                          <span className="text-muted pl-text-xs">
                             {summarizeRunStep(displayRun, t)}
                           </span>
                         </div>
@@ -785,22 +791,22 @@ export function RunMonitorDock() {
                                 className="pl-step-row"
                                 data-status={step.status}
                               >
-                                <div style={{ minWidth: 0 }}>
-                                  <div className="pl-row" style={{ gap: 6 }}>
-                                    <span className="text-muted mono" style={{ fontSize: 11 }}>
+                                <div className="pl-min-w-0">
+                                  <div className="pl-row pl-gap-1-5">
+                                    <span className="text-muted mono pl-text-2xs">
                                       #{step.index + 1}
                                     </span>
-                                    <strong style={{ fontSize: 13 }}>{step.label}</strong>
+                                    <strong className="pl-text-sm">{step.label}</strong>
                                   </div>
                                   {(step.reason || step.error) && (
-                                    <div className="text-muted" style={{ fontSize: 11 }}>
+                                    <div className="text-muted pl-text-2xs">
                                       {step.error ?? step.reason}
                                     </div>
                                   )}
                                 </div>
-                                <div className="pl-row" style={{ flexShrink: 0 }}>
+                                <div className="pl-row pl-shrink-0">
                                   {step.durationMs !== undefined && (
-                                    <span className="text-muted mono" style={{ fontSize: 11 }}>
+                                    <span className="text-muted mono pl-text-2xs">
                                       {(step.durationMs / 1000).toFixed(1)}s
                                     </span>
                                   )}
@@ -815,8 +821,8 @@ export function RunMonitorDock() {
                       displayRun.steps?.[0] &&
                       (displayRun.steps[0].error || displayRun.steps[0].reason) && (
                         <div className="pl-monitor-step-chip">
-                          <span style={{ fontWeight: 500 }}>{displayRun.steps[0].label}</span>
-                          <span className="text-muted" style={{ minWidth: 0, flex: 1 }}>
+                          <span className="pl-font-medium">{displayRun.steps[0].label}</span>
+                          <span className="text-muted pl-min-w-0 pl-flex-1">
                             {displayRun.steps[0].error ?? displayRun.steps[0].reason}
                           </span>
                           <Badge tone={stepStatusMeta(displayRun.steps[0].status, t).tone}>
@@ -847,8 +853,8 @@ export function RunMonitorDock() {
 
                     <div className="pl-monitor-logs-wrap">
                       <div className="pl-monitor-log-bar">
-                        <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
-                          <strong style={{ fontSize: 13 }}>
+                        <div className="pl-row pl-flex-wrap pl-gap-1-5">
+                          <strong className="pl-text-sm">
                             {displayRun.kind === "active"
                               ? t("monitor.liveLogsTitle")
                               : t("monitor.runLogsTitle")}
@@ -872,7 +878,7 @@ export function RunMonitorDock() {
                               height: 28,
                               minHeight: 28,
                               padding: "0 8px",
-                              fontSize: 12,
+                              fontSize: "var(--text-xs)",
                             }}
                           >
                             {LOG_LEVEL_FILTER_OPTIONS.map((opt) => (
@@ -966,6 +972,19 @@ export function RunMonitorDock() {
           </dialog>
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(confirmStopRun)}
+        title={t("common.confirmStopRunTitle")}
+        message={t("common.confirmStopRunMsg", { label: confirmStopRun?.label ?? "" })}
+        danger
+        confirmLabel={t("common.confirmStopRunBtn")}
+        onConfirm={() => {
+          const target = confirmStopRun;
+          setConfirmStopRun(null);
+          if (target) void handleStopRun(target.runId);
+        }}
+        onClose={() => setConfirmStopRun(null)}
+      />
     </>
   );
 }

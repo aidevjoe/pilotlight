@@ -6,16 +6,25 @@ import {
   ChevronRight,
   Code2,
   Play,
-  RefreshCw,
   Smartphone,
   Square,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { PendingApprovalsSection } from "../components/approvals/PendingApprovalsSection.js";
 import { FleetBatchPanel } from "../components/dashboard/FleetBatchPanel.js";
 import { TaskHealthBoard } from "../components/dashboard/TaskHealthBoard.js";
 import { ExecutionQueuePanel } from "../components/monitor/ExecutionQueuePanel.js";
-import { Badge, Button, Card, EmptyState, PageHeader, Skeleton } from "../components/ui/index.js";
+import {
+  Badge,
+  Button,
+  Card,
+  ConfirmDialog,
+  EmptyState,
+  ErrorState,
+  PageHeader,
+  Skeleton,
+} from "../components/ui/index.js";
 import { api } from "../lib/api/client.js";
 import type { RunSummaryItem } from "../lib/api/types.js";
 import { useI18n } from "../lib/i18n/index.js";
@@ -54,9 +63,12 @@ export function DashboardPage() {
   );
   const [recentFilter, setRecentFilter] = useState<"all" | "failed">("all");
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [healthRefreshKey, setHealthRefreshKey] = useState(0);
   const [stoppingRunId, setStoppingRunId] = useState<string | null>(null);
+  const [confirmStopRun, setConfirmStopRun] = useState<{ runId: string; label: string } | null>(
+    null,
+  );
   const [quickStartDismissed, setQuickStartDismissed] = useState<boolean>(() => {
     try {
       return localStorage.getItem("pilot.quickStartDismissed") === "1";
@@ -82,6 +94,7 @@ export function DashboardPage() {
         api.previewSchedules().catch(() => ({ items: [] })),
       ]);
       setRuns(runRes.items);
+      setLoadError(null);
       const enabledSchedules = schedRes.items.filter((w) => w.enabled);
       setScheduleCount(enabledSchedules.length);
       const nowMs = Date.now();
@@ -98,9 +111,11 @@ export function DashboardPage() {
       }
       setNextSchedule(earliest);
     } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      setLoadError(detail);
       pushToast(t("dashboard.loadFailed"), {
         tone: "danger",
-        detail: err instanceof Error ? err.message : String(err),
+        detail,
       });
     } finally {
       setLoading(false);
@@ -109,6 +124,15 @@ export function DashboardPage() {
 
   useEffect(() => {
     void load();
+  }, [load]);
+
+  useEffect(() => {
+    const onPullRefresh = () => {
+      setHealthRefreshKey((k) => k + 1);
+      void load();
+    };
+    window.addEventListener("pilot:pull-refresh", onPullRefresh);
+    return () => window.removeEventListener("pilot:pull-refresh", onPullRefresh);
   }, [load]);
 
   const handleStop = async (runId: string) => {
@@ -259,31 +283,14 @@ export function DashboardPage() {
           title={t("dashboard.title")}
           subtitle={isHeadlessMode ? t("dashboard.subtitleHeadless") : t("dashboard.subtitle")}
           actions={
-            <>
-              <Button
-                disabled={refreshing}
-                aria-label={refreshing ? t("common.refreshing") : t("common.refresh")}
-                title={refreshing ? t("common.refreshing") : t("common.refresh")}
-                onClick={() => {
-                  setRefreshing(true);
-                  setHealthRefreshKey((k) => k + 1);
-                  void Promise.all([refreshStatus(), refreshDevices(), load()]).finally(() =>
-                    setRefreshing(false),
-                  );
-                }}
-              >
-                <RefreshCw size={14} />
-                <span className="pl-dashboard-refresh-label">
-                  {refreshing ? t("common.refreshing") : t("common.refresh")}
-                </span>
-              </Button>
-              <Button variant="primary" onClick={() => navigate("automation", "installed")}>
-                <Play size={14} /> {t("dashboard.startTask")}
-              </Button>
-            </>
+            <Button variant="primary" onClick={() => navigate("automation", "installed")}>
+              <Play size={14} /> {t("dashboard.startTask")}
+            </Button>
           }
         />
       </div>
+
+      <PendingApprovalsSection />
 
       {!loading &&
         !devicesLoading &&
@@ -319,7 +326,7 @@ export function DashboardPage() {
           return (
             <Card
               title={
-                <span className="pl-row" style={{ gap: 8 }}>
+                <span className="pl-row pl-gap-2">
                   <span>{t("dashboard.quickStart")}</span>
                   <span className="pl-onboard-progress tabular">
                     {t("dashboard.quickStartProgress", { done: completedSteps, total: totalSteps })}
@@ -528,8 +535,7 @@ export function DashboardPage() {
           <span className="pl-kpi-foot">
             {nextSchedule ? (
               <span
-                className="muted truncate tabular pl-kpi-foot-main"
-                style={{ fontSize: 11.5 }}
+                className="muted truncate tabular pl-kpi-foot-main pl-text-xs"
                 title={t("dashboard.kpiNextSchedule", {
                   time: formatTimeShort(nextSchedule.nextFireAt),
                   label: nextSchedule.label,
@@ -560,30 +566,30 @@ export function DashboardPage() {
 
       {status && status.activeRuns.length > 0 && (
         <Card title={t("dashboard.activeRunsTitle", { count: status.activeRuns.length })}>
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <div className="pl-flex-col pl-gap-2">
             {status.activeRuns.map((run) => {
               const headless = isHeadlessTarget(run);
               return (
                 <div key={run.runId} className="pl-active-run-row">
                   <div>
-                    <div className="pl-row" style={{ gap: 6 }}>
-                      <span style={{ fontWeight: 600 }}>{run.label}</span>
+                    <div className="pl-row pl-gap-1-5">
+                      <span className="pl-font-semibold">{run.label}</span>
                       {headless && <Badge tone="info">{t("schedules.headlessBadge")}</Badge>}
                     </div>
-                    <div className="muted" style={{ fontSize: 12 }}>
+                    <div className="muted pl-text-xs">
                       {formatRunTarget(run, deviceNameMap)} · {formatRunKind(run.runKind)} ·{" "}
                       {t("dashboard.startedAt", { time: formatTimeShort(run.startedAt) })}
                     </div>
                   </div>
                   <div className="pl-row">
-                    <Button size="sm" variant="primary" onClick={() => openMonitor(run.runId)}>
+                    <Button size="sm" variant="default" onClick={() => openMonitor(run.runId)}>
                       <Activity size={12} /> {t("dashboard.kpiLiveMonitor")}
                     </Button>
                     <Button
                       variant="danger"
                       size="sm"
                       disabled={stoppingRunId === run.runId}
-                      onClick={() => void handleStop(run.runId)}
+                      onClick={() => setConfirmStopRun({ runId: run.runId, label: run.label })}
                     >
                       <Square size={12} />{" "}
                       {stoppingRunId === run.runId ? t("common.stopping") : t("common.stop")}
@@ -598,10 +604,10 @@ export function DashboardPage() {
 
       {queuedRuns.length > 0 && (
         <Card title={t("dashboard.queuedRunsTitle", { count: queuedRuns.length })}>
-          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <div className="pl-flex-col pl-gap-2-5">
             {queuedHeadlessRuns.length > 0 && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                <div className="pl-row" style={{ gap: 6 }}>
+              <div className="pl-flex-col pl-gap-1-5">
+                <div className="pl-row pl-gap-1-5">
                   <Badge tone="info">{t("schedules.headlessBadge")}</Badge>
                 </div>
                 <ExecutionQueuePanel
@@ -618,12 +624,8 @@ export function DashboardPage() {
               const showHeader =
                 queuedDeviceIds.length + (queuedHeadlessRuns.length > 0 ? 1 : 0) > 1;
               return (
-                <div key={devId} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  {showHeader && (
-                    <div className="muted" style={{ fontSize: 12, fontWeight: 600 }}>
-                      {devName}
-                    </div>
-                  )}
+                <div key={devId} className="pl-flex-col pl-gap-1-5">
+                  {showHeader && <div className="muted pl-text-xs pl-font-semibold">{devName}</div>}
                   <ExecutionQueuePanel
                     targetId={devId}
                     targetKind="device"
@@ -639,6 +641,7 @@ export function DashboardPage() {
 
       {!isHeadlessMode && (
         <FleetBatchPanel
+          refreshKey={healthRefreshKey}
           devices={devices}
           totalDeviceCount={devices.length}
           devicesLoading={devicesLoading}
@@ -663,12 +666,14 @@ export function DashboardPage() {
       <Card
         title={t("dashboard.recentRunsTitle")}
         action={
-          <div className="pl-row" style={{ gap: 8, flexWrap: "nowrap" }}>
-            <div className="pl-segmented pl-segmented--compact" role="tablist">
+          <div className="pl-row pl-gap-2 pl-flex-nowrap">
+            <fieldset
+              className="pl-segmented pl-segmented--compact pl-m-0"
+              aria-label={t("dashboard.recentRunsTitle")}
+            >
               <button
                 type="button"
-                role="tab"
-                aria-selected={recentFilter === "all"}
+                aria-pressed={recentFilter === "all"}
                 className="pl-segmented-btn"
                 data-active={recentFilter === "all" ? "true" : undefined}
                 onClick={() => setRecentFilter("all")}
@@ -677,15 +682,14 @@ export function DashboardPage() {
               </button>
               <button
                 type="button"
-                role="tab"
-                aria-selected={recentFilter === "failed"}
+                aria-pressed={recentFilter === "failed"}
                 className="pl-segmented-btn"
                 data-active={recentFilter === "failed" ? "true" : undefined}
                 onClick={() => setRecentFilter("failed")}
               >
                 {t("dashboard.recentFilterFailed")}
               </button>
-            </div>
+            </fieldset>
             <Button size="sm" className="pl-hide-mobile" onClick={() => setTab("history")}>
               {t("dashboard.viewAllHistory")}
             </Button>
@@ -694,10 +698,31 @@ export function DashboardPage() {
       >
         {loading ? (
           <Skeleton rows={3} />
+        ) : loadError && runs.length === 0 ? (
+          <ErrorState
+            title={t("dashboard.loadFailed")}
+            detail={loadError}
+            onRetry={() => {
+              setLoading(true);
+              setLoadError(null);
+              void load();
+            }}
+          />
         ) : recentRows.length === 0 ? (
           <EmptyState
             title={
               recentFilter === "failed" ? t("dashboard.noFailedRuns") : t("dashboard.noRecentRuns")
+            }
+            action={
+              recentFilter === "failed" ? (
+                <Button size="sm" onClick={() => setRecentFilter("all")}>
+                  {t("common.all")}
+                </Button>
+              ) : (
+                <Button size="sm" variant="primary" onClick={() => navigate("automation")}>
+                  {t("nav.automation")}
+                </Button>
+              )
             }
           />
         ) : (
@@ -723,7 +748,8 @@ export function DashboardPage() {
                         <tr
                           key={row.key}
                           tabIndex={0}
-                          style={{ cursor: "pointer" }}
+                          aria-label={`${row.label} - ${t("dashboard.clickToInspectRun")}`}
+                          className="pl-pointer"
                           title={t("dashboard.clickToInspectRun")}
                           onClick={() => navigate("history", row.targetRun.runId)}
                           onKeyDown={(e) => {
@@ -734,7 +760,7 @@ export function DashboardPage() {
                           }}
                         >
                           <td>
-                            <span className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                            <span className="pl-row pl-gap-1-5 pl-flex-wrap">
                               <span>{row.label}</span>
                               <Badge tone="neutral">
                                 {t("history.batchBadge", { count: row.total })}
@@ -746,7 +772,7 @@ export function DashboardPage() {
                           </td>
                           <td>{formatRunKind(row.targetRun.runKind)}</td>
                           <td>
-                            <span className="pl-row" style={{ gap: 4, flexWrap: "wrap" }}>
+                            <span className="pl-row pl-gap-1 pl-flex-wrap">
                               {row.successCount > 0 && (
                                 <Badge tone="success">
                                   {t("history.accountOutcomeSuccess", { count: row.successCount })}
@@ -786,7 +812,8 @@ export function DashboardPage() {
                       <tr
                         key={row.key}
                         tabIndex={0}
-                        style={{ cursor: "pointer" }}
+                        aria-label={`${r.label} - ${t("dashboard.clickToInspectRun")}`}
+                        className="pl-pointer"
                         title={t("dashboard.clickToInspectRun")}
                         onClick={() => navigate("history", r.runId)}
                         onKeyDown={(e) => {
@@ -832,18 +859,15 @@ export function DashboardPage() {
                       className="pl-recent-run-card"
                       onClick={() => navigate("history", row.targetRun.runId)}
                     >
-                      <div className="pl-between" style={{ gap: 8 }}>
-                        <span
-                          className="truncate"
-                          style={{ fontWeight: 600, fontSize: 13, minWidth: 0 }}
-                        >
+                      <div className="pl-between pl-gap-2">
+                        <span className="truncate pl-font-semibold pl-text-sm pl-min-w-0">
                           {row.label}
                         </span>
                         <Badge tone="neutral">
                           {t("history.batchBadge", { count: row.total })}
                         </Badge>
                       </div>
-                      <div className="pl-row" style={{ gap: 4, flexWrap: "wrap" }}>
+                      <div className="pl-row pl-gap-1 pl-flex-wrap">
                         {row.successCount > 0 && (
                           <Badge tone="success">
                             {t("history.accountOutcomeSuccess", { count: row.successCount })}
@@ -865,7 +889,7 @@ export function DashboardPage() {
                           </Badge>
                         )}
                       </div>
-                      <div className="pl-between muted tabular" style={{ fontSize: 11.5 }}>
+                      <div className="pl-between muted tabular pl-text-xs">
                         <span>{t("schedules.headlessBadge")}</span>
                         <span>
                           {formatDuration(dur)} · {formatTimeShort(row.startedAt)}
@@ -884,33 +908,23 @@ export function DashboardPage() {
                     className="pl-recent-run-card"
                     onClick={() => navigate("history", r.runId)}
                   >
-                    <div className="pl-between" style={{ gap: 8, flexWrap: "nowrap" }}>
-                      <span
-                        className="truncate"
-                        style={{ fontWeight: 600, fontSize: 13, minWidth: 0 }}
-                      >
+                    <div className="pl-between pl-gap-2 pl-flex-nowrap">
+                      <span className="truncate pl-font-semibold pl-text-sm pl-min-w-0">
                         {r.label}
                       </span>
-                      <span
-                        className="pl-fleet-last-run-status"
-                        data-tone={st.tone}
-                        style={{ flexShrink: 0 }}
-                      >
+                      <span className="pl-fleet-last-run-status pl-shrink-0" data-tone={st.tone}>
                         <span className="pl-fleet-last-run-dot" aria-hidden="true" />
                         <span>{st.label}</span>
                       </span>
                     </div>
-                    <div
-                      className="pl-between muted tabular"
-                      style={{ fontSize: 11.5, flexWrap: "nowrap" }}
-                    >
+                    <div className="pl-between muted tabular pl-text-xs pl-flex-nowrap">
                       <span className="truncate">
                         {isHeadlessTarget(r)
                           ? t("schedules.headlessBadge")
                           : formatRunTarget(r, deviceNameMap)}{" "}
                         · {formatRunKind(r.runKind)}
                       </span>
-                      <span style={{ flexShrink: 0 }}>
+                      <span className="pl-shrink-0">
                         {formatDuration(dur)} · {formatTimeShort(r.startedAt)}
                       </span>
                     </div>
@@ -925,6 +939,19 @@ export function DashboardPage() {
           <ChevronRight size={14} aria-hidden="true" />
         </button>
       </Card>
+      <ConfirmDialog
+        open={Boolean(confirmStopRun)}
+        title={t("common.confirmStopRunTitle")}
+        message={t("common.confirmStopRunMsg", { label: confirmStopRun?.label ?? "" })}
+        danger
+        confirmLabel={t("common.confirmStopRunBtn")}
+        onConfirm={() => {
+          const target = confirmStopRun;
+          setConfirmStopRun(null);
+          if (target) void handleStop(target.runId);
+        }}
+        onClose={() => setConfirmStopRun(null)}
+      />
     </>
   );
 }

@@ -30,11 +30,11 @@ export function WebhookCallPreview({
   return (
     <div className="pl-webhook-form-section pl-webhook-call-card">
       <div className="pl-webhook-form-section-title">
-        <span className="pl-row" style={{ gap: 6 }}>
+        <span className="pl-row pl-gap-1-5">
           <Terminal size={13} />
           {t("settings.webhook.callPreviewTitle")}
         </span>
-        <div className="pl-row" style={{ gap: 6 }}>
+        <div className="pl-row pl-gap-1-5">
           <div className="pl-segmented pl-segmented--compact">
             <button
               type="button"
@@ -61,7 +61,7 @@ export function WebhookCallPreview({
 
       <pre className="pl-webhook-call-pre mono">{activeText}</pre>
 
-      <div className="pl-between" style={{ gap: 6 }}>
+      <div className="pl-between pl-gap-1-5">
         <span className="pl-help-text">
           {isCreating
             ? t("settings.webhook.callPreviewCreateHint")

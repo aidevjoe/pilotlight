@@ -1,7 +1,7 @@
 import type { AppConfigView } from "@pilot/contracts";
 import { AlertTriangle, Check, CheckCircle2, Copy, RefreshCw, XCircle } from "lucide-react";
 import { useState } from "react";
-import { Badge, Button, Card, SecretInput } from "../../components/ui/index.js";
+import { Badge, Button, Card, CollapsibleSection, SecretInput } from "../../components/ui/index.js";
 import { api } from "../../lib/api/client.js";
 import type { OcrTestResult } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
@@ -162,7 +162,7 @@ export function RecognitionSection({
           }}
         >
           <div className="pl-between">
-            <span style={{ fontSize: 13, fontWeight: 600 }}>{t("settings.ocr.apiSection")}</span>
+            <span className="pl-text-sm pl-font-semibold">{t("settings.ocr.apiSection")}</span>
             <span className="pl-help-text">{t("settings.ocr.apiCompat")}</span>
           </div>
 
@@ -206,70 +206,72 @@ export function RecognitionSection({
             </label>
           </div>
           {!config.ocr.api.url.trim() ? (
-            <p className="pl-help-text" style={{ color: "var(--status-warn)" }}>
-              {t("settings.ocr.urlEmptyWarn")}
-            </p>
+            <p className="pl-help-text pl-text-warn">{t("settings.ocr.urlEmptyWarn")}</p>
           ) : null}
 
-          <div className="pl-grid pl-grid-2">
-            <label className="pl-field">
-              <span className="pl-label">{t("settings.ocr.timeout")}</span>
-              <input
-                type="number"
-                min={500}
-                max={120000}
-                className="pl-input mono"
-                value={config.ocr.api.timeoutMs}
-                onChange={(e) =>
-                  onChangeConfig({
-                    ...config,
-                    ocr: {
-                      ...config.ocr,
-                      api: {
-                        ...config.ocr.api,
-                        timeoutMs: Math.max(500, Number(e.target.value) || 8000),
-                      },
-                    },
-                  })
-                }
-              />
-            </label>
-            <label className="pl-field">
-              <span className="pl-label">{t("settings.ocr.coordSpace")}</span>
-              <select
-                className="pl-select"
-                value={config.ocr.api.coordSpace}
-                onChange={(e) =>
-                  onChangeConfig({
-                    ...config,
-                    ocr: {
-                      ...config.ocr,
-                      api: {
-                        ...config.ocr.api,
-                        coordSpace: e.target.value as AppConfigView["ocr"]["api"]["coordSpace"],
-                      },
-                    },
-                  })
-                }
-              >
-                <option value="auto">{t("settings.ocr.coordAuto")}</option>
-                <option value="pixel">{t("settings.ocr.coordPixel")}</option>
-                <option value="normalized">{t("settings.ocr.coordNormalized")}</option>
-              </select>
-            </label>
-          </div>
+          <CollapsibleSection title={t("settings.ocr.advancedTitle")} defaultOpen={false}>
+            <div style={{ display: "grid", gap: 12 }}>
+              <div className="pl-grid pl-grid-2">
+                <label className="pl-field">
+                  <span className="pl-label">{t("settings.ocr.timeout")}</span>
+                  <input
+                    type="number"
+                    min={500}
+                    max={120000}
+                    className="pl-input mono"
+                    value={config.ocr.api.timeoutMs}
+                    onChange={(e) =>
+                      onChangeConfig({
+                        ...config,
+                        ocr: {
+                          ...config.ocr,
+                          api: {
+                            ...config.ocr.api,
+                            timeoutMs: Math.max(500, Number(e.target.value) || 8000),
+                          },
+                        },
+                      })
+                    }
+                  />
+                </label>
+                <label className="pl-field">
+                  <span className="pl-label">{t("settings.ocr.coordSpace")}</span>
+                  <select
+                    className="pl-select"
+                    value={config.ocr.api.coordSpace}
+                    onChange={(e) =>
+                      onChangeConfig({
+                        ...config,
+                        ocr: {
+                          ...config.ocr,
+                          api: {
+                            ...config.ocr.api,
+                            coordSpace: e.target.value as AppConfigView["ocr"]["api"]["coordSpace"],
+                          },
+                        },
+                      })
+                    }
+                  >
+                    <option value="auto">{t("settings.ocr.coordAuto")}</option>
+                    <option value="pixel">{t("settings.ocr.coordPixel")}</option>
+                    <option value="normalized">{t("settings.ocr.coordNormalized")}</option>
+                  </select>
+                </label>
+              </div>
 
-          <label className="pl-field">
-            <span className="pl-label">{t("settings.ocr.customHeaders")}</span>
-            <textarea
-              className="pl-input mono"
-              rows={3}
-              spellCheck={false}
-              placeholder={'{ "Authorization": "Bearer ..." }'}
-              value={ocrHeadersText}
-              onChange={(e) => onChangeOcrHeadersText(e.target.value)}
-            />
-          </label>
+              <label className="pl-field">
+                <span className="pl-label">{t("settings.ocr.customHeaders")}</span>
+                <textarea
+                  className="pl-input mono"
+                  rows={3}
+                  spellCheck={false}
+                  placeholder={'{ "Authorization": "Bearer ..." }'}
+                  value={ocrHeadersText}
+                  onChange={(e) => onChangeOcrHeadersText(e.target.value)}
+                />
+              </label>
+            </div>
+          </CollapsibleSection>
 
           <div className="pl-grid pl-grid-2">
             <div className="pl-field">
@@ -305,7 +307,7 @@ export function RecognitionSection({
           </div>
           <p className="pl-help-text">{t("settings.ocr.secretHint")}</p>
 
-          <div className="pl-row" style={{ gap: 12, flexWrap: "wrap" }}>
+          <div className="pl-row pl-gap-3 pl-flex-wrap">
             <Button
               variant="primary"
               onClick={() => void runOcrConnectionTest()}
@@ -325,7 +327,7 @@ export function RecognitionSection({
               }
             >
               <div className="pl-diag-card-head">
-                <div className="pl-row" style={{ gap: 8, minWidth: 0, flexWrap: "wrap" }}>
+                <div className="pl-row pl-gap-2 pl-min-w-0 pl-flex-wrap">
                   <span
                     className="pl-diag-card-icon"
                     data-tone={
@@ -344,7 +346,7 @@ export function RecognitionSection({
                       <AlertTriangle size={14} />
                     )}
                   </span>
-                  <strong style={{ fontSize: 13 }}>
+                  <strong className="pl-text-sm">
                     {!ocrTestResult.ok
                       ? t("settings.ocr.resultStatusFail")
                       : ocrTestResult.hasCoordinates
@@ -382,34 +384,26 @@ export function RecognitionSection({
                 <>
                   <div className="pl-ocr-metrics">
                     <div className="pl-ocr-metric-cell">
-                      <span className="muted" style={{ fontSize: 11 }}>
-                        {t("settings.ocr.metricEngine")}
-                      </span>
-                      <span className="mono" style={{ fontSize: 12.5, fontWeight: 600 }}>
+                      <span className="muted pl-text-2xs">{t("settings.ocr.metricEngine")}</span>
+                      <span className="mono pl-text-sm pl-font-semibold">
                         {ocrTestResult.engine?.name ?? t("settings.ocr.unknownEngine")}
                       </span>
                     </div>
                     <div className="pl-ocr-metric-cell">
-                      <span className="muted" style={{ fontSize: 11 }}>
-                        {t("settings.ocr.metricLatency")}
-                      </span>
-                      <span className="mono tabular" style={{ fontSize: 12.5, fontWeight: 600 }}>
+                      <span className="muted pl-text-2xs">{t("settings.ocr.metricLatency")}</span>
+                      <span className="mono tabular pl-text-sm pl-font-semibold">
                         {ocrTestResult.latencyMs} ms
                       </span>
                     </div>
                     <div className="pl-ocr-metric-cell">
-                      <span className="muted" style={{ fontSize: 11 }}>
-                        {t("settings.ocr.metricNodes")}
-                      </span>
-                      <span className="mono tabular" style={{ fontSize: 12.5, fontWeight: 600 }}>
+                      <span className="muted pl-text-2xs">{t("settings.ocr.metricNodes")}</span>
+                      <span className="mono tabular pl-text-sm pl-font-semibold">
                         {ocrTestResult.nodeCount ?? 0}
                       </span>
                     </div>
                     <div className="pl-ocr-metric-cell">
-                      <span className="muted" style={{ fontSize: 11 }}>
-                        {t("settings.ocr.metricCoords")}
-                      </span>
-                      <span style={{ fontSize: 12, fontWeight: 600 }}>
+                      <span className="muted pl-text-2xs">{t("settings.ocr.metricCoords")}</span>
+                      <span className="pl-text-xs pl-font-semibold">
                         {ocrTestResult.hasCoordinates
                           ? t("settings.ocr.coordsSupported")
                           : t("settings.ocr.coordsUnsupported")}
@@ -430,8 +424,8 @@ export function RecognitionSection({
                   {ocrTestResult.warnings?.length ? (
                     <div className="pl-diag-alert" data-tone="warn">
                       <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontWeight: 600, fontSize: 12, marginBottom: 4 }}>
+                      <div className="pl-flex-1 pl-min-w-0">
+                        <div className="pl-font-semibold pl-text-xs pl-mb-1">
                           {t("settings.ocr.warningsTitle", {
                             count: ocrTestResult.warnings.length,
                           })}
@@ -452,8 +446,8 @@ export function RecognitionSection({
 
                   {ocrTestResult.sample?.length ? (
                     <div className="pl-ocr-sample-wrap">
-                      <div className="pl-between" style={{ gap: 8 }}>
-                        <span className="muted" style={{ fontSize: 11.5, fontWeight: 600 }}>
+                      <div className="pl-between pl-gap-2">
+                        <span className="muted pl-text-xs pl-font-semibold">
                           {t("settings.ocr.sampleTitle", { count: ocrTestResult.sample.length })}
                         </span>
                         <button
@@ -528,7 +522,7 @@ export function RecognitionSection({
               ) : (
                 <div className="pl-diag-alert" data-tone="danger">
                   <XCircle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
-                  <div style={{ flex: 1, minWidth: 0, wordBreak: "break-word" }}>
+                  <div className="pl-flex-1 pl-min-w-0 pl-break-words">
                     {ocrTestResult.error?.message || t("settings.ocrTestConnFailed")}
                   </div>
                 </div>

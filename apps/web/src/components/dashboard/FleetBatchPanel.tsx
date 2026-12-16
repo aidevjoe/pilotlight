@@ -26,6 +26,7 @@ import {
 } from "../ui/index.js";
 
 export interface FleetBatchPanelProps {
+  refreshKey?: number;
   devices: FleetDeviceItem[];
   totalDeviceCount?: number;
   activeDeviceId?: string;
@@ -62,6 +63,7 @@ function isDeviceCompatible(
 }
 
 export function FleetBatchPanel({
+  refreshKey,
   devices,
   totalDeviceCount,
   activeDeviceId,
@@ -89,6 +91,7 @@ export function FleetBatchPanel({
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
 
   useEffect(() => {
+    void refreshKey;
     let cancelled = false;
     setScriptsLoading(true);
     void api
@@ -111,10 +114,16 @@ export function FleetBatchPanel({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [refreshKey]);
 
-  // 自动清理已不存在的设备选中项
+  const showBatchControls = devices.length > 1;
+
+  // 自动清理已不存在的设备选中项，并在单设备时清空批量选择
   useEffect(() => {
+    if (devices.length <= 1) {
+      setSelectedIds([]);
+      return;
+    }
     const valid = new Set(devices.map((d) => d.deviceId));
     setSelectedIds((prev) => prev.filter((id) => valid.has(id)));
   }, [devices]);
@@ -386,11 +395,9 @@ export function FleetBatchPanel({
       }
       action={
         selectedIds.length > 0 ? (
-          <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
+          <div className="pl-row pl-gap-2 pl-flex-wrap">
             {scriptsLoading ? (
-              <span className="muted" style={{ fontSize: 12.5 }}>
-                {t("common.loading")}
-              </span>
+              <span className="muted pl-text-sm">{t("common.loading")}</span>
             ) : targetOptions.length === 0 ? (
               <>
                 <Badge tone="neutral">{t("fleetBatch.noDeviceScripts")}</Badge>
@@ -498,34 +505,38 @@ export function FleetBatchPanel({
             <table className="pl-table">
               <thead>
                 <tr>
-                  <th style={{ width: 34 }}>
-                    <Checkbox
-                      aria-label={t("fleetBatch.selectAllOnline")}
-                      checked={allOnlineSelected}
-                      onChange={toggleAllOnline}
-                    />
-                  </th>
+                  {showBatchControls && (
+                    <th style={{ width: 34 }}>
+                      <Checkbox
+                        aria-label={t("fleetBatch.selectAllOnline")}
+                        checked={allOnlineSelected}
+                        onChange={toggleAllOnline}
+                      />
+                    </th>
+                  )}
                   <th>{t("fleetBatch.colDevice")}</th>
                   <th>{t("fleetBatch.colStatus")}</th>
                   <th>{t("fleetBatch.colQueue")}</th>
                   <th>{t("fleetBatch.colLastRun")}</th>
-                  <th style={{ textAlign: "right" }}>{t("fleetBatch.colActions")}</th>
+                  <th className="pl-text-right">{t("fleetBatch.colActions")}</th>
                 </tr>
               </thead>
               <tbody>
                 {deviceRows.map(
                   ({ dev, active, qCount, last, lastSt, runningLabel, hasErr, errorTooltip }) => (
                     <tr key={dev.deviceId}>
+                      {showBatchControls && (
+                        <td>
+                          <Checkbox
+                            aria-label={t("fleetBatch.selectDeviceAria", { name: dev.name })}
+                            checked={selectedIdSet.has(dev.deviceId)}
+                            onChange={() => toggleSelect(dev.deviceId)}
+                          />
+                        </td>
+                      )}
                       <td>
-                        <Checkbox
-                          aria-label={t("fleetBatch.selectDeviceAria", { name: dev.name })}
-                          checked={selectedIdSet.has(dev.deviceId)}
-                          onChange={() => toggleSelect(dev.deviceId)}
-                        />
-                      </td>
-                      <td>
-                        <div style={{ fontWeight: 600 }}>{dev.name}</div>
-                        <div className="muted mono" style={{ fontSize: 11.5 }}>
+                        <div className="pl-font-semibold">{dev.name}</div>
+                        <div className="muted mono pl-text-xs">
                           {dev.transportAddr && dev.transportAddr !== dev.name
                             ? `${formatPlatform(dev.platform)} · ${dev.transportAddr}`
                             : formatPlatform(dev.platform)}
@@ -587,9 +598,8 @@ export function FleetBatchPanel({
                             title={`${lastSt.label} · ${last.label} · ${formatTimeShort(last.startedAt)}`}
                           >
                             <span
-                              className="pl-fleet-last-run-status"
+                              className="pl-fleet-last-run-status pl-shrink-0"
                               data-tone={lastSt.tone}
-                              style={{ flexShrink: 0 }}
                             >
                               <span className="pl-fleet-last-run-dot" aria-hidden="true" />
                               <span>{lastSt.label}</span>
@@ -597,10 +607,7 @@ export function FleetBatchPanel({
                             <span className="pl-fleet-last-run-inline-label truncate">
                               {last.label}
                             </span>
-                            <span
-                              className="muted mono tabular"
-                              style={{ fontSize: 11.5, flexShrink: 0 }}
-                            >
+                            <span className="muted mono tabular pl-text-xs pl-shrink-0">
                               {formatTimeShort(last.startedAt)}
                             </span>
                           </div>
@@ -608,11 +615,8 @@ export function FleetBatchPanel({
                           <span className="muted">{t("common.none")}</span>
                         )}
                       </td>
-                      <td style={{ whiteSpace: "nowrap" }}>
-                        <div
-                          className="pl-row"
-                          style={{ gap: 6, flexWrap: "nowrap", justifyContent: "flex-end" }}
-                        >
+                      <td className="pl-nowrap">
+                        <div className="pl-row pl-gap-1-5 pl-flex-nowrap pl-justify-end">
                           {active && (
                             <Button
                               size="sm"
@@ -628,7 +632,7 @@ export function FleetBatchPanel({
                           {onOpenRunForDevice && (
                             <Button
                               size="sm"
-                              variant={active ? "default" : "primary"}
+                              variant="default"
                               onClick={() => onOpenRunForDevice(dev.deviceId)}
                             >
                               <Play size={12} /> {t("fleetBatch.goRun")}
@@ -644,42 +648,38 @@ export function FleetBatchPanel({
           </div>
 
           <div className="pl-mobile-cards">
-            <div className="pl-between" style={{ padding: "2px 2px 6px" }}>
-              <label
-                htmlFor={selectAllOnlineId}
-                className="pl-row"
-                style={{
-                  gap: 8,
-                  fontSize: 12.5,
-                  color: "var(--text-secondary)",
-                  cursor: "pointer",
-                }}
-              >
-                <Checkbox
-                  id={selectAllOnlineId}
-                  aria-label={t("fleetBatch.selectAllOnline")}
-                  checked={allOnlineSelected}
-                  onChange={toggleAllOnline}
-                />
-                <span>{t("fleetBatch.selectAllOnline")}</span>
-              </label>
-              <span className="muted tabular" style={{ fontSize: 12 }}>
-                {devices.length}
-              </span>
-            </div>
+            {showBatchControls && (
+              <div className="pl-between" style={{ padding: "2px 2px 6px" }}>
+                <label
+                  htmlFor={selectAllOnlineId}
+                  className="pl-row pl-gap-2 pl-text-sm pl-text-secondary pl-pointer"
+                >
+                  <Checkbox
+                    id={selectAllOnlineId}
+                    aria-label={t("fleetBatch.selectAllOnline")}
+                    checked={allOnlineSelected}
+                    onChange={toggleAllOnline}
+                  />
+                  <span>{t("fleetBatch.selectAllOnline")}</span>
+                </label>
+                <span className="muted tabular pl-text-xs">{devices.length}</span>
+              </div>
+            )}
             {deviceRows.map(
               ({ dev, active, qCount, last, lastSt, runningLabel, hasErr, errorTooltip }) => (
                 <div key={dev.deviceId} className="pl-mobile-card">
                   <div className="pl-mobile-card-head">
-                    <div className="pl-row" style={{ gap: 8, minWidth: 0, flex: 1 }}>
-                      <Checkbox
-                        aria-label={t("fleetBatch.selectDeviceAria", { name: dev.name })}
-                        checked={selectedIdSet.has(dev.deviceId)}
-                        onChange={() => toggleSelect(dev.deviceId)}
-                      />
-                      <div style={{ minWidth: 0 }}>
+                    <div className="pl-row pl-gap-2 pl-min-w-0 pl-flex-1">
+                      {showBatchControls && (
+                        <Checkbox
+                          aria-label={t("fleetBatch.selectDeviceAria", { name: dev.name })}
+                          checked={selectedIdSet.has(dev.deviceId)}
+                          onChange={() => toggleSelect(dev.deviceId)}
+                        />
+                      )}
+                      <div className="pl-min-w-0">
                         <div className="pl-mobile-card-title truncate">{dev.name}</div>
-                        <div className="muted mono truncate" style={{ fontSize: 11.5 }}>
+                        <div className="muted mono truncate pl-text-xs">
                           {dev.transportAddr && dev.transportAddr !== dev.name
                             ? `${formatPlatform(dev.platform)} · ${dev.transportAddr}`
                             : formatPlatform(dev.platform)}
@@ -749,7 +749,7 @@ export function FleetBatchPanel({
                             {t("fleetBatch.colLastRun")} · {lastSt.label}
                           </span>
                         </span>
-                        <span className="muted mono tabular" style={{ fontSize: 11 }}>
+                        <span className="muted mono tabular pl-text-2xs">
                           {formatTimeShort(last.startedAt)}
                         </span>
                       </div>
@@ -774,7 +774,7 @@ export function FleetBatchPanel({
                       {onOpenRunForDevice && (
                         <Button
                           size="sm"
-                          variant={active ? "default" : "primary"}
+                          variant="default"
                           onClick={() => onOpenRunForDevice(dev.deviceId)}
                         >
                           <Play size={12} /> {t("fleetBatch.goRun")}

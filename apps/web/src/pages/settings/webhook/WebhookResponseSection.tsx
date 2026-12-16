@@ -138,7 +138,7 @@ export function WebhookResponseSection({
                   {sec}s
                 </FilterChip>
               ))}
-              <div className="pl-row" style={{ gap: 6 }}>
+              <div className="pl-row pl-gap-1-5">
                 <input
                   type="number"
                   min={1}
@@ -152,9 +152,7 @@ export function WebhookResponseSection({
                     updateSyncSec(n);
                   }}
                 />
-                <span className="muted" style={{ fontSize: 12 }}>
-                  {t("settings.webhook.secondsUnit")}
-                </span>
+                <span className="muted pl-text-xs">{t("settings.webhook.secondsUnit")}</span>
               </div>
             </div>
             <span className="pl-help-text">{t("settings.webhook.maxWaitHint")}</span>
@@ -191,9 +189,7 @@ export function WebhookResponseSection({
                 onChange={(e) => onResponseTemplateChange(e.target.value)}
               />
               <div className="pl-webhook-chip-list">
-                <span className="muted" style={{ fontSize: 11.5 }}>
-                  {t("settings.webhook.insertPlaceholder")}
-                </span>
+                <span className="muted pl-text-xs">{t("settings.webhook.insertPlaceholder")}</span>
                 {TEMPLATE_CHIPS.map((chip) => (
                   <button
                     key={chip.token}

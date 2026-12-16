@@ -14,7 +14,6 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
-  Search,
   Trash2,
 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
@@ -32,6 +31,7 @@ import {
   ConfirmDialog,
   Drawer,
   EmptyState,
+  ErrorState,
   FilterChip,
   InternalIdMeta,
   PageHeader,
@@ -40,9 +40,12 @@ import {
 } from "../components/ui/index.js";
 import { api } from "../lib/api/client.js";
 import type { RunArtifactItem, RunSummaryItem } from "../lib/api/types.js";
+import { readHashQuery, writeHashQuery } from "../lib/hash-query.js";
 import { useI18n } from "../lib/i18n/index.js";
 import { formatDuration, formatRunKind, formatRunStatus } from "../lib/labels.js";
 import { useAppStore } from "../lib/store.js";
+
+const VALID_HISTORY_STATUSES = new Set(["all", "queued", "success", "failed", "stopped"]);
 
 type DrawerTab = "overview" | "replay" | "steps" | "logs";
 
@@ -58,9 +61,14 @@ export function HistoryPage() {
   const [logsFirstSeq, setLogsFirstSeq] = useState<number | undefined>(undefined);
   const [logsLoading, setLogsLoading] = useState(false);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
-  const [deviceFilter, setDeviceFilter] = useState<string>("");
-  const [statusFilter, setStatusFilter] = useState<string>("all");
-  const [runSearch, setRunSearch] = useState("");
+  const [deviceFilter, setDeviceFilter] = useState<string>(
+    () => readHashQuery().get("device") ?? "",
+  );
+  const [statusFilter, setStatusFilter] = useState<string>(() => {
+    const raw = readHashQuery().get("status") ?? "all";
+    return VALID_HISTORY_STATUSES.has(raw) ? raw : "all";
+  });
+  const [runSearch, setRunSearch] = useState(() => readHashQuery().get("q") ?? "");
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
 
   const [grep, setGrep] = useState("");
@@ -76,7 +84,7 @@ export function HistoryPage() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("overview");
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [retryingBatchId, setRetryingBatchId] = useState<string | null>(null);
   const [expandedBatches, setExpandedBatches] = useState<Record<string, boolean>>({});
@@ -86,24 +94,22 @@ export function HistoryPage() {
 
   const deviceNameMap = useMemo(() => new Map(devices.map((d) => [d.deviceId, d.name])), [devices]);
 
-  const loadRuns = useCallback(
-    async (manual = false) => {
-      if (manual) setRefreshing(true);
-      try {
-        const res =
-          deviceFilter === DEFAULT_HEADLESS_POOL_ID
-            ? await api.listRuns(80, undefined, "headless")
-            : await api.listRuns(80, deviceFilter || undefined);
-        setRuns(res.items);
-      } catch (err) {
-        pushToast(t("history.loadFailed"), { tone: "danger", detail: String(err) });
-      } finally {
-        setLoading(false);
-        if (manual) setRefreshing(false);
-      }
-    },
-    [deviceFilter, pushToast, t],
-  );
+  const loadRuns = useCallback(async () => {
+    try {
+      const res =
+        deviceFilter === DEFAULT_HEADLESS_POOL_ID
+          ? await api.listRuns(80, undefined, "headless")
+          : await api.listRuns(80, deviceFilter || undefined);
+      setLoadError(null);
+      setRuns(res.items);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setLoadError(msg);
+      pushToast(t("history.loadFailed"), { tone: "danger", detail: msg });
+    } finally {
+      setLoading(false);
+    }
+  }, [deviceFilter, pushToast, t]);
 
   const effectiveIncludeDebug = includeDebug || levels === "debug";
 
@@ -181,13 +187,22 @@ export function HistoryPage() {
   }, [isHeadlessMode, deviceFilter]);
 
   useEffect(() => {
+    writeHashQuery({ q: runSearch, device: deviceFilter, status: statusFilter }, { status: "all" });
+  }, [runSearch, deviceFilter, statusFilter]);
+
+  useEffect(() => {
     void loadRuns();
   }, [loadRuns]);
 
-  // 从概览页或通知深链带入 #/history/<runId> 时，自动打开该次运行复盘抽屉；
-  // 若目标运行不在当前已加载的 80 条记录内，按 runId 回退拉取详情。
+  // 从概览页或通知深链带入 #/history/<runId> 或 #/history/<batchId> 时：
+  // - batch-* 自动展开对应多账号批次；
+  // - 其余 runId 自动打开该次运行复盘抽屉（不在当前 80 条记录内时按 runId 回退拉取详情）。
   useEffect(() => {
     if (!subTab) return;
+    if (subTab.startsWith("batch-")) {
+      setExpandedBatches((prev) => (prev[subTab] ? prev : { ...prev, [subTab]: true }));
+      return;
+    }
     const matched = runs.find((r) => r.runId === subTab);
     if (matched) {
       setActiveRun(matched);
@@ -514,7 +529,7 @@ export function HistoryPage() {
     try {
       const res = await api.retryFailedFanOutBatch(batchId);
       pushToast(t("history.batchRetriedToast", { count: res.totalAccounts }), { tone: "success" });
-      await Promise.all([loadRuns(true), refreshStatus()]);
+      await Promise.all([loadRuns(), refreshStatus()]);
     } catch (err) {
       pushToast(t("history.batchRetryFailedToast"), {
         tone: "danger",
@@ -550,7 +565,7 @@ export function HistoryPage() {
         }}
       >
         <td style={nested ? { paddingLeft: 28 } : undefined}>
-          <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+          <div className="pl-row pl-gap-1-5 pl-flex-wrap">
             <span>
               {nested ? r.account?.remark || r.account?.envId?.slice(0, 8) || r.label : r.label}
             </span>
@@ -584,7 +599,7 @@ export function HistoryPage() {
         <td>{formatRunTarget(r)}</td>
         <td>{formatRunKind(r.runKind)}</td>
         <td>
-          <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+          <div className="pl-row pl-gap-1-5 pl-flex-wrap">
             {outcome === "expired" ? (
               <Badge tone="warn">{t("history.outcomeBadgeExpired")}</Badge>
             ) : outcome === "blocked" ? (
@@ -595,10 +610,9 @@ export function HistoryPage() {
             {r.summary.hasFailureSnapshot && (
               <button
                 type="button"
-                className="pl-console-mini-icon"
+                className="pl-console-mini-icon pl-text-danger"
                 title={t("history.viewReplayTitle")}
                 aria-label={t("history.viewReplayAria")}
-                style={{ color: "var(--status-danger)" }}
                 onClick={(e) => {
                   e.stopPropagation();
                   setActiveRun(r);
@@ -657,7 +671,7 @@ export function HistoryPage() {
           >
             {nested ? r.account?.remark || r.account?.envId?.slice(0, 8) || r.label : r.label}
           </button>
-          <div className="pl-row" style={{ gap: 4, flexShrink: 0 }}>
+          <div className="pl-row pl-gap-1 pl-shrink-0">
             {outcome === "expired" ? (
               <Badge tone="warn">{t("history.outcomeBadgeExpired")}</Badge>
             ) : outcome === "blocked" ? (
@@ -668,10 +682,9 @@ export function HistoryPage() {
             {r.summary.hasFailureSnapshot && (
               <button
                 type="button"
-                className="pl-console-mini-icon"
+                className="pl-console-mini-icon pl-text-danger"
                 title={t("history.viewReplayTitle")}
                 aria-label={t("history.viewReplayAria")}
-                style={{ color: "var(--status-danger)" }}
                 onClick={() => {
                   setActiveRun(r);
                   setDrawerTab("replay");
@@ -712,7 +725,7 @@ export function HistoryPage() {
         )}
 
         <div className="pl-mobile-card-foot">
-          <span className="muted tabular" style={{ fontSize: 11.5 }}>
+          <span className="muted tabular pl-text-xs">
             {formatDuration(dur)} · {formatDateTime(r.startedAt)}
           </span>
           <Button
@@ -738,15 +751,13 @@ export function HistoryPage() {
         title={t("history.title")}
         subtitle={t("history.subtitle")}
         actions={
-          <>
-            <Button disabled={refreshing} onClick={() => void loadRuns(true)}>
-              <RefreshCw size={14} className={refreshing ? "pl-spin" : undefined} />{" "}
-              {refreshing ? t("common.refreshing") : t("common.refresh")}
-            </Button>
-            <Button variant="danger" onClick={() => setConfirmClearOpen(true)}>
-              <Trash2 size={14} /> {t("history.clearBtn")}
-            </Button>
-          </>
+          <Button
+            variant="danger"
+            disabled={runs.length === 0}
+            onClick={() => setConfirmClearOpen(true)}
+          >
+            <Trash2 size={14} /> {t("history.clearBtn")}
+          </Button>
         }
       />
 
@@ -756,6 +767,7 @@ export function HistoryPage() {
             type="search"
             className="pl-input"
             style={{ flex: 1, minWidth: 180 }}
+            aria-label={t("history.searchAria")}
             placeholder={t("history.searchPlaceholder")}
             value={runSearch}
             onChange={(e) => setRunSearch(e.target.value)}
@@ -763,6 +775,7 @@ export function HistoryPage() {
           <select
             className="pl-select"
             style={{ width: "auto", minWidth: 150 }}
+            aria-label={t("history.deviceFilterAria")}
             value={deviceFilter}
             onChange={(e) => setDeviceFilter(e.target.value)}
           >
@@ -780,6 +793,7 @@ export function HistoryPage() {
           <select
             className="pl-select"
             style={{ width: "auto", minWidth: 130 }}
+            aria-label={t("history.statusFilterAria")}
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
           >
@@ -792,11 +806,48 @@ export function HistoryPage() {
         </div>
       </Card>
 
-      <Card title={t("history.cardTitle", { count: filteredRuns.length })}>
+      <Card
+        title={t("history.cardTitle", { count: filteredRuns.length })}
+        action={
+          runs.length >= 80 ? (
+            <span className="muted pl-text-xs">{t("history.latestLimitHint", { limit: 80 })}</span>
+          ) : undefined
+        }
+      >
         {loading ? (
           <Skeleton rows={4} />
+        ) : loadError && runs.length === 0 ? (
+          <ErrorState
+            title={t("history.loadFailed")}
+            detail={loadError}
+            onRetry={() => void loadRuns()}
+          />
+        ) : runs.length === 0 ? (
+          <EmptyState
+            title={t("history.emptyTitle")}
+            detail={t("history.emptyDetail")}
+            action={
+              <Button size="sm" variant="primary" onClick={() => navigate("automation")}>
+                {t("nav.automation")}
+              </Button>
+            }
+          />
         ) : filteredRuns.length === 0 ? (
-          <EmptyState title={t("history.empty")} />
+          <EmptyState
+            title={t("history.emptyFilteredTitle")}
+            detail={t("history.emptyFilteredDetail")}
+            action={
+              <Button
+                onClick={() => {
+                  setRunSearch("");
+                  setStatusFilter("all");
+                  setDeviceFilter("");
+                }}
+              >
+                {t("history.resetFilters")}
+              </Button>
+            }
+          />
         ) : (
           <>
             <div className="pl-table-wrap pl-desktop-table">
@@ -822,7 +873,8 @@ export function HistoryPage() {
                       <Fragment key={entry.batchId}>
                         <tr
                           tabIndex={0}
-                          style={{ cursor: "pointer", fontWeight: 500 }}
+                          aria-expanded={expanded}
+                          className="pl-pointer pl-font-medium"
                           onClick={() =>
                             setExpandedBatches((prev) => ({
                               ...prev,
@@ -840,7 +892,7 @@ export function HistoryPage() {
                           }}
                         >
                           <td>
-                            <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                            <div className="pl-row pl-gap-1-5 pl-flex-wrap">
                               {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                               <strong>{entry.baseLabel}</strong>
                               <Badge tone="info">
@@ -852,7 +904,7 @@ export function HistoryPage() {
                           <td>{entry.runs[0] ? formatRunTarget(entry.runs[0]) : ""}</td>
                           <td>{formatRunKind("queue")}</td>
                           <td>
-                            <div className="pl-row" style={{ gap: 4, flexWrap: "wrap" }}>
+                            <div className="pl-row pl-gap-1 pl-flex-wrap">
                               {entry.counts.success > 0 && (
                                 <Badge tone="success">
                                   {t("history.accountOutcomeSuccess", {
@@ -1001,7 +1053,7 @@ export function HistoryPage() {
                     </div>
 
                     <div className="pl-mobile-card-foot">
-                      <span className="muted tabular" style={{ fontSize: 11.5 }}>
+                      <span className="muted tabular pl-text-xs">
                         {formatDuration(entry.totalDurationMs)} · {formatDateTime(entry.startedAt)}
                       </span>
                       {entry.counts.failed + entry.counts.blocked > 0 && (
@@ -1019,9 +1071,7 @@ export function HistoryPage() {
                     </div>
 
                     {expanded && (
-                      <div
-                        style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4 }}
-                      >
+                      <div className="pl-stack pl-stack-sm pl-mt-1">
                         {entry.runs.map((sub) => renderMobileRunCard(sub, true))}
                       </div>
                     )}
@@ -1038,7 +1088,7 @@ export function HistoryPage() {
         title={t("history.drawerTitle", { label: activeRun?.label ?? "" })}
         subtitle={
           activeRun && activeRunStatus ? (
-            <span className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+            <span className="pl-row pl-gap-1-5 pl-flex-wrap">
               <Badge tone={activeRunStatus.tone} dot>
                 {activeRunStatus.label}
               </Badge>
@@ -1050,8 +1100,8 @@ export function HistoryPage() {
         }
         footer={
           hasDrawerFooter && activeRun ? (
-            <div className="pl-between" style={{ width: "100%", gap: 8, flexWrap: "wrap" }}>
-              <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
+            <div className="pl-between pl-w-full pl-gap-2 pl-flex-wrap">
+              <div className="pl-row pl-gap-2 pl-flex-wrap">
                 {showDrawerDeviceBtn && (
                   <Button
                     size="sm"
@@ -1065,7 +1115,7 @@ export function HistoryPage() {
                   </Button>
                 )}
               </div>
-              <div className="pl-row" style={{ gap: 8 }}>
+              <div className="pl-row pl-gap-2">
                 {canRerun && (
                   <Button
                     size="sm"
@@ -1110,13 +1160,11 @@ export function HistoryPage() {
                 {activeRun.summary.hasFailureSnapshot && (
                   <div className="pl-diag-alert" data-tone="danger">
                     <Camera size={15} style={{ flexShrink: 0, marginTop: 1 }} />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontWeight: 600, fontSize: 12.5 }}>
+                    <div className="pl-flex-1 pl-min-w-0">
+                      <div className="pl-font-semibold pl-text-sm">
                         {t("history.snapshotCaptured")}
                       </div>
-                      <div className="muted" style={{ fontSize: 12 }}>
-                        {t("history.snapshotCapturedDesc")}
-                      </div>
+                      <div className="muted pl-text-xs">{t("history.snapshotCapturedDesc")}</div>
                     </div>
                     <Button size="sm" variant="primary" onClick={() => setDrawerTab("replay")}>
                       {t("history.openReplay")}
@@ -1144,11 +1192,11 @@ export function HistoryPage() {
                   </div>
                   <div className="pl-drawer-kv-cell">
                     <div className="pl-drawer-kv-label">{t("history.metaResultDuration")}</div>
-                    <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <div className="pl-row pl-gap-1-5 pl-flex-wrap">
                       <Badge tone={formatRunStatus(activeRun.status).tone}>
                         {formatRunStatus(activeRun.status).label}
                       </Badge>
-                      <span className="tabular" style={{ fontSize: 12.5, fontWeight: 600 }}>
+                      <span className="tabular pl-text-sm pl-font-semibold">
                         {activeRunDuration}
                       </span>
                     </div>
@@ -1169,7 +1217,7 @@ export function HistoryPage() {
                     <div className="pl-drawer-section-head">
                       <strong>{t("history.reasonLabel")}</strong>
                     </div>
-                    <div style={{ fontSize: 12.5, lineHeight: 1.55 }}>
+                    <div style={{ fontSize: "var(--text-sm)", lineHeight: 1.55 }}>
                       {activeRun.summary.reason}
                     </div>
                   </section>
@@ -1182,7 +1230,7 @@ export function HistoryPage() {
                         <span className="pl-diag-card-icon" data-tone="danger">
                           <AlertTriangle size={13} />
                         </span>
-                        <strong style={{ fontSize: 13 }}>{t("history.errorsLabel")}</strong>
+                        <strong className="pl-text-sm">{t("history.errorsLabel")}</strong>
                       </div>
                       <Button size="sm" variant="ghost" onClick={copyRunErrors}>
                         {errorsCopied ? <Check size={12} /> : <Copy size={12} />}
@@ -1207,20 +1255,15 @@ export function HistoryPage() {
                     <div className="pl-drawer-section-head">
                       <strong>{t("history.recoveryRunsLabel")}</strong>
                     </div>
-                    <div className="pl-drawer-stack" style={{ gap: 6 }}>
+                    <div className="pl-drawer-stack pl-gap-1-5">
                       {activeRun.summary.recoveryRuns.map((rec) => {
                         const recTone = formatRunStatus(rec.status);
                         return (
                           <div key={rec.runId} className="pl-history-recovery-row">
-                            <div
-                              className="pl-row"
-                              style={{ gap: 6, minWidth: 0, flexWrap: "wrap" }}
-                            >
+                            <div className="pl-row pl-gap-1-5 pl-min-w-0 pl-flex-wrap">
                               <Badge tone={recTone.tone}>{recTone.label}</Badge>
-                              <span className="mono" style={{ fontSize: 12 }}>
-                                {rec.target}
-                              </span>
-                              <span className="muted" style={{ fontSize: 12 }}>
+                              <span className="mono pl-text-xs">{rec.target}</span>
+                              <span className="muted pl-text-xs">
                                 ({deviceNameMap.get(rec.deviceId) ?? rec.deviceId})
                               </span>
                             </div>
@@ -1270,16 +1313,14 @@ export function HistoryPage() {
                             <tr key={`${st.index}-${st.activityId}`}>
                               <td className="tabular muted">{st.index}</td>
                               <td>
-                                <div style={{ fontWeight: 600 }}>{st.label}</div>
-                                <div className="mono muted" style={{ fontSize: 11 }}>
-                                  {st.activityId}
-                                </div>
+                                <div className="pl-font-semibold">{st.label}</div>
+                                <div className="mono muted pl-text-2xs">{st.activityId}</div>
                               </td>
                               <td>
                                 <Badge tone={stepTone.tone}>{stepTone.label}</Badge>
                               </td>
                               <td className="tabular muted">{formatDuration(st.durationMs)}</td>
-                              <td style={{ fontSize: 12 }}>{st.error || st.reason || "—"}</td>
+                              <td className="pl-text-xs">{st.error || st.reason || "—"}</td>
                             </tr>
                           );
                         })}
@@ -1297,12 +1338,14 @@ export function HistoryPage() {
                     <input
                       type="search"
                       className="pl-input pl-history-log-search"
+                      aria-label={t("history.logSearchAria")}
                       placeholder={t("history.grepPlaceholder")}
                       value={grep}
                       onChange={(e) => setGrep(e.target.value)}
                     />
                     <select
                       className="pl-select pl-history-log-select"
+                      aria-label={t("history.logLevelAria")}
                       value={levels}
                       onChange={(e) => setLevels(e.target.value)}
                     >
@@ -1313,6 +1356,7 @@ export function HistoryPage() {
                     </select>
                     <select
                       className="pl-select pl-history-log-select"
+                      aria-label={t("history.logKindAria")}
                       value={kinds}
                       onChange={(e) => setKinds(e.target.value)}
                     >
@@ -1327,6 +1371,8 @@ export function HistoryPage() {
                     <div className="pl-history-log-chips">
                       <FilterChip
                         active={effectiveIncludeDebug}
+                        disabled={levels === "debug"}
+                        title={levels === "debug" ? t("history.includeDebugAutoTitle") : undefined}
                         onClick={() => setIncludeDebug((v) => !v)}
                       >
                         {t("history.includeDebug")}
@@ -1339,7 +1385,8 @@ export function HistoryPage() {
                     </div>
                     <div className="pl-history-log-btns">
                       <Button size="sm" disabled={logsLoading} onClick={() => void loadLogs()}>
-                        <Search size={12} /> {t("history.filterBtn")}
+                        <RefreshCw size={12} className={logsLoading ? "pl-spin" : undefined} />{" "}
+                        {t("common.refresh")}
                       </Button>
                       <Button size="sm" onClick={() => void copyDiagnosticLogs()}>
                         <ClipboardCopy size={12} /> {t("history.copyDiagLogs")}
@@ -1352,7 +1399,7 @@ export function HistoryPage() {
                 </div>
 
                 {logsTotalCount > 0 && (logsHasMore || logsTotalCount > logs.length) && (
-                  <div className="pl-between" style={{ gap: 8, fontSize: 12 }}>
+                  <div className="pl-between pl-gap-2 pl-text-xs">
                     <span className="text-muted tabular">
                       {t("history.showingRange", { shown: logs.length, total: logsTotalCount })}
                     </span>
@@ -1371,9 +1418,7 @@ export function HistoryPage() {
 
                 {logsLoading && logs.length === 0 ? (
                   <div className="pl-drawer-section">
-                    <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
-                      {t("history.logsLoading")}
-                    </div>
+                    <div className="muted pl-text-xs pl-mb-2">{t("history.logsLoading")}</div>
                     <Skeleton rows={4} />
                   </div>
                 ) : (
@@ -1394,10 +1439,30 @@ export function HistoryPage() {
 
       <ConfirmDialog
         open={Boolean(confirmClearOpen)}
-        title={t("history.confirmClearTitle")}
-        message={t("history.confirmClearMsg")}
+        title={
+          deviceFilter
+            ? t("history.confirmClearTargetTitle", {
+                target:
+                  deviceFilter === DEFAULT_HEADLESS_POOL_ID
+                    ? t("schedules.headlessBadge")
+                    : (deviceNameMap.get(deviceFilter) ?? deviceFilter),
+              })
+            : t("history.confirmClearTitle")
+        }
+        message={
+          deviceFilter
+            ? t("history.confirmClearTargetMsg", {
+                target:
+                  deviceFilter === DEFAULT_HEADLESS_POOL_ID
+                    ? t("schedules.headlessBadge")
+                    : (deviceNameMap.get(deviceFilter) ?? deviceFilter),
+              })
+            : t("history.confirmClearMsg")
+        }
         danger
-        confirmLabel={t("history.confirmClearBtn")}
+        confirmLabel={
+          deviceFilter ? t("history.confirmClearTargetBtn") : t("history.confirmClearBtn")
+        }
         onConfirm={() =>
           void api
             .clearRuns(

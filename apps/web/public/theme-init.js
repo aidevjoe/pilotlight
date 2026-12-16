@@ -6,6 +6,6 @@
       t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
     document.documentElement.dataset.theme = dark ? "dark" : "light";
     const tc = document.querySelector('meta[name="theme-color"]');
-    if (tc) tc.setAttribute("content", dark ? "#0f0d14" : "#f6f2ea");
+    if (tc) tc.setAttribute("content", dark ? "#09080e" : "#f6f5f2");
   } catch (_e) {}
 })();

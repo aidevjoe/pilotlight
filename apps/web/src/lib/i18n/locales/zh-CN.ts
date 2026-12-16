@@ -3,6 +3,7 @@ import { coreZhCN } from "./core.zh-CN.js";
 import { devicesZhCN } from "./devices.zh-CN.js";
 import { monitorZhCN } from "./monitor.zh-CN.js";
 import { scriptsZhCN } from "./scripts.zh-CN.js";
+import { sdkZhCN } from "./sdk.zh-CN.js";
 import { settingsZhCN } from "./settings.zh-CN.js";
 
 export const zhCN = {
@@ -11,6 +12,7 @@ export const zhCN = {
   ...monitorZhCN,
   ...automationZhCN,
   ...scriptsZhCN,
+  ...sdkZhCN,
   ...devicesZhCN,
 } as const;
 

@@ -1,11 +1,11 @@
 import type { AppConfigView } from "@pilot/contracts";
+import { ArrowUpRight } from "lucide-react";
 import {
   SegmentedControl,
   SettingRow,
   ToggleSwitch,
 } from "../../components/settings/SettingsControls.js";
-import { Badge, Card, Skeleton } from "../../components/ui/index.js";
-import { api } from "../../lib/api/client.js";
+import { Badge, Button, Card, Skeleton } from "../../components/ui/index.js";
 import { type LocalePreference, resolveLocale, useI18n } from "../../lib/i18n/index.js";
 import { type ThemePreference, useAppStore } from "../../lib/store.js";
 
@@ -26,6 +26,7 @@ export function GeneralSection({ config, loading, onChangeConfig }: GeneralSecti
     autoCheckUpdates,
     setAutoCheckUpdates,
     isHeadlessMode,
+    navigate,
   } = useAppStore();
   const { preference, setPreference, t } = useI18n();
 
@@ -44,13 +45,12 @@ export function GeneralSection({ config, loading, onChangeConfig }: GeneralSecti
                 value={preference}
                 onChange={(next) => {
                   setPreference(next);
-                  const resolved = resolveLocale(next);
-                  void api
-                    .saveConfig({ console: { locale: resolved } })
-                    .then((saved) => onChangeConfig(saved))
-                    .catch(() => {
-                      // 本地语言已切换，后台同步失败时忽略，避免阻断交互
+                  if (config) {
+                    onChangeConfig({
+                      ...config,
+                      console: { ...config.console, locale: resolveLocale(next) },
                     });
+                  }
                 }}
                 options={[
                   { value: "zh-CN", label: t("settings.general.languageZh") },
@@ -130,10 +130,12 @@ export function GeneralSection({ config, loading, onChangeConfig }: GeneralSecti
               <SettingRow
                 title={t("settings.general.publicBaseUrlTitle")}
                 description={t("settings.general.publicBaseUrlDesc")}
+                badge={<Badge tone="info">{t("common.saveRequired")}</Badge>}
                 stackOnMobile
                 control={
                   <input
                     type="url"
+                    aria-label={t("settings.general.publicBaseUrlTitle")}
                     className="pl-input mono"
                     style={{ width: 280, maxWidth: "100%" }}
                     placeholder={t("settings.general.publicBaseUrlPlaceholder")}
@@ -150,11 +152,19 @@ export function GeneralSection({ config, loading, onChangeConfig }: GeneralSecti
             </div>
           </Card>
 
-          <Card title={t("settings.general.patrolCardTitle")}>
+          <Card
+            title={t("settings.general.patrolCardTitle")}
+            action={
+              <Button size="sm" variant="ghost" onClick={() => navigate("schedules")}>
+                {t("settings.general.patrolGoSchedules")} <ArrowUpRight size={13} />
+              </Button>
+            }
+          >
             <div className="pl-setting-list">
               <SettingRow
                 title={t("settings.general.patrolTitle")}
                 description={t("settings.general.patrolDesc")}
+                badge={<Badge tone="info">{t("common.saveRequired")}</Badge>}
                 control={
                   <ToggleSwitch
                     ariaLabel={t("settings.general.patrolTitle")}

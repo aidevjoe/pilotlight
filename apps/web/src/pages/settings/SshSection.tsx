@@ -31,6 +31,7 @@ import {
   Checkbox,
   ConfirmDialog,
   EmptyState,
+  ErrorState,
   Modal,
   SecretInput,
   SegmentedControl,
@@ -63,7 +64,7 @@ const sectionHeaderStyle: CSSProperties = {
   display: "flex",
   alignItems: "center",
   gap: 6,
-  fontSize: 12,
+  fontSize: "var(--text-xs)",
   fontWeight: 600,
   color: "var(--text-secondary)",
 };
@@ -78,7 +79,7 @@ const microLinkButtonStyle: CSSProperties = {
   color: "var(--text-muted)",
   cursor: "pointer",
   padding: "2px 4px",
-  fontSize: 12,
+  fontSize: "var(--text-xs)",
   lineHeight: 1.2,
 };
 
@@ -165,6 +166,7 @@ export function SshSection() {
   const [profiles, setProfiles] = useState<SshProfilePublicView[]>([]);
   const [scripts, setScripts] = useState<ScriptListItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [testingDraft, setTestingDraft] = useState(false);
   const [draftTestResult, setDraftTestResult] = useState<
@@ -179,6 +181,7 @@ export function SshSection() {
   const [deleteTarget, setDeleteTarget] = useState<SshProfilePublicView | null>(null);
 
   const load = useCallback(async () => {
+    setLoadError(null);
     try {
       const [profileRes, scriptRes] = await Promise.all([
         api.listSshProfiles(),
@@ -187,9 +190,11 @@ export function SshSection() {
       setProfiles(profileRes.items);
       setScripts(scriptRes.items);
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setLoadError(msg);
       pushToast(t("settings.ssh.loadFailed"), {
         tone: "danger",
-        detail: err instanceof Error ? err.message : String(err),
+        detail: msg,
       });
     } finally {
       setLoading(false);
@@ -441,6 +446,12 @@ export function SshSection() {
 
         {loading ? (
           <Skeleton rows={4} />
+        ) : loadError && profiles.length === 0 ? (
+          <ErrorState
+            title={t("settings.ssh.loadFailed")}
+            detail={loadError}
+            onRetry={() => void load()}
+          />
         ) : profiles.length === 0 ? (
           <EmptyState
             title={t("settings.ssh.emptyTitle")}
@@ -452,7 +463,7 @@ export function SshSection() {
             }
           />
         ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <div className="pl-flex-col pl-gap-2-5">
             {profiles.map((profile) => {
               const allowedNames = profile.allowedScripts
                 .map((id) => scriptNameMap.get(id) ?? id)
@@ -471,16 +482,14 @@ export function SshSection() {
                     opacity: profile.enabled ? 1 : 0.72,
                   }}
                 >
-                  <div className="pl-between" style={{ gap: 10, flexWrap: "wrap" }}>
-                    <div className="pl-row" style={{ gap: 8, flexWrap: "wrap", minWidth: 0 }}>
+                  <div className="pl-between pl-gap-2-5 pl-flex-wrap">
+                    <div className="pl-row pl-gap-2 pl-flex-wrap pl-min-w-0">
                       <Terminal
                         size={15}
                         style={{ color: "var(--accent-primary)", flexShrink: 0 }}
                       />
-                      <strong className="mono" style={{ fontSize: 14 }}>
-                        {profile.name}
-                      </strong>
-                      <code className="mono muted" style={{ fontSize: 12.5 }}>
+                      <strong className="mono pl-text-base">{profile.name}</strong>
+                      <code className="mono muted pl-text-sm">
                         {profile.username}@{profile.host}:{profile.port}
                       </code>
                       <Badge tone={profile.authType === "privateKey" ? "info" : "amber"}>
@@ -508,7 +517,7 @@ export function SshSection() {
                       )}
                     </div>
 
-                    <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <div className="pl-row pl-gap-1-5 pl-flex-wrap">
                       <ToggleSwitch
                         ariaLabel={t("settings.ssh.toggleEnabledAria", { name: profile.name })}
                         checked={profile.enabled}
@@ -530,7 +539,7 @@ export function SshSection() {
                   </div>
 
                   {profile.remark && (
-                    <div className="muted" style={{ fontSize: 12.5, paddingLeft: 23 }}>
+                    <div className="muted" style={{ fontSize: "var(--text-sm)", paddingLeft: 23 }}>
                       {profile.remark}
                     </div>
                   )}
@@ -570,7 +579,7 @@ export function SshSection() {
           </>
         }
       >
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div className="pl-flex-col pl-gap-3">
           {/* 区块一：连接信息 */}
           <div style={sectionPanelStyle}>
             <div style={sectionHeaderStyle}>
@@ -578,7 +587,7 @@ export function SshSection() {
               <span>{t("settings.ssh.sectionConnection")}</span>
             </div>
 
-            <div className="pl-grid pl-grid-2" style={{ gap: 10 }}>
+            <div className="pl-grid pl-grid-2 pl-gap-2-5">
               <label className="pl-field">
                 <span className="pl-label">{t("settings.ssh.fieldName")}</span>
                 <input
@@ -602,13 +611,7 @@ export function SshSection() {
               </label>
             </div>
 
-            <div
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                gap: 10,
-              }}
-            >
+            <div className="pl-flex pl-flex-wrap pl-gap-2-5">
               <label className="pl-field" style={{ flex: "1 1 130px", minWidth: 110 }}>
                 <span className="pl-label">{t("settings.ssh.fieldUsername")}</span>
                 <input
@@ -652,7 +655,7 @@ export function SshSection() {
 
           {/* 区块二：身份认证 */}
           <div style={sectionPanelStyle}>
-            <div className="pl-between" style={{ gap: 10, flexWrap: "wrap" }}>
+            <div className="pl-between pl-gap-2-5 pl-flex-wrap">
               <div style={sectionHeaderStyle}>
                 <KeyRound size={13} style={{ color: "var(--accent-primary)" }} />
                 <span>{t("settings.ssh.sectionAuth")}</span>
@@ -702,15 +705,8 @@ export function SshSection() {
                   />
                 </div>
 
-                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                  <div
-                    className="pl-row"
-                    style={{
-                      gap: 6,
-                      fontSize: 12.5,
-                      color: "var(--text-secondary)",
-                    }}
-                  >
+                <div className="pl-flex-col pl-gap-2">
+                  <div className="pl-row pl-gap-1-5 pl-text-sm pl-text-secondary">
                     <Checkbox
                       checked={passphraseEnabled}
                       onChange={(e) => {
@@ -792,11 +788,9 @@ export function SshSection() {
             </div>
 
             <div className="pl-field">
-              <div className="pl-between" style={{ gap: 8 }}>
-                <span className="pl-label" style={{ marginBottom: 0 }}>
-                  {t("settings.ssh.fieldFingerprint")}
-                </span>
-                <div className="pl-row" style={{ gap: 6 }}>
+              <div className="pl-between pl-gap-2">
+                <span className="pl-label pl-mb-0">{t("settings.ssh.fieldFingerprint")}</span>
+                <div className="pl-row pl-gap-1-5">
                   {editingFingerprint ? (
                     <button
                       type="button"
@@ -868,18 +862,11 @@ export function SshSection() {
                     }}
                   />
                   {hasFingerprint ? (
-                    <code
-                      className="mono"
-                      style={{
-                        fontSize: 12,
-                        wordBreak: "break-all",
-                        color: "var(--text-primary)",
-                      }}
-                    >
+                    <code className="mono pl-text-xs pl-break-all pl-text-primary">
                       {form.hostKeyFingerprint}
                     </code>
                   ) : (
-                    <span className="muted" style={{ fontSize: 12 }}>
+                    <span className="muted pl-text-xs">
                       {t("settings.ssh.fingerprintEmptyHint")}
                     </span>
                   )}
@@ -911,7 +898,7 @@ export function SshSection() {
 
               <label className="pl-field" style={{ flex: "0 0 132px" }}>
                 <span className="pl-label">{t("settings.ssh.fieldTimeoutSec")}</span>
-                <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
+                <div className="pl-relative pl-flex pl-items-center">
                   <input
                     type="number"
                     min={MIN_SSH_TIMEOUT_SEC}
@@ -932,7 +919,7 @@ export function SshSection() {
                     style={{
                       position: "absolute",
                       right: 10,
-                      fontSize: 12,
+                      fontSize: "var(--text-xs)",
                       pointerEvents: "none",
                     }}
                   >
@@ -954,11 +941,9 @@ export function SshSection() {
                   gap: 8,
                 }}
               >
-                <span className="pl-label" style={{ marginBottom: 0 }}>
-                  {t("settings.ssh.allowedScriptsLabel")}
-                </span>
+                <span className="pl-label pl-mb-0">{t("settings.ssh.allowedScriptsLabel")}</span>
                 {scripts.length === 0 ? (
-                  <span className="muted" style={{ fontSize: 12.5 }}>
+                  <span className="muted pl-text-sm">
                     {t("settings.ssh.noScriptsForAllowlist")}
                   </span>
                 ) : (
@@ -974,15 +959,13 @@ export function SshSection() {
                     {scripts.map((s) => {
                       const checked = form.allowedScripts.includes(s.scriptId);
                       return (
-                        <div key={s.scriptId} className="pl-row" style={{ gap: 8, fontSize: 13 }}>
+                        <div key={s.scriptId} className="pl-row pl-gap-2 pl-text-sm">
                           <Checkbox
                             checked={checked}
                             onChange={() => toggleAllowedScript(s.scriptId)}
                           />
                           <span>{s.name}</span>
-                          <code className="mono muted" style={{ fontSize: 11.5 }}>
-                            {s.scriptId}
-                          </code>
+                          <code className="mono muted pl-text-xs">{s.scriptId}</code>
                         </div>
                       );
                     })}
@@ -1001,13 +984,13 @@ export function SshSection() {
                 borderRadius: "var(--radius-sm)",
                 padding: "8px 10px",
                 background: "var(--bg-sunken)",
-                fontSize: 12,
+                fontSize: "var(--text-xs)",
                 display: "flex",
                 flexDirection: "column",
                 gap: 6,
               }}
             >
-              <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
+              <div className="pl-row pl-gap-2 pl-flex-wrap">
                 {draftTestResult.ok ? (
                   <Badge tone="success">
                     <CheckCircle2 size={11} style={{ marginRight: 3 }} />
@@ -1024,14 +1007,12 @@ export function SshSection() {
                 )}
               </div>
               {draftTestResult.ok && draftTestResult.fingerprint && (
-                <code className="mono muted" style={{ fontSize: 11.5, wordBreak: "break-all" }}>
+                <code className="mono muted pl-text-xs pl-break-all">
                   {draftTestResult.fingerprint}
                 </code>
               )}
               {!draftTestResult.ok && draftTestResult.error && (
-                <div style={{ color: "var(--status-danger)", wordBreak: "break-word" }}>
-                  {draftTestResult.error}
-                </div>
+                <div className="pl-text-danger pl-break-words">{draftTestResult.error}</div>
               )}
             </div>
           )}

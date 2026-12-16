@@ -1,5 +1,7 @@
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   Check,
   ChevronDown,
   ChevronRight,
@@ -14,7 +16,6 @@ import {
   Pencil,
   Plus,
   RotateCcw,
-  Rows3,
   Tag,
   Trash2,
   Upload,
@@ -28,6 +29,7 @@ import {
   Card,
   ConfirmDialog,
   EmptyState,
+  ErrorState,
   Modal,
   PageHeader,
   SegmentedControl,
@@ -46,7 +48,7 @@ type BatchTagMode = "add" | "replace";
 
 const VALID_NAME_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/;
 const UNTAGGED_GROUP_KEY = "__untagged__";
-const COMPACT_STORAGE_KEY = "pl.env.compact";
+const REVEAL_AUTO_HIDE_MS = 30_000;
 
 function maskSecretValue(value: string): string {
   if (!value) return "—";
@@ -79,23 +81,19 @@ interface EnvGroup {
 export function EnvVarsPage() {
   const { t } = useI18n();
   const valueFieldId = useId();
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
   const valueTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const revealTimersRef = useRef<Map<string, number>>(new Map());
   const { pushToast } = useAppStore();
 
   const [items, setItems] = useState<EnvVarItem[]>([]);
   const [cookieSyncSources, setCookieSyncSources] = useState<CookieSyncSourceItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [groupMode, setGroupMode] = useState<GroupMode>("name");
-  const [compactMode, setCompactMode] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem(COMPACT_STORAGE_KEY) === "1";
-    } catch {
-      return false;
-    }
-  });
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [revealedValues, setRevealedValues] = useState<Record<string, string>>({});
   const [revealingIds, setRevealingIds] = useState<Record<string, boolean>>({});
@@ -122,6 +120,8 @@ export function EnvVarsPage() {
   const [formRemark, setFormRemark] = useState("");
   const [formTags, setFormTags] = useState("");
   const [formEnabled, setFormEnabled] = useState(true);
+  const [formNameError, setFormNameError] = useState<string | null>(null);
+  const [confirmEmptyValue, setConfirmEmptyValue] = useState(false);
   const [loadingEditValue, setLoadingEditValue] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -142,15 +142,63 @@ export function EnvVarsPage() {
     [bulkText, bulkDefaultName],
   );
 
+  const clearRevealTimer = useCallback((id: string) => {
+    const timer = revealTimersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      revealTimersRef.current.delete(id);
+    }
+  }, []);
+
+  const clearAllRevealed = useCallback(() => {
+    for (const timer of revealTimersRef.current.values()) {
+      window.clearTimeout(timer);
+    }
+    revealTimersRef.current.clear();
+    setRevealedValues({});
+  }, []);
+
+  const scheduleRevealAutoHide = useCallback(
+    (id: string) => {
+      clearRevealTimer(id);
+      const timer = window.setTimeout(() => {
+        revealTimersRef.current.delete(id);
+        setRevealedValues((prev) => {
+          if (prev[id] === undefined) return prev;
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+      }, REVEAL_AUTO_HIDE_MS);
+      revealTimersRef.current.set(id, timer);
+    },
+    [clearRevealTimer],
+  );
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.hidden) clearAllRevealed();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      for (const timer of revealTimersRef.current.values()) {
+        window.clearTimeout(timer);
+      }
+      revealTimersRef.current.clear();
+    };
+  }, [clearAllRevealed]);
+
   const load = useCallback(async () => {
     try {
       const [res, syncRes] = await Promise.all([
         api.listEnvVars(),
         api.listCookieSyncSources().catch(() => ({ items: [] as CookieSyncSourceItem[] })),
       ]);
+      setLoadError(null);
       setItems(res.items);
       setCookieSyncSources(syncRes.items);
-      setRevealedValues({});
+      clearAllRevealed();
       setSelectedIds((prev) => {
         if (prev.size === 0) return prev;
         const valid = new Set(res.items.map((it) => it.id));
@@ -161,14 +209,16 @@ export function EnvVarsPage() {
         return next;
       });
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setLoadError(msg);
       pushToast(t("env.toast.loadFailed"), {
         tone: "danger",
-        detail: err instanceof Error ? err.message : String(err),
+        detail: msg,
       });
     } finally {
       setLoading(false);
     }
-  }, [pushToast, t]);
+  }, [clearAllRevealed, pushToast, t]);
 
   useEffect(() => {
     void load();
@@ -185,18 +235,6 @@ export function EnvVarsPage() {
       setFocusValueOnOpen(false);
     }
   }, [modalOpen, focusValueOnOpen, loadingEditValue]);
-
-  const toggleCompactMode = () => {
-    setCompactMode((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem(COMPACT_STORAGE_KEY, next ? "1" : "0");
-      } catch {
-        // ignore storage errors
-      }
-      return next;
-    });
-  };
 
   const existingNames = useMemo(() => {
     const names = new Set<string>();
@@ -441,15 +479,41 @@ export function EnvVarsPage() {
     if (ids.length === 0) return;
     setBatchBusy(true);
     try {
-      await Promise.all(ids.map((id) => api.deleteEnvVar(id)));
-      pushToast(t("env.batch.toastDeleted", { count: ids.length }), { tone: "info" });
-      setSelectedIds(new Set());
-      await load();
-    } catch (err) {
-      pushToast(t("env.toast.deleteFailed"), {
-        tone: "danger",
-        detail: err instanceof Error ? err.message : String(err),
+      const results = await Promise.allSettled(ids.map((id) => api.deleteEnvVar(id)));
+      const succeededIds: string[] = [];
+      const failedIds: string[] = [];
+      let firstError: string | undefined;
+      results.forEach((res, idx) => {
+        const id = ids[idx];
+        if (!id) return;
+        if (res.status === "fulfilled") {
+          succeededIds.push(id);
+        } else {
+          failedIds.push(id);
+          if (!firstError) {
+            firstError = res.reason instanceof Error ? res.reason.message : String(res.reason);
+          }
+        }
       });
+      if (failedIds.length === 0) {
+        pushToast(t("env.batch.toastDeleted", { count: succeededIds.length }), { tone: "info" });
+        setSelectedIds(new Set());
+      } else if (succeededIds.length > 0) {
+        pushToast(
+          t("env.batch.toastDeletedPartial", {
+            ok: succeededIds.length,
+            failed: failedIds.length,
+          }),
+          { tone: "warn", detail: firstError },
+        );
+        setSelectedIds(new Set(failedIds));
+      } else {
+        pushToast(t("env.toast.deleteFailed"), {
+          tone: "danger",
+          detail: firstError,
+        });
+      }
+      await load();
     } finally {
       setBatchBusy(false);
       setConfirmBatchDelete(false);
@@ -553,6 +617,8 @@ export function EnvVarsPage() {
     setFormRemark("");
     setFormTags(presetTag);
     setFormEnabled(true);
+    setFormNameError(null);
+    setConfirmEmptyValue(false);
     setLoadingEditValue(false);
     setModalOpen(true);
   };
@@ -564,6 +630,8 @@ export function EnvVarsPage() {
     setFormRemark(item.remark);
     setFormTags(item.tags.join(", "));
     setFormEnabled(item.enabled);
+    setFormNameError(null);
+    setConfirmEmptyValue(false);
     const cached = revealedValues[item.id];
     if (cached !== undefined) {
       setFormValue(cached);
@@ -584,6 +652,7 @@ export function EnvVarsPage() {
       const res = await api.revealEnvVar(item.id);
       setFormValue(res.value);
       setRevealedValues((prev) => ({ ...prev, [item.id]: res.value }));
+      scheduleRevealAutoHide(item.id);
     } catch (err) {
       pushToast(t("env.toast.loadFailed"), {
         tone: "danger",
@@ -598,7 +667,15 @@ export function EnvVarsPage() {
   const handleSave = async () => {
     const cleanName = formName.trim();
     if (!cleanName || !VALID_NAME_RE.test(cleanName)) {
-      pushToast(t("env.toast.nameRequired"), { tone: "warn" });
+      const msg = t("env.toast.nameRequired");
+      setFormNameError(msg);
+      pushToast(msg, { tone: "warn" });
+      nameInputRef.current?.focus();
+      return;
+    }
+    if (!formValue.trim() && !confirmEmptyValue) {
+      setConfirmEmptyValue(true);
+      valueTextareaRef.current?.focus();
       return;
     }
     const parsedTags = formTags
@@ -722,6 +799,7 @@ export function EnvVarsPage() {
 
   const handleToggleReveal = async (item: EnvVarItem) => {
     if (revealedValues[item.id] !== undefined) {
+      clearRevealTimer(item.id);
       setRevealedValues((prev) => {
         const next = { ...prev };
         delete next[item.id];
@@ -732,12 +810,14 @@ export function EnvVarsPage() {
     if (revealingIds[item.id]) return;
     if (item.masked === false) {
       setRevealedValues((prev) => ({ ...prev, [item.id]: item.value }));
+      scheduleRevealAutoHide(item.id);
       return;
     }
     setRevealingIds((prev) => ({ ...prev, [item.id]: true }));
     try {
       const res = await api.revealEnvVar(item.id);
       setRevealedValues((prev) => ({ ...prev, [item.id]: res.value }));
+      scheduleRevealAutoHide(item.id);
     } catch (err) {
       pushToast(t("env.toast.loadFailed"), {
         tone: "danger",
@@ -972,6 +1052,30 @@ export function EnvVarsPage() {
         </td>
         <td className="pl-env-actions-cell">
           <div className="pl-env-row-actions">
+            {canReorder && (
+              <>
+                <Button
+                  size="sm"
+                  iconOnly
+                  disabled={idx === 0}
+                  onClick={() => void handleReorder(groupName, groupItems, item.id, idx - 1)}
+                  title={t("env.row.moveUpAria", { label: displayRemark || item.name })}
+                  aria-label={t("env.row.moveUpAria", { label: displayRemark || item.name })}
+                >
+                  <ArrowUp size={12} />
+                </Button>
+                <Button
+                  size="sm"
+                  iconOnly
+                  disabled={idx === groupItems.length - 1}
+                  onClick={() => void handleReorder(groupName, groupItems, item.id, idx + 1)}
+                  title={t("env.row.moveDownAria", { label: displayRemark || item.name })}
+                  aria-label={t("env.row.moveDownAria", { label: displayRemark || item.name })}
+                >
+                  <ArrowDown size={12} />
+                </Button>
+              </>
+            )}
             {hasAlert && (
               <Button
                 size="sm"
@@ -1221,7 +1325,7 @@ export function EnvVarsPage() {
         title={t("env.page.title")}
         subtitle={t("env.page.subtitle")}
         actions={
-          <div className="pl-row pl-env-page-actions" style={{ gap: 8 }}>
+          <div className="pl-row pl-env-page-actions pl-gap-2">
             <Button onClick={() => setCookieSyncOpen(true)}>
               <CloudDownload size={14} /> {t("env.cookieSync.btn")}
             </Button>
@@ -1241,6 +1345,7 @@ export function EnvVarsPage() {
             <input
               type="search"
               className="pl-input pl-env-search-input"
+              aria-label={t("env.page.searchPlaceholder")}
               placeholder={t("env.page.searchPlaceholder")}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -1289,20 +1394,6 @@ export function EnvVarsPage() {
                   <span>{allCollapsed ? t("env.view.expandAll") : t("env.view.collapseAll")}</span>
                 </Button>
               )}
-              <Button
-                size="sm"
-                variant={compactMode ? "primary" : "default"}
-                iconOnly
-                className="pl-hide-mobile"
-                onClick={toggleCompactMode}
-                title={compactMode ? t("env.view.densityNormal") : t("env.view.densityCompact")}
-                aria-label={
-                  compactMode ? t("env.view.densityNormal") : t("env.view.densityCompact")
-                }
-                aria-pressed={compactMode}
-              >
-                <Rows3 size={13} />
-              </Button>
             </div>
           </div>
 
@@ -1338,7 +1429,7 @@ export function EnvVarsPage() {
 
       {selectedIds.size > 0 && (
         <section className="pl-env-batch-bar" aria-label={t("env.batch.barAria")}>
-          <div className="pl-row" style={{ gap: 8 }}>
+          <div className="pl-row pl-gap-2">
             <Layers size={14} />
             <strong>{t("env.batch.selectedCount", { count: selectedIds.size })}</strong>
             <Button
@@ -1350,7 +1441,7 @@ export function EnvVarsPage() {
               <X size={12} /> {t("env.batch.clearSelection")}
             </Button>
           </div>
-          <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+          <div className="pl-row pl-gap-1-5 pl-flex-wrap">
             <Button size="sm" disabled={batchBusy} onClick={() => void handleBatchToggle(true)}>
               {t("env.batch.enable")}
             </Button>
@@ -1391,6 +1482,14 @@ export function EnvVarsPage() {
           <div style={{ padding: 16 }}>
             <Skeleton rows={4} />
           </div>
+        ) : loadError && items.length === 0 ? (
+          <div style={{ padding: 24 }}>
+            <ErrorState
+              title={t("env.toast.loadFailed")}
+              detail={loadError}
+              onRetry={() => void load()}
+            />
+          </div>
         ) : groups.length === 0 ? (
           <div style={{ padding: 24 }}>
             <EmptyState
@@ -1422,7 +1521,7 @@ export function EnvVarsPage() {
         ) : (
           <>
             <div className="pl-table-wrap pl-env-desktop">
-              <table className="pl-table pl-env-table" data-compact={compactMode || undefined}>
+              <table className="pl-table pl-env-table">
                 <thead>
                   <tr>
                     <th className="pl-env-check-cell">
@@ -1455,7 +1554,7 @@ export function EnvVarsPage() {
                         {renderEntryRow(singleItem, {
                           idx: 0,
                           showVarName: true,
-                          showAddSibling: true,
+                          showAddSibling: false,
                           canReorder: false,
                           groupName: groupLabel,
                           groupItems,
@@ -1500,7 +1599,7 @@ export function EnvVarsPage() {
                           />
                         </td>
                         <td colSpan={4}>
-                          <div className="pl-between" style={{ gap: 10, flexWrap: "wrap" }}>
+                          <div className="pl-between pl-gap-2-5 pl-flex-wrap">
                             <button
                               type="button"
                               className="pl-env-group-toggle"
@@ -1516,7 +1615,7 @@ export function EnvVarsPage() {
                               {groupMode === "tag" && <Tag size={13} className="muted" />}
                               <span
                                 className={groupMode === "name" ? "mono" : undefined}
-                                style={{ fontWeight: 700, fontSize: 13.5 }}
+                                style={{ fontWeight: 700, fontSize: "var(--text-base)" }}
                               >
                                 {groupLabel}
                               </span>
@@ -1532,13 +1631,11 @@ export function EnvVarsPage() {
                                 </Badge>
                               )}
                               {canReorder && (
-                                <span className="muted" style={{ fontSize: 11.5 }}>
-                                  {t("env.group.dragHint")}
-                                </span>
+                                <span className="muted pl-text-xs">{t("env.group.dragHint")}</span>
                               )}
                             </button>
 
-                            <div className="pl-row" style={{ gap: 6 }}>
+                            <div className="pl-row pl-gap-1-5">
                               {alertCount > 0 && (
                                 <Button
                                   size="sm"
@@ -1612,9 +1709,7 @@ export function EnvVarsPage() {
                   />
                   <span>{t("env.batch.selectAllAria")}</span>
                 </label>
-                <span className="muted" style={{ fontSize: 12 }}>
-                  {filteredItems.length}
-                </span>
+                <span className="muted pl-text-xs">{filteredItems.length}</span>
               </div>
 
               {groups.map((group) => {
@@ -1627,7 +1722,7 @@ export function EnvVarsPage() {
                   return renderMobileCard(singleItem, {
                     idx: 0,
                     showVarName: true,
-                    showAddSibling: true,
+                    showAddSibling: false,
                   });
                 }
 
@@ -1669,7 +1764,7 @@ export function EnvVarsPage() {
                           {groupMode === "tag" && <Tag size={13} className="muted" />}
                           <span
                             className={groupMode === "name" ? "mono" : undefined}
-                            style={{ fontWeight: 700, fontSize: 13.5 }}
+                            style={{ fontWeight: 700, fontSize: "var(--text-base)" }}
                           >
                             {groupLabel}
                           </span>
@@ -1760,7 +1855,7 @@ export function EnvVarsPage() {
       >
         {/* biome-ignore lint/a11y/noStaticElementInteractions: Cmd/Ctrl+Enter submit shortcut wrapper for modal inputs */}
         <div
-          style={{ display: "flex", flexDirection: "column", gap: 12 }}
+          className="pl-flex-col pl-gap-3"
           onKeyDown={(e) => {
             if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !saving && !loadingEditValue) {
               e.preventDefault();
@@ -1771,15 +1866,19 @@ export function EnvVarsPage() {
           <label className="pl-field">
             <span className="pl-label">{t("env.modal.fieldName")}</span>
             <input
+              ref={nameInputRef}
               className="pl-input mono"
               list="pl-env-existing-names"
               placeholder={t("env.modal.placeholderName")}
               value={formName}
-              onChange={(e) => setFormName(e.target.value)}
+              onChange={(e) => {
+                setFormName(e.target.value);
+                if (formNameError) setFormNameError(null);
+              }}
             />
-            {formName.trim() && !VALID_NAME_RE.test(formName.trim()) && (
-              <span style={{ fontSize: 11.5, color: "var(--status-danger)" }}>
-                {t("env.toast.nameRequired")}
+            {(formNameError || (formName.trim() && !VALID_NAME_RE.test(formName.trim()))) && (
+              <span role="alert" className="pl-text-xs pl-text-danger">
+                {formNameError ?? t("env.toast.nameRequired")}
               </span>
             )}
             <datalist id="pl-env-existing-names">
@@ -1796,20 +1895,28 @@ export function EnvVarsPage() {
             {loadingEditValue ? (
               <div className="pl-env-value-loading" aria-busy="true">
                 <Skeleton rows={2} />
-                <span className="muted" style={{ fontSize: 11.5 }}>
-                  {t("common.loading")}
-                </span>
+                <span className="muted pl-text-xs">{t("common.loading")}</span>
               </div>
             ) : (
-              <textarea
-                ref={valueTextareaRef}
-                id={valueFieldId}
-                className="pl-input mono"
-                rows={3}
-                placeholder={t("env.modal.placeholderValue")}
-                value={formValue}
-                onChange={(e) => setFormValue(e.target.value)}
-              />
+              <>
+                <textarea
+                  ref={valueTextareaRef}
+                  id={valueFieldId}
+                  className="pl-input mono"
+                  rows={3}
+                  placeholder={t("env.modal.placeholderValue")}
+                  value={formValue}
+                  onChange={(e) => {
+                    setFormValue(e.target.value);
+                    if (confirmEmptyValue) setConfirmEmptyValue(false);
+                  }}
+                />
+                {confirmEmptyValue && (
+                  <span role="alert" className="pl-text-xs pl-text-warn">
+                    {t("env.modal.emptyValueWarn")}
+                  </span>
+                )}
+              </>
             )}
           </div>
 
@@ -1858,7 +1965,7 @@ export function EnvVarsPage() {
           </Button>
         }
       >
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div className="pl-flex-col pl-gap-3">
           <div className="pl-field">
             <span className="pl-label">{t("env.batch.tagModeLabel")}</span>
             <SegmentedControl<BatchTagMode>
@@ -1899,10 +2006,8 @@ export function EnvVarsPage() {
           </Button>
         }
       >
-        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <p className="pl-help-text" style={{ margin: 0 }}>
-            {t("env.bulk.desc")}
-          </p>
+        <div className="pl-flex-col pl-gap-3-5">
+          <p className="pl-help-text pl-m-0">{t("env.bulk.desc")}</p>
 
           <div className="pl-grid pl-grid-2">
             <label className="pl-field">
@@ -1952,7 +2057,7 @@ export function EnvVarsPage() {
           </div>
 
           {(bulkParsed.items.length > 0 || bulkParsed.errors.length > 0) && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <div className="pl-flex-col pl-gap-2">
               <div className="pl-between">
                 <span className="pl-label">
                   {bulkParsed.errors.length > 0
@@ -1988,7 +2093,7 @@ export function EnvVarsPage() {
                 </div>
               )}
               {bulkParsed.errors.length > 0 && (
-                <div className="pl-help-text" style={{ color: "var(--danger)" }}>
+                <div className="pl-help-text pl-text-danger">
                   {t("env.bulk.invalidLinesHint", {
                     lines: bulkParsed.errors
                       .slice(0, 5)

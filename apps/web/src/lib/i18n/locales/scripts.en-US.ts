@@ -3,6 +3,52 @@ import type { scriptsZhCN } from "./scripts.zh-CN.js";
 export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   // CodeEditor
   "scripts.codeEditor.ariaLabel": "Script source editor",
+  "scripts.codeEditor.find": "Find…",
+  "scripts.codeEditor.replacePlaceholder": "Replace…",
+  "scripts.codeEditor.toggleReplace": "Toggle Replace",
+  "scripts.codeEditor.caseSensitive": "Match Case",
+  "scripts.codeEditor.wholeWord": "Match Whole Word",
+  "scripts.codeEditor.regexp": "Use Regular Expression",
+  "scripts.codeEditor.prevMatch": "Previous Match (Shift+Enter)",
+  "scripts.codeEditor.nextMatch": "Next Match (Enter)",
+  "scripts.codeEditor.selectAll": "All",
+  "scripts.codeEditor.replace": "Replace",
+  "scripts.codeEditor.replaceAll": "Replace All",
+  "scripts.codeEditor.close": "Close (Esc)",
+  "scripts.codeEditor.noResults": "No results",
+  "scripts.codeEditor.invalidRegex": "Invalid regex",
+  "scripts.codeEditor.cmNext": "next",
+  "scripts.codeEditor.cmPrev": "previous",
+  "scripts.codeEditor.cmAll": "all",
+  "scripts.codeEditor.cmRegexp": "regexp",
+  "scripts.codeEditor.cmByWord": "by word",
+  "scripts.codeEditor.cmClose": "close",
+  "scripts.codeEditor.cmFoldedLines": "Folded lines",
+  "scripts.codeEditor.cmUnfoldedLines": "Unfolded lines",
+  "scripts.codeEditor.cmFoldLine": "Fold line",
+  "scripts.codeEditor.cmUnfoldLine": "Unfold line",
+  "scripts.codeEditor.cmDiagnostics": "Diagnostics",
+  "scripts.codeEditor.cmNoDiagnostics": "No diagnostics",
+  "scripts.codeEditor.cmCompletions": "Completions",
+  "scripts.codeEditor.diagSyntaxError":
+    "Syntax error: check brackets, quotes, or statement structure",
+  "scripts.codeEditor.diagGlobalFetch":
+    "Global fetch() is disabled in the L2 sandbox; use ctx.http.fetch() or ctx.http.getJson()",
+  "scripts.codeEditor.diagTimerHint":
+    "Prefer await ctx.sleep(ms) or ctx.sleepRandom() over {token} so cancellation signals are respected",
+  "scripts.codeEditor.diagHeadlessUnsupported":
+    "{api} is unavailable in Headless mode and requires Full Mode with a connected device",
+  "scripts.codeEditor.diagMissingPermission":
+    'Requires "{permission}" permission, which is not enabled in Permissions',
+  "scripts.codeEditor.diagQuickAddPermission": "Add {permission}",
+  "scripts.codeEditor.compMissingPermSuffix": "{detail} (missing {permission})",
+  "scripts.codeEditor.compImageAsset": "Script image asset",
+  "scripts.codeEditor.compCtxDetail": "ScriptContext · script context",
+  "scripts.codeEditor.compCtxInfo":
+    "Pilotlight runtime context exposing screen, device, http, store, env, log, notify & crypto.",
+  "scripts.codeEditor.compCtxInfoHeadless":
+    "Pilotlight headless runtime context exposing http, store, env, log, notify & crypto.",
+  "scripts.codeEditor.compJsonTypeDetail": "JSON Schema type",
   "scripts.editor.defaultTemplateLog": "Device probe completed",
   "scripts.editor.defaultHeadlessTemplateLog": "Headless task completed",
   "scripts.editor.modeSwitchAria": "New script execution mode",
@@ -10,7 +56,7 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.editor.modeHeadless": "Headless",
 
   // ScriptEditorModal
-  "scripts.editor.backdropAria": "Close script editor backdrop",
+  "scripts.editor.backToList": "Back",
   "scripts.editor.dialogAria": "Online script editor",
   "scripts.editor.titleEdit": "Edit Script · {name}",
   "scripts.editor.titleNew": "New Script",
@@ -19,15 +65,14 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
     "Increment patch version while keeping previous versions for rollback",
   "scripts.editor.tabsAria": "Editor view switcher",
   "scripts.editor.tabCode": "Code ({count})",
-  "scripts.editor.tabMeta": "Info & Permissions",
+  "scripts.editor.tabMeta": "Basic Info",
+  "scripts.editor.tabPermissions": "Permissions ({count})",
   "scripts.editor.tabParams": "Parameters",
   "scripts.editor.tabParamsConfigured": " · Set",
   "scripts.editor.splitDebugOnTitle": "Close split-screen device debug view",
   "scripts.editor.splitDebugOffTitle": "Open split-screen Code + Live Screen debugger",
   "scripts.editor.exitSplitDebug": "Exit Debug",
   "scripts.editor.enterSplitDebug": "Split Debug",
-  "scripts.editor.restoreWindow": "Restore Window",
-  "scripts.editor.fullscreenEdit": "Fullscreen",
   "scripts.editor.closeAria": "Close script editor",
   "scripts.editor.compileErrorPrefix": "Build / validation failed: ",
   "scripts.editor.fileListAria": "Script file list",
@@ -56,13 +101,13 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.editor.dryRunLabel": "Dry Run",
   "scripts.editor.runScript": "Run Script",
   "scripts.editor.runScriptTitle":
-    "Compile and run the full unsaved draft script in the L2 sandbox without saving (Cmd/Ctrl+Enter when nothing is selected)",
+    "Compile and run the full unsaved draft script in the sandbox without saving (Cmd/Ctrl+Enter when nothing is selected)",
   "scripts.editor.runningScript": "Running…",
   "scripts.editor.runSnippetTitle":
     "Run selected snippet (or current line if no selection), shortcut Cmd/Ctrl+Enter",
   "scripts.editor.evalRunning": "Running…",
-  "scripts.editor.evalSelection": "Run Selection (⌘↵)",
-  "scripts.editor.evalCurrentLine": "Run Line (⌘↵)",
+  "scripts.editor.evalSelection": "Run Selection ({shortcut})",
+  "scripts.editor.evalCurrentLine": "Run Line ({shortcut})",
   "scripts.editor.hideOutput": "Hide Output",
   "scripts.editor.showOutput": "Show Output",
   "scripts.editor.editorHint":
@@ -74,7 +119,7 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.editor.evalFail": "Failed",
   "scripts.editor.toggleSidebarHide": "Hide files sidebar",
   "scripts.editor.toggleSidebarShow": "Show files sidebar",
-  "scripts.editor.findReplace": "Find & Replace (⌘F)",
+  "scripts.editor.findReplace": "Find & Replace ({shortcut})",
   "scripts.editor.wordWrapOn": "Disable word wrap",
   "scripts.editor.wordWrapOff": "Enable word wrap",
   "scripts.editor.rerunSnippet": "Re-run",
@@ -84,12 +129,12 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.editor.emptyOutputHint":
     "Finished with no return value or logs (if you selected a function declaration, include a call statement)",
   "scripts.editor.emptyScriptOutputHint": "Script finished with no return value or logs",
-  "scripts.editor.runningConsoleHint": "Building and running in the L2 sandbox…",
+  "scripts.editor.runningConsoleHint": "Building and running in the sandbox…",
   "scripts.editor.statusCursor": "Ln {line}, Col {col}",
   "scripts.editor.statusCursors": "{count} cursors",
   "scripts.editor.statusSelected": "{count} selected",
   "scripts.editor.statusLines": "{count} lines",
-  "scripts.editor.statusDiagnosticsTitle": "Open diagnostics panel (⌘⇧M)",
+  "scripts.editor.statusDiagnosticsTitle": "Open diagnostics panel ({shortcut})",
   "scripts.editor.statusErrors": "{count} error(s)",
   "scripts.editor.statusWarnings": "{count} warning(s)",
   "scripts.editor.quickAddedPermission": 'Added permission "{permission}"',
@@ -103,7 +148,7 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.editor.noDebugDeviceDetail": "Connect a device first before running",
   "scripts.editor.noDebugHeadlessTitle": "Headless platform is not enabled",
   "scripts.editor.noDebugHeadlessDetail":
-    "Enable the Headless platform in Info & Permissions before running",
+    "Enable the Headless platform in Basic Info before running",
   "scripts.editor.emptySnippet": "Select a code snippet or place the cursor on a line to run",
   "scripts.editor.evalDoneToast": "Snippet finished ({durationMs}ms)",
   "scripts.editor.evalFailToast": "Snippet failed",
@@ -121,6 +166,8 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
     "No available devices. Connect an Android or iOS device in Devices first.",
 
   // ScriptEditorModal — Meta tab
+  "scripts.editor.metaSectionBasic": "Core Information",
+  "scripts.editor.metaSectionPublishing": "Grouping & Publishing (Optional)",
   "scripts.editor.fieldScriptId": "Script ID",
   "scripts.editor.fieldScriptIdLocked": "(locked while editing to avoid creating a duplicate)",
   "scripts.editor.fieldDisplayName": "Display Name",
@@ -176,8 +223,8 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.detail.accountEnvTag": "Multi-account",
 
   // ScriptEditorModal — Params tab & Footer & Discard dialog
-  "scripts.editor.paramsAria": "Run parameters Schema editor",
-  "scripts.editor.paramsTitle": "Run Parameters Schema (JSON Schema)",
+  "scripts.editor.paramsAria": "Run parameters definition editor",
+  "scripts.editor.paramsTitle": "Run Parameters Definition (JSON Schema)",
   "scripts.editor.paramsHint":
     "Leave empty for no parameters; when configured, a parameter form is rendered on run and remembers your last values.",
   "scripts.editor.insertExampleParams": "Insert Example",
@@ -195,9 +242,9 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.editor.footerAssets": " · {count} asset(s)",
   "scripts.editor.footerPermissions": " · {count} permission(s)",
   "scripts.editor.dryRunNoDeviceTitle":
-    "Add a compatible device first, or enable the Headless platform in Info & Permissions",
+    "Add a compatible device first, or enable the Headless platform in Basic Info",
   "scripts.editor.dryRunHeadlessIncompatibleTitle":
-    "Headless mode is active — enable the Headless platform in Info & Permissions to dry-run",
+    "Headless mode is active — enable the Headless platform in Basic Info to dry-run",
   "scripts.editor.saveAndDryRunTitle": "Save and run a dry run",
   "scripts.editor.processing": "Working...",
   "scripts.editor.saveAndDryRun": "Save & Dry Run",
@@ -261,6 +308,7 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.toast.updateUpgraded": 'Updated "{name}" to v{version}',
   "scripts.toast.updateFailed": "Failed to update script",
   "scripts.page.market": "Market",
+  "scripts.page.importBtn": "Import",
   "scripts.page.uploadZip": "Upload ZIP",
   "scripts.page.newScript": "New Script",
   "scripts.page.downloadDts": "Download SDK Types",
@@ -282,6 +330,8 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
     "Subscribe to scripts from the Market, upload a ZIP bundle, or install an official starter template in Dev Tools.",
   "scripts.page.emptyFilteredDetail":
     "Try clearing your search query or switching the mode filter.",
+  "scripts.page.resetFilters": "Clear Filters",
+  "scripts.page.loadFailedTitle": "Failed to load scripts",
   "scripts.page.browseTemplates": "Browse Templates",
   "scripts.page.goToMarket": "Open Market",
 
@@ -315,6 +365,7 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.card.entryEnabled": "Enabled",
   "scripts.card.entryDisabled": "Disabled",
   "scripts.batch.aria": "Batch queue action bar",
+  "scripts.batch.orderAria": "Batch execution order",
   "scripts.batch.selectedCount": "{count} selected",
   "scripts.batch.orderFixed": "Run in order",
   "scripts.batch.orderRandom": "Shuffle order",
@@ -429,7 +480,8 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.toast.saved": "Script built and saved",
   "scripts.toast.saveFailed": "Failed to build and save script",
   "scripts.toast.exportedZip": 'Exported "{filename}"',
-  "scripts.toast.exportedZipDetail": "Includes manifest.json, source files, and SDK types",
+  "scripts.toast.exportedZipDetail":
+    "Includes script config, source files, and SDK type definitions",
   "scripts.toast.exportZipFailed": "Failed to export ZIP project",
   "scripts.toast.startFailed": "Start failed",
   "scripts.toast.noAvailableDevice": "No available device",

@@ -10,6 +10,7 @@ import {
   Card,
   ConfirmDialog,
   EmptyState,
+  ErrorState,
   FilterChip,
   PageHeader,
   SegmentedControl,
@@ -43,6 +44,7 @@ export function SchedulesPage() {
   const [patrols, setPatrols] = useState<PatrolEntryState[]>([]);
   const [scripts, setScripts] = useState<ScriptListItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingWindow, setEditingWindow] = useState(false);
@@ -61,6 +63,7 @@ export function SchedulesPage() {
   const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
 
   const load = useCallback(async () => {
+    setLoadError(null);
     try {
       const [wRes, pRes, patRes, sRes] = await Promise.all([
         api.listSchedules(),
@@ -73,7 +76,9 @@ export function SchedulesPage() {
       setPatrols(patRes.items);
       setScripts(sRes.items);
     } catch (err) {
-      pushToast(t("schedules.loadFailed"), { tone: "danger", detail: String(err) });
+      const msg = err instanceof Error ? err.message : String(err);
+      setLoadError(msg);
+      pushToast(t("schedules.loadFailed"), { tone: "danger", detail: msg });
     } finally {
       setLoading(false);
     }
@@ -476,6 +481,14 @@ export function SchedulesPage() {
         <Card>
           <Skeleton rows={4} />
         </Card>
+      ) : loadError && windows.length === 0 ? (
+        <Card>
+          <ErrorState
+            title={t("schedules.loadFailed")}
+            detail={loadError}
+            onRetry={() => void load()}
+          />
+        </Card>
       ) : (
         <Card
           title={
@@ -485,20 +498,29 @@ export function SchedulesPage() {
           }
         >
           {windows.length === 0 ? (
-            <EmptyState title={t("schedules.emptyTitle")} detail={t("schedules.emptyDetail")} />
+            <EmptyState
+              title={t("schedules.emptyTitle")}
+              detail={t("schedules.emptyDetail")}
+              action={
+                <Button variant="primary" size="sm" onClick={openNew}>
+                  <Plus size={14} /> {t("schedules.newBtn")}
+                </Button>
+              }
+            />
           ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              <div className="pl-between" style={{ flexWrap: "wrap", gap: 8 }}>
-                <div className="pl-row" style={{ flexWrap: "wrap", gap: 8 }}>
+            <div className="pl-flex-col pl-gap-2-5">
+              <div className="pl-between pl-flex-wrap pl-gap-2">
+                <div className="pl-row pl-flex-wrap pl-gap-2">
                   <input
                     type="search"
                     className="pl-input pl-toolbar-search"
+                    aria-label={t("schedules.searchPlaceholder")}
                     placeholder={t("schedules.searchPlaceholder")}
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                   />
                   <SegmentedControl<"all" | "enabled" | "disabled">
-                    ariaLabel={t("schedules.filterStatusAll")}
+                    ariaLabel={t("schedules.filterStatusAria")}
                     value={statusFilter}
                     onChange={setStatusFilter}
                     options={[
@@ -509,7 +531,7 @@ export function SchedulesPage() {
                   />
                 </div>
                 {filteredWindows.length > 0 && (
-                  <label className="pl-row" style={{ gap: 6, fontSize: 12, cursor: "pointer" }}>
+                  <label className="pl-row pl-gap-1-5 pl-text-xs pl-pointer">
                     <input
                       type="checkbox"
                       checked={allFilteredSelected}
@@ -521,7 +543,7 @@ export function SchedulesPage() {
               </div>
 
               {tagCounts.tags.length > 0 && (
-                <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
+                <div className="pl-row pl-flex-wrap pl-gap-1-5">
                   <FilterChip
                     active={tagFilter === "__all__"}
                     onClick={() => setTagFilter("__all__")}
@@ -562,10 +584,10 @@ export function SchedulesPage() {
                     border: "1px solid var(--border-subtle)",
                   }}
                 >
-                  <strong style={{ fontSize: 13 }}>
+                  <strong className="pl-text-sm">
                     {t("schedules.batchSelected", { count: selectedIds.size })}
                   </strong>
-                  <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
+                  <div className="pl-row pl-flex-wrap pl-gap-1-5">
                     <Button
                       size="sm"
                       disabled={batchBusy}
@@ -612,6 +634,18 @@ export function SchedulesPage() {
                 <EmptyState
                   title={t("schedules.emptyFilteredTitle")}
                   detail={t("schedules.emptyFilteredDetail")}
+                  action={
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        setSearchQuery("");
+                        setStatusFilter("all");
+                        setTagFilter("__all__");
+                      }}
+                    >
+                      {t("schedules.resetFilters")}
+                    </Button>
+                  }
                 />
               ) : (
                 filteredWindows.map((w) => {

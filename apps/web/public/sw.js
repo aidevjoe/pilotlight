@@ -1,5 +1,5 @@
 // Service Worker：PWA 可安装壳缓存 + Web Push 推送展示、通知栏快捷审批与深度链接跳转；/api 与 /ws 永远走网络。
-const CACHE = "pilotlight-shell-v4";
+const CACHE = "pilotlight-shell-v5";
 
 self.addEventListener("install", (e) => {
   e.waitUntil(
@@ -91,15 +91,18 @@ async function focusOrOpenUrl(rawUrl) {
       sameOrigin = false;
     }
     if (sameOrigin) {
+      if ("focus" in client) {
+        await client.focus().catch(() => {});
+      }
       try {
         client.postMessage({ type: "pilotlight:navigate", url: rawUrl });
       } catch {
         // ignore postMessage errors
       }
-      if ("focus" in client) {
-        await client.focus();
-        return;
+      if (typeof client.navigate === "function" && client.url !== targetUrl) {
+        await client.navigate(targetUrl).catch(() => {});
       }
+      return;
     }
   }
   if (self.clients.openWindow) {

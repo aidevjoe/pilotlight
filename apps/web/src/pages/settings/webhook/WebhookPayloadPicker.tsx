@@ -212,8 +212,8 @@ export function WebhookPayloadPicker({
   return (
     <div className="pl-webhook-picker-box">
       <div className="pl-webhook-picker-head">
-        <div className="pl-row" style={{ gap: 6 }}>
-          <strong style={{ fontSize: 12.5 }}>{t("settings.webhook.samplePanelTitle")}</strong>
+        <div className="pl-row pl-gap-1-5">
+          <strong className="pl-text-sm">{t("settings.webhook.samplePanelTitle")}</strong>
           {captureState.status === "captured" && captureState.captured && (
             <Badge tone="success">
               {t("settings.webhook.captureReceivedBadge", {
@@ -224,7 +224,7 @@ export function WebhookPayloadPicker({
           )}
         </div>
 
-        <div className="pl-row" style={{ gap: 6 }}>
+        <div className="pl-row pl-gap-1-5">
           {webhookId ? (
             captureState.status === "listening" ? (
               <Button size="sm" variant="ghost" onClick={() => void handleStopCapture()}>
@@ -244,9 +244,7 @@ export function WebhookPayloadPicker({
               </Button>
             )
           ) : (
-            <span className="muted" style={{ fontSize: 11.5 }}>
-              {t("settings.webhook.captureSaveFirstHint")}
-            </span>
+            <span className="muted pl-text-xs">{t("settings.webhook.captureSaveFirstHint")}</span>
           )}
         </div>
       </div>
@@ -255,8 +253,8 @@ export function WebhookPayloadPicker({
         <div className="pl-webhook-capture-banner" role="status" aria-live="polite">
           <div className="pl-webhook-capture-banner-main">
             <span className="pl-badge-dot" data-pulse="true" />
-            <div style={{ minWidth: 0 }}>
-              <div style={{ fontWeight: 600, fontSize: 12.5 }}>
+            <div className="pl-min-w-0">
+              <div className="pl-font-semibold pl-text-sm">
                 {t("settings.webhook.captureListeningTitle", { sec: remainingSec })}
               </div>
               <div className="pl-help-text">{t("settings.webhook.captureListeningHint")}</div>
@@ -306,7 +304,7 @@ export function WebhookPayloadPicker({
               onChange={(e) => onSampleBodyChange(e.target.value)}
             />
           ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <div className="pl-flex-col pl-gap-2">
               <label className="pl-field">
                 <span className="pl-label">{t("settings.webhook.sampleQueryLabel")}</span>
                 <input

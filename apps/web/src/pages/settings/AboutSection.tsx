@@ -1,4 +1,4 @@
-import { Check, Copy, ExternalLink, RefreshCw } from "lucide-react";
+import { Check, Copy, ExternalLink, RefreshCw, RotateCw } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { SegmentedControl } from "../../components/settings/SettingsControls.js";
 import { Badge, Button, Card } from "../../components/ui/index.js";
@@ -84,6 +84,14 @@ function ReleaseNotesMarkdown({ notes }: { notes: string }) {
   return <div className="pl-update-notes pl-update-notes-md">{blocks}</div>;
 }
 
+function isStandalonePwa(): boolean {
+  if (typeof window === "undefined") return false;
+  return (
+    window.matchMedia?.("(display-mode: standalone)")?.matches === true ||
+    (window.navigator as Navigator & { standalone?: boolean }).standalone === true
+  );
+}
+
 export function AboutSection() {
   const {
     pushToast,
@@ -98,6 +106,7 @@ export function AboutSection() {
   const { t, formatDateTime } = useI18n();
   const [dockerUpgradeMode, setDockerUpgradeMode] = useState<"compose" | "cli">("compose");
   const [cmdCopied, setCmdCopied] = useState(false);
+  const standalonePwa = isStandalonePwa();
 
   const handleManualUpdateCheck = async () => {
     const res = await checkForUpdates(true);
@@ -137,22 +146,20 @@ export function AboutSection() {
       <Card title={t("settings.about.projectCard")}>
         <div className="pl-about-hero">
           <img src="/logo.svg" alt="Pilotlight Logo" className="pl-about-logo" />
-          <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
-            <div className="pl-row" style={{ gap: 8 }}>
-              <strong style={{ fontSize: 16 }}>Pilotlight</strong>
+          <div className="pl-flex-col pl-gap-1-5 pl-min-w-0">
+            <div className="pl-row pl-gap-2">
+              <strong className="pl-text-md">Pilotlight</strong>
               <Badge tone="amber">
                 <span className="mono">v{currentVersion}</span>
               </Badge>
               {isHeadlessMode && <Badge tone="info">{t("settings.about.modeHeadless")}</Badge>}
               <Badge tone="neutral">{projectLicense}</Badge>
             </div>
-            <p className="pl-help-text" style={{ fontSize: 13 }}>
-              {t("settings.about.desc")}
-            </p>
+            <p className="pl-help-text pl-text-sm">{t("settings.about.desc")}</p>
           </div>
         </div>
 
-        <div className="pl-row" style={{ gap: 8 }}>
+        <div className="pl-row pl-gap-2">
           <a
             className="pl-btn pl-btn-sm"
             href={repoUrl}
@@ -186,25 +193,28 @@ export function AboutSection() {
       <Card
         title={t("settings.about.updateCard")}
         action={
-          <Button
-            size="sm"
-            variant="primary"
-            disabled={updateChecking}
-            onClick={() => void handleManualUpdateCheck()}
-          >
-            <RefreshCw size={13} />{" "}
-            {updateChecking ? t("settings.about.checking") : t("settings.about.checkNow")}
-          </Button>
+          <div className="pl-row pl-gap-1-5">
+            {standalonePwa && (
+              <Button size="sm" onClick={() => window.location.reload()}>
+                <RotateCw size={13} /> {t("settings.about.reloadApp")}
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={updateChecking}
+              onClick={() => void handleManualUpdateCheck()}
+            >
+              <RefreshCw size={13} />{" "}
+              {updateChecking ? t("settings.about.checking") : t("settings.about.checkNow")}
+            </Button>
+          </div>
         }
       >
-        <div className="pl-between" style={{ gap: 10 }}>
-          <div className="pl-row" style={{ gap: 8 }}>
-            <span className="secondary" style={{ fontSize: 13 }}>
-              {t("settings.about.currentVersion")}
-            </span>
-            <code className="mono" style={{ fontSize: 13, fontWeight: 600 }}>
-              v{currentVersion}
-            </code>
+        <div className="pl-between pl-gap-2-5">
+          <div className="pl-row pl-gap-2">
+            <span className="secondary pl-text-sm">{t("settings.about.currentVersion")}</span>
+            <code className="mono pl-text-sm pl-font-semibold">v{currentVersion}</code>
             {updateInfo ? (
               updateInfo.status === "update_available" && updateInfo.latestVersion ? (
                 <Badge tone="amber">
@@ -225,7 +235,7 @@ export function AboutSection() {
               <Badge tone="neutral">{t("settings.about.statusIdle")}</Badge>
             )}
           </div>
-          <span className="muted tabular" style={{ fontSize: 12 }}>
+          <span className="muted tabular pl-text-xs">
             {updateInfo?.checkedAt
               ? t("settings.about.lastChecked", {
                   time: formatDateTime(updateInfo.checkedAt),
@@ -236,23 +246,23 @@ export function AboutSection() {
 
         {updateInfo?.hasUpdate && updateInfo.latestVersion && (
           <div className="pl-update-banner">
-            <div className="pl-between" style={{ gap: 8 }}>
-              <div className="pl-row" style={{ gap: 8 }}>
-                <strong style={{ fontSize: 13.5 }}>
+            <div className="pl-between pl-gap-2">
+              <div className="pl-row pl-gap-2">
+                <strong className="pl-text-base">
                   {t("settings.about.newVersionHeading", {
                     latest: updateInfo.latestVersion,
                     current: updateInfo.currentVersion,
                   })}
                 </strong>
                 {updateInfo.publishedAt && (
-                  <span className="muted tabular" style={{ fontSize: 12 }}>
+                  <span className="muted tabular pl-text-xs">
                     {t("settings.about.publishedAt", {
                       time: formatDateTime(updateInfo.publishedAt),
                     })}
                   </span>
                 )}
               </div>
-              <div className="pl-row" style={{ gap: 6 }}>
+              <div className="pl-row pl-gap-1-5">
                 <a
                   className="pl-btn pl-btn-sm"
                   href={updateInfo.releaseUrl}
@@ -302,10 +312,10 @@ export function AboutSection() {
                     : DOCKER_CLI_UPGRADE_COMMAND
                   : updateInfo.upgradeCommand;
               return (
-                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  <div className="pl-between" style={{ gap: 8, flexWrap: "wrap" }}>
-                    <div className="pl-row" style={{ gap: 6 }}>
-                      <span className="secondary" style={{ fontSize: 12, fontWeight: 500 }}>
+                <div className="pl-flex-col pl-gap-1-5">
+                  <div className="pl-between pl-gap-2 pl-flex-wrap">
+                    <div className="pl-row pl-gap-1-5">
+                      <span className="secondary pl-text-xs pl-font-medium">
                         {t("settings.about.upgradeCommand")}
                       </span>
                       {updateInfo.deployMode !== "docker" && (
@@ -368,6 +378,9 @@ export function AboutSection() {
                       {t("settings.about.copyCommand")}
                     </Button>
                   </div>
+                  {updateInfo.deployMode === "docker" && dockerUpgradeMode === "cli" && (
+                    <p className="pl-help-text pl-m-0">{t("settings.about.dockerCliCaveat")}</p>
+                  )}
                 </div>
               );
             })()}

@@ -1,5 +1,14 @@
 import type { DevicePlatform, TargetKind } from "@pilot/contracts";
-import { Check, ChevronDown, ChevronRight, GripVertical, Search, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  GripVertical,
+  Search,
+  X,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 import { Badge } from "../../components/ui/index.js";
 import { useI18n } from "../../lib/i18n/index.js";
@@ -128,22 +137,20 @@ export function ScheduleScriptPicker({
     <div className="pl-field">
       <span className="pl-label">{t("schedules.fieldSteps", { count: steps.length })}</span>
       {availableTargetOptions.length === 0 ? (
-        <div className="muted" style={{ fontSize: 12.5 }}>
-          {t("schedules.noInstalledScripts")}
-        </div>
+        <div className="muted pl-text-sm">{t("schedules.noInstalledScripts")}</div>
       ) : (
         <div className="pl-schedule-picker">
           {/* 左栏：可选脚本库 */}
           <div className="pl-schedule-picker-pane">
             <div className="pl-schedule-picker-head">
-              <span style={{ fontSize: 12.5, fontWeight: 600 }}>
+              <span className="pl-text-sm pl-font-semibold">
                 {t("schedules.pickerLibraryTitle", {
                   count: availableTargetOptions.length,
                 })}
               </span>
             </div>
             <div className="pl-schedule-picker-toolbar">
-              <div style={{ position: "relative", flex: 1, minWidth: 0 }}>
+              <div className="pl-relative pl-flex-1 pl-min-w-0">
                 <Search
                   size={13}
                   className="muted"
@@ -158,6 +165,7 @@ export function ScheduleScriptPicker({
                 <input
                   className="pl-input"
                   style={{ paddingLeft: 26 }}
+                  aria-label={t("schedules.pickerSearchPlaceholder")}
                   value={scriptSearch}
                   onChange={(e) => setScriptSearch(e.target.value)}
                   placeholder={t("schedules.pickerSearchPlaceholder")}
@@ -167,6 +175,7 @@ export function ScheduleScriptPicker({
                 <select
                   className="pl-select"
                   style={{ width: "auto", maxWidth: 128 }}
+                  aria-label={t("schedules.pickerAppFilterAria")}
                   value={scriptAppFilter}
                   onChange={(e) => setScriptAppFilter(e.target.value)}
                 >
@@ -183,7 +192,7 @@ export function ScheduleScriptPicker({
               {groupedScriptOptions.length === 0 ? (
                 <div
                   className="muted"
-                  style={{ fontSize: 12, padding: "12px 6px", textAlign: "center" }}
+                  style={{ fontSize: "var(--text-xs)", padding: "12px 6px", textAlign: "center" }}
                 >
                   {t("schedules.pickerNoMatch")}
                 </div>
@@ -214,7 +223,10 @@ export function ScheduleScriptPicker({
                             <ChevronDown size={13} style={{ flexShrink: 0 }} />
                           )}
                           <span className="truncate">{group.groupTitle}</span>
-                          <span className="muted tabular" style={{ fontSize: 11, fontWeight: 400 }}>
+                          <span
+                            className="muted tabular"
+                            style={{ fontSize: "var(--text-2xs)", fontWeight: 400 }}
+                          >
                             ({selectedCount}/{group.items.length})
                           </span>
                         </button>
@@ -226,7 +238,7 @@ export function ScheduleScriptPicker({
                               height: 22,
                               minHeight: 22,
                               padding: "0 6px",
-                              fontSize: 11,
+                              fontSize: "var(--text-2xs)",
                             }}
                             onClick={() => toggleGroupSteps(group.items)}
                           >
@@ -258,9 +270,7 @@ export function ScheduleScriptPicker({
                                 <span className="pl-schedule-item-check" aria-hidden="true">
                                   {selected && <Check size={11} strokeWidth={3} />}
                                 </span>
-                                <span className="truncate" style={{ flex: 1 }}>
-                                  {opt.shortLabel}
-                                </span>
+                                <span className="truncate pl-flex-1">{opt.shortLabel}</span>
                                 {incompatible && opt.platforms && (
                                   <Badge tone="warn">
                                     {t("schedules.pickerIncompatibleHint", {
@@ -285,20 +295,23 @@ export function ScheduleScriptPicker({
           {/* 右栏：已选执行队列（拖拽排序） */}
           <div className="pl-schedule-picker-pane">
             <div className="pl-schedule-picker-head">
-              <span style={{ fontSize: 12.5, fontWeight: 600 }}>
+              <span className="pl-text-sm pl-font-semibold">
                 {t("schedules.pickerQueueTitle", { count: steps.length })}
               </span>
-              <div className="pl-row" style={{ gap: 6 }}>
+              <div className="pl-row pl-gap-1-5">
                 {steps.length > 1 && (
-                  <span className="muted" style={{ fontSize: 11 }}>
-                    {t("schedules.pickerDragHint")}
-                  </span>
+                  <span className="muted pl-text-2xs">{t("schedules.pickerDragHint")}</span>
                 )}
                 {steps.length > 0 && (
                   <button
                     type="button"
                     className="pl-btn pl-btn-ghost pl-btn-sm"
-                    style={{ height: 22, minHeight: 22, padding: "0 6px", fontSize: 11 }}
+                    style={{
+                      height: 22,
+                      minHeight: 22,
+                      padding: "0 6px",
+                      fontSize: "var(--text-2xs)",
+                    }}
                     onClick={() => onChangeSteps([])}
                   >
                     {t("schedules.pickerClearAll")}
@@ -310,7 +323,7 @@ export function ScheduleScriptPicker({
               {steps.length === 0 ? (
                 <div
                   className="muted"
-                  style={{ fontSize: 12, padding: "24px 8px", textAlign: "center" }}
+                  style={{ fontSize: "var(--text-xs)", padding: "24px 8px", textAlign: "center" }}
                 >
                   {t("schedules.pickerQueueEmpty")}
                 </div>
@@ -357,16 +370,40 @@ export function ScheduleScriptPicker({
                     >
                       <GripVertical size={13} className="muted pl-drag-handle" />
                       <span className="pl-schedule-queue-idx tabular">{idx + 1}</span>
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div className="truncate" style={{ fontSize: 12.5, fontWeight: 500 }}>
+                      <div className="pl-min-w-0 pl-flex-1">
+                        <div className="truncate pl-text-sm pl-font-medium">
                           {opt?.shortLabel ?? stepId}
                         </div>
                         {opt && opt.groupTitle !== opt.shortLabel && (
-                          <div className="muted truncate" style={{ fontSize: 11 }}>
-                            {opt.groupTitle}
-                          </div>
+                          <div className="muted truncate pl-text-2xs">{opt.groupTitle}</div>
                         )}
                       </div>
+                      {steps.length > 1 && (
+                        <div className="pl-row" style={{ gap: 2 }}>
+                          <button
+                            type="button"
+                            className="pl-sortable-chip-remove"
+                            disabled={idx === 0}
+                            aria-label={t("schedules.pickerMoveUpAria", {
+                              label: opt?.shortLabel ?? stepId,
+                            })}
+                            onClick={() => reorderStep(idx, idx - 1)}
+                          >
+                            <ArrowUp size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            className="pl-sortable-chip-remove"
+                            disabled={idx === steps.length - 1}
+                            aria-label={t("schedules.pickerMoveDownAria", {
+                              label: opt?.shortLabel ?? stepId,
+                            })}
+                            onClick={() => reorderStep(idx, idx + 1)}
+                          >
+                            <ArrowDown size={12} />
+                          </button>
+                        </div>
+                      )}
                       <button
                         type="button"
                         className="pl-sortable-chip-remove"

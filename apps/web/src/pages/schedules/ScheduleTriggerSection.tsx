@@ -28,12 +28,14 @@ export interface ScheduleTriggerSectionProps {
   open: boolean;
   draft: ScheduleDefinition;
   onChangeDraft: (next: ScheduleDefinition) => void;
+  onCronErrorChange?: (error: string | null) => void;
 }
 
 export function ScheduleTriggerSection({
   open,
   draft,
   onChangeDraft,
+  onCronErrorChange,
 }: ScheduleTriggerSectionProps) {
   const { t, formatDateTime } = useI18n();
 
@@ -60,11 +62,13 @@ export function ScheduleTriggerSection({
 
   useEffect(() => {
     if (!open || draftScheduleType !== "cron") {
+      onCronErrorChange?.(null);
       return;
     }
     const trimmed = draftCronExpr.trim();
     if (!trimmed) {
       setCronPreview({ ok: false, fires: [], error: null, loading: false });
+      onCronErrorChange?.(null);
       return;
     }
     let cancelled = false;
@@ -75,11 +79,14 @@ export function ScheduleTriggerSection({
         .then((res) => {
           if (!cancelled) {
             setCronPreview({ ok: res.ok, fires: res.fires, error: res.error, loading: false });
+            onCronErrorChange?.(res.error ?? null);
           }
         })
         .catch((err) => {
           if (!cancelled) {
-            setCronPreview({ ok: false, fires: [], error: String(err), loading: false });
+            const msg = String(err);
+            setCronPreview({ ok: false, fires: [], error: msg, loading: false });
+            onCronErrorChange?.(msg);
           }
         });
     }, 250);
@@ -87,7 +94,7 @@ export function ScheduleTriggerSection({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [open, draftScheduleType, draftCronExpr]);
+  }, [open, draftScheduleType, draftCronExpr, onCronErrorChange]);
 
   const setDraftTriggerMode = (mode: TriggerMode) => {
     const prevMode = getTriggerMode(draft);
@@ -230,8 +237,8 @@ export function ScheduleTriggerSection({
 
   return (
     <div className="pl-schedule-trigger-box">
-      <div className="pl-between" style={{ gap: 8, flexWrap: "wrap" }}>
-        <span className="pl-label" style={{ color: "var(--text-primary)", fontWeight: 600 }}>
+      <div className="pl-between pl-gap-2 pl-flex-wrap">
+        <span className="pl-label pl-text-primary pl-font-semibold">
           {t("schedules.scheduleTypeLabel")}
         </span>
         <SegmentedControl<ScheduleType>
@@ -258,7 +265,7 @@ export function ScheduleTriggerSection({
         <>
           <div className="pl-field">
             <span className="pl-label">{t("schedules.intervalMinutesLabel")}</span>
-            <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
+            <div className="pl-row pl-gap-2 pl-flex-wrap">
               <input
                 type="number"
                 min={1}
@@ -286,7 +293,7 @@ export function ScheduleTriggerSection({
           </div>
           <div className="pl-field">
             <span className="pl-label">{t("schedules.intervalActiveWindowLabel")}</span>
-            <div className="pl-row" style={{ gap: 8 }}>
+            <div className="pl-row pl-gap-2">
               <TimeInput
                 ariaLabel={t("schedules.fieldWindowStart")}
                 value={draft.intervalWindow?.start ?? ""}
@@ -300,9 +307,7 @@ export function ScheduleTriggerSection({
                   })
                 }
               />
-              <span className="muted" style={{ fontSize: 12 }}>
-                ~
-              </span>
+              <span className="muted pl-text-xs">~</span>
               <TimeInput
                 ariaLabel={t("schedules.fieldWindowEnd")}
                 value={draft.intervalWindow?.end ?? ""}
@@ -329,7 +334,7 @@ export function ScheduleTriggerSection({
           </div>
           <div className="pl-field">
             <span className="pl-label">{t("schedules.repeatDaysLabel")}</span>
-            <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
+            <div className="pl-row pl-flex-wrap pl-gap-1-5">
               {WEEKDAY_ORDER.map((day) => (
                 <FilterChip
                   key={day}
@@ -353,10 +358,8 @@ export function ScheduleTriggerSection({
               placeholder={t("schedules.cronExprPlaceholder")}
             />
           </label>
-          <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
-            <span className="muted" style={{ fontSize: 11.5 }}>
-              {t("schedules.cronPresetsLabel")}:{" "}
-            </span>
+          <div className="pl-row pl-flex-wrap pl-gap-1-5">
+            <span className="muted pl-text-xs">{t("schedules.cronPresetsLabel")}: </span>
             {CRON_PRESETS.map((preset) => (
               <FilterChip
                 key={preset}
@@ -374,19 +377,17 @@ export function ScheduleTriggerSection({
                 borderRadius: 8,
                 background: "var(--bg-surface)",
                 border: "1px solid var(--border-subtle)",
-                fontSize: 12,
+                fontSize: "var(--text-xs)",
               }}
             >
               {cronPreview.error ? (
-                <span style={{ color: "var(--danger)" }}>
+                <span className="pl-text-danger">
                   {t("schedules.cronPreviewInvalid", { error: cronPreview.error })}
                 </span>
               ) : (
                 <>
-                  <div className="muted" style={{ marginBottom: 4, fontSize: 11.5 }}>
-                    {t("schedules.cronPreviewTitle")}
-                  </div>
-                  <div className="pl-row tabular" style={{ flexWrap: "wrap", gap: 8 }}>
+                  <div className="muted pl-mb-1 pl-text-xs">{t("schedules.cronPreviewTitle")}</div>
+                  <div className="pl-row tabular pl-flex-wrap pl-gap-2">
                     {cronPreview.fires.map((ts) => (
                       <Badge key={ts} tone="amber">
                         {formatDateTime(ts)}
@@ -400,7 +401,7 @@ export function ScheduleTriggerSection({
         </>
       ) : (
         <>
-          <div className="pl-between" style={{ gap: 8 }}>
+          <div className="pl-between pl-gap-2">
             <span className="pl-label">{t("schedules.triggerMode")}</span>
             <SegmentedControl<TriggerMode>
               value={draftMode}
@@ -429,9 +430,7 @@ export function ScheduleTriggerSection({
                         value={win.start}
                         onChange={(val) => updateDraftWindowAt(idx, "start", val)}
                       />
-                      <span className="muted" style={{ fontSize: 12 }}>
-                        ~
-                      </span>
+                      <span className="muted pl-text-xs">~</span>
                       <TimeInput
                         ariaLabel={t("schedules.fieldWindowEnd")}
                         value={win.end}
@@ -544,7 +543,7 @@ export function ScheduleTriggerSection({
           )}
           <div className="pl-field">
             <span className="pl-label">{t("schedules.repeatDaysLabel")}</span>
-            <div className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
+            <div className="pl-row pl-flex-wrap pl-gap-1-5">
               {WEEKDAY_ORDER.map((day) => (
                 <FilterChip
                   key={day}

@@ -1,6 +1,18 @@
-import { AlertCircle, Check, Copy, Eye, EyeOff, KeyRound, ShieldCheck } from "lucide-react";
+import {
+  AlertCircle,
+  Check,
+  Copy,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Languages,
+  Moon,
+  ShieldCheck,
+  Sun,
+} from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { ApiError, api } from "../../lib/api/client.js";
+import { formatApiError } from "../../lib/api/errors.js";
 import { useAuth } from "../../lib/auth-context.js";
 import { type TranslateFn, useI18n } from "../../lib/i18n/index.js";
 import { useAppStore } from "../../lib/store.js";
@@ -32,9 +44,9 @@ const RESET_PASSWORD_CMD =
  * 控制台登录与首次管理员初始化界面（支持浏览器与 1Password 等密码管理器自动填充）。
  */
 export function AuthScreen() {
-  const { t, formatTime } = useI18n();
+  const { locale, setPreference, t, formatTime } = useI18n();
   const { authState, refreshAuthState } = useAuth();
-  const { refreshStatus, refreshDevices, pushToast } = useAppStore();
+  const { refreshStatus, refreshDevices, pushToast, resolvedTheme, setTheme } = useAppStore();
   const isSetup = authState.needsSetup || !authState.hasAdmin;
 
   const [username, setUsername] = useState("admin");
@@ -45,6 +57,7 @@ export function AuthScreen() {
   const [lockedUntil, setLockedUntil] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [submitting, setSubmitting] = useState(false);
+  const [showResetHelp, setShowResetHelp] = useState(false);
   const [resetCmdCopied, setResetCmdCopied] = useState(false);
 
   const handleCopyResetCmd = () => {
@@ -129,7 +142,7 @@ export function AuthScreen() {
           return;
         }
       }
-      setError(err instanceof Error ? err.message : String(err));
+      setError(formatApiError(err, t, { context: isSetup ? "setup" : "login" }));
     } finally {
       setSubmitting(false);
     }
@@ -141,6 +154,31 @@ export function AuthScreen() {
   return (
     <div className="pl-auth-page">
       <div className="pl-card pl-auth-card">
+        <div className="pl-auth-toolbar">
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={t("auth.switchLangAria")}
+            onClick={() => setPreference(locale === "zh-CN" ? "en-US" : "zh-CN")}
+          >
+            <Languages size={14} aria-hidden="true" />
+            <span>{locale === "zh-CN" ? "EN" : "中文"}</span>
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            iconOnly
+            aria-label={resolvedTheme === "dark" ? t("nav.switchToLight") : t("nav.switchToDark")}
+            title={resolvedTheme === "dark" ? t("nav.switchToLight") : t("nav.switchToDark")}
+            onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+          >
+            {resolvedTheme === "dark" ? (
+              <Sun size={14} aria-hidden="true" />
+            ) : (
+              <Moon size={14} aria-hidden="true" />
+            )}
+          </Button>
+        </div>
         <div className="pl-auth-head">
           <img src="/logo.svg" alt="Pilotlight Logo" className="pl-auth-logo" />
           <div>
@@ -221,10 +259,11 @@ export function AuthScreen() {
           <Button
             type="submit"
             variant="primary"
+            loading={submitting}
             disabled={submitting || isLocked}
             style={{ width: "100%", marginTop: 4, minHeight: 38 }}
           >
-            {isSetup ? <ShieldCheck size={15} /> : <KeyRound size={15} />}
+            {!submitting && (isSetup ? <ShieldCheck size={15} /> : <KeyRound size={15} />)}
             {submitting
               ? t("auth.submitting")
               : isLocked
@@ -237,19 +276,31 @@ export function AuthScreen() {
 
         {!isSetup && (
           <div className="pl-auth-reset">
-            <span className="muted">{t("auth.forgotHintPrefix")}</span>
-            <div className="pl-auth-reset-cmd">
-              <code className="mono">{RESET_PASSWORD_CMD}</code>
-              <button
-                type="button"
-                className="pl-diag-copy-btn"
-                title={t("common.copy")}
-                aria-label={t("common.copy")}
-                onClick={handleCopyResetCmd}
-              >
-                {resetCmdCopied ? <Check size={12} /> : <Copy size={12} />}
-              </button>
-            </div>
+            <button
+              type="button"
+              className="pl-auth-reset-toggle"
+              aria-expanded={showResetHelp}
+              onClick={() => setShowResetHelp((v) => !v)}
+            >
+              {t("auth.forgotToggle")}
+            </button>
+            {showResetHelp && (
+              <>
+                <span className="muted">{t("auth.forgotHintPrefix")}</span>
+                <div className="pl-auth-reset-cmd">
+                  <code className="mono">{RESET_PASSWORD_CMD}</code>
+                  <button
+                    type="button"
+                    className="pl-diag-copy-btn"
+                    title={t("common.copy")}
+                    aria-label={t("common.copy")}
+                    onClick={handleCopyResetCmd}
+                  >
+                    {resetCmdCopied ? <Check size={12} /> : <Copy size={12} />}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         )}
       </div>
