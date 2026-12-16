@@ -1076,7 +1076,7 @@ export function ScreenToolsModal({
                 style={{
                   minHeight: 28,
                   padding: "3px 10px",
-                  fontSize: 12.5,
+                  fontSize: "var(--text-sm)",
                   display: "inline-flex",
                   alignItems: "center",
                   gap: 5,
@@ -1092,7 +1092,7 @@ export function ScreenToolsModal({
                 style={{
                   minHeight: 28,
                   padding: "3px 10px",
-                  fontSize: 12.5,
+                  fontSize: "var(--text-sm)",
                   display: "inline-flex",
                   alignItems: "center",
                   gap: 5,
@@ -1108,7 +1108,7 @@ export function ScreenToolsModal({
                 style={{
                   minHeight: 28,
                   padding: "3px 10px",
-                  fontSize: 12.5,
+                  fontSize: "var(--text-sm)",
                   display: "inline-flex",
                   alignItems: "center",
                   gap: 5,
@@ -1200,7 +1200,7 @@ export function ScreenToolsModal({
             <div ref={stageRef} className="pl-screen-tools-stage">
               <div className="pl-screen-tools-stage-bar">
                 {mode === "elements" ? (
-                  <span className="pl-row" style={{ gap: 6 }}>
+                  <span className="pl-row pl-gap-1-5">
                     <FilterChip active={showUiLayer} onClick={() => setShowUiLayer((v) => !v)}>
                       {t("devices.tools.layerUi")}
                     </FilterChip>
@@ -1209,7 +1209,7 @@ export function ScreenToolsModal({
                     </FilterChip>
                   </span>
                 ) : hoverCoord && data ? (
-                  <span className="mono tabular" style={{ color: "#fcd34d", fontSize: 11.5 }}>
+                  <span className="mono tabular pl-text-accent pl-text-xs">
                     {t("devices.tools.coordsHover", {
                       x: hoverCoord.x,
                       y: hoverCoord.y,
@@ -1503,7 +1503,10 @@ export function ScreenToolsModal({
                       </Badge>
                     </div>
                     {!coordPick ? (
-                      <div className="muted" style={{ fontSize: 12.5, lineHeight: 1.6 }}>
+                      <div
+                        className="muted"
+                        style={{ fontSize: "var(--text-sm)", lineHeight: 1.6 }}
+                      >
                         {t("devices.tools.coordsEmptyPrefix")}
                         <strong>{t("devices.tools.coordsEmptyClick")}</strong>
                         {t("devices.tools.coordsEmptyMid")}
@@ -1512,7 +1515,7 @@ export function ScreenToolsModal({
                       </div>
                     ) : coordPick.kind === "tap" ? (
                       <>
-                        <div className="mono" style={{ fontSize: 12 }}>
+                        <div className="mono pl-text-xs">
                           {t("devices.tools.pixelCoords", { x: coordPick.x, y: coordPick.y })}
                           <br />
                           {t("devices.tools.normCoords", {
@@ -1522,11 +1525,11 @@ export function ScreenToolsModal({
                         </div>
                         <pre
                           className="pl-log-box mono"
-                          style={{ margin: 0, fontSize: 11.5, whiteSpace: "pre-wrap" }}
+                          style={{ margin: 0, fontSize: "var(--text-xs)", whiteSpace: "pre-wrap" }}
                         >
                           {`await ctx.device.click(${coordPick.x}, ${coordPick.y});`}
                         </pre>
-                        <div className="pl-row" style={{ gap: 6 }}>
+                        <div className="pl-row pl-gap-1-5">
                           <Button
                             size="sm"
                             variant="primary"
@@ -1558,7 +1561,7 @@ export function ScreenToolsModal({
                       </>
                     ) : (
                       <>
-                        <div className="mono" style={{ fontSize: 12 }}>
+                        <div className="mono pl-text-xs">
                           {t("devices.tools.swipeEndpoints", {
                             x1: coordPick.x1,
                             y1: coordPick.y1,
@@ -1574,11 +1577,11 @@ export function ScreenToolsModal({
                         </div>
                         <pre
                           className="pl-log-box mono"
-                          style={{ margin: 0, fontSize: 11.5, whiteSpace: "pre-wrap" }}
+                          style={{ margin: 0, fontSize: "var(--text-xs)", whiteSpace: "pre-wrap" }}
                         >
                           {`await ctx.device.swipe(${coordPick.x1}, ${coordPick.y1}, ${coordPick.x2}, ${coordPick.y2}, 0.4);`}
                         </pre>
-                        <div className="pl-row" style={{ gap: 6 }}>
+                        <div className="pl-row pl-gap-1-5">
                           <Button
                             size="sm"
                             variant="primary"
@@ -1616,7 +1619,7 @@ export function ScreenToolsModal({
                   </div>
                 ) : (
                   <>
-                    <div style={{ position: "relative", flexShrink: 0 }}>
+                    <div className="pl-relative pl-shrink-0">
                       <Search
                         size={14}
                         className="muted"
@@ -1638,9 +1641,9 @@ export function ScreenToolsModal({
                     </div>
 
                     {pickedTarget && data ? (
-                      <div className="pl-studio-card" style={{ flexShrink: 0 }}>
+                      <div className="pl-studio-card pl-shrink-0">
                         <div className="pl-between">
-                          <strong style={{ fontSize: 13 }}>
+                          <strong className="pl-text-sm">
                             {t("devices.tools.selectedNode", { index: pickedTarget.index })}
                           </strong>
                           <Badge tone={pickedTarget.node.source === "ocr" ? "amber" : "info"}>
@@ -1650,23 +1653,23 @@ export function ScreenToolsModal({
                               : ""}
                           </Badge>
                         </div>
-                        <div style={{ fontSize: 12.5 }}>
+                        <div className="pl-text-sm">
                           <span className="muted">{t("devices.tools.textLabel")}</span>
                           <span className="mono">
                             {pickedTarget.node.text || t("devices.tools.emptyText")}
                           </span>
                         </div>
-                        <div className="mono muted" style={{ fontSize: 11.5 }}>
+                        <div className="mono muted pl-text-xs">
                           center: ({pickedTarget.node.center.x}, {pickedTarget.node.center.y}) ·
                           bounds: [{pickedTarget.node.bounds.join(", ")}]
                         </div>
                         {pickedTarget.node.resourceId && (
-                          <div className="mono" style={{ fontSize: 11.5, wordBreak: "break-all" }}>
+                          <div className="mono pl-text-xs pl-break-all">
                             resourceId: {pickedTarget.node.resourceId}
                           </div>
                         )}
                         {pickedTarget.node.contentDesc && (
-                          <div className="mono" style={{ fontSize: 11.5, wordBreak: "break-all" }}>
+                          <div className="mono pl-text-xs pl-break-all">
                             contentDesc: {pickedTarget.node.contentDesc}
                           </div>
                         )}
@@ -1680,11 +1683,8 @@ export function ScreenToolsModal({
                               borderTop: "1px dashed var(--border-subtle)",
                             }}
                           >
-                            <div className="pl-between" style={{ gap: 6 }}>
-                              <span
-                                className="pl-row muted"
-                                style={{ gap: 4, fontSize: 11.5, fontWeight: 600 }}
-                              >
+                            <div className="pl-between pl-gap-1-5">
+                              <span className="pl-row muted pl-gap-1 pl-text-xs pl-font-semibold">
                                 <Sparkles size={11} /> {t("devices.tools.selectorStrategies")}
                               </span>
                               {activeCandidate && (
@@ -1697,7 +1697,7 @@ export function ScreenToolsModal({
                                 </Badge>
                               )}
                             </div>
-                            <div className="pl-row" style={{ gap: 4, flexWrap: "wrap" }}>
+                            <div className="pl-row pl-gap-1 pl-flex-wrap">
                               {pickedCandidates.map((cand) => {
                                 const kindLabel =
                                   cand.kind === "resourceId"
@@ -1730,7 +1730,7 @@ export function ScreenToolsModal({
                               <code
                                 className="mono"
                                 style={{
-                                  fontSize: 11,
+                                  fontSize: "var(--text-2xs)",
                                   padding: "4px 6px",
                                   borderRadius: 6,
                                   background: "var(--bg-sunken)",
@@ -1745,7 +1745,7 @@ export function ScreenToolsModal({
                             )}
                           </div>
                         )}
-                        <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                        <div className="pl-row pl-gap-1-5 pl-flex-wrap">
                           <Button
                             size="sm"
                             variant="primary"
@@ -1854,10 +1854,7 @@ export function ScreenToolsModal({
                         </div>
                       </div>
                     ) : (
-                      <div
-                        className="pl-studio-card muted"
-                        style={{ fontSize: 12.5, flexShrink: 0 }}
-                      >
+                      <div className="pl-studio-card muted pl-text-sm pl-shrink-0">
                         {t("devices.tools.pickHint")}
                       </div>
                     )}
@@ -1883,10 +1880,7 @@ export function ScreenToolsModal({
                                 node.resourceId ||
                                 t("devices.tools.noTextNode")}
                             </span>
-                            <span
-                              className="muted mono tabular"
-                              style={{ fontSize: 11, flexShrink: 0 }}
-                            >
+                            <span className="muted mono tabular pl-text-2xs pl-shrink-0">
                               ({node.center.x},{node.center.y})
                             </span>
                           </button>
@@ -1904,7 +1898,7 @@ export function ScreenToolsModal({
             <div ref={stageRef} className="pl-screen-tools-stage">
               <div className="pl-screen-tools-stage-bar">
                 <span className="muted">{t("devices.tools.cropGuidePro")}</span>
-                <div className="pl-row" style={{ gap: 6 }}>
+                <div className="pl-row pl-gap-1-5">
                   {matchResult && (
                     <>
                       <Badge tone={matchResult.hits.length > 0 ? "success" : "neutral"}>
@@ -2133,8 +2127,8 @@ export function ScreenToolsModal({
                 {/* 区块 1：裁剪结果预览 + 前景透明 Mask */}
                 <div className="pl-studio-card">
                   <div className="pl-between">
-                    <strong style={{ fontSize: 13 }}>{t("devices.tools.cropPreviewTitle")}</strong>
-                    <div className="pl-row" style={{ gap: 6 }}>
+                    <strong className="pl-text-sm">{t("devices.tools.cropPreviewTitle")}</strong>
+                    <div className="pl-row pl-gap-1-5">
                       {normalizedSelection && (
                         <Badge tone="amber">
                           <span className="mono tabular">
@@ -2171,9 +2165,7 @@ export function ScreenToolsModal({
                         }}
                       />
                     ) : (
-                      <span className="muted" style={{ fontSize: 12 }}>
-                        {t("devices.tools.cropEmptyHint")}
-                      </span>
+                      <span className="muted pl-text-xs">{t("devices.tools.cropEmptyHint")}</span>
                     )}
                   </div>
 
@@ -2203,7 +2195,7 @@ export function ScreenToolsModal({
 
                   {maskEnabled && (
                     <div className="pl-studio-subpanel">
-                      <div className="pl-row" style={{ gap: 6 }}>
+                      <div className="pl-row pl-gap-1-5">
                         <Button
                           size="sm"
                           variant={maskPolarity === "bright" ? "primary" : "default"}
@@ -2219,10 +2211,10 @@ export function ScreenToolsModal({
                           {t("devices.tools.maskDark")}
                         </Button>
                       </div>
-                      <label className="pl-field" style={{ gap: 4 }}>
+                      <label className="pl-field pl-gap-1">
                         <div className="pl-between">
                           <span className="pl-label">{t("devices.tools.maskThreshold")}</span>
-                          <span className="mono tabular" style={{ fontSize: 12, fontWeight: 600 }}>
+                          <span className="mono tabular pl-text-xs pl-font-semibold">
                             {maskThreshold}
                           </span>
                         </div>
@@ -2241,7 +2233,7 @@ export function ScreenToolsModal({
 
                 {/* 区块 2：保存与匹配配置 */}
                 <div className="pl-studio-card">
-                  <strong style={{ fontSize: 13 }}>{t("devices.tools.sectionMatching")}</strong>
+                  <strong className="pl-text-sm">{t("devices.tools.sectionMatching")}</strong>
 
                   <label className="pl-field">
                     <span className="pl-label">{t("devices.template.targetScript")}</span>
@@ -2314,9 +2306,7 @@ export function ScreenToolsModal({
                         flexWrap: "nowrap",
                       }}
                     >
-                      <span className="pl-label" style={{ whiteSpace: "nowrap" }}>
-                        {t("devices.template.useRoi")}
-                      </span>
+                      <span className="pl-label pl-nowrap">{t("devices.template.useRoi")}</span>
                       <ToggleSwitch
                         checked={useRoi}
                         ariaLabel={t("devices.template.useRoi")}
@@ -2325,13 +2315,10 @@ export function ScreenToolsModal({
                     </div>
                   </div>
 
-                  <label className="pl-field" style={{ gap: 6 }}>
+                  <label className="pl-field pl-gap-1-5">
                     <div className="pl-between">
                       <span className="pl-label">{t("devices.template.threshold")}</span>
-                      <span
-                        className="mono tabular"
-                        style={{ fontSize: 12.5, fontWeight: 700, color: "var(--accent-primary)" }}
-                      >
+                      <span className="mono tabular pl-text-sm pl-font-bold pl-text-accent">
                         {threshold.toFixed(2)}
                       </span>
                     </div>
@@ -2351,16 +2338,17 @@ export function ScreenToolsModal({
                 {normalizedSelection && (
                   <div className="pl-studio-card">
                     <div className="pl-between">
-                      <strong style={{ fontSize: 12.5 }}>
-                        {t("devices.tools.codeSnippetTitle")}
-                      </strong>
-                      <span className="muted mono" style={{ fontSize: 11 }}>
-                        {normalizedAssetPath}
-                      </span>
+                      <strong className="pl-text-sm">{t("devices.tools.codeSnippetTitle")}</strong>
+                      <span className="muted mono pl-text-2xs">{normalizedAssetPath}</span>
                     </div>
                     <pre
                       className="pl-log-box mono"
-                      style={{ margin: 0, whiteSpace: "pre-wrap", fontSize: 11, maxHeight: 116 }}
+                      style={{
+                        margin: 0,
+                        whiteSpace: "pre-wrap",
+                        fontSize: "var(--text-2xs)",
+                        maxHeight: 116,
+                      }}
                     >
                       {cropCodeSnippet}
                     </pre>
@@ -2370,8 +2358,8 @@ export function ScreenToolsModal({
                 {/* 区块 4：已有脚本图片资产列表 */}
                 {selectedScriptId && (
                   <div className="pl-studio-card">
-                    <div className="pl-between" style={{ gap: 6 }}>
-                      <strong style={{ fontSize: 12.5 }}>
+                    <div className="pl-between pl-gap-1-5">
+                      <strong className="pl-text-sm">
                         {t("devices.template.assetsHeader", { count: assets.length })}
                       </strong>
                       <Button
@@ -2387,9 +2375,7 @@ export function ScreenToolsModal({
                       </Button>
                     </div>
                     {assets.length === 0 ? (
-                      <div className="muted" style={{ fontSize: 11.5 }}>
-                        {t("devices.template.noAssets")}
-                      </div>
+                      <div className="muted pl-text-xs">{t("devices.template.noAssets")}</div>
                     ) : (
                       <div className="pl-template-asset-grid pl-studio-asset-grid">
                         {assets.map((asset) => {

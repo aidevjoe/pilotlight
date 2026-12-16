@@ -3,7 +3,6 @@ import {
   Check,
   Copy,
   Crosshair,
-  HeartPulse,
   Link2,
   RefreshCw,
   ScanText,
@@ -522,15 +521,6 @@ export function DeviceDiagnosticsDrawer({
                 ? t("devices.diag.reconnecting")
                 : t("devices.diag.reconnectBtn")}
             </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busyAction !== null}
-              onClick={() => void runHealthCheck(deviceId)}
-            >
-              <HeartPulse size={12} />
-              {busyAction === "health" ? t("common.processing") : t("devices.diag.checkConn")}
-            </Button>
           </div>
         </section>
 
@@ -654,13 +644,13 @@ export function DeviceDiagnosticsDrawer({
             <div className="pl-diag-card-title-group">
               <h4 className="pl-diag-card-title">{t("devices.diag.sectionResultTitle")}</h4>
               {ocrResult && (
-                <span className="muted tabular" style={{ fontSize: 11.5 }}>
+                <span className="muted tabular pl-text-xs">
                   {formatClockTime(ocrResult.testedAt)}
                 </span>
               )}
             </div>
             {ocrResult && (
-              <div className="pl-row" style={{ gap: 4 }}>
+              <div className="pl-row pl-gap-1">
                 {totalTextCount > 0 && (
                   <Button size="sm" variant="ghost" onClick={handleCopyAllText}>
                     <Copy size={12} />
@@ -684,7 +674,7 @@ export function DeviceDiagnosticsDrawer({
 
           {busyAction === "ocrTest" ? (
             <div className="pl-diag-ocr-loading">
-              <div className="pl-row" style={{ gap: 8, fontSize: 12.5 }}>
+              <div className="pl-row pl-gap-2 pl-text-sm">
                 <RefreshCw size={13} className="pl-spin" />
                 <span className="secondary">{t("devices.diag.runningOcr")}</span>
               </div>

@@ -79,6 +79,8 @@ export function DeviceFormModal({
     null,
   );
   const [savingDevice, setSavingDevice] = useState(false);
+  const [addrError, setAddrError] = useState<string | null>(null);
+  const addrInputRef = useRef<HTMLInputElement | null>(null);
 
   const [probing, setProbing] = useState(false);
   const [probeResult, setProbeResult] = useState<DeviceProbePayload | null>(null);
@@ -157,6 +159,7 @@ export function DeviceFormModal({
     setPairingCode("");
     setPairResult(null);
     setDeviceIdTouched(false);
+    setAddrError(null);
 
     if (!target) return;
     if (target.mode === "edit") {
@@ -328,6 +331,12 @@ export function DeviceFormModal({
 
   const submitForm = async () => {
     if (savingDevice) return;
+    if (!transportAddr.trim()) {
+      setAddrError(t("devices.form.enterAddrToast"));
+      addrInputRef.current?.focus();
+      return;
+    }
+    setAddrError(null);
     setSavingDevice(true);
     try {
       const scrcpyOverride = buildScrcpyOverridePayload();
@@ -417,14 +426,16 @@ export function DeviceFormModal({
       </div>
       <div className="pl-field">
         <span className="pl-label">{t("devices.form.addrLabel")}</span>
-        <div className="pl-row" style={{ gap: 8 }}>
+        <div className="pl-row pl-gap-2">
           <input
-            className="pl-input mono"
-            style={{ flex: 1 }}
+            ref={addrInputRef}
+            className="pl-input mono pl-flex-1"
+            aria-invalid={Boolean(addrError) || undefined}
             value={transportAddr}
             onChange={(e) => {
               const nextAddr = e.target.value;
               setTransportAddr(nextAddr);
+              if (addrError) setAddrError(null);
               setProbeResult(null);
               if (!editing && !deviceIdTouched && !target?.preset?.resolvedDeviceId) {
                 setDeviceId(
@@ -450,6 +461,11 @@ export function DeviceFormModal({
             <PlugZap size={13} /> {probing ? t("devices.form.probing") : t("devices.form.testConn")}
           </Button>
         </div>
+        {addrError && (
+          <div className="pl-field-error" role="alert">
+            {addrError}
+          </div>
+        )}
       </div>
       <label className="pl-field">
         <span className="pl-label">{t("devices.form.nameLabel")}</span>
@@ -478,8 +494,8 @@ export function DeviceFormModal({
                 : "danger"
           }
         >
-          <div className="pl-between" style={{ gap: 8 }}>
-            <div className="pl-row" style={{ gap: 6 }}>
+          <div className="pl-between pl-gap-2">
+            <div className="pl-row pl-gap-1-5">
               {probeResult.state === "online" ? (
                 <CheckCircle2 size={15} style={{ color: "var(--status-success)" }} />
               ) : probeResult.state === "unauthorized" ? (
@@ -505,12 +521,12 @@ export function DeviceFormModal({
           </div>
           <div className="muted">{probeResult.message}</div>
           {probeResult.state === "unauthorized" && platform === "ios" && (
-            <div style={{ fontSize: 12, lineHeight: 1.5, marginTop: 2 }}>
+            <div style={{ fontSize: "var(--text-xs)", lineHeight: 1.5, marginTop: 2 }}>
               {t("devices.form.iosTokenHint")}
             </div>
           )}
           {probeResult.state === "unauthorized" && platform === "android" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 2 }}>
+            <div className="pl-flex-col pl-gap-1-5 pl-mt-0-5">
               <div style={{ lineHeight: 1.5 }}>
                 {t("devices.form.authStep1Prefix")}
                 <strong>{t("devices.form.authStep1Allow")}</strong>
@@ -534,9 +550,7 @@ export function DeviceFormModal({
           {probeResult.state !== "online" &&
             probeResult.state !== "unauthorized" &&
             platform === "android" && (
-              <div className="muted" style={{ fontSize: 12 }}>
-                {t("devices.form.probeHint")}
-              </div>
+              <div className="muted pl-text-xs">{t("devices.form.probeHint")}</div>
             )}
         </div>
       )}
@@ -551,7 +565,7 @@ export function DeviceFormModal({
         >
           {!editing && (
             <>
-              <label className="pl-field" style={{ marginBottom: 0 }}>
+              <label className="pl-field pl-mb-0">
                 <span className="pl-label">{t("devices.form.deviceIdLabel")}</span>
                 <input
                   className="pl-input mono"
@@ -563,9 +577,7 @@ export function DeviceFormModal({
                   placeholder={t("devices.form.deviceIdPlaceholder")}
                 />
               </label>
-              <div className="muted" style={{ fontSize: 12 }}>
-                {t("devices.form.deviceIdCreateHint")}
-              </div>
+              <div className="muted pl-text-xs">{t("devices.form.deviceIdCreateHint")}</div>
             </>
           )}
 
@@ -580,8 +592,8 @@ export function DeviceFormModal({
                   : {}),
               }}
             >
-              <div className="pl-grid pl-grid-2">
-                <label className="pl-field" style={{ marginBottom: 0 }}>
+              <div className={editing ? "pl-grid pl-grid-2" : undefined}>
+                <label className="pl-field pl-mb-0">
                   <span className="pl-label">{t("devices.form.castingPresetLabel")}</span>
                   <select
                     className="pl-select"
@@ -604,25 +616,25 @@ export function DeviceFormModal({
                     )}
                   </select>
                 </label>
-                <label className="pl-field" style={{ marginBottom: 0 }}>
-                  <span className="pl-label">{t("devices.form.castingCodecLabel")}</span>
-                  <select
-                    className="pl-select"
-                    value={castingCodec}
-                    onChange={(e) =>
-                      setCastingCodec(e.target.value as "inherit" | ScrcpyVideoCodecPreference)
-                    }
-                  >
-                    <option value="inherit">{t("devices.form.castingCodecInherit")}</option>
-                    <option value="auto">{t("settings.casting.codecAuto")}</option>
-                    <option value="h264">H.264</option>
-                    <option value="h265">H.265</option>
-                  </select>
-                </label>
+                {editing && (
+                  <label className="pl-field pl-mb-0">
+                    <span className="pl-label">{t("devices.form.castingCodecLabel")}</span>
+                    <select
+                      className="pl-select"
+                      value={castingCodec}
+                      onChange={(e) =>
+                        setCastingCodec(e.target.value as "inherit" | ScrcpyVideoCodecPreference)
+                      }
+                    >
+                      <option value="inherit">{t("devices.form.castingCodecInherit")}</option>
+                      <option value="auto">{t("settings.casting.codecAuto")}</option>
+                      <option value="h264">H.264</option>
+                      <option value="h265">H.265</option>
+                    </select>
+                  </label>
+                )}
               </div>
-              <div className="muted" style={{ fontSize: 12 }}>
-                {t("devices.form.castingPresetHint")}
-              </div>
+              <div className="muted pl-text-xs">{t("devices.form.castingPresetHint")}</div>
             </div>
           )}
         </CollapsibleSection>
@@ -639,10 +651,8 @@ export function DeviceFormModal({
               !target.preset.info.includes("mdns:tcp"),
           )}
         >
-          <div className="muted" style={{ fontSize: 12 }}>
-            {t("devices.form.pairGuide")}
-          </div>
-          <div className="pl-row" style={{ gap: 8, flexWrap: "wrap" }}>
+          <div className="muted pl-text-xs">{t("devices.form.pairGuide")}</div>
+          <div className="pl-row pl-gap-2 pl-flex-wrap">
             <input
               className="pl-input mono"
               style={{ flex: 2, minWidth: 160 }}
@@ -670,7 +680,7 @@ export function DeviceFormModal({
           {pairResult && (
             <div
               style={{
-                fontSize: 12,
+                fontSize: "var(--text-xs)",
                 color: pairResult.ok ? "var(--status-success)" : "var(--status-danger)",
               }}
             >

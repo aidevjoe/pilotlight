@@ -518,14 +518,14 @@ function DeviceWallTile({
     >
       <div className="pl-wall-tile-head">
         <div className="pl-wall-tile-identity">
-          <strong className="pl-device-name" title={device.name} style={{ fontSize: 13 }}>
+          <strong className="pl-device-name pl-text-sm" title={device.name}>
             {device.name}
           </strong>
           {battery?.level !== null && battery?.level !== undefined && (
             <DeviceBatteryIcon level={battery.level} charging={battery.charging} />
           )}
         </div>
-        <div className="pl-row" style={{ gap: 4, flexShrink: 0 }}>
+        <div className="pl-row pl-gap-1 pl-shrink-0">
           {onMakeMaster && (
             <button
               type="button"
@@ -1064,7 +1064,7 @@ export function DeviceWallView({
                   ]}
                 />
               ) : (
-                <span className="muted" style={{ fontSize: 12.5 }}>
+                <span className="muted pl-text-sm">
                   {t("devices.wall.summary", { count: devices.length })}
                 </span>
               )}
@@ -1090,9 +1090,7 @@ export function DeviceWallView({
                     {t("devices.wall.syncedCount", { count: syncTargetIds.length })}
                   </Badge>
                   {syncTargetIds.length === 1 && (
-                    <span className="muted" style={{ fontSize: 12 }}>
-                      {t("devices.wall.syncedOneHint")}
-                    </span>
+                    <span className="muted pl-text-xs">{t("devices.wall.syncedOneHint")}</span>
                   )}
                   {syncTargetIds.length >= 2 && masterDevice && (
                     <Button
@@ -1187,7 +1185,7 @@ export function DeviceWallView({
         <div className="pl-wall-sync-split">
           <Card className="pl-wall-master-pane">
             <div className="pl-wall-master-head">
-              <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
+              <div className="pl-row pl-gap-1-5 pl-min-w-0">
                 <Badge tone="amber">{t("devices.wall.masterBadge")}</Badge>
                 <strong className="pl-device-name" title={masterDevice.name}>
                   {masterDevice.name}
@@ -1221,7 +1219,7 @@ export function DeviceWallView({
 
           <div className="pl-wall-slaves-pane">
             <div className="pl-wall-slaves-head">
-              <span className="muted" style={{ fontSize: 12.5 }}>
+              <span className="muted pl-text-sm">
                 {t("devices.wall.slavesHeading", { count: slaveItems.length })}
               </span>
               {idleSyncCandidates.length > 0 && (

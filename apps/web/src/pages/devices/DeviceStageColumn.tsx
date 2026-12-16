@@ -8,13 +8,21 @@ import {
   Crosshair,
   HeartPulse,
   Maximize2,
+  PanelLeftClose,
+  PanelLeftOpen,
   PanelTop,
   ScanSearch,
   SquareTerminal,
   Terminal,
   Wrench,
 } from "lucide-react";
-import { type RefObject, useEffect, useRef, useState } from "react";
+import {
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { DeviceBatteryIcon, useDeviceBattery } from "../../components/device/DeviceBatteryIcon.js";
 import {
   type ConsoleToolboxState,
@@ -39,10 +47,17 @@ interface DeviceStageColumnProps {
   logcatActive?: boolean;
   isWideLayout?: boolean;
   autoLandscape?: boolean;
+  railCollapsed?: boolean;
+  isDragging?: boolean;
+  isDropTarget?: boolean;
+  dragOffset?: { x: number; y: number } | null;
+  onColRef?: (el: HTMLElement | null) => void;
   screenConsoleRef: RefObject<DeviceScreenConsoleHandle | null>;
   onPausedChange: (paused: boolean) => void;
   onToggleLogcat?: () => void;
   onToggleWideLayout?: () => void;
+  onToggleRailCollapsed?: () => void;
+  onCardPointerDown?: (e: ReactPointerEvent<HTMLElement>) => void;
   onScreenSizeChange?: (size: { width: number; height: number }) => void;
   onOpenCastingSettings: () => void;
   onScriptCreated: () => void;
@@ -57,10 +72,17 @@ export function DeviceStageColumn({
   logcatActive,
   isWideLayout = false,
   autoLandscape = false,
+  railCollapsed = false,
+  isDragging = false,
+  isDropTarget = false,
+  dragOffset = null,
+  onColRef,
   screenConsoleRef,
   onPausedChange,
   onToggleLogcat,
   onToggleWideLayout,
+  onToggleRailCollapsed,
+  onCardPointerDown,
   onScreenSizeChange,
   onOpenCastingSettings,
   onScriptCreated,
@@ -77,6 +99,7 @@ export function DeviceStageColumn({
   const [toolboxOpen, setToolboxOpen] = useState(false);
   const [capturingScreenshot, setCapturingScreenshot] = useState(false);
   const toolboxRef = useRef<HTMLDivElement | null>(null);
+  const toolboxBtnRef = useRef<HTMLButtonElement | null>(null);
   const [toolboxState, setToolboxState] = useState<ConsoleToolboxState>({
     recording: false,
     recorderOpen: false,
@@ -105,7 +128,10 @@ export function DeviceStageColumn({
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setToolboxOpen(false);
+      if (e.key === "Escape") {
+        setToolboxOpen(false);
+        toolboxBtnRef.current?.focus();
+      }
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -141,7 +167,19 @@ export function DeviceStageColumn({
     resolvedStreamStatus === t("devices.stream.disconnected");
 
   return (
-    <div className="pl-device-stage-col">
+    <section
+      ref={onColRef}
+      aria-label={selectedDev.name}
+      className="pl-device-stage-col"
+      data-dragging={isDragging ? "true" : undefined}
+      data-drop-target={isDropTarget ? "true" : undefined}
+      style={
+        isDragging && dragOffset
+          ? { transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) scale(0.985)` }
+          : undefined
+      }
+      onPointerDown={onCardPointerDown}
+    >
       <Card>
         <header className="pl-stage-header">
           <div className="pl-stage-identity">
@@ -178,8 +216,25 @@ export function DeviceStageColumn({
           </div>
           <div className="pl-stage-actions">
             <div className="pl-stage-icon-group">
+              {onToggleRailCollapsed && (
+                <button
+                  type="button"
+                  className="pl-stage-icon-btn pl-stage-rail-toggle"
+                  data-active={railCollapsed ? "true" : undefined}
+                  title={
+                    railCollapsed ? t("devices.stage.railExpand") : t("devices.stage.railCollapse")
+                  }
+                  aria-label={
+                    railCollapsed ? t("devices.stage.railExpand") : t("devices.stage.railCollapse")
+                  }
+                  onClick={onToggleRailCollapsed}
+                >
+                  {railCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
+                </button>
+              )}
               <div className="pl-toolbox-wrap" ref={toolboxRef}>
                 <button
+                  ref={toolboxBtnRef}
                   type="button"
                   className="pl-stage-icon-btn"
                   data-active={toolboxOpen || hasActiveTool ? "true" : undefined}
@@ -194,30 +249,9 @@ export function DeviceStageColumn({
                 </button>
                 {toolboxOpen && (
                   <div className="pl-toolbox-menu" role="menu">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="pl-toolbox-item"
-                      onClick={() => {
-                        setToolboxOpen(false);
-                        screenConsoleRef.current?.openTools("elements");
-                      }}
-                    >
-                      <Crosshair size={14} />
-                      <span>{t("devices.toolbox.inspect")}</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="pl-toolbox-item"
-                      onClick={() => {
-                        setToolboxOpen(false);
-                        screenConsoleRef.current?.openTools("template");
-                      }}
-                    >
-                      <Crop size={14} />
-                      <span>{t("devices.toolbox.template")}</span>
-                    </button>
+                    <div className="pl-toolbox-group-label" role="presentation">
+                      {t("devices.toolbox.groupOps")}
+                    </div>
                     <button
                       type="button"
                       role="menuitem"
@@ -259,7 +293,54 @@ export function DeviceStageColumn({
                       <Camera size={14} />
                       <span>{t("devices.toolbox.screenshot")}</span>
                     </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="pl-toolbox-item"
+                      data-active={diagOpen ? "true" : undefined}
+                      onClick={() => {
+                        setToolboxOpen(false);
+                        setDiagOpen((v) => !v);
+                      }}
+                    >
+                      <HeartPulse size={14} />
+                      <span>
+                        {diagOpen ? t("devices.stage.diagCollapse") : t("devices.stage.diagLabel")}
+                      </span>
+                      {diagOpen && (
+                        <span className="pl-toolbox-item-badge">
+                          {t("devices.toolbox.activeTag")}
+                        </span>
+                      )}
+                    </button>
                     <div className="pl-toolbox-divider" aria-hidden="true" />
+                    <div className="pl-toolbox-group-label" role="presentation">
+                      {t("devices.toolbox.groupDev")}
+                    </div>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="pl-toolbox-item"
+                      onClick={() => {
+                        setToolboxOpen(false);
+                        screenConsoleRef.current?.openTools("elements");
+                      }}
+                    >
+                      <Crosshair size={14} />
+                      <span>{t("devices.toolbox.inspect")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="pl-toolbox-item"
+                      onClick={() => {
+                        setToolboxOpen(false);
+                        screenConsoleRef.current?.openTools("template");
+                      }}
+                    >
+                      <Crop size={14} />
+                      <span>{t("devices.toolbox.template")}</span>
+                    </button>
                     <button
                       type="button"
                       role="menuitem"
@@ -275,11 +356,7 @@ export function DeviceStageColumn({
                     >
                       <CircleDot
                         size={14}
-                        style={
-                          toolboxState.recording
-                            ? { color: "var(--status-danger, #ef4444)" }
-                            : undefined
-                        }
+                        className={toolboxState.recording ? "pl-text-danger" : undefined}
                       />
                       <span>
                         {toolboxState.recording
@@ -374,27 +451,6 @@ export function DeviceStageColumn({
                         </button>
                       </>
                     )}
-                    <div className="pl-toolbox-divider" aria-hidden="true" />
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="pl-toolbox-item"
-                      data-active={diagOpen ? "true" : undefined}
-                      onClick={() => {
-                        setToolboxOpen(false);
-                        setDiagOpen((v) => !v);
-                      }}
-                    >
-                      <HeartPulse size={14} />
-                      <span>
-                        {diagOpen ? t("devices.stage.diagCollapse") : t("devices.stage.diagLabel")}
-                      </span>
-                      {diagOpen && (
-                        <span className="pl-toolbox-item-badge">
-                          {t("devices.toolbox.activeTag")}
-                        </span>
-                      )}
-                    </button>
                   </div>
                 )}
               </div>
@@ -434,9 +490,7 @@ export function DeviceStageColumn({
         </header>
 
         {selectedDev.platform === "android" && !HAS_WEBCODECS && (
-          <p className="muted" style={{ margin: 0, fontSize: 12 }}>
-            {t("devices.stage.noWebCodecsNotice")}
-          </p>
+          <p className="muted pl-m-0 pl-text-xs">{t("devices.stage.noWebCodecsNotice")}</p>
         )}
 
         <DeviceScreenConsole
@@ -484,6 +538,6 @@ export function DeviceStageColumn({
           onClose={() => setShellOpen(false)}
         />
       )}
-    </div>
+    </section>
   );
 }

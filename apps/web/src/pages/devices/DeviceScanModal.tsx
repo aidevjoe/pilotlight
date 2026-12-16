@@ -8,6 +8,7 @@ interface DeviceScanModalProps {
   open: boolean;
   scanned: ScannedDeviceItem[];
   scanning: boolean;
+  isDockerDeploy?: boolean;
   onRescan: () => void;
   onSelectScanned: (item: ScannedDeviceItem) => void;
   onAddManual?: () => void;
@@ -45,6 +46,7 @@ export function DeviceScanModal({
   open,
   scanned,
   scanning,
+  isDockerDeploy = false,
   onRescan,
   onSelectScanned,
   onAddManual,
@@ -105,8 +107,8 @@ export function DeviceScanModal({
       >
         <div className="pl-scan-item-main">
           <div className="pl-scan-item-info">
-            <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
-              <strong style={{ fontSize: 13.5 }}>{s.suggestedName}</strong>
+            <div className="pl-row pl-gap-1-5 pl-flex-wrap">
+              <strong className="pl-text-base">{s.suggestedName}</strong>
               <Badge tone={s.platform === "ios" ? "info" : "amber"}>
                 {formatPlatform(s.platform)}
               </Badge>
@@ -205,18 +207,19 @@ export function DeviceScanModal({
               <Radar size={18} className="pl-spin" />
             </span>
             <div>
-              <div style={{ fontWeight: 600, fontSize: 13.5 }}>
-                {t("devices.scan.scanningTitle")}
-              </div>
-              <div className="muted" style={{ fontSize: 12 }}>
-                {t("devices.scan.scanningDetail")}
-              </div>
+              <div className="pl-font-semibold pl-text-base">{t("devices.scan.scanningTitle")}</div>
+              <div className="muted pl-text-xs">{t("devices.scan.scanningDetail")}</div>
             </div>
           </div>
           <Skeleton rows={3} />
         </div>
       ) : scanned.length === 0 ? (
-        <EmptyState title={t("devices.scan.emptyTitle")} detail={t("devices.scan.emptyDetail")} />
+        <EmptyState
+          title={t("devices.scan.emptyTitle")}
+          detail={
+            isDockerDeploy ? t("devices.scan.emptyDetailDocker") : t("devices.scan.emptyDetail")
+          }
+        />
       ) : (
         <div className="pl-scan-results">
           {scanning && (

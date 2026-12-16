@@ -204,7 +204,7 @@ export function DeviceProbeDrawer({
       open={open}
       title={t("devices.console.probeHeading")}
       subtitle={
-        <span className="pl-row" style={{ gap: 6 }}>
+        <span className="pl-row pl-gap-1-5">
           <span className="mono">{deviceId}</span>
           <Badge tone={platform === "ios" ? "info" : "success"}>{formatPlatform(platform)}</Badge>
         </span>
@@ -221,7 +221,7 @@ export function DeviceProbeDrawer({
       <section className="pl-probe-drawer-body" aria-label={t("devices.console.probeAria")}>
         {/* 顶部状态摘要栏 */}
         <div className="pl-diag-summary">
-          <div className="pl-between" style={{ gap: 8 }}>
+          <div className="pl-between pl-gap-2">
             <Badge
               tone={
                 loading ? "info" : probeError ? "danger" : hasForegroundData ? "success" : "neutral"
@@ -236,7 +236,7 @@ export function DeviceProbeDrawer({
                   : t("devices.probe.statusReady")}
             </Badge>
             {checkedTimeText && (
-              <span className="pl-row muted" style={{ gap: 4, fontSize: 11.5 }}>
+              <span className="pl-row muted pl-gap-1 pl-text-xs">
                 <Clock size={11} aria-hidden="true" />
                 <span className="tabular">
                   {t("devices.probe.checkedAt", { time: checkedTimeText })}
@@ -249,11 +249,11 @@ export function DeviceProbeDrawer({
         {/* 前台应用信息卡片 */}
         <article className="pl-diag-card" data-tone={probeError ? "danger" : undefined}>
           <div className="pl-diag-card-head">
-            <div className="pl-row" style={{ gap: 8, minWidth: 0 }}>
+            <div className="pl-row pl-gap-2 pl-min-w-0">
               <span className="pl-diag-card-icon" data-tone={probeError ? "danger" : "info"}>
                 <AppWindow size={14} />
               </span>
-              <strong style={{ fontSize: 13 }}>{t("devices.probe.foregroundCardTitle")}</strong>
+              <strong className="pl-text-sm">{t("devices.probe.foregroundCardTitle")}</strong>
             </div>
             {foregroundInfo?.packageName && (
               <Button size="sm" onClick={handleCopyStartApp}>
@@ -272,13 +272,11 @@ export function DeviceProbeDrawer({
           ) : probeError ? (
             <div className="pl-diag-alert" data-tone="danger">
               <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
-              <div style={{ flex: 1, minWidth: 0 }}>
+              <div className="pl-flex-1 pl-min-w-0">
                 <div style={{ fontWeight: 600, marginBottom: 2 }}>
                   {t("devices.probe.errorTitle")}
                 </div>
-                <div className="mono" style={{ fontSize: 11.5, wordBreak: "break-word" }}>
-                  {probeError}
-                </div>
+                <div className="mono pl-text-xs pl-break-words">{probeError}</div>
               </div>
               <Button size="sm" onClick={() => void fetchForeground()}>
                 <RefreshCw size={12} /> {t("devices.probe.retryBtn")}
@@ -372,10 +370,8 @@ export function DeviceProbeDrawer({
 
               {startAppSnippet && (
                 <div className="pl-probe-snippet">
-                  <div className="pl-between" style={{ gap: 6 }}>
-                    <span className="muted" style={{ fontSize: 11 }}>
-                      {t("devices.probe.snippetTitle")}
-                    </span>
+                  <div className="pl-between pl-gap-1-5">
+                    <span className="muted pl-text-2xs">{t("devices.probe.snippetTitle")}</span>
                     <button
                       type="button"
                       className="pl-diag-copy-btn"
@@ -396,10 +392,8 @@ export function DeviceProbeDrawer({
             </div>
           ) : (
             <div className="pl-diag-ocr-empty">
-              <div style={{ fontWeight: 600, fontSize: 12.5 }}>{t("devices.probe.emptyTitle")}</div>
-              <div className="muted" style={{ fontSize: 12 }}>
-                {t("devices.probe.emptyDetail")}
-              </div>
+              <div className="pl-font-semibold pl-text-sm">{t("devices.probe.emptyTitle")}</div>
+              <div className="muted pl-text-xs">{t("devices.probe.emptyDetail")}</div>
             </div>
           )}
         </article>
@@ -407,22 +401,21 @@ export function DeviceProbeDrawer({
         {/* DeepLink / URL 启动卡片 */}
         <article className="pl-diag-card">
           <div className="pl-diag-card-head">
-            <div className="pl-row" style={{ gap: 8, minWidth: 0 }}>
+            <div className="pl-row pl-gap-2 pl-min-w-0">
               <span className="pl-diag-card-icon" data-tone="neutral">
                 <Link2 size={14} />
               </span>
-              <strong style={{ fontSize: 13 }}>{t("devices.probe.deepLinkCardTitle")}</strong>
+              <strong className="pl-text-sm">{t("devices.probe.deepLinkCardTitle")}</strong>
             </div>
           </div>
 
-          <p className="muted" style={{ margin: 0, fontSize: 12, lineHeight: 1.5 }}>
+          <p className="muted" style={{ margin: 0, fontSize: "var(--text-xs)", lineHeight: 1.5 }}>
             {t("devices.probe.deepLinkCardHint")}
           </p>
 
           <div className="pl-probe-deeplink-form">
             <input
-              className="pl-input mono"
-              style={{ flex: 1, fontSize: 12 }}
+              className="pl-input mono pl-flex-1 pl-text-xs"
               value={deepLinkUrl}
               onChange={(e) => setDeepLinkUrl(e.target.value)}
               onKeyDown={(e) => {
@@ -431,10 +424,7 @@ export function DeviceProbeDrawer({
               placeholder={t("devices.console.deepLinkPlaceholder")}
               aria-label={t("devices.console.deepLinkAria")}
             />
-            <div
-              className="pl-row"
-              style={{ gap: 6, justifyContent: "space-between", flexWrap: "wrap" }}
-            >
+            <div className="pl-row pl-gap-1-5 pl-justify-between pl-flex-wrap">
               <Button
                 size="sm"
                 variant="ghost"
@@ -460,8 +450,8 @@ export function DeviceProbeDrawer({
 
           {recentUrls.length > 0 && (
             <div className="pl-probe-recent">
-              <div className="pl-between" style={{ gap: 6 }}>
-                <span className="muted" style={{ fontSize: 11.5, fontWeight: 600 }}>
+              <div className="pl-between pl-gap-1-5">
+                <span className="muted pl-text-xs pl-font-semibold">
                   {t("devices.probe.recentUrlsTitle")}
                 </span>
                 <button type="button" className="pl-inline-action-btn" onClick={clearRecentUrls}>

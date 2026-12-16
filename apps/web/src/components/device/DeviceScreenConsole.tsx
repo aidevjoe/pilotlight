@@ -1303,7 +1303,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
         {deviceIntervention && (
           <div className="pl-human-banner" role="alert" aria-live="assertive">
             <div className="pl-human-banner-head">
-              <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
+              <div className="pl-row pl-gap-1-5 pl-min-w-0">
                 <Hand size={15} style={{ color: "var(--status-warn)", flexShrink: 0 }} />
                 <strong>
                   {deviceIntervention.title || t("devices.console.humanTitleFallback")}
@@ -1314,12 +1314,10 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                   })}
                 </Badge>
               </div>
-              <span className="muted" style={{ fontSize: 11 }}>
-                {t("devices.console.humanUnlocked")}
-              </span>
+              <span className="muted pl-text-2xs">{t("devices.console.humanUnlocked")}</span>
             </div>
             <div className="pl-human-banner-msg">{deviceIntervention.message}</div>
-            <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+            <div className="pl-row pl-gap-1-5 pl-flex-wrap">
               <Button
                 size="sm"
                 variant="primary"
@@ -1406,7 +1404,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
           {/* 实时透视悬浮胶囊（覆盖在画面顶部边缘，不挤压设备 UI 高度） */}
           {!paused && !fullscreen && (xrayData || xrayLoading) && (
             <output className="pl-stage-float-pill pl-xray-float-pill" aria-live="polite">
-              <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
+              <div className="pl-row pl-gap-1-5 pl-min-w-0 pl-flex-nowrap">
                 <ScanSearch size={13} style={{ color: "var(--accent-primary)", flexShrink: 0 }} />
                 {xrayLoading ? (
                   <span>{t("devices.console.xrayLoading")}</span>
@@ -1446,9 +1444,9 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
           {/* 手操录制悬浮胶囊（覆盖在画面底部边缘，不挤压画面，点击「查看步骤」展开抽屉保存） */}
           {!paused && !fullscreen && (recording || recordedSteps.length > 0) && (
             <output className="pl-stage-float-pill pl-recorder-float-pill">
-              <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
+              <div className="pl-row pl-gap-1-5 pl-min-w-0">
                 <span className="pl-recorder-dot" data-active={recording ? "true" : undefined} />
-                <span style={{ fontWeight: 600, whiteSpace: "nowrap" }}>
+                <span className="pl-font-semibold pl-nowrap">
                   {recording
                     ? t("devices.recorder.titleRecording")
                     : t("devices.recorder.titleIdle")}
@@ -1457,7 +1455,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                   {t("devices.recorder.stepCount", { count: recordedSteps.length })}
                 </Badge>
               </div>
-              <div className="pl-row" style={{ gap: 4, flexShrink: 0 }}>
+              <div className="pl-row pl-gap-1 pl-shrink-0">
                 <Button
                   size="sm"
                   variant={recording ? "danger" : "primary"}
@@ -1503,7 +1501,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                   ? t("devices.console.uploadingFile", { name: uploadingFileName })
                   : t("devices.console.dropTitle")}
               </strong>
-              <span className="muted" style={{ fontSize: 12 }}>
+              <span className="muted pl-text-xs">
                 {uploadingFileName
                   ? t("devices.console.uploadingHint")
                   : t("devices.console.dropHint")}
@@ -1704,17 +1702,15 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
               borderRadius: 8,
               background: "rgba(239, 68, 68, 0.12)",
               border: "1px solid rgba(239, 68, 68, 0.35)",
-              fontSize: 12,
+              fontSize: "var(--text-xs)",
             }}
           >
-            <div
-              style={{ display: "flex", alignItems: "flex-start", gap: 8, minWidth: 0, flex: 1 }}
-            >
+            <div className="pl-flex pl-items-start pl-gap-2 pl-min-w-0 pl-flex-1">
               <AlertTriangle
                 size={14}
                 style={{ color: "var(--status-danger)", flexShrink: 0, marginTop: 2 }}
               />
-              <div style={{ minWidth: 0, wordBreak: "break-word" }}>
+              <div className="pl-min-w-0 pl-break-words">
                 <div style={{ fontWeight: 600, marginBottom: 2 }}>
                   {t("devices.console.streamErrorTitle")}
                 </div>
@@ -1749,7 +1745,7 @@ export const DeviceScreenConsole = forwardRef<DeviceScreenConsoleHandle, DeviceS
                 onClick={() => playerRef.current?.pressHome()}
               >
                 <Home size={13} />
-                <span>Home</span>
+                <span>{t("devices.console.home")}</span>
               </button>
             )}
             {platform === "android" && HAS_WEBCODECS && (

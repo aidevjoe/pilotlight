@@ -1425,7 +1425,7 @@ export const DeviceScreenPlayer = forwardRef<DeviceScreenPlayerHandle, DeviceScr
         </div>
 
         {compactToolbar && (
-          <div className="pl-row" style={{ flexWrap: "wrap" }}>
+          <div className="pl-row pl-flex-wrap">
             {isAndroid && (
               <>
                 <Button

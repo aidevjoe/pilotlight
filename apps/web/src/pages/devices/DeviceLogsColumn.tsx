@@ -1,6 +1,12 @@
 import { formatLogEventText, type LogEvent } from "@pilot/contracts";
 import { Activity, Check, ChevronDown, ClipboardCopy, Eraser, Terminal } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  type PointerEvent as ReactPointerEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { DeviceLogcatPanel } from "../../components/device/DeviceLogcatPanel.js";
 import {
   LiveLogViewer,
@@ -24,14 +30,24 @@ interface DeviceLogsColumnProps {
   selectedDev: FleetDeviceItem;
   deviceActiveRun: ActiveRunItem | null;
   activeTab: DeviceLogsTab;
+  isDragging?: boolean;
+  isDropTarget?: boolean;
+  dragOffset?: { x: number; y: number } | null;
+  onColRef?: (el: HTMLElement | null) => void;
   onTabChange: (tab: DeviceLogsTab) => void;
+  onCardPointerDown?: (e: ReactPointerEvent<HTMLElement>) => void;
 }
 
 export function DeviceLogsColumn({
   selectedDev,
   deviceActiveRun,
   activeTab,
+  isDragging = false,
+  isDropTarget = false,
+  dragOffset = null,
+  onColRef,
   onTabChange,
+  onCardPointerDown,
 }: DeviceLogsColumnProps) {
   const { t } = useI18n();
   const { liveLogs } = useLiveLogs();
@@ -156,7 +172,19 @@ export function DeviceLogsColumn({
     : (lastDeviceRun?.label?.trim() ?? "");
 
   return (
-    <div className="pl-device-logs-col">
+    <section
+      ref={onColRef}
+      aria-label={t("devices.logs.title")}
+      className="pl-device-logs-col"
+      data-dragging={isDragging ? "true" : undefined}
+      data-drop-target={isDropTarget ? "true" : undefined}
+      style={
+        isDragging && dragOffset
+          ? { transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) scale(0.985)` }
+          : undefined
+      }
+      onPointerDown={onCardPointerDown}
+    >
       <Card
         title={
           supportsLogcat ? (
@@ -173,7 +201,7 @@ export function DeviceLogsColumn({
                 data-active={effectiveTab === "run" ? "true" : undefined}
                 onClick={() => onTabChange("run")}
               >
-                <span className="pl-row" style={{ gap: 4 }}>
+                <span className="pl-row pl-gap-1">
                   <Activity size={13} /> {t("devices.logs.tabRun")}
                 </span>
               </button>
@@ -185,13 +213,13 @@ export function DeviceLogsColumn({
                 data-active={effectiveTab === "logcat" ? "true" : undefined}
                 onClick={() => onTabChange("logcat")}
               >
-                <span className="pl-row" style={{ gap: 4 }}>
+                <span className="pl-row pl-gap-1">
                   <Terminal size={13} /> {t("devices.logs.tabLogcat")}
                 </span>
               </button>
             </div>
           ) : (
-            <span className="pl-row" style={{ flexWrap: "wrap", gap: 6 }}>
+            <span className="pl-row pl-flex-wrap pl-gap-1-5">
               <Activity size={15} />
               <span>{t("devices.logs.title")}</span>
             </span>
@@ -236,7 +264,7 @@ export function DeviceLogsColumn({
                             setLogLevelMenuOpen(false);
                           }}
                         >
-                          <span style={{ flex: 1 }}>{t(opt.labelKey)}</span>
+                          <span className="pl-flex-1">{t(opt.labelKey)}</span>
                           {active && <Check size={13} aria-hidden="true" />}
                         </button>
                       );
@@ -320,6 +348,6 @@ export function DeviceLogsColumn({
           </>
         )}
       </Card>
-    </div>
+    </section>
   );
 }

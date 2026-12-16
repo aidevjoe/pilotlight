@@ -310,7 +310,7 @@ export function ScriptRecorderPanel({
         <div className="pl-recorder-head">
           <div className="pl-row" style={{ gap: 7, minWidth: 0 }}>
             <span className="pl-recorder-dot" data-active={recording ? "true" : undefined} />
-            <strong style={{ fontSize: 13 }}>
+            <strong className="pl-text-sm">
               {recording ? t("devices.recorder.titleRecording") : t("devices.recorder.titleIdle")}
             </strong>
             <Badge tone={recording ? "danger" : "neutral"}>
@@ -318,7 +318,7 @@ export function ScriptRecorderPanel({
             </Badge>
             <Badge tone={platform === "ios" ? "info" : "amber"}>{formatPlatform(platform)}</Badge>
           </div>
-          <div className="pl-row" style={{ gap: 6, flexShrink: 0 }}>
+          <div className="pl-row pl-gap-1-5 pl-shrink-0">
             <Button
               size="sm"
               variant={recording ? "danger" : "primary"}
@@ -353,7 +353,7 @@ export function ScriptRecorderPanel({
         </div>
 
         <div className="pl-recorder-smart-row">
-          <div className="pl-row" style={{ gap: 6, minWidth: 0, flex: 1 }}>
+          <div className="pl-row pl-gap-1-5 pl-min-w-0 pl-flex-1 pl-flex-nowrap">
             <Sparkles
               size={13}
               style={{
@@ -362,13 +362,13 @@ export function ScriptRecorderPanel({
               }}
               aria-hidden="true"
             />
-            <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: 12, fontWeight: 600 }}>
+            <div className="pl-min-w-0">
+              <div className="pl-text-xs pl-font-semibold">
                 {smartLookup
                   ? t("devices.recorder.smartLookupOn")
                   : t("devices.recorder.smartLookupOff")}
               </div>
-              <div className="muted" style={{ fontSize: 11.5, lineHeight: 1.4 }}>
+              <div className="muted" style={{ fontSize: "var(--text-xs)", lineHeight: 1.4 }}>
                 {t("devices.recorder.smartLookupDesc")}
               </div>
             </div>
@@ -386,12 +386,12 @@ export function ScriptRecorderPanel({
           <div className="pl-recorder-empty-icon" data-recording={recording ? "true" : undefined}>
             <MousePointerClick size={20} />
           </div>
-          <strong style={{ fontSize: 13.5 }}>
+          <strong className="pl-text-base">
             {recording
               ? t("devices.recorder.emptyGuideTitleRecording")
               : t("devices.recorder.emptyGuideTitleIdle")}
           </strong>
-          <p className="muted" style={{ margin: 0, fontSize: 12, lineHeight: 1.5 }}>
+          <p className="muted" style={{ margin: 0, fontSize: "var(--text-xs)", lineHeight: 1.5 }}>
             {recording ? t("devices.recorder.emptyRecording") : t("devices.recorder.emptyIdle")}
           </p>
           <ol className="pl-recorder-guide-list">
@@ -407,7 +407,7 @@ export function ScriptRecorderPanel({
         </div>
       ) : (
         <>
-          <div className="pl-between" style={{ gap: 8, flexWrap: "wrap" }}>
+          <div className="pl-between pl-gap-2 pl-flex-wrap">
             <SegmentedControl<RecorderViewTab>
               ariaLabel={t("devices.recorder.viewAria")}
               value={viewTab}
@@ -485,11 +485,15 @@ export function ScriptRecorderPanel({
           ) : (
             <div className="pl-recorder-code-wrap">
               <div className="pl-recorder-code-head">
-                <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
+                <div className="pl-row pl-gap-1-5 pl-min-w-0 pl-flex-nowrap">
                   <Code2 size={13} style={{ color: "var(--accent-primary)", flexShrink: 0 }} />
                   <span
                     className="mono"
-                    style={{ fontSize: 11.5, overflow: "hidden", textOverflow: "ellipsis" }}
+                    style={{
+                      fontSize: "var(--text-xs)",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                    }}
                   >
                     {generatedId}.ts
                   </span>
@@ -505,16 +509,16 @@ export function ScriptRecorderPanel({
 
           {/* 底部保存区域 */}
           <div className="pl-recorder-save-box">
-            <div className="pl-between" style={{ gap: 8 }}>
-              <strong style={{ fontSize: 12.5 }}>{t("devices.recorder.saveSectionTitle")}</strong>
-              <span className="muted mono" style={{ fontSize: 11 }}>
+            <div className="pl-between pl-gap-2">
+              <strong className="pl-text-sm">{t("devices.recorder.saveSectionTitle")}</strong>
+              <span className="muted mono pl-text-2xs">
                 {t("devices.recorder.generatedIdHint", { id: generatedId })}
               </span>
             </div>
             <div className="pl-recorder-actions">
               <input
                 className="pl-input"
-                style={{ flex: 1, minWidth: 150, height: 32, fontSize: 12.5 }}
+                style={{ flex: 1, minWidth: 150, height: 32, fontSize: "var(--text-sm)" }}
                 value={scriptName}
                 onChange={(e) => setScriptName(e.target.value)}
                 placeholder={t("devices.recorder.scriptNamePlaceholder")}

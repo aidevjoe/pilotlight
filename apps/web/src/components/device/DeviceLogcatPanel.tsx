@@ -53,6 +53,8 @@ export function DeviceLogcatPanel({
   const seqRef = useRef(0);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
+  const statusRef = useRef(status);
+  statusRef.current = status;
   const listRef = useRef<HTMLDivElement | null>(null);
 
   const refreshForegroundPkg = useCallback(async () => {
@@ -138,7 +140,22 @@ export function DeviceLogcatPanel({
       setStatus("error");
     };
 
+    const maybeReconnect = () => {
+      if (
+        document.visibilityState === "visible" &&
+        (es.readyState === EventSource.CLOSED ||
+          statusRef.current === "error" ||
+          statusRef.current === "closed")
+      ) {
+        setReconnectKey((k) => k + 1);
+      }
+    };
+    document.addEventListener("visibilitychange", maybeReconnect);
+    window.addEventListener("online", maybeReconnect);
+
     return () => {
+      document.removeEventListener("visibilitychange", maybeReconnect);
+      window.removeEventListener("online", maybeReconnect);
       es.close();
     };
   }, [deviceId, level, foregroundOnly, foregroundPkg, foregroundReady, reconnectKey, t]);
@@ -199,12 +216,12 @@ export function DeviceLogcatPanel({
       className={embedded ? "pl-logcat-panel pl-logcat-panel--embedded" : "pl-logcat-panel"}
       aria-label={t("devices.logcat.panelAria")}
     >
-      <div className="pl-between" style={{ gap: 6, flexWrap: "wrap" }}>
-        <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
+      <div className="pl-between pl-gap-1-5 pl-flex-wrap">
+        <div className="pl-row pl-gap-1-5 pl-min-w-0">
           {!embedded && (
             <>
               <Terminal size={13} style={{ color: "var(--accent-primary)", flexShrink: 0 }} />
-              <strong style={{ fontSize: 12.5 }}>{t("devices.logcat.title")}</strong>
+              <strong className="pl-text-sm">{t("devices.logcat.title")}</strong>
             </>
           )}
           <Badge
@@ -229,12 +246,12 @@ export function DeviceLogcatPanel({
                   : t("devices.logcat.statusClosed")}
           </Badge>
           {entries.length > 0 && (
-            <span className="muted mono tabular" style={{ fontSize: 11 }}>
+            <span className="muted mono tabular pl-text-2xs">
               {t("devices.logcat.lineCount", { shown: filtered.length, total: entries.length })}
             </span>
           )}
         </div>
-        <div className="pl-row" style={{ gap: 4 }}>
+        <div className="pl-row pl-gap-1">
           <Button
             size="sm"
             variant={paused ? "primary" : "ghost"}
@@ -277,14 +294,21 @@ export function DeviceLogcatPanel({
             <Trash2 size={11} />
           </Button>
           {!embedded && onClose && (
-            <Button size="sm" variant="ghost" iconOnly onClick={onClose}>
+            <Button
+              size="sm"
+              variant="ghost"
+              iconOnly
+              onClick={onClose}
+              aria-label={t("common.close")}
+              title={t("common.close")}
+            >
               <X size={12} />
             </Button>
           )}
         </div>
       </div>
 
-      <div className="pl-row" style={{ gap: 6, flexWrap: "wrap" }}>
+      <div className="pl-row pl-gap-1-5 pl-flex-wrap">
         <div
           role="toolbar"
           className="pl-logcat-levels"
@@ -326,7 +350,7 @@ export function DeviceLogcatPanel({
         <input
           type="search"
           className="pl-input mono"
-          style={{ flex: "1 1 130px", height: 28, fontSize: 11.5 }}
+          style={{ flex: "1 1 130px", height: 28, fontSize: "var(--text-xs)" }}
           value={keyword}
           onChange={(e) => setKeyword(e.target.value)}
           placeholder={t("devices.logcat.keywordPlaceholder")}
@@ -336,9 +360,9 @@ export function DeviceLogcatPanel({
 
       {paused && (
         <div className="pl-logcat-banner" data-tone="warn">
-          <div className="pl-row" style={{ gap: 6, minWidth: 0 }}>
-            <Pause size={12} style={{ flexShrink: 0 }} aria-hidden="true" />
-            <span>{t("devices.logcat.pausedBanner")}</span>
+          <div className="pl-row pl-gap-1-5 pl-min-w-0 pl-flex-nowrap pl-items-start">
+            <Pause size={12} style={{ flexShrink: 0, marginTop: 2 }} aria-hidden="true" />
+            <span className="pl-min-w-0">{t("devices.logcat.pausedBanner")}</span>
           </div>
           <Button size="sm" variant="ghost" onClick={() => setPaused(false)}>
             <Play size={11} /> {t("devices.logcat.resumeBtn")}
@@ -348,9 +372,9 @@ export function DeviceLogcatPanel({
 
       {(status === "error" || status === "closed") && (
         <div className="pl-logcat-banner" data-tone={status === "error" ? "danger" : "warn"}>
-          <div className="pl-row" style={{ gap: 6, minWidth: 0, flex: 1 }}>
+          <div className="pl-row pl-gap-1-5 pl-min-w-0 pl-flex-1 pl-flex-nowrap">
             <AlertTriangle size={12} style={{ flexShrink: 0 }} aria-hidden="true" />
-            <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+            <span className="pl-min-w-0" style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
               {statusNote ||
                 (status === "error"
                   ? t("devices.logcat.errorBannerTitle")
