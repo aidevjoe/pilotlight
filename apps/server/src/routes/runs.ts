@@ -509,26 +509,41 @@ export async function routeRunRequests(
   }
 
   if (method === "POST" && pathname === "/api/runs/eval-snippet") {
-    const body = await readJsonBody<Record<string, unknown>>(req);
+    const body = await readJsonBody<Record<string, unknown>>(req, 3 * 1024 * 1024);
     const { targetKind, targetId } = resolveBodyTarget(body, "headless");
-    const code = assertStringField(body.code, "code", 64_000);
+    const modeRaw = assertOptionalStringField(body.mode, "mode", 16);
+    const mode = modeRaw === "script" ? "script" : "snippet";
     const languageRaw = assertOptionalStringField(body.language, "language", 8);
     const language = languageRaw === "js" ? "js" : "ts";
+    const code =
+      mode === "script"
+        ? assertOptionalStringField(body.code, "code", 512_000)
+        : assertStringField(body.code, "code", 64_000);
+    const entry = assertOptionalStringField(body.entry, "entry", 256)?.trim();
+    const rawFiles = assertOptionalObjectArray(body.files, "files", 100);
+    const files = rawFiles?.map((item, idx) => ({
+      path: assertStringField(item.path, `files[${idx}].path`, 256),
+      content: typeof item.content === "string" ? item.content : "",
+    }));
     const scriptId = assertOptionalStringField(body.scriptId, "scriptId", 128);
     const permissions = assertOptionalStringArray(body.permissions, "permissions", 32) as
       | ScriptPermission[]
       | undefined;
     const accountEnv = assertOptionalStringField(body.accountEnv, "accountEnv", 128)?.trim();
     const allowedEnv = assertOptionalStringArray(body.allowedEnv, "allowedEnv", 64);
-    const timeoutRaw = Number(body.timeoutMs ?? 20_000);
-    const timeoutMs = Number.isFinite(timeoutRaw) ? timeoutRaw : 20_000;
+    const defaultTimeout = mode === "script" ? 60_000 : 20_000;
+    const timeoutRaw = Number(body.timeoutMs ?? defaultTimeout);
+    const timeoutMs = Number.isFinite(timeoutRaw) ? timeoutRaw : defaultTimeout;
     const dryRun = assertOptionalBooleanField(body.dryRun, "dryRun");
     const params = assertOptionalPlainObject(body.params, "params");
 
     const result = await ctx.runManager.runSnippetEval({
       targetKind,
       targetId,
+      mode,
       code,
+      entry,
+      files,
       language,
       scriptId,
       permissions,
@@ -540,14 +555,18 @@ export async function routeRunRequests(
     });
     recordAudit(ctx, req, {
       category: "script",
-      action: "script.eval_snippet",
+      action: mode === "script" ? "script.eval_draft" : "script.eval_snippet",
       outcome: result.ok ? "success" : "failure",
-      resourceType: "snippet",
+      resourceType: mode === "script" ? "script" : "snippet",
       resourceId: scriptId ?? targetId ?? targetKind,
-      summary: `Evaluated ${language} snippet on ${targetKind}:${targetId ?? DEFAULT_HEADLESS_POOL_ID}`,
+      summary:
+        mode === "script"
+          ? `Evaluated draft script (${entry ?? `index.${language}`}) on ${targetKind}:${targetId ?? DEFAULT_HEADLESS_POOL_ID}`
+          : `Evaluated ${language} snippet on ${targetKind}:${targetId ?? DEFAULT_HEADLESS_POOL_ID}`,
       detail: {
         targetKind,
         targetId,
+        mode,
         language,
         scriptId,
         permissions,

@@ -1528,7 +1528,10 @@ export const api = {
   evalDeviceSnippet: (
     deviceId: string,
     body: {
-      code: string;
+      mode?: "snippet" | "script";
+      code?: string;
+      entry?: string;
+      files?: Array<{ path: string; content: string }>;
       language?: "ts" | "js";
       scriptId?: string;
       permissions?: string[];
@@ -1544,7 +1547,10 @@ export const api = {
       body: JSON.stringify(body),
     }),
   evalHeadlessSnippet: (body: {
-    code: string;
+    mode?: "snippet" | "script";
+    code?: string;
+    entry?: string;
+    files?: Array<{ path: string; content: string }>;
     language?: "ts" | "js";
     scriptId?: string;
     permissions?: string[];

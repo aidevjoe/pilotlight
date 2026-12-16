@@ -20,6 +20,7 @@ export interface PermissionOptionItem {
 }
 
 export interface EvalResultState {
+  mode?: "script" | "snippet";
   ok: boolean;
   durationMs: number;
   output?: unknown;

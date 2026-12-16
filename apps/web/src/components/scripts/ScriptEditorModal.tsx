@@ -197,7 +197,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
   const [openSessionSeq, setOpenSessionSeq] = useState(0);
 
   const codeEditorRef = useRef<CodeEditorHandle | null>(null);
-  const lastSnippetRef = useRef<string>("");
+  const lastRunRef = useRef<{ mode: "script" } | { mode: "snippet"; code: string } | null>(null);
   const initialSigRef = useRef<string | null>(null);
   const wasLoadingFilesRef = useRef(false);
 
@@ -290,6 +290,8 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
         triggerMode,
         platforms,
         permissions,
+        accountEnv,
+        allowedEnvText,
         paramsJson,
       }),
     [
@@ -311,6 +313,8 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
       triggerMode,
       platforms,
       permissions,
+      accountEnv,
+      allowedEnvText,
       paramsJson,
     ],
   );
@@ -328,7 +332,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
       setConsoleOpen(false);
       setEvalRunning(false);
       setDiagSummary({ errors: 0, warnings: 0, infos: 0 });
-      lastSnippetRef.current = "";
+      lastRunRef.current = null;
       return;
     }
     setOpenSessionSeq((n) => n + 1);
@@ -337,7 +341,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
     setEvalResult(null);
     setConsoleOpen(false);
     setDiagSummary({ errors: 0, warnings: 0, infos: 0 });
-    lastSnippetRef.current = "";
+    lastRunRef.current = null;
     initialSigRef.current = currentSigRef.current;
   }, [open]);
 
@@ -452,6 +456,108 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
     [onPermissionsChange, permissions, pushToast, t],
   );
 
+  const handleRunFullScript = useCallback(async () => {
+    if (evalRunning) return;
+    if (!canRunSnippet) {
+      pushToast(
+        isHeadlessMode
+          ? t("scripts.editor.noDebugHeadlessTitle")
+          : t("scripts.editor.noDebugDevice"),
+        {
+          tone: "warn",
+          detail: isHeadlessMode
+            ? t("scripts.editor.noDebugHeadlessDetail")
+            : t("scripts.editor.noDebugDeviceDetail"),
+        },
+      );
+      return;
+    }
+    const draftFiles = files.map((f) => ({ path: f.path, content: f.content }));
+    if (draftFiles.length === 0) return;
+    lastRunRef.current = { mode: "script" };
+    const parsedParams = extractDefaultParamsFromSchema(paramsJson);
+    setEvalRunning(true);
+    setConsoleOpen(true);
+    const parsedAllowedEnv = Array.from(
+      new Set(
+        allowedEnvText
+          .split(/[\s,，;；]+/)
+          .map((v) => v.trim())
+          .filter(Boolean),
+      ),
+    );
+    const evalPayload = {
+      mode: "script" as const,
+      entry: entryPath,
+      files: draftFiles,
+      language: scriptLang,
+      scriptId: editingExisting && scriptId ? scriptId : undefined,
+      permissions,
+      ...(accountEnv.trim() ? { accountEnv: accountEnv.trim() } : {}),
+      ...(parsedAllowedEnv.length > 0 ? { allowedEnv: parsedAllowedEnv } : {}),
+      timeoutMs: Number(timeoutMs) > 0 ? Math.min(Number(timeoutMs), 120_000) : 60_000,
+      dryRun: evalDryRun,
+      params: parsedParams,
+    };
+    try {
+      const res =
+        useHeadlessEval || !debugDevice
+          ? await api.evalHeadlessSnippet(evalPayload)
+          : await api.evalDeviceSnippet(debugDevice.deviceId, evalPayload);
+      setEvalResult({
+        mode: "script",
+        ok: res.ok,
+        durationMs: res.durationMs,
+        output: res.output,
+        error: res.error,
+        logs: res.logs.map((l, i) => ({ ...l, _key: `${l.ts}-${l.level}-${i}` })),
+        snippetPreview: entryPath,
+      });
+      if (res.ok) {
+        pushToast(t("scripts.editor.runScriptDoneToast", { durationMs: res.durationMs }), {
+          tone: "success",
+        });
+      } else {
+        pushToast(t("scripts.editor.runScriptFailToast"), { tone: "danger", detail: res.error });
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setEvalResult({
+        mode: "script",
+        ok: false,
+        durationMs: 0,
+        error: message,
+        logs: [],
+        snippetPreview: entryPath,
+      });
+      pushToast(t("scripts.editor.runScriptRequestFailToast"), {
+        tone: "danger",
+        detail: message,
+      });
+    } finally {
+      setEvalRunning(false);
+    }
+  }, [
+    accountEnv,
+    allowedEnvText,
+    canRunSnippet,
+    debugDevice,
+    editingExisting,
+    entryPath,
+    evalDryRun,
+    evalRunning,
+    files,
+    isHeadlessMode,
+    paramsJson,
+    permissions,
+    pushToast,
+    scriptId,
+    scriptLang,
+    t,
+    timeoutMs,
+    useHeadlessEval,
+  ]);
+
   const handleRunSnippet = useCallback(
     async (overrideCode?: string) => {
       if (evalRunning) return;
@@ -478,7 +584,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
         pushToast(t("scripts.editor.emptySnippet"), { tone: "info" });
         return;
       }
-      lastSnippetRef.current = snippet;
+      lastRunRef.current = { mode: "snippet", code: snippet };
       const parsedParams = extractDefaultParamsFromSchema(paramsJson);
       setEvalRunning(true);
       setConsoleOpen(true);
@@ -491,6 +597,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
         ),
       );
       const evalPayload = {
+        mode: "snippet" as const,
         code: snippet,
         language: (activeFileLang === "js" ? "js" : "ts") as "ts" | "js",
         scriptId: editingExisting && scriptId ? scriptId : undefined,
@@ -507,6 +614,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
             ? await api.evalHeadlessSnippet(evalPayload)
             : await api.evalDeviceSnippet(debugDevice.deviceId, evalPayload);
         setEvalResult({
+          mode: "snippet",
           ok: res.ok,
           durationMs: res.durationMs,
           output: res.output,
@@ -524,6 +632,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         setEvalResult({
+          mode: "snippet",
           ok: false,
           durationMs: 0,
           error: message,
@@ -554,6 +663,24 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
       useHeadlessEval,
     ],
   );
+
+  const handleRunShortcut = useCallback(() => {
+    if (hasSelection && activeFileLang !== "json") {
+      void handleRunSnippet();
+    } else {
+      void handleRunFullScript();
+    }
+  }, [activeFileLang, handleRunFullScript, handleRunSnippet, hasSelection]);
+
+  const handleRerunLast = useCallback(() => {
+    const last = lastRunRef.current;
+    if (!last) return;
+    if (last.mode === "script") {
+      void handleRunFullScript();
+    } else {
+      void handleRunSnippet(last.code);
+    }
+  }, [handleRunFullScript, handleRunSnippet]);
 
   const handleCopyConsoleOutput = useCallback(() => {
     if (!evalResult) return;
@@ -709,85 +836,95 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                         </strong>
                       </div>
                       <div className="pl-row" style={{ gap: 6 }}>
-                        {activeFileLang !== "json" && (
-                          <>
-                            {!splitDebug &&
-                              !isHeadlessMode &&
-                              (compatibleDebugDevices.length > 0 || canHeadlessEval) && (
-                                <select
-                                  className="pl-select pl-editor-device-select"
-                                  value={
-                                    useHeadlessEval
-                                      ? DEFAULT_HEADLESS_POOL_ID
-                                      : (debugDevice?.deviceId ?? "")
-                                  }
-                                  onChange={(e) => setDebugDeviceId(e.target.value)}
-                                  aria-label={t("scripts.editor.selectDebugDeviceAria")}
-                                  title={t("scripts.editor.debugDevice")}
-                                >
-                                  {canHeadlessEval && (
-                                    <option value={DEFAULT_HEADLESS_POOL_ID}>
-                                      {t("schedules.headlessBadge")}
-                                    </option>
-                                  )}
-                                  {compatibleDebugDevices.map((d) => (
-                                    <option key={d.deviceId} value={d.deviceId}>
-                                      {d.name}
-                                      {d.connectionStatus !== "online"
-                                        ? ` (${t("scripts.editor.deviceOffline")})`
-                                        : ""}
-                                    </option>
-                                  ))}
-                                </select>
-                              )}
-                            <label
-                              htmlFor={dryRunCheckboxId}
-                              className="pl-row"
-                              style={{ gap: 6, fontSize: 12, cursor: "pointer", padding: "0 2px" }}
-                              title={
+                        {!splitDebug &&
+                          !isHeadlessMode &&
+                          (compatibleDebugDevices.length > 0 || canHeadlessEval) && (
+                            <select
+                              className="pl-select pl-editor-device-select"
+                              value={
                                 useHeadlessEval
-                                  ? t("scripts.editor.dryRunHeadlessTitle")
-                                  : t("scripts.editor.dryRunTitle")
+                                  ? DEFAULT_HEADLESS_POOL_ID
+                                  : (debugDevice?.deviceId ?? "")
                               }
+                              onChange={(e) => setDebugDeviceId(e.target.value)}
+                              aria-label={t("scripts.editor.selectDebugDeviceAria")}
+                              title={t("scripts.editor.debugDevice")}
                             >
-                              <Checkbox
-                                id={dryRunCheckboxId}
-                                checked={evalDryRun}
-                                onChange={(e) => setEvalDryRun(e.target.checked)}
-                              />
-                              <span className="muted">{t("scripts.editor.dryRunLabel")}</span>
-                            </label>
-                            <Button
-                              size="sm"
-                              className="pl-btn-accent-soft"
-                              disabled={evalRunning || !canRunSnippet}
-                              title={
-                                !canRunSnippet && isHeadlessMode
-                                  ? t("scripts.editor.noDebugHeadlessTitle")
-                                  : t("scripts.editor.runSnippetTitle")
-                              }
-                              onClick={() => void handleRunSnippet()}
-                            >
-                              <Zap size={12} />
-                              {evalRunning
-                                ? t("scripts.editor.evalRunning")
-                                : hasSelection
-                                  ? t("scripts.editor.evalSelection")
-                                  : t("scripts.editor.evalCurrentLine")}
-                            </Button>
-                            {evalResult && (
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => setConsoleOpen((v) => !v)}
-                              >
-                                <Terminal size={12} />{" "}
-                                {consoleOpen
-                                  ? t("scripts.editor.hideOutput")
-                                  : t("scripts.editor.showOutput")}
-                              </Button>
-                            )}
-                          </>
+                              {canHeadlessEval && (
+                                <option value={DEFAULT_HEADLESS_POOL_ID}>
+                                  {t("schedules.headlessBadge")}
+                                </option>
+                              )}
+                              {compatibleDebugDevices.map((d) => (
+                                <option key={d.deviceId} value={d.deviceId}>
+                                  {d.name}
+                                  {d.connectionStatus !== "online"
+                                    ? ` (${t("scripts.editor.deviceOffline")})`
+                                    : ""}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        <label
+                          htmlFor={dryRunCheckboxId}
+                          className="pl-row"
+                          style={{ gap: 6, fontSize: 12, cursor: "pointer", padding: "0 2px" }}
+                          title={
+                            useHeadlessEval
+                              ? t("scripts.editor.dryRunHeadlessTitle")
+                              : t("scripts.editor.dryRunTitle")
+                          }
+                        >
+                          <Checkbox
+                            id={dryRunCheckboxId}
+                            checked={evalDryRun}
+                            onChange={(e) => setEvalDryRun(e.target.checked)}
+                          />
+                          <span className="muted">{t("scripts.editor.dryRunLabel")}</span>
+                        </label>
+                        <Button
+                          size="sm"
+                          className="pl-btn-accent-soft"
+                          disabled={evalRunning || !canRunSnippet || files.length === 0}
+                          title={
+                            !canRunSnippet && isHeadlessMode
+                              ? t("scripts.editor.noDebugHeadlessTitle")
+                              : t("scripts.editor.runScriptTitle")
+                          }
+                          onClick={() => void handleRunFullScript()}
+                        >
+                          <Play size={12} />
+                          {evalRunning
+                            ? t("scripts.editor.runningScript")
+                            : t("scripts.editor.runScript")}
+                        </Button>
+                        {activeFileLang !== "json" && hasSelection && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={evalRunning || !canRunSnippet}
+                            title={
+                              !canRunSnippet && isHeadlessMode
+                                ? t("scripts.editor.noDebugHeadlessTitle")
+                                : t("scripts.editor.runSnippetTitle")
+                            }
+                            onClick={() => void handleRunSnippet()}
+                          >
+                            <Zap size={12} />
+                            {t("scripts.editor.evalSelection")}
+                          </Button>
+                        )}
+                        {(evalResult || evalRunning) && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setConsoleOpen((v) => !v)}
+                          >
+                            <Terminal size={12} />{" "}
+                            {consoleOpen
+                              ? t("scripts.editor.hideOutput")
+                              : t("scripts.editor.showOutput")}
+                          </Button>
                         )}
                         <span className="pl-editor-toolbar-sep" aria-hidden="true" />
                         <Button
@@ -848,7 +985,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                           isHeadless={isHeadlessOnly || isHeadlessMode}
                           externalError={editorError}
                           onQuickAddPermission={handleQuickAddPermission}
-                          onRunSnippetShortcut={() => void handleRunSnippet()}
+                          onRunSnippetShortcut={handleRunShortcut}
                           onSaveShortcut={() => {
                             if (!saving) onSave();
                           }}
@@ -859,12 +996,12 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                       </Suspense>
                     )}
 
-                    {consoleOpen && evalResult && (
+                    {consoleOpen && (evalResult || evalRunning) && (
                       <EditorSnippetConsole
                         evalResult={evalResult}
                         evalRunning={evalRunning}
-                        canRerun={Boolean(lastSnippetRef.current)}
-                        onRerun={() => void handleRunSnippet(lastSnippetRef.current)}
+                        canRerun={Boolean(lastRunRef.current)}
+                        onRerun={handleRerunLast}
                         onCopy={handleCopyConsoleOutput}
                         onClear={() => {
                           setEvalResult(null);
@@ -877,13 +1014,12 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                     <EditorStatusBar
                       cursorInfo={cursorInfo}
                       diagSummary={diagSummary}
-                      activeFileLang={activeFileLang}
                       evalRunning={evalRunning}
                       canRunSnippet={canRunSnippet}
                       saving={saving}
                       onOpenLintPanel={() => codeEditorRef.current?.openLintPanel()}
                       onOpenSearch={() => codeEditorRef.current?.openSearch()}
-                      onRunSnippet={() => void handleRunSnippet()}
+                      onRunSnippet={handleRunShortcut}
                       onSave={() => onSave()}
                     />
                   </section>

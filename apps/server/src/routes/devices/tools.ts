@@ -19,6 +19,7 @@ import { recordAudit } from "../../audit.js";
 import {
   applySecurityHeaders,
   assertOptionalBooleanField,
+  assertOptionalObjectArray,
   assertOptionalStringField,
   assertStringField,
   readJsonBody,
@@ -482,11 +483,14 @@ export const devicesToolsRouter = new Router()
       durationMs,
     });
   })
-  // ---------- IDE 分屏代码片段联调 ----------
+  // ---------- IDE 分屏代码片段 / 草稿脚本联调 ----------
   .post("/api/devices/:id/eval-snippet", async ({ req, res, ctx, params }) => {
     const deviceId = params.id ?? "";
     const body = await readJsonBody<{
+      mode?: unknown;
       code?: unknown;
+      entry?: unknown;
+      files?: unknown;
       language?: unknown;
       scriptId?: unknown;
       permissions?: unknown;
@@ -495,12 +499,24 @@ export const devicesToolsRouter = new Router()
       timeoutMs?: unknown;
       dryRun?: unknown;
       params?: unknown;
-    }>(req);
-    const code = assertStringField(body.code, "code", 64_000);
-    if (!code.trim()) {
-      throw new ValidationError("Snippet code cannot be empty");
-    }
+    }>(req, 3 * 1024 * 1024);
+    const mode = body.mode === "script" ? "script" : "snippet";
     const language = body.language === "js" ? "js" : "ts";
+    let code: string | undefined;
+    if (mode === "script") {
+      code = assertOptionalStringField(body.code, "code", 512_000);
+    } else {
+      code = assertStringField(body.code, "code", 64_000);
+      if (!code.trim()) {
+        throw new ValidationError("Snippet code cannot be empty");
+      }
+    }
+    const entry = assertOptionalStringField(body.entry, "entry", 256)?.trim();
+    const rawFiles = assertOptionalObjectArray(body.files, "files", 100);
+    const files = rawFiles?.map((rec, idx) => ({
+      path: assertStringField(rec.path, `files[${idx}].path`, 256),
+      content: typeof rec.content === "string" ? rec.content : "",
+    }));
     const scriptId = assertOptionalStringField(body.scriptId, "scriptId", 128)?.trim();
     const permissions = Array.isArray(body.permissions)
       ? body.permissions.filter((p): p is ScriptPermission => typeof p === "string")
@@ -512,8 +528,9 @@ export const devicesToolsRouter = new Router()
           .map((v) => v.trim())
           .filter(Boolean)
       : undefined;
-    const timeoutRaw = Number(body.timeoutMs ?? 20_000);
-    const timeoutMs = Number.isFinite(timeoutRaw) ? timeoutRaw : 20_000;
+    const defaultTimeout = mode === "script" ? 60_000 : 20_000;
+    const timeoutRaw = Number(body.timeoutMs ?? defaultTimeout);
+    const timeoutMs = Number.isFinite(timeoutRaw) ? timeoutRaw : defaultTimeout;
     const dryRun = assertOptionalBooleanField(body.dryRun, "dryRun") ?? false;
     const paramsObj =
       body.params && typeof body.params === "object" && !Array.isArray(body.params)
@@ -523,7 +540,10 @@ export const devicesToolsRouter = new Router()
     const result = await ctx.runManager.runSnippetEval({
       targetKind: "device",
       targetId: deviceId,
+      mode,
       code,
+      entry,
+      files,
       language,
       scriptId,
       permissions,

@@ -15,28 +15,84 @@ import {
 import {
   type AiHandle,
   CapabilityGateway,
+  compileDraftBundle,
   compileSnippetBundle,
   extractStructuredRunOutput,
   InMemoryArtifactHandle,
   type RunMode,
   type ScriptLogEntry,
+  type StoreHandle,
 } from "@pilot/script-runner";
 import {
   ALL_SCRIPT_PERMISSIONS,
   type ScriptArtifactInfo,
   type ScriptManifest,
   type ScriptPermission,
+  type ScriptStoreSetOptions,
 } from "@pilot/script-sdk";
 import { EnvVarHandle, KvStoreHandle } from "../scripts/session-device-handle.js";
+
+const DRAFT_SOURCE_EXT_RE = /\.(?:ts|mts|cts|js|mjs|cjs)$/i;
+
+class InMemoryStoreHandle implements StoreHandle {
+  private readonly data = new Map<string, { value: unknown; expiresAt?: number }>();
+
+  async get(key: string): Promise<unknown> {
+    const entry = this.data.get(key);
+    if (!entry) return undefined;
+    if (entry.expiresAt !== undefined && Date.now() >= entry.expiresAt) {
+      this.data.delete(key);
+      return undefined;
+    }
+    return entry.value;
+  }
+
+  async set(key: string, value: unknown, options?: ScriptStoreSetOptions): Promise<void> {
+    const ttlSec = options?.ttlSec;
+    const expiresAt =
+      typeof ttlSec === "number" && Number.isFinite(ttlSec) && ttlSec > 0
+        ? Date.now() + ttlSec * 1000
+        : undefined;
+    this.data.set(key, { value, expiresAt });
+  }
+
+  async delete(key: string): Promise<boolean> {
+    return this.data.delete(key);
+  }
+
+  async list(prefix?: string): Promise<Record<string, unknown>> {
+    const now = Date.now();
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of this.data.entries()) {
+      if (entry.expiresAt !== undefined && now >= entry.expiresAt) {
+        this.data.delete(key);
+        continue;
+      }
+      if (prefix && !key.startsWith(prefix)) continue;
+      out[key] = entry.value;
+    }
+    return out;
+  }
+}
+
 import { readCurrentAppVersion } from "../update-checker.js";
 import type { ExecutionQueueManager } from "./queue-manager.js";
 import type { TargetRuntimeRegistry } from "./runtime/registry.js";
 import type { RunManagerOptions } from "./types.js";
 
+export interface SnippetEvalDraftFile {
+  path: string;
+  content: string;
+}
+
 export interface SnippetEvalInput {
   targetKind?: TargetKind;
   targetId?: string;
-  code: string;
+  /** `"snippet"` 包装执行选中片段（默认）；`"script"` 直接编译并运行完整草稿脚本。 */
+  mode?: "snippet" | "script";
+  code?: string;
+  entry?: string;
+  files?: SnippetEvalDraftFile[];
   language?: "ts" | "js";
   scriptId?: string;
   permissions?: ScriptPermission[];
@@ -88,9 +144,12 @@ export async function executeSnippetEval(
   const runtime = runtimeRegistry.require(targetKind);
   const target = runtime.resolveTarget(input.targetId);
 
+  const mode = input.mode === "script" ? "script" : "snippet";
+  const maxTimeoutMs = mode === "script" ? 120_000 : 60_000;
+  const defaultTimeoutMs = mode === "script" ? 60_000 : 20_000;
   const timeoutMs = Math.max(
     1_000,
-    Math.min(60_000, Math.floor(input.timeoutMs ?? 20_000) || 20_000),
+    Math.min(maxTimeoutMs, Math.floor(input.timeoutMs ?? defaultTimeoutMs) || defaultTimeoutMs),
   );
   const allowedPermSet = new Set<string>(ALL_SCRIPT_PERMISSIONS);
   let permissions: ScriptPermission[] = (input.permissions ?? []).filter((p) =>
@@ -200,6 +259,7 @@ export async function executeSnippetEval(
               await fsp.mkdir(dstPath, { recursive: true });
               await copyAssets(srcPath, dstPath);
             } else if (entry.isFile()) {
+              if (mode === "script" && DRAFT_SOURCE_EXT_RE.test(entry.name)) continue;
               await fsp.copyFile(srcPath, dstPath);
             }
           }
@@ -208,12 +268,36 @@ export async function executeSnippetEval(
       }
     }
 
-    const { bundlePath } = await compileSnippetBundle({
-      code: input.code,
-      language: input.language,
-      workDir: evalDir,
-      permissions,
-    });
+    const resolvedEntry =
+      input.entry?.trim() || (input.language === "js" ? "index.js" : "index.ts");
+    let bundlePath: string;
+    if (mode === "script") {
+      const draftFiles =
+        input.files && input.files.length > 0
+          ? input.files
+          : input.code !== undefined
+            ? [{ path: resolvedEntry, content: input.code }]
+            : [];
+      if (draftFiles.length === 0) {
+        throw new ValidationError("Draft script files cannot be empty");
+      }
+      ({ bundlePath } = await compileDraftBundle({
+        entry: resolvedEntry,
+        files: draftFiles,
+        workDir: evalDir,
+      }));
+    } else {
+      const snippetCode = input.code ?? "";
+      if (!snippetCode.trim()) {
+        throw new ValidationError("Snippet code cannot be empty");
+      }
+      ({ bundlePath } = await compileSnippetBundle({
+        code: snippetCode,
+        language: input.language,
+        workDir: evalDir,
+        permissions,
+      }));
+    }
 
     const dryRun = Boolean(input.dryRun);
     const appCfg = opts.configRepo.getConfig();
@@ -231,11 +315,20 @@ export async function executeSnippetEval(
         ]) ?? []),
       ]),
     );
+    const scopedAccountEntry =
+      resolvedAccountEnv && opts.envRepo
+        ? opts.envRepo.listByName(resolvedAccountEnv, { enabledOnly: true })[0]
+        : undefined;
     const manifest: ScriptManifest = {
-      id: input.scriptId || "__eval_snippet",
-      name: "Ad-hoc snippet",
+      id: input.scriptId || (mode === "script" ? "__eval_draft" : "__eval_snippet"),
+      name: mode === "script" ? "Draft script" : "Ad-hoc snippet",
       version: "1.0.0",
-      entry: input.language === "js" ? "__eval_entry.js" : "__eval_entry.ts",
+      entry:
+        mode === "script"
+          ? resolvedEntry
+          : input.language === "js"
+            ? "__eval_entry.js"
+            : "__eval_entry.ts",
       permissions,
       ...(resolvedAccountEnv ? { accountEnv: resolvedAccountEnv } : {}),
       ...(resolvedAllowedEnv.length > 0 ? { allowedEnv: resolvedAllowedEnv } : {}),
@@ -260,19 +353,19 @@ export async function executeSnippetEval(
             aiService.ask({
               ...req,
               runId: evalRunId,
-              scriptId: input.scriptId ?? "__eval_snippet",
+              scriptId: input.scriptId ?? (mode === "script" ? "__eval_draft" : "__eval_snippet"),
             }),
           vision: (req) =>
             aiService.vision({
               ...req,
               runId: evalRunId,
-              scriptId: input.scriptId ?? "__eval_snippet",
+              scriptId: input.scriptId ?? (mode === "script" ? "__eval_draft" : "__eval_snippet"),
             }),
           locate: (req) =>
             aiService.locate({
               ...req,
               runId: evalRunId,
-              scriptId: input.scriptId ?? "__eval_snippet",
+              scriptId: input.scriptId ?? (mode === "script" ? "__eval_draft" : "__eval_snippet"),
             }),
         }
       : undefined;
@@ -282,9 +375,23 @@ export async function executeSnippetEval(
       ...(capabilities.device ? { device: capabilities.device } : {}),
       store:
         input.scriptId && opts.kvRepo
-          ? new KvStoreHandle(opts.kvRepo, input.scriptId, runMode)
-          : undefined,
-      env: opts.envRepo ? new EnvVarHandle(opts.envRepo, runMode, memTrace) : undefined,
+          ? new KvStoreHandle(
+              opts.kvRepo,
+              input.scriptId,
+              runMode,
+              scopedAccountEntry ? scopedAccountEntry.id : undefined,
+            )
+          : new InMemoryStoreHandle(),
+      env: opts.envRepo
+        ? new EnvVarHandle(
+            opts.envRepo,
+            runMode,
+            memTrace,
+            scopedAccountEntry
+              ? { envId: scopedAccountEntry.id, envName: scopedAccountEntry.name }
+              : undefined,
+          )
+        : undefined,
       notify: capabilities.notify,
       artifacts: memArtifacts,
       ...(aiHandle
@@ -329,6 +436,16 @@ export async function executeSnippetEval(
         targetId: target.id,
         pilotVersion: readCurrentAppVersion(),
         startedAt: Date.now(),
+        ...(scopedAccountEntry
+          ? {
+              account: {
+                envId: scopedAccountEntry.id,
+                envName: scopedAccountEntry.name,
+                ...(scopedAccountEntry.remark ? { remark: scopedAccountEntry.remark } : {}),
+                ...(scopedAccountEntry.tags ? { tags: scopedAccountEntry.tags } : {}),
+              },
+            }
+          : {}),
       },
     });
 

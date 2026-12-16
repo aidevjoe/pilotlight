@@ -5,7 +5,7 @@ import { Badge } from "../../ui/index.js";
 import type { EvalResultState } from "./helpers.js";
 
 export interface EditorSnippetConsoleProps {
-  evalResult: EvalResultState;
+  evalResult: EvalResultState | null;
   evalRunning: boolean;
   canRerun: boolean;
   onRerun: () => void;
@@ -78,13 +78,19 @@ export function EditorSnippetConsole({
           <strong style={{ fontSize: 12, flexShrink: 0 }}>
             {t("scripts.editor.consoleTitle")}
           </strong>
-          <Badge tone={evalResult.ok ? "success" : "danger"}>
-            {evalResult.ok ? t("scripts.editor.evalSuccess") : t("scripts.editor.evalFail")}
-          </Badge>
-          <span className="muted mono" style={{ fontSize: 11.5, flexShrink: 0 }}>
-            {evalResult.durationMs}ms
-          </span>
-          {evalResult.snippetPreview && (
+          {evalRunning ? (
+            <Badge tone="info">{t("scripts.editor.runningScript")}</Badge>
+          ) : evalResult ? (
+            <Badge tone={evalResult.ok ? "success" : "danger"}>
+              {evalResult.ok ? t("scripts.editor.evalSuccess") : t("scripts.editor.evalFail")}
+            </Badge>
+          ) : null}
+          {!evalRunning && evalResult && (
+            <span className="muted mono" style={{ fontSize: 11.5, flexShrink: 0 }}>
+              {evalResult.durationMs}ms
+            </span>
+          )}
+          {evalResult?.snippetPreview && (
             <code className="muted mono truncate" style={{ fontSize: 11 }}>
               {evalResult.snippetPreview}
             </code>
@@ -106,6 +112,7 @@ export function EditorSnippetConsole({
           <button
             type="button"
             className="pl-console-mini-icon"
+            disabled={!evalResult}
             title={t("scripts.editor.copyOutput")}
             aria-label={t("scripts.editor.copyOutput")}
             onClick={onCopy}
@@ -115,6 +122,7 @@ export function EditorSnippetConsole({
           <button
             type="button"
             className="pl-console-mini-icon"
+            disabled={!evalResult}
             title={t("scripts.editor.clearOutput")}
             aria-label={t("scripts.editor.clearOutput")}
             onClick={onClear}
@@ -133,15 +141,20 @@ export function EditorSnippetConsole({
         </div>
       </div>
       <div className="pl-editor-console-body">
-        {evalResult.error && <div className="pl-editor-snippet-error mono">{evalResult.error}</div>}
-        {evalResult.output !== undefined && (
+        {evalRunning && !evalResult && (
+          <div className="pl-editor-snippet-empty">{t("scripts.editor.runningConsoleHint")}</div>
+        )}
+        {evalResult?.error && (
+          <div className="pl-editor-snippet-error mono">{evalResult.error}</div>
+        )}
+        {evalResult && evalResult.output !== undefined && (
           <pre className="pl-editor-snippet-output mono">
             {typeof evalResult.output === "string"
               ? evalResult.output
               : JSON.stringify(evalResult.output, null, 2)}
           </pre>
         )}
-        {evalResult.logs.length > 0 && (
+        {evalResult && evalResult.logs.length > 0 && (
           <div className="pl-editor-snippet-logs mono">
             {evalResult.logs.map((log) => (
               <div key={log._key} className="pl-editor-snippet-log-line">
@@ -158,9 +171,16 @@ export function EditorSnippetConsole({
             ))}
           </div>
         )}
-        {evalResult.ok && evalResult.output === undefined && evalResult.logs.length === 0 && (
-          <div className="pl-editor-snippet-empty">{t("scripts.editor.emptyOutputHint")}</div>
-        )}
+        {!evalRunning &&
+          evalResult?.ok &&
+          evalResult.output === undefined &&
+          evalResult.logs.length === 0 && (
+            <div className="pl-editor-snippet-empty">
+              {evalResult.mode === "script"
+                ? t("scripts.editor.emptyScriptOutputHint")
+                : t("scripts.editor.emptyOutputHint")}
+            </div>
+          )}
       </div>
     </section>
   );

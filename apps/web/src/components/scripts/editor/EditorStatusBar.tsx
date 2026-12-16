@@ -1,15 +1,10 @@
 import { AlertCircle, AlertTriangle, Info } from "lucide-react";
 import { useI18n } from "../../../lib/i18n/index.js";
-import type {
-  CodeEditorCursorInfo,
-  CodeEditorDiagnosticSummary,
-  CodeEditorLanguage,
-} from "../CodeEditor.js";
+import type { CodeEditorCursorInfo, CodeEditorDiagnosticSummary } from "../CodeEditor.js";
 
 export interface EditorStatusBarProps {
   cursorInfo: CodeEditorCursorInfo;
   diagSummary: CodeEditorDiagnosticSummary;
-  activeFileLang: CodeEditorLanguage;
   evalRunning: boolean;
   canRunSnippet: boolean;
   saving: boolean;
@@ -22,7 +17,6 @@ export interface EditorStatusBarProps {
 export function EditorStatusBar({
   cursorInfo,
   diagSummary,
-  activeFileLang,
   evalRunning,
   canRunSnippet,
   saving,
@@ -95,16 +89,14 @@ export function EditorStatusBar({
         <button type="button" className="pl-editor-status-action" onClick={onOpenSearch}>
           <kbd>⌘F</kbd> {t("scripts.editor.shortcutFind")}
         </button>
-        {activeFileLang !== "json" && (
-          <button
-            type="button"
-            className="pl-editor-status-action"
-            disabled={evalRunning || !canRunSnippet}
-            onClick={onRunSnippet}
-          >
-            <kbd>⌘↵</kbd> {t("scripts.editor.shortcutRun")}
-          </button>
-        )}
+        <button
+          type="button"
+          className="pl-editor-status-action"
+          disabled={evalRunning || !canRunSnippet}
+          onClick={onRunSnippet}
+        >
+          <kbd>⌘↵</kbd> {t("scripts.editor.shortcutRun")}
+        </button>
         <button
           type="button"
           className="pl-editor-status-action"

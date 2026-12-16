@@ -779,3 +779,110 @@ ${bodyLines.join("\n")}
 
   return { entryPath, bundlePath };
 }
+
+export interface CompileDraftFile {
+  path: string;
+  content: string;
+}
+
+export interface CompileDraftInput {
+  entry: string;
+  files: readonly CompileDraftFile[];
+  workDir: string;
+}
+
+const MAX_DRAFT_FILES = 100;
+const MAX_DRAFT_TOTAL_BYTES = 2 * 1024 * 1024;
+const RESERVED_DRAFT_NAMES = new Set(["bundle.mjs", ".pilot-install.json", "node_modules"]);
+
+function normalizeDraftRelativePath(rawPath: string): string {
+  const normalized = rawPath.replace(/\\/g, "/").trim().replace(/^\/+/, "");
+  if (!normalized || normalized.includes("\0")) {
+    throw new ScriptInstallError("INVALID_PATH", `Invalid draft file path: ${rawPath}`);
+  }
+  const segments = normalized.split("/");
+  if (segments.some((seg) => !seg || seg === "." || seg === "..")) {
+    throw new ScriptInstallError("INVALID_PATH", `Unsafe draft file path: ${rawPath}`);
+  }
+  if (RESERVED_DRAFT_NAMES.has(segments[0] ?? "")) {
+    throw new ScriptInstallError("INVALID_PATH", `Reserved draft file path: ${rawPath}`);
+  }
+  return segments.join("/");
+}
+
+/**
+ * 编译在线编辑器中尚未落盘的多文件草稿脚本，沿用与 installZip 相同的
+ * VIRTUAL_SDK_PLUGIN 与 DIRECT_NETWORK_DENIAL_PLUGIN 安全边界。
+ */
+export async function compileDraftBundle(input: CompileDraftInput): Promise<{
+  entryPath: string;
+  bundlePath: string;
+}> {
+  if (!Array.isArray(input.files) || input.files.length === 0) {
+    throw new ScriptInstallError("MISSING_ENTRY", "Draft script must contain at least one file");
+  }
+  if (input.files.length > MAX_DRAFT_FILES) {
+    throw new ScriptInstallError(
+      "TOO_MANY_FILES",
+      `Draft script exceeds maximum file limit (${MAX_DRAFT_FILES})`,
+    );
+  }
+
+  fs.mkdirSync(input.workDir, { recursive: true });
+  const workReal = fs.realpathSync(input.workDir);
+  let totalBytes = 0;
+
+  for (const file of input.files) {
+    const relPath = normalizeDraftRelativePath(file.path);
+    const content = typeof file.content === "string" ? file.content : "";
+    totalBytes += Buffer.byteLength(content, "utf8");
+    if (totalBytes > MAX_DRAFT_TOTAL_BYTES) {
+      throw new ScriptInstallError(
+        "PAYLOAD_TOO_LARGE",
+        `Draft script exceeds maximum size limit (${MAX_DRAFT_TOTAL_BYTES} bytes)`,
+      );
+    }
+    const targetPath = path.resolve(workReal, relPath);
+    if (!targetPath.startsWith(workReal + path.sep)) {
+      throw new ScriptInstallError("INVALID_PATH", `Draft file escapes sandbox: ${file.path}`);
+    }
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+    fs.writeFileSync(targetPath, content, "utf8");
+  }
+
+  const normalizedEntry = normalizeDraftRelativePath(input.entry);
+  const entryPath = path.resolve(workReal, normalizedEntry);
+  if (!entryPath.startsWith(workReal + path.sep) || !fs.existsSync(entryPath)) {
+    throw new ScriptInstallError(
+      "MISSING_ENTRY",
+      `Entry file '${input.entry}' not found in draft files`,
+    );
+  }
+  const entryStat = fs.lstatSync(entryPath);
+  if (!entryStat.isFile() || entryStat.isSymbolicLink()) {
+    throw new ScriptInstallError("INVALID_ENTRY", `Entry '${input.entry}' must be a regular file`);
+  }
+
+  const bundlePath = path.join(workReal, "bundle.mjs");
+  try {
+    await esbuild.build({
+      entryPoints: [entryPath],
+      bundle: true,
+      format: "esm",
+      platform: "node",
+      target: "node24",
+      charset: "utf8",
+      outfile: bundlePath,
+      plugins: [VIRTUAL_SDK_PLUGIN, DIRECT_NETWORK_DENIAL_PLUGIN],
+      external: ["node:*"],
+      logLevel: "silent",
+    });
+  } catch (err) {
+    throw new ScriptInstallError(
+      "BUNDLE_FAILED",
+      `Failed to bundle '${normalizedEntry}': ${describeBundleError(err, normalizedEntry)}`,
+    );
+  }
+
+  return { entryPath, bundlePath };
+}
