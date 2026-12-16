@@ -2,11 +2,18 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ApprovalStatus } from "@pilot/contracts";
 import { getRequestActor } from "../audit.js";
 import type { ControlPlaneContext } from "../context.js";
-import { readJsonBody, sendJson } from "../http-utils.js";
+import {
+  FixedWindowRateLimiter,
+  readJsonBody,
+  safeDecodeURIComponent,
+  sendJson,
+} from "../http-utils.js";
+import { resolveClientIp } from "./auth.js";
 
 const APPROVAL_RESOLVE_RE = /^\/api\/approvals\/([^/]+)\/resolve$/;
 const APPROVAL_CANCEL_RE = /^\/api\/approvals\/([^/]+)\/cancel$/;
 const APPROVAL_DETAIL_RE = /^\/api\/approvals\/([^/]+)$/;
+const publicApprovalRateLimiter = new FixedWindowRateLimiter(20, 60_000, 1_000);
 
 const VALID_STATUSES = new Set<ApprovalStatus>(["pending", "resolved", "expired", "cancelled"]);
 
@@ -59,7 +66,16 @@ export async function routePublicApprovalResolve(
     return false;
   }
 
-  const approvalId = decodeURIComponent(match[1] ?? "");
+  const approvalId = safeDecodeURIComponent(match[1] ?? "", "approvalId");
+  const limit = publicApprovalRateLimiter.check(`${resolveClientIp(req)}:${approvalId}`);
+  if (!limit.allowed) {
+    sendJson(res, 429, {
+      error: "TOO_MANY_REQUESTS",
+      retryAfterSec: limit.retryAfterSec,
+      message: "Too many approval resolve attempts; please try again later",
+    });
+    return true;
+  }
   const body = await readJsonBody<{ action?: unknown; note?: unknown }>(req);
   const action = typeof body.action === "string" ? body.action.trim() : "";
   if (!action) {
@@ -110,7 +126,7 @@ export async function routeApprovalRequests(
 
   const resolveMatch = APPROVAL_RESOLVE_RE.exec(pathname);
   if (method === "POST" && resolveMatch) {
-    const approvalId = decodeURIComponent(resolveMatch[1] ?? "");
+    const approvalId = safeDecodeURIComponent(resolveMatch[1] ?? "", "approvalId");
     const body = await readJsonBody<{ action?: unknown; note?: unknown }>(req);
     const action = typeof body.action === "string" ? body.action.trim() : "";
     if (!action) {
@@ -132,7 +148,7 @@ export async function routeApprovalRequests(
 
   const cancelMatch = APPROVAL_CANCEL_RE.exec(pathname);
   if (method === "POST" && cancelMatch) {
-    const approvalId = decodeURIComponent(cancelMatch[1] ?? "");
+    const approvalId = safeDecodeURIComponent(cancelMatch[1] ?? "", "approvalId");
     const body = await readJsonBody<{ note?: unknown }>(req).catch(
       () => ({}) as { note?: unknown },
     );
@@ -157,7 +173,7 @@ export async function routeApprovalRequests(
 
   const detailMatch = APPROVAL_DETAIL_RE.exec(pathname);
   if (method === "GET" && detailMatch) {
-    const approvalId = decodeURIComponent(detailMatch[1] ?? "");
+    const approvalId = safeDecodeURIComponent(detailMatch[1] ?? "", "approvalId");
     const item = ctx.approvalManager.getById(approvalId);
     if (!item) {
       sendJson(res, 404, { error: "NOT_FOUND", message: "Approval request not found" });

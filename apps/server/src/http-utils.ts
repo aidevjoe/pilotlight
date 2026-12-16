@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import dns from "node:dns/promises";
 import { createReadStream, createWriteStream, existsSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import net from "node:net";
@@ -188,6 +189,76 @@ export function assertSafeOutboundHttpUrl(rawUrl: string, field = "url"): string
   return trimmed;
 }
 
+/**
+ * 异步外发 URL 校验：在静态校验基础上补充 DNS 解析检查，拦截解析到链路本地或云元数据 IP 的域名。
+ */
+export async function assertSafeOutboundHttpUrlWithDns(
+  rawUrl: string,
+  field = "url",
+): Promise<string> {
+  const safe = assertSafeOutboundHttpUrl(rawUrl, field);
+  const parsed = new URL(safe);
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+  const bareHost = host.replace(/^\[|\]$/g, "");
+  if (net.isIP(bareHost) !== 0) {
+    return safe;
+  }
+  let resolved: Array<{ address: string }>;
+  try {
+    resolved = await dns.lookup(bareHost, { all: true, verbatim: true });
+  } catch {
+    // DNS 不可达时交由后续实际 fetch 报错（同时兼容离线单测的 mock 域名）
+    return safe;
+  }
+  for (const entry of resolved) {
+    if (isLinkLocalOrMetadataIp(entry.address)) {
+      throw new ValidationError(
+        `Field ${field} resolved to a link-local or cloud metadata address (${host} -> ${entry.address})`,
+      );
+    }
+  }
+  return safe;
+}
+
+/**
+ * 有界固定窗口内存限流器，用于保护免会话/公开入口防止暴力探测与请求洪泛。
+ */
+export class FixedWindowRateLimiter {
+  private readonly buckets = new Map<string, { count: number; resetAt: number }>();
+
+  constructor(
+    private readonly maxRequests: number,
+    private readonly windowMs: number,
+    private readonly maxKeys = 2_000,
+  ) {}
+
+  check(key: string, now = Date.now()): { allowed: boolean; retryAfterSec: number } {
+    if (this.buckets.size >= this.maxKeys) {
+      for (const [k, b] of this.buckets) {
+        if (b.resetAt <= now) this.buckets.delete(k);
+      }
+      while (this.buckets.size >= this.maxKeys) {
+        const oldest = this.buckets.keys().next().value;
+        if (!oldest) break;
+        this.buckets.delete(oldest);
+      }
+    }
+    const prev = this.buckets.get(key);
+    if (!prev || prev.resetAt <= now) {
+      this.buckets.set(key, { count: 1, resetAt: now + this.windowMs });
+      return { allowed: true, retryAfterSec: 0 };
+    }
+    if (prev.count >= this.maxRequests) {
+      return {
+        allowed: false,
+        retryAfterSec: Math.max(1, Math.ceil((prev.resetAt - now) / 1000)),
+      };
+    }
+    prev.count += 1;
+    return { allowed: true, retryAfterSec: 0 };
+  }
+}
+
 const DEFAULT_CSP = [
   "default-src 'self'",
   "script-src 'self'",
@@ -337,8 +408,15 @@ export function serveStaticSpa(
     return false;
   }
 
+  let decodedPathname: string;
+  try {
+    decodedPathname = decodeURIComponent(url.pathname);
+  } catch {
+    sendJson(res, 400, { error: "MALFORMED_URI", message: "Invalid URI encoding in path" });
+    return true;
+  }
   const rootResolved = path.resolve(webDistDir);
-  const relPath = url.pathname === "/" ? "index.html" : url.pathname.replace(/^\/+/, "");
+  const relPath = decodedPathname === "/" ? "index.html" : decodedPathname.replace(/^\/+/, "");
   let targetPath = path.resolve(rootResolved, relPath);
 
   if (targetPath !== rootResolved && !targetPath.startsWith(`${rootResolved}${path.sep}`)) {

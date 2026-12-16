@@ -17,6 +17,8 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
     | "ai.invoke"
     | "ssh.exec";
 
+  export const ALL_SCRIPT_PERMISSIONS: readonly ScriptPermission[];
+
   export interface ScriptParamPropertySchema {
     type: "string" | "number" | "integer" | "boolean" | "array" | "object";
     title?: string;
@@ -315,6 +317,7 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
     title?: string;
     body: string;
     level?: "info" | "warn" | "error";
+    actionUrl?: string;
   }
 
   export type ApprovalActionStyle = "primary" | "danger" | "default";

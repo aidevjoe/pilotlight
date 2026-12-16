@@ -10,7 +10,7 @@ import type { ControlPlaneContext } from "../context.js";
 import {
   assertOptionalPlainObject,
   assertOptionalStringField,
-  assertSafeOutboundHttpUrl,
+  assertSafeOutboundHttpUrlWithDns,
   readJsonBody,
   sendJson,
 } from "../http-utils.js";
@@ -97,7 +97,7 @@ export async function routeOcrRequests(
   if (!rawEndpoint) {
     throw new ValidationError("Enter an OCR service URL before testing the connection");
   }
-  const endpoint = assertSafeOutboundHttpUrl(rawEndpoint, "url");
+  const endpoint = await assertSafeOutboundHttpUrlWithDns(rawEndpoint, "url");
   const provider = assertProvider(body.provider) ?? cfg.ocr.provider;
   const headers = assertHeaders(body.headers) ?? cfg.ocr.api.headers;
   const timeoutMs = assertTimeout(body.timeoutMs) ?? cfg.ocr.api.timeoutMs;

@@ -534,23 +534,24 @@ export class DeviceStreamChannel {
         return;
       }
       if (this.lastConfigFrame) {
-        sub.ws.send(this.lastConfigFrame, { binary: true });
+        this.sendBinary(sub, this.lastConfigFrame);
       }
       // 优先重放最近完整 GOP（关键帧 + 后续 delta），实现 0ms 秒出画面且不打断手机编码器
       if (this.gopCacheValid && this.lastGopFrames.length > 0) {
+        let ok = true;
         for (const frame of this.lastGopFrames) {
-          if (sub.ws.readyState !== 1) {
+          if (!this.sendBinary(sub, frame)) {
+            ok = false;
             break;
           }
-          sub.ws.send(frame, { binary: true });
         }
-        sub.needKeyFrame = false;
+        sub.needKeyFrame = !ok;
       } else {
         void this.client.resetVideo().catch(() => {});
       }
     } else {
       if (this.lastConfigFrame) {
-        sub.ws.send(this.lastConfigFrame, { binary: true });
+        this.sendBinary(sub, this.lastConfigFrame);
       }
       void this.ensureStarted().catch((error) => {
         const message = error instanceof Error ? error.message : String(error);
@@ -889,7 +890,7 @@ export class DeviceStreamChannel {
         continue;
       }
       if (frameType === FRAME_TYPE_CONFIG) {
-        sub.ws.send(framed, { binary: true });
+        this.sendBinary(sub, framed);
         continue;
       }
       // 慢客户端背压保护：丢弃积压 delta 帧，并带冷却催促一次关键帧加快恢复
@@ -906,7 +907,7 @@ export class DeviceStreamChannel {
         }
         sub.needKeyFrame = false;
       }
-      sub.ws.send(framed, { binary: true });
+      this.sendBinary(sub, framed);
     }
 
     if (needBackpressureReset && this.client?.running) {
@@ -951,18 +952,38 @@ export class DeviceStreamChannel {
     }
   }
 
+  private sendBinary(sub: SubscriberState, data: Uint8Array): boolean {
+    if (sub.ws.readyState !== 1) {
+      return false;
+    }
+    try {
+      sub.ws.send(data, { binary: true });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private broadcastText(payload: Record<string, unknown>): void {
     const raw = JSON.stringify(payload);
     for (const sub of this.subscribers) {
       if (sub.ws.readyState === 1) {
-        sub.ws.send(raw);
+        try {
+          sub.ws.send(raw);
+        } catch {
+          // 单个订阅者断连不影响其他订阅者
+        }
       }
     }
   }
 
   private sendText(ws: WebSocket, payload: Record<string, unknown>): void {
     if (ws.readyState === 1) {
-      ws.send(JSON.stringify(payload));
+      try {
+        ws.send(JSON.stringify(payload));
+      } catch {
+        // socket may already be closed
+      }
     }
   }
 
@@ -1215,6 +1236,7 @@ export class ScrcpyStreamHub {
         }
       }
     }, PING_INTERVAL_MS);
+    this.pingTimer.unref();
   }
 
   static createDefaultFactory(

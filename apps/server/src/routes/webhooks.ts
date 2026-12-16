@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   DEFAULT_HEADLESS_POOL_ID,
   isHeadlessTargetId,
+  isPlainObject,
   MAX_WEBHOOK_RAW_BODY_PARAM_LEN,
   normalizeWebhookWaitSec,
   renderWebhookResponseTemplate,
@@ -28,12 +29,17 @@ import {
   assertOptionalPlainObject,
   assertOptionalStringField,
   assertStringField,
+  FixedWindowRateLimiter,
   PayloadTooLargeError,
   readJsonBody,
   safeDecodeURIComponent,
   sendJson,
 } from "../http-utils.js";
 import { parseScriptTargetId } from "../scripts/script-entries.js";
+import { resolveClientIp } from "./auth.js";
+
+const webhookTriggerRateLimiter = new FixedWindowRateLimiter(120, 60_000, 2_000);
+const webhookUnknownSecretRateLimiter = new FixedWindowRateLimiter(30, 60_000, 2_000);
 
 const TERMINAL_RUN_STATUSES = new Set(["success", "failed", "stopped"]);
 
@@ -229,10 +235,6 @@ interface WebhookArtifactSummary {
   sizeBytes: number;
   createdAt: number;
   url: string;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 function parseUrlSearchParamsToObj(params: URLSearchParams): Record<string, unknown> {
@@ -463,6 +465,7 @@ export async function routePublicWebhookTrigger(
   const match = /^\/api\/webhooks\/trigger\/([^/]+)$/.exec(url.pathname);
   if (!match?.[1]) return false;
 
+  const ip = resolveClientIp(req);
   const secret = safeDecodeURIComponent(match[1]).trim();
   if (!secret) {
     sendJson(res, 404, { error: "WEBHOOK_NOT_FOUND", message: "Invalid webhook token" });
@@ -471,7 +474,26 @@ export async function routePublicWebhookTrigger(
 
   const webhook = ctx.webhookRepo.getBySecret(secret);
   if (!webhook) {
+    const unknownLimit = webhookUnknownSecretRateLimiter.check(ip);
+    if (!unknownLimit.allowed) {
+      sendJson(res, 429, {
+        error: "TOO_MANY_REQUESTS",
+        retryAfterSec: unknownLimit.retryAfterSec,
+        message: "Too many invalid webhook requests; please try again later",
+      });
+      return true;
+    }
     sendJson(res, 404, { error: "WEBHOOK_NOT_FOUND", message: "Webhook not found" });
+    return true;
+  }
+
+  const triggerLimit = webhookTriggerRateLimiter.check(`${ip}:${webhook.webhookId}`);
+  if (!triggerLimit.allowed) {
+    sendJson(res, 429, {
+      error: "TOO_MANY_REQUESTS",
+      retryAfterSec: triggerLimit.retryAfterSec,
+      message: "Too many webhook trigger requests; please try again later",
+    });
     return true;
   }
 

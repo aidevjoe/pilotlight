@@ -210,7 +210,10 @@ export class ScrcpyPolicyController {
 
     if (wantConnect && !this.connected) {
       this.connected = true;
-      void Promise.resolve(this.onConnect?.()).catch(() => {});
+      void Promise.resolve(this.onConnect?.()).catch(() => {
+        // 建连失败时回退 connected 状态，避免策略层误判仍在线而不再触发下次重连
+        this.connected = false;
+      });
     } else if (!wantConnect && this.connected) {
       this.connected = false;
       void Promise.resolve(this.onDisconnect?.()).catch(() => {});

@@ -116,6 +116,8 @@ export class RunManager {
   private readonly queues: ExecutionQueueManager;
   private readonly scripts: ScriptExecutor;
   private readonly recovery?: RecoveryOrchestrator;
+  private readonly fanOutControllers = new Set<AbortController>();
+  private readonly fanOutPromises = new Set<Promise<void>>();
 
   constructor(opts: RunManagerOptions) {
     this.opts = opts;
@@ -325,7 +327,13 @@ export class RunManager {
   }
 
   async stopAll(): Promise<void> {
+    for (const ctrl of this.fanOutControllers) {
+      ctrl.abort();
+    }
     await this.queues.stopAll();
+    if (this.fanOutPromises.size > 0) {
+      await Promise.allSettled(Array.from(this.fanOutPromises));
+    }
   }
 
   // ── Patrol Due Queries ─────────────────────────────────────────────────────
@@ -1233,16 +1241,19 @@ export class RunManager {
 
     // 多账号批次：后台按并发槽与错峰延迟拉起剩余账号，并在整批结束后发出 1 条合并通知
     if (useBatch && batchId) {
+      const batchAbort = new AbortController();
+      this.fanOutControllers.add(batchAbort);
       const runRemainingAndNotify = async () => {
         const allRunIds = [...startedRunIds];
         const runSlot = async (firstRunId: string) => {
           await this.waitForRun(firstRunId);
-          while (nextIdx < accounts.length) {
+          while (!batchAbort.signal.aborted && nextIdx < accounts.length) {
             const idx = nextIdx++;
             const entry = accounts[idx];
             if (!entry) break;
             if (staggerMs > 0) {
-              await new Promise((r) => setTimeout(r, staggerMs));
+              await sleepAbortable(staggerMs, batchAbort.signal);
+              if (batchAbort.signal.aborted) break;
             }
             try {
               const summary = await launchAccount(entry);
@@ -1257,6 +1268,9 @@ export class RunManager {
         };
 
         await Promise.allSettled(startedRunIds.map((rid) => runSlot(rid)));
+        if (batchAbort.signal.aborted) {
+          return;
+        }
 
         const batchRuns = this.opts.runRepo.listRuns({ batchId, limit: 500 });
         let okCount = 0;
@@ -1289,6 +1303,15 @@ export class RunManager {
           ...batchTotals,
         };
         if (expiredRemarks.length > 0 || blockedRemarks.length > 0 || failedRemarks.length > 0) {
+          const firstAbnormalRun = batchRuns.find((r) => {
+            const outcome = r.account?.accountOutcome;
+            return (
+              outcome === "expired" ||
+              outcome === "blocked" ||
+              outcome === "failed" ||
+              (!outcome && r.status !== "success")
+            );
+          });
           this.opts.eventBus.emit(
             "notification:emit",
             buildBatchFailedNotification({
@@ -1296,7 +1319,7 @@ export class RunManager {
               target: this.resolveNotificationTarget(target),
               batchId,
               envName,
-              runId: allRunIds[0],
+              runId: firstAbnormalRun?.runId ?? allRunIds[0],
               label: input.label,
               totalAccounts: batchRuns.length,
               successCount: okCount,
@@ -1332,9 +1355,15 @@ export class RunManager {
         }
       };
 
-      void runRemainingAndNotify().catch((err) => {
-        console.error(`[fan-out] Batch ${batchId} coordinator error:`, err);
-      });
+      const coordinatorPromise = runRemainingAndNotify()
+        .catch((err) => {
+          console.error(`[fan-out] Batch ${batchId} coordinator error:`, err);
+        })
+        .finally(() => {
+          this.fanOutControllers.delete(batchAbort);
+          this.fanOutPromises.delete(coordinatorPromise);
+        });
+      this.fanOutPromises.add(coordinatorPromise);
     }
 
     return {

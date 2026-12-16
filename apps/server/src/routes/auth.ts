@@ -1,7 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { recordAudit } from "../audit.js";
 import type { ControlPlaneContext } from "../context.js";
-import { assertStringField, readJsonBody, sendJson } from "../http-utils.js";
+import {
+  assertStringField,
+  FixedWindowRateLimiter,
+  readJsonBody,
+  sendJson,
+} from "../http-utils.js";
 import { Router } from "../router.js";
 
 export const SESSION_COOKIE_NAME = "pilot_session";
@@ -60,21 +65,35 @@ function buildSessionCookieHeader(sessionId: string, maxAgeSec: number, secure: 
 }
 
 const MAX_RATE_LIMIT_IPS = 2_000;
+const setupRateLimiter = new FixedWindowRateLimiter(10, 60_000, 500);
+
+function resolveTrustProxyHops(): number {
+  const raw = String(process.env.PILOT_TRUST_PROXY ?? "")
+    .trim()
+    .toLowerCase();
+  if (!raw || raw === "0" || raw === "false" || raw === "no") return 0;
+  if (raw === "true" || raw === "yes") return 1;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 10) : 0;
+}
 
 function shouldTrustProxy(): boolean {
-  return ["1", "true", "yes"].includes(
-    String(process.env.PILOT_TRUST_PROXY ?? "")
-      .trim()
-      .toLowerCase(),
-  );
+  return resolveTrustProxyHops() > 0;
 }
 
 export function resolveClientIp(req: IncomingMessage): string {
-  if (shouldTrustProxy()) {
-    const forwarded = String(req.headers["x-forwarded-for"] ?? "")
-      .split(",")[0]
-      ?.trim();
-    if (forwarded) return forwarded;
+  const hops = resolveTrustProxyHops();
+  if (hops > 0) {
+    const parts = String(req.headers["x-forwarded-for"] ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length > 0) {
+      // 从右向左按可信代理跳数取值，避免客户端伪造最左侧 X-Forwarded-For 绕过限流
+      const idx = Math.max(0, parts.length - hops);
+      const forwarded = parts[idx];
+      if (forwarded) return forwarded;
+    }
   }
   return req.socket?.remoteAddress ?? "unknown";
 }
@@ -326,6 +345,22 @@ const publicAuthRouter = new Router()
     });
   })
   .post("/api/auth/setup", async ({ req, res, ctx }) => {
+    if (isCrossSiteRequest(req)) {
+      sendJson(res, 403, {
+        error: "FORBIDDEN",
+        message: "Cross-site setup request rejected",
+      });
+      return;
+    }
+    const setupLimit = setupRateLimiter.check(resolveClientIp(req));
+    if (!setupLimit.allowed) {
+      sendJson(res, 429, {
+        error: "TOO_MANY_REQUESTS",
+        retryAfterSec: setupLimit.retryAfterSec,
+        message: "Too many setup attempts; please try again later",
+      });
+      return;
+    }
     if (ctx.adminAuthRepo.hasAdmin()) {
       sendJson(res, 409, {
         error: "ALREADY_INITIALIZED",
@@ -465,6 +500,13 @@ const publicAuthRouter = new Router()
     sendJson(res, 200, { ok: true, username });
   })
   .post("/api/auth/logout", ({ req, res, ctx }) => {
+    if (isCrossSiteRequest(req)) {
+      sendJson(res, 403, {
+        error: "FORBIDDEN",
+        message: "Cross-site logout request rejected",
+      });
+      return;
+    }
     const cookie = parseSessionCookie(req);
     const verified = cookie ? ctx.adminAuthRepo.verifySession(cookie) : undefined;
     if (cookie) {

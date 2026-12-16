@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import { networkInterfaces } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type PlatformAdapter, ValidationError } from "@pilot/contracts";
+import { DEFAULT_SERVER_PORT, type PlatformAdapter, ValidationError } from "@pilot/contracts";
 import { resolveDefaultAssetsDir } from "@pilot/device-gateway";
 import { MarketVerificationError } from "@pilot/script-market";
 import {
@@ -162,7 +162,7 @@ export async function startControlPlane(
   const assetsDir = options.assetsDir ?? resolveDefaultAssetsDir();
   const webDistDir = resolveWebDistDir(options.webDistDir);
   const host = options.host ?? (process.env.PILOT_HOST?.trim() || "127.0.0.1");
-  const port = options.port ?? Number(process.env.PILOT_PORT ?? 8765);
+  const port = options.port ?? Number(process.env.PILOT_PORT ?? DEFAULT_SERVER_PORT);
   const mode = options.mode ?? resolveRuntimeMode(process.env.PILOT_MODE);
 
   ensureAdbKeyHome(runtimeDir);
@@ -217,6 +217,9 @@ export async function startControlPlane(
         return;
       }
       const mapped = toHttpError(error);
+      if (mapped.statusCode === 413) {
+        res.setHeader("Connection", "close");
+      }
       sendJson(res, mapped.statusCode, {
         error: mapped.error,
         message: mapped.message,
@@ -227,6 +230,10 @@ export async function startControlPlane(
       });
     });
   });
+  // 显式加固超时：防止慢速请求头攻击，同时避免默认 300s requestTimeout 误杀 SSE 长连接
+  server.headersTimeout = 30_000;
+  server.keepAliveTimeout = 65_000;
+  server.requestTimeout = 0;
 
   server.on("clientError", (err: NodeJS.ErrnoException, socket) => {
     if (err.code === "ECONNRESET" || !socket.writable) {
@@ -302,10 +309,13 @@ export async function startControlPlane(
       context.schedulerDaemon.stop();
       context.cookieSyncPullScheduler.stop();
       await context.runManager.stopAll();
+      context.approvalManager.dispose();
       await context.deviceModule?.close();
       context.sseHub.closeAll();
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
+        server.closeIdleConnections?.();
+        server.closeAllConnections?.();
       });
       db.close();
     },

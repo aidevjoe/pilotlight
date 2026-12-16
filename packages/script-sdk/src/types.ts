@@ -419,6 +419,8 @@ export interface NotifyMessage {
   title?: string;
   body: string;
   level?: "info" | "warn" | "error";
+  /** 可选：点击通知时跳转的链接（支持站内 `/#/...` 路径或外部 `https://...` URL）；不传时默认跳转至本次运行详情页。 */
+  actionUrl?: string;
 }
 
 export type ApprovalActionStyle = "primary" | "danger" | "default";

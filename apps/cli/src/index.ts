@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
   DEFAULT_HEADLESS_POOL_ID,
+  DEFAULT_SERVER_URL,
   formatLogEventText,
   isHeadlessTargetId,
   LOG_KINDS,
@@ -471,7 +472,7 @@ async function cmdMcp(args: string[]): Promise<number> {
     readFlag(args, "--url")?.trim() ||
     process.env.PILOT_SERVER_URL?.trim() ||
     process.env.PILOTLIGHT_URL?.trim() ||
-    "http://127.0.0.1:7788";
+    DEFAULT_SERVER_URL;
   const token =
     readFlag(args, "--token")?.trim() ||
     process.env.PILOT_API_TOKEN?.trim() ||

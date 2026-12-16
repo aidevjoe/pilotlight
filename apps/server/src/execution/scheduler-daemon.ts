@@ -88,7 +88,7 @@ export class SchedulerDaemon {
     }, PATROL_TICK_MS);
     this.patrolTimer.unref();
 
-    if (this.opts.notificationService) {
+    if (this.opts.notificationService || this.opts.approvalManager) {
       const digestIntervalMs = Math.max(
         1_000,
         Math.floor(this.opts.digestIntervalMs ?? DIGEST_TICK_MS),
@@ -124,12 +124,15 @@ export class SchedulerDaemon {
   }
 
   async tickDigest(nowMs = Date.now()): Promise<{ quietFlushed: number; dailySent: boolean }> {
-    if (!this.opts.notificationService || this.tickingDigest) {
+    if ((!this.opts.notificationService && !this.opts.approvalManager) || this.tickingDigest) {
       return { quietFlushed: 0, dailySent: false };
     }
     this.tickingDigest = true;
     try {
       this.opts.approvalManager?.tick(nowMs);
+      if (!this.opts.notificationService) {
+        return { quietFlushed: 0, dailySent: false };
+      }
       return await this.opts.notificationService.tickDigest(nowMs);
     } finally {
       this.tickingDigest = false;
@@ -285,6 +288,13 @@ export class SchedulerDaemon {
         }
         const targets = runtime.listSchedulableTargets();
         const allTargetIds = targets.map((t) => t.id);
+        const activeKeys = new Set(targets.map((t) => plannerKey(t)));
+        const kindPrefix = `${runtime.kind}\0`;
+        for (const key of this.planners.keys()) {
+          if (key.startsWith(kindPrefix) && !activeKeys.has(key)) {
+            this.planners.delete(key);
+          }
+        }
         for (const target of targets) {
           try {
             const planner = this.getPlanner(target, allTargetIds);

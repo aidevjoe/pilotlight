@@ -323,6 +323,15 @@ export async function routePublicCookieCloudIngest(
 
   const pingMatch = /^\/api\/cookiecloud\/([^/]+)\/?$/.exec(url.pathname);
   if (method === "GET" && pingMatch?.[1]) {
+    const ip = resolveClientIp(req);
+    if (!checkIngestRateLimit(`ping:${ip}`)) {
+      sendCookieCloudJson(req, res, 429, {
+        action: "error",
+        error: "RATE_LIMITED",
+        message: "Too many CookieCloud requests; please try again later",
+      });
+      return true;
+    }
     const ingestKey = safeDecodeURIComponent(pingMatch[1], "ingestKey").trim();
     const source = ingestKey ? ctx.cookieSyncRepo.getByIngestKey(ingestKey) : undefined;
     if (!source?.enabled || source.mode !== "push") {

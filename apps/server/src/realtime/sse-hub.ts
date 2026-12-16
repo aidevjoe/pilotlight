@@ -67,7 +67,7 @@ export class SseEventHub {
           continue;
         }
         try {
-          client.res.write(": heartbeat\n\n");
+          client.res.write("event: heartbeat\ndata: {}\n\n");
         } catch {
           this.clients.delete(client);
         }

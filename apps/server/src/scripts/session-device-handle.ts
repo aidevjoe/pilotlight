@@ -223,6 +223,10 @@ export class SessionDeviceHandle implements DeviceHandle {
           body: alert.body,
           severity: "warn",
           dedupKey: `watchdog.stale:${this.session.runId}`,
+          actionUrl:
+            wd.action === "warn"
+              ? `/#/devices/${encodeURIComponent(this.device.deviceId)}`
+              : `/#/history/${encodeURIComponent(this.session.runId)}`,
           metadata: { eventType: "watchdog.stale", elapsedSec },
         })
         .catch(() => {});
@@ -768,10 +772,12 @@ export class SessionNotifyHandle implements NotifyHandle {
     }
     const severity: NotificationSeverity =
       message.level === "error" ? "error" : message.level === "warn" ? "warn" : "info";
+    const actionUrl = message.actionUrl?.trim();
     await this.session.notify({
       title: message.title ?? "Script Notification",
       body: message.body,
       severity,
+      ...(actionUrl ? { actionUrl } : {}),
       metadata: { eventType: "script.notify" },
     });
   }
@@ -833,6 +839,7 @@ export class TraceNotifyHandle implements NotifyHandle {
     }
     const severity: NotificationSeverity =
       message.level === "error" ? "error" : message.level === "warn" ? "warn" : "info";
+    const actionUrl = message.actionUrl?.trim();
     this.emitNotification({
       title: message.title ?? "Script Notification",
       body: message.body,
@@ -840,6 +847,7 @@ export class TraceNotifyHandle implements NotifyHandle {
       runId: this.context.runId,
       ...(this.context.targetKind ? { targetKind: this.context.targetKind } : {}),
       ...(this.context.targetId ? { targetId: this.context.targetId } : {}),
+      ...(actionUrl ? { actionUrl } : {}),
       ts: Date.now(),
       metadata: { eventType: "script.notify" },
     });

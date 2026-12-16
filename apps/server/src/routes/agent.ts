@@ -1,10 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ControlPlaneContext } from "../context.js";
-import { readJsonBody, sendJson } from "../http-utils.js";
+import { FixedWindowRateLimiter, readJsonBody, sendJson } from "../http-utils.js";
 import { extractTransportHost } from "../utils.js";
 import { resolveClientIp } from "./auth.js";
 
 const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+const agentReportRateLimiter = new FixedWindowRateLimiter(30, 60_000, 1_000);
 
 function normalizeIpv4(raw: string | undefined): string | undefined {
   if (!raw) return undefined;
@@ -32,6 +33,16 @@ export async function routePublicAgentRequests(
 ): Promise<boolean> {
   if (method !== "POST" || url.pathname !== "/api/agent/report-port") {
     return false;
+  }
+
+  const ipLimit = agentReportRateLimiter.check(resolveClientIp(req));
+  if (!ipLimit.allowed) {
+    sendJson(res, 429, {
+      error: "TOO_MANY_REQUESTS",
+      retryAfterSec: ipLimit.retryAfterSec,
+      message: "Too many agent port reports; please try again later",
+    });
+    return true;
   }
 
   const dm = ctx.deviceModule;

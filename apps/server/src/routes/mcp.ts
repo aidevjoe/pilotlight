@@ -18,7 +18,7 @@ import { recordMcpAudit } from "../audit.js";
 import { cleanupScheduleReferences, cleanupScriptReferences } from "../cleanup-references.js";
 import type { ControlPlaneContext } from "../context.js";
 import { computeRunHealthReport } from "../execution/run-health.js";
-import { readJsonBody, sendJson } from "../http-utils.js";
+import { PayloadTooLargeError, readJsonBody, sendJson } from "../http-utils.js";
 import { saveSchedule } from "../schedules/schedule-service.js";
 import {
   deduplicateScriptId,
@@ -2146,7 +2146,9 @@ export async function executeMcpTool(
       case "pilot_upsert_env_var": {
         const id = typeof args.id === "string" && args.id.trim() ? args.id.trim() : undefined;
         const name =
-          typeof args.name === "string" && args.name.trim() ? args.name.trim() : undefined;
+          typeof args.name === "string" && args.name.trim()
+            ? assertValidEnvName(args.name)
+            : undefined;
         const value = typeof args.value === "string" ? args.value : undefined;
         const overwriteValue = args.overwriteValue === true;
         const remark = typeof args.remark === "string" ? args.remark : undefined;
@@ -2304,15 +2306,13 @@ export async function executeMcpTool(
             : args.targetKind === "device" || deviceId
               ? "device"
               : undefined;
-        const fetched = ctx.runRepo.listRuns({
+        const items = ctx.runRepo.listRuns({
           ...(targetKind ? { targetKind } : {}),
           ...(deviceId ? { targetId: deviceId } : {}),
           ...(scriptId ? { scriptId } : {}),
-          limit: statusFilter ? Math.min(500, limit * 5) : limit,
+          ...(statusFilter ? { status: statusFilter } : {}),
+          limit,
         });
-        const items = statusFilter
-          ? fetched.filter((r) => r.status === statusFilter).slice(0, limit)
-          : fetched.slice(0, limit);
         return okText({ items });
       }
 
@@ -3017,7 +3017,15 @@ export async function routeMcpRequests(
   let rawBody: unknown;
   try {
     rawBody = await readJsonBody<unknown>(req, 20 * 1024 * 1024);
-  } catch {
+  } catch (err) {
+    if (err instanceof PayloadTooLargeError) {
+      sendJson(res, 413, {
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: -32600, message: err.message },
+      });
+      return true;
+    }
     sendJson(res, 400, {
       jsonrpc: "2.0",
       id: null,
@@ -3026,11 +3034,23 @@ export async function routeMcpRequests(
     return true;
   }
   if (Array.isArray(rawBody)) {
+    const MAX_MCP_BATCH_SIZE = 50;
     if (rawBody.length === 0) {
       sendJson(res, 400, {
         jsonrpc: "2.0",
         id: null,
         error: { code: -32600, message: "Empty JSON-RPC batch" },
+      });
+      return true;
+    }
+    if (rawBody.length > MAX_MCP_BATCH_SIZE) {
+      sendJson(res, 400, {
+        jsonrpc: "2.0",
+        id: null,
+        error: {
+          code: -32600,
+          message: `JSON-RPC batch size exceeds maximum (${MAX_MCP_BATCH_SIZE})`,
+        },
       });
       return true;
     }

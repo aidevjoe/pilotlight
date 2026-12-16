@@ -5,7 +5,7 @@ import {
   type CookieSyncLastStats,
 } from "@pilot/contracts";
 import type { ControlPlaneContext } from "../context.js";
-import { assertSafeOutboundHttpUrl } from "../http-utils.js";
+import { assertSafeOutboundHttpUrl, assertSafeOutboundHttpUrlWithDns } from "../http-utils.js";
 import {
   applyCookieSyncPayload,
   decryptCookieCloudPayload,
@@ -77,6 +77,7 @@ async function fetchRemoteCookieCloudEncrypted(
   let currentUrl = `${baseUrl}/get/${encodeURIComponent(uuid)}`;
   let res: Response | undefined;
   for (let hop = 0; hop <= MAX_PULL_REDIRECTS; hop++) {
+    await assertSafeOutboundHttpUrlWithDns(currentUrl, "remoteUrl");
     res = await fetch(currentUrl, {
       method: "GET",
       headers: { Accept: "application/json" },

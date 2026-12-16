@@ -16,6 +16,7 @@ import {
   DEFAULT_SSH_PORT,
   DEFAULT_SSH_TIMEOUT_MS,
   type DevicePlatform,
+  isPlainObject,
   MAX_SSH_TIMEOUT_MS,
   MIN_SSH_TIMEOUT_MS,
   makeAiModelEntryId,
@@ -215,10 +216,6 @@ export interface ConfigBackupImportReport {
     scripts: SectionImportCounts;
   };
   warnings: string[];
-}
-
-function isPlainRecord(val: unknown): val is Record<string, unknown> {
-  return Boolean(val) && typeof val === "object" && !Array.isArray(val);
 }
 
 /**
@@ -441,10 +438,10 @@ export async function parseConfigBackupZip(zipBytes: Uint8Array): Promise<{
     }
 
     const scriptZips = new Map<string, Buffer>();
-    if (isPlainRecord(bundle) && isPlainRecord(bundle.data) && Array.isArray(bundle.data.scripts)) {
+    if (isPlainObject(bundle) && isPlainObject(bundle.data) && Array.isArray(bundle.data.scripts)) {
       const rootReal = fs.realpathSync(tempDir);
       for (const item of bundle.data.scripts) {
-        if (!isPlainRecord(item) || typeof item.zipFile !== "string" || !item.zipFile.trim()) {
+        if (!isPlainObject(item) || typeof item.zipFile !== "string" || !item.zipFile.trim()) {
           continue;
         }
         const rel = item.zipFile.trim().replace(/^\/+/, "");
@@ -507,7 +504,7 @@ async function readManifestMetaFromScriptZip(
     } catch {
       throw new ValidationError("manifest.json inside script archive is not valid JSON");
     }
-    if (isPlainRecord(rawManifest) && typeof rawManifest.minPilotVersion === "string") {
+    if (isPlainObject(rawManifest) && typeof rawManifest.minPilotVersion === "string") {
       const compat = checkMinPilotVersion(rawManifest.minPilotVersion, currentPilotVersion);
       if (!compat.compatible && compat.requiredPilotVersion && compat.currentPilotVersion) {
         return {
@@ -550,7 +547,7 @@ export async function importConfigBackup(
   const strategy: ConfigImportStrategy =
     options.strategy === "skip-existing" ? "skip-existing" : "merge";
 
-  if (!isPlainRecord(rawBundle)) {
+  if (!isPlainObject(rawBundle)) {
     throw new ValidationError("Backup payload must be a JSON object");
   }
   if (rawBundle.format !== CONFIG_BACKUP_FORMAT) {
@@ -561,7 +558,7 @@ export async function importConfigBackup(
       `Unsupported backup schemaVersion: ${String(rawBundle.schemaVersion)}`,
     );
   }
-  if (!isPlainRecord(rawBundle.data)) {
+  if (!isPlainObject(rawBundle.data)) {
     throw new ValidationError("Backup payload is missing valid data object");
   }
 
@@ -584,7 +581,7 @@ export async function importConfigBackup(
   // ======================== Phase 1: 预检与规划（dryRun 与正式导入共用） ========================
 
   // 1. appConfig
-  const appConfigPatch = isPlainRecord(data.appConfig)
+  const appConfigPatch = isPlainObject(data.appConfig)
     ? (structuredClone(data.appConfig) as DeepPartialAppConfig)
     : null;
   const appliedAppConfig = Boolean(appConfigPatch) && strategy === "merge";
@@ -603,7 +600,7 @@ export async function importConfigBackup(
   const plannedDevices: PlannedDevice[] = [];
   const rawDevices = Array.isArray(data.devices) ? data.devices : [];
   for (const item of rawDevices) {
-    if (!isPlainRecord(item)) continue;
+    if (!isPlainObject(item)) continue;
     const deviceId = typeof item.deviceId === "string" ? item.deviceId.trim() : "";
     const transportAddr = typeof item.transportAddr === "string" ? item.transportAddr.trim() : "";
     const platform: DevicePlatform = item.platform === "ios" ? "ios" : "android";
@@ -644,7 +641,7 @@ export async function importConfigBackup(
   const plannedSchedules: Array<{ normalized: ScheduleDefinition; prev?: ScheduleDefinition }> = [];
   const rawSchedules = Array.isArray(data.schedules) ? data.schedules : [];
   for (const item of rawSchedules) {
-    if (!isPlainRecord(item) || typeof item.id !== "string" || !item.id.trim()) {
+    if (!isPlainObject(item) || typeof item.id !== "string" || !item.id.trim()) {
       warnings.push("Skipped invalid schedule entry (missing id)");
       counts.schedules.skipped += 1;
       continue;
@@ -685,13 +682,13 @@ export async function importConfigBackup(
   const rawSources = Array.isArray(data.marketSources) ? data.marketSources : [];
   for (const item of rawSources) {
     const rawId =
-      isPlainRecord(item) && typeof item.id === "string"
+      isPlainObject(item) && typeof item.id === "string"
         ? item.id
-        : isPlainRecord(item) && typeof item.sourceId === "string"
+        : isPlainObject(item) && typeof item.sourceId === "string"
           ? item.sourceId
           : "";
     if (
-      !isPlainRecord(item) ||
+      !isPlainObject(item) ||
       !rawId.trim() ||
       typeof item.location !== "string" ||
       !item.location.trim()
@@ -726,7 +723,7 @@ export async function importConfigBackup(
   const rawChannels = Array.isArray(data.notificationChannels) ? data.notificationChannels : [];
   for (const item of rawChannels) {
     if (
-      !isPlainRecord(item) ||
+      !isPlainObject(item) ||
       typeof item.channelId !== "string" ||
       !item.channelId.trim() ||
       typeof item.type !== "string"
@@ -751,7 +748,7 @@ export async function importConfigBackup(
       type: item.type as NotificationChannelConfig["type"],
       name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : channelId,
       enabled: typeof item.enabled === "boolean" ? item.enabled : true,
-      config: isPlainRecord(item.config) ? item.config : {},
+      config: isPlainObject(item.config) ? item.config : {},
     });
   }
 
@@ -760,7 +757,7 @@ export async function importConfigBackup(
   const plannedRules: Array<Omit<NotificationRuleRecord, "updatedAt">> = [];
   const rawRules = Array.isArray(data.notificationRules) ? data.notificationRules : [];
   for (const item of rawRules) {
-    if (!isPlainRecord(item) || typeof item.ruleId !== "string" || !item.ruleId.trim()) {
+    if (!isPlainObject(item) || typeof item.ruleId !== "string" || !item.ruleId.trim()) {
       warnings.push("Skipped invalid notification rule entry");
       counts.notificationRules.skipped += 1;
       continue;
@@ -813,7 +810,7 @@ export async function importConfigBackup(
   const plannedEnvVars: PlannedEnvVar[] = [];
   const rawEnvVars = Array.isArray(data.envVars) ? data.envVars : [];
   for (const item of rawEnvVars) {
-    if (!isPlainRecord(item) || typeof item.name !== "string" || !item.name.trim()) {
+    if (!isPlainObject(item) || typeof item.name !== "string" || !item.name.trim()) {
       warnings.push("Skipped invalid env var entry");
       counts.envVars.skipped += 1;
       continue;
@@ -847,10 +844,11 @@ export async function importConfigBackup(
 
   // 8. webhooks
   const plannedWebhooks: Array<Parameters<ControlPlaneContext["webhookRepo"]["upsert"]>[0]> = [];
+  const plannedWebhookSecrets = new Set<string>();
   const rawWebhooks = Array.isArray(data.webhooks) ? data.webhooks : [];
   for (const item of rawWebhooks) {
     if (
-      !isPlainRecord(item) ||
+      !isPlainObject(item) ||
       typeof item.webhookId !== "string" ||
       !item.webhookId.trim() ||
       typeof item.secret !== "string" ||
@@ -861,11 +859,19 @@ export async function importConfigBackup(
       continue;
     }
     const webhookId = item.webhookId.trim();
+    const secret = item.secret.trim();
     const existing = ctx.webhookRepo.getById(webhookId);
     if (existing && strategy === "skip-existing") {
       counts.webhooks.skipped += 1;
       continue;
     }
+    const secretOwner = ctx.webhookRepo.getBySecret(secret);
+    if ((secretOwner && secretOwner.webhookId !== webhookId) || plannedWebhookSecrets.has(secret)) {
+      warnings.push(`Skipped webhook '${webhookId}': duplicate secret`);
+      counts.webhooks.skipped += 1;
+      continue;
+    }
+    plannedWebhookSecrets.add(secret);
     if (existing) {
       counts.webhooks.updated += 1;
     } else {
@@ -888,7 +894,7 @@ export async function importConfigBackup(
       scriptId: typeof item.scriptId === "string" ? item.scriptId : undefined,
       entryId: typeof item.entryId === "string" ? item.entryId : undefined,
       scheduleId: typeof item.scheduleId === "string" ? item.scheduleId : undefined,
-      defaultParams: isPlainRecord(item.defaultParams) ? item.defaultParams : {},
+      defaultParams: isPlainObject(item.defaultParams) ? item.defaultParams : {},
       paramMapping: normalizeWebhookParamMapping(item.paramMapping),
       defaultWaitSec: normalizeWebhookWaitSec(item.defaultWaitSec),
       responseMode,
@@ -905,7 +911,7 @@ export async function importConfigBackup(
   const rawCookieSyncSources = Array.isArray(data.cookieSyncSources) ? data.cookieSyncSources : [];
   for (const item of rawCookieSyncSources) {
     if (
-      !isPlainRecord(item) ||
+      !isPlainObject(item) ||
       typeof item.sourceId !== "string" ||
       !item.sourceId.trim() ||
       typeof item.ingestKey !== "string" ||
@@ -976,7 +982,7 @@ export async function importConfigBackup(
   const rawAiProviders = Array.isArray(data.aiProviders) ? data.aiProviders : [];
   for (const item of rawAiProviders) {
     if (
-      !isPlainRecord(item) ||
+      !isPlainObject(item) ||
       typeof item.providerId !== "string" ||
       !item.providerId.trim() ||
       typeof item.baseUrl !== "string" ||
@@ -1002,7 +1008,7 @@ export async function importConfigBackup(
     const seenModelIds = new Set<string>();
     for (const rawModel of item.models) {
       if (
-        !isPlainRecord(rawModel) ||
+        !isPlainObject(rawModel) ||
         typeof rawModel.model !== "string" ||
         !rawModel.model.trim()
       ) {
@@ -1072,7 +1078,7 @@ export async function importConfigBackup(
     });
   }
   const plannedAiRouting: Partial<AiRoutingConfig> | null =
-    isPlainRecord(data.aiRouting) && strategy === "merge"
+    isPlainObject(data.aiRouting) && strategy === "merge"
       ? {
           ...(Array.isArray(data.aiRouting.defaultTextModelIds)
             ? {
@@ -1106,7 +1112,7 @@ export async function importConfigBackup(
   const rawSshProfiles = Array.isArray(data.sshProfiles) ? data.sshProfiles : [];
   for (const item of rawSshProfiles) {
     if (
-      !isPlainRecord(item) ||
+      !isPlainObject(item) ||
       typeof item.profileId !== "string" ||
       !item.profileId.trim() ||
       typeof item.name !== "string" ||
@@ -1207,7 +1213,7 @@ export async function importConfigBackup(
   const rawScripts = Array.isArray(data.scripts) ? data.scripts : [];
   for (const item of rawScripts) {
     if (
-      !isPlainRecord(item) ||
+      !isPlainObject(item) ||
       typeof item.scriptId !== "string" ||
       !item.scriptId.trim() ||
       typeof item.zipFile !== "string" ||
@@ -1250,19 +1256,19 @@ export async function importConfigBackup(
     const targetBindings = Array.isArray(item.targetBindings)
       ? item.targetBindings.filter((t): t is string => typeof t === "string" && t.trim().length > 0)
       : undefined;
-    const entryEnabled: Record<string, boolean> | undefined = isPlainRecord(item.entryEnabled)
+    const entryEnabled: Record<string, boolean> | undefined = isPlainObject(item.entryEnabled)
       ? Object.fromEntries(
           Object.entries(item.entryEnabled).filter(
             (pair): pair is [string, boolean] => typeof pair[1] === "boolean",
           ),
         )
       : undefined;
-    const savedParams: Record<string, Record<string, unknown>> | undefined = isPlainRecord(
+    const savedParams: Record<string, Record<string, unknown>> | undefined = isPlainObject(
       item.savedParams,
     )
       ? Object.fromEntries(
           Object.entries(item.savedParams).filter(
-            (pair): pair is [string, Record<string, unknown>] => isPlainRecord(pair[1]),
+            (pair): pair is [string, Record<string, unknown>] => isPlainObject(pair[1]),
           ),
         )
       : undefined;
@@ -1444,8 +1450,14 @@ export async function importConfigBackup(
 
   // ======================== Phase 4: 事务提交后的磁盘激活与运行时副作用 ========================
   for (const staged of stagedScripts) {
-    await ctx.scriptInstaller.activateVersion(staged.installed.id, staged.installed.version);
-    await pruneOldScriptVersions(ctx, staged.installed.id);
+    try {
+      await ctx.scriptInstaller.activateVersion(staged.installed.id, staged.installed.version);
+      await pruneOldScriptVersions(ctx, staged.installed.id);
+    } catch (err) {
+      warnings.push(
+        `Failed to activate script '${staged.installed.id}@${staged.installed.version}' on disk: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   if (prevConfig && savedConfig) {

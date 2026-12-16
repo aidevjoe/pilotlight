@@ -527,6 +527,7 @@ export function buildBatchFailedNotification(input: {
     targetKind: target.kind,
     targetId: target.id,
     runId: input.runId,
+    actionUrl: `/#/history/${encodeURIComponent(input.batchId)}`,
     dedupKey: `fanout.batch:${input.batchId}`,
     metadata: {
       eventType: "run.failed",
@@ -572,6 +573,7 @@ export function buildBatchFinishedNotification(input: {
     targetKind: target.kind,
     targetId: target.id,
     runId: input.runId,
+    actionUrl: `/#/history/${encodeURIComponent(input.batchId)}`,
     dedupKey: `fanout.batch.finished:${input.batchId}`,
     metadata: {
       eventType: "run.finished",

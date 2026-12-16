@@ -24,7 +24,10 @@ export interface PilotMcpServerOptions {
   serverUrl: string;
   token?: string;
   fetchImpl?: typeof fetch;
+  timeoutMs?: number;
 }
+
+const DEFAULT_MCP_REQUEST_TIMEOUT_MS = 120_000;
 
 /**
  * Pilotlight stdio-to-HTTP MCP 桥接器：
@@ -35,11 +38,13 @@ export class PilotMcpServer {
   private readonly endpointUrl: string;
   private readonly token?: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly timeoutMs: number;
 
   constructor(options: PilotMcpServerOptions) {
     this.endpointUrl = `${options.serverUrl.replace(/\/+$/, "")}/api/mcp`;
     this.token = options.token?.trim() || undefined;
     this.fetchImpl = options.fetchImpl ?? fetch;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_MCP_REQUEST_TIMEOUT_MS;
   }
 
   async handleMessage(msg: JsonRpcRequest): Promise<JsonRpcResponse | null> {
@@ -54,11 +59,17 @@ export class PilotMcpServer {
       headers.Authorization = `Bearer ${this.token}`;
     }
 
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      controller.abort(new Error(`Pilotlight MCP request timed out after ${this.timeoutMs}ms`));
+    }, this.timeoutMs);
+
     try {
       const res = await this.fetchImpl(this.endpointUrl, {
         method: "POST",
         headers,
         body: JSON.stringify(msg),
+        signal: controller.signal,
       });
 
       if (res.status === 202 || res.status === 204) {
@@ -100,6 +111,8 @@ export class PilotMcpServer {
           message: err instanceof Error ? err.message : String(err),
         },
       };
+    } finally {
+      clearTimeout(timer);
     }
   }
 
