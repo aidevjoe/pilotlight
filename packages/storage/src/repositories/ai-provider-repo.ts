@@ -265,69 +265,71 @@ export class AiProviderRepository {
       updatedAt?: number;
     },
   ): AiProviderRecord {
-    const now = Date.now();
-    const existing = this.getById(input.providerId);
-    const createdAt = existing?.createdAt ?? input.createdAt ?? now;
-    const updatedAt = input.updatedAt ?? now;
-    const timeoutMs = clampInt(input.timeoutMs, 3_000, 120_000, 30_000);
-    const invalidatePriorTests =
-      existing !== undefined &&
-      (existing.baseUrl !== input.baseUrl || existing.apiKey !== input.apiKey);
-    const models = normalizeProviderModels(input.providerId, input.models, existing?.models, {
-      invalidatePriorTests,
-    });
+    return this.db.withTransaction(() => {
+      const now = Date.now();
+      const existing = this.getById(input.providerId);
+      const createdAt = existing?.createdAt ?? input.createdAt ?? now;
+      const updatedAt = input.updatedAt ?? now;
+      const timeoutMs = clampInt(input.timeoutMs, 3_000, 120_000, 30_000);
+      const invalidatePriorTests =
+        existing !== undefined &&
+        (existing.baseUrl !== input.baseUrl || existing.apiKey !== input.apiKey);
+      const models = normalizeProviderModels(input.providerId, input.models, existing?.models, {
+        invalidatePriorTests,
+      });
 
-    this.db.raw
-      .prepare(`
-        INSERT INTO ai_providers (
-          provider_id, name, base_url, api_key, timeout_ms, enabled, models_json, created_at, updated_at
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(provider_id) DO UPDATE SET
-          name = excluded.name,
-          base_url = excluded.base_url,
-          api_key = excluded.api_key,
-          timeout_ms = excluded.timeout_ms,
-          enabled = excluded.enabled,
-          models_json = excluded.models_json,
-          updated_at = excluded.updated_at
-      `)
-      .run(
-        input.providerId,
-        input.name,
-        input.baseUrl,
-        input.apiKey,
-        timeoutMs,
-        input.enabled ? 1 : 0,
-        JSON.stringify(models),
-        createdAt,
-        updatedAt,
-      );
+      this.db.raw
+        .prepare(`
+          INSERT INTO ai_providers (
+            provider_id, name, base_url, api_key, timeout_ms, enabled, models_json, created_at, updated_at
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(provider_id) DO UPDATE SET
+            name = excluded.name,
+            base_url = excluded.base_url,
+            api_key = excluded.api_key,
+            timeout_ms = excluded.timeout_ms,
+            enabled = excluded.enabled,
+            models_json = excluded.models_json,
+            updated_at = excluded.updated_at
+        `)
+        .run(
+          input.providerId,
+          input.name,
+          input.baseUrl,
+          input.apiKey,
+          timeoutMs,
+          input.enabled ? 1 : 0,
+          JSON.stringify(models),
+          createdAt,
+          updatedAt,
+        );
 
-    // 清理路由中已被移除或关闭视觉的模型条目 ID
-    if (existing) {
-      const prevIds = new Set(existing.models.map((m) => m.id));
-      const nextIds = new Set(models.map((m) => m.id));
-      const nextVisionIds = new Set(models.filter((m) => m.supportsVision).map((m) => m.id));
-      const routing = this.getRoutingConfig();
-      const nextText = routing.defaultTextModelIds.filter(
-        (id) => !prevIds.has(id) || nextIds.has(id),
-      );
-      const nextVision = routing.defaultVisionModelIds.filter(
-        (id) => !prevIds.has(id) || nextVisionIds.has(id),
-      );
-      if (
-        nextText.length !== routing.defaultTextModelIds.length ||
-        nextVision.length !== routing.defaultVisionModelIds.length
-      ) {
-        this.saveRoutingConfig({
-          defaultTextModelIds: nextText,
-          defaultVisionModelIds: nextVision,
-        });
+      // 清理路由中已被移除或关闭视觉的模型条目 ID
+      if (existing) {
+        const prevIds = new Set(existing.models.map((m) => m.id));
+        const nextIds = new Set(models.map((m) => m.id));
+        const nextVisionIds = new Set(models.filter((m) => m.supportsVision).map((m) => m.id));
+        const routing = this.getRoutingConfig();
+        const nextText = routing.defaultTextModelIds.filter(
+          (id) => !prevIds.has(id) || nextIds.has(id),
+        );
+        const nextVision = routing.defaultVisionModelIds.filter(
+          (id) => !prevIds.has(id) || nextVisionIds.has(id),
+        );
+        if (
+          nextText.length !== routing.defaultTextModelIds.length ||
+          nextVision.length !== routing.defaultVisionModelIds.length
+        ) {
+          this.saveRoutingConfig({
+            defaultTextModelIds: nextText,
+            defaultVisionModelIds: nextVision,
+          });
+        }
       }
-    }
 
-    return this.getById(input.providerId) as AiProviderRecord;
+      return this.getById(input.providerId) as AiProviderRecord;
+    }, "IMMEDIATE");
   }
 
   updateModelTestStatus(

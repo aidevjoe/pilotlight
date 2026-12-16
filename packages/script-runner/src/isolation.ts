@@ -6,12 +6,15 @@ import type { LogKind, LogLevel } from "@pilot/contracts";
 import type { ScriptManifest, ScriptParamsSchema } from "@pilot/script-sdk";
 import type { CapabilityGateway } from "./gateway.js";
 import { validateScriptParams } from "./manifest.js";
+import { BLOCKED_MODULE_ROOTS } from "./worker/network-guard.js";
 import type { ScriptRunInitInfo } from "./worker/protocol.js";
 
 export type { ScriptRunInitInfo };
 
-const BLOCKED_MODULE_RE =
-  /^(?:node:)?(?:http|https|net|tls|dgram|http2|dns|undici|inspector|vm|v8|repl|trace_events|cluster|worker_threads)(?:\/.*)?$/;
+const RESULT_EXIT_GRACE_MS = 2_000;
+const BLOCKED_MODULE_RE = new RegExp(
+  `^(?:node:)?(?:${[...BLOCKED_MODULE_ROOTS].join("|")})(?:\\/.*)?$`,
+);
 const NETWORK_GUARD_LOADER = `data:text/javascript,${encodeURIComponent(
   `import { registerHooks } from "node:module";
 const BLOCKED_RE = new RegExp(${JSON.stringify(BLOCKED_MODULE_RE.source)});
@@ -226,12 +229,13 @@ export class L2SubprocessDriver implements IsolationDriver {
       };
 
       let timer: NodeJS.Timeout | undefined;
+      let exitGraceTimer: NodeJS.Timeout | undefined;
       let timerStartedAt = Date.now();
       let remainingTimeoutMs = timeoutMs;
       let pausedCount = 0;
 
       const startTimer = () => {
-        if (settled || forcedReason || pausedCount > 0) return;
+        if (settled || forcedReason || workerResult || pausedCount > 0) return;
         clearTimeout(timer);
         timerStartedAt = Date.now();
         timer = setTimeout(
@@ -262,6 +266,7 @@ export class L2SubprocessDriver implements IsolationDriver {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        clearTimeout(exitGraceTimer);
         input.signal?.removeEventListener("abort", onAbort);
         flushStreamRemainders();
         resolve(res);
@@ -418,8 +423,9 @@ export class L2SubprocessDriver implements IsolationDriver {
 
         if (msg.type === "rpc-request" && msg.id && msg.method) {
           const reqId = msg.id;
-          const isHumanWait = msg.method === "human.wait";
-          if (isHumanWait) {
+          const shouldPauseTimer =
+            msg.method === "human.wait" || msg.method === "notify.waitForApproval";
+          if (shouldPauseTimer) {
             pauseTimer();
           }
           void input.gateway
@@ -434,7 +440,7 @@ export class L2SubprocessDriver implements IsolationDriver {
               }
             })
             .finally(() => {
-              if (isHumanWait) {
+              if (shouldPauseTimer) {
                 resumeTimer();
               }
             });
@@ -448,10 +454,23 @@ export class L2SubprocessDriver implements IsolationDriver {
             error: msg.error,
             errorCode: msg.errorCode,
           };
+          clearTimeout(timer);
+          timer = undefined;
           // Disconnect IPC so worker process exits cleanly once result is received.
           if (child.connected) {
             child.disconnect();
           }
+          // 若脚本遗留未 unref 的定时器，短宽限期后强杀子进程并保留已收到的 workerResult
+          exitGraceTimer = setTimeout(() => {
+            if (!settled) {
+              try {
+                child.kill("SIGKILL");
+              } catch {
+                // ignore if already exited
+              }
+            }
+          }, RESULT_EXIT_GRACE_MS);
+          exitGraceTimer.unref();
         }
       });
 

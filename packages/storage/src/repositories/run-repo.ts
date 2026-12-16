@@ -208,6 +208,10 @@ function mapEventRow(row: RunEventRow): LogEvent {
   };
 }
 
+function escapeLikePattern(raw: string): string {
+  return raw.replace(/[\\%_]/g, "\\$&");
+}
+
 export class RunRepository {
   constructor(private readonly db: SqliteDatabase) {}
 
@@ -330,6 +334,23 @@ export class RunRepository {
     return Number(res.changes) > 0;
   }
 
+  resolveRunId(runIdOrSuffix: string): string | undefined {
+    const exact = this.db.raw
+      .prepare("SELECT run_id FROM runs WHERE run_id = ?")
+      .get(runIdOrSuffix) as { run_id: string } | undefined;
+    if (exact) {
+      return String(exact.run_id);
+    }
+    const suffixMatches = this.db.queryAll<{ run_id: string }>(
+      "SELECT run_id FROM runs WHERE run_id LIKE ? ESCAPE '\\' ORDER BY started_at DESC LIMIT 2",
+      `%${escapeLikePattern(runIdOrSuffix)}`,
+    );
+    if (suffixMatches.length === 1 && suffixMatches[0]) {
+      return String(suffixMatches[0].run_id);
+    }
+    return undefined;
+  }
+
   getRun(runIdOrSuffix: string): RunRecord | undefined {
     const exact = this.db.raw.prepare("SELECT * FROM runs WHERE run_id = ?").get(runIdOrSuffix) as
       | RunRow
@@ -339,8 +360,8 @@ export class RunRepository {
       return mapRunRow(exact, counts.get(String(exact.run_id)));
     }
     const suffixMatches = this.db.queryAll<RunRow>(
-      "SELECT * FROM runs WHERE run_id LIKE ? ORDER BY started_at DESC LIMIT 2",
-      `%${runIdOrSuffix}`,
+      "SELECT * FROM runs WHERE run_id LIKE ? ESCAPE '\\' ORDER BY started_at DESC LIMIT 2",
+      `%${escapeLikePattern(runIdOrSuffix)}`,
     );
     if (suffixMatches.length === 1 && suffixMatches[0]) {
       const id = String(suffixMatches[0].run_id);
@@ -355,6 +376,7 @@ export class RunRepository {
     targetId?: string;
     scriptId?: string;
     batchId?: string;
+    status?: string;
     sinceMs?: number;
     limit?: number;
   }): RunRecord[] {
@@ -377,6 +399,10 @@ export class RunRepository {
     if (options?.batchId) {
       conditions.push("batch_id = ?");
       params.push(options.batchId);
+    }
+    if (options?.status) {
+      conditions.push("status = ?");
+      params.push(options.status);
     }
     if (options?.sinceMs !== undefined && Number.isFinite(options.sinceMs)) {
       conditions.push("started_at >= ?");
@@ -548,14 +574,15 @@ export class RunRepository {
   private buildEventConditions(
     filter: LogQueryFilter,
     includeCursors: boolean,
+    preResolvedRunId?: string,
   ): { where: string; params: Array<string | number> } {
     const conditions: string[] = [];
     const params: Array<string | number> = [];
 
     if (filter.runId) {
-      const resolvedRun = this.getRun(filter.runId);
+      const resolvedId = preResolvedRunId ?? this.resolveRunId(filter.runId) ?? filter.runId;
       conditions.push("run_id = ?");
-      params.push(resolvedRun ? resolvedRun.runId : filter.runId);
+      params.push(resolvedId);
     }
     if (filter.targetKind) {
       conditions.push("target_kind = ?");
@@ -609,8 +636,10 @@ export class RunRepository {
     }
 
     if (filter.grep) {
-      const pattern = `%${filter.grep}%`;
-      conditions.push("(message LIKE ? OR reason LIKE ? OR step LIKE ? OR meta_json LIKE ?)");
+      const pattern = `%${escapeLikePattern(filter.grep)}%`;
+      conditions.push(
+        "(message LIKE ? ESCAPE '\\' OR reason LIKE ? ESCAPE '\\' OR step LIKE ? ESCAPE '\\' OR meta_json LIKE ? ESCAPE '\\')",
+      );
       params.push(pattern, pattern, pattern, pattern);
     }
 
@@ -659,14 +688,17 @@ export class RunRepository {
   queryEventsPage(filter: LogQueryFilter = {}): LogQueryResult {
     const limit = Math.max(1, Math.min(2000, Math.floor(filter.limit ?? 200)));
     const order = filter.order === "desc" ? "DESC" : "ASC";
+    const resolvedRunId = filter.runId
+      ? (this.resolveRunId(filter.runId) ?? filter.runId)
+      : undefined;
 
-    const countSpec = this.buildEventConditions(filter, false);
+    const countSpec = this.buildEventConditions(filter, false, resolvedRunId);
     const countRow = this.db.raw
       .prepare(`SELECT COUNT(*) AS cnt FROM run_events ${countSpec.where}`)
       .get(...countSpec.params) as { cnt?: number } | undefined;
     const totalCount = Number(countRow?.cnt ?? 0);
 
-    const pageSpec = this.buildEventConditions(filter, true);
+    const pageSpec = this.buildEventConditions(filter, true, resolvedRunId);
     const rows = this.db.queryAll<RunEventRow>(
       `SELECT * FROM run_events ${pageSpec.where} ORDER BY seq ${order} LIMIT ?`,
       ...pageSpec.params,
@@ -814,12 +846,20 @@ export class RunRepository {
         }
       }
 
+      let deletedEvents = 0;
+      if (keepDays !== undefined) {
+        const cutoffMs = now - keepDays * 24 * 60 * 60 * 1000;
+        const orphanEvtRes = this.db.raw
+          .prepare("DELETE FROM run_events WHERE run_id IS NULL AND ts < ?")
+          .run(cutoffMs);
+        deletedEvents += Number(orphanEvtRes.changes);
+      }
+
       if (toDelete.size === 0) {
-        return { deletedRuns: 0, deletedEvents: 0, deletedRunIds: [] as string[] };
+        return { deletedRuns: 0, deletedEvents, deletedRunIds: [] as string[] };
       }
 
       const ids = Array.from(toDelete);
-      let deletedEvents = 0;
       let deletedRuns = 0;
       const CHUNK_SIZE = 500;
       for (let i = 0; i < ids.length; i += CHUNK_SIZE) {

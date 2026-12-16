@@ -1,7 +1,7 @@
 import { stat } from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
-import { AdbCliRunner, type AdbExecutor } from "../adb/adb-client.js";
+import { AdbCliRunner, type AdbExecutor, escapeAndroidShellArg } from "../adb/adb-client.js";
 import { resolveDefaultAssetsDir, sha256File } from "../assets.js";
 
 export const OCR_PACKAGE = "io.pilotlight.agent";
@@ -252,9 +252,10 @@ export class OcrServiceManager {
 
   /** 部分老 ROM 没有 `sha256sum`，依次回退到 `toybox sha256sum`。 */
   private async remoteSha256(transportAddr: string, remotePath: string): Promise<string> {
+    const quotedPath = escapeAndroidShellArg(remotePath);
     for (const cmd of [["sha256sum"], ["toybox", "sha256sum"]]) {
       const sum = await this.executor
-        .run(["-s", transportAddr, "shell", ...cmd, remotePath], 15_000)
+        .run(["-s", transportAddr, "shell", ...cmd, quotedPath], 15_000)
         .catch(() => undefined);
       const token = sum?.stdout.trim().split(/\s+/)[0] ?? "";
       if (/^[0-9a-fA-F]{64}$/.test(token)) {
@@ -268,7 +269,7 @@ export class OcrServiceManager {
   private async remoteSizeMatches(transportAddr: string, remotePath: string): Promise<boolean> {
     const st = await stat(this.apkPath);
     const res = await this.executor
-      .run(["-s", transportAddr, "shell", "wc", "-c", remotePath], 8_000)
+      .run(["-s", transportAddr, "shell", "wc", "-c", escapeAndroidShellArg(remotePath)], 8_000)
       .catch(() => undefined);
     const size = Number(res?.stdout.trim().split(/\s+/)[0] ?? Number.NaN);
     return Number.isFinite(size) && size === st.size;
@@ -369,13 +370,13 @@ export class OcrServiceManager {
       args.push(
         "-e",
         "report_url",
-        reportConfig.reportUrl.trim(),
+        escapeAndroidShellArg(reportConfig.reportUrl.trim()),
         "-e",
         "report_device_id",
-        reportConfig.deviceId.trim(),
+        escapeAndroidShellArg(reportConfig.deviceId.trim()),
         "-e",
         "report_token",
-        reportConfig.token.trim(),
+        escapeAndroidShellArg(reportConfig.token.trim()),
       );
     }
     args.push(OCR_INSTRUMENTATION);

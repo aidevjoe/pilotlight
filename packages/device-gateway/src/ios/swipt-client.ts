@@ -347,6 +347,9 @@ export class SwiptClient {
       }
       pos = end;
     }
+    if (pos !== raw.byteLength) {
+      throw new SwiptError("Truncated Swipt response frame");
+    }
 
     if (status === 16 || status === 7) {
       throw new SwiptError(
@@ -423,50 +426,60 @@ export class SwiptClient {
       }
 
       const reader = res.body.getReader();
-      let buf = Buffer.alloc(0);
-      while (true) {
-        const { done, value } = await reader.read();
-        if (value && value.byteLength > 0) {
-          if (buf.byteLength + value.byteLength > MAX_SWIPT_STREAM_BUFFER_BYTES) {
-            await reader.cancel().catch(() => {});
-            throw new SwiptError(
-              `Swipt response stream exceeded buffer limit (${MAX_SWIPT_STREAM_BUFFER_BYTES} bytes)`,
-            );
+      let streamDone = false;
+      try {
+        let buf = Buffer.alloc(0);
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            streamDone = true;
           }
-          buf = Buffer.concat([buf, Buffer.from(value)]);
-        }
-        while (buf.byteLength >= 5) {
-          const flags = buf[0] ?? 0;
-          const size = buf.readUInt32BE(1);
-          if (buf.byteLength < 5 + size) {
-            break;
-          }
-          const payload = buf.subarray(5, 5 + size);
-          buf = buf.subarray(5 + size);
-          if (flags & 0x80) {
-            const status = parseGrpcTrailers(payload);
-            if (status === 16 || status === 7) {
+          if (value && value.byteLength > 0) {
+            if (buf.byteLength + value.byteLength > MAX_SWIPT_STREAM_BUFFER_BYTES) {
               throw new SwiptError(
-                `Swipt authentication required or invalid token (grpc-status=${status})`,
-                "SWIPT_UNAUTHORIZED",
+                `Swipt response stream exceeded buffer limit (${MAX_SWIPT_STREAM_BUFFER_BYTES} bytes)`,
               );
             }
-            if (status !== 0) {
-              throw new SwiptError(`Swipt REPL stream failed (grpc-status=${status})`);
+            buf = Buffer.concat([buf, Buffer.from(value)]);
+          }
+          while (buf.byteLength >= 5) {
+            const flags = buf[0] ?? 0;
+            const size = buf.readUInt32BE(1);
+            if (buf.byteLength < 5 + size) {
+              break;
+            }
+            const payload = buf.subarray(5, 5 + size);
+            buf = buf.subarray(5 + size);
+            if (flags & 0x80) {
+              const status = parseGrpcTrailers(payload);
+              if (status === 16 || status === 7) {
+                throw new SwiptError(
+                  `Swipt authentication required or invalid token (grpc-status=${status})`,
+                  "SWIPT_UNAUTHORIZED",
+                );
+              }
+              if (status !== 0) {
+                throw new SwiptError(`Swipt REPL stream failed (grpc-status=${status})`);
+              }
+              return;
+            }
+            const part = parseExecuteResponse(payload);
+            if (part) {
+              yield part;
+            }
+          }
+          if (done) {
+            if (buf.byteLength > 0) {
+              throw new SwiptError("Swipt response stream ended unexpectedly");
             }
             return;
           }
-          const part = parseExecuteResponse(payload);
-          if (part) {
-            yield part;
-          }
         }
-        if (done) {
-          if (buf.byteLength > 0) {
-            throw new SwiptError("Swipt response stream ended unexpectedly");
-          }
-          return;
+      } finally {
+        if (!streamDone) {
+          await reader.cancel().catch(() => {});
         }
+        reader.releaseLock();
       }
     } catch (error) {
       if (error instanceof SwiptError) {
@@ -489,11 +502,12 @@ export class SwiptClient {
 
   async execute(
     code: string,
-    options: { args?: readonly string[]; program?: boolean } = {},
+    options: { args?: readonly string[]; program?: boolean; timeoutMs?: number } = {},
   ): Promise<SwiptReplPart[]> {
     const messages = await this.postGrpc(
       "swipt.REPLService/Execute",
       encodeExecuteRequest(code, options.args ?? [], Boolean(options.program)),
+      options.timeoutMs,
     );
     const parts: SwiptReplPart[] = [];
     for (const msg of messages) {
@@ -505,9 +519,17 @@ export class SwiptClient {
     return parts;
   }
 
-  async evaluate<T = unknown>(code: string, args: readonly string[] = []): Promise<T> {
+  async evaluate<T = unknown>(
+    code: string,
+    args: readonly string[] = [],
+    options?: { timeoutMs?: number },
+  ): Promise<T> {
     let value: unknown;
-    for (const part of await this.execute(code, { args, program: false })) {
+    for (const part of await this.execute(code, {
+      args,
+      program: false,
+      timeoutMs: options?.timeoutMs,
+    })) {
       if (part.kind === "error") {
         throw new SwiptError(`Swipt REPL: ${part.name}: ${part.message}`);
       }

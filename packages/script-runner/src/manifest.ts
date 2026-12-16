@@ -1,4 +1,4 @@
-import { compareSemver, isValidSemver, STRICT_SEMVER_RE } from "@pilot/contracts";
+import { compareSemver, isPlainObject, isValidSemver, STRICT_SEMVER_RE } from "@pilot/contracts";
 import {
   ALL_SCRIPT_PERMISSIONS,
   type ScriptEntryDescriptor,
@@ -66,10 +66,6 @@ export class ManifestValidationError extends Error {
     this.name = "ManifestValidationError";
     this.field = field;
   }
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function assertNonEmptyString(obj: Record<string, unknown>, field: string, maxLen = 256): string {

@@ -1,4 +1,10 @@
-import { type AppConfig, LOG_LEVELS, SUPPORTED_LOCALES, ValidationError } from "@pilot/contracts";
+import {
+  type AppConfig,
+  isPlainObject,
+  LOG_LEVELS,
+  SUPPORTED_LOCALES,
+  ValidationError,
+} from "@pilot/contracts";
 import type { DeepPartialAppConfig } from "./repositories/config-repo.js";
 
 /**
@@ -8,10 +14,6 @@ import type { DeepPartialAppConfig } from "./repositories/config-repo.js";
  * 这样历史遗留的脏值不会阻塞其它字段的正常更新；
  * 同时网关侧对非法数值有独立兜底（见 `CapabilityGateway` 的 `toPositiveInt`）。
  */
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function fail(path: string, message: string): never {
   throw new ValidationError(`Config field ${path} ${message}`);

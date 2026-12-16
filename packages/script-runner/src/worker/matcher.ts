@@ -1,5 +1,7 @@
 import type { NodeMatcher, ScreenNode, ScreenReadOptions } from "@pilot/script-sdk";
 
+// 注意：worker 运行在 --permission 最小只读白名单内，不能在运行期 import @pilot/script-sdk，
+// 因此此处保留零外部依赖的本地匹配实现（需与 @pilot/script-sdk/src/index.ts 保持语义一致）。
 export function matchPattern(value: string | undefined, pattern: string | RegExp): boolean {
   if (value === undefined) return false;
   if (typeof pattern === "string") return value === pattern;

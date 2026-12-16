@@ -504,13 +504,20 @@ export class MarketClient {
       if (!resolved.startsWith(rootReal + path.sep)) {
         throw new Error(`Local package path escapes source dir: ${entry.downloadUrl}`);
       }
-      const size = fs.statSync(resolved).size;
+      if (!fs.existsSync(resolved)) {
+        throw new Error(`Local package not found: ${entry.downloadUrl}`);
+      }
+      const targetReal = fs.realpathSync(resolved);
+      if (!targetReal.startsWith(rootReal + path.sep)) {
+        throw new Error(`Local package symlink escapes source dir: ${entry.downloadUrl}`);
+      }
+      const size = fs.statSync(targetReal).size;
       if (size > this.maxPackageBytes) {
         throw new Error(
           `Local package ${entry.downloadUrl} exceeds max size ${this.maxPackageBytes} bytes (${size})`,
         );
       }
-      return fs.readFileSync(resolved);
+      return fs.readFileSync(targetReal);
     }
 
     const url = new URL(entry.downloadUrl, source.indexUrl);

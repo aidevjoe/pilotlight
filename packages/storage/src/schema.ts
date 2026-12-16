@@ -325,7 +325,7 @@ const V1_SCHEMA_SQL = `
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   );
-  CREATE INDEX IF NOT EXISTS idx_webhooks_secret ON webhooks (secret);
+
 
   CREATE TABLE IF NOT EXISTS env_vars (
     id TEXT PRIMARY KEY,
@@ -362,8 +362,7 @@ const V1_SCHEMA_SQL = `
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   );
-  CREATE INDEX IF NOT EXISTS idx_cookie_sync_sources_ingest_key
-    ON cookie_sync_sources (ingest_key);
+
 
   CREATE TABLE IF NOT EXISTS audit_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -443,8 +442,7 @@ const V1_SCHEMA_SQL = `
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   );
-  CREATE INDEX IF NOT EXISTS idx_ssh_profiles_name
-    ON ssh_profiles (name);
+
 
   CREATE TABLE IF NOT EXISTS web_push_subscriptions (
     subscription_id TEXT PRIMARY KEY,
@@ -456,8 +454,7 @@ const V1_SCHEMA_SQL = `
     created_at INTEGER NOT NULL,
     last_used_at INTEGER
   );
-  CREATE INDEX IF NOT EXISTS idx_web_push_subscriptions_endpoint
-    ON web_push_subscriptions (endpoint);
+
 
   CREATE TABLE IF NOT EXISTS approvals (
     approval_id TEXT PRIMARY KEY,
@@ -516,6 +513,13 @@ export function initSchema(db: DatabaseSync): void {
         db.exec(`ALTER TABLE cookie_sync_sources ADD COLUMN ${col} ${def};`);
       }
     }
+    // 清理早期版本为 UNIQUE 列重复创建的冗余二级索引
+    db.exec(`
+      DROP INDEX IF EXISTS idx_webhooks_secret;
+      DROP INDEX IF EXISTS idx_cookie_sync_sources_ingest_key;
+      DROP INDEX IF EXISTS idx_ssh_profiles_name;
+      DROP INDEX IF EXISTS idx_web_push_subscriptions_endpoint;
+    `);
     db.exec(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION};`);
     db.exec("COMMIT;");
   } catch (error) {

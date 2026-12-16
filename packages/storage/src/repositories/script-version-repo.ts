@@ -95,6 +95,12 @@ export class ScriptVersionRepository {
 
   setActive(scriptId: string, version: string): boolean {
     return this.db.withTransaction(() => {
+      const exists = this.db.raw
+        .prepare("SELECT 1 AS ok FROM script_versions WHERE script_id = ? AND version = ?")
+        .get(scriptId, version) as { ok?: number } | undefined;
+      if (!exists?.ok) {
+        return false;
+      }
       this.db.raw
         .prepare("UPDATE script_versions SET is_active = 0 WHERE script_id = ?")
         .run(scriptId);

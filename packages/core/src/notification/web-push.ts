@@ -170,6 +170,12 @@ export function encryptWebPushPayload(options: EncryptWebPushOptions): Buffer {
   ]);
 
   const recordSize = options.recordSize ?? DEFAULT_RECORD_SIZE;
+  const maxPayloadBytes = recordSize - 17;
+  if (payloadBuf.byteLength > maxPayloadBytes) {
+    throw new Error(
+      `Web Push payload (${payloadBuf.byteLength} bytes) exceeds RFC 8188 single-record limit (${maxPayloadBytes} bytes)`,
+    );
+  }
   const header = Buffer.alloc(16 + 4 + 1 + asPublic.length);
   salt.copy(header, 0);
   header.writeUInt32BE(recordSize, 16);

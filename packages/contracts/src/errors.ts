@@ -138,3 +138,18 @@ export class ValidationError extends MtkError {
     super("VALIDATION_ERROR", message, details);
   }
 }
+
+/**
+ * 服务端 HTTP API 返回的结构化错误码（位于响应体 `error` 字段）。
+ */
+export const API_ERROR_CODES = [
+  "INVALID_CREDENTIALS",
+  "TOO_MANY_REQUESTS",
+  "FORBIDDEN",
+  "ALREADY_INITIALIZED",
+  "NOT_INITIALIZED",
+  "UNAUTHORIZED",
+  "VALIDATION_ERROR",
+] as const;
+
+export type ApiErrorCode = (typeof API_ERROR_CODES)[number];

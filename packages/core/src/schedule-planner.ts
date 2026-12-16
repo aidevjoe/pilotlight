@@ -509,7 +509,7 @@ export class QueueScheduler {
           continue;
         }
 
-        if (isPendingRetry) {
+        if (pendingCount > 0) {
           this.pending.delete(schedule.id);
         }
 

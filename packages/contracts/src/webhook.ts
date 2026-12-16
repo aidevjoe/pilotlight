@@ -1,4 +1,5 @@
 import { ValidationError } from "./errors.js";
+import { isPlainObject } from "./guards.js";
 
 export type WebhookActionKind = "script" | "schedule";
 export type WebhookParamMappingMode = "passthrough" | "rules";
@@ -100,10 +101,6 @@ export type WebhookParamResolveResult =
 export interface WebhookRenderedResponse {
   contentType: string;
   body: string;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 function hasForbiddenSegment(pathText: string): boolean {

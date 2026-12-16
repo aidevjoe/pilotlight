@@ -9,7 +9,7 @@ import type {
   ScrcpyConfig,
   VideoPacket,
 } from "@pilot/contracts";
-import { AsyncMutex, type U2SpawnedProcess } from "@pilot/u2-client";
+import { AsyncMutex, allocateFreePort, type U2SpawnedProcess } from "@pilot/u2-client";
 import { AdbCliRunner, type AdbExecutor } from "../adb/adb-client.js";
 import { resolveDefaultAssetsDir } from "../assets.js";
 import {
@@ -86,19 +86,6 @@ async function getLocalServerMd5(filePath: string, size: number, mtimeMs: number
   const hash = await md5File(filePath);
   localServerMd5Cache.set(key, hash);
   return hash;
-}
-
-async function allocateFreePort(): Promise<number> {
-  return await new Promise<number>((resolve, reject) => {
-    const srv = net.createServer();
-    srv.unref();
-    srv.on("error", reject);
-    srv.listen(0, "127.0.0.1", () => {
-      const addr = srv.address();
-      const port = typeof addr === "object" && addr ? addr.port : 0;
-      srv.close((err) => (err ? reject(err) : resolve(port)));
-    });
-  });
 }
 
 async function isPortLive(port: number): Promise<boolean> {

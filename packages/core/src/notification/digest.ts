@@ -429,11 +429,20 @@ export function buildQuietDigestEvent(
     lines.push(t(resolvedLocale, "quietOmitted", { count: items.length - 15 }));
   }
 
+  const runIds = entries.map((e) => e.runId?.trim() || "");
+  const firstRunId = runIds[0];
+  const singleRunId =
+    firstRunId && runIds.every((id) => id === firstRunId) ? firstRunId : undefined;
+  const actionUrl = singleRunId
+    ? `/#/history/${encodeURIComponent(singleRunId)}`
+    : "/#/settings/notifications";
+
   return {
     title: t(resolvedLocale, "quietTitle", { total: entries.length }),
     body: lines.join("\n"),
     severity: maxSeverity === "critical" ? "error" : maxSeverity,
     dedupKey: `digest.quiet:${Math.floor(nowMs / 60_000)}`,
+    actionUrl,
     metadata: {
       eventType: "digest.quiet",
       totalEntries: entries.length,

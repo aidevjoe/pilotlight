@@ -177,11 +177,9 @@ func encodeJson(_ object: Any) -> Data {
 
 final class OcrEngine {
     private let semaphore: DispatchSemaphore
-    private let queue: DispatchQueue
 
     init(maxConcurrent: Int) {
         semaphore = DispatchSemaphore(value: max(1, maxConcurrent))
-        queue = DispatchQueue(label: "pilotlight.ocr.recognize", attributes: .concurrent)
     }
 
     /// 在受控并发下识别一帧图片；调用方负责等待结果。
@@ -305,18 +303,24 @@ final class OcrServer {
     // MARK: 连接
 
     private func accept(_ connection: NWConnection) {
+        let readTimeout = DispatchWorkItem {
+            connection.cancel()
+        }
+        ioQueue.asyncAfter(deadline: .now() + .seconds(30), execute: readTimeout)
         connection.start(queue: ioQueue)
-        receive(connection, buffer: Data())
+        receive(connection, buffer: Data(), readTimeout: readTimeout)
     }
 
-    private func receive(_ connection: NWConnection, buffer: Data) {
+    private func receive(_ connection: NWConnection, buffer: Data, readTimeout: DispatchWorkItem) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) {
             [weak self] chunk, _, isComplete, error in
             guard let self else {
+                readTimeout.cancel()
                 connection.cancel()
                 return
             }
             if error != nil {
+                readTimeout.cancel()
                 connection.cancel()
                 return
             }
@@ -329,13 +333,16 @@ final class OcrServer {
             {
             case .needMore:
                 if isComplete {
+                    readTimeout.cancel()
                     self.respond(connection, status: 400, json: self.errorBody("请求不完整"))
                 } else {
-                    self.receive(connection, buffer: buffer)
+                    self.receive(connection, buffer: buffer, readTimeout: readTimeout)
                 }
             case let .failure(status, message):
+                readTimeout.cancel()
                 self.respond(connection, status: status, json: self.errorBody(message))
             case let .request(method, path, body):
+                readTimeout.cancel()
                 self.route(connection, method: method, path: path, body: body)
             }
         }

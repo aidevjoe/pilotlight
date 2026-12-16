@@ -5,6 +5,7 @@ export * from "./config.js";
 export * from "./cookie-sync.js";
 export * from "./device.js";
 export * from "./errors.js";
+export * from "./guards.js";
 export * from "./lease.js";
 export * from "./logging.js";
 export * from "./notification.js";

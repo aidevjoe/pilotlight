@@ -7,7 +7,7 @@ import { RpcError } from "./protocol.js";
  * 1. 网络栈模块：脚本发起出站请求必须走 `ctx.http.fetch()`（受 `http.outbound` 权限与 SSRF 策略约束）；
  * 2. 沙箱逃逸与调试模块：禁止通过 vm/v8/inspector/worker_threads/cluster/repl 绕过权限边界。
  */
-const BLOCKED_MODULE_ROOTS = new Set([
+export const BLOCKED_MODULE_ROOTS = new Set([
   "net",
   "http",
   "https",

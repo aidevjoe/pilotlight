@@ -2,6 +2,9 @@ import type { LogLevel } from "./logging.js";
 import type { OcrCoordSpace, OcrMode, OcrProvider } from "./ocr.js";
 import type { ScrcpyPolicyConfig } from "./scrcpy.js";
 
+export const DEFAULT_SERVER_PORT = 8765;
+export const DEFAULT_SERVER_URL = `http://127.0.0.1:${DEFAULT_SERVER_PORT}`;
+
 /** 平台级覆盖：`inherit` 表示沿用全局 `ocr.mode`。 */
 export type OcrPlatformMode = "inherit" | OcrMode;
 
@@ -202,7 +205,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   },
   console: {
     host: "0.0.0.0",
-    port: 8765,
+    port: DEFAULT_SERVER_PORT,
     allowedHosts: ["127.0.0.1", "localhost", "[::1]", "::1"],
     maxHistoryRecords: 200,
     statusPushIntervalMs: 150,

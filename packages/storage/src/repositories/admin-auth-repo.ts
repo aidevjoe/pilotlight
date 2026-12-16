@@ -93,19 +93,21 @@ export class AdminAuthRepository {
 
   createAdmin(username: string, password: string): AdminUserSummary {
     const clean = validateCredentials(username, password);
-    if (this.hasAdmin()) {
-      throw new Error("Admin account is already initialized");
-    }
     const salt = randomBytes(16).toString("hex");
     const passwordHash = derivePasswordHash(clean.password, salt);
     const now = Date.now();
-    this.db.raw
-      .prepare(`
-        INSERT INTO admin_users (username, password_hash, salt, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?)
-      `)
-      .run(clean.username, passwordHash, salt, now, now);
-    return { username: clean.username, createdAt: now, updatedAt: now };
+    return this.db.withTransaction(() => {
+      if (this.hasAdmin()) {
+        throw new Error("Admin account is already initialized");
+      }
+      this.db.raw
+        .prepare(`
+          INSERT INTO admin_users (username, password_hash, salt, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?)
+        `)
+        .run(clean.username, passwordHash, salt, now, now);
+      return { username: clean.username, createdAt: now, updatedAt: now };
+    }, "IMMEDIATE");
   }
 
   verifyPassword(username: string, password: string): boolean {

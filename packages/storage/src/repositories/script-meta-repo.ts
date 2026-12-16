@@ -1,3 +1,4 @@
+import { isPlainObject } from "@pilot/contracts";
 import { parseJson, type SqliteDatabase } from "../db.js";
 
 export const SCRIPT_ROOT_ENTRY_KEY = "__root__";
@@ -14,10 +15,6 @@ interface TargetBindingRow {
   script_id: string;
   target_id: string;
   created_at: number;
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 /**
@@ -70,7 +67,7 @@ export class ScriptMetaRepository {
     const out: Record<string, Record<string, unknown>> = {};
     for (const row of rows) {
       const parsed = parseJson<unknown>(row.saved_params_json, undefined);
-      if (isPlainRecord(parsed) && Object.keys(parsed).length > 0) {
+      if (isPlainObject(parsed) && Object.keys(parsed).length > 0) {
         out[String(row.entry_id)] = parsed;
       }
     }
@@ -87,7 +84,7 @@ export class ScriptMetaRepository {
       key,
     );
     const parsed = parseJson<unknown>(row?.saved_params_json, undefined);
-    return isPlainRecord(parsed) && Object.keys(parsed).length > 0 ? parsed : undefined;
+    return isPlainObject(parsed) && Object.keys(parsed).length > 0 ? parsed : undefined;
   }
 
   setSavedParams(
@@ -97,7 +94,7 @@ export class ScriptMetaRepository {
   ): Record<string, unknown> | undefined {
     const key = entryId?.trim() || SCRIPT_ROOT_ENTRY_KEY;
     const now = Date.now();
-    const hasValues = isPlainRecord(params) && Object.keys(params).length > 0;
+    const hasValues = isPlainObject(params) && Object.keys(params).length > 0;
 
     if (!hasValues) {
       this.db.withTransaction(() => {

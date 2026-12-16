@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  isPlainObject,
   LOG_KINDS,
   LOG_LEVELS,
   type LogKind,
@@ -81,10 +82,6 @@ export const MAX_RUN_ARTIFACTS_COUNT = 10;
 /** 单次运行所有附件累计最大字节数（20 MB）。 */
 export const MAX_RUN_ARTIFACTS_TOTAL_BYTES = 20 * 1024 * 1024;
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
 function sanitizeJsonValue(value: unknown, depth = 0, seen = new WeakSet<object>()): unknown {
   if (value === null || typeof value === "boolean" || typeof value === "string") {
     return value;
@@ -143,7 +140,7 @@ export function clampRunOutput(
   maxBytes = MAX_RUN_OUTPUT_BYTES,
 ): { data: Record<string, unknown>; truncated: boolean } {
   const cleaned = sanitizeJsonValue(raw);
-  if (!isPlainRecord(cleaned)) {
+  if (!isPlainObject(cleaned)) {
     return { data: {}, truncated: false };
   }
   const fullJson = JSON.stringify(cleaned);
@@ -190,14 +187,14 @@ export function extractStructuredRunOutput(
   maxBytes = MAX_RUN_OUTPUT_BYTES,
 ): Record<string, unknown> | undefined {
   const merged: Record<string, unknown> = {};
-  if (setOutputData && isPlainRecord(setOutputData)) {
+  if (setOutputData && isPlainObject(setOutputData)) {
     Object.assign(merged, setOutputData);
   }
-  if (isPlainRecord(returnValue)) {
-    if (isPlainRecord(returnValue.data)) {
+  if (isPlainObject(returnValue)) {
+    if (isPlainObject(returnValue.data)) {
       Object.assign(merged, returnValue.data);
     }
-    if (isPlainRecord(returnValue.output)) {
+    if (isPlainObject(returnValue.output)) {
       Object.assign(merged, returnValue.output);
     }
   }
@@ -1064,9 +1061,9 @@ export class CapabilityGateway {
 
   /** 增量合并 `ctx.run.setOutput(...)` 写入的结构化产出，自动脱敏并执行 64 KB 上限保护。 */
   mergeRunOutput(patch: Record<string, unknown>): void {
-    if (!isPlainRecord(patch)) return;
+    if (!isPlainObject(patch)) return;
     const redacted = this.redactUnknown(patch);
-    const merged = { ...this.runOutput, ...(isPlainRecord(redacted) ? redacted : {}) };
+    const merged = { ...this.runOutput, ...(isPlainObject(redacted) ? redacted : {}) };
     const { data, truncated } = clampRunOutput(merged, MAX_RUN_OUTPUT_BYTES);
     this.runOutput = data;
     if (truncated && !this.runOutputTruncatedWarned) {
@@ -1167,9 +1164,9 @@ export class CapabilityGateway {
     }
 
     let meta: Record<string, unknown> | undefined;
-    if (isPlainRecord(entry.meta)) {
+    if (isPlainObject(entry.meta)) {
       const redactedMeta = this.redactUnknown(entry.meta);
-      if (isPlainRecord(redactedMeta)) {
+      if (isPlainObject(redactedMeta)) {
         const clamped = clampRunOutput(redactedMeta, MAX_LOG_META_BYTES);
         meta = clamped.data;
         if (clamped.truncated) {
@@ -1690,7 +1687,7 @@ export class CapabilityGateway {
         if (!this.env.set) {
           throw new Error("Current runtime does not support ctx.env.set()");
         }
-        const rawOpts = isPlainRecord(params.options) ? params.options : undefined;
+        const rawOpts = isPlainObject(params.options) ? params.options : undefined;
         const writeOpts: ScriptEnvWriteOptions | undefined = rawOpts
           ? {
               ...(typeof rawOpts.id === "string" && rawOpts.id.trim()
@@ -1744,10 +1741,22 @@ export class CapabilityGateway {
       case "notify.send": {
         this.requirePermission("notify.send", method);
         const rawMsg = params.message as NotifyMessage;
+        let safeActionUrl: string | undefined;
+        if (typeof rawMsg.actionUrl === "string") {
+          const trimmed = this.redactText(rawMsg.actionUrl).trim();
+          if (
+            trimmed.length > 0 &&
+            trimmed.length <= 2048 &&
+            (trimmed.startsWith("/#/") || trimmed.startsWith("#/") || /^https?:\/\//i.test(trimmed))
+          ) {
+            safeActionUrl = trimmed;
+          }
+        }
         const safeMsg: NotifyMessage = {
-          ...rawMsg,
           ...(typeof rawMsg.title === "string" ? { title: this.redactText(rawMsg.title) } : {}),
-          ...(typeof rawMsg.body === "string" ? { body: this.redactText(rawMsg.body) } : {}),
+          body: typeof rawMsg.body === "string" ? this.redactText(rawMsg.body) : "",
+          ...(rawMsg.level ? { level: rawMsg.level } : {}),
+          ...(safeActionUrl ? { actionUrl: safeActionUrl } : {}),
         };
         await this.notify.send(safeMsg);
         return null;
@@ -1925,7 +1934,7 @@ export class CapabilityGateway {
         if (rawPrompt.length > MAX_AI_PROMPT_CHARS) {
           throw new Error(`ctx.ai.ask() prompt exceeds ${MAX_AI_PROMPT_CHARS} characters`);
         }
-        const opts = isPlainRecord(params.options) ? params.options : {};
+        const opts = isPlainObject(params.options) ? params.options : {};
         const rawSystem = typeof opts.system === "string" ? opts.system : undefined;
         if (rawSystem && rawSystem.length > MAX_AI_PROMPT_CHARS) {
           throw new Error(`ctx.ai.ask() system prompt exceeds ${MAX_AI_PROMPT_CHARS} characters`);
@@ -1936,7 +1945,7 @@ export class CapabilityGateway {
           prompt: this.redactText(rawPrompt),
           ...(rawSystem ? { system: this.redactText(rawSystem) } : {}),
           ...(opts.json === true ? { json: true } : {}),
-          ...(isPlainRecord(opts.jsonSchema) ? { jsonSchema: opts.jsonSchema } : {}),
+          ...(isPlainObject(opts.jsonSchema) ? { jsonSchema: opts.jsonSchema } : {}),
           ...(this.parseAiTier(opts.tier) ? { tier: this.parseAiTier(opts.tier) } : {}),
           ...(reasoning ? { reasoning } : {}),
           ...(typeof opts.temperature === "number" ? { temperature: opts.temperature } : {}),
@@ -1984,7 +1993,7 @@ export class CapabilityGateway {
         if (rawPrompt.length > MAX_AI_PROMPT_CHARS) {
           throw new Error(`ctx.ai.vision() prompt exceeds ${MAX_AI_PROMPT_CHARS} characters`);
         }
-        const opts = isPlainRecord(params.options) ? params.options : {};
+        const opts = isPlainObject(params.options) ? params.options : {};
         const rawSystem = typeof opts.system === "string" ? opts.system : undefined;
         if (rawSystem && rawSystem.length > MAX_AI_PROMPT_CHARS) {
           throw new Error(
@@ -2009,7 +2018,7 @@ export class CapabilityGateway {
           ...(typeof opts.mimeType === "string" ? { mimeType: opts.mimeType } : {}),
           ...(rawSystem ? { system: this.redactText(rawSystem) } : {}),
           ...(opts.json === true ? { json: true } : {}),
-          ...(isPlainRecord(opts.jsonSchema) ? { jsonSchema: opts.jsonSchema } : {}),
+          ...(isPlainObject(opts.jsonSchema) ? { jsonSchema: opts.jsonSchema } : {}),
           ...(this.parseAiTier(opts.tier) ? { tier: this.parseAiTier(opts.tier) } : {}),
           ...(reasoning ? { reasoning } : {}),
           ...(typeof opts.temperature === "number" ? { temperature: opts.temperature } : {}),
@@ -2058,7 +2067,7 @@ export class CapabilityGateway {
         if (rawTarget.length > 2048) {
           throw new Error("ctx.ai.locate() target description exceeds 2048 characters");
         }
-        const opts = isPlainRecord(params.options) ? params.options : {};
+        const opts = isPlainObject(params.options) ? params.options : {};
         const rawHint = typeof opts.hint === "string" ? opts.hint.trim() : undefined;
         if (rawHint && rawHint.length > 4096) {
           throw new Error("ctx.ai.locate() hint exceeds 4096 characters");
@@ -2146,10 +2155,10 @@ export class CapabilityGateway {
         if (Buffer.byteLength(command, "utf8") > 64 * 1024) {
           throw new Error("ctx.ssh.exec() command exceeds maximum size (64 KiB)");
         }
-        const rawOpts = isPlainRecord(params.options) ? params.options : undefined;
+        const rawOpts = isPlainObject(params.options) ? params.options : undefined;
         let envMap: Record<string, string> | undefined;
         if (rawOpts?.env !== undefined) {
-          if (!isPlainRecord(rawOpts.env)) {
+          if (!isPlainObject(rawOpts.env)) {
             throw new Error("ctx.ssh.exec() options.env must be a plain key-value object");
           }
           envMap = {};

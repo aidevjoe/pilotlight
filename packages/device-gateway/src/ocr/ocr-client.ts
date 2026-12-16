@@ -98,6 +98,7 @@ export class TcpOcrClient implements OcrBackend {
   private lastIoAt = 0;
   private lastRealAt = 0;
   private busy = false;
+  private closed = false;
   private warmTimer?: NodeJS.Timeout;
 
   constructor(options: TcpOcrOptions) {
@@ -121,6 +122,7 @@ export class TcpOcrClient implements OcrBackend {
 
   /** 释放连接并停止保温心跳。 */
   close(): void {
+    this.closed = true;
     this.stopWarmTimer();
     this.resetSocket();
   }
@@ -144,6 +146,9 @@ export class TcpOcrClient implements OcrBackend {
     jpegBytes: Uint8Array,
     options: OcrRecognizeOptions = {},
   ): Promise<OcrRecognition> {
+    if (this.closed) {
+      throw new OcrError("CANCELLED", "On-device OCR client is closed");
+    }
     this.lastRealAt = Date.now();
     this.ensureWarmTimer();
     return await this.mutex.runExclusive(async () => {
@@ -163,11 +168,15 @@ export class TcpOcrClient implements OcrBackend {
 
   /** 仅在任务活跃期间保温：空闲超过阈值就发极小图心跳，防止手机降频 / 模型被换出。 */
   private ensureWarmTimer(): void {
-    if (!this.keepWarm || this.warmTimer) {
+    if (this.closed || !this.keepWarm || this.warmTimer) {
       return;
     }
     const tick = Math.max(500, Math.floor(this.keepWarmIdleMs / 2));
     this.warmTimer = setInterval(() => {
+      if (this.closed) {
+        this.stopWarmTimer();
+        return;
+      }
       const now = Date.now();
       if (now - this.lastRealAt > this.keepWarmActiveMs) {
         this.stopWarmTimer();
@@ -178,6 +187,9 @@ export class TcpOcrClient implements OcrBackend {
       }
       void this.mutex
         .runExclusive(async () => {
+          if (this.closed) {
+            return;
+          }
           this.busy = true;
           try {
             await this.roundtrip(WARMUP_JPEG, this.currentInferenceTimeoutMs());
@@ -330,8 +342,16 @@ export class TcpOcrClient implements OcrBackend {
   }
 
   private async roundtrip(jpegBytes: Uint8Array, timeoutMs: number): Promise<unknown> {
+    if (this.closed) {
+      throw new OcrError("CANCELLED", "On-device OCR client is closed");
+    }
     if (!this.sock || this.sock.destroyed) {
-      this.sock = await this.connect();
+      const nextSock = await this.connect();
+      if (this.closed) {
+        nextSock.destroy();
+        throw new OcrError("CANCELLED", "On-device OCR client is closed");
+      }
+      this.sock = nextSock;
     }
     try {
       return await this.roundtripOnce(this.sock, jpegBytes, timeoutMs);
@@ -341,11 +361,19 @@ export class TcpOcrClient implements OcrBackend {
       }
       // 丢弃该连接，避免迟到的响应污染下一次请求
       this.resetSocket();
+      if (this.closed) {
+        throw new OcrError("CANCELLED", "On-device OCR client is closed");
+      }
       if (error.inferenceTimedOut) {
         throw error;
       }
       // 服务端空闲 60s 会主动断开连接；仅对连接断开类错误静默重建一次长连接再试
-      this.sock = await this.connect();
+      const retrySock = await this.connect();
+      if (this.closed) {
+        retrySock.destroy();
+        throw new OcrError("CANCELLED", "On-device OCR client is closed");
+      }
+      this.sock = retrySock;
       return await this.roundtripOnce(this.sock, jpegBytes, timeoutMs);
     }
   }

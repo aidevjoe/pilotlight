@@ -32,7 +32,7 @@
   },
   "overrides": [
     {
-      "includes": ["apps/web/src/styles/app.css"],
+      "includes": ["apps/web/src/styles/**/*.css"],
       "linter": {
         "rules": {
           "complexity": {

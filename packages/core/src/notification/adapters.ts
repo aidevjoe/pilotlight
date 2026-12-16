@@ -1,5 +1,6 @@
 import { createHash, createHmac } from "node:crypto";
 import type {
+  AppLocale,
   NotificationAttachment,
   NotificationChannelAdapter,
   NotificationChannelConfig,
@@ -7,6 +8,7 @@ import type {
   NotificationEvent,
 } from "@pilot/contracts";
 import type { WebPushRepository } from "@pilot/storage";
+import { createMessageCatalog } from "../i18n.js";
 import { resolveNotificationActionUrl, resolveVapidSubject } from "./deep-link.js";
 import { DEFAULT_NOTIFICATION_ICON_URL } from "./defaults.js";
 import { generateVapidKeyPair, sendWebPushNotification } from "./web-push.js";
@@ -20,10 +22,20 @@ const TELEGRAM_MAX_CAPTION_LEN = 1024;
 /** Web Push 载荷正文最大字符数（保证整体远低于 4KB 协议上限） */
 const WEB_PUSH_MAX_BODY_CHARS = 300;
 
+const tAdapter = createMessageCatalog({
+  "zh-CN": {
+    screenshotLink: "截图: {url}",
+  },
+  "en-US": {
+    screenshotLink: "Screenshot: {url}",
+  },
+});
+
 export interface NotificationAdapterOptions {
   fetchImpl?: typeof fetch;
   webPushRepo?: WebPushRepository;
   getPublicBaseUrl?: () => string | undefined;
+  getLocale?: () => AppLocale;
 }
 
 interface ResolvedImageAttachment {
@@ -170,7 +182,7 @@ export class BarkNotificationAdapter implements NotificationChannelAdapter {
     const level =
       event.severity === "critical"
         ? "timeSensitive"
-        : event.severity === "warn" || event.severity === "error"
+        : event.severity === "warn" || event.severity === "error" || event.bypassRules
           ? "active"
           : "passive";
 
@@ -207,11 +219,13 @@ export class FeishuNotificationAdapter implements NotificationChannelAdapter {
   readonly type = "feishu" as const;
   private readonly fetchImpl: typeof fetch;
   private readonly getPublicBaseUrl?: () => string | undefined;
+  private readonly getLocale?: () => AppLocale;
   private readonly tokenCache = new Map<string, { token: string; expiresAt: number }>();
 
   constructor(options: NotificationAdapterOptions = {}) {
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
     this.getPublicBaseUrl = options.getPublicBaseUrl;
+    this.getLocale = options.getLocale;
   }
 
   private async getTenantAccessToken(
@@ -219,7 +233,8 @@ export class FeishuNotificationAdapter implements NotificationChannelAdapter {
     appId: string,
     appSecret: string,
   ): Promise<string> {
-    const cacheKey = `${openApiBase}\0${appId}`;
+    const secretDigest = createHash("sha256").update(appSecret, "utf8").digest("hex").slice(0, 16);
+    const cacheKey = `${openApiBase}\0${appId}\0${secretDigest}`;
     const cached = this.tokenCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now() + 60_000) {
       return cached.token;
@@ -339,7 +354,7 @@ export class FeishuNotificationAdapter implements NotificationChannelAdapter {
 
     const textLines = [`[${event.severity.toUpperCase()}] ${event.title}`, bodyText];
     if (image?.url) {
-      textLines.push(`截图: ${image.url}`);
+      textLines.push(tAdapter(this.getLocale?.(), "screenshotLink", { url: image.url }));
     }
     const payload: Record<string, unknown> = {
       msg_type: "text",

@@ -292,9 +292,10 @@ export class AuditRepository {
     }
     const q = filter.q?.trim();
     if (q) {
-      const pattern = `%${q.toLowerCase()}%`;
+      const escaped = q.toLowerCase().replace(/[\\%_]/g, "\\$&");
+      const pattern = `%${escaped}%`;
       where.push(
-        "(LOWER(action) LIKE ? OR LOWER(actor_label) LIKE ? OR LOWER(COALESCE(actor_id, '')) LIKE ? OR LOWER(COALESCE(resource_name, '')) LIKE ? OR LOWER(COALESCE(resource_id, '')) LIKE ? OR LOWER(summary) LIKE ? OR LOWER(COALESCE(ip, '')) LIKE ?)",
+        "(LOWER(action) LIKE ? ESCAPE '\\' OR LOWER(actor_label) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(actor_id, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(resource_name, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(resource_id, '')) LIKE ? ESCAPE '\\' OR LOWER(summary) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(ip, '')) LIKE ? ESCAPE '\\')",
       );
       params.push(pattern, pattern, pattern, pattern, pattern, pattern, pattern);
     }

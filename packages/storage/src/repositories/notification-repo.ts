@@ -76,7 +76,12 @@ function mapDigestQueueRow(row: DigestQueueRow): QuietDigestBufferEntry {
   };
 }
 
+const DEFAULT_NOTIFICATION_LOG_KEEP_DAYS = 30;
+const DEFAULT_NOTIFICATION_LOG_MAX_ENTRIES = 5_000;
+
 export class NotificationRepository {
+  private logWriteCount = 0;
+
   constructor(private readonly db: SqliteDatabase) {}
 
   upsertChannel(input: Omit<NotificationChannelConfig, "updatedAt">): NotificationChannelConfig {
@@ -161,6 +166,10 @@ export class NotificationRepository {
         entry.errorMessage ?? null,
         createdAt,
       );
+    this.logWriteCount += 1;
+    if (this.logWriteCount % 100 === 0) {
+      this.pruneLogs();
+    }
     return {
       id: Number(res.lastInsertRowid),
       channelId: entry.channelId,
@@ -221,6 +230,36 @@ export class NotificationRepository {
   clearLogs(): number {
     const res = this.db.raw.prepare("DELETE FROM notification_logs").run();
     return Number(res.changes);
+  }
+
+  pruneLogs(options: { keepDays?: number; maxEntries?: number; nowMs?: number } = {}): number {
+    const nowMs = options.nowMs ?? Date.now();
+    const keepDays = Math.max(
+      1,
+      Math.floor(options.keepDays ?? DEFAULT_NOTIFICATION_LOG_KEEP_DAYS),
+    );
+    const maxEntries = Math.max(
+      100,
+      Math.floor(options.maxEntries ?? DEFAULT_NOTIFICATION_LOG_MAX_ENTRIES),
+    );
+    const cutoff = nowMs - keepDays * 86_400_000;
+    return this.db.withTransaction(() => {
+      let deleted = 0;
+      const ageRes = this.db.raw
+        .prepare("DELETE FROM notification_logs WHERE created_at < ?")
+        .run(cutoff);
+      deleted += Number(ageRes.changes ?? 0);
+      const capRes = this.db.raw
+        .prepare(
+          `DELETE FROM notification_logs
+           WHERE id IN (
+             SELECT id FROM notification_logs ORDER BY id DESC LIMIT -1 OFFSET ?
+           )`,
+        )
+        .run(maxEntries);
+      deleted += Number(capRes.changes ?? 0);
+      return deleted;
+    }, "IMMEDIATE");
   }
 
   // ── Digest Config & State ──────────────────────────────────────────────────

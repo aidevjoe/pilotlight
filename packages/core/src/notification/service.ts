@@ -136,6 +136,8 @@ export class NotificationService implements NotificationServiceContract {
   private readonly ruleCooldowns = new Map<string, number>();
   private readonly quietFlushRetryAfterMs = new Map<string, number>();
   private dailyDigestRetryAfterMs = 0;
+  private sendingDailyPromise?: Promise<SendDailyDigestResult>;
+  private flushingQuietPromise?: Promise<FlushQuietDigestResult>;
 
   constructor(options: NotificationServiceOptions) {
     this.repo = options.notificationRepo;
@@ -145,6 +147,7 @@ export class NotificationService implements NotificationServiceContract {
       createDefaultNotificationAdapters({
         webPushRepo: options.webPushRepo,
         getPublicBaseUrl: options.getPublicBaseUrl,
+        getLocale: options.getLocale,
       });
     this.dedupWindowMs = Math.max(0, options.dedupWindowMs ?? 600_000);
     this.quietHours = options.quietHours;
@@ -186,6 +189,7 @@ export class NotificationService implements NotificationServiceContract {
   ): {
     targets: Array<{ channel: NotificationChannelConfig; rule?: NotificationRuleRecord }>;
     quietDeferred: Array<{ channel: NotificationChannelConfig; rule: NotificationRuleRecord }>;
+    cooldownUpdates: Array<{ key: string; expiresAt: number }>;
     suppressedReason?: string;
   } {
     const eventKind =
@@ -198,12 +202,13 @@ export class NotificationService implements NotificationServiceContract {
         return {
           targets: [],
           quietDeferred: [],
-          suppressedReason: "run.finished requires an explicit notification rule",
+          cooldownUpdates: [],
         };
       }
       return {
         targets: allChannels.map((channel) => ({ channel })),
         quietDeferred: [],
+        cooldownUpdates: [],
       };
     }
     const rules = this.ruleRepo.list({ enabledOnly: true });
@@ -212,17 +217,20 @@ export class NotificationService implements NotificationServiceContract {
         return {
           targets: [],
           quietDeferred: [],
-          suppressedReason: "run.finished requires an explicit notification rule",
+          cooldownUpdates: [],
         };
       }
       return {
         targets: allChannels.map((channel) => ({ channel })),
         quietDeferred: [],
+        cooldownUpdates: [],
       };
     }
 
     const matchedChannelRules = new Map<string, NotificationRuleRecord>();
     const quietChannelRules = new Map<string, NotificationRuleRecord>();
+    const enabledChannelIds = new Set(allChannels.map((ch) => ch.channelId));
+    const cooldownUpdates: Array<{ key: string; expiresAt: number }> = [];
     let matchedAnyRule = false;
     let suppressedByQuiet = false;
     let suppressedByCooldown = false;
@@ -270,6 +278,10 @@ export class NotificationService implements NotificationServiceContract {
         }
         continue;
       }
+      const ruleHasEnabledChannel =
+        rule.channelIds.length === 0
+          ? allChannels.length > 0
+          : rule.channelIds.some((cid) => enabledChannelIds.has(cid));
       if (rule.cooldownSeconds > 0) {
         const key = `${rule.ruleId}:${event.targetId ?? "*"}:${event.dedupKey ?? event.title}`;
         const expiresAt = this.ruleCooldowns.get(key) ?? 0;
@@ -277,13 +289,8 @@ export class NotificationService implements NotificationServiceContract {
           suppressedByCooldown = true;
           continue;
         }
-        this.ruleCooldowns.set(key, nowMs + rule.cooldownSeconds * 1000);
-        if (this.ruleCooldowns.size > 512) {
-          for (const [k, exp] of this.ruleCooldowns) {
-            if (exp <= nowMs) {
-              this.ruleCooldowns.delete(k);
-            }
-          }
+        if (ruleHasEnabledChannel) {
+          cooldownUpdates.push({ key, expiresAt: nowMs + rule.cooldownSeconds * 1000 });
         }
       }
       if (rule.channelIds.length === 0) {
@@ -320,6 +327,7 @@ export class NotificationService implements NotificationServiceContract {
       return {
         targets: [],
         quietDeferred: [],
+        cooldownUpdates: [],
         suppressedReason: "No enabled notification rule matched",
       };
     }
@@ -327,6 +335,7 @@ export class NotificationService implements NotificationServiceContract {
       return {
         targets: [],
         quietDeferred,
+        cooldownUpdates: [],
         suppressedReason: suppressedByQuiet
           ? "Suppressed by rule quiet hours"
           : suppressedByCooldown
@@ -334,7 +343,7 @@ export class NotificationService implements NotificationServiceContract {
             : "Rule matched no enabled channels",
       };
     }
-    return { targets, quietDeferred };
+    return { targets, quietDeferred, cooldownUpdates };
   }
 
   private enqueueQuietForChannel(
@@ -535,6 +544,17 @@ export class NotificationService implements NotificationServiceContract {
       }
     }
 
+    for (const { key, expiresAt } of resolved.cooldownUpdates) {
+      this.ruleCooldowns.set(key, expiresAt);
+    }
+    if (this.ruleCooldowns.size > 512) {
+      for (const [k, exp] of this.ruleCooldowns) {
+        if (exp <= nowMs) {
+          this.ruleCooldowns.delete(k);
+        }
+      }
+    }
+
     const enrichedEvent = await this.maybeAttachFailureScreenshots(event, digestCfg);
 
     await Promise.allSettled(
@@ -588,6 +608,23 @@ export class NotificationService implements NotificationServiceContract {
     force?: boolean;
     channelIds?: string[];
   }): Promise<SendDailyDigestResult> {
+    if (this.sendingDailyPromise) {
+      return this.sendingDailyPromise;
+    }
+    const task = this.runSendDailyDigest(options).finally(() => {
+      if (this.sendingDailyPromise === task) {
+        this.sendingDailyPromise = undefined;
+      }
+    });
+    this.sendingDailyPromise = task;
+    return task;
+  }
+
+  private async runSendDailyDigest(options?: {
+    nowMs?: number;
+    force?: boolean;
+    channelIds?: string[];
+  }): Promise<SendDailyDigestResult> {
     const nowMs = options?.nowMs ?? this.nowFn();
     const force = options?.force === true;
     const cfg = this.repo.getDigestConfig();
@@ -626,6 +663,7 @@ export class NotificationService implements NotificationServiceContract {
       body: report.body,
       severity: report.failedCount > 0 ? "warn" : "info",
       dedupKey: `digest.daily:${report.date}`,
+      actionUrl: "/#/settings/notifications-digest",
       metadata: {
         eventType: "digest.daily",
         date: report.date,
@@ -666,6 +704,22 @@ export class NotificationService implements NotificationServiceContract {
   }
 
   async flushQuietDigest(options?: {
+    nowMs?: number;
+    force?: boolean;
+  }): Promise<FlushQuietDigestResult> {
+    if (this.flushingQuietPromise) {
+      return this.flushingQuietPromise;
+    }
+    const task = this.runFlushQuietDigest(options).finally(() => {
+      if (this.flushingQuietPromise === task) {
+        this.flushingQuietPromise = undefined;
+      }
+    });
+    this.flushingQuietPromise = task;
+    return task;
+  }
+
+  private async runFlushQuietDigest(options?: {
     nowMs?: number;
     force?: boolean;
   }): Promise<FlushQuietDigestResult> {
@@ -809,6 +863,7 @@ export class NotificationService implements NotificationServiceContract {
       title: tService(locale, "testTitle"),
       body: message?.trim() ? message : tService(locale, "testBody"),
       severity: "info",
+      actionUrl: "/#/settings/notifications",
       ts: this.nowFn(),
     };
     try {

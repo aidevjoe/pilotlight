@@ -24,6 +24,8 @@ import java.util.concurrent.Executors;
  */
 public class OcrHttpServer {
     private static final String TAG = "OcrHttpServer";
+    private static final int MAX_HEADER_BYTES = 16 * 1024;
+    private static final int MAX_BODY_BYTES = 16 * 1024 * 1024;
     private final OcrEngine engine;
     private final ServerSocket serverSocket;
     private final ExecutorService pool = Executors.newCachedThreadPool();
@@ -81,36 +83,60 @@ public class OcrHttpServer {
             // 注意：执行中不能再调用 setSoTimeout 改变语义；之前偶发的 POST 卡住是旧版未关闭 socket 导致。
             InputStream in = client.getInputStream();
             while (running && !client.isClosed()) {
-                // 逐字节读 header，直到 \r\n\r\n（不用 BufferedReader，避免预读 body）
+                // 逐字节读 header，直到 \r\n\r\n（不用 BufferedReader，避免预读 body），并限制最大长度防止 OOM
                 ByteArrayOutputStream hbuf = new ByteArrayOutputStream();
-                int prev = -1, cur = -1;
-                boolean eof = false;
+                int b3 = -1, b2 = -1, b1 = -1, cur = -1;
+                boolean headerTooLarge = false;
                 while ((cur = in.read()) != -1) {
                     hbuf.write(cur);
-                    if (prev == '\r' && cur == '\n' && hbuf.size() >= 4) {
-                        byte[] h = hbuf.toByteArray();
-                        if (h[h.length - 4] == '\r' && h[h.length - 3] == '\n') break;
+                    if (hbuf.size() > MAX_HEADER_BYTES) {
+                        headerTooLarge = true;
+                        break;
                     }
-                    prev = cur;
+                    if (b3 == '\r' && b2 == '\n' && b1 == '\r' && cur == '\n') {
+                        break;
+                    }
+                    b3 = b2;
+                    b2 = b1;
+                    b1 = cur;
                 }
-                if (cur == -1) { eof = true; } // 客户端主动关闭
-                if (eof) break;
+                if (headerTooLarge) {
+                    respond(client, 431, "{\"error\":\"request header too large\"}", false);
+                    break;
+                }
+                if (cur == -1) break; // 客户端主动关闭
                 // 兼容 Android 8~12（API < 33）：ByteArrayOutputStream.toString(Charset) 仅 API 33+ 可用
                 String headers = new String(hbuf.toByteArray(), StandardCharsets.ISO_8859_1);
                 String[] lines = headers.split("\r\n");
                 String[] req = lines.length > 0 ? lines[0].split(" ") : new String[0];
-                if (req.length < 2) break;
+                if (req.length < 2) {
+                    respond(client, 400, "{\"error\":\"bad request\"}", false);
+                    break;
+                }
                 String method = req[0], path = req[1];
 
                 int contentLength = 0;
                 boolean keepAlive = true;
+                boolean invalidLength = false;
                 for (String l : lines) {
                     String low = l.toLowerCase();
                     if (low.startsWith("content-length:")) {
-                        contentLength = Integer.parseInt(l.substring(15).trim());
+                        try {
+                            contentLength = Integer.parseInt(l.substring(15).trim());
+                        } catch (NumberFormatException nfe) {
+                            invalidLength = true;
+                        }
                     } else if (low.startsWith("connection:")) {
                         keepAlive = !low.contains("close");
                     }
+                }
+                if (invalidLength || contentLength < 0) {
+                    respond(client, 400, "{\"error\":\"invalid content-length\"}", false);
+                    break;
+                }
+                if (contentLength > MAX_BODY_BYTES) {
+                    respond(client, 413, "{\"error\":\"payload too large\"}", false);
+                    break;
                 }
                 byte[] body = new byte[contentLength];
                 int off = 0;
@@ -119,7 +145,12 @@ public class OcrHttpServer {
                     if (n < 0) break;
                     off += n;
                 }
+                if (off < contentLength) {
+                    respond(client, 400, "{\"error\":\"incomplete request body\"}", false);
+                    break;
+                }
 
+                int status = 200;
                 String out;
                 if ("GET".equals(method) && "/ping".equals(path)) {
                     out = "{\"ok\":true,\"service\":\"ocr\",\"mode\":\"instrumentation\"}";
@@ -157,9 +188,10 @@ public class OcrHttpServer {
                     Log.d(TAG, "ocr " + ms + "ms, bytes=" + off + ", nodes=" + result.getJSONArray("nodes").length());
                     out = result.toString();
                 } else {
+                    status = 404;
                     out = "{\"error\":\"not found\"}";
                 }
-                respond(client, 200, out, keepAlive);
+                respond(client, status, out, keepAlive);
                 served++;
                 if (!keepAlive) break;
             }
@@ -175,12 +207,23 @@ public class OcrHttpServer {
         }
     }
 
+    private static String reasonPhrase(int code) {
+        switch (code) {
+            case 200: return "OK";
+            case 400: return "Bad Request";
+            case 404: return "Not Found";
+            case 413: return "Payload Too Large";
+            case 431: return "Request Header Fields Too Large";
+            default: return "Error";
+        }
+    }
+
     private static void respond(Socket client, int code, String body, boolean keepAlive) {
         try {
             byte[] b = body.getBytes(StandardCharsets.UTF_8);
             OutputStream out = client.getOutputStream();
             DataOutputStream w = new DataOutputStream(out);
-            w.writeBytes("HTTP/1.1 " + code + (code == 200 ? " OK" : " Error") + "\r\n");
+            w.writeBytes("HTTP/1.1 " + code + " " + reasonPhrase(code) + "\r\n");
             w.writeBytes("Content-Type: application/json; charset=utf-8\r\n");
             w.writeBytes("Content-Length: " + b.length + "\r\n");
             w.writeBytes("Connection: " + (keepAlive ? "keep-alive" : "close") + "\r\n\r\n");
@@ -189,16 +232,5 @@ public class OcrHttpServer {
         } catch (Exception e) {
             Log.e(TAG, "respond: " + e.getMessage());
         }
-    }
-
-    private static int indexOf(byte[] data, byte[] pattern) {
-        outer:
-        for (int i = 0; i <= data.length - pattern.length; i++) {
-            for (int j = 0; j < pattern.length; j++) {
-                if (data[i + j] != pattern[j]) continue outer;
-            }
-            return i;
-        }
-        return -1;
     }
 }

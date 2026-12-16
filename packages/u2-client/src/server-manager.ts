@@ -10,6 +10,10 @@ const DEFAULT_REMOTE_JAR_PATH = "/data/local/tmp/u2.jar";
 const DEFAULT_DEVICE_PORT = 9008;
 const DEFAULT_LAUNCH_TIMEOUT_MS = 30_000;
 
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
 async function md5File(filePath: string): Promise<string> {
   return await new Promise<string>((resolve, reject) => {
     const hash = createHash("md5");
@@ -20,7 +24,7 @@ async function md5File(filePath: string): Promise<string> {
   });
 }
 
-async function allocateFreePort(): Promise<number> {
+export async function allocateFreePort(): Promise<number> {
   return await new Promise<number>((resolve, reject) => {
     const srv = net.createServer();
     srv.unref();
@@ -151,11 +155,12 @@ export class U2ServerManager {
       return;
     }
     const localMd5 = await md5File(this.jarPath);
+    const quotedJar = shellQuote(this.remoteJarPath);
     let remoteOut = "";
     try {
-      remoteOut = await this.bridge.shell(`toybox md5sum ${this.remoteJarPath}`, 5_000);
+      remoteOut = await this.bridge.shell(`toybox md5sum ${quotedJar}`, 5_000);
       if (remoteOut.includes("toybox") && remoteOut.includes("not found")) {
-        remoteOut = await this.bridge.shell(`md5 ${this.remoteJarPath}`, 5_000);
+        remoteOut = await this.bridge.shell(`md5 ${quotedJar}`, 5_000);
       }
     } catch {
       remoteOut = "";
@@ -177,7 +182,7 @@ export class U2ServerManager {
     for (let attempt = 0; attempt < 2; attempt++) {
       this.recentOutput = "";
       this.conflictDetected = false;
-      const cmd = `CLASSPATH=${this.remoteJarPath} app_process / com.wetest.uia2.Main -p ${this.deviceServerPort}`;
+      const cmd = `CLASSPATH=${shellQuote(this.remoteJarPath)} app_process / com.wetest.uia2.Main -p ${this.deviceServerPort}`;
       const proc = this.bridge.spawnShell(cmd);
       this.serverProc = proc;
 
@@ -199,10 +204,14 @@ export class U2ServerManager {
         return;
       }
 
+      await proc.kill().catch(() => {});
+      if (this.serverProc === proc) {
+        this.serverProc = undefined;
+      }
+
       // 遇到 UiAutomationService already registered 冲突时，只清理残留的 uia2 进程并重试一次。
       // 不能 killall app_process：设备上其他服务也用它启动，误杀会造成不可预期的副作用。
       if (this.conflictDetected && attempt === 0) {
-        await proc.kill().catch(() => {});
         const pattern = "app_process.*com\\.wetest\\.uia2\\.Main";
         await this.bridge.shell(`pkill -f '${pattern}' || true`, 5_000).catch(() => {});
         continue;

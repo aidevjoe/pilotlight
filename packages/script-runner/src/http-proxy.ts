@@ -176,6 +176,46 @@ function writeAll(socket: net.Socket, data: Buffer, signal: AbortSignal): Promis
   });
 }
 
+async function performSocks5Handshake(
+  socket: net.Socket,
+  proxy: ParsedProxyUrl,
+  signal: AbortSignal,
+): Promise<void> {
+  const hasAuth = proxy.username !== undefined || proxy.password !== undefined;
+  const greeting = hasAuth
+    ? Buffer.from([0x05, 0x02, 0x00, 0x02])
+    : Buffer.from([0x05, 0x01, 0x00]);
+  await writeAll(socket, greeting, signal);
+
+  const methodResp = await readExactBytes(socket, 2, signal);
+  if (methodResp[0] !== 0x05) {
+    throw new ProxyConfigError(`Invalid SOCKS5 version from proxy: ${methodResp[0]}`);
+  }
+  const chosenMethod = methodResp[1];
+  if (chosenMethod === 0x02) {
+    const userBuf = Buffer.from(proxy.username ?? "", "utf8");
+    const passBuf = Buffer.from(proxy.password ?? "", "utf8");
+    if (userBuf.byteLength > 255 || passBuf.byteLength > 255) {
+      throw new ProxyConfigError("SOCKS5 proxy credentials exceed 255 bytes");
+    }
+    const authReq = Buffer.concat([
+      Buffer.from([0x01, userBuf.byteLength]),
+      userBuf,
+      Buffer.from([passBuf.byteLength]),
+      passBuf,
+    ]);
+    await writeAll(socket, authReq, signal);
+    const authResp = await readExactBytes(socket, 2, signal);
+    if (authResp[1] !== 0x00) {
+      throw new ProxyConfigError("SOCKS5 proxy authentication failed");
+    }
+  } else if (chosenMethod !== 0x00) {
+    throw new ProxyConfigError(
+      `SOCKS5 proxy rejected authentication methods (0x${chosenMethod?.toString(16)})`,
+    );
+  }
+}
+
 export async function connectViaSocks5(
   proxy: ParsedProxyUrl,
   proxyResolved: ResolvedHost,
@@ -217,39 +257,7 @@ export async function connectViaSocks5(
   });
 
   try {
-    const hasAuth = proxy.username !== undefined || proxy.password !== undefined;
-    const greeting = hasAuth
-      ? Buffer.from([0x05, 0x02, 0x00, 0x02])
-      : Buffer.from([0x05, 0x01, 0x00]);
-    await writeAll(socket, greeting, signal);
-
-    const methodResp = await readExactBytes(socket, 2, signal);
-    if (methodResp[0] !== 0x05) {
-      throw new Error(`Invalid SOCKS5 version from proxy: ${methodResp[0]}`);
-    }
-    const chosenMethod = methodResp[1];
-    if (chosenMethod === 0x02) {
-      const userBuf = Buffer.from(proxy.username ?? "", "utf8");
-      const passBuf = Buffer.from(proxy.password ?? "", "utf8");
-      if (userBuf.byteLength > 255 || passBuf.byteLength > 255) {
-        throw new Error("SOCKS5 proxy credentials exceed 255 bytes");
-      }
-      const authReq = Buffer.concat([
-        Buffer.from([0x01, userBuf.byteLength]),
-        userBuf,
-        Buffer.from([passBuf.byteLength]),
-        passBuf,
-      ]);
-      await writeAll(socket, authReq, signal);
-      const authResp = await readExactBytes(socket, 2, signal);
-      if (authResp[1] !== 0x00) {
-        throw new ProxyConfigError("SOCKS5 proxy authentication failed");
-      }
-    } else if (chosenMethod !== 0x00) {
-      throw new ProxyConfigError(
-        `SOCKS5 proxy rejected authentication methods (0x${chosenMethod?.toString(16)})`,
-      );
-    }
+    await performSocks5Handshake(socket, proxy, signal);
 
     const portBuf = Buffer.alloc(2);
     portBuf.writeUInt16BE(targetPort, 0);
@@ -481,34 +489,7 @@ export async function testProxyConnectivity(
     });
 
     if (proxy.protocol === "socks5:" || proxy.protocol === "socks5h:") {
-      const hasAuth = proxy.username !== undefined || proxy.password !== undefined;
-      const greeting = hasAuth
-        ? Buffer.from([0x05, 0x02, 0x00, 0x02])
-        : Buffer.from([0x05, 0x01, 0x00]);
-      await writeAll(socket, greeting, signal);
-      const methodResp = await readExactBytes(socket, 2, signal);
-      if (methodResp[0] !== 0x05) {
-        throw new ProxyConfigError(`Invalid SOCKS5 version from proxy: ${methodResp[0]}`);
-      }
-      if (methodResp[1] === 0x02) {
-        const userBuf = Buffer.from(proxy.username ?? "", "utf8");
-        const passBuf = Buffer.from(proxy.password ?? "", "utf8");
-        const authReq = Buffer.concat([
-          Buffer.from([0x01, userBuf.byteLength]),
-          userBuf,
-          Buffer.from([passBuf.byteLength]),
-          passBuf,
-        ]);
-        await writeAll(socket, authReq, signal);
-        const authResp = await readExactBytes(socket, 2, signal);
-        if (authResp[1] !== 0x00) {
-          throw new ProxyConfigError("SOCKS5 proxy authentication failed");
-        }
-      } else if (methodResp[1] !== 0x00) {
-        throw new ProxyConfigError(
-          `SOCKS5 proxy rejected authentication methods (0x${methodResp[1]?.toString(16)})`,
-        );
-      }
+      await performSocks5Handshake(socket, proxy, signal);
     }
 
     socket.destroy();

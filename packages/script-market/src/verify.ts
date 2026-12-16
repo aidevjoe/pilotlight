@@ -16,6 +16,7 @@ export const SENSITIVE_PERMISSIONS: ReadonlySet<ScriptPermission> = new Set([
   "env.read",
   "env.status",
   "env.write",
+  "ssh.exec",
 ]);
 
 export type MarketVerificationErrorCode =

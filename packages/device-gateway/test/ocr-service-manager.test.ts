@@ -157,9 +157,11 @@ describe("OcrServiceManager install flow", () => {
       token: "tok-abc-123",
     });
 
-    expect(adb.calls[0]).toContain("-e report_url http://192.168.1.10:8765/api/agent/report-port");
-    expect(adb.calls[0]).toContain("-e report_device_id android:tablet-1");
-    expect(adb.calls[0]).toContain("-e report_token tok-abc-123");
+    expect(adb.calls[0]).toContain(
+      "-e report_url 'http://192.168.1.10:8765/api/agent/report-port'",
+    );
+    expect(adb.calls[0]).toContain("-e report_device_id 'android:tablet-1'");
+    expect(adb.calls[0]).toContain("-e report_token 'tok-abc-123'");
 
     let received: Record<string, unknown> | undefined;
     const srv = http.createServer((req, res) => {

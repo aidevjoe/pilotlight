@@ -14,6 +14,7 @@ import {
 } from "@pilot/contracts";
 import { sha256Bytes } from "../bytes-hash.js";
 import { OcrError } from "../ocr/errors.js";
+import { readPngSize } from "../ocr/image-size.js";
 import {
   browseSwiptMdns,
   DEFAULT_MDNS_BROWSE_TIMEOUT_MS,
@@ -54,25 +55,6 @@ function pixelBounds(frame: readonly number[], scale: number): Bounds {
     Math.round((x + w) * scale),
     Math.round((y + h) * scale),
   ];
-}
-
-function readPngSize(bytes: Uint8Array): DisplaySize | undefined {
-  // PNG 头部：8 字节魔数 + IHDR(length=4 + "IHDR"=4 + width=4 + height=4)
-  if (
-    bytes.byteLength >= 24 &&
-    bytes[0] === 0x89 &&
-    bytes[1] === 0x50 &&
-    bytes[2] === 0x4e &&
-    bytes[3] === 0x47
-  ) {
-    const buf = Buffer.from(bytes.subarray(16, 24));
-    const width = buf.readUInt32BE(0);
-    const height = buf.readUInt32BE(4);
-    if (width > 0 && height > 0) {
-      return { width, height };
-    }
-  }
-  return undefined;
 }
 
 /**
@@ -279,25 +261,22 @@ export class SwiptIOSDevice implements DeviceAdapter {
       ) {
         return { ...this.lastPowerState, manualLocked: this.manualLocked };
       }
-      const prevTimeout = this.client.timeoutMs;
-      try {
-        this.client.timeoutMs = Math.min(prevTimeout, UNLOCK_TIMEOUT_MS);
-        const state =
-          (await this.client.evaluate<{ state?: string; locked?: boolean }>(
-            "({ state: await device.displayState.get(), locked: await device.locked.get() })",
-          )) ?? {};
-        const screenOn = state.state !== "off";
-        const locked = Boolean(state.locked) || state.state === "off";
-        const isAwake = screenOn && !locked;
-        if (isAwake) {
-          // 物理按键手动解开后自动解除“手动锁屏保持”标记
-          this.manualLocked = false;
-        }
-        this.lastPowerState = { screenOn, locked, isAwake, updatedAt: Date.now() };
-        return { ...this.lastPowerState, manualLocked: this.manualLocked };
-      } finally {
-        this.client.timeoutMs = prevTimeout;
+      const timeoutMs = Math.min(this.client.timeoutMs, UNLOCK_TIMEOUT_MS);
+      const state =
+        (await this.client.evaluate<{ state?: string; locked?: boolean }>(
+          "({ state: await device.displayState.get(), locked: await device.locked.get() })",
+          [],
+          { timeoutMs },
+        )) ?? {};
+      const screenOn = state.state !== "off";
+      const locked = Boolean(state.locked) || state.state === "off";
+      const isAwake = screenOn && !locked;
+      if (isAwake) {
+        // 物理按键手动解开后自动解除“手动锁屏保持”标记
+        this.manualLocked = false;
       }
+      this.lastPowerState = { screenOn, locked, isAwake, updatedAt: Date.now() };
+      return { ...this.lastPowerState, manualLocked: this.manualLocked };
     });
   }
 
@@ -307,13 +286,14 @@ export class SwiptIOSDevice implements DeviceAdapter {
       return await this.unlockInFlight;
     }
     this.unlockInFlight = this.runLocked(async () => {
-      const prevTimeout = this.client.timeoutMs;
+      const timeoutMs = Math.min(this.client.timeoutMs, UNLOCK_TIMEOUT_MS);
       try {
-        this.client.timeoutMs = Math.min(prevTimeout, UNLOCK_TIMEOUT_MS);
         const readLockState = async (): Promise<boolean> => {
           const state =
             (await this.client.evaluate<{ state?: string; locked?: boolean }>(
               "({ state: await device.displayState.get(), locked: await device.locked.get() })",
+              [],
+              { timeoutMs },
             )) ?? {};
           const screenOn = state.state !== "off";
           const lockedNow = Boolean(state.locked) || state.state === "off";
@@ -334,7 +314,7 @@ export class SwiptIOSDevice implements DeviceAdapter {
         if (!locked) {
           return { wasLocked: false, unlocked: true };
         }
-        await this.client.evaluate("await device.unlock()");
+        await this.client.evaluate("await device.unlock()", [], { timeoutMs });
         let stillLocked = true;
         for (let attempt = 0; attempt < 3; attempt++) {
           try {
@@ -363,8 +343,6 @@ export class SwiptIOSDevice implements DeviceAdapter {
           unlocked: false,
           error: error instanceof Error ? error.message : String(error),
         };
-      } finally {
-        this.client.timeoutMs = prevTimeout;
       }
     }).finally(() => {
       this.unlockInFlight = undefined;
@@ -379,12 +357,13 @@ export class SwiptIOSDevice implements DeviceAdapter {
 
   async lockIfNeeded(): Promise<boolean> {
     return this.runLocked(async () => {
-      const prevTimeout = this.client.timeoutMs;
+      const timeoutMs = Math.min(this.client.timeoutMs, UNLOCK_TIMEOUT_MS);
       try {
-        this.client.timeoutMs = Math.min(prevTimeout, UNLOCK_TIMEOUT_MS);
         const state =
           (await this.client.evaluate<{ state?: string; locked?: boolean }>(
             "({ state: await device.displayState.get(), locked: await device.locked.get() })",
+            [],
+            { timeoutMs },
           )) ?? {};
         if (state.locked || state.state === "off") {
           this.lastPowerState = {
@@ -398,6 +377,8 @@ export class SwiptIOSDevice implements DeviceAdapter {
         const after =
           (await this.client.evaluate<{ state?: string; locked?: boolean }>(
             "await input.pressPower(); await new Promise(r => setTimeout(r, 800)); ({ state: await device.displayState.get(), locked: await device.locked.get() })",
+            [],
+            { timeoutMs },
           )) ?? {};
         const lockedNow = Boolean(after.locked) || after.state === "off";
         this.lastPowerState = {
@@ -409,8 +390,6 @@ export class SwiptIOSDevice implements DeviceAdapter {
         return lockedNow;
       } catch {
         return false;
-      } finally {
-        this.client.timeoutMs = prevTimeout;
       }
     });
   }

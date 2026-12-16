@@ -29,7 +29,7 @@ export class ScheduleRepository {
     const row = this.db.raw
       .prepare("SELECT config_json FROM schedules WHERE schedule_id = ?")
       .get(scheduleId) as { config_json: string } | undefined;
-    return row ? (JSON.parse(row.config_json) as ScheduleDefinition) : undefined;
+    return row ? parseJson<ScheduleDefinition | undefined>(row.config_json, undefined) : undefined;
   }
 
   listSchedules(options?: { enabledOnly?: boolean }): ScheduleDefinition[] {
@@ -37,7 +37,9 @@ export class ScheduleRepository {
       ? "SELECT config_json FROM schedules WHERE enabled = 1 ORDER BY schedule_id ASC"
       : "SELECT config_json FROM schedules ORDER BY schedule_id ASC";
     const rows = this.db.raw.prepare(sql).all() as Array<{ config_json: string }>;
-    return rows.map((row) => JSON.parse(row.config_json) as ScheduleDefinition);
+    return rows
+      .map((row) => parseJson<ScheduleDefinition | undefined>(row.config_json, undefined))
+      .filter((item): item is ScheduleDefinition => item !== undefined);
   }
 
   deleteSchedule(scheduleId: string): boolean {
@@ -136,6 +138,8 @@ export class ScheduleRepository {
         "SELECT state_json FROM schedule_states WHERE next_fire_at IS NOT NULL AND next_fire_at <= ? ORDER BY next_fire_at ASC",
       )
       .all(nowMs) as Array<{ state_json: string }>;
-    return rows.map((row) => JSON.parse(row.state_json) as ScheduleState);
+    return rows
+      .map((row) => parseJson<ScheduleState | undefined>(row.state_json, undefined))
+      .filter((item): item is ScheduleState => item !== undefined);
   }
 }

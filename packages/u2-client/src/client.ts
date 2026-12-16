@@ -23,27 +23,22 @@ import type {
 import { queryXPath, type XPathMatch } from "./xpath.js";
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
-const CONNECTION_ERROR_CODES = new Set([
-  "ECONNREFUSED",
-  "ECONNRESET",
-  "EPIPE",
-  "ETIMEDOUT",
-  "ECONNABORTED",
-  "UND_ERR_SOCKET",
-]);
-
-function isConnectionError(error: unknown): boolean {
+/**
+ * 仅识别明确发生在请求到达设备之前的建连失败（ECONNREFUSED / DeviceOfflineError）。
+ * ETIMEDOUT / ECONNRESET / EPIPE 等发包后异常严禁用于非幂等写操作重试，避免双击或二次滑动。
+ */
+function isPreConnectError(error: unknown): boolean {
   if (!(error instanceof Error)) {
     return false;
   }
   const code = (error as NodeJS.ErrnoException).code;
-  if (code && CONNECTION_ERROR_CODES.has(code)) {
+  if (code === "ECONNREFUSED") {
     return true;
   }
   if (error instanceof DeviceOfflineError) {
     return true;
   }
-  return /ECONNRESET|ECONNREFUSED|socket hang up|EPIPE|timeout/i.test(error.message);
+  return /ECONNREFUSED/i.test(error.message);
 }
 
 function isUiAutomationDeadError(error: unknown): boolean {
@@ -256,8 +251,8 @@ export class U2Client implements U2ClientContract {
         return await fn();
       } catch (error) {
         lastErr = error;
-        // 非幂等写操作仅在连接级异常时重试，防止已下发成功导致双击误触
-        if (!isConnectionError(error) || i >= attempts - 1) {
+        // 非幂等写操作仅在建连前失败时重试，绝不对 ETIMEDOUT/ECONNRESET 重发以防双击误触
+        if (!isPreConnectError(error) || i >= attempts - 1) {
           throw error;
         }
         await new Promise((resolve) => setTimeout(resolve, 600 * (i + 1)));

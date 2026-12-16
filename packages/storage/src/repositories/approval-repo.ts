@@ -277,24 +277,21 @@ export class ApprovalRepository {
   }
 
   cancelByRunId(runId: string, note = "Run stopped", nowMs = Date.now()): ApprovalRecord[] {
-    const rows = this.db.raw
-      .prepare("SELECT * FROM approvals WHERE run_id = ? AND status = 'pending'")
-      .all(runId) as unknown as ApprovalRow[];
-    if (rows.length === 0) return [];
-    this.db.raw
-      .prepare(
-        `UPDATE approvals
-           SET status = 'cancelled',
-               resolved_by = 'system',
-               note = ?,
-               resolved_at = ?,
-               token_hash = NULL
-         WHERE run_id = ? AND status = 'pending'`,
-      )
-      .run(note, nowMs, runId);
-    return rows
-      .map((r) => this.getById(r.approval_id))
-      .filter((r): r is ApprovalRecord => r !== undefined);
+    return this.db.withTransaction(() => {
+      const rows = this.db.raw
+        .prepare(
+          `UPDATE approvals
+             SET status = 'cancelled',
+                 resolved_by = 'system',
+                 note = ?,
+                 resolved_at = ?,
+                 token_hash = NULL
+           WHERE run_id = ? AND status = 'pending'
+           RETURNING *`,
+        )
+        .all(note, nowMs, runId) as unknown as ApprovalRow[];
+      return rows.map(rowToRecord);
+    }, "IMMEDIATE");
   }
 
   /**
@@ -302,43 +299,37 @@ export class ApprovalRepository {
    * 保留 `mode = 'async'` 异步审批以便用户重启后继续决策。
    */
   cancelOrphanedWaitApprovals(note = "Server restarted", nowMs = Date.now()): ApprovalRecord[] {
-    const rows = this.db.raw
-      .prepare("SELECT * FROM approvals WHERE mode = 'wait' AND status = 'pending'")
-      .all() as unknown as ApprovalRow[];
-    if (rows.length === 0) return [];
-    this.db.raw
-      .prepare(
-        `UPDATE approvals
-           SET status = 'cancelled',
-               resolved_by = 'system',
-               note = ?,
-               resolved_at = ?,
-               token_hash = NULL
-         WHERE mode = 'wait' AND status = 'pending'`,
-      )
-      .run(note, nowMs);
-    return rows
-      .map((r) => this.getById(r.approval_id))
-      .filter((r): r is ApprovalRecord => r !== undefined);
+    return this.db.withTransaction(() => {
+      const rows = this.db.raw
+        .prepare(
+          `UPDATE approvals
+             SET status = 'cancelled',
+                 resolved_by = 'system',
+                 note = ?,
+                 resolved_at = ?,
+                 token_hash = NULL
+           WHERE mode = 'wait' AND status = 'pending'
+           RETURNING *`,
+        )
+        .all(note, nowMs) as unknown as ApprovalRow[];
+      return rows.map(rowToRecord);
+    }, "IMMEDIATE");
   }
 
   expireOverdue(nowMs = Date.now()): ApprovalRecord[] {
-    const rows = this.db.raw
-      .prepare("SELECT * FROM approvals WHERE status = 'pending' AND expires_at <= ?")
-      .all(nowMs) as unknown as ApprovalRow[];
-    if (rows.length === 0) return [];
-    this.db.raw
-      .prepare(
-        `UPDATE approvals
-           SET status = 'expired',
-               resolved_at = ?,
-               token_hash = NULL
-         WHERE status = 'pending' AND expires_at <= ?`,
-      )
-      .run(nowMs, nowMs);
-    return rows
-      .map((r) => this.getById(r.approval_id))
-      .filter((r): r is ApprovalRecord => r !== undefined);
+    return this.db.withTransaction(() => {
+      const rows = this.db.raw
+        .prepare(
+          `UPDATE approvals
+             SET status = 'expired',
+                 resolved_at = ?,
+                 token_hash = NULL
+           WHERE status = 'pending' AND expires_at <= ?
+           RETURNING *`,
+        )
+        .all(nowMs, nowMs) as unknown as ApprovalRow[];
+      return rows.map(rowToRecord);
+    }, "IMMEDIATE");
   }
 
   pruneOld(cutoffMs: number): number {
