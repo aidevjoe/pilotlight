@@ -1,7 +1,5 @@
 # OCR 文字识别配置指南
 
-[English](ocr-setup.md) | **简体中文**
-
 Pilotlight 支持为 **Android** 与 **iOS** 分别独立配置 OCR 后端，可在 **设置 → 视觉识别** 中自由切换 **端侧 OCR** 与 **HTTP OCR API 服务**。
 
 ## 1. 后端方案对比
@@ -46,7 +44,7 @@ cd services/android-agent
 - **分级超时**：连接 2 秒 · 冷启动推理 10 秒（近 30 秒内没有成功识别）· 热状态推理 4 秒。连接成功后超时的请求**不会**重发（手机可能仍在处理）；仅连接类错误会重试，并触发助手自动重启。
 - **预热**：助手启动时会用一张合成图跑完整的检测 + 识别流程，保证第一次真实请求不会很慢。
 - **保温**：任务运行期间，空闲约 20 秒后 Pilotlight 会发送一张极小的心跳图；最后一次真实请求 5 分钟后自动停止心跳以省电。
-- **电池**：每台手机都请把助手设为*无限制*电池（见 [快速开始](getting-started.zh-CN.md#机型差异与排查)）。
+- **电池**：每台手机都请把助手设为*无限制*电池（见 [快速开始](/zh/guide/getting-started#android-troubleshooting)）。
 
 ### 排错
 
@@ -76,7 +74,7 @@ curl -s http://localhost:8766/healthz
 2. 协议/服务商选择 **nodes 协议**。
 3. 地址填写 `http://localhost:8766/ocr`，点击 **测试连接** 确认返回坐标框后保存。
 
-> 注意：该服务依赖 macOS `Vision.framework`，默认仅绑定本机回环地址且无鉴权，不支持 Linux / Docker / Windows。详见 [`services/vision-ocr/README.zh-CN.md`](../services/vision-ocr/README.zh-CN.md)。
+> 注意：该服务依赖 macOS `Vision.framework`，默认仅绑定本机回环地址且无鉴权，不支持 Linux / Docker / Windows。详见 [`services/vision-ocr/README.zh-CN.md`](https://github.com/aidevjoe/pilotlight/blob/main/services/vision-ocr/README.zh-CN.md)。
 
 ## 4. 自建与开源 HTTP OCR API
 

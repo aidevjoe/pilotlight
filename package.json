@@ -32,7 +32,10 @@
     "check": "npm run build && npm run typecheck && npm run lint && npm run check:sync && npm run test && npm run test --workspace=@pilot/web && npm run check --workspace=@pilotlight-dev/script-toolchain",
     "agent:build": "bash services/android-agent/build-apk.sh",
     "release": "node scripts/release.mjs",
-    "release:tooling": "node scripts/release-tooling.mjs"
+    "release:tooling": "node scripts/release-tooling.mjs",
+    "docs:dev": "npm --prefix docs run dev",
+    "docs:build": "npm --prefix docs run build",
+    "docs:preview": "npm --prefix docs run preview"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",

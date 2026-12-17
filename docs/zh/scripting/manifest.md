@@ -1,7 +1,5 @@
 # `manifest.json` 规范
 
-[English](MANIFEST.md) | **简体中文**
-
 每个脚本目录下都必须包含一个 `manifest.json`，用于声明脚本身份、支持平台、权限审计清单、参数表单 Schema，以及（可选）多入口套件描述。
 
 ## 核心字段
@@ -17,7 +15,8 @@
 | `author` | 否 | `string` | 作者标识 |
 | `description` | 否 | `string` | 脚本功能简述 |
 | `platforms` | 否 | `("android" \| "ios" \| "headless")[]` | 支持的平台（`headless` 表示无物理设备独立运行）；省略表示同时支持全部平台调度 |
-| `triggerMode` | 否 | `"manual" \| "queue" \| "cooldown" \| "hybrid"` | 默认调度模式（见下表） |
+| `triggerMode` | 否 | `"standard" \| "cooldown"` | 运行触发协议（默认 `standard`，见下表） |
+| `defaultInQueue` | 否 | `boolean` | 单入口脚本是否默认加入一键批量队列（多入口套件请在 `entries[].defaultInQueue` 分别声明） |
 | `targetApp` | 否 | `{ id, name, androidPkg?, iosBundleId? }` | 目标应用元数据，用于在控制台中按应用分组展示脚本 |
 | `tags` | 否 | `string[]` | 脚本市场可搜索标签 |
 | `timeoutMs` | 否 | `number` | 单次运行硬超时时间（毫秒，超时触发 `SIGKILL` 保护） |
@@ -31,10 +30,10 @@
 
 | 取值 | 含义 | 典型场景 |
 | --- | --- | --- |
-| `manual` | 手动单次运行 | 工具脚本、一次性配置或按需触发任务 |
-| `queue` | 批量队列任务 | 每日签到、浏览任务等与其他任务顺序排队的流程 |
-| `cooldown` | 冷却巡检任务 | 周期性领取任务，在返回值中汇报下次唤醒间隔 |
-| `hybrid` | 混合套件 | 多入口套件，部分子任务走 `queue` 模式、部分走 `cooldown` 模式 |
+| `standard` | 常规任务（默认，可省略） | 手动触发、批量队列编排、定时计划（Cron）、Webhook 及 CookieCloud 联动 |
+| `cooldown` | 冷却巡检任务 | 周期性领取/监测任务，在返回值中汇报 `nextRunAfterSec` / `nextRunAt` 由巡检器按间隔自动唤醒 |
+
+> 多入口套件（`entries[]`）无需声明顶层混合模式，直接为各子入口分别声明 `triggerMode` 即可；当套件同时包含 `standard` 与 `cooldown` 子入口时，控制台会自动推导并展示「混合」徽标。
 
 ## `permissions` 与风险分级
 
@@ -102,13 +101,12 @@
     "androidPkg": "com.example.demo",
     "iosBundleId": "com.example.demo"
   },
-  "triggerMode": "hybrid",
   "entries": [
     {
       "id": "daily-checkin",
       "name": "每日签到",
       "exportName": "dailyCheckin",
-      "triggerMode": "queue",
+      "triggerMode": "standard",
       "defaultEnabled": true,
       "defaultInQueue": true
     },
@@ -153,3 +151,85 @@
 | `updatedAt` | 否 | `string` | 可选的历史版本发布时间（ISO-8601） |
 
 `pilot-scripts validate` 与 `pilot-scripts build` 会自动校验 `compat-releases.json`；使用 `pilot-scripts release --min-pilot <x.y.z>` 提高最低宿主版本时，CLI 也会自动输出可复用的条目模板。
+
+## 完整模板（可直接复制）
+
+按你的场景任选一份，修改 `id`、`name`、`permissions` 与 `params` 即可使用：
+
+::: code-group
+
+```json [单入口真机脚本]
+{
+  "id": "alice.daily-checkin",
+  "name": "每日签到",
+  "version": "1.0.0",
+  "entry": "index.ts",
+  "platforms": ["android", "ios"],
+  "triggerMode": "standard",
+  "defaultInQueue": true,
+  "permissions": ["device.read", "device.input", "ocr.read", "kv.rw"],
+  "timeoutMs": 120000,
+  "params": {
+    "type": "object",
+    "properties": {
+      "targetText": {
+        "type": "string",
+        "title": "按钮文字",
+        "default": "立即签到"
+      }
+    }
+  }
+}
+```
+
+```json [多账号无设备脚本]
+{
+  "id": "alice.api-signin",
+  "name": "接口自动签到",
+  "version": "1.0.0",
+  "entry": "index.ts",
+  "platforms": ["headless"],
+  "triggerMode": "cooldown",
+  "accountEnv": "MY_APP_COOKIE",
+  "permissions": ["http.outbound", "env.read", "env.status", "kv.rw", "notify.send"],
+  "timeoutMs": 60000
+}
+```
+
+```json [多入口套件]
+{
+  "id": "alice.demo-suite",
+  "name": "示例应用套件",
+  "version": "1.0.0",
+  "entry": "src/index.ts",
+  "platforms": ["android", "ios"],
+  "targetApp": {
+    "id": "demo-app",
+    "name": "Demo App",
+    "androidPkg": "com.example.demo",
+    "iosBundleId": "com.example.demo"
+  },
+  "permissions": ["device.read", "device.input", "ocr.read", "kv.rw"],
+  "entries": [
+    {
+      "id": "daily-checkin",
+      "name": "每日签到",
+      "exportName": "dailyCheckin",
+      "triggerMode": "standard",
+      "defaultEnabled": true,
+      "defaultInQueue": true
+    },
+    {
+      "id": "bubble-patrol",
+      "name": "气泡巡检",
+      "exportName": "bubblePatrol",
+      "triggerMode": "cooldown",
+      "defaultEnabled": true,
+      "defaultInQueue": false
+    }
+  ]
+}
+```
+
+:::
+

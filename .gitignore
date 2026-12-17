@@ -31,3 +31,7 @@ services/android-agent/local.properties
 
 # Apple Vision OCR compiled binary
 services/vision-ocr/vision_ocr_server
+
+# VitePress documentation build cache & output
+docs/.vitepress/cache/
+docs/.vitepress/dist/

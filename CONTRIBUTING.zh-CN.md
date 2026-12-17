@@ -23,6 +23,7 @@
 - `npm run lint` — Biome 代码格式与静态检查
 - `npm run typecheck` — 全仓库 TypeScript 类型检查
 - `npm run check:sync` — 校验 SDK 权限、Context API、文档与 `tooling/` 同步状态
+- `npm run docs:build` — 构建 VitePress 文档站并校验死链
 - `npm run build` — 构建全部子包与 Web UI
 - `npm run test` — 运行核心包与服务端单元/集成测试
 - `npm run test --workspace=@pilot/web` — 运行 Web UI 测试

@@ -23,7 +23,7 @@ RUN npm config set registry "${NPM_REGISTRY}" \
     && node -e 'const fs=require("node:fs");for(const p of ["apps/web/package.json","tooling/package.json"]){const pkg=JSON.parse(fs.readFileSync(p,"utf8"));pkg.dependencies={};pkg.devDependencies={};fs.writeFileSync(p,JSON.stringify(pkg,null,2))}' \
     && npm prune --omit=dev \
     && rm -rf apps/web/node_modules tooling node_modules/@pilotlight-dev \
-    && rm -rf apps/*/src apps/*/test packages/*/src packages/*/test apps/web/public apps/web/docs apps/web/scripts apps/*/tsconfig* packages/*/tsconfig* apps/web/index.html apps/web/vite.config.ts apps/web/vitest.config.ts \
+    && rm -rf apps/*/src apps/*/test packages/*/src packages/*/test apps/web/public apps/web/scripts apps/*/tsconfig* packages/*/tsconfig* apps/web/index.html apps/web/vite.config.ts apps/web/vitest.config.ts \
     && if [ "$PILOT_VARIANT" = "headless" ]; then \
          rm -rf node_modules/sharp node_modules/@img \
                 packages/*/node_modules/sharp packages/*/node_modules/@img; \

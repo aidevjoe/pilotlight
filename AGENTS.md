@@ -25,14 +25,14 @@
 Any change affecting `@pilot/script-sdk`, sandbox permissions, `manifest.json` schema, environment variables, auth/password rules, OCR, script market/network policies, or console navigation must be synced before completion:
 
 1. **SDK / permissions / manifest / contract changes**:
-   - Update `packages/script-sdk/src/dts.ts`, `apps/web/src/components/scripts/codeEditorExtensions.ts` (editor autocomplete), `apps/web/src/components/scripts/ScriptApiDocs.tsx` + `scriptApiDocs.en-US.ts`, `tooling/docs/`, `tooling/.agents/skills/pilotlight-script-dev/references/`, and `tooling/tools/validate-manifests.mjs`.
+   - Update `packages/script-sdk/src/dts.ts`, `apps/web/src/components/scripts/codeEditorCatalog.ts` (editor autocomplete), `docs/scripting/` + `docs/zh/scripting/` (single source of truth for SDK & Manifest docs), `tooling/.agents/skills/pilotlight-script-dev/references/`, and `tooling/tools/validate-manifests.mjs`.
    - Keep script-saving logic centralized in `saveEditableScript` (`apps/server/src/scripts/script-service.ts`) so REST `POST /api/scripts`, MCP `pilot_save_script`, and `snippet-eval.ts` never drift.
    - Running `npm run build` automatically refreshes `tooling/sdk-types/index.d.ts`.
    - Before finishing any change to `packages/script-sdk` or `packages/contracts`, grep all consumers (`apps/server/src/routes/`, `apps/server/src/execution/`, `apps/web/src/components/scripts/`, `tooling/`) to verify no call site was missed.
-2. **Env vars / auth / deployment changes**: Update `docs/deployment.md` and `docs/getting-started.md`.
-3. **Script market / network policy / FAQ changes**: Update `docs/faq.md` and `docs/script-development.md`.
-4. **OCR / architecture changes**: Update `docs/ocr-setup.md` and `docs/architecture.md` as applicable.
-5. **Bilingual docs parity**: Whenever updating a document with a paired `*.zh-CN.md` (including `README.md`, `tooling/README.md`, and `docs/*.md`), keep both English and `*.zh-CN.md` versions in sync.
+2. **Env vars / auth / deployment / MCP / webhook / OpenAPI changes**: Update the corresponding guide under `docs/guide/` (`getting-started.md`, `deployment.md`, `security.md`, `mcp.md`, `webhooks.md`, `openapi.md`) and `docs/zh/guide/`.
+3. **Script market / network policy / FAQ changes**: Update `docs/guide/faq.md` and `docs/scripting/development.md` (and their `docs/zh/` counterparts).
+4. **OCR / architecture changes**: Update `docs/guide/ocr-setup.md` and `docs/architecture/overview.md` (and their `docs/zh/` counterparts) as applicable.
+5. **Bilingual docs parity**: Keep English and Chinese docs in sync across both repo-level `*.md` / `*.zh-CN.md` pairs (`README.md`, `tooling/README.md`, etc.) and VitePress `docs/<path>` / `docs/zh/<path>` pairs.
 6. Ensure `npm run check:sync` passes (verifies permissions, SDK context & sub-API members, `ScriptManifest` fields, deprecated terms, env vars, Node version, bilingual doc parity, and TypeScript snippets in docs).
 
 ## 4. Android Agent (`services/android-agent/`) Workflow

@@ -1,7 +1,5 @@
 # 系统架构与安全设计
 
-[English](architecture.md) | **简体中文**
-
 ## 总体架构
 
 ```mermaid
@@ -26,7 +24,7 @@ flowchart LR
 
 | 包 / 应用 | 职责说明 |
 | --- | --- |
-| `packages/contracts` | 零依赖共享领域类型契约（`ExecutionTargetRef`、`TargetKind`、`ScheduleDefinition`、`RunRecord`、`LogEvent`、跨模态恢复、环境变量、通知及可选设备契约） |
+| `packages/contracts` | 零依赖共享领域类型契约（`ExecutionTargetRef`、`TargetKind`、`ScheduleDefinition`、`RunRecord`、`LogEvent`、跨模态恢复、环境变量、通知及可选设备契约）、以英文为基准的强类型 i18n 内核（`createMessageCatalog`）与结构化 `API_ERROR_CODES` |
 | `packages/storage` | 基于 Node 24 内置 `node:sqlite`（WAL + `IMMEDIATE` 事务）的目标无关持久化层，以统一的 `target_kind` / `target_id` 建模 `schedules`、`schedule_states`、`patrol_states`、`runs`（含结构化 `output_json`）、`run_events`、`run_screen_frames`、`run_artifacts`、`webhooks`、`script_target_bindings`、多账号 `env_vars` 与只追加 `audit_logs` |
 | `packages/u2-client` | `u2.jar` JSON-RPC 2.0 客户端与 Android 控件选择器 / XPath 引擎 |
 | `packages/device-gateway` | `CompositePlatformAdapter` 双平台并发驱动（Android ADB/Scrcpy/u2 + iOS Swipt mDNS 发现与 gRPC-Web + OCR 抽象 + 资产 SHA-256 校验）以及设备运行时引擎（`AutomationSession`、`ScreenReader`、`HumanLike`、`TemplateMatcher`） |
@@ -35,7 +33,7 @@ flowchart LR
 | `packages/script-runner` | 安全解压、`esbuild` 打包、多版本回滚、`L2SubprocessDriver`（真机与无设备双模）、`CapabilityGateway` 与宿主侧 SSH 命令执行（`ssh2`、DNS 固定、主机密钥校验） |
 | `packages/script-market` | 本地目录、远程 HTTPS `index.json` 与 GitHub 源解析，内置 SSRF 防护、SHA-256 校验与风险审计 |
 | `apps/server` | 目标无关控制面服务（`TargetRuntimeRegistry`、`RunManager`、`QueueManager`、`RecoveryOrchestrator`，仅在 `PILOT_MODE !== "headless"` 时实例化并挂载可选 `DeviceModule`，提供 REST/SSE/WS、Session + Token 双轨鉴权与静态 PWA 托管） |
-| `apps/web` | 桌面 + 移动端自适应 PWA 控制台（暗黑/浅色双主题、`⌘K` 命令面板、支持 SDK 补全/Lint/快速修复与分栏片段调试的在线编辑器、基于后端能力自适应展示的无头/完整界面） |
+| `apps/web` | 桌面 + 移动端自适应 PWA 控制台（暗黑/浅色双主题、中英双语按需拆包、`⌘K` 命令面板、支持 SDK 补全/Lint/快速修复与分栏片段调试的在线编辑器、基于后端能力自适应展示的无头/完整界面） |
 | `apps/cli` | 运维命令行（`doctor`、`assets:verify`、`auth:reset-password`、`devices:scan`、`run` [`--device`（别名 `--target`）/ `--headless`]、`logs`、`status`） |
 
 ## 目标无关执行架构与跨模态恢复

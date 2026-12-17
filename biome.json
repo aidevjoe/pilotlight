@@ -15,7 +15,9 @@
       "!**/assets",
       "!**/services/android-agent",
       "!**/tooling",
-      "!**/node_modules"
+      "!**/node_modules",
+      "!**/docs/.vitepress/cache",
+      "!**/docs/.vitepress/dist"
     ]
   },
   "formatter": {

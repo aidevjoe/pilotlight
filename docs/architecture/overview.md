@@ -1,7 +1,5 @@
 # Architecture & Security Design
 
-**English** | [简体中文](architecture.zh-CN.md)
-
 ## High-Level Architecture
 
 ```mermaid
@@ -26,7 +24,7 @@ flowchart LR
 
 | Package / App | Responsibility |
 | --- | --- |
-| `packages/contracts` | Zero-dependency shared domain types (`ExecutionTargetRef`, `TargetKind`, `ScheduleDefinition`, `RunRecord`, `LogEvent`, recovery, env vars, notifications, and optional device contracts) |
+| `packages/contracts` | Zero-dependency shared domain types (`ExecutionTargetRef`, `TargetKind`, `ScheduleDefinition`, `RunRecord`, `LogEvent`, recovery, env vars, notifications, optional device contracts), unified `en-US`-first i18n kernel (`createMessageCatalog`), and structured `API_ERROR_CODES` |
 | `packages/storage` | Unified target-first persistence layer built on Node 24's built-in `node:sqlite` (WAL + `IMMEDIATE` transactions), with unified `target_kind` / `target_id` tables (`schedules`, `schedule_states`, `patrol_states`, `runs` with structured `output_json`, `run_events`, `run_screen_frames`, `run_artifacts`, `webhooks`, `script_target_bindings`), multi-account `env_vars`, and append-only `audit_logs` |
 | `packages/u2-client` | `u2.jar` JSON-RPC 2.0 client and Android UI selector / XPath engine |
 | `packages/device-gateway` | `CompositePlatformAdapter` dual-platform concurrency (Android ADB/Scrcpy/u2 + iOS Swipt mDNS discovery/gRPC-Web + OCR abstraction + asset SHA-256 verification) and device runtime engine (`AutomationSession`, `ScreenReader`, `HumanLike`, `TemplateMatcher`) |
@@ -35,7 +33,7 @@ flowchart LR
 | `packages/script-runner` | Safe archive extraction, `esbuild` bundling, multi-version rollback, `L2SubprocessDriver` (device & headless modes), `CapabilityGateway`, and host-side SSH command execution (`ssh2`, DNS pinning, host-key verification, bounded output) |
 | `packages/script-market` | Local folder, remote HTTPS `index.json`, and GitHub source resolution with SSRF protection, SHA-256 verification, and risk auditing |
 | `apps/server` | Target-agnostic control plane (`TargetRuntimeRegistry`, `RunManager`, `QueueManager`, `RecoveryOrchestrator`, pluggable `DeviceModule` instantiated and mounted only when `PILOT_MODE !== "headless"`, REST/SSE/WS, Session + Token auth, PWA hosting) |
-| `apps/web` | Responsive desktop + mobile PWA console (dark/light themes, `⌘K` command palette, upgraded CodeMirror editor with SDK autocomplete/lint/Quick Fix & live snippet eval, capability-driven headless/full UI) |
+| `apps/web` | Responsive desktop + mobile PWA console (dark/light themes, bilingual `en-US` / `zh-CN` UI with on-demand locale splitting, `⌘K` command palette, upgraded CodeMirror editor with SDK autocomplete/lint/Quick Fix & live snippet eval, capability-driven headless/full UI) |
 | `apps/cli` | Operations CLI (`doctor`, `assets:verify`, `auth:reset-password`, `devices:scan`, `run` [`--device` (alias `--target`) / `--headless`], `logs`, `status`) |
 
 ## Target-Agnostic Execution & Cross-Modal Recovery

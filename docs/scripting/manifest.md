@@ -1,7 +1,5 @@
 # `manifest.json` Specification
 
-**English** | [简体中文](MANIFEST.zh-CN.md)
-
 Every script directory must contain a `manifest.json` describing the script's identity, supported platforms, permission audit list, parameter schema, and (optionally) multi-entry suite descriptors.
 
 ## Core Fields
@@ -17,7 +15,8 @@ Every script directory must contain a `manifest.json` describing the script's id
 | `author` | No | `string` | Author identifier |
 | `description` | No | `string` | Short description of what the script does |
 | `platforms` | No | `("android" \| "ios" \| "headless")[]` | Supported platforms (`headless` runs without physical devices); omit to allow scheduling on all platforms |
-| `triggerMode` | No | `"manual" \| "queue" \| "cooldown" \| "hybrid"` | Default scheduling mode (see below) |
+| `triggerMode` | No | `"standard" \| "cooldown"` | Runtime trigger protocol (default `standard`; see below) |
+| `defaultInQueue` | No | `boolean` | Whether a single-entry script is included in the default batch queue (for multi-entry suites, set `entries[].defaultInQueue` per entry) |
 | `targetApp` | No | `{ id, name, androidPkg?, iosBundleId? }` | Target app metadata used to group scripts in the console |
 | `tags` | No | `string[]` | Searchable tags in the marketplace |
 | `timeoutMs` | No | `number` | Per-run hard timeout in milliseconds (triggers `SIGKILL` protection) |
@@ -31,10 +30,10 @@ Every script directory must contain a `manifest.json` describing the script's id
 
 | Value | Meaning | Typical Use Case |
 | --- | --- | --- |
-| `manual` | Manual single run | Utility scripts, one-off setup, or on-demand triggers |
-| `queue` | Batch queue task | Daily check-ins or browsing flows queued sequentially with other tasks |
-| `cooldown` | Cooldown patrol | Recurring collection tasks that report their next wake-up interval in the return value |
-| `hybrid` | Mixed suite | Multi-entry suites where some entries run in `queue` mode and others run in `cooldown` mode |
+| `standard` | Standard task (default, optional) | On-demand runs, batch queues, cron schedules, webhooks, and CookieCloud triggers |
+| `cooldown` | Cooldown patrol | Recurring tasks that return `nextRunAfterSec` / `nextRunAt` so the patrol scheduler wakes them automatically |
+
+> For multi-entry suites (`entries[]`), omit top-level `triggerMode` (or set a default) and declare `triggerMode` per entry—the console automatically derives a **Mixed** badge when a suite combines `standard` and `cooldown` entries.
 
 ## `permissions` & Risk Tiers
 
@@ -102,13 +101,12 @@ When one app has multiple tasks sharing common navigation or popup-dismissal hel
     "androidPkg": "com.example.demo",
     "iosBundleId": "com.example.demo"
   },
-  "triggerMode": "hybrid",
   "entries": [
     {
       "id": "daily-checkin",
       "name": "Daily Check-In",
       "exportName": "dailyCheckin",
-      "triggerMode": "queue",
+      "triggerMode": "standard",
       "defaultEnabled": true,
       "defaultInQueue": true
     },
@@ -153,3 +151,85 @@ When a new script release raises `minPilotVersion`, you can add an optional `com
 | `updatedAt` | No | `string` | Optional ISO-8601 timestamp for the historical release |
 
 Both `pilot-scripts validate` and `pilot-scripts build` validate `compat-releases.json` automatically, and `pilot-scripts release --min-pilot <x.y.z>` prints a starter snippet whenever `minPilotVersion` is raised.
+
+## Copy-Paste Templates
+
+Pick the template closest to your use case and adjust `id`, `name`, `permissions`, and `params`:
+
+::: code-group
+
+```json [Device Script]
+{
+  "id": "alice.daily-checkin",
+  "name": "Daily Check-In",
+  "version": "1.0.0",
+  "entry": "index.ts",
+  "platforms": ["android", "ios"],
+  "triggerMode": "standard",
+  "defaultInQueue": true,
+  "permissions": ["device.read", "device.input", "ocr.read", "kv.rw"],
+  "timeoutMs": 120000,
+  "params": {
+    "type": "object",
+    "properties": {
+      "targetText": {
+        "type": "string",
+        "title": "Button text",
+        "default": "Check In"
+      }
+    }
+  }
+}
+```
+
+```json [Multi-Account Headless]
+{
+  "id": "alice.api-signin",
+  "name": "API Auto Sign-In",
+  "version": "1.0.0",
+  "entry": "index.ts",
+  "platforms": ["headless"],
+  "triggerMode": "cooldown",
+  "accountEnv": "MY_APP_COOKIE",
+  "permissions": ["http.outbound", "env.read", "env.status", "kv.rw", "notify.send"],
+  "timeoutMs": 60000
+}
+```
+
+```json [Multi-Entry Suite]
+{
+  "id": "alice.demo-suite",
+  "name": "Demo App Suite",
+  "version": "1.0.0",
+  "entry": "src/index.ts",
+  "platforms": ["android", "ios"],
+  "targetApp": {
+    "id": "demo-app",
+    "name": "Demo App",
+    "androidPkg": "com.example.demo",
+    "iosBundleId": "com.example.demo"
+  },
+  "permissions": ["device.read", "device.input", "ocr.read", "kv.rw"],
+  "entries": [
+    {
+      "id": "daily-checkin",
+      "name": "Daily Check-In",
+      "exportName": "dailyCheckin",
+      "triggerMode": "standard",
+      "defaultEnabled": true,
+      "defaultInQueue": true
+    },
+    {
+      "id": "bubble-patrol",
+      "name": "Bubble Patrol",
+      "exportName": "bubblePatrol",
+      "triggerMode": "cooldown",
+      "defaultEnabled": true,
+      "defaultInQueue": false
+    }
+  ]
+}
+```
+
+:::
+

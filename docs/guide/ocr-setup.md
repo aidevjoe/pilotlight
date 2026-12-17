@@ -1,7 +1,5 @@
 # OCR Setup Guide
 
-**English** | [简体中文](ocr-setup.zh-CN.md)
-
 Pilotlight lets you configure OCR backends independently for **Android** and **iOS**, switching between **on-device OCR** and **HTTP OCR APIs** under **Settings → Vision & OCR**.
 
 ## 1. Backend Comparison
@@ -46,7 +44,7 @@ Tips for English UIs: small text (< ~12 px) may show spelling errors (for exampl
 - **Tiered timeouts**: connect 2 s · cold inference 10 s (no successful OCR in the last 30 s) · warm inference 4 s. A request that timed out after connecting is **not** resent (the phone may still be busy); only connection errors are retried and trigger an automatic agent restart.
 - **Warm-up**: on start the agent runs full detection + recognition on a synthetic image so the first real request is not slow.
 - **Keep-warm**: while tasks are running, Pilotlight sends a tiny heartbeat image after ~20 s of idleness (stopped 5 minutes after the last real request to save battery).
-- **Battery**: set the agent to *Unrestricted* battery on every phone (see [Getting Started](getting-started.md#phone-specific-notes-and-troubleshooting)).
+- **Battery**: set the agent to *Unrestricted* battery on every phone (see [Getting Started](/guide/getting-started#android-troubleshooting)).
 
 ### Troubleshooting
 
@@ -76,7 +74,7 @@ Then in **Settings → Vision & OCR**:
 2. Select the **nodes protocol** provider.
 3. Set the endpoint URL to `http://localhost:8766/ocr`, click **Test Connection** to verify bounding boxes are returned, and save.
 
-> Note: This server depends on macOS `Vision.framework`, binds loopback only with no auth, and is not supported on Linux / Docker / Windows. See [`services/vision-ocr/README.md`](../services/vision-ocr/README.md).
+> Note: This server depends on macOS `Vision.framework`, binds loopback only with no auth, and is not supported on Linux / Docker / Windows. See [`services/vision-ocr/README.md`](https://github.com/aidevjoe/pilotlight/blob/main/services/vision-ocr/README.md).
 
 ## 4. Self-Hosted & Open-Source HTTP OCR APIs
 

@@ -23,6 +23,7 @@ Before opening a Pull Request, run:
 - `npm run lint` — Biome format and lint check
 - `npm run typecheck` — TypeScript project-wide type check
 - `npm run check:sync` — Verify SDK permissions, context APIs, docs, and `tooling/` alignment
+- `npm run docs:build` — Build VitePress documentation site and check for dead links
 - `npm run build` — Build all packages and Web UI
 - `npm run test` — Run core, packages, and server unit & integration tests
 - `npm run test --workspace=@pilot/web` — Run Web UI tests

@@ -9,7 +9,7 @@ const pilotRoot = path.resolve(__dirname, "..");
 const scriptsRepoRoot = path.resolve(pilotRoot, "tooling");
 const isHook = process.argv.includes("--hook");
 
-// Internal tuning/override env vars that do not need to be listed in docs/deployment.md
+// 内部调优/覆盖环境变量，无需在 docs/guide/deployment.md 中列出
 const INTERNAL_ENV_VARS = new Set(["PILOT_HUMAN_LIKE", "PILOT_READ_TIMEOUT", "PILOT_WEB_DIST_DIR"]);
 
 const FORBIDDEN_DOC_PATTERNS = [
@@ -146,15 +146,19 @@ function checkManifestFieldSync(typesSrc, dtsSrc, issues) {
     }
   }
 
-  if (fs.existsSync(scriptsRepoRoot)) {
-    const manifestDocFiles = [
-      path.join(scriptsRepoRoot, "docs/MANIFEST.md"),
-      path.join(scriptsRepoRoot, "docs/MANIFEST.zh-CN.md"),
-      path.join(
-        scriptsRepoRoot,
-        ".agents/skills/pilotlight-script-dev/references/manifest-guide.md",
-      ),
-    ];
+  const manifestDocFiles = [
+    path.join(pilotRoot, "docs/scripting/manifest.md"),
+    path.join(pilotRoot, "docs/zh/scripting/manifest.md"),
+    ...(fs.existsSync(scriptsRepoRoot)
+      ? [
+          path.join(
+            scriptsRepoRoot,
+            ".agents/skills/pilotlight-script-dev/references/manifest-guide.md",
+          ),
+        ]
+      : []),
+  ];
+  if (manifestDocFiles.length > 0) {
     for (const file of manifestDocFiles) {
       if (!fs.existsSync(file)) continue;
       const content = readText(file);
@@ -196,14 +200,8 @@ function hasSdkMemberReference(content, member) {
 }
 
 function checkSdkSubApiSync(typesSrc, dtsSrc, issues) {
-  const webDocsEnPath = path.join(
-    pilotRoot,
-    "apps/web/src/components/scripts/scriptApiDocs.en-US.ts",
-  );
-  const webDocsZhPath = path.join(
-    pilotRoot,
-    "apps/web/src/components/scripts/scriptApiDocs.zh-CN.ts",
-  );
+  const sdkDocsEnPath = path.join(pilotRoot, "docs/scripting/sdk-reference.md");
+  const sdkDocsZhPath = path.join(pilotRoot, "docs/zh/scripting/sdk-reference.md");
   const editorCatalogPath = path.join(
     pilotRoot,
     "apps/web/src/components/scripts/codeEditorCatalog.ts",
@@ -223,19 +221,19 @@ function checkSdkSubApiSync(typesSrc, dtsSrc, issues) {
           },
         ]
       : []),
-    ...(fs.existsSync(webDocsEnPath)
+    ...(fs.existsSync(sdkDocsEnPath)
       ? [
           {
-            rel: "apps/web/src/components/scripts/scriptApiDocs.en-US.ts",
-            content: readText(webDocsEnPath),
+            rel: "docs/scripting/sdk-reference.md",
+            content: readText(sdkDocsEnPath),
           },
         ]
       : []),
-    ...(fs.existsSync(webDocsZhPath)
+    ...(fs.existsSync(sdkDocsZhPath)
       ? [
           {
-            rel: "apps/web/src/components/scripts/scriptApiDocs.zh-CN.ts",
-            content: readText(webDocsZhPath),
+            rel: "docs/zh/scripting/sdk-reference.md",
+            content: readText(sdkDocsZhPath),
           },
         ]
       : []),
@@ -289,15 +287,15 @@ function checkForbiddenDocPatterns(issues) {
   }
 }
 
-// Personal/internal Chinese-only docs excluded from English-first bilingual pairing checks
-const CHINESE_ONLY_DOCS = new Set(["docs/ios-airplay-realtime-cast.md"]);
+const CHINESE_ONLY_DOCS = new Set();
 
 function toZhDocPath(enPath) {
   return enPath.replace(/\.md$/, ".zh-CN.md");
 }
 
 function getBilingualDocPairs() {
-  const enDocs = [
+  // 1. 仓库内常规双语文档（同目录 *.md <-> *.zh-CN.md，需包含语言切换链接）
+  const repoEnDocs = [
     path.join(pilotRoot, "README.md"),
     path.join(pilotRoot, "CONTRIBUTING.md"),
     path.join(pilotRoot, "SECURITY.md"),
@@ -308,24 +306,46 @@ function getBilingualDocPairs() {
     path.join(scriptsRepoRoot, "README.md"),
     path.join(scriptsRepoRoot, "template/README.md"),
     ...walkFiles(
-      path.join(pilotRoot, "docs"),
-      (_, name) => name.endsWith(".md") && !name.endsWith(".zh-CN.md"),
-    ),
-    ...walkFiles(
       path.join(scriptsRepoRoot, "docs"),
       (_, name) => name.endsWith(".md") && !name.endsWith(".zh-CN.md"),
     ),
-  ].filter((p) => {
-    if (!fs.existsSync(p)) return false;
-    const rel = path.relative(pilotRoot, p).replaceAll(path.sep, "/");
-    return !CHINESE_ONLY_DOCS.has(rel);
+  ].filter((p) => fs.existsSync(p));
+
+  const repoPairs = repoEnDocs.map((enPath) => ({
+    enPath,
+    zhPath: toZhDocPath(enPath),
+    requireManualSwitcher: true,
+  }));
+
+  // 2. VitePress 文档站双语文档（docs/<path> <-> docs/zh/<path>，由导航栏原生切换语言）
+  const docsRoot = path.join(pilotRoot, "docs");
+  const siteEnDocs = walkFiles(docsRoot, (full, name) => {
+    if (!name.endsWith(".md")) return false;
+    const rel = path.relative(docsRoot, full).replaceAll(path.sep, "/");
+    if (rel.startsWith("zh/") || rel.startsWith(".vitepress/") || rel.startsWith("public/")) {
+      return false;
+    }
+    return true;
   });
 
-  return enDocs.map((enPath) => ({ enPath, zhPath: toZhDocPath(enPath) }));
+  const sitePairs = siteEnDocs.map((enPath) => {
+    const rel = path.relative(docsRoot, enPath);
+    return {
+      enPath,
+      zhPath: path.join(docsRoot, "zh", rel),
+      requireManualSwitcher: false,
+    };
+  });
+
+  return [...repoPairs, ...sitePairs].filter((pair) => {
+    const relEn = path.relative(pilotRoot, pair.enPath).replaceAll(path.sep, "/");
+    const relZh = path.relative(pilotRoot, pair.zhPath).replaceAll(path.sep, "/");
+    return !CHINESE_ONLY_DOCS.has(relEn) && !CHINESE_ONLY_DOCS.has(relZh);
+  });
 }
 
 function checkEnglishDocLinks(issues) {
-  // English-first public docs must never silently jump to Chinese-only docs (except explicit zh-CN switchers)
+  // 英文主文档不得静默链接到中文文档（显式语言切换器除外）
   const englishDocCandidates = getBilingualDocPairs().map((pair) => pair.enPath);
 
   for (const file of englishDocCandidates) {
@@ -340,7 +360,7 @@ function checkEnglishDocLinks(issues) {
     for (const match of content.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)) {
       const label = match[1] ?? "";
       const rawHref = (match[2] ?? "").trim();
-      if (!rawHref || /^(?:https?:|mailto:|#)/i.test(rawHref)) continue;
+      if (!rawHref || /^(?:https?:|mailto:|#|\/)/i.test(rawHref)) continue;
       const cleanHref = rawHref.split("#")[0]?.split("?")[0] ?? "";
       if (!cleanHref.endsWith(".md")) continue;
 
@@ -365,7 +385,7 @@ function checkEnglishDocLinks(issues) {
 
 function checkChineseDocParityAndLinks(issues) {
   const pairs = getBilingualDocPairs();
-  for (const { enPath, zhPath } of pairs) {
+  for (const { enPath, zhPath, requireManualSwitcher } of pairs) {
     const relEn = path.relative(pilotRoot, enPath);
     const relZh = path.relative(pilotRoot, zhPath);
     if (!fs.existsSync(zhPath)) {
@@ -378,11 +398,13 @@ function checkChineseDocParityAndLinks(issues) {
     const enBase = path.basename(enPath);
     const zhBase = path.basename(zhPath);
 
-    if (!enContent.includes(zhBase)) {
-      issues.push(`English doc ${relEn} is missing a language switcher link to ${zhBase}`);
-    }
-    if (!zhContent.includes(enBase)) {
-      issues.push(`Chinese doc ${relZh} is missing a language switcher link to ${enBase}`);
+    if (requireManualSwitcher) {
+      if (!enContent.includes(zhBase)) {
+        issues.push(`English doc ${relEn} is missing a language switcher link to ${zhBase}`);
+      }
+      if (!zhContent.includes(enBase)) {
+        issues.push(`Chinese doc ${relZh} is missing a language switcher link to ${enBase}`);
+      }
     }
     if (countCjkChars(zhContent) < 30) {
       issues.push(
@@ -417,7 +439,7 @@ function checkChineseDocParityAndLinks(issues) {
 }
 
 function checkEnvVarSync(issues) {
-  const deploymentDocs = ["docs/deployment.md", "docs/deployment.zh-CN.md"]
+  const deploymentDocs = ["docs/guide/deployment.md", "docs/zh/guide/deployment.md"]
     .map((rel) => ({ rel, full: path.join(pilotRoot, rel) }))
     .filter((item) => fs.existsSync(item.full));
   if (deploymentDocs.length > 0) {
@@ -509,8 +531,8 @@ function checkNodeVersionSync(issues) {
   for (const rel of [
     "README.md",
     "README.zh-CN.md",
-    "docs/getting-started.md",
-    "docs/getting-started.zh-CN.md",
+    "docs/guide/getting-started.md",
+    "docs/zh/guide/getting-started.md",
   ]) {
     const full = path.join(pilotRoot, rel);
     if (!fs.existsSync(full)) continue;
@@ -528,8 +550,8 @@ function checkMarkdownTsExamples(issues) {
   const docFiles = [
     "README.md",
     "README.zh-CN.md",
-    "docs/script-development.md",
-    "docs/script-development.zh-CN.md",
+    "docs/scripting/development.md",
+    "docs/zh/scripting/development.md",
   ];
   const snippets = [];
   for (const rel of docFiles) {
@@ -718,20 +740,14 @@ async function runSyncChecks() {
   const issues = [];
   const typesPath = path.join(pilotRoot, "packages/script-sdk/src/types.ts");
   const dtsSrcPath = path.join(pilotRoot, "packages/script-sdk/src/dts.ts");
-  const webDocsEnPath = path.join(
-    pilotRoot,
-    "apps/web/src/components/scripts/scriptApiDocs.en-US.ts",
-  );
-  const webDocsZhPath = path.join(
-    pilotRoot,
-    "apps/web/src/components/scripts/scriptApiDocs.zh-CN.ts",
-  );
-  const scriptDevDocPaths = ["docs/script-development.md", "docs/script-development.zh-CN.md"];
+  const sdkDocsEnPath = path.join(pilotRoot, "docs/scripting/sdk-reference.md");
+  const sdkDocsZhPath = path.join(pilotRoot, "docs/zh/scripting/sdk-reference.md");
+  const scriptDevDocPaths = ["docs/scripting/development.md", "docs/zh/scripting/development.md"];
 
   const typesSrc = readText(typesPath);
   const dtsSrc = readText(dtsSrcPath);
-  const webDocsEnSrc = readText(webDocsEnPath);
-  const webDocsZhSrc = readText(webDocsZhPath);
+  const sdkDocsEnSrc = readText(sdkDocsEnPath);
+  const sdkDocsZhSrc = readText(sdkDocsZhPath);
 
   const permissions = parseScriptPermissions(typesSrc);
   const platforms = parseScriptPlatforms(typesSrc);
@@ -759,22 +775,18 @@ async function runSyncChecks() {
     }
   }
   for (const prop of contextProps) {
-    if (!webDocsEnSrc.includes(prop)) {
-      issues.push(
-        `apps/web/src/components/scripts/scriptApiDocs.en-US.ts does not mention ctx.${prop}`,
-      );
+    if (!sdkDocsEnSrc.includes(prop)) {
+      issues.push(`docs/scripting/sdk-reference.md does not mention ctx.${prop}`);
     }
-    if (!webDocsZhSrc.includes(prop)) {
-      issues.push(
-        `apps/web/src/components/scripts/scriptApiDocs.zh-CN.ts does not mention ctx.${prop}`,
-      );
+    if (!sdkDocsZhSrc.includes(prop)) {
+      issues.push(`docs/zh/scripting/sdk-reference.md does not mention ctx.${prop}`);
     }
   }
 
   if (fs.existsSync(scriptsRepoRoot)) {
     const constantsPath = path.join(scriptsRepoRoot, "tools/constants.mjs");
-    const manifestDocPath = path.join(scriptsRepoRoot, "docs/MANIFEST.md");
-    const manifestDocZhPath = path.join(scriptsRepoRoot, "docs/MANIFEST.zh-CN.md");
+    const manifestDocPath = path.join(pilotRoot, "docs/scripting/manifest.md");
+    const manifestDocZhPath = path.join(pilotRoot, "docs/zh/scripting/manifest.md");
     const skillManifestPath = path.join(
       scriptsRepoRoot,
       ".agents/skills/pilotlight-script-dev/references/manifest-guide.md",
