@@ -6,7 +6,7 @@
   "author": "pilotlight",
   "description": "Tests template matching (pixel / mask / edge / multi-scale / color) on a real device, with all options configurable from the parameters panel.",
   "platforms": ["android", "ios"],
-  "triggerMode": "manual",
+  "triggerMode": "standard",
   "tags": ["vision", "template-matching"],
   "permissions": ["device.read", "device.input"],
   "entries": [

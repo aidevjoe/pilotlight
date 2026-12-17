@@ -6,7 +6,7 @@
   "author": "pilotlight",
   "description": "Minimal single-file script example: reads device platform info, performs hybrid screen text recognition, persists state to isolated KV storage, and emits structured decision logs.",
   "tags": ["starter", "single-file", "template"],
-  "triggerMode": "manual",
+  "triggerMode": "standard",
   "platforms": ["android", "ios"],
   "permissions": ["device.read", "ocr.read", "kv.rw"],
   "timeoutMs": 30000,

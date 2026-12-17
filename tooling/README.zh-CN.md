@@ -108,9 +108,9 @@ npm run sync:sdk -- --url http://127.0.0.1:8765
 
 ## 进阶文档
 
-- [`manifest.json` 字段与权限规范](https://github.com/aidevjoe/pilotlight/blob/main/tooling/docs/MANIFEST.zh-CN.md)
-- [`@pilot/script-sdk` 开发指南](https://github.com/aidevjoe/pilotlight/blob/main/tooling/docs/SDK_GUIDE.zh-CN.md)
-- [Pilotlight 脚本开发总览](https://github.com/aidevjoe/pilotlight/blob/main/docs/script-development.zh-CN.md)
+- [`manifest.json` 字段与权限规范](https://aidevjoe.github.io/pilotlight/zh/scripting/manifest)
+- [`@pilot/script-sdk` 开发指南](https://aidevjoe.github.io/pilotlight/zh/scripting/sdk-reference)
+- [Pilotlight 脚本开发总览](https://aidevjoe.github.io/pilotlight/zh/scripting/development)
 
 ## 开源协议
 

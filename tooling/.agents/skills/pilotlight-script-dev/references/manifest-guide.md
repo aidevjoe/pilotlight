@@ -13,7 +13,8 @@
 | `author` | 否 | `string` | 作者标识 |
 | `description` | 否 | `string` | 脚本说明 |
 | `platforms` | 否 | `("android" \| "ios" \| "headless")[]` | 支持设备平台（含无设备 `headless` 模式；缺省则全平台可见） |
-| `triggerMode` | 否 | `"manual" \| "queue" \| "cooldown" \| "hybrid"` | 默认触发与调度模式 |
+| `triggerMode` | 否 | `"standard" \| "cooldown"` | 运行触发协议（默认 `standard`，周期巡检设 `cooldown`） |
+| `defaultInQueue` | 否 | `boolean` | 单入口脚本是否默认加入一键批量队列（多入口套件请在 `entries[]` 分别声明） |
 | `targetApp` | 否 | `{ id, name, androidPkg?, iosBundleId? }` | 所属目标 App 分组信息 |
 | `tags` | 否 | `string[]` | 市场搜索标签 |
 | `timeoutMs` | 否 | `number` | 单次运行超时（毫秒） |

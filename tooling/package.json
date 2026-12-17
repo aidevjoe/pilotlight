@@ -14,7 +14,6 @@
     "bin",
     "tools",
     "template",
-    "docs",
     ".agents/skills",
     "sdk-types",
     "tsconfig.base.json",

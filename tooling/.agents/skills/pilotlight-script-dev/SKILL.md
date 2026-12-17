@@ -17,7 +17,7 @@ description: >-
 ## 6 阶段开发闭环
 
 ### 第 1 步：需求收敛与形态选型
-1. 明确目标平台（`android` / `ios` / `headless`）与调度模式（`manual` / `queue` / `cooldown` / `hybrid`）：
+1. 明确目标平台（`android` / `ios` / `headless`）与触发协议（`standard` 常规任务 / `cooldown` 冷却巡检；需默认加入一键批量队列时声明 `defaultInQueue: true`）：
    - **真机脚本**（`android` / `ios`）：需要操控 App UI、控件树或 OCR 识别。
    - **无设备脚本**（`headless`）：仅使用 `ctx.http`、`ctx.env`、`ctx.crypto`、`ctx.store`、`ctx.notify`、`ctx.interact`，无需绑定物理设备。
 2. 判断脚本形态：
@@ -47,9 +47,9 @@ description: >-
 2. 运行脚手架：
    ```bash
    # 真机脚本
-   npm run new -- <author>.<name> [--suite] [--mode manual|queue|cooldown|hybrid] [--platforms android,ios]
+   npm run new -- <author>.<name> [--suite] [--mode standard|cooldown] [--platforms android,ios]
    # 无设备（Headless）脚本
-   npm run new -- <author>.<name> --headless [--suite] [--mode manual|queue|cooldown|hybrid]
+   npm run new -- <author>.<name> --headless [--suite] [--mode standard|cooldown]
    ```
 3. 按需精简 `permissions`（只声明实际调用的最小权限集），详情见 [`references/manifest-guide.md`](./references/manifest-guide.md)。
 4. 若脚本依赖新版 Pilotlight 才引入的 SDK API 或字段，在 `manifest.json` 中声明 `minPilotVersion`；对外发布且提高最低宿主版本时，可用 `npm run release -- scripts/<folder> minor --min-pilot <x.y.z>` 并在同目录维护 `compat-releases.json`，让旧宿主自动降级安装兼容历史版。

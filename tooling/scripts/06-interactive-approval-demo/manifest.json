@@ -6,7 +6,7 @@
   "author": "pilotlight",
   "description": "End-to-end interactive approval & form input example demonstrating both Mode A (blocking ctx.interact.waitForApproval with dynamic fields) and Mode B (non-blocking ctx.interact.requestApproval with payload, callback: true, and onApproval(ctx, approval) lifecycle hook) over Web Push and the Approvals Console.",
   "tags": ["headless", "notifications", "approvals", "web-push", "example"],
-  "triggerMode": "manual",
+  "triggerMode": "standard",
   "platforms": ["headless"],
   "permissions": ["notify.send"],
   "timeoutMs": 300000,

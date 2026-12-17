@@ -15,7 +15,7 @@ export const VALID_PERMISSIONS = new Set([
 
 export const VALID_PLATFORMS = new Set(["android", "ios", "headless"]);
 
-export const VALID_MODES = new Set(["manual", "queue", "cooldown", "hybrid"]);
+export const VALID_MODES = new Set(["standard", "cooldown"]);
 
 export const STRICT_SEMVER_RE =
   /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;

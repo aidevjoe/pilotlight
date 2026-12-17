@@ -41,3 +41,9 @@ Run `npm run release -- scripts/your.name patch --push` (or push a `v1.0.0` Git 
 In Pilotlight Console (**Scripts → Script Market → Add Source**), paste your GitHub repository URL (`https://github.com/<owner>/<repo>`). Pilotlight automatically discovers `index.json` from the latest Release, verifies SHA-256 digests, and supports one-click upgrades.
 
 Upgrade the toolchain anytime with `npm update @pilotlight-dev/script-toolchain` (SDK types update automatically with the package).
+
+## Documentation
+
+- [Script Development Overview](https://aidevjoe.github.io/pilotlight/scripting/development)
+- [SDK Reference (`@pilot/script-sdk`)](https://aidevjoe.github.io/pilotlight/scripting/sdk-reference)
+- [Manifest Specification (`manifest.json`)](https://aidevjoe.github.io/pilotlight/scripting/manifest)

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { VALID_MODES } from "./constants.mjs";
 
 const repoRoot = path.resolve(process.env.PILOTLIGHT_SCRIPTS_ROOT?.trim() || process.cwd());
 
@@ -16,7 +17,7 @@ const id = args
   ?.trim();
 const isSuite = args.includes("--suite");
 const headlessFlag = args.includes("--headless");
-const mode = readArg("--mode") ?? (isSuite ? "hybrid" : "manual");
+const mode = readArg("--mode") ?? "standard";
 const platformsRaw = readArg("--platforms") ?? (headlessFlag ? "headless" : "android,ios");
 const platforms = [
   ...new Set(
@@ -28,9 +29,9 @@ const platforms = [
 ];
 const isHeadlessOnly = platforms.length === 1 && platforms[0] === "headless";
 
-if (!id || !/^[a-z0-9][a-z0-9._-]*$/.test(id) || platforms.length === 0) {
+if (!id || !/^[a-z0-9][a-z0-9._-]*$/.test(id) || platforms.length === 0 || !VALID_MODES.has(mode)) {
   console.error(
-    "Usage: npm run new -- <script-id> [--suite] [--headless] [--mode manual|queue|cooldown|hybrid] [--platforms android,ios,headless]",
+    "Usage: npm run new -- <script-id> [--suite] [--headless] [--mode standard|cooldown] [--platforms android,ios,headless]",
   );
   console.error("Examples:");
   console.error("  npm run new -- community.my-checkin");
@@ -64,7 +65,6 @@ if (isSuite) {
           description:
             "Multi-entry headless suite. Add sub-task entries for the same protocol service under src/entries/.",
           tags: ["suite", "headless"],
-          triggerMode: mode,
           platforms,
           permissions: ["env.read", "env.status", "http.outbound", "kv.rw"],
           allowedEnv: ["API_TOKEN"],
@@ -74,10 +74,10 @@ if (isSuite) {
               name: "Daily Check-In",
               exportName: "dailyCheckin",
               description: "Sample headless sub-task entry",
-              triggerMode: "queue",
+              triggerMode: mode,
               platforms,
               defaultEnabled: true,
-              defaultInQueue: true,
+              defaultInQueue: mode === "standard",
               params: {
                 type: "object",
                 properties: {
@@ -210,7 +210,6 @@ export { dailyCheckin as default } from "./entries/daily-checkin.js";
             iosBundleId: platforms.includes("ios") ? "com.example.app" : undefined,
           },
           tags: ["suite"],
-          triggerMode: mode,
           platforms,
           permissions: ["device.read", "device.input", "ocr.read", "kv.rw"],
           entries: [
@@ -219,10 +218,10 @@ export { dailyCheckin as default } from "./entries/daily-checkin.js";
               name: "Daily Check-In",
               exportName: "dailyCheckin",
               description: "Sample sub-task entry",
-              triggerMode: "queue",
+              triggerMode: mode,
               platforms,
               defaultEnabled: true,
-              defaultInQueue: true,
+              defaultInQueue: mode === "standard",
             },
           ],
         },

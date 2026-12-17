@@ -114,10 +114,10 @@ for (const dir of dirs) {
   }
 
   if (m.triggerMode !== undefined && !VALID_MODES.has(m.triggerMode)) {
-    fail(
-      manifestPath,
-      `Invalid triggerMode "${m.triggerMode}" (expected manual|queue|cooldown|hybrid)`,
-    );
+    fail(manifestPath, `Invalid triggerMode "${m.triggerMode}" (expected standard|cooldown)`);
+  }
+  if (m.defaultInQueue !== undefined && typeof m.defaultInQueue !== "boolean") {
+    fail(manifestPath, "defaultInQueue must be boolean");
   }
   if (
     m.accountEnv !== undefined &&

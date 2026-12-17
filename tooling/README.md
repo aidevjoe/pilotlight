@@ -110,9 +110,9 @@ All CLI commands automatically load `.env` and `.env.local` from your script rep
 
 ## Documentation
 
-- [Manifest Specification (`manifest.json`)](https://github.com/aidevjoe/pilotlight/blob/main/tooling/docs/MANIFEST.md)
-- [SDK Guide (`@pilot/script-sdk`)](https://github.com/aidevjoe/pilotlight/blob/main/tooling/docs/SDK_GUIDE.md)
-- [Script Development Overview](https://github.com/aidevjoe/pilotlight/blob/main/docs/script-development.md)
+- [Manifest Specification (`manifest.json`)](https://aidevjoe.github.io/pilotlight/scripting/manifest)
+- [SDK Guide (`@pilot/script-sdk`)](https://aidevjoe.github.io/pilotlight/scripting/sdk-reference)
+- [Script Development Overview](https://aidevjoe.github.io/pilotlight/scripting/development)
 
 ## License
 

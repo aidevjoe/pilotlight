@@ -1,6 +1,6 @@
 {
   "id": "example.demo-app-suite",
-  "name": "03 · Multi-Entry App Suite (Queue + Patrol Hybrid)",
+  "name": "03 · Multi-Entry App Suite (Standard + Cooldown)",
   "version": "1.0.0",
   "entry": "src/index.ts",
   "author": "pilotlight",
@@ -11,8 +11,7 @@
     "androidPkg": "com.example.demo",
     "iosBundleId": "com.example.demo"
   },
-  "tags": ["multi-entry", "suite", "hybrid"],
-  "triggerMode": "hybrid",
+  "tags": ["multi-entry", "suite", "mixed"],
   "platforms": ["android", "ios"],
   "taskKinds": [
     { "id": "sign", "label": "Daily Check-In" },
@@ -30,7 +29,7 @@
       "name": "Daily Check-In & Browse Queue",
       "exportName": "dailyCheckin",
       "description": "Queue-mode entry: runs check-in and browse tasks sequentially, with optional taskKinds filtering.",
-      "triggerMode": "queue",
+      "triggerMode": "standard",
       "platforms": ["android", "ios"],
       "defaultEnabled": true,
       "defaultInQueue": true,
