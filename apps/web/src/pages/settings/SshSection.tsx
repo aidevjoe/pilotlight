@@ -32,6 +32,8 @@ import {
   ConfirmDialog,
   EmptyState,
   ErrorState,
+  FieldError,
+  FormErrorBanner,
   Modal,
   SecretInput,
   SegmentedControl,
@@ -213,11 +215,30 @@ export function SshSection() {
     return map;
   }, [scripts]);
 
+  type SshErrorField = "form" | "name" | "host" | "username" | "secret";
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<SshErrorField, string>>>({});
+  const clearFieldError = (...fields: SshErrorField[]) => {
+    setFieldErrors((prev) => {
+      let changed = false;
+      for (const f of fields) {
+        if (prev[f]) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return prev;
+      const next = { ...prev };
+      for (const f of fields) delete next[f];
+      return next;
+    });
+  };
+
   const openCreateModal = () => {
     setForm(createEmptyForm());
     setPassphraseEnabled(false);
     setEditingFingerprint(false);
     setDraftTestResult(null);
+    setFieldErrors({});
     setModalOpen(true);
   };
 
@@ -226,6 +247,7 @@ export function SshSection() {
     setPassphraseEnabled(profile.authType === "privateKey" && profile.hasPassphrase);
     setEditingFingerprint(false);
     setDraftTestResult(null);
+    setFieldErrors({});
     setModalOpen(true);
   };
 
@@ -233,6 +255,7 @@ export function SshSection() {
     setModalOpen(false);
     setEditingFingerprint(false);
     setDraftTestResult(null);
+    setFieldErrors({});
   };
 
   const toggleAllowedScript = (scriptId: string) => {
@@ -268,10 +291,17 @@ export function SshSection() {
     if (testingDraft) return;
     const host = form.host.trim();
     const username = form.username.trim();
-    if (!host || !username || (!canReuseSavedSecret && !activeDraftSecret.trim())) {
-      pushToast(t("settings.ssh.testRequiredFields"), { tone: "warn" });
+    const nextErrors: Partial<Record<SshErrorField, string>> = {};
+    if (!username) nextErrors.username = t("settings.ssh.testRequiredFields");
+    if (!host) nextErrors.host = t("settings.ssh.testRequiredFields");
+    if (!canReuseSavedSecret && !activeDraftSecret.trim()) {
+      nextErrors.secret = t("settings.ssh.secretRequired");
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
       return;
     }
+    setFieldErrors({});
     const clampedPort = Math.min(
       65535,
       Math.max(1, Math.floor(Number(form.port) || DEFAULT_SSH_PORT)),
@@ -325,14 +355,18 @@ export function SshSection() {
     const name = form.name.trim();
     const host = form.host.trim();
     const username = form.username.trim();
-    if (!name || !host || !username) {
-      pushToast(t("settings.ssh.requiredFields"), { tone: "warn" });
-      return;
-    }
+    const nextErrors: Partial<Record<SshErrorField, string>> = {};
+    if (!name) nextErrors.name = t("settings.ssh.requiredFields");
+    if (!username) nextErrors.username = t("settings.ssh.requiredFields");
+    if (!host) nextErrors.host = t("settings.ssh.requiredFields");
     if (!canReuseSavedSecret && !activeDraftSecret.trim()) {
-      pushToast(t("settings.ssh.secretRequired"), { tone: "warn" });
+      nextErrors.secret = t("settings.ssh.secretRequired");
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
       return;
     }
+    setFieldErrors({});
 
     const clampedPort = Math.min(
       65535,
@@ -390,10 +424,7 @@ export function SshSection() {
       closeModal();
       pushToast(t("settings.ssh.savedToast", { name }), { tone: "success" });
     } catch (err) {
-      pushToast(t("settings.ssh.saveFailed"), {
-        tone: "danger",
-        detail: err instanceof Error ? err.message : String(err),
-      });
+      setFieldErrors({ form: err instanceof Error ? err.message : String(err) });
     } finally {
       setSaving(false);
     }
@@ -580,6 +611,7 @@ export function SshSection() {
         }
       >
         <div className="pl-flex-col pl-gap-3">
+          <FormErrorBanner message={fieldErrors.form} />
           {/* 区块一：连接信息 */}
           <div style={sectionPanelStyle}>
             <div style={sectionHeaderStyle}>
@@ -595,8 +627,12 @@ export function SshSection() {
                   className="pl-input mono"
                   placeholder={t("settings.ssh.fieldNamePlaceholder")}
                   value={form.name}
-                  onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
+                  onChange={(e) => {
+                    setForm((prev) => ({ ...prev, name: e.target.value }));
+                    clearFieldError("name");
+                  }}
                 />
+                <FieldError message={fieldErrors.name} />
               </label>
 
               <label className="pl-field">
@@ -619,8 +655,12 @@ export function SshSection() {
                   className="pl-input mono"
                   placeholder="ubuntu"
                   value={form.username}
-                  onChange={(e) => setForm((prev) => ({ ...prev, username: e.target.value }))}
+                  onChange={(e) => {
+                    setForm((prev) => ({ ...prev, username: e.target.value }));
+                    clearFieldError("username");
+                  }}
                 />
+                <FieldError message={fieldErrors.username} />
               </label>
 
               <label className="pl-field" style={{ flex: "2 1 200px", minWidth: 160 }}>
@@ -630,8 +670,12 @@ export function SshSection() {
                   className="pl-input mono"
                   placeholder="192.168.1.100"
                   value={form.host}
-                  onChange={(e) => setForm((prev) => ({ ...prev, host: e.target.value }))}
+                  onChange={(e) => {
+                    setForm((prev) => ({ ...prev, host: e.target.value }));
+                    clearFieldError("host");
+                  }}
                 />
+                <FieldError message={fieldErrors.host} />
               </label>
 
               <label className="pl-field" style={{ flex: "0 1 88px", minWidth: 80 }}>
@@ -666,6 +710,7 @@ export function SshSection() {
                 onChange={(next) => {
                   setForm((prev) => ({ ...prev, authType: next }));
                   setDraftTestResult(null);
+                  clearFieldError("secret");
                 }}
                 options={[
                   { value: "privateKey", label: t("settings.ssh.authPrivateKey") },
@@ -698,11 +743,13 @@ export function SshSection() {
                     value={form.privateKey}
                     onChange={(next) => {
                       setForm((prev) => ({ ...prev, privateKey: next }));
+                      clearFieldError("secret");
                       if (looksEncryptedPrivateKey(next)) {
                         setPassphraseEnabled(true);
                       }
                     }}
                   />
+                  <FieldError message={fieldErrors.secret} />
                 </div>
 
                 <div className="pl-flex-col pl-gap-2">
@@ -774,8 +821,12 @@ export function SshSection() {
                       : t("settings.ssh.passwordPlaceholder")
                   }
                   value={form.password}
-                  onChange={(next) => setForm((prev) => ({ ...prev, password: next }))}
+                  onChange={(next) => {
+                    setForm((prev) => ({ ...prev, password: next }));
+                    clearFieldError("secret");
+                  }}
                 />
+                <FieldError message={fieldErrors.secret} />
               </div>
             )}
           </div>

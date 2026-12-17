@@ -18,7 +18,9 @@ import { useI18n } from "../../lib/i18n/index.js";
 import { formatTriggerMode } from "../../lib/labels.js";
 import type { RunScope, ScriptUpdateItem } from "../../lib/store.js";
 import {
+  hasCooldownTrigger,
   isHeadlessOnly,
+  resolveEffectiveTriggerMode,
   type ScriptRunState,
   summarizePlatforms,
   supportsDevicePlatform,
@@ -79,7 +81,7 @@ export function ScriptCard({
   const entryCheckboxPrefix = useId();
   const entries = sc.entries ?? [];
   const isSuite = entries.length > 0;
-  const modeMeta = formatTriggerMode(sc.triggerMode);
+  const modeMeta = formatTriggerMode(resolveEffectiveTriggerMode(sc));
   const targetId = `script:${sc.scriptId}`;
   const compatibleDevices = effectiveDevices.filter((dev) =>
     supportsDevicePlatform(sc.platforms, dev),
@@ -98,13 +100,7 @@ export function ScriptCard({
     ? (sc.targetDevices ?? []).filter((id) => isHeadlessTargetId(id))
     : (sc.targetDevices ?? []);
   const boundCount = effectiveBoundTargets.length;
-  const hasCooldownMode =
-    sc.triggerMode === "cooldown" ||
-    sc.triggerMode === "hybrid" ||
-    entries.some((e) => {
-      const m = e.triggerMode ?? sc.triggerMode;
-      return e.enabled && (m === "cooldown" || m === "hybrid");
-    });
+  const hasCooldownMode = hasCooldownTrigger(sc, { enabledOnly: true });
 
   const rootRunState = !isSuite
     ? runState({ scriptId: sc.scriptId, targetIds: cardRunTargetIds })

@@ -17,7 +17,9 @@ import {
   ConfirmDialog,
   EmptyState,
   ErrorState,
+  FieldError,
   FilterChip,
+  FormErrorBanner,
   Modal,
   PageHeader,
   SecretInput,
@@ -91,14 +93,9 @@ function summarizeChannelTarget(
       const endpoint = strVal(cfg, "endpoint");
       if (endpoint) return endpoint;
       const serverUrl = strVal(cfg, "serverUrl");
+      if (serverUrl) return serverUrl.replace(/\/+$/, "");
       const hasKey = Boolean(strVal(cfg, "deviceKeyMasked")) || Boolean(strVal(cfg, "deviceKey"));
-      if (serverUrl && hasKey) {
-        return t("notify.target.barkKeyConfigured", { url: serverUrl.replace(/\/+$/, "") });
-      }
-      return (
-        serverUrl ||
-        (hasKey ? t("notify.target.barkDeviceKeyConfigured") : t("notify.target.unconfiguredAddr"))
-      );
+      return hasKey ? "https://api.day.app" : t("notify.target.unconfiguredAddr");
     }
     case "feishu":
     case "dingtalk":
@@ -168,7 +165,33 @@ export function NotificationsPage() {
   const [chType, setChType] = useState<NotificationChannelConfig["type"]>("web_push");
   const [chName, setChName] = useState("");
   const [chEnabled, setChEnabled] = useState(true);
-  const [chFormError, setChFormError] = useState<string | null>(null);
+  type ChannelErrorField =
+    | "form"
+    | "bark"
+    | "barkIcon"
+    | "botWebhook"
+    | "tgBotToken"
+    | "tgChatId"
+    | "webhookUrl"
+    | "webhookHeaders";
+  const [chFieldErrors, setChFieldErrors] = useState<Partial<Record<ChannelErrorField, string>>>(
+    {},
+  );
+  const clearChFieldError = (...fields: ChannelErrorField[]) => {
+    setChFieldErrors((prev) => {
+      let changed = false;
+      for (const f of fields) {
+        if (prev[f]) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return prev;
+      const next = { ...prev };
+      for (const f of fields) delete next[f];
+      return next;
+    });
+  };
 
   // Bark 参数
   const [barkUrlInput, setBarkUrlInput] = useState("");
@@ -306,7 +329,7 @@ export function NotificationsPage() {
   const openCreateChannel = () => {
     setEditingChannel(false);
     setEditingSecretMasks({});
-    setChFormError(null);
+    setChFieldErrors({});
     setChId(`ch-${Date.now().toString(36)}`);
     setChType("web_push");
     setChName(t("notify.defaultWebPushName"));
@@ -318,7 +341,7 @@ export function NotificationsPage() {
   const openEditChannel = (ch: NotificationChannelConfig) => {
     const cfg = ch.config ?? {};
     setEditingChannel(true);
-    setChFormError(null);
+    setChFieldErrors({});
     setEditingSecretMasks({
       secretMasked: strVal(cfg, "secretMasked") || undefined,
       botTokenMasked: strVal(cfg, "botTokenMasked") || undefined,
@@ -362,13 +385,17 @@ export function NotificationsPage() {
     setChModal(true);
   };
 
-  const buildChannelConfig = (): Record<string, unknown> => {
+  const buildChannelConfig = (): {
+    config?: Record<string, unknown>;
+    errors?: Partial<Record<ChannelErrorField, string>>;
+  } => {
     if (chType === "bark") {
       const rawUrl = barkUrlInput.trim().replace(/\/+$/, "");
       const rawKey = barkDeviceKey.trim();
       const group = barkGroup.trim();
       const sound = barkSound.trim();
       const icon = barkIcon.trim();
+      const errors: Partial<Record<ChannelErrorField, string>> = {};
       if (icon) {
         let validIcon = false;
         try {
@@ -378,7 +405,7 @@ export function NotificationsPage() {
           validIcon = false;
         }
         if (!validIcon) {
-          throw new Error(t("notify.errBarkIconUrl"));
+          errors.barkIcon = t("notify.errBarkIconUrl");
         }
       }
       const extra: Record<string, unknown> = {};
@@ -387,10 +414,13 @@ export function NotificationsPage() {
       if (icon) extra.icon = icon;
 
       if (rawKey || (editingChannel && Boolean(editingSecretMasks.deviceKeyMasked))) {
+        if (Object.keys(errors).length > 0) return { errors };
         return {
-          serverUrl: rawUrl || "https://api.day.app",
-          ...(rawKey ? { deviceKey: rawKey } : {}),
-          ...extra,
+          config: {
+            serverUrl: rawUrl || "https://api.day.app",
+            ...(rawKey ? { deviceKey: rawKey } : {}),
+            ...extra,
+          },
         };
       }
       // 未填独立 deviceKey 时，检查推送地址是否已自带路径 Key（如 https://api.day.app/xxx）
@@ -404,14 +434,15 @@ export function NotificationsPage() {
         }
       }
       if (!hasPathKey) {
-        throw new Error(t("notify.errBarkUrlOrKey"));
+        errors.bark = t("notify.errBarkUrlOrKey");
       }
-      return { endpoint: rawUrl, ...extra };
+      if (Object.keys(errors).length > 0) return { errors };
+      return { config: { endpoint: rawUrl, ...extra } };
     }
 
     if (chType === "feishu" || chType === "dingtalk") {
       const webhookUrl = botWebhookUrl.trim();
-      if (!webhookUrl) throw new Error(t("notify.errBotWebhook"));
+      if (!webhookUrl) return { errors: { botWebhook: t("notify.errBotWebhook") } };
       const out: Record<string, unknown> = { webhookUrl };
       if (botSecret.trim()) out.secret = botSecret.trim();
       if (chType === "feishu") {
@@ -421,13 +452,13 @@ export function NotificationsPage() {
           out.verificationToken = feishuVerificationToken.trim();
         }
       }
-      return out;
+      return { config: out };
     }
 
     if (chType === "wecom") {
       const webhookUrl = botWebhookUrl.trim();
-      if (!webhookUrl) throw new Error(t("notify.errWecomWebhook"));
-      return { webhookUrl };
+      if (!webhookUrl) return { errors: { botWebhook: t("notify.errWecomWebhook") } };
+      return { config: { webhookUrl } };
     }
 
     if (chType === "telegram") {
@@ -435,42 +466,54 @@ export function NotificationsPage() {
       const chatId = tgChatId.trim();
       const hasToken =
         Boolean(botToken) || (editingChannel && Boolean(editingSecretMasks.botTokenMasked));
-      if (!hasToken || !chatId) throw new Error(t("notify.errTelegramFields"));
+      const errors: Partial<Record<ChannelErrorField, string>> = {};
+      if (!hasToken) errors.tgBotToken = t("notify.errTelegramFields");
+      if (!chatId) errors.tgChatId = t("notify.errTelegramFields");
+      if (Object.keys(errors).length > 0) return { errors };
       const out: Record<string, unknown> = { chatId, ...(botToken ? { botToken } : {}) };
       if (tgApiBase.trim()) out.apiBase = tgApiBase.trim();
       if (tgWebhookSecret.trim()) out.webhookSecret = tgWebhookSecret.trim();
-      return out;
+      return { config: out };
     }
 
     if (chType === "web_push") {
-      return {};
+      return { config: {} };
     }
 
     const url = genericUrl.trim();
-    if (!url) throw new Error(t("notify.errWebhookUrl"));
+    const errors: Partial<Record<ChannelErrorField, string>> = {};
+    if (!url) errors.webhookUrl = t("notify.errWebhookUrl");
     const out: Record<string, unknown> = { url };
     if (genericHeadersJson.trim()) {
       let parsed: unknown;
       try {
         parsed = JSON.parse(genericHeadersJson.trim());
       } catch {
-        throw new Error(t("notify.errHeadersJson"));
+        errors.webhookHeaders = t("notify.errHeadersJson");
       }
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new Error(t("notify.errHeadersObj"));
+      if (!errors.webhookHeaders) {
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          errors.webhookHeaders = t("notify.errHeadersObj");
+        } else {
+          out.headers = parsed;
+        }
       }
-      out.headers = parsed;
     }
-    return out;
+    if (Object.keys(errors).length > 0) return { errors };
+    return { config: out };
   };
 
   const saveChannel = async () => {
     if (savingChannel) return;
-    setChFormError(null);
+    const { config, errors } = buildChannelConfig();
+    if (errors || !config) {
+      setChFieldErrors(errors ?? {});
+      return;
+    }
+    setChFieldErrors({});
     setSavingChannel(true);
     try {
       const effectiveId = chId.trim() || `ch-${Date.now().toString(36)}`;
-      const config = buildChannelConfig();
       await api.saveChannel({
         channelId: effectiveId,
         type: chType,
@@ -485,11 +528,7 @@ export function NotificationsPage() {
       await load();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      setChFormError(msg);
-      pushToast(t("notify.channelSaveFailed"), {
-        tone: "danger",
-        detail: msg,
-      });
+      setChFieldErrors({ form: msg });
     } finally {
       setSavingChannel(false);
     }
@@ -1494,6 +1533,7 @@ export function NotificationsPage() {
           </Button>
         }
       >
+        <FormErrorBanner message={chFieldErrors.form} />
         <div className="pl-grid pl-grid-2">
           <label className="pl-field">
             <span className="pl-label">{t("notify.fieldDisplayName")}</span>
@@ -1510,7 +1550,7 @@ export function NotificationsPage() {
               value={chType}
               onChange={(e) => {
                 const nextType = e.target.value as NotificationChannelConfig["type"];
-                setChFormError(null);
+                setChFieldErrors({});
                 if (!editingChannel && chName.trim() === defaultChannelNameForType(chType)) {
                   setChName(defaultChannelNameForType(nextType));
                 }
@@ -1527,11 +1567,6 @@ export function NotificationsPage() {
             </select>
           </label>
         </div>
-        {chFormError && (
-          <div role="alert" className="pl-text-sm pl-text-danger">
-            {chFormError}
-          </div>
-        )}
         <div className="pl-between">
           <span className="pl-text-base pl-font-medium">{t("notify.fieldEnableChannel")}</span>
           <ToggleSwitch
@@ -1549,16 +1584,14 @@ export function NotificationsPage() {
                 className="pl-input mono"
                 placeholder={t("notify.fieldBarkUrlPlaceholder")}
                 value={barkUrlInput}
-                onChange={(e) => setBarkUrlInput(e.target.value)}
+                onChange={(e) => {
+                  setBarkUrlInput(e.target.value);
+                  clearChFieldError("bark");
+                }}
               />
             </label>
             <div className="pl-field">
-              <span className="pl-label">
-                {t("notify.fieldBarkKey")}{" "}
-                {editingSecretMasks.deviceKeyMasked && (
-                  <Badge tone="success">{t("settings.ocr.configured")}</Badge>
-                )}
-              </span>
+              <span className="pl-label">{t("notify.fieldBarkKey")}</span>
               <SecretInput
                 savedMasked={editingSecretMasks.deviceKeyMasked}
                 placeholder={t("notify.fieldBarkKeyPlaceholder")}
@@ -1566,8 +1599,12 @@ export function NotificationsPage() {
                 onRevealSaved={async () =>
                   (await api.revealChannelSecrets(chId)).secrets.deviceKey ?? ""
                 }
-                onChange={setBarkDeviceKey}
+                onChange={(next) => {
+                  setBarkDeviceKey(next);
+                  clearChFieldError("bark");
+                }}
               />
+              <FieldError message={chFieldErrors.bark} />
             </div>
             <div className="pl-grid pl-grid-2">
               <label className="pl-field">
@@ -1602,7 +1639,10 @@ export function NotificationsPage() {
                       padding: "0 6px",
                       fontSize: "var(--text-xs)",
                     }}
-                    onClick={() => setBarkIcon("")}
+                    onClick={() => {
+                      setBarkIcon("");
+                      clearChFieldError("barkIcon");
+                    }}
                   >
                     {t("notify.barkIconResetBtn")}
                   </Button>
@@ -1612,8 +1652,12 @@ export function NotificationsPage() {
                 className="pl-input mono"
                 placeholder={t("notify.fieldBarkIconPlaceholder")}
                 value={barkIcon}
-                onChange={(e) => setBarkIcon(e.target.value)}
+                onChange={(e) => {
+                  setBarkIcon(e.target.value);
+                  clearChFieldError("barkIcon");
+                }}
               />
+              <FieldError message={chFieldErrors.barkIcon} />
               {!barkIcon.trim() && (
                 <div className="pl-notify-icon-preview">
                   <img src="/icon-192.png" alt="Pilotlight" />
@@ -1638,17 +1682,16 @@ export function NotificationsPage() {
                 className="pl-input mono"
                 placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."
                 value={botWebhookUrl}
-                onChange={(e) => setBotWebhookUrl(e.target.value)}
+                onChange={(e) => {
+                  setBotWebhookUrl(e.target.value);
+                  clearChFieldError("botWebhook");
+                }}
               />
+              <FieldError message={chFieldErrors.botWebhook} />
             </label>
             {chType !== "wecom" && (
               <div className="pl-field">
-                <span className="pl-label">
-                  {t("notify.fieldBotSecret")}{" "}
-                  {editingSecretMasks.secretMasked && (
-                    <Badge tone="success">{t("settings.ocr.configured")}</Badge>
-                  )}
-                </span>
+                <span className="pl-label">{t("notify.fieldBotSecret")}</span>
                 <SecretInput
                   savedMasked={editingSecretMasks.secretMasked}
                   placeholder="SEC..."
@@ -1673,12 +1716,7 @@ export function NotificationsPage() {
                     />
                   </label>
                   <div className="pl-field">
-                    <span className="pl-label">
-                      {t("notify.fieldFeishuAppSecret")}{" "}
-                      {editingSecretMasks.appSecretMasked && (
-                        <Badge tone="success">{t("settings.ocr.configured")}</Badge>
-                      )}
-                    </span>
+                    <span className="pl-label">{t("notify.fieldFeishuAppSecret")}</span>
                     <SecretInput
                       savedMasked={editingSecretMasks.appSecretMasked}
                       placeholder="app_secret"
@@ -1694,12 +1732,7 @@ export function NotificationsPage() {
                   {t("notify.feishuImageHint")}
                 </p>
                 <div className="pl-field">
-                  <span className="pl-label">
-                    {t("notify.fieldFeishuVerificationToken")}{" "}
-                    {editingSecretMasks.verificationTokenMasked && (
-                      <Badge tone="success">{t("settings.ocr.configured")}</Badge>
-                    )}
-                  </span>
+                  <span className="pl-label">{t("notify.fieldFeishuVerificationToken")}</span>
                   <SecretInput
                     savedMasked={editingSecretMasks.verificationTokenMasked}
                     placeholder="v2_xxxxxxxxxxxx"
@@ -1746,12 +1779,7 @@ export function NotificationsPage() {
           <>
             <div className="pl-grid pl-grid-2">
               <div className="pl-field">
-                <span className="pl-label">
-                  Bot Token{" "}
-                  {editingSecretMasks.botTokenMasked && (
-                    <Badge tone="success">{t("settings.ocr.configured")}</Badge>
-                  )}
-                </span>
+                <span className="pl-label">Bot Token</span>
                 <SecretInput
                   savedMasked={editingSecretMasks.botTokenMasked}
                   placeholder="123456:ABC-DEF..."
@@ -1759,8 +1787,12 @@ export function NotificationsPage() {
                   onRevealSaved={async () =>
                     (await api.revealChannelSecrets(chId)).secrets.botToken ?? ""
                   }
-                  onChange={setTgBotToken}
+                  onChange={(next) => {
+                    setTgBotToken(next);
+                    clearChFieldError("tgBotToken");
+                  }}
                 />
+                <FieldError message={chFieldErrors.tgBotToken} />
               </div>
               <label className="pl-field">
                 <span className="pl-label">Chat ID</span>
@@ -1768,8 +1800,12 @@ export function NotificationsPage() {
                   className="pl-input mono"
                   placeholder="-1001234567890"
                   value={tgChatId}
-                  onChange={(e) => setTgChatId(e.target.value)}
+                  onChange={(e) => {
+                    setTgChatId(e.target.value);
+                    clearChFieldError("tgChatId");
+                  }}
                 />
+                <FieldError message={chFieldErrors.tgChatId} />
               </label>
             </div>
             <label className="pl-field">
@@ -1782,12 +1818,7 @@ export function NotificationsPage() {
               />
             </label>
             <div className="pl-field">
-              <span className="pl-label">
-                {t("notify.fieldTgWebhookSecret")}{" "}
-                {editingSecretMasks.webhookSecretMasked && (
-                  <Badge tone="success">{t("settings.ocr.configured")}</Badge>
-                )}
-              </span>
+              <span className="pl-label">{t("notify.fieldTgWebhookSecret")}</span>
               <SecretInput
                 savedMasked={editingSecretMasks.webhookSecretMasked}
                 placeholder="my-webhook-secret-token"
@@ -1836,8 +1867,12 @@ export function NotificationsPage() {
                 className="pl-input mono"
                 placeholder="https://example.com/webhook"
                 value={genericUrl}
-                onChange={(e) => setGenericUrl(e.target.value)}
+                onChange={(e) => {
+                  setGenericUrl(e.target.value);
+                  clearChFieldError("webhookUrl");
+                }}
               />
+              <FieldError message={chFieldErrors.webhookUrl} />
             </label>
             <label className="pl-field">
               <span className="pl-label">{t("notify.fieldCustomHeaders")}</span>
@@ -1846,8 +1881,12 @@ export function NotificationsPage() {
                 style={{ minHeight: 80 }}
                 placeholder={'{"Authorization": "Bearer ..."}'}
                 value={genericHeadersJson}
-                onChange={(e) => setGenericHeadersJson(e.target.value)}
+                onChange={(e) => {
+                  setGenericHeadersJson(e.target.value);
+                  clearChFieldError("webhookHeaders");
+                }}
               />
+              <FieldError message={chFieldErrors.webhookHeaders} />
             </label>
           </>
         )}

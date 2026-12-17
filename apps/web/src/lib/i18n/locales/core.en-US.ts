@@ -107,7 +107,7 @@ export const coreEnUS = {
   "quickJump.devices": "Device Console",
   "quickJump.automationInstalled": "Scripts · My Scripts",
   "quickJump.automationMarket": "Scripts · Script Market",
-  "quickJump.automationDev": "Scripts · Dev Tools",
+  "quickJump.automationTemplates": "Scripts · Starter Templates",
   "quickJump.schedules": "Schedules & Cooldown Tasks",
   "quickJump.env": "Env Vars & Credentials",
   "quickJump.approvals": "Approvals",
@@ -129,7 +129,6 @@ export const coreEnUS = {
   // Automation workspace sub-tabs
   "automation.tabInstalled": "My Scripts",
   "automation.tabMarket": "Script Market",
-  "automation.tabDev": "Dev Tools",
 
   // Error boundary
   "errorBoundary.title": "Failed to load or render this page",
@@ -183,10 +182,9 @@ export const coreEnUS = {
   "labels.patrolState.waiting": "Cooling down",
   "labels.patrolState.blocked": "Blocked",
   "labels.patrolState.default": "Pending",
-  "labels.triggerMode.queue": "Queue",
+  "labels.triggerMode.standard": "Standard",
   "labels.triggerMode.cooldown": "Cooldown",
-  "labels.triggerMode.hybrid": "Queue + Cooldown",
-  "labels.triggerMode.manual": "Manual",
+  "labels.triggerMode.mixed": "Mixed",
   "labels.duration.hourMin": "{hour}h {min}m",
   "labels.duration.hour": "{hour}h",
   "labels.duration.minSec": "{min}m {sec}s",

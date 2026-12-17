@@ -206,13 +206,13 @@ const QUICK_JUMP_ITEMS: QuickJumpItem[] = [
     subTab: "market",
   },
   {
-    id: "automation.dev",
-    labelKey: "quickJump.automationDev",
+    id: "automation.templates",
+    labelKey: "quickJump.automationTemplates",
     groupKey: "quickJump.groupAutomation",
     icon: <BookOpen size={15} />,
-    hint: "templates / sdk docs",
+    hint: "templates / starter",
     tab: "automation",
-    subTab: "dev",
+    subTab: "templates",
   },
   {
     id: "settings.general",

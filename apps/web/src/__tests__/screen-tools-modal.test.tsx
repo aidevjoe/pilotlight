@@ -41,7 +41,7 @@ function makeScript(overrides: Partial<ScriptListItem>): ScriptListItem {
     version: "1.0.0",
     enabled: true,
     permissions: [],
-    triggerMode: "manual",
+    triggerMode: "standard",
     installedAt: 1,
     updatedAt: 1,
     ...overrides,

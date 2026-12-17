@@ -66,7 +66,7 @@ export const devicesZhCN = {
   "devices.recorder.stopBtn": "停止录制",
   "devices.recorder.resumeBtn": "继续录制",
   "devices.recorder.smartLookupTitle":
-    "点击画面时顺带反查附近的 UI / OCR 文案，自动生成文本定位 + 坐标兜底代码",
+    "点击画面时同步反查附近的 UI / OCR 文案，自动生成文本定位 + 坐标回退代码",
   "devices.recorder.smartLookupOn": "文案反查开",
   "devices.recorder.smartLookupOff": "文案反查关",
   "devices.recorder.viewStepsBtn": "查看步骤",

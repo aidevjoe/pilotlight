@@ -88,7 +88,7 @@ function PageFallback() {
 function AutomationWorkspace() {
   const { subTab, navigate } = useAppStore();
   const { t } = useI18n();
-  const active = subTab === "market" || subTab === "dev" ? subTab : "installed";
+  const active = subTab === "market" ? "market" : "installed";
   return (
     <>
       <Tabs
@@ -97,12 +97,11 @@ function AutomationWorkspace() {
         items={[
           { id: "installed", label: t("automation.tabInstalled") },
           { id: "market", label: t("automation.tabMarket") },
-          { id: "dev", label: t("automation.tabDev") },
         ]}
       />
       <ErrorBoundary resetKey={`automation:${active}`}>
         <Suspense fallback={<PageFallback />}>
-          {active === "market" ? <MarketPage /> : <ScriptsPage section={active} />}
+          {active === "market" ? <MarketPage /> : <ScriptsPage />}
         </Suspense>
       </ErrorBoundary>
     </>

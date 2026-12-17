@@ -1,6 +1,30 @@
 import { DEFAULT_HEADLESS_POOL_ID } from "@pilot/contracts";
-import { PanelLeftClose, PanelLeftOpen, Play, Search, Terminal, WrapText, Zap } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  ChevronDown,
+  Crosshair,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Play,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+  Square,
+  Terminal,
+  X,
+  Zap,
+} from "lucide-react";
+import {
+  type CSSProperties,
+  lazy,
+  type PointerEvent as ReactPointerEvent,
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { api, type ScriptPlatformItem, type ScriptTriggerModeItem } from "../../lib/api/client.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { formatShortcut } from "../../lib/platform.js";
@@ -11,6 +35,7 @@ import type {
   CodeEditorDiagnosticSummary,
   CodeEditorHandle,
 } from "./CodeEditor.js";
+import { formatCodeSource } from "./codeFormatter.js";
 import { EditorFileSidebar } from "./editor/EditorFileSidebar.js";
 import { EditorHeader } from "./editor/EditorHeader.js";
 import { EditorMetaTab } from "./editor/EditorMetaTab.js";
@@ -20,16 +45,48 @@ import { EditorSnippetConsole } from "./editor/EditorSnippetConsole.js";
 import { EditorSplitDebugPane } from "./editor/EditorSplitDebugPane.js";
 import { EditorStatusBar } from "./editor/EditorStatusBar.js";
 import {
+  copyTextToClipboard,
+  DEFAULT_SPLIT_WIDTH,
+  type EditorFieldError,
   type EditorTab,
   type EvalResultState,
   EXAMPLE_HEADLESS_PARAMS_SCHEMA,
   EXAMPLE_PARAMS_SCHEMA,
   extractDefaultParamsFromSchema,
   inferCodeLanguage,
+  MAX_SPLIT_WIDTH,
+  MIN_SPLIT_WIDTH,
   type PermissionOptionItem,
+  parseErrorLocation,
+  readEditorSidebarPref,
+  readEditorSplitWidth,
+  readEditorWordWrap,
   type ScriptEditorAsset,
   type ScriptEditorFile,
+  WIDE_SPLIT_WIDTH,
+  writeEditorSidebarPref,
+  writeEditorSplitWidth,
+  writeEditorWordWrap,
 } from "./editor/helpers.js";
+import {
+  buildDefaultScriptParams,
+  hasScriptParams,
+  ScriptParamsForm,
+  type ScriptParamsSchema,
+} from "./ScriptParamsForm.js";
+
+function isNarrowEditorViewport(): boolean {
+  return typeof window !== "undefined" && window.innerWidth <= 1023;
+}
+
+function resolveAutoSidebarOpen(fileCount: number, assetCount: number): boolean {
+  if (isNarrowEditorViewport()) return false;
+  const pref = readEditorSidebarPref();
+  if (fileCount > 1 || assetCount > 0) {
+    return pref !== "closed";
+  }
+  return pref === "open";
+}
 
 export type { PermissionOptionItem, ScriptEditorAsset, ScriptEditorFile };
 
@@ -43,6 +100,11 @@ export interface ScriptEditorModalProps {
   saving: boolean;
   canDryRun: boolean;
   editorError: string | null;
+  fieldError?: EditorFieldError | null;
+  onClearEditorError?: () => void;
+  savedSeq?: number;
+  baselineSeq?: number;
+  focusTabReq?: { tab: EditorTab; seq: number } | null;
   scriptId: string;
   onScriptIdChange: (v: string) => void;
   scriptName: string;
@@ -81,6 +143,9 @@ export interface ScriptEditorModalProps {
   onTargetAppIosBundleIdChange: (v: string) => void;
   triggerMode: ScriptTriggerModeItem;
   onTriggerModeChange: (v: ScriptTriggerModeItem) => void;
+  defaultInQueue: boolean;
+  onDefaultInQueueChange: (v: boolean) => void;
+  isSuite?: boolean;
   platforms: ScriptPlatformItem[];
   onPlatformsChange: (next: ScriptPlatformItem[]) => void;
   permissions: string[];
@@ -106,6 +171,11 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
     saving,
     canDryRun,
     editorError,
+    fieldError,
+    onClearEditorError,
+    savedSeq = 0,
+    baselineSeq = 0,
+    focusTabReq,
     scriptId,
     onScriptIdChange,
     scriptName,
@@ -144,6 +214,9 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
     onTargetAppIosBundleIdChange,
     triggerMode,
     onTriggerModeChange,
+    defaultInQueue,
+    onDefaultInQueueChange,
+    isSuite,
     platforms,
     onPlatformsChange,
     permissions,
@@ -165,10 +238,17 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
   const { isHeadlessMode, devices, activeDeviceId, pushToast } = useAppStore();
   const [activeTab, setActiveTab] = useState<EditorTab>("code");
   const [splitDebug, setSplitDebug] = useState(false);
+  const [splitWidth, setSplitWidth] = useState<number | null>(() => readEditorSplitWidth());
   const [debugPreviewPref, setDebugPreviewPref] = useState<"auto" | "wide" | "compact">("auto");
   const [debugDeviceLandscape, setDebugDeviceLandscape] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [wordWrap, setWordWrap] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    resolveAutoSidebarOpen(files.length, assets.length),
+  );
+  const [wordWrap, setWordWrap] = useState(() => readEditorWordWrap());
+  const [formattingCode, setFormattingCode] = useState(false);
+  const [runMenuOpen, setRunMenuOpen] = useState(false);
+  const [paramsPopoverOpen, setParamsPopoverOpen] = useState(false);
+  const [draftParams, setDraftParams] = useState<Record<string, unknown>>({});
   const [cursorInfo, setCursorInfo] = useState<CodeEditorCursorInfo>({
     line: 1,
     col: 1,
@@ -192,9 +272,20 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
   const [openSessionSeq, setOpenSessionSeq] = useState(0);
 
   const codeEditorRef = useRef<CodeEditorHandle | null>(null);
+  const runMenuRef = useRef<HTMLDivElement | null>(null);
+  const paramsPopoverRef = useRef<HTMLDivElement | null>(null);
+  const pendingJumpRef = useRef<{ filePath: string; line: number; col: number } | null>(null);
+  const splitWidthRef = useRef<number>(DEFAULT_SPLIT_WIDTH);
+  const evalAbortRef = useRef<AbortController | null>(null);
   const lastRunRef = useRef<{ mode: "script" } | { mode: "snippet"; code: string } | null>(null);
   const initialSigRef = useRef<string | null>(null);
   const wasLoadingFilesRef = useRef(false);
+  const prevSavedSeqRef = useRef(savedSeq);
+  const prevBaselineSeqRef = useRef(baselineSeq);
+  const manualSidebarInSessionRef = useRef(false);
+  const sidebarBeforeSplitRef = useRef<boolean | null>(null);
+  const fileAssetCountRef = useRef({ files: files.length, assets: assets.length });
+  fileAssetCountRef.current = { files: files.length, assets: assets.length };
 
   const canHeadlessEval = useMemo(
     () => platforms.length === 0 || platforms.includes("headless"),
@@ -213,17 +304,148 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
   }, [isHeadlessOnly, isHeadlessMode, splitDebug]);
 
   const debugPreviewWide =
-    debugPreviewPref === "wide" || (debugPreviewPref === "auto" && debugDeviceLandscape);
+    splitWidth !== null
+      ? splitWidth >= 480
+      : debugPreviewPref === "wide" || (debugPreviewPref === "auto" && debugDeviceLandscape);
+
+  const effectiveSplitWidth =
+    splitWidth ?? (debugPreviewWide ? WIDE_SPLIT_WIDTH : DEFAULT_SPLIT_WIDTH);
+  splitWidthRef.current = effectiveSplitWidth;
 
   const handleToggleDebugPreviewWide = useCallback(() => {
-    setDebugPreviewPref((prev) => {
-      const currentlyWide = prev === "wide" || (prev === "auto" && debugDeviceLandscape);
-      if (currentlyWide) {
-        return debugDeviceLandscape ? "compact" : "auto";
+    const currentlyWide =
+      splitWidth !== null
+        ? splitWidth >= 480
+        : debugPreviewPref === "wide" || (debugPreviewPref === "auto" && debugDeviceLandscape);
+    const nextWidth = currentlyWide ? DEFAULT_SPLIT_WIDTH : WIDE_SPLIT_WIDTH;
+    setSplitWidth(nextWidth);
+    writeEditorSplitWidth(nextWidth);
+    setDebugPreviewPref(currentlyWide ? "compact" : "wide");
+  }, [debugDeviceLandscape, debugPreviewPref, splitWidth]);
+
+  const handleStartSplitResize = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = splitWidthRef.current;
+    let latestW = startW;
+    const onMove = (ev: globalThis.PointerEvent) => {
+      const maxAllowed = Math.min(
+        MAX_SPLIT_WIDTH,
+        Math.max(MIN_SPLIT_WIDTH, window.innerWidth - 420),
+      );
+      latestW = Math.max(MIN_SPLIT_WIDTH, Math.min(maxAllowed, startW + (startX - ev.clientX)));
+      setSplitWidth(latestW);
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      writeEditorSplitWidth(latestW);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }, []);
+
+  const parsedParamsSchema = useMemo<ScriptParamsSchema | null>(() => {
+    const raw = paramsJson.trim();
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+      return parsed as ScriptParamsSchema;
+    } catch {
+      return null;
+    }
+  }, [paramsJson]);
+
+  const hasConfiguredParams = useMemo(
+    () => Boolean(parsedParamsSchema && hasScriptParams(parsedParamsSchema)),
+    [parsedParamsSchema],
+  );
+
+  const prevParamsSessionRef = useRef(openSessionSeq);
+
+  useEffect(() => {
+    const isNewSession = prevParamsSessionRef.current !== openSessionSeq;
+    prevParamsSessionRef.current = openSessionSeq;
+    if (!parsedParamsSchema || !hasScriptParams(parsedParamsSchema)) {
+      setDraftParams({});
+      return;
+    }
+    const defaults = buildDefaultScriptParams(parsedParamsSchema);
+    if (isNewSession) {
+      setDraftParams(defaults);
+      return;
+    }
+    const propKeys = new Set(Object.keys(parsedParamsSchema.properties ?? {}));
+    setDraftParams((prev) => {
+      const next: Record<string, unknown> = { ...defaults };
+      for (const [k, v] of Object.entries(prev)) {
+        if (propKeys.has(k) && v !== undefined) {
+          next[k] = v;
+        }
       }
-      return debugDeviceLandscape ? "auto" : "wide";
+      return next;
     });
-  }, [debugDeviceLandscape]);
+  }, [parsedParamsSchema, openSessionSeq]);
+
+  const isDraftParamsCustomized = useMemo(() => {
+    if (!parsedParamsSchema || !hasScriptParams(parsedParamsSchema)) return false;
+    const defaults = buildDefaultScriptParams(parsedParamsSchema);
+    const keys = Object.keys(parsedParamsSchema.properties ?? {});
+    return keys.some((k) => draftParams[k] !== defaults[k]);
+  }, [draftParams, parsedParamsSchema]);
+
+  useEffect(() => {
+    if (!runMenuOpen && !paramsPopoverOpen) return;
+    const onPointerDown = (e: globalThis.PointerEvent) => {
+      const target = e.target as Node;
+      if (runMenuOpen && runMenuRef.current && !runMenuRef.current.contains(target)) {
+        setRunMenuOpen(false);
+      }
+      if (
+        paramsPopoverOpen &&
+        paramsPopoverRef.current &&
+        !paramsPopoverRef.current.contains(target)
+      ) {
+        setParamsPopoverOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setRunMenuOpen(false);
+        setParamsPopoverOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [paramsPopoverOpen, runMenuOpen]);
+
+  const [detectedPermissions, setDetectedPermissions] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!open || activeTab !== "permissions") return;
+    let cancelled = false;
+    void import("./codeEditorExtensions.js").then(({ detectUsedPermissionsFromFiles }) => {
+      if (cancelled) return;
+      setDetectedPermissions(
+        detectUsedPermissionsFromFiles(files, isHeadlessOnly || isHeadlessMode),
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, files, isHeadlessMode, isHeadlessOnly, open]);
+
+  const bannerErrorLoc = useMemo(
+    () => parseErrorLocation(editorError, files),
+    [editorError, files],
+  );
 
   const compatibleDebugDevices = useMemo(
     () =>
@@ -263,6 +485,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
   );
 
   const visibleAssetPaths = useMemo(() => visibleAssets.map((a) => a.path), [visibleAssets]);
+  const knownFilePaths = useMemo(() => files.map((f) => f.path), [files]);
 
   const currentSig = useMemo(
     () =>
@@ -283,6 +506,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
         targetAppPkg,
         targetAppIosBundleId,
         triggerMode,
+        defaultInQueue,
         platforms,
         permissions,
         accountEnv,
@@ -306,6 +530,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
       targetAppPkg,
       targetAppIosBundleId,
       triggerMode,
+      defaultInQueue,
       platforms,
       permissions,
       accountEnv,
@@ -323,8 +548,13 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
       wasLoadingFilesRef.current = false;
       setConfirmDiscardOpen(false);
       setSplitDebug(false);
+      setRunMenuOpen(false);
+      setParamsPopoverOpen(false);
+      setDraftParams({});
       setEvalResult(null);
       setConsoleOpen(false);
+      evalAbortRef.current?.abort();
+      evalAbortRef.current = null;
       setEvalRunning(false);
       setDiagSummary({ errors: 0, warnings: 0, infos: 0 });
       lastRunRef.current = null;
@@ -332,11 +562,19 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
     }
     setOpenSessionSeq((n) => n + 1);
     setActiveTab("code");
+    setRunMenuOpen(false);
+    setParamsPopoverOpen(false);
+    setDraftParams({});
     setDeletedAssets([]);
     setEvalResult(null);
     setConsoleOpen(false);
     setDiagSummary({ errors: 0, warnings: 0, infos: 0 });
     lastRunRef.current = null;
+    manualSidebarInSessionRef.current = false;
+    sidebarBeforeSplitRef.current = null;
+    setSidebarOpen(
+      resolveAutoSidebarOpen(fileAssetCountRef.current.files, fileAssetCountRef.current.assets),
+    );
     initialSigRef.current = currentSigRef.current;
   }, [open]);
 
@@ -362,8 +600,51 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
     if (wasLoadingFilesRef.current) {
       wasLoadingFilesRef.current = false;
       initialSigRef.current = currentSig;
+      if (!manualSidebarInSessionRef.current && !splitDebug) {
+        setSidebarOpen(resolveAutoSidebarOpen(files.length, visibleAssets.length));
+      }
     }
-  }, [open, loadingFiles, currentSig]);
+  }, [open, loadingFiles, currentSig, files.length, visibleAssets.length, splitDebug]);
+
+  // 原地保存成功后刷新脏检测基线，并清理因未保存导致的过期 scriptId 报错
+  useEffect(() => {
+    if (!open) return;
+    if (savedSeq !== prevSavedSeqRef.current) {
+      prevSavedSeqRef.current = savedSeq;
+      initialSigRef.current = currentSig;
+      setEvalResult((prev) =>
+        prev && !prev.ok && /originating scriptId/i.test(prev.error ?? "") ? null : prev,
+      );
+    }
+  }, [open, savedSeq, currentSig]);
+
+  // 未修改默认模板时切换运行模式，同步刷新脏检测基线避免误报「未保存」
+  useEffect(() => {
+    if (!open) return;
+    if (baselineSeq !== prevBaselineSeqRef.current) {
+      prevBaselineSeqRef.current = baselineSeq;
+      initialSigRef.current = currentSig;
+    }
+  }, [open, baselineSeq, currentSig]);
+
+  // 校验失败时自动切换到对应标签页
+  useEffect(() => {
+    if (!open || !focusTabReq) return;
+    setActiveTab(focusTabReq.tab);
+  }, [open, focusTabReq]);
+
+  const handleStopEval = useCallback(() => {
+    evalAbortRef.current?.abort();
+    evalAbortRef.current = null;
+  }, []);
+
+  useEffect(
+    () => () => {
+      evalAbortRef.current?.abort();
+      evalAbortRef.current = null;
+    },
+    [],
+  );
 
   const isDirty = Boolean(
     open && !loadingFiles && initialSigRef.current !== null && currentSig !== initialSigRef.current,
@@ -389,10 +670,59 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
   }, [isDirty, onClose, saving]);
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  useDialogLayer(open, dialogRef, requestClose);
+  useDialogLayer(open, dialogRef, requestClose, { closeOnEscape: false });
 
   const activeFile = files.find((f) => f.path === activeFilePath) ?? files[0];
   const activeFileLang = activeFile ? inferCodeLanguage(activeFile.path, scriptLang) : scriptLang;
+
+  const handleJumpToLocation = useCallback(
+    (filePath: string, line: number, col = 0) => {
+      setActiveTab("code");
+      if (activeFile?.path !== filePath) {
+        pendingJumpRef.current = { filePath, line, col };
+        onSelectFile(filePath);
+        return;
+      }
+      pendingJumpRef.current = null;
+      window.requestAnimationFrame(() => {
+        codeEditorRef.current?.goToLocation(line, col);
+      });
+    },
+    [activeFile?.path, onSelectFile],
+  );
+
+  useEffect(() => {
+    const pending = pendingJumpRef.current;
+    if (!pending || activeTab !== "code" || activeFile?.path !== pending.filePath) {
+      return;
+    }
+    pendingJumpRef.current = null;
+    window.requestAnimationFrame(() => {
+      codeEditorRef.current?.goToLocation(pending.line, pending.col);
+    });
+  }, [activeFile?.path, activeTab]);
+
+  const handleToggleSidebar = useCallback(() => {
+    manualSidebarInSessionRef.current = true;
+    setSidebarOpen((prev) => {
+      const next = !prev;
+      if (!splitDebug) {
+        sidebarBeforeSplitRef.current = null;
+        if (!isNarrowEditorViewport()) {
+          writeEditorSidebarPref(next ? "open" : "closed");
+        }
+      }
+      return next;
+    });
+  }, [splitDebug]);
+
+  const handleToggleWordWrap = useCallback(() => {
+    setWordWrap((prev) => {
+      const next = !prev;
+      writeEditorWordWrap(next);
+      return next;
+    });
+  }, []);
 
   const handleToggleSplitDebug = useCallback(() => {
     if (isHeadlessMode || isHeadlessOnly) return;
@@ -400,6 +730,10 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
       const next = !prev;
       if (next) {
         setActiveTab("code");
+        setSidebarOpen((curSidebar) => {
+          sidebarBeforeSplitRef.current = curSidebar;
+          return false;
+        });
         if (!debugDeviceId && devices.length > 0) {
           const fallback =
             devices.find((d) => d.deviceId === activeDeviceId) ??
@@ -407,6 +741,10 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
             devices[0];
           if (fallback) setDebugDeviceId(fallback.deviceId);
         }
+      } else if (sidebarBeforeSplitRef.current !== null) {
+        const restore = sidebarBeforeSplitRef.current;
+        sidebarBeforeSplitRef.current = null;
+        setSidebarOpen(restore);
       }
       return next;
     });
@@ -449,136 +787,32 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
     [onPermissionsChange, permissions, pushToast, t],
   );
 
-  const handleRunFullScript = useCallback(async () => {
-    if (evalRunning) return;
-    if (!canRunSnippet) {
-      pushToast(
-        isHeadlessMode
-          ? t("scripts.editor.noDebugHeadlessTitle")
-          : t("scripts.editor.noDebugDevice"),
-        {
-          tone: "warn",
-          detail: isHeadlessMode
-            ? t("scripts.editor.noDebugHeadlessDetail")
-            : t("scripts.editor.noDebugDeviceDetail"),
-        },
-      );
-      return;
-    }
-    const draftFiles = files.map((f) => ({ path: f.path, content: f.content }));
-    if (draftFiles.length === 0) return;
-    lastRunRef.current = { mode: "script" };
-    const parsedParams = extractDefaultParamsFromSchema(paramsJson);
-    setEvalRunning(true);
-    setConsoleOpen(true);
-    const parsedAllowedEnv = Array.from(
-      new Set(
-        allowedEnvText
-          .split(/[\s,，;；]+/)
-          .map((v) => v.trim())
-          .filter(Boolean),
-      ),
-    );
-    const evalPayload = {
-      mode: "script" as const,
-      entry: entryPath,
-      files: draftFiles,
-      language: scriptLang,
-      scriptId: editingExisting && scriptId ? scriptId : undefined,
-      permissions,
-      ...(accountEnv.trim() ? { accountEnv: accountEnv.trim() } : {}),
-      ...(parsedAllowedEnv.length > 0 ? { allowedEnv: parsedAllowedEnv } : {}),
-      timeoutMs: Number(timeoutMs) > 0 ? Math.min(Number(timeoutMs), 120_000) : 60_000,
-      dryRun: evalDryRun,
-      params: parsedParams,
-    };
+  const handleFormatActiveFile = useCallback(async () => {
+    if (formattingCode || !activeFile) return;
+    setFormattingCode(true);
     try {
-      const res =
-        useHeadlessEval || !debugDevice
-          ? await api.evalHeadlessSnippet(evalPayload)
-          : await api.evalDeviceSnippet(debugDevice.deviceId, evalPayload);
-      setEvalResult({
-        mode: "script",
-        ok: res.ok,
-        durationMs: res.durationMs,
-        output: res.output,
-        error: res.error,
-        logs: res.logs.map((l, i) => ({ ...l, _key: `${l.ts}-${l.level}-${i}` })),
-        snippetPreview: entryPath,
-      });
-      if (res.ok) {
-        pushToast(t("scripts.editor.runScriptDoneToast", { durationMs: res.durationMs }), {
-          tone: "success",
-        });
-      } else {
-        pushToast(t("scripts.editor.runScriptFailToast"), { tone: "danger", detail: res.error });
+      const formatted = await formatCodeSource(activeFile.content, activeFileLang);
+      if (formatted !== activeFile.content) {
+        onUpdateFileContent(activeFile.path, formatted);
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setEvalResult({
-        mode: "script",
-        ok: false,
-        durationMs: 0,
-        error: message,
-        logs: [],
-        snippetPreview: entryPath,
-      });
-      pushToast(t("scripts.editor.runScriptRequestFailToast"), {
-        tone: "danger",
-        detail: message,
-      });
+      const detail = err instanceof Error ? err.message : String(err);
+      pushToast(t("scripts.editor.formatCodeFailed"), { tone: "danger", detail });
     } finally {
-      setEvalRunning(false);
+      setFormattingCode(false);
     }
-  }, [
-    accountEnv,
-    allowedEnvText,
-    canRunSnippet,
-    debugDevice,
-    editingExisting,
-    entryPath,
-    evalDryRun,
-    evalRunning,
-    files,
-    isHeadlessMode,
-    paramsJson,
-    permissions,
-    pushToast,
-    scriptId,
-    scriptLang,
-    t,
-    timeoutMs,
-    useHeadlessEval,
-  ]);
+  }, [activeFile, activeFileLang, formattingCode, onUpdateFileContent, pushToast, t]);
 
-  const handleRunSnippet = useCallback(
-    async (overrideCode?: string) => {
-      if (evalRunning) return;
-      if (!canRunSnippet) {
-        pushToast(
-          isHeadlessMode
-            ? t("scripts.editor.noDebugHeadlessTitle")
-            : t("scripts.editor.noDebugDevice"),
-          {
-            tone: "warn",
-            detail: isHeadlessMode
-              ? t("scripts.editor.noDebugHeadlessDetail")
-              : t("scripts.editor.noDebugDeviceDetail"),
-          },
-        );
-        return;
-      }
-      const snippet = (
-        overrideCode ??
-        codeEditorRef.current?.getSelectionOrLine()?.text ??
-        ""
-      ).trim();
-      if (!snippet) {
-        pushToast(t("scripts.editor.emptySnippet"), { tone: "info" });
-        return;
-      }
-      lastRunRef.current = { mode: "snippet", code: snippet };
-      const parsedParams = extractDefaultParamsFromSchema(paramsJson);
+  const executeDraftEval = useCallback(
+    async (
+      target:
+        | { mode: "script"; draftFiles: Array<{ path: string; content: string }> }
+        | { mode: "snippet"; snippet: string },
+    ) => {
+      const parsedParams = hasConfiguredParams
+        ? draftParams
+        : extractDefaultParamsFromSchema(paramsJson);
+      onClearEditorError?.();
       setEvalRunning(true);
       setConsoleOpen(true);
       const parsedAllowedEnv = Array.from(
@@ -589,51 +823,99 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
             .filter(Boolean),
         ),
       );
-      const evalPayload = {
-        mode: "snippet" as const,
-        code: snippet,
-        language: (activeFileLang === "js" ? "js" : "ts") as "ts" | "js",
+      const basePayload = {
         scriptId: editingExisting && scriptId ? scriptId : undefined,
         permissions,
         ...(accountEnv.trim() ? { accountEnv: accountEnv.trim() } : {}),
         ...(parsedAllowedEnv.length > 0 ? { allowedEnv: parsedAllowedEnv } : {}),
-        timeoutMs: Number(timeoutMs) > 0 ? Math.min(Number(timeoutMs), 60_000) : 30_000,
         dryRun: evalDryRun,
         params: parsedParams,
       };
+      const evalPayload =
+        target.mode === "script"
+          ? {
+              ...basePayload,
+              mode: "script" as const,
+              entry: entryPath,
+              files: target.draftFiles,
+              language: scriptLang,
+              timeoutMs: Number(timeoutMs) > 0 ? Math.min(Number(timeoutMs), 120_000) : 60_000,
+            }
+          : {
+              ...basePayload,
+              mode: "snippet" as const,
+              code: target.snippet,
+              language: (activeFileLang === "js" ? "js" : "ts") as "ts" | "js",
+              timeoutMs: Number(timeoutMs) > 0 ? Math.min(Number(timeoutMs), 60_000) : 30_000,
+            };
+      const snippetPreview =
+        target.mode === "script" ? entryPath : (target.snippet.split("\n")[0]?.slice(0, 60) ?? "");
+      const controller = new AbortController();
+      evalAbortRef.current = controller;
       try {
         const res =
           useHeadlessEval || !debugDevice
-            ? await api.evalHeadlessSnippet(evalPayload)
-            : await api.evalDeviceSnippet(debugDevice.deviceId, evalPayload);
+            ? await api.evalHeadlessSnippet(evalPayload, { signal: controller.signal })
+            : await api.evalDeviceSnippet(debugDevice.deviceId, evalPayload, {
+                signal: controller.signal,
+              });
         setEvalResult({
-          mode: "snippet",
+          mode: target.mode,
           ok: res.ok,
           durationMs: res.durationMs,
           output: res.output,
           error: res.error,
+          errorCode: res.errorCode,
+          stack: res.stack,
           logs: res.logs.map((l, i) => ({ ...l, _key: `${l.ts}-${l.level}-${i}` })),
-          snippetPreview: snippet.split("\n")[0]?.slice(0, 60) ?? "",
+          snippetPreview,
         });
         if (res.ok) {
-          pushToast(t("scripts.editor.evalDoneToast", { durationMs: res.durationMs }), {
-            tone: "success",
-          });
+          pushToast(
+            t(
+              target.mode === "script"
+                ? "scripts.editor.runScriptDoneToast"
+                : "scripts.editor.evalDoneToast",
+              { durationMs: res.durationMs },
+            ),
+            { tone: "success" },
+          );
         } else {
-          pushToast(t("scripts.editor.evalFailToast"), { tone: "danger", detail: res.error });
+          pushToast(
+            t(
+              target.mode === "script"
+                ? "scripts.editor.runScriptFailToast"
+                : "scripts.editor.evalFailToast",
+            ),
+            { tone: "danger", detail: res.error },
+          );
         }
       } catch (err) {
+        if (controller.signal.aborted) {
+          pushToast(t("scripts.editor.evalAbortedToast"), { tone: "info" });
+          return;
+        }
         const message = err instanceof Error ? err.message : String(err);
         setEvalResult({
-          mode: "snippet",
+          mode: target.mode,
           ok: false,
           durationMs: 0,
           error: message,
           logs: [],
-          snippetPreview: snippet.split("\n")[0]?.slice(0, 60) ?? "",
+          snippetPreview,
         });
-        pushToast(t("scripts.editor.evalRequestFailToast"), { tone: "danger", detail: message });
+        pushToast(
+          t(
+            target.mode === "script"
+              ? "scripts.editor.runScriptRequestFailToast"
+              : "scripts.editor.evalRequestFailToast",
+          ),
+          { tone: "danger", detail: message },
+        );
       } finally {
+        if (evalAbortRef.current === controller) {
+          evalAbortRef.current = null;
+        }
         setEvalRunning(false);
       }
     },
@@ -641,23 +923,76 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
       accountEnv,
       activeFileLang,
       allowedEnvText,
-      canRunSnippet,
       debugDevice,
+      draftParams,
       editingExisting,
+      entryPath,
       evalDryRun,
-      evalRunning,
-      isHeadlessMode,
+      hasConfiguredParams,
+      onClearEditorError,
       paramsJson,
       permissions,
       pushToast,
       scriptId,
+      scriptLang,
       t,
       timeoutMs,
       useHeadlessEval,
     ],
   );
 
+  const ensureCanRunEval = useCallback(() => {
+    if (canRunSnippet) return true;
+    pushToast(
+      isHeadlessMode ? t("scripts.editor.noDebugHeadlessTitle") : t("scripts.editor.noDebugDevice"),
+      {
+        tone: "warn",
+        detail: isHeadlessMode
+          ? t("scripts.editor.noDebugHeadlessDetail")
+          : t("scripts.editor.noDebugDeviceDetail"),
+      },
+    );
+    return false;
+  }, [canRunSnippet, isHeadlessMode, pushToast, t]);
+
+  const handleRunFullScript = useCallback(async () => {
+    if (evalRunning || !ensureCanRunEval()) return;
+    const draftFiles = files.map((f) => ({ path: f.path, content: f.content }));
+    if (draftFiles.length === 0) return;
+    lastRunRef.current = { mode: "script" };
+    await executeDraftEval({ mode: "script", draftFiles });
+  }, [ensureCanRunEval, evalRunning, executeDraftEval, files]);
+
+  const handleRunSnippet = useCallback(
+    async (overrideCode?: string) => {
+      if (evalRunning || !ensureCanRunEval()) return;
+      const snippet = (
+        overrideCode ??
+        codeEditorRef.current?.getSelectionOrLine()?.text ??
+        ""
+      ).trim();
+      if (!snippet) {
+        pushToast(t("scripts.editor.emptySnippet"), { tone: "info" });
+        return;
+      }
+      // 选中了包含 export default / defineScript 的完整脚本模块时，直接按完整脚本试运行，避免包装进 run(ctx) 触发 Unexpected "export"
+      if (
+        /^\s*export\s+(?:default|async\s+function\s+run|function\s+run|const\s+run)\b/m.test(
+          snippet,
+        )
+      ) {
+        await handleRunFullScript();
+        return;
+      }
+      lastRunRef.current = { mode: "snippet", code: snippet };
+      await executeDraftEval({ mode: "snippet", snippet });
+    },
+    [ensureCanRunEval, evalRunning, executeDraftEval, handleRunFullScript, pushToast, t],
+  );
+
   const handleRunShortcut = useCallback(() => {
+    setRunMenuOpen(false);
+    setParamsPopoverOpen(false);
     if (hasSelection && activeFileLang !== "json") {
       void handleRunSnippet();
     } else {
@@ -696,10 +1031,11 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
       parts.push(`[${log.level}] ${log.message}${extra ? ` ${extra}` : ""}`);
     }
     const text = parts.join("\n") || "(empty)";
-    void navigator.clipboard
-      ?.writeText(text)
-      .then(() => pushToast(t("scripts.editor.copiedOutput"), { tone: "success" }))
-      .catch(() => pushToast(t("scripts.editor.copyFailed"), { tone: "warn" }));
+    void copyTextToClipboard(text).then((ok) =>
+      pushToast(ok ? t("scripts.editor.copiedOutput") : t("scripts.editor.copyFailed"), {
+        tone: ok ? "success" : "warn",
+      }),
+    );
   }, [evalResult, pushToast, t]);
 
   if (!open) return null;
@@ -719,10 +1055,11 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
           scriptId={scriptId}
           scriptName={scriptName}
           version={version}
-          scriptLang={scriptLang}
           isHeadlessOnly={isHeadlessOnly}
           isHeadlessMode={isHeadlessMode}
           isDirty={isDirty}
+          saving={saving}
+          canDryRun={canDryRun}
           activeTab={activeTab}
           fileCount={files.length}
           permissionCount={permissions.length}
@@ -732,6 +1069,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
           onApplyScriptMode={onApplyScriptMode}
           onSelectTab={setActiveTab}
           onToggleSplitDebug={handleToggleSplitDebug}
+          onSave={onSave}
           onRequestClose={requestClose}
         />
 
@@ -739,273 +1077,445 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
         <div className="pl-editor-body">
           {editorError && (
             <div role="alert" className="pl-editor-error-banner">
-              <strong>{t("scripts.editor.compileErrorPrefix")}</strong>
-              <span className="mono">{editorError}</span>
+              <div className="pl-flex-1 pl-min-w-0">
+                <strong>{t("scripts.editor.compileErrorPrefix")}</strong>
+                <span className="mono">{editorError}</span>
+              </div>
+              {bannerErrorLoc && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="pl-editor-error-jump"
+                  onClick={() =>
+                    handleJumpToLocation(
+                      bannerErrorLoc.filePath,
+                      bannerErrorLoc.line,
+                      bannerErrorLoc.col,
+                    )
+                  }
+                >
+                  <Crosshair size={12} />
+                  {t("scripts.editor.jumpToErrorLocation", {
+                    file: bannerErrorLoc.filePath,
+                    line: bannerErrorLoc.line,
+                  })}
+                </Button>
+              )}
+              {onClearEditorError && (
+                <button
+                  type="button"
+                  className="pl-editor-error-dismiss"
+                  title={t("scripts.editor.dismissError")}
+                  aria-label={t("scripts.editor.dismissError")}
+                  onClick={onClearEditorError}
+                >
+                  <X size={14} />
+                </button>
+              )}
             </div>
           )}
 
-          {activeTab === "code" && (
-            <div
-              role="tabpanel"
-              id="editor-panel-code"
-              aria-labelledby="editor-tab-code"
-              className={splitDebug ? "pl-editor-split-layout" : "pl-editor-left-col"}
-              data-wide-preview={splitDebug && debugPreviewWide ? "true" : undefined}
-            >
-              <div className="pl-editor-left-col">
-                <div
-                  className="pl-editor-code-layout"
-                  data-sidebar={sidebarOpen ? "open" : "closed"}
-                >
-                  {sidebarOpen && (
-                    <EditorFileSidebar
-                      key={openSessionSeq}
-                      files={files}
-                      activeFilePath={activeFile?.path ?? ""}
-                      entryPath={entryPath}
-                      scriptLang={scriptLang}
-                      loadingFiles={loadingFiles}
-                      visibleAssets={visibleAssets}
-                      editingExisting={editingExisting}
-                      scriptId={scriptId}
-                      isHeadless={isHeadlessOnly || isHeadlessMode}
-                      onSelectFile={onSelectFile}
-                      onAddFile={onAddFile}
-                      onDeleteFile={onDeleteFile}
-                      onInsertImageSnippet={(snippet) =>
-                        codeEditorRef.current?.insertAtCursor(snippet)
-                      }
-                      onAssetDeleted={(assetPath) =>
-                        setDeletedAssets((prev) => [...prev, assetPath])
-                      }
-                    />
-                  )}
+          <div
+            role="tabpanel"
+            id="editor-panel-code"
+            aria-labelledby="editor-tab-code"
+            className={splitDebug ? "pl-editor-split-layout" : "pl-editor-left-col"}
+            data-wide-preview={splitDebug && debugPreviewWide ? "true" : undefined}
+            style={
+              activeTab === "code"
+                ? splitDebug
+                  ? ({
+                      "--pl-editor-split-pane-w": `${effectiveSplitWidth}px`,
+                    } as CSSProperties)
+                  : undefined
+                : { display: "none" }
+            }
+          >
+            <div className="pl-editor-left-col">
+              <div className="pl-editor-code-layout" data-sidebar={sidebarOpen ? "open" : "closed"}>
+                {sidebarOpen && (
+                  <EditorFileSidebar
+                    key={openSessionSeq}
+                    files={files}
+                    activeFilePath={activeFile?.path ?? ""}
+                    entryPath={entryPath}
+                    scriptLang={scriptLang}
+                    loadingFiles={loadingFiles}
+                    visibleAssets={visibleAssets}
+                    editingExisting={editingExisting}
+                    scriptId={scriptId}
+                    isHeadless={isHeadlessOnly || isHeadlessMode}
+                    onSelectFile={onSelectFile}
+                    onAddFile={onAddFile}
+                    onDeleteFile={onDeleteFile}
+                    onInsertImageSnippet={(snippet) =>
+                      codeEditorRef.current?.insertAtCursor(snippet)
+                    }
+                    onAssetDeleted={(assetPath) => setDeletedAssets((prev) => [...prev, assetPath])}
+                  />
+                )}
 
-                  <section
-                    className="pl-editor-code-pane"
-                    aria-label={t("scripts.editor.codePaneAria")}
-                  >
-                    <div className="pl-editor-toolbar">
-                      <div className="pl-row pl-gap-1-5 pl-min-w-0">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          iconOnly
-                          title={
-                            sidebarOpen
-                              ? t("scripts.editor.toggleSidebarHide")
-                              : t("scripts.editor.toggleSidebarShow")
-                          }
-                          aria-label={
-                            sidebarOpen
-                              ? t("scripts.editor.toggleSidebarHide")
-                              : t("scripts.editor.toggleSidebarShow")
-                          }
-                          onClick={() => setSidebarOpen((v) => !v)}
+                <section
+                  className="pl-editor-code-pane"
+                  aria-label={t("scripts.editor.codePaneAria")}
+                >
+                  <div className="pl-editor-toolbar">
+                    <div className="pl-row pl-gap-1-5 pl-min-w-0">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        iconOnly
+                        title={
+                          sidebarOpen
+                            ? t("scripts.editor.toggleSidebarHide")
+                            : t("scripts.editor.toggleSidebarShow")
+                        }
+                        aria-label={
+                          sidebarOpen
+                            ? t("scripts.editor.toggleSidebarHide")
+                            : t("scripts.editor.toggleSidebarShow")
+                        }
+                        onClick={handleToggleSidebar}
+                      >
+                        {sidebarOpen ? <PanelLeftClose size={14} /> : <PanelLeftOpen size={14} />}
+                      </Button>
+                      {!sidebarOpen && files.length > 1 ? (
+                        <select
+                          className="pl-select pl-editor-file-select mono"
+                          value={activeFile?.path ?? entryPath}
+                          aria-label={t("scripts.editor.fileListAria")}
+                          onChange={(e) => onSelectFile(e.target.value)}
                         >
-                          {sidebarOpen ? <PanelLeftClose size={14} /> : <PanelLeftOpen size={14} />}
-                        </Button>
+                          {files.map((file) => (
+                            <option key={file.path} value={file.path}>
+                              {file.path}
+                              {file.path === entryPath
+                                ? ` (${t("scripts.editor.entryBadge")})`
+                                : ""}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
                         <strong className="mono truncate pl-text-sm">
                           {activeFile?.path ?? entryPath}
                         </strong>
-                      </div>
-                      <div className="pl-row pl-gap-1-5">
-                        {!splitDebug &&
-                          !isHeadlessMode &&
-                          !isHeadlessOnly &&
-                          compatibleDebugDevices.length > 0 && (
-                            <select
-                              className="pl-select pl-editor-device-select"
-                              value={
-                                useHeadlessEval
-                                  ? DEFAULT_HEADLESS_POOL_ID
-                                  : (debugDevice?.deviceId ?? "")
-                              }
-                              onChange={(e) => setDebugDeviceId(e.target.value)}
-                              aria-label={t("scripts.editor.selectDebugDeviceAria")}
-                              title={t("scripts.editor.debugDevice")}
-                            >
-                              {canHeadlessEval && (
-                                <option value={DEFAULT_HEADLESS_POOL_ID}>
-                                  {t("schedules.headlessBadge")}
-                                </option>
-                              )}
-                              {compatibleDebugDevices.map((d) => (
-                                <option key={d.deviceId} value={d.deviceId}>
-                                  {d.name}
-                                  {d.connectionStatus === "error"
-                                    ? ` (${t("scripts.editor.deviceOffline")})`
-                                    : ""}
-                                </option>
-                              ))}
-                            </select>
-                          )}
-                        <label
-                          htmlFor={dryRunCheckboxId}
-                          className="pl-row pl-editor-dryrun-label"
-                          title={
-                            useHeadlessEval
-                              ? t("scripts.editor.dryRunHeadlessTitle")
-                              : t("scripts.editor.dryRunTitle")
-                          }
-                        >
-                          <Checkbox
-                            id={dryRunCheckboxId}
-                            checked={evalDryRun}
-                            onChange={(e) => setEvalDryRun(e.target.checked)}
-                          />
-                          <span className="muted">{t("scripts.editor.dryRunLabel")}</span>
-                        </label>
-                        <Button
-                          size="sm"
-                          className="pl-btn-accent-soft"
-                          disabled={evalRunning || !canRunSnippet || files.length === 0}
-                          title={
-                            !canRunSnippet && isHeadlessMode
-                              ? t("scripts.editor.noDebugHeadlessTitle")
-                              : t("scripts.editor.runScriptTitle")
-                          }
-                          onClick={() => void handleRunFullScript()}
-                        >
-                          <Play size={12} />
-                          {evalRunning
-                            ? t("scripts.editor.runningScript")
-                            : t("scripts.editor.runScript")}
-                        </Button>
-                        {activeFileLang !== "json" && hasSelection && (
+                      )}
+                    </div>
+                    <div className="pl-row pl-gap-1-5">
+                      {!splitDebug &&
+                        !isHeadlessMode &&
+                        !isHeadlessOnly &&
+                        compatibleDebugDevices.length > 0 && (
+                          <select
+                            className="pl-select pl-editor-device-select"
+                            value={
+                              useHeadlessEval
+                                ? DEFAULT_HEADLESS_POOL_ID
+                                : (debugDevice?.deviceId ?? "")
+                            }
+                            onChange={(e) => setDebugDeviceId(e.target.value)}
+                            aria-label={t("scripts.editor.selectDebugDeviceAria")}
+                            title={t("scripts.editor.debugDevice")}
+                          >
+                            {canHeadlessEval && (
+                              <option value={DEFAULT_HEADLESS_POOL_ID}>
+                                {t("schedules.headlessBadge")}
+                              </option>
+                            )}
+                            {compatibleDebugDevices.map((d) => (
+                              <option key={d.deviceId} value={d.deviceId}>
+                                {d.name}
+                                {d.connectionStatus === "error"
+                                  ? ` (${t("scripts.editor.deviceOffline")})`
+                                  : ""}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      {hasConfiguredParams && parsedParamsSchema && (
+                        <div className="pl-editor-popover-wrap" ref={paramsPopoverRef}>
                           <Button
                             size="sm"
                             variant="ghost"
-                            disabled={evalRunning || !canRunSnippet}
+                            className="pl-editor-tool-toggle"
+                            data-active={paramsPopoverOpen || isDraftParamsCustomized || undefined}
+                            aria-haspopup="dialog"
+                            aria-expanded={paramsPopoverOpen}
+                            title={t("scripts.editor.debugParamsTitle")}
+                            onClick={() => setParamsPopoverOpen((v) => !v)}
+                          >
+                            <SlidersHorizontal size={12} />
+                            <span>{t("scripts.editor.debugParamsBtn")}</span>
+                          </Button>
+                          {paramsPopoverOpen && (
+                            <div
+                              className="pl-editor-params-popover"
+                              role="dialog"
+                              aria-label={t("scripts.editor.debugParamsTitle")}
+                            >
+                              <div className="pl-between pl-gap-2">
+                                <strong className="pl-text-xs">
+                                  {t("scripts.editor.debugParamsTitle")}
+                                </strong>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  disabled={!isDraftParamsCustomized}
+                                  onClick={() =>
+                                    setDraftParams(buildDefaultScriptParams(parsedParamsSchema))
+                                  }
+                                >
+                                  <RotateCcw size={11} />
+                                  {t("scripts.paramModal.resetDefault")}
+                                </Button>
+                              </div>
+                              <div className="pl-editor-params-popover-body">
+                                <ScriptParamsForm
+                                  schema={parsedParamsSchema}
+                                  value={draftParams}
+                                  onChange={setDraftParams}
+                                />
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      <label
+                        htmlFor={dryRunCheckboxId}
+                        data-checked={evalDryRun || undefined}
+                        className="pl-row pl-editor-dryrun-label"
+                        title={
+                          useHeadlessEval
+                            ? t("scripts.editor.dryRunHeadlessTitle")
+                            : t("scripts.editor.dryRunTitle")
+                        }
+                      >
+                        <Checkbox
+                          id={dryRunCheckboxId}
+                          checked={evalDryRun}
+                          onChange={(e) => setEvalDryRun(e.target.checked)}
+                        />
+                        <span className="muted">{t("scripts.editor.dryRunLabel")}</span>
+                      </label>
+                      {evalRunning ? (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          title={t("scripts.editor.stopRunTitle")}
+                          onClick={handleStopEval}
+                        >
+                          <Square size={11} />
+                          {t("scripts.editor.stopRun")}
+                        </Button>
+                      ) : (
+                        <div className="pl-editor-run-split" ref={runMenuRef}>
+                          <Button
+                            size="sm"
+                            className="pl-btn-accent-soft pl-editor-run-main"
+                            disabled={!canRunSnippet || files.length === 0}
                             title={
                               !canRunSnippet && isHeadlessMode
                                 ? t("scripts.editor.noDebugHeadlessTitle")
-                                : t("scripts.editor.runSnippetTitle")
+                                : hasSelection && activeFileLang !== "json"
+                                  ? t("scripts.editor.runSnippetTitle")
+                                  : t("scripts.editor.runScriptTitle")
                             }
-                            onClick={() => void handleRunSnippet()}
+                            onClick={handleRunShortcut}
                           >
-                            <Zap size={12} />
-                            {t("scripts.editor.evalSelection", { shortcut: formatShortcut("↵") })}
+                            {hasSelection && activeFileLang !== "json" ? (
+                              <>
+                                <Zap size={12} />
+                                {t("scripts.editor.evalSelectionShort")}
+                              </>
+                            ) : (
+                              <>
+                                <Play size={12} />
+                                {t("scripts.editor.runScript")}
+                              </>
+                            )}
                           </Button>
-                        )}
-                        {(evalResult || evalRunning) && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => setConsoleOpen((v) => !v)}
+                          <button
+                            type="button"
+                            className="pl-btn pl-btn-sm pl-btn-accent-soft pl-editor-run-caret"
+                            disabled={!canRunSnippet || files.length === 0}
+                            aria-haspopup="menu"
+                            aria-expanded={runMenuOpen}
+                            aria-label={t("scripts.editor.runMenuAria")}
+                            title={t("scripts.editor.runMenuAria")}
+                            onClick={() => setRunMenuOpen((v) => !v)}
                           >
-                            <Terminal size={12} />{" "}
-                            {consoleOpen
-                              ? t("scripts.editor.hideOutput")
-                              : t("scripts.editor.showOutput")}
-                          </Button>
-                        )}
-                        <span className="pl-editor-toolbar-sep" aria-hidden="true" />
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          iconOnly
-                          title={t("scripts.editor.findReplace", { shortcut: formatShortcut("F") })}
-                          aria-label={t("scripts.editor.findReplace", {
-                            shortcut: formatShortcut("F"),
-                          })}
-                          onClick={() => codeEditorRef.current?.openSearch()}
-                        >
-                          <Search size={13} />
+                            <ChevronDown size={12} aria-hidden="true" />
+                          </button>
+                          {runMenuOpen && (
+                            <div className="pl-editor-run-menu" role="menu">
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="pl-editor-run-menu-item"
+                                onClick={() => {
+                                  setRunMenuOpen(false);
+                                  void handleRunFullScript();
+                                }}
+                              >
+                                <Play size={12} />
+                                <span>{t("scripts.editor.runFullScriptMenu")}</span>
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="pl-editor-run-menu-item"
+                                disabled={activeFileLang === "json"}
+                                onClick={() => {
+                                  setRunMenuOpen(false);
+                                  void handleRunSnippet();
+                                }}
+                              >
+                                <Zap size={12} />
+                                <span>
+                                  {t("scripts.editor.runSelectionOrLineMenu", {
+                                    shortcut: formatShortcut("↵"),
+                                  })}
+                                </span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      {(evalResult || evalRunning) && (
+                        <Button size="sm" variant="ghost" onClick={() => setConsoleOpen((v) => !v)}>
+                          <Terminal size={12} />{" "}
+                          {consoleOpen
+                            ? t("scripts.editor.hideOutput")
+                            : t("scripts.editor.showOutput")}
                         </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          iconOnly
-                          data-active={wordWrap || undefined}
-                          className="pl-editor-tool-toggle"
-                          title={
-                            wordWrap
-                              ? t("scripts.editor.wordWrapOn")
-                              : t("scripts.editor.wordWrapOff")
-                          }
-                          aria-label={
-                            wordWrap
-                              ? t("scripts.editor.wordWrapOn")
-                              : t("scripts.editor.wordWrapOff")
-                          }
-                          aria-pressed={wordWrap}
-                          onClick={() => setWordWrap((v) => !v)}
-                        >
-                          <WrapText size={13} />
-                        </Button>
-                      </div>
-                    </div>
-                    {activeFile && (
-                      <Suspense
-                        fallback={
-                          <textarea
-                            className="pl-textarea mono"
-                            style={{ flex: 1, minHeight: 0 }}
-                            value={activeFile.content}
-                            onChange={(e) => onUpdateFileContent(activeFile.path, e.target.value)}
-                          />
-                        }
+                      )}
+                      <span className="pl-editor-toolbar-sep" aria-hidden="true" />
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        iconOnly
+                        title={t("scripts.editor.findReplace", { shortcut: formatShortcut("F") })}
+                        aria-label={t("scripts.editor.findReplace", {
+                          shortcut: formatShortcut("F"),
+                        })}
+                        onClick={() => codeEditorRef.current?.openSearch()}
                       >
-                        <CodeEditor
-                          ref={codeEditorRef}
+                        <Search size={13} />
+                      </Button>
+                    </div>
+                  </div>
+                  {activeFile && (
+                    <Suspense
+                      fallback={
+                        <textarea
+                          className="pl-textarea mono"
+                          style={{ flex: 1, minHeight: 0 }}
                           value={activeFile.content}
-                          onChange={(next) => onUpdateFileContent(activeFile.path, next)}
-                          language={activeFileLang}
-                          fillHeight
-                          wordWrap={wordWrap}
-                          ariaLabel={t("scripts.editor.sourceAria", { path: activeFile.path })}
-                          filePath={activeFile.path}
-                          permissions={permissions}
-                          assets={visibleAssetPaths}
-                          isHeadless={isHeadlessOnly || isHeadlessMode}
-                          externalError={editorError}
-                          onQuickAddPermission={handleQuickAddPermission}
-                          onRunSnippetShortcut={handleRunShortcut}
-                          onSaveShortcut={() => {
-                            if (!saving) onSave();
-                          }}
-                          onSelectionChange={setHasSelection}
-                          onCursorChange={setCursorInfo}
-                          onDiagnosticsChange={setDiagSummary}
+                          onChange={(e) => onUpdateFileContent(activeFile.path, e.target.value)}
                         />
-                      </Suspense>
-                    )}
-
-                    {consoleOpen && (evalResult || evalRunning) && (
-                      <EditorSnippetConsole
-                        evalResult={evalResult}
-                        evalRunning={evalRunning}
-                        canRerun={Boolean(lastRunRef.current)}
-                        onRerun={handleRerunLast}
-                        onCopy={handleCopyConsoleOutput}
-                        onClear={() => {
-                          setEvalResult(null);
-                          setConsoleOpen(false);
+                      }
+                    >
+                      <CodeEditor
+                        ref={codeEditorRef}
+                        value={activeFile.content}
+                        onChange={(next) => onUpdateFileContent(activeFile.path, next)}
+                        language={activeFileLang}
+                        fillHeight
+                        frameless
+                        wordWrap={wordWrap}
+                        ariaLabel={t("scripts.editor.sourceAria", { path: activeFile.path })}
+                        filePath={activeFile.path}
+                        knownFilePaths={knownFilePaths}
+                        permissions={permissions}
+                        assets={visibleAssetPaths}
+                        isHeadless={isHeadlessOnly || isHeadlessMode}
+                        externalError={
+                          editorError ?? (!evalResult?.ok ? evalResult?.error : null) ?? null
+                        }
+                        onQuickAddPermission={handleQuickAddPermission}
+                        onRunSnippetShortcut={handleRunShortcut}
+                        onSaveShortcut={() => {
+                          if (!saving) onSave();
                         }}
-                        onHide={() => setConsoleOpen(false)}
+                        onFormatShortcut={() => void handleFormatActiveFile()}
+                        onSelectionChange={setHasSelection}
+                        onCursorChange={setCursorInfo}
+                        onDiagnosticsChange={setDiagSummary}
                       />
-                    )}
+                    </Suspense>
+                  )}
 
-                    <EditorStatusBar
-                      cursorInfo={cursorInfo}
-                      diagSummary={diagSummary}
+                  {consoleOpen && (evalResult || evalRunning) && (
+                    <EditorSnippetConsole
+                      evalResult={evalResult}
                       evalRunning={evalRunning}
-                      canRunSnippet={canRunSnippet}
-                      saving={saving}
-                      onOpenLintPanel={() => codeEditorRef.current?.openLintPanel()}
-                      onOpenSearch={() => codeEditorRef.current?.openSearch()}
-                      onRunSnippet={handleRunShortcut}
-                      onSave={() => onSave()}
+                      canRerun={Boolean(lastRunRef.current)}
+                      permissions={permissions}
+                      files={files}
+                      onRerun={handleRerunLast}
+                      onCopy={handleCopyConsoleOutput}
+                      onClear={() => {
+                        setEvalResult(null);
+                        setConsoleOpen(false);
+                      }}
+                      onHide={() => setConsoleOpen(false)}
+                      onQuickAddPermission={handleQuickAddPermission}
+                      onQuickSave={
+                        !editingExisting
+                          ? () => {
+                              if (!saving) onSave();
+                            }
+                          : undefined
+                      }
+                      onJumpToLocation={handleJumpToLocation}
                     />
-                  </section>
-                </div>
-              </div>
+                  )}
 
-              {splitDebug && !isHeadlessMode && !isHeadlessOnly && (
+                  <EditorStatusBar
+                    cursorInfo={cursorInfo}
+                    diagSummary={diagSummary}
+                    language={activeFileLang}
+                    wordWrap={wordWrap}
+                    formattingCode={formattingCode}
+                    canFormat={Boolean(activeFile)}
+                    onFormatCode={() => void handleFormatActiveFile()}
+                    onToggleWordWrap={handleToggleWordWrap}
+                    onOpenLintPanel={() => codeEditorRef.current?.openLintPanel()}
+                  />
+                </section>
+              </div>
+            </div>
+
+            {splitDebug && !isHeadlessMode && !isHeadlessOnly && (
+              <>
+                {/* biome-ignore lint/a11y/useSemanticElements: 可拖拽可聚焦的分屏分隔条按 ARIA 规范使用 role="separator" */}
+                <div
+                  className="pl-editor-split-resizer"
+                  role="separator"
+                  tabIndex={0}
+                  aria-orientation="vertical"
+                  aria-valuenow={effectiveSplitWidth}
+                  aria-valuemin={MIN_SPLIT_WIDTH}
+                  aria-valuemax={MAX_SPLIT_WIDTH}
+                  aria-label={t("scripts.editor.resizeSplitAria")}
+                  onPointerDown={handleStartSplitResize}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowLeft") {
+                      e.preventDefault();
+                      const next = Math.min(MAX_SPLIT_WIDTH, effectiveSplitWidth + 24);
+                      setSplitWidth(next);
+                      writeEditorSplitWidth(next);
+                    } else if (e.key === "ArrowRight") {
+                      e.preventDefault();
+                      const next = Math.max(MIN_SPLIT_WIDTH, effectiveSplitWidth - 24);
+                      setSplitWidth(next);
+                      writeEditorSplitWidth(next);
+                    }
+                  }}
+                />
                 <EditorSplitDebugPane
                   active={open && splitDebug}
-                  devices={devices}
+                  devices={compatibleDebugDevices}
                   debugDevice={debugDevice}
                   editingExisting={editingExisting}
                   scriptId={scriptId}
@@ -1017,9 +1527,9 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                   onAssetsChanged={handleAssetsChanged}
                   onNotify={pushToast}
                 />
-              )}
-            </div>
-          )}
+              </>
+            )}
+          </div>
 
           {activeTab === "meta" && (
             <div
@@ -1047,6 +1557,9 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                 onTimeoutMsChange={onTimeoutMsChange}
                 triggerMode={triggerMode}
                 onTriggerModeChange={onTriggerModeChange}
+                defaultInQueue={defaultInQueue}
+                onDefaultInQueueChange={onDefaultInQueueChange}
+                isSuite={isSuite}
                 author={author}
                 onAuthorChange={onAuthorChange}
                 authorUrl={authorUrl}
@@ -1063,6 +1576,8 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                 onDescriptionChange={onDescriptionChange}
                 platforms={platforms}
                 onPlatformsChange={onPlatformsChange}
+                fieldError={fieldError}
+                focusFieldSeq={focusTabReq?.seq ?? 0}
               />
             </div>
           )}
@@ -1078,6 +1593,7 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                 isHeadlessOnly={isHeadlessOnly}
                 isHeadlessMode={isHeadlessMode}
                 permissions={permissions}
+                detectedPermissions={detectedPermissions}
                 onPermissionsChange={onPermissionsChange}
                 accountEnv={accountEnv}
                 onAccountEnvChange={onAccountEnvChange}
@@ -1100,40 +1616,12 @@ export function ScriptEditorModal(props: ScriptEditorModalProps) {
                 onParamsJsonChange={onParamsJsonChange}
                 onFormatParamsJson={onFormatParamsJson}
                 exampleParamsSchema={exampleParamsSchema}
+                previewValues={draftParams}
+                onPreviewValuesChange={setDraftParams}
               />
             </div>
           )}
         </div>
-
-        {/* 底部固定操作栏 */}
-        <footer className="pl-editor-footer">
-          <span className="muted pl-text-xs">
-            {t("scripts.editor.footerFiles", { count: files.length })}
-            {visibleAssets.length > 0
-              ? t("scripts.editor.footerAssets", { count: visibleAssets.length })
-              : ""}
-            {t("scripts.editor.footerPermissions", { count: permissions.length })}
-          </span>
-          <div className="pl-row pl-gap-2">
-            <Button
-              disabled={saving || !canDryRun}
-              title={
-                !canDryRun
-                  ? isHeadlessMode
-                    ? t("scripts.editor.dryRunHeadlessIncompatibleTitle")
-                    : t("scripts.editor.dryRunNoDeviceTitle")
-                  : t("scripts.editor.saveAndDryRunTitle")
-              }
-              onClick={() => onSave({ dryRun: true })}
-            >
-              <Play size={13} />{" "}
-              {saving ? t("scripts.editor.processing") : t("scripts.editor.saveAndDryRun")}
-            </Button>
-            <Button variant="primary" loading={saving} onClick={() => onSave()}>
-              {saving ? t("scripts.editor.compiling") : t("scripts.editor.compileAndSave")}
-            </Button>
-          </div>
-        </footer>
       </dialog>
 
       <ConfirmDialog

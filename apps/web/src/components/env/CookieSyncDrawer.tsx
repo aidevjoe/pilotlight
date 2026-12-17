@@ -36,7 +36,9 @@ import {
   ConfirmDialog,
   Drawer,
   EmptyState,
+  FieldError,
   FilterChip,
+  FormErrorBanner,
   Modal,
   SegmentedControl,
   Skeleton,
@@ -304,6 +306,23 @@ export function CookieSyncDrawer({
     rules: EditableRule[],
   ) => JSON.stringify({ name, mode, remoteUrl, pollIntervalMin, uuid, password, enabled, rules });
 
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const clearFieldError = (...keys: string[]) => {
+    setFieldErrors((prev) => {
+      let changed = false;
+      for (const k of keys) {
+        if (prev[k]) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return prev;
+      const next = { ...prev };
+      for (const k of keys) delete next[k];
+      return next;
+    });
+  };
+
   const openCreateModal = () => {
     setEditingSource(null);
     setFormName("");
@@ -317,6 +336,7 @@ export function CookieSyncDrawer({
     setFormRules([]);
     setInitialFormSnap(serializeForm("", "push", "", 30, "", "", true, []));
     setConfirmDiscardModal(false);
+    setFieldErrors({});
     setModalOpen(true);
   };
 
@@ -352,6 +372,7 @@ export function CookieSyncDrawer({
       ),
     );
     setConfirmDiscardModal(false);
+    setFieldErrors({});
     setModalOpen(true);
   };
 
@@ -387,16 +408,14 @@ export function CookieSyncDrawer({
 
   const handleSave = async () => {
     const name = formName.trim();
+    const nextErrors: Record<string, string> = {};
     if (!name) {
-      pushToast(t("env.cookieSync.toastNameRequired"), { tone: "warn" });
-      return;
+      nextErrors.name = t("env.cookieSync.toastNameRequired");
     }
-    if (
-      formMode === "pull" &&
-      (!formRemoteUrl.trim() || !formUuid.trim() || !formPassword.trim())
-    ) {
-      pushToast(t("env.cookieSync.toastRemoteRequired"), { tone: "warn" });
-      return;
+    if (formMode === "pull") {
+      if (!formRemoteUrl.trim()) nextErrors.remoteUrl = t("env.cookieSync.toastRemoteRequired");
+      if (!formUuid.trim()) nextErrors.uuid = t("env.cookieSync.toastRemoteRequired");
+      if (!formPassword.trim()) nextErrors.password = t("env.cookieSync.toastRemoteRequired");
     }
 
     const compiledRules: CookieSyncRule[] = [];
@@ -408,15 +427,16 @@ export function CookieSyncDrawer({
         .map((d) => d.trim())
         .filter(Boolean);
       const envName = r.envName.trim();
-      if (domains.length === 0 || !envName || !VALID_ENV_NAME_RE.test(envName)) {
-        pushToast(t("env.cookieSync.toastRuleInvalid", { index: i + 1 }), { tone: "warn" });
-        return;
+      if (domains.length === 0) {
+        nextErrors[`rule:${r.id}:domains`] = t("env.cookieSync.toastRuleInvalid", { index: i + 1 });
+      }
+      if (!envName || !VALID_ENV_NAME_RE.test(envName)) {
+        nextErrors[`rule:${r.id}:envName`] = t("env.cookieSync.toastRuleInvalid", { index: i + 1 });
       }
       if (r.triggerMode !== "none" && !r.triggerScriptId.trim()) {
-        pushToast(t("env.cookieSync.toastRuleTriggerRequired", { index: i + 1 }), {
-          tone: "warn",
+        nextErrors[`rule:${r.id}:triggerScriptId`] = t("env.cookieSync.toastRuleTriggerRequired", {
+          index: i + 1,
         });
-        return;
       }
       const keys = r.keysText
         .split(/[,，\n]/)
@@ -440,6 +460,11 @@ export function CookieSyncDrawer({
       });
     }
 
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      return;
+    }
+    setFieldErrors({});
     setSaving(true);
     try {
       const pullFields =
@@ -483,10 +508,7 @@ export function CookieSyncDrawer({
       await loadData();
       onSynced?.();
     } catch (err) {
-      pushToast(t("env.cookieSync.toastSaveFailed"), {
-        tone: "danger",
-        detail: err instanceof Error ? err.message : String(err),
-      });
+      setFieldErrors({ form: err instanceof Error ? err.message : String(err) });
     } finally {
       setSaving(false);
     }
@@ -1458,12 +1480,16 @@ export function CookieSyncDrawer({
         }
       >
         <div className="pl-flex-col pl-gap-3-5">
+          <FormErrorBanner message={fieldErrors.form} />
           <div className="pl-field">
             <span className="pl-label">{t("env.cookieSync.modeLabel")}</span>
             <SegmentedControl<CookieSyncMode>
               ariaLabel={t("env.cookieSync.modeLabel")}
               value={formMode}
-              onChange={setFormMode}
+              onChange={(next) => {
+                setFormMode(next);
+                clearFieldError("remoteUrl", "uuid", "password");
+              }}
               options={[
                 { value: "push", label: t("env.cookieSync.modePush") },
                 { value: "pull", label: t("env.cookieSync.modePull") },
@@ -1482,8 +1508,12 @@ export function CookieSyncDrawer({
               className="pl-input"
               placeholder={t("env.cookieSync.placeholderName")}
               value={formName}
-              onChange={(e) => setFormName(e.target.value)}
+              onChange={(e) => {
+                setFormName(e.target.value);
+                clearFieldError("name");
+              }}
             />
+            <FieldError message={fieldErrors.name} />
           </label>
 
           {formMode === "pull" ? (
@@ -1494,8 +1524,12 @@ export function CookieSyncDrawer({
                   className="pl-input mono"
                   placeholder={t("env.cookieSync.placeholderRemoteUrl")}
                   value={formRemoteUrl}
-                  onChange={(e) => setFormRemoteUrl(e.target.value)}
+                  onChange={(e) => {
+                    setFormRemoteUrl(e.target.value);
+                    clearFieldError("remoteUrl");
+                  }}
                 />
+                <FieldError message={fieldErrors.remoteUrl} />
               </label>
 
               <div
@@ -1511,8 +1545,12 @@ export function CookieSyncDrawer({
                     className="pl-input mono"
                     autoComplete="off"
                     value={formUuid}
-                    onChange={(e) => setFormUuid(e.target.value)}
+                    onChange={(e) => {
+                      setFormUuid(e.target.value);
+                      clearFieldError("uuid");
+                    }}
                   />
+                  <FieldError message={fieldErrors.uuid} />
                 </label>
                 <label className="pl-field">
                   <span className="pl-label">{t("env.cookieSync.fieldPasswordRequired")}</span>
@@ -1520,8 +1558,12 @@ export function CookieSyncDrawer({
                     className="pl-input mono"
                     autoComplete="off"
                     value={formPassword}
-                    onChange={(e) => setFormPassword(e.target.value)}
+                    onChange={(e) => {
+                      setFormPassword(e.target.value);
+                      clearFieldError("password");
+                    }}
                   />
+                  <FieldError message={fieldErrors.password} />
                 </label>
               </div>
 
@@ -1680,8 +1722,12 @@ export function CookieSyncDrawer({
                           className="pl-input mono"
                           placeholder={t("env.cookieSync.ruleDomainPlaceholder")}
                           value={rule.domainsText}
-                          onChange={(e) => updateRule(index, { domainsText: e.target.value })}
+                          onChange={(e) => {
+                            updateRule(index, { domainsText: e.target.value });
+                            clearFieldError(`rule:${rule.id}:domains`);
+                          }}
                         />
+                        <FieldError message={fieldErrors[`rule:${rule.id}:domains`]} />
                       </label>
                       <label className="pl-field">
                         <span className="pl-label">{t("env.cookieSync.ruleSourceType")}</span>
@@ -1756,8 +1802,12 @@ export function CookieSyncDrawer({
                           list="pl-cookie-sync-env-names"
                           placeholder="MY_COOKIE"
                           value={rule.envName}
-                          onChange={(e) => updateRule(index, { envName: e.target.value })}
+                          onChange={(e) => {
+                            updateRule(index, { envName: e.target.value });
+                            clearFieldError(`rule:${rule.id}:envName`);
+                          }}
                         />
+                        <FieldError message={fieldErrors[`rule:${rule.id}:envName`]} />
                       </label>
                       <label className="pl-field">
                         <span className="pl-label">{t("env.cookieSync.ruleEnvRemark")}</span>
@@ -1789,11 +1839,12 @@ export function CookieSyncDrawer({
                         <select
                           className="pl-input"
                           value={rule.triggerMode}
-                          onChange={(e) =>
+                          onChange={(e) => {
                             updateRule(index, {
                               triggerMode: e.target.value as CookieSyncTriggerMode,
-                            })
-                          }
+                            });
+                            clearFieldError(`rule:${rule.id}:triggerScriptId`);
+                          }}
                         >
                           <option value="none">{t("env.cookieSync.ruleTriggerNone")}</option>
                           <option value="on_recovery">
@@ -1808,7 +1859,10 @@ export function CookieSyncDrawer({
                           <select
                             className="pl-input"
                             value={rule.triggerScriptId}
-                            onChange={(e) => updateRule(index, { triggerScriptId: e.target.value })}
+                            onChange={(e) => {
+                              updateRule(index, { triggerScriptId: e.target.value });
+                              clearFieldError(`rule:${rule.id}:triggerScriptId`);
+                            }}
                           >
                             <option value="">
                               {t("env.cookieSync.ruleTriggerScriptPlaceholder")}
@@ -1819,6 +1873,7 @@ export function CookieSyncDrawer({
                               </option>
                             ))}
                           </select>
+                          <FieldError message={fieldErrors[`rule:${rule.id}:triggerScriptId`]} />
                         </label>
                       )}
                     </div>

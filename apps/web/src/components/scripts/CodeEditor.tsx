@@ -34,8 +34,7 @@ import {
   searchKeymap,
   selectSelectionMatches,
 } from "@codemirror/search";
-import { Compartment, EditorSelection, EditorState, Prec } from "@codemirror/state";
-import { oneDark } from "@codemirror/theme-one-dark";
+import { Compartment, EditorSelection, EditorState, Prec, StateEffect } from "@codemirror/state";
 import {
   placeholder as cmPlaceholder,
   crosshairCursor,
@@ -49,6 +48,7 @@ import {
   lineNumbers,
   rectangularSelection,
   tooltips,
+  type ViewUpdate,
 } from "@codemirror/view";
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import { type TranslateFn, useI18n } from "../../lib/i18n/index.js";
@@ -60,6 +60,7 @@ import {
   type PilotEditorContext,
 } from "./codeEditorExtensions.js";
 import { createCodeSearchPanel } from "./codeEditorSearchPanel.js";
+import { getPilotlightEditorTheme } from "./codeEditorTheme.js";
 
 export type CodeEditorLanguage = "ts" | "js" | "json";
 
@@ -80,6 +81,7 @@ export interface CodeEditorDiagnosticSummary {
 export interface CodeEditorHandle {
   getSelectionOrLine: () => { text: string; isSelection: boolean; lineNumber: number };
   insertAtCursor: (snippet: string) => void;
+  goToLocation: (line: number, col?: number) => void;
   openSearch: () => void;
   openLintPanel: () => void;
   foldAll: () => void;
@@ -132,11 +134,25 @@ function getLanguageExtension(language: CodeEditorLanguage) {
   return javascript({ typescript: language === "ts" });
 }
 
+const refreshLintEffect = StateEffect.define<null>();
+
+function needsLintRefresh(update: ViewUpdate): boolean {
+  return update.transactions.some((tr) => tr.effects.some((e) => e.is(refreshLintEffect)));
+}
+
+function triggerLintNow(view: EditorView) {
+  view.dispatch({ effects: refreshLintEffect.of(null) });
+  forceLinting(view);
+}
+
 function getLinterExtension(language: CodeEditorLanguage, getContext: () => PilotEditorContext) {
   if (language === "json") {
-    return linter(createPilotJsonLinter(), { delay: 300 });
+    return linter(createPilotJsonLinter(), { delay: 300, needsRefresh: needsLintRefresh });
   }
-  return linter(createPilotScriptLinter(getContext), { delay: 350 });
+  return linter(createPilotScriptLinter(getContext), {
+    delay: 350,
+    needsRefresh: needsLintRefresh,
+  });
 }
 
 function getCursorInfo(state: EditorState): CodeEditorCursorInfo {
@@ -168,23 +184,28 @@ function computeDiagnosticSummary(state: EditorState): CodeEditorDiagnosticSumma
   return { errors, warnings, infos };
 }
 
-function buildBaseTheme(minHeight: number, fillHeight: boolean) {
+function buildBaseTheme(minHeight: number, fillHeight: boolean, frameless: boolean) {
   return Prec.high(
     EditorView.theme({
       "&": {
+        position: "relative",
         fontSize: "var(--text-sm)",
-        borderRadius: "var(--radius-sm)",
-        border: "1px solid var(--border-subtle)",
+        borderRadius: frameless ? "0" : "var(--radius-sm)",
+        border: frameless ? "0" : "1px solid var(--border-subtle)",
         overflow: "hidden",
         backgroundColor: "var(--bg-surface)",
         color: "var(--text-primary)",
         ...(fillHeight ? { height: "100%", display: "flex", flexDirection: "column" } : {}),
       },
-      "&.cm-focused": {
-        outline: "none",
-        borderColor: "var(--border-focus)",
-        boxShadow: "var(--focus-ring)",
-      },
+      "&.cm-focused": frameless
+        ? {
+            outline: "none",
+          }
+        : {
+            outline: "none",
+            borderColor: "var(--border-focus)",
+            boxShadow: "var(--focus-ring)",
+          },
       ".cm-scroller": {
         minHeight: fillHeight ? "0" : `${minHeight}px`,
         maxHeight: fillHeight ? "none" : "460px",
@@ -193,7 +214,7 @@ function buildBaseTheme(minHeight: number, fillHeight: boolean) {
         lineHeight: "1.6",
       },
       ".cm-content": {
-        padding: "8px 0",
+        padding: "10px 0",
         caretColor: "var(--accent-primary)",
       },
       ".cm-cursor, .cm-dropCursor": {
@@ -204,7 +225,7 @@ function buildBaseTheme(minHeight: number, fillHeight: boolean) {
           backgroundColor: "color-mix(in srgb, var(--accent-primary) 22%, transparent)",
         },
       ".cm-activeLine": {
-        backgroundColor: "color-mix(in srgb, var(--accent-primary) 6%, transparent)",
+        backgroundColor: "color-mix(in srgb, var(--accent-primary) 5.5%, transparent)",
       },
       ".cm-gutters": {
         backgroundColor: "var(--bg-sunken)",
@@ -212,7 +233,7 @@ function buildBaseTheme(minHeight: number, fillHeight: boolean) {
         color: "var(--text-muted)",
       },
       ".cm-activeLineGutter": {
-        backgroundColor: "color-mix(in srgb, var(--accent-primary) 10%, var(--bg-sunken))",
+        backgroundColor: "color-mix(in srgb, var(--accent-primary) 9%, var(--bg-sunken))",
         color: "var(--text-primary)",
       },
     }),
@@ -225,10 +246,12 @@ export interface CodeEditorProps {
   language: CodeEditorLanguage;
   minHeight?: number;
   fillHeight?: boolean;
+  frameless?: boolean;
   wordWrap?: boolean;
   placeholder?: string;
   ariaLabel?: string;
   filePath?: string;
+  knownFilePaths?: readonly string[];
   permissions?: readonly string[];
   assets?: readonly string[];
   isHeadless?: boolean;
@@ -236,6 +259,7 @@ export interface CodeEditorProps {
   onQuickAddPermission?: (permission: string) => void;
   onRunSnippetShortcut?: () => void;
   onSaveShortcut?: () => void;
+  onFormatShortcut?: () => void;
   onSelectionChange?: (hasSelection: boolean) => void;
   onCursorChange?: (info: CodeEditorCursorInfo) => void;
   onDiagnosticsChange?: (summary: CodeEditorDiagnosticSummary) => void;
@@ -248,10 +272,12 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
     language,
     minHeight = 280,
     fillHeight = false,
+    frameless = false,
     wordWrap = false,
     placeholder,
     ariaLabel,
     filePath,
+    knownFilePaths,
     permissions,
     assets,
     isHeadless,
@@ -259,6 +285,7 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
     onQuickAddPermission,
     onRunSnippetShortcut,
     onSaveShortcut,
+    onFormatShortcut,
     onSelectionChange,
     onCursorChange,
     onDiagnosticsChange,
@@ -278,23 +305,36 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
   const onChangeRef = useRef(onChange);
   const onRunShortcutRef = useRef(onRunSnippetShortcut);
   const onSaveShortcutRef = useRef(onSaveShortcut);
+  const onFormatShortcutRef = useRef(onFormatShortcut);
   const onSelectionChangeRef = useRef(onSelectionChange);
   const onCursorChangeRef = useRef(onCursorChange);
   const onDiagnosticsChangeRef = useRef(onDiagnosticsChange);
   const onQuickAddPermRef = useRef(onQuickAddPermission);
+  const valueRef = useRef(value);
   const lastValueRef = useRef(value);
-  const lastDiagSigRef = useRef("0:0:0");
+  const lastDiagSigRef = useRef("");
   const filePathRef = useRef(filePath);
+  const knownFilePathsRef = useRef(knownFilePaths);
+  const prevFilePathRef = useRef(filePath ?? "");
+  const stateCacheRef = useRef<
+    Map<string, { state: EditorState; scrollTop: number; scrollLeft: number }>
+  >(new Map());
+  const createStateRef = useRef<((doc: string) => EditorState) | null>(null);
   const permissionsRef = useRef(permissions);
   const assetsRef = useRef(assets);
   const isHeadlessRef = useRef(isHeadless);
   const externalErrorRef = useRef(externalError);
-  const initialLanguageRef = useRef(language);
-  const initialWordWrapRef = useRef(wordWrap);
-  const initialPlaceholderRef = useRef(placeholder);
+  const languageRef = useRef(language);
+  const wordWrapRef = useRef(wordWrap);
+  const placeholderRef = useRef(placeholder);
   const tRef = useRef(t);
+  valueRef.current = value;
+  languageRef.current = language;
+  wordWrapRef.current = wordWrap;
+  placeholderRef.current = placeholder;
   tRef.current = t;
   filePathRef.current = filePath;
+  knownFilePathsRef.current = knownFilePaths;
   permissionsRef.current = permissions;
   assetsRef.current = assets;
   isHeadlessRef.current = isHeadless;
@@ -302,6 +342,7 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
   onChangeRef.current = onChange;
   onRunShortcutRef.current = onRunSnippetShortcut;
   onSaveShortcutRef.current = onSaveShortcut;
+  onFormatShortcutRef.current = onFormatShortcut;
   onSelectionChangeRef.current = onSelectionChange;
   onCursorChangeRef.current = onCursorChange;
   onDiagnosticsChangeRef.current = onDiagnosticsChange;
@@ -340,6 +381,19 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
           range: EditorSelection.cursor(range.from + snippet.length),
         }));
         view.dispatch(spec, { scrollIntoView: true });
+        view.focus();
+      },
+      goToLocation: (lineNum: number, colNum = 0) => {
+        const view = viewRef.current;
+        if (!view) return;
+        const clampedLine = Math.max(1, Math.min(view.state.doc.lines, Math.floor(lineNum)));
+        const line = view.state.doc.line(clampedLine);
+        const clampedCol = Math.max(0, Math.min(line.length, Math.floor(colNum)));
+        const pos = line.from + clampedCol;
+        view.dispatch({
+          selection: EditorSelection.cursor(pos),
+          effects: EditorView.scrollIntoView(pos, { y: "center" }),
+        });
         view.focus();
       },
       openSearch: () => {
@@ -391,114 +445,129 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
 
     const pilotCompletion = createPilotCompletionSource(getEditorContext);
     const jsonCompletion = createJsonCompletionSource(getEditorContext);
-    const langExt = getLanguageExtension(initialLanguageRef.current);
-    const lintExt = getLinterExtension(initialLanguageRef.current, getEditorContext);
-    const dark = detectDarkTheme();
 
-    const state = EditorState.create({
-      doc: lastValueRef.current,
-      extensions: [
-        Prec.highest(
+    const createFreshState = (doc: string): EditorState => {
+      const langExt = getLanguageExtension(languageRef.current);
+      const lintExt = getLinterExtension(languageRef.current, getEditorContext);
+      const dark = detectDarkTheme();
+      return EditorState.create({
+        doc,
+        extensions: [
+          Prec.highest(
+            keymap.of([
+              {
+                key: "Mod-Enter",
+                preventDefault: true,
+                run: () => {
+                  if (!onRunShortcutRef.current) return false;
+                  onRunShortcutRef.current();
+                  return true;
+                },
+              },
+              {
+                key: "Mod-s",
+                preventDefault: true,
+                run: () => {
+                  if (!onSaveShortcutRef.current) return false;
+                  onSaveShortcutRef.current();
+                  return true;
+                },
+              },
+              {
+                key: "Shift-Alt-f",
+                preventDefault: true,
+                run: () => {
+                  if (!onFormatShortcutRef.current) return false;
+                  onFormatShortcutRef.current();
+                  return true;
+                },
+              },
+            ]),
+          ),
+          search({
+            top: true,
+            createPanel: (view) => createCodeSearchPanel(view),
+          }),
+          lineNumbers(),
+          highlightActiveLineGutter(),
+          highlightSpecialChars(),
+          history(),
+          codeFolding(),
+          foldGutter({
+            openText: "▾",
+            closedText: "▸",
+          }),
+          lintGutter(),
+          drawSelection(),
+          dropCursor(),
+          EditorState.allowMultipleSelections.of(true),
+          indentOnInput(),
+          syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+          bracketMatching(),
+          closeBrackets(),
+          autocompletion({
+            activateOnTyping: true,
+            maxRenderedOptions: 40,
+          }),
+          tooltips({ position: "fixed" }),
+          rectangularSelection(),
+          crosshairCursor(),
+          highlightActiveLine(),
+          highlightSelectionMatches(),
+          typescriptLanguage.data.of({ autocomplete: pilotCompletion }),
+          javascriptLanguage.data.of({ autocomplete: pilotCompletion }),
+          jsonLanguage.data.of({ autocomplete: jsonCompletion }),
           keymap.of([
-            {
-              key: "Mod-Enter",
-              preventDefault: true,
-              run: () => {
-                if (!onRunShortcutRef.current) return false;
-                onRunShortcutRef.current();
-                return true;
-              },
-            },
-            {
-              key: "Mod-s",
-              preventDefault: true,
-              run: () => {
-                if (!onSaveShortcutRef.current) return false;
-                onSaveShortcutRef.current();
-                return true;
-              },
-            },
+            ...closeBracketsKeymap,
+            ...defaultKeymap,
+            ...searchKeymap,
+            { key: "Mod-Shift-l", run: selectSelectionMatches, preventDefault: true },
+            ...historyKeymap,
+            ...foldKeymap,
+            ...completionKeymap,
+            ...lintKeymap,
+            indentWithTab,
           ]),
-        ),
-        search({
-          top: true,
-          createPanel: (view) => createCodeSearchPanel(view),
-        }),
-        lineNumbers(),
-        highlightActiveLineGutter(),
-        highlightSpecialChars(),
-        history(),
-        codeFolding(),
-        foldGutter({
-          openText: "▾",
-          closedText: "▸",
-        }),
-        lintGutter(),
-        drawSelection(),
-        dropCursor(),
-        EditorState.allowMultipleSelections.of(true),
-        indentOnInput(),
-        syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-        bracketMatching(),
-        closeBrackets(),
-        autocompletion({
-          activateOnTyping: true,
-          maxRenderedOptions: 40,
-        }),
-        tooltips({ position: "fixed" }),
-        rectangularSelection(),
-        crosshairCursor(),
-        highlightActiveLine(),
-        highlightSelectionMatches(),
-        typescriptLanguage.data.of({ autocomplete: pilotCompletion }),
-        javascriptLanguage.data.of({ autocomplete: pilotCompletion }),
-        jsonLanguage.data.of({ autocomplete: jsonCompletion }),
-        keymap.of([
-          ...closeBracketsKeymap,
-          ...defaultKeymap,
-          ...searchKeymap,
-          { key: "Mod-Shift-l", run: selectSelectionMatches, preventDefault: true },
-          ...historyKeymap,
-          ...foldKeymap,
-          ...completionKeymap,
-          ...lintKeymap,
-          indentWithTab,
-        ]),
-        langCompartmentRef.current.of(langExt),
-        lintCompartmentRef.current.of(lintExt),
-        themeCompartmentRef.current.of(dark ? oneDark : []),
-        wrapCompartmentRef.current.of(initialWordWrapRef.current ? EditorView.lineWrapping : []),
-        placeholderCompartmentRef.current.of(
-          initialPlaceholderRef.current ? cmPlaceholder(initialPlaceholderRef.current) : [],
-        ),
-        phrasesCompartmentRef.current.of(EditorState.phrases.of(buildEditorPhrases(tRef.current))),
-        buildBaseTheme(minHeight, fillHeight),
-        EditorView.contentAttributes.of({ "aria-label": resolvedAriaLabel }),
-        EditorView.updateListener.of((update) => {
-          if (update.docChanged) {
-            const nextDoc = update.state.doc.toString();
-            lastValueRef.current = nextDoc;
-            onChangeRef.current(nextDoc);
-          }
-          if (update.selectionSet || update.docChanged) {
-            const hasSel = update.state.selection.ranges.some((r) => !r.empty);
-            onSelectionChangeRef.current?.(hasSel);
-            onCursorChangeRef.current?.(getCursorInfo(update.state));
-          }
-          if (
-            update.transactions.some((tr) => tr.effects.some((e) => e.is(setDiagnosticsEffect)))
-          ) {
-            const summary = computeDiagnosticSummary(update.state);
-            const sig = `${summary.errors}:${summary.warnings}:${summary.infos}`;
-            if (sig !== lastDiagSigRef.current) {
-              lastDiagSigRef.current = sig;
-              onDiagnosticsChangeRef.current?.(summary);
+          langCompartmentRef.current.of(langExt),
+          lintCompartmentRef.current.of(lintExt),
+          themeCompartmentRef.current.of(getPilotlightEditorTheme(dark)),
+          wrapCompartmentRef.current.of(wordWrapRef.current ? EditorView.lineWrapping : []),
+          placeholderCompartmentRef.current.of(
+            placeholderRef.current ? cmPlaceholder(placeholderRef.current) : [],
+          ),
+          phrasesCompartmentRef.current.of(
+            EditorState.phrases.of(buildEditorPhrases(tRef.current)),
+          ),
+          buildBaseTheme(minHeight, fillHeight, frameless),
+          EditorView.contentAttributes.of({ "aria-label": resolvedAriaLabel }),
+          EditorView.updateListener.of((update) => {
+            if (update.docChanged) {
+              const nextDoc = update.state.doc.toString();
+              lastValueRef.current = nextDoc;
+              onChangeRef.current(nextDoc);
             }
-          }
-        }),
-      ],
-    });
+            if (update.selectionSet || update.docChanged) {
+              const hasSel = update.state.selection.ranges.some((r) => !r.empty);
+              onSelectionChangeRef.current?.(hasSel);
+              onCursorChangeRef.current?.(getCursorInfo(update.state));
+            }
+            if (
+              update.transactions.some((tr) => tr.effects.some((e) => e.is(setDiagnosticsEffect)))
+            ) {
+              const summary = computeDiagnosticSummary(update.state);
+              const sig = `${summary.errors}:${summary.warnings}:${summary.infos}`;
+              if (sig !== lastDiagSigRef.current) {
+                lastDiagSigRef.current = sig;
+                onDiagnosticsChangeRef.current?.(summary);
+              }
+            }
+          }),
+        ],
+      });
+    };
 
+    createStateRef.current = createFreshState;
+    const state = createFreshState(lastValueRef.current);
     const view = new EditorView({ state, parent: host });
     viewRef.current = view;
     onCursorChangeRef.current?.(getCursorInfo(state));
@@ -508,7 +577,7 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
         ? new MutationObserver(() => {
             const nextDark = detectDarkTheme();
             view.dispatch({
-              effects: themeCompartmentRef.current.reconfigure(nextDark ? oneDark : []),
+              effects: themeCompartmentRef.current.reconfigure(getPilotlightEditorTheme(nextDark)),
             });
           })
         : null;
@@ -521,9 +590,10 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
       observer?.disconnect();
       view.destroy();
       viewRef.current = null;
-      lastDiagSigRef.current = "0:0:0";
+      createStateRef.current = null;
+      lastDiagSigRef.current = "";
     };
-  }, [resolvedAriaLabel, fillHeight, minHeight]);
+  }, [resolvedAriaLabel, fillHeight, frameless, minHeight]);
 
   // 动态切换 TS / JS / JSON 语法高亮与 Linter
   useEffect(() => {
@@ -546,7 +616,7 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
         lintCompartmentRef.current.reconfigure(getLinterExtension(language, getEditorContext)),
       ],
     });
-    forceLinting(view);
+    triggerLintNow(view);
   }, [language]);
 
   // 权限白名单、编译错误、当前文件路径、模式或语言切换后立即重跑静态诊断
@@ -557,7 +627,7 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
     prevLintTriggerSigRef.current = lintTriggerSig;
     const view = viewRef.current;
     if (!view) return;
-    forceLinting(view);
+    triggerLintNow(view);
   }, [lintTriggerSig]);
 
   // 动态切换自动换行
@@ -591,7 +661,71 @@ const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEd
     });
   }, [t]);
 
-  // 外部重置源码（例如切换文件或切换语言默认模板）时同步文档内容
+  // 文件被删除或重命名（例如 TS ↔ JS 切换）时清理已失效的 stateCacheRef 缓存
+  useEffect(() => {
+    if (!knownFilePaths) return;
+    const allowed = new Set(knownFilePaths);
+    for (const cachedPath of stateCacheRef.current.keys()) {
+      if (!allowed.has(cachedPath)) {
+        stateCacheRef.current.delete(cachedPath);
+      }
+    }
+  }, [knownFilePaths]);
+
+  // 切换文件时按 filePath 独立缓存 EditorState（撤销栈、光标、滚动、折叠互不污染）
+  useEffect(() => {
+    const view = viewRef.current;
+    const nextPath = filePath ?? "";
+    const prevPath = prevFilePathRef.current;
+    if (!view || nextPath === prevPath) return;
+
+    const known = knownFilePathsRef.current;
+    if (!known || known.includes(prevPath)) {
+      stateCacheRef.current.set(prevPath, {
+        state: view.state,
+        scrollTop: view.scrollDOM.scrollTop,
+        scrollLeft: view.scrollDOM.scrollLeft,
+      });
+    } else {
+      stateCacheRef.current.delete(prevPath);
+    }
+    prevFilePathRef.current = nextPath;
+
+    const nextValue = valueRef.current;
+    const cached = stateCacheRef.current.get(nextPath);
+    if (cached) {
+      let nextState = cached.state;
+      if (nextState.doc.toString() !== nextValue) {
+        nextState = nextState.update({
+          changes: { from: 0, to: nextState.doc.length, insert: nextValue },
+        }).state;
+      }
+      lastValueRef.current = nextValue;
+      view.setState(nextState);
+      view.scrollDOM.scrollTop = cached.scrollTop;
+      view.scrollDOM.scrollLeft = cached.scrollLeft;
+      onCursorChangeRef.current?.(getCursorInfo(nextState));
+      onSelectionChangeRef.current?.(nextState.selection.ranges.some((r) => !r.empty));
+      const summary = computeDiagnosticSummary(nextState);
+      lastDiagSigRef.current = `${summary.errors}:${summary.warnings}:${summary.infos}`;
+      onDiagnosticsChangeRef.current?.(summary);
+      triggerLintNow(view);
+    } else if (createStateRef.current) {
+      lastValueRef.current = nextValue;
+      const freshState = createStateRef.current(nextValue);
+      view.setState(freshState);
+      view.scrollDOM.scrollTop = 0;
+      view.scrollDOM.scrollLeft = 0;
+      onCursorChangeRef.current?.(getCursorInfo(freshState));
+      onSelectionChangeRef.current?.(false);
+      const summary = computeDiagnosticSummary(freshState);
+      lastDiagSigRef.current = `${summary.errors}:${summary.warnings}:${summary.infos}`;
+      onDiagnosticsChangeRef.current?.(summary);
+      triggerLintNow(view);
+    }
+  }, [filePath]);
+
+  // 外部重置源码（例如切换语言默认模板或格式化）时同步文档内容
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;

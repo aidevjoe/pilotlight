@@ -18,7 +18,7 @@ import {
   type HttpImportTestResult,
 } from "../../lib/api/client.js";
 import { useI18n } from "../../lib/i18n/index.js";
-import { Badge, Button, FilterChip, Modal } from "../ui/index.js";
+import { Badge, Button, FilterChip, FormErrorBanner, Modal } from "../ui/index.js";
 
 export interface HttpImportModalProps {
   open: boolean;
@@ -468,20 +468,7 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
       }
     >
       <div className="pl-flex-col pl-gap-3-5">
-        {error && (
-          <div
-            role="alert"
-            style={{
-              padding: "10px 12px",
-              borderRadius: 8,
-              background: "var(--danger-soft, rgba(239, 68, 68, 0.12))",
-              color: "var(--danger, #ef4444)",
-              fontSize: "var(--text-sm)",
-            }}
-          >
-            {error}
-          </div>
-        )}
+        <FormErrorBanner message={error} />
 
         {!parsed ? (
           <>

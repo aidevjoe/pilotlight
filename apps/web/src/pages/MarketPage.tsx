@@ -1079,7 +1079,11 @@ export function MarketPage() {
               srcKind === "local" ? "/path/to/scripts-repo/dist" : "https://github.com/owner/repo"
             }
           />
-          {srcLocError && <span className="pl-field-error">{srcLocError}</span>}
+          {srcLocError && (
+            <div role="alert" className="pl-field-error">
+              {srcLocError}
+            </div>
+          )}
           <span className="muted pl-text-xs">
             {srcKind === "local" ? t("market.localHint") : t("market.httpHint")}
           </span>

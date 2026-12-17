@@ -1,4 +1,4 @@
-import { Plus, Sparkles } from "lucide-react";
+import { AlignLeft, Plus } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useI18n } from "../../../lib/i18n/index.js";
 import { Button } from "../../ui/index.js";
@@ -16,6 +16,8 @@ export interface EditorParamsTabProps {
   onParamsJsonChange: (v: string) => void;
   onFormatParamsJson: () => void;
   exampleParamsSchema: string;
+  previewValues?: Record<string, unknown>;
+  onPreviewValuesChange?: (next: Record<string, unknown>) => void;
 }
 
 export function EditorParamsTab({
@@ -23,9 +25,14 @@ export function EditorParamsTab({
   onParamsJsonChange,
   onFormatParamsJson,
   exampleParamsSchema,
+  previewValues: controlledValues,
+  onPreviewValuesChange,
 }: EditorParamsTabProps) {
   const { t } = useI18n();
-  const [previewValues, setPreviewValues] = useState<Record<string, unknown>>({});
+  const [localValues, setLocalValues] = useState<Record<string, unknown>>({});
+  const isControlled = controlledValues !== undefined && onPreviewValuesChange !== undefined;
+  const previewValues = isControlled ? controlledValues : localValues;
+  const setPreviewValues = isControlled ? onPreviewValuesChange : setLocalValues;
 
   const parsedParamsPreview = useMemo<{
     schema: ScriptParamsSchema | null;
@@ -48,15 +55,16 @@ export function EditorParamsTab({
   }, [paramsJson, t]);
 
   useEffect(() => {
+    if (isControlled) return;
     if (parsedParamsPreview.schema) {
-      setPreviewValues(buildDefaultScriptParams(parsedParamsPreview.schema));
+      setLocalValues(buildDefaultScriptParams(parsedParamsPreview.schema));
     } else {
-      setPreviewValues({});
+      setLocalValues({});
     }
-  }, [parsedParamsPreview.schema]);
+  }, [isControlled, parsedParamsPreview.schema]);
 
   return (
-    <section className="pl-editor-code-pane" aria-label={t("scripts.editor.paramsAria")}>
+    <section className="pl-editor-params-pane" aria-label={t("scripts.editor.paramsAria")}>
       <div className="pl-between pl-flex-wrap pl-gap-2">
         <div>
           <strong className="pl-text-sm">{t("scripts.editor.paramsTitle")}</strong>
@@ -73,7 +81,7 @@ export function EditorParamsTab({
             </Button>
           )}
           <Button size="sm" disabled={!paramsJson.trim()} onClick={onFormatParamsJson}>
-            <Sparkles size={13} /> {t("scripts.editor.formatJson")}
+            <AlignLeft size={13} /> {t("scripts.editor.formatJson")}
           </Button>
           {paramsJson.trim() && (
             <Button size="sm" variant="ghost" onClick={() => onParamsJsonChange("")}>
@@ -82,16 +90,8 @@ export function EditorParamsTab({
           )}
         </div>
       </div>
-      <div
-        style={{
-          flex: 1,
-          minHeight: 0,
-          display: "grid",
-          gridTemplateColumns: "minmax(0, 1.3fr) minmax(260px, 0.9fr)",
-          gap: 12,
-        }}
-      >
-        <div style={{ minHeight: 0, display: "flex", flexDirection: "column" }}>
+      <div className="pl-editor-params-grid">
+        <div className="pl-editor-params-editor">
           <Suspense
             fallback={
               <textarea
@@ -108,42 +108,18 @@ export function EditorParamsTab({
               onChange={onParamsJsonChange}
               language="json"
               fillHeight
+              frameless
               placeholder={exampleParamsSchema}
               ariaLabel={t("scripts.editor.paramsCodeAria")}
             />
           </Suspense>
         </div>
-        <aside
-          style={{
-            minHeight: 0,
-            overflow: "auto",
-            padding: 12,
-            borderRadius: 8,
-            border: "1px solid var(--border-subtle)",
-            background: "var(--bg-sunken)",
-            display: "flex",
-            flexDirection: "column",
-            gap: 10,
-          }}
-        >
+        <aside className="pl-editor-params-preview">
           <span className="pl-label">{t("scripts.editor.paramsPreviewTitle")}</span>
           {!paramsJson.trim() ? (
-            <div
-              style={{
-                flex: 1,
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "flex-start",
-                justifyContent: "center",
-                gap: 10,
-                padding: "8px 4px",
-              }}
-            >
+            <div className="pl-editor-params-empty">
               <strong className="pl-text-sm">{t("scripts.editor.paramsPreviewEmptyTitle")}</strong>
-              <p
-                className="muted"
-                style={{ margin: 0, fontSize: "var(--text-xs)", lineHeight: 1.55 }}
-              >
+              <p className="muted pl-text-xs pl-editor-params-empty-desc">
                 {t("scripts.editor.paramsPreviewEmptyHint")}
               </p>
               <Button size="sm" onClick={() => onParamsJsonChange(exampleParamsSchema)}>
@@ -151,18 +127,7 @@ export function EditorParamsTab({
               </Button>
             </div>
           ) : parsedParamsPreview.error ? (
-            <div
-              role="alert"
-              style={{
-                padding: "8px 10px",
-                borderRadius: 8,
-                border: "1px solid var(--status-danger)",
-                background: "color-mix(in srgb, var(--status-danger) 10%, transparent)",
-                color: "var(--status-danger)",
-                fontSize: "var(--text-xs)",
-                wordBreak: "break-word",
-              }}
-            >
+            <div role="alert" className="pl-editor-params-error">
               <strong>{t("scripts.editor.paramsPreviewInvalid")}</strong>
               <div className="mono pl-mt-1">{parsedParamsPreview.error}</div>
             </div>
@@ -173,7 +138,7 @@ export function EditorParamsTab({
               onChange={setPreviewValues}
             />
           ) : (
-            <div className="muted" style={{ fontSize: "var(--text-xs)", lineHeight: 1.5 }}>
+            <div className="muted pl-text-xs pl-editor-params-empty-desc">
               {t("scripts.editor.paramsPreviewNoFields")}
             </div>
           )}

@@ -11,7 +11,14 @@ import {
   Trash2,
 } from "lucide-react";
 import { useState } from "react";
-import { Badge, Button, Card, ConfirmDialog, SecretInput } from "../../components/ui/index.js";
+import {
+  Badge,
+  Button,
+  Card,
+  ConfirmDialog,
+  FormErrorBanner,
+  SecretInput,
+} from "../../components/ui/index.js";
 import { type AuthTokenItem, api } from "../../lib/api/client.js";
 import { formatApiError } from "../../lib/api/errors.js";
 import type { AssetCheckReport } from "../../lib/api/types.js";
@@ -201,11 +208,7 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
                 />
               </div>
             </div>
-            {setupError && (
-              <div role="alert" className="pl-text-sm pl-text-danger">
-                {setupError}
-              </div>
-            )}
+            <FormErrorBanner message={setupError} />
             <div>
               <Button type="submit" size="sm" variant="primary" disabled={setupBusy}>
                 <ShieldCheck size={14} />{" "}
@@ -253,11 +256,7 @@ export function SecuritySection({ assets, tokens, authRequired, onReload }: Secu
                 />
               </div>
             </div>
-            {passwordError && (
-              <div role="alert" className="pl-text-sm pl-text-danger">
-                {passwordError}
-              </div>
-            )}
+            <FormErrorBanner message={passwordError} />
             <div className="pl-between pl-flex-wrap">
               <Button type="submit" size="sm" variant="primary" disabled={passwordBusy}>
                 <Save size={13} />{" "}

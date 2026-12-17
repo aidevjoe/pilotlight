@@ -4,6 +4,7 @@ import {
   type CompletionResult,
   snippetCompletion,
 } from "@codemirror/autocomplete";
+import { typescriptLanguage } from "@codemirror/lang-javascript";
 import { jsonParseLinter } from "@codemirror/lang-json";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { Diagnostic } from "@codemirror/lint";
@@ -322,6 +323,31 @@ function basenameOf(filePath: string): string {
   return idx >= 0 ? normalized.slice(idx + 1) : normalized;
 }
 
+export function detectUsedPermissionsFromFiles(
+  files: ReadonlyArray<{ path: string; content: string }>,
+  isHeadless = false,
+): string[] {
+  const detected = new Set<string>();
+  for (const file of files) {
+    if (!/\.(?:ts|mts|cts|js|mjs|cjs)$/i.test(file.path)) continue;
+    const text = file.content;
+    if (!text.trim()) continue;
+    const tree = typescriptLanguage.parser.parse(text);
+    for (const rule of PERMISSION_RULES) {
+      if (isHeadless && DEVICE_ONLY_PERMISSIONS.has(rule.permission)) continue;
+      if (detected.has(rule.permission)) continue;
+      rule.pattern.lastIndex = 0;
+      for (const match of text.matchAll(rule.pattern)) {
+        const idx = match.index ?? -1;
+        if (idx < 0 || isInsideCommentOrString(tree, idx)) continue;
+        detected.add(rule.permission);
+        break;
+      }
+    }
+  }
+  return Array.from(detected);
+}
+
 /**
  * 解析后端 esbuild 返回的编译错误字符串（`<msg> at <file>:<line>:<col>`），
  * 映射到当前打开文件的精确行列区间。
@@ -459,6 +485,22 @@ export function collectPilotScriptDiagnostics(
         message: t("scripts.codeEditor.diagHeadlessUnsupported", {
           api: match[0],
         }),
+      });
+    }
+  }
+
+  // 3.6 审批回调防循环审批提醒：requestApproval 中使用 callback: true 但未定义 onApproval
+  if (/\bctx\.interact\.requestApproval\s*\(/.test(text) && !/\bonApproval\b/.test(text)) {
+    const callbackTrueRe = /\bcallback\s*:\s*true\b/g;
+    for (const match of text.matchAll(callbackTrueRe)) {
+      const idx = match.index ?? -1;
+      if (idx < 0 || isInsideCommentOrString(tree, idx)) continue;
+      diagnostics.push({
+        from: idx,
+        to: idx + match[0].length,
+        severity: "warning",
+        source: "approval",
+        message: t("scripts.codeEditor.diagApprovalCallbackMissingHandler"),
       });
     }
   }

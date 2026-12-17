@@ -367,9 +367,12 @@ export function useDialogLayer(
   open: boolean,
   dialogRef: { current: HTMLElement | null },
   onClose: () => void,
+  options?: { closeOnEscape?: boolean },
 ): void {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const closeOnEscapeRef = useRef(options?.closeOnEscape ?? true);
+  closeOnEscapeRef.current = options?.closeOnEscape ?? true;
 
   useEffect(() => {
     if (!open) return;
@@ -398,7 +401,7 @@ export function useDialogLayer(
         return;
       }
       if (e.key === "Escape") {
-        if (e.defaultPrevented) {
+        if (!closeOnEscapeRef.current || e.defaultPrevented) {
           return;
         }
         e.preventDefault();
@@ -912,14 +915,24 @@ export function CollapsibleSection({
   title,
   subtitle,
   defaultOpen = false,
+  forceOpen = false,
+  forceOpenSeq = 0,
   children,
 }: {
   title: string;
   subtitle?: string;
   defaultOpen?: boolean;
+  forceOpen?: boolean;
+  forceOpenSeq?: number;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(defaultOpen);
+  const [open, setOpen] = useState(defaultOpen || forceOpen);
+
+  useEffect(() => {
+    if (forceOpen && forceOpenSeq >= 0) {
+      setOpen(true);
+    }
+  }, [forceOpen, forceOpenSeq]);
   return (
     <div className="pl-collapsible">
       <button
@@ -1208,6 +1221,51 @@ export function InternalIdMeta({
         </Button>
       </div>
       {hint && <div className="pl-text-xs">{hint}</div>}
+    </div>
+  );
+}
+
+export function FormErrorBanner({
+  message,
+  scrollIntoView = true,
+}: {
+  message: string | null | undefined;
+  scrollIntoView?: boolean;
+}) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (message && scrollIntoView) {
+      ref.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    }
+  }, [message, scrollIntoView]);
+
+  if (!message) return null;
+  return (
+    <div ref={ref} role="alert" className="pl-diag-alert" data-tone="danger">
+      <AlertCircle size={15} className="pl-diag-alert-icon" aria-hidden="true" />
+      <span>{message}</span>
+    </div>
+  );
+}
+
+export function FieldError({
+  message,
+  scrollIntoView = true,
+}: {
+  message: string | null | undefined;
+  scrollIntoView?: boolean;
+}) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (message && scrollIntoView) {
+      ref.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    }
+  }, [message, scrollIntoView]);
+
+  if (!message) return null;
+  return (
+    <div ref={ref} role="alert" className="pl-field-error">
+      {message}
     </div>
   );
 }

@@ -19,6 +19,8 @@ import {
   ConfirmDialog,
   EmptyState,
   ErrorState,
+  FieldError,
+  FormErrorBanner,
   Modal,
   Skeleton,
 } from "../../components/ui/index.js";
@@ -305,6 +307,7 @@ export function WebhookSettingsCard() {
     setSampleBody(DEFAULT_SAMPLE_PAYLOAD);
     setSampleQuery("");
     setSampleHeaders("");
+    setFieldErrors({});
     setFormOpen(true);
   };
 
@@ -361,6 +364,7 @@ export function WebhookSettingsCard() {
     setSampleBody(DEFAULT_SAMPLE_PAYLOAD);
     setSampleQuery("");
     setSampleHeaders("");
+    setFieldErrors({});
     setFormOpen(true);
   };
 
@@ -468,15 +472,37 @@ export function WebhookSettingsCard() {
     [modalTriggerUrl, builtMapping, effectiveDefaultParams, activeParamSchema],
   );
 
+  type WebhookErrorField =
+    "form" | "name" | "actionTargetId" | "deviceId" | "rules" | "responseTemplate";
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<WebhookErrorField, string>>>({});
+  const clearFieldError = (...fields: WebhookErrorField[]) => {
+    setFieldErrors((prev) => {
+      let changed = false;
+      for (const f of fields) {
+        if (prev[f]) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return prev;
+      const next = { ...prev };
+      for (const f of fields) delete next[f];
+      return next;
+    });
+  };
+
   const handleSubmit = async () => {
     const cleanName = name.trim();
-    if (!cleanName || (!isEditing && !actionTargetId) || (targetKind === "device" && !deviceId)) {
-      pushToast(t("settings.webhook.requiredWarn"), { tone: "warn" });
-      return;
+    const nextErrors: Partial<Record<WebhookErrorField, string>> = {};
+    if (!cleanName) nextErrors.name = t("settings.webhook.requiredWarn");
+    if (!isEditing && !actionTargetId) {
+      nextErrors.actionTargetId = t("settings.webhook.requiredWarn");
+    }
+    if (targetKind === "device" && !deviceId) {
+      nextErrors.deviceId = t("settings.webhook.requiredWarn");
     }
     if (rules.some(isDraftRuleIncomplete)) {
-      pushToast(t("settings.webhook.ruleIncompleteWarn"), { tone: "warn" });
-      return;
+      nextErrors.rules = t("settings.webhook.ruleIncompleteWarn");
     }
 
     const clampedWait = Math.max(
@@ -486,9 +512,14 @@ export function WebhookSettingsCard() {
     const trimmedTemplate = responseTemplate.trim();
 
     if (clampedWait > 0 && responseMode === "template" && !trimmedTemplate) {
-      pushToast(t("settings.webhook.responseTemplateRequired"), { tone: "warn" });
+      nextErrors.responseTemplate = t("settings.webhook.responseTemplateRequired");
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
       return;
     }
+    setFieldErrors({});
 
     const submitResponseMode: WebhookResponseMode =
       clampedWait === 0 && responseMode === "template" && !trimmedTemplate
@@ -532,13 +563,7 @@ export function WebhookSettingsCard() {
       setEditingWebhook(null);
       await loadAll();
     } catch (err) {
-      pushToast(
-        editingWebhook ? t("settings.webhook.updateFailed") : t("settings.webhook.createFailed"),
-        {
-          tone: "danger",
-          detail: err instanceof Error ? err.message : String(err),
-        },
-      );
+      setFieldErrors({ form: err instanceof Error ? err.message : String(err) });
     } finally {
       setSaving(false);
     }
@@ -868,6 +893,7 @@ export function WebhookSettingsCard() {
         }
       >
         <div className="pl-flex-col pl-gap-3-5">
+          <FormErrorBanner message={fieldErrors.form} />
           {/* Section 1: Trigger Target */}
           <div className="pl-webhook-form-section">
             <div className="pl-webhook-form-section-title">
@@ -880,8 +906,12 @@ export function WebhookSettingsCard() {
                   className="pl-input"
                   placeholder={t("settings.webhook.namePlaceholder")}
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    clearFieldError("name");
+                  }}
                 />
+                <FieldError message={fieldErrors.name} />
               </label>
 
               {!isEditing && (
@@ -894,6 +924,7 @@ export function WebhookSettingsCard() {
                       setActionKind(e.target.value as "script" | "schedule");
                       setDefaultParams({});
                       setKvRows([]);
+                      clearFieldError("actionTargetId", "deviceId");
                     }}
                   >
                     <option value="script">{t("settings.webhook.typeScript")}</option>
@@ -917,6 +948,7 @@ export function WebhookSettingsCard() {
                       setEntryId("");
                       setDefaultParams({});
                       setKvRows([]);
+                      clearFieldError("actionTargetId");
                     }}
                   >
                     {targetOptions.length === 0 ? (
@@ -929,6 +961,7 @@ export function WebhookSettingsCard() {
                       ))
                     )}
                   </select>
+                  <FieldError message={fieldErrors.actionTargetId} />
                 </label>
               )}
 
@@ -990,7 +1023,10 @@ export function WebhookSettingsCard() {
                   <select
                     className="pl-select"
                     value={deviceId}
-                    onChange={(e) => setDeviceId(e.target.value)}
+                    onChange={(e) => {
+                      setDeviceId(e.target.value);
+                      clearFieldError("deviceId");
+                    }}
                   >
                     {compatibleDevices.length === 0 ? (
                       <option value="">
@@ -1006,6 +1042,7 @@ export function WebhookSettingsCard() {
                       ))
                     )}
                   </select>
+                  <FieldError message={fieldErrors.deviceId} />
                 </label>
               )}
             </div>
@@ -1015,11 +1052,21 @@ export function WebhookSettingsCard() {
           <WebhookResponseSection
             targetKind={targetKind}
             defaultWaitSec={defaultWaitSec}
-            onWaitSecChange={setDefaultWaitSec}
+            onWaitSecChange={(sec) => {
+              setDefaultWaitSec(sec);
+              clearFieldError("responseTemplate");
+            }}
             responseMode={responseMode}
-            onResponseModeChange={setResponseMode}
+            onResponseModeChange={(mode) => {
+              setResponseMode(mode);
+              clearFieldError("responseTemplate");
+            }}
             responseTemplate={responseTemplate}
-            onResponseTemplateChange={setResponseTemplate}
+            onResponseTemplateChange={(tpl) => {
+              setResponseTemplate(tpl);
+              clearFieldError("responseTemplate");
+            }}
+            responseTemplateError={fieldErrors.responseTemplate}
           />
 
           {/* Section 3: Parameters & Field Extraction */}
@@ -1038,7 +1085,10 @@ export function WebhookSettingsCard() {
             mappingMode={mappingMode}
             onMappingModeChange={setMappingMode}
             rules={rules}
-            onRulesChange={setRules}
+            onRulesChange={(next) => {
+              setRules(next);
+              clearFieldError("rules");
+            }}
             defaultParams={defaultParams}
             onDefaultParamsChange={setDefaultParams}
             kvRows={kvRows}
@@ -1051,6 +1101,7 @@ export function WebhookSettingsCard() {
             onSampleHeadersChange={setSampleHeaders}
             dryRunResult={dryRunResult}
           />
+          <FieldError message={fieldErrors.rules} />
 
           {/* Section 4: Live Call Example */}
           <WebhookCallPreview

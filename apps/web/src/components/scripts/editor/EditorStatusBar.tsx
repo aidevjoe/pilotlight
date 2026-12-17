@@ -1,42 +1,45 @@
-import { AlertCircle, AlertTriangle, Info } from "lucide-react";
+import { AlertCircle, AlertTriangle, AlignLeft, Info } from "lucide-react";
 import { useMemo } from "react";
 import { useI18n } from "../../../lib/i18n/index.js";
-import { formatShortcut } from "../../../lib/platform.js";
-import type { CodeEditorCursorInfo, CodeEditorDiagnosticSummary } from "../CodeEditor.js";
+import { formatShortcut, isApplePlatform } from "../../../lib/platform.js";
+import type {
+  CodeEditorCursorInfo,
+  CodeEditorDiagnosticSummary,
+  CodeEditorLanguage,
+} from "../CodeEditor.js";
 
 export interface EditorStatusBarProps {
   cursorInfo: CodeEditorCursorInfo;
   diagSummary: CodeEditorDiagnosticSummary;
-  evalRunning: boolean;
-  canRunSnippet: boolean;
-  saving: boolean;
+  language: CodeEditorLanguage;
+  wordWrap: boolean;
+  formattingCode: boolean;
+  canFormat: boolean;
+  onFormatCode: () => void;
+  onToggleWordWrap: () => void;
   onOpenLintPanel: () => void;
-  onOpenSearch: () => void;
-  onRunSnippet: () => void;
-  onSave: () => void;
 }
+
+const LANGUAGE_LABELS: Record<CodeEditorLanguage, string> = {
+  ts: "TypeScript",
+  js: "JavaScript",
+  json: "JSON",
+};
 
 export function EditorStatusBar({
   cursorInfo,
   diagSummary,
-  evalRunning,
-  canRunSnippet,
-  saving,
+  language,
+  wordWrap,
+  formattingCode,
+  canFormat,
+  onFormatCode,
+  onToggleWordWrap,
   onOpenLintPanel,
-  onOpenSearch,
-  onRunSnippet,
-  onSave,
 }: EditorStatusBarProps) {
   const { t } = useI18n();
-  const shortcuts = useMemo(
-    () => ({
-      find: formatShortcut("F"),
-      run: formatShortcut("↵"),
-      save: formatShortcut("S"),
-      diagnostics: formatShortcut("M", { shift: true }),
-    }),
-    [],
-  );
+  const diagShortcut = useMemo(() => formatShortcut("M", { shift: true }), []);
+  const formatShortcutText = useMemo(() => (isApplePlatform() ? "⌥⇧F" : "Shift+Alt+F"), []);
 
   return (
     <div className="pl-editor-statusbar">
@@ -57,14 +60,14 @@ export function EditorStatusBar({
             {t("scripts.editor.statusSelected", { count: cursorInfo.selectionLen })}
           </span>
         )}
-        <span className="mono tabular">
+        <span className="mono tabular pl-hide-mobile">
           {t("scripts.editor.statusLines", { count: cursorInfo.lineCount })}
         </span>
         {(diagSummary.errors > 0 || diagSummary.warnings > 0 || diagSummary.infos > 0) && (
           <button
             type="button"
             className="pl-editor-status-diag"
-            title={t("scripts.editor.statusDiagnosticsTitle", { shortcut: shortcuts.diagnostics })}
+            title={t("scripts.editor.statusDiagnosticsTitle", { shortcut: diagShortcut })}
             onClick={onOpenLintPanel}
           >
             {diagSummary.errors > 0 && (
@@ -97,25 +100,33 @@ export function EditorStatusBar({
         )}
       </div>
       <div className="pl-row pl-gap-2">
-        <button type="button" className="pl-editor-status-action" onClick={onOpenSearch}>
-          <kbd>{shortcuts.find}</kbd> {t("scripts.editor.shortcutFind")}
+        <button
+          type="button"
+          className="pl-editor-status-action"
+          disabled={formattingCode || !canFormat}
+          title={
+            formattingCode
+              ? t("scripts.editor.formattingCode")
+              : t("scripts.editor.formatCode", { shortcut: formatShortcutText })
+          }
+          onClick={onFormatCode}
+        >
+          <AlignLeft size={11} aria-hidden="true" />
+          <span>
+            {formattingCode ? t("scripts.editor.formattingCode") : t("scripts.editor.statusFormat")}
+          </span>
         </button>
         <button
           type="button"
           className="pl-editor-status-action"
-          disabled={evalRunning || !canRunSnippet}
-          onClick={onRunSnippet}
+          data-active={wordWrap || undefined}
+          aria-pressed={wordWrap}
+          title={wordWrap ? t("scripts.editor.wordWrapOn") : t("scripts.editor.wordWrapOff")}
+          onClick={onToggleWordWrap}
         >
-          <kbd>{shortcuts.run}</kbd> {t("scripts.editor.shortcutRun")}
+          {wordWrap ? t("scripts.editor.statusWrapOn") : t("scripts.editor.statusWrapOff")}
         </button>
-        <button
-          type="button"
-          className="pl-editor-status-action"
-          disabled={saving}
-          onClick={onSave}
-        >
-          <kbd>{shortcuts.save}</kbd> {t("scripts.editor.shortcutSave")}
-        </button>
+        <span className="mono pl-hide-mobile">{LANGUAGE_LABELS[language]}</span>
       </div>
     </div>
   );

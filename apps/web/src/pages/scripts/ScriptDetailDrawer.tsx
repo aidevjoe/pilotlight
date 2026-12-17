@@ -18,6 +18,7 @@ import { formatPlatform } from "../../lib/labels.js";
 import {
   buildPermissionOptions,
   formatInstalledAt,
+  hasCooldownTrigger,
   safeExternalUrl,
   summarizePlatforms,
   supportsDevicePlatform,
@@ -70,13 +71,7 @@ export function ScriptDetailDrawer({
 
   const showPatrolTargets = Boolean(
     detailScript &&
-      ((detailScript.targetDevices?.length ?? 0) > 0 ||
-        detailScript.triggerMode === "cooldown" ||
-        detailScript.triggerMode === "hybrid" ||
-        (detailScript.entries ?? []).some((e) => {
-          const m = e.triggerMode ?? detailScript.triggerMode;
-          return m === "cooldown" || m === "hybrid";
-        })),
+      ((detailScript.targetDevices?.length ?? 0) > 0 || hasCooldownTrigger(detailScript)),
   );
 
   return (

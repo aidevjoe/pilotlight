@@ -15,8 +15,8 @@ export const sdkZhCN = {
   "sdk.ctx.store.info": "按脚本隔离的持久化 KV 存储，支持 TTL 过期与前缀枚举（dry-run 不落盘）。",
   "sdk.ctx.env.detail": "ScriptEnvApi · 环境变量与凭据",
   "sdk.ctx.env.info": "读取托管的多账号 Cookie/Token（自动日志脱敏）并支持回写失效状态。",
-  "sdk.ctx.notify.detail": "NotifyApi · 告警通知推送",
-  "sdk.ctx.notify.info": "通过已配置的通知渠道发送告警消息（dry-run 不真实推送）。",
+  "sdk.ctx.notify.detail": "NotifyApi · 消息通知推送",
+  "sdk.ctx.notify.info": "通过已配置的通知渠道发送消息（dry-run 不真实推送）。",
   "sdk.ctx.interact.detail": "ScriptInteractApi · 人机交互审批与表单输入",
   "sdk.ctx.interact.info":
     "发起可交互审批与动态表单输入（waitForApproval / requestApproval），需 notify.send 权限。",

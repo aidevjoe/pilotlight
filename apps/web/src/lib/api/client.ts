@@ -160,7 +160,7 @@ export interface ScriptTemplateItem {
   entrySource: string;
 }
 
-export type ScriptTriggerModeItem = "manual" | "queue" | "cooldown" | "hybrid";
+export type ScriptTriggerModeItem = "standard" | "cooldown";
 
 export interface ScriptTargetAppItem {
   id: string;
@@ -203,6 +203,7 @@ export interface ScriptListItem extends ScriptRecord {
   targetApp?: ScriptTargetAppItem;
   tags?: string[];
   triggerMode?: ScriptTriggerModeItem;
+  defaultInQueue?: boolean;
   platforms?: ScriptPlatformItem[];
   targetDevices?: string[];
   taskKinds?: ScriptTaskKindItem[];
@@ -1032,6 +1033,7 @@ export const api = {
     targetApp?: ScriptTargetAppItem;
     tags?: string[];
     triggerMode?: ScriptTriggerModeItem;
+    defaultInQueue?: boolean;
     platforms?: ScriptPlatformItem[];
     taskKinds?: ScriptTaskKindItem[];
     accountEnv?: string;
@@ -1641,28 +1643,34 @@ export const api = {
       dryRun?: boolean;
       params?: Record<string, unknown>;
     },
+    opts?: { signal?: AbortSignal },
   ) =>
     request<DeviceEvalSnippetPayload>(`/api/devices/${encodeURIComponent(deviceId)}/eval-snippet`, {
       method: "POST",
       body: JSON.stringify(body),
+      signal: opts?.signal,
     }),
-  evalHeadlessSnippet: (body: {
-    mode?: "snippet" | "script";
-    code?: string;
-    entry?: string;
-    files?: Array<{ path: string; content: string }>;
-    language?: "ts" | "js";
-    scriptId?: string;
-    permissions?: string[];
-    accountEnv?: string;
-    allowedEnv?: string[];
-    timeoutMs?: number;
-    dryRun?: boolean;
-    params?: Record<string, unknown>;
-  }) =>
+  evalHeadlessSnippet: (
+    body: {
+      mode?: "snippet" | "script";
+      code?: string;
+      entry?: string;
+      files?: Array<{ path: string; content: string }>;
+      language?: "ts" | "js";
+      scriptId?: string;
+      permissions?: string[];
+      accountEnv?: string;
+      allowedEnv?: string[];
+      timeoutMs?: number;
+      dryRun?: boolean;
+      params?: Record<string, unknown>;
+    },
+    opts?: { signal?: AbortSignal },
+  ) =>
     request<DeviceEvalSnippetPayload>("/api/runs/eval-snippet", {
       method: "POST",
       body: JSON.stringify({ targetKind: "headless", ...body }),
+      signal: opts?.signal,
     }),
 
   // Env Vars & Credentials Center

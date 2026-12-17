@@ -1,7 +1,7 @@
 import { MAX_WEBHOOK_WAIT_SEC, type TargetKind, type WebhookResponseMode } from "@pilot/contracts";
 import { AlertTriangle, Clock, Zap } from "lucide-react";
 import { useMemo, useState } from "react";
-import { Badge, CollapsibleSection, FilterChip } from "../../../components/ui/index.js";
+import { Badge, CollapsibleSection, FieldError, FilterChip } from "../../../components/ui/index.js";
 import { useI18n } from "../../../lib/i18n/index.js";
 import { buildResponsePreview } from "./webhookUtils.js";
 
@@ -28,6 +28,7 @@ export interface WebhookResponseSectionProps {
   onResponseModeChange: (mode: WebhookResponseMode) => void;
   responseTemplate: string;
   onResponseTemplateChange: (tpl: string) => void;
+  responseTemplateError?: string;
 }
 
 export function WebhookResponseSection({
@@ -38,6 +39,7 @@ export function WebhookResponseSection({
   onResponseModeChange,
   responseTemplate,
   onResponseTemplateChange,
+  responseTemplateError,
 }: WebhookResponseSectionProps) {
   const { t } = useI18n();
   const [lastSyncWaitSec, setLastSyncWaitSec] = useState<number>(
@@ -189,6 +191,7 @@ export function WebhookResponseSection({
                 value={responseTemplate}
                 onChange={(e) => onResponseTemplateChange(e.target.value)}
               />
+              <FieldError message={responseTemplateError} />
               <div className="pl-webhook-chip-list">
                 <span className="muted pl-text-xs">{t("settings.webhook.insertPlaceholder")}</span>
                 {TEMPLATE_CHIPS.map((chip) => (

@@ -1,6 +1,18 @@
 import { DEFAULT_HEADLESS_POOL_ID } from "@pilot/contracts";
-import { ChevronDown, Compass, FileCode2, Plus, RefreshCw, Terminal, Upload } from "lucide-react";
+import {
+  BookOpen,
+  ChevronDown,
+  Compass,
+  ExternalLink,
+  FileCode2,
+  LayoutTemplate,
+  Plus,
+  RefreshCw,
+  Terminal,
+  Upload,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { downloadSdkDts, getScriptDocsUrl } from "../components/scripts/editor/helpers.js";
 import { HttpImportModal } from "../components/scripts/HttpImportModal.js";
 import { ScriptEditorModal } from "../components/scripts/ScriptEditorModal.js";
 import {
@@ -26,14 +38,13 @@ import {
   type ScriptListItem,
   type ScriptPlatformItem,
   type ScriptTemplateItem,
-  type ScriptTriggerModeItem,
 } from "../lib/api/client.js";
 import type { FleetDeviceItem } from "../lib/api/types.js";
 import { readHashQuery, writeHashQuery } from "../lib/hash-query.js";
 import { useI18n } from "../lib/i18n/index.js";
 import { formatPlatform } from "../lib/labels.js";
 
-const VALID_SCRIPT_MODES = new Set<ModeFilter>(["all", "queue", "cooldown"]);
+const VALID_SCRIPT_MODES = new Set<ModeFilter>(["all", "standard", "cooldown"]);
 
 import {
   cancelQueueButtonLabel,
@@ -48,22 +59,23 @@ import {
 import {
   isHeadlessOnly,
   type ModeFilter,
+  matchesTriggerModeFilter,
   type ParamRunModalState,
   type ScriptRunState,
   supportsDevicePlatform,
   supportsHeadless,
-  type WorkbenchSection,
 } from "./scripts/helpers.js";
 import { ScriptBatchBar } from "./scripts/ScriptBatchBar.js";
 import { ScriptCard } from "./scripts/ScriptCard.js";
 import { ScriptDetailDrawer } from "./scripts/ScriptDetailDrawer.js";
-import { ScriptDevSection } from "./scripts/ScriptDevSection.js";
 import { ScriptParamRunModal } from "./scripts/ScriptParamRunModal.js";
+import { ScriptTemplatesModal } from "./scripts/ScriptTemplatesModal.js";
 import { useScriptEditorState } from "./scripts/useScriptEditorState.js";
 
-export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSection } = {}) {
-  const { t } = useI18n();
+export function ScriptsPage() {
+  const { t, locale } = useI18n();
   const {
+    subTab,
     isHeadlessMode,
     devices,
     activeDeviceId,
@@ -97,11 +109,8 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
   const [confirmUpgrade, setConfirmUpgrade] = useState<ScriptUpdateItem | null>(null);
 
   // 过滤与目标设备（支持多选并发执行）
-  const [searchQuery, setSearchQuery] = useState(() =>
-    section === "installed" ? (readHashQuery().get("q") ?? "") : "",
-  );
+  const [searchQuery, setSearchQuery] = useState(() => readHashQuery().get("q") ?? "");
   const [modeFilter, setModeFilter] = useState<ModeFilter>(() => {
-    if (section !== "installed") return "all";
     const raw = readHashQuery().get("mode") ?? "all";
     return VALID_SCRIPT_MODES.has(raw as ModeFilter) ? (raw as ModeFilter) : "all";
   });
@@ -133,8 +142,9 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
     existing?: ScriptListItem;
   } | null>(null);
 
-  // HAR / cURL 导入弹窗
+  // HAR / cURL 导入弹窗 & 示例模板弹窗
   const [httpImportOpen, setHttpImportOpen] = useState(false);
+  const [templatesModalOpen, setTemplatesModalOpen] = useState(false);
 
   // 参数配置运行弹窗
   const [paramRunModal, setParamRunModal] = useState<ParamRunModalState | null>(null);
@@ -235,9 +245,15 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
   }, [load]);
 
   useEffect(() => {
-    if (section !== "installed") return;
+    if (subTab === "templates") {
+      setTemplatesModalOpen(true);
+      navigate("automation", "installed");
+    }
+  }, [subTab, navigate]);
+
+  useEffect(() => {
     writeHashQuery({ q: searchQuery, mode: modeFilter }, { mode: "all" });
-  }, [section, searchQuery, modeFilter]);
+  }, [searchQuery, modeFilter]);
 
   useEffect(() => {
     if (!importMenuOpen) return;
@@ -351,12 +367,12 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
       if (sc.entries && sc.entries.length > 0) {
         for (const e of sc.entries) {
           const m = e.triggerMode ?? sc.triggerMode;
-          if (!e.enabled || (m !== "cooldown" && m !== "hybrid")) continue;
+          if (!e.enabled || m !== "cooldown") continue;
           const plats = e.platforms ?? sc.platforms;
           if (supportsHeadless(plats)) hasHeadless = true;
           if (!isHeadlessOnly(plats)) hasDevice = true;
         }
-      } else if (sc.triggerMode === "cooldown" || sc.triggerMode === "hybrid") {
+      } else if (sc.triggerMode === "cooldown") {
         if (supportsHeadless(sc.platforms)) hasHeadless = true;
         if (!isHeadlessOnly(sc.platforms)) hasDevice = true;
       }
@@ -371,18 +387,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
   const filteredScripts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return scripts.filter((sc) => {
-      if (modeFilter !== "all") {
-        const entries = sc.entries ?? [];
-        const matchesMode = (m?: ScriptTriggerModeItem) =>
-          modeFilter === "queue"
-            ? m === "queue" || m === "hybrid" || m === "manual" || !m
-            : m === "cooldown" || m === "hybrid";
-        const ok =
-          entries.length > 0
-            ? entries.some((e) => matchesMode(e.triggerMode ?? sc.triggerMode))
-            : matchesMode(sc.triggerMode);
-        if (!ok) return false;
-      }
+      if (!matchesTriggerModeFilter(sc, modeFilter)) return false;
       if (!q) return true;
       const inRoot =
         sc.name.toLowerCase().includes(q) ||
@@ -1094,7 +1099,7 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
       .installTemplate(tplId)
       .then(() => {
         pushToast(t("scripts.dev.templateInstalled", { name: tplName }), { tone: "success" });
-        navigate("automation", "installed");
+        setTemplatesModalOpen(false);
         return load();
       })
       .catch((e) =>
@@ -1104,22 +1109,6 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
         }),
       )
       .finally(() => setInstallingTemplateId(null));
-  };
-
-  const downloadDts = async () => {
-    try {
-      const dts = await api.getSdkDts();
-      const blob = new Blob([dts], { type: "text/plain;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "pilot-script-sdk.d.ts";
-      a.click();
-      URL.revokeObjectURL(url);
-      pushToast(t("scripts.toast.dtsDownloaded"), { tone: "success" });
-    } catch (err) {
-      pushToast(t("scripts.toast.dtsDownloadFailed"), { tone: "danger", detail: String(err) });
-    }
   };
 
   const handleTogglePatrolTarget = (sc: ScriptListItem, targetId: string) => {
@@ -1168,308 +1157,334 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
   return (
     <>
       <PageHeader
-        title={section === "dev" ? t("scripts.page.titleDev") : t("scripts.page.titleInstalled")}
+        title={t("scripts.page.titleInstalled")}
         subtitle={
-          section === "dev"
-            ? t("scripts.page.subtitleDev")
-            : isHeadlessMode
-              ? t("scripts.page.subtitleInstalledHeadless")
-              : t("scripts.page.subtitleInstalled")
+          isHeadlessMode
+            ? t("scripts.page.subtitleInstalledHeadless")
+            : t("scripts.page.subtitleInstalled")
         }
         actions={
-          section === "installed" ? (
-            <>
-              {hasPatrolScripts && (
-                <Button disabled={patrolling} onClick={() => void launchPatrol()}>
-                  <Compass size={14} />{" "}
-                  {patrolling ? t("scripts.batch.starting") : t("scripts.page.patrolNow")}
-                </Button>
-              )}
-              <Button
-                disabled={scriptUpdateChecking}
-                onClick={() => void handleCheckScriptUpdates()}
-              >
-                <RefreshCw size={14} className={scriptUpdateChecking ? "pl-spin" : undefined} />{" "}
-                {scriptUpdateChecking
-                  ? t("scripts.page.checkingUpdates")
-                  : t("scripts.page.checkUpdates")}
+          <>
+            {hasPatrolScripts && (
+              <Button disabled={patrolling} onClick={() => void launchPatrol()}>
+                <Compass size={14} />{" "}
+                {patrolling ? t("scripts.batch.starting") : t("scripts.page.patrolNow")}
               </Button>
-              <input
-                ref={zipInputRef}
-                type="file"
-                accept=".zip"
-                disabled={uploadingZip}
-                style={{ display: "none" }}
-                onChange={(e) => {
-                  void handleZipUpload(e.target.files?.[0]);
-                  e.currentTarget.value = "";
-                }}
-              />
-              <div className="pl-more-wrap" ref={importMenuRef}>
-                <Button
-                  disabled={uploadingZip}
-                  aria-haspopup="menu"
-                  aria-expanded={importMenuOpen}
-                  onClick={() => setImportMenuOpen((v) => !v)}
-                >
-                  <Upload size={14} />{" "}
-                  {uploadingZip ? t("market.btnInstalling") : t("scripts.page.importBtn")}{" "}
-                  <ChevronDown size={13} />
-                </Button>
-                {importMenuOpen && (
-                  <div className="pl-popover-menu" role="menu">
-                    <button
-                      type="button"
-                      className="pl-popover-item"
-                      role="menuitem"
-                      onClick={() => {
-                        setImportMenuOpen(false);
-                        zipInputRef.current?.click();
-                      }}
-                    >
-                      <Upload size={14} /> {t("scripts.page.uploadZip")}
-                    </button>
-                    <button
-                      type="button"
-                      className="pl-popover-item"
-                      role="menuitem"
-                      onClick={() => {
-                        setImportMenuOpen(false);
-                        setHttpImportOpen(true);
-                      }}
-                    >
-                      <Terminal size={14} /> {t("scripts.page.importHttp")}
-                    </button>
-                  </div>
-                )}
-              </div>
-              <Button variant="primary" onClick={() => openEditor()}>
-                <Plus size={14} /> {t("scripts.page.newScript")}
-              </Button>
-            </>
-          ) : (
-            <Button onClick={() => void downloadDts()}>
-              <FileCode2 size={14} /> {t("scripts.page.downloadDts")}
+            )}
+            <Button disabled={scriptUpdateChecking} onClick={() => void handleCheckScriptUpdates()}>
+              <RefreshCw size={14} className={scriptUpdateChecking ? "pl-spin" : undefined} />{" "}
+              {scriptUpdateChecking
+                ? t("scripts.page.checkingUpdates")
+                : t("scripts.page.checkUpdates")}
             </Button>
-          )
-        }
-      />
-
-      {section === "installed" && (
-        <>
-          <Card>
-            <div className="pl-between pl-flex-wrap pl-gap-2-5">
-              <div className="pl-row pl-flex-wrap pl-flex-1">
-                <input
-                  type="search"
-                  className="pl-input pl-toolbar-search"
-                  placeholder={t("scripts.page.searchPlaceholder")}
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                />
-                <SegmentedControl<ModeFilter>
-                  ariaLabel={t("scripts.page.modeFilterAria")}
-                  value={modeFilter}
-                  onChange={setModeFilter}
-                  options={[
-                    { value: "all", label: t("scripts.page.filterAll", { count: scripts.length }) },
-                    { value: "queue", label: t("scripts.page.filterQueue") },
-                    { value: "cooldown", label: t("scripts.page.filterCooldown") },
-                  ]}
-                />
-              </div>
-
-              {!isHeadlessMode && (
-                <div className="pl-row pl-scripts-targets">
-                  <span className="muted pl-scripts-targets-label">
-                    {t("scripts.page.targetDevicesLabel", {
-                      selected: effectiveDevices.length,
-                      total: devices.length,
-                    })}
-                  </span>
-                  {devices.length === 0 ? (
-                    <span className="muted pl-scripts-targets-label">
-                      {t("scripts.page.noRegisteredDevicesHeadless")}
+            <input
+              ref={zipInputRef}
+              type="file"
+              accept=".zip"
+              disabled={uploadingZip}
+              style={{ display: "none" }}
+              onChange={(e) => {
+                void handleZipUpload(e.target.files?.[0]);
+                e.currentTarget.value = "";
+              }}
+            />
+            <div className="pl-more-wrap" ref={importMenuRef}>
+              <Button
+                disabled={uploadingZip}
+                aria-haspopup="menu"
+                aria-expanded={importMenuOpen}
+                onClick={() => setImportMenuOpen((v) => !v)}
+              >
+                <Upload size={14} />{" "}
+                {uploadingZip ? t("market.btnInstalling") : t("scripts.page.importBtn")}{" "}
+                <ChevronDown size={13} />
+              </Button>
+              {importMenuOpen && (
+                <div className="pl-popover-menu" role="menu" style={{ minWidth: 196 }}>
+                  <button
+                    type="button"
+                    className="pl-popover-item"
+                    role="menuitem"
+                    onClick={() => {
+                      setImportMenuOpen(false);
+                      zipInputRef.current?.click();
+                    }}
+                  >
+                    <Upload size={14} /> {t("scripts.page.uploadZip")}
+                  </button>
+                  <button
+                    type="button"
+                    className="pl-popover-item"
+                    role="menuitem"
+                    onClick={() => {
+                      setImportMenuOpen(false);
+                      setHttpImportOpen(true);
+                    }}
+                  >
+                    <Terminal size={14} /> {t("scripts.page.importHttp")}
+                  </button>
+                  <button
+                    type="button"
+                    className="pl-popover-item"
+                    role="menuitem"
+                    onClick={() => {
+                      setImportMenuOpen(false);
+                      setTemplatesModalOpen(true);
+                    }}
+                  >
+                    <LayoutTemplate size={14} /> {t("scripts.page.starterTemplates")}
+                  </button>
+                  <hr
+                    style={{
+                      border: 0,
+                      borderTop: "1px solid var(--border-subtle)",
+                      margin: "4px 6px",
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="pl-popover-item"
+                    role="menuitem"
+                    onClick={() => {
+                      setImportMenuOpen(false);
+                      void downloadSdkDts(pushToast, t);
+                    }}
+                  >
+                    <FileCode2 size={14} /> {t("scripts.page.downloadDts")}
+                  </button>
+                  <a
+                    href={getScriptDocsUrl(locale)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="pl-popover-item"
+                    role="menuitem"
+                    style={{ textDecoration: "none", justifyContent: "space-between" }}
+                    onClick={() => setImportMenuOpen(false)}
+                  >
+                    <span className="pl-row pl-gap-2">
+                      <BookOpen size={14} /> {t("scripts.page.sdkDocs")}
                     </span>
-                  ) : (
-                    <>
-                      {devices.map((d) => (
-                        <FilterChip
-                          key={d.deviceId}
-                          active={effectiveDeviceIds.includes(d.deviceId)}
-                          title={`${d.name} · ${formatPlatform(d.platform)}`}
-                          onClick={() => toggleTargetDevice(d.deviceId)}
-                        >
-                          {d.name}
-                        </FilterChip>
-                      ))}
-                      {devices.length > 1 && effectiveDeviceIds.length < devices.length && (
-                        <FilterChip active={false} onClick={selectAllDevices}>
-                          {t("scripts.page.selectAll")}
-                        </FilterChip>
-                      )}
-                    </>
-                  )}
+                    <ExternalLink size={12} className="muted" />
+                  </a>
                 </div>
               )}
             </div>
-          </Card>
+            <Button variant="primary" onClick={() => openEditor()}>
+              <Plus size={14} /> {t("scripts.page.newScript")}
+            </Button>
+          </>
+        }
+      />
+      <Card>
+        <div className="pl-between pl-flex-wrap pl-gap-2-5">
+          <div className="pl-row pl-flex-wrap pl-flex-1">
+            <input
+              type="search"
+              className="pl-input pl-toolbar-search"
+              placeholder={t("scripts.page.searchPlaceholder")}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+            <SegmentedControl<ModeFilter>
+              ariaLabel={t("scripts.page.modeFilterAria")}
+              value={modeFilter}
+              onChange={setModeFilter}
+              options={[
+                { value: "all", label: t("scripts.page.filterAll", { count: scripts.length }) },
+                { value: "standard", label: t("scripts.page.filterStandard") },
+                { value: "cooldown", label: t("scripts.page.filterCooldown") },
+              ]}
+            />
+          </div>
 
-          {loading ? (
-            <Card>
-              <Skeleton rows={4} />
-            </Card>
-          ) : loadError && scripts.length === 0 ? (
-            <Card>
-              <ErrorState
-                title={t("scripts.page.loadFailedTitle")}
-                detail={loadError}
-                onRetry={() => void load()}
-              />
-            </Card>
-          ) : groupedScripts.length === 0 ? (
-            <Card>
-              <EmptyState
-                title={
-                  scripts.length === 0
-                    ? t("scripts.page.emptyTitle")
-                    : t("scripts.page.emptyFilteredTitle")
-                }
-                detail={
-                  scripts.length === 0
-                    ? t("scripts.page.emptyDetail")
-                    : t("scripts.page.emptyFilteredDetail")
-                }
-                action={
-                  scripts.length === 0 ? (
-                    <div className="pl-row">
-                      <Button onClick={() => navigate("automation", "dev")}>
-                        {t("scripts.page.browseTemplates")}
-                      </Button>
-                      <Button variant="primary" onClick={() => navigate("automation", "market")}>
-                        {t("scripts.page.goToMarket")}
-                      </Button>
-                    </div>
-                  ) : (
-                    <Button
-                      onClick={() => {
-                        setSearchQuery("");
-                        setModeFilter("all");
-                      }}
+          {!isHeadlessMode && (
+            <div className="pl-row pl-scripts-targets">
+              <span className="muted pl-scripts-targets-label">
+                {t("scripts.page.targetDevicesLabel", {
+                  selected: effectiveDevices.length,
+                  total: devices.length,
+                })}
+              </span>
+              {devices.length === 0 ? (
+                <span className="muted pl-scripts-targets-label">
+                  {t("scripts.page.noRegisteredDevicesHeadless")}
+                </span>
+              ) : (
+                <>
+                  {devices.map((d) => (
+                    <FilterChip
+                      key={d.deviceId}
+                      active={effectiveDeviceIds.includes(d.deviceId)}
+                      title={`${d.name} · ${formatPlatform(d.platform)}`}
+                      onClick={() => toggleTargetDevice(d.deviceId)}
                     >
-                      {t("scripts.page.resetFilters")}
-                    </Button>
-                  )
-                }
-              />
-            </Card>
-          ) : (
-            <div className="pl-stack pl-stack-lg">
-              {groupedScripts.map(([groupKey, group]) => (
-                <Card
-                  key={groupKey}
-                  title={
-                    <span className="pl-row">
-                      <span>{group.groupName}</span>
-                      {group.pkg && <Badge tone="neutral">{group.pkg}</Badge>}
-                    </span>
-                  }
-                >
-                  <div className="pl-stack pl-stack-md">
-                    {group.items.map((sc) => (
-                      <ScriptCard
-                        key={sc.scriptId}
-                        script={sc}
-                        devices={availableDevices}
-                        effectiveDevices={effectiveDevices}
-                        isHeadlessMode={isHeadlessMode}
-                        expanded={expandedBundles[sc.scriptId] ?? false}
-                        selectedSet={selectedSet}
-                        pendingUpdate={scriptUpdates[sc.scriptId]}
-                        upgradingScriptId={upgradingScriptId}
-                        stoppingKey={stoppingKey}
-                        runState={runState}
-                        onToggleExpand={(id) =>
-                          setExpandedBundles((prev) => ({ ...prev, [id]: !prev[id] }))
-                        }
-                        onToggleSelectTarget={toggleSelectTarget}
-                        onOpenDetail={setDetailScriptId}
-                        onTriggerRun={triggerScriptRun}
-                        onStopRuns={stopRuns}
-                        onToggleScript={(id, enabled) =>
-                          void api
-                            .toggleScript(id, enabled)
-                            .then(() => load())
-                            .catch((err) =>
-                              pushToast(t("scripts.toast.toggleScriptFailed"), {
-                                tone: "danger",
-                                detail: err instanceof Error ? err.message : String(err),
-                              }),
-                            )
-                        }
-                        onToggleEntry={(id, entryId, enabled) =>
-                          void api
-                            .toggleScriptEntry(id, entryId, enabled)
-                            .then(() => load())
-                            .catch((err) =>
-                              pushToast(t("scripts.toast.toggleEntryFailed"), {
-                                tone: "danger",
-                                detail: String(err),
-                              }),
-                            )
-                        }
-                        onRequestUpgrade={(update) => {
-                          if (update.requiresConfirmation) {
-                            setConfirmUpgrade(update);
-                          } else {
-                            void performScriptUpgrade(update, false);
-                          }
-                        }}
-                      />
-                    ))}
-                  </div>
-                </Card>
-              ))}
+                      {d.name}
+                    </FilterChip>
+                  ))}
+                  {devices.length > 1 && effectiveDeviceIds.length < devices.length && (
+                    <FilterChip active={false} onClick={selectAllDevices}>
+                      {t("scripts.page.selectAll")}
+                    </FilterChip>
+                  )}
+                </>
+              )}
             </div>
           )}
+        </div>
+      </Card>
 
-          <ScriptBatchBar
-            selectedOrder={selectedOrder}
-            batchOrderMode={batchOrderMode}
-            batchRunning={batchRunning}
-            canRun={batchEligibleDevices.length > 0 || canRunBatchHeadless}
-            targetMetaMap={targetMetaMap}
-            onOrderModeChange={setBatchOrderMode}
-            onClear={() => setSelectedOrder([])}
-            onSaveAsSchedule={() =>
-              openScheduleWithSteps(
-                selectedOrder,
-                canRunBatchHeadless
-                  ? undefined
-                  : batchEligibleDevices.length > 0
-                    ? batchEligibleDevices.map((d) => d.deviceId)
-                    : effectiveDeviceIds.length > 0
-                      ? effectiveDeviceIds
-                      : undefined,
-                canRunBatchHeadless ? { targetKind: "headless" } : undefined,
+      {loading ? (
+        <Card>
+          <Skeleton rows={4} />
+        </Card>
+      ) : loadError && scripts.length === 0 ? (
+        <Card>
+          <ErrorState
+            title={t("scripts.page.loadFailedTitle")}
+            detail={loadError}
+            onRetry={() => void load()}
+          />
+        </Card>
+      ) : groupedScripts.length === 0 ? (
+        <Card>
+          <EmptyState
+            title={
+              scripts.length === 0
+                ? t("scripts.page.emptyTitle")
+                : t("scripts.page.emptyFilteredTitle")
+            }
+            detail={
+              scripts.length === 0
+                ? t("scripts.page.emptyDetail")
+                : t("scripts.page.emptyFilteredDetail")
+            }
+            action={
+              scripts.length === 0 ? (
+                <div className="pl-row">
+                  <Button onClick={() => setTemplatesModalOpen(true)}>
+                    {t("scripts.page.browseTemplates")}
+                  </Button>
+                  <Button variant="primary" onClick={() => navigate("automation", "market")}>
+                    {t("scripts.page.goToMarket")}
+                  </Button>
+                </div>
+              ) : (
+                <Button
+                  onClick={() => {
+                    setSearchQuery("");
+                    setModeFilter("all");
+                  }}
+                >
+                  {t("scripts.page.resetFilters")}
+                </Button>
               )
             }
-            onLaunch={() => void launchBatchQueue()}
-            onReorder={reorderSelectedStep}
-            onRemove={(id) => setSelectedOrder((prev) => prev.filter((x) => x !== id))}
           />
-        </>
+        </Card>
+      ) : (
+        <div className="pl-stack pl-stack-lg">
+          {groupedScripts.map(([groupKey, group]) => (
+            <Card
+              key={groupKey}
+              title={
+                <span className="pl-row">
+                  <span>{group.groupName}</span>
+                  {group.pkg && <Badge tone="neutral">{group.pkg}</Badge>}
+                </span>
+              }
+            >
+              <div className="pl-stack pl-stack-md">
+                {group.items.map((sc) => (
+                  <ScriptCard
+                    key={sc.scriptId}
+                    script={sc}
+                    devices={availableDevices}
+                    effectiveDevices={effectiveDevices}
+                    isHeadlessMode={isHeadlessMode}
+                    expanded={expandedBundles[sc.scriptId] ?? false}
+                    selectedSet={selectedSet}
+                    pendingUpdate={scriptUpdates[sc.scriptId]}
+                    upgradingScriptId={upgradingScriptId}
+                    stoppingKey={stoppingKey}
+                    runState={runState}
+                    onToggleExpand={(id) =>
+                      setExpandedBundles((prev) => ({ ...prev, [id]: !prev[id] }))
+                    }
+                    onToggleSelectTarget={toggleSelectTarget}
+                    onOpenDetail={setDetailScriptId}
+                    onTriggerRun={triggerScriptRun}
+                    onStopRuns={stopRuns}
+                    onToggleScript={(id, enabled) =>
+                      void api
+                        .toggleScript(id, enabled)
+                        .then(() => load())
+                        .catch((err) =>
+                          pushToast(t("scripts.toast.toggleScriptFailed"), {
+                            tone: "danger",
+                            detail: err instanceof Error ? err.message : String(err),
+                          }),
+                        )
+                    }
+                    onToggleEntry={(id, entryId, enabled) =>
+                      void api
+                        .toggleScriptEntry(id, entryId, enabled)
+                        .then(() => load())
+                        .catch((err) =>
+                          pushToast(t("scripts.toast.toggleEntryFailed"), {
+                            tone: "danger",
+                            detail: String(err),
+                          }),
+                        )
+                    }
+                    onRequestUpgrade={(update) => {
+                      if (update.requiresConfirmation) {
+                        setConfirmUpgrade(update);
+                      } else {
+                        void performScriptUpgrade(update, false);
+                      }
+                    }}
+                  />
+                ))}
+              </div>
+            </Card>
+          ))}
+        </div>
       )}
 
-      {section === "dev" && (
-        <ScriptDevSection
-          templates={templates}
-          installedScriptMap={installedScriptMap}
-          installingTemplateId={installingTemplateId}
-          onSelectTemplate={setConfirmInstallTemplate}
-          onCopySuccess={(msg) => pushToast(msg, { tone: "info" })}
-        />
-      )}
+      <ScriptBatchBar
+        selectedOrder={selectedOrder}
+        batchOrderMode={batchOrderMode}
+        batchRunning={batchRunning}
+        canRun={batchEligibleDevices.length > 0 || canRunBatchHeadless}
+        targetMetaMap={targetMetaMap}
+        onOrderModeChange={setBatchOrderMode}
+        onClear={() => setSelectedOrder([])}
+        onSaveAsSchedule={() =>
+          openScheduleWithSteps(
+            selectedOrder,
+            canRunBatchHeadless
+              ? undefined
+              : batchEligibleDevices.length > 0
+                ? batchEligibleDevices.map((d) => d.deviceId)
+                : effectiveDeviceIds.length > 0
+                  ? effectiveDeviceIds
+                  : undefined,
+            canRunBatchHeadless ? { targetKind: "headless" } : undefined,
+          )
+        }
+        onLaunch={() => void launchBatchQueue()}
+        onReorder={reorderSelectedStep}
+        onRemove={(id) => setSelectedOrder((prev) => prev.filter((x) => x !== id))}
+      />
+
+      <ScriptTemplatesModal
+        open={templatesModalOpen}
+        onClose={() => setTemplatesModalOpen(false)}
+        templates={templates}
+        installedScriptMap={installedScriptMap}
+        installingTemplateId={installingTemplateId}
+        onSelectTemplate={setConfirmInstallTemplate}
+      />
 
       <ScriptDetailDrawer
         script={detailScript}

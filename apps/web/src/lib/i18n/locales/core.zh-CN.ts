@@ -107,7 +107,7 @@ export const coreZhCN = {
   "quickJump.devices": "设备控台",
   "quickJump.automationInstalled": "脚本中心 · 我的脚本",
   "quickJump.automationMarket": "脚本中心 · 脚本市场",
-  "quickJump.automationDev": "脚本中心 · 开发工具",
+  "quickJump.automationTemplates": "脚本中心 · 示例模板",
   "quickJump.schedules": "定时计划与冷却任务",
   "quickJump.env": "环境变量与凭据中心",
   "quickJump.approvals": "审批中心",
@@ -129,7 +129,6 @@ export const coreZhCN = {
   // 自动化工作区子标签
   "automation.tabInstalled": "我的脚本",
   "automation.tabMarket": "脚本市场",
-  "automation.tabDev": "开发工具",
 
   // 错误边界
   "errorBoundary.title": "当前页面加载或渲染异常",
@@ -183,10 +182,9 @@ export const coreZhCN = {
   "labels.patrolState.waiting": "冷却中",
   "labels.patrolState.blocked": "受阻",
   "labels.patrolState.default": "待检测",
-  "labels.triggerMode.queue": "队列",
-  "labels.triggerMode.cooldown": "自动冷却",
-  "labels.triggerMode.hybrid": "队列+冷却",
-  "labels.triggerMode.manual": "手动",
+  "labels.triggerMode.standard": "常规",
+  "labels.triggerMode.cooldown": "冷却巡检",
+  "labels.triggerMode.mixed": "混合",
   "labels.duration.hourMin": "{hour} 小时 {min} 分钟",
   "labels.duration.hour": "{hour} 小时",
   "labels.duration.minSec": "{min}分{sec}秒",

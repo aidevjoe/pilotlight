@@ -1,11 +1,14 @@
 import type { ScriptParamsSchema } from "../../components/scripts/ScriptParamsForm.js";
-import type { ScriptPlatformItem } from "../../lib/api/client.js";
+import type {
+  ScriptListItem,
+  ScriptPlatformItem,
+  ScriptTriggerModeItem,
+} from "../../lib/api/client.js";
 import type { FleetDeviceItem } from "../../lib/api/types.js";
 import type { Locale, TranslateFn } from "../../lib/i18n/index.js";
 import { formatPlatform } from "../../lib/labels.js";
 
-export type WorkbenchSection = "installed" | "dev";
-export type ModeFilter = "all" | "queue" | "cooldown";
+export type ModeFilter = "all" | "standard" | "cooldown";
 
 export interface ScriptRunState {
   busy: boolean;
@@ -170,6 +173,53 @@ export function supportsHeadless(platforms: ScriptPlatformItem[] | undefined): b
 
 export function isHeadlessOnly(platforms: ScriptPlatformItem[] | undefined): boolean {
   return Boolean(platforms && platforms.length > 0 && platforms.every((p) => p === "headless"));
+}
+
+type TriggerModeSubject = Pick<ScriptListItem, "triggerMode" | "entries">;
+
+export function resolveEffectiveTriggerMode(
+  sc: TriggerModeSubject,
+): ScriptTriggerModeItem | "mixed" {
+  const entries = sc.entries ?? [];
+  if (entries.length === 0) {
+    return sc.triggerMode === "cooldown" ? "cooldown" : "standard";
+  }
+  let hasStandard = false;
+  let hasCooldown = false;
+  for (const entry of entries) {
+    if ((entry.triggerMode ?? sc.triggerMode) === "cooldown") {
+      hasCooldown = true;
+    } else {
+      hasStandard = true;
+    }
+  }
+  if (hasStandard && hasCooldown) return "mixed";
+  return hasCooldown ? "cooldown" : "standard";
+}
+
+export function hasCooldownTrigger(
+  sc: TriggerModeSubject,
+  opts?: { enabledOnly?: boolean },
+): boolean {
+  const entries = sc.entries ?? [];
+  if (entries.length > 0) {
+    return entries.some(
+      (entry) =>
+        (!opts?.enabledOnly || entry.enabled) &&
+        (entry.triggerMode ?? sc.triggerMode) === "cooldown",
+    );
+  }
+  return sc.triggerMode === "cooldown";
+}
+
+export function matchesTriggerModeFilter(sc: TriggerModeSubject, filter: ModeFilter): boolean {
+  if (filter === "all") return true;
+  const entries = sc.entries ?? [];
+  const matches = (mode?: ScriptTriggerModeItem) =>
+    filter === "standard" ? mode !== "cooldown" : mode === "cooldown";
+  return entries.length > 0
+    ? entries.some((entry) => matches(entry.triggerMode ?? sc.triggerMode))
+    : matches(sc.triggerMode);
 }
 
 export function summarizePlatforms(

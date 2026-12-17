@@ -275,12 +275,7 @@ export function RecognitionSection({
 
           <div className="pl-grid pl-grid-2">
             <div className="pl-field">
-              <span className="pl-label">
-                API Key{" "}
-                {config.ocr.api.apiKeyMasked ? (
-                  <Badge tone="success">{t("settings.ocr.configured")}</Badge>
-                ) : null}
-              </span>
+              <span className="pl-label">API Key</span>
               <SecretInput
                 value={ocrSecrets.apiKey}
                 savedMasked={config.ocr.api.apiKeyMasked}
@@ -290,12 +285,7 @@ export function RecognitionSection({
               />
             </div>
             <div className="pl-field">
-              <span className="pl-label">
-                AppCode{" "}
-                {config.ocr.api.appCodeMasked ? (
-                  <Badge tone="success">{t("settings.ocr.configured")}</Badge>
-                ) : null}
-              </span>
+              <span className="pl-label">AppCode</span>
               <SecretInput
                 value={ocrSecrets.appCode}
                 savedMasked={config.ocr.api.appCodeMasked}

@@ -16,9 +16,9 @@ export const sdkEnUS = {
     "Per-script persistent KV store with TTL & prefix listing (ephemeral in dry-run).",
   "sdk.ctx.env.detail": "ScriptEnvApi · env vars & secrets",
   "sdk.ctx.env.info": "Read managed multi-account secrets (auto-masked in logs) and report status.",
-  "sdk.ctx.notify.detail": "NotifyApi · alert notifications",
+  "sdk.ctx.notify.detail": "NotifyApi · notifications",
   "sdk.ctx.notify.info":
-    "Send alerts through configured notification channels (skipped in dry-run).",
+    "Send messages through configured notification channels (skipped in dry-run).",
   "sdk.ctx.interact.detail": "ScriptInteractApi · interactive approvals & form inputs",
   "sdk.ctx.interact.info":
     "Request interactive approvals and dynamic form inputs (waitForApproval / requestApproval), requires notify.send.",

@@ -26,7 +26,7 @@ export const settingsEnUS = {
   "settings.section.notifications.label": "Notifications",
   "settings.section.notifications.title": "Notifications",
   "settings.section.notifications.subtitle":
-    "Manage alert channels, event routing rules, and delivery history",
+    "Manage notification channels, event routing rules, and delivery history",
   "settings.section.runtime.label": "Runtime & Data",
   "settings.section.runtime.title": "Runtime & Data",
   "settings.section.runtime.subtitle":
@@ -93,7 +93,7 @@ export const settingsEnUS = {
   "settings.general.accessCardTitle": "External Access & Notification Links",
   "settings.general.publicBaseUrlTitle": "Public Base URL",
   "settings.general.publicBaseUrlDesc":
-    "Optional, e.g. https://pilot.example.com. Used to build clickable deep links in Bark, Feishu, Telegram, and human-intervention alerts (PWA push automatically uses its own origin)",
+    "Optional, e.g. https://pilot.example.com. Used to build clickable deep links in Bark, Feishu, Telegram, and human-intervention notifications (PWA push automatically uses its own origin)",
   "settings.general.publicBaseUrlPlaceholder": "https://pilot.example.com",
   "settings.general.publicBaseUrlInvalid": "Public Base URL must start with http:// or https://",
   "settings.general.patrolCardTitle": "Background Scheduling",
@@ -196,9 +196,8 @@ export const settingsEnUS = {
   "settings.ocr.coordNormalized": "Normalized (0–1)",
   "settings.ocr.customHeaders": "Custom Headers (JSON, optional)",
   "settings.ocr.advancedTitle": "Advanced Options (Timeout, Coords, Headers)",
-  "settings.ocr.configured": "Configured",
   "settings.ocr.secretHint":
-    "Credentials are write-only and never echoed back. Leave blank to keep the existing value.",
+    "Credentials are masked by default. Leave blank to keep the existing value.",
   "settings.ocr.testConn": "Test connection",
   "settings.ocr.testing": "Testing…",
   "settings.ocr.testHint":

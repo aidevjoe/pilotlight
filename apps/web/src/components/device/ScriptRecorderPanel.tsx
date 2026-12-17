@@ -282,7 +282,7 @@ export function ScriptRecorderPanel({
         sourceCode: code,
         permissions: ["device.read", "device.input", "ocr.read"],
         platforms: [platform],
-        triggerMode: "manual",
+        triggerMode: "standard",
         enabled: true,
       });
       onNotify?.(t("devices.recorder.savedToast", { name: res.item.name }), {

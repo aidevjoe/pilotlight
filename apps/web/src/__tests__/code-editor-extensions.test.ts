@@ -288,6 +288,42 @@ describe("codeEditorExtensions", () => {
       });
       expect(diags.filter((d) => d.source === "syntax")).toHaveLength(0);
     });
+
+    it("warns when requestApproval uses callback: true without defining onApproval", () => {
+      const withoutHandler = [
+        'import { defineScript } from "@pilot/script-sdk";',
+        "export default defineScript({",
+        "  async run(ctx) {",
+        '    await ctx.interact.requestApproval({ title: "t", body: "b", actions: [{ id: "ok", label: "OK", callback: true }] });',
+        "  },",
+        "});",
+      ].join("\n");
+      const diagsWarn = collectPilotScriptDiagnostics(createTsState(withoutHandler), {
+        t: createTranslator("en-US"),
+        permissions: ["notify.send"],
+      });
+      const approvalDiags = diagsWarn.filter((d) => d.source === "approval");
+      expect(approvalDiags).toHaveLength(1);
+      expect(approvalDiags[0]?.severity).toBe("warning");
+      expect(approvalDiags[0]?.message).toContain("onApproval");
+
+      const withHandler = [
+        'import { defineScript } from "@pilot/script-sdk";',
+        "export default defineScript({",
+        "  async run(ctx) {",
+        '    await ctx.interact.requestApproval({ title: "t", body: "b", actions: [{ id: "ok", label: "OK", callback: true }] });',
+        "  },",
+        "  async onApproval(ctx, approval) {",
+        '    return { status: "done", summary: approval.action };',
+        "  },",
+        "});",
+      ].join("\n");
+      const diagsOk = collectPilotScriptDiagnostics(createTsState(withHandler), {
+        t: createTranslator("en-US"),
+        permissions: ["notify.send"],
+      });
+      expect(diagsOk.filter((d) => d.source === "approval")).toHaveLength(0);
+    });
   });
 
   describe("parseBuildErrorDiagnostics", () => {

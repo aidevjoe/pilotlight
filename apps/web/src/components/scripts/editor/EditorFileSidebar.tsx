@@ -1,11 +1,36 @@
-import { Copy, FolderPlus, Image as ImageIcon, Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { Code2, FileText, FolderPlus, Image as ImageIcon, Plus, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../../../lib/api/client.js";
 import { useI18n } from "../../../lib/i18n/index.js";
 import { useAppStore } from "../../../lib/store.js";
 import { AssetThumbPreview } from "../../ui/AssetThumbPreview.js";
-import { Badge, Button } from "../../ui/index.js";
+import { Badge, Button, ConfirmDialog } from "../../ui/index.js";
 import { formatFileSize, type ScriptEditorAsset, type ScriptEditorFile } from "./helpers.js";
+
+function renderFileTypeTag(path: string) {
+  if (/\.(?:ts|mts|cts)$/i.test(path)) {
+    return (
+      <span className="pl-editor-file-ext mono" data-kind="ts" aria-hidden="true">
+        TS
+      </span>
+    );
+  }
+  if (/\.(?:js|mjs|cjs)$/i.test(path)) {
+    return (
+      <span className="pl-editor-file-ext mono" data-kind="js" aria-hidden="true">
+        JS
+      </span>
+    );
+  }
+  if (/\.json$/i.test(path)) {
+    return (
+      <span className="pl-editor-file-ext mono" data-kind="json" aria-hidden="true">
+        {"{}"}
+      </span>
+    );
+  }
+  return <FileText size={12} className="muted pl-shrink-0" aria-hidden="true" />;
+}
 
 export interface EditorFileSidebarProps {
   files: ScriptEditorFile[];
@@ -46,6 +71,16 @@ export function EditorFileSidebar({
   const [newFileName, setNewFileName] = useState("");
   const [fileError, setFileError] = useState<string | null>(null);
   const [deletingAsset, setDeletingAsset] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<
+    { kind: "file"; path: string } | { kind: "asset"; path: string } | null
+  >(null);
+  const newFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (addingFile) {
+      newFileInputRef.current?.focus();
+    }
+  }, [addingFile]);
 
   const submitNewFile = () => {
     const err = onAddFile(newFileName);
@@ -80,6 +115,7 @@ export function EditorFileSidebar({
       {addingFile && (
         <div className="pl-flex-col pl-gap-1-5">
           <input
+            ref={newFileInputRef}
             className="pl-input mono"
             style={{ minHeight: 30, padding: "4px 8px", fontSize: "var(--text-xs)" }}
             placeholder={t("scripts.editor.newFilePlaceholder", {
@@ -91,6 +127,11 @@ export function EditorFileSidebar({
               if (e.key === "Enter") {
                 e.preventDefault();
                 submitNewFile();
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                setAddingFile(false);
+                setFileError(null);
               }
             }}
           />
@@ -130,50 +171,27 @@ export function EditorFileSidebar({
               >
                 <button
                   type="button"
+                  className="pl-editor-file-select-btn"
                   onClick={() => onSelectFile(file.path)}
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    border: 0,
-                    background: "transparent",
-                    color: "inherit",
-                    textAlign: "left",
-                    padding: 0,
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6,
-                    overflow: "hidden",
-                  }}
                   title={file.path}
                 >
-                  <span
-                    className="mono"
-                    style={{
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {file.path}
-                  </span>
-                  {isEntry && <Badge tone="amber">{t("scripts.editor.entryBadge")}</Badge>}
+                  {renderFileTypeTag(file.path)}
+                  <span className="mono truncate pl-flex-1">{file.path}</span>
+                  {isEntry && (
+                    <Badge tone="amber" className="pl-shrink-0">
+                      {t("scripts.editor.entryBadge")}
+                    </Badge>
+                  )}
                 </button>
                 {!isEntry && (
                   <button
                     type="button"
+                    className="pl-editor-file-delete"
                     aria-label={t("scripts.editor.deleteFileAria", {
                       path: file.path,
                     })}
                     title={t("scripts.editor.deleteFileTitle", { path: file.path })}
-                    onClick={() => onDeleteFile(file.path)}
-                    style={{
-                      border: 0,
-                      background: "transparent",
-                      color: "var(--text-muted)",
-                      padding: 2,
-                      display: "inline-flex",
-                      alignItems: "center",
-                    }}
+                    onClick={() => setPendingDelete({ kind: "file", path: file.path })}
                   >
                     <Trash2 size={12} />
                   </button>
@@ -235,33 +253,27 @@ export function EditorFileSidebar({
                   <button
                     type="button"
                     className="pl-console-mini-icon"
-                    title={t("scripts.editor.copyFindImageTitle")}
-                    aria-label={t("scripts.editor.copyFindImageAria", {
+                    title={t("scripts.editor.insertFindImageTitle")}
+                    aria-label={t("scripts.editor.insertFindImageAria", {
                       path: asset.path,
                     })}
                     onClick={() => {
                       const snippet = `const hit = await ctx.screen.findImage(${JSON.stringify(asset.path)}, { threshold: 0.85 });\nif (hit) await ctx.device.click(hit.center.x, hit.center.y);`;
-                      void navigator.clipboard
-                        ?.writeText(snippet)
-                        .then(() => {
-                          onInsertImageSnippet(snippet);
-                          pushToast(
-                            t("scripts.editor.copiedAndInsertedImage", {
-                              path: asset.path,
-                            }),
-                            {
-                              tone: "success",
-                            },
-                          );
-                        })
-                        .catch(() =>
-                          pushToast(t("scripts.editor.copyFailed"), {
-                            tone: "warn",
-                          }),
-                        );
+                      onInsertImageSnippet(snippet);
+                      void navigator.clipboard?.writeText(snippet).catch(() => {
+                        // Clipboard may be unavailable on non-HTTPS LAN origins; snippet is already inserted.
+                      });
+                      pushToast(
+                        t("scripts.editor.insertedImageSnippet", {
+                          path: asset.path,
+                        }),
+                        {
+                          tone: "success",
+                        },
+                      );
                     }}
                   >
-                    <Copy size={11} />
+                    <Code2 size={11} />
                   </button>
                 )}
                 {editingExisting && scriptId && (
@@ -275,24 +287,7 @@ export function EditorFileSidebar({
                       path: asset.path,
                     })}
                     disabled={deletingAsset === asset.path}
-                    onClick={() => {
-                      setDeletingAsset(asset.path);
-                      void api
-                        .deleteScriptAsset(scriptId, asset.path)
-                        .then(() => {
-                          onAssetDeleted(asset.path);
-                          pushToast(t("scripts.editor.deletedAsset", { path: asset.path }), {
-                            tone: "info",
-                          });
-                        })
-                        .catch((err) =>
-                          pushToast(t("scripts.editor.deleteAssetFailed"), {
-                            tone: "danger",
-                            detail: err instanceof Error ? err.message : String(err),
-                          }),
-                        )
-                        .finally(() => setDeletingAsset(null));
-                    }}
+                    onClick={() => setPendingDelete({ kind: "asset", path: asset.path })}
                   >
                     <Trash2 size={11} />
                   </button>
@@ -302,6 +297,49 @@ export function EditorFileSidebar({
           })}
         </div>
       )}
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title={
+          pendingDelete?.kind === "asset"
+            ? t("scripts.editor.confirmDeleteAssetTitle")
+            : t("scripts.editor.confirmDeleteFileTitle")
+        }
+        message={
+          pendingDelete
+            ? pendingDelete.kind === "asset"
+              ? t("scripts.editor.confirmDeleteAssetMsg", { path: pendingDelete.path })
+              : t("scripts.editor.confirmDeleteFileMsg", { path: pendingDelete.path })
+            : ""
+        }
+        danger
+        onClose={() => setPendingDelete(null)}
+        onConfirm={() => {
+          const target = pendingDelete;
+          setPendingDelete(null);
+          if (!target) return;
+          if (target.kind === "file") {
+            onDeleteFile(target.path);
+            return;
+          }
+          setDeletingAsset(target.path);
+          void api
+            .deleteScriptAsset(scriptId, target.path)
+            .then(() => {
+              onAssetDeleted(target.path);
+              pushToast(t("scripts.editor.deletedAsset", { path: target.path }), {
+                tone: "info",
+              });
+            })
+            .catch((err) =>
+              pushToast(t("scripts.editor.deleteAssetFailed"), {
+                tone: "danger",
+                detail: err instanceof Error ? err.message : String(err),
+              }),
+            )
+            .finally(() => setDeletingAsset(null));
+        }}
+      />
     </aside>
   );
 }

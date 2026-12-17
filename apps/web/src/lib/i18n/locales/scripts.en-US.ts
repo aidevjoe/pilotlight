@@ -36,6 +36,8 @@ export const scriptsEnUS = {
     "Prefer await ctx.sleep(ms) or ctx.sleepRandom() over {token} so cancellation signals are respected",
   "scripts.codeEditor.diagHeadlessUnsupported":
     "{api} is unavailable in Headless mode and requires Full Mode with a connected device",
+  "scripts.codeEditor.diagApprovalCallbackMissingHandler":
+    "callback: true requires an onApproval(ctx, approval) handler in defineScript; add onApproval so approval callbacks do not fail or loop back into run()",
   "scripts.codeEditor.diagMissingPermission":
     'Requires "{permission}" permission, which is not enabled in Permissions',
   "scripts.codeEditor.diagQuickAddPermission": "Add {permission}",
@@ -61,6 +63,7 @@ export const scriptsEnUS = {
   "scripts.editor.unsaved": "Unsaved",
   "scripts.editor.bumpVersionTitle":
     "Increment patch version while keeping previous versions for rollback",
+  "scripts.editor.bumpVersionAria": "Increment patch version (+0.0.1)",
   "scripts.editor.tabsAria": "Editor view switcher",
   "scripts.editor.tabCode": "Code ({count})",
   "scripts.editor.tabMeta": "Basic Info",
@@ -71,6 +74,7 @@ export const scriptsEnUS = {
   "scripts.editor.splitDebugOffTitle": "Open split-screen Code + Live Screen debugger",
   "scripts.editor.exitSplitDebug": "Exit Debug",
   "scripts.editor.enterSplitDebug": "Split Debug",
+  "scripts.editor.docsBtnTitle": "Open SDK & script documentation",
   "scripts.editor.closeAria": "Close script editor",
   "scripts.editor.compileErrorPrefix": "Build / validation failed: ",
   "scripts.editor.fileListAria": "Script file list",
@@ -84,9 +88,9 @@ export const scriptsEnUS = {
   "scripts.editor.deleteFileAria": "Delete file {path}",
   "scripts.editor.deleteFileTitle": "Delete {path}",
   "scripts.editor.assetsHeader": "Images & Static Assets ({count}, kept on save)",
-  "scripts.editor.copyFindImageTitle": "Copy findImage snippet",
-  "scripts.editor.copyFindImageAria": "Copy findImage code for {path}",
-  "scripts.editor.copiedAndInsertedImage": "Copied and inserted findImage code for {path}",
+  "scripts.editor.insertFindImageTitle": "Insert findImage snippet at cursor",
+  "scripts.editor.insertFindImageAria": "Insert findImage code for {path}",
+  "scripts.editor.insertedImageSnippet": "Inserted findImage snippet for {path}",
   "scripts.editor.copyFailed": "Copy failed",
   "scripts.editor.deleteAssetTitle": "Delete asset {path}",
   "scripts.editor.deletedAsset": "Deleted asset {path}",
@@ -102,7 +106,17 @@ export const scriptsEnUS = {
   "scripts.editor.runningScript": "Running…",
   "scripts.editor.runSnippetTitle":
     "Run selected snippet (or current line if no selection), shortcut Cmd/Ctrl+Enter",
-  "scripts.editor.evalSelection": "Run Selection ({shortcut})",
+  "scripts.editor.evalSelectionShort": "Run Selection",
+  "scripts.editor.runMenuAria": "More run options",
+  "scripts.editor.runFullScriptMenu": "Run full script",
+  "scripts.editor.runSelectionOrLineMenu": "Run selection / current line ({shortcut})",
+  "scripts.editor.debugParamsBtn": "Params",
+  "scripts.editor.debugParamsTitle": "Test run parameters",
+  "scripts.editor.jumpToErrorLocation": "Go to {file}:{line}",
+  "scripts.editor.resizeSplitAria": "Drag to resize split preview pane",
+  "scripts.editor.consoleFilterAll": "All",
+  "scripts.editor.consoleFilterWarn": "Warn",
+  "scripts.editor.consoleFilterError": "Error",
   "scripts.editor.hideOutput": "Hide Output",
   "scripts.editor.showOutput": "Show Output",
   "scripts.editor.sourceAria": "Script source ({path})",
@@ -113,6 +127,9 @@ export const scriptsEnUS = {
   "scripts.editor.toggleSidebarHide": "Hide files sidebar",
   "scripts.editor.toggleSidebarShow": "Show files sidebar",
   "scripts.editor.findReplace": "Find & Replace ({shortcut})",
+  "scripts.editor.formatCode": "Format Code ({shortcut})",
+  "scripts.editor.formattingCode": "Formatting…",
+  "scripts.editor.formatCodeFailed": "Failed to format code",
   "scripts.editor.wordWrapOn": "Disable word wrap",
   "scripts.editor.wordWrapOff": "Enable word wrap",
   "scripts.editor.rerunSnippet": "Re-run",
@@ -122,6 +139,20 @@ export const scriptsEnUS = {
   "scripts.editor.emptyOutputHint":
     "Finished with no return value or logs (if you selected a function declaration, include a call statement)",
   "scripts.editor.emptyScriptOutputHint": "Script finished with no return value or logs",
+  "scripts.editor.stopRun": "Stop",
+  "scripts.editor.stopRunTitle": "Stop current test run",
+  "scripts.editor.evalAbortedToast": "Test run stopped",
+  "scripts.editor.dismissError": "Dismiss error",
+  "scripts.editor.consoleSectionError": "Error",
+  "scripts.editor.consoleSectionOutput": "Return value",
+  "scripts.editor.consoleSectionLogs": "Logs",
+  "scripts.editor.consoleShowStack": "View stack trace",
+  "scripts.editor.hintQuickSave": "Save now",
+  "scripts.editor.hintQuickAddPermission": "Add {permission}",
+  "scripts.editor.confirmDeleteFileTitle": "Delete file",
+  "scripts.editor.confirmDeleteFileMsg": 'Delete "{path}"? Unsaved changes will be lost.',
+  "scripts.editor.confirmDeleteAssetTitle": "Delete asset",
+  "scripts.editor.confirmDeleteAssetMsg": 'Delete static asset "{path}"? This cannot be undone.',
   "scripts.editor.runningConsoleHint": "Building and running in the sandbox…",
   "scripts.editor.statusCursor": "Ln {line}, Col {col}",
   "scripts.editor.statusCursors": "{count} cursors",
@@ -131,9 +162,9 @@ export const scriptsEnUS = {
   "scripts.editor.statusErrors": "{count} error(s)",
   "scripts.editor.statusWarnings": "{count} warning(s)",
   "scripts.editor.quickAddedPermission": 'Added permission "{permission}"',
-  "scripts.editor.shortcutSave": "Save",
-  "scripts.editor.shortcutFind": "Find",
-  "scripts.editor.shortcutRun": "Run",
+  "scripts.editor.statusFormat": "Format",
+  "scripts.editor.statusWrapOn": "Wrap: On",
+  "scripts.editor.statusWrapOff": "Wrap: Off",
   "scripts.editor.resizeConsoleAria": "Drag to resize output panel",
   "scripts.editor.insertedSnippetNamed": 'Inserted "{label}" snippet into editor',
   "scripts.editor.insertedSnippet": "Inserted snippet into editor",
@@ -160,6 +191,8 @@ export const scriptsEnUS = {
   // ScriptEditorModal — Meta tab
   "scripts.editor.metaSectionBasic": "Core Information",
   "scripts.editor.metaSectionPublishing": "Grouping & Publishing (Optional)",
+  "scripts.editor.metaSectionPublishingSubtitle":
+    "Target app, author, repository, and version compatibility",
   "scripts.editor.fieldScriptId": "Script ID",
   "scripts.editor.fieldScriptIdLocked": "(locked while editing to avoid creating a duplicate)",
   "scripts.editor.fieldDisplayName": "Display Name",
@@ -171,10 +204,11 @@ export const scriptsEnUS = {
     "SemVer version (e.g. 1.2.0); older Pilotlight hosts will block installation and prompt to upgrade",
   "scripts.editor.fieldTimeout": "Timeout (ms)",
   "scripts.editor.fieldTriggerMode": "Trigger Mode",
-  "scripts.editor.triggerManual": "Manual only",
-  "scripts.editor.triggerQueue": "Scheduled queue",
-  "scripts.editor.triggerCooldown": "Auto cooldown patrol",
-  "scripts.editor.triggerHybrid": "Queue + Auto cooldown",
+  "scripts.editor.triggerStandard": "Standard (on-demand / queue / schedule)",
+  "scripts.editor.triggerCooldown": "Cooldown patrol (auto-wake by interval)",
+  "scripts.editor.fieldDefaultInQueue": "Include in default batch queue",
+  "scripts.editor.hintDefaultInQueue":
+    "When checked, this script is included automatically when running a default batch queue without explicit steps.",
   "scripts.editor.fieldAuthor": "Author",
   "scripts.editor.placeholderAuthor": "e.g. alice",
   "scripts.editor.fieldAuthorUrl": "Author URL (optional)",
@@ -201,12 +235,28 @@ export const scriptsEnUS = {
   "scripts.editor.presetHeadless": "Headless Preset",
   "scripts.editor.presetHeadlessApply": "Apply Recommended",
   "scripts.editor.permDeviceOnly": "Device only",
+  "scripts.editor.permDetectedMissingBadge": "Used in code",
+  "scripts.editor.permUnusedBadge": "Unused",
+  "scripts.editor.permSyncMissingSummary":
+    "Detected {count} permission(s) used in code but not enabled",
+  "scripts.editor.permSyncUnusedSummary":
+    "{count} enabled permission(s) were not detected in source",
+  "scripts.editor.permSyncBothSummary":
+    "{missing} missing permission(s) detected in code · {unused} unused",
+  "scripts.editor.permSyncAddMissing": "Add Missing (+{count})",
+  "scripts.editor.permSyncExact": "Match Source",
+  "scripts.editor.envQuickPickLabel": "Quick-pick from existing env vars:",
+  "scripts.editor.envQuickPickAccountHint": "Included automatically via accountEnv",
+  "scripts.editor.envQuickPickAdd": "Add to allowedEnv",
+  "scripts.editor.envQuickPickRemove": "Remove from allowedEnv",
   "scripts.editor.permDeviceOnlyGroupTitle": "Device-only permissions ({count})",
   "scripts.editor.permDeviceOnlyGroupSubtitle":
     "This script targets Headless execution and does not need device permissions",
   "scripts.editor.envAllowlistTitle": "Env Var Least-Privilege Allowlist",
   "scripts.editor.envAllowlistHint":
     "Scripts requesting env.read, env.status, or env.write must declare at least one allowed env var name to prevent unauthorized secret access.",
+  "scripts.editor.envAllowlistRequiredWarn":
+    "No allowed env var is configured yet. Add at least one variable name before saving (or uncheck env.* permissions).",
   "scripts.editor.fieldAccountEnv": "Multi-Account Env Var (accountEnv, optional)",
   "scripts.editor.fieldAccountEnvPlaceholder": "e.g. MY_APP_COOKIE (auto-isolated per account)",
   "scripts.editor.fieldAllowedEnv": "Additional Allowed Env Vars (allowedEnv, comma-separated)",
@@ -230,18 +280,17 @@ export const scriptsEnUS = {
   "scripts.editor.paramsPreviewInvalid": "Invalid JSON Schema",
   "scripts.editor.paramsPreviewNoFields":
     "Valid JSON, but no fields are defined under properties yet.",
-  "scripts.editor.footerFiles": "{count} source file(s)",
-  "scripts.editor.footerAssets": " · {count} asset(s)",
-  "scripts.editor.footerPermissions": " · {count} permission(s)",
   "scripts.editor.dryRunNoDeviceTitle":
     "Add a compatible device first, or enable the Headless platform in Basic Info",
   "scripts.editor.dryRunHeadlessIncompatibleTitle":
     "Headless mode is active — enable the Headless platform in Basic Info to dry-run",
-  "scripts.editor.saveAndDryRunTitle": "Save and run a dry run",
+  "scripts.editor.saveAndDryRunTitle": "Save and start a dry run in Monitor",
   "scripts.editor.processing": "Working...",
   "scripts.editor.saveAndDryRun": "Save & Dry Run",
   "scripts.editor.compiling": "Building...",
   "scripts.editor.compileAndSave": "Build & Save",
+  "scripts.editor.compileAndSaveTitle": "Build & save script ({shortcut})",
+  "scripts.editor.saveMenuAria": "More save actions",
   "scripts.editor.discardTitle": "Discard unsaved changes?",
   "scripts.editor.discardMessage":
     "This script has unsaved changes that will be lost if you close the editor.",
@@ -257,7 +306,7 @@ export const scriptsEnUS = {
   "scripts.perm.kvRw.label": "Private Script Storage",
   "scripts.perm.kvRw.desc": "Read and write isolated KV data for this script",
   "scripts.perm.notifySend.label": "Send Notifications",
-  "scripts.perm.notifySend.desc": "Push alerts via configured notification channels",
+  "scripts.perm.notifySend.desc": "Send messages via configured notification channels",
   "scripts.perm.deviceShell.label": "Device Shell Commands",
   "scripts.perm.deviceShell.desc": "Execute custom shell commands on the device",
   "scripts.perm.httpOutbound.label": "Outbound HTTP Requests",
@@ -285,9 +334,6 @@ export const scriptsEnUS = {
     "Manage automation tasks by app with single-step runs, batch queues, and schedules",
   "scripts.page.subtitleInstalledHeadless":
     "Manage automation scripts by group with single runs, batch queues, and schedules",
-  "scripts.page.titleDev": "Script Dev & Templates",
-  "scripts.page.subtitleDev":
-    "Install official starter templates, debug scripts online, and browse the SDK reference",
   "scripts.page.checkUpdates": "Check Updates",
   "scripts.page.checkingUpdates": "Checking...",
   "scripts.page.patrolNow": "Patrol Now",
@@ -301,12 +347,14 @@ export const scriptsEnUS = {
   "scripts.toast.updateFailed": "Failed to update script",
   "scripts.page.importBtn": "Import",
   "scripts.page.uploadZip": "Upload ZIP",
+  "scripts.page.starterTemplates": "Starter Templates",
+  "scripts.page.sdkDocs": "SDK Documentation",
   "scripts.page.newScript": "New Script",
   "scripts.page.downloadDts": "Download SDK Types",
   "scripts.page.searchPlaceholder": "Search script name, app, or keyword...",
   "scripts.page.modeFilterAria": "Script mode filter",
   "scripts.page.filterAll": "All ({count})",
-  "scripts.page.filterQueue": "Queue / Manual",
+  "scripts.page.filterStandard": "Standard",
   "scripts.page.filterCooldown": "Cooldown Patrol",
   "scripts.page.targetDevicesLabel": "Targets ({selected}/{total}):",
   "scripts.page.noRegisteredDevicesHeadless":
@@ -317,7 +365,7 @@ export const scriptsEnUS = {
   "scripts.page.emptyTitle": "No scripts installed yet",
   "scripts.page.emptyFilteredTitle": "No matching scripts",
   "scripts.page.emptyDetail":
-    "Subscribe to scripts from the Market, upload a ZIP bundle, or install an official starter template in Dev Tools.",
+    "Subscribe to scripts from the Market, upload a ZIP bundle, or install an official starter template.",
   "scripts.page.emptyFilteredDetail":
     "Try clearing your search query or switching the mode filter.",
   "scripts.page.resetFilters": "Clear Filters",
@@ -361,7 +409,9 @@ export const scriptsEnUS = {
   "scripts.batch.queueLabel": "Batch Queue ({count})",
 
   // ScriptsPage — Dev Templates
-  "scripts.dev.templatesCardTitle": "Starter Templates (One-Click Install)",
+  "scripts.dev.templatesModalTitle": "Starter Templates",
+  "scripts.dev.templatesModalSubtitle":
+    "Install an official starter script into your Script Library with one click",
   "scripts.dev.installTemplate": "Install Template",
   "scripts.dev.reinstallTemplate": "Reinstall",
   "scripts.dev.installedBadge": "Installed",
@@ -454,6 +504,11 @@ export const scriptsEnUS = {
     "Only text source files (.ts, .js, .json, .md, etc.) are supported",
   "scripts.toast.errFileExists": "File {path} already exists",
   "scripts.toast.errFormatParams": "Failed to format schema JSON: {detail}",
+  "scripts.toast.errInvalidScriptId":
+    "Script ID is required and may only contain letters, numbers, dots, underscores, and hyphens (starting with a letter or number)",
+  "scripts.toast.errInvalidVersion": "Invalid version; enter a SemVer version (e.g. 1.0.0)",
+  "scripts.toast.errLangSwitchCollision":
+    "Cannot switch language: file {path} already exists; delete or rename it first",
   "scripts.toast.errMinPilotVersion":
     "Invalid min Pilotlight version; enter a SemVer version (e.g. 1.2.0) or leave blank",
   "scripts.toast.errTimeoutRange": "Timeout must be between 1000 and 3600000 ms",
@@ -513,82 +568,6 @@ export const scriptsEnUS = {
   "scripts.toast.prunedVersions": "Pruned {count} old version(s)",
   "scripts.toast.pruneVersionsFailed": "Failed to prune old versions",
 
-  // ScriptApiDocs
-  "scripts.docs.copied": "Code copied to clipboard",
-  "scripts.docs.searchCardTitle": "API Search & Setup",
-  "scripts.docs.searchLabel": "Search API name, parameter, or permission",
-  "scripts.docs.searchPlaceholder": "e.g. waitFor, screen.read, store, nextRunAfterSec...",
-  "scripts.docs.categoryLabel": "Filter by module",
-  "scripts.docs.catAll": "All APIs",
-  "scripts.docs.catLifecycle": "Entry & Lifecycle",
-  "scripts.docs.catDevice": "Device Control (ctx.device)",
-  "scripts.docs.catScreen": "Screen & OCR (ctx.screen)",
-  "scripts.docs.catRuntime": "Logs / Store / Notify / Utils",
-  "scripts.docs.sandboxTitle": "Sandbox Execution Model: ",
-  "scripts.docs.sandboxBody1": "All scripts run inside an isolated Node.js 24",
-  "scripts.docs.sandboxBody2":
-    "L2 subprocess sandbox (read-only access to its own bundle directory; no direct disk writes, child processes, or raw network). All external and device interactions go through the",
-  "scripts.docs.sandboxBody3": "capability gateway, and every sensitive call must be declared in",
-  "scripts.docs.sandboxBody4": "'s",
-  "scripts.docs.sandboxBody5": "or it will throw",
-  "scripts.docs.permissionBadge": "Permission: {permission}",
-  "scripts.docs.noPermissionBadge": "No special permission",
-  "scripts.docs.paramsHeading": "Parameters",
-  "scripts.docs.colParam": "Param",
-  "scripts.docs.colType": "Type",
-  "scripts.docs.colRequired": "Required",
-  "scripts.docs.colDefault": "Default",
-  "scripts.docs.colDesc": "Description",
-  "scripts.docs.returnsHeading": "Return Value",
-  "scripts.docs.colReturn": "Field / Return",
-  "scripts.docs.exampleHeading": "Runnable Example",
-  "scripts.docs.copiedBtn": "Copied",
-  "scripts.docs.copyCodeBtn": "Copy Code",
-  "scripts.docs.copyBtn": "Copy",
-  "scripts.docs.cooldownCardTitle": "Dynamic Cooldown Patrol Protocol (ScriptRunOutcome)",
-  "scripts.docs.cooldownIntro1":
-    "Unlike rule-based Schedules, patrol tasks decide when to run next based on dynamic countdowns. Any script or entry can return",
-  "scripts.docs.cooldownIntro2": "with",
-  "scripts.docs.cooldownIntro3": "or",
-  "scripts.docs.cooldownIntro4":
-    ", and the platform automatically updates Schedules → Auto-Cooldown & Patrol Tasks for background reruns:",
-  "scripts.docs.colField": "Field",
-  "scripts.docs.cooldownStatusDesc":
-    "Outcome: claimed (succeeded), waiting (in cooldown), or blocked (increments failure count).",
-  "scripts.docs.cooldownAfterSecDesc":
-    "Seconds until next automatic patrol (converted to nextRunAt = now + sec * 1000).",
-  "scripts.docs.cooldownAtDesc":
-    "Exact Unix timestamp in ms; mutually exclusive with nextRunAfterSec.",
-  "scripts.docs.cooldownReasonDesc":
-    "Human-readable reason displayed in Schedules and Run History.",
-  "scripts.docs.multiEntryCardTitle":
-    "Multi-Entry Bundle Guide (1 ZIP exposing multiple entries[] grouped by App)",
-  "scripts.docs.multiEntryIntro1":
-    "When one app has multiple tasks sharing login or popup helpers, use a",
-  "scripts.docs.multiEntryIntroStrong": "multi-entry ZIP bundle",
-  "scripts.docs.multiEntryIntro2": ": package shared code once, declare",
-  "scripts.docs.multiEntryIntro3": "in",
-  "scripts.docs.multiEntryIntro4": "(for grouping by app) and",
-  "scripts.docs.multiEntryIntro5":
-    "(each entry can be toggled, run, queued, or patrolled independently).",
-  "scripts.docs.manifestNotesTitle": "Manifest Fields (Platforms, Task Kinds & In-Place Upgrades)",
-  "scripts.docs.manifestNotePlatforms":
-    ": Declares supported platforms (android / ios / headless). Top-level values are inherited by entries unless overridden and checked before dispatch.",
-  "scripts.docs.manifestNoteTaskKinds":
-    ": Custom filter tags declared by the script; Schedules dynamically builds filter chips from these.",
-  "scripts.docs.manifestNoteUpgradeStrong": "In-Place Upgrade & Rollback: ",
-  "scripts.docs.manifestNoteUpgrade1": "Reinstalling a package with the same",
-  "scripts.docs.manifestNoteUpgrade2":
-    "replaces the active version while preserving toggle states and keeping up to 3 versions for one-click rollback.",
-  "scripts.docs.importGuideTitle": "How to Import External Script Packages",
-  "scripts.docs.importZipStrong": "Local ZIP Upload: ",
-  "scripts.docs.importZip1": "Use Scripts → My Scripts → Upload ZIP to upload a",
-  "scripts.docs.importZip2": "whose root contains",
-  "scripts.docs.importZip3":
-    "and the entry file; the server validates and bundles it with esbuild.",
-  "scripts.docs.importMarketStrong": "Market Subscription (Permission Audit & SHA-256): ",
-  "scripts.docs.importMarket1": "In Market → Add Source, enter a local path or HTTPS",
-  "scripts.docs.importMarket2": "URL to browse, review permissions, and install with one click.",
   "scripts.detail.scriptIdHint": "Used for API triggers, log lookup, and schedule bindings",
   "scripts.detail.descriptionLabel": "Description",
   "scripts.detail.noPermissions": "No additional permissions declared",
@@ -684,6 +663,4 @@ export const scriptsEnUS = {
   "scripts.httpImport.errFileTooLarge":
     "File exceeds the 10 MB limit; trim the capture before importing",
   "scripts.httpImport.errNoSelection": "Select at least 1 HTTP request",
-  "scripts.docs.requiredBadge": "Required",
-  "scripts.docs.optionalBadge": "Optional",
 } as const;

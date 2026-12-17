@@ -138,7 +138,7 @@ describe("script run button reflects active runs", () => {
                 name: "Parameterized Demo Script",
                 version: "1.0.0",
                 enabled: true,
-                triggerMode: "manual",
+                triggerMode: "standard",
                 platforms: ["android"],
                 params: {
                   type: "object",
@@ -265,7 +265,7 @@ describe("script run button reflects active runs", () => {
                 name: "Parameterized Demo Script",
                 version: "1.0.0",
                 enabled: true,
-                triggerMode: "manual",
+                triggerMode: "standard",
                 platforms: ["android"],
               },
             ],

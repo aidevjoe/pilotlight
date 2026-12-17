@@ -50,14 +50,12 @@ export function formatPatrolState(state: string): { label: string; tone: BadgeTo
 
 export function formatTriggerMode(mode?: string): { label: string; tone: BadgeTone } {
   switch (mode) {
-    case "queue":
-      return { label: translate("labels.triggerMode.queue"), tone: "amber" };
     case "cooldown":
       return { label: translate("labels.triggerMode.cooldown"), tone: "info" };
-    case "hybrid":
-      return { label: translate("labels.triggerMode.hybrid"), tone: "success" };
+    case "mixed":
+      return { label: translate("labels.triggerMode.mixed"), tone: "success" };
     default:
-      return { label: translate("labels.triggerMode.manual"), tone: "neutral" };
+      return { label: translate("labels.triggerMode.standard"), tone: "neutral" };
   }
 }
 

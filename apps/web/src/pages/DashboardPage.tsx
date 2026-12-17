@@ -469,7 +469,7 @@ export function DashboardPage() {
                     >
                       {t("dashboard.step2Market")}
                     </Button>
-                    <Button size="sm" onClick={() => navigate("automation", "dev")}>
+                    <Button size="sm" onClick={() => navigate("automation", "templates")}>
                       {t("dashboard.step2Template")}
                     </Button>
                   </div>

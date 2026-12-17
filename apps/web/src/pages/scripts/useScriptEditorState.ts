@@ -1,5 +1,6 @@
 import { DEFAULT_HEADLESS_POOL_ID } from "@pilot/contracts";
 import { useMemo, useState } from "react";
+import type { EditorFieldError } from "../../components/scripts/editor/helpers.js";
 import type {
   ScriptEditorAsset,
   ScriptEditorFile,
@@ -28,6 +29,28 @@ import {
   supportsDevicePlatform,
   supportsHeadless,
 } from "./helpers.js";
+
+const DEFAULT_DEVICE_PERMS = ["device.read", "ocr.read"] as const;
+const DEFAULT_HEADLESS_PERMS = ["http.outbound", "kv.rw", "env.read"] as const;
+const DEVICE_ONLY_PERMS = new Set(["device.read", "device.input", "device.shell", "ocr.read"]);
+const SCRIPT_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+
+function samePermSet(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  const set = new Set(a);
+  return b.every((item) => set.has(item));
+}
+
+function resolveDefaultDevicePlatforms(devices: readonly FleetDeviceItem[]): ScriptPlatformItem[] {
+  const plats = new Set<ScriptPlatformItem>();
+  for (const d of devices) {
+    if (d.platform === "android" || d.platform === "ios") {
+      plats.add(d.platform);
+    }
+  }
+  if (plats.size === 0) return ["android"];
+  return Array.from(plats);
+}
 
 export function useScriptEditorState({
   effectiveDevices,
@@ -59,7 +82,9 @@ export function useScriptEditorState({
   const [targetAppIosBundleId, setTargetAppIosBundleId] = useState("");
   const [tags, setTags] = useState<string[]>([]);
   const [paramsJson, setParamsJson] = useState("");
-  const [triggerMode, setTriggerMode] = useState<ScriptTriggerModeItem>("manual");
+  const [triggerMode, setTriggerMode] = useState<ScriptTriggerModeItem>("standard");
+  const [defaultInQueue, setDefaultInQueue] = useState(false);
+  const [editingIsSuite, setEditingIsSuite] = useState(false);
   const [platforms, setPlatforms] = useState<ScriptPlatformItem[]>(["android"]);
   const [permissions, setPermissions] = useState<string[]>(["device.read", "ocr.read"]);
   const [accountEnv, setAccountEnv] = useState("");
@@ -72,10 +97,18 @@ export function useScriptEditorState({
   const [editorAssets, setEditorAssets] = useState<ScriptEditorAsset[]>([]);
   const [loadingEditorFiles, setLoadingEditorFiles] = useState(false);
   const [editorError, setEditorError] = useState<string | null>(null);
+  const [editorFieldError, setEditorFieldError] = useState<EditorFieldError | null>(null);
   const [savingEditor, setSavingEditor] = useState(false);
+  const [savedSeq, setSavedSeq] = useState(0);
+  const [baselineSeq, setBaselineSeq] = useState(0);
+  const [focusTabReq, setFocusTabReq] = useState<{
+    tab: "code" | "meta" | "permissions" | "params";
+    seq: number;
+  } | null>(null);
 
   const openEditor = (existing?: ScriptListItem) => {
     setEditorError(null);
+    setEditorFieldError(null);
     setSavingEditor(false);
     if (existing) {
       const resolvedEntry = existing.manifest.entry || "index.ts";
@@ -101,7 +134,9 @@ export function useScriptEditorState({
       setTargetAppIosBundleId(existing.targetApp?.iosBundleId ?? "");
       setTags([...(existing.tags ?? [])]);
       setParamsJson(existing.params ? JSON.stringify(existing.params, null, 2) : "");
-      setTriggerMode(existing.triggerMode ?? "manual");
+      setTriggerMode(existing.triggerMode ?? "standard");
+      setDefaultInQueue(existing.defaultInQueue === true);
+      setEditingIsSuite(Boolean(existing.entries && existing.entries.length > 0));
       setPlatforms(existing.platforms ?? []);
       setPermissions([...(existing.permissions ?? existing.manifest.permissions)]);
       const existingAccountEnv = existing.accountEnv ?? "";
@@ -164,11 +199,11 @@ export function useScriptEditorState({
       setTargetAppIosBundleId("");
       setTags([]);
       setParamsJson("");
-      setTriggerMode("manual");
-      setPlatforms(defaultHeadless ? ["headless"] : ["android"]);
-      setPermissions(
-        defaultHeadless ? ["http.outbound", "kv.rw", "env.read"] : ["device.read", "ocr.read"],
-      );
+      setTriggerMode("standard");
+      setDefaultInQueue(false);
+      setEditingIsSuite(false);
+      setPlatforms(defaultHeadless ? ["headless"] : resolveDefaultDevicePlatforms(runnableDevices));
+      setPermissions(defaultHeadless ? [...DEFAULT_HEADLESS_PERMS] : [...DEFAULT_DEVICE_PERMS]);
       setAccountEnv("");
       setAllowedEnvText(defaultHeadless ? "MONITOR_URL" : "");
       setEditorOpen(true);
@@ -177,6 +212,7 @@ export function useScriptEditorState({
 
   const openEditorFromImport = (draft: HttpImportGeneratedDraft) => {
     setEditorError(null);
+    setEditorFieldError(null);
     setSavingEditor(false);
     setEditingExisting(false);
     setLoadingEditorFiles(false);
@@ -200,7 +236,9 @@ export function useScriptEditorState({
     setTargetAppIosBundleId("");
     setTags([]);
     setParamsJson("");
-    setTriggerMode(draft.manifest.triggerMode ?? "manual");
+    setTriggerMode(draft.manifest.triggerMode ?? "standard");
+    setDefaultInQueue(false);
+    setEditingIsSuite(false);
     setPlatforms(draft.manifest.platforms ?? ["headless"]);
     setPermissions([...draft.manifest.permissions]);
     const importedAccountEnv = draft.manifest.accountEnv ?? "";
@@ -218,17 +256,35 @@ export function useScriptEditorState({
       return;
     }
     const nextPlatforms: ScriptPlatformItem[] =
-      effectiveMode === "headless" ? ["headless"] : ["android"];
-    const nextPerms =
-      effectiveMode === "headless"
-        ? ["http.outbound", "kv.rw", "env.read"]
-        : ["device.read", "ocr.read"];
+      effectiveMode === "headless" ? ["headless"] : resolveDefaultDevicePlatforms(runnableDevices);
     const deviceTpl = buildDefaultScriptTemplate(t).trim();
     const headlessTpl = buildDefaultHeadlessTemplate(t).trim();
+    const entryFile = editorFiles.find((f) => f.path === entryPath);
+    const curEntryTrimmed = entryFile?.content.trim() ?? "";
+    const isPristineTemplate =
+      editorFiles.length === 1 &&
+      (!curEntryTrimmed || curEntryTrimmed === deviceTpl || curEntryTrimmed === headlessTpl);
+
     setPlatforms(nextPlatforms);
-    setPermissions(nextPerms);
+    setPermissions((prev) => {
+      if (samePermSet(prev, DEFAULT_DEVICE_PERMS) || samePermSet(prev, DEFAULT_HEADLESS_PERMS)) {
+        return effectiveMode === "headless"
+          ? [...DEFAULT_HEADLESS_PERMS]
+          : [...DEFAULT_DEVICE_PERMS];
+      }
+      if (effectiveMode === "headless") {
+        return prev.filter((p) => !DEVICE_ONLY_PERMS.has(p));
+      }
+      return prev;
+    });
     if (effectiveMode === "headless" && !accountEnv.trim() && !allowedEnvText.trim()) {
       setAllowedEnvText("MONITOR_URL");
+    } else if (
+      effectiveMode === "device" &&
+      !accountEnv.trim() &&
+      allowedEnvText.trim() === "MONITOR_URL"
+    ) {
+      setAllowedEnvText("");
     }
     setEditorFiles((prev) =>
       prev.map((f) => {
@@ -246,14 +302,23 @@ export function useScriptEditorState({
         return f;
       }),
     );
+    if (isPristineTemplate) {
+      setBaselineSeq((n) => n + 1);
+    }
   };
 
   const handleScriptLangChange = (nextLang: "ts" | "js") => {
-    setScriptLang(nextLang);
     const oldEntry = entryPath;
     const nextEntry = oldEntry.replace(/\.(?:ts|mts|js|mjs)$/i, nextLang === "js" ? ".js" : ".ts");
     const finalEntry =
       nextEntry === oldEntry ? (nextLang === "js" ? "index.js" : "index.ts") : nextEntry;
+    if (finalEntry !== oldEntry && editorFiles.some((f) => f.path === finalEntry)) {
+      pushToast(t("scripts.toast.errLangSwitchCollision", { path: finalEntry }), {
+        tone: "warn",
+      });
+      return;
+    }
+    setScriptLang(nextLang);
     if (finalEntry === oldEntry) return;
     setEntryPath(finalEntry);
     setEditorFiles((prev) =>
@@ -269,6 +334,7 @@ export function useScriptEditorState({
 
   const handleUpdateFileContent = (path: string, content: string) => {
     setEditorFiles((prev) => prev.map((f) => (f.path === path ? { ...f, content } : f)));
+    setEditorError((prev) => (prev ? null : prev));
   };
 
   const handleAddEditorFile = (rawPath: string): string | null => {
@@ -325,14 +391,37 @@ export function useScriptEditorState({
 
   const saveScript = async (opts?: { dryRun?: boolean }) => {
     setEditorError(null);
+    setEditorFieldError(null);
+    const cleanId = scriptId.trim();
+    if (!cleanId || !SCRIPT_ID_RE.test(cleanId)) {
+      const msg = t("scripts.toast.errInvalidScriptId");
+      setEditorError(msg);
+      setEditorFieldError({ field: "scriptId", message: msg });
+      setFocusTabReq((prev) => ({ tab: "meta", seq: (prev?.seq ?? 0) + 1 }));
+      return;
+    }
+    const cleanVersion = version.trim() || "1.0.0";
+    if (!isValidSemver(cleanVersion)) {
+      const msg = t("scripts.toast.errInvalidVersion");
+      setEditorError(msg);
+      setEditorFieldError({ field: "version", message: msg });
+      setFocusTabReq((prev) => ({ tab: "meta", seq: (prev?.seq ?? 0) + 1 }));
+      return;
+    }
     const cleanMinPilotVersion = minPilotVersion.trim();
     if (cleanMinPilotVersion && !isValidSemver(cleanMinPilotVersion)) {
-      setEditorError(t("scripts.toast.errMinPilotVersion"));
+      const msg = t("scripts.toast.errMinPilotVersion");
+      setEditorError(msg);
+      setEditorFieldError({ field: "minPilotVersion", message: msg });
+      setFocusTabReq((prev) => ({ tab: "meta", seq: (prev?.seq ?? 0) + 1 }));
       return;
     }
     const parsedTimeout = Number(timeoutMs.trim());
     if (!Number.isFinite(parsedTimeout) || parsedTimeout < 1000 || parsedTimeout > 3_600_000) {
-      setEditorError(t("scripts.toast.errTimeoutRange"));
+      const msg = t("scripts.toast.errTimeoutRange");
+      setEditorError(msg);
+      setEditorFieldError({ field: "timeoutMs", message: msg });
+      setFocusTabReq((prev) => ({ tab: "meta", seq: (prev?.seq ?? 0) + 1 }));
       return;
     }
 
@@ -343,6 +432,7 @@ export function useScriptEditorState({
         const obj = JSON.parse(rawParams) as unknown;
         if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
           setEditorError(t("scripts.toast.errParamsObject"));
+          setFocusTabReq((prev) => ({ tab: "params", seq: (prev?.seq ?? 0) + 1 }));
           return;
         }
         parsedParams = obj as ScriptParamsSchema;
@@ -352,11 +442,11 @@ export function useScriptEditorState({
             detail: err instanceof Error ? err.message : String(err),
           }),
         );
+        setFocusTabReq((prev) => ({ tab: "params", seq: (prev?.seq ?? 0) + 1 }));
         return;
       }
     }
 
-    const cleanId = scriptId.trim();
     const cleanName = scriptName.trim() || cleanId;
     const cleanAppName = targetAppName.trim();
     const cleanAndroidPkg = targetAppPkg.trim();
@@ -392,7 +482,7 @@ export function useScriptEditorState({
       const saved = await api.saveScript({
         scriptId: cleanId,
         name: cleanName,
-        version: version.trim() || "1.0.0",
+        version: cleanVersion,
         minPilotVersion: cleanMinPilotVersion,
         entry: resolvedEntry,
         runtime: "L2-subprocess",
@@ -406,6 +496,7 @@ export function useScriptEditorState({
         targetApp,
         tags: tags.length > 0 ? tags : undefined,
         triggerMode,
+        ...(editingIsSuite ? {} : { defaultInQueue }),
         platforms: platforms.length > 0 ? platforms : undefined,
         permissions,
         accountEnv: cleanAccountEnv,
@@ -456,8 +547,8 @@ export function useScriptEditorState({
       }
 
       pushToast(t("scripts.toast.saved"), { tone: "success" });
-      setEditorOpen(false);
-      navigate("automation", "installed");
+      setEditingExisting(true);
+      setSavedSeq((n) => n + 1);
       await onReload();
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
@@ -482,15 +573,35 @@ export function useScriptEditorState({
           runnableDevices.some((d) => supportsDevicePlatform(platforms, d))) ||
         supportsHeadless(platforms),
       editorError,
+      fieldError: editorFieldError,
+      onClearEditorError: () => {
+        setEditorError(null);
+        setEditorFieldError(null);
+      },
+      savedSeq,
+      baselineSeq,
+      focusTabReq,
       scriptId,
-      onScriptIdChange: setScriptId,
+      onScriptIdChange: (v: string) => {
+        setScriptId(v);
+        setEditorFieldError((prev) => (prev?.field === "scriptId" ? null : prev));
+      },
       scriptName,
       onScriptNameChange: setScriptName,
       version,
-      onVersionChange: setVersion,
-      onBumpVersion: () => setVersion((v) => bumpPatchVersion(v)),
+      onVersionChange: (v: string) => {
+        setVersion(v);
+        setEditorFieldError((prev) => (prev?.field === "version" ? null : prev));
+      },
+      onBumpVersion: () => {
+        setVersion((v) => bumpPatchVersion(v));
+        setEditorFieldError((prev) => (prev?.field === "version" ? null : prev));
+      },
       minPilotVersion,
-      onMinPilotVersionChange: setMinPilotVersion,
+      onMinPilotVersionChange: (v: string) => {
+        setMinPilotVersion(v);
+        setEditorFieldError((prev) => (prev?.field === "minPilotVersion" ? null : prev));
+      },
       scriptLang,
       onScriptLangChange: handleScriptLangChange,
       entryPath,
@@ -509,7 +620,10 @@ export function useScriptEditorState({
       description,
       onDescriptionChange: setDescription,
       timeoutMs,
-      onTimeoutMsChange: setTimeoutMs,
+      onTimeoutMsChange: (v: string) => {
+        setTimeoutMs(v);
+        setEditorFieldError((prev) => (prev?.field === "timeoutMs" ? null : prev));
+      },
       author,
       onAuthorChange: setAuthor,
       authorUrl,
@@ -524,6 +638,9 @@ export function useScriptEditorState({
       onTargetAppIosBundleIdChange: setTargetAppIosBundleId,
       triggerMode,
       onTriggerModeChange: setTriggerMode,
+      defaultInQueue,
+      onDefaultInQueueChange: setDefaultInQueue,
+      isSuite: editingIsSuite,
       platforms,
       onPlatformsChange: setPlatforms,
       permissions,

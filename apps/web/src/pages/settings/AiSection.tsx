@@ -37,7 +37,9 @@ import {
   ConfirmDialog,
   EmptyState,
   ErrorState,
+  FieldError,
   FilterChip,
+  FormErrorBanner,
   Modal,
   SecretInput,
   SettingRow,
@@ -415,12 +417,35 @@ export function AiSection() {
     return fetchedModels.filter((m) => m.id.toLowerCase().includes(q));
   }, [fetchedModels, modelSearch]);
 
+  type AiErrorField = "form" | "name" | "baseUrl" | "models";
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<AiErrorField, string>>>({});
+  const clearFieldError = useCallback((...fields: AiErrorField[]) => {
+    setFieldErrors((prev) => {
+      let changed = false;
+      for (const f of fields) {
+        if (prev[f]) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return prev;
+      const next = { ...prev };
+      for (const f of fields) delete next[f];
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (form.models.length > 0) clearFieldError("models");
+  }, [form.models.length, clearFieldError]);
+
   const openCreateModal = () => {
     setForm(emptyProviderForm());
     setManualModelInput("");
     setFetchedModels([]);
     setModelSearch("");
     setDraftTestResults({});
+    setFieldErrors({});
     setModalOpen(true);
   };
 
@@ -430,6 +455,7 @@ export function AiSection() {
     setFetchedModels([]);
     setModelSearch("");
     setDraftTestResults({});
+    setFieldErrors({});
     setModalOpen(true);
   };
 
@@ -569,10 +595,15 @@ export function AiSection() {
   const handleSaveProvider = async () => {
     const name = form.name.trim();
     const baseUrl = form.baseUrl.trim();
-    if (!name || !baseUrl || form.models.length === 0) {
-      pushToast(t("settings.ai.formRequired"), { tone: "warn" });
+    const nextErrors: Partial<Record<AiErrorField, string>> = {};
+    if (!name) nextErrors.name = t("settings.ai.formRequired");
+    if (!baseUrl) nextErrors.baseUrl = t("settings.ai.formRequired");
+    if (form.models.length === 0) nextErrors.models = t("settings.ai.formRequired");
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
       return;
     }
+    setFieldErrors({});
     const timeoutMs = Math.max(
       3_000,
       Math.min(120_000, Number.parseInt(form.timeoutMs, 10) || 30_000),
@@ -631,10 +662,7 @@ export function AiSection() {
       setModalOpen(false);
       await loadAll({ silent: true });
     } catch (err) {
-      pushToast(t("settings.ai.providerSaveFailed"), {
-        tone: "danger",
-        detail: err instanceof Error ? err.message : String(err),
-      });
+      setFieldErrors({ form: err instanceof Error ? err.message : String(err) });
     } finally {
       setSavingForm(false);
     }
@@ -1238,12 +1266,20 @@ export function AiSection() {
         }
       >
         <div className="pl-flex-col pl-gap-3">
+          <FormErrorBanner message={fieldErrors.form} />
           {!form.providerId && (
             <div>
               <div className="muted pl-text-xs pl-mb-1-5">{t("settings.ai.presetsLabel")}</div>
               <div className="pl-row pl-gap-1-5 pl-flex-wrap">
                 {PROVIDER_PRESETS.map((preset) => (
-                  <Button key={preset.id} size="sm" onClick={() => applyPreset(preset)}>
+                  <Button
+                    key={preset.id}
+                    size="sm"
+                    onClick={() => {
+                      applyPreset(preset);
+                      clearFieldError("name", "baseUrl", "models");
+                    }}
+                  >
                     {preset.labelKey ? t(preset.labelKey) : preset.label}
                   </Button>
                 ))}
@@ -1259,8 +1295,12 @@ export function AiSection() {
                 className="pl-input"
                 placeholder={t("settings.ai.fieldNamePlaceholder")}
                 value={form.name}
-                onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
+                onChange={(e) => {
+                  setForm((prev) => ({ ...prev, name: e.target.value }));
+                  clearFieldError("name");
+                }}
               />
+              <FieldError message={fieldErrors.name} />
             </label>
 
             <label className="pl-field">
@@ -1284,8 +1324,12 @@ export function AiSection() {
               className="pl-input mono"
               placeholder={t("settings.ai.fieldBaseUrlPlaceholder")}
               value={form.baseUrl}
-              onChange={(e) => setForm((prev) => ({ ...prev, baseUrl: e.target.value }))}
+              onChange={(e) => {
+                setForm((prev) => ({ ...prev, baseUrl: e.target.value }));
+                clearFieldError("baseUrl");
+              }}
             />
+            <FieldError message={fieldErrors.baseUrl} />
           </label>
 
           <div className="pl-field">
@@ -1374,6 +1418,7 @@ export function AiSection() {
                 <Plus size={12} /> {t("settings.ai.addModelBtn")}
               </Button>
             </div>
+            <FieldError message={fieldErrors.models} />
 
             {/* 拉取的远端模型多选面板 */}
             {fetchedModels.length > 0 && (

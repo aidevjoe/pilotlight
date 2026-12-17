@@ -576,6 +576,7 @@ export interface DeviceEvalSnippetPayload {
   output?: unknown;
   error?: string;
   errorCode?: string;
+  stack?: string;
   durationMs: number;
   logs: DeviceEvalSnippetLogItem[];
 }

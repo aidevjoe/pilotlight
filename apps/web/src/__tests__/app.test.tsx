@@ -289,7 +289,7 @@ describe("@pilot/web console app", () => {
     });
     expect(container.textContent).toContain("Schedules");
 
-    // Navigate to Automation workspace -> open Market & Dev sub-tabs
+    // Navigate to Automation workspace -> verify 2 sub-tabs (My Scripts + Script Market) and Starter Templates modal
     const scriptsBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
     ).find((b) => b.textContent?.includes("Scripts"));
@@ -298,6 +298,27 @@ describe("@pilot/web console app", () => {
       await new Promise((r) => setTimeout(r, 30));
     });
     expect(container.textContent).toContain("Script Library");
+    expect(
+      Array.from(container.querySelectorAll('[role="tab"]')).some((b) =>
+        b.textContent?.includes("Dev Tools"),
+      ),
+    ).toBe(false);
+
+    const browseTplBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Browse Templates"),
+    ) as HTMLButtonElement | undefined;
+    expect(browseTplBtn).toBeDefined();
+    await act(async () => {
+      browseTplBtn?.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(container.textContent).toContain("Device & Screen Health Check");
+    const closeTplBtn = container.querySelector<HTMLButtonElement>(
+      'dialog button[aria-label="Close modal"]',
+    );
+    await act(async () => {
+      closeTplBtn?.click();
+    });
 
     const marketTabBtn = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
       b.textContent?.includes("Script Market"),
@@ -307,15 +328,6 @@ describe("@pilot/web console app", () => {
       await new Promise((r) => setTimeout(r, 30));
     });
     expect(container.textContent).toContain("Subscribed Sources");
-
-    const devTabBtn = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
-      b.textContent?.includes("Dev Tools"),
-    ) as HTMLButtonElement | undefined;
-    await act(async () => {
-      devTabBtn?.click();
-      await new Promise((r) => setTimeout(r, 20));
-    });
-    expect(container.textContent).toContain("Device & Screen Health Check");
 
     // Navigate to Settings workspace -> verify left-nav sections (general, casting, recognition, security, notifications)
     const settingsBtn = Array.from(
@@ -1454,7 +1466,7 @@ describe("@pilot/web console app", () => {
       await new Promise((r) => setTimeout(r, 30));
     });
 
-    // 进入脚本中心 -> 开发工具
+    // 进入脚本中心 -> 通过导入下拉菜单打开官方示例模板弹窗
     const scriptsBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
     ).find((b) => b.textContent?.includes("Scripts"));
@@ -1462,13 +1474,24 @@ describe("@pilot/web console app", () => {
       scriptsBtn?.click();
       await new Promise((r) => setTimeout(r, 30));
     });
-    const devTabBtn = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
-      b.textContent?.includes("Dev Tools"),
-    ) as HTMLButtonElement | undefined;
-    await act(async () => {
-      devTabBtn?.click();
-      await new Promise((r) => setTimeout(r, 30));
-    });
+    const openTemplatesModal = async () => {
+      const importBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Import"),
+      );
+      expect(importBtn).toBeDefined();
+      await act(async () => {
+        importBtn?.click();
+      });
+      const tplMenuItem = Array.from(container.querySelectorAll('[role="menuitem"]')).find((b) =>
+        b.textContent?.includes("Starter Templates"),
+      ) as HTMLButtonElement | undefined;
+      expect(tplMenuItem).toBeDefined();
+      await act(async () => {
+        tplMenuItem?.click();
+        await new Promise((r) => setTimeout(r, 30));
+      });
+    };
+    await openTemplatesModal();
 
     // 首次点击「安装模板」应弹出二次确认弹窗，未确认前不发起安装请求
     const installBtn = Array.from(container.querySelectorAll("button")).find((b) =>
@@ -1482,7 +1505,7 @@ describe("@pilot/web console app", () => {
     expect(container.textContent).toContain("Install starter template?");
     expect(container.textContent).toContain("device.read");
 
-    // 点击「确认安装」后才真正调用接口
+    // 点击「确认安装」后才真正调用接口并关闭模板弹窗
     const confirmBtn = Array.from(container.querySelectorAll("button")).find(
       (b) => b.textContent?.trim() === "Install",
     );
@@ -1493,14 +1516,8 @@ describe("@pilot/web console app", () => {
     });
     expect(installCalls).toEqual(["hello-device"]);
 
-    // 切回开发工具后，已安装的模板显示「已安装」与「重新安装」，点击弹出覆盖确认弹窗
-    const devTabBtn2 = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
-      b.textContent?.includes("Dev Tools"),
-    ) as HTMLButtonElement | undefined;
-    await act(async () => {
-      devTabBtn2?.click();
-      await new Promise((r) => setTimeout(r, 30));
-    });
+    // 重新打开模板弹窗后，已安装的模板显示「已安装」与「重新安装」，点击弹出覆盖确认弹窗
+    await openTemplatesModal();
     expect(container.textContent).toContain("Installed");
     const reinstallBtn = Array.from(container.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Reinstall"),
@@ -1583,25 +1600,40 @@ describe("@pilot/web console app", () => {
       await new Promise((r) => setTimeout(r, 30));
     });
 
-    // 默认应为 Headless 模式：无「分屏联调」按钮，「保存并试运行」可用
+    // 默认应为 Headless 模式：无「分屏联调」按钮，「保存并试运行」在保存下拉菜单中可用
     expect(container.textContent).toContain("Headless");
     expect(
       Array.from(container.querySelectorAll("button")).find((b) =>
         b.textContent?.includes("Split Debug"),
       ),
     ).toBeUndefined();
+    const saveCaret = container.querySelector<HTMLButtonElement>(".pl-editor-save-caret");
+    expect(saveCaret).toBeTruthy();
+    await act(async () => {
+      saveCaret?.click();
+    });
     const dryRunBtn = Array.from(container.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Save & Dry Run"),
     ) as HTMLButtonElement | undefined;
     expect(dryRunBtn).toBeDefined();
     expect(dryRunBtn?.disabled).toBe(false);
+    await act(async () => {
+      saveCaret?.click();
+    });
 
-    // 切换到「基础信息」标签页：隐藏 Android 包名 / iOS Bundle ID，显示所属服务 / 分组
+    // 切换到「基础信息」标签页：展开分组与发布信息后，隐藏 Android 包名 / iOS Bundle ID，显示所属服务 / 分组
     const metaTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
       b.textContent?.includes("Basic Info"),
     ) as HTMLButtonElement | undefined;
     await act(async () => {
       metaTab?.click();
+    });
+    const publishingToggle = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Grouping & Publishing"),
+    );
+    expect(publishingToggle).toBeDefined();
+    await act(async () => {
+      publishingToggle?.click();
     });
     expect(container.textContent).not.toContain("Android Package");
     expect(container.textContent).not.toContain("iOS Bundle ID");
@@ -1622,6 +1654,12 @@ describe("@pilot/web console app", () => {
     await act(async () => {
       metaTab?.click();
     });
+    const publishingToggle2 = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Grouping & Publishing"),
+    );
+    await act(async () => {
+      publishingToggle2?.click();
+    });
     const deviceModeBtn = Array.from(container.querySelectorAll("button")).find(
       (b) => b.textContent?.trim() === "Device",
     );
@@ -1635,6 +1673,9 @@ describe("@pilot/web console app", () => {
         b.textContent?.includes("Split Debug"),
       ),
     ).toBeDefined();
+    await act(async () => {
+      saveCaret?.click();
+    });
     const dryRunBtnAfter = Array.from(container.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Save & Dry Run"),
     ) as HTMLButtonElement | undefined;
