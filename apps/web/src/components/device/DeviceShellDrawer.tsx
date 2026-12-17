@@ -290,7 +290,7 @@ export function DeviceShellDrawer({ open, deviceId, deviceName, onClose }: Devic
                   <div className="pl-shell-entry-meta">
                     {entry.exitCode !== null ? (
                       <Badge tone={entry.exitCode === 0 ? "success" : "danger"}>
-                        exit {entry.exitCode}
+                        {t("devices.shell.exitCode", { code: entry.exitCode })}
                       </Badge>
                     ) : (
                       <Badge tone="danger">{t("devices.shell.errorBadge")}</Badge>

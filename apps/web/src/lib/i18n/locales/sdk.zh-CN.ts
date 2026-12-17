@@ -1,3 +1,5 @@
+import type { sdkEnUS } from "./sdk.en-US.js";
+
 export const sdkZhCN = {
   "sdk.ctx.screen.detail": "ScreenApi · 读屏 / OCR / 找图",
   "sdk.ctx.screen.info": "读取控件树与 OCR、查找点击节点、等待元素与模板找图。",
@@ -288,4 +290,4 @@ export const sdkZhCN = {
   "sdk.jsonSchema.maxLength.detail": "最大字符数",
   "sdk.jsonSchema.items.detail": "数组元素 Schema",
   "sdk.jsonSchema.additionalProperties.detail": "是否允许额外属性",
-} as const;
+} as const satisfies Record<keyof typeof sdkEnUS, string>;

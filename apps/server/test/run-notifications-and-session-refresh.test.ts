@@ -339,7 +339,9 @@ describe("Localized detailed run notifications", () => {
   it("formats patrol, queue, and retry batch labels according to console locale", () => {
     expect(formatPatrolRunLabel(["Task A"], "zh-CN")).toBe("Task A");
     expect(formatPatrolRunLabel(["Task A", "Task B"], "zh-CN")).toBe("Task A、Task B");
-    expect(formatPatrolRunLabel(["Task A", "Task B", "Task C"], "zh-CN")).toBe("Task A 等 3 项");
+    expect(formatPatrolRunLabel(["Task A", "Task B", "Task C"], "zh-CN")).toBe(
+      "Task A 及另外 2 项",
+    );
     expect(formatPatrolRunLabel(["Task A", "Task B"], "en-US")).toBe("Task A, Task B");
     expect(formatPatrolRunLabel(["Task A", "Task B", "Task C"], "en-US")).toBe("Task A +2 more");
 

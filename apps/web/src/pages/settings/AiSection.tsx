@@ -52,6 +52,7 @@ import { useAppStore } from "../../lib/store.js";
 interface ProviderPreset {
   id: string;
   label: string;
+  labelKey?: StaticMessageKey;
   scheme: "http" | "https";
   hostPath: string;
 }
@@ -84,6 +85,7 @@ const PROVIDER_PRESETS: readonly ProviderPreset[] = [
   {
     id: "ollama",
     label: "Ollama (Local)",
+    labelKey: "settings.ai.presetOllama",
     scheme: "http",
     hostPath: "127.0.0.1:11434/v1",
   },
@@ -1038,7 +1040,8 @@ export function AiSection() {
                         <code className="mono muted">{row.model}</code>
                       </div>
                       <span className="mono tabular muted">
-                        {formatTokenCount(row.totalTokens)} tok · {row.calls} calls
+                        {formatTokenCount(row.totalTokens)} tok ·{" "}
+                        {t("settings.ai.usageRowCalls", { count: row.calls })}
                       </span>
                     </div>
                   ))}
@@ -1072,7 +1075,8 @@ export function AiSection() {
                         )}
                       </div>
                       <span className="mono tabular muted">
-                        {formatTokenCount(row.totalTokens)} tok · {row.calls} calls
+                        {formatTokenCount(row.totalTokens)} tok ·{" "}
+                        {t("settings.ai.usageRowCalls", { count: row.calls })}
                       </span>
                     </div>
                   ))}
@@ -1240,7 +1244,7 @@ export function AiSection() {
               <div className="pl-row pl-gap-1-5 pl-flex-wrap">
                 {PROVIDER_PRESETS.map((preset) => (
                   <Button key={preset.id} size="sm" onClick={() => applyPreset(preset)}>
-                    {preset.label}
+                    {preset.labelKey ? t(preset.labelKey) : preset.label}
                   </Button>
                 ))}
               </div>

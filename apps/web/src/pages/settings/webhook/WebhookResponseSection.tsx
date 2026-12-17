@@ -70,8 +70,9 @@ export function WebhookResponseSection({
         waitSec: defaultWaitSec,
         responseMode,
         responseTemplate,
+        sampleSummary: t("settings.webhook.sampleSummary"),
       }),
-    [defaultWaitSec, responseMode, responseTemplate],
+    [defaultWaitSec, responseMode, responseTemplate, t],
   );
 
   const responseModeHint =

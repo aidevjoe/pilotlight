@@ -144,9 +144,9 @@ public class OcrEngine {
             for (int i = 0; i < WARMUP_PASSES; i++) {
                 runWarmPass();
             }
-            Log.i(TAG, "PP-OCRv6-tiny ONNX 预热完成，词表大小=" + (dict != null ? dict.size() : 0));
+            Log.i(TAG, "PP-OCRv6-tiny ONNX warmup complete, dictSize=" + (dict != null ? dict.size() : 0));
         } catch (Exception e) {
-            Log.w(TAG, "PP-OCRv6-tiny 预热失败: " + e.getMessage(), e);
+            Log.w(TAG, "PP-OCRv6-tiny warmup failed: " + e.getMessage(), e);
         }
     }
 
@@ -158,7 +158,7 @@ public class OcrEngine {
         try {
             runWarmPass();
         } catch (Exception e) {
-            Log.w(TAG, "keepWarm 失败: " + e.getMessage());
+            Log.w(TAG, "keepWarm failed: " + e.getMessage());
         }
     }
 
@@ -213,7 +213,7 @@ public class OcrEngine {
     public JSONObject recognize(byte[] imageBytes) throws Exception {
         Bitmap bmp = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.length);
         if (bmp == null) {
-            throw new IllegalArgumentException("无法解码输入图像");
+            throw new IllegalArgumentException("Failed to decode input image");
         }
         try {
             return recognizeBitmap(bmp);
@@ -254,7 +254,7 @@ public class OcrEngine {
                     opts.addNnapi(EnumSet.of(NNAPIFlags.USE_FP16));
                     nnapiOk = true;
                 } catch (Exception e) {
-                    Log.w(TAG, "NNAPI (GPU/NPU/DSP) 启用失败，回退 XNNPACK: " + e.getMessage());
+                    Log.w(TAG, "Failed to enable NNAPI (GPU/NPU/DSP), falling back to XNNPACK: " + e.getMessage());
                 }
             }
             if (nnapiFlagOut != null && nnapiFlagOut.length > 0) {
@@ -266,10 +266,10 @@ public class OcrEngine {
                         "intra_op_num_threads", String.valueOf(xnnThreads)));
                 xnnOk = true;
             } catch (Exception e) {
-                Log.w(TAG, "XNNPACK EP 启用失败，回退默认 CPU EP: " + e.getMessage());
+                Log.w(TAG, "Failed to enable XNNPACK EP, falling back to default CPU EP: " + e.getMessage());
             }
             OrtSession session = env.createSession(modelPath, opts);
-            Log.i(TAG, "ONNX 会话就绪: " + new File(modelPath).getName()
+            Log.i(TAG, "ONNX session ready: " + new File(modelPath).getName()
                     + " (nnapi=" + nnapiOk + ", xnnpack=" + xnnOk + ", threads=" + xnnThreads
                     + ", sdk=" + Build.VERSION.SDK_INT + ")");
             return session;
@@ -280,7 +280,7 @@ public class OcrEngine {
 
     private void ensureInitializedLocked() throws Exception {
         if (closed) {
-            throw new IllegalStateException("OcrEngine 已关闭");
+            throw new IllegalStateException("OcrEngine is closed");
         }
         if (detSession != null && recSessions != null && dict != null) {
             return;
@@ -319,7 +319,7 @@ public class OcrEngine {
                 return t;
             });
         }
-        Log.i(TAG, "PP-OCRv6-tiny 初始化完成 (sdk=" + Build.VERSION.SDK_INT + ", cpus=" + cpus
+        Log.i(TAG, "PP-OCRv6-tiny initialized (sdk=" + Build.VERSION.SDK_INT + ", cpus=" + cpus
                 + ", highMem=" + highMem + ", detNnapi=" + detUsingNnapi
                 + ", detThreads=" + detThreadsConfigured + ", recWorkers=" + workerCount
                 + "x" + recThreadsPerWorker + ", cacheMax=" + recCacheMax + ", dict=" + dict.size() + ")");
@@ -329,7 +329,7 @@ public class OcrEngine {
         File outFile = new File(appContext.getFilesDir(), assetPath);
         File parent = outFile.getParentFile();
         if (parent != null && !parent.exists() && !parent.mkdirs()) {
-            throw new IOException("无法创建模型目录: " + parent.getAbsolutePath());
+            throw new IOException("Failed to create model directory: " + parent.getAbsolutePath());
         }
         long expectedLen = -1;
         try (android.content.res.AssetFileDescriptor afd = appContext.getAssets().openFd(assetPath)) {
@@ -350,10 +350,10 @@ public class OcrEngine {
             out.flush();
         }
         if (outFile.exists() && !outFile.delete()) {
-            Log.w(TAG, "删除旧缓存模型失败: " + outFile.getAbsolutePath());
+            Log.w(TAG, "Failed to delete stale cached model: " + outFile.getAbsolutePath());
         }
         if (!tmpFile.renameTo(outFile)) {
-            throw new IOException("模型缓存落盘失败: " + outFile.getAbsolutePath());
+            throw new IOException("Failed to persist cached model file: " + outFile.getAbsolutePath());
         }
         return outFile;
     }
@@ -400,7 +400,7 @@ public class OcrEngine {
                         && lastFrameW == fw && lastFrameH == fh
                         && isFrameSimilar(lastFrameSig, frameSig)) {
                     long tHit = System.currentTimeMillis();
-                    Log.i(TAG, "PP-OCRv6-tiny 全帧缓存命中: total=" + (tHit - t0) + "ms");
+                    Log.i(TAG, "PP-OCRv6-tiny full-frame cache hit: total=" + (tHit - t0) + "ms");
                     return new JSONObject(lastFrameJson);
                 }
 
@@ -427,7 +427,7 @@ public class OcrEngine {
                     }
                 }
                 long tEnd = System.currentTimeMillis();
-                Log.i(TAG, "PP-OCRv6-tiny 完成: total=" + (tEnd - t0) + "ms (det=" + (tDetEnd - tDetStart)
+                Log.i(TAG, "PP-OCRv6-tiny done: total=" + (tEnd - t0) + "ms (det=" + (tDetEnd - tDetStart)
                         + "ms, rec=" + (tEnd - tDetEnd) + "ms), boxes=" + boxes.size()
                         + ", cacheHit=" + cacheHits[0] + "/" + boxes.size()
                         + ", nodes=" + nodes.length());
@@ -499,7 +499,7 @@ public class OcrEngine {
             if (!detUsingNnapi || detModelPath == null) {
                 throw firstErr;
             }
-            Log.w(TAG, "NNAPI 检测推理异常，自动降级为纯 XNNPACK 并重试: " + firstErr.getMessage());
+            Log.w(TAG, "NNAPI detection inference failed, falling back to XNNPACK-only and retrying: " + firstErr.getMessage());
             closeQuietly(detSession);
             detUsingNnapi = false;
             detSession = createOptimizedSession(detModelPath, detThreadsConfigured, false, null);

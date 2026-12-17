@@ -823,7 +823,11 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                         {(r.contentType || r.responseMimeType) && (
                           <div className="pl-row muted pl-gap-2-5 pl-text-xs">
                             {r.contentType && <span>Content-Type: {r.contentType}</span>}
-                            {r.responseMimeType && <span>Response: {r.responseMimeType}</span>}
+                            {r.responseMimeType && (
+                              <span>
+                                {t("scripts.httpImport.responseLabel")} {r.responseMimeType}
+                              </span>
+                            )}
                           </div>
                         )}
 
@@ -868,7 +872,9 @@ export function HttpImportModal({ open, onClose, onGenerated }: HttpImportModalP
                                   {t("scripts.httpImport.testResponseTitle")}
                                 </span>
                                 <Badge tone={testResult.ok ? "success" : "danger"}>
-                                  {testResult.status > 0 ? testResult.status : "ERR"}
+                                  {testResult.status > 0
+                                    ? testResult.status
+                                    : t("scripts.httpImport.statusError")}
                                 </Badge>
                                 <span className="muted pl-text-xs">{testResult.durationMs}ms</span>
                                 {testResult.contentType && (

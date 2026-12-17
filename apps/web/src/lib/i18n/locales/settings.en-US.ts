@@ -1,6 +1,4 @@
-import type { settingsZhCN } from "./settings.zh-CN.js";
-
-export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
+export const settingsEnUS = {
   // Navigation & meta
   "settings.navAria": "Settings navigation",
   "settings.group.general": "General",
@@ -199,7 +197,6 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.ocr.customHeaders": "Custom Headers (JSON, optional)",
   "settings.ocr.advancedTitle": "Advanced Options (Timeout, Coords, Headers)",
   "settings.ocr.configured": "Configured",
-  "settings.ocr.replaceSecretPlaceholder": "Enter new value to replace",
   "settings.ocr.secretHint":
     "Credentials are write-only and never echoed back. Leave blank to keep the existing value.",
   "settings.ocr.testConn": "Test connection",
@@ -479,6 +476,7 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
     "Includes success flag, duration, script output data, and file links — great for debugging and integrations.",
   "settings.webhook.responseModeOutputHint":
     "Returns only the JSON object written by the script with no extra wrapper — ready for Shortcuts or n8n (HTTP 500 on error).",
+  "settings.webhook.sampleSummary": "Completed 3 items",
   "settings.webhook.responseModeTemplateHint":
     "Build any JSON or plain-text response by clicking fields below; valid JSON templates are escaped automatically.",
   "settings.webhook.responseTemplate": "Response Template",
@@ -624,7 +622,6 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.about.publishedAt": "Published {time}",
   "settings.about.viewRelease": "View Release",
   "settings.about.upgradeCommand": "Upgrade Command",
-  "settings.about.deployDocker": "Docker",
   "settings.about.deployDockerCompose": "Docker Compose",
   "settings.about.deployDockerCli": "Docker CLI",
   "settings.about.deployModeAria": "Switch Docker upgrade method",
@@ -698,8 +695,6 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.audit.colTime": "Time",
   "settings.audit.colEvent": "Event & Target",
   "settings.audit.colActor": "Actor",
-  "settings.audit.colAction": "Category & Action",
-  "settings.audit.colTarget": "Summary & Target",
   "settings.audit.colOutcome": "Outcome",
   "settings.audit.sensitiveRead": "Sensitive read",
   "settings.audit.detailTime": "Timestamp",
@@ -710,7 +705,6 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.audit.detailSummary": "Raw Summary",
   "settings.audit.detailUserAgent": "User-Agent",
   "settings.audit.detailPayload": "Detail Payload (JSON)",
-  "settings.audit.detailNoPayload": "No additional payload",
   "settings.audit.changedFields": "Changed: {fields}",
   "settings.audit.field.name": "name",
   "settings.audit.field.value": "value",
@@ -941,7 +935,9 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.ai.usageToday": "Today",
   "settings.ai.usage7d": "Last 7 Days",
   "settings.ai.usageAllTime": "Last 30 Days",
+  "settings.ai.presetOllama": "Ollama (Local)",
   "settings.ai.usageCalls": "{calls} call(s) · {failed} failed",
+  "settings.ai.usageRowCalls": "{count, plural, one {# call} other {# calls}}",
   "settings.ai.usageByProvider": "By Provider",
   "settings.ai.usageByScript": "By Script",
   "settings.ai.usageEmpty":
@@ -1029,4 +1025,4 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.ssh.deleteConfirmTitle": "Delete SSH Host?",
   "settings.ssh.deleteConfirmMsg":
     'Permanently delete "{name}" and its credentials. Scripts targeting this host will fail until recreated. This cannot be undone.',
-};
+} as const;

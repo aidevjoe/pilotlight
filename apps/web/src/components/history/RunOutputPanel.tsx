@@ -66,6 +66,7 @@ function ArtifactImageThumb({
   artifact: RunArtifactItem;
   onPreview: (artifact: RunArtifactItem, url: string) => void;
 }) {
+  const { t } = useI18n();
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -104,7 +105,7 @@ function ArtifactImageThumb({
         ) : (
           <div className="pl-artifact-thumb-placeholder muted">
             <ImageIcon size={18} />
-            <span>{failed ? "Failed" : "..."}</span>
+            <span>{failed ? t("history.artifactLoadFailed") : "..."}</span>
           </div>
         )}
       </button>

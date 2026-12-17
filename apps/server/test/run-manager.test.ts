@@ -345,7 +345,7 @@ describe("@pilot/server RunManager lease handling", () => {
     expect(h.runRepo.getRun(summary.runId)?.status).toBe("failed");
     // 租约丢失不是用户主动停止，必须保留告警
     expect(
-      h.notifications.some((n) => n.severity === "error" && n.title.includes("脚本失败")),
+      h.notifications.some((n) => n.severity === "error" && n.title.includes("Script failed")),
     ).toBe(true);
 
     h.db.close();

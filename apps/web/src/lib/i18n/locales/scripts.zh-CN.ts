@@ -1,3 +1,5 @@
+import type { scriptsEnUS } from "./scripts.en-US.js";
+
 export const scriptsZhCN = {
   // CodeEditor
   "scripts.codeEditor.ariaLabel": "脚本源码编辑器",
@@ -90,7 +92,6 @@ export const scriptsZhCN = {
   "scripts.editor.deletedAsset": "已删除资源 {path}",
   "scripts.editor.deleteAssetFailed": "删除资源失败",
   "scripts.editor.codePaneAria": "代码编辑区",
-  "scripts.editor.mainEntryBadge": "主入口",
   "scripts.editor.dryRunTitle": "仅记录意图而不实际点击设备",
   "scripts.editor.dryRunHeadlessTitle": "试运行模式：跳过 KV 写入、通知发送与凭据状态回写",
   "scripts.editor.dryRunLabel": "试运行",
@@ -100,12 +101,9 @@ export const scriptsZhCN = {
   "scripts.editor.runningScript": "运行中…",
   "scripts.editor.runSnippetTitle":
     "试跑当前选中的代码片段（无选区则试跑光标所在行），快捷键 Cmd/Ctrl+Enter",
-  "scripts.editor.evalRunning": "试跑中…",
   "scripts.editor.evalSelection": "试跑选区 ({shortcut})",
-  "scripts.editor.evalCurrentLine": "试跑当前行 ({shortcut})",
   "scripts.editor.hideOutput": "收起输出",
   "scripts.editor.showOutput": "查看输出",
-  "scripts.editor.editorHint": "支持语法高亮、行号、折叠、Tab 缩进与 Ctrl/Cmd+F 查找",
   "scripts.editor.sourceAria": "脚本源码 ({path})",
   "scripts.editor.consoleAria": "脚本与片段调试输出",
   "scripts.editor.consoleTitle": "调试输出",
@@ -153,7 +151,6 @@ export const scriptsZhCN = {
   "scripts.editor.debugDevice": "联调设备",
   "scripts.editor.selectDebugDeviceAria": "选择联调设备",
   "scripts.editor.noConnectedDevice": "暂无已连接设备",
-  "scripts.editor.deviceOnline": "在线",
   "scripts.editor.deviceOffline": "离线",
   "scripts.editor.noDevicePlaceholder":
     "暂无可用设备，请先在「设备控台」连接 Android 或 iOS 设备。",
@@ -296,7 +293,6 @@ export const scriptsZhCN = {
   "scripts.toast.updatesNone": "全部脚本已是最新版本",
   "scripts.toast.updateUpgraded": "已更新「{name}」至 v{version}",
   "scripts.toast.updateFailed": "更新脚本失败",
-  "scripts.page.market": "脚本市场",
   "scripts.page.importBtn": "导入",
   "scripts.page.uploadZip": "上传 ZIP",
   "scripts.page.newScript": "新脚本",
@@ -307,7 +303,6 @@ export const scriptsZhCN = {
   "scripts.page.filterQueue": "队列/手动",
   "scripts.page.filterCooldown": "自动冷却",
   "scripts.page.targetDevicesLabel": "执行目标 ({selected}/{total}):",
-  "scripts.page.noRegisteredDevices": "暂无已登记设备",
   "scripts.page.noRegisteredDevicesHeadless": "暂无已登记设备（Headless 脚本可直接运行）",
   "scripts.page.selectAll": "全选",
   "scripts.page.allPlatforms": "全平台",
@@ -336,19 +331,14 @@ export const scriptsZhCN = {
   "scripts.card.removeFromQueueTitle": "点击移出队列",
   "scripts.card.adjustParamsTitle": "调整运行参数",
   "scripts.card.adjustParamsAria": "调整 {name} 参数",
-  "scripts.card.paramsBtn": "参数",
   "scripts.card.collapseEntries": "收起子任务 ({count})",
   "scripts.card.expandEntries": "子任务 ({count})",
   "scripts.card.details": "详情",
   "scripts.card.disable": "停用",
   "scripts.card.enable": "启用",
-  "scripts.card.uninstallTitle": "卸载脚本",
-  "scripts.card.uninstallAria": "卸载 {name}",
   "scripts.card.noDescription": "暂无描述",
   "scripts.card.disableEntryAria": "关闭 {name}",
   "scripts.card.enableEntryAria": "开启 {name}",
-  "scripts.card.entryEnabled": "已开启",
-  "scripts.card.entryDisabled": "已关闭",
   "scripts.batch.aria": "批量编排动作栏",
   "scripts.batch.orderAria": "批量执行顺序",
   "scripts.batch.selectedCount": "已选 {count} 项任务",
@@ -622,12 +612,12 @@ export const scriptsZhCN = {
   "scripts.httpImport.dynamicHint":
     "检测到疑似动态参数（时间戳/签名/随机串）：{params}，重放时可能需要动态生成",
   "scripts.httpImport.dragHint": "拖动调整执行顺序",
-  "scripts.httpImport.moveUp": "上移",
-  "scripts.httpImport.moveDown": "下移",
   "scripts.httpImport.testBtn": "试跑",
   "scripts.httpImport.testingBtn": "试跑中…",
   "scripts.httpImport.testTitle": "在服务端代理试跑此请求，查看响应预览并辅助填写断言关键字",
   "scripts.httpImport.testResponseTitle": "试跑响应预览",
+  "scripts.httpImport.responseLabel": "响应：",
+  "scripts.httpImport.statusError": "错误",
   "scripts.httpImport.testEmptyBody": "（响应体为空）",
   "scripts.httpImport.testKeywordsHint": "点选填入断言关键字：",
   "scripts.httpImport.addSuccessKeyword": "+ 成功",
@@ -669,4 +659,6 @@ export const scriptsZhCN = {
   "scripts.httpImport.errEmptyInput": "请先粘贴 cURL 命令或选择 .har 文件",
   "scripts.httpImport.errFileTooLarge": "文件大小超过 10 MB 上限，请先精简抓包记录后再导入",
   "scripts.httpImport.errNoSelection": "请至少勾选 1 条 HTTP 请求",
-} as const;
+  "scripts.docs.requiredBadge": "必填",
+  "scripts.docs.optionalBadge": "可选",
+} as const satisfies Record<keyof typeof scriptsEnUS, string>;

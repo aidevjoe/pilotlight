@@ -60,7 +60,7 @@ describe("FleetBatchPanel", () => {
   let root: Root;
 
   beforeEach(() => {
-    localStorage.setItem("pilotlight:locale", "zh-CN");
+    localStorage.setItem("pilotlight:locale", "en-US");
     vi.restoreAllMocks();
   });
 
@@ -119,15 +119,15 @@ describe("FleetBatchPanel", () => {
     ]);
 
     await act(async () => {
-      clickCheckbox("全选可用设备");
+      clickCheckbox("Select all available devices");
     });
 
-    expect(container.textContent).toContain("暂无可运行设备脚本");
-    expect(container.textContent).not.toContain("默认队列脚本");
+    expect(container.textContent).toContain("No runnable device scripts");
+    expect(container.textContent).not.toContain("Default queue script");
     expect(container.querySelector("select")).toBeNull();
 
     const goBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("前往脚本中心"),
+      b.textContent?.includes("Open Scripts"),
     );
     expect(goBtn).toBeDefined();
     await act(async () => {
@@ -145,27 +145,27 @@ describe("FleetBatchPanel", () => {
       makeScript({ scriptId: "android-only", name: "Android Task", platforms: ["android"] }),
     ]);
 
-    // Select both Android and iOS -> 1/2 compatible
+    // 同时选中 Android 与 iOS -> 仅 1/2 兼容
     await act(async () => {
-      clickCheckbox("全选可用设备");
+      clickCheckbox("Select all available devices");
     });
 
     const select = container.querySelector("select");
     expect(select).not.toBeNull();
-    expect(select?.textContent).not.toContain("默认队列脚本");
+    expect(select?.textContent).not.toContain("Default queue script");
 
     const runBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("批量运行"),
+      b.textContent?.includes("Batch run"),
     );
-    expect(runBtn?.textContent).toContain("批量运行 (1/2)");
+    expect(runBtn?.textContent).toContain("Batch run (1/2)");
     expect(runBtn?.disabled).toBe(false);
 
     const clearBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("清空队列"),
+      b.textContent?.includes("Clear queue"),
     );
     expect(clearBtn).toBeUndefined();
 
-    // Run dispatches only to the compatible Android device
+    // 仅向兼容的 Android 设备下发运行
     await act(async () => {
       runBtn?.click();
     });
@@ -176,19 +176,19 @@ describe("FleetBatchPanel", () => {
       entryId: undefined,
       dryRun: false,
     });
-    expect(onNotify).toHaveBeenCalledWith("成功 1 台", {
+    expect(onNotify).toHaveBeenCalledWith("1 succeeded", {
       tone: "warn",
-      detail: "已跳过 1 台不兼容平台设备",
+      detail: "Skipped 1 incompatible device(s)",
     });
 
-    // Uncheck Android so only iOS remains -> incompatible, button disabled
+    // 取消勾选 Android 后仅剩 iOS -> 不兼容，按钮禁用
     await act(async () => {
-      clickCheckbox("选择设备 Android Phone");
+      clickCheckbox("Select device Android Phone");
     });
 
-    expect(container.textContent).toContain("平台不兼容");
+    expect(container.textContent).toContain("Platform mismatch");
     const disabledRunBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("批量运行"),
+      b.textContent?.includes("Batch run"),
     );
     expect(disabledRunBtn?.disabled).toBe(true);
   });
@@ -226,24 +226,24 @@ describe("FleetBatchPanel", () => {
     );
 
     await act(async () => {
-      clickCheckbox("全选可用设备");
+      clickCheckbox("Select all available devices");
     });
 
-    // Trigger batch run -> identical error across 2 devices is collapsed into one grouped entry
+    // 触发批量运行 -> 2 台设备的相同错误应折叠为一条分组摘要
     const runBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("批量运行"),
+      b.textContent?.includes("Batch run"),
     );
     await act(async () => {
       runBtn?.click();
     });
-    expect(onNotify).toHaveBeenCalledWith("成功 0 台，失败 2 台", {
+    expect(onNotify).toHaveBeenCalledWith("0 succeeded, 2 failed", {
       tone: "danger",
       detail: "Android Phone, iOS Phone: Device offline",
     });
 
-    // Clear queue button shows count (2) and opens confirm dialog
+    // 清空队列按钮显示数量 (2) 并弹出确认框
     const clearBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("清空队列 (2)"),
+      b.textContent?.includes("Clear queue (2)"),
     );
     expect(clearBtn).toBeDefined();
     expect(clearBtn?.disabled).toBe(false);
@@ -252,7 +252,7 @@ describe("FleetBatchPanel", () => {
       clearBtn?.click();
     });
     const confirmBtn = Array.from(document.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("确认清空"),
+      b.textContent?.includes("Clear queues"),
     );
     expect(confirmBtn).toBeDefined();
     await act(async () => {

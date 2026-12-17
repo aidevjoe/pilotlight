@@ -630,30 +630,34 @@ export function buildSampleCurl(wh: WebhookItem, url: string, schema?: ScriptPar
   }).curl;
 }
 
-const SAMPLE_SYNC_CONTEXT: Record<string, unknown> = {
-  ok: true,
-  status: "success",
-  webhookId: "wh_demo",
-  runId: "run_01J9DEMO",
-  durationMs: 1420,
-  output: {
-    summary: "Completed 3 items",
-    count: 3,
-  },
-  artifacts: [
-    {
-      name: "report.png",
-      url: "/api/runs/run_01J9DEMO/artifacts/art_01",
+function buildSampleSyncContext(sampleSummary?: string): Record<string, unknown> {
+  return {
+    ok: true,
+    status: "success",
+    webhookId: "wh_demo",
+    runId: "run_01J9DEMO",
+    durationMs: 1420,
+    output: {
+      summary: sampleSummary ?? "Completed 3 items",
+      count: 3,
     },
-  ],
-  error: "",
-};
+    artifacts: [
+      {
+        name: "report.png",
+        url: "/api/runs/run_01J9DEMO/artifacts/art_01",
+      },
+    ],
+    error: "",
+  };
+}
 
 export function buildResponsePreview(opts: {
   waitSec: number;
   responseMode: WebhookResponseMode;
   responseTemplate: string;
+  sampleSummary?: string;
 }): { contentType: string; body: string } {
+  const sampleContext = buildSampleSyncContext(opts.sampleSummary);
   if (opts.waitSec <= 0) {
     return {
       contentType: "application/json",
@@ -671,7 +675,7 @@ export function buildResponsePreview(opts: {
   if (opts.responseMode === "output") {
     return {
       contentType: "application/json",
-      body: JSON.stringify(SAMPLE_SYNC_CONTEXT.output, null, 2),
+      body: JSON.stringify(sampleContext.output, null, 2),
     };
   }
   if (opts.responseMode === "template") {
@@ -682,7 +686,7 @@ export function buildResponsePreview(opts: {
         body: "",
       };
     }
-    const rendered = renderWebhookResponseTemplate(tpl, SAMPLE_SYNC_CONTEXT);
+    const rendered = renderWebhookResponseTemplate(tpl, sampleContext);
     if (rendered.contentType.includes("json")) {
       try {
         return {
@@ -706,8 +710,8 @@ export function buildResponsePreview(opts: {
         status: "success",
         runId: "run_01J9DEMO",
         durationMs: 1420,
-        output: SAMPLE_SYNC_CONTEXT.output,
-        artifacts: SAMPLE_SYNC_CONTEXT.artifacts,
+        output: sampleContext.output,
+        artifacts: sampleContext.artifacts,
       },
       null,
       2,

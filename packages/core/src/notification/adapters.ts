@@ -23,13 +23,13 @@ const TELEGRAM_MAX_CAPTION_LEN = 1024;
 const WEB_PUSH_MAX_BODY_CHARS = 300;
 
 const tAdapter = createMessageCatalog({
-  "zh-CN": {
-    screenshotLink: "截图: {url}",
-    openApproval: "前往控制台处理",
-  },
   "en-US": {
-    screenshotLink: "Screenshot: {url}",
-    openApproval: "Open in Pilotlight",
+    "notify.adapter.screenshotLink": "Screenshot: {url}",
+    "notify.adapter.openApproval": "Open in Pilotlight",
+  },
+  "zh-CN": {
+    "notify.adapter.screenshotLink": "截图: {url}",
+    "notify.adapter.openApproval": "前往控制台处理",
   },
 });
 
@@ -77,7 +77,7 @@ export function buildTelegramApprovalReplyMarkup(
   }
 
   if (isPublicHttpsUrl(fullUrl)) {
-    rows.push([{ text: tAdapter(locale, "openApproval"), url: fullUrl }]);
+    rows.push([{ text: tAdapter(locale, "notify.adapter.openApproval"), url: fullUrl }]);
   }
 
   return rows.length > 0 ? { inline_keyboard: rows } : undefined;
@@ -117,7 +117,7 @@ export function buildFeishuApprovalCard(input: {
   if (input.fullUrl) {
     buttons.push({
       tag: "button",
-      text: { tag: "plain_text", content: tAdapter(input.locale, "openApproval") },
+      text: { tag: "plain_text", content: tAdapter(input.locale, "notify.adapter.openApproval") },
       type: "default",
       multi_url: {
         url: input.fullUrl,
@@ -532,7 +532,9 @@ export class FeishuNotificationAdapter implements NotificationChannelAdapter {
 
     const textLines = [`[${event.severity.toUpperCase()}] ${event.title}`, bodyText];
     if (image?.url) {
-      textLines.push(tAdapter(this.getLocale?.(), "screenshotLink", { url: image.url }));
+      textLines.push(
+        tAdapter(this.getLocale?.(), "notify.adapter.screenshotLink", { url: image.url }),
+      );
     }
     const payload: Record<string, unknown> = {
       msg_type: "text",
@@ -606,7 +608,7 @@ export class WeComNotificationAdapter implements NotificationChannelAdapter {
     const isApproval = Boolean(event.pushData?.approvalId);
     const bodyText =
       isApproval && fullUrl
-        ? `${event.body}\n[${tAdapter(this.getLocale?.(), "openApproval")}](${fullUrl})`
+        ? `${event.body}\n[${tAdapter(this.getLocale?.(), "notify.adapter.openApproval")}](${fullUrl})`
         : appendActionLinkIfMissing(event.body, fullUrl);
     await postJson(this.fetchImpl, webhookUrl, {
       msgtype: "markdown",

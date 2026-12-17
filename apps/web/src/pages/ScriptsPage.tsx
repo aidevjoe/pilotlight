@@ -1467,7 +1467,6 @@ export function ScriptsPage({ section = "installed" }: { section?: WorkbenchSect
           installedScriptMap={installedScriptMap}
           installingTemplateId={installingTemplateId}
           onSelectTemplate={setConfirmInstallTemplate}
-          onDownloadDts={() => void downloadDts()}
           onCopySuccess={(msg) => pushToast(msg, { tone: "info" })}
         />
       )}

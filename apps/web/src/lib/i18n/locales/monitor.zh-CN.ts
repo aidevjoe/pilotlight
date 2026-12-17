@@ -1,3 +1,5 @@
+import type { monitorEnUS } from "./monitor.en-US.js";
+
 export const monitorZhCN = {
   // 运行记录页 (HistoryPage)
   "history.title": "运行记录",
@@ -25,7 +27,6 @@ export const monitorZhCN = {
   "history.statusStopped": "已停止",
   "history.cardTitle": "历史记录 ({count})",
   "history.latestLimitHint": "仅显示最近 {limit} 条",
-  "history.empty": "暂无符合条件的运行记录",
   "history.emptyTitle": "暂无运行记录",
   "history.emptyDetail": "执行脚本或触发定时计划后，运行记录与日志会显示在这里。",
   "history.emptyFilteredTitle": "没有匹配的运行记录",
@@ -79,10 +80,8 @@ export const monitorZhCN = {
   "history.kindConsole": "控制台输出",
   "history.kindSteps": "步骤里程碑",
   "history.kindLifecycle": "生命周期",
-  "history.filterBtn": "筛选",
   "history.copyDiagLogs": "复制诊断日志",
   "history.downloadLogs": "下载日志",
-  "history.downloadLogsJsonl": "导出 JSONL",
   "history.loadEarlier": "加载更早日志",
   "history.showingRange": "已显示 {shown} / 共 {total} 条",
   "history.includeDebug": "包含调试日志",
@@ -157,7 +156,6 @@ export const monitorZhCN = {
   "logs.viewSnapshot": "帧#{seq} 快照",
   "logs.frameLoading": "正在加载页面快照…",
   "logs.frameLoadFailed": "加载页面快照失败",
-  "logs.reasonPrefix": "依据:",
   "logs.detailPrefix": "结构数据:",
   "logs.snapshotTitle": "页面快照 · {pkg}",
   "logs.unknownApp": "未知应用",
@@ -166,7 +164,6 @@ export const monitorZhCN = {
   "logs.noTextNodes": "当前帧未提取到文本节点",
   "logs.unpositionedOnly": "仅文本（无坐标）",
   "logs.plainTextBadge": "纯文本",
-  "logs.structuredData": "结构数据:",
   "logs.scrollToLatest": "回到底部最新",
 
   // 实时监视舱 (RunMonitorDock)
@@ -253,10 +250,10 @@ export const monitorZhCN = {
   "history.copyErrorsBtn": "复制错误信息",
   "history.errorsCopiedToast": "已复制错误信息",
   "history.logsLoading": "正在加载日志...",
-  "history.metaStartedAt": "开始时间",
   "history.outputTitle": "运行产出",
   "history.copyOutputBtn": "复制 JSON",
   "history.outputCopiedToast": "已复制运行产出 JSON",
+  "history.artifactLoadFailed": "加载失败",
   "history.artifactsTitle": "运行附件 ({count})",
   "history.artifactPreviewBtn": "预览",
   "history.artifactDownloadBtn": "下载",
@@ -265,4 +262,4 @@ export const monitorZhCN = {
   "history.approvalsTitle": "关联审批 ({count})",
   "history.approvalsPendingBadge": "{count} 待处理",
   "history.approvalsTriggeredByBadge": "由此审批触发",
-} as const;
+} as const satisfies Record<keyof typeof monitorEnUS, string>;

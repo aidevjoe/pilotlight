@@ -35,7 +35,7 @@ describe("script run button reflects active runs", () => {
 
   beforeEach(() => {
     localStorage.clear();
-    localStorage.setItem("pilotlight:locale", "zh-CN");
+    localStorage.setItem("pilotlight:locale", "en-US");
     window.location.hash = "";
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -66,7 +66,7 @@ describe("script run button reflects active runs", () => {
                 runId: "run-live",
                 deviceId: "android:m20",
                 runKind: "script",
-                label: "脚本：参数示例脚本",
+                label: "Script: Parameterized Demo Script",
                 dryRun: false,
                 startedAt: 1000,
                 currentStepIndex: 0,
@@ -77,7 +77,7 @@ describe("script run button reflects active runs", () => {
                 runId: "run-live-2",
                 deviceId: "ios:test",
                 runKind: "script",
-                label: "脚本：参数示例脚本",
+                label: "Script: Parameterized Demo Script",
                 dryRun: false,
                 startedAt: 1001,
                 currentStepIndex: 0,
@@ -135,7 +135,7 @@ describe("script run button reflects active runs", () => {
             items: [
               {
                 scriptId: "demo.param",
-                name: "参数示例脚本",
+                name: "Parameterized Demo Script",
                 version: "1.0.0",
                 enabled: true,
                 triggerMode: "manual",
@@ -155,7 +155,7 @@ describe("script run button reflects active runs", () => {
     vi.stubGlobal("fetch", mockFetch);
   }
 
-  it("turns the running script button into 停止 (N) and stops every run of the entry", async () => {
+  it("turns the running script button into Stop (N) and stops every run of the entry", async () => {
     const stopCalls: string[] = [];
     setupMockFetch(stopCalls);
     await act(async () => {
@@ -165,18 +165,18 @@ describe("script run button reflects active runs", () => {
 
     const navBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
-    ).find((b) => b.textContent?.includes("脚本中心"));
+    ).find((b) => b.textContent?.includes("Scripts"));
     await act(async () => {
       navBtn?.click();
       await new Promise((r) => setTimeout(r, 40));
     });
 
     const stopBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((b) =>
-      b.textContent?.includes("停止 (2)"),
+      b.textContent?.includes("Stop (2)"),
     );
     expect(stopBtn).toBeDefined();
     expect(stopBtn?.disabled).toBe(false);
-    expect(container.textContent).not.toContain("立即运行");
+    expect(container.textContent).not.toContain("Run now");
 
     await act(async () => {
       stopBtn?.click();
@@ -185,7 +185,7 @@ describe("script run button reflects active runs", () => {
     expect(stopCalls.sort()).toEqual(["run-live", "run-live-2"]);
   });
 
-  it("shows 队列 #1 badge and 取消 button when the script is queued and cancels on click", async () => {
+  it("shows Queue #1 badge and Cancel button when the script is queued and cancels on click", async () => {
     const stopCalls: string[] = [];
     const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
@@ -205,7 +205,7 @@ describe("script run button reflects active runs", () => {
                 runId: "run-queued-1",
                 deviceId: "android:m20",
                 runKind: "script",
-                label: "脚本：参数示例脚本",
+                label: "Script: Parameterized Demo Script",
                 dryRun: false,
                 queuedAt: 2000,
                 queuePosition: 1,
@@ -262,7 +262,7 @@ describe("script run button reflects active runs", () => {
             items: [
               {
                 scriptId: "demo.param",
-                name: "参数示例脚本",
+                name: "Parameterized Demo Script",
                 version: "1.0.0",
                 enabled: true,
                 triggerMode: "manual",
@@ -284,18 +284,18 @@ describe("script run button reflects active runs", () => {
 
     const navBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button.pl-nav-item"),
-    ).find((b) => b.textContent?.includes("脚本中心"));
+    ).find((b) => b.textContent?.includes("Scripts"));
     await act(async () => {
       navBtn?.click();
       await new Promise((r) => setTimeout(r, 40));
     });
 
-    expect(container.textContent).toContain("队列 #1");
+    expect(container.textContent).toContain("Queue #1");
     const cancelQueueBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
-      (b) => b.textContent?.trim() === "取消",
+      (b) => b.textContent?.trim() === "Cancel",
     );
     expect(cancelQueueBtn).toBeDefined();
-    expect(container.textContent).not.toContain("立即运行");
+    expect(container.textContent).not.toContain("Run now");
 
     await act(async () => {
       cancelQueueBtn?.click();

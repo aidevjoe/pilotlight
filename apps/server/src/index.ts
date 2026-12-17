@@ -3,7 +3,16 @@ import { createServer, type Server } from "node:http";
 import { networkInterfaces } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { DEFAULT_SERVER_PORT, type PlatformAdapter, ValidationError } from "@pilot/contracts";
+import {
+  DEFAULT_SERVER_PORT,
+  DeviceConnectionError,
+  DeviceOfflineError,
+  LeaseBusyError,
+  type MessageParams,
+  type PlatformAdapter,
+  TaskTimeoutError,
+  ValidationError,
+} from "@pilot/contracts";
 import { resolveDefaultAssetsDir } from "@pilot/device-gateway";
 import { MarketVerificationError } from "@pilot/script-market";
 import {
@@ -77,8 +86,23 @@ export interface HttpErrorPayload {
   statusCode: number;
   error: string;
   message: string;
+  params?: MessageParams;
   requiredPilotVersion?: string;
   currentPilotVersion?: string;
+}
+
+/** 提取错误 details 中的标量字段作为前端本地化插值参数。 */
+function pickScalarErrorParams(details?: Record<string, unknown>): MessageParams | undefined {
+  if (!details) return undefined;
+  const params: MessageParams = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(details)) {
+    if (typeof v === "string" || typeof v === "number") {
+      params[k] = v;
+      count += 1;
+    }
+  }
+  return count > 0 ? params : undefined;
 }
 
 export function toHttpError(error: unknown): HttpErrorPayload {
@@ -121,6 +145,18 @@ export function toHttpError(error: unknown): HttpErrorPayload {
   }
   if (error instanceof ZipSecurityError) {
     return { statusCode: 400, error: error.code, message };
+  }
+  if (error instanceof DeviceOfflineError || error instanceof DeviceConnectionError) {
+    const params = pickScalarErrorParams(error.details);
+    return { statusCode: 503, error: error.code, message, ...(params ? { params } : {}) };
+  }
+  if (error instanceof LeaseBusyError) {
+    const params = pickScalarErrorParams(error.details);
+    return { statusCode: 409, error: error.code, message, ...(params ? { params } : {}) };
+  }
+  if (error instanceof TaskTimeoutError) {
+    const params = pickScalarErrorParams(error.details);
+    return { statusCode: 504, error: error.code, message, ...(params ? { params } : {}) };
   }
   if (error instanceof URIError) {
     return {

@@ -40,7 +40,7 @@ describe("smart-selector", () => {
       center: { x: 860, y: 2060 },
     });
     const other = makeNode({
-      text: "取消",
+      text: "Cancel",
       resourceId: "com.example.shopapp:id/btn_cancel",
       bounds: [60, 2000, 380, 2120],
       center: { x: 220, y: 2060 },
@@ -92,7 +92,7 @@ describe("smart-selector", () => {
     const iconClose = makeNode({
       text: "",
       resourceId: "com.example.shopapp:id/iv_close",
-      contentDesc: "关闭弹窗",
+      contentDesc: "Close dialog",
       bounds: [900, 120, 1020, 240],
       center: { x: 960, y: 180 },
     });

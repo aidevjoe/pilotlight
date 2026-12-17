@@ -5,9 +5,8 @@ import { monitorEnUS } from "./monitor.en-US.js";
 import { scriptsEnUS } from "./scripts.en-US.js";
 import { sdkEnUS } from "./sdk.en-US.js";
 import { settingsEnUS } from "./settings.en-US.js";
-import type { Messages } from "./zh-CN.js";
 
-export const enUS: Messages = {
+export const enUS = {
   ...coreEnUS,
   ...settingsEnUS,
   ...monitorEnUS,
@@ -15,4 +14,7 @@ export const enUS: Messages = {
   ...scriptsEnUS,
   ...sdkEnUS,
   ...devicesEnUS,
-};
+} as const;
+
+export type MessageKey = keyof typeof enUS;
+export type Messages = Record<MessageKey, string>;

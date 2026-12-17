@@ -65,7 +65,7 @@ export function formatPlatform(platform: string): string {
   if (platform === "ios") return "iOS";
   if (platform === "android") return "Android";
   if (platform === "headless") return translate("schedules.headlessBadge");
-  return platform || "Unknown";
+  return platform || translate("labels.runStatus.unknown");
 }
 
 export function formatDuration(ms?: number): string {

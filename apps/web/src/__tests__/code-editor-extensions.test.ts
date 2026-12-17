@@ -38,7 +38,7 @@ describe("codeEditorExtensions", () => {
     it("completes ctx root members and marks missing permissions", () => {
       const state = createTsState("ctx.");
       const ctxData: PilotEditorContext = {
-        t: createTranslator("zh-CN"),
+        t: createTranslator("en-US"),
         permissions: ["device.read"],
       };
       const source = createPilotCompletionSource(() => ctxData);
@@ -53,8 +53,8 @@ describe("codeEditorExtensions", () => {
 
       const httpOpt = result?.options.find((o) => o.label === "http");
       const screenOpt = result?.options.find((o) => o.label === "screen");
-      expect(httpOpt?.detail).toContain("未勾选 http.outbound");
-      expect(screenOpt?.detail).not.toContain("未勾选");
+      expect(httpOpt?.detail).toContain("missing http.outbound");
+      expect(screenOpt?.detail).not.toContain("missing");
     });
 
     it("completes nested ctx.screen and ctx.device.app members", () => {
@@ -85,7 +85,7 @@ describe("codeEditorExtensions", () => {
 
     it("completes image asset paths inside findImage", () => {
       const ctxData: PilotEditorContext = {
-        t: createTranslator("zh-CN"),
+        t: createTranslator("en-US"),
         assets: ["assets/button.png", "assets/popup.webp", "notes/readme.txt"],
       };
       const source = createPilotCompletionSource(() => ctxData);
@@ -102,14 +102,14 @@ describe("codeEditorExtensions", () => {
     it("suppresses SDK member completion inside comments", () => {
       const doc = "// ctx.";
       const state = createTsState(doc);
-      const source = createPilotCompletionSource(() => ({ t: createTranslator("zh-CN") }));
+      const source = createPilotCompletionSource(() => ({ t: createTranslator("en-US") }));
       const result = source(new CompletionContext(state, doc.length, false));
       expect(result).toBeNull();
     });
 
     it("filters device/screen completions when isHeadless is true", () => {
       const ctxData: PilotEditorContext = {
-        t: createTranslator("zh-CN"),
+        t: createTranslator("en-US"),
         permissions: ["http.outbound"],
         assets: ["assets/button.png"],
         isHeadless: true,
@@ -193,7 +193,7 @@ describe("codeEditorExtensions", () => {
       ].join("\n");
       const state = createTsState(doc);
       const diags = collectPilotScriptDiagnostics(state, {
-        t: createTranslator("zh-CN"),
+        t: createTranslator("en-US"),
         permissions: ["http.outbound"],
       });
 
@@ -215,7 +215,7 @@ describe("codeEditorExtensions", () => {
       ].join("\n");
       const state = createTsState(doc);
       const diags = collectPilotScriptDiagnostics(state, {
-        t: createTranslator("zh-CN"),
+        t: createTranslator("en-US"),
         permissions: ["device.read"],
         onQuickAddPermission,
       });
@@ -229,7 +229,7 @@ describe("codeEditorExtensions", () => {
       expect(messages.some((m) => m.includes("device.read"))).toBe(false);
 
       const httpDiag = permDiags.find((d) => d.message.includes("http.outbound"));
-      expect(httpDiag?.actions?.[0]?.name).toBe("添加 http.outbound");
+      expect(httpDiag?.actions?.[0]?.name).toBe("Add http.outbound");
       httpDiag?.actions?.[0]?.apply({} as EditorView, httpDiag.from, httpDiag.to);
       expect(onQuickAddPermission).toHaveBeenCalledWith("http.outbound");
     });
@@ -243,7 +243,7 @@ describe("codeEditorExtensions", () => {
       ].join("\n");
       const state = createTsState(doc);
       const diags = collectPilotScriptDiagnostics(state, {
-        t: createTranslator("zh-CN"),
+        t: createTranslator("en-US"),
         permissions: [],
         isHeadless: true,
       });
@@ -283,7 +283,7 @@ describe("codeEditorExtensions", () => {
       expect(doc.length).toBeGreaterThan(3100);
       const state = createTsState(doc);
       const diags = collectPilotScriptDiagnostics(state, {
-        t: createTranslator("zh-CN"),
+        t: createTranslator("en-US"),
         permissions: [],
       });
       expect(diags.filter((d) => d.source === "syntax")).toHaveLength(0);

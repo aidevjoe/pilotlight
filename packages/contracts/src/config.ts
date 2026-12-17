@@ -61,9 +61,9 @@ export interface PatrolConfig {
   enabled: boolean;
 }
 
-export const SUPPORTED_LOCALES = ["zh-CN", "en-US"] as const;
+export const SUPPORTED_LOCALES = ["en-US", "zh-CN"] as const;
 export type AppLocale = (typeof SUPPORTED_LOCALES)[number];
-export const DEFAULT_LOCALE: AppLocale = "zh-CN";
+export const DEFAULT_LOCALE = "en-US" as const satisfies AppLocale;
 
 /**
  * 将外部或配置中的语言标识归一化为受支持的 AppLocale（唯一真源）。
@@ -89,7 +89,7 @@ export interface ConsoleConfig {
   statusPushIntervalMs: number;
   autoCheckUpdates: boolean;
   ignoredUpdateVersion: string;
-  /** 管理后台与系统通知语言（由后台设置同步，默认 zh-CN）。 */
+  /** 管理后台与系统通知语言（由后台设置同步，默认 en-US）。 */
   locale: AppLocale;
   /** 对外访问根地址（如 https://pilot.example.com），用于通知外链跳转；留空时仅 PWA 使用相对路径。 */
   publicBaseUrl: string;
@@ -211,7 +211,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     statusPushIntervalMs: 150,
     autoCheckUpdates: true,
     ignoredUpdateVersion: "",
-    locale: "zh-CN",
+    locale: DEFAULT_LOCALE,
     publicBaseUrl: "",
   },
   scriptGateway: {

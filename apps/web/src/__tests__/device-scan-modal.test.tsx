@@ -74,11 +74,12 @@ describe("DeviceScanModal platform-aware status and title", () => {
   let root: Root;
 
   beforeAll(async () => {
-    await import("../lib/i18n/locales/en-US.js");
+    // 预加载按需拆分的 zh-CN 语言包，避免挂载阶段异步闪烁
+    await import("../lib/i18n/locales/zh-CN.js");
   });
 
   beforeEach(() => {
-    localStorage.setItem("pilotlight:locale", "zh-CN");
+    localStorage.setItem("pilotlight:locale", "en-US");
   });
 
   afterEach(async () => {
@@ -154,7 +155,7 @@ describe("DeviceScanModal platform-aware status and title", () => {
   });
 
   it("shows scanning progress instead of empty state while scanning with zero devices", async () => {
-    localStorage.setItem("pilotlight:locale", "zh-CN");
+    localStorage.setItem("pilotlight:locale", "en-US");
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -174,12 +175,12 @@ describe("DeviceScanModal platform-aware status and title", () => {
       await new Promise((r) => setTimeout(r, 30));
     });
     const text = document.body.textContent ?? "";
-    expect(text).toContain("正在扫描局域网与 USB 设备");
-    expect(text).not.toContain("未发现可用设备");
+    expect(text).toContain("Scanning LAN & USB devices");
+    expect(text).not.toContain("No devices found");
   });
 
   it("shows Docker bridge hint in empty state only when deployed in Docker", async () => {
-    localStorage.setItem("pilotlight:locale", "zh-CN");
+    localStorage.setItem("pilotlight:locale", "en-US");
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -200,7 +201,7 @@ describe("DeviceScanModal platform-aware status and title", () => {
       );
       await new Promise((r) => setTimeout(r, 30));
     });
-    expect(document.body.textContent ?? "").not.toContain("Docker 桥接网络");
+    expect(document.body.textContent ?? "").not.toContain("Docker bridge network");
 
     await act(async () => {
       root.render(
@@ -218,6 +219,6 @@ describe("DeviceScanModal platform-aware status and title", () => {
       );
       await new Promise((r) => setTimeout(r, 30));
     });
-    expect(document.body.textContent ?? "").toContain("Docker 桥接网络");
+    expect(document.body.textContent ?? "").toContain("Docker bridge network");
   });
 });

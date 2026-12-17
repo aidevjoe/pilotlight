@@ -1,6 +1,4 @@
-import type { scriptsZhCN } from "./scripts.zh-CN.js";
-
-export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
+export const scriptsEnUS = {
   // CodeEditor
   "scripts.codeEditor.ariaLabel": "Script source editor",
   "scripts.codeEditor.find": "Find…",
@@ -94,7 +92,6 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.editor.deletedAsset": "Deleted asset {path}",
   "scripts.editor.deleteAssetFailed": "Failed to delete asset",
   "scripts.editor.codePaneAria": "Code editor pane",
-  "scripts.editor.mainEntryBadge": "Main Entry",
   "scripts.editor.dryRunTitle": "Log intended actions without touching the device",
   "scripts.editor.dryRunHeadlessTitle":
     "Dry run: skip KV writes, notifications, and credential status updates",
@@ -105,13 +102,9 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.editor.runningScript": "Running…",
   "scripts.editor.runSnippetTitle":
     "Run selected snippet (or current line if no selection), shortcut Cmd/Ctrl+Enter",
-  "scripts.editor.evalRunning": "Running…",
   "scripts.editor.evalSelection": "Run Selection ({shortcut})",
-  "scripts.editor.evalCurrentLine": "Run Line ({shortcut})",
   "scripts.editor.hideOutput": "Hide Output",
   "scripts.editor.showOutput": "Show Output",
-  "scripts.editor.editorHint":
-    "Syntax highlighting, line numbers, folding, Tab indent & Ctrl/Cmd+F find",
   "scripts.editor.sourceAria": "Script source ({path})",
   "scripts.editor.consoleAria": "Script & snippet debug output",
   "scripts.editor.consoleTitle": "Debug Output",
@@ -160,7 +153,6 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.editor.debugDevice": "Debug Device",
   "scripts.editor.selectDebugDeviceAria": "Select debug device",
   "scripts.editor.noConnectedDevice": "No connected devices",
-  "scripts.editor.deviceOnline": "Online",
   "scripts.editor.deviceOffline": "Offline",
   "scripts.editor.noDevicePlaceholder":
     "No available devices. Connect an Android or iOS device in Devices first.",
@@ -307,7 +299,6 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.toast.updatesNone": "All scripts are up to date",
   "scripts.toast.updateUpgraded": 'Updated "{name}" to v{version}',
   "scripts.toast.updateFailed": "Failed to update script",
-  "scripts.page.market": "Market",
   "scripts.page.importBtn": "Import",
   "scripts.page.uploadZip": "Upload ZIP",
   "scripts.page.newScript": "New Script",
@@ -318,7 +309,6 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.page.filterQueue": "Queue / Manual",
   "scripts.page.filterCooldown": "Cooldown Patrol",
   "scripts.page.targetDevicesLabel": "Targets ({selected}/{total}):",
-  "scripts.page.noRegisteredDevices": "No registered devices",
   "scripts.page.noRegisteredDevicesHeadless":
     "No registered devices (Headless scripts can run directly)",
   "scripts.page.selectAll": "Select All",
@@ -351,19 +341,14 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.card.removeFromQueueTitle": "Remove from queue",
   "scripts.card.adjustParamsTitle": "Configure run parameters",
   "scripts.card.adjustParamsAria": "Configure parameters for {name}",
-  "scripts.card.paramsBtn": "Params",
   "scripts.card.collapseEntries": "Hide Tasks ({count})",
   "scripts.card.expandEntries": "Tasks ({count})",
   "scripts.card.details": "Details",
   "scripts.card.disable": "Disable",
   "scripts.card.enable": "Enable",
-  "scripts.card.uninstallTitle": "Uninstall script",
-  "scripts.card.uninstallAria": "Uninstall {name}",
   "scripts.card.noDescription": "No description",
   "scripts.card.disableEntryAria": "Disable {name}",
   "scripts.card.enableEntryAria": "Enable {name}",
-  "scripts.card.entryEnabled": "Enabled",
-  "scripts.card.entryDisabled": "Disabled",
   "scripts.batch.aria": "Batch queue action bar",
   "scripts.batch.orderAria": "Batch execution order",
   "scripts.batch.selectedCount": "{count} selected",
@@ -642,13 +627,13 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.httpImport.dynamicHint":
     "Dynamic-looking parameter(s) detected (timestamp/signature/nonce): {params}",
   "scripts.httpImport.dragHint": "Drag to reorder",
-  "scripts.httpImport.moveUp": "Move up",
-  "scripts.httpImport.moveDown": "Move down",
   "scripts.httpImport.testBtn": "Test",
   "scripts.httpImport.testingBtn": "Testing…",
   "scripts.httpImport.testTitle":
     "Test-run this request via server proxy to preview response & pick assertion keywords",
   "scripts.httpImport.testResponseTitle": "Test Response Preview",
+  "scripts.httpImport.responseLabel": "Response:",
+  "scripts.httpImport.statusError": "ERR",
   "scripts.httpImport.testEmptyBody": "(empty response body)",
   "scripts.httpImport.testKeywordsHint": "Quick-add assertion keyword:",
   "scripts.httpImport.addSuccessKeyword": "+ Success",
@@ -699,4 +684,6 @@ export const scriptsEnUS: Record<keyof typeof scriptsZhCN, string> = {
   "scripts.httpImport.errFileTooLarge":
     "File exceeds the 10 MB limit; trim the capture before importing",
   "scripts.httpImport.errNoSelection": "Select at least 1 HTTP request",
-};
+  "scripts.docs.requiredBadge": "Required",
+  "scripts.docs.optionalBadge": "Optional",
+} as const;

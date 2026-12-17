@@ -85,7 +85,9 @@ describe("EnvVarsPage", () => {
     expect(revealSpy).not.toHaveBeenCalled();
 
     // Click reveal button -> fetches plaintext via revealEnvVar
-    const revealBtn = container.querySelector<HTMLButtonElement>('button[aria-label="显示明文"]');
+    const revealBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Reveal value"]',
+    );
     expect(revealBtn).not.toBeNull();
     await act(async () => {
       revealBtn?.click();
@@ -164,18 +166,18 @@ describe("EnvVarsPage", () => {
 
     // Select the visible row and trigger batch disable + reset status
     const rowCheckbox = container.querySelector<HTMLInputElement>(
-      'input[aria-label="勾选变量「SITE_A_COOKIE」"]',
+      "input[aria-label=\"Select variable 'SITE_A_COOKIE'\"]",
     );
     expect(rowCheckbox).not.toBeNull();
     await act(async () => {
       rowCheckbox?.click();
     });
     const batchBar = container.querySelector(".pl-env-batch-bar");
-    expect(batchBar?.textContent).toContain("已选 1 项");
+    expect(batchBar?.textContent).toContain("1 selected");
 
     const disableBtn = Array.from(
       batchBar?.querySelectorAll<HTMLButtonElement>("button") ?? [],
-    ).find((b) => b.textContent?.trim() === "停用");
+    ).find((b) => b.textContent?.trim() === "Disable");
     await act(async () => {
       disableBtn?.click();
       await new Promise((r) => setTimeout(r, 20));
@@ -183,7 +185,7 @@ describe("EnvVarsPage", () => {
     expect(batchToggleSpy).toHaveBeenCalledWith(["p1"], false);
 
     const resetBtn = Array.from(batchBar?.querySelectorAll<HTMLButtonElement>("button") ?? []).find(
-      (b) => b.textContent?.includes("重置状态"),
+      (b) => b.textContent?.includes("Reset status"),
     );
     await act(async () => {
       resetBtn?.click();
@@ -194,9 +196,9 @@ describe("EnvVarsPage", () => {
     // Clear tag filter and switch to "按标签" group mode
     const allChip = Array.from(
       container.querySelectorAll<HTMLButtonElement>(".pl-env-tag-chip"),
-    ).find((btn) => btn.textContent?.trim() === "全部");
+    ).find((btn) => btn.textContent?.trim() === "All");
     const byTagBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
-      (b) => b.textContent?.trim() === "按标签",
+      (b) => b.textContent?.trim() === "By Tag",
     );
     await act(async () => {
       allChip?.click();

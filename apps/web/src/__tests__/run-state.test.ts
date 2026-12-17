@@ -93,42 +93,42 @@ describe("script run button state", () => {
   });
 
   it("labels the stop button with run count only for multiple runs", () => {
-    expect(stopButtonLabel(1)).toBe("停止");
-    expect(stopButtonLabel(3)).toBe("停止 (3)");
+    expect(stopButtonLabel(1)).toBe("Stop");
+    expect(stopButtonLabel(3)).toBe("Stop (3)");
   });
 
   it("never shows device count for single-device scope", () => {
     expect(
-      runButtonLabel({ runningCount: 1, pending: false, deviceCount: 1, baseLabel: "运行" }),
-    ).toBe("执行中");
+      runButtonLabel({ runningCount: 1, pending: false, deviceCount: 1, baseLabel: "Run" }),
+    ).toBe("Running");
     expect(
       runButtonLabel({
         runningCount: 3,
         pending: false,
         deviceCount: 1,
-        baseLabel: "立即运行",
+        baseLabel: "Run now",
       }),
-    ).toBe("执行中");
+    ).toBe("Running");
   });
 
   it("shows device count only when multi-device scope has multiple runs", () => {
     expect(
-      runButtonLabel({ runningCount: 1, pending: false, deviceCount: 3, baseLabel: "立即运行" }),
-    ).toBe("执行中");
+      runButtonLabel({ runningCount: 1, pending: false, deviceCount: 3, baseLabel: "Run now" }),
+    ).toBe("Running");
     expect(
-      runButtonLabel({ runningCount: 2, pending: false, deviceCount: 3, baseLabel: "立即运行" }),
-    ).toBe("执行中 (2)");
+      runButtonLabel({ runningCount: 2, pending: false, deviceCount: 3, baseLabel: "Run now" }),
+    ).toBe("Running (2)");
   });
 
   it("shows pending label before the server reports a run", () => {
     expect(
-      runButtonLabel({ runningCount: 0, pending: true, deviceCount: 1, baseLabel: "运行" }),
-    ).toBe("启动中...");
+      runButtonLabel({ runningCount: 0, pending: true, deviceCount: 1, baseLabel: "Run" }),
+    ).toBe("Starting...");
     expect(
-      runButtonLabel({ runningCount: 1, pending: true, deviceCount: 1, baseLabel: "运行" }),
-    ).toBe("执行中");
+      runButtonLabel({ runningCount: 1, pending: true, deviceCount: 1, baseLabel: "Run" }),
+    ).toBe("Running");
     expect(
-      runButtonLabel({ runningCount: 0, pending: false, deviceCount: 1, baseLabel: "运行" }),
-    ).toBe("运行");
+      runButtonLabel({ runningCount: 0, pending: false, deviceCount: 1, baseLabel: "Run" }),
+    ).toBe("Run");
   });
 });

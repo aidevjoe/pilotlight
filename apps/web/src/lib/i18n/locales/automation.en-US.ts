@@ -1,6 +1,4 @@
-import type { automationZhCN } from "./automation.zh-CN.js";
-
-export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
+export const automationEnUS = {
   // Schedules & Cooldown (SchedulesPage)
   "schedules.defaultLabel": "Scheduled Task",
   "schedules.remaining.ready": "Ready",
@@ -87,14 +85,11 @@ export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
   "schedules.tasksPrefix": "Tasks: ",
   "schedules.devicesPrefix": "Devices: ",
   "schedules.allEnabledDevices": "All enabled devices",
-  "schedules.jitterEnabledTag": "Random jitter",
   "schedules.jitterOffTag": "Exact time",
   "schedules.nextFirePrefix": "Next run: ",
   "schedules.moreDevicesSuffix": " ({count} devices)",
   "schedules.patrolCardTitle": "Auto-Cooldown & Patrol Tasks",
-  "schedules.resetDeviceCooldown": "Reset “{device}” Cooldowns",
   "schedules.resetAllCooldowns": "Reset All Cooldowns",
-  "schedules.defaultDeviceLabel": "Device",
   "schedules.patrolEmptyTitle": "No tasks in cooldown",
   "schedules.patrolEmptyDetail":
     "Scripts with dynamic cooldown automatically record countdowns and wake up when ready.",
@@ -113,7 +108,6 @@ export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
   "schedules.modalNewTitle": "New Schedule",
   "schedules.fieldName": "Schedule Name",
   "schedules.fieldNamePlaceholder": "e.g. Morning Check-in",
-  "schedules.fieldTime": "Daily Run Time (HH:MM)",
   "schedules.fieldDevices": "Target Devices (required, multi-select)",
   "schedules.fieldSteps": "Script Tasks ({count})",
   "schedules.noInstalledScripts":
@@ -121,7 +115,6 @@ export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
   "schedules.advancedTitle": "Advanced Scheduling",
   "schedules.advancedSubtitle": "Multi-device stagger, busy handling, retries, and timeout",
   "schedules.advancedSubtitleHeadless": "Overlap handling, retries, and timeout",
-  "schedules.fieldId": "Schedule ID",
   "schedules.internalIdLabel": "Internal ID",
   "schedules.copyIdBtn": "Copy ID",
   "schedules.copiedIdToast": "ID copied",
@@ -161,10 +154,6 @@ export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
   "schedules.taskKindsTitle": "Limit Sub-Task Kinds",
   "schedules.taskKindsAll": "Run all",
   "schedules.taskKindsSelected": "{count} selected",
-  "schedules.fieldJitter": "Random Time Jitter",
-  "schedules.jitterOffset": "Random offset (seconds)",
-  "schedules.jitterWindow": "Random within time window",
-  "schedules.jitterOff": "Exact time (no jitter)",
   "schedules.fieldOffsetMin": "Min Offset (s)",
   "schedules.fieldOffsetMax": "Max Offset (s)",
   "schedules.fieldWindowStart": "Window Start",
@@ -180,20 +169,15 @@ export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
   "schedules.fieldCatchup":
     "Allow missed-run catch-up (auto-trigger within {window} after restart or downtime)",
   "schedules.fieldCatchupAria": "Allow missed-run catch-up",
-  "schedules.fieldTaskKinds": "Limit to Sub-Task Kinds (none selected = run all)",
   "schedules.confirmDeleteTitle": "Delete schedule “{label}”?",
   "schedules.confirmDeleteMsg":
     "This schedule will no longer trigger automatically. This action cannot be undone.",
   "schedules.deletedToast": "Deleted schedule “{label}”",
   "schedules.deleteFailed": "Failed to delete schedule",
-  "schedules.confirmResetTitle": "Reset all cooldowns on “{device}”?",
-  "schedules.confirmResetMsg":
-    "All waiting cooldown scripts on this device will become immediately schedulable.",
   "schedules.confirmResetAllTitle": "Reset all cooldown tasks?",
   "schedules.confirmResetAllMsg":
     "All waiting cooldown scripts will become immediately schedulable.",
   "schedules.confirmResetBtn": "Reset Cooldowns",
-  "schedules.resetAllToast": "Reset cooldowns on “{device}”",
   "schedules.resetAllCountToast": "Reset {count} cooldown task(s)",
   "schedules.resetNoneToast": "No cooldown tasks to reset",
   "schedules.resetAllFailed": "Failed to reset cooldowns",
@@ -313,7 +297,6 @@ export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
   "market.upgradeAvailable": "Upgrade v{from} → v{to}",
   "market.sensitivePerms": "Sensitive Permissions",
   "market.normalPerms": "Standard Permissions",
-  "market.authorLabel": "Author:",
   "market.sourceLink": "Source",
   "market.btnAuthorizeUpgrade": "Authorize & Upgrade",
   "market.btnAuthorizeReinstall": "Authorize & Reinstall",
@@ -327,7 +310,6 @@ export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
   "market.installedBadge": "Installed v{version}",
   "market.modalEditTitle": "Edit Market Source",
   "market.modalAddTitle": "Add Market Source",
-  "market.fieldSourceId": "Source ID",
   "market.fieldDisplayName": "Display Name",
   "market.fieldEnableSource": "Enable this market source",
   "market.fieldType": "Type",
@@ -476,7 +458,6 @@ export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
   "notify.colActions": "Actions",
   "notify.channelModalEdit": "Edit Notification Channel",
   "notify.channelModalAdd": "Add Notification Channel",
-  "notify.fieldChannelId": "Channel ID",
   "notify.fieldChannelType": "Channel Type",
   "notify.fieldDisplayName": "Display Name",
   "notify.fieldEnableChannel": "Enable this channel",
@@ -497,13 +478,11 @@ export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
   "notify.errBarkIconUrl": "Push icon URL must be a valid http:// or https:// URL",
   "notify.fieldBotWebhook": "Bot Webhook URL",
   "notify.fieldBotSecret": "Signing Secret (if signature verification is enabled)",
-  "notify.secretReplacePlaceholder": "Enter new value to replace (leave blank to keep)",
   "notify.fieldTgApiBase": "API Base URL (optional, defaults to official API)",
   "notify.fieldCallbackUrl": "Callback URL",
   "notify.fieldCustomHeaders": "Custom Headers JSON (optional)",
   "notify.ruleModalEdit": "Edit Notification Filter Rule",
   "notify.ruleModalAdd": "Add Notification Filter Rule",
-  "notify.fieldRuleId": "Rule ID",
   "notify.fieldRuleName": "Rule Name",
   "notify.fieldEnableRule": "Enable this filter rule",
   "notify.fieldCommonEvents": "Common Events (none selected = match all)",
@@ -613,4 +592,4 @@ export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
   "notify.webPushConfirmDeleteTitle": "Remove push device “{name}”?",
   "notify.webPushConfirmDeleteMsg":
     "This device will stop receiving PWA push alerts until re-subscribed.",
-};
+} as const;

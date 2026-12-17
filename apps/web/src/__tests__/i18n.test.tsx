@@ -3,13 +3,18 @@ import "../test-setup.js";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { I18nProvider, resolveLocale, useI18n } from "../lib/i18n/index.js";
+import { ApiError } from "../lib/api/client.js";
+import { formatApiError } from "../lib/api/errors.js";
+import { createTranslator, I18nProvider, resolveLocale, useI18n } from "../lib/i18n/index.js";
 import { enUS } from "../lib/i18n/locales/en-US.js";
 import { zhCN } from "../lib/i18n/locales/zh-CN.js";
 
 function extractPlaceholders(template: string): string[] {
-  const matches = template.match(/\{(\w+)\}/g) ?? [];
-  return Array.from(new Set(matches.map((m) => m.slice(1, -1)))).sort();
+  const names = new Set<string>();
+  for (const m of template.matchAll(/\{(\w+)(?:,\s*plural\b[^}]*\{[^}]*\}[^}]*\{[^}]*\})?\}/g)) {
+    if (m[1]) names.add(m[1]);
+  }
+  return Array.from(names).sort();
 }
 
 function Probe() {
@@ -36,7 +41,7 @@ describe("i18n", () => {
 
   beforeEach(() => {
     localStorage.clear();
-    localStorage.setItem("pilotlight:locale", "zh-CN");
+    localStorage.setItem("pilotlight:locale", "en-US");
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -49,31 +54,35 @@ describe("i18n", () => {
     container.remove();
   });
 
-  it("maintains exact key parity and placeholder parity between zh-CN and en-US", () => {
-    const zhKeys = Object.keys(zhCN).sort();
+  it("maintains exact key parity and placeholder parity with en-US as source of truth", () => {
     const enKeys = Object.keys(enUS).sort();
-    expect(enKeys).toEqual(zhKeys);
+    const zhKeys = Object.keys(zhCN).sort();
+    expect(zhKeys).toEqual(enKeys);
 
     const mismatches: string[] = [];
-    for (const key of zhKeys as Array<keyof typeof zhCN>) {
-      const zhVal = zhCN[key];
+    for (const key of enKeys as Array<keyof typeof enUS>) {
       const enVal = enUS[key];
+      const zhVal = zhCN[key];
       if (!enVal || enVal.trim().length === 0) {
         mismatches.push(`${key}: empty en-US value`);
         continue;
       }
-      const zhParams = extractPlaceholders(zhVal);
+      if (!zhVal || zhVal.trim().length === 0) {
+        mismatches.push(`${key}: empty zh-CN value`);
+        continue;
+      }
       const enParams = extractPlaceholders(enVal);
-      if (zhParams.join(",") !== enParams.join(",")) {
-        mismatches.push(`${key}: zh={${zhParams.join(",")}} vs en={${enParams.join(",")}}`);
+      const zhParams = extractPlaceholders(zhVal);
+      if (enParams.join(",") !== zhParams.join(",")) {
+        mismatches.push(`${key}: en={${enParams.join(",")}} vs zh={${zhParams.join(",")}}`);
       }
     }
     expect(mismatches).toEqual([]);
   });
 
-  it("resolves explicit preferences and switches between zh-CN and en-US with persistence", async () => {
-    expect(resolveLocale("zh-CN")).toBe("zh-CN");
+  it("resolves explicit preferences and switches between en-US and zh-CN with persistence", async () => {
     expect(resolveLocale("en-US")).toBe("en-US");
+    expect(resolveLocale("zh-CN")).toBe("zh-CN");
 
     await act(async () => {
       root.render(
@@ -83,23 +92,9 @@ describe("i18n", () => {
       );
     });
 
-    expect(container.querySelector('[data-testid="locale"]')?.textContent).toBe("zh-CN");
-    expect(container.querySelector('[data-testid="title"]')?.textContent).toBe("概览");
-    expect(container.querySelector('[data-testid="param"]')?.textContent).toBe("已选 3 项任务");
-
-    const toEnBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent === "to-en",
-    );
-    await act(async () => {
-      toEnBtn?.click();
-      await new Promise((r) => setTimeout(r, 20));
-    });
-
     expect(container.querySelector('[data-testid="locale"]')?.textContent).toBe("en-US");
     expect(container.querySelector('[data-testid="title"]')?.textContent).toBe("Overview");
     expect(container.querySelector('[data-testid="param"]')?.textContent).toBe("3 selected");
-    expect(localStorage.getItem("pilotlight:locale")).toBe("en-US");
-    expect(document.documentElement.lang).toBe("en-US");
 
     const toZhBtn = Array.from(container.querySelectorAll("button")).find(
       (b) => b.textContent === "to-zh",
@@ -111,7 +106,44 @@ describe("i18n", () => {
 
     expect(container.querySelector('[data-testid="locale"]')?.textContent).toBe("zh-CN");
     expect(container.querySelector('[data-testid="title"]')?.textContent).toBe("概览");
+    expect(container.querySelector('[data-testid="param"]')?.textContent).toBe("已选 3 项任务");
     expect(localStorage.getItem("pilotlight:locale")).toBe("zh-CN");
     expect(document.documentElement.lang).toBe("zh-CN");
+
+    const toEnBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent === "to-en",
+    );
+    await act(async () => {
+      toEnBtn?.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    expect(container.querySelector('[data-testid="locale"]')?.textContent).toBe("en-US");
+    expect(container.querySelector('[data-testid="title"]')?.textContent).toBe("Overview");
+    expect(localStorage.getItem("pilotlight:locale")).toBe("en-US");
+    expect(document.documentElement.lang).toBe("en-US");
+  });
+
+  it("localizes structured backend API errors using error code and params", () => {
+    const tEn = createTranslator("en-US");
+    const tZh = createTranslator("zh-CN");
+
+    const offlineErr = new ApiError(
+      503,
+      "Device android-1 is offline",
+      { params: { deviceId: "android-1" } },
+      "DEVICE_OFFLINE",
+    );
+    expect(formatApiError(offlineErr, tEn)).toBe("Device android-1 is offline or unreachable");
+    expect(formatApiError(offlineErr, tZh)).toBe("设备 android-1 离线或不可达");
+
+    const busyErr = new ApiError(
+      409,
+      "Device busy",
+      { params: { deviceId: "ios-1", ownerLabel: "Daily Checkin" } },
+      "LEASE_BUSY",
+    );
+    expect(formatApiError(busyErr, tEn)).toBe("Device ios-1 is currently in use by Daily Checkin");
+    expect(formatApiError(busyErr, tZh)).toBe("设备 ios-1 正被 Daily Checkin 占用");
   });
 });

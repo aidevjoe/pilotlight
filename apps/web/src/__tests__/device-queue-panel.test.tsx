@@ -43,12 +43,12 @@ describe("ExecutionQueuePanel section aria-label by target kind", () => {
   let root: Root;
 
   beforeAll(async () => {
-    // Pre-warm the dynamically imported en-US message bundle so mounts render synchronously.
-    await import("../lib/i18n/locales/en-US.js");
+    // 预加载按需拆分的 zh-CN 语言包，确保双语切换用例同步渲染
+    await import("../lib/i18n/locales/zh-CN.js");
   });
 
   beforeEach(() => {
-    localStorage.setItem("pilotlight:locale", "zh-CN");
+    localStorage.setItem("pilotlight:locale", "en-US");
   });
 
   afterEach(async () => {
@@ -108,8 +108,8 @@ describe("ExecutionQueuePanel section aria-label by target kind", () => {
   });
 
   it("keeps the correct label in the collapsed variant", async () => {
-    // collapsible=true starts expanded=false, i.e. the collapsed section is rendered.
-    await mount("zh-CN", "Headless 待执行任务队列", {
+    // collapsible=true 默认折叠，验证折叠态 section 的 aria-label
+    await mount("en-US", "Headless pending task queue", {
       targetId: DEFAULT_HEADLESS_POOL_ID,
       targetKind: "headless",
       items: [headlessItem],

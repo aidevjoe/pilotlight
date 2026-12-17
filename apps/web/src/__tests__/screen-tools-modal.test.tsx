@@ -53,7 +53,7 @@ describe("ScreenToolsModal", () => {
   let root: Root;
 
   beforeEach(() => {
-    localStorage.setItem("pilotlight:locale", "zh-CN");
+    localStorage.setItem("pilotlight:locale", "en-US");
     vi.restoreAllMocks();
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
@@ -121,12 +121,12 @@ describe("ScreenToolsModal", () => {
       onInsertCode,
     });
 
-    // Headless-only script is excluded; empty hint is displayed
-    expect(container.textContent).toContain("暂无可用设备脚本");
-    expect(container.textContent).toContain("安装设备脚本后可保存到资产");
+    // 仅支持 headless 的脚本被过滤，显示空态提示
+    expect(container.textContent).toContain("No device scripts");
+    expect(container.textContent).toContain("Install a device script to save assets");
     expect(container.textContent).not.toContain("Headless Task");
 
-    // Missing .pl-chip class is gone and .pl-screen-tools-pkg copies startApp code
+    // 不再使用 .pl-chip，点击 .pl-screen-tools-pkg 复制 startApp 代码
     expect(container.querySelector(".pl-chip")).toBeNull();
     const pkgBtn = container.querySelector<HTMLButtonElement>(".pl-screen-tools-pkg");
     expect(pkgBtn).not.toBeNull();
@@ -139,18 +139,18 @@ describe("ScreenToolsModal", () => {
       "com.example.shopapp",
     );
 
-    // Template mode badge shows clean resolution only (no node count / latency clutter)
+    // 模板模式徽标仅显示分辨率（不显示节点数与耗时）
     expect(container.textContent).toContain("1080×2348");
-    expect(container.textContent).not.toContain("65 节点");
+    expect(container.textContent).not.toContain("65 nodes");
 
-    // Switching to elements mode shows node count and latency
+    // 切换到元素拾取模式后显示节点数与耗时
     const elementsTab = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button.pl-tab"),
-    ).find((b) => b.textContent?.includes("元素拾取"));
+    ).find((b) => b.textContent?.includes("Inspector"));
     await act(async () => {
       elementsTab?.click();
     });
-    expect(container.textContent).toContain("65 节点");
+    expect(container.textContent).toContain("65 nodes");
     expect(container.textContent).toContain("339ms");
   });
 
@@ -175,12 +175,12 @@ describe("ScreenToolsModal", () => {
     expect(scriptSelect?.value).toBe("android-script");
     expect(scriptSelect?.textContent).not.toContain("Headless Job");
 
-    // Zoom in steps 1 -> 150% -> 200%, and reset button returns to 适应画布
-    const zoomInBtn = container.querySelector<HTMLButtonElement>('button[aria-label="放大画面"]');
+    // 缩放步进 1 -> 150% -> 200%，点击重置恢复适应画布
+    const zoomInBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Zoom in"]');
     const zoomResetBtn = container.querySelector<HTMLButtonElement>(
-      '.pl-screen-tools-zoom button[title="适应画布"]',
+      '.pl-screen-tools-zoom button[title="Fit canvas"]',
     );
-    expect(zoomResetBtn?.textContent).toContain("适应画布");
+    expect(zoomResetBtn?.textContent).toContain("Fit canvas");
 
     await act(async () => {
       zoomInBtn?.click();
@@ -195,23 +195,23 @@ describe("ScreenToolsModal", () => {
     await act(async () => {
       zoomResetBtn?.click();
     });
-    expect(zoomResetBtn?.textContent).toContain("适应画布");
+    expect(zoomResetBtn?.textContent).toContain("Fit canvas");
 
-    // Mask ToggleSwitch expands polarity/threshold panel and switches mode to mask
+    // 透明 Mask 开关展开阈值面板并将匹配模式切换为 mask
     const maskSwitch = container.querySelector<HTMLButtonElement>(
-      'button[role="switch"][aria-label="提取前景透明 Mask"]',
+      'button[role="switch"][aria-label="Extract Transparent Mask"]',
     );
     expect(maskSwitch).not.toBeNull();
     expect(maskSwitch?.getAttribute("aria-checked")).toBe("false");
-    expect(container.textContent).not.toContain("前景提取阈值");
+    expect(container.textContent).not.toContain("Foreground Threshold");
 
     await act(async () => {
       maskSwitch?.click();
     });
     expect(maskSwitch?.getAttribute("aria-checked")).toBe("true");
-    expect(container.textContent).toContain("前景提取阈值");
+    expect(container.textContent).toContain("Foreground Threshold");
 
-    const modeSelect = container.querySelector<HTMLSelectElement>('select[title="匹配模式"]');
+    const modeSelect = container.querySelector<HTMLSelectElement>('select[title="Match mode"]');
     expect(modeSelect?.value).toBe("mask");
   });
 
@@ -324,14 +324,14 @@ describe("ScreenToolsModal", () => {
         await Promise.resolve();
       });
 
-      // Pick the UI node and click "以此区域去切模板" to seed a crop selection
+      // 选中 UI 节点并点击「以此区域去切模板」生成裁剪框
       const nodeRow = container.querySelector<HTMLButtonElement>(".pl-inspect-node-row");
       expect(nodeRow).not.toBeNull();
       await act(async () => {
         nodeRow?.click();
       });
       const cutBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((b) =>
-        b.textContent?.includes("以此区域去切模板"),
+        b.textContent?.includes("Crop as Template"),
       );
       expect(cutBtn).not.toBeNull();
       await act(async () => {
@@ -339,14 +339,14 @@ describe("ScreenToolsModal", () => {
         await Promise.resolve();
       });
 
-      // Default matchTarget is "snapshot"
+      // 默认匹配目标为 snapshot
       const snapshotBtn = container.querySelector<HTMLButtonElement>(
         '.pl-screen-tools-match-target button[aria-pressed="true"]',
       );
-      expect(snapshotBtn?.textContent).toContain("当前截图");
+      expect(snapshotBtn?.textContent).toContain("Current Snapshot");
 
       const testCropBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
-        (b) => b.textContent?.includes("测当前截图"),
+        (b) => b.textContent?.includes("Test Snapshot"),
       );
       expect(testCropBtn).not.toBeNull();
       await act(async () => {
@@ -368,30 +368,30 @@ describe("ScreenToolsModal", () => {
       const stageCanvas = container.querySelector<HTMLCanvasElement>(
         "canvas.pl-screen-tools-media",
       );
-      // Snapshot mode keeps original frame without jumping to live frame
+      // 快照模式保持原底图，不切到实时帧
       expect(stageCanvas?.getAttribute("data-live-match-frame")).toBeNull();
       expect(container.querySelector(".pl-studio-match-overlay")).not.toBeNull();
-      expect(container.textContent).toContain("当前截图 · 命中 1 · 41ms");
-      expect(container.textContent).toContain("清除标注");
+      expect(container.textContent).toContain("Snapshot · 1 hit(s) · 41ms");
+      expect(container.textContent).toContain("Clear Overlay");
       expect(onNotify).toHaveBeenCalledWith(
-        expect.stringContaining("找图命中 1 处"),
+        expect.stringContaining("Matched 1 hit(s)"),
         expect.objectContaining({
           tone: "success",
-          detail: expect.stringContaining("同图精确自检"),
+          detail: expect.stringContaining("Exact self-match on the same snapshot"),
         }),
       );
 
-      // Switch to "真机实时" (live) mode and test asset
+      // 切换至真机实时模式并测试资产
       const liveBtn = Array.from(
         container.querySelectorAll<HTMLButtonElement>(
           ".pl-screen-tools-match-target button[aria-pressed]",
         ),
-      ).find((b) => b.textContent?.includes("真机实时"));
+      ).find((b) => b.textContent?.includes("Live Device"));
       expect(liveBtn).not.toBeNull();
       await act(async () => {
         liveBtn?.click();
       });
-      expect(container.textContent).toContain("测真机画面");
+      expect(container.textContent).toContain("Test Live");
 
       const testAssetBtn = container.querySelector<HTMLButtonElement>(
         'button[aria-label*="assets/close_ad.png"]',
@@ -407,11 +407,11 @@ describe("ScreenToolsModal", () => {
       expect(liveCallPayload?.screenshotBase64).toBeUndefined();
       expect(stageCanvas?.getAttribute("data-live-match-frame")).toBe("true");
       expect(container.querySelector(".pl-studio-match-overlay")).not.toBeNull();
-      expect(container.textContent).toContain("实时画面 · 命中 1 · 92ms");
+      expect(container.textContent).toContain("Live · 1 hit(s) · 92ms");
 
-      // Clicking "返回裁剪底图" clears live frame sync and match overlay
+      // 点击「返回裁剪底图」清除实时帧与匹配标注
       const backBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
-        (b) => b.textContent?.includes("返回裁剪底图"),
+        (b) => b.textContent?.includes("Back to Crop Frame"),
       );
       expect(backBtn).not.toBeNull();
       await act(async () => {

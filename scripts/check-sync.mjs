@@ -195,10 +195,14 @@ function hasSdkMemberReference(content, member) {
   return new RegExp(`(?<![A-Za-z0-9_$])${escaped}(?![A-Za-z0-9_$])`).test(content);
 }
 
-function checkSdkSubApiSync(typesSrc, dtsSrc, webDocsSrc, issues) {
+function checkSdkSubApiSync(typesSrc, dtsSrc, issues) {
   const webDocsEnPath = path.join(
     pilotRoot,
     "apps/web/src/components/scripts/scriptApiDocs.en-US.ts",
+  );
+  const webDocsZhPath = path.join(
+    pilotRoot,
+    "apps/web/src/components/scripts/scriptApiDocs.zh-CN.ts",
   );
   const editorCatalogPath = path.join(
     pilotRoot,
@@ -219,12 +223,19 @@ function checkSdkSubApiSync(typesSrc, dtsSrc, webDocsSrc, issues) {
           },
         ]
       : []),
-    { rel: "apps/web/src/components/scripts/ScriptApiDocs.tsx", content: webDocsSrc },
     ...(fs.existsSync(webDocsEnPath)
       ? [
           {
             rel: "apps/web/src/components/scripts/scriptApiDocs.en-US.ts",
             content: readText(webDocsEnPath),
+          },
+        ]
+      : []),
+    ...(fs.existsSync(webDocsZhPath)
+      ? [
+          {
+            rel: "apps/web/src/components/scripts/scriptApiDocs.zh-CN.ts",
+            content: readText(webDocsZhPath),
           },
         ]
       : []),
@@ -606,16 +617,121 @@ function checkToolingVersionSync(issues) {
   }
 }
 
+/**
+ * 提取 Android strings.xml 中的 <string name="..."> 键值映射。
+ */
+function parseAndroidStringsXml(xmlSrc) {
+  const entries = new Map();
+  for (const match of xmlSrc.matchAll(/<string\s+name="([^"]+)"[^>]*>([\s\S]*?)<\/string>/g)) {
+    const key = match[1];
+    const value = (match[2] ?? "").trim();
+    if (key) entries.set(key, value);
+  }
+  return entries;
+}
+
+/**
+ * 校验多端国际化结构一致性（Web 语言包配对、Android strings.xml 键值对齐、无残留旧构建产物）。
+ */
+function checkI18nSync(issues) {
+  // 1. 检查 Web 语言包目录下 *.en-US.ts 与 *.zh-CN.ts 是否成对存在
+  const webLocalesDir = path.join(pilotRoot, "apps/web/src/lib/i18n/locales");
+  if (fs.existsSync(webLocalesDir)) {
+    const files = fs.readdirSync(webLocalesDir);
+    const enBases = new Set(
+      files.filter((f) => f.endsWith(".en-US.ts")).map((f) => f.slice(0, -".en-US.ts".length)),
+    );
+    const zhBases = new Set(
+      files.filter((f) => f.endsWith(".zh-CN.ts")).map((f) => f.slice(0, -".zh-CN.ts".length)),
+    );
+    for (const base of enBases) {
+      if (!zhBases.has(base)) {
+        issues.push(
+          `apps/web/src/lib/i18n/locales/${base}.en-US.ts is missing its Chinese counterpart ${base}.zh-CN.ts`,
+        );
+      }
+    }
+    for (const base of zhBases) {
+      if (!enBases.has(base)) {
+        issues.push(
+          `apps/web/src/lib/i18n/locales/${base}.zh-CN.ts is missing its English source ${base}.en-US.ts`,
+        );
+      }
+    }
+  }
+
+  // 2. 检查 Android Agent 英文默认资源与中文资源键值完全一致，且默认资源不含中文
+  const androidEnPath = path.join(
+    pilotRoot,
+    "services/android-agent/app/src/main/res/values/strings.xml",
+  );
+  const androidZhPath = path.join(
+    pilotRoot,
+    "services/android-agent/app/src/main/res/values-zh-rCN/strings.xml",
+  );
+  if (fs.existsSync(androidEnPath)) {
+    if (!fs.existsSync(androidZhPath)) {
+      issues.push(
+        "services/android-agent/app/src/main/res/values-zh-rCN/strings.xml is missing (required counterpart for values/strings.xml)",
+      );
+    } else {
+      const enXml = readText(androidEnPath);
+      const zhXml = readText(androidZhPath);
+      if (countCjkChars(enXml) > 0) {
+        issues.push(
+          "services/android-agent/app/src/main/res/values/strings.xml should be English-only, but contains CJK characters",
+        );
+      }
+      const enMap = parseAndroidStringsXml(enXml);
+      const zhMap = parseAndroidStringsXml(zhXml);
+      for (const [key, val] of enMap) {
+        if (!val) {
+          issues.push(`Android values/strings.xml has empty value for key "${key}"`);
+        }
+        if (!zhMap.has(key)) {
+          issues.push(`Android values-zh-rCN/strings.xml is missing key "${key}"`);
+        }
+      }
+      for (const [key, val] of zhMap) {
+        if (!val) {
+          issues.push(`Android values-zh-rCN/strings.xml has empty value for key "${key}"`);
+        }
+        if (!enMap.has(key)) {
+          issues.push(
+            `Android values-zh-rCN/strings.xml has extra key "${key}" not in values/strings.xml`,
+          );
+        }
+      }
+    }
+  }
+
+  // 3. 确保 apps/server/dist 中不存在已移除的旧版 i18n 构建产物
+  const staleServerI18n = path.join(pilotRoot, "apps/server/dist/i18n.js");
+  if (fs.existsSync(staleServerI18n)) {
+    issues.push(
+      "Stale legacy build artifact apps/server/dist/i18n.js found (remove stale dist/i18n.* files)",
+    );
+  }
+}
+
 async function runSyncChecks() {
   const issues = [];
   const typesPath = path.join(pilotRoot, "packages/script-sdk/src/types.ts");
   const dtsSrcPath = path.join(pilotRoot, "packages/script-sdk/src/dts.ts");
-  const webDocsPath = path.join(pilotRoot, "apps/web/src/components/scripts/ScriptApiDocs.tsx");
+  const webDocsEnPath = path.join(
+    pilotRoot,
+    "apps/web/src/components/scripts/scriptApiDocs.en-US.ts",
+  );
+  const webDocsZhPath = path.join(
+    pilotRoot,
+    "apps/web/src/components/scripts/scriptApiDocs.zh-CN.ts",
+  );
   const scriptDevDocPaths = ["docs/script-development.md", "docs/script-development.zh-CN.md"];
 
   const typesSrc = readText(typesPath);
   const dtsSrc = readText(dtsSrcPath);
-  const webDocsSrc = readText(webDocsPath);
+  const webDocsEnSrc = readText(webDocsEnPath);
+  const webDocsZhSrc = readText(webDocsZhPath);
 
   const permissions = parseScriptPermissions(typesSrc);
   const platforms = parseScriptPlatforms(typesSrc);
@@ -643,8 +759,15 @@ async function runSyncChecks() {
     }
   }
   for (const prop of contextProps) {
-    if (!webDocsSrc.includes(prop)) {
-      issues.push(`apps/web/src/components/scripts/ScriptApiDocs.tsx does not mention ctx.${prop}`);
+    if (!webDocsEnSrc.includes(prop)) {
+      issues.push(
+        `apps/web/src/components/scripts/scriptApiDocs.en-US.ts does not mention ctx.${prop}`,
+      );
+    }
+    if (!webDocsZhSrc.includes(prop)) {
+      issues.push(
+        `apps/web/src/components/scripts/scriptApiDocs.zh-CN.ts does not mention ctx.${prop}`,
+      );
     }
   }
 
@@ -743,7 +866,8 @@ async function runSyncChecks() {
   }
 
   const manifestFields = checkManifestFieldSync(typesSrc, dtsSrc, issues);
-  const subApiMembers = checkSdkSubApiSync(typesSrc, dtsSrc, webDocsSrc, issues);
+  const subApiMembers = checkSdkSubApiSync(typesSrc, dtsSrc, issues);
+  checkI18nSync(issues);
   checkForbiddenDocPatterns(issues);
   checkEnglishDocLinks(issues);
   checkChineseDocParityAndLinks(issues);

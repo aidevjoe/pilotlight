@@ -1,7 +1,11 @@
 import {
   type AppLocale,
   DEFAULT_LOCALE,
+  interpolateMessage,
+  type MessageParams,
+  type MessageParamsForTemplate,
   normalizeAppLocale,
+  type StaticKeysOf,
   SUPPORTED_LOCALES,
 } from "@pilot/contracts";
 import {
@@ -13,42 +17,23 @@ import {
   useMemo,
   useState,
 } from "react";
-import type { MessageKey, Messages, zhCN as ZhCNMessages } from "./locales/zh-CN.js";
+import type { enUS as EnUSMessages, MessageKey, Messages } from "./locales/en-US.js";
 
 export type Locale = AppLocale;
 export type LocalePreference = "auto" | Locale;
-export type MessageParams = Record<string, string | number>;
-export type { MessageKey, Messages };
-
-type IsWord<S extends string> = S extends ""
-  ? false
-  : S extends `${string}${" " | "," | ":" | "." | "{" | "}" | "'" | '"' | "-" | "/"}${string}`
-    ? false
-    : true;
-
-/**
- * 从中文基准文案模板中提取所有 `{param}` 占位符名称。
- * 示例：`"共 {count} 条（{label}）"` -> `"count" | "label"`；无占位符则为 `never`。
- */
-type ExtractParamNames<S extends string> = S extends `${string}{${infer Param}}${infer Rest}`
-  ? (IsWord<Param> extends true ? Param : never) | ExtractParamNames<Rest>
-  : never;
+export type { MessageKey, MessageParams, Messages };
 
 /** 不含任何 `{param}` 占位符的静态消息 key，适合配置表里的 `labelKey` / `titleKey`。 */
-export type StaticMessageKey = {
-  [K in MessageKey]: [ExtractParamNames<(typeof ZhCNMessages)[K]>] extends [never] ? K : never;
-}[MessageKey];
+export type StaticMessageKey = StaticKeysOf<typeof EnUSMessages>;
 
 /**
- * 编译期参数元组约束：
+ * 编译期参数元组约束（以英文 `en-US` 基准文案为准）：
  * - 无占位符的 key：禁止传第二参数（`[]`）
  * - 有占位符的 key：强制要求传入精确匹配占位符名称的参数对象
  */
-export type MessageParamsFor<K extends MessageKey> = [
-  ExtractParamNames<(typeof ZhCNMessages)[K]>,
-] extends [never]
-  ? []
-  : [params: Record<ExtractParamNames<(typeof ZhCNMessages)[K]>, string | number>];
+export type MessageParamsFor<K extends MessageKey> = MessageParamsForTemplate<
+  (typeof EnUSMessages)[K]
+>;
 
 export type TranslateFn = <K extends MessageKey>(key: K, ...args: MessageParamsFor<K>) => string;
 
@@ -56,6 +41,8 @@ const LOCALE_STORAGE_KEY = "pilotlight:locale";
 
 const localeCache: Partial<Record<Locale, Messages>> = {};
 const localePromises: Partial<Record<Locale, Promise<Messages>>> = {};
+const dateTimeFormatters = new Map<Locale, Intl.DateTimeFormat>();
+const timeFormatters = new Map<Locale, Intl.DateTimeFormat>();
 let activeLocaleGlobal: Locale = DEFAULT_LOCALE;
 let activeMessagesGlobal: Partial<Messages> = {};
 
@@ -85,17 +72,23 @@ export function preloadLocale(targetLocale?: Locale): Promise<Messages> {
   if (pending) return pending;
 
   const loader =
-    locale === "en-US"
-      ? import("./locales/en-US.js").then((mod) => mod.enUS)
-      : import("./locales/zh-CN.js").then((mod) => mod.zhCN);
+    locale === "zh-CN"
+      ? import("./locales/zh-CN.js").then((mod) => mod.zhCN)
+      : import("./locales/en-US.js").then((mod) => mod.enUS);
 
-  const promise = loader.then((loaded) => {
-    localeCache[locale] = loaded;
-    if (activeLocaleGlobal === locale) {
-      activeMessagesGlobal = loaded;
-    }
-    return loaded;
-  });
+  const promise = loader
+    .then((loaded) => {
+      localeCache[locale] = loaded;
+      if (activeLocaleGlobal === locale) {
+        activeMessagesGlobal = loaded;
+      }
+      return loaded;
+    })
+    .catch((err) => {
+      // 加载失败时清理缓存的失败 Promise，避免后续切换语言无法重试
+      delete localePromises[locale];
+      throw err;
+    });
   localePromises[locale] = promise;
   return promise;
 }
@@ -109,7 +102,7 @@ export function detectBrowserLocale(): Locale {
   for (const raw of candidates) {
     if (!raw) continue;
     const lower = raw.toLowerCase();
-    if (lower.startsWith("zh") || lower.startsWith("en")) {
+    if (lower.startsWith("en") || lower.startsWith("zh")) {
       return normalizeAppLocale(raw);
     }
   }
@@ -124,20 +117,13 @@ export function readStoredLocalePreference(): LocalePreference {
       return raw as LocalePreference;
     }
   } catch {
-    // ignore storage errors
+    // 忽略本地存储读取异常
   }
   return "auto";
 }
 
 export function resolveLocale(preference: LocalePreference): Locale {
   return preference === "auto" ? detectBrowserLocale() : preference;
-}
-
-function interpolate(template: string, params?: MessageParams): string {
-  if (!params) return template;
-  return template.replace(/\{(\w+)\}/g, (match, key: string) =>
-    key in params ? String(params[key]) : match,
-  );
 }
 
 /**
@@ -148,8 +134,8 @@ export function getActiveLocale(): Locale {
 }
 
 export function translate<K extends MessageKey>(key: K, ...args: MessageParamsFor<K>): string {
-  const template = activeMessagesGlobal[key] ?? localeCache["zh-CN"]?.[key] ?? key;
-  return interpolate(template, args[0] as MessageParams | undefined);
+  const template = activeMessagesGlobal[key] ?? localeCache[DEFAULT_LOCALE]?.[key] ?? key;
+  return interpolateMessage(template, args[0] as MessageParams | undefined);
 }
 
 /**
@@ -158,8 +144,8 @@ export function translate<K extends MessageKey>(key: K, ...args: MessageParamsFo
 export function createTranslator(locale: Locale): TranslateFn {
   return <K extends MessageKey>(key: K, ...args: MessageParamsFor<K>) => {
     const dict = localeCache[locale] ?? activeMessagesGlobal;
-    const template = dict[key] ?? localeCache["zh-CN"]?.[key] ?? key;
-    return interpolate(template, args[0] as MessageParams | undefined);
+    const template = dict[key] ?? localeCache[DEFAULT_LOCALE]?.[key] ?? key;
+    return interpolateMessage(template, args[0] as MessageParams | undefined);
   };
 }
 
@@ -168,35 +154,61 @@ export function createTranslator(locale: Locale): TranslateFn {
  */
 export function tryTranslateMessage(key: string): string | undefined {
   const dict = activeMessagesGlobal as Record<string, string | undefined>;
-  const fallback = localeCache["zh-CN"] as Record<string, string | undefined> | undefined;
+  const fallback = localeCache[DEFAULT_LOCALE] as Record<string, string | undefined> | undefined;
   return dict[key] ?? fallback?.[key];
 }
 
-export function formatLocaleDateTime(value?: string | number | Date | null): string {
+function getDateTimeFormatter(locale: Locale): Intl.DateTimeFormat {
+  let fmt = dateTimeFormatters.get(locale);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(locale, {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+    dateTimeFormatters.set(locale, fmt);
+  }
+  return fmt;
+}
+
+function getTimeFormatter(locale: Locale): Intl.DateTimeFormat {
+  let fmt = timeFormatters.get(locale);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(locale, {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+    timeFormatters.set(locale, fmt);
+  }
+  return fmt;
+}
+
+function formatDateTimeForLocale(locale: Locale, value?: string | number | Date | null): string {
   if (value === undefined || value === null || value === "") return "—";
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
-  return new Intl.DateTimeFormat(activeLocaleGlobal, {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  }).format(date);
+  return getDateTimeFormatter(locale).format(date);
+}
+
+function formatTimeForLocale(locale: Locale, value?: string | number | Date | null): string {
+  if (value === undefined || value === null || value === "") return "—";
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return getTimeFormatter(locale).format(date);
+}
+
+export function formatLocaleDateTime(value?: string | number | Date | null): string {
+  return formatDateTimeForLocale(activeLocaleGlobal, value);
 }
 
 export function formatLocaleTime(value?: string | number | Date | null): string {
-  if (value === undefined || value === null || value === "") return "—";
-  const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) return "—";
-  return new Intl.DateTimeFormat(activeLocaleGlobal, {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  }).format(date);
+  return formatTimeForLocale(activeLocaleGlobal, value);
 }
 
 export interface I18nContextValue {
@@ -254,7 +266,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     document.documentElement.lang = locale;
     const titleTemplate = messages["app.title"];
     if (titleTemplate) {
-      document.title = interpolate(titleTemplate);
+      document.title = interpolateMessage(titleTemplate);
     }
   }, [locale, messages]);
 
@@ -264,7 +276,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     try {
       window.localStorage.setItem(LOCALE_STORAGE_KEY, next);
     } catch {
-      // ignore storage errors
+      // 忽略本地存储写入异常
     }
   }, []);
 
@@ -274,8 +286,8 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
   const t: TranslateFn = useCallback(
     <K extends MessageKey>(key: K, ...args: MessageParamsFor<K>) => {
-      const template = messages[key] ?? localeCache["zh-CN"]?.[key] ?? key;
-      return interpolate(template, args[0] as MessageParams | undefined);
+      const template = messages[key] ?? localeCache[DEFAULT_LOCALE]?.[key] ?? key;
+      return interpolateMessage(template, args[0] as MessageParams | undefined);
     },
     [messages],
   );
@@ -283,42 +295,21 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const tryTranslate = useCallback(
     (key: string): string | undefined => {
       const dict = messages as Record<string, string | undefined>;
-      const fallback = localeCache["zh-CN"] as Record<string, string | undefined> | undefined;
+      const fallback = localeCache[DEFAULT_LOCALE] as
+        | Record<string, string | undefined>
+        | undefined;
       return dict[key] ?? fallback?.[key];
     },
     [messages],
   );
 
   const formatDateTime = useCallback(
-    (value?: string | number | Date | null) => {
-      if (value === undefined || value === null || value === "") return "—";
-      const date = value instanceof Date ? value : new Date(value);
-      if (Number.isNaN(date.getTime())) return "—";
-      return new Intl.DateTimeFormat(locale, {
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        hour12: false,
-      }).format(date);
-    },
+    (value?: string | number | Date | null) => formatDateTimeForLocale(locale, value),
     [locale],
   );
 
   const formatTime = useCallback(
-    (value?: string | number | Date | null) => {
-      if (value === undefined || value === null || value === "") return "—";
-      const date = value instanceof Date ? value : new Date(value);
-      if (Number.isNaN(date.getTime())) return "—";
-      return new Intl.DateTimeFormat(locale, {
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        hour12: false,
-      }).format(date);
-    },
+    (value?: string | number | Date | null) => formatTimeForLocale(locale, value),
     [locale],
   );
 

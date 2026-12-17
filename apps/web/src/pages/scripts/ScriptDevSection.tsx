@@ -16,7 +16,6 @@ export interface ScriptDevSectionProps {
     name: string;
     existing?: ScriptListItem;
   }) => void;
-  onDownloadDts: () => void;
   onCopySuccess: (msg: string) => void;
 }
 
@@ -25,7 +24,6 @@ export function ScriptDevSection({
   installedScriptMap,
   installingTemplateId,
   onSelectTemplate,
-  onDownloadDts,
   onCopySuccess,
 }: ScriptDevSectionProps) {
   const { t } = useI18n();
@@ -141,7 +139,7 @@ export function ScriptDevSection({
         </div>
       </Card>
 
-      <ScriptApiDocs onDownloadDts={onDownloadDts} onCopySuccess={onCopySuccess} />
+      <ScriptApiDocs onCopySuccess={onCopySuccess} />
     </>
   );
 }

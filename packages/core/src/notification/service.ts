@@ -36,13 +36,13 @@ import {
 import { renderNotificationTemplate } from "./template.js";
 
 const tService = createMessageCatalog({
-  "zh-CN": {
-    testTitle: "测试通知",
-    testBody: "Pilotlight 测试通知",
-  },
   "en-US": {
-    testTitle: "Test Notification",
-    testBody: "Pilotlight test notification",
+    "notify.service.testTitle": "Test Notification",
+    "notify.service.testBody": "Pilotlight test notification",
+  },
+  "zh-CN": {
+    "notify.service.testTitle": "测试通知",
+    "notify.service.testBody": "Pilotlight 测试通知",
   },
 });
 
@@ -860,8 +860,8 @@ export class NotificationService implements NotificationServiceContract {
     }
     const locale = this.getLocale?.();
     const event: NotificationEvent = {
-      title: tService(locale, "testTitle"),
-      body: message?.trim() ? message : tService(locale, "testBody"),
+      title: tService(locale, "notify.service.testTitle"),
+      body: message?.trim() ? message : tService(locale, "notify.service.testBody"),
       severity: "info",
       actionUrl: "/#/settings/notifications",
       ts: this.nowFn(),

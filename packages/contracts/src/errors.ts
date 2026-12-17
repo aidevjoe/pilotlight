@@ -141,6 +141,7 @@ export class ValidationError extends MtkError {
 
 /**
  * 服务端 HTTP API 返回的结构化错误码（位于响应体 `error` 字段）。
+ * 后端统一返回结构化 `error` + 可选 `params` + 英文调试 `message`，由前端按当前界面语言渲染。
  */
 export const API_ERROR_CODES = [
   "INVALID_CREDENTIALS",
@@ -148,8 +149,19 @@ export const API_ERROR_CODES = [
   "FORBIDDEN",
   "ALREADY_INITIALIZED",
   "NOT_INITIALIZED",
+  "SETUP_REQUIRED",
   "UNAUTHORIZED",
   "VALIDATION_ERROR",
+  "DEVICE_MODULE_DISABLED",
+  "NOT_FOUND",
+  "PAYLOAD_TOO_LARGE",
+  "INVALID_MANIFEST",
+  "MALFORMED_URI",
+  "DEVICE_OFFLINE",
+  "DEVICE_CONNECTION_ERROR",
+  "LEASE_BUSY",
+  "TASK_TIMEOUT",
+  "INTERNAL_ERROR",
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];

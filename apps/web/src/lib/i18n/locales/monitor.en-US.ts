@@ -1,6 +1,4 @@
-import type { monitorZhCN } from "./monitor.zh-CN.js";
-
-export const monitorEnUS: Record<keyof typeof monitorZhCN, string> = {
+export const monitorEnUS = {
   // Run history page (HistoryPage)
   "history.title": "Run History",
   "history.subtitle": "Inspect task step durations, outcomes, and full execution logs",
@@ -27,7 +25,6 @@ export const monitorEnUS: Record<keyof typeof monitorZhCN, string> = {
   "history.statusStopped": "Stopped",
   "history.cardTitle": "History ({count})",
   "history.latestLimitHint": "Showing latest {limit}",
-  "history.empty": "No matching run records",
   "history.emptyTitle": "No run history yet",
   "history.emptyDetail":
     "Run a script or trigger a schedule to see execution history and logs here.",
@@ -82,10 +79,8 @@ export const monitorEnUS: Record<keyof typeof monitorZhCN, string> = {
   "history.kindConsole": "Console output",
   "history.kindSteps": "Steps",
   "history.kindLifecycle": "Lifecycle",
-  "history.filterBtn": "Filter",
   "history.copyDiagLogs": "Copy Diagnostics",
   "history.downloadLogs": "Download Log",
-  "history.downloadLogsJsonl": "Export JSONL",
   "history.loadEarlier": "Load earlier",
   "history.showingRange": "Showing {shown} of {total}",
   "history.includeDebug": "Include debug logs",
@@ -162,7 +157,6 @@ export const monitorEnUS: Record<keyof typeof monitorZhCN, string> = {
   "logs.viewSnapshot": "Frame #{seq} Snapshot",
   "logs.frameLoading": "Loading page snapshot…",
   "logs.frameLoadFailed": "Failed to load page snapshot",
-  "logs.reasonPrefix": "Reason:",
   "logs.detailPrefix": "Metadata:",
   "logs.snapshotTitle": "Page Snapshot · {pkg}",
   "logs.unknownApp": "Unknown App",
@@ -171,7 +165,6 @@ export const monitorEnUS: Record<keyof typeof monitorZhCN, string> = {
   "logs.noTextNodes": "No text nodes extracted in this frame",
   "logs.unpositionedOnly": "Text only (no coordinates)",
   "logs.plainTextBadge": "Plain text",
-  "logs.structuredData": "Structured data:",
   "logs.scrollToLatest": "Jump to latest",
 
   // RunMonitorDock
@@ -261,10 +254,10 @@ export const monitorEnUS: Record<keyof typeof monitorZhCN, string> = {
   "history.copyErrorsBtn": "Copy Errors",
   "history.errorsCopiedToast": "Copied error details",
   "history.logsLoading": "Loading logs...",
-  "history.metaStartedAt": "Started At",
   "history.outputTitle": "Run Output",
   "history.copyOutputBtn": "Copy JSON",
   "history.outputCopiedToast": "Copied run output JSON",
+  "history.artifactLoadFailed": "Failed",
   "history.artifactsTitle": "Run Artifacts ({count})",
   "history.artifactPreviewBtn": "Preview",
   "history.artifactDownloadBtn": "Download",
@@ -273,4 +266,4 @@ export const monitorEnUS: Record<keyof typeof monitorZhCN, string> = {
   "history.approvalsTitle": "Approvals ({count})",
   "history.approvalsPendingBadge": "{count} pending",
   "history.approvalsTriggeredByBadge": "Triggered by this approval",
-};
+} as const;

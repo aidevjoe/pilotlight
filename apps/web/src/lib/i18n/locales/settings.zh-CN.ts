@@ -1,3 +1,5 @@
+import type { settingsEnUS } from "./settings.en-US.js";
+
 export const settingsZhCN = {
   // 设置页导航与元信息
   "settings.navAria": "设置分组导航",
@@ -181,7 +183,6 @@ export const settingsZhCN = {
   "settings.ocr.customHeaders": "自定义请求头（JSON，可选）",
   "settings.ocr.advancedTitle": "高级选项（超时、坐标系、请求头）",
   "settings.ocr.configured": "已配置",
-  "settings.ocr.replaceSecretPlaceholder": "如需更换请输入新值",
   "settings.ocr.secretHint": "凭据只写不回显，保存后仅显示「已配置」；留空表示不修改当前值。",
   "settings.ocr.testConn": "测试连接",
   "settings.ocr.testing": "测试中…",
@@ -451,6 +452,7 @@ export const settingsZhCN = {
     "包含是否成功、耗时、脚本输出的数据与附件链接，适合程序集成与排查。",
   "settings.webhook.responseModeOutputHint":
     "直接把脚本写入的结果 JSON 返回给调用方，省去外层包装，快捷指令和 n8n 拿来即用；运行失败时返回 500。",
+  "settings.webhook.sampleSummary": "已完成 3 项",
   "settings.webhook.responseModeTemplateHint":
     "可自由拼接 JSON 或纯文本，点击下方标签即可插入运行字段；合法 JSON 模板会自动转义。",
   "settings.webhook.responseTemplate": "返回内容模板",
@@ -589,7 +591,6 @@ export const settingsZhCN = {
   "settings.about.publishedAt": "发布于 {time}",
   "settings.about.viewRelease": "查看 Release",
   "settings.about.upgradeCommand": "升级命令",
-  "settings.about.deployDocker": "Docker 部署",
   "settings.about.deployDockerCompose": "Docker Compose",
   "settings.about.deployDockerCli": "Docker CLI",
   "settings.about.deployModeAria": "切换 Docker 升级方式",
@@ -663,8 +664,6 @@ export const settingsZhCN = {
   "settings.audit.colTime": "时间",
   "settings.audit.colEvent": "操作与目标",
   "settings.audit.colActor": "操作者",
-  "settings.audit.colAction": "类别与动作",
-  "settings.audit.colTarget": "摘要与目标",
   "settings.audit.colOutcome": "结果",
   "settings.audit.sensitiveRead": "敏感读取",
   "settings.audit.detailTime": "完整时间",
@@ -675,7 +674,6 @@ export const settingsZhCN = {
   "settings.audit.detailSummary": "原始摘要",
   "settings.audit.detailUserAgent": "客户端 (User-Agent)",
   "settings.audit.detailPayload": "附加明细 (JSON)",
-  "settings.audit.detailNoPayload": "无额外明细字段",
   "settings.audit.changedFields": "变更：{fields}",
   "settings.audit.field.name": "名称",
   "settings.audit.field.value": "值",
@@ -905,7 +903,9 @@ export const settingsZhCN = {
   "settings.ai.usageToday": "今日",
   "settings.ai.usage7d": "近 7 天",
   "settings.ai.usageAllTime": "近 30 天累计",
+  "settings.ai.presetOllama": "Ollama（本地）",
   "settings.ai.usageCalls": "{calls} 次调用 · 失败 {failed}",
+  "settings.ai.usageRowCalls": "{count} 次调用",
   "settings.ai.usageByProvider": "按提供商分布",
   "settings.ai.usageByScript": "按脚本分布",
   "settings.ai.usageEmpty": "暂无 AI 调用记录，脚本运行调用 ctx.ai 后将自动统计 Token 消耗。",
@@ -990,4 +990,4 @@ export const settingsZhCN = {
   "settings.ssh.deleteConfirmTitle": "删除 SSH 主机？",
   "settings.ssh.deleteConfirmMsg":
     "将永久删除「{name}」及其凭据配置，引用该主机名称的脚本将无法继续执行，此操作不可撤销。",
-} as const;
+} as const satisfies Record<keyof typeof settingsEnUS, string>;

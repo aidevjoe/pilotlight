@@ -61,7 +61,7 @@ describe("DeviceScreenPlayer first-frame placeholder and DeviceScreenConsole err
   let root: Root;
 
   beforeEach(() => {
-    localStorage.setItem("pilotlight:locale", "zh-CN");
+    localStorage.setItem("pilotlight:locale", "en-US");
     capturedSwipt.options = undefined;
     capturedSwipt.stopCalls = 0;
     capturedSwipt.startCalls = 0;
@@ -93,7 +93,7 @@ describe("DeviceScreenPlayer first-frame placeholder and DeviceScreenConsole err
             deviceId="ios:demo"
             platform="ios"
             active
-            streamStatusLabel="轮询投屏中"
+            streamStatusLabel="Polling screen"
             onRetry={onRetry}
             onFrameReadyChange={onFrameReadyChange}
           />
@@ -110,8 +110,8 @@ describe("DeviceScreenPlayer first-frame placeholder and DeviceScreenConsole err
     const loadingPlaceholder = container.querySelector<HTMLDivElement>(".pl-screen-placeholder");
     expect(loadingPlaceholder).not.toBeNull();
     expect(loadingPlaceholder?.getAttribute("data-tone")).toBe("loading");
-    expect(loadingPlaceholder?.textContent).toContain("正在连接设备画面");
-    expect(loadingPlaceholder?.textContent).toContain("轮询投屏中");
+    expect(loadingPlaceholder?.textContent).toContain("Connecting to Device Screen");
+    expect(loadingPlaceholder?.textContent).toContain("Polling screen");
 
     // 2. Error state before first frame arrives
     await act(async () => {
@@ -133,11 +133,11 @@ describe("DeviceScreenPlayer first-frame placeholder and DeviceScreenConsole err
     const errorPlaceholder = container.querySelector<HTMLDivElement>(".pl-screen-placeholder");
     expect(errorPlaceholder?.getAttribute("data-tone")).toBe("danger");
     expect(errorPlaceholder?.getAttribute("role")).toBe("alert");
-    expect(errorPlaceholder?.textContent).toContain("画面连接异常");
+    expect(errorPlaceholder?.textContent).toContain("Screen Connection Error");
     expect(errorPlaceholder?.textContent).toContain("HTTP 502");
 
     const retryBtn = errorPlaceholder?.querySelector<HTMLButtonElement>("button");
-    expect(retryBtn?.textContent).toContain("重试");
+    expect(retryBtn?.textContent).toContain("Retry");
     await act(async () => {
       retryBtn?.click();
     });
@@ -162,7 +162,7 @@ describe("DeviceScreenPlayer first-frame placeholder and DeviceScreenConsole err
 
     const standbyPlaceholder = container.querySelector<HTMLDivElement>(".pl-screen-placeholder");
     expect(standbyPlaceholder?.getAttribute("data-tone")).toBe("muted");
-    expect(standbyPlaceholder?.textContent).toContain("画面待机中");
+    expect(standbyPlaceholder?.textContent).toContain("Screen Standby");
 
     // 4. First frame arrives -> media becomes ready and placeholder disappears
     await act(async () => {

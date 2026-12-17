@@ -50,9 +50,9 @@ public class AdbBootReceiver extends BroadcastReceiver {
                 Settings.Global.putInt(resolver, "adb_wifi_enabled", 0);
                 Settings.Global.putInt(resolver, "adb_enabled", 1);
                 Settings.Global.putInt(resolver, "adb_wifi_enabled", 1);
-                Log.i(TAG, "开机恢复无线调试开关：adb_enabled=1, adb_wifi_enabled=1");
+                Log.i(TAG, "Restored wireless debugging flags on boot: adb_enabled=1, adb_wifi_enabled=1");
             } else {
-                Log.i(TAG, "无线调试已开启且非开机窗口，跳过开关翻转以避免重置当前端口");
+                Log.i(TAG, "Wireless debugging already enabled outside boot window; skipping toggle to avoid resetting port");
             }
             // 部分定制 ROM（如 Flyme）的自启动列表没有标准 API：尝试写入后台自启动兼容标记，
             // 写不了不影响主流程。
@@ -63,10 +63,10 @@ public class AdbBootReceiver extends BroadcastReceiver {
             }
         } catch (SecurityException exc) {
             // 权限没授上就明确报错；主机侧能从日志里看到为什么没自动开。
-            Log.e(TAG, "无法写 ADB 全局设置，请先 adb shell pm grant "
+            Log.e(TAG, "Cannot write ADB global settings; grant permission via: adb shell pm grant "
                     + context.getPackageName() + " android.permission.WRITE_SECURE_SETTINGS", exc);
         } catch (Exception exc) {
-            Log.e(TAG, "恢复无线调试失败：" + exc.getMessage(), exc);
+            Log.e(TAG, "Failed to restore wireless debugging: " + exc.getMessage(), exc);
         }
     }
 

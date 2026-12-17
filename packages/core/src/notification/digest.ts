@@ -12,51 +12,54 @@ import type { RunRecord } from "@pilot/storage";
 import { createMessageCatalog } from "../i18n.js";
 
 const t = createMessageCatalog({
-  "zh-CN": {
-    defaultError: "执行失败",
-    headlessTarget: "无设备池",
-    statusStoppedOnly: "已停止 {count}/{total}",
-    statusRunningOnly: "进行中 {count}/{total}",
-    statusOk: "成功 {ok}/{total}",
-    statusFailedPart: "失败 {count}",
-    statusStoppedPart: "停止 {count}",
-    statusRunningPart: "进行中 {count}",
-    statusJoiner: "，",
-    overviewLine: "共执行 {total} 次：✅ 成功 {ok} · ❌ 失败 {failed}{stoppedPart}{runningPart}",
-    overviewStoppedPart: " · ⏹️ 停止 {count}",
-    overviewRunningPart: " · ⏳ 进行中 {count}",
-    tasksHeading: "任务明细：",
-    taskLine: "{icon} {label}（{status}）",
-    taskSummaryLine: "   汇总：{pairs}",
-    tasksOmitted: "…其余 {count} 项任务已省略",
-    failuresHeading: "失败摘要：",
-    dailyTitle: "Pilotlight 每日汇总 ({date})",
-    quietHeader: "免打扰期间共缓存 {total} 条通知（合并为 {unique} 项）：",
-    quietOmitted: "- …其余 {count} 项已省略",
-    quietTitle: "免打扰汇总：共 {total} 条未读通知",
-  },
   "en-US": {
-    defaultError: "Execution failed",
-    headlessTarget: "Headless",
-    statusStoppedOnly: "stopped {count}/{total}",
-    statusRunningOnly: "running {count}/{total}",
-    statusOk: "ok {ok}/{total}",
-    statusFailedPart: "failed {count}",
-    statusStoppedPart: "stopped {count}",
-    statusRunningPart: "running {count}",
-    statusJoiner: ", ",
-    overviewLine: "Total {total} run(s): ✅ {ok} ok · ❌ {failed} failed{stoppedPart}{runningPart}",
-    overviewStoppedPart: " · ⏹️ {count} stopped",
-    overviewRunningPart: " · ⏳ {count} running",
-    tasksHeading: "Tasks:",
-    taskLine: "{icon} {label} ({status})",
-    taskSummaryLine: "   Summary: {pairs}",
-    tasksOmitted: "…and {count} more task(s)",
-    failuresHeading: "Failures:",
-    dailyTitle: "Pilotlight Daily Digest ({date})",
-    quietHeader: "Buffered {total} notification(s) during quiet hours ({unique} unique):",
-    quietOmitted: "- …and {count} more item(s)",
-    quietTitle: "Quiet-hours digest: {total} notification(s)",
+    "notify.digest.defaultError": "Execution failed",
+    "notify.digest.headlessTarget": "Headless",
+    "notify.digest.statusStoppedOnly": "stopped {count}/{total}",
+    "notify.digest.statusRunningOnly": "running {count}/{total}",
+    "notify.digest.statusOk": "ok {ok}/{total}",
+    "notify.digest.statusFailedPart": "failed {count}",
+    "notify.digest.statusStoppedPart": "stopped {count}",
+    "notify.digest.statusRunningPart": "running {count}",
+    "notify.digest.statusJoiner": ", ",
+    "notify.digest.overviewLine":
+      "Total {total} run(s): ✅ {ok} ok · ❌ {failed} failed{stoppedPart}{runningPart}",
+    "notify.digest.overviewStoppedPart": " · ⏹️ {count} stopped",
+    "notify.digest.overviewRunningPart": " · ⏳ {count} running",
+    "notify.digest.tasksHeading": "Tasks:",
+    "notify.digest.taskLine": "{icon} {label} ({status})",
+    "notify.digest.taskSummaryLine": "   Summary: {pairs}",
+    "notify.digest.tasksOmitted": "…and {count} more task(s)",
+    "notify.digest.failuresHeading": "Failures:",
+    "notify.digest.dailyTitle": "Pilotlight Daily Digest ({date})",
+    "notify.digest.quietHeader":
+      "Buffered {total} notification(s) during quiet hours ({unique} unique):",
+    "notify.digest.quietOmitted": "- …and {count} more item(s)",
+    "notify.digest.quietTitle": "Quiet-hours digest: {total} notification(s)",
+  },
+  "zh-CN": {
+    "notify.digest.defaultError": "执行失败",
+    "notify.digest.headlessTarget": "无设备池",
+    "notify.digest.statusStoppedOnly": "已停止 {count}/{total}",
+    "notify.digest.statusRunningOnly": "进行中 {count}/{total}",
+    "notify.digest.statusOk": "成功 {ok}/{total}",
+    "notify.digest.statusFailedPart": "失败 {count}",
+    "notify.digest.statusStoppedPart": "停止 {count}",
+    "notify.digest.statusRunningPart": "进行中 {count}",
+    "notify.digest.statusJoiner": "，",
+    "notify.digest.overviewLine":
+      "共执行 {total} 次：✅ 成功 {ok} · ❌ 失败 {failed}{stoppedPart}{runningPart}",
+    "notify.digest.overviewStoppedPart": " · ⏹️ 停止 {count}",
+    "notify.digest.overviewRunningPart": " · ⏳ 进行中 {count}",
+    "notify.digest.tasksHeading": "任务明细：",
+    "notify.digest.taskLine": "{icon} {label}（{status}）",
+    "notify.digest.taskSummaryLine": "   汇总：{pairs}",
+    "notify.digest.tasksOmitted": "…其余 {count} 项任务已省略",
+    "notify.digest.failuresHeading": "失败摘要：",
+    "notify.digest.dailyTitle": "Pilotlight 每日汇总 ({date})",
+    "notify.digest.quietHeader": "免打扰期间共缓存 {total} 条通知（合并为 {unique} 项）：",
+    "notify.digest.quietOmitted": "- …其余 {count} 项已省略",
+    "notify.digest.quietTitle": "免打扰汇总：共 {total} 条未读通知",
   },
 });
 
@@ -170,7 +173,7 @@ function extractFailureReason(run: RunRecord, locale: AppLocale): string {
       return cleanFailureReason(run, first);
     }
   }
-  return t(locale, "defaultError");
+  return t(locale, "notify.digest.defaultError");
 }
 
 function stripFanoutAccountSuffix(rawLabel: string, run: RunRecord): string {
@@ -186,16 +189,16 @@ function stripFanoutAccountSuffix(rawLabel: string, run: RunRecord): string {
 function formatScriptStatusText(s: DailyDigestScriptSummary, locale: AppLocale): string {
   const running = Math.max(0, s.total - s.success - s.failed - s.stopped);
   if (s.success === 0 && s.failed === 0 && s.stopped === s.total) {
-    return t(locale, "statusStoppedOnly", { count: s.stopped, total: s.total });
+    return t(locale, "notify.digest.statusStoppedOnly", { count: s.stopped, total: s.total });
   }
   if (s.success === 0 && s.failed === 0 && running === s.total) {
-    return t(locale, "statusRunningOnly", { count: running, total: s.total });
+    return t(locale, "notify.digest.statusRunningOnly", { count: running, total: s.total });
   }
-  const parts = [t(locale, "statusOk", { ok: s.success, total: s.total })];
-  if (s.failed > 0) parts.push(t(locale, "statusFailedPart", { count: s.failed }));
-  if (s.stopped > 0) parts.push(t(locale, "statusStoppedPart", { count: s.stopped }));
-  if (running > 0) parts.push(t(locale, "statusRunningPart", { count: running }));
-  return parts.join(t(locale, "statusJoiner"));
+  const parts = [t(locale, "notify.digest.statusOk", { ok: s.success, total: s.total })];
+  if (s.failed > 0) parts.push(t(locale, "notify.digest.statusFailedPart", { count: s.failed }));
+  if (s.stopped > 0) parts.push(t(locale, "notify.digest.statusStoppedPart", { count: s.stopped }));
+  if (running > 0) parts.push(t(locale, "notify.digest.statusRunningPart", { count: running }));
+  return parts.join(t(locale, "notify.digest.statusJoiner"));
 }
 
 function resolveScriptStatusIcon(s: DailyDigestScriptSummary): string {
@@ -288,7 +291,7 @@ export function buildDailyDigestReport(
     if (run.status === "failed" && failedHighlights.length < 10) {
       const targetName =
         run.targetKind === "headless"
-          ? t(locale, "headlessTarget")
+          ? t(locale, "notify.digest.headlessTarget")
           : options.resolveTargetName?.(run.targetKind, run.targetId) || run.targetId;
       const highlightLabel = targetName ? `[${targetName}] ${run.label}` : run.label;
       failedHighlights.push({
@@ -307,23 +310,27 @@ export function buildDailyDigestReport(
   const lines: string[] = [];
   const totalRuns = runs.length;
   lines.push(
-    t(locale, "overviewLine", {
+    t(locale, "notify.digest.overviewLine", {
       total: totalRuns,
       ok: successCount,
       failed: failedCount,
       stoppedPart:
-        stoppedCount > 0 ? t(locale, "overviewStoppedPart", { count: stoppedCount }) : "",
+        stoppedCount > 0
+          ? t(locale, "notify.digest.overviewStoppedPart", { count: stoppedCount })
+          : "",
       runningPart:
-        runningCount > 0 ? t(locale, "overviewRunningPart", { count: runningCount }) : "",
+        runningCount > 0
+          ? t(locale, "notify.digest.overviewRunningPart", { count: runningCount })
+          : "",
     }),
   );
 
   if (scripts.length > 0) {
     lines.push("");
-    lines.push(t(locale, "tasksHeading"));
+    lines.push(t(locale, "notify.digest.tasksHeading"));
     for (const s of scripts.slice(0, 15)) {
       lines.push(
-        t(locale, "taskLine", {
+        t(locale, "notify.digest.taskLine", {
           icon: resolveScriptStatusIcon(s),
           label: s.label,
           status: formatScriptStatusText(s, locale),
@@ -333,25 +340,25 @@ export function buildDailyDigestReport(
         .slice(0, 4)
         .map(([k, v]) => `${k}=${v}`);
       if (includeRunOutputs && totalPairs.length > 0) {
-        lines.push(t(locale, "taskSummaryLine", { pairs: totalPairs.join(", ") }));
+        lines.push(t(locale, "notify.digest.taskSummaryLine", { pairs: totalPairs.join(", ") }));
       } else if (includeRunOutputs && s.sampleOutputs.length > 0) {
         lines.push(`   ${s.sampleOutputs[0]}`);
       }
     }
     if (scripts.length > 15) {
-      lines.push(t(locale, "tasksOmitted", { count: scripts.length - 15 }));
+      lines.push(t(locale, "notify.digest.tasksOmitted", { count: scripts.length - 15 }));
     }
   }
 
   if (failedHighlights.length > 0) {
     lines.push("");
-    lines.push(t(locale, "failuresHeading"));
+    lines.push(t(locale, "notify.digest.failuresHeading"));
     for (const item of failedHighlights.slice(0, 5)) {
       lines.push(`- [${formatLocalHm(item.finishedAt)}] ${item.label}: ${item.reason}`);
     }
   }
 
-  const title = t(locale, "dailyTitle", { date });
+  const title = t(locale, "notify.digest.dailyTitle", { date });
   const body = lines.join("\n");
 
   return {
@@ -416,7 +423,7 @@ export function buildQuietDigestEvent(
 
   const items = Array.from(grouped.values()).sort((a, b) => a.firstTs - b.firstTs);
   const lines: string[] = [
-    t(resolvedLocale, "quietHeader", { total: entries.length, unique: items.length }),
+    t(resolvedLocale, "notify.digest.quietHeader", { total: entries.length, unique: items.length }),
   ];
   for (const item of items.slice(0, 15)) {
     const countSuffix = item.count > 1 ? ` (×${item.count})` : "";
@@ -426,7 +433,7 @@ export function buildQuietDigestEvent(
     );
   }
   if (items.length > 15) {
-    lines.push(t(resolvedLocale, "quietOmitted", { count: items.length - 15 }));
+    lines.push(t(resolvedLocale, "notify.digest.quietOmitted", { count: items.length - 15 }));
   }
 
   const runIds = entries.map((e) => e.runId?.trim() || "");
@@ -438,7 +445,7 @@ export function buildQuietDigestEvent(
     : "/#/settings/notifications";
 
   return {
-    title: t(resolvedLocale, "quietTitle", { total: entries.length }),
+    title: t(resolvedLocale, "notify.digest.quietTitle", { total: entries.length }),
     body: lines.join("\n"),
     severity: maxSeverity === "critical" ? "error" : maxSeverity,
     dedupKey: `digest.quiet:${Math.floor(nowMs / 60_000)}`,

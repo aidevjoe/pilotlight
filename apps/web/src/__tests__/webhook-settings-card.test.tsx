@@ -80,8 +80,8 @@ const sampleScripts: ScriptListItem[] = [
           type: "object",
           required: ["repo"],
           properties: {
-            repo: { type: "string", title: "仓库名", placeholder: "pilotlight" },
-            count: { type: "number", title: "次数", default: 2 },
+            repo: { type: "string", title: "Repository", placeholder: "pilotlight" },
+            count: { type: "number", title: "Count", default: 2 },
           },
         },
       },
@@ -89,13 +89,13 @@ const sampleScripts: ScriptListItem[] = [
   },
   {
     scriptId: "mobile.multi",
-    name: "多端混合脚本",
+    name: "Multi-platform Script",
     version: "1.0.0",
     runtime: "L2-subprocess",
     sourceCode: "",
     manifest: {
       scriptId: "mobile.multi",
-      name: "多端混合脚本",
+      name: "Multi-platform Script",
       version: "1.0.0",
       entry: "index.ts",
       permissions: [],
@@ -107,25 +107,25 @@ const sampleScripts: ScriptListItem[] = [
     entries: [
       {
         id: "iosOnly",
-        name: "iOS 专属",
+        name: "iOS Only",
         enabled: true,
         platforms: ["ios"],
         params: {
           type: "object",
           properties: {
-            code: { type: "string", title: "验证码", placeholder: "123456" },
+            code: { type: "string", title: "Verification Code", placeholder: "123456" },
           },
         },
       },
       {
         id: "androidOnly",
-        name: "Android 专属",
+        name: "Android Only",
         enabled: true,
         platforms: ["android"],
         params: {
           type: "object",
           properties: {
-            city: { type: "string", title: "城市", default: "Shanghai" },
+            city: { type: "string", title: "City", default: "Shanghai" },
           },
         },
       },
@@ -135,7 +135,7 @@ const sampleScripts: ScriptListItem[] = [
 
 const firstWebhook: WebhookItem = {
   webhookId: "wh-1",
-  name: "GitHub Push 同步",
+  name: "GitHub Push Sync",
   secret: "sec-123",
   actionKind: "script",
   targetKind: "headless",
@@ -161,7 +161,7 @@ const firstWebhook: WebhookItem = {
 const asyncWebhook: WebhookItem = {
   ...firstWebhook,
   webhookId: "wh-2",
-  name: "后台触发",
+  name: "Background Trigger",
   secret: "sec-456",
   defaultWaitSec: 0,
   responseMode: "output",
@@ -224,16 +224,16 @@ describe("WebhookSettingsCard refactored UX", () => {
     expect(rows).toHaveLength(2);
 
     const syncRowText = rows[0]?.textContent ?? "";
-    expect(syncRowText).toContain("GitHub Push 同步");
+    expect(syncRowText).toContain("GitHub Push Sync");
     expect(syncRowText).toContain("Sync Script / Primary Job");
-    expect(syncRowText).toContain("等待结果 · 30s");
-    expect(syncRowText).toContain("仅返回结果");
-    expect(syncRowText).toContain("2 条提取规则");
+    expect(syncRowText).toContain("Wait · 30s");
+    expect(syncRowText).toContain("Result only");
+    expect(syncRowText).toContain("2 rule(s)");
 
     const asyncRowText = rows[1]?.textContent ?? "";
-    expect(asyncRowText).toContain("后台触发");
-    expect(asyncRowText).toContain("后台运行");
-    expect(asyncRowText).not.toContain("仅返回结果");
+    expect(asyncRowText).toContain("Background Trigger");
+    expect(asyncRowText).toContain("Background");
+    expect(asyncRowText).not.toContain("Result only");
   });
 
   it("defaults to direct passthrough with script schema overview, hides sync options when async, and supports interactive field picking", async () => {
@@ -248,7 +248,7 @@ describe("WebhookSettingsCard refactored UX", () => {
     });
 
     const newBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("新建 Webhook"),
+      b.textContent?.includes("New Webhook"),
     );
     expect(newBtn).toBeTruthy();
     await act(async () => {
@@ -258,17 +258,17 @@ describe("WebhookSettingsCard refactored UX", () => {
     const dialog = document.querySelector("dialog");
     expect(dialog).toBeTruthy();
 
-    // Wait options & response format selector should be hidden in default background mode
-    expect(dialog?.textContent).toContain("后台执行（立即返回）");
-    expect(dialog?.textContent).not.toContain("最多等待多久");
+    // 默认后台模式下隐藏等待时间与响应格式选项
+    expect(dialog?.textContent).toContain("Run in background (reply immediately)");
+    expect(dialog?.textContent).not.toContain("Wait up to");
 
-    // Fill name & select sub-task entry that declares params schema
+    // 填写名称并选择声明了参数 schema 的子入口
     const nameInput = dialog?.querySelector<HTMLInputElement>(
-      'input[placeholder="例如：快捷指令触发签到"]',
+      'input[placeholder="e.g., Shortcuts Daily Check-in"]',
     );
     expect(nameInput).toBeTruthy();
     await act(async () => {
-      if (nameInput) setInputValue(nameInput, "快捷指令回传");
+      if (nameInput) setInputValue(nameInput, "Shortcuts Callback");
     });
 
     const entrySelect = Array.from(dialog?.querySelectorAll("select") ?? []).find((s) =>
@@ -279,24 +279,24 @@ describe("WebhookSettingsCard refactored UX", () => {
       if (entrySelect) setInputValue(entrySelect, "primary");
     });
 
-    // Script declared params should be displayed immediately, and live curl preview should include them
-    expect(dialog?.textContent).toContain("当前脚本支持的参数");
-    expect(dialog?.textContent).toContain("仓库名");
+    // 立即展示脚本参数，并在实时 curl 预览中包含默认值
+    expect(dialog?.textContent).toContain("Parameters supported by this script");
+    expect(dialog?.textContent).toContain("Repository");
     const callPre = dialog?.querySelector<HTMLPreElement>(".pl-webhook-call-pre");
     expect(callPre?.textContent).toContain('"repo":"pilotlight"');
     expect(callPre?.textContent).toContain('"count":2');
 
-    // Switch to Wait-for-result card -> reveals wait time presets & response format
+    // 切换到等待结果卡片 -> 展开等待时长与响应格式
     const syncChoiceBtn = Array.from(
       dialog?.querySelectorAll<HTMLButtonElement>("button.pl-webhook-choice-card") ?? [],
-    ).find((b) => b.textContent?.includes("等待完成并返回结果"));
+    ).find((b) => b.textContent?.includes("Wait for result and reply"));
     expect(syncChoiceBtn).toBeTruthy();
     await act(async () => {
       syncChoiceBtn?.click();
     });
-    expect(dialog?.textContent).toContain("最多等待多久");
+    expect(dialog?.textContent).toContain("Wait up to");
 
-    // Switch response format to template and click human-labeled variable chip
+    // 切换响应格式为模板并点击变量标签
     const responseModeSelect = Array.from(dialog?.querySelectorAll("select") ?? []).find((s) =>
       Array.from(s.options).some((o) => o.value === "template"),
     );
@@ -314,7 +314,7 @@ describe("WebhookSettingsCard refactored UX", () => {
     });
     const okChip = Array.from(
       dialog?.querySelectorAll<HTMLButtonElement>("button.pl-webhook-var-chip") ?? [],
-    ).find((b) => b.textContent?.includes("是否成功"));
+    ).find((b) => b.textContent?.includes("Succeeded"));
     expect(okChip).toBeTruthy();
     await act(async () => {
       okChip?.click();
@@ -324,16 +324,16 @@ describe("WebhookSettingsCard refactored UX", () => {
     });
     expect(templateArea?.value).toBe('{"ok":{{ok}}}');
 
-    // Switch to "Extract from third-party request" mode
+    // 切换至「从第三方请求提取」模式
     const rulesChoiceBtn = Array.from(
       dialog?.querySelectorAll<HTMLButtonElement>("button.pl-webhook-choice-card") ?? [],
-    ).find((b) => b.textContent?.includes("从第三方请求提取"));
+    ).find((b) => b.textContent?.includes("Extract from third-party request"));
     expect(rulesChoiceBtn).toBeTruthy();
     await act(async () => {
       rulesChoiceBtn?.click();
     });
 
-    // Click "count" in the sample JSON tree to automatically add an extraction rule
+    // 点击示例 JSON 树中的 count 自动生成提取规则
     const countTreeNode = Array.from(
       dialog?.querySelectorAll<HTMLButtonElement>(".pl-webhook-tree-node") ?? [],
     ).find((b) => b.querySelector(".pl-webhook-tree-key")?.textContent === "count");
@@ -342,15 +342,15 @@ describe("WebhookSettingsCard refactored UX", () => {
       countTreeNode?.click();
     });
 
-    // Live resolved preview should immediately display count: 3 from default sample payload
+    // 实时解析预览应立即展示示例载荷中的 count: 3
     const resolvedPre = dialog?.querySelector<HTMLPreElement>(
       ".pl-webhook-resolved-box .pl-webhook-preview-pre",
     );
     expect(resolvedPre?.textContent).toContain('"count": 3');
 
-    // Submit form
+    // 提交表单
     const confirmBtn = Array.from(dialog?.querySelectorAll("button") ?? []).find((b) =>
-      b.textContent?.includes("保存"),
+      b.textContent?.includes("Save"),
     );
     expect(confirmBtn).toBeTruthy();
     await act(async () => {
@@ -360,7 +360,7 @@ describe("WebhookSettingsCard refactored UX", () => {
     expect(createSpy).toHaveBeenCalledTimes(1);
     expect(createSpy).toHaveBeenCalledWith(
       expect.objectContaining({
-        name: "快捷指令回传",
+        name: "Shortcuts Callback",
         actionKind: "script",
         scriptId: "hl.sync-hook",
         entryId: "primary",
@@ -408,7 +408,7 @@ describe("WebhookSettingsCard refactored UX", () => {
       });
 
       const editBtn = container.querySelector<HTMLButtonElement>(
-        'button[aria-label="编辑 Webhook GitHub Push 同步"]',
+        'button[aria-label="Edit webhook GitHub Push Sync"]',
       );
       expect(editBtn).toBeTruthy();
       await act(async () => {
@@ -419,25 +419,25 @@ describe("WebhookSettingsCard refactored UX", () => {
       expect(dialog).toBeTruthy();
       expect(dialog?.querySelectorAll(".pl-webhook-rule-row")).toHaveLength(2);
 
-      // Start live test request capture
+      // 开启实时测试请求捕获
       const captureBtn = Array.from(dialog?.querySelectorAll("button") ?? []).find((b) =>
-        b.textContent?.includes("等待一条测试请求"),
+        b.textContent?.includes("Wait for a test request"),
       );
       expect(captureBtn).toBeTruthy();
       await act(async () => {
         captureBtn?.click();
       });
       expect(startCaptureSpy).toHaveBeenCalledWith("wh-1");
-      expect(dialog?.textContent).toContain("正在等待外部发送测试请求");
+      expect(dialog?.textContent).toContain("Waiting for a test request");
 
-      // Advance poll timer to receive captured payload
+      // 推进轮询定时器以接收捕获载荷
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1300);
       });
       expect(getCaptureSpy).toHaveBeenCalledWith("wh-1");
-      expect(dialog?.textContent).toContain("已捕获 POST");
+      expect(dialog?.textContent).toContain("Captured POST");
 
-      // Captured field "sender.login" should appear in the clickable tree
+      // 捕获到的 sender.login 字段出现在可点击字段树中
       const loginNode = Array.from(
         dialog?.querySelectorAll<HTMLButtonElement>(".pl-webhook-tree-node") ?? [],
       ).find((b) => b.querySelector(".pl-webhook-tree-key")?.textContent === "sender.login");
@@ -446,10 +446,10 @@ describe("WebhookSettingsCard refactored UX", () => {
         loginNode?.click();
       });
 
-      // Clicking adds a 3rd rule mapped to body.sender.login
+      // 点击后新增第 3 条映射到 body.sender.login 的规则
       expect(dialog?.querySelectorAll(".pl-webhook-rule-row")).toHaveLength(3);
 
-      // Change wait preset to 60s and save
+      // 将等待预设改为 60s 并保存
       const preset60 = Array.from(dialog?.querySelectorAll("button") ?? []).find(
         (b) => b.textContent?.trim() === "60s",
       );
@@ -458,7 +458,7 @@ describe("WebhookSettingsCard refactored UX", () => {
       });
 
       const saveBtn = Array.from(dialog?.querySelectorAll("button") ?? []).find(
-        (b) => b.textContent?.trim() === "保存",
+        (b) => b.textContent?.trim() === "Save",
       );
       expect(saveBtn).toBeTruthy();
       await act(async () => {
@@ -469,7 +469,7 @@ describe("WebhookSettingsCard refactored UX", () => {
       expect(updateSpy).toHaveBeenCalledWith(
         "wh-1",
         expect.objectContaining({
-          name: "GitHub Push 同步",
+          name: "GitHub Push Sync",
           entryId: "primary",
           defaultWaitSec: 60,
           responseMode: "output",
@@ -535,7 +535,7 @@ describe("WebhookSettingsCard refactored UX", () => {
     });
 
     const newBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("新建 Webhook"),
+      b.textContent?.includes("New Webhook"),
     );
     await act(async () => {
       newBtn?.click();
@@ -551,36 +551,34 @@ describe("WebhookSettingsCard refactored UX", () => {
       if (entrySelect) setInputValue(entrySelect, "primary");
     });
 
-    // Structured parameter table with monospace JSON Schema code types (no Chinese "文本"/"数字")
+    // 结构化参数表使用等宽 JSON Schema 代码类型（不翻译成自然语言）
     const schemaTable = dialog?.querySelector(".pl-webhook-schema-table");
     expect(schemaTable).toBeTruthy();
     const typeChips = Array.from(schemaTable?.querySelectorAll(".pl-webhook-type-chip") ?? []).map(
       (el) => el.textContent?.trim(),
     );
     expect(typeChips).toEqual(["string", "number"]);
-    expect(schemaTable?.textContent).not.toContain("文本");
-    expect(schemaTable?.textContent).not.toContain("数字");
 
-    // Expand advanced overrides in passthrough mode -> auto-fill button must NOT appear
+    // 在透传模式下展开高级覆盖 -> 不应显示一键按脚本参数填充按钮
     const advBtn = Array.from(dialog?.querySelectorAll("button") ?? []).find((b) =>
-      b.textContent?.includes("高级：额外字段重命名或类型转换"),
+      b.textContent?.includes("Advanced: Rename or Convert Specific Fields"),
     );
     expect(advBtn).toBeTruthy();
     await act(async () => {
       advBtn?.click();
     });
-    expect(dialog?.textContent).not.toContain("按脚本参数一键生成");
+    expect(dialog?.textContent).not.toContain("Fill from script params");
 
-    // Switch to rules mode -> auto-fill button appears and leaves sourcePath empty
+    // 切换至规则模式 -> 显示一键填充按钮且 sourcePath 初始留空
     const rulesChoiceBtn = Array.from(
       dialog?.querySelectorAll<HTMLButtonElement>("button.pl-webhook-choice-card") ?? [],
-    ).find((b) => b.textContent?.includes("从第三方请求提取"));
+    ).find((b) => b.textContent?.includes("Extract from third-party request"));
     await act(async () => {
       rulesChoiceBtn?.click();
     });
 
     const autoFillBtn = Array.from(dialog?.querySelectorAll("button") ?? []).find((b) =>
-      b.textContent?.includes("按脚本参数一键生成"),
+      b.textContent?.includes("Fill from script params"),
     );
     expect(autoFillBtn).toBeTruthy();
     await act(async () => {
@@ -590,7 +588,7 @@ describe("WebhookSettingsCard refactored UX", () => {
     const ruleRows = Array.from(dialog?.querySelectorAll(".pl-webhook-rule-row") ?? []);
     expect(ruleRows).toHaveLength(2);
 
-    // Column order: source combo -> arrow -> target input; sourcePath starts empty
+    // 列顺序：来源组合 -> 箭头 -> 目标参数输入框；sourcePath 初始为空
     const firstRowChildren = Array.from(ruleRows[0]?.children ?? []);
     expect(firstRowChildren[0]?.classList.contains("pl-webhook-source-combo")).toBe(true);
     expect(firstRowChildren[1]?.classList.contains("pl-webhook-rule-arrow")).toBe(true);
@@ -600,13 +598,13 @@ describe("WebhookSettingsCard refactored UX", () => {
       row.querySelector<HTMLInputElement>(".pl-webhook-source-path"),
     );
     const targetInputs = ruleRows.map((row) =>
-      row.querySelector<HTMLInputElement>('input[aria-label="写入脚本参数"]'),
+      row.querySelector<HTMLInputElement>('input[aria-label="Script Param"]'),
     );
     expect(targetInputs.map((i) => i?.value)).toEqual(["repo", "count"]);
     expect(sourcePathInputs.map((i) => i?.value)).toEqual(["", ""]);
 
-    // Coercion type select displays code types (auto / string / number / boolean / json)
-    const typeSelect = ruleRows[0]?.querySelector<HTMLSelectElement>('select[aria-label="类型"]');
+    // 类型转换下拉展示代码类型（auto / string / number / boolean / json）
+    const typeSelect = ruleRows[0]?.querySelector<HTMLSelectElement>('select[aria-label="Type"]');
     expect(Array.from(typeSelect?.options ?? []).map((o) => o.textContent)).toEqual([
       "auto",
       "string",
@@ -643,7 +641,7 @@ describe("WebhookSettingsCard refactored UX", () => {
       items: [
         {
           id: "sched-android",
-          label: "安卓每日巡检",
+          label: "Daily Android Patrol",
           enabled: true,
           targetKind: "device",
           targetIds: [],
@@ -678,7 +676,7 @@ describe("WebhookSettingsCard refactored UX", () => {
     });
 
     const newBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("新建 Webhook"),
+      b.textContent?.includes("New Webhook"),
     );
     await act(async () => {
       newBtn?.click();
@@ -687,7 +685,7 @@ describe("WebhookSettingsCard refactored UX", () => {
     const dialog = document.querySelector("dialog");
     expect(dialog).toBeTruthy();
 
-    // Select multi-platform script "mobile.multi"
+    // 选择多端脚本 mobile.multi
     const scriptSelect = Array.from(dialog?.querySelectorAll("select") ?? []).find((s) =>
       Array.from(s.options).some((o) => o.value === "mobile.multi"),
     );
@@ -696,7 +694,7 @@ describe("WebhookSettingsCard refactored UX", () => {
       if (scriptSelect) setInputValue(scriptSelect, "mobile.multi");
     });
 
-    // Select iOS-only entry -> locks to Device and filters device list to iPhone 15 [异常]
+    // 选择 iOS 专属入口 -> 锁定为物理设备并过滤出 iPhone 15 [error]
     const entrySelect = Array.from(dialog?.querySelectorAll("select") ?? []).find((s) =>
       Array.from(s.options).some((o) => o.value === "iosOnly"),
     );
@@ -712,9 +710,9 @@ describe("WebhookSettingsCard refactored UX", () => {
     const iosDeviceOpts = Array.from(deviceSelectAfterIos?.options ?? []);
     expect(iosDeviceOpts.map((o) => o.value)).toEqual(["dev-2"]);
     expect(iosDeviceOpts[0]?.textContent).toContain("iPhone 15");
-    expect(iosDeviceOpts[0]?.textContent).toContain("异常");
+    expect(iosDeviceOpts[0]?.textContent).toContain("error");
 
-    // Switch to Android-only entry -> shows Pixel 8 [在线] and Old Phone [已停用], hides iPhone 15
+    // 切换到 Android 专属入口 -> 显示 Pixel 8 [online] 与 Old Phone [disabled]，隐藏 iPhone 15
     await act(async () => {
       if (entrySelect) setInputValue(entrySelect, "androidOnly");
     });
@@ -724,19 +722,19 @@ describe("WebhookSettingsCard refactored UX", () => {
     expect(deviceSelectAfterAndroid).toBeTruthy();
     const androidDeviceOpts = Array.from(deviceSelectAfterAndroid?.options ?? []);
     expect(androidDeviceOpts.map((o) => o.value)).toEqual(["dev-1", "dev-3"]);
-    expect(androidDeviceOpts[0]?.textContent).toContain("在线");
-    expect(androidDeviceOpts[1]?.textContent).toContain("已停用");
+    expect(androidDeviceOpts[0]?.textContent).toContain("online");
+    expect(androidDeviceOpts[1]?.textContent).toContain("disabled");
 
-    // Enabling sync return on a physical device target displays the serial-queue warning
+    // 在物理设备目标上启用同步返回时显示串行队列提示
     const syncChoiceBtn = Array.from(
       dialog?.querySelectorAll<HTMLButtonElement>("button.pl-webhook-choice-card") ?? [],
-    ).find((b) => b.textContent?.includes("等待完成并返回结果"));
+    ).find((b) => b.textContent?.includes("Wait for result and reply"));
     await act(async () => {
       syncChoiceBtn?.click();
     });
     expect(dialog?.querySelector(".pl-webhook-device-sync-warn")).toBeTruthy();
 
-    // Switch trigger type to Schedule -> introspects step params & filters devices by step platforms
+    // 切换触发类型为计划 -> 自动提取步骤参数并按步骤平台过滤设备
     const actionKindSelect = Array.from(dialog?.querySelectorAll("select") ?? []).find((s) =>
       Array.from(s.options).some((o) => o.value === "schedule"),
     );
@@ -745,7 +743,7 @@ describe("WebhookSettingsCard refactored UX", () => {
       if (actionKindSelect) setInputValue(actionKindSelect, "schedule");
     });
 
-    expect(dialog?.textContent).toContain("当前计划支持的参数");
+    expect(dialog?.textContent).toContain("Parameters supported by this schedule");
     expect(dialog?.textContent).toContain("city");
     const callPre = dialog?.querySelector<HTMLPreElement>(".pl-webhook-call-pre");
     expect(callPre?.textContent).toContain('"city":"Shanghai"');

@@ -1,6 +1,11 @@
 import { timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { type ApprovalStatus, isPlainObject } from "@pilot/contracts";
+import {
+  type AppLocale,
+  type ApprovalStatus,
+  createMessageCatalog,
+  isPlainObject,
+} from "@pilot/contracts";
 import { buildFeishuResolvedCard } from "@pilot/core";
 import { getRequestActor } from "../audit.js";
 import type { ControlPlaneContext } from "../context.js";
@@ -62,7 +67,30 @@ function sendResolveOutcome(
   });
 }
 
+// 审批渠道（飞书 / Telegram）交互回调提示文案
+const tApprovalCallback = createMessageCatalog({
+  "en-US": {
+    "approval.callback.notFound": "Approval record not found",
+    "approval.callback.alreadyResolvedWithLabel": "Already handled on another device ({label})",
+    "approval.callback.alreadyResolved": "Already handled on another device",
+    "approval.callback.expired": "This approval has expired",
+    "approval.callback.failed": "Failed to process approval",
+    "approval.callback.resolvedWithLabel": "Handled: {label}",
+    "approval.callback.resolved": "Handled",
+  },
+  "zh-CN": {
+    "approval.callback.notFound": "审批记录不存在",
+    "approval.callback.alreadyResolvedWithLabel": "已由其他设备处理（{label}）",
+    "approval.callback.alreadyResolved": "已由其他设备处理",
+    "approval.callback.expired": "该审批已过期",
+    "approval.callback.failed": "审批处理失败",
+    "approval.callback.resolvedWithLabel": "已处理：{label}",
+    "approval.callback.resolved": "已处理",
+  },
+});
+
 function formatChannelCallbackFeedback(
+  locale: AppLocale | undefined,
   outcome: Awaited<ReturnType<ControlPlaneContext["approvalManager"]["resolve"]>>,
   chosenLabel?: string,
 ): {
@@ -72,31 +100,47 @@ function formatChannelCallbackFeedback(
   template: "green" | "grey" | "red";
 } {
   if (outcome.notFound) {
-    return { ok: false, toastType: "error", text: "审批记录不存在", template: "red" };
+    return {
+      ok: false,
+      toastType: "error",
+      text: tApprovalCallback(locale, "approval.callback.notFound"),
+      template: "red",
+    };
   }
   if (outcome.alreadyResolved) {
     return {
       ok: true,
       toastType: "info",
-      text: chosenLabel ? `已由其他设备处理（${chosenLabel}）` : "已由其他设备处理",
+      text: chosenLabel
+        ? tApprovalCallback(locale, "approval.callback.alreadyResolvedWithLabel", {
+            label: chosenLabel,
+          })
+        : tApprovalCallback(locale, "approval.callback.alreadyResolved"),
       template: "grey",
     };
   }
   if (outcome.status === "expired") {
-    return { ok: false, toastType: "error", text: "该审批已过期", template: "grey" };
+    return {
+      ok: false,
+      toastType: "error",
+      text: tApprovalCallback(locale, "approval.callback.expired"),
+      template: "grey",
+    };
   }
   if (!outcome.ok) {
     return {
       ok: false,
       toastType: "error",
-      text: outcome.message || "审批处理失败",
+      text: outcome.message || tApprovalCallback(locale, "approval.callback.failed"),
       template: "red",
     };
   }
   return {
     ok: true,
     toastType: "success",
-    text: chosenLabel ? `已处理：${chosenLabel}` : "已处理",
+    text: chosenLabel
+      ? tApprovalCallback(locale, "approval.callback.resolvedWithLabel", { label: chosenLabel })
+      : tApprovalCallback(locale, "approval.callback.resolved"),
     template: "green",
   };
 }
@@ -278,7 +322,8 @@ export async function routePublicChannelApprovalCallback(
     const resolvedSpec =
       outcome.approval?.actions.find((a) => a.id === (outcome.chosenAction ?? actionId)) ??
       chosenSpec;
-    const feedback = formatChannelCallbackFeedback(outcome, resolvedSpec?.label);
+    const locale = ctx.configRepo.getConfig().console.locale;
+    const feedback = formatChannelCallbackFeedback(locale, outcome, resolvedSpec?.label);
 
     const botToken =
       typeof channel.config?.botToken === "string" ? channel.config.botToken.trim() : "";
@@ -411,7 +456,8 @@ export async function routePublicChannelApprovalCallback(
     const approval = outcome.approval ?? existing;
     const resolvedSpec =
       approval?.actions.find((a) => a.id === (outcome.chosenAction ?? actionId)) ?? chosenSpec;
-    const feedback = formatChannelCallbackFeedback(outcome, resolvedSpec?.label);
+    const locale = ctx.configRepo.getConfig().console.locale;
+    const feedback = formatChannelCallbackFeedback(locale, outcome, resolvedSpec?.label);
 
     const updatedCard = buildFeishuResolvedCard({
       title: approval?.title ?? "Pilotlight Approval",

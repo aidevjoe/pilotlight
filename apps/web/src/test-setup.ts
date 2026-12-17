@@ -7,7 +7,7 @@ import { zhCN } from "./lib/i18n/locales/zh-CN.js";
 registerLocaleMessages("zh-CN", zhCN);
 registerLocaleMessages("en-US", enUS);
 try {
-  window.localStorage.setItem("pilotlight:locale", "zh-CN");
+  window.localStorage.setItem("pilotlight:locale", "en-US");
 } catch {
   // ignore
 }

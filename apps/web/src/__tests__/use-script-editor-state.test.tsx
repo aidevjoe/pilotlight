@@ -61,7 +61,7 @@ describe("useScriptEditorState Save & Dry-Run target contract", () => {
   let root: Root;
 
   beforeEach(() => {
-    localStorage.setItem("pilotlight:locale", "zh-CN");
+    localStorage.setItem("pilotlight:locale", "en-US");
     mockStore.status = {
       mode: "full",
       devices: { enabled: true, persistedCount: 1, activeLeases: 0 },

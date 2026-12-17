@@ -1,6 +1,4 @@
-import type { sdkZhCN } from "./sdk.zh-CN.js";
-
-export const sdkEnUS: Record<keyof typeof sdkZhCN, string> = {
+export const sdkEnUS = {
   "sdk.ctx.screen.detail": "ScreenApi · UI tree / OCR / vision",
   "sdk.ctx.screen.info":
     "Read UI tree & OCR, find/click nodes, wait for elements & match templates.",
@@ -311,4 +309,4 @@ export const sdkEnUS: Record<keyof typeof sdkZhCN, string> = {
   "sdk.jsonSchema.maxLength.detail": "Max string length",
   "sdk.jsonSchema.items.detail": "Array item schema",
   "sdk.jsonSchema.additionalProperties.detail": "Allow extra properties",
-};
+} as const;

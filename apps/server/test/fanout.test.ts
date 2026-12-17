@@ -544,9 +544,9 @@ export default defineHeadlessScript({
     expect(ctx.kvRepo.get(`script:acme.retry-demo:env:${accBlocked.id}`, "lastTag")).toBe(
       "from-original-params",
     );
-    expect(retry1Runs[0]?.label).toContain("(重试)");
+    expect(retry1Runs[0]?.label).toContain("(Retry)");
 
-    // 2nd retry of retry1: succeeds and does NOT stack "(重试) (重试)"
+    // 二次重试成功且不会叠加 "(Retry) (Retry)"
     const retry2Res = await fetch(`${baseUrl}/api/runs/batches/${retry1.batchId}/retry-failed`, {
       method: "POST",
     });
@@ -554,7 +554,7 @@ export default defineHeadlessScript({
     const retry2 = (await retry2Res.json()) as { batchId: string; totalAccounts: number };
     const retry2Runs = await waitBatch(retry2.batchId, 1);
     expect(retry2Runs[0]?.account?.accountOutcome).toBe("success");
-    expect(retry2Runs[0]?.label).not.toContain("(重试) (重试)");
+    expect(retry2Runs[0]?.label).not.toContain("(Retry) (Retry)");
 
     // Audit log recorded for batch retry
     expect(

@@ -66,8 +66,8 @@ public class AdbPortService extends Service {
             NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager != null) {
                 NotificationChannel channel = new NotificationChannel(
-                        CHANNEL, "Pilotlight 伴侣服务", NotificationManager.IMPORTANCE_LOW);
-                channel.setDescription("Pilotlight 端侧助手：开机恢复无线调试并向控制台上报当前端口");
+                        CHANNEL, getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW);
+                channel.setDescription(getString(R.string.notification_channel_description));
                 manager.createNotificationChannel(channel);
             }
         }
@@ -75,8 +75,8 @@ public class AdbPortService extends Service {
                 ? new Notification.Builder(this, CHANNEL)
                 : new Notification.Builder(this);
         return builder.setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-                .setContentTitle("Pilotlight 助手")
-                .setContentText("无线调试端口保活与上报")
+                .setContentTitle(getString(R.string.app_name))
+                .setContentText(getString(R.string.notification_content_text))
                 .setOngoing(true)
                 .build();
     }

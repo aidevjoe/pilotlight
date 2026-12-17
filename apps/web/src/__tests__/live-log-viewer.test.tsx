@@ -62,7 +62,7 @@ describe("LiveLogViewer", () => {
 
     const standardEl = mount(
       <I18nProvider>
-        <LiveLogViewer logs={logs} emptyText="暂无日志" />
+        <LiveLogViewer logs={logs} emptyText="No logs yet" />
       </I18nProvider>,
     );
 
@@ -74,7 +74,7 @@ describe("LiveLogViewer", () => {
     act(() => {
       root?.render(
         <I18nProvider>
-          <LiveLogViewer logs={logs} showDetails emptyText="暂无日志" />
+          <LiveLogViewer logs={logs} showDetails emptyText="No logs yet" />
         </I18nProvider>,
       );
     });
@@ -123,7 +123,7 @@ describe("LiveLogViewer", () => {
 
     const el = mount(
       <I18nProvider>
-        <LiveLogViewer logs={logs} steps={steps} emptyText="暂无日志" />
+        <LiveLogViewer logs={logs} steps={steps} emptyText="No logs yet" />
       </I18nProvider>,
     );
 
@@ -143,7 +143,7 @@ describe("LiveLogViewer", () => {
     act(() => {
       root?.render(
         <I18nProvider>
-          <LiveLogViewer logs={logs} steps={steps} showDetails emptyText="暂无日志" />
+          <LiveLogViewer logs={logs} steps={steps} showDetails emptyText="No logs yet" />
         </I18nProvider>,
       );
     });
@@ -170,7 +170,7 @@ describe("LiveLogViewer", () => {
 
     const el = mount(
       <I18nProvider>
-        <LiveLogViewer logs={logs} emptyText="暂无日志" />
+        <LiveLogViewer logs={logs} emptyText="No logs yet" />
       </I18nProvider>,
     );
 
@@ -201,7 +201,7 @@ describe("LiveLogViewer", () => {
 
     const el = mount(
       <I18nProvider>
-        <LiveLogViewer logs={logs} steps={steps} emptyText="暂无日志" />
+        <LiveLogViewer logs={logs} steps={steps} emptyText="No logs yet" />
       </I18nProvider>,
     );
 
@@ -233,7 +233,7 @@ describe("LiveLogViewer", () => {
 
     const el = mount(
       <I18nProvider>
-        <LiveLogViewer logs={logs} emptyText="暂无日志" />
+        <LiveLogViewer logs={logs} emptyText="No logs yet" />
       </I18nProvider>,
     );
 

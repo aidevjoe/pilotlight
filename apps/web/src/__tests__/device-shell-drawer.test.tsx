@@ -12,7 +12,7 @@ describe("DeviceShellDrawer", () => {
   let root: Root;
 
   beforeEach(() => {
-    localStorage.setItem("pilotlight:locale", "zh-CN");
+    localStorage.setItem("pilotlight:locale", "en-US");
     vi.restoreAllMocks();
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -90,7 +90,7 @@ describe("DeviceShellDrawer", () => {
     // Click preset chip "电池信息"
     const batteryBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>(".pl-shell-preset-chip"),
-    ).find((b) => b.textContent?.includes("电池信息"));
+    ).find((b) => b.textContent?.includes("Battery"));
     expect(batteryBtn).toBeDefined();
 
     await act(async () => {
@@ -102,9 +102,9 @@ describe("DeviceShellDrawer", () => {
     expect(container.textContent).toContain("level: 85");
     expect(container.textContent).toContain("exit 0");
 
-    // Submit custom failing command via input + form submit
+    // 通过输入框和表单提交自定义失败命令
     const input = container.querySelector<HTMLInputElement>(
-      'input[aria-label="ADB Shell 命令输入"]',
+      'input[aria-label="ADB Shell command input"]',
     );
     const form = container.querySelector<HTMLFormElement>("form.pl-shell-input-row");
     expect(input).not.toBeNull();
@@ -150,7 +150,7 @@ describe("DeviceShellDrawer", () => {
 
     // Clear button empties output log
     const clearBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((b) =>
-      b.textContent?.includes("清空"),
+      b.textContent?.includes("Clear"),
     );
     expect(clearBtn).toBeDefined();
     await act(async () => {
