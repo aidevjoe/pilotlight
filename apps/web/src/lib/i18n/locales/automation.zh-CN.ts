@@ -520,6 +520,14 @@ export const automationZhCN = {
   "notify.fieldFeishuAppSecret": "飞书应用 App Secret（可选，用于直传失败截图）",
   "notify.feishuImageHint":
     "选填：配置自建应用的 App ID 与 App Secret 后，任务失败时会自动上传截图并以富文本图文发出；留空则仅发送文本。",
+  "notify.fieldFeishuVerificationToken": "卡片回调 Verification Token（可选，用于飞书内一键审批）",
+  "notify.feishuCallbackHint":
+    "选填：在飞书开放平台配置卡片回调请求地址并填入 Verification Token 后，无表单审批会以交互卡片发送，点击按钮即可直接审批。",
+  "notify.fieldTgWebhookSecret": "Webhook Secret Token（可选，用于 Telegram 内一键审批）",
+  "notify.tgCallbackHint":
+    "选填：通过 Telegram setWebhook 将下方回调地址与同一 Secret Token 绑定后，无表单审批会附带 Inline Keyboard 按钮，在聊天内点按即可完成审批。",
+  "notify.callbackUrlLabel": "交互审批回调地址",
+  "notify.callbackUrlCopied": "已复制回调地址",
   "notify.digestCardTitle": "每日运行汇总",
   "notify.digestEnableLabel": "定时推送",
   "notify.digestEnableDesc": "每天定时推送当日脚本执行统计与异常摘要",

@@ -54,6 +54,11 @@ All commands are exposed via the `pilot-scripts` binary and wired into the gener
 npm run dev:run -- scripts/daily-sign --texts "Sign In,Confirm" --params '{"dryRun":true}'
 npm run dev:run -- scripts/api-monitor --headless --env '{"API_TOKEN":"demo"}'
 
+# HTTP / screen fixture replay, recording & CI assertions (exit code 2 on assertion failure)
+npm run dev:run -- scripts/api-monitor --headless --http-record fixtures/http.json
+npm run dev:run -- scripts/api-monitor --headless --http-mock fixtures/http.json --strict-http-mock --expect-status success --expect-output '{"ok":true}' --expect-http-calls ">=1"
+npm run dev:run -- scripts/daily-sign --screen-mock fixtures/screen.json --expect-status success
+
 # Live device inspection & hot-push dry run (requires running Pilotlight server)
 npm run dev:inspect -- android:m20 --ocr auto
 npm run dev:push -- scripts/daily-sign --device android:m20 --dry-run

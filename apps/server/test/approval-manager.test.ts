@@ -1,9 +1,18 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { Readable } from "node:stream";
 import type {
   NotificationChannelAdapter,
   NotificationChannelType,
   NotificationEvent,
 } from "@pilot/contracts";
-import { NotificationService, TypedEventBus, WebhookNotificationAdapter } from "@pilot/core";
+import {
+  FeishuNotificationAdapter,
+  NotificationService,
+  TelegramNotificationAdapter,
+  TypedEventBus,
+  WebhookNotificationAdapter,
+  WeComNotificationAdapter,
+} from "@pilot/core";
 import {
   ApprovalRepository,
   AuditRepository,
@@ -12,7 +21,9 @@ import {
   SqliteDatabase,
 } from "@pilot/storage";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ControlPlaneContext } from "../src/context.js";
 import { ApprovalManager } from "../src/execution/approval-manager.js";
+import { routePublicChannelApprovalCallback } from "../src/routes/approvals.js";
 
 function createTestHarness() {
   const db = new SqliteDatabase(":memory:");
@@ -84,7 +95,7 @@ describe("ApprovalManager", () => {
     expect(notif?.bypassRules).toBe(true);
     expect(notif?.body.length).toBeLessThanOrEqual(240);
     expect(notif?.actions).toEqual([
-      { action: "approve", title: "Approve" },
+      { action: "approve", title: "Approve", style: "primary" },
       { action: "cancel", title: "Cancel" },
     ]);
     const approvalId = String(notif?.pushData?.approvalId ?? "");
@@ -813,5 +824,331 @@ describe("ApprovalManager", () => {
         { runId: "run-bad-payload-3" },
       ),
     ).rejects.toThrow(/exceeds maximum size/i);
+  });
+
+  it("lists approvals bidirectionally by runId (originating run and triggered follow-up run)", async () => {
+    const h = createTestHarness();
+    cleanups.push(() => {
+      h.manager.dispose();
+      h.db.close();
+    });
+
+    h.manager.setTriggerScriptHandler(async () => ({ runId: "run-followup-42" }));
+
+    const receipt = await h.manager.requestApproval(
+      {
+        title: "Trigger follow-up",
+        body: "Approve to launch follow-up run",
+        actions: [{ id: "go", label: "Go", callback: true }],
+      },
+      { scriptId: "demo-script", runId: "run-origin-42" },
+    );
+    await h.manager.requestApproval(
+      {
+        title: "Unrelated approval",
+        body: "Other run",
+        actions: [{ id: "ok", label: "OK" }],
+      },
+      { scriptId: "other-script", runId: "run-other-99" },
+    );
+
+    await h.manager.resolve({
+      approvalId: receipt.approvalId,
+      action: "go",
+      resolvedBy: "admin",
+    });
+
+    const byOrigin = h.manager.list({ runId: "run-origin-42" });
+    expect(byOrigin.map((a) => a.approvalId)).toEqual([receipt.approvalId]);
+
+    const byTriggered = h.manager.list({ runId: "run-followup-42" });
+    expect(byTriggered.map((a) => a.approvalId)).toEqual([receipt.approvalId]);
+
+    expect(h.manager.list({ runId: "run-missing" })).toEqual([]);
+  });
+
+  it("3P channel adapters emit Telegram inline keyboard, Feishu interactive card, and WeCom approval link without leaking tokens", async () => {
+    const posted: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      posted.push({
+        url: String(input),
+        body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+      });
+      return new Response(JSON.stringify({ ok: true, errcode: 0, code: 0 }), { status: 200 });
+    };
+
+    const event: NotificationEvent = {
+      title: "Approve release",
+      body: "Ready to ship v2.0",
+      severity: "info",
+      actionUrl: "/#/approvals/apr-3p-1",
+      actions: [
+        { action: "approve", title: "Approve", style: "primary" },
+        { action: "reject", title: "Reject", style: "danger" },
+      ],
+      pushData: { approvalId: "apr-3p-1", token: "secret-should-not-leak" },
+      ts: Date.now(),
+    };
+
+    const tgAdapter = new TelegramNotificationAdapter({
+      fetchImpl: mockFetch,
+      getPublicBaseUrl: () => "https://pilot.local",
+    });
+    await tgAdapter.send(
+      {
+        channelId: "ch-tg",
+        name: "TG",
+        type: "telegram",
+        enabled: true,
+        config: {
+          botToken: "123:abc",
+          chatId: "-1001",
+          apiBase: "https://example.invalid/tg",
+          webhookSecret: "tg-secret",
+        },
+        updatedAt: Date.now(),
+      },
+      event,
+    );
+
+    const feishuAdapter = new FeishuNotificationAdapter({
+      fetchImpl: mockFetch,
+      getPublicBaseUrl: () => "https://pilot.local",
+    });
+    await feishuAdapter.send(
+      {
+        channelId: "ch-fs",
+        name: "Feishu",
+        type: "feishu",
+        enabled: true,
+        config: {
+          webhookUrl: "https://example.invalid/feishu",
+          verificationToken: "fs-token",
+        },
+        updatedAt: Date.now(),
+      },
+      event,
+    );
+
+    const wecomAdapter = new WeComNotificationAdapter({
+      fetchImpl: mockFetch,
+      getPublicBaseUrl: () => "https://pilot.local",
+    });
+    await wecomAdapter.send(
+      {
+        channelId: "ch-wc",
+        name: "WeCom",
+        type: "wecom",
+        enabled: true,
+        config: { webhookUrl: "https://example.invalid/wecom" },
+        updatedAt: Date.now(),
+      },
+      event,
+    );
+
+    expect(posted).toHaveLength(3);
+    for (const p of posted) {
+      expect(JSON.stringify(p.body)).not.toContain("secret-should-not-leak");
+    }
+    const tgMarkup = posted[0]?.body.reply_markup as {
+      inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string }>>;
+    };
+    expect(tgMarkup.inline_keyboard[0]?.[0]?.callback_data).toBe("pl:apr:apr-3p-1:approve");
+    expect(tgMarkup.inline_keyboard[0]?.[1]?.callback_data).toBe("pl:apr:apr-3p-1:reject");
+    expect(tgMarkup.inline_keyboard[1]?.[0]?.url).toBe("https://pilot.local/#/approvals/apr-3p-1");
+
+    expect(posted[1]?.body.msg_type).toBe("interactive");
+    const fsCard = posted[1]?.body.card as { elements: Array<{ tag: string }> };
+    expect(fsCard.elements.some((el) => el.tag === "action")).toBe(true);
+
+    const wcMd = posted[2]?.body.markdown as { content: string };
+    expect(wcMd.content).toContain("https://pilot.local/#/approvals/apr-3p-1");
+
+    // Telegram without webhookSecret must NOT emit broken callback_data buttons (only URL button)
+    await tgAdapter.send(
+      {
+        channelId: "ch-tg-lan",
+        name: "TG LAN",
+        type: "telegram",
+        enabled: true,
+        config: {
+          botToken: "123:abc",
+          chatId: "-1001",
+          apiBase: "https://example.invalid/tg",
+        },
+        updatedAt: Date.now(),
+      },
+      event,
+    );
+    const tgLanMarkup = posted[3]?.body.reply_markup as {
+      inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string }>>;
+    };
+    expect(tgLanMarkup.inline_keyboard).toHaveLength(1);
+    expect(tgLanMarkup.inline_keyboard[0]?.[0]?.callback_data).toBeUndefined();
+    expect(tgLanMarkup.inline_keyboard[0]?.[0]?.url).toBe(
+      "https://pilot.local/#/approvals/apr-3p-1",
+    );
+  });
+
+  it("routePublicChannelApprovalCallback handles Telegram & Feishu interactive callbacks", async () => {
+    const h = createTestHarness();
+    cleanups.push(() => {
+      h.manager.dispose();
+      h.db.close();
+    });
+
+    h.notificationRepo.upsertChannel({
+      channelId: "tg-1",
+      name: "TG",
+      type: "telegram",
+      enabled: true,
+      config: {
+        botToken: "999:tok",
+        chatId: "555001",
+        apiBase: "https://example.invalid/tg",
+        webhookSecret: "my-tg-secret",
+      },
+    });
+    h.notificationRepo.upsertChannel({
+      channelId: "fs-1",
+      name: "Feishu",
+      type: "feishu",
+      enabled: true,
+      config: {
+        webhookUrl: "https://example.invalid/feishu",
+        verificationToken: "my-fs-token",
+      },
+    });
+
+    const mockCtx = {
+      approvalManager: h.manager,
+      notificationRepo: h.notificationRepo,
+    } as unknown as ControlPlaneContext;
+
+    function invokeCallback(
+      pathname: string,
+      bodyObj: Record<string, unknown>,
+      headers: Record<string, string> = {},
+      fetchImpl?: typeof fetch,
+    ): Promise<{ status: number; json: Record<string, unknown> }> {
+      return new Promise((resolve, reject) => {
+        const raw = Buffer.from(JSON.stringify(bodyObj), "utf8");
+        const req = Readable.from([raw]) as unknown as IncomingMessage;
+        req.headers = {
+          "content-type": "application/json",
+          "content-length": String(raw.length),
+          ...headers,
+        };
+        req.socket = { remoteAddress: "127.0.0.1" } as IncomingMessage["socket"];
+        const resHeaders = new Map<string, string>();
+        let chunks = "";
+        const res = {
+          statusCode: 200,
+          hasHeader(name: string) {
+            return resHeaders.has(name.toLowerCase());
+          },
+          setHeader(name: string, val: string) {
+            resHeaders.set(name.toLowerCase(), String(val));
+            return this;
+          },
+          writeHead(code: number) {
+            this.statusCode = code;
+            return this;
+          },
+          end(payload?: string | Buffer) {
+            if (payload) chunks += payload.toString();
+            resolve({
+              status: this.statusCode,
+              json: chunks ? (JSON.parse(chunks) as Record<string, unknown>) : {},
+            });
+          },
+        } as unknown as ServerResponse;
+        routePublicChannelApprovalCallback(
+          req,
+          res,
+          mockCtx,
+          "POST",
+          new URL(`http://127.0.0.1${pathname}`),
+          fetchImpl,
+        ).catch(reject);
+      });
+    }
+
+    const tgBad = await invokeCallback(
+      "/api/approvals/callbacks/telegram/tg-1",
+      { callback_query: { id: "q1" } },
+      { "x-telegram-bot-api-secret-token": "wrong" },
+    );
+    expect(tgBad.status).toBe(401);
+
+    const receiptTg = await h.manager.requestApproval(
+      {
+        title: "TG approval",
+        body: "Confirm via TG",
+        actions: [{ id: "confirm", label: "Confirm", style: "primary" }],
+      },
+      { runId: "run-tg-cb" },
+    );
+    const tgCalls: string[] = [];
+    const tgFetch: typeof fetch = async (input) => {
+      tgCalls.push(String(input));
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    };
+    const tgOk = await invokeCallback(
+      "/api/approvals/callbacks/telegram/tg-1",
+      {
+        callback_query: {
+          id: "cbq-1",
+          data: `pl:apr:${receiptTg.approvalId}:confirm`,
+          from: { id: 42, username: "alice" },
+          message: { message_id: 77, chat: { id: 555001 } },
+        },
+      },
+      { "x-telegram-bot-api-secret-token": "my-tg-secret" },
+      tgFetch,
+    );
+    expect(tgOk.status).toBe(200);
+    expect(tgOk.json.ok).toBe(true);
+    expect(tgOk.json.chosenAction).toBe("confirm");
+    expect(h.approvalRepo.getById(receiptTg.approvalId)?.status).toBe("resolved");
+    expect(h.approvalRepo.getById(receiptTg.approvalId)?.resolvedBy).toBe("telegram:alice");
+    expect(tgCalls.some((u) => u.endsWith("/answerCallbackQuery"))).toBe(true);
+    expect(tgCalls.some((u) => u.endsWith("/editMessageReplyMarkup"))).toBe(true);
+
+    const fsChallenge = await invokeCallback("/api/approvals/callbacks/feishu/fs-1", {
+      type: "url_verification",
+      token: "my-fs-token",
+      challenge: "chal-123",
+    });
+    expect(fsChallenge.status).toBe(200);
+    expect(fsChallenge.json.challenge).toBe("chal-123");
+
+    const receiptFs = await h.manager.requestApproval(
+      {
+        title: "Feishu approval",
+        body: "Confirm via Feishu",
+        actions: [{ id: "approve", label: "Approve", style: "primary" }],
+      },
+      { runId: "run-fs-cb" },
+    );
+    const fsOk = await invokeCallback("/api/approvals/callbacks/feishu/fs-1", {
+      schema: "2.0",
+      header: { token: "my-fs-token" },
+      event: {
+        operator: { open_id: "ou_tester" },
+        action: {
+          value: {
+            pilot: "approval",
+            approvalId: receiptFs.approvalId,
+            action: "approve",
+          },
+        },
+      },
+    });
+    expect(fsOk.status).toBe(200);
+    expect((fsOk.json.toast as { type: string }).type).toBe("success");
+    expect((fsOk.json.card as { type: string }).type).toBe("raw");
+    expect(h.approvalRepo.getById(receiptFs.approvalId)?.status).toBe("resolved");
+    expect(h.approvalRepo.getById(receiptFs.approvalId)?.resolvedBy).toBe("feishu:ou_tester");
   });
 });

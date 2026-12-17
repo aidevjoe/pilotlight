@@ -539,6 +539,15 @@ export const automationEnUS: Record<keyof typeof automationZhCN, string> = {
   "notify.fieldFeishuAppSecret": "Feishu App Secret (optional, for failure screenshots)",
   "notify.feishuImageHint":
     "Optional: provide a Feishu custom app's App ID and App Secret to upload failure screenshots and send rich image posts; leave blank for text-only webhook delivery.",
+  "notify.fieldFeishuVerificationToken":
+    "Card Verification Token (optional, for in-chat Feishu approvals)",
+  "notify.feishuCallbackHint":
+    "Optional: set the callback URL below in the Feishu Open Platform and paste the Verification Token here to send interactive approval cards with clickable buttons.",
+  "notify.fieldTgWebhookSecret": "Webhook Secret Token (optional, for in-chat Telegram approvals)",
+  "notify.tgCallbackHint":
+    "Optional: register the callback URL below with Telegram setWebhook using the same Secret Token so button-only approvals can be resolved directly via Inline Keyboard.",
+  "notify.callbackUrlLabel": "Interactive Approval Callback URL",
+  "notify.callbackUrlCopied": "Callback URL copied",
   "notify.digestCardTitle": "Daily Run Digest",
   "notify.digestEnableLabel": "Scheduled Delivery",
   "notify.digestEnableDesc": "Send a scheduled daily summary of script runs and failures",

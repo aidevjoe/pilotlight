@@ -6,7 +6,7 @@ import {
   type NotificationDeliveryLog,
   type NotificationDigestConfig,
 } from "@pilot/contracts";
-import { Edit3, Eye, Plus, Send, Trash2 } from "lucide-react";
+import { Copy, Edit3, Eye, Plus, Send, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { WebPushCard } from "../components/notifications/WebPushCard.js";
 import {
@@ -158,6 +158,8 @@ export function NotificationsPage() {
     botTokenMasked?: string;
     deviceKeyMasked?: string;
     appSecretMasked?: string;
+    webhookSecretMasked?: string;
+    verificationTokenMasked?: string;
   }>({});
   const [confirmDeleteChannel, setConfirmDeleteChannel] =
     useState<NotificationChannelConfig | null>(null);
@@ -180,11 +182,13 @@ export function NotificationsPage() {
   const [botSecret, setBotSecret] = useState("");
   const [feishuAppId, setFeishuAppId] = useState("");
   const [feishuAppSecret, setFeishuAppSecret] = useState("");
+  const [feishuVerificationToken, setFeishuVerificationToken] = useState("");
 
   // Telegram 参数
   const [tgBotToken, setTgBotToken] = useState("");
   const [tgChatId, setTgChatId] = useState("");
   const [tgApiBase, setTgApiBase] = useState("");
+  const [tgWebhookSecret, setTgWebhookSecret] = useState("");
 
   // 通用 Webhook 参数
   const [genericUrl, setGenericUrl] = useState("");
@@ -284,9 +288,11 @@ export function NotificationsPage() {
     setBotSecret("");
     setFeishuAppId("");
     setFeishuAppSecret("");
+    setFeishuVerificationToken("");
     setTgBotToken("");
     setTgChatId("");
     setTgApiBase("");
+    setTgWebhookSecret("");
     setGenericUrl("");
     setGenericHeadersJson("");
   };
@@ -318,6 +324,8 @@ export function NotificationsPage() {
       botTokenMasked: strVal(cfg, "botTokenMasked") || undefined,
       deviceKeyMasked: strVal(cfg, "deviceKeyMasked") || undefined,
       appSecretMasked: strVal(cfg, "appSecretMasked") || undefined,
+      webhookSecretMasked: strVal(cfg, "webhookSecretMasked") || undefined,
+      verificationTokenMasked: strVal(cfg, "verificationTokenMasked") || undefined,
     });
     setChId(ch.channelId);
     setChType(ch.type);
@@ -337,11 +345,13 @@ export function NotificationsPage() {
       if (ch.type === "feishu") {
         setFeishuAppId(strVal(cfg, "appId"));
         setFeishuAppSecret(strVal(cfg, "appSecret"));
+        setFeishuVerificationToken(strVal(cfg, "verificationToken"));
       }
     } else if (ch.type === "telegram") {
       setTgBotToken(strVal(cfg, "botToken"));
       setTgChatId(strVal(cfg, "chatId"));
       setTgApiBase(strVal(cfg, "apiBase"));
+      setTgWebhookSecret(strVal(cfg, "webhookSecret"));
     } else if (ch.type === "webhook") {
       setGenericUrl(strVal(cfg, "url"));
       const headers = cfg.headers;
@@ -407,6 +417,9 @@ export function NotificationsPage() {
       if (chType === "feishu") {
         if (feishuAppId.trim()) out.appId = feishuAppId.trim();
         if (feishuAppSecret.trim()) out.appSecret = feishuAppSecret.trim();
+        if (feishuVerificationToken.trim()) {
+          out.verificationToken = feishuVerificationToken.trim();
+        }
       }
       return out;
     }
@@ -425,6 +438,7 @@ export function NotificationsPage() {
       if (!hasToken || !chatId) throw new Error(t("notify.errTelegramFields"));
       const out: Record<string, unknown> = { chatId, ...(botToken ? { botToken } : {}) };
       if (tgApiBase.trim()) out.apiBase = tgApiBase.trim();
+      if (tgWebhookSecret.trim()) out.webhookSecret = tgWebhookSecret.trim();
       return out;
     }
 
@@ -1679,6 +1693,50 @@ export function NotificationsPage() {
                 <p className="pl-help-text" style={{ marginTop: -4 }}>
                   {t("notify.feishuImageHint")}
                 </p>
+                <div className="pl-field">
+                  <span className="pl-label">
+                    {t("notify.fieldFeishuVerificationToken")}{" "}
+                    {editingSecretMasks.verificationTokenMasked && (
+                      <Badge tone="success">{t("settings.ocr.configured")}</Badge>
+                    )}
+                  </span>
+                  <SecretInput
+                    savedMasked={editingSecretMasks.verificationTokenMasked}
+                    placeholder="v2_xxxxxxxxxxxx"
+                    value={feishuVerificationToken}
+                    onRevealSaved={async () =>
+                      (await api.revealChannelSecrets(chId)).secrets.verificationToken ?? ""
+                    }
+                    onChange={setFeishuVerificationToken}
+                  />
+                </div>
+                {chId && (
+                  <div className="pl-field">
+                    <span className="pl-label">{t("notify.callbackUrlLabel")}</span>
+                    <div className="pl-row pl-gap-1-5">
+                      <input
+                        readOnly
+                        className="pl-input mono pl-flex-1"
+                        value={`${window.location.origin}/api/approvals/callbacks/feishu/${encodeURIComponent(chId)}`}
+                      />
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          const url = `${window.location.origin}/api/approvals/callbacks/feishu/${encodeURIComponent(chId)}`;
+                          void navigator.clipboard
+                            ?.writeText(url)
+                            .then(() => {
+                              pushToast(t("notify.callbackUrlCopied"), { tone: "success" });
+                            })
+                            .catch(() => {});
+                        }}
+                      >
+                        <Copy size={12} />
+                      </Button>
+                    </div>
+                    <p className="pl-help-text">{t("notify.feishuCallbackHint")}</p>
+                  </div>
+                )}
               </>
             )}
           </>
@@ -1723,6 +1781,50 @@ export function NotificationsPage() {
                 onChange={(e) => setTgApiBase(e.target.value)}
               />
             </label>
+            <div className="pl-field">
+              <span className="pl-label">
+                {t("notify.fieldTgWebhookSecret")}{" "}
+                {editingSecretMasks.webhookSecretMasked && (
+                  <Badge tone="success">{t("settings.ocr.configured")}</Badge>
+                )}
+              </span>
+              <SecretInput
+                savedMasked={editingSecretMasks.webhookSecretMasked}
+                placeholder="my-webhook-secret-token"
+                value={tgWebhookSecret}
+                onRevealSaved={async () =>
+                  (await api.revealChannelSecrets(chId)).secrets.webhookSecret ?? ""
+                }
+                onChange={setTgWebhookSecret}
+              />
+            </div>
+            {chId && (
+              <div className="pl-field">
+                <span className="pl-label">{t("notify.callbackUrlLabel")}</span>
+                <div className="pl-row pl-gap-1-5">
+                  <input
+                    readOnly
+                    className="pl-input mono pl-flex-1"
+                    value={`${window.location.origin}/api/approvals/callbacks/telegram/${encodeURIComponent(chId)}`}
+                  />
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      const url = `${window.location.origin}/api/approvals/callbacks/telegram/${encodeURIComponent(chId)}`;
+                      void navigator.clipboard
+                        ?.writeText(url)
+                        .then(() => {
+                          pushToast(t("notify.callbackUrlCopied"), { tone: "success" });
+                        })
+                        .catch(() => {});
+                    }}
+                  >
+                    <Copy size={12} />
+                  </Button>
+                </div>
+                <p className="pl-help-text">{t("notify.tgCallbackHint")}</p>
+              </div>
+            )}
           </>
         )}
 

@@ -4,7 +4,11 @@ import type { ControlPlaneContext } from "./context.js";
 import { sendJson, serveStaticSpa } from "./http-utils.js";
 import { routePublicAgentRequests } from "./routes/agent.js";
 import { routeAiRequests } from "./routes/ai.js";
-import { routeApprovalRequests, routePublicApprovalResolve } from "./routes/approvals.js";
+import {
+  routeApprovalRequests,
+  routePublicApprovalResolve,
+  routePublicChannelApprovalCallback,
+} from "./routes/approvals.js";
 import { routeAuditRequests } from "./routes/audit.js";
 import {
   checkRequestAuth,
@@ -78,6 +82,11 @@ export async function routeHttpRequest(
 
   // 公开免会话审批回调入口（仅当携带 X-Approval-Token 头时拦截，供 SW 通知栏按钮使用）
   if (await routePublicApprovalResolve(req, res, ctx, method, url)) {
+    return;
+  }
+
+  // 公开第三方渠道审批交互回调入口（Telegram Inline Keyboard / 飞书互动卡片，各自校验渠道密钥）
+  if (await routePublicChannelApprovalCallback(req, res, ctx, method, url)) {
     return;
   }
 

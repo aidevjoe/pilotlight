@@ -262,4 +262,7 @@ export const monitorZhCN = {
   "history.artifactDownloadBtn": "下载",
   "history.batchColAccount": "账号",
   "history.batchOutputTotal": "数值合计",
+  "history.approvalsTitle": "关联审批 ({count})",
+  "history.approvalsPendingBadge": "{count} 待处理",
+  "history.approvalsTriggeredByBadge": "由此审批触发",
 } as const;

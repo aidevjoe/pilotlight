@@ -1,4 +1,9 @@
-import { DEFAULT_HEADLESS_POOL_ID, isHeadlessTargetId, type LogEvent } from "@pilot/contracts";
+import {
+  type ApprovalPublicView,
+  DEFAULT_HEADLESS_POOL_ID,
+  isHeadlessTargetId,
+  type LogEvent,
+} from "@pilot/contracts";
 import {
   AlertTriangle,
   Camera,
@@ -11,16 +16,21 @@ import {
   Play,
   RefreshCw,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api/client.js";
 import type { RunArtifactItem, RunSummaryItem } from "../../lib/api/types.js";
 import { useI18n } from "../../lib/i18n/index.js";
 import { formatDuration, formatRunKind, formatRunStatus } from "../../lib/labels.js";
 import { useAppStore } from "../../lib/store.js";
+import {
+  type ApprovalActionSubmitPayload,
+  ApprovalItemContent,
+} from "../approvals/ApprovalItemContent.js";
 import { LiveLogViewer } from "../logs/LiveLogViewer.js";
 import {
   Badge,
   Button,
+  ConfirmDialog,
   Drawer,
   EmptyState,
   ErrorState,
@@ -49,12 +59,27 @@ export function RunDetailDrawer({
   onSelectRunId?: (runId: string) => void;
   onAfterRerun?: () => void | Promise<void>;
 }) {
-  const { isHeadlessMode, devices, pushToast, notifyRunStarted, refreshStatus, navigate } =
-    useAppStore();
+  const {
+    isHeadlessMode,
+    devices,
+    approvalVersion,
+    pushToast,
+    notifyRunStarted,
+    refreshStatus,
+    navigate,
+  } = useAppStore();
   const { t, formatDateTime } = useI18n();
 
   const [fetchedRun, setFetchedRun] = useState<RunSummaryItem | null>(null);
   const [activeArtifacts, setActiveArtifacts] = useState<RunArtifactItem[]>([]);
+  const [runApprovals, setRunApprovals] = useState<ApprovalPublicView[]>([]);
+  const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null);
+  const [confirmCancelApproval, setConfirmCancelApproval] = useState<ApprovalPublicView | null>(
+    null,
+  );
+  const [confirmApprovalAction, setConfirmApprovalAction] =
+    useState<ApprovalActionSubmitPayload | null>(null);
+  const [approvalNowMs, setApprovalNowMs] = useState(() => Date.now());
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [drawerTab, setDrawerTab] = useState<RunDetailDrawerTab>(initialTab);
@@ -118,6 +143,8 @@ export function RunDetailDrawer({
   }, []);
 
   useEffect(() => {
+    setConfirmCancelApproval(null);
+    setConfirmApprovalAction(null);
     if (!runId) {
       setFetchedRun(null);
       setActiveArtifacts([]);
@@ -147,6 +174,74 @@ export function RunDetailDrawer({
       cancelled = true;
     };
   }, [runId]);
+
+  const activeRunIdRef = useRef<string | null>(runId);
+  activeRunIdRef.current = runId;
+
+  const loadRunApprovals = useCallback(async (targetRunId: string) => {
+    try {
+      const res = await api.listApprovals({ runId: targetRunId, limit: 20 });
+      if (activeRunIdRef.current !== targetRunId) return;
+      setRunApprovals(res.items);
+      setApprovalNowMs(Date.now());
+    } catch {
+      if (activeRunIdRef.current !== targetRunId) return;
+      setRunApprovals([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void approvalVersion;
+    if (!runId) {
+      setRunApprovals([]);
+      return;
+    }
+    void loadRunApprovals(runId);
+  }, [runId, approvalVersion, loadRunApprovals]);
+
+  useEffect(() => {
+    if (!runApprovals.some((a) => a.status === "pending")) return;
+    const timer = window.setInterval(() => setApprovalNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [runApprovals]);
+
+  const handleResolveApproval = async ({ item, action, values }: ApprovalActionSubmitPayload) => {
+    setApprovalBusyId(item.approvalId);
+    try {
+      const res = await api.resolveApproval(item.approvalId, action.id, values);
+      if (res.alreadyResolved) {
+        pushToast(t("approvals.toastAlreadyHandled"), { tone: "info" });
+      } else if (res.ok) {
+        pushToast(t("approvals.toastResolved"), { tone: "success", detail: res.message });
+      } else {
+        pushToast(t("approvals.toastActionFailed"), { tone: "warn", detail: res.message });
+      }
+      await Promise.all([runId ? loadRunApprovals(runId) : Promise.resolve(), refreshStatus()]);
+    } catch (err) {
+      pushToast(t("approvals.toastActionFailed"), {
+        tone: "danger",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setApprovalBusyId(null);
+    }
+  };
+
+  const handleCancelApproval = async (item: ApprovalPublicView) => {
+    setApprovalBusyId(item.approvalId);
+    try {
+      await api.cancelApproval(item.approvalId);
+      pushToast(t("approvals.toastCancelled"), { tone: "info" });
+      await Promise.all([runId ? loadRunApprovals(runId) : Promise.resolve(), refreshStatus()]);
+    } catch (err) {
+      pushToast(t("approvals.toastActionFailed"), {
+        tone: "danger",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setApprovalBusyId(null);
+    }
+  };
 
   const effectiveIncludeDebug = includeDebug || levels === "debug";
 
@@ -492,6 +587,59 @@ export function RunDetailDrawer({
 
               <InternalIdMeta id={activeRun.runId} label={t("history.runIdLabel")} />
 
+              {runApprovals.length > 0 && (
+                <section className="pl-drawer-section">
+                  <div className="pl-drawer-section-head">
+                    <div className="pl-row pl-gap-2 pl-flex-wrap">
+                      <strong>{t("history.approvalsTitle", { count: runApprovals.length })}</strong>
+                      {runApprovals.some((a) => a.status === "pending") && (
+                        <Badge tone="warn">
+                          {t("history.approvalsPendingBadge", {
+                            count: runApprovals.filter((a) => a.status === "pending").length,
+                          })}
+                        </Badge>
+                      )}
+                    </div>
+                  </div>
+                  <div className="pl-flex-col pl-gap-3">
+                    {runApprovals.map((apr, idx) => (
+                      <div
+                        key={apr.approvalId}
+                        style={
+                          idx > 0
+                            ? {
+                                paddingTop: 12,
+                                borderTop: "1px solid var(--border-subtle)",
+                              }
+                            : undefined
+                        }
+                      >
+                        {apr.triggeredRunId === activeRun.runId &&
+                          apr.runId !== activeRun.runId && (
+                            <div className="pl-mb-1-5">
+                              <Badge tone="info">{t("history.approvalsTriggeredByBadge")}</Badge>
+                            </div>
+                          )}
+                        <ApprovalItemContent
+                          item={apr}
+                          nowMs={approvalNowMs}
+                          currentRunId={activeRun.runId}
+                          showStatusBadge
+                          busy={approvalBusyId === apr.approvalId}
+                          onNavigateRun={(targetId) =>
+                            onSelectRunId ? onSelectRunId(targetId) : navigate("history", targetId)
+                          }
+                          onSubmitAction={(payload) => void handleResolveApproval(payload)}
+                          onRequestConfirmAction={setConfirmApprovalAction}
+                          onRequestCancel={setConfirmCancelApproval}
+                          onValidationError={(msg) => pushToast(msg, { tone: "warn" })}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
               <RunOutputPanel
                 output={activeRun.output}
                 artifacts={activeArtifacts}
@@ -752,6 +900,44 @@ export function RunDetailDrawer({
           )}
         </>
       )}
+
+      <ConfirmDialog
+        open={Boolean(confirmCancelApproval)}
+        danger
+        title={t("approvals.confirmCancelTitle", { title: confirmCancelApproval?.title ?? "" })}
+        message={t("approvals.confirmCancelMsg")}
+        confirmLabel={t("approvals.cancelBtn")}
+        onClose={() => setConfirmCancelApproval(null)}
+        onConfirm={() => {
+          const target = confirmCancelApproval;
+          setConfirmCancelApproval(null);
+          if (target) void handleCancelApproval(target);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(confirmApprovalAction)}
+        danger={confirmApprovalAction?.action.style === "danger"}
+        title={t("approvals.confirmActionTitle", {
+          action: confirmApprovalAction?.action.label ?? "",
+        })}
+        message={t(
+          confirmApprovalAction?.action.style === "danger"
+            ? "approvals.confirmDangerActionMsg"
+            : "approvals.confirmActionMsg",
+          {
+            title: confirmApprovalAction?.item.title ?? "",
+            action: confirmApprovalAction?.action.label ?? "",
+          },
+        )}
+        confirmLabel={confirmApprovalAction?.action.label ?? t("common.confirmAction")}
+        onClose={() => setConfirmApprovalAction(null)}
+        onConfirm={() => {
+          const target = confirmApprovalAction;
+          setConfirmApprovalAction(null);
+          if (target) void handleResolveApproval(target);
+        }}
+      />
     </Drawer>
   );
 }

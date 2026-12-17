@@ -25,11 +25,153 @@ const WEB_PUSH_MAX_BODY_CHARS = 300;
 const tAdapter = createMessageCatalog({
   "zh-CN": {
     screenshotLink: "截图: {url}",
+    openApproval: "前往控制台处理",
   },
   "en-US": {
     screenshotLink: "Screenshot: {url}",
+    openApproval: "Open in Pilotlight",
   },
 });
+
+const TELEGRAM_CALLBACK_PREFIX = "pl:apr:";
+const TELEGRAM_MAX_CALLBACK_DATA_BYTES = 64;
+
+function isPublicHttpsUrl(url?: string): url is string {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    if (host === "localhost" || host === "127.0.0.1" || host === "::1") return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function buildTelegramApprovalReplyMarkup(
+  event: NotificationEvent,
+  fullUrl?: string,
+  locale?: AppLocale,
+  enableCallbacks = true,
+):
+  | { inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string }>> }
+  | undefined {
+  const approvalId =
+    typeof event.pushData?.approvalId === "string" ? event.pushData.approvalId.trim() : "";
+  if (!approvalId) return undefined;
+  const hasFields = event.metadata?.hasFields === true;
+  const rows: Array<Array<{ text: string; callback_data?: string; url?: string }>> = [];
+
+  if (enableCallbacks && !hasFields && event.actions && event.actions.length > 0) {
+    const actionButtons: Array<{ text: string; callback_data: string }> = [];
+    for (const a of event.actions.slice(0, 3)) {
+      const callbackData = `${TELEGRAM_CALLBACK_PREFIX}${approvalId}:${a.action}`;
+      if (Buffer.byteLength(callbackData, "utf8") <= TELEGRAM_MAX_CALLBACK_DATA_BYTES) {
+        actionButtons.push({ text: a.title, callback_data: callbackData });
+      }
+    }
+    if (actionButtons.length > 0) {
+      rows.push(actionButtons);
+    }
+  }
+
+  if (isPublicHttpsUrl(fullUrl)) {
+    rows.push([{ text: tAdapter(locale, "openApproval"), url: fullUrl }]);
+  }
+
+  return rows.length > 0 ? { inline_keyboard: rows } : undefined;
+}
+
+function feishuHeaderTemplate(severity?: string): string {
+  switch (severity) {
+    case "critical":
+    case "error":
+      return "red";
+    case "warn":
+      return "orange";
+    default:
+      return "blue";
+  }
+}
+
+export function buildFeishuApprovalCard(input: {
+  title: string;
+  body: string;
+  severity?: string;
+  approvalId: string;
+  actions: Array<{ action: string; title: string; style?: "primary" | "default" | "danger" }>;
+  fullUrl?: string;
+  locale?: AppLocale;
+}): Record<string, unknown> {
+  const buttons: Array<Record<string, unknown>> = input.actions.slice(0, 3).map((a) => ({
+    tag: "button",
+    text: { tag: "plain_text", content: a.title },
+    type: a.style === "primary" ? "primary" : a.style === "danger" ? "danger" : "default",
+    value: {
+      pilot: "approval",
+      approvalId: input.approvalId,
+      action: a.action,
+    },
+  }));
+  if (input.fullUrl) {
+    buttons.push({
+      tag: "button",
+      text: { tag: "plain_text", content: tAdapter(input.locale, "openApproval") },
+      type: "default",
+      multi_url: {
+        url: input.fullUrl,
+        pc_url: input.fullUrl,
+        android_url: input.fullUrl,
+        ios_url: input.fullUrl,
+      },
+    });
+  }
+  return {
+    config: { wide_screen_mode: true },
+    header: {
+      title: { tag: "plain_text", content: input.title },
+      template: feishuHeaderTemplate(input.severity),
+    },
+    elements: [
+      {
+        tag: "div",
+        text: { tag: "lark_md", content: input.body || input.title },
+      },
+      {
+        tag: "action",
+        actions: buttons,
+      },
+    ],
+  };
+}
+
+export function buildFeishuResolvedCard(input: {
+  title: string;
+  body?: string;
+  statusText: string;
+  template?: "green" | "grey" | "red";
+}): Record<string, unknown> {
+  const elements: Array<Record<string, unknown>> = [];
+  if (input.body) {
+    elements.push({
+      tag: "div",
+      text: { tag: "lark_md", content: input.body },
+    });
+  }
+  elements.push({
+    tag: "note",
+    elements: [{ tag: "plain_text", content: input.statusText }],
+  });
+  return {
+    config: { wide_screen_mode: true },
+    header: {
+      title: { tag: "plain_text", content: input.title },
+      template: input.template ?? "green",
+    },
+    elements,
+  };
+}
 
 export interface NotificationAdapterOptions {
   fetchImpl?: typeof fetch;
@@ -326,7 +468,43 @@ export class FeishuNotificationAdapter implements NotificationChannelAdapter {
         ? channel.config.openApiBase.trim().replace(/\/+$/, "")
         : "https://open.feishu.cn";
 
+    const verificationToken =
+      typeof channel.config.verificationToken === "string"
+        ? channel.config.verificationToken.trim()
+        : undefined;
     const { fullUrl } = resolveNotificationActionUrl(event, this.getPublicBaseUrl?.());
+    const approvalId =
+      typeof event.pushData?.approvalId === "string" ? event.pushData.approvalId.trim() : "";
+    const hasFields = event.metadata?.hasFields === true;
+
+    if (
+      approvalId &&
+      !hasFields &&
+      verificationToken &&
+      event.actions &&
+      event.actions.length > 0
+    ) {
+      try {
+        const cardPayload: Record<string, unknown> = {
+          msg_type: "interactive",
+          card: buildFeishuApprovalCard({
+            title: event.title,
+            body: event.body,
+            severity: event.severity,
+            approvalId,
+            actions: event.actions,
+            fullUrl,
+            locale: this.getLocale?.(),
+          }),
+        };
+        this.attachSignature(cardPayload, secret);
+        await postJson(this.fetchImpl, webhookUrl, cardPayload);
+        return;
+      } catch {
+        // 交互卡片发送失败时自动降级为标准消息，确保审批通知不丢失
+      }
+    }
+
     const bodyText = appendActionLinkIfMissing(event.body, fullUrl);
     const image = resolveFirstImageAttachment(event.attachments);
     if (image?.bytes && appId && appSecret) {
@@ -414,16 +592,22 @@ export class WeComNotificationAdapter implements NotificationChannelAdapter {
   readonly type = "wecom" as const;
   private readonly fetchImpl: typeof fetch;
   private readonly getPublicBaseUrl?: () => string | undefined;
+  private readonly getLocale?: () => AppLocale;
 
   constructor(options: NotificationAdapterOptions = {}) {
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
     this.getPublicBaseUrl = options.getPublicBaseUrl;
+    this.getLocale = options.getLocale;
   }
 
   async send(channel: NotificationChannelConfig, event: NotificationEvent): Promise<void> {
     const webhookUrl = asString(channel.config.webhookUrl, "webhookUrl");
     const { fullUrl } = resolveNotificationActionUrl(event, this.getPublicBaseUrl?.());
-    const bodyText = appendActionLinkIfMissing(event.body, fullUrl);
+    const isApproval = Boolean(event.pushData?.approvalId);
+    const bodyText =
+      isApproval && fullUrl
+        ? `${event.body}\n[${tAdapter(this.getLocale?.(), "openApproval")}](${fullUrl})`
+        : appendActionLinkIfMissing(event.body, fullUrl);
     await postJson(this.fetchImpl, webhookUrl, {
       msgtype: "markdown",
       markdown: {
@@ -451,10 +635,12 @@ export class TelegramNotificationAdapter implements NotificationChannelAdapter {
   readonly type = "telegram" as const;
   private readonly fetchImpl: typeof fetch;
   private readonly getPublicBaseUrl?: () => string | undefined;
+  private readonly getLocale?: () => AppLocale;
 
   constructor(options: NotificationAdapterOptions = {}) {
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
     this.getPublicBaseUrl = options.getPublicBaseUrl;
+    this.getLocale = options.getLocale;
   }
 
   async send(channel: NotificationChannelConfig, event: NotificationEvent): Promise<void> {
@@ -465,7 +651,15 @@ export class TelegramNotificationAdapter implements NotificationChannelAdapter {
         ? channel.config.apiBase.trim().replace(/\/+$/, "")
         : "https://api.telegram.org";
 
+    const webhookSecret =
+      typeof channel.config.webhookSecret === "string" ? channel.config.webhookSecret.trim() : "";
     const { fullUrl } = resolveNotificationActionUrl(event, this.getPublicBaseUrl?.());
+    const replyMarkup = buildTelegramApprovalReplyMarkup(
+      event,
+      fullUrl,
+      this.getLocale?.(),
+      Boolean(webhookSecret),
+    );
     const bodyText = appendActionLinkIfMissing(event.body, fullUrl);
     const fullText = `[${event.severity.toUpperCase()}] ${event.title}\n\n${bodyText}`;
     const image = resolveFirstImageAttachment(event.attachments);
@@ -480,6 +674,7 @@ export class TelegramNotificationAdapter implements NotificationChannelAdapter {
         await postJson(this.fetchImpl, `${apiBase}/bot${botToken}/sendMessage`, {
           chat_id: chatId,
           text: fullText,
+          ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
         });
       }
 
@@ -487,6 +682,9 @@ export class TelegramNotificationAdapter implements NotificationChannelAdapter {
         const form = new FormData();
         form.append("chat_id", chatId);
         form.append("caption", caption);
+        if (fitsCaption && replyMarkup) {
+          form.append("reply_markup", JSON.stringify(replyMarkup));
+        }
         const blob = new Blob([Uint8Array.from(image.bytes)], { type: image.mimeType });
         form.append("photo", blob, image.name);
         const res = await fetchWithTimeout(
@@ -513,6 +711,7 @@ export class TelegramNotificationAdapter implements NotificationChannelAdapter {
         await postJson(this.fetchImpl, `${apiBase}/bot${botToken}/sendMessage`, {
           chat_id: chatId,
           text: fullText,
+          ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
         });
       }
       try {
@@ -522,6 +721,7 @@ export class TelegramNotificationAdapter implements NotificationChannelAdapter {
           caption: fitsCaption
             ? fullText
             : `[${event.severity.toUpperCase()}] ${event.title}`.slice(0, TELEGRAM_MAX_CAPTION_LEN),
+          ...(fitsCaption && replyMarkup ? { reply_markup: replyMarkup } : {}),
         });
         return;
       } catch {
@@ -532,6 +732,7 @@ export class TelegramNotificationAdapter implements NotificationChannelAdapter {
     await postJson(this.fetchImpl, `${apiBase}/bot${botToken}/sendMessage`, {
       chat_id: chatId,
       text: fullText,
+      ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
     });
   }
 }

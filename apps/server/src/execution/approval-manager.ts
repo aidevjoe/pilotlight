@@ -541,7 +541,7 @@ export class ApprovalManager {
     this.triggerScriptHandler = handler;
   }
 
-  list(opts?: { status?: ApprovalStatus; limit?: number }): ApprovalPublicView[] {
+  list(opts?: { status?: ApprovalStatus; runId?: string; limit?: number }): ApprovalPublicView[] {
     return this.opts.approvalRepo.list(opts).map(toApprovalPublicView);
   }
 
@@ -571,6 +571,7 @@ export class ApprovalManager {
             actions: record.actions.slice(0, 3).map((a) => ({
               action: a.id,
               title: a.label,
+              ...(a.style ? { style: a.style } : {}),
             })),
           }
         : {}),

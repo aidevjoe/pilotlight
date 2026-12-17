@@ -52,6 +52,11 @@ npm run new -- alice.myshop-suite --suite --platforms android,ios
 npm run dev:run -- scripts/daily-sign --texts "每日签到,确定" --params '{"dryRun":true}'
 npm run dev:run -- scripts/api-monitor --headless --env '{"API_TOKEN":"demo"}'
 
+# HTTP / 画面 Fixture 录制回放与 CI 断言（断言不通过时退出码为 2）
+npm run dev:run -- scripts/api-monitor --headless --http-record fixtures/http.json
+npm run dev:run -- scripts/api-monitor --headless --http-mock fixtures/http.json --strict-http-mock --expect-status success --expect-output '{"ok":true}' --expect-http-calls ">=1"
+npm run dev:run -- scripts/daily-sign --screen-mock fixtures/screen.json --expect-status success
+
 # 真机采样与一键热推演练（需 Pilotlight 服务运行中）
 npm run dev:inspect -- android:m20 --ocr auto
 npm run dev:push -- scripts/daily-sign --device android:m20 --dry-run

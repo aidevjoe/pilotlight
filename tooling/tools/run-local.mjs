@@ -21,6 +21,12 @@ const VALUE_FLAGS = new Set([
   "--app",
   "--env",
   "--approval",
+  "--http-mock",
+  "--http-record",
+  "--screen-mock",
+  "--expect-status",
+  "--expect-output",
+  "--expect-http-calls",
 ]);
 const scriptArg = args.find(
   (a, i) => !a.startsWith("-") && !VALUE_FLAGS.has(args[i - 1] ?? ""),
@@ -28,7 +34,7 @@ const scriptArg = args.find(
 
 if (!scriptArg) {
   console.error(
-    'Usage: npm run dev:run -- <scripts/dir> [--entry <exportName>] [--platform android|ios|headless] [--headless] [--dry-run] [--app <pkg>] [--texts \'Text 1,Text 2\'] [--env \'{"API_TOKEN":"demo"}\'] [--params \'{"dryRun":true}\'] [--approval \'{"action":"approve","values":{},"payload":{}}\']',
+    'Usage: npm run dev:run -- <scripts/dir> [--entry <exportName>] [--platform android|ios|headless] [--headless] [--dry-run] [--app <pkg>] [--texts \'Text 1,Text 2\'] [--env \'{"API_TOKEN":"demo"}\'] [--params \'{"dryRun":true}\'] [--approval \'{"action":"approve","values":{},"payload":{}}\'] [--http-mock <file.json>] [--strict-http-mock] [--http-record <file.json>] [--screen-mock <file.json>] [--expect-status <status>] [--expect-output <json>] [--expect-http-calls <N|>=N>]',
   );
   process.exit(1);
 }
@@ -144,6 +150,138 @@ const texts = (readArg("--texts") ?? "Check In,Skip")
 
 let currentApp = readArg("--app") ?? manifest.targetApp?.androidPkg ?? "com.example.demo";
 
+// Optional HTTP mock playback / recording fixtures
+const httpMockArg = readArg("--http-mock");
+const strictHttpMock = args.includes("--strict-http-mock");
+const httpRecordArg = readArg("--http-record");
+const httpMockRules = [];
+if (httpMockArg) {
+  const fixturePath = path.resolve(repoRoot, httpMockArg);
+  if (!fs.existsSync(fixturePath)) {
+    console.error(`HTTP mock fixture not found: ${fixturePath}`);
+    process.exit(1);
+  }
+  const rawFixture = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
+  const list = Array.isArray(rawFixture)
+    ? rawFixture
+    : Array.isArray(rawFixture?.rules)
+      ? rawFixture.rules
+      : Array.isArray(rawFixture?.entries)
+        ? rawFixture.entries
+        : null;
+  if (!list) {
+    console.error(
+      `Invalid --http-mock fixture (expected array or { rules: [...] }): ${fixturePath}`,
+    );
+    process.exit(1);
+  }
+  for (const item of list) {
+    if (item && typeof item === "object") {
+      httpMockRules.push({ ...item, _used: false });
+    }
+  }
+}
+
+// Optional Screen mock fixture (single snapshot or sequence of frames)
+const screenMockArg = readArg("--screen-mock");
+let screenMockFrames = null;
+let screenMockFrameIndex = 0;
+let screenMockBaseDir = repoRoot;
+if (screenMockArg) {
+  const fixturePath = path.resolve(repoRoot, screenMockArg);
+  if (!fs.existsSync(fixturePath)) {
+    console.error(`Screen mock fixture not found: ${fixturePath}`);
+    process.exit(1);
+  }
+  screenMockBaseDir = path.dirname(fixturePath);
+  const rawFixture = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
+  if (Array.isArray(rawFixture)) {
+    screenMockFrames = rawFixture;
+  } else if (Array.isArray(rawFixture?.frames)) {
+    screenMockFrames = rawFixture.frames;
+  } else if (rawFixture && typeof rawFixture === "object") {
+    screenMockFrames = [rawFixture];
+  } else {
+    console.error(`Invalid --screen-mock fixture: ${fixturePath}`);
+    process.exit(1);
+  }
+}
+
+// Optional CI assertions
+const expectStatusArg = readArg("--expect-status")?.trim();
+const expectOutputArg = readArg("--expect-output");
+const expectOutputExpected =
+  expectOutputArg !== undefined ? JSON.parse(expectOutputArg) : undefined;
+const expectHttpCallsArg = readArg("--expect-http-calls")?.trim();
+
+function matchesUrlPattern(url, rule) {
+  if (rule.urlRegex) {
+    const re = new RegExp(rule.urlRegex);
+    return re.test(url);
+  }
+  if (!rule.url) return true;
+  const pattern = String(rule.url);
+  if (pattern.length >= 2 && pattern.startsWith("/") && pattern.lastIndexOf("/") > 0) {
+    const lastSlash = pattern.lastIndexOf("/");
+    const body = pattern.slice(1, lastSlash);
+    const flags = pattern.slice(lastSlash + 1);
+    try {
+      return new RegExp(body, flags).test(url);
+    } catch {
+      // fall through to substring check
+    }
+  }
+  return url === pattern || url.includes(pattern);
+}
+
+function deepSubsetMatch(actual, expected, pathPrefix = "output") {
+  if (expected === null || typeof expected !== "object") {
+    if (Object.is(actual, expected)) return [];
+    return [`${pathPrefix}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`];
+  }
+  if (Array.isArray(expected)) {
+    if (!Array.isArray(actual)) {
+      return [`${pathPrefix}: expected array, got ${JSON.stringify(actual)}`];
+    }
+    if (actual.length !== expected.length) {
+      return [`${pathPrefix}.length: expected ${expected.length}, got ${actual.length}`];
+    }
+    const errs = [];
+    for (let i = 0; i < expected.length; i++) {
+      errs.push(...deepSubsetMatch(actual[i], expected[i], `${pathPrefix}[${i}]`));
+    }
+    return errs;
+  }
+  if (!actual || typeof actual !== "object" || Array.isArray(actual)) {
+    return [`${pathPrefix}: expected object, got ${JSON.stringify(actual)}`];
+  }
+  const errs = [];
+  for (const [key, expVal] of Object.entries(expected)) {
+    errs.push(...deepSubsetMatch(actual[key], expVal, `${pathPrefix}.${key}`));
+  }
+  return errs;
+}
+
+function checkHttpCallsExpectation(actualCount, spec) {
+  const m = /^(>=|<=|>|<|==|=)?\s*(\d+)$/.exec(spec);
+  if (!m) {
+    return `Invalid --expect-http-calls format '${spec}' (expected e.g. '2', '>=1', '<=5')`;
+  }
+  const op = m[1] || "==";
+  const target = Number(m[2]);
+  const ok =
+    op === ">="
+      ? actualCount >= target
+      : op === "<="
+        ? actualCount <= target
+        : op === ">"
+          ? actualCount > target
+          : op === "<"
+            ? actualCount < target
+            : actualCount === target;
+  return ok ? null : `HTTP call count assertion failed: expected ${spec}, got ${actualCount}`;
+}
+
 function createHeadlessUnsupportedProxy(namespace) {
   const makeError = (method) => {
     const err = new Error(
@@ -240,25 +378,84 @@ try {
   const abortController = new AbortController();
   const startedAt = Date.now();
 
-  const buildSnapshot = (readSource = "auto") => ({
-    width: 1080,
-    height: 2400,
-    packageName: currentApp,
-    source: readSource === "tree" ? "ui" : readSource === "ocr" ? "ocr" : "mixed",
-    capturedAt: Date.now(),
-    nodes: texts.map((text, idx) => {
-      const top = 300 + idx * 160;
-      const bottom = top + 90;
+  let capturedOutput;
+  const getCurrentScreenFrame = () => {
+    if (!screenMockFrames || screenMockFrames.length === 0) return null;
+    return screenMockFrames[Math.min(screenMockFrameIndex, screenMockFrames.length - 1)];
+  };
+  const advanceScreenFrame = () => {
+    if (screenMockFrames && screenMockFrameIndex < screenMockFrames.length - 1) {
+      screenMockFrameIndex++;
+    }
+  };
+
+  const buildSnapshot = (readSource = "auto") => {
+    const frame = getCurrentScreenFrame();
+    if (frame) {
+      const width = Number(frame.width) || 1080;
+      const height = Number(frame.height) || 2400;
+      const pkg = frame.packageName || currentApp;
+      const rawNodes = Array.isArray(frame.nodes)
+        ? frame.nodes.map((n, idx) => {
+            const top = 300 + idx * 160;
+            const bounds = Array.isArray(n.bounds) ? n.bounds : [240, top, 840, top + 90];
+            return {
+              text: String(n.text ?? ""),
+              bounds,
+              source: n.source ?? (readSource === "tree" ? "ui" : "ocr"),
+              score: n.score ?? 0.99,
+              center: n.center ?? {
+                x: Math.round((bounds[0] + bounds[2]) / 2),
+                y: Math.round((bounds[1] + bounds[3]) / 2),
+              },
+              clickable: n.clickable ?? true,
+              ...(n.resourceId ? { resourceId: n.resourceId } : {}),
+              ...(n.className ? { className: n.className } : {}),
+              ...(n.contentDesc ? { contentDesc: n.contentDesc } : {}),
+            };
+          })
+        : (Array.isArray(frame.texts) ? frame.texts : texts).map((text, idx) => {
+            const top = 300 + idx * 160;
+            const bottom = top + 90;
+            return {
+              text: String(text),
+              bounds: [240, top, 840, bottom],
+              source: readSource === "tree" ? "ui" : "ocr",
+              score: 0.99,
+              center: { x: 540, y: Math.round((top + bottom) / 2) },
+              clickable: true,
+            };
+          });
       return {
-        text,
-        bounds: [240, top, 840, bottom],
-        source: readSource === "tree" ? "ui" : "ocr",
-        score: 0.99,
-        center: { x: 540, y: Math.round((top + bottom) / 2) },
-        clickable: true,
+        width,
+        height,
+        packageName: pkg,
+        source:
+          frame.source ?? (readSource === "tree" ? "ui" : readSource === "ocr" ? "ocr" : "mixed"),
+        capturedAt: Date.now(),
+        nodes: rawNodes,
       };
-    }),
-  });
+    }
+    return {
+      width: 1080,
+      height: 2400,
+      packageName: currentApp,
+      source: readSource === "tree" ? "ui" : readSource === "ocr" ? "ocr" : "mixed",
+      capturedAt: Date.now(),
+      nodes: texts.map((text, idx) => {
+        const top = 300 + idx * 160;
+        const bottom = top + 90;
+        return {
+          text,
+          bounds: [240, top, 840, bottom],
+          source: readSource === "tree" ? "ui" : "ocr",
+          score: 0.99,
+          center: { x: 540, y: Math.round((top + bottom) / 2) },
+          clickable: true,
+        };
+      }),
+    };
+  };
 
   const matchNode = (node, matcher) => {
     if (matcher.text !== undefined) {
@@ -266,6 +463,8 @@ try {
       if (matcher.text instanceof RegExp && !matcher.text.test(node.text)) return false;
     }
     if (matcher.textContains && !node.text.includes(matcher.textContains)) return false;
+    if (matcher.resourceId && node.resourceId !== matcher.resourceId) return false;
+    if (matcher.className && node.className !== matcher.className) return false;
     if (matcher.clickable !== undefined && Boolean(node.clickable) !== matcher.clickable)
       return false;
     return true;
@@ -283,9 +482,111 @@ try {
     throw err;
   };
 
+  const httpCallLog = [];
+  const recordedHttpRules = [];
+
   const mockHttpFetch = async (url, opts = {}) => {
     const method = (opts.method ?? "GET").toUpperCase();
     const impersonate = parseMockImpersonate(opts.impersonate);
+
+    if (httpMockRules.length > 0) {
+      const matchedIdx = httpMockRules.findIndex((rule) => {
+        if (rule.once && rule._used) return false;
+        if (rule.method && String(rule.method).toUpperCase() !== method) return false;
+        return matchesUrlPattern(url, rule);
+      });
+      if (matchedIdx !== -1) {
+        const rule = httpMockRules[matchedIdx];
+        rule._used = true;
+        if (rule.delayMs && Number(rule.delayMs) > 0) {
+          await new Promise((r) => setTimeout(r, Math.min(Number(rule.delayMs), 200)));
+        }
+        const status = Number(rule.status ?? 200);
+        const headers = {
+          "content-type": "application/json",
+          ...(rule.headers && typeof rule.headers === "object" ? rule.headers : {}),
+        };
+        let bodyBuf;
+        let text;
+        if (typeof rule.bodyBase64 === "string") {
+          bodyBuf = Buffer.from(rule.bodyBase64, "base64");
+          text = bodyBuf.toString("utf8");
+        } else if (rule.json !== undefined) {
+          text = JSON.stringify(rule.json);
+          bodyBuf = Buffer.from(text, "utf8");
+        } else {
+          text = rule.text !== undefined ? String(rule.text) : "{}";
+          bodyBuf = Buffer.from(text, "utf8");
+        }
+        httpCallLog.push({ method, url, status, source: "mock", matchedRuleIndex: matchedIdx });
+        console.log(
+          `[MOCK http.fetch #${matchedIdx}] ${method} ${url} -> ${status}${impersonate ? ` [impersonate=${impersonate}]` : ""}`,
+        );
+        return {
+          ok: status >= 200 && status < 300,
+          status,
+          headers,
+          text,
+          bodyBase64: opts.responseType === "bytes" ? bodyBuf.toString("base64") : undefined,
+          bytes: opts.responseType === "bytes" ? new Uint8Array(bodyBuf) : undefined,
+        };
+      }
+      if (strictHttpMock && !httpRecordArg) {
+        throw new Error(`Strict HTTP mock: no fixture rule matched ${method} ${url}`);
+      }
+    }
+
+    if (httpRecordArg) {
+      console.log(
+        `[RECORD http.fetch] ${method} ${url}${impersonate ? ` [impersonate=${impersonate}]` : ""}`,
+      );
+      const liveRes = await globalThis.fetch(url, {
+        method,
+        headers: opts.headers,
+        body: opts.body,
+        signal: opts.signal,
+      });
+      const rawBuf = Buffer.from(await liveRes.arrayBuffer());
+      const resHeaders = {};
+      liveRes.headers.forEach((v, k) => {
+        resHeaders[k] = v;
+      });
+      const contentType = resHeaders["content-type"] || "";
+      const isBinary =
+        opts.responseType === "bytes" ||
+        /^(image|audio|video|application\/octet-stream|application\/pdf)/i.test(contentType);
+      const text = isBinary ? "" : rawBuf.toString("utf8");
+      let parsedJson;
+      if (!isBinary && /json/i.test(contentType)) {
+        try {
+          parsedJson = JSON.parse(text);
+        } catch {
+          parsedJson = undefined;
+        }
+      }
+      recordedHttpRules.push({
+        method,
+        url,
+        status: liveRes.status,
+        headers: resHeaders,
+        ...(isBinary
+          ? { bodyBase64: rawBuf.toString("base64") }
+          : parsedJson !== undefined
+            ? { json: parsedJson }
+            : { text }),
+      });
+      httpCallLog.push({ method, url, status: liveRes.status, source: "live" });
+      return {
+        ok: liveRes.ok,
+        status: liveRes.status,
+        headers: resHeaders,
+        text,
+        bodyBase64: opts.responseType === "bytes" ? rawBuf.toString("base64") : undefined,
+        bytes: opts.responseType === "bytes" ? new Uint8Array(rawBuf) : undefined,
+      };
+    }
+
+    httpCallLog.push({ method, url, status: 200, source: "default" });
     console.log(
       `[MOCK http.fetch] ${method} ${url}${impersonate ? ` [impersonate=${impersonate}]` : ""}`,
     );
@@ -526,6 +827,16 @@ try {
       return currentApp;
     },
     async screenshot() {
+      const frame = getCurrentScreenFrame();
+      if (frame?.screenshotBase64) {
+        return new Uint8Array(Buffer.from(String(frame.screenshotBase64), "base64"));
+      }
+      if (frame?.screenshotFile) {
+        const imgPath = path.resolve(screenMockBaseDir, String(frame.screenshotFile));
+        if (fs.existsSync(imgPath)) {
+          return new Uint8Array(fs.readFileSync(imgPath));
+        }
+      }
       return new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
     },
   };
@@ -542,8 +853,10 @@ try {
     },
     async click(matcher) {
       const hit = buildSnapshot("auto").nodes.find((n) => matchNode(n, matcher)) ?? null;
-      if (hit)
+      if (hit) {
         console.log(`[MOCK screen.click] "${hit.text}" @ (${hit.center.x}, ${hit.center.y})`);
+        advanceScreenFrame();
+      }
       return hit;
     },
     async waitFor(matcher) {
@@ -551,10 +864,12 @@ try {
     },
     async waitAndClick(matcher) {
       const hit = buildSnapshot("auto").nodes.find((n) => matchNode(n, matcher)) ?? null;
-      if (hit)
+      if (hit) {
         console.log(
           `[MOCK screen.waitAndClick] "${hit.text}" @ (${hit.center.x}, ${hit.center.y})`,
         );
+        advanceScreenFrame();
+      }
       return hit;
     },
     async waitGone() {
@@ -617,6 +932,7 @@ try {
       startedAt,
       pilotVersion: process.env.PILOT_VERSION?.trim() || "0.0.0-local",
       setOutput(data) {
+        capturedOutput = data;
         console.log("[OUTPUT]", JSON.stringify(data));
       },
       async saveArtifact(name, content, mimeType) {
@@ -955,6 +1271,58 @@ try {
   const result = useOnApproval ? await target.onApproval(ctx, approvalCtx) : await runFn(ctx);
   console.log("\n=== Result ===");
   console.log(JSON.stringify(result, null, 2));
+
+  if (httpRecordArg) {
+    const outPath = path.resolve(repoRoot, httpRecordArg);
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(
+      outPath,
+      `${JSON.stringify(
+        {
+          recordedAt: new Date().toISOString(),
+          scriptId: manifest.id,
+          entry: entryExport,
+          rules: recordedHttpRules,
+        },
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+    console.log(`\n[RECORD] Saved ${recordedHttpRules.length} HTTP rule(s) to ${outPath}`);
+  }
+
+  const assertionFailures = [];
+  if (expectStatusArg) {
+    const allowedStatuses = expectStatusArg
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const actualStatus = result?.status;
+    if (!allowedStatuses.includes(String(actualStatus))) {
+      assertionFailures.push(
+        `Status assertion failed: expected ${allowedStatuses.join(" | ")}, got ${JSON.stringify(actualStatus)}`,
+      );
+    }
+  }
+  if (expectOutputExpected !== undefined) {
+    const actualOutput = capturedOutput !== undefined ? capturedOutput : result?.output;
+    assertionFailures.push(...deepSubsetMatch(actualOutput, expectOutputExpected));
+  }
+  if (expectHttpCallsArg) {
+    const err = checkHttpCallsExpectation(httpCallLog.length, expectHttpCallsArg);
+    if (err) assertionFailures.push(err);
+  }
+
+  if (assertionFailures.length > 0) {
+    console.error("\n=== Assertion Failures ===");
+    for (const msg of assertionFailures) {
+      console.error(`  - ${msg}`);
+    }
+    process.exitCode = 2;
+  } else if (expectStatusArg || expectOutputExpected !== undefined || expectHttpCallsArg) {
+    console.log("\n=== Assertions Passed ===");
+  }
 } finally {
   fs.rmSync(tmpBundle, { force: true });
 }

@@ -68,10 +68,11 @@ description: >-
 ### 第 5 步：零真机 Mock 与静态门禁
 1. 本地模拟遍历核心分支（如需测试基于 `ctx.run.pilotVersion` 的版本分支，可设置 `PILOT_VERSION=<x.y.z>`）：
    ```bash
-   # 真机脚本 Mock 试跑
+   # 真机脚本 Mock 试跑（支持 --screen-mock <file.json> 多帧序列回放）
    npm run dev:run -- scripts/<folder> --texts "立即签到,跳过" --params '{"dryRun":true}'
-   # 无设备脚本 Mock 试跑（自动拦截 ctx.device / ctx.screen 误用）
+   # 无设备脚本 Mock 试跑（支持 --http-record / --http-mock / --strict-http-mock 与 CI 断言）
    npm run dev:run -- scripts/<folder> --headless --env '{"API_TOKEN":"demo"}' --dry-run
+   npm run dev:run -- scripts/<folder> --headless --http-mock fixtures/http.json --strict-http-mock --expect-status success --expect-output '{"ok":true}' --expect-http-calls ">=1"
    # 多入口套件通过 --entry 指定子任务 id 或 exportName
    npm run dev:run -- scripts/<folder> --entry <entryExport> --texts "15分后可领"
    ```

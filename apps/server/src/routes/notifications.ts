@@ -28,6 +28,8 @@ const SECRET_CONFIG_KEYS: ReadonlyArray<{ key: string; maskedKey: string }> = [
   { key: "botToken", maskedKey: "botTokenMasked" },
   { key: "deviceKey", maskedKey: "deviceKeyMasked" },
   { key: "appSecret", maskedKey: "appSecretMasked" },
+  { key: "webhookSecret", maskedKey: "webhookSecretMasked" },
+  { key: "verificationToken", maskedKey: "verificationTokenMasked" },
 ];
 
 const VALID_NOTIFY_EVENTS = new Set<NotifyRuleEventType>(NOTIFICATION_EVENT_TYPES);

@@ -37,6 +37,7 @@ export function ApprovalItemContent({
   item,
   nowMs,
   scriptLabel,
+  currentRunId,
   showStatusBadge = false,
   busy = false,
   onNavigateRun,
@@ -48,6 +49,7 @@ export function ApprovalItemContent({
   item: ApprovalPublicView;
   nowMs: number;
   scriptLabel?: string;
+  currentRunId?: string;
   showStatusBadge?: boolean;
   busy?: boolean;
   onNavigateRun: (runId: string) => void;
@@ -118,6 +120,8 @@ export function ApprovalItemContent({
     : undefined;
 
   const { runId, triggeredRunId } = item;
+  const showSourceRunBtn = Boolean(runId && runId !== currentRunId);
+  const showTriggeredRunBtn = Boolean(triggeredRunId && triggeredRunId !== currentRunId);
 
   return (
     <>
@@ -189,25 +193,27 @@ export function ApprovalItemContent({
           </div>
         </div>
 
-        <div className="pl-row pl-gap-1-5 pl-shrink-0">
-          {runId && (
-            <Button size="sm" variant="ghost" onClick={() => onNavigateRun(runId)} title={runId}>
-              <ExternalLink size={13} />
-              {t("approvals.sourceRun")}
-            </Button>
-          )}
-          {triggeredRunId && (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => onNavigateRun(triggeredRunId)}
-              title={triggeredRunId}
-            >
-              <ExternalLink size={13} />
-              {t("approvals.triggeredRun")}
-            </Button>
-          )}
-        </div>
+        {(showSourceRunBtn || showTriggeredRunBtn) && (
+          <div className="pl-row pl-gap-1-5 pl-shrink-0">
+            {showSourceRunBtn && runId && (
+              <Button size="sm" variant="ghost" onClick={() => onNavigateRun(runId)} title={runId}>
+                <ExternalLink size={13} />
+                {t("approvals.sourceRun")}
+              </Button>
+            )}
+            {showTriggeredRunBtn && triggeredRunId && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => onNavigateRun(triggeredRunId)}
+                title={triggeredRunId}
+              >
+                <ExternalLink size={13} />
+                {t("approvals.triggeredRun")}
+              </Button>
+            )}
+          </div>
+        )}
       </div>
 
       {item.body && (

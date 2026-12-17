@@ -270,4 +270,7 @@ export const monitorEnUS: Record<keyof typeof monitorZhCN, string> = {
   "history.artifactDownloadBtn": "Download",
   "history.batchColAccount": "Account",
   "history.batchOutputTotal": "Total",
+  "history.approvalsTitle": "Approvals ({count})",
+  "history.approvalsPendingBadge": "{count} pending",
+  "history.approvalsTriggeredByBadge": "Triggered by this approval",
 };

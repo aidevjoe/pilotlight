@@ -1341,9 +1341,10 @@ export const api = {
     }),
 
   // Approvals
-  listApprovals: (opts?: { status?: ApprovalStatus; limit?: number }) => {
+  listApprovals: (opts?: { status?: ApprovalStatus; runId?: string; limit?: number }) => {
     const q = new URLSearchParams();
     if (opts?.status) q.set("status", opts.status);
+    if (opts?.runId) q.set("runId", opts.runId);
     if (opts?.limit !== undefined) q.set("limit", String(opts.limit));
     const qs = q.toString();
     return request<{ items: ApprovalPublicView[]; pendingCount: number }>(

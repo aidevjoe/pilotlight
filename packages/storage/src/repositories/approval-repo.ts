@@ -194,21 +194,25 @@ export class ApprovalRepository {
     return row ? rowToRecord(row) : undefined;
   }
 
-  list(opts?: { status?: ApprovalStatus; limit?: number }): ApprovalRecord[] {
+  list(opts?: { status?: ApprovalStatus; runId?: string; limit?: number }): ApprovalRecord[] {
     const limit = Math.max(1, Math.min(200, Math.floor(opts?.limit ?? 50)));
+    const where: string[] = [];
+    const params: Array<string | number> = [];
     if (opts?.status) {
-      const rows = this.db.raw
-        .prepare("SELECT * FROM approvals WHERE status = ? ORDER BY created_at DESC LIMIT ?")
-        .all(opts.status, limit) as unknown as ApprovalRow[];
-      return rows.map(rowToRecord);
+      where.push("status = ?");
+      params.push(opts.status);
     }
+    if (opts?.runId) {
+      where.push("(run_id = ? OR triggered_run_id = ?)");
+      params.push(opts.runId, opts.runId);
+    }
+    const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
+    const orderSql = opts?.status
+      ? "ORDER BY created_at DESC"
+      : "ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END ASC, created_at DESC";
     const rows = this.db.raw
-      .prepare(
-        `SELECT * FROM approvals
-         ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END ASC, created_at DESC
-         LIMIT ?`,
-      )
-      .all(limit) as unknown as ApprovalRow[];
+      .prepare(`SELECT * FROM approvals ${whereSql} ${orderSql} LIMIT ?`)
+      .all(...params, limit) as unknown as ApprovalRow[];
     return rows.map(rowToRecord);
   }
 

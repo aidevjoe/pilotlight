@@ -58,8 +58,8 @@ export interface NotificationEvent {
   actionUrl?: string;
   /** 必达直通标记：绕过规则匹配、免打扰、冷却与去重窗口（用于审批等强交互请求） */
   bypassRules?: boolean;
-  /** 可选通知栏快捷操作按钮（Web Push SW 展示，平台通常最多显示 2~3 个） */
-  actions?: Array<{ action: string; title: string }>;
+  /** 可选通知栏快捷操作按钮（Web Push SW / Telegram Inline Keyboard / 飞书卡片展示，通常最多显示 2~3 个） */
+  actions?: Array<{ action: string; title: string; style?: "primary" | "default" | "danger" }>;
   /** 附带给 Web Push Service Worker 的结构化上下文（如 approvalId / approvalToken） */
   pushData?: Record<string, unknown>;
   tags?: string[];
