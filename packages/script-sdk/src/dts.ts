@@ -40,7 +40,7 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
     additionalProperties?: boolean;
   }
 
-  export type ScriptTriggerMode = "manual" | "queue" | "cooldown" | "hybrid";
+  export type ScriptTriggerMode = "standard" | "cooldown";
   export type ScriptPlatform = "android" | "ios" | "headless";
   export type ScriptTargetKind = "device" | "headless";
 
@@ -107,6 +107,7 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
     targetApp?: ScriptTargetApp;
     tags?: string[];
     triggerMode?: ScriptTriggerMode;
+    defaultInQueue?: boolean;
     platforms?: ScriptPlatform[];
     taskKinds?: ScriptTaskKindOption[];
     entries?: ScriptEntryDescriptor[];

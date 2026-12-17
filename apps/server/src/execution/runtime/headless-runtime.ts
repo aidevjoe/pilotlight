@@ -155,17 +155,23 @@ export class HeadlessTargetRuntime implements TargetRuntime {
   acquireSnippetLease(input: { target: ResolvedExecutionTarget }): SnippetExecutionLease {
     const targetId = input.target.id;
     return {
-      createCapabilities: async ({ evalRunId, runMode, control, trace }) => ({
+      createCapabilities: async ({ evalRunId, scriptId, runMode, control, trace }) => ({
         notify: new TraceNotifyHandle(
           trace,
           (evt) => this.opts.eventBus.emit("notification:emit", evt),
-          { runId: evalRunId, targetKind: "headless", targetId },
+          {
+            runId: evalRunId,
+            ...(scriptId ? { scriptId } : {}),
+            targetKind: "headless",
+            targetId,
+          },
           runMode,
         ),
         interact: new ApprovalInteractHandle({
           runMode,
           trace,
           manager: this.opts.approvalManager,
+          ...(scriptId ? { scriptId } : {}),
           runId: evalRunId,
           targetKind: "headless",
           targetId,

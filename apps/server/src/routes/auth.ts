@@ -222,6 +222,25 @@ function isCrossSiteRequest(req: IncomingMessage): boolean {
 }
 
 /**
+ * 仅在已通过控制台会话/免鉴权校验且非跨站的请求上，安全捕获控制台访问 Origin，
+ * 供未配置 publicBaseUrl 时作为通知深链的回退根地址。
+ * 严格遵守 PILOT_TRUST_PROXY：未启用可信代理时绝不信任 X-Forwarded-Proto / X-Forwarded-Host。
+ */
+export function recordObservedRequestOrigin(req: IncomingMessage, ctx: ControlPlaneContext): void {
+  if (isCrossSiteRequest(req)) return;
+  const proto = isSecureRequest(req) ? "https" : "http";
+  const forwardedHost = shouldTrustProxy()
+    ? (String(req.headers["x-forwarded-host"] ?? "")
+        .split(",")[0]
+        ?.trim() ?? "")
+    : "";
+  const host =
+    forwardedHost || (typeof req.headers.host === "string" ? req.headers.host.trim() : "");
+  if (!host) return;
+  ctx.recordObservedOrigin(`${proto}://${host}`);
+}
+
+/**
  * 统一鉴权校验（HTTP REST / SSE / 静态截图 / WebSocket Upgrade 共享）：
  * 1. 显式 PILOT_AUTH_DISABLED=true 时放行；
  * 2. 未启用强鉴权且无管理员账号、无启用 API Token 时放行（兼容本地开发与单测）；
@@ -334,6 +353,9 @@ export function checkRequestAuth(
 const publicAuthRouter = new Router()
   .get("/api/auth/state", ({ req, res, ctx, url }) => {
     const check = checkRequestAuth(req, url, ctx);
+    if (check.ok && (check.via === "session" || check.via === "open")) {
+      recordObservedRequestOrigin(req, ctx);
+    }
     sendJson(res, 200, {
       authRequired: check.authRequired,
       authDisabled: check.authDisabled,
@@ -386,6 +408,7 @@ const publicAuthRouter = new Router()
         summary: `Initialized admin account "${admin.username}"`,
         actor: { actorType: "admin", actorId: admin.username, actorLabel: admin.username },
       });
+      recordObservedRequestOrigin(req, ctx);
       res.setHeader(
         "Set-Cookie",
         buildSessionCookieHeader(session.sessionId, SESSION_MAX_AGE_SEC, isSecureRequest(req)),
@@ -493,6 +516,7 @@ const publicAuthRouter = new Router()
       summary: `Admin "${username}" signed in`,
       actor: { actorType: "admin", actorId: username, actorLabel: username },
     });
+    recordObservedRequestOrigin(req, ctx);
     res.setHeader(
       "Set-Cookie",
       buildSessionCookieHeader(session.sessionId, SESSION_MAX_AGE_SEC, isSecureRequest(req)),

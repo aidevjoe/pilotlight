@@ -560,6 +560,7 @@ export function createScriptContext(
         ...(runInfo.approval.sourceRunId !== undefined
           ? { sourceRunId: runInfo.approval.sourceRunId }
           : {}),
+        ...(runInfo.approval.selfCallback ? { selfCallback: true } : {}),
       })
     : undefined;
 

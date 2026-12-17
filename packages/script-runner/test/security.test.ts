@@ -502,13 +502,12 @@ describe("@pilot/script-runner security & sandbox", () => {
         androidPkg: "com.example.demo",
       },
       tags: ["demo", "suite"],
-      triggerMode: "hybrid",
       entries: [
         {
           id: "daily-task",
           name: "Daily Sync",
           exportName: "dailyTask",
-          triggerMode: "queue",
+          triggerMode: "standard",
           defaultEnabled: true,
           defaultInQueue: true,
         },

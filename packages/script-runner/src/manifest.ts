@@ -53,7 +53,7 @@ export function checkMinPilotVersion(
 }
 const VALID_ENTRY_EXT_RE = /\.(?:ts|mts|js|mjs)$/i;
 const VALID_EXPORT_NAME_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
-const VALID_TRIGGER_MODES = new Set<ScriptTriggerMode>(["manual", "queue", "cooldown", "hybrid"]);
+const VALID_TRIGGER_MODES = new Set<ScriptTriggerMode>(["standard", "cooldown"]);
 const VALID_PLATFORMS = new Set<ScriptPlatform>(["android", "ios", "headless"]);
 const VALID_PARAM_TYPES = new Set(["string", "number", "integer", "boolean", "array", "object"]);
 const PERMISSION_SET = new Set<string>(ALL_SCRIPT_PERMISSIONS);
@@ -293,10 +293,7 @@ function validateTriggerMode(raw: unknown, field: string): ScriptTriggerMode | u
     return undefined;
   }
   if (typeof raw !== "string" || !VALID_TRIGGER_MODES.has(raw as ScriptTriggerMode)) {
-    throw new ManifestValidationError(
-      `${field} must be one of manual | queue | cooldown | hybrid`,
-      field,
-    );
+    throw new ManifestValidationError(`${field} must be "standard" or "cooldown"`, field);
   }
   return raw as ScriptTriggerMode;
 }
@@ -587,6 +584,10 @@ export function parseManifest(raw: unknown): ScriptManifest {
     }
   }
 
+  if (raw.defaultInQueue !== undefined && typeof raw.defaultInQueue !== "boolean") {
+    throw new ManifestValidationError("manifest.defaultInQueue must be boolean", "defaultInQueue");
+  }
+
   const permissions = [...seen];
   const entries = validateEntries(raw.entries);
   const accountEnv = validateAccountEnv(raw.accountEnv, "manifest.accountEnv");
@@ -608,6 +609,7 @@ export function parseManifest(raw: unknown): ScriptManifest {
     targetApp: validateTargetApp(raw.targetApp),
     tags: validateTags(raw.tags),
     triggerMode: validateTriggerMode(raw.triggerMode, "manifest.triggerMode"),
+    defaultInQueue: raw.defaultInQueue,
     platforms: validatePlatforms(raw.platforms, "manifest.platforms"),
     taskKinds: validateTaskKinds(raw.taskKinds, "manifest.taskKinds"),
     entries,

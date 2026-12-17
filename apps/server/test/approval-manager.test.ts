@@ -754,6 +754,7 @@ describe("ApprovalManager", () => {
           payload: { taskName: "nightly-sync", attempt: 2 },
           resolvedBy: "admin",
           sourceRunId: "run-origin-self",
+          selfCallback: true,
         },
       },
     );

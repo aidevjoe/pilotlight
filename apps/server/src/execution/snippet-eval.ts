@@ -103,6 +103,7 @@ export interface SnippetEvalInput {
   dryRun?: boolean;
   params?: Record<string, unknown>;
   includeArtifactContent?: boolean;
+  signal?: AbortSignal;
 }
 
 export interface SnippetEvalResult {
@@ -113,6 +114,7 @@ export interface SnippetEvalResult {
   artifactContents?: Array<ScriptArtifactInfo & { content: Uint8Array }>;
   error?: string;
   errorCode?: string;
+  stack?: string;
   durationMs: number;
   logs: Array<{
     ts: number;
@@ -153,11 +155,12 @@ export async function executeSnippetEval(
     Math.min(maxTimeoutMs, Math.floor(input.timeoutMs ?? defaultTimeoutMs) || defaultTimeoutMs),
   );
   const allowedPermSet = new Set<string>(ALL_SCRIPT_PERMISSIONS);
+  const hasExplicitPermissions = Array.isArray(input.permissions);
   let permissions: ScriptPermission[] = (input.permissions ?? []).filter((p) =>
     allowedPermSet.has(p),
   );
   const scriptRecord = input.scriptId ? opts.scriptRepo.getById(input.scriptId) : undefined;
-  if (permissions.length === 0) {
+  if (!hasExplicitPermissions) {
     permissions = scriptRecord?.manifest.permissions
       ? (scriptRecord.manifest.permissions.filter((p) =>
           allowedPermSet.has(p),
@@ -226,6 +229,14 @@ export async function executeSnippetEval(
   const evalDir = await fsp.mkdtemp(path.join(os.tmpdir(), "pilot-eval-"));
   const evalRunId = `eval-${Date.now()}-${randomUUID().slice(0, 6)}`;
   const control = new RunControl();
+  const onExternalAbort = () => control.stop("Client aborted");
+  if (input.signal) {
+    if (input.signal.aborted) {
+      control.stop("Client aborted");
+    } else {
+      input.signal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
 
   try {
     const activeVer =
@@ -338,6 +349,7 @@ export async function executeSnippetEval(
 
     const capabilities = await snippetLease.createCapabilities({
       evalRunId,
+      ...(input.scriptId ? { scriptId: input.scriptId } : {}),
       permissions,
       dryRun,
       runMode,
@@ -492,10 +504,12 @@ export async function executeSnippetEval(
       ...(artifactContents && artifactContents.length > 0 ? { artifactContents } : {}),
       error: res.error !== undefined ? gateway.redactText(res.error) : undefined,
       errorCode: res.errorCode,
+      ...(res.stack !== undefined ? { stack: gateway.redactText(res.stack) } : {}),
       durationMs: res.durationMs,
       logs,
     };
   } finally {
+    input.signal?.removeEventListener("abort", onExternalAbort);
     snippetLease.release();
     await fsp.rm(evalDir, { recursive: true, force: true }).catch(() => undefined);
   }

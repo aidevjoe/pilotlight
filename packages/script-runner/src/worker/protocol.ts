@@ -50,6 +50,7 @@ export interface WorkerRpcClient {
   sleepRandom(minMs: number, maxMs: number): Promise<void>;
   abort(reason?: string): void;
   handleResponse(msg: RpcResponseMsg): void;
+  pendingCount(): number;
 }
 
 export function createWorkerRpcClient(): WorkerRpcClient {
@@ -136,5 +137,6 @@ export function createWorkerRpcClient(): WorkerRpcClient {
     sleepRandom,
     abort,
     handleResponse,
+    pendingCount: () => pending.size,
   };
 }

@@ -183,7 +183,7 @@ function validateActions(
       const resolvedScriptId = defaultTarget?.scriptId?.trim() || "";
       if (!resolvedScriptId) {
         throw new ValidationError(
-          "Approval action callback requires originating scriptId to be available",
+          "Approval action callback requires originating scriptId to be available (save the script first)",
         );
       }
       runScript = {
@@ -1042,6 +1042,7 @@ export class ApprovalManager {
           ...(finalRecord.payload ? { payload: finalRecord.payload } : {}),
           resolvedBy: input.resolvedBy,
           ...(finalRecord.runId ? { sourceRunId: finalRecord.runId } : {}),
+          ...(chosenSpec.callback ? { selfCallback: true } : {}),
         };
         try {
           const started = await this.triggerScriptHandler(mergedSpec, {

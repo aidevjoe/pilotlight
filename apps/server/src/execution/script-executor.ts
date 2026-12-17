@@ -440,6 +440,7 @@ export class ScriptExecutor {
         runId: input.runId,
         scriptId: script.scriptId,
         entryId: entryResolved.entry?.id ?? input.entryId,
+        permissions: manifest.permissions,
         runMode,
         session: input.session,
         control: input.control,
@@ -661,14 +662,14 @@ export class ScriptExecutor {
           const entryPlatforms = entry.platforms ?? manifest.platforms;
           if (
             entry.enabled &&
-            (mode === "cooldown" || mode === "hybrid") &&
+            mode === "cooldown" &&
             this.supportsPlatform(entryPlatforms, targetPlatform)
           ) {
             ids.push(formatScriptTargetId(script.scriptId, entry.id));
           }
         }
       } else if (
-        (manifest.triggerMode === "cooldown" || manifest.triggerMode === "hybrid") &&
+        manifest.triggerMode === "cooldown" &&
         this.supportsPlatform(manifest.platforms, targetPlatform)
       ) {
         ids.push(formatScriptTargetId(script.scriptId));
@@ -707,7 +708,7 @@ export class ScriptExecutor {
           }
         }
       } else if (
-        (manifest.triggerMode === "queue" || manifest.triggerMode === "hybrid") &&
+        manifest.defaultInQueue === true &&
         this.supportsPlatform(manifest.platforms, targetPlatform)
       ) {
         steps.push({

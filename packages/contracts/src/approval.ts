@@ -65,6 +65,8 @@ export interface ApprovalCallbackContext {
   payload?: Record<string, unknown>;
   resolvedBy?: string;
   sourceRunId?: string;
+  /** 仅当由动作的 `callback: true` 触发原脚本自身回调时为 true */
+  selfCallback?: boolean;
 }
 
 export interface ApprovalRecord {

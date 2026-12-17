@@ -537,22 +537,37 @@ export async function routeRunRequests(
     const dryRun = assertOptionalBooleanField(body.dryRun, "dryRun");
     const params = assertOptionalPlainObject(body.params, "params");
 
-    const result = await ctx.runManager.runSnippetEval({
-      targetKind,
-      targetId,
-      mode,
-      code,
-      entry,
-      files,
-      language,
-      scriptId,
-      permissions,
-      accountEnv,
-      allowedEnv,
-      timeoutMs,
-      dryRun,
-      params,
-    });
+    const abortController = new AbortController();
+    const onAbort = () => abortController.abort();
+    req.on("aborted", onAbort);
+    const onClose = () => {
+      if (!res.writableEnded) abortController.abort();
+    };
+    res.on("close", onClose);
+
+    let result: Awaited<ReturnType<typeof ctx.runManager.runSnippetEval>>;
+    try {
+      result = await ctx.runManager.runSnippetEval({
+        targetKind,
+        targetId,
+        mode,
+        code,
+        entry,
+        files,
+        language,
+        scriptId,
+        permissions,
+        accountEnv,
+        allowedEnv,
+        timeoutMs,
+        dryRun,
+        params,
+        signal: abortController.signal,
+      });
+    } finally {
+      req.off("aborted", onAbort);
+      res.off("close", onClose);
+    }
     recordAudit(ctx, req, {
       category: "script",
       action: mode === "script" ? "script.eval_draft" : "script.eval_snippet",

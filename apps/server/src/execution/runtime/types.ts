@@ -38,6 +38,7 @@ export interface RunExecutionLease {
     activityId: string;
     dryRun: boolean;
     skipOcrEnsure?: boolean;
+    skipAutoUnlock?: boolean;
     trace: TraceLoggerContract;
     control: RunControl;
   }): Promise<AutomationSession | undefined>;
@@ -56,6 +57,7 @@ export interface RunExecutionLease {
     runId: string;
     scriptId: string;
     entryId?: string;
+    permissions?: readonly ScriptPermission[];
     runMode: RunMode;
     session?: AutomationSession;
     control: RunControl;
@@ -78,6 +80,7 @@ export interface RunExecutionLease {
 export interface SnippetExecutionLease {
   createCapabilities(input: {
     evalRunId: string;
+    scriptId?: string;
     permissions: ScriptPermission[];
     dryRun: boolean;
     runMode: RunMode;

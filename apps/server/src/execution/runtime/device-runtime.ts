@@ -21,7 +21,7 @@ import {
 import type { ApprovalManager } from "../approval-manager.js";
 import type { DeviceSessionManager } from "../device-session.js";
 import type { HumanInterventionManager } from "../intervention-manager.js";
-import { LEASE_TTL_MS } from "../types.js";
+import { hasDevicePermissions, LEASE_TTL_MS } from "../types.js";
 import type {
   ResolvedExecutionTarget,
   RunExecutionLease,
@@ -222,13 +222,22 @@ export class DeviceTargetRuntime implements TargetRuntime {
 
     return {
       isLeaseLost: () => leaseLost,
-      prepareSession: async ({ runId, activityId, dryRun, skipOcrEnsure, trace, control }) =>
+      prepareSession: async ({
+        runId,
+        activityId,
+        dryRun,
+        skipOcrEnsure,
+        skipAutoUnlock,
+        trace,
+        control,
+      }) =>
         this.opts.deviceSessions.resolveDeviceSession({
           deviceId,
           runId,
           activityId,
           dryRun,
           skipOcrEnsure,
+          skipAutoUnlock,
           trace,
           control,
         }),
@@ -285,6 +294,7 @@ export class DeviceTargetRuntime implements TargetRuntime {
         runId,
         scriptId,
         entryId,
+        permissions,
         runMode,
         session,
         control,
@@ -297,13 +307,14 @@ export class DeviceTargetRuntime implements TargetRuntime {
         const deviceRec = this.opts.deviceRepo.getById(deviceId);
         const registeredName =
           deviceRec?.name ?? this.opts.deviceRepo.getById(session.device.deviceId)?.name;
+        const needsDeviceAccess = hasDevicePermissions(permissions);
         const ensureUnlocked = deviceRec
           ? async () =>
               this.opts.deviceSessions.ensureDeviceUnlocked(deviceRec, session.device, trace, {
                 context: "Device lock screen detected before/during run; auto-unlocked",
               })
           : undefined;
-        if (ensureUnlocked) {
+        if (ensureUnlocked && needsDeviceAccess) {
           await ensureUnlocked().catch(() => undefined);
         }
         const runDevice = session.device;
@@ -415,14 +426,24 @@ export class DeviceTargetRuntime implements TargetRuntime {
     const leaseToken = lease.lease.leaseToken;
 
     return {
-      createCapabilities: async ({ evalRunId, permissions, dryRun, runMode, control, trace }) => {
+      createCapabilities: async ({
+        evalRunId,
+        scriptId,
+        permissions,
+        dryRun,
+        runMode,
+        control,
+        trace,
+      }) => {
         const needsOcr = permissions.includes("ocr.read");
+        const needsDeviceAccess = hasDevicePermissions(permissions);
         const session = await this.opts.deviceSessions.resolveDeviceSession({
           deviceId: deviceRec.deviceId,
           runId: evalRunId,
           activityId: "__eval_snippet",
           dryRun,
           skipOcrEnsure: !needsOcr,
+          skipAutoUnlock: !needsDeviceAccess,
           trace,
           control,
         });
@@ -452,6 +473,7 @@ export class DeviceTargetRuntime implements TargetRuntime {
             runMode,
             trace: session.trace,
             manager: this.opts.approvalManager,
+            ...(scriptId ? { scriptId } : {}),
             runId: session.runId,
             targetKind: "device",
             targetId: session.device.deviceId,

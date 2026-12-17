@@ -202,6 +202,7 @@ const scriptRouter = new Router()
       targetApp?: ScriptTargetApp;
       tags?: string[];
       triggerMode?: ScriptTriggerMode;
+      defaultInQueue?: boolean;
       platforms?: ScriptPlatform[];
       taskKinds?: ScriptTaskKindOption[];
       accountEnv?: string;
@@ -255,6 +256,10 @@ const scriptRouter = new Router()
       targetApp: body.targetApp,
       tags: body.tags,
       triggerMode: body.triggerMode,
+      defaultInQueue:
+        body.defaultInQueue !== undefined
+          ? assertOptionalBooleanField(body.defaultInQueue, "defaultInQueue")
+          : assertOptionalBooleanField(body.manifest?.defaultInQueue, "manifest.defaultInQueue"),
       platforms: body.platforms,
       taskKinds: body.taskKinds,
       accountEnv: body.accountEnv !== undefined ? body.accountEnv : body.manifest?.accountEnv,

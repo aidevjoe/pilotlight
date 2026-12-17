@@ -52,6 +52,7 @@ export interface RunIsolatedResult {
   output?: unknown;
   error?: string;
   errorCode?: string;
+  stack?: string;
   durationMs: number;
   terminatedBy: TerminationReason;
   exitCode?: number | null;
@@ -82,6 +83,7 @@ interface WorkerToParentMsg {
   output?: unknown;
   error?: string;
   errorCode?: string;
+  stack?: string;
 }
 
 function resolveWorkerPath(): string {
@@ -199,6 +201,7 @@ export class L2SubprocessDriver implements IsolationDriver {
         output?: unknown;
         error?: string;
         errorCode?: string;
+        stack?: string;
       } | null = null;
       let stderrBuf = "";
       let stdoutLineBuf = "";
@@ -453,6 +456,7 @@ export class L2SubprocessDriver implements IsolationDriver {
             output: msg.output,
             error: msg.error,
             errorCode: msg.errorCode,
+            stack: typeof msg.stack === "string" ? msg.stack : undefined,
           };
           clearTimeout(timer);
           timer = undefined;
@@ -519,6 +523,7 @@ export class L2SubprocessDriver implements IsolationDriver {
             output: workerResult.output,
             error: workerResult.error,
             errorCode: workerResult.errorCode,
+            ...(workerResult.stack ? { stack: workerResult.stack } : {}),
             durationMs,
             terminatedBy: workerResult.ok ? "completed" : "error",
             exitCode,

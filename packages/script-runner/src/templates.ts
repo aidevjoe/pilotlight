@@ -14,7 +14,7 @@ const HELLO_DEVICE_MANIFEST: ScriptManifest = {
   entry: "index.ts",
   permissions: ["device.read"],
   platforms: ["android", "ios"],
-  triggerMode: "manual",
+  triggerMode: "standard",
   author: "Pilotlight",
   description:
     "No specific app or OCR service required. Reads device resolution, foreground app, and UI tree text/coordinates — ideal for first-time setup and diagnostics.",
@@ -67,7 +67,8 @@ const OCR_FIND_AND_TAP_MANIFEST: ScriptManifest = {
   entry: "index.ts",
   permissions: ["device.read", "ocr.read", "device.input"],
   platforms: ["android", "ios"],
-  triggerMode: "queue",
+  triggerMode: "standard",
+  defaultInQueue: true,
   params: {
     type: "object",
     properties: {
@@ -199,7 +200,8 @@ const FEED_BROWSE_LOOP_MANIFEST: ScriptManifest = {
   entry: "index.ts",
   permissions: ["device.read", "ocr.read", "device.input"],
   platforms: ["android", "ios"],
-  triggerMode: "queue",
+  triggerMode: "standard",
+  defaultInQueue: true,
   params: {
     type: "object",
     properties: {
@@ -423,7 +425,8 @@ const HEADLESS_PROTOCOL_STARTER_MANIFEST: ScriptManifest = {
   permissions: ["env.read", "env.status", "http.outbound", "kv.rw", "notify.send"],
   allowedEnv: ["API_TOKEN"],
   platforms: ["headless"],
-  triggerMode: "queue",
+  triggerMode: "standard",
+  defaultInQueue: true,
   params: {
     type: "object",
     properties: {

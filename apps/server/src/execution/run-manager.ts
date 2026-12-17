@@ -61,6 +61,7 @@ import {
   type ActiveRunSummary,
   type BusyPolicy,
   DEFAULT_MAX_DEVICE_QUEUE_SIZE,
+  hasDevicePermissions,
   type QueuedRunSummary,
   type RecoveryRunRecord,
   type RunKind,
@@ -558,6 +559,7 @@ export class RunManager {
     account?: RunAccountMeta;
     firstActivityId: string;
     skipOcrEnsure?: boolean;
+    skipAutoUnlock?: boolean;
     execute: (ctx: {
       handle: ActiveRunHandle;
       lease: RunExecutionLease;
@@ -617,6 +619,7 @@ export class RunManager {
           activityId: input.firstActivityId,
           dryRun,
           skipOcrEnsure: input.skipOcrEnsure,
+          skipAutoUnlock: input.skipAutoUnlock,
           trace,
           control,
         });
@@ -710,6 +713,7 @@ export class RunManager {
         : undefined;
     const stepLabels = new Map<string, string>();
     const filteredSteps: PipelineStep[] = [];
+    let queueNeedsDeviceAccess = false;
     for (const step of steps) {
       const scriptTarget = parseScriptTargetId(step.activityId);
       if (!scriptTarget) {
@@ -727,6 +731,12 @@ export class RunManager {
         !resolved.taskKindIds.some((k) => allowedKindsSet.has(k))
       ) {
         continue;
+      }
+      const stepPerms =
+        (resolved.activeVersion?.manifest.permissions as string[] | undefined) ??
+        resolved.script.manifest.permissions;
+      if (hasDevicePermissions(stepPerms)) {
+        queueNeedsDeviceAccess = true;
       }
       stepLabels.set(step.activityId, step.label || resolved.displayName);
       filteredSteps.push(step);
@@ -788,6 +798,7 @@ export class RunManager {
           batchId: input.batchId,
           account: input.account,
           firstActivityId: plannedSteps[0]?.activityId ?? "",
+          skipAutoUnlock: !queueNeedsDeviceAccess,
           execute: async ({ handle, lease, control, trace, session, setSession }) => {
             let completedCount = 0;
             let failedCount = 0;
@@ -1507,12 +1518,13 @@ export class RunManager {
     if (targetIds.length === 0) {
       throw new ValidationError(
         target.kind === "headless"
-          ? "No runnable headless patrol scripts; install and enable a cooldown or hybrid headless script first"
-          : "No runnable patrol scripts on this device; install and enable a cooldown or hybrid script first",
+          ? "No runnable headless patrol scripts; install and enable a cooldown headless script first"
+          : "No runnable patrol scripts on this device; install and enable a cooldown script first",
       );
     }
 
     const targetLabels = new Map<string, string>();
+    let patrolNeedsDeviceAccess = false;
     for (const id of targetIds) {
       const scriptTarget = parseScriptTargetId(id);
       if (!scriptTarget) {
@@ -1523,6 +1535,12 @@ export class RunManager {
         scriptTarget.entryId,
       );
       this.scripts.assertPlatformSupported(target.platform, resolved);
+      const stepPerms =
+        (resolved.activeVersion?.manifest.permissions as string[] | undefined) ??
+        resolved.script.manifest.permissions;
+      if (hasDevicePermissions(stepPerms)) {
+        patrolNeedsDeviceAccess = true;
+      }
       targetLabels.set(id, resolved.displayName);
     }
 
@@ -1562,6 +1580,7 @@ export class RunManager {
           scriptId: patrolAttribution.scriptId,
           entryId: patrolAttribution.entryId,
           firstActivityId: targetIds[0] ?? "",
+          skipAutoUnlock: !patrolNeedsDeviceAccess,
           execute: async ({ handle, lease, control, trace, session, setSession }) => {
             let claimedCount = 0;
             let capturedFailureSnapshot = false;
@@ -1827,6 +1846,7 @@ export class RunManager {
     const activePerms =
       (activeVersion?.manifest.permissions as string[] | undefined) ?? script.manifest.permissions;
     const needsOcr = activePerms.includes("ocr.read");
+    const needsDeviceAccess = hasDevicePermissions(activePerms);
 
     return this.queues.submitOrEnqueue({
       runId,
@@ -1855,6 +1875,7 @@ export class RunManager {
           account: input.account,
           firstActivityId: activityId,
           skipOcrEnsure: !needsOcr,
+          skipAutoUnlock: !needsDeviceAccess,
           execute: async ({ lease, control, trace, session }) => {
             const res = await this.executeStepScript({
               runId,

@@ -322,7 +322,7 @@ export async function routePublicChannelApprovalCallback(
     const resolvedSpec =
       outcome.approval?.actions.find((a) => a.id === (outcome.chosenAction ?? actionId)) ??
       chosenSpec;
-    const locale = ctx.configRepo.getConfig().console.locale;
+    const locale = ctx.configRepo?.getConfig().console.locale;
     const feedback = formatChannelCallbackFeedback(locale, outcome, resolvedSpec?.label);
 
     const botToken =
@@ -456,7 +456,7 @@ export async function routePublicChannelApprovalCallback(
     const approval = outcome.approval ?? existing;
     const resolvedSpec =
       approval?.actions.find((a) => a.id === (outcome.chosenAction ?? actionId)) ?? chosenSpec;
-    const locale = ctx.configRepo.getConfig().console.locale;
+    const locale = ctx.configRepo?.getConfig().console.locale;
     const feedback = formatChannelCallbackFeedback(locale, outcome, resolvedSpec?.label);
 
     const updatedCard = buildFeishuResolvedCard({

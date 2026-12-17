@@ -284,6 +284,16 @@ export const SERVER_MCP_TOOLS: readonly McpToolDefinition[] = [
           items: { type: "string", enum: ["android", "ios", "headless"] },
           description: "Supported platforms (e.g. ['android'], ['headless'])",
         },
+        triggerMode: {
+          type: "string",
+          enum: ["standard", "cooldown"],
+          description:
+            "Runtime trigger protocol (default: 'standard'; set 'cooldown' for periodic patrol scripts)",
+        },
+        defaultInQueue: {
+          type: "boolean",
+          description: "Whether a single-entry script is included in the default batch queue",
+        },
         accountEnv: {
           type: "string",
           description:
@@ -1575,6 +1585,12 @@ export async function executeMcpTool(
           files,
           permissions,
           platforms,
+          triggerMode:
+            args.triggerMode === "standard" || args.triggerMode === "cooldown"
+              ? args.triggerMode
+              : undefined,
+          defaultInQueue:
+            typeof args.defaultInQueue === "boolean" ? args.defaultInQueue : undefined,
           timeoutMs: typeof args.timeoutMs === "number" ? args.timeoutMs : undefined,
           description: typeof args.description === "string" ? args.description : undefined,
           accountEnv: typeof args.accountEnv === "string" ? args.accountEnv : undefined,

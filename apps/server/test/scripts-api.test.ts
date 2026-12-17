@@ -594,7 +594,6 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
       author: "tester",
       permissions: ["device.read"],
       targetApp: { id: "demo-app", name: "Demo App", androidPkg: "com.example.demo" },
-      triggerMode: "hybrid",
       entries: [
         {
           id: "task-a",
@@ -607,7 +606,7 @@ describe("@pilot/server Stage 4B + Stage 5 API parity", () => {
           id: "task-b",
           name: "Task B (One-Shot)",
           exportName: "taskB",
-          triggerMode: "queue",
+          triggerMode: "standard",
           defaultEnabled: true,
           defaultInQueue: true,
         },

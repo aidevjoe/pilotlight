@@ -1351,7 +1351,7 @@ export function generateHeadlessScript(
         ? { accountEnv: envName }
         : { allowedEnv: [envName] }
       : {}),
-    triggerMode: "manual",
+    triggerMode: "standard",
     description,
     timeoutMs: Math.min(120_000, Math.max(30_000, selected.length * 15_000)),
   };

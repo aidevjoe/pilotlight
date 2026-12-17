@@ -328,6 +328,8 @@ export class BarkNotificationAdapter implements NotificationChannelAdapter {
           ? "active"
           : "passive";
 
+    const { fullUrl } = resolveNotificationActionUrl(event, this.getPublicBaseUrl?.());
+
     const body: Record<string, unknown> = {
       title: event.title,
       body: event.body,
@@ -344,7 +346,6 @@ export class BarkNotificationAdapter implements NotificationChannelAdapter {
     if (icon) {
       body.icon = icon;
     }
-    const { fullUrl } = resolveNotificationActionUrl(event, this.getPublicBaseUrl?.());
     if (fullUrl) {
       body.url = fullUrl;
     }

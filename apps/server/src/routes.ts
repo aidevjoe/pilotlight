@@ -12,6 +12,7 @@ import {
 import { routeAuditRequests } from "./routes/audit.js";
 import {
   checkRequestAuth,
+  recordObservedRequestOrigin,
   resolveClientIp,
   routeProtectedAuthRequests,
   routePublicAuthRequests,
@@ -105,6 +106,7 @@ export async function routeHttpRequest(
     const ip = resolveClientIp(req);
     const userAgent = String(req.headers["user-agent"] ?? "").trim() || undefined;
     if (auth.via === "session") {
+      recordObservedRequestOrigin(req, ctx);
       setRequestActor(req, {
         actorType: "admin",
         actorId: auth.username,
@@ -121,6 +123,7 @@ export async function routeHttpRequest(
         userAgent,
       });
     } else {
+      recordObservedRequestOrigin(req, ctx);
       setRequestActor(req, {
         actorType: "open",
         actorLabel: auth.authDisabled ? "Auth Disabled" : "Local",

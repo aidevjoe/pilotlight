@@ -537,21 +537,36 @@ export const devicesToolsRouter = new Router()
         ? (body.params as Record<string, unknown>)
         : undefined;
 
-    const result = await ctx.runManager.runSnippetEval({
-      targetKind: "device",
-      targetId: deviceId,
-      mode,
-      code,
-      entry,
-      files,
-      language,
-      scriptId,
-      permissions,
-      accountEnv,
-      allowedEnv,
-      timeoutMs,
-      dryRun,
-      params: paramsObj,
-    });
+    const abortController = new AbortController();
+    const onAbort = () => abortController.abort();
+    req.on("aborted", onAbort);
+    const onClose = () => {
+      if (!res.writableEnded) abortController.abort();
+    };
+    res.on("close", onClose);
+
+    let result: Awaited<ReturnType<typeof ctx.runManager.runSnippetEval>>;
+    try {
+      result = await ctx.runManager.runSnippetEval({
+        targetKind: "device",
+        targetId: deviceId,
+        mode,
+        code,
+        entry,
+        files,
+        language,
+        scriptId,
+        permissions,
+        accountEnv,
+        allowedEnv,
+        timeoutMs,
+        dryRun,
+        params: paramsObj,
+        signal: abortController.signal,
+      });
+    } finally {
+      req.off("aborted", onAbort);
+      res.off("close", onClose);
+    }
     sendJson(res, 200, result);
   });

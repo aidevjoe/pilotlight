@@ -413,7 +413,8 @@ describe("@pilot/server control plane", () => {
         scriptId: "demo.sync",
         name: "Demo Task",
         version: "1.0.0",
-        triggerMode: "hybrid",
+        triggerMode: "cooldown",
+        defaultInQueue: true,
         permissions: ["device.read", "ocr.read"],
         sourceCode: `
           export default async function run(ctx) {

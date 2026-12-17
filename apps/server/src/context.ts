@@ -101,6 +101,10 @@ export interface ControlPlaneContext {
   schedulerDaemon: SchedulerDaemon;
   cookieSyncPullScheduler: CookieSyncPullScheduler;
   applyConfigUpdate(prev: AppConfig, next: AppConfig): Promise<void>;
+  /** 记录浏览器最近访问的控制台根地址，作为未显式配置 publicBaseUrl 时的通知跳转回退。 */
+  recordObservedOrigin(origin: string): void;
+  /** 返回生效的控制台访问根地址（优先 console.publicBaseUrl，其次自动推断的浏览器访问地址）。 */
+  getEffectivePublicBaseUrl(): string | undefined;
   assetsDir: string;
   webDistDir?: string;
 }
@@ -184,12 +188,44 @@ export function createControlPlaneContext(options: {
     disabled: Boolean(options.authPolicy?.disabled),
   };
 
+  let observedPublicBaseUrl: string | undefined;
+  const isLoopbackOrigin = (origin: string): boolean => {
+    try {
+      const host = new URL(origin).hostname.toLowerCase();
+      return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+    } catch {
+      return true;
+    }
+  };
+  const recordObservedOrigin = (raw: string): void => {
+    const trimmed = raw.trim().replace(/\/+$/, "");
+    if (!trimmed) return;
+    let normalized: string;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return;
+      normalized = parsed.origin;
+    } catch {
+      return;
+    }
+    if (
+      observedPublicBaseUrl &&
+      !isLoopbackOrigin(observedPublicBaseUrl) &&
+      isLoopbackOrigin(normalized)
+    ) {
+      return;
+    }
+    observedPublicBaseUrl = normalized;
+  };
+  const getEffectivePublicBaseUrl = (): string | undefined =>
+    configRepo.getConfig().console?.publicBaseUrl?.trim() || observedPublicBaseUrl;
+
   const eventBus = new TypedEventBus();
   const notificationService = new NotificationService({
     notificationRepo,
     ruleRepo: notificationRuleRepo,
     webPushRepo,
-    getPublicBaseUrl: () => configRepo.getConfig().console?.publicBaseUrl?.trim() || undefined,
+    getPublicBaseUrl: getEffectivePublicBaseUrl,
     resolveRunAttachments: (runId) => {
       // 优先取脚本通过 ctx.run.addArtifact 写入的最新图片产物
       const artifacts = runRepo.listArtifacts(runId);
@@ -410,6 +446,8 @@ export function createControlPlaneContext(options: {
     async applyConfigUpdate(prev, next) {
       await deviceModule?.applyConfigUpdate(prev, next);
     },
+    recordObservedOrigin,
+    getEffectivePublicBaseUrl,
     assetsDir,
     webDistDir,
   };

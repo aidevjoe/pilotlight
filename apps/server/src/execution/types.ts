@@ -41,12 +41,26 @@ export const DEFAULT_MAX_DEVICE_QUEUE_SIZE = 20;
 export const LEASE_TTL_MS = 90_000;
 export const LEASE_HEARTBEAT_INTERVAL_MS = Math.floor(LEASE_TTL_MS / 3);
 
+const DEVICE_ACCESS_PERMISSIONS = new Set<string>([
+  "device.read",
+  "device.input",
+  "ocr.read",
+  "device.shell",
+]);
+
+/** 判断权限集合是否包含任意设备/屏幕交互权限；未传 permissions 时默认视为需要设备访问。 */
+export function hasDevicePermissions(permissions?: readonly string[]): boolean {
+  if (!permissions) return true;
+  return permissions.some((p) => DEVICE_ACCESS_PERMISSIONS.has(p));
+}
+
 export interface SessionFactoryInput {
   deviceId: string;
   runId: string;
   activityId: string;
   dryRun: boolean;
   skipOcrEnsure?: boolean;
+  skipAutoUnlock?: boolean;
   forceReconnect?: boolean;
   trace: TraceLoggerContract;
   control: RunControl;

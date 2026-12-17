@@ -48,7 +48,7 @@ export interface ScriptParamsSchema {
   additionalProperties?: boolean;
 }
 
-export type ScriptTriggerMode = "manual" | "queue" | "cooldown" | "hybrid";
+export type ScriptTriggerMode = "standard" | "cooldown";
 
 export type ScriptPlatform = "android" | "ios" | "headless";
 
@@ -127,6 +127,8 @@ export interface ScriptManifest {
   targetApp?: ScriptTargetApp;
   tags?: string[];
   triggerMode?: ScriptTriggerMode;
+  /** 可选：单入口脚本是否默认加入一键批量队列（多入口套件请在 `entries[].defaultInQueue` 分别配置）。 */
+  defaultInQueue?: boolean;
   platforms?: ScriptPlatform[];
   taskKinds?: ScriptTaskKindOption[];
   entries?: ScriptEntryDescriptor[];
@@ -503,6 +505,8 @@ export interface ApprovalCallbackContext {
   readonly resolvedBy?: string;
   /** 发起该审批的原始运行 ID */
   readonly sourceRunId?: string;
+  /** 仅当由动作的 `callback: true` 触发原脚本自身回调时为 true */
+  readonly selfCallback?: boolean;
 }
 
 export interface ApprovalRunScriptSpec {

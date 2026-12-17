@@ -11,7 +11,7 @@ export interface ScriptEntryWithState {
   name: string;
   exportName?: string;
   description?: string;
-  triggerMode?: "manual" | "queue" | "cooldown" | "hybrid";
+  triggerMode?: "standard" | "cooldown";
   platforms?: ScriptPlatform[];
   taskKinds?: ScriptTaskKindOption[];
   params?: ScriptParamsSchema;

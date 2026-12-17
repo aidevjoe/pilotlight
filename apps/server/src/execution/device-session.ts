@@ -446,12 +446,14 @@ export class DeviceSessionManager {
 
     const activeRec =
       effectiveAddr === rec.transportAddr ? rec : { ...rec, transportAddr: effectiveAddr };
-    try {
-      await this.prepareDeviceForRun(activeRec, cached.device, input.trace);
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      this.opts.onDeviceConnectionError?.(input.deviceId, msg);
-      throw error;
+    if (!input.skipAutoUnlock) {
+      try {
+        await this.prepareDeviceForRun(activeRec, cached.device, input.trace);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        this.opts.onDeviceConnectionError?.(input.deviceId, msg);
+        throw error;
+      }
     }
     this.opts.onDeviceConnectionOk?.(input.deviceId);
 

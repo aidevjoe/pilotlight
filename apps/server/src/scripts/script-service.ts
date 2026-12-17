@@ -115,6 +115,7 @@ export function buildScriptResponseItem(
     targetApp: activeManifest?.targetApp,
     tags: activeManifest?.tags,
     triggerMode: activeManifest?.triggerMode,
+    defaultInQueue: activeManifest?.defaultInQueue,
     platforms: activeManifest?.platforms,
     accountEnv: activeManifest?.accountEnv ?? (item.manifest as { accountEnv?: string }).accountEnv,
     allowedEnv: Array.from(
@@ -252,6 +253,7 @@ export interface SaveEditableScriptInput {
   targetApp?: ScriptTargetApp;
   tags?: string[];
   triggerMode?: ScriptTriggerMode;
+  defaultInQueue?: boolean;
   platforms?: ScriptPlatform[];
   taskKinds?: ScriptTaskKindOption[];
   accountEnv?: string;
@@ -286,6 +288,12 @@ export async function saveEditableScript(ctx: ControlPlaneContext, input: SaveEd
   const resolvedAllowedEnv = Array.isArray(rawAllowedEnv)
     ? Array.from(new Set(rawAllowedEnv.map((v) => String(v).trim()).filter(Boolean)))
     : undefined;
+  const resolvedTriggerMode =
+    input.triggerMode !== undefined ? input.triggerMode : existingActiveManifest?.triggerMode;
+  const resolvedDefaultInQueue =
+    input.defaultInQueue !== undefined
+      ? input.defaultInQueue
+      : existingActiveManifest?.defaultInQueue;
 
   const manifest: ScriptManifest = {
     id: input.scriptId,
@@ -302,7 +310,8 @@ export async function saveEditableScript(ctx: ControlPlaneContext, input: SaveEd
     ...(input.repository ? { repository: input.repository } : {}),
     ...(input.targetApp !== undefined ? { targetApp: input.targetApp } : {}),
     ...(input.tags !== undefined ? { tags: input.tags } : {}),
-    ...(input.triggerMode !== undefined ? { triggerMode: input.triggerMode } : {}),
+    ...(resolvedTriggerMode !== undefined ? { triggerMode: resolvedTriggerMode } : {}),
+    ...(resolvedDefaultInQueue !== undefined ? { defaultInQueue: resolvedDefaultInQueue } : {}),
     ...(input.platforms && input.platforms.length > 0 ? { platforms: input.platforms } : {}),
     ...(input.taskKinds !== undefined ? { taskKinds: input.taskKinds } : {}),
     ...(resolvedAccountEnv ? { accountEnv: resolvedAccountEnv } : {}),

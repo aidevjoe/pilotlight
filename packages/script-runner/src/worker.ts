@@ -58,11 +58,23 @@ async function invokeExportTarget(
     if (ctx.approval && "onApproval" in target && typeof target.onApproval === "function") {
       return await target.onApproval(ctx, ctx.approval);
     }
+    if (ctx.approval?.selfCallback) {
+      throw new RpcError(
+        "APPROVAL_CALLBACK_HANDLER_MISSING",
+        "Approval callback (callback: true) requires an onApproval(ctx, approval) handler; falling back to run(ctx) is blocked to prevent recursive approvals.",
+      );
+    }
     if ("run" in target && typeof target.run === "function") {
       return await target.run(ctx);
     }
   }
   if (typeof target === "function") {
+    if (ctx.approval?.selfCallback) {
+      throw new RpcError(
+        "APPROVAL_CALLBACK_HANDLER_MISSING",
+        "Approval callback (callback: true) requires defineScript({ run, onApproval }) with an onApproval(ctx, approval) handler.",
+      );
+    }
     return await target(ctx);
   }
   throw new Error("Script export must be defineScript({ run }) or a function");
@@ -97,9 +109,26 @@ async function runScript(
     ) {
       output = await invokeExportTarget(mod.default, ctx);
     } else if (typeof mod.run === "function") {
+      if (ctx.approval?.selfCallback) {
+        throw new RpcError(
+          "APPROVAL_CALLBACK_HANDLER_MISSING",
+          "Approval callback (callback: true) requires defineScript({ run, onApproval }) with an onApproval(ctx, approval) handler.",
+        );
+      }
       output = await mod.run(ctx);
     } else {
       throw new Error("Script entry must export default defineScript({ run }) or a function");
+    }
+
+    const pendingCount = rpc.pendingCount();
+    if (pendingCount > 0) {
+      rpc.send({
+        type: "log",
+        ts: Date.now(),
+        level: "warn",
+        kind: "lifecycle",
+        message: `${pendingCount} pending RPC call(s) were not awaited before the script returned (e.g. missing await on ctx.* calls).`,
+      });
     }
 
     rpc.send({ type: "result", ok: true, output });
@@ -109,9 +138,34 @@ async function runScript(
         ? err.code
         : "RUNTIME_ERROR";
     const message = err instanceof Error ? err.message : String(err);
-    rpc.send({ type: "result", ok: false, errorCode, error: message });
+    const stack =
+      err instanceof Error && typeof err.stack === "string"
+        ? err.stack.split("\n").slice(0, 12).join("\n")
+        : undefined;
+    rpc.send({
+      type: "result",
+      ok: false,
+      errorCode,
+      error: message,
+      ...(stack ? { stack } : {}),
+    });
   }
 }
+
+process.on("unhandledRejection", (reason) => {
+  const message = reason instanceof Error ? reason.message : String(reason);
+  const stack =
+    reason instanceof Error && typeof reason.stack === "string"
+      ? reason.stack.split("\n").slice(0, 8).join("\n")
+      : undefined;
+  rpc.send({
+    type: "log",
+    ts: Date.now(),
+    level: "error",
+    kind: "console",
+    message: `UnhandledPromiseRejection: ${message}${stack ? `\n${stack}` : ""}`,
+  });
+});
 
 process.on("message", (raw: ParentToWorkerMsg) => {
   if (!raw || typeof raw !== "object") return;

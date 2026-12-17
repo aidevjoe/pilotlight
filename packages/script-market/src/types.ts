@@ -59,7 +59,7 @@ export interface MarketPackageEntry {
     iosBundleId?: string;
   };
   entriesCount?: number;
-  triggerMode?: "manual" | "queue" | "cooldown" | "hybrid";
+  triggerMode?: "standard" | "cooldown";
   platforms?: Array<"android" | "ios" | "headless">;
   accountEnv?: string;
   allowedEnv?: string[];
