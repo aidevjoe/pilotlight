@@ -424,7 +424,7 @@ export class L2SubprocessDriver implements IsolationDriver {
         if (msg.type === "rpc-request" && msg.id && msg.method) {
           const reqId = msg.id;
           const shouldPauseTimer =
-            msg.method === "human.wait" || msg.method === "notify.waitForApproval";
+            msg.method === "human.wait" || msg.method === "interact.waitForApproval";
           if (shouldPauseTimer) {
             pauseTimer();
           }

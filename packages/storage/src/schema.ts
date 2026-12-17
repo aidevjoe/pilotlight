@@ -464,6 +464,8 @@ const V1_SCHEMA_SQL = `
     body TEXT NOT NULL,
     severity TEXT NOT NULL DEFAULT 'info',
     actions_json TEXT NOT NULL,
+    fields_json TEXT,
+    payload_json TEXT,
     script_id TEXT,
     run_id TEXT,
     target_kind TEXT,
@@ -472,6 +474,7 @@ const V1_SCHEMA_SQL = `
     chosen_action TEXT,
     resolved_by TEXT,
     note TEXT,
+    response_values_json TEXT,
     triggered_run_id TEXT,
     created_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
@@ -498,28 +501,6 @@ export function initSchema(db: DatabaseSync): void {
   db.exec("BEGIN IMMEDIATE;");
   try {
     db.exec(V1_SCHEMA_SQL);
-    const cookieSyncCols = db.prepare("PRAGMA table_info(cookie_sync_sources)").all() as Array<{
-      name?: string;
-    }>;
-    const existingCols = new Set(cookieSyncCols.map((c) => c.name));
-    const optionalCols: Array<[string, string]> = [
-      ["mode", "TEXT NOT NULL DEFAULT 'push'"],
-      ["remote_url", "TEXT"],
-      ["poll_interval_min", "INTEGER NOT NULL DEFAULT 30"],
-      ["last_sync_stats_json", "TEXT"],
-    ];
-    for (const [col, def] of optionalCols) {
-      if (!existingCols.has(col)) {
-        db.exec(`ALTER TABLE cookie_sync_sources ADD COLUMN ${col} ${def};`);
-      }
-    }
-    // 清理早期版本为 UNIQUE 列重复创建的冗余二级索引
-    db.exec(`
-      DROP INDEX IF EXISTS idx_webhooks_secret;
-      DROP INDEX IF EXISTS idx_cookie_sync_sources_ingest_key;
-      DROP INDEX IF EXISTS idx_ssh_profiles_name;
-      DROP INDEX IF EXISTS idx_web_push_subscriptions_endpoint;
-    `);
     db.exec(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION};`);
     db.exec("COMMIT;");
   } catch (error) {

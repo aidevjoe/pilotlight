@@ -111,7 +111,6 @@ describe("ApprovalManager", () => {
       action: "approve",
       resolvedBy: `approval_token:${approvalId}`,
       token: rawToken,
-      note: "confirmed from push notification",
     });
     expect(okRes.ok).toBe(true);
     expect(okRes.alreadyResolved).toBe(false);
@@ -121,7 +120,6 @@ describe("ApprovalManager", () => {
     const waitResult = await waitPromise;
     expect(waitResult.status).toBe("resolved");
     expect(waitResult.action).toBe("approve");
-    expect(waitResult.note).toBe("confirmed from push notification");
 
     // Token hash must be cleared in DB after resolution
     const stored = h.approvalRepo.getById(approvalId);
@@ -138,6 +136,155 @@ describe("ApprovalManager", () => {
     expect(replayRes.chosenAction).toBe("approve");
   });
 
+  it("Mode A with fields: validates input, omits push actions, redacts password in DB, and returns raw values to waiter", async () => {
+    const h = createTestHarness();
+    cleanups.push(() => {
+      h.manager.dispose();
+      h.db.close();
+    });
+
+    const waitPromise = h.manager.waitForApproval(
+      {
+        title: "Enter verification code & target",
+        body: "Provide OTP and select environment",
+        fields: [
+          { id: "otp", label: "OTP Code", type: "password", required: true },
+          {
+            id: "env",
+            label: "Environment",
+            type: "select",
+            required: true,
+            options: [
+              { value: "staging", label: "Staging" },
+              { value: "prod", label: "Production" },
+            ],
+          },
+          { id: "retries", label: "Retries", type: "number", default: 2 },
+          { id: "notifyMe", label: "Notify Me", type: "boolean", default: true },
+          {
+            id: "tags",
+            label: "Tags",
+            type: "multiselect",
+            options: [
+              { value: "fast", label: "Fast" },
+              { value: "safe", label: "Safe" },
+            ],
+          },
+        ],
+        actions: [
+          { id: "submit", label: "Submit", style: "primary" },
+          { id: "skip", label: "Skip", skipValidation: true },
+        ],
+        timeoutMs: 60_000,
+      },
+      { scriptId: "otp-script", runId: "run-form-a" },
+    );
+
+    // Notification for form approval must NOT include quick action buttons
+    expect(h.emittedNotifications).toHaveLength(1);
+    expect(h.emittedNotifications[0]?.actions).toBeUndefined();
+    const approvalId = String(h.emittedNotifications[0]?.pushData?.approvalId ?? "");
+
+    // Missing required field fails with ValidationError and keeps approval pending
+    await expect(
+      h.manager.resolve({
+        approvalId,
+        action: "submit",
+        resolvedBy: "admin",
+        values: { env: "staging" },
+      }),
+    ).rejects.toThrow(/OTP Code/i);
+    expect(h.manager.countPending()).toBe(1);
+
+    // Invalid option fails with ValidationError
+    await expect(
+      h.manager.resolve({
+        approvalId,
+        action: "submit",
+        resolvedBy: "admin",
+        values: { otp: "654321", env: "invalid-env" },
+      }),
+    ).rejects.toThrow(/Invalid option/i);
+    expect(h.manager.countPending()).toBe(1);
+
+    // Valid submission resolves: DB & public view get redacted password, waiter gets raw password
+    const res = await h.manager.resolve({
+      approvalId,
+      action: "submit",
+      resolvedBy: "admin",
+      values: {
+        otp: "654321",
+        env: "prod",
+        retries: "3",
+        notifyMe: true,
+        tags: ["fast", "fast", "safe"],
+      },
+    });
+    expect(res.ok).toBe(true);
+    expect(res.responseValues).toEqual({
+      otp: "***",
+      env: "prod",
+      retries: 3,
+      notifyMe: true,
+      tags: ["fast", "safe"],
+    });
+
+    const stored = h.approvalRepo.getById(approvalId);
+    expect(stored?.responseValues).toEqual({
+      otp: "***",
+      env: "prod",
+      retries: 3,
+      notifyMe: true,
+      tags: ["fast", "safe"],
+    });
+
+    const waitResult = await waitPromise;
+    expect(waitResult.status).toBe("resolved");
+    expect(waitResult.action).toBe("submit");
+    expect(waitResult.values).toEqual({
+      otp: "654321",
+      env: "prod",
+      retries: 3,
+      notifyMe: true,
+      tags: ["fast", "safe"],
+    });
+  });
+
+  it("Mode A with fields: skipValidation allows resolving without required fields", async () => {
+    const h = createTestHarness();
+    cleanups.push(() => {
+      h.manager.dispose();
+      h.db.close();
+    });
+
+    const waitPromise = h.manager.waitForApproval(
+      {
+        title: "Need secret token",
+        body: "Enter token or skip",
+        fields: [{ id: "token", label: "Token", type: "password", required: true }],
+        actions: [
+          { id: "submit", label: "Submit", style: "primary" },
+          { id: "reject", label: "Reject", skipValidation: true },
+        ],
+      },
+      { runId: "run-skip-val" },
+    );
+
+    const approvalId = String(h.emittedNotifications[0]?.pushData?.approvalId ?? "");
+    const res = await h.manager.resolve({
+      approvalId,
+      action: "reject",
+      resolvedBy: "admin",
+    });
+    expect(res.ok).toBe(true);
+    expect(res.responseValues).toBeUndefined();
+
+    const waitResult = await waitPromise;
+    expect(waitResult.status).toBe("resolved");
+    expect(waitResult.action).toBe("reject");
+    expect(waitResult.values).toBeUndefined();
+  });
+
   it("Mode A: cancels pending approval when run is stopped via cancelByRunId or AbortSignal", async () => {
     const h = createTestHarness();
     cleanups.push(() => {
@@ -149,6 +296,7 @@ describe("ApprovalManager", () => {
     const p1 = h.manager.waitForApproval(
       {
         title: "Need approval 1",
+        body: "Please confirm",
         actions: [{ id: "ok", label: "OK" }],
         timeoutMs: 60_000,
       },
@@ -165,6 +313,7 @@ describe("ApprovalManager", () => {
     const p2 = h.manager.waitForApproval(
       {
         title: "Need approval 2",
+        body: "Please confirm",
         actions: [{ id: "ok", label: "OK" }],
         timeoutMs: 60_000,
       },
@@ -176,7 +325,7 @@ describe("ApprovalManager", () => {
     expect(h.manager.countPending()).toBe(0);
   });
 
-  it("Mode B: triggers follow-up script once and stays idempotent on duplicate resolve", async () => {
+  it("Mode B: merges form values into runScript.params, passes redactSecrets, and stays idempotent", async () => {
     const h = createTestHarness();
     cleanups.push(() => {
       h.manager.dispose();
@@ -190,6 +339,10 @@ describe("ApprovalManager", () => {
       {
         title: "Confirm follow-up workflow",
         body: "Pending items are ready. Run the follow-up task?",
+        fields: [
+          { id: "reason", label: "Reason", type: "text", required: true },
+          { id: "apiSecret", label: "API Secret", type: "password", required: true },
+        ],
         actions: [
           {
             id: "approve",
@@ -197,10 +350,10 @@ describe("ApprovalManager", () => {
             style: "primary",
             runScript: {
               scriptId: "sample-followup-task",
-              params: { batchId: "batch-42" },
+              params: { batchId: "batch-42", reason: "default-reason" },
             },
           },
-          { id: "ignore", label: "Ignore" },
+          { id: "ignore", label: "Ignore", skipValidation: true },
         ],
         ttlMs: 3600_000,
       },
@@ -209,20 +362,44 @@ describe("ApprovalManager", () => {
 
     expect(receipt.approvalId).toBeTruthy();
     expect(receipt.expiresAt).toBeGreaterThan(Date.now());
+    expect(h.emittedNotifications[0]?.actions).toBeUndefined();
 
     const r1 = await h.manager.resolve({
       approvalId: receipt.approvalId,
       action: "approve",
       resolvedBy: "admin",
+      values: { reason: "urgent-release", apiSecret: "sk-super-secret-999" },
     });
     expect(r1.ok).toBe(true);
     expect(r1.alreadyResolved).toBe(false);
     expect(r1.triggeredRunId).toBe("run-triggered-99");
-    expect(triggerSpy).toHaveBeenCalledTimes(1);
-    expect(triggerSpy).toHaveBeenCalledWith({
-      scriptId: "sample-followup-task",
-      params: { batchId: "batch-42" },
+    expect(r1.responseValues).toEqual({
+      reason: "urgent-release",
+      apiSecret: "***",
     });
+    expect(triggerSpy).toHaveBeenCalledTimes(1);
+    expect(triggerSpy).toHaveBeenCalledWith(
+      {
+        scriptId: "sample-followup-task",
+        params: {
+          batchId: "batch-42",
+          reason: "default-reason",
+        },
+      },
+      {
+        redactSecrets: ["sk-super-secret-999"],
+        approvalContext: {
+          approvalId: receipt.approvalId,
+          action: "approve",
+          values: {
+            reason: "urgent-release",
+            apiSecret: "sk-super-secret-999",
+          },
+          resolvedBy: "admin",
+          sourceRunId: "run-checker-1",
+        },
+      },
+    );
 
     // Duplicate click from another device must not re-trigger the script
     const r2 = await h.manager.resolve({
@@ -363,6 +540,7 @@ describe("ApprovalManager", () => {
       await h.manager.requestApproval(
         {
           title: `Async step ${i}`,
+          body: "Confirm",
           actions: [{ id: "ok", label: "OK" }],
         },
         { runId: "run-quota-1" },
@@ -374,6 +552,7 @@ describe("ApprovalManager", () => {
       h.manager.requestApproval(
         {
           title: "Async step 4",
+          body: "Confirm",
           actions: [{ id: "ok", label: "OK" }],
         },
         { runId: "run-quota-1" },
@@ -410,6 +589,7 @@ describe("ApprovalManager", () => {
     const receipt = await h.manager.requestApproval(
       {
         title: "Concurrent decision test",
+        body: "Confirm",
         actions: [
           {
             id: "approve",
@@ -440,5 +620,198 @@ describe("ApprovalManager", () => {
     expect(winners).toHaveLength(1);
     expect(duplicates).toHaveLength(1);
     expect(triggerSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects password default values, reserved/invalid field ids, and invalid tokens before field validation", async () => {
+    const h = createTestHarness();
+    cleanups.push(() => {
+      h.manager.dispose();
+      h.db.close();
+    });
+
+    // 1. Password field cannot declare default
+    await expect(
+      h.manager.requestApproval(
+        {
+          title: "Bad password default",
+          body: "Should reject",
+          fields: [{ id: "pin", label: "PIN", type: "password", default: "1234" }],
+          actions: [{ id: "ok", label: "OK" }],
+        },
+        { runId: "run-sec-1" },
+      ),
+    ).rejects.toThrow(/Password field 'pin' cannot specify a default value/i);
+
+    // 2. Reserved & invalid field ids rejected
+    for (const badId of ["__proto__", "constructor", "toString", "1startsWithDigit", "a-b"]) {
+      await expect(
+        h.manager.requestApproval(
+          {
+            title: "Bad field id",
+            body: "Should reject",
+            fields: [{ id: badId, label: "Bad", type: "text" }],
+            actions: [{ id: "ok", label: "OK" }],
+          },
+          { runId: "run-sec-2" },
+        ),
+      ).rejects.toThrow(/Invalid approval field id/i);
+    }
+
+    // 3. Invalid token must return unauthorized (401) instead of leaking field validation errors (400)
+    const receipt = await h.manager.requestApproval(
+      {
+        title: "Secret form",
+        body: "Requires token",
+        fields: [{ id: "code", label: "Secret Code", type: "text", required: true }],
+        actions: [{ id: "submit", label: "Submit" }],
+      },
+      { runId: "run-sec-3" },
+    );
+    const badTokenRes = await h.manager.resolve({
+      approvalId: receipt.approvalId,
+      action: "submit",
+      resolvedBy: "token:attacker",
+      token: "invalid-token",
+      values: {},
+    });
+    expect(badTokenRes.ok).toBe(false);
+    expect(badTokenRes.unauthorized).toBe(true);
+  });
+
+  it("Mode B callback & payload: supports callback shorthand, persists payload, keeps params clean, and validates payload", async () => {
+    const h = createTestHarness();
+    cleanups.push(() => {
+      h.manager.dispose();
+      h.db.close();
+    });
+
+    const triggerSpy = vi.fn(async () => ({ runId: "run-self-callback-1" }));
+    h.manager.setTriggerScriptHandler(triggerSpy);
+
+    // 1. callback: true inherits originating scriptId, targetKind, and targetId and passes payload + values via approvalContext
+    const receipt = await h.manager.requestApproval(
+      {
+        title: "Self-callback maintenance",
+        body: "Fill window to continue in the same script",
+        payload: { taskName: "nightly-sync", attempt: 2 },
+        fields: [
+          { id: "window", label: "Window", type: "text", required: true },
+          { id: "passcode", label: "Passcode", type: "password" },
+        ],
+        actions: [
+          {
+            id: "confirm",
+            label: "Confirm",
+            style: "primary",
+            callback: true,
+          },
+          { id: "dismiss", label: "Dismiss", skipValidation: true },
+        ],
+      },
+      {
+        scriptId: "example.interactive-approval-demo",
+        runId: "run-origin-self",
+        targetKind: "device",
+        targetId: "dev-pixel-9",
+      },
+    );
+
+    const stored = h.approvalRepo.getById(receipt.approvalId);
+    expect(stored?.payload).toEqual({ taskName: "nightly-sync", attempt: 2 });
+
+    const res = await h.manager.resolve({
+      approvalId: receipt.approvalId,
+      action: "confirm",
+      resolvedBy: "admin",
+      values: { window: "off-peak", passcode: "secret-pin-42" },
+    });
+    expect(res.ok).toBe(true);
+    expect(res.triggeredRunId).toBe("run-self-callback-1");
+    expect(triggerSpy).toHaveBeenCalledTimes(1);
+    expect(triggerSpy).toHaveBeenCalledWith(
+      {
+        scriptId: "example.interactive-approval-demo",
+        targetKind: "device",
+        targetId: "dev-pixel-9",
+      },
+      {
+        redactSecrets: ["secret-pin-42"],
+        approvalContext: {
+          approvalId: receipt.approvalId,
+          action: "confirm",
+          values: { window: "off-peak", passcode: "secret-pin-42" },
+          payload: { taskName: "nightly-sync", attempt: 2 },
+          resolvedBy: "admin",
+          sourceRunId: "run-origin-self",
+        },
+      },
+    );
+
+    // 2. callback: true or runScript without scriptId fails when originating scriptId is unavailable
+    await expect(
+      h.manager.requestApproval(
+        {
+          title: "Missing scriptId",
+          body: "Should reject",
+          actions: [{ id: "confirm", label: "Confirm", callback: true }],
+        },
+        { runId: "run-no-script-id" },
+      ),
+    ).rejects.toThrow(/requires originating scriptId to be available/i);
+
+    await expect(
+      h.manager.requestApproval(
+        {
+          title: "Missing scriptId on runScript",
+          body: "Should reject",
+          actions: [
+            {
+              id: "confirm",
+              label: "Confirm",
+              runScript: { params: { step: "next" } },
+            },
+          ],
+        },
+        { runId: "run-no-script-id-2" },
+      ),
+    ).rejects.toThrow(/requires scriptId when originating scriptId is unavailable/i);
+
+    // 3. Invalid payload shapes are rejected
+    await expect(
+      h.manager.requestApproval(
+        {
+          title: "Non-object payload",
+          body: "Should reject",
+          payload: ["bad"] as unknown as Record<string, unknown>,
+          actions: [{ id: "ok", label: "OK" }],
+        },
+        { runId: "run-bad-payload-1" },
+      ),
+    ).rejects.toThrow(/payload must be a plain object/i);
+
+    const reservedPayload = JSON.parse('{"__proto__": {}}') as Record<string, unknown>;
+    await expect(
+      h.manager.requestApproval(
+        {
+          title: "Reserved key payload",
+          body: "Should reject",
+          payload: reservedPayload,
+          actions: [{ id: "ok", label: "OK" }],
+        },
+        { runId: "run-bad-payload-2" },
+      ),
+    ).rejects.toThrow(/Invalid approval payload key/i);
+
+    await expect(
+      h.manager.requestApproval(
+        {
+          title: "Oversized payload",
+          body: "Should reject",
+          payload: { blob: "x".repeat(17_000) },
+          actions: [{ id: "ok", label: "OK" }],
+        },
+        { runId: "run-bad-payload-3" },
+      ),
+    ).rejects.toThrow(/exceeds maximum size/i);
   });
 });

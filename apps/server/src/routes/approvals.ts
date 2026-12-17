@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { ApprovalStatus } from "@pilot/contracts";
+import { type ApprovalStatus, isPlainObject } from "@pilot/contracts";
 import { getRequestActor } from "../audit.js";
 import type { ControlPlaneContext } from "../context.js";
 import {
@@ -37,6 +37,7 @@ function sendResolveOutcome(
     alreadyResolved: outcome.alreadyResolved,
     status: outcome.status,
     ...(outcome.chosenAction ? { chosenAction: outcome.chosenAction } : {}),
+    ...(outcome.responseValues ? { responseValues: outcome.responseValues } : {}),
     ...(outcome.triggeredRunId ? { triggeredRunId: outcome.triggeredRunId } : {}),
     ...(outcome.message ? { message: outcome.message } : {}),
     ...(outcome.approval ? { approval: outcome.approval } : {}),
@@ -76,20 +77,20 @@ export async function routePublicApprovalResolve(
     });
     return true;
   }
-  const body = await readJsonBody<{ action?: unknown; note?: unknown }>(req);
+  const body = await readJsonBody<{ action?: unknown; values?: unknown }>(req);
   const action = typeof body.action === "string" ? body.action.trim() : "";
   if (!action) {
     sendJson(res, 400, { error: "BAD_REQUEST", message: "action is required" });
     return true;
   }
-  const note = typeof body.note === "string" && body.note.trim() ? body.note.trim() : undefined;
+  const values = isPlainObject(body.values) ? body.values : undefined;
 
   const outcome = await ctx.approvalManager.resolve({
     approvalId,
     action,
     resolvedBy: `approval_token:${approvalId}`,
     actorType: "token",
-    note,
+    values,
     token,
   });
 
@@ -127,20 +128,20 @@ export async function routeApprovalRequests(
   const resolveMatch = APPROVAL_RESOLVE_RE.exec(pathname);
   if (method === "POST" && resolveMatch) {
     const approvalId = safeDecodeURIComponent(resolveMatch[1] ?? "", "approvalId");
-    const body = await readJsonBody<{ action?: unknown; note?: unknown }>(req);
+    const body = await readJsonBody<{ action?: unknown; values?: unknown }>(req);
     const action = typeof body.action === "string" ? body.action.trim() : "";
     if (!action) {
       sendJson(res, 400, { error: "BAD_REQUEST", message: "action is required" });
       return true;
     }
-    const note = typeof body.note === "string" && body.note.trim() ? body.note.trim() : undefined;
+    const values = isPlainObject(body.values) ? body.values : undefined;
     const actor = getRequestActor(req);
     const outcome = await ctx.approvalManager.resolve({
       approvalId,
       action,
       resolvedBy: actor?.actorLabel ?? "admin",
       actorType: actor?.actorType ?? "admin",
-      note,
+      values,
     });
     sendResolveOutcome(res, outcome);
     return true;

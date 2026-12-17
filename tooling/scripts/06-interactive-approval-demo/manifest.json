@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "entry": "index.ts",
   "author": "pilotlight",
-  "description": "End-to-end interactive approval example demonstrating both Mode A (blocking ctx.notify.waitForApproval) and Mode B (non-blocking ctx.notify.requestApproval with optional follow-up script trigger) over Web Push and the Approvals Console.",
+  "description": "End-to-end interactive approval & form input example demonstrating both Mode A (blocking ctx.interact.waitForApproval with dynamic fields) and Mode B (non-blocking ctx.interact.requestApproval with payload, callback: true, and onApproval(ctx, approval) lifecycle hook) over Web Push and the Approvals Console.",
   "tags": ["headless", "notifications", "approvals", "web-push", "example"],
   "triggerMode": "manual",
   "platforms": ["headless"],
@@ -20,17 +20,17 @@
         "enum": ["both", "wait", "async"],
         "default": "both"
       },
-      "releaseVersion": {
+      "taskName": {
         "type": "string",
-        "title": "Sample Release Version",
-        "description": "Generic version label displayed in the approval notification card",
-        "placeholder": "e.g. v2.1.0",
-        "default": "v2.1.0"
+        "title": "Task Name",
+        "description": "Generic task label displayed in the approval notification card",
+        "placeholder": "e.g. Daily Cleanup",
+        "default": "Daily Cleanup"
       },
       "waitTimeoutSec": {
         "type": "integer",
         "title": "Mode A Wait Timeout (sec)",
-        "description": "How long ctx.notify.waitForApproval blocks before timing out",
+        "description": "How long ctx.interact.waitForApproval blocks before timing out",
         "default": 120,
         "minimum": 10,
         "maximum": 300
@@ -46,8 +46,8 @@
       "followUpScriptId": {
         "type": "string",
         "title": "Mode B Follow-up Script ID (optional)",
-        "description": "Optional enabled script ID to trigger automatically when clicking Approve in Mode B",
-        "placeholder": "e.g. example.headless-http-monitor",
+        "description": "Optional enabled script ID to trigger in Mode B. Leave blank to invoke this script's onApproval(ctx, approval) callback.",
+        "placeholder": "Leave blank to use onApproval callback",
         "default": ""
       }
     }

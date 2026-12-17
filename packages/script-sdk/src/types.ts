@@ -425,21 +425,54 @@ export interface NotifyMessage {
 
 export type ApprovalActionStyle = "primary" | "danger" | "default";
 
+export type ApprovalFieldType =
+  "text" | "password" | "textarea" | "number" | "boolean" | "select" | "multiselect";
+
+export interface ApprovalFieldOption {
+  value: string;
+  label: string;
+}
+
+export interface ApprovalFieldSpec {
+  /** 字段键名（1~64 字符，表单内唯一） */
+  id: string;
+  /** 字段显示标题 */
+  label: string;
+  /** 字段控件类型；`password` 自动掩码输入并全链路脱敏（落库与审计仅存 `"***"`） */
+  type: ApprovalFieldType;
+  /** 可选辅助说明 */
+  description?: string;
+  /** 可选占位提示 */
+  placeholder?: string;
+  /** 是否必填（默认 false） */
+  required?: boolean;
+  /** 可选默认值 */
+  default?: string | number | boolean | readonly string[];
+  /** `select` / `multiselect` 选项列表 */
+  options?: readonly ApprovalFieldOption[];
+}
+
 export interface ApprovalActionOption {
   /** 动作唯一标识（如 `"approve"` / `"cancel"`） */
   id: string;
   /** 按钮显示文案（如 `"确认执行"` / `"取消"`） */
   label: string;
-  /** 按钮样式倾向 */
+  /** 按钮视觉样式倾向 */
   style?: ApprovalActionStyle;
+  /** 是否在点击前弹出二次确认框（不传时仅 `style === "danger"` 默认弹窗） */
+  confirm?: boolean;
+  /** 点击该动作时是否跳过表单校验（适用于拒绝/跳过/忽略类动作） */
+  skipValidation?: boolean;
 }
 
 export interface ApprovalWaitRequest {
   title: string;
   body: string;
   level?: "info" | "warn" | "error";
-  /** 交互选项列表（至少 1 个，最多 5 个；系统通知栏优先展示前 2~3 个按钮，审批页展示全部） */
+  /** 交互选项列表（至少 1 个，最多 5 个；无表单字段时系统通知栏优先展示前 2~3 个按钮） */
   actions: readonly ApprovalActionOption[];
+  /** 可选：交互式表单字段定义（最多 12 个；填写后通过 `result.values` 返回） */
+  fields?: readonly ApprovalFieldSpec[];
   /** 等待超时毫秒数（默认 300000 即 5 分钟，最大 3600000 即 1 小时） */
   timeoutMs?: number;
 }
@@ -449,13 +482,33 @@ export interface ApprovalWaitResult {
   status: "resolved" | "timeout" | "cancelled";
   /** 用户点击的动作 ID（仅 `status === "resolved"` 时有值） */
   action?: string;
+  /** 用户提交的表单数据（仅包含 `fields` 且未跳过校验时有值；`password` 字段已自动注册到沙箱脱敏器） */
+  values?: Record<string, unknown>;
+  /** 系统取消原因（如 `"Run aborted"` / `"Server restarted"`） */
   note?: string;
   resolvedBy?: string;
   waitedMs: number;
 }
 
+export interface ApprovalCallbackContext {
+  /** 审批单唯一 ID */
+  readonly approvalId: string;
+  /** 用户点击的动作 ID */
+  readonly action: string;
+  /** 用户提交的表单数据（`password` 字段已自动注册到沙箱脱敏器） */
+  readonly values?: Readonly<Record<string, unknown>>;
+  /** 发起审批时通过 `requestApproval({ payload })` 透传的业务上下文快照 */
+  readonly payload?: Readonly<Record<string, unknown>>;
+  /** 处理该审批的操作者标识 */
+  readonly resolvedBy?: string;
+  /** 发起该审批的原始运行 ID */
+  readonly sourceRunId?: string;
+}
+
 export interface ApprovalRunScriptSpec {
-  scriptId: string;
+  /** 可选：目标脚本 ID；省略时默认回调发起审批的当前脚本（并继承当前执行目标） */
+  scriptId?: string;
+  /** 可选：目标脚本入口 ID */
   entryId?: string;
   targetKind?: ScriptTargetKind;
   targetId?: string;
@@ -463,7 +516,9 @@ export interface ApprovalRunScriptSpec {
 }
 
 export interface ApprovalAsyncActionOption extends ApprovalActionOption {
-  /** 可选：选中该动作时由平台自动触发的目标脚本；不传则仅记录决策并关闭审批 */
+  /** 可选：设为 `true` 时，选中该动作后自动回调当前脚本（优先触发 `onApproval(ctx, approval)`） */
+  callback?: boolean;
+  /** 可选：选中该动作时由平台自动触发的目标脚本（适合跨脚本触发或显式覆盖参数/目标）；表单值与 `payload` 始终通过 `approval` 传入，不污染 `ctx.params` */
   runScript?: ApprovalRunScriptSpec;
 }
 
@@ -473,6 +528,10 @@ export interface ApprovalAsyncRequest {
   level?: "info" | "warn" | "error";
   /** 交互选项列表（至少 1 个，最多 5 个） */
   actions: readonly ApprovalAsyncActionOption[];
+  /** 可选：交互式表单字段定义（最多 12 个；回调时通过 `approval.values` 传入） */
+  fields?: readonly ApprovalFieldSpec[];
+  /** 可选：透传给回调脚本的业务上下文快照（仅用于异步回调，上限 16 KB；回调时通过 `approval.payload` 传入，不污染 `ctx.params`） */
+  payload?: Record<string, unknown>;
   /** 审批有效时长毫秒数（默认 86400000 即 24 小时，最大 7 天） */
   ttlMs?: number;
 }
@@ -484,13 +543,20 @@ export interface ApprovalAsyncReceipt {
 
 export interface NotifyApi {
   send(message: string | NotifyMessage): Promise<void>;
+}
+
+/**
+ * 交互式人机协作 API（需要 `notify.send` 权限）。
+ * 支持同步挂起等待决策/表单输入（`waitForApproval`）与异步触发后续脚本（`requestApproval`）。
+ */
+export interface ScriptInteractApi {
   /**
-   * 发送带交互按钮的审批推送并挂起当前脚本等待用户点击反馈（模式 A，适合短等待场景）。
+   * 发送带交互按钮与可选表单的审批推送并挂起当前脚本等待用户反馈（模式 A，适合短等待场景）。
    * 审批通知直通已启用的通知渠道，不受静默时段或通知规则拦截。
    */
   waitForApproval(request: ApprovalWaitRequest): Promise<ApprovalWaitResult>;
   /**
-   * 发送带交互按钮的异步审批推送并立即返回，不占用脚本运行槽位（模式 B，适合长等待场景，如等待数小时确认是否执行更新脚本）。
+   * 发送带交互按钮与可选表单的异步审批推送并立即返回，不占用脚本运行槽位（模式 B，适合长等待场景）。
    */
   requestApproval(request: ApprovalAsyncRequest): Promise<ApprovalAsyncReceipt>;
 }
@@ -962,10 +1028,13 @@ export interface BaseScriptContext<
   readonly store: ScriptStoreApi;
   readonly env: ScriptEnvApi;
   readonly notify: NotifyApi;
+  readonly interact: ScriptInteractApi;
   readonly http: HttpApi;
   readonly crypto: ScriptCryptoApi;
   readonly ai: ScriptAiApi;
   readonly ssh: ScriptSshApi;
+  /** 异步审批回调上下文（仅在通过 `requestApproval` 回调触发时有值，否则为 `undefined`）。 */
+  readonly approval?: ApprovalCallbackContext;
   readonly params: Readonly<TParams>;
 }
 
@@ -1016,10 +1085,13 @@ export interface ScriptContext<TParams extends Record<string, unknown> = Record<
   readonly store: ScriptStoreApi;
   readonly env: ScriptEnvApi;
   readonly notify: NotifyApi;
+  readonly interact: ScriptInteractApi;
   readonly http: HttpApi;
   readonly crypto: ScriptCryptoApi;
   readonly ai: ScriptAiApi;
   readonly ssh: ScriptSshApi;
+  /** 异步审批回调上下文（仅在通过 `requestApproval` 回调触发时有值，否则为 `undefined`）。 */
+  readonly approval?: ApprovalCallbackContext;
   readonly params: Readonly<TParams>;
 }
 
@@ -1031,6 +1103,11 @@ export interface HeadlessScriptDefinition<
     platforms?: readonly ["headless"];
   };
   run(ctx: HeadlessScriptContext<TParams>): Promise<TResult> | TResult;
+  /** 可选：异步审批回调钩子。用户点击带 `callback: true` 或 `runScript` 的异步审批动作后，平台优先调用此方法（未实现时回退调用 `run(ctx)`）。 */
+  onApproval?(
+    ctx: HeadlessScriptContext<TParams>,
+    approval: ApprovalCallbackContext,
+  ): Promise<TResult> | TResult;
 }
 
 export interface DeviceScriptDefinition<
@@ -1039,6 +1116,11 @@ export interface DeviceScriptDefinition<
 > {
   meta?: Partial<Omit<ScriptManifest, "entry">>;
   run(ctx: DeviceScriptContext<TParams>): Promise<TResult> | TResult;
+  /** 可选：异步审批回调钩子。用户点击带 `callback: true` 或 `runScript` 的异步审批动作后，平台优先调用此方法（未实现时回退调用 `run(ctx)`）。 */
+  onApproval?(
+    ctx: DeviceScriptContext<TParams>,
+    approval: ApprovalCallbackContext,
+  ): Promise<TResult> | TResult;
 }
 
 export interface ScriptDefinition<
@@ -1047,4 +1129,9 @@ export interface ScriptDefinition<
 > {
   meta?: Partial<Omit<ScriptManifest, "entry">>;
   run(ctx: ScriptContext<TParams>): Promise<TResult> | TResult;
+  /** 可选：异步审批回调钩子。用户点击带 `callback: true` 或 `runScript` 的异步审批动作后，平台优先调用此方法（未实现时回退调用 `run(ctx)`）。 */
+  onApproval?(
+    ctx: ScriptContext<TParams>,
+    approval: ApprovalCallbackContext,
+  ): Promise<TResult> | TResult;
 }

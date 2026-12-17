@@ -1,4 +1,4 @@
-import { DEFAULT_HEADLESS_POOL_ID } from "@pilot/contracts";
+import { type ApprovalPublicView, DEFAULT_HEADLESS_POOL_ID } from "@pilot/contracts";
 import {
   Activity,
   CalendarClock,
@@ -10,7 +10,7 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PendingApprovalsSection } from "../components/approvals/PendingApprovalsSection.js";
 import { FleetBatchPanel } from "../components/dashboard/FleetBatchPanel.js";
 import { TaskHealthBoard } from "../components/dashboard/TaskHealthBoard.js";
@@ -45,6 +45,7 @@ export function DashboardPage() {
     isHeadlessMode,
     activeRuns,
     queuedRuns,
+    approvalVersion,
     devices,
     devicesLoading,
     setActiveDeviceId,
@@ -57,6 +58,7 @@ export function DashboardPage() {
   } = useAppStore();
 
   const [runs, setRuns] = useState<RunSummaryItem[]>([]);
+  const [waitingApprovalRunIds, setWaitingApprovalRunIds] = useState<Set<string>>(() => new Set());
   const [scheduleCount, setScheduleCount] = useState<number>(0);
   const [nextSchedule, setNextSchedule] = useState<{ label: string; nextFireAt: number } | null>(
     null,
@@ -125,6 +127,69 @@ export function DashboardPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const handlePendingApprovalsChange = useCallback((items: ApprovalPublicView[]) => {
+    const next = new Set<string>();
+    for (const item of items) {
+      if (item.status === "pending" && item.mode === "wait" && item.runId) {
+        next.add(item.runId);
+      }
+    }
+    setWaitingApprovalRunIds(next);
+  }, []);
+
+  const activeRunIdsKey = useMemo(
+    () =>
+      activeRuns
+        .map((r) => r.runId)
+        .sort()
+        .join(","),
+    [activeRuns],
+  );
+  const queuedRunIdsKey = useMemo(
+    () =>
+      queuedRuns
+        .map((r) => r.runId)
+        .sort()
+        .join(","),
+    [queuedRuns],
+  );
+  const prevRunStateRef = useRef<{
+    activeIds: Set<string>;
+    activeKey: string;
+    queuedKey: string;
+    approvalVersion: number;
+  } | null>(null);
+
+  useEffect(() => {
+    const currentActiveIds = new Set(activeRuns.map((r) => r.runId));
+    const prev = prevRunStateRef.current;
+    prevRunStateRef.current = {
+      activeIds: currentActiveIds,
+      activeKey: activeRunIdsKey,
+      queuedKey: queuedRunIdsKey,
+      approvalVersion,
+    };
+    if (!prev) return;
+    if (
+      prev.activeKey === activeRunIdsKey &&
+      prev.queuedKey === queuedRunIdsKey &&
+      prev.approvalVersion === approvalVersion
+    ) {
+      return;
+    }
+    let runFinished = false;
+    for (const id of prev.activeIds) {
+      if (!currentActiveIds.has(id)) {
+        runFinished = true;
+        break;
+      }
+    }
+    if (runFinished) {
+      setHealthRefreshKey((k) => k + 1);
+    }
+    void load();
+  }, [activeRuns, activeRunIdsKey, queuedRunIdsKey, approvalVersion, load]);
 
   useEffect(() => {
     const onPullRefresh = () => {
@@ -290,7 +355,7 @@ export function DashboardPage() {
         />
       </div>
 
-      <PendingApprovalsSection />
+      <PendingApprovalsSection onPendingItemsChange={handlePendingApprovalsChange} />
 
       {!loading &&
         !devicesLoading &&
@@ -569,12 +634,18 @@ export function DashboardPage() {
           <div className="pl-flex-col pl-gap-2">
             {status.activeRuns.map((run) => {
               const headless = isHeadlessTarget(run);
+              const isWaitingApproval = waitingApprovalRunIds.has(run.runId);
               return (
                 <div key={run.runId} className="pl-active-run-row">
                   <div>
-                    <div className="pl-row pl-gap-1-5">
+                    <div className="pl-row pl-gap-1-5 pl-flex-wrap">
                       <span className="pl-font-semibold">{run.label}</span>
                       {headless && <Badge tone="info">{t("schedules.headlessBadge")}</Badge>}
+                      {isWaitingApproval && (
+                        <Badge tone="warn" dot pulse>
+                          {t("dashboard.waitingApprovalBadge")}
+                        </Badge>
+                      )}
                     </div>
                     <div className="muted pl-text-xs">
                       {formatRunTarget(run, deviceNameMap)} · {formatRunKind(run.runKind)} ·{" "}
@@ -806,7 +877,11 @@ export function DashboardPage() {
                       );
                     }
                     const r = row.run;
-                    const st = formatRunStatus(r.status);
+                    const isWaitingApproval =
+                      r.status === "running" && waitingApprovalRunIds.has(r.runId);
+                    const st = isWaitingApproval
+                      ? { tone: "warn" as const, label: t("dashboard.waitingApprovalBadge") }
+                      : formatRunStatus(r.status);
                     const dur = r.finishedAt ? r.finishedAt - r.startedAt : undefined;
                     return (
                       <tr
@@ -899,7 +974,11 @@ export function DashboardPage() {
                   );
                 }
                 const r = row.run;
-                const st = formatRunStatus(r.status);
+                const isWaitingApproval =
+                  r.status === "running" && waitingApprovalRunIds.has(r.runId);
+                const st = isWaitingApproval
+                  ? { tone: "warn" as const, label: t("dashboard.waitingApprovalBadge") }
+                  : formatRunStatus(r.status);
                 const dur = r.finishedAt ? r.finishedAt - r.startedAt : undefined;
                 return (
                   <button

@@ -46,7 +46,7 @@
 ### AI 原生开发与人机协同
 - **内置 39 工具 MCP Server 与官方 Agent Skill**：暴露 39 个 `pilot_*` MCP 工具（支持 HTTP 端点与 `apps/cli` stdio 桥接），配合内置 `pilotlight-script-dev` Agent Skill，让 Claude Code、Cursor 或 Codex 直接看真机屏幕、编写/片段调试/保存/回滚脚本、管理定时任务与环境变量，并拉取失败快照自动排障。
 - **真机人工接管（`ctx.waitForHuman`）**：脚本遇到验证码、滑块、登录或风控弹窗时自动暂停，在实时投屏页弹出接管横幅、解锁触控并推送提醒，人工处理后点击继续即可原地续跑（同样支持通过 MCP 远程放行）。
-- **交互式审批与原生 PWA Web Push**：支持同步挂起审批（`ctx.notify.waitForApproval`，发送最多 5 个操作按钮且挂起期间不消耗脚本超时）与异步长效审批（`ctx.notify.requestApproval`，最长 7 天 TTL、不占 Worker 槽位，点击按钮后触发后续脚本），配备独立 **审批页** 与原生浏览器/PWA Web Push（VAPID）推送。
+- **交互式审批、动态表单与原生 PWA Web Push**：支持同步挂起审批（`ctx.interact.waitForApproval`，最多 5 个操作按钮与动态表单输入，挂起期间不消耗脚本超时）与异步长效审批（`ctx.interact.requestApproval`，最长 7 天 TTL、不占 Worker 槽位，动作配置 `callback: true` 即可在决策后通过 `onApproval(ctx, approval)` 钩子回传 `action` / `values` / 持久化 `payload` 且不污染 `ctx.params`，也可通过 `runScript` 触发其他脚本），内置 7 种表单控件（含 `password` 全链路自动脱敏），配备独立 **审批页** 与原生浏览器/PWA Web Push（VAPID）推送。
 
 ### 多模式定时计划、冷却巡检与跨模态恢复
 - **时间窗口、固定间隔与 Cron 调度**：支持真机与无设备任务的每日/按周/按月随机抖动窗口、固定间隔（`1..10080` 分钟，可选生效时段）以及 5/6 位 Cron 表达式（支持 `@hourly`/`@daily`/`@weekly`/`@monthly` 宏）。

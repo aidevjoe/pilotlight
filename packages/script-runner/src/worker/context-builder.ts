@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type {
   ApprovalAsyncReceipt,
   ApprovalAsyncRequest,
+  ApprovalCallbackContext,
   ApprovalWaitRequest,
   ApprovalWaitResult,
   DeviceApi,
@@ -543,6 +544,25 @@ export function createScriptContext(
     saveArtifact,
   });
 
+  const resolvedApproval: ApprovalCallbackContext | undefined = runInfo?.approval
+    ? Object.freeze({
+        approvalId: runInfo.approval.approvalId,
+        action: runInfo.approval.action,
+        ...(runInfo.approval.values
+          ? { values: Object.freeze({ ...runInfo.approval.values }) }
+          : {}),
+        ...(runInfo.approval.payload
+          ? { payload: Object.freeze({ ...runInfo.approval.payload }) }
+          : {}),
+        ...(runInfo.approval.resolvedBy !== undefined
+          ? { resolvedBy: runInfo.approval.resolvedBy }
+          : {}),
+        ...(runInfo.approval.sourceRunId !== undefined
+          ? { sourceRunId: runInfo.approval.sourceRunId }
+          : {}),
+      })
+    : undefined;
+
   return {
     device,
     screen,
@@ -576,10 +596,12 @@ export function createScriptContext(
         rpc.call<void>("notify.send", {
           message: typeof message === "string" ? { body: message } : message,
         }),
+    },
+    interact: {
       waitForApproval: (request: ApprovalWaitRequest) =>
-        rpc.call<ApprovalWaitResult>("notify.waitForApproval", { request }),
+        rpc.call<ApprovalWaitResult>("interact.waitForApproval", { request }),
       requestApproval: (request: ApprovalAsyncRequest) =>
-        rpc.call<ApprovalAsyncReceipt>("notify.requestApproval", { request }),
+        rpc.call<ApprovalAsyncReceipt>("interact.requestApproval", { request }),
     },
     http: createHttpApi(rpc),
     crypto: createCryptoApi(),
@@ -592,6 +614,7 @@ export function createScriptContext(
           ...(options ? { options } : {}),
         }),
     } satisfies ScriptSshApi,
+    ...(resolvedApproval ? { approval: resolvedApproval } : {}),
     params: Object.freeze({ ...params }),
   };
 }

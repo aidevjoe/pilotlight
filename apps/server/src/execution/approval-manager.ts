@@ -1,12 +1,17 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   type ApprovalActionSpec,
+  type ApprovalCallbackContext,
+  type ApprovalFieldOption,
+  type ApprovalFieldSpec,
+  type ApprovalFieldType,
   type ApprovalPublicView,
   type ApprovalRecord,
   type ApprovalResolveResult,
   type ApprovalRunScriptSpec,
   type ApprovalStatus,
   type AuditActorType,
+  isPlainObject,
   type NotificationSeverity,
   type TargetKind,
   toApprovalPublicView,
@@ -30,12 +35,45 @@ const DEFAULT_ASYNC_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_ASYNC_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const MAX_ACTIONS = 5;
+const MAX_FIELDS = 12;
+const MAX_FIELD_OPTIONS = 50;
+const MAX_FIELD_STRING_CHARS = 2_000;
+const MAX_VALUES_BYTES = 16 * 1024;
 const MAX_APPROVALS_PER_RUN = 3;
 const PUSH_BODY_MAX_CHARS = 240;
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
+const VALID_FIELD_TYPES = new Set<ApprovalFieldType>([
+  "text",
+  "password",
+  "textarea",
+  "number",
+  "boolean",
+  "select",
+  "multiselect",
+]);
+
+const FIELD_ID_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+const RESERVED_FIELD_IDS = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+  "toString",
+  "valueOf",
+  "hasOwnProperty",
+  "isPrototypeOf",
+  "propertyIsEnumerable",
+  "toLocaleString",
+]);
+
 function sha256Hex(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+function hashesEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
 }
 
 function mapLevelToSeverity(level?: "info" | "warn" | "error"): NotificationSeverity {
@@ -50,7 +88,38 @@ function truncateForPush(body: string): string {
   return `${trimmed.slice(0, PUSH_BODY_MAX_CHARS - 1)}…`;
 }
 
-function validateActions(raw: readonly ApprovalActionSpec[]): ApprovalActionSpec[] {
+function validatePayload(raw: unknown): Record<string, unknown> | undefined {
+  if (raw === undefined) return undefined;
+  if (!isPlainObject(raw)) {
+    throw new ValidationError("Approval payload must be a plain object");
+  }
+  for (const key of Object.keys(raw)) {
+    if (RESERVED_FIELD_IDS.has(key)) {
+      throw new ValidationError(`Invalid approval payload key '${key}'`);
+    }
+  }
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(raw);
+  } catch {
+    throw new ValidationError("Approval payload must be JSON-serializable");
+  }
+  if (Buffer.byteLength(serialized, "utf8") > MAX_VALUES_BYTES) {
+    throw new ValidationError(
+      `Approval payload exceeds maximum size (${Math.round(MAX_VALUES_BYTES / 1024)} KB)`,
+    );
+  }
+  return JSON.parse(serialized) as Record<string, unknown>;
+}
+
+function validateActions(
+  raw: readonly ApprovalActionSpec[],
+  defaultTarget?: {
+    scriptId?: string;
+    targetKind?: TargetKind;
+    targetId?: string;
+  },
+): ApprovalActionSpec[] {
   if (!Array.isArray(raw) || raw.length === 0) {
     throw new ValidationError("Approval request must define at least 1 action");
   }
@@ -76,28 +145,352 @@ function validateActions(raw: readonly ApprovalActionSpec[]): ApprovalActionSpec
       item.style === "primary" || item.style === "danger" || item.style === "default"
         ? item.style
         : undefined;
-    const runScript =
-      item.runScript &&
-      typeof item.runScript.scriptId === "string" &&
-      item.runScript.scriptId.trim()
-        ? {
-            scriptId: item.runScript.scriptId.trim(),
-            ...(item.runScript.entryId?.trim() ? { entryId: item.runScript.entryId.trim() } : {}),
-            ...(item.runScript.targetKind ? { targetKind: item.runScript.targetKind } : {}),
-            ...(item.runScript.targetId?.trim()
-              ? { targetId: item.runScript.targetId.trim() }
-              : {}),
-            ...(item.runScript.params ? { params: item.runScript.params } : {}),
-          }
-        : undefined;
+    const confirm = typeof item.confirm === "boolean" ? item.confirm : undefined;
+    const skipValidation =
+      typeof item.skipValidation === "boolean" ? item.skipValidation : undefined;
+    const callback = item.callback === true ? true : undefined;
+    let runScript: ApprovalRunScriptSpec | undefined;
+    if (item.runScript !== undefined) {
+      if (!isPlainObject(item.runScript)) {
+        throw new ValidationError("Approval action runScript must be a plain object");
+      }
+      const explicitScriptId =
+        typeof item.runScript.scriptId === "string" ? item.runScript.scriptId.trim() : "";
+      const resolvedScriptId = explicitScriptId || defaultTarget?.scriptId?.trim() || "";
+      if (!resolvedScriptId) {
+        throw new ValidationError(
+          "Approval action runScript requires scriptId when originating scriptId is unavailable",
+        );
+      }
+      const isSelfCallback = !explicitScriptId;
+      const explicitTargetKind = item.runScript.targetKind;
+      const explicitTargetId =
+        typeof item.runScript.targetId === "string" ? item.runScript.targetId.trim() : "";
+      const resolvedTargetKind =
+        explicitTargetKind ??
+        (!explicitTargetId && isSelfCallback ? defaultTarget?.targetKind : undefined);
+      const resolvedTargetId =
+        explicitTargetId ||
+        (!explicitTargetKind && isSelfCallback ? defaultTarget?.targetId?.trim() : undefined);
+      runScript = {
+        scriptId: resolvedScriptId,
+        ...(item.runScript.entryId?.trim() ? { entryId: item.runScript.entryId.trim() } : {}),
+        ...(resolvedTargetKind ? { targetKind: resolvedTargetKind } : {}),
+        ...(resolvedTargetId ? { targetId: resolvedTargetId } : {}),
+        ...(item.runScript.params ? { params: item.runScript.params } : {}),
+      };
+    } else if (callback) {
+      const resolvedScriptId = defaultTarget?.scriptId?.trim() || "";
+      if (!resolvedScriptId) {
+        throw new ValidationError(
+          "Approval action callback requires originating scriptId to be available",
+        );
+      }
+      runScript = {
+        scriptId: resolvedScriptId,
+        ...(defaultTarget?.targetKind ? { targetKind: defaultTarget.targetKind } : {}),
+        ...(defaultTarget?.targetId?.trim() ? { targetId: defaultTarget.targetId.trim() } : {}),
+      };
+    }
     out.push({
       id,
       label,
       ...(style ? { style } : {}),
+      ...(confirm !== undefined ? { confirm } : {}),
+      ...(skipValidation !== undefined ? { skipValidation } : {}),
+      ...(callback ? { callback } : {}),
       ...(runScript ? { runScript } : {}),
     });
   }
   return out;
+}
+
+function validateFields(
+  raw: readonly ApprovalFieldSpec[] | undefined,
+): ApprovalFieldSpec[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) {
+    throw new ValidationError("Approval fields must be an array");
+  }
+  if (raw.length === 0) return undefined;
+  if (raw.length > MAX_FIELDS) {
+    throw new ValidationError(`Approval request supports at most ${MAX_FIELDS} fields`);
+  }
+
+  const seen = new Set<string>();
+  const out: ApprovalFieldSpec[] = [];
+  for (const item of raw) {
+    const id = String(item?.id ?? "").trim();
+    const label = String(item?.label ?? "").trim();
+    if (!FIELD_ID_RE.test(id) || RESERVED_FIELD_IDS.has(id)) {
+      throw new ValidationError(
+        `Invalid approval field id '${id}': must match /^[A-Za-z_][A-Za-z0-9_]{0,63}$/ and not be a reserved property name`,
+      );
+    }
+    if (!label || label.length > 120) {
+      throw new ValidationError("Each approval field must have a non-empty label (max 120 chars)");
+    }
+    if (seen.has(id)) {
+      throw new ValidationError(`Duplicate approval field id: ${id}`);
+    }
+    seen.add(id);
+
+    const type = item?.type;
+    if (!type || !VALID_FIELD_TYPES.has(type)) {
+      throw new ValidationError(`Invalid approval field type for '${id}': ${String(type)}`);
+    }
+
+    const description =
+      typeof item.description === "string" && item.description.trim()
+        ? item.description.trim().slice(0, 500)
+        : undefined;
+    const placeholder =
+      typeof item.placeholder === "string" && item.placeholder.trim()
+        ? item.placeholder.trim().slice(0, 200)
+        : undefined;
+    const required = item.required === true ? true : undefined;
+
+    let options: ApprovalFieldOption[] | undefined;
+    if (type === "select" || type === "multiselect") {
+      if (!Array.isArray(item.options) || item.options.length === 0) {
+        throw new ValidationError(`Approval field '${id}' (${type}) requires non-empty options`);
+      }
+      if (item.options.length > MAX_FIELD_OPTIONS) {
+        throw new ValidationError(
+          `Approval field '${id}' supports at most ${MAX_FIELD_OPTIONS} options`,
+        );
+      }
+      const optSeen = new Set<string>();
+      options = [];
+      for (const opt of item.options) {
+        const value = String(opt?.value ?? "").trim();
+        const optLabel = String(opt?.label ?? "").trim();
+        if (!value || value.length > 128) {
+          throw new ValidationError(`Approval field '${id}' option value must be 1..128 chars`);
+        }
+        if (!optLabel || optLabel.length > 128) {
+          throw new ValidationError(`Approval field '${id}' option label must be 1..128 chars`);
+        }
+        if (optSeen.has(value)) {
+          throw new ValidationError(`Duplicate option value '${value}' in approval field '${id}'`);
+        }
+        optSeen.add(value);
+        options.push({ value, label: optLabel });
+      }
+    }
+
+    let defaultVal: ApprovalFieldSpec["default"];
+    if (item.default !== undefined) {
+      if (type === "number") {
+        if (typeof item.default !== "number" || !Number.isFinite(item.default)) {
+          throw new ValidationError(
+            `Default value for number field '${id}' must be a finite number`,
+          );
+        }
+        defaultVal = item.default;
+      } else if (type === "boolean") {
+        if (typeof item.default !== "boolean") {
+          throw new ValidationError(`Default value for boolean field '${id}' must be a boolean`);
+        }
+        defaultVal = item.default;
+      } else if (type === "multiselect") {
+        if (
+          !Array.isArray(item.default) ||
+          !item.default.every((v: unknown): v is string => typeof v === "string")
+        ) {
+          throw new ValidationError(
+            `Default value for multiselect field '${id}' must be a string array`,
+          );
+        }
+        const allowed = new Set(options?.map((o) => o.value) ?? []);
+        for (const v of item.default) {
+          if (!allowed.has(v)) {
+            throw new ValidationError(
+              `Default value '${v}' for multiselect field '${id}' is not in options`,
+            );
+          }
+        }
+        defaultVal = [...item.default];
+      } else if (type === "select") {
+        if (typeof item.default !== "string") {
+          throw new ValidationError(`Default value for select field '${id}' must be a string`);
+        }
+        const allowed = new Set(options?.map((o) => o.value) ?? []);
+        if (!allowed.has(item.default)) {
+          throw new ValidationError(
+            `Default value '${item.default}' for select field '${id}' is not in options`,
+          );
+        }
+        defaultVal = item.default;
+      } else if (type === "password") {
+        throw new ValidationError(
+          `Password field '${id}' cannot specify a default value (to avoid persisting plaintext secrets)`,
+        );
+      } else {
+        if (typeof item.default !== "string") {
+          throw new ValidationError(`Default value for '${id}' must be a string`);
+        }
+        if (item.default.length > MAX_FIELD_STRING_CHARS) {
+          throw new ValidationError(
+            `Default value for '${id}' exceeds ${MAX_FIELD_STRING_CHARS} characters`,
+          );
+        }
+        defaultVal = item.default;
+      }
+    }
+
+    out.push({
+      id,
+      label,
+      type,
+      ...(description ? { description } : {}),
+      ...(placeholder ? { placeholder } : {}),
+      ...(required ? { required } : {}),
+      ...(defaultVal !== undefined ? { default: defaultVal } : {}),
+      ...(options ? { options } : {}),
+    });
+  }
+
+  return out;
+}
+
+function validateAndNormalizeValues(
+  fields: readonly ApprovalFieldSpec[],
+  rawInput: unknown,
+): {
+  rawValues: Record<string, unknown>;
+  redactedValues: Record<string, unknown>;
+  passwordSecrets: string[];
+} {
+  const inputMap: Record<string, unknown> = isPlainObject(rawInput) ? rawInput : {};
+  const rawValues: Record<string, unknown> = {};
+  const redactedValues: Record<string, unknown> = {};
+  const passwordSecrets: string[] = [];
+
+  for (const field of fields) {
+    if (RESERVED_FIELD_IDS.has(field.id)) {
+      throw new ValidationError(`Invalid approval field id '${field.id}'`);
+    }
+    const val = Object.hasOwn(inputMap, field.id) ? inputMap[field.id] : undefined;
+    switch (field.type) {
+      case "text":
+      case "password":
+      case "textarea": {
+        if (val === undefined || val === null || val === "") {
+          if (field.required) {
+            throw new ValidationError(`Field "${field.label}" is required`);
+          }
+          break;
+        }
+        if (typeof val !== "string") {
+          throw new ValidationError(`Field "${field.label}" must be a string`);
+        }
+        if (field.required && val.trim().length === 0) {
+          throw new ValidationError(`Field "${field.label}" is required`);
+        }
+        if (val.length > MAX_FIELD_STRING_CHARS) {
+          throw new ValidationError(
+            `Field "${field.label}" exceeds maximum length (${MAX_FIELD_STRING_CHARS} chars)`,
+          );
+        }
+        rawValues[field.id] = val;
+        if (field.type === "password") {
+          redactedValues[field.id] = val.length > 0 ? "***" : "";
+          if (val.trim().length > 0) {
+            passwordSecrets.push(val);
+          }
+        } else {
+          redactedValues[field.id] = val;
+        }
+        break;
+      }
+      case "number": {
+        if (val === undefined || val === null || val === "") {
+          if (field.required) {
+            throw new ValidationError(`Field "${field.label}" is required`);
+          }
+          break;
+        }
+        const num =
+          typeof val === "number"
+            ? val
+            : typeof val === "string" && val.trim() !== ""
+              ? Number(val.trim())
+              : Number.NaN;
+        if (!Number.isFinite(num)) {
+          throw new ValidationError(`Field "${field.label}" must be a valid number`);
+        }
+        rawValues[field.id] = num;
+        redactedValues[field.id] = num;
+        break;
+      }
+      case "boolean": {
+        const boolVal = val === undefined || val === null ? false : val;
+        if (typeof boolVal !== "boolean") {
+          throw new ValidationError(`Field "${field.label}" must be a boolean`);
+        }
+        if (field.required && !boolVal) {
+          throw new ValidationError(`Field "${field.label}" is required`);
+        }
+        rawValues[field.id] = boolVal;
+        redactedValues[field.id] = boolVal;
+        break;
+      }
+      case "select": {
+        if (val === undefined || val === null || val === "") {
+          if (field.required) {
+            throw new ValidationError(`Field "${field.label}" is required`);
+          }
+          break;
+        }
+        if (typeof val !== "string") {
+          throw new ValidationError(`Field "${field.label}" must be a string`);
+        }
+        const allowed = new Set(field.options?.map((o) => o.value) ?? []);
+        if (!allowed.has(val)) {
+          throw new ValidationError(`Invalid option for field "${field.label}"`);
+        }
+        rawValues[field.id] = val;
+        redactedValues[field.id] = val;
+        break;
+      }
+      case "multiselect": {
+        if (val === undefined || val === null) {
+          if (field.required) {
+            throw new ValidationError(`Field "${field.label}" is required`);
+          }
+          break;
+        }
+        if (!Array.isArray(val) || !val.every((v) => typeof v === "string")) {
+          throw new ValidationError(`Field "${field.label}" must be an array of strings`);
+        }
+        const allowed = new Set(field.options?.map((o) => o.value) ?? []);
+        const deduped: string[] = [];
+        for (const item of val) {
+          if (!allowed.has(item)) {
+            throw new ValidationError(`Invalid option '${item}' for field "${field.label}"`);
+          }
+          if (!deduped.includes(item)) {
+            deduped.push(item);
+          }
+        }
+        if (field.required && deduped.length === 0) {
+          throw new ValidationError(`Field "${field.label}" is required`);
+        }
+        rawValues[field.id] = deduped;
+        redactedValues[field.id] = deduped;
+        break;
+      }
+    }
+  }
+
+  if (Buffer.byteLength(JSON.stringify(rawValues), "utf8") > MAX_VALUES_BYTES) {
+    throw new ValidationError(
+      `Submitted form values exceed maximum size (${Math.round(MAX_VALUES_BYTES / 1024)} KB)`,
+    );
+  }
+
+  return { rawValues, redactedValues, passwordSecrets };
 }
 
 interface PendingWaiter {
@@ -114,31 +507,37 @@ export interface ApprovalResolveOutcome extends ApprovalResolveResult {
   notFound?: boolean;
 }
 
+export type ApprovalTriggerScriptHandler = (
+  spec: ApprovalRunScriptSpec & { scriptId: string },
+  options?: {
+    redactSecrets?: string[];
+    approvalContext?: ApprovalCallbackContext;
+  },
+) => Promise<{ runId: string }>;
+
 export interface ApprovalManagerOptions {
   approvalRepo: ApprovalRepository;
   eventBus: TypedEventBus;
   auditRepo?: AuditRepository;
-  onTriggerScript?: (spec: ApprovalRunScriptSpec) => Promise<{ runId: string }>;
+  onTriggerScript?: ApprovalTriggerScriptHandler;
 }
 
 /**
  * 交互式审批管理器：
- * - 模式 A（`waitForApproval`）：挂起当前脚本等待用户决策，支持超时与运行中止双向联动；
- * - 模式 B（`requestApproval`）：发送异步审批并立即返回，用户决策后按 `runScript` 触发目标脚本；
- * - 所有审批通知通过 `bypassRules: true` 直通已启用渠道，避免被静默时段或通知规则拦截；
- * - 免会话通知栏按钮通过一次性随机 Token（SHA-256 + `timingSafeEqual` + 原子 CAS）防重放。
+ * - 模式 A（`waitForApproval`）：挂起当前脚本等待用户决策与可选表单提交，支持超时与运行中止双向联动；
+ * - 模式 B（`requestApproval`）：发送异步审批并立即返回，用户点击含 `callback: true` 的动作时自动以 `onApproval(ctx, approval)` 回调原脚本（传入 `action` / `values` / `payload`，不污染 `ctx.params`），也支持通过 `runScript` 触发其他脚本；
+ * - 所有审批通知通过 `bypassRules: true` 直通已启用渠道；带表单字段的审批省略通知栏快捷按钮，点击直达详情页填写；
+ * - `password` 字段全链路脱敏：落库/SSE/审计仅保存 `"***"`，模式 A 与模式 B 均自动注册到沙箱脱敏器。
  */
 export class ApprovalManager {
   private readonly waiters = new Map<string, PendingWaiter>();
-  private triggerScriptHandler?: (spec: ApprovalRunScriptSpec) => Promise<{ runId: string }>;
+  private triggerScriptHandler?: ApprovalTriggerScriptHandler;
 
   constructor(private readonly opts: ApprovalManagerOptions) {
     this.triggerScriptHandler = opts.onTriggerScript;
   }
 
-  setTriggerScriptHandler(
-    handler: (spec: ApprovalRunScriptSpec) => Promise<{ runId: string }>,
-  ): void {
+  setTriggerScriptHandler(handler: ApprovalTriggerScriptHandler): void {
     this.triggerScriptHandler = handler;
   }
 
@@ -157,6 +556,7 @@ export class ApprovalManager {
 
   private emitApprovalNotification(record: ApprovalRecord, rawToken: string): void {
     const hashPath = `/#/approvals/${encodeURIComponent(record.approvalId)}`;
+    const hasFields = Boolean(record.fields && record.fields.length > 0);
     this.opts.eventBus.emit("notification:emit", {
       title: record.title,
       body: truncateForPush(record.body),
@@ -166,10 +566,14 @@ export class ApprovalManager {
       ...(record.targetId ? { targetId: record.targetId } : {}),
       actionUrl: hashPath,
       bypassRules: true,
-      actions: record.actions.slice(0, 3).map((a) => ({
-        action: a.id,
-        title: a.label,
-      })),
+      ...(!hasFields
+        ? {
+            actions: record.actions.slice(0, 3).map((a) => ({
+              action: a.id,
+              title: a.label,
+            })),
+          }
+        : {}),
       pushData: {
         approvalId: record.approvalId,
         token: rawToken,
@@ -180,6 +584,7 @@ export class ApprovalManager {
         eventType: "approval.requested",
         approvalId: record.approvalId,
         mode: record.mode,
+        hasFields,
         ...(record.scriptId ? { scriptId: record.scriptId } : {}),
       },
     });
@@ -241,7 +646,12 @@ export class ApprovalManager {
     if (!title) {
       throw new ValidationError("waitForApproval requires a non-empty title");
     }
-    const actions = validateActions(request.actions);
+    const actions = validateActions(request.actions, {
+      scriptId: context.scriptId,
+      targetKind: context.targetKind,
+      targetId: context.targetId,
+    });
+    const fields = validateFields(request.fields);
     const timeoutMs = Math.max(
       MIN_WAIT_TIMEOUT_MS,
       Math.min(
@@ -271,6 +681,7 @@ export class ApprovalManager {
       body,
       severity: mapLevelToSeverity(request.level),
       actions,
+      fields,
       scriptId: context.scriptId,
       runId: context.runId,
       targetKind: context.targetKind,
@@ -358,7 +769,13 @@ export class ApprovalManager {
     if (!title) {
       throw new ValidationError("requestApproval requires a non-empty title");
     }
-    const actions = validateActions(request.actions);
+    const actions = validateActions(request.actions, {
+      scriptId: context.scriptId,
+      targetKind: context.targetKind,
+      targetId: context.targetId,
+    });
+    const fields = validateFields(request.fields);
+    const payload = validatePayload(request.payload);
     const ttlMs = Math.max(
       MIN_ASYNC_TTL_MS,
       Math.min(
@@ -379,6 +796,8 @@ export class ApprovalManager {
       body,
       severity: mapLevelToSeverity(request.level),
       actions,
+      fields,
+      payload,
       scriptId: context.scriptId,
       runId: context.runId,
       targetKind: context.targetKind,
@@ -402,7 +821,7 @@ export class ApprovalManager {
     action: string;
     resolvedBy: string;
     actorType?: AuditActorType;
-    note?: string;
+    values?: Record<string, unknown>;
     /** 仅当走免会话通知栏按钮回调时传入 */
     token?: string;
   }): Promise<ApprovalResolveOutcome> {
@@ -417,14 +836,38 @@ export class ApprovalManager {
       };
     }
 
+    const nowMs = Date.now();
+    const requireTokenHash = input.token !== undefined ? sha256Hex(input.token.trim()) : undefined;
     const actionId = String(input.action ?? "").trim();
+
+    // 公开 Token 回调在待处理状态下必须先做常量时间 Token 校验，避免无效 Token 通过错误详情探测动作或表单字段定义
+    if (
+      requireTokenHash !== undefined &&
+      existing.status === "pending" &&
+      (!existing.tokenHash || !hashesEqual(existing.tokenHash, requireTokenHash))
+    ) {
+      this.appendAudit({
+        actorType: input.actorType ?? "token",
+        actorLabel: input.resolvedBy,
+        action: "approval.resolve",
+        approvalId: input.approvalId,
+        outcome: "denied",
+        summary: `Rejected invalid approval token for '${existing.title}'`,
+        detail: { action: actionId },
+      });
+      return {
+        ok: false,
+        unauthorized: true,
+        alreadyResolved: false,
+        status: existing.status,
+        message: "Invalid approval token",
+      };
+    }
+
     const chosenSpec = existing.actions.find((a) => a.id === actionId);
     if (!chosenSpec) {
       throw new ValidationError(`Unknown approval action '${actionId}'`);
     }
-
-    const nowMs = Date.now();
-    const requireTokenHash = input.token !== undefined ? sha256Hex(input.token.trim()) : undefined;
 
     // 已处于终态（多设备重复点击）直接幂等返回“已由其他设备处理”
     if (existing.status !== "pending") {
@@ -434,6 +877,7 @@ export class ApprovalManager {
         approval: toApprovalPublicView(existing),
         status: existing.status,
         chosenAction: existing.chosenAction,
+        ...(existing.responseValues ? { responseValues: existing.responseValues } : {}),
         triggeredRunId: existing.triggeredRunId,
         message: "Already handled",
       };
@@ -463,11 +907,22 @@ export class ApprovalManager {
       };
     }
 
+    // 若定义了表单字段且当前动作未跳过校验，则先校验与规范化表单值（校验失败不消费审批）
+    let rawValues: Record<string, unknown> | undefined;
+    let redactedValues: Record<string, unknown> | undefined;
+    let passwordSecrets: string[] = [];
+    if (existing.fields && existing.fields.length > 0 && !chosenSpec.skipValidation) {
+      const normalized = validateAndNormalizeValues(existing.fields, input.values);
+      rawValues = normalized.rawValues;
+      redactedValues = normalized.redactedValues;
+      passwordSecrets = normalized.passwordSecrets;
+    }
+
     const cas = this.opts.approvalRepo.resolveCas({
       approvalId: input.approvalId,
       chosenAction: actionId,
       resolvedBy: input.resolvedBy,
-      note: input.note,
+      responseValues: redactedValues,
       nowMs,
       requireTokenHash,
     });
@@ -499,6 +954,7 @@ export class ApprovalManager {
           approval: toApprovalPublicView(latest),
           status: latest.status,
           chosenAction: latest.chosenAction,
+          ...(latest.responseValues ? { responseValues: latest.responseValues } : {}),
           triggeredRunId: latest.triggeredRunId,
           message: "Already handled",
         };
@@ -516,40 +972,71 @@ export class ApprovalManager {
     let triggeredRunId: string | undefined;
     let triggerWarning: string | undefined;
 
-    // 唤醒模式 A 挂起的脚本
+    // 唤醒模式 A 挂起的脚本（内存直传原始 values，由网关负责将 password 值注册进脱敏器）
     const waiter = this.waiters.get(input.approvalId);
     if (waiter) {
       waiter.settle({
         approvalId: input.approvalId,
         status: "resolved",
         action: actionId,
-        ...(input.note ? { note: input.note } : {}),
+        ...(rawValues ? { values: rawValues } : {}),
         resolvedBy: input.resolvedBy,
         waitedMs: Math.max(0, nowMs - waiter.startedAt),
       });
     }
 
-    // 模式 B：按选中动作配置触发后续脚本（包含写回补偿保护）
-    if (finalRecord.mode === "async" && chosenSpec.runScript && this.triggerScriptHandler) {
-      try {
-        const started = await this.triggerScriptHandler(chosenSpec.runScript);
-        triggeredRunId = started.runId;
+    // 模式 B：按选中动作配置触发回调脚本（通过 approval 上下文传入 action/values/payload，不污染 ctx.params）
+    if (
+      finalRecord.mode === "async" &&
+      (chosenSpec.callback || chosenSpec.runScript) &&
+      this.triggerScriptHandler
+    ) {
+      const targetScriptId = chosenSpec.runScript?.scriptId?.trim() || finalRecord.scriptId?.trim();
+      if (!targetScriptId) {
+        triggerWarning = "Follow-up scriptId is unavailable";
+      } else {
+        const mergedSpec: ApprovalRunScriptSpec & { scriptId: string } = {
+          ...(chosenSpec.runScript ?? {}),
+          scriptId: targetScriptId,
+          ...((chosenSpec.runScript?.targetKind ?? finalRecord.targetKind)
+            ? { targetKind: chosenSpec.runScript?.targetKind ?? finalRecord.targetKind }
+            : {}),
+          ...((chosenSpec.runScript?.targetId ?? finalRecord.targetId)
+            ? { targetId: chosenSpec.runScript?.targetId ?? finalRecord.targetId }
+            : {}),
+          ...(chosenSpec.runScript?.params ? { params: chosenSpec.runScript.params } : {}),
+        };
+        const approvalContext: ApprovalCallbackContext = {
+          approvalId: finalRecord.approvalId,
+          action: actionId,
+          ...(rawValues && Object.keys(rawValues).length > 0 ? { values: rawValues } : {}),
+          ...(finalRecord.payload ? { payload: finalRecord.payload } : {}),
+          resolvedBy: input.resolvedBy,
+          ...(finalRecord.runId ? { sourceRunId: finalRecord.runId } : {}),
+        };
         try {
-          this.opts.approvalRepo.setTriggeredRunId(input.approvalId, triggeredRunId);
-          finalRecord = this.opts.approvalRepo.getById(input.approvalId) ?? {
-            ...finalRecord,
-            triggeredRunId,
-          };
-        } catch (writeBackErr) {
+          const started = await this.triggerScriptHandler(mergedSpec, {
+            ...(passwordSecrets.length > 0 ? { redactSecrets: passwordSecrets } : {}),
+            approvalContext,
+          });
+          triggeredRunId = started.runId;
+          try {
+            this.opts.approvalRepo.setTriggeredRunId(input.approvalId, triggeredRunId);
+            finalRecord = this.opts.approvalRepo.getById(input.approvalId) ?? {
+              ...finalRecord,
+              triggeredRunId,
+            };
+          } catch (writeBackErr) {
+            console.error(
+              `[approval] Triggered run ${triggeredRunId} for ${input.approvalId}, but failed to persist triggeredRunId: ${writeBackErr instanceof Error ? writeBackErr.message : String(writeBackErr)}`,
+            );
+          }
+        } catch (triggerErr) {
+          triggerWarning = triggerErr instanceof Error ? triggerErr.message : String(triggerErr);
           console.error(
-            `[approval] Triggered run ${triggeredRunId} for ${input.approvalId}, but failed to persist triggeredRunId: ${writeBackErr instanceof Error ? writeBackErr.message : String(writeBackErr)}`,
+            `[approval] Failed to trigger follow-up script ${targetScriptId} for ${input.approvalId}: ${triggerWarning}`,
           );
         }
-      } catch (triggerErr) {
-        triggerWarning = triggerErr instanceof Error ? triggerErr.message : String(triggerErr);
-        console.error(
-          `[approval] Failed to trigger follow-up script ${chosenSpec.runScript.scriptId} for ${input.approvalId}: ${triggerWarning}`,
-        );
       }
     }
 
@@ -564,7 +1051,9 @@ export class ApprovalManager {
         mode: finalRecord.mode,
         action: actionId,
         actionLabel: chosenSpec.label,
-        ...(input.note ? { note: input.note } : {}),
+        ...(redactedValues && Object.keys(redactedValues).length > 0
+          ? { responseValues: redactedValues }
+          : {}),
         ...(triggeredRunId ? { triggeredRunId } : {}),
         ...(triggerWarning ? { triggerError: triggerWarning } : {}),
       },
@@ -578,6 +1067,7 @@ export class ApprovalManager {
       approval: toApprovalPublicView(finalRecord),
       status: "resolved",
       chosenAction: actionId,
+      ...(redactedValues ? { responseValues: redactedValues } : {}),
       ...(triggeredRunId ? { triggeredRunId } : {}),
       ...(triggerWarning
         ? { message: `Resolved, but follow-up script failed: ${triggerWarning}` }

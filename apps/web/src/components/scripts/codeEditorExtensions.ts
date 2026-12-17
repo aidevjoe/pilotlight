@@ -122,7 +122,7 @@ export function createPilotCompletionSource(getContext: () => PilotEditorContext
 
     // 3. ctx. / ctx.screen. / ctx.device.app. 等链式成员补全
     const memberMatch = context.matchBefore(
-      /\bctx(?:\.(?:screen|device(?:\.(?:app|clipboard))?|http|store|env|log|notify|ai|ssh|crypto|run|signal))?\.[A-Za-z_$]*$/,
+      /\bctx(?:\.(?:screen|device(?:\.(?:app|clipboard))?|http|store|env|log|notify|interact|ai|ssh|crypto|run|signal))?\.[A-Za-z_$]*$/,
     );
     if (memberMatch) {
       const lastDot = memberMatch.text.lastIndexOf(".");
@@ -285,7 +285,7 @@ const PERMISSION_RULES: readonly PermissionRule[] = [
     permission: "kv.rw",
   },
   {
-    pattern: /\bctx\.notify\.(?:send|waitForApproval|requestApproval)\s*\(/g,
+    pattern: /\bctx\.(?:notify\.send|interact\.(?:waitForApproval|requestApproval))\s*\(/g,
     permission: "notify.send",
   },
   {

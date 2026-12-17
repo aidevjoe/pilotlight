@@ -1,12 +1,12 @@
 import type { ApprovalPublicView, ApprovalStatus } from "@pilot/contracts";
-import { Clock, ExternalLink, FileCode2, RefreshCw, XCircle } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  formatRelativeCreated,
-  formatRemainingExpires,
-} from "../components/approvals/approvalTime.js";
+  type ApprovalActionSubmitPayload,
+  ApprovalItemContent,
+} from "../components/approvals/ApprovalItemContent.js";
+import { RunDetailDrawer } from "../components/history/RunDetailDrawer.js";
 import {
-  Badge,
   Button,
   Card,
   ConfirmDialog,
@@ -18,27 +18,13 @@ import {
 } from "../components/ui/index.js";
 import { api } from "../lib/api/client.js";
 import { useI18n } from "../lib/i18n/index.js";
-import type { BadgeTone } from "../lib/labels.js";
 import { useAppStore } from "../lib/store.js";
 
 type FilterTab = "pending" | "all" | "resolved" | "expired" | "cancelled";
 
-function statusTone(status: ApprovalStatus): BadgeTone {
-  switch (status) {
-    case "pending":
-      return "warn";
-    case "resolved":
-      return "success";
-    case "cancelled":
-      return "danger";
-    default:
-      return "neutral";
-  }
-}
-
 export function ApprovalsPage() {
-  const { t, formatDateTime } = useI18n();
-  const { subTab, navigate, pushToast, refreshStatus, approvalVersion, pendingApprovalsCount } =
+  const { t } = useI18n();
+  const { subTab, pushToast, refreshStatus, approvalVersion, pendingApprovalsCount } =
     useAppStore();
   const [filter, setFilter] = useState<FilterTab>("pending");
   const [items, setItems] = useState<ApprovalPublicView[]>([]);
@@ -49,27 +35,34 @@ export function ApprovalsPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmCancel, setConfirmCancel] = useState<ApprovalPublicView | null>(null);
-  const [confirmDangerAction, setConfirmDangerAction] = useState<{
-    item: ApprovalPublicView;
-    actionId: string;
-    actionLabel: string;
-  } | null>(null);
+  const [confirmAction, setConfirmAction] = useState<ApprovalActionSubmitPayload | null>(null);
+  const [inspectRunId, setInspectRunId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .listScripts()
+      .then((scriptsRes) => {
+        if (cancelled) return;
+        const labels: Record<string, string> = {};
+        for (const sc of scriptsRes.items) {
+          const label = sc.targetApp?.name || sc.name;
+          if (label) labels[sc.scriptId] = label;
+        }
+        setScriptLabels(labels);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const loadApprovals = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
     try {
       const statusParam: ApprovalStatus | undefined = filter === "all" ? undefined : filter;
-      const [res, scriptsRes] = await Promise.all([
-        api.listApprovals({ status: statusParam, limit: 100 }),
-        api.listScripts().catch(() => ({ items: [] })),
-      ]);
-      const labels: Record<string, string> = {};
-      for (const sc of scriptsRes.items) {
-        const label = sc.targetApp?.name || sc.name;
-        if (label) labels[sc.scriptId] = label;
-      }
-      setScriptLabels(labels);
+      const res = await api.listApprovals({ status: statusParam, limit: 100 });
       setItems(res.items);
       setNowMs(Date.now());
       if (subTab) {
@@ -104,22 +97,23 @@ export function ApprovalsPage() {
     void loadApprovals();
   }, [loadApprovals, approvalVersion]);
 
-  useEffect(() => {
-    if (!items.some((it) => it.status === "pending")) return;
-    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, [items]);
-
   const displayedItems = useMemo(() => {
     if (!focusedItem) return items;
     const rest = items.filter((it) => it.approvalId !== focusedItem.approvalId);
     return [focusedItem, ...rest];
   }, [focusedItem, items]);
 
-  const handleResolve = async (item: ApprovalPublicView, actionId: string) => {
+  const hasPending = displayedItems.some((it) => it.status === "pending");
+  useEffect(() => {
+    if (!hasPending) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [hasPending]);
+
+  const handleResolve = async ({ item, action, values }: ApprovalActionSubmitPayload) => {
     setBusyId(item.approvalId);
     try {
-      const res = await api.resolveApproval(item.approvalId, actionId);
+      const res = await api.resolveApproval(item.approvalId, action.id, values);
       if (res.alreadyResolved) {
         pushToast(t("approvals.toastAlreadyHandled"), { tone: "info" });
       } else if (res.ok) {
@@ -158,196 +152,6 @@ export function ApprovalsPage() {
     } finally {
       setBusyId(null);
     }
-  };
-
-  const renderCard = (item: ApprovalPublicView) => {
-    const isFocused = Boolean(subTab && item.approvalId === subTab);
-    const isBusy = busyId === item.approvalId;
-    const chosenSpec = item.chosenAction
-      ? item.actions.find((a) => a.id === item.chosenAction)
-      : undefined;
-
-    return (
-      <div
-        key={item.approvalId}
-        style={
-          isFocused
-            ? {
-                borderRadius: 12,
-                boxShadow: "0 0 0 2px var(--accent)",
-              }
-            : undefined
-        }
-      >
-        <Card>
-          <div className="pl-row pl-justify-between pl-items-start pl-gap-2-5">
-            <div className="pl-min-w-0 pl-flex-1">
-              <div className="pl-row pl-gap-2 pl-flex-wrap">
-                <span className="pl-font-semibold pl-text-md">{item.title}</span>
-                <Badge tone={statusTone(item.status)}>{t(`approvals.status.${item.status}`)}</Badge>
-                <Badge tone="info">{t(`approvals.mode.${item.mode}`)}</Badge>
-              </div>
-              <div className="pl-row muted pl-gap-3 pl-text-xs pl-mt-1 pl-flex-wrap">
-                <span className="pl-row pl-gap-1-5">
-                  {item.status === "pending" ? (
-                    <>
-                      <span
-                        title={t("approvals.createdAt", { time: formatDateTime(item.createdAt) })}
-                      >
-                        <Clock size={12} style={{ verticalAlign: "-1px", marginRight: 4 }} />
-                        {formatRelativeCreated(item.createdAt, nowMs, t)}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      {(() => {
-                        const expiresRemaining = formatRemainingExpires(item.expiresAt, nowMs, t);
-                        return (
-                          <span
-                            title={t("approvals.expiresAt", {
-                              time: formatDateTime(item.expiresAt),
-                            })}
-                            style={
-                              expiresRemaining.urgent
-                                ? {
-                                    color: expiresRemaining.expired
-                                      ? "var(--status-danger)"
-                                      : "var(--status-warn)",
-                                    fontWeight: 500,
-                                  }
-                                : undefined
-                            }
-                          >
-                            {expiresRemaining.text}
-                          </span>
-                        );
-                      })()}
-                    </>
-                  ) : (
-                    <>
-                      <span>
-                        <Clock size={12} style={{ verticalAlign: "-1px", marginRight: 4 }} />
-                        {t("approvals.createdAt", { time: formatDateTime(item.createdAt) })}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        {t("approvals.expiresAt", { time: formatDateTime(item.expiresAt) })}
-                      </span>
-                    </>
-                  )}
-                </span>
-                {item.scriptId && (
-                  <span
-                    className={`pl-row pl-gap-1 pl-flex-nowrap pl-items-start pl-min-w-0 ${scriptLabels[item.scriptId] ? "" : "mono"}`}
-                    title={item.scriptId}
-                  >
-                    <FileCode2 size={12} style={{ flexShrink: 0, marginTop: 3 }} />
-                    <span className="pl-min-w-0">
-                      {scriptLabels[item.scriptId] ?? item.scriptId}
-                    </span>
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <div className="pl-row pl-gap-1-5 pl-shrink-0">
-              {item.runId && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => navigate("history", item.runId)}
-                  title={item.runId}
-                >
-                  <ExternalLink size={13} />
-                  {t("approvals.sourceRun")}
-                </Button>
-              )}
-              {item.triggeredRunId && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => navigate("history", item.triggeredRunId)}
-                  title={item.triggeredRunId}
-                >
-                  <ExternalLink size={13} />
-                  {t("approvals.triggeredRun")}
-                </Button>
-              )}
-            </div>
-          </div>
-
-          {item.body && (
-            <div
-              style={{
-                padding: "8px 12px",
-                borderRadius: 8,
-                background: "var(--bg-subtle)",
-                fontSize: "var(--text-sm)",
-                lineHeight: 1.55,
-                whiteSpace: "pre-wrap",
-                wordBreak: "break-word",
-              }}
-            >
-              {item.body}
-            </div>
-          )}
-
-          {item.status === "pending" ? (
-            <div>
-              <div className="pl-row pl-gap-2 pl-flex-wrap">
-                {item.actions.map((action) => (
-                  <Button
-                    key={action.id}
-                    size="sm"
-                    variant={
-                      action.style === "primary"
-                        ? "primary"
-                        : action.style === "danger"
-                          ? "danger"
-                          : "default"
-                    }
-                    disabled={isBusy}
-                    onClick={() => {
-                      if (action.style === "danger") {
-                        setConfirmDangerAction({
-                          item,
-                          actionId: action.id,
-                          actionLabel: action.label,
-                        });
-                      } else {
-                        void handleResolve(item, action.id);
-                      }
-                    }}
-                  >
-                    {action.label}
-                  </Button>
-                ))}
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={isBusy}
-                  onClick={() => setConfirmCancel(item)}
-                  style={{ marginLeft: "auto" }}
-                >
-                  <XCircle size={13} />
-                  {t("approvals.cancelBtn")}
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <div className="muted" style={{ fontSize: "var(--text-sm)" }}>
-              {item.chosenAction && item.resolvedAt ? (
-                <span>
-                  {t("approvals.resolvedSummary", {
-                    action: chosenSpec?.label ?? item.chosenAction,
-                    time: formatDateTime(item.resolvedAt),
-                  })}
-                </span>
-              ) : null}
-              {item.note ? <div className="pl-mt-1">{item.note}</div> : null}
-            </div>
-          )}
-        </Card>
-      </div>
-    );
   };
 
   return (
@@ -413,9 +217,47 @@ export function ApprovalsPage() {
             />
           </Card>
         ) : (
-          <div className="pl-flex-col pl-gap-3">{displayedItems.map(renderCard)}</div>
+          <div className="pl-flex-col pl-gap-3">
+            {displayedItems.map((item) => {
+              const isFocused = Boolean(subTab && item.approvalId === subTab);
+              return (
+                <div
+                  key={item.approvalId}
+                  style={
+                    isFocused
+                      ? {
+                          borderRadius: 12,
+                          boxShadow: "0 0 0 2px var(--accent)",
+                        }
+                      : undefined
+                  }
+                >
+                  <Card>
+                    <ApprovalItemContent
+                      item={item}
+                      nowMs={nowMs}
+                      scriptLabel={item.scriptId ? scriptLabels[item.scriptId] : undefined}
+                      showStatusBadge
+                      busy={busyId === item.approvalId}
+                      onNavigateRun={(runId) => setInspectRunId(runId)}
+                      onSubmitAction={(payload) => void handleResolve(payload)}
+                      onRequestConfirmAction={setConfirmAction}
+                      onRequestCancel={setConfirmCancel}
+                      onValidationError={(msg) => pushToast(msg, { tone: "warn" })}
+                    />
+                  </Card>
+                </div>
+              );
+            })}
+          </div>
         )}
       </div>
+
+      <RunDetailDrawer
+        runId={inspectRunId}
+        onClose={() => setInspectRunId(null)}
+        onSelectRunId={setInspectRunId}
+      />
 
       <ConfirmDialog
         open={Boolean(confirmCancel)}
@@ -432,21 +274,26 @@ export function ApprovalsPage() {
       />
 
       <ConfirmDialog
-        open={Boolean(confirmDangerAction)}
-        danger
+        open={Boolean(confirmAction)}
+        danger={confirmAction?.action.style === "danger"}
         title={t("approvals.confirmActionTitle", {
-          action: confirmDangerAction?.actionLabel ?? "",
+          action: confirmAction?.action.label ?? "",
         })}
-        message={t("approvals.confirmActionMsg", {
-          title: confirmDangerAction?.item.title ?? "",
-          action: confirmDangerAction?.actionLabel ?? "",
-        })}
-        confirmLabel={confirmDangerAction?.actionLabel ?? t("common.confirmAction")}
-        onClose={() => setConfirmDangerAction(null)}
+        message={t(
+          confirmAction?.action.style === "danger"
+            ? "approvals.confirmDangerActionMsg"
+            : "approvals.confirmActionMsg",
+          {
+            title: confirmAction?.item.title ?? "",
+            action: confirmAction?.action.label ?? "",
+          },
+        )}
+        confirmLabel={confirmAction?.action.label ?? t("common.confirmAction")}
+        onClose={() => setConfirmAction(null)}
         onConfirm={() => {
-          const target = confirmDangerAction;
-          setConfirmDangerAction(null);
-          if (target) void handleResolve(target.item, target.actionId);
+          const target = confirmAction;
+          setConfirmAction(null);
+          if (target) void handleResolve(target);
         }}
       />
     </>

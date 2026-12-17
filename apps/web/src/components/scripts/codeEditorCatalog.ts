@@ -68,6 +68,14 @@ export const MEMBER_MAP: Record<string, readonly SdkMemberSpec[]> = {
       boost: 64,
     },
     {
+      label: "interact",
+      type: "property",
+      detailKey: "sdk.ctx.interact.detail",
+      infoKey: "sdk.ctx.interact.info",
+      permission: "notify.send",
+      boost: 63,
+    },
+    {
       label: "ai",
       type: "property",
       detailKey: "sdk.ctx.ai.detail",
@@ -135,6 +143,13 @@ export const MEMBER_MAP: Record<string, readonly SdkMemberSpec[]> = {
       detailKey: "sdk.ctx.run.detail",
       infoKey: "sdk.ctx.run.info",
       boost: 46,
+    },
+    {
+      label: "approval",
+      type: "property",
+      detailKey: "sdk.ctx.approval.detail",
+      infoKey: "sdk.ctx.approval.info",
+      boost: 45,
     },
   ],
   "ctx.screen": [
@@ -650,22 +665,24 @@ export const MEMBER_MAP: Record<string, readonly SdkMemberSpec[]> = {
       infoKey: "sdk.ctx.notify.send.info",
       permission: "notify.send",
     },
+  ],
+  "ctx.interact": [
     {
       label: "waitForApproval",
       type: "method",
       snippet:
-        'waitForApproval({ title: "${1:Confirm action}", body: "${2:Continue running this task?}", actions: [{ id: "approve", label: "${3:Confirm}", style: "primary" }, { id: "cancel", label: "${4:Cancel}" }], timeoutMs: ${5:300000} })',
-      detailKey: "sdk.ctx.notify.waitForApproval.detail",
-      infoKey: "sdk.ctx.notify.waitForApproval.info",
+        'waitForApproval({ title: "${1:Confirm action}", body: "${2:Continue running this task?}", fields: [{ id: "${3:reason}", label: "${4:Reason}", type: "text" }], actions: [{ id: "approve", label: "${5:Confirm}", style: "primary" }, { id: "cancel", label: "${6:Cancel}", skipValidation: true }], timeoutMs: ${7:300000} })',
+      detailKey: "sdk.ctx.interact.waitForApproval.detail",
+      infoKey: "sdk.ctx.interact.waitForApproval.info",
       permission: "notify.send",
     },
     {
       label: "requestApproval",
       type: "method",
       snippet:
-        'requestApproval({ title: "${1:Confirm action}", body: "${2:Continue running follow-up script?}", actions: [{ id: "approve", label: "${3:Confirm}", style: "primary", runScript: { scriptId: "${4:target-script}" } }, { id: "cancel", label: "${5:Cancel}" }], ttlMs: ${6:86400000} })',
-      detailKey: "sdk.ctx.notify.requestApproval.detail",
-      infoKey: "sdk.ctx.notify.requestApproval.info",
+        'requestApproval({ title: "${1:Confirm action}", body: "${2:Continue running follow-up step?}", payload: { ${3:key}: "${4:value}" }, actions: [{ id: "approve", label: "${5:Confirm}", style: "primary", callback: true }, { id: "cancel", label: "${6:Cancel}", skipValidation: true }], ttlMs: ${7:86400000} })',
+      detailKey: "sdk.ctx.interact.requestApproval.detail",
+      infoKey: "sdk.ctx.interact.requestApproval.info",
       permission: "notify.send",
     },
   ],
@@ -863,6 +880,44 @@ export const MEMBER_MAP: Record<string, readonly SdkMemberSpec[]> = {
       type: "property",
       detailKey: "sdk.ctx.signal.reason.detail",
       infoKey: "sdk.ctx.signal.reason.info",
+    },
+  ],
+  "ctx.approval": [
+    {
+      label: "approvalId",
+      type: "property",
+      detailKey: "sdk.ctx.approval.approvalId.detail",
+      infoKey: "sdk.ctx.approval.approvalId.info",
+    },
+    {
+      label: "action",
+      type: "property",
+      detailKey: "sdk.ctx.approval.action.detail",
+      infoKey: "sdk.ctx.approval.action.info",
+    },
+    {
+      label: "values",
+      type: "property",
+      detailKey: "sdk.ctx.approval.values.detail",
+      infoKey: "sdk.ctx.approval.values.info",
+    },
+    {
+      label: "payload",
+      type: "property",
+      detailKey: "sdk.ctx.approval.payload.detail",
+      infoKey: "sdk.ctx.approval.payload.info",
+    },
+    {
+      label: "resolvedBy",
+      type: "property",
+      detailKey: "sdk.ctx.approval.resolvedBy.detail",
+      infoKey: "sdk.ctx.approval.resolvedBy.info",
+    },
+    {
+      label: "sourceRunId",
+      type: "property",
+      detailKey: "sdk.ctx.approval.sourceRunId.detail",
+      infoKey: "sdk.ctx.approval.sourceRunId.info",
     },
   ],
 };

@@ -13,6 +13,7 @@ import { AutomationSession } from "@pilot/device-gateway";
 import type { ScriptPermission } from "@pilot/script-sdk";
 import type { ConfigRepository, DeviceRepository } from "@pilot/storage";
 import {
+  ApprovalInteractHandle,
   SessionDeviceHandle,
   SessionLogHandle,
   SessionNotifyHandle,
@@ -345,13 +346,17 @@ export class DeviceTargetRuntime implements TargetRuntime {
                 trace,
               }),
           },
-          notify: new SessionNotifyHandle(
-            session,
+          notify: new SessionNotifyHandle(session, runMode),
+          interact: new ApprovalInteractHandle({
             runMode,
-            this.opts.approvalManager
-              ? { manager: this.opts.approvalManager, scriptId, signal: control.signal }
-              : undefined,
-          ),
+            trace: session.trace,
+            manager: this.opts.approvalManager,
+            scriptId,
+            runId: session.runId,
+            targetKind: "device",
+            targetId: session.device.deviceId,
+            signal: control.signal,
+          }),
           logger: new SessionLogHandle(session, { scriptId, entryId }),
         };
       },
@@ -442,13 +447,16 @@ export class DeviceTargetRuntime implements TargetRuntime {
         );
         return {
           device: deviceHandle,
-          notify: new SessionNotifyHandle(
-            session,
+          notify: new SessionNotifyHandle(session, runMode),
+          interact: new ApprovalInteractHandle({
             runMode,
-            this.opts.approvalManager
-              ? { manager: this.opts.approvalManager, signal: control.signal }
-              : undefined,
-          ),
+            trace: session.trace,
+            manager: this.opts.approvalManager,
+            runId: session.runId,
+            targetKind: "device",
+            targetId: session.device.deviceId,
+            signal: control.signal,
+          }),
         };
       },
       release: () => {

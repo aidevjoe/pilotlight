@@ -15,6 +15,9 @@ export const sdkZhCN = {
   "sdk.ctx.env.info": "读取托管的多账号 Cookie/Token（自动日志脱敏）并支持回写失效状态。",
   "sdk.ctx.notify.detail": "NotifyApi · 告警通知推送",
   "sdk.ctx.notify.info": "通过已配置的通知渠道发送告警消息（dry-run 不真实推送）。",
+  "sdk.ctx.interact.detail": "ScriptInteractApi · 人机交互审批与表单输入",
+  "sdk.ctx.interact.info":
+    "发起可交互审批与动态表单输入（waitForApproval / requestApproval），需 notify.send 权限。",
   "sdk.ctx.ai.detail": "ScriptAiApi · BYOK AI 推理与视觉兜底",
   "sdk.ctx.ai.info":
     "调用平台托管的 OpenAI 兼容多模型池（文本问答、识图判断与屏幕元素视觉定位）；capabilities 免权限，其余需 ai.invoke。",
@@ -37,6 +40,9 @@ export const sdkZhCN = {
   "sdk.ctx.run.detail": "ScriptRunInfo · 本次运行元信息",
   "sdk.ctx.run.info":
     "包含 runId、entryId、dryRun、startedAt、targetKind、targetId 与 pilotVersion。",
+  "sdk.ctx.approval.detail": "ApprovalCallbackContext | undefined · 异步审批回调上下文",
+  "sdk.ctx.approval.info":
+    "仅在本次运行由异步审批（requestApproval）回调触发时注入，含 approvalId、action、values、payload、resolvedBy 与 sourceRunId。推荐直接写在 onApproval(ctx, approval) 钩子中读取。",
   "sdk.ctx.screen.read.detail": "device.read · 读取屏幕快照",
   "sdk.ctx.screen.read.info": "读取控件树/OCR 节点列表；source 为 ocr/full 时需 ocr.read。",
   "sdk.ctx.screen.find.detail": "device.read · 查找单个节点",
@@ -174,12 +180,12 @@ export const sdkZhCN = {
   "sdk.ctx.notify.send.detail": "notify.send · 发送多渠道通知",
   "sdk.ctx.notify.send.info":
     "推送纯文本或结构化通知（支持 title、body、level 与可选 actionUrl 点击跳转链接，支持 /#/...、#/... 或 https?://...，不传默认跳转本次运行详情；dry-run 下仅记录日志不真实推送）。",
-  "sdk.ctx.notify.waitForApproval.detail": "notify.send · 推送可交互审批并阻塞等待决策",
-  "sdk.ctx.notify.waitForApproval.info":
-    "发送必达审批通知（绕过静默期与规则过滤），阻塞等待用户在通知栏按钮或审批中心做出选择（支持超时期限与运行中止联动）。",
-  "sdk.ctx.notify.requestApproval.detail": "notify.send · 发送异步审批并在批准后触发目标脚本",
-  "sdk.ctx.notify.requestApproval.info":
-    "发送必达审批通知后立即返回 approvalId，脚本无需常驻等待；用户在 TTL 内点击配置了 runScript 的按钮时自动触发目标脚本。",
+  "sdk.ctx.interact.waitForApproval.detail": "notify.send · 推送可交互审批/表单并阻塞等待决策",
+  "sdk.ctx.interact.waitForApproval.info":
+    "发送必达审批通知（绕过静默期与规则过滤），支持自定义动态表单字段（fields），阻塞等待用户提交并返回 { action, values }。",
+  "sdk.ctx.interact.requestApproval.detail": "notify.send · 发送异步审批并回调 onApproval",
+  "sdk.ctx.interact.requestApproval.info":
+    "发送必达审批通知后立即返回 approvalId，脚本无需常驻等待；动作配置 callback: true 时自动回调当前脚本的 onApproval(ctx, approval) 钩子（传入 action、values、payload，不污染 ctx.params），也可使用 runScript 触发其他脚本。",
   "sdk.ctx.ai.capabilities.detail": "() => Promise<ScriptAiCapabilities> · 免权限探测",
   "sdk.ctx.ai.capabilities.info":
     "免权限探测当前平台可用 AI 能力与配额（{ text, vision, remainingCalls, maxCallsPerRun, tiers }），供脚本做优雅降级。",
@@ -245,6 +251,18 @@ export const sdkZhCN = {
   "sdk.ctx.signal.aborted.info": "用户手动停止或脚本超时后变为 true。",
   "sdk.ctx.signal.reason.detail": "unknown · 中止原因",
   "sdk.ctx.signal.reason.info": "AbortSignal 附带的中止原因。",
+  "sdk.ctx.approval.approvalId.detail": "string · 审批单 ID",
+  "sdk.ctx.approval.approvalId.info": "触发本次回调的审批请求 ID。",
+  "sdk.ctx.approval.action.detail": "string · 用户点击的动作 ID",
+  "sdk.ctx.approval.action.info": "用户在审批卡片中点击的按钮 id。",
+  "sdk.ctx.approval.values.detail": "Record<string, unknown> | undefined · 用户提交的表单值",
+  "sdk.ctx.approval.values.info": "用户在动态表单中填写的字段键值映射（password 字段已自动脱敏）。",
+  "sdk.ctx.approval.payload.detail": "Record<string, unknown> | undefined · 发起审批时透传的上下文",
+  "sdk.ctx.approval.payload.info": "调用 requestApproval({ payload }) 时附带的自定义上下文对象。",
+  "sdk.ctx.approval.resolvedBy.detail": "string · 审批操作者",
+  "sdk.ctx.approval.resolvedBy.info": "完成本次审批决策的操作者标识。",
+  "sdk.ctx.approval.sourceRunId.detail": "string | undefined · 发起审批的原运行 ID",
+  "sdk.ctx.approval.sourceRunId.info": "发起该异步审批的原始运行 ID，便于全链路追踪。",
   "sdk.top.defineScript.detail": "@pilot/script-sdk · 定义通用脚本入口",
   "sdk.top.defineScript.info": "定义 Pilotlight 自动化脚本入口。",
   "sdk.top.defineHeadlessScript.detail": "@pilot/script-sdk · 定义纯无头脚本",

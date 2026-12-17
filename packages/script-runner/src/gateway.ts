@@ -12,6 +12,7 @@ import {
 import type {
   ApprovalAsyncReceipt,
   ApprovalAsyncRequest,
+  ApprovalFieldSpec,
   ApprovalWaitRequest,
   ApprovalWaitResult,
   DeviceInfo,
@@ -604,8 +605,11 @@ export class InMemoryEnvHandle implements EnvHandle {
 
 export interface NotifyHandle {
   send(message: NotifyMessage): Promise<void>;
-  waitForApproval?(request: ApprovalWaitRequest): Promise<ApprovalWaitResult>;
-  requestApproval?(request: ApprovalAsyncRequest): Promise<ApprovalAsyncReceipt>;
+}
+
+export interface InteractHandle {
+  waitForApproval(request: ApprovalWaitRequest): Promise<ApprovalWaitResult>;
+  requestApproval(request: ApprovalAsyncRequest): Promise<ApprovalAsyncReceipt>;
 }
 
 export interface ScriptLogEntry {
@@ -822,19 +826,29 @@ export class InMemoryStoreHandle implements StoreHandle {
 
 export class InMemoryNotifyHandle implements NotifyHandle {
   readonly messages: NotifyMessage[] = [];
-  readonly approvalWaits: ApprovalWaitRequest[] = [];
-  readonly approvalAsyncs: ApprovalAsyncRequest[] = [];
 
   async send(message: NotifyMessage): Promise<void> {
     this.messages.push(message);
   }
+}
+
+export class InMemoryInteractHandle implements InteractHandle {
+  readonly approvalWaits: ApprovalWaitRequest[] = [];
+  readonly approvalAsyncs: ApprovalAsyncRequest[] = [];
 
   async waitForApproval(request: ApprovalWaitRequest): Promise<ApprovalWaitResult> {
     this.approvalWaits.push(request);
+    const values: Record<string, unknown> = {};
+    for (const f of request.fields ?? []) {
+      if (f.default !== undefined) {
+        values[f.id] = f.default;
+      }
+    }
     return {
       approvalId: randomUUID(),
       status: "resolved",
       action: request.actions[0]?.id,
+      ...(request.fields?.length ? { values } : {}),
       resolvedBy: "in-memory",
       waitedMs: 0,
     };
@@ -993,6 +1007,7 @@ export interface CapabilityGatewayOptions {
   store?: StoreHandle;
   env?: EnvHandle;
   notify?: NotifyHandle;
+  interact?: InteractHandle;
   human?: HumanInterventionHandle;
   artifacts?: ArtifactHandle;
   ai?: AiHandle;
@@ -1017,6 +1032,8 @@ export interface CapabilityGatewayOptions {
   scriptDir?: string;
   /** 可选：覆盖本次运行允许访问的环境变量名白名单（默认由 manifest.accountEnv + manifest.allowedEnv 推导）。 */
   allowedEnv?: readonly string[];
+  /** 可选：运行启动时预注册到脱敏器的敏感值列表（例如异步审批密码字段透传）。 */
+  initialSecrets?: readonly string[];
 }
 
 export class CapabilityGateway {
@@ -1026,6 +1043,7 @@ export class CapabilityGateway {
   private readonly store: StoreHandle;
   private readonly env: EnvHandle;
   private readonly notify: NotifyHandle;
+  private readonly interact: InteractHandle;
   private readonly human?: HumanInterventionHandle;
   private readonly scriptId?: string;
   private readonly artifacts: ArtifactHandle;
@@ -1275,7 +1293,13 @@ export class CapabilityGateway {
     this.store = options.store ?? new InMemoryStoreHandle();
     this.env = options.env ?? new InMemoryEnvHandle();
     this.notify = options.notify ?? new InMemoryNotifyHandle();
+    this.interact = options.interact ?? new InMemoryInteractHandle();
     this.human = options.human;
+    if (options.initialSecrets) {
+      for (const secret of options.initialSecrets) {
+        this.registerSecret(secret);
+      }
+    }
     this.scriptId = "scriptId" in options ? options.scriptId : options.manifest.id;
     this.artifacts = options.artifacts ?? new InMemoryArtifactHandle();
     this.ai = options.ai;
@@ -1761,15 +1785,13 @@ export class CapabilityGateway {
         await this.notify.send(safeMsg);
         return null;
       }
-      case "notify.waitForApproval": {
+      case "interact.waitForApproval": {
         this.requirePermission("notify.send", method);
-        if (!this.notify.waitForApproval) {
-          throw new Error("Current runtime does not support ctx.notify.waitForApproval()");
-        }
         const rawReq = params.request as ApprovalWaitRequest | undefined;
         if (!rawReq || typeof rawReq !== "object") {
-          throw new Error("ctx.notify.waitForApproval() requires a request object");
+          throw new Error("ctx.interact.waitForApproval() requires a request object");
         }
+        const safeFields = this.sanitizeApprovalFields(rawReq.fields);
         const safeReq: ApprovalWaitRequest = {
           ...rawReq,
           title: this.redactText(String(rawReq.title ?? "")),
@@ -1779,34 +1801,71 @@ export class CapabilityGateway {
                 id: String(a.id ?? "").trim(),
                 label: this.redactText(String(a.label ?? "").trim()),
                 ...(a.style ? { style: a.style } : {}),
+                ...(typeof a.confirm === "boolean" ? { confirm: a.confirm } : {}),
+                ...(typeof a.skipValidation === "boolean"
+                  ? { skipValidation: a.skipValidation }
+                  : {}),
               }))
             : [],
+          ...(safeFields ? { fields: safeFields } : {}),
         };
-        return await this.notify.waitForApproval(safeReq);
-      }
-      case "notify.requestApproval": {
-        this.requirePermission("notify.send", method);
-        if (!this.notify.requestApproval) {
-          throw new Error("Current runtime does not support ctx.notify.requestApproval()");
+        const result = await this.interact.waitForApproval(safeReq);
+        if (result.status === "resolved" && result.values && safeFields) {
+          for (const field of safeFields) {
+            if (field.type === "password") {
+              const rawVal = result.values[field.id];
+              if (typeof rawVal === "string") {
+                this.registerSecret(rawVal);
+              }
+            }
+          }
         }
+        return result;
+      }
+      case "interact.requestApproval": {
+        this.requirePermission("notify.send", method);
         const rawReq = params.request as ApprovalAsyncRequest | undefined;
         if (!rawReq || typeof rawReq !== "object") {
-          throw new Error("ctx.notify.requestApproval() requires a request object");
+          throw new Error("ctx.interact.requestApproval() requires a request object");
         }
+        const safeFields = this.sanitizeApprovalFields(rawReq.fields);
         const safeReq: ApprovalAsyncRequest = {
           ...rawReq,
           title: this.redactText(String(rawReq.title ?? "")),
           body: this.redactText(String(rawReq.body ?? "")),
+          ...(rawReq.payload !== undefined
+            ? { payload: this.redactUnknown(rawReq.payload) as Record<string, unknown> }
+            : {}),
           actions: Array.isArray(rawReq.actions)
             ? rawReq.actions.map((a) => ({
                 id: String(a.id ?? "").trim(),
                 label: this.redactText(String(a.label ?? "").trim()),
                 ...(a.style ? { style: a.style } : {}),
-                ...(a.runScript ? { runScript: a.runScript } : {}),
+                ...(typeof a.confirm === "boolean" ? { confirm: a.confirm } : {}),
+                ...(typeof a.skipValidation === "boolean"
+                  ? { skipValidation: a.skipValidation }
+                  : {}),
+                ...(typeof a.callback === "boolean" ? { callback: a.callback } : {}),
+                ...(a.runScript
+                  ? {
+                      runScript: {
+                        ...a.runScript,
+                        ...(a.runScript.params !== undefined
+                          ? {
+                              params: this.redactUnknown(a.runScript.params) as Record<
+                                string,
+                                unknown
+                              >,
+                            }
+                          : {}),
+                      },
+                    }
+                  : {}),
               }))
             : [],
+          ...(safeFields ? { fields: safeFields } : {}),
         };
-        return await this.notify.requestApproval(safeReq);
+        return await this.interact.requestApproval(safeReq);
       }
       case "http.fetch": {
         this.requirePermission("http.outbound", method);
@@ -2214,6 +2273,38 @@ export class CapabilityGateway {
       default:
         throw new Error(`Unknown gateway method: ${method}`);
     }
+  }
+
+  private sanitizeApprovalFields(
+    raw: readonly ApprovalFieldSpec[] | undefined,
+  ): ApprovalFieldSpec[] | undefined {
+    if (!Array.isArray(raw) || raw.length === 0) return undefined;
+    return raw.map((f) => ({
+      id: String(f.id ?? "").trim(),
+      label: this.redactText(String(f.label ?? "").trim()),
+      type: f.type,
+      ...(typeof f.description === "string" ? { description: this.redactText(f.description) } : {}),
+      ...(typeof f.placeholder === "string" ? { placeholder: this.redactText(f.placeholder) } : {}),
+      ...(typeof f.required === "boolean" ? { required: f.required } : {}),
+      ...(f.default !== undefined
+        ? {
+            default:
+              typeof f.default === "string"
+                ? this.redactText(f.default)
+                : Array.isArray(f.default)
+                  ? f.default.map((v: unknown) => (typeof v === "string" ? this.redactText(v) : v))
+                  : f.default,
+          }
+        : {}),
+      ...(Array.isArray(f.options)
+        ? {
+            options: f.options.map((o: { value?: unknown; label?: unknown }) => ({
+              value: String(o.value ?? ""),
+              label: this.redactText(String(o.label ?? "")),
+            })),
+          }
+        : {}),
+    }));
   }
 
   private consumeAiQuota(method: string): void {

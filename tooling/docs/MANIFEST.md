@@ -45,7 +45,7 @@ Every script directory must contain a `manifest.json` describing the script's id
 | `kv.rw` | Low | Read/write script-isolated persistent KV storage (`ctx.store`) |
 | `env.read` | Medium | Read declared credentials/environment variables (`ctx.env.get` / `ctx.env.list`; requires `accountEnv` or `allowedEnv` allowlist; auto-redacted in logs) |
 | `env.status` | Medium | Report declared credential status back to the Env Center (`ctx.env.markCurrent` / `ctx.env.markStatus`) |
-| `notify.send` | Medium | Send alerts through configured notification channels (`ctx.notify.send`) |
+| `notify.send` | Medium | Send alerts through configured notification channels (`ctx.notify.send`) or request interactive approvals (`ctx.interact.waitForApproval` / `ctx.interact.requestApproval`) |
 | `ai.invoke` | Medium | Invoke host-configured BYOK OpenAI-compatible AI models (`ctx.ai.ask` / `ctx.ai.vision` / `ctx.ai.locate`; `ctx.ai.capabilities` needs no permission) |
 | `ssh.exec` | High | Execute non-interactive commands on named SSH hosts managed in Settings → SSH Hosts (`ctx.ssh.exec`) |
 | `device.input` | Medium | Tap, swipe, back, home, input text, and start/stop apps |

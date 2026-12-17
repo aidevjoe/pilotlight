@@ -72,6 +72,15 @@ describe("codeEditorExtensions", () => {
       const appState = createTsState("await ctx.device.app.");
       const appRes = source(new CompletionContext(appState, appState.doc.length, false));
       expect(appRes?.options.map((o) => o.label)).toEqual(["start", "stop", "openUrl", "waitFor"]);
+
+      const interactState = createTsState("await ctx.interact.");
+      const interactRes = source(
+        new CompletionContext(interactState, interactState.doc.length, false),
+      );
+      expect(interactRes?.options.map((o) => o.label)).toEqual([
+        "waitForApproval",
+        "requestApproval",
+      ]);
     });
 
     it("completes image asset paths inside findImage", () => {
@@ -118,6 +127,7 @@ describe("codeEditorExtensions", () => {
       expect(rootLabels).toContain("env");
       expect(rootLabels).toContain("log");
       expect(rootLabels).toContain("notify");
+      expect(rootLabels).toContain("interact");
       expect(rootLabels).toContain("crypto");
       expect(rootLabels).toContain("sleep");
       expect(rootLabels).toContain("run");
@@ -201,6 +211,7 @@ describe("codeEditorExtensions", () => {
         'await ctx.http.getJson("https://example.com");',
         'await ctx.screen.find({ textContains: "ok" }, { source: "ocr" });',
         'await ctx.device.shell("echo hi");',
+        'await ctx.interact.waitForApproval({ title: "t", body: "b", actions: [] });',
       ].join("\n");
       const state = createTsState(doc);
       const diags = collectPilotScriptDiagnostics(state, {
@@ -214,6 +225,7 @@ describe("codeEditorExtensions", () => {
       expect(messages.some((m) => m.includes("http.outbound"))).toBe(true);
       expect(messages.some((m) => m.includes("ocr.read"))).toBe(true);
       expect(messages.some((m) => m.includes("device.shell"))).toBe(true);
+      expect(messages.some((m) => m.includes("notify.send"))).toBe(true);
       expect(messages.some((m) => m.includes("device.read"))).toBe(false);
 
       const httpDiag = permDiags.find((d) => d.message.includes("http.outbound"));

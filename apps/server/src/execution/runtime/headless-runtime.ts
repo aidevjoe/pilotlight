@@ -9,7 +9,11 @@ import {
 import type { TypedEventBus } from "@pilot/core";
 import type { ScriptPermission, ScriptPlatform } from "@pilot/script-sdk";
 import type { ConfigRepository } from "@pilot/storage";
-import { TraceLogHandle, TraceNotifyHandle } from "../../scripts/session-device-handle.js";
+import {
+  ApprovalInteractHandle,
+  TraceLogHandle,
+  TraceNotifyHandle,
+} from "../../scripts/session-device-handle.js";
 import type { ApprovalManager } from "../approval-manager.js";
 import type {
   ResolvedExecutionTarget,
@@ -127,10 +131,19 @@ export class HeadlessTargetRuntime implements TargetRuntime {
         notify: new TraceNotifyHandle(
           trace,
           (evt) => this.opts.eventBus.emit("notification:emit", evt),
-          { runId, scriptId, targetKind: "headless", targetId, signal: control.signal },
+          { runId, scriptId, targetKind: "headless", targetId },
           runMode,
-          this.opts.approvalManager,
         ),
+        interact: new ApprovalInteractHandle({
+          runMode,
+          trace,
+          manager: this.opts.approvalManager,
+          scriptId,
+          runId,
+          targetKind: "headless",
+          targetId,
+          signal: control.signal,
+        }),
         logger: new TraceLogHandle(trace, { scriptId, entryId }),
       }),
       captureFailureSnapshot: async () => false,
@@ -146,10 +159,18 @@ export class HeadlessTargetRuntime implements TargetRuntime {
         notify: new TraceNotifyHandle(
           trace,
           (evt) => this.opts.eventBus.emit("notification:emit", evt),
-          { runId: evalRunId, targetKind: "headless", targetId, signal: control.signal },
+          { runId: evalRunId, targetKind: "headless", targetId },
           runMode,
-          this.opts.approvalManager,
         ),
+        interact: new ApprovalInteractHandle({
+          runMode,
+          trace,
+          manager: this.opts.approvalManager,
+          runId: evalRunId,
+          targetKind: "headless",
+          targetId,
+          signal: control.signal,
+        }),
       }),
       release: () => undefined,
     };

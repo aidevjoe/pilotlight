@@ -1,4 +1,4 @@
-import type { ScriptRunInfo } from "@pilot/script-sdk";
+import type { ApprovalCallbackContext, ScriptRunInfo } from "@pilot/script-sdk";
 
 /** 通过 IPC 传给 Worker 的只读运行元信息（不含运行期注入的方法；`pilotVersion` 缺省为空串以兼容旧调用方）。 */
 export type ScriptRunInitInfo = Omit<
@@ -6,6 +6,7 @@ export type ScriptRunInitInfo = Omit<
   "setOutput" | "saveArtifact" | "pilotVersion"
 > & {
   readonly pilotVersion?: string;
+  readonly approval?: ApprovalCallbackContext;
 };
 
 export interface RpcResponseMsg {

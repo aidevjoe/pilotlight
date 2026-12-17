@@ -13,14 +13,22 @@ const readArg = (flag) => {
   return idx !== -1 && idx + 1 < args.length ? args[idx + 1] : undefined;
 };
 
-const VALUE_FLAGS = new Set(["--entry", "--platform", "--params", "--texts", "--app", "--env"]);
+const VALUE_FLAGS = new Set([
+  "--entry",
+  "--platform",
+  "--params",
+  "--texts",
+  "--app",
+  "--env",
+  "--approval",
+]);
 const scriptArg = args.find(
   (a, i) => !a.startsWith("-") && !VALUE_FLAGS.has(args[i - 1] ?? ""),
 );
 
 if (!scriptArg) {
   console.error(
-    'Usage: npm run dev:run -- <scripts/dir> [--entry <exportName>] [--platform android|ios|headless] [--headless] [--dry-run] [--app <pkg>] [--texts \'Text 1,Text 2\'] [--env \'{"API_TOKEN":"demo"}\'] [--params \'{"dryRun":true}\']',
+    'Usage: npm run dev:run -- <scripts/dir> [--entry <exportName>] [--platform android|ios|headless] [--headless] [--dry-run] [--app <pkg>] [--texts \'Text 1,Text 2\'] [--env \'{"API_TOKEN":"demo"}\'] [--params \'{"dryRun":true}\'] [--approval \'{"action":"approve","values":{},"payload":{}}\']',
   );
   process.exit(1);
 }
@@ -795,9 +803,30 @@ try {
         const payload = typeof msg === "string" ? { body: msg } : msg;
         console.log("[MOCK notify.send]", payload);
       },
+    },
+    interact: {
       async waitForApproval(request) {
-        console.log("[MOCK notify.waitForApproval]", {
+        const mockValues = {};
+        if (Array.isArray(request?.fields)) {
+          for (const field of request.fields) {
+            if (field.default !== undefined) {
+              mockValues[field.id] = field.default;
+            } else if (field.type === "boolean") {
+              mockValues[field.id] = false;
+            } else if (field.type === "number") {
+              mockValues[field.id] = 0;
+            } else if (field.type === "multiselect") {
+              mockValues[field.id] = [];
+            } else if (field.type === "select") {
+              mockValues[field.id] = field.options?.[0]?.value ?? "";
+            } else {
+              mockValues[field.id] = "";
+            }
+          }
+        }
+        console.log("[MOCK interact.waitForApproval]", {
           title: request?.title,
+          fields: request?.fields?.map((f) => `${f.id}:${f.type}`),
           actions: request?.actions?.map((a) => a.id),
           timeoutMs: request?.timeoutMs,
         });
@@ -805,14 +834,21 @@ try {
           approvalId: `mock-approval-${Date.now()}`,
           status: "resolved",
           action: request?.actions?.[0]?.id,
+          ...(Object.keys(mockValues).length > 0 ? { values: mockValues } : {}),
           resolvedBy: "mock",
           waitedMs: 0,
         };
       },
       async requestApproval(request) {
-        console.log("[MOCK notify.requestApproval]", {
+        console.log("[MOCK interact.requestApproval]", {
           title: request?.title,
-          actions: request?.actions?.map((a) => a.id),
+          fields: request?.fields?.map((f) => `${f.id}:${f.type}`),
+          actions: request?.actions?.map((a) => ({
+            id: a.id,
+            ...(a.callback ? { callback: true } : {}),
+            ...(a.runScript ? { runScript: a.runScript } : {}),
+          })),
+          ...(request?.payload !== undefined ? { payload: request.payload } : {}),
           ttlMs: request?.ttlMs,
         });
         return {
@@ -892,10 +928,31 @@ try {
     params,
   };
 
+  const rawApprovalArg = readArg("--approval");
+  let approvalCtx;
+  if (rawApprovalArg) {
+    const parsedApproval = JSON.parse(rawApprovalArg);
+    if (!parsedApproval || typeof parsedApproval !== "object" || Array.isArray(parsedApproval)) {
+      throw new Error("--approval must be a JSON object");
+    }
+    approvalCtx = Object.freeze({
+      approvalId: String(parsedApproval.approvalId ?? `mock-approval-${startedAt}`),
+      action: String(parsedApproval.action ?? "approve"),
+      ...(parsedApproval.values !== undefined ? { values: parsedApproval.values } : {}),
+      ...(parsedApproval.payload !== undefined ? { payload: parsedApproval.payload } : {}),
+      resolvedBy: String(parsedApproval.resolvedBy ?? "mock"),
+      ...(parsedApproval.sourceRunId !== undefined
+        ? { sourceRunId: String(parsedApproval.sourceRunId) }
+        : {}),
+    });
+    ctx.approval = approvalCtx;
+  }
+
+  const useOnApproval = Boolean(approvalCtx && typeof target?.onApproval === "function");
   console.log(
-    `\n=== Local mock run: ${manifest.id} (export=${entryExport}, platform=${platform}, targetKind=${targetKind}, targetId=${targetId}${dryRun ? ", dryRun=true" : ""}) ===`,
+    `\n=== Local mock run: ${manifest.id} (export=${entryExport}${useOnApproval ? ".onApproval" : ""}, platform=${platform}, targetKind=${targetKind}, targetId=${targetId}${dryRun ? ", dryRun=true" : ""}) ===`,
   );
-  const result = await runFn(ctx);
+  const result = useOnApproval ? await target.onApproval(ctx, approvalCtx) : await runFn(ctx);
   console.log("\n=== Result ===");
   console.log(JSON.stringify(result, null, 2));
 } finally {

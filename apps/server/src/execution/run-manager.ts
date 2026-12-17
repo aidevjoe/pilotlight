@@ -16,7 +16,11 @@ import {
 import { planQueueOrder, TraceLogger } from "@pilot/core";
 import type { AutomationSession } from "@pilot/device-gateway";
 import { clampRunOutput } from "@pilot/script-runner";
-import type { ScriptEnvStatus, ScriptRunAccountInfo } from "@pilot/script-sdk";
+import type {
+  ApprovalCallbackContext,
+  ScriptEnvStatus,
+  ScriptRunAccountInfo,
+} from "@pilot/script-sdk";
 import type { RunAccountMeta, RunAccountOutcome } from "@pilot/storage";
 import { formatScriptTargetId, parseScriptTargetId } from "../scripts/script-entries.js";
 import { DeviceSessionManager } from "./device-session.js";
@@ -370,6 +374,8 @@ export class RunManager {
     recoveryBudget?: { remaining: number };
     account?: ScriptRunAccountInfo;
     isolateStore?: boolean;
+    redactSecrets?: string[];
+    approval?: ApprovalCallbackContext;
   }) {
     const runOnce = () =>
       this.scripts.executeInline({
@@ -386,6 +392,8 @@ export class RunManager {
         timeoutMsOverride: input.timeoutMsOverride,
         account: input.account,
         isolateStore: input.isolateStore,
+        redactSecrets: input.redactSecrets,
+        approval: input.approval,
       });
 
     if (input.target.kind === "headless" && this.recovery) {
@@ -426,6 +434,7 @@ export class RunManager {
                     ...(input.account.tags ? { tags: [...input.account.tags] } : {}),
                   }
                 : undefined,
+              ...(input.redactSecrets?.length ? { redactSecrets: input.redactSecrets } : {}),
               busyPolicy: recInput.busyPolicy,
             }),
           waitForRun: (runId) => this.waitForRun(runId),
@@ -659,6 +668,8 @@ export class RunManager {
     account?: RunAccountMeta;
     isolateStore?: boolean;
     suppressIndividualNotification?: boolean;
+    redactSecrets?: string[];
+    approval?: ApprovalCallbackContext;
     batchRetryConfig?: {
       steps: PipelineStep[];
       taskTimeoutSeconds?: number;
@@ -897,6 +908,8 @@ export class RunManager {
                         }
                       : undefined,
                     isolateStore: input.isolateStore,
+                    redactSecrets: input.redactSecrets,
+                    approval: input.approval,
                   });
                   if ("markedAccountStatus" in stepRes && stepRes.markedAccountStatus) {
                     lastMarkedAccountStatus = stepRes.markedAccountStatus;
@@ -1123,6 +1136,8 @@ export class RunManager {
     retryLimit?: number;
     retryDelaySeconds?: number;
     recovery?: ScheduleRecoveryConfig;
+    redactSecrets?: string[];
+    approval?: ApprovalCallbackContext;
   }): Promise<{
     batchId?: string;
     envName: string;
@@ -1221,6 +1236,8 @@ export class RunManager {
         },
         isolateStore: true,
         suppressIndividualNotification: useBatch,
+        redactSecrets: input.redactSecrets,
+        approval: input.approval,
         batchRetryConfig,
       });
     };
@@ -1766,6 +1783,8 @@ export class RunManager {
     busyPolicy?: BusyPolicy;
     recovery?: ScheduleRecoveryConfig;
     account?: RunAccountMeta;
+    redactSecrets?: string[];
+    approval?: ApprovalCallbackContext;
   }): Promise<ActiveRunSummary> {
     const resolved = this.scripts.resolveAndValidateScriptTarget(input.scriptId, input.entryId);
     const { script, activeVersion } = resolved;
@@ -1783,6 +1802,8 @@ export class RunManager {
         envName: resolved.accountEnv,
         dryRun: input.dryRun,
         recovery: input.recovery,
+        redactSecrets: input.redactSecrets,
+        approval: input.approval,
       });
       const first = batch.items[0];
       if (!first) {
@@ -1847,6 +1868,8 @@ export class RunManager {
               trace,
               params: input.params,
               recovery: input.recovery,
+              redactSecrets: input.redactSecrets,
+              approval: input.approval,
               account: input.account
                 ? {
                     envId: input.account.envId,

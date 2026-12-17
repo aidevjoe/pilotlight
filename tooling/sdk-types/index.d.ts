@@ -317,10 +317,37 @@ export interface NotifyMessage {
 
 export type ApprovalActionStyle = "primary" | "danger" | "default";
 
+export type ApprovalFieldType =
+  | "text"
+  | "password"
+  | "textarea"
+  | "number"
+  | "boolean"
+  | "select"
+  | "multiselect";
+
+export interface ApprovalFieldOption {
+  value: string;
+  label: string;
+}
+
+export interface ApprovalFieldSpec {
+  id: string;
+  label: string;
+  type: ApprovalFieldType;
+  description?: string;
+  placeholder?: string;
+  required?: boolean;
+  default?: string | number | boolean | readonly string[];
+  options?: readonly ApprovalFieldOption[];
+}
+
 export interface ApprovalActionOption {
   id: string;
   label: string;
   style?: ApprovalActionStyle;
+  confirm?: boolean;
+  skipValidation?: boolean;
 }
 
 export interface ApprovalWaitRequest {
@@ -328,6 +355,7 @@ export interface ApprovalWaitRequest {
   body: string;
   level?: "info" | "warn" | "error";
   actions: readonly ApprovalActionOption[];
+  fields?: readonly ApprovalFieldSpec[];
   timeoutMs?: number;
 }
 
@@ -335,13 +363,23 @@ export interface ApprovalWaitResult {
   approvalId: string;
   status: "resolved" | "timeout" | "cancelled";
   action?: string;
+  values?: Record<string, unknown>;
   note?: string;
   resolvedBy?: string;
   waitedMs: number;
 }
 
+export interface ApprovalCallbackContext {
+  readonly approvalId: string;
+  readonly action: string;
+  readonly values?: Readonly<Record<string, unknown>>;
+  readonly payload?: Readonly<Record<string, unknown>>;
+  readonly resolvedBy?: string;
+  readonly sourceRunId?: string;
+}
+
 export interface ApprovalRunScriptSpec {
-  scriptId: string;
+  scriptId?: string;
   entryId?: string;
   targetKind?: ScriptTargetKind;
   targetId?: string;
@@ -349,6 +387,7 @@ export interface ApprovalRunScriptSpec {
 }
 
 export interface ApprovalAsyncActionOption extends ApprovalActionOption {
+  callback?: boolean;
   runScript?: ApprovalRunScriptSpec;
 }
 
@@ -357,6 +396,8 @@ export interface ApprovalAsyncRequest {
   body: string;
   level?: "info" | "warn" | "error";
   actions: readonly ApprovalAsyncActionOption[];
+  fields?: readonly ApprovalFieldSpec[];
+  payload?: Record<string, unknown>;
   ttlMs?: number;
 }
 
@@ -367,6 +408,9 @@ export interface ApprovalAsyncReceipt {
 
 export interface NotifyApi {
   send(message: string | NotifyMessage): Promise<void>;
+}
+
+export interface ScriptInteractApi {
   waitForApproval(request: ApprovalWaitRequest): Promise<ApprovalWaitResult>;
   requestApproval(request: ApprovalAsyncRequest): Promise<ApprovalAsyncReceipt>;
 }
@@ -713,10 +757,12 @@ export interface BaseScriptContext<
   readonly store: ScriptStoreApi;
   readonly env: ScriptEnvApi;
   readonly notify: NotifyApi;
+  readonly interact: ScriptInteractApi;
   readonly http: HttpApi;
   readonly crypto: ScriptCryptoApi;
   readonly ai: ScriptAiApi;
   readonly ssh: ScriptSshApi;
+  readonly approval?: ApprovalCallbackContext;
   readonly params: Readonly<TParams>;
 }
 
@@ -750,10 +796,12 @@ export interface ScriptContext<TParams extends Record<string, unknown> = Record<
   readonly store: ScriptStoreApi;
   readonly env: ScriptEnvApi;
   readonly notify: NotifyApi;
+  readonly interact: ScriptInteractApi;
   readonly http: HttpApi;
   readonly crypto: ScriptCryptoApi;
   readonly ai: ScriptAiApi;
   readonly ssh: ScriptSshApi;
+  readonly approval?: ApprovalCallbackContext;
   readonly params: Readonly<TParams>;
 }
 
@@ -765,6 +813,10 @@ export interface HeadlessScriptDefinition<
     platforms?: readonly ["headless"];
   };
   run(ctx: HeadlessScriptContext<TParams>): Promise<TResult> | TResult;
+  onApproval?(
+    ctx: HeadlessScriptContext<TParams>,
+    approval: ApprovalCallbackContext,
+  ): Promise<TResult> | TResult;
 }
 
 export interface DeviceScriptDefinition<
@@ -773,6 +825,10 @@ export interface DeviceScriptDefinition<
 > {
   meta?: Partial<Omit<ScriptManifest, "entry">>;
   run(ctx: DeviceScriptContext<TParams>): Promise<TResult> | TResult;
+  onApproval?(
+    ctx: DeviceScriptContext<TParams>,
+    approval: ApprovalCallbackContext,
+  ): Promise<TResult> | TResult;
 }
 
 export interface ScriptDefinition<
@@ -781,6 +837,10 @@ export interface ScriptDefinition<
 > {
   meta?: Partial<Omit<ScriptManifest, "entry">>;
   run(ctx: ScriptContext<TParams>): Promise<TResult> | TResult;
+  onApproval?(
+    ctx: ScriptContext<TParams>,
+    approval: ApprovalCallbackContext,
+  ): Promise<TResult> | TResult;
 }
 
 export function defineHeadlessScript<

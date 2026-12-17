@@ -322,10 +322,37 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
 
   export type ApprovalActionStyle = "primary" | "danger" | "default";
 
+  export type ApprovalFieldType =
+    | "text"
+    | "password"
+    | "textarea"
+    | "number"
+    | "boolean"
+    | "select"
+    | "multiselect";
+
+  export interface ApprovalFieldOption {
+    value: string;
+    label: string;
+  }
+
+  export interface ApprovalFieldSpec {
+    id: string;
+    label: string;
+    type: ApprovalFieldType;
+    description?: string;
+    placeholder?: string;
+    required?: boolean;
+    default?: string | number | boolean | readonly string[];
+    options?: readonly ApprovalFieldOption[];
+  }
+
   export interface ApprovalActionOption {
     id: string;
     label: string;
     style?: ApprovalActionStyle;
+    confirm?: boolean;
+    skipValidation?: boolean;
   }
 
   export interface ApprovalWaitRequest {
@@ -333,6 +360,7 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
     body: string;
     level?: "info" | "warn" | "error";
     actions: readonly ApprovalActionOption[];
+    fields?: readonly ApprovalFieldSpec[];
     timeoutMs?: number;
   }
 
@@ -340,13 +368,23 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
     approvalId: string;
     status: "resolved" | "timeout" | "cancelled";
     action?: string;
+    values?: Record<string, unknown>;
     note?: string;
     resolvedBy?: string;
     waitedMs: number;
   }
 
+  export interface ApprovalCallbackContext {
+    readonly approvalId: string;
+    readonly action: string;
+    readonly values?: Readonly<Record<string, unknown>>;
+    readonly payload?: Readonly<Record<string, unknown>>;
+    readonly resolvedBy?: string;
+    readonly sourceRunId?: string;
+  }
+
   export interface ApprovalRunScriptSpec {
-    scriptId: string;
+    scriptId?: string;
     entryId?: string;
     targetKind?: ScriptTargetKind;
     targetId?: string;
@@ -354,6 +392,7 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
   }
 
   export interface ApprovalAsyncActionOption extends ApprovalActionOption {
+    callback?: boolean;
     runScript?: ApprovalRunScriptSpec;
   }
 
@@ -362,6 +401,8 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
     body: string;
     level?: "info" | "warn" | "error";
     actions: readonly ApprovalAsyncActionOption[];
+    fields?: readonly ApprovalFieldSpec[];
+    payload?: Record<string, unknown>;
     ttlMs?: number;
   }
 
@@ -372,6 +413,9 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
 
   export interface NotifyApi {
     send(message: string | NotifyMessage): Promise<void>;
+  }
+
+  export interface ScriptInteractApi {
     waitForApproval(request: ApprovalWaitRequest): Promise<ApprovalWaitResult>;
     requestApproval(request: ApprovalAsyncRequest): Promise<ApprovalAsyncReceipt>;
   }
@@ -718,10 +762,12 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
     readonly store: ScriptStoreApi;
     readonly env: ScriptEnvApi;
     readonly notify: NotifyApi;
+    readonly interact: ScriptInteractApi;
     readonly http: HttpApi;
     readonly crypto: ScriptCryptoApi;
     readonly ai: ScriptAiApi;
     readonly ssh: ScriptSshApi;
+    readonly approval?: ApprovalCallbackContext;
     readonly params: Readonly<TParams>;
   }
 
@@ -755,10 +801,12 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
     readonly store: ScriptStoreApi;
     readonly env: ScriptEnvApi;
     readonly notify: NotifyApi;
+    readonly interact: ScriptInteractApi;
     readonly http: HttpApi;
     readonly crypto: ScriptCryptoApi;
     readonly ai: ScriptAiApi;
     readonly ssh: ScriptSshApi;
+    readonly approval?: ApprovalCallbackContext;
     readonly params: Readonly<TParams>;
   }
 
@@ -770,6 +818,10 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
       platforms?: readonly ["headless"];
     };
     run(ctx: HeadlessScriptContext<TParams>): Promise<TResult> | TResult;
+    onApproval?(
+      ctx: HeadlessScriptContext<TParams>,
+      approval: ApprovalCallbackContext,
+    ): Promise<TResult> | TResult;
   }
 
   export interface DeviceScriptDefinition<
@@ -778,6 +830,10 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
   > {
     meta?: Partial<Omit<ScriptManifest, "entry">>;
     run(ctx: DeviceScriptContext<TParams>): Promise<TResult> | TResult;
+    onApproval?(
+      ctx: DeviceScriptContext<TParams>,
+      approval: ApprovalCallbackContext,
+    ): Promise<TResult> | TResult;
   }
 
   export interface ScriptDefinition<
@@ -786,6 +842,10 @@ export const SDK_DTS = `declare module "@pilot/script-sdk" {
   > {
     meta?: Partial<Omit<ScriptManifest, "entry">>;
     run(ctx: ScriptContext<TParams>): Promise<TResult> | TResult;
+    onApproval?(
+      ctx: ScriptContext<TParams>,
+      approval: ApprovalCallbackContext,
+    ): Promise<TResult> | TResult;
   }
 
   export function defineHeadlessScript<

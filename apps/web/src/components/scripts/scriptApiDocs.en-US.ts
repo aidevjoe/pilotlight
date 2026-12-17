@@ -6,9 +6,9 @@ export const API_DOCS_EN: ApiMethodDoc[] = [
     category: "lifecycle",
     title: "defineScript / defineHeadlessScript / defineDeviceScript — Define Script Entry",
     signature:
-      "defineScript<TParams, TResult>({ meta?, run(ctx) }) => ScriptDefinition\ndefineHeadlessScript<TParams, TResult>({ meta?, run(ctx: HeadlessScriptContext<TParams>) }) => ScriptDefinition\ndefineDeviceScript<TParams, TResult>({ meta?, run(ctx: DeviceScriptContext<TParams>) }) => ScriptDefinition",
+      "defineScript<TParams, TResult>({ meta?, run(ctx), onApproval?(ctx, approval) }) => ScriptDefinition\ndefineHeadlessScript<TParams, TResult>({ meta?, run(ctx: HeadlessScriptContext<TParams>), onApproval?(ctx, approval) }) => ScriptDefinition\ndefineDeviceScript<TParams, TResult>({ meta?, run(ctx: DeviceScriptContext<TParams>), onApproval?(ctx, approval) }) => ScriptDefinition",
     summary:
-      "Every @pilot/script-sdk script must be defined with defineScript, defineHeadlessScript (headless-only, omits device/screen/waitForHuman at compile time), or defineDeviceScript. Single-task scripts use export default; multi-entry suites export named constants referenced via manifest.json entries[].exportName.",
+      "Every @pilot/script-sdk script must be defined with defineScript, defineHeadlessScript (headless-only, omits device/screen/waitForHuman at compile time), or defineDeviceScript. Single-task scripts use export default; multi-entry suites export named constants referenced via manifest.json entries[].exportName. When using async approvals (requestApproval) with callback: true, define onApproval(ctx, approval) to handle the user's decision cleanly.",
     params: [
       {
         name: "meta",
@@ -23,6 +23,13 @@ export const API_DOCS_EN: ApiMethodDoc[] = [
         required: "Required",
         requiredFlag: true,
         desc: "Main execution function; returning a ScriptRunOutcome object enables dynamic cooldown auto-patrol.",
+      },
+      {
+        name: "onApproval(ctx, approval)",
+        type: "(ctx: ScriptContext<TParams>, approval: ApprovalCallbackContext) => Promise<TResult> | TResult",
+        required: "Optional",
+        defaultVal: "—",
+        desc: "Async approval callback hook: invoked when the user clicks an action with callback: true in requestApproval, receiving { approvalId, action, values, payload, resolvedBy, sourceRunId } without polluting ctx.params.",
       },
     ],
     returns: [
@@ -900,12 +907,13 @@ return { status: "done", summary: \`Checked in for \${ctx.run.account?.remark ??
     id: "runtime.logNotify",
     category: "runtime",
     title:
-      "ctx.log.* & ctx.notify.{send, waitForApproval, requestApproval} — Structured Logs, Alerts & Interactive Approvals",
+      "ctx.log.*, ctx.notify.send & ctx.interact.{waitForApproval, requestApproval} — Logs, Alerts & Interactive Forms",
     signature:
-      "ctx.log.{debug,info,warn,error}(message, meta?)\nctx.log.act(action, reason?, meta?)\nctx.log.decide(decision, reason?, meta?)\nctx.log.step<T>(title, fn, meta?) => Promise<T>\nctx.log.child(bindings) => ScriptLogApi\nctx.log.redact(secret: string) => void\nctx.notify.send(message: string | NotifyMessage) => Promise<void>\nctx.notify.waitForApproval(req: WaitForApprovalRequest) => Promise<ApprovalWaitResult>\nctx.notify.requestApproval(req: RequestApprovalRequest) => Promise<ApprovalRequestHandle>",
-    permission: "notify.send (only for notify.*; ctx.log needs no permission or RPC quota)",
+      "ctx.log.{debug,info,warn,error}(message, meta?)\nctx.log.act(action, reason?, meta?)\nctx.log.decide(decision, reason?, meta?)\nctx.log.step<T>(title, fn, meta?) => Promise<T>\nctx.log.child(bindings) => ScriptLogApi\nctx.log.redact(secret: string) => void\nctx.notify.send(message: string | NotifyMessage) => Promise<void>\nctx.interact.waitForApproval(req: WaitForApprovalRequest) => Promise<ApprovalWaitResult>\nctx.interact.requestApproval(req: RequestApprovalRequest) => Promise<ApprovalRequestHandle>",
+    permission:
+      "notify.send (only for notify.* and interact.*; ctx.log needs no permission or RPC quota)",
     summary:
-      "ctx.log uses orthogonal level (debug/info/warn/error) and kind (log/action/decision/step/console/lifecycle) fields and bridges console.{debug,log,info,warn,error} automatically. Wrap phases with ctx.log.step() for nested step paths and automatic timing, attach default metadata via ctx.log.child(), and mask runtime secrets with ctx.log.redact(). ctx.notify.send dispatches multi-channel alerts; ctx.notify.waitForApproval() (Mode A) pushes a guaranteed-delivery approval notification and waits for the user's decision; ctx.notify.requestApproval() (Mode B) returns approvalId immediately and can trigger a target script when approved (all suppressed in dry runs).",
+      "ctx.log uses orthogonal level (debug/info/warn/error) and kind fields and bridges console.* automatically. ctx.notify.send dispatches multi-channel alerts; ctx.interact.waitForApproval() (Mode A) pushes a guaranteed-delivery approval notification with optional dynamic form fields (text/password/textarea/number/boolean/select/multiselect; password values are masked and auto-redacted) and waits for { action, values }; ctx.interact.requestApproval() (Mode B) returns approvalId immediately, and actions with callback: true invoke onApproval(ctx, approval) on the originating script with { approvalId, action, values, payload, resolvedBy, sourceRunId } without polluting ctx.params (falling back to run(ctx) if onApproval is omitted), or use runScript to trigger another script or override entryId (suppressed in dry runs).",
     params: [
       {
         name: "message / action / decision",
@@ -942,10 +950,10 @@ return { status: "done", summary: \`Checked in for \${ctx.run.account?.remark ??
       },
       {
         name: "req (waitForApproval / requestApproval)",
-        type: "{ title, body?, actions, timeoutMs? / ttlMs?, level? }",
+        type: "{ title, body?, fields?, payload?, actions, timeoutMs? / ttlMs?, level? }",
         required: "Required (approval)",
         requiredFlag: true,
-        desc: "Approval title, full body, 1–5 action buttons ({ id, label, style?, runScript? }), and timeout/TTL; bypasses quiet hours and rules for guaranteed delivery.",
+        desc: "Approval title, body, optional up to 12 dynamic form fields, optional async pass-through payload (up to 16 KB), 1–5 action buttons ({ id, label, style?, confirm?, skipValidation?, callback?, runScript? }; use callback: true for same-script async callbacks or runScript to trigger another script), and timeout/TTL; bypasses quiet hours and rules.",
       },
     ],
     returns: [
@@ -961,12 +969,12 @@ return { status: "done", summary: \`Checked in for \${ctx.run.account?.remark ??
       },
       { field: "notify.send()", type: "Promise<void>", desc: "Resolves once queued for delivery." },
       {
-        field: "notify.waitForApproval()",
+        field: "interact.waitForApproval()",
         type: "Promise<ApprovalWaitResult>",
-        desc: "Returns { approvalId, status, action?, note?, resolvedBy?, waitedMs }.",
+        desc: "Returns { approvalId, status, action?, values?, resolvedBy?, waitedMs } (password values are auto-registered with the sandbox redactor).",
       },
       {
-        field: "notify.requestApproval()",
+        field: "interact.requestApproval()",
         type: "Promise<ApprovalRequestHandle>",
         desc: "Immediately returns { approvalId, expiresAt } without blocking the script.",
       },
@@ -985,18 +993,22 @@ await ctx.notify.send({
   actionUrl: "/#/devices/android-1",
 });
 
-// Mode A: send interactive approval push and wait for user decision
-const decision = await ctx.notify.waitForApproval({
-  title: "Confirm task execution",
-  body: "Pending batch operation is ready. Proceed now?",
+// Mode A: send interactive approval with form inputs and wait
+const decision = await ctx.interact.waitForApproval({
+  title: "Enter verification code & confirm",
+  body: "Sensitive operation detected. Provide the OTP code to proceed.",
+  fields: [
+    { id: "otp", label: "SMS OTP", type: "password", required: true, placeholder: "6 digits" },
+    { id: "dryRunOnly", label: "Dry run only", type: "boolean", default: false },
+  ],
   actions: [
-    { id: "approve", label: "Confirm", style: "primary" },
-    { id: "cancel", label: "Cancel" },
+    { id: "approve", label: "Confirm", style: "primary", confirm: true },
+    { id: "cancel", label: "Cancel", skipValidation: true },
   ],
   timeoutMs: 10 * 60 * 1000,
 });
 if (decision.action === "approve") {
-  ctx.log.info("Execution approved by user");
+  ctx.log.info("Approved by user", { dryRunOnly: decision.values?.dryRunOnly });
 }`,
   },
   {

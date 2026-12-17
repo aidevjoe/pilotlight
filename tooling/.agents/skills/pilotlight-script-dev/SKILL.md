@@ -19,7 +19,7 @@ description: >-
 ### 第 1 步：需求收敛与形态选型
 1. 明确目标平台（`android` / `ios` / `headless`）与调度模式（`manual` / `queue` / `cooldown` / `hybrid`）：
    - **真机脚本**（`android` / `ios`）：需要操控 App UI、控件树或 OCR 识别。
-   - **无设备脚本**（`headless`）：仅使用 `ctx.http`、`ctx.env`、`ctx.crypto`、`ctx.store`、`ctx.notify`，无需绑定物理设备。
+   - **无设备脚本**（`headless`）：仅使用 `ctx.http`、`ctx.env`、`ctx.crypto`、`ctx.store`、`ctx.notify`、`ctx.interact`，无需绑定物理设备。
 2. 判断脚本形态：
    - **独立单任务**：使用单文件骨架（`npm run new -- <author>.<name>` 或加 `--headless`）。
    - **多任务共用公共代码**：使用多入口套件（`npm run new -- <author>.<app>-suite --suite`，无设备套件加 `--headless`），在 `entries[]` 暴露独立子任务。

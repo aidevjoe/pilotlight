@@ -339,13 +339,15 @@ export function createControlPlaneContext(options: {
     onEnvUnhealthy: (envId) => cookieSyncPullScheduler.triggerForExpiredEnv(envId),
   });
 
-  approvalManager.setTriggerScriptHandler(async (spec) => {
+  approvalManager.setTriggerScriptHandler(async (spec, options) => {
     const summary = await runManager.startScriptRun({
       targetKind: spec.targetKind,
       targetId: spec.targetId,
       scriptId: spec.scriptId,
       entryId: spec.entryId,
       params: spec.params,
+      redactSecrets: options?.redactSecrets,
+      approval: options?.approvalContext,
     });
     return { runId: summary.runId };
   });

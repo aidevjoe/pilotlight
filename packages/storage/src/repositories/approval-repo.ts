@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type {
   ApprovalActionSpec,
+  ApprovalFieldSpec,
   ApprovalMode,
   ApprovalRecord,
   ApprovalStatus,
@@ -17,6 +18,8 @@ interface ApprovalRow {
   body: string;
   severity: string;
   actions_json: string;
+  fields_json: string | null;
+  payload_json: string | null;
   script_id: string | null;
   run_id: string | null;
   target_kind: string | null;
@@ -25,6 +28,7 @@ interface ApprovalRow {
   chosen_action: string | null;
   resolved_by: string | null;
   note: string | null;
+  response_values_json: string | null;
   triggered_run_id: string | null;
   created_at: number;
   expires_at: number;
@@ -41,6 +45,43 @@ function rowToRecord(row: ApprovalRow): ApprovalRecord {
   } catch {
     actions = [];
   }
+
+  let fields: ApprovalFieldSpec[] | undefined;
+  if (row.fields_json) {
+    try {
+      const parsed = JSON.parse(row.fields_json) as unknown;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        fields = parsed as ApprovalFieldSpec[];
+      }
+    } catch {
+      fields = undefined;
+    }
+  }
+
+  let payload: Record<string, unknown> | undefined;
+  if (row.payload_json) {
+    try {
+      const parsed = JSON.parse(row.payload_json) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        payload = parsed as Record<string, unknown>;
+      }
+    } catch {
+      payload = undefined;
+    }
+  }
+
+  let responseValues: Record<string, unknown> | undefined;
+  if (row.response_values_json) {
+    try {
+      const parsed = JSON.parse(row.response_values_json) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        responseValues = parsed as Record<string, unknown>;
+      }
+    } catch {
+      responseValues = undefined;
+    }
+  }
+
   return {
     approvalId: row.approval_id,
     mode: row.mode as ApprovalMode,
@@ -49,6 +90,8 @@ function rowToRecord(row: ApprovalRow): ApprovalRecord {
     body: row.body,
     severity: (row.severity || "info") as NotificationSeverity,
     actions,
+    ...(fields ? { fields } : {}),
+    ...(payload ? { payload } : {}),
     ...(row.script_id ? { scriptId: row.script_id } : {}),
     ...(row.run_id ? { runId: row.run_id } : {}),
     ...(row.target_kind ? { targetKind: row.target_kind as TargetKind } : {}),
@@ -57,6 +100,7 @@ function rowToRecord(row: ApprovalRow): ApprovalRecord {
     ...(row.chosen_action ? { chosenAction: row.chosen_action } : {}),
     ...(row.resolved_by ? { resolvedBy: row.resolved_by } : {}),
     ...(row.note ? { note: row.note } : {}),
+    ...(responseValues ? { responseValues } : {}),
     ...(row.triggered_run_id ? { triggeredRunId: row.triggered_run_id } : {}),
     createdAt: Number(row.created_at),
     expiresAt: Number(row.expires_at),
@@ -80,6 +124,8 @@ export interface CreateApprovalInput {
   body: string;
   severity?: NotificationSeverity;
   actions: ApprovalActionSpec[];
+  fields?: ApprovalFieldSpec[];
+  payload?: Record<string, unknown>;
   scriptId?: string;
   runId?: string;
   targetKind?: TargetKind;
@@ -93,7 +139,7 @@ export interface ResolveApprovalCasInput {
   approvalId: string;
   chosenAction: string;
   resolvedBy: string;
-  note?: string;
+  responseValues?: Record<string, unknown>;
   nowMs?: number;
   /** 若提供，则额外要求 token_hash 精确匹配（用于免会话 Token 回调防重放） */
   requireTokenHash?: string;
@@ -106,13 +152,16 @@ export class ApprovalRepository {
     const approvalId = input.approvalId?.trim() || `apr-${randomBytes(8).toString("hex")}`;
     const createdAt = input.createdAt ?? Date.now();
     const severity: NotificationSeverity = input.severity ?? "info";
+    const fieldsJson =
+      input.fields && input.fields.length > 0 ? JSON.stringify(input.fields) : null;
+    const payloadJson = input.payload ? JSON.stringify(input.payload) : null;
     this.db.raw
       .prepare(
         `INSERT INTO approvals (
-           approval_id, mode, status, title, body, severity, actions_json,
+           approval_id, mode, status, title, body, severity, actions_json, fields_json, payload_json,
            script_id, run_id, target_kind, target_id, token_hash,
            created_at, expires_at
-         ) VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         approvalId,
@@ -121,6 +170,8 @@ export class ApprovalRepository {
         input.body,
         severity,
         JSON.stringify(input.actions),
+        fieldsJson,
+        payloadJson,
         input.scriptId ?? null,
         input.runId ?? null,
         input.targetKind ?? null,
@@ -181,6 +232,7 @@ export class ApprovalRepository {
    */
   resolveCas(input: ResolveApprovalCasInput): { updated: boolean; record?: ApprovalRecord } {
     const nowMs = input.nowMs ?? Date.now();
+    const responseValuesJson = input.responseValues ? JSON.stringify(input.responseValues) : null;
     if (input.requireTokenHash !== undefined) {
       const existing = this.getById(input.approvalId);
       if (!existing) return { updated: false };
@@ -197,7 +249,7 @@ export class ApprovalRepository {
              SET status = 'resolved',
                  chosen_action = ?,
                  resolved_by = ?,
-                 note = ?,
+                 response_values_json = ?,
                  resolved_at = ?,
                  token_hash = NULL
            WHERE approval_id = ?
@@ -208,7 +260,7 @@ export class ApprovalRepository {
         .run(
           input.chosenAction,
           input.resolvedBy,
-          input.note ?? null,
+          responseValuesJson,
           nowMs,
           input.approvalId,
           nowMs,
@@ -226,7 +278,7 @@ export class ApprovalRepository {
            SET status = 'resolved',
                chosen_action = ?,
                resolved_by = ?,
-               note = ?,
+               response_values_json = ?,
                resolved_at = ?,
                token_hash = NULL
          WHERE approval_id = ?
@@ -236,7 +288,7 @@ export class ApprovalRepository {
       .run(
         input.chosenAction,
         input.resolvedBy,
-        input.note ?? null,
+        responseValuesJson,
         nowMs,
         input.approvalId,
         nowMs,

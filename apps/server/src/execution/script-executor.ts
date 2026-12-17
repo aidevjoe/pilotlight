@@ -19,6 +19,7 @@ import {
   ScriptInstallError,
 } from "@pilot/script-runner";
 import type {
+  ApprovalCallbackContext,
   ScriptEnvStatus,
   ScriptManifest,
   ScriptPlatform,
@@ -398,6 +399,8 @@ export class ScriptExecutor {
     timeoutMsOverride?: number;
     account?: ScriptRunAccountInfo;
     isolateStore?: boolean;
+    redactSecrets?: string[];
+    approval?: ApprovalCallbackContext;
   }): Promise<ScriptExecutionResult & { markedAccountStatus?: ScriptEnvStatus }> {
     const resolved = this.resolveAndValidateScriptTarget(input.scriptId, input.entryId);
     const { script } = resolved;
@@ -506,6 +509,8 @@ export class ScriptExecutor {
           : undefined,
         env: envHandle,
         notify: capabilities.notify,
+        ...(capabilities.interact ? { interact: capabilities.interact } : {}),
+        ...(input.redactSecrets?.length ? { initialSecrets: input.redactSecrets } : {}),
         ...(this.deps.artifactStore
           ? { artifacts: this.deps.artifactStore.createHandle(input.runId, runMode) }
           : {}),
@@ -571,6 +576,7 @@ export class ScriptExecutor {
           pilotVersion: currentPilotVersion,
           startedAt: Date.now(),
           ...(input.account ? { account: input.account } : {}),
+          ...(input.approval ? { approval: input.approval } : {}),
         },
       });
 

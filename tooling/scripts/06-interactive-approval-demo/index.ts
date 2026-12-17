@@ -4,28 +4,33 @@ type DemoMode = "both" | "wait" | "async";
 
 interface InteractiveApprovalDemoParams extends Record<string, unknown> {
   mode?: DemoMode;
-  releaseVersion?: string;
+  taskName?: string;
   waitTimeoutSec?: number;
   asyncTtlMin?: number;
   followUpScriptId?: string;
 }
 
 /**
- * Example 06: Interactive Approvals & Web Push
+ * Example 06: Interactive Approvals & Form Inputs (`ctx.interact` + `onApproval`)
  *
  * Demonstrates both approval patterns supported by Pilotlight:
  *
- * 1. Mode A — `ctx.notify.waitForApproval(...)` (Synchronous / Blocking):
- *    - Suspends the current script run until the user clicks an action button
- *      from a Web Push notification or the Console Approvals page (`/#/approvals`).
- *    - Best for short human-in-the-loop checkpoints (seconds to a few minutes)
- *      where subsequent steps in the same script depend on the decision.
+ * 1. Mode A — `ctx.interact.waitForApproval(...)` (Synchronous / Blocking):
+ *    - Suspends the current script run until the user fills out optional form
+ *      fields and clicks an action button in the Console Approvals page
+ *      (`/#/approvals`), or clicks a quick action button from a Web Push
+ *      notification (when no `fields` are declared).
+ *    - Returns `{ action, values }`; `password` field values are automatically
+ *      registered with the sandbox log redactor.
  *
- * 2. Mode B — `ctx.notify.requestApproval(...)` (Asynchronous / Non-blocking):
- *    - Persists an approval card, sends a Web Push notification, and returns
- *      immediately without holding a run slot or keeping the worker alive.
- *    - Best for long-lived decisions (minutes to days), optionally chaining into
- *      a follow-up script via `runScript` when the user approves.
+ * 2. Mode B — `ctx.interact.requestApproval(...)` (Asynchronous / Non-blocking):
+ *    - Persists an approval card with optional form fields and a clean `payload`
+ *      context snapshot, sends a Web Push notification, and returns immediately
+ *      without holding a run slot.
+ *    - Actions marked `callback: true` automatically invoke this script's
+ *      `onApproval(ctx, approval)` lifecycle hook, passing `{ approvalId, action,
+ *      values, payload, resolvedBy, sourceRunId }` without polluting `ctx.params`.
+ *    - Set `followUpScriptId` to trigger another script instead via `runScript`.
  *
  * Quick local test tips:
  * - Local mock run (no server required):
@@ -39,7 +44,7 @@ export default defineHeadlessScript<InteractiveApprovalDemoParams>({
   async run(ctx) {
     const mode: DemoMode =
       ctx.params.mode === "wait" || ctx.params.mode === "async" ? ctx.params.mode : "both";
-    const releaseVersion = (ctx.params.releaseVersion || "v2.1.0").trim() || "v2.1.0";
+    const taskName = (ctx.params.taskName || "Daily Cleanup").trim() || "Daily Cleanup";
     const waitTimeoutSec = Math.max(
       10,
       Math.min(300, Number(ctx.params.waitTimeoutSec ?? 120) || 120),
@@ -49,22 +54,22 @@ export default defineHeadlessScript<InteractiveApprovalDemoParams>({
 
     ctx.log.info("Starting interactive approval demo", {
       mode,
-      releaseVersion,
+      taskName,
       waitTimeoutSec,
       asyncTtlMin,
-      followUpScriptId: followUpScriptId || "(none)",
+      followUpScriptId: followUpScriptId || "(onApproval callback)",
       dryRun: ctx.run.dryRun,
     });
 
     const summaryParts: string[] = [];
     const output: Record<string, unknown> = {
       mode,
-      releaseVersion,
+      taskName,
       dryRun: ctx.run.dryRun,
     };
 
     // -------------------------------------------------------------------------
-    // Mode A: Synchronous approval — suspend and wait for user decision
+    // Mode A: Synchronous approval with interactive form inputs
     // -------------------------------------------------------------------------
     if (mode === "both" || mode === "wait") {
       if (ctx.signal.aborted) {
@@ -74,19 +79,43 @@ export default defineHeadlessScript<InteractiveApprovalDemoParams>({
       const waitResult = await ctx.log.step("Mode A: waitForApproval", async () => {
         // Approval notifications bypass quiet hours and regular notification rules
         // so time-sensitive prompts reach subscribed devices immediately.
-        return ctx.notify.waitForApproval({
-          title: `New version detected (${releaseVersion})`,
+        return ctx.interact.waitForApproval({
+          title: `Confirm task execution (${taskName})`,
           body: [
-            `A new release ${releaseVersion} is ready for rollout.`,
-            "Choose an action directly from the notification or open the Approvals page to add an optional note.",
+            `Task "${taskName}" is ready to run.`,
+            "Choose the execution scope and optionally enter a verification code before continuing.",
           ].join("\n"),
           level: "info",
           timeoutMs: waitTimeoutSec * 1000,
-          // Keep the first 2 actions as the primary quick-reply choices so they
-          // render cleanly across both desktop Chrome and mobile Web Push.
+          fields: [
+            {
+              id: "scope",
+              label: "Execution Scope",
+              type: "select",
+              required: true,
+              default: "standard",
+              options: [
+                { value: "standard", label: "Standard" },
+                { value: "full", label: "Full" },
+              ],
+            },
+            {
+              id: "confirmCode",
+              label: "Verification Code",
+              type: "password",
+              placeholder: "Auto-redacted in logs & history",
+              description: "Optional demo secret showing automatic password redaction.",
+            },
+            {
+              id: "sendSummary",
+              label: "Send completion summary",
+              type: "boolean",
+              default: true,
+            },
+          ],
           actions: [
-            { id: "approve", label: "Proceed", style: "primary" },
-            { id: "skip", label: "Skip for now", style: "default" },
+            { id: "proceed", label: "Proceed", style: "primary" },
+            { id: "skip", label: "Skip for now", style: "default", skipValidation: true },
           ],
         });
       });
@@ -95,19 +124,45 @@ export default defineHeadlessScript<InteractiveApprovalDemoParams>({
         approvalId: waitResult.approvalId,
         status: waitResult.status,
         action: waitResult.action ?? null,
-        note: waitResult.note ?? null,
+        values: waitResult.values ?? null,
         resolvedBy: waitResult.resolvedBy ?? null,
         waitedMs: waitResult.waitedMs,
       };
 
       if (waitResult.status === "resolved") {
+        const receivedValues = waitResult.values ?? {};
+        const scope =
+          typeof receivedValues.scope === "string" ? receivedValues.scope : "(unset)";
+        const sendSummary =
+          typeof receivedValues.sendSummary === "boolean"
+            ? receivedValues.sendSummary
+            : "(unset)";
+        const confirmCode =
+          typeof receivedValues.confirmCode === "string" ? receivedValues.confirmCode : "";
+
         ctx.log.decide(
           `Mode A resolved with '${waitResult.action}'`,
-          waitResult.note ? `User note: ${waitResult.note}` : "Decision received from user",
+          "Decision and form inputs received from user",
           {
             approvalId: waitResult.approvalId,
+            action: waitResult.action,
             resolvedBy: waitResult.resolvedBy,
             waitedMs: waitResult.waitedMs,
+            values: receivedValues,
+          },
+        );
+        ctx.log.info(
+          `Received interactive input — action=${waitResult.action}, scope=${scope}, sendSummary=${String(sendSummary)}, confirmCode=${confirmCode ? `${confirmCode} (length=${confirmCode.length}, auto-redacted)` : "(empty)"}`,
+          {
+            approvalId: waitResult.approvalId,
+            action: waitResult.action,
+            resolvedBy: waitResult.resolvedBy,
+            waitedMs: waitResult.waitedMs,
+            scope,
+            sendSummary,
+            confirmCodeProvided: confirmCode.length > 0,
+            confirmCodeLength: confirmCode.length,
+            confirmCode: confirmCode || "(empty)",
           },
         );
         summaryParts.push(`Mode A: ${waitResult.action}`);
@@ -135,48 +190,79 @@ export default defineHeadlessScript<InteractiveApprovalDemoParams>({
       }
 
       const receipt = await ctx.log.step("Mode B: requestApproval", async () => {
-        // When `followUpScriptId` is configured, clicking "Run Maintenance"
-        // automatically launches that enabled script and injects approval context
-        // into its run params. Otherwise, the decision is simply recorded.
-        const confirmAction = followUpScriptId
-          ? {
-              id: "confirm",
-              label: "Run Maintenance",
-              style: "primary" as const,
-              runScript: {
-                scriptId: followUpScriptId,
-                params: {
-                  triggeredByDemo: true,
-                  releaseVersion,
-                },
-              },
-            }
-          : {
-              id: "confirm",
-              label: "Confirm",
-              style: "primary" as const,
-            };
-
-        return ctx.notify.requestApproval({
-          title: `Scheduled maintenance confirmation (${releaseVersion})`,
+        return ctx.interact.requestApproval({
+          title: `Follow-up action confirmation (${taskName})`,
           body: followUpScriptId
-            ? `Approve to trigger follow-up script '${followUpScriptId}', or dismiss to close this request.`
-            : "This asynchronous approval does not hold a run slot. Respond anytime before expiration.",
+            ? `Fill out the options and approve to trigger '${followUpScriptId}', or dismiss to close.`
+            : "This asynchronous approval does not hold a run slot. Fill out the options and click Run Follow-up to invoke onApproval(ctx, approval).",
           level: "warn",
           ttlMs: asyncTtlMin * 60_000,
-          actions: [confirmAction, { id: "dismiss", label: "Dismiss", style: "danger" }],
+          payload: {
+            taskName,
+            triggeredByDemo: true,
+          },
+          fields: [
+            {
+              id: "priority",
+              label: "Priority",
+              type: "select",
+              required: true,
+              default: "normal",
+              options: [
+                { value: "normal", label: "Normal" },
+                { value: "high", label: "High" },
+              ],
+            },
+            {
+              id: "note",
+              label: "Note",
+              type: "text",
+              placeholder: "Optional note passed to approval.values.note",
+            },
+            {
+              id: "passcode",
+              label: "Passcode",
+              type: "password",
+              placeholder: "Optional secret (auto-redacted in callback logs)",
+            },
+          ],
+          actions: [
+            followUpScriptId
+              ? {
+                  id: "confirm",
+                  label: "Run Follow-up",
+                  style: "primary",
+                  runScript: {
+                    scriptId: followUpScriptId,
+                  },
+                }
+              : {
+                  id: "confirm",
+                  label: "Run Follow-up",
+                  style: "primary",
+                  callback: true,
+                },
+            {
+              id: "dismiss",
+              label: "Dismiss",
+              style: "danger",
+              confirm: true,
+              skipValidation: true,
+            },
+          ],
         });
       });
 
       output.modeB = {
         approvalId: receipt.approvalId,
         expiresAt: receipt.expiresAt,
-        followUpScriptId: followUpScriptId || null,
+        followUpScriptId: followUpScriptId || "(onApproval callback)",
       };
 
       ctx.log.info("Mode B asynchronous approval created", {
         approvalId: receipt.approvalId,
         expiresAt: new Date(receipt.expiresAt).toISOString(),
+        followUpTarget: followUpScriptId || "(onApproval callback)",
       });
       summaryParts.push(`Mode B: ${receipt.approvalId}`);
     }
@@ -188,6 +274,77 @@ export default defineHeadlessScript<InteractiveApprovalDemoParams>({
       status: "done",
       summary: summaryParts.join(" · "),
       output,
+    };
+  },
+
+  // ---------------------------------------------------------------------------
+  // Mode B lifecycle callback: invoked automatically when the user selects an
+  // action marked `callback: true` (or `runScript` targeting this script).
+  // `ctx.params` remains untouched; approval metadata arrives cleanly via the
+  // second argument `approval` (and is also available at `ctx.approval`).
+  // ---------------------------------------------------------------------------
+  async onApproval(ctx, approval) {
+    const taskName =
+      typeof approval.payload?.taskName === "string" && approval.payload.taskName.trim()
+        ? approval.payload.taskName.trim()
+        : (ctx.params.taskName || "Daily Cleanup").trim() || "Daily Cleanup";
+    const priority =
+      typeof approval.values?.priority === "string" && approval.values.priority.trim()
+        ? approval.values.priority.trim()
+        : "(unset)";
+    const note =
+      typeof approval.values?.note === "string" && approval.values.note.trim()
+        ? approval.values.note.trim()
+        : "(empty)";
+    const passcode = typeof approval.values?.passcode === "string" ? approval.values.passcode : "";
+    const sourceRunId = approval.sourceRunId ?? "(unknown)";
+
+    ctx.log.decide(
+      `Mode B onApproval invoked with '${approval.action}'`,
+      "Continuing task workflow via dedicated onApproval hook",
+      {
+        approvalId: approval.approvalId,
+        action: approval.action,
+        resolvedBy: approval.resolvedBy,
+        sourceRunId,
+        taskName,
+        priority,
+        note,
+        passcodeProvided: passcode.length > 0,
+      },
+    );
+    ctx.log.info(
+      `Received Mode B approval — action=${approval.action}, taskName=${taskName}, priority=${priority}, note=${note}, passcode=${passcode ? `${passcode} (length=${passcode.length}, auto-redacted)` : "(empty)"}`,
+      {
+        approvalId: approval.approvalId,
+        action: approval.action,
+        sourceRunId,
+        taskName,
+        priority,
+        note,
+        passcodeProvided: passcode.length > 0,
+        passcodeLength: passcode.length,
+        passcode: passcode || "(empty)",
+      },
+    );
+
+    const callbackOutput = {
+      approvalId: approval.approvalId,
+      action: approval.action,
+      taskName,
+      sourceRunId,
+      priority,
+      note,
+      passcodeProvided: passcode.length > 0,
+      completedAt: new Date().toISOString(),
+      dryRun: ctx.run.dryRun,
+    };
+    ctx.run.setOutput(callbackOutput);
+
+    return {
+      status: "done",
+      summary: `Mode B follow-up completed (${taskName} · ${priority})`,
+      output: callbackOutput,
     };
   },
 });

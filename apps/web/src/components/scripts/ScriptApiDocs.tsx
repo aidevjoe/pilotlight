@@ -50,9 +50,9 @@ const API_DOCS: ApiMethodDoc[] = [
     category: "lifecycle",
     title: "defineScript / defineHeadlessScript / defineDeviceScript — 定义脚本入口",
     signature:
-      "defineScript<TParams, TResult>({ meta?, run(ctx) }) => ScriptDefinition\ndefineHeadlessScript<TParams, TResult>({ meta?, run(ctx: HeadlessScriptContext<TParams>) }) => ScriptDefinition\ndefineDeviceScript<TParams, TResult>({ meta?, run(ctx: DeviceScriptContext<TParams>) }) => ScriptDefinition",
+      "defineScript<TParams, TResult>({ meta?, run(ctx), onApproval?(ctx, approval) }) => ScriptDefinition\ndefineHeadlessScript<TParams, TResult>({ meta?, run(ctx: HeadlessScriptContext<TParams>), onApproval?(ctx, approval) }) => ScriptDefinition\ndefineDeviceScript<TParams, TResult>({ meta?, run(ctx: DeviceScriptContext<TParams>), onApproval?(ctx, approval) }) => ScriptDefinition",
     summary:
-      "所有 @pilot/script-sdk 脚本必须通过 defineScript / defineHeadlessScript / defineDeviceScript 定义。推荐纯 Headless 脚本使用 defineHeadlessScript（编译期剔除 device/screen/waitForHuman）、设备脚本使用 defineDeviceScript；单任务脚本需 export default，多任务套件可导出多个命名常量并在 manifest.json 的 entries[].exportName 中引用。",
+      "所有 @pilot/script-sdk 脚本必须通过 defineScript / defineHeadlessScript / defineDeviceScript 定义。推荐纯 Headless 脚本使用 defineHeadlessScript（编译期剔除 device/screen/waitForHuman）、设备脚本使用 defineDeviceScript；单任务脚本需 export default，多任务套件可导出多个命名常量并在 manifest.json 的 entries[].exportName 中引用。使用异步审批（requestApproval）且按钮声明 callback: true 时，可同时定义 onApproval(ctx, approval) 接收用户决策与上下文。",
     params: [
       {
         name: "meta",
@@ -66,6 +66,13 @@ const API_DOCS: ApiMethodDoc[] = [
         type: "(ctx: ScriptContext<TParams>) => Promise<TResult> | TResult",
         required: "必填",
         desc: "脚本执行主函数；若返回 ScriptRunOutcome 对象可触发动态冷却自动巡检。",
+      },
+      {
+        name: "onApproval(ctx, approval)",
+        type: "(ctx: ScriptContext<TParams>, approval: ApprovalCallbackContext) => Promise<TResult> | TResult",
+        required: "可选",
+        defaultVal: "—",
+        desc: "异步审批回调钩子：当用户点击 requestApproval 中声明了 callback: true 的按钮时自动调用，传入 { approvalId, action, values, payload, resolvedBy, sourceRunId }（不污染 ctx.params）。",
       },
     ],
     returns: [
@@ -867,12 +874,12 @@ return { status: "done", summary: \`账号 \${ctx.run.account?.remark ?? "默认
     id: "runtime.logNotify",
     category: "runtime",
     title:
-      "ctx.log.* 与 ctx.notify.{send, waitForApproval, requestApproval} — 结构化日志、多渠道推送与可交互审批",
+      "ctx.log.*、ctx.notify.send 与 ctx.interact.{waitForApproval, requestApproval} — 日志、推送与人机交互表单",
     signature:
-      "ctx.log.{debug,info,warn,error}(message, meta?)\nctx.log.act(action, reason?, meta?)\nctx.log.decide(decision, reason?, meta?)\nctx.log.step<T>(title, fn, meta?) => Promise<T>\nctx.log.child(bindings) => ScriptLogApi\nctx.log.redact(secret: string) => void\nctx.notify.send(message: string | NotifyMessage) => Promise<void>\nctx.notify.waitForApproval(req: WaitForApprovalRequest) => Promise<ApprovalWaitResult>\nctx.notify.requestApproval(req: RequestApprovalRequest) => Promise<ApprovalRequestHandle>",
-    permission: "notify.send（仅 notify.* 需要；ctx.log 免权限且不占 RPC 限流配额）",
+      "ctx.log.{debug,info,warn,error}(message, meta?)\nctx.log.act(action, reason?, meta?)\nctx.log.decide(decision, reason?, meta?)\nctx.log.step<T>(title, fn, meta?) => Promise<T>\nctx.log.child(bindings) => ScriptLogApi\nctx.log.redact(secret: string) => void\nctx.notify.send(message: string | NotifyMessage) => Promise<void>\nctx.interact.waitForApproval(req: WaitForApprovalRequest) => Promise<ApprovalWaitResult>\nctx.interact.requestApproval(req: RequestApprovalRequest) => Promise<ApprovalRequestHandle>",
+    permission: "notify.send（仅 notify.* 与 interact.* 需要；ctx.log 免权限且不占 RPC 限流配额）",
     summary:
-      "ctx.log 采用正交的 level（debug/info/warn/error）与 kind（log/action/decision/step/console/lifecycle）模型，并自动桥接 console.{debug,log,info,warn,error}。使用 ctx.log.step() 可嵌套包裹业务阶段并自动记录耗时与错误；ctx.log.child() 可创建携带公共上下文的子日志器；ctx.log.redact() 可在运行期动态注册敏感凭据（如登录换取的 token）防止泄露。ctx.notify.send 用于多渠道告警推送；ctx.notify.waitForApproval()（模式 A）发送必达审批通知并阻塞等待用户点击通知按钮或审批中心决策；ctx.notify.requestApproval()（模式 B）发送审批后立即返回 approvalId，用户批准后可自动触发关联脚本（dry-run 期间均不真实推送/触发）。",
+      "ctx.log 采用正交的 level（debug/info/warn/error）与 kind（log/action/decision/step/console/lifecycle）模型，并自动桥接 console.*。ctx.notify.send 用于多渠道告警推送；ctx.interact.waitForApproval()（模式 A）发送必达审批通知，支持自定义动态表单字段（fields: text/password/textarea/number/boolean/select/multiselect，password 类型自动掩码与脱敏），阻塞等待用户提交并返回 { action, values }；ctx.interact.requestApproval()（模式 B）发送审批后立即返回 approvalId，动作配置 callback: true 时会在用户确认后回调当前脚本的 onApproval(ctx, approval) 钩子（传入 { approvalId, action, values, payload, resolvedBy, sourceRunId }，不污染 ctx.params；未定义 onApproval 时回退至 run(ctx)），也可使用 runScript 触发其他脚本或指定 entryId（dry-run 期间不真实推送/触发）。",
     params: [
       {
         name: "message / action / decision",
@@ -906,9 +913,9 @@ return { status: "done", summary: \`账号 \${ctx.run.account?.remark ?? "默认
       },
       {
         name: "req (waitForApproval / requestApproval)",
-        type: "{ title, body?, actions, timeoutMs? / ttlMs?, level? }",
+        type: "{ title, body?, fields?, payload?, actions, timeoutMs? / ttlMs?, level? }",
         required: "必填 (审批)",
-        desc: "审批标题、完整正文、1~5 个按钮（{ id, label, style?, runScript? }）及超时/有效期；自动绕过规则与静默期必达。",
+        desc: "审批标题、正文、可选最多 12 个动态表单字段（fields）、异步审批透传上下文（payload，上限 16 KB）、1~5 个动作按钮（{ id, label, style?, confirm?, skipValidation?, callback?, runScript? }；同脚本异步回调推荐直接写 callback: true，跨脚本触发使用 runScript）及超时/有效期；自动绕过规则与静默期必达。",
       },
     ],
     returns: [
@@ -928,12 +935,12 @@ return { status: "done", summary: \`账号 \${ctx.run.account?.remark ?? "默认
         desc: "通知投递请求进入消息队列后 resolve。",
       },
       {
-        field: "notify.waitForApproval()",
+        field: "interact.waitForApproval()",
         type: "Promise<ApprovalWaitResult>",
-        desc: "返回 { approvalId, status, action?, note?, resolvedBy?, waitedMs }。",
+        desc: "返回 { approvalId, status, action?, values?, resolvedBy?, waitedMs }（password 字段值自动注入沙箱脱敏表）。",
       },
       {
-        field: "notify.requestApproval()",
+        field: "interact.requestApproval()",
         type: "Promise<ApprovalRequestHandle>",
         desc: "立即返回 { approvalId, expiresAt }，无需阻塞当前脚本。",
       },
@@ -944,7 +951,7 @@ await log.step("每日签到", async () => {
   log.decide("进入签到页", "识别到「立即签到」按钮");
   log.act("点击签到按钮", "满足每日首次签到条件", { x: 520, y: 1280 });
 });
-log.redact(sessionToken); // 动态注册敏感值，避免后续日志泄露
+log.redact(sessionToken);
 await ctx.notify.send({
   title: "示例应用出现滑块验证",
   body: "请尽快打开投屏手动滑过",
@@ -952,18 +959,22 @@ await ctx.notify.send({
   actionUrl: "/#/devices/android-1",
 });
 
-// 模式 A：推送带按钮的审批通知并等待反馈
-const decision = await ctx.notify.waitForApproval({
-  title: "确认执行敏感操作",
-  body: "检测到待处理的批量任务，是否继续执行？",
+// 模式 A：推送带动态表单与按钮的审批并等待反馈
+const decision = await ctx.interact.waitForApproval({
+  title: "请输入验证码并确认执行",
+  body: "检测到敏感操作，请填写验证码后确认。",
+  fields: [
+    { id: "otp", label: "短信验证码", type: "password", required: true, placeholder: "6 位数字" },
+    { id: "dryRunOnly", label: "仅演练", type: "boolean", default: false },
+  ],
   actions: [
-    { id: "approve", label: "确认执行", style: "primary" },
-    { id: "cancel", label: "取消" },
+    { id: "approve", label: "确认执行", style: "primary", confirm: true },
+    { id: "cancel", label: "取消", skipValidation: true },
   ],
   timeoutMs: 10 * 60 * 1000,
 });
 if (decision.action === "approve") {
-  ctx.log.info("用户已确认继续执行");
+  ctx.log.info("用户已确认", { dryRunOnly: decision.values?.dryRunOnly });
 }`,
   },
   {

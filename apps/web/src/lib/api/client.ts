@@ -1352,10 +1352,13 @@ export const api = {
   },
   getApproval: (approvalId: string) =>
     request<{ approval: ApprovalPublicView }>(`/api/approvals/${encodeURIComponent(approvalId)}`),
-  resolveApproval: (approvalId: string, action: string, note?: string) =>
+  resolveApproval: (approvalId: string, action: string, values?: Record<string, unknown>) =>
     request<ApprovalResolveResult>(`/api/approvals/${encodeURIComponent(approvalId)}/resolve`, {
       method: "POST",
-      body: JSON.stringify({ action, ...(note ? { note } : {}) }),
+      body: JSON.stringify({
+        action,
+        ...(values && Object.keys(values).length > 0 ? { values } : {}),
+      }),
     }),
   cancelApproval: (approvalId: string, note?: string) =>
     request<{ ok: boolean; approval: ApprovalPublicView }>(

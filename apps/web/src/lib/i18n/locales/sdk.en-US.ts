@@ -21,6 +21,9 @@ export const sdkEnUS: Record<keyof typeof sdkZhCN, string> = {
   "sdk.ctx.notify.detail": "NotifyApi · alert notifications",
   "sdk.ctx.notify.info":
     "Send alerts through configured notification channels (skipped in dry-run).",
+  "sdk.ctx.interact.detail": "ScriptInteractApi · interactive approvals & form inputs",
+  "sdk.ctx.interact.info":
+    "Request interactive approvals and dynamic form inputs (waitForApproval / requestApproval), requires notify.send.",
   "sdk.ctx.ai.detail": "ScriptAiApi · BYOK AI text, vision & locate",
   "sdk.ctx.ai.info":
     "Invoke configured OpenAI-compatible AI providers (text, vision, and visual element locate); capabilities is free, others require ai.invoke.",
@@ -44,6 +47,10 @@ export const sdkEnUS: Record<keyof typeof sdkZhCN, string> = {
   "sdk.ctx.run.detail": "ScriptRunInfo · current run metadata",
   "sdk.ctx.run.info":
     "Contains runId, entryId, dryRun, startedAt, targetKind, targetId, and pilotVersion.",
+  "sdk.ctx.approval.detail":
+    "ApprovalCallbackContext | undefined · async approval callback context",
+  "sdk.ctx.approval.info":
+    "Populated only when this run is triggered by an async approval (requestApproval), containing approvalId, action, values, payload, resolvedBy, and sourceRunId. Prefer reading it via the onApproval(ctx, approval) hook.",
   "sdk.ctx.screen.read.detail": "device.read · read screen snapshot",
   "sdk.ctx.screen.read.info":
     "Capture UI tree/OCR nodes; requires ocr.read when source is ocr/full.",
@@ -189,13 +196,13 @@ export const sdkEnUS: Record<keyof typeof sdkZhCN, string> = {
   "sdk.ctx.notify.send.detail": "notify.send · send notification",
   "sdk.ctx.notify.send.info":
     "Send a text or structured notification (supports title, body, level, and optional actionUrl click-through link in /#/... , #/... , or https?://... format, defaulting to current run; logged only in dry-run).",
-  "sdk.ctx.notify.waitForApproval.detail": "notify.send · send interactive approval & wait",
-  "sdk.ctx.notify.waitForApproval.info":
-    "Send a guaranteed-delivery approval request (bypasses quiet hours & rules) and block until the user chooses an action or timeout expires.",
-  "sdk.ctx.notify.requestApproval.detail":
-    "notify.send · fire-and-forget approval with script trigger",
-  "sdk.ctx.notify.requestApproval.info":
-    "Send a guaranteed-delivery approval request and return approvalId immediately; clicking an action with runScript triggers that script asynchronously.",
+  "sdk.ctx.interact.waitForApproval.detail": "notify.send · send interactive approval/form & wait",
+  "sdk.ctx.interact.waitForApproval.info":
+    "Send a guaranteed-delivery approval request with optional dynamic form fields and block until the user submits { action, values } or timeout expires.",
+  "sdk.ctx.interact.requestApproval.detail":
+    "notify.send · fire-and-forget approval with onApproval callback",
+  "sdk.ctx.interact.requestApproval.info":
+    "Send a guaranteed-delivery approval request and return approvalId immediately; actions with callback: true invoke onApproval(ctx, approval) on the originating script with action, values, and payload without polluting ctx.params, or use runScript to trigger another script.",
   "sdk.ctx.ai.capabilities.detail":
     "() => Promise<ScriptAiCapabilities> · probe without permission",
   "sdk.ctx.ai.capabilities.info":
@@ -264,6 +271,20 @@ export const sdkEnUS: Record<keyof typeof sdkZhCN, string> = {
   "sdk.ctx.signal.aborted.info": "Becomes true when the run is cancelled or timed out.",
   "sdk.ctx.signal.reason.detail": "unknown · abort reason",
   "sdk.ctx.signal.reason.info": "Reason attached to the AbortSignal.",
+  "sdk.ctx.approval.approvalId.detail": "string · approval ID",
+  "sdk.ctx.approval.approvalId.info": "ID of the approval request that triggered this callback.",
+  "sdk.ctx.approval.action.detail": "string · chosen action ID",
+  "sdk.ctx.approval.action.info": "Action button id clicked by the user.",
+  "sdk.ctx.approval.values.detail": "Record<string, unknown> | undefined · submitted form values",
+  "sdk.ctx.approval.values.info":
+    "Key-value map of dynamic form fields submitted by the user (password fields are auto-redacted).",
+  "sdk.ctx.approval.payload.detail": "Record<string, unknown> | undefined · pass-through payload",
+  "sdk.ctx.approval.payload.info":
+    "Custom payload passed when calling requestApproval({ payload }).",
+  "sdk.ctx.approval.resolvedBy.detail": "string · approver label",
+  "sdk.ctx.approval.resolvedBy.info": "Identifier of the actor who resolved the approval.",
+  "sdk.ctx.approval.sourceRunId.detail": "string | undefined · originating run ID",
+  "sdk.ctx.approval.sourceRunId.info": "ID of the original run that created this async approval.",
   "sdk.top.defineScript.detail": "@pilot/script-sdk · define script entry",
   "sdk.top.defineScript.info": "Define a Pilotlight automation script entry.",
   "sdk.top.defineHeadlessScript.detail": "@pilot/script-sdk · define headless script",

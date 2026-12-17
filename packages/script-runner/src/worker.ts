@@ -1,6 +1,6 @@
 import { pathToFileURL } from "node:url";
 import { format } from "node:util";
-import type { ScriptContext } from "@pilot/script-sdk";
+import type { ApprovalCallbackContext, ScriptContext } from "@pilot/script-sdk";
 import { createScriptContext, getCurrentStepPath } from "./worker/context-builder.js";
 import { hardenNetworkSurface } from "./worker/network-guard.js";
 import {
@@ -41,15 +41,26 @@ function patchConsoleToIpc(): void {
 }
 
 type ScriptExportTarget =
-  | { run?: (ctx: ScriptContext) => Promise<unknown> | unknown }
+  | {
+      run?: (ctx: ScriptContext) => Promise<unknown> | unknown;
+      onApproval?: (
+        ctx: ScriptContext,
+        approval: ApprovalCallbackContext,
+      ) => Promise<unknown> | unknown;
+    }
   | ((ctx: ScriptContext) => Promise<unknown> | unknown);
 
 async function invokeExportTarget(
   target: ScriptExportTarget,
   ctx: ScriptContext,
 ): Promise<unknown> {
-  if (target && typeof target === "object" && "run" in target && typeof target.run === "function") {
-    return await target.run(ctx);
+  if (target && typeof target === "object") {
+    if (ctx.approval && "onApproval" in target && typeof target.onApproval === "function") {
+      return await target.onApproval(ctx, ctx.approval);
+    }
+    if ("run" in target && typeof target.run === "function") {
+      return await target.run(ctx);
+    }
   }
   if (typeof target === "function") {
     return await target(ctx);
@@ -82,13 +93,9 @@ async function runScript(
       output = await invokeExportTarget(target, ctx);
     } else if (
       mod.default &&
-      typeof mod.default === "object" &&
-      "run" in mod.default &&
-      typeof mod.default.run === "function"
+      (typeof mod.default === "object" || typeof mod.default === "function")
     ) {
-      output = await mod.default.run(ctx);
-    } else if (typeof mod.default === "function") {
-      output = await mod.default(ctx);
+      output = await invokeExportTarget(mod.default, ctx);
     } else if (typeof mod.run === "function") {
       output = await mod.run(ctx);
     } else {

@@ -34,7 +34,7 @@
 | `kv.rw` | 低 | 读写当前脚本隔离命名空间的 KV (`ctx.store`) |
 | `env.read` | 中 | 读取白名单内的环境变量与凭据 (`ctx.env.get` / `ctx.env.list`，需声明 `accountEnv` 或 `allowedEnv`，日志自动脱敏) |
 | `env.status` | 中 | 回写白名单内凭据的有效/失效状态 (`ctx.env.markCurrent` / `ctx.env.markStatus`) |
-| `notify.send` | 中 | 调用通知中心发送告警推送 (`ctx.notify.send`) |
+| `notify.send` | 中 | 调用通知中心发送告警推送 (`ctx.notify.send`) 或发起交互式审批 (`ctx.interact.waitForApproval` / `ctx.interact.requestApproval`) |
 | `ai.invoke` | 中 | 调用平台托管的 BYOK AI 模型 (`ctx.ai.ask` / `ctx.ai.vision` / `ctx.ai.locate`；`capabilities` 免权限) |
 | `ssh.exec` | 高 | 在「设置 → SSH 主机」托管的命名服务器上执行非交互式命令 (`ctx.ssh.exec`) |
 | `device.input` | 中 | 点击、滑动、返回、桌面、文本输入、App 启停 |

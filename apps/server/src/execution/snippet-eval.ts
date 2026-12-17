@@ -404,6 +404,7 @@ export async function executeSnippetEval(
           )
         : undefined,
       notify: capabilities.notify,
+      ...(capabilities.interact ? { interact: capabilities.interact } : {}),
       artifacts: memArtifacts,
       ...(aiHandle
         ? {

@@ -10,6 +10,7 @@ import type { AutomationSession } from "@pilot/device-gateway";
 import type {
   DeviceHandle,
   HumanInterventionHandle,
+  InteractHandle,
   LogHandle,
   NotifyHandle,
   RunMode,
@@ -26,6 +27,7 @@ export interface TargetRuntimeCapabilities {
   device?: DeviceHandle;
   human?: HumanInterventionHandle;
   notify: NotifyHandle;
+  interact?: InteractHandle;
   logger: LogHandle;
 }
 
@@ -84,6 +86,7 @@ export interface SnippetExecutionLease {
   }): Promise<{
     device?: DeviceHandle;
     notify: NotifyHandle;
+    interact?: InteractHandle;
   }>;
   release(): void;
 }

@@ -5,8 +5,36 @@ export type ApprovalMode = "wait" | "async";
 export type ApprovalStatus = "pending" | "resolved" | "expired" | "cancelled";
 export type ApprovalActionStyle = "primary" | "danger" | "default";
 
+export type ApprovalFieldType =
+  "text" | "password" | "textarea" | "number" | "boolean" | "select" | "multiselect";
+
+export interface ApprovalFieldOption {
+  value: string;
+  label: string;
+}
+
+export interface ApprovalFieldSpec {
+  /** 字段键名（1~64 字符，表单内唯一） */
+  id: string;
+  /** 字段显示标题 */
+  label: string;
+  /** 字段控件类型；`password` 会自动掩码输入并全链路脱敏（落库与审计仅存 "***"） */
+  type: ApprovalFieldType;
+  /** 可选辅助说明 */
+  description?: string;
+  /** 可选占位提示 */
+  placeholder?: string;
+  /** 是否必填（默认 false） */
+  required?: boolean;
+  /** 可选默认值 */
+  default?: string | number | boolean | readonly string[];
+  /** `select` / `multiselect` 选项列表 */
+  options?: readonly ApprovalFieldOption[];
+}
+
 export interface ApprovalRunScriptSpec {
-  scriptId: string;
+  /** 可选：目标脚本 ID；省略时默认回调发起审批的当前脚本 */
+  scriptId?: string;
   entryId?: string;
   targetKind?: TargetKind;
   targetId?: string;
@@ -18,10 +46,25 @@ export interface ApprovalActionSpec {
   id: string;
   /** 按钮显示文案（如 "确认执行" / "取消"） */
   label: string;
-  /** 按钮样式倾向 */
+  /** 按钮视觉样式倾向 */
   style?: ApprovalActionStyle;
+  /** 是否在点击前弹出二次确认框（不传时仅 `style === "danger"` 默认弹窗） */
+  confirm?: boolean;
+  /** 点击该动作时是否跳过表单必填与格式校验（适用于拒绝/跳过/忽略类动作） */
+  skipValidation?: boolean;
+  /** 仅模式 B（async）：设为 true 时自动回调发起审批的当前脚本（优先触发 `onApproval(ctx, approval)`） */
+  callback?: boolean;
   /** 仅模式 B（async）：选中该动作时自动触发的目标脚本 */
   runScript?: ApprovalRunScriptSpec;
+}
+
+export interface ApprovalCallbackContext {
+  approvalId: string;
+  action: string;
+  values?: Record<string, unknown>;
+  payload?: Record<string, unknown>;
+  resolvedBy?: string;
+  sourceRunId?: string;
 }
 
 export interface ApprovalRecord {
@@ -32,6 +75,9 @@ export interface ApprovalRecord {
   body: string;
   severity: NotificationSeverity;
   actions: ApprovalActionSpec[];
+  fields?: ApprovalFieldSpec[];
+  /** 仅模式 B（async）：发起审批时保存的业务上下文快照，回调时透传到 `approval.payload` */
+  payload?: Record<string, unknown>;
   scriptId?: string;
   runId?: string;
   targetKind?: TargetKind;
@@ -41,6 +87,8 @@ export interface ApprovalRecord {
   chosenAction?: string;
   resolvedBy?: string;
   note?: string;
+  /** 用户提交并已脱敏的表单值（`password` 字段统一存为 "***"） */
+  responseValues?: Record<string, unknown>;
   triggeredRunId?: string;
   createdAt: number;
   expiresAt: number;
@@ -55,6 +103,8 @@ export interface ApprovalPublicView {
   body: string;
   severity: NotificationSeverity;
   actions: ApprovalActionSpec[];
+  fields?: ApprovalFieldSpec[];
+  payload?: Record<string, unknown>;
   scriptId?: string;
   runId?: string;
   targetKind?: TargetKind;
@@ -62,6 +112,7 @@ export interface ApprovalPublicView {
   chosenAction?: string;
   resolvedBy?: string;
   note?: string;
+  responseValues?: Record<string, unknown>;
   triggeredRunId?: string;
   createdAt: number;
   expiresAt: number;
@@ -74,6 +125,7 @@ export interface ApprovalResolveResult {
   approval?: ApprovalPublicView;
   status: ApprovalStatus;
   chosenAction?: string;
+  responseValues?: Record<string, unknown>;
   triggeredRunId?: string;
   message?: string;
 }
@@ -87,6 +139,8 @@ export function toApprovalPublicView(record: ApprovalRecord): ApprovalPublicView
     body: record.body,
     severity: record.severity,
     actions: record.actions,
+    ...(record.fields && record.fields.length > 0 ? { fields: record.fields } : {}),
+    ...(record.payload ? { payload: record.payload } : {}),
     ...(record.scriptId ? { scriptId: record.scriptId } : {}),
     ...(record.runId ? { runId: record.runId } : {}),
     ...(record.targetKind ? { targetKind: record.targetKind } : {}),
@@ -94,6 +148,7 @@ export function toApprovalPublicView(record: ApprovalRecord): ApprovalPublicView
     ...(record.chosenAction ? { chosenAction: record.chosenAction } : {}),
     ...(record.resolvedBy ? { resolvedBy: record.resolvedBy } : {}),
     ...(record.note ? { note: record.note } : {}),
+    ...(record.responseValues ? { responseValues: record.responseValues } : {}),
     ...(record.triggeredRunId ? { triggeredRunId: record.triggeredRunId } : {}),
     createdAt: record.createdAt,
     expiresAt: record.expiresAt,
