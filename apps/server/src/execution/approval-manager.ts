@@ -554,6 +554,34 @@ export class ApprovalManager {
     return this.opts.approvalRepo.countPending(nowMs);
   }
 
+  countFinished(): number {
+    return this.opts.approvalRepo.countFinished();
+  }
+
+  clearHistory(opts?: {
+    status?: "resolved" | "expired" | "cancelled";
+    actor?: string;
+    actorType?: AuditActorType;
+  }): number {
+    const deleted = this.opts.approvalRepo.clearFinished(opts?.status);
+    if (deleted > 0) {
+      this.appendAudit({
+        actorType: opts?.actorType ?? "admin",
+        actorLabel: opts?.actor ?? "admin",
+        action: "approval.clear",
+        approvalId: opts?.status ? `status:${opts.status}` : "all",
+        summary: opts?.status
+          ? `Cleared ${deleted} ${opts.status} approval record(s)`
+          : `Cleared ${deleted} finished approval record(s)`,
+        detail: {
+          deleted,
+          ...(opts?.status ? { status: opts.status } : {}),
+        },
+      });
+    }
+    return deleted;
+  }
+
   private emitApprovalNotification(record: ApprovalRecord, rawToken: string): void {
     const hashPath = `/#/approvals/${encodeURIComponent(record.approvalId)}`;
     const hasFields = Boolean(record.fields && record.fields.length > 0);

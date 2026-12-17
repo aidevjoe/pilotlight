@@ -794,6 +794,7 @@ export const settingsEnUS: Record<keyof typeof settingsZhCN, string> = {
   "settings.audit.act.intervention.resolve": "Resolved human intervention",
   "settings.audit.act.approval.resolve": "Resolved approval",
   "settings.audit.act.approval.cancel": "Cancelled approval",
+  "settings.audit.act.approval.clear": "Cleared approval history",
   "settings.audit.act.run.cancel": "Cancelled run",
   "settings.audit.act.batch.retry_failed": "Retried failed batch runs",
   "settings.audit.act.runs.clear": "Cleared run history",

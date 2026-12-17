@@ -23,6 +23,11 @@ const publicApprovalRateLimiter = new FixedWindowRateLimiter(20, 60_000, 1_000);
 const channelCallbackRateLimiter = new FixedWindowRateLimiter(60, 60_000, 1_000);
 
 const VALID_STATUSES = new Set<ApprovalStatus>(["pending", "resolved", "expired", "cancelled"]);
+const CLEARABLE_STATUSES = new Set<"resolved" | "expired" | "cancelled">([
+  "resolved",
+  "expired",
+  "cancelled",
+]);
 
 function safeSecretEqual(a: string, b: string): boolean {
   const bufA = Buffer.from(a, "utf8");
@@ -438,6 +443,7 @@ export async function routePublicChannelApprovalCallback(
 /**
  * 受保护的审批管理路由（需管理员会话或 API Bearer Token）：
  * - `GET /api/approvals`（支持 `?status=...&runId=...&limit=...`）
+ * - `DELETE /api/approvals`（清空已结束的历史审批，支持可选 `?status=resolved|expired|cancelled`）
  * - `GET /api/approvals/:id`
  * - `POST /api/approvals/:id/resolve`
  * - `POST /api/approvals/:id/cancel`
@@ -459,7 +465,28 @@ export async function routeApprovalRequests(
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(200, Math.floor(rawLimit))) : 50;
     const items = ctx.approvalManager.list({ status, runId, limit });
     const pendingCount = ctx.approvalManager.countPending();
-    sendJson(res, 200, { items, pendingCount });
+    const finishedCount = ctx.approvalManager.countFinished();
+    sendJson(res, 200, { items, pendingCount, finishedCount });
+    return true;
+  }
+
+  if (method === "DELETE" && pathname === "/api/approvals") {
+    const rawStatus = url.searchParams.get("status")?.trim();
+    if (rawStatus && !CLEARABLE_STATUSES.has(rawStatus as "resolved" | "expired" | "cancelled")) {
+      sendJson(res, 400, {
+        error: "BAD_REQUEST",
+        message: "Only finished approval statuses (resolved, expired, cancelled) can be cleared",
+      });
+      return true;
+    }
+    const status = rawStatus as "resolved" | "expired" | "cancelled" | undefined;
+    const actor = getRequestActor(req);
+    const deleted = ctx.approvalManager.clearHistory({
+      status,
+      actor: actor?.actorLabel ?? "admin",
+      actorType: actor?.actorType ?? "admin",
+    });
+    sendJson(res, 200, { ok: true, deleted });
     return true;
   }
 

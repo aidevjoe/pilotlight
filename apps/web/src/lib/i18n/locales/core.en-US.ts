@@ -698,6 +698,13 @@ export const coreEnUS: Record<keyof typeof coreZhCN, string> = {
   "approvals.emptyTitle": "No approval records",
   "approvals.emptyDetail": "No approval requests match the current filter.",
   "approvals.cancelBtn": "Cancel",
+  "approvals.clearBtn": "Clear History",
+  "approvals.confirmClearTitle": "Clear approval history?",
+  "approvals.confirmClearMsg":
+    "This will permanently clear all resolved, expired, and cancelled approval records (pending approvals will be kept). This action cannot be undone.",
+  "approvals.confirmClearBtn": "Clear History",
+  "approvals.toastCleared": "Cleared {count} approval record(s)",
+  "approvals.toastClearFailed": "Failed to clear approval records",
   "approvals.confirmCancelTitle": "Cancel approval “{title}”?",
   "approvals.confirmCancelMsg":
     "Cancelling stops any waiting script for this approval. This cannot be undone.",

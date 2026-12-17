@@ -113,16 +113,17 @@ export function EditorSnippetConsole({
           >
             <Copy size={12} />
           </button>
-          <button
-            type="button"
-            className="pl-console-mini-icon"
-            disabled={!evalResult}
-            title={t("scripts.editor.clearOutput")}
-            aria-label={t("scripts.editor.clearOutput")}
-            onClick={onClear}
-          >
-            <Trash2 size={12} />
-          </button>
+          {evalResult && (
+            <button
+              type="button"
+              className="pl-console-mini-icon"
+              title={t("scripts.editor.clearOutput")}
+              aria-label={t("scripts.editor.clearOutput")}
+              onClick={onClear}
+            >
+              <Trash2 size={12} />
+            </button>
+          )}
           <button
             type="button"
             className="pl-console-mini-icon"

@@ -1347,9 +1347,17 @@ export const api = {
     if (opts?.runId) q.set("runId", opts.runId);
     if (opts?.limit !== undefined) q.set("limit", String(opts.limit));
     const qs = q.toString();
-    return request<{ items: ApprovalPublicView[]; pendingCount: number }>(
+    return request<{ items: ApprovalPublicView[]; pendingCount: number; finishedCount?: number }>(
       `/api/approvals${qs ? `?${qs}` : ""}`,
     );
+  },
+  clearApprovals: (status?: "resolved" | "expired" | "cancelled") => {
+    const q = new URLSearchParams();
+    if (status) q.set("status", status);
+    const qs = q.toString();
+    return request<{ ok: boolean; deleted: number }>(`/api/approvals${qs ? `?${qs}` : ""}`, {
+      method: "DELETE",
+    });
   },
   getApproval: (approvalId: string) =>
     request<{ approval: ApprovalPublicView }>(`/api/approvals/${encodeURIComponent(approvalId)}`),

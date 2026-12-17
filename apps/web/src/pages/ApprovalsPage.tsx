@@ -1,5 +1,5 @@
 import type { ApprovalPublicView, ApprovalStatus } from "@pilot/contracts";
-import { RefreshCw } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   type ApprovalActionSubmitPayload,
@@ -28,12 +28,15 @@ export function ApprovalsPage() {
     useAppStore();
   const [filter, setFilter] = useState<FilterTab>("pending");
   const [items, setItems] = useState<ApprovalPublicView[]>([]);
+  const [finishedCount, setFinishedCount] = useState(0);
   const [scriptLabels, setScriptLabels] = useState<Record<string, string>>({});
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [focusedItem, setFocusedItem] = useState<ApprovalPublicView | null>(null);
   const [loading, setLoading] = useState(true);
+  const [clearing, setClearing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState<ApprovalPublicView | null>(null);
   const [confirmAction, setConfirmAction] = useState<ApprovalActionSubmitPayload | null>(null);
   const [inspectRunId, setInspectRunId] = useState<string | null>(null);
@@ -64,6 +67,9 @@ export function ApprovalsPage() {
       const statusParam: ApprovalStatus | undefined = filter === "all" ? undefined : filter;
       const res = await api.listApprovals({ status: statusParam, limit: 100 });
       setItems(res.items);
+      setFinishedCount(
+        res.finishedCount ?? res.items.filter((it) => it.status !== "pending").length,
+      );
       setNowMs(Date.now());
       if (subTab) {
         const found = res.items.find((it) => it.approvalId === subTab);
@@ -154,21 +160,33 @@ export function ApprovalsPage() {
     }
   };
 
+  const handleClearHistory = async () => {
+    setClearing(true);
+    try {
+      const res = await api.clearApprovals();
+      pushToast(t("approvals.toastCleared", { count: res.deleted }), { tone: "info" });
+      await loadApprovals();
+    } catch (err) {
+      pushToast(t("approvals.toastClearFailed"), {
+        tone: "danger",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setClearing(false);
+    }
+  };
+
   return (
     <>
       <PageHeader
         title={t("approvals.title")}
         subtitle={t("approvals.subtitle")}
         actions={
-          <Button
-            size="sm"
-            variant="default"
-            onClick={() => void loadApprovals()}
-            disabled={loading}
-          >
-            <RefreshCw size={14} />
-            {loading ? t("common.refreshing") : t("common.refresh")}
-          </Button>
+          finishedCount > 0 ? (
+            <Button variant="danger" disabled={clearing} onClick={() => setConfirmClearOpen(true)}>
+              <Trash2 size={14} /> {t("approvals.clearBtn")}
+            </Button>
+          ) : undefined
         }
       />
 
@@ -257,6 +275,19 @@ export function ApprovalsPage() {
         runId={inspectRunId}
         onClose={() => setInspectRunId(null)}
         onSelectRunId={setInspectRunId}
+      />
+
+      <ConfirmDialog
+        open={confirmClearOpen}
+        danger
+        title={t("approvals.confirmClearTitle")}
+        message={t("approvals.confirmClearMsg")}
+        confirmLabel={t("approvals.confirmClearBtn")}
+        onClose={() => setConfirmClearOpen(false)}
+        onConfirm={() => {
+          setConfirmClearOpen(false);
+          void handleClearHistory();
+        }}
       />
 
       <ConfirmDialog

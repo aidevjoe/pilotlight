@@ -449,17 +449,10 @@ export function FleetBatchPanel({
                 </Button>
               </>
             )}
-            {(targetOptions.length > 0 || selectedQueuedCount > 0) && (
-              <Button
-                size="sm"
-                disabled={busy || selectedQueuedCount === 0}
-                title={selectedQueuedCount === 0 ? t("fleetBatch.noQueuedTasks") : undefined}
-                onClick={() => setConfirmClearOpen(true)}
-              >
+            {selectedQueuedCount > 0 && (
+              <Button size="sm" disabled={busy} onClick={() => setConfirmClearOpen(true)}>
                 <Trash2 size={12} />{" "}
-                {selectedQueuedCount > 0
-                  ? t("fleetBatch.clearQueueWithCount", { count: selectedQueuedCount })
-                  : t("fleetBatch.clearQueue")}
+                {t("fleetBatch.clearQueueWithCount", { count: selectedQueuedCount })}
               </Button>
             )}
           </div>

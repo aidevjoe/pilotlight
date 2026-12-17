@@ -676,6 +676,13 @@ export const coreZhCN = {
   "approvals.emptyTitle": "暂无审批记录",
   "approvals.emptyDetail": "当前筛选条件下没有审批记录。",
   "approvals.cancelBtn": "取消审批",
+  "approvals.clearBtn": "清空记录",
+  "approvals.confirmClearTitle": "确认清空审批记录？",
+  "approvals.confirmClearMsg":
+    "将永久清空所有已处理、已过期和已取消的历史审批记录（不影响待处理审批），此操作不可恢复。",
+  "approvals.confirmClearBtn": "清空记录",
+  "approvals.toastCleared": "已清空 {count} 条历史审批记录",
+  "approvals.toastClearFailed": "清空审批记录失败",
   "approvals.confirmCancelTitle": "取消审批「{title}」？",
   "approvals.confirmCancelMsg": "取消后等待中的脚本将中止此审批流程，操作不可撤销。",
   "approvals.confirmActionTitle": "确认执行「{action}」？",

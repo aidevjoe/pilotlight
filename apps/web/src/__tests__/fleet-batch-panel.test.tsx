@@ -163,7 +163,7 @@ describe("FleetBatchPanel", () => {
     const clearBtn = Array.from(container.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("清空队列"),
     );
-    expect(clearBtn?.disabled).toBe(true);
+    expect(clearBtn).toBeUndefined();
 
     // Run dispatches only to the compatible Android device
     await act(async () => {

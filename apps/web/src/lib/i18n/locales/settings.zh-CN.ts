@@ -759,6 +759,7 @@ export const settingsZhCN = {
   "settings.audit.act.intervention.resolve": "处理人工介入请求",
   "settings.audit.act.approval.resolve": "处理交互式审批",
   "settings.audit.act.approval.cancel": "取消交互式审批",
+  "settings.audit.act.approval.clear": "清空审批记录",
   "settings.audit.act.run.cancel": "取消运行任务",
   "settings.audit.act.batch.retry_failed": "重试批次失败任务",
   "settings.audit.act.runs.clear": "清空运行历史",

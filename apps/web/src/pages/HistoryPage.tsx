@@ -436,13 +436,11 @@ export function HistoryPage() {
         title={t("history.title")}
         subtitle={t("history.subtitle")}
         actions={
-          <Button
-            variant="danger"
-            disabled={runs.length === 0}
-            onClick={() => setConfirmClearOpen(true)}
-          >
-            <Trash2 size={14} /> {t("history.clearBtn")}
-          </Button>
+          runs.length > 0 ? (
+            <Button variant="danger" onClick={() => setConfirmClearOpen(true)}>
+              <Trash2 size={14} /> {t("history.clearBtn")}
+            </Button>
+          ) : undefined
         }
       />
 

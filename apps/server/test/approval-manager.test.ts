@@ -1151,4 +1151,60 @@ describe("ApprovalManager", () => {
     expect(h.approvalRepo.getById(receiptFs.approvalId)?.status).toBe("resolved");
     expect(h.approvalRepo.getById(receiptFs.approvalId)?.resolvedBy).toBe("feishu:ou_tester");
   });
+
+  it("clearHistory clears finished approvals while preserving pending ones", async () => {
+    const h = createTestHarness();
+    cleanups.push(() => {
+      h.manager.dispose();
+      h.db.close();
+    });
+
+    const pendingReceipt = await h.manager.requestApproval(
+      {
+        title: "Still pending",
+        body: "Keep me",
+        actions: [{ id: "ok", label: "OK" }],
+      },
+      { runId: "run-clear-1" },
+    );
+    const resolvedReceipt = await h.manager.requestApproval(
+      {
+        title: "Resolved item",
+        body: "Clear me",
+        actions: [{ id: "ok", label: "OK" }],
+      },
+      { runId: "run-clear-2" },
+    );
+    const cancelledReceipt = await h.manager.requestApproval(
+      {
+        title: "Cancelled item",
+        body: "Clear me too",
+        actions: [{ id: "ok", label: "OK" }],
+      },
+      { runId: "run-clear-3" },
+    );
+
+    await h.manager.resolve({
+      approvalId: resolvedReceipt.approvalId,
+      action: "ok",
+      resolvedBy: "admin",
+    });
+    h.manager.cancel(cancelledReceipt.approvalId, "admin");
+
+    expect(h.manager.countPending()).toBe(1);
+    expect(h.manager.countFinished()).toBe(2);
+
+    // Clear only cancelled records first
+    expect(h.manager.clearHistory({ status: "cancelled", actor: "admin" })).toBe(1);
+    expect(h.manager.countFinished()).toBe(1);
+    expect(h.approvalRepo.getById(cancelledReceipt.approvalId)).toBeUndefined();
+    expect(h.approvalRepo.getById(resolvedReceipt.approvalId)).toBeDefined();
+    expect(h.approvalRepo.getById(pendingReceipt.approvalId)).toBeDefined();
+
+    // Clear remaining finished records
+    expect(h.manager.clearHistory({ actor: "admin" })).toBe(1);
+    expect(h.manager.countFinished()).toBe(0);
+    expect(h.manager.countPending()).toBe(1);
+    expect(h.approvalRepo.getById(pendingReceipt.approvalId)?.status).toBe("pending");
+  });
 });

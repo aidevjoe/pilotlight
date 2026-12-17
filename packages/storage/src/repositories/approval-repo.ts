@@ -223,6 +223,22 @@ export class ApprovalRepository {
     return Number(row?.cnt ?? 0);
   }
 
+  countFinished(): number {
+    const row = this.db.raw
+      .prepare("SELECT COUNT(*) AS cnt FROM approvals WHERE status != 'pending'")
+      .get() as { cnt?: number } | undefined;
+    return Number(row?.cnt ?? 0);
+  }
+
+  clearFinished(status?: "resolved" | "expired" | "cancelled"): number {
+    if (status) {
+      const res = this.db.raw.prepare("DELETE FROM approvals WHERE status = ?").run(status);
+      return Number(res.changes ?? 0);
+    }
+    const res = this.db.raw.prepare("DELETE FROM approvals WHERE status != 'pending'").run();
+    return Number(res.changes ?? 0);
+  }
+
   countByRunId(runId: string): number {
     const row = this.db.raw
       .prepare("SELECT COUNT(*) AS cnt FROM approvals WHERE run_id = ?")

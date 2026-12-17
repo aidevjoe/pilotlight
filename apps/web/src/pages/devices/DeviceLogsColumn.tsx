@@ -294,15 +294,17 @@ export function DeviceLogsColumn({
               >
                 {logsCopied ? <Check size={14} /> : <ClipboardCopy size={14} />}
               </button>
-              <button
-                type="button"
-                className="pl-stage-icon-btn"
-                title={t("devices.logs.clearBtn")}
-                aria-label={t("devices.logs.clearBtn")}
-                onClick={() => setLogClearedAt(Date.now())}
-              >
-                <Eraser size={14} />
-              </button>
+              {deviceLogRows.length > 0 && (
+                <button
+                  type="button"
+                  className="pl-stage-icon-btn"
+                  title={t("devices.logs.clearBtn")}
+                  aria-label={t("devices.logs.clearBtn")}
+                  onClick={() => setLogClearedAt(Date.now())}
+                >
+                  <Eraser size={14} />
+                </button>
+              )}
             </div>
           ) : undefined
         }
