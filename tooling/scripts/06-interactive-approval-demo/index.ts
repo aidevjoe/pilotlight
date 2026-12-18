@@ -87,6 +87,13 @@ export default defineHeadlessScript<InteractiveApprovalDemoParams>({
           ].join("\n"),
           level: "info",
           timeoutMs: waitTimeoutSec * 1000,
+          attachments: [
+            {
+              qrText: `pilotlight://demo-approval?task=${encodeURIComponent(taskName)}`,
+              caption: "Sample QR attachment (auto-redacted after resolution)",
+              redactOnResolve: true,
+            },
+          ],
           fields: [
             {
               id: "scope",

@@ -148,7 +148,7 @@ If a task still fails, inspect `adb logcat -s OcrInstrumentation OcrTcpServer Oc
 Ready to write and run a script? Follow the 5-minute walkthrough in [Run Your First Script](/scripting/first-script) (covers both Headless HTTP and Android/iOS device scripts, Dry-Run, logs, Env Vars, and Schedules).
 
 ::: warning Local Proxy TUN Fake-IP Mode
-Outbound `ctx.http` requests and remote Script Marketplace fetches block `198.18.0.0/15` Fake-IPs by default for SSRF protection. If you run Pilotlight behind a trusted local proxy TUN, enable **Allow Proxy Fake-IP (198.18.0.0/15)** under **Settings → Runtime & Data → Script Gateway** (takes effect immediately without restart).
+Outbound `ctx.http` requests and remote Script Marketplace fetches block `198.18.0.0/15` Fake-IPs by default for SSRF protection. If you run Pilotlight behind a trusted local proxy TUN, enable **Allow Proxy Fake-IP (198.18.0.0/15)** under **Settings → Runtime → Script Gateway** (takes effect immediately without restart).
 :::
 
 ## 7. Common CLI Commands {#cli-commands}

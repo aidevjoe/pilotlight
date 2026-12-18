@@ -35,7 +35,7 @@ Every script must declare required capabilities in `manifest.json`. Undeclared c
 - **Network, AI & Remote**: `http.outbound` (high risk; DNS pinning + SSRF guard), `ai.invoke` (BYOK model pool; `ctx.ai.capabilities()` is free), `ssh.exec` (high risk; named hosts with TOFU host-key pinning & audit log)
 
 ::: warning Local Proxy TUN Fake-IP Mode
-`http.outbound` blocks `198.18.0.0/15` proxy Fake-IPs by default for SSRF protection. If you run behind a trusted local proxy TUN, enable **Allow Proxy Fake-IP (198.18.0.0/15)** under **Settings → Runtime & Data → Script Gateway**.
+`http.outbound` blocks `198.18.0.0/15` proxy Fake-IPs by default for SSRF protection. If you run behind a trusted local proxy TUN, enable **Allow Proxy Fake-IP (198.18.0.0/15)** under **Settings → Runtime → Script Gateway**.
 :::
 
 ## Import Headless Scripts from HAR / cURL

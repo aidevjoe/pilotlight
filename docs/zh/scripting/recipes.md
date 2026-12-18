@@ -284,4 +284,4 @@ export default defineHeadlessScript<{ host?: string }>({
 ## 6. 结构化产出、运行附件与 Webhook 同步回传 {#output-artifacts}
 
 - **`ctx.run.setOutput(data)`**：上报最多 64 KB 的结构化指标（自动脱敏）。不仅会在「执行历史」展示为指标卡片、在多账号批次中自动汇总数值列，还可在通知模板里用 `{{output.balance}}` 引用，并在 [Webhook 外部触发](/zh/guide/webhooks) 的同步回传模式中直接返回给外部调用方。
-- **`ctx.run.saveArtifact(name, content, mimeType?)`**：保存关键截图（`Uint8Array`）、JSON 或 CSV 文件（单文件 ≤ 5 MB、单次最多 10 个），随历史保留策略自动清理。
+- **`ctx.run.saveArtifact(name, content, mimeType?)`**：保存关键截图（`Uint8Array`）、JSON 或 CSV 文件（单文件 ≤ 16 MiB、单次最多 10 个 / 总计 64 MiB），随历史保留策略自动清理。

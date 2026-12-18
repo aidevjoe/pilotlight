@@ -338,7 +338,7 @@ interface ScriptRunInfo {
 ```
 
 - `ctx.run.setOutput(data)`: Stores up to 64 KB of auto-redacted structured metrics (rendered as KV cards in History, summed automatically in multi-account batch tables, usable as `{{output.xxx}}` in notification templates, and returned in Webhook sync return mode).
-- `ctx.run.saveArtifact(name, content, mimeType?)`: Saves screenshots, JSON, or CSV attachments (up to 5 MB/file, 10 files / 20 MB per run, auto-pruned with history retention); returns `{ artifactId, name, mimeType, sizeBytes }`.
+- `ctx.run.saveArtifact(name, content, mimeType?)`: Saves screenshots, JSON, or CSV attachments (up to 16 MiB/file, 10 files / 64 MiB per run, auto-pruned with history retention); returns `{ artifactId, name, mimeType, sizeBytes }`.
 
 ### Dry-Run Side-Effect Contract
 
@@ -367,6 +367,7 @@ ctx.store.list(prefix?: string): Promise<Record<string, unknown>>
 ```
 
 - `ttlSec`: Optional TTL in seconds; expired keys return `undefined` on `get` and are omitted from `list`.
+- **Visual Inspector**: Open **Scripts → Script Details → KV Storage** in the Console (or call `GET/PUT/DELETE /api/scripts/:id/kv`) to inspect, edit, or clear shared and per-account KV entries during troubleshooting.
 
 ## 8. Notifications & Interactive Approvals (`ctx.notify` / `ctx.interact`) {#ctx-notify}
 
@@ -399,7 +400,7 @@ ctx.interact.requestApproval(request: ApprovalAsyncRequest): Promise<{ approvalI
 | `level` | `"info" \| "warn" \| "error"` | `"info"` | Alert severity |
 | `actions` | `ApprovalActionOption[]` | Required (1–5) | Buttons: `{ id, label, style?: "primary" \| "danger" \| "default", confirm?, skipValidation?, callback?, runScript? }` |
 | `fields` | `ApprovalFieldSpec[]` | — (up to 12) | Dynamic form fields: `{ id, label, type, description?, placeholder?, required?, default?, options? }`; supports `text`, `password` (auto-redacted), `textarea`, `number`, `boolean`, `select`, `multiselect` |
-| `attachments` | `ApprovalAttachmentInput[]` | — (up to 4) | Visual context (screenshots, captchas, login QR codes): `{ artifactId }`, `{ data: Uint8Array \| string, mimeType?, name? }`, or `{ qrText }` (server renders crisp PNG). Optional `caption` and `redactOnResolve?: boolean` (default `false`; deletes file from disk once resolved/expired/cancelled). Max 2 MiB/image, 5 MiB total; PNG/JPEG/WebP/GIF only (SVG rejected). |
+| `attachments` | `ApprovalAttachmentInput[]` | — (up to 4) | Images, files, QR codes, or external links: `{ artifactId }`, `{ data: Uint8Array \| string, mimeType?, kind?, name? }`, `{ qrText }` (server renders PNG), or `{ url, kind?, name? }` (HTTP/HTTPS direct link, never persisted or proxied). Optional `caption` and `redactOnResolve?: boolean` (default `false`; deletes local file or clears link after resolution for temporary/sensitive items). Inline `data` max 16 MiB/item, 32 MiB total; images allow PNG/JPEG/WebP/GIF only (SVG rejected). Notifications inline local images ≤ 2 MiB and degrade files/larger images/URLs to summary text. |
 | `timeoutMs` | `number` | `300_000` | `waitForApproval` only: wait timeout in ms (max `3_600_000` = 1 hour) |
 | `payload` | `Record<string, unknown>` | — | `requestApproval` only: context snapshot forwarded to `onApproval(ctx, approval)` (16 KB cap, never pollutes `ctx.params`) |
 | `ttlMs` | `number` | `86_400_000` | `requestApproval` only: expiry window (max 7 days) |

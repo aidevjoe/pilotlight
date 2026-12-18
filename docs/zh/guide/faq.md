@@ -27,7 +27,7 @@ npm run assets:fetch
 ## 5. 脚本市场源为空或提示找不到 `index.json`
 - **本地目录源**：会扫描 `index.json` 或有效脚本 `.zip` 包。请指向构建输出目录（如 `dist/`），而非脚本源码根目录。
 - **GitHub 仓库源**：Pilotlight 会依次探测最新 GitHub Release 的 `index.json`、GitHub Pages 以及 `main/dist/index.json`。仅推送 Git Tag 不会自动生成 Release，请确保已创建包含 `index.json` 与 `.zip` 附件的 GitHub Release。
-- **本地代理 / TUN 模式**：出于 SSRF 防护，解析到 `198.18.0.0/15` Fake-IP 的公网域名默认会被拦截。若在受信任的本地代理 TUN 环境下使用，可在控制台 **设置 → 运行与数据 → 脚本网关** 开启 **允许代理 Fake-IP (198.18.0.0/15)**（默认关闭，保存后即时生效，无需重启）。如订阅自建内网/局域网源，请使用 `PILOT_MARKET_ALLOW_PRIVATE_NETWORKS=1` 启动。
+- **本地代理 / TUN 模式**：出于 SSRF 防护，解析到 `198.18.0.0/15` Fake-IP 的公网域名默认会被拦截。若在受信任的本地代理 TUN 环境下使用，可在控制台 **设置 → 运行时 → 脚本网关** 开启 **允许代理 Fake-IP (198.18.0.0/15)**（默认关闭，保存后即时生效，无需重启）。如订阅自建内网/局域网源，请使用 `PILOT_MARKET_ALLOW_PRIVATE_NETWORKS=1` 启动。
 
 ## 6. 忘记管理员密码
 在宿主机或 Docker 容器内执行重置命令（所有现有会话会立即失效）：

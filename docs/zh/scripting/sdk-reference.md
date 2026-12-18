@@ -340,7 +340,7 @@ interface ScriptRunInfo {
 ```
 
 - `ctx.run.setOutput(data)`：增量合并结构化指标（单次上限 64 KB，自动脱敏），在历史页渲染为 KV 卡片、多账号批次汇总表（纯数值列自动合计），可在通知模板通过 `{{output.xxx}}` 引用，也可由 Webhook 同步回传。
-- `ctx.run.saveArtifact(name, content, mimeType?)`：保存截图、JSON、CSV 等附件（单文件 ≤ 5 MB，单次最多 10 个 / 总计 20 MB，随历史策略自动清理），返回 `{ artifactId, name, mimeType, sizeBytes }`。
+- `ctx.run.saveArtifact(name, content, mimeType?)`：保存截图、JSON、CSV 等附件（单文件 ≤ 16 MiB，单次最多 10 个 / 总计 64 MiB，随历史策略自动清理），返回 `{ artifactId, name, mimeType, sizeBytes }`。
 
 ### 演练模式（Dry-Run）副作用约定
 
@@ -369,6 +369,7 @@ ctx.store.list(prefix?: string): Promise<Record<string, unknown>>
 ```
 
 - `ttlSec`：可选过期秒数，过期后 `get` 返回 `undefined` 且 `list` 不再返回。
+- **可视化排查**：可在控制台 **脚本 → 脚本详情 → KV 存储**（或 `GET/PUT/DELETE /api/scripts/:id/kv`）按共享/多账号命名空间查看、编辑、复制或清空持久化键值。
 
 ## 8. 通知与交互审批（`ctx.notify` / `ctx.interact`） {#ctx-notify}
 
@@ -401,7 +402,7 @@ ctx.interact.requestApproval(request: ApprovalAsyncRequest): Promise<{ approvalI
 | `level` | `"info" \| "warn" \| "error"` | `"info"` | 告警级别 |
 | `actions` | `ApprovalActionOption[]` | 必填（1–5 个） | 动作按钮：`{ id, label, style?: "primary" \| "danger" \| "default", confirm?, skipValidation?, callback?, runScript? }` |
 | `fields` | `ApprovalFieldSpec[]` | —（最多 12 个） | 动态表单字段：`{ id, label, type, description?, placeholder?, required?, default?, options? }`，支持 `text` / `password`（全链路脱敏）/ `textarea` / `number` / `boolean` / `select` / `multiselect` |
-| `attachments` | `ApprovalAttachmentInput[]` | —（最多 4 张） | 视觉附件（截图、图形验证码、扫码登录二维码）：支持 `{ artifactId }`、`{ data: Uint8Array \| string, mimeType?, name? }` 或 `{ qrText }`（服务端直出高清 PNG）；可选 `caption` 与 `redactOnResolve?: boolean`（默认 `false`，设为 `true` 时审批终态自动删除原图）。单图 ≤ 2 MiB、总计 ≤ 5 MiB，仅允许 PNG/JPEG/WebP/GIF（拒绝 SVG） |
+| `attachments` | `ApprovalAttachmentInput[]` | —（最多 4 个） | 图片、文件、二维码或外链附件：支持 `{ artifactId }`、`{ data: Uint8Array \| string, mimeType?, kind?, name? }`、`{ qrText }`（服务端直出 PNG）或 `{ url, kind?, name? }`（HTTP/HTTPS 直链，不落盘不代理）；可选 `caption` 与 `redactOnResolve?: boolean`（默认 `false`，审批终态自动删除本地文件/临时文件或移除外链）。内联 `data` 单个 ≤ 16 MiB、总计 ≤ 32 MiB；图片仅允许 PNG/JPEG/WebP/GIF（拒绝 SVG）。通知仅直传 ≤ 2 MiB 本地图片，文件/大图/外链自动降级为正文摘要。 |
 | `timeoutMs` | `number` | `300_000` | 仅 `waitForApproval`：等待超时毫秒数（上限 `3_600_000` 即 1 小时） |
 | `payload` | `Record<string, unknown>` | — | 仅 `requestApproval`：透传给 `onApproval(ctx, approval)` 的业务上下文快照（上限 16 KB，不污染 `ctx.params`） |
 | `ttlMs` | `number` | `86_400_000` | 仅 `requestApproval`：审批有效时长（上限 7 天） |

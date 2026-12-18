@@ -34,9 +34,9 @@ Read the full bilingual documentation on **[GitHub Pages](https://aidevjoe.githu
 - **Interactive Scripts, Dynamic Forms & Live Human Takeover**: Pause runs to collect user decisions or 7-type dynamic form inputs via `ctx.interact` (Web Push / `/#/approvals`), or hand over live phone control for CAPTCHAs/logins with `ctx.waitForHuman`.
 - **Controlled Remote SSH Automation (`ctx.ssh`)**: Run audited non-interactive commands on named servers or NAS hosts managed in **Settings → SSH Hosts** with TOFU SHA-256 host-key pinning—no IPs, keys, or passwords inside scripts.
 - **HAR / cURL Script Importer & TLS / HTTP2 Impersonation**: Turn browser DevTools cURL or `.har` captures into runnable `defineHeadlessScript` drafts in one click, and emulate real `chrome` / `firefox` / `okhttp` / `ios18` JA3/JA4 & HTTP/2 fingerprints via `ctx.http`.
-- **Zero-Boilerplate Multi-Account & CookieCloud Sync**: Declare `accountEnv` to auto-fan-out per-account runs with isolated KV stores, batch comparison tables, and one-click failed-account retry; auto-sync cookies via Push/Pull CookieCloud and cross-modal device self-healing.
+- **Zero-Boilerplate Multi-Account & CookieCloud Sync**: Declare `accountEnv` to auto-fan-out per-account runs with isolated KV stores (visually inspectable & editable per account in Script Details), batch comparison tables, and one-click failed-account retry; auto-sync cookies via Push/Pull CookieCloud and cross-modal device self-healing.
 - **L2 Isolation Sandbox & Capability Gateway**: Bundles TypeScript with `esbuild` and executes inside Node 24 `--permission` subprocesses with least-privilege permissions, SSRF guards, secret redaction, and append-only audit logs.
-- **Flexible Scheduling, Webhooks & Zero External DB**: Randomized time windows, intervals, Cron, cooldown patrols, bidirectional webhooks with sync return, multi-channel notifications, offline Android PP-OCRv6 tiny OCR, and built-in `node:sqlite` (WAL).
+- **Flexible Scheduling, Webhooks & Zero External DB**: Randomized time windows, intervals, Cron, cooldown patrols, bidirectional webhooks with sync return, multi-channel notifications, offline Android PP-OCRv6 tiny OCR, built-in `node:sqlite` (WAL), and storage/schedule health diagnostics with one-click space cleanup.
 
 ## Quick Start
 

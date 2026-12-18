@@ -35,7 +35,7 @@ Pilotlight 平台本身保持通用、无业务耦合；所有自动化脚本均
 - **网络、AI 与远程主机**：`http.outbound`（高风险；DNS 固定 + SSRF 拦截）、`ai.invoke`（BYOK 模型池；`ctx.ai.capabilities()` 免权限）、`ssh.exec`（高风险；命名主机、TOFU 指纹固定与命令审计）
 
 ::: warning 本机开启了代理 TUN Fake-IP 模式？
-`http.outbound` 默认拦截解析到 `198.18.0.0/15` 的代理 Fake-IP 地址以防 SSRF。若处于受信任的本地代理 TUN 环境，可在 **设置 → 运行与数据 → 脚本网关** 开启 **允许代理 Fake-IP (198.18.0.0/15)**。
+`http.outbound` 默认拦截解析到 `198.18.0.0/15` 的代理 Fake-IP 地址以防 SSRF。若处于受信任的本地代理 TUN 环境，可在 **设置 → 运行时 → 脚本网关** 开启 **允许代理 Fake-IP (198.18.0.0/15)**。
 :::
 
 ## 从 HAR / cURL 一键导入生成脚本

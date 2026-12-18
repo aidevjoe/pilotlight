@@ -75,11 +75,11 @@ export default defineScript<{ dryRun?: boolean }>({
 - `await ctx.env.set("MY_COOKIE", freshValue, { id?, remark?, tags?, enabled? })` / `await ctx.env.setCurrent(freshValue)` — 需高危权限 `env.write`，受控写回白名单内凭据的新值并自动重置为 `active`（返回 `ScriptEnvEntry`，立即脱敏，dry-run 仅写内存）
 - `ctx.run` → `{ runId, entryId?, dryRun, targetKind, targetId, startedAt, pilotVersion, account?: { envId, envName, remark?, tags? } }`（可用 `pilotVersion` 或能力探测实现旧宿主渐进兼容）
 - `ctx.run.setOutput({ signedIn: true, pointsDelta: 50, balance: 1280 })` — 增量写入结构化产出（上限 64 KB，自动脱敏），用于历史卡片、多账号批次对比表与通知模板 `{{output.balance}}`
-- `await ctx.run.saveArtifact("done.png", await ctx.device.screenshot(), "image/png")` — 保存截图或 JSON/CSV 附件（单文件 ≤ 5 MB，单次最多 10 个），随历史过期自动清理
+- `await ctx.run.saveArtifact("done.png", await ctx.device.screenshot(), "image/png")` — 保存截图或 JSON/CSV 附件（单文件 ≤ 16 MiB，单次最多 10 个 / 总计 64 MiB），随历史过期自动清理
 
 ### 通知与可交互审批表单 `ctx.notify` / `ctx.interact`
 - `await ctx.notify.send(msg)` — 发送纯文本或 `{ title?, body, level?, actionUrl? }` 多渠道告警（dry-run 不推送）
-- `const res = await ctx.interact.waitForApproval({ title, body?, fields?, attachments?, actions, timeoutMs?, level? })` — 模式 A：发送必达审批通知（绕过规则与静默期），支持自定义最多 12 个动态表单字段（`text` / `password` / `textarea` / `number` / `boolean` / `select` / `multiselect`，`password` 自动脱敏）以及最多 4 张视觉附件（`{ artifactId }` / `{ data, mimeType?, name? }` / `{ qrText }`，可选 `caption` 与 `redactOnResolve?: boolean` 默认 `false`），阻塞等待用户提交并返回 `{ approvalId, status, action?, values?, resolvedBy?, waitedMs }`（动作支持 `confirm?`、`skipValidation?`）
+- `const res = await ctx.interact.waitForApproval({ title, body?, fields?, attachments?, actions, timeoutMs?, level? })` — 模式 A：发送必达审批通知（绕过规则与静默期），支持自定义最多 12 个动态表单字段（`text` / `password` / `textarea` / `number` / `boolean` / `select` / `multiselect`，`password` 自动脱敏）以及最多 4 个附件（`{ artifactId }` / `{ data, mimeType?, kind?, name? }` / `{ qrText }` / `{ url, kind?, name? }`，可选 `caption` 与 `redactOnResolve?: boolean` 默认 `false`；内联 `data` 单个 ≤ 16 MiB / 总计 ≤ 32 MiB，外链不落盘不代理，通知仅直传 ≤ 2 MiB 本地图片），阻塞等待用户提交并返回 `{ approvalId, status, action?, values?, resolvedBy?, waitedMs }`（动作支持 `confirm?`、`skipValidation?`）
 - `const { approvalId, expiresAt } = await ctx.interact.requestApproval({ title, body?, fields?, attachments?, payload?, actions, ttlMs?, level? })` — 模式 B：发送必达审批后立即返回；同样支持 `fields` 与 `attachments`；动作设置 `callback: true` 时自动回调当前脚本与原目标的 `onApproval(ctx, approval)` 钩子（`approval` 含 `{ approvalId, action, values, payload, resolvedBy, sourceRunId }`，不污染 `ctx.params`；若未定义 `onApproval` 则回退调用 `run(ctx)`）；也可使用 `runScript: { scriptId?, entryId?, targetKind?, targetId?, params? }` 触发其他脚本或指定子入口（`password` 值自动注入沙箱脱敏）
 
 ### 结构化日志 `ctx.log`

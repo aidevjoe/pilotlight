@@ -104,7 +104,7 @@ docker build --build-arg PILOT_VARIANT=headless -t pilotlight:headless .
 
 全部持久化数据（SQLite 数据库、已安装脚本版本、配置与运行历史）均位于 `PILOT_RUNTIME_DIR`。
 
-- **备份**：归档 `PILOT_RUNTIME_DIR` 前建议短暂停服（或使用 `sqlite3 .backup` 在线热备），避免 WAL 快照不一致。也可直接在控制台 **设置 → 运行时 → 工作区配置备份与导入** 一键导出或恢复完整工作区备份（`GET /api/system/config-backup` 导出纯配置 `.json`，附带 `?includeScripts=1` 导出含 `backup.json` 与 `scripts/*.zip` 原包的 `.zip` 归档；`POST /api/system/config-backup/import` 同时支持 `.zip` 与 `.json` 导入）。
+- **备份与存储健康**：归档 `PILOT_RUNTIME_DIR` 前建议短暂停服（或使用 `sqlite3 .backup` 在线热备），避免 WAL 快照不一致。也可直接在控制台 **设置 → 数据与备份 → 工作区配置备份与导入** 一键导出或恢复完整工作区备份（`GET /api/system/config-backup` 导出纯配置 `.json`，附带 `?includeScripts=1` 导出含 `backup.json` 与 `scripts/*.zip` 原包的 `.zip` 归档；`POST /api/system/config-backup/import` 同时支持 `.zip` 与 `.json` 导入），并在同页查看本地数据库/目录占用、异常定时计划检查与一键清理空间（`GET /api/system/storage-health`、`POST /api/system/storage-reclaim`）。
 - **升级**：拉取最新代码或 Docker 镜像后重启服务即可，内置 SQLite 迁移会自动执行。端侧助手会在每台手机下次连接时自动更新（与 `assets/android-agent.apk` 比对 SHA-256），手机上无需任何手动操作。
 - **ADB 密钥**：只要保留 `/data/runtime`，升级后手机仍保持授权（密钥位于 `/data/runtime/home/.android`），请一并纳入备份。
 

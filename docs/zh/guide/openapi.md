@@ -22,7 +22,7 @@ Content-Type: application/json
 
 `PUT /api/open/env/upsert`
 
-用于从外部程序幂等创建或更新环境变量（例如将浏览器插件或定时任务抓取到的最新 Cookie / Token 推送到 Pilotlight 环境变量中心）。
+用于从外部程序幂等创建或更新环境变量（例如将浏览器插件或定时计划抓取到的最新 Cookie / Token 推送到 Pilotlight 环境变量中心）。
 
 #### 匹配与状态重置规则
 
