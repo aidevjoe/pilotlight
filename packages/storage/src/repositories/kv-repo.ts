@@ -1,6 +1,13 @@
 import type { ScopedKvStore } from "@pilot/contracts";
 import { parseJson, type SqliteDatabase } from "../db.js";
 
+export interface KvEntryRow {
+  key: string;
+  value: unknown;
+  updatedAt: number;
+  sizeBytes: number;
+}
+
 export class KvRepository {
   constructor(private readonly db: SqliteDatabase) {}
 
@@ -68,6 +75,81 @@ export class KvRepository {
       out[String(row.key)] = parseJson(row.value_json, null);
     }
     return out;
+  }
+
+  /** 列出指定命名空间下的完整键值条目（含更新时间与序列化字节数），供 KV Inspector 使用。 */
+  listEntriesByNamespace(namespace: string): KvEntryRow[] {
+    const rows = this.db.raw
+      .prepare(
+        "SELECT key, value_json, updated_at FROM kv_store WHERE namespace = ? ORDER BY key ASC",
+      )
+      .all(namespace) as Array<{ key: string; value_json: string; updated_at: number }>;
+    return rows.map((row) => {
+      const rawJson = String(row.value_json ?? "");
+      return {
+        key: String(row.key),
+        value: parseJson(rawJson, null),
+        updatedAt: Number(row.updated_at ?? 0),
+        sizeBytes: Buffer.byteLength(rawJson, "utf8"),
+      };
+    });
+  }
+
+  /** 统计已过期的 TTL 包装键值数量（`{"__pilotTtl":1,"exp":...}`）。 */
+  countExpiredTtlEntries(nowMs = Date.now()): number {
+    const rows = this.db.raw
+      .prepare("SELECT value_json FROM kv_store WHERE value_json LIKE '%\"__pilotTtl\":1%'")
+      .all() as Array<{ value_json: string }>;
+    let count = 0;
+    for (const row of rows) {
+      const parsed = parseJson<{ __pilotTtl?: unknown; exp?: unknown } | null>(
+        row.value_json,
+        null,
+      );
+      if (
+        parsed &&
+        parsed.__pilotTtl === 1 &&
+        typeof parsed.exp === "number" &&
+        nowMs >= parsed.exp
+      ) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  /** 清理已过期的 TTL 包装键值，返回实际删除条数。 */
+  pruneExpiredTtlEntries(nowMs = Date.now()): number {
+    const rows = this.db.raw
+      .prepare(
+        "SELECT namespace, key, value_json FROM kv_store WHERE value_json LIKE '%\"__pilotTtl\":1%'",
+      )
+      .all() as Array<{ namespace: string; key: string; value_json: string }>;
+    const toDelete: Array<{ namespace: string; key: string }> = [];
+    for (const row of rows) {
+      const parsed = parseJson<{ __pilotTtl?: unknown; exp?: unknown } | null>(
+        row.value_json,
+        null,
+      );
+      if (
+        parsed &&
+        parsed.__pilotTtl === 1 &&
+        typeof parsed.exp === "number" &&
+        nowMs >= parsed.exp
+      ) {
+        toDelete.push({ namespace: String(row.namespace), key: String(row.key) });
+      }
+    }
+    if (toDelete.length === 0) return 0;
+    return this.db.withTransaction(() => {
+      const stmt = this.db.raw.prepare("DELETE FROM kv_store WHERE namespace = ? AND key = ?");
+      let removed = 0;
+      for (const item of toDelete) {
+        const res = stmt.run(item.namespace, item.key);
+        removed += Number(res.changes);
+      }
+      return removed;
+    }, "IMMEDIATE");
   }
 
   scope(namespace: string): ScopedKvStore {

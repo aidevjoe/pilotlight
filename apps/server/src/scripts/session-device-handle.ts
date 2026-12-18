@@ -100,7 +100,7 @@ export function unwrapTtlValue(
   return { expired: false, value: raw.v, expiresAt: raw.exp };
 }
 
-function wrapTtlValue(value: unknown, options?: ScriptStoreSetOptions): unknown {
+export function wrapTtlValue(value: unknown, options?: ScriptStoreSetOptions): unknown {
   const ttlSec = options?.ttlSec;
   if (typeof ttlSec === "number" && Number.isFinite(ttlSec) && ttlSec > 0) {
     return {
